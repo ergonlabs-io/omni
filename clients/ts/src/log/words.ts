@@ -1,0 +1,68 @@
+// Plain words for values the protocol sends. Every enum here is open, so each
+// lookup falls back to the raw value.
+import type { Session } from '../generated.js'
+
+export type Glyph = { glyph: string; word: string; tone: 'needs' | 'run' | 'danger' | 'muted' | 'faint' }
+
+const STATES: Record<string, Glyph> = {
+  requires_action: { glyph: '●', word: 'Needs you', tone: 'needs' },
+  running: { glyph: '◐', word: 'Running', tone: 'run' },
+  waiting_for_capacity: { glyph: '◐', word: 'Waiting for capacity', tone: 'muted' },
+  idle: { glyph: '○', word: 'Idle', tone: 'muted' },
+  ended: { glyph: '✓', word: 'Ended', tone: 'faint' },
+  unknown: { glyph: '?', word: 'Lost contact', tone: 'muted' },
+}
+
+export function stateOf(s: Pick<Session, 'state' | 'stuckWriter'>): Glyph {
+  if (s.stuckWriter) return { glyph: '!', word: 'Not responding', tone: 'danger' }
+  return STATES[s.state] ?? { glyph: '·', word: s.state, tone: 'muted' }
+}
+
+export function sessionLabel(s: Pick<Session, 'name' | 'createdAtMs'>, now = Date.now()): string {
+  return s.name || `Session, ${relative(s.createdAtMs, now)}`
+}
+
+export function relative(ms: number, now = Date.now()): string {
+  const min = Math.floor((now - ms) / 60000)
+  if (min < 1) return 'now'
+  if (min < 60) return `${min}m ago`
+  const hours = Math.floor(min / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
+
+const OPTIONS: Record<string, string> = {
+  allow_once: 'Allow once',
+  allow_always: 'Always allow',
+  reject_once: 'Reject',
+  reject_always: 'Always reject',
+}
+export const optionLabel = (o: string): string => OPTIONS[o] ?? o
+
+const DECIDED: Record<string, string> = {
+  allow_once: 'Allowed once',
+  allow_always: 'Always allowed',
+  reject_once: 'Rejected',
+  reject_always: 'Always rejected',
+}
+export const decisionLabel = (d: string): string => DECIDED[d] ?? d
+
+// deciderName reads ApprovalDecision.by, which is len:name:id for a client with an
+// ID (G9). The format is the daemon's, so it falls back to the raw value.
+export function deciderName(by: string, me = 'omni-desktop'): string {
+  const m = /^(\d+):(.*)$/.exec(by)
+  let name = by
+  if (m) {
+    const len = Number(m[1])
+    const rest = m[2] as string
+    if (rest[len] === ':') name = rest.slice(0, len)
+  }
+  return name === me ? 'you' : name
+}
+
+const ENFORCEMENT: Record<string, string> = { sandbox: 'sandboxed', agent: 'folders not enforced' }
+export const enforcementLabel = (e: string): string => ENFORCEMENT[e] ?? e
+
+export function formatTokens(n: number): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+}

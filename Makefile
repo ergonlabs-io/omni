@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all build test vet fmt fmt-check lint check clean install dist docs-dev docs-build run-help
+.PHONY: all build test vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help
 
 all: check build
 
@@ -51,6 +51,9 @@ check: fmt-check vet test
 
 # Doc 09 §3: `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
 # omni must never print a banner. Guard it in the build, not just in review.
+client-check:
+	cd clients/ts && npm ci && npm run check
+
 smoke: build
 	@test "$$(./bin/$(BIN) 2>/dev/null | wc -c | tr -d ' ')" = "0" \
 		|| { echo "FAIL: omni wrote to stdout with no args"; exit 1; }

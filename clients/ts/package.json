@@ -1,0 +1,32 @@
+{
+  "name": "@ergonlabs/omni-client",
+  "version": "0.0.1",
+  "description": "Typed client for the omni daemon's protocol",
+  "type": "module",
+  "license": "UNLICENSED",
+  "omniProtocol": 0,
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./node": { "types": "./dist/node.d.ts", "default": "./dist/node.js" },
+    "./contract": { "types": "./dist/contract.d.ts", "default": "./dist/contract.js" }
+  },
+  "scripts": {
+    "gen": "node scripts/gen.mjs",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "node scripts/gen.mjs --check && npm run typecheck && npm test && npm run build",
+    "prepack": "npm run check"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.0",
+    "json-schema-to-typescript": "^16.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^3.2.7"
+  }
+}

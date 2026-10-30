@@ -1,0 +1,203 @@
+import {
+  type ClientInfo,
+  type DeltaParams,
+  type EntryParams,
+  type ErrorData,
+  type GapParams,
+  type HelloResult,
+  type Methods,
+  PROTOCOL_VERSION,
+  type SubscribeParams,
+  type SubscribeResult,
+} from './generated.js'
+import type { Transport } from './transport.js'
+
+export type Method = keyof Methods
+export type MethodParams<M extends Method> = Methods[M]['params']
+export type MethodResult<M extends Method> = Methods[M]['result']
+
+// A daemon that is stopped still has its connections accepted by the kernel and
+// just never answers, so every call has a deadline.
+const DEFAULT_TIMEOUT_MS = 30_000
+
+// RpcError is a refusal from the daemon. Branch on code, never on message.
+export class RpcError extends Error {
+  constructor(
+    readonly rpcCode: number,
+    message: string,
+    readonly data: ErrorData | undefined,
+  ) {
+    super(message)
+    this.name = 'RpcError'
+  }
+
+  get code(): string | undefined {
+    return this.data?.code
+  }
+}
+
+// ClosedError fails a call whose answer can't come. The call may have reached the
+// daemon, which is what clientMsgId is for: retry with the same one.
+export class ClosedError extends Error {
+  constructor(cause?: Error) {
+    super('connection to the daemon closed', { cause })
+    this.name = 'ClosedError'
+  }
+}
+
+export type SubscriptionHandlers = {
+  onEntry?: (entry: EntryParams['entry']) => void
+  onDelta?: (delta: DeltaParams) => void
+  // The daemon closed this subscription. Subscribe again from the last seq seen.
+  onGap?: (gap: GapParams) => void
+}
+
+export type Subscription = {
+  result: SubscribeResult
+  unsubscribe: () => Promise<void>
+}
+
+type Pending = {
+  resolve: (result: unknown) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+  onResult: ((result: never) => void) | undefined
+}
+
+export class OmniClient {
+  private nextId = 1
+  private readonly pending = new Map<number, Pending>()
+  private readonly subscriptions = new Map<string, SubscriptionHandlers>()
+  private closedWith: ClosedError | undefined
+  private readonly closeListeners = new Set<(error: ClosedError) => void>()
+  hello!: HelloResult
+
+  private constructor(private readonly transport: Transport) {
+    transport.onFrame = (frame) => this.receive(frame)
+    transport.onClose = (error) => this.closed(new ClosedError(error))
+  }
+
+  // connect takes over a transport and says hello, which has to be the first call.
+  static async connect(
+    transport: Transport,
+    hello: { client: ClientInfo; capabilities?: string[] },
+  ): Promise<OmniClient> {
+    const client = new OmniClient(transport)
+    try {
+      client.hello = await client.call('daemon.hello', { protocol: PROTOCOL_VERSION, ...hello })
+    } catch (error) {
+      client.close()
+      throw error
+    }
+    return client
+  }
+
+  call<M extends Method>(method: M, params: MethodParams<M>, opts?: { timeoutMs?: number }): Promise<MethodResult<M>> {
+    return this.request(method, params, opts?.timeoutMs)
+  }
+
+  // subscribe registers the handlers as the result arrives, before any entry can,
+  // so catch-up and tail need no buffering by the caller.
+  async subscribe(
+    params: SubscribeParams,
+    handlers: SubscriptionHandlers,
+    onResult?: (result: SubscribeResult) => void,
+  ): Promise<Subscription> {
+    const result = await this.request('session.subscribe', params, undefined, (r: SubscribeResult) => {
+      this.subscriptions.set(r.subscriptionId, handlers)
+      onResult?.(r)
+    })
+    return {
+      result,
+      unsubscribe: async () => {
+        if (!this.subscriptions.delete(result.subscriptionId)) return
+        await this.call('session.unsubscribe', { subscriptionId: result.subscriptionId })
+      },
+    }
+  }
+
+  // onClose calls back once, on the connection's end, and returns how to stop.
+  onClose(listener: (error: ClosedError) => void): () => void {
+    this.closeListeners.add(listener)
+    return () => this.closeListeners.delete(listener)
+  }
+
+  close(): void {
+    this.transport.close()
+    this.closed(new ClosedError())
+  }
+
+  private request<M extends Method>(
+    method: M,
+    params: MethodParams<M>,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    onResult?: (result: MethodResult<M>) => void,
+  ): Promise<MethodResult<M>> {
+    if (this.closedWith) return Promise.reject(this.closedWith)
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new ClosedError(new Error(`${method} timed out after ${timeoutMs}ms`)))
+      }, timeoutMs)
+      this.pending.set(id, {
+        resolve: resolve as (result: unknown) => void,
+        reject,
+        timer,
+        onResult: onResult as ((result: never) => void) | undefined,
+      })
+      this.transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+    })
+  }
+
+  private receive(frame: string): void {
+    const message = JSON.parse(frame)
+    if (typeof message.method === 'string') this.notification(message.method, message.params)
+    else this.response(message)
+  }
+
+  private response(message: {
+    id: number
+    result?: unknown
+    error?: { code: number; message: string; data?: ErrorData }
+  }): void {
+    const call = this.pending.get(message.id)
+    if (!call) return // it timed out
+    this.pending.delete(message.id)
+    clearTimeout(call.timer)
+    if (message.error) {
+      call.reject(new RpcError(message.error.code, message.error.message, message.error.data))
+      return
+    }
+    call.onResult?.(message.result as never)
+    call.resolve(message.result)
+  }
+
+  // A notification method this build doesn't know is skipped, like an unknown item.
+  private notification(method: string, params: { subscriptionId: string }): void {
+    const sub = this.subscriptions.get(params.subscriptionId)
+    if (!sub) return // it was unsubscribed while this was on its way
+    if (method === 'session.entry') sub.onEntry?.((params as EntryParams).entry)
+    else if (method === 'session.delta') sub.onDelta?.(params as DeltaParams)
+    else if (method === 'session.gap') {
+      this.subscriptions.delete(params.subscriptionId)
+      sub.onGap?.(params as GapParams)
+    }
+  }
+
+  private closed(error: ClosedError): void {
+    if (this.closedWith) return
+    this.closedWith = error
+    for (const call of this.pending.values()) {
+      clearTimeout(call.timer)
+      call.reject(error)
+    }
+    this.pending.clear()
+    this.subscriptions.clear()
+    for (const listener of this.closeListeners) listener(error)
+    this.closeListeners.clear()
+  }
+}
+
+// newMsgId makes a clientMsgId. Keep it for a retry: that's what makes one safe.
+export const newMsgId = (): string => globalThis.crypto.randomUUID()

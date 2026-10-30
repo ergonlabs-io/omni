@@ -1,0 +1,223 @@
+// Turns a session's entries and deltas into what the transcript shows. It is pure,
+// so the desktop and phone apps share it.
+//
+// A session's log is the state, so this holds nothing that isn't derived from the
+// log, and it never decides anything the daemon decides.
+import type { ApprovalDecision, Session } from '../generated.js'
+import { type Delta, type Entry, type Item, isKind } from '../items.js'
+
+export type Row = {
+  item: Item
+  seq: number // the latest entry for this item
+  firstSeen: number // where it sits, which an update never changes
+  emittedAtMs: number
+  turn: number // a seq range bounded by turn notices, because many items have no turnId
+  startedEarlier: boolean // it began before the window this store loaded
+}
+
+export type Provisional = { itemId: string; field: string; text: string }
+
+export type LogState = {
+  cursor: number // the last seq applied, so a resubscribe starts at cursor + 1
+  windowStart: number
+  rows: Row[]
+  index: Map<string, number> // item id to its place in rows
+  provisional: Provisional[]
+  deadDeltas: Set<string> // items whose streaming has ended
+  turnOpen: boolean
+  turn: number
+  decisions: Map<string, ApprovalDecision> // first decision per approval, as the daemon rules
+}
+
+const TURN_END = new Set(['turn_completed', 'turn_interrupted', 'turn_failed'])
+
+// initial starts a store from a subscribe snapshot. Entries begin at windowStart,
+// which may be mid-turn, so whether a turn is open comes from the session's state.
+export function initial(session: Pick<Session, 'state'>, windowStart = 0): LogState {
+  return {
+    cursor: Math.max(windowStart - 1, 0),
+    windowStart,
+    rows: [],
+    index: new Map(),
+    provisional: [],
+    deadDeltas: new Set(),
+    turnOpen: session.state === 'running' || session.state === 'requires_action',
+    turn: 0,
+    decisions: new Map(),
+  }
+}
+
+export function applyEntry(s: LogState, e: Entry): LogState {
+  if (e.seq <= s.cursor) return s // a replay after a reconnect
+  const next: LogState = {
+    ...s,
+    cursor: e.seq,
+    rows: s.rows,
+    index: s.index,
+    provisional: s.provisional,
+    deadDeltas: s.deadDeltas,
+    decisions: s.decisions,
+  }
+  const { item } = e
+
+  if (isKind(item, 'notice')) {
+    if (item.code === 'turn_started') {
+      next.turnOpen = true
+      next.turn = s.turn + 1
+    } else if (TURN_END.has(item.code)) {
+      next.turnOpen = false
+      if (s.provisional.length > 0) {
+        next.deadDeltas = new Set([...s.deadDeltas, ...s.provisional.map((p) => p.itemId)])
+        next.provisional = []
+      }
+    }
+  }
+  if (isKind(item, 'approval_decision') && !s.decisions.has(item.approvalId)) {
+    next.decisions = new Map(s.decisions).set(item.approvalId, item)
+  }
+
+  const at = s.index.get(item.id)
+  if (at === undefined) {
+    const row: Row = {
+      item,
+      seq: e.seq,
+      firstSeen: e.seq,
+      emittedAtMs: e.emittedAtMs,
+      turn: next.turn,
+      startedEarlier: s.windowStart > 0 && isKind(item, 'tool_call') && item.status !== 'pending',
+    }
+    next.rows = [...s.rows, row]
+    next.index = new Map(s.index).set(item.id, s.rows.length)
+  } else {
+    const rows = s.rows.slice()
+    const row = rows[at] as Row
+    rows[at] = { ...row, item, seq: e.seq }
+    next.rows = rows
+  }
+
+  if (s.provisional.some((p) => p.itemId === item.id)) {
+    next.provisional = next.provisional.filter((p) => p.itemId !== item.id)
+    next.deadDeltas = new Set([...next.deadDeltas, item.id])
+  }
+  return next
+}
+
+// applyDelta shows text that has no entry yet. The entry for a streaming message
+// is only written when the response ends, so a delta with no item is the normal
+// case. Deltas take a separate channel and can land after the final entry.
+export function applyDelta(s: LogState, d: Delta): LogState {
+  if (s.index.has(d.itemId) || s.deadDeltas.has(d.itemId) || !s.turnOpen) return s
+  const i = s.provisional.findIndex((p) => p.itemId === d.itemId && p.field === d.field)
+  const provisional = s.provisional.slice()
+  if (i < 0) provisional.push({ itemId: d.itemId, field: d.field, text: d.text })
+  else provisional[i] = { ...(provisional[i] as Provisional), text: (provisional[i] as Provisional).text + d.text }
+  return { ...s, provisional }
+}
+
+export const replay = (s: LogState, entries: Entry[]): LogState => entries.reduce(applyEntry, s)
+
+export type TranscriptView = 'normal' | 'thinking' | 'verbose'
+
+const QUIET_NOTICES = new Set([
+  'turn_started',
+  'turn_completed',
+  'session_interrupt',
+  'session_cancelled',
+  'session_resumed',
+  'model_retry', // the live strip shows it
+])
+
+const HIDDEN_KINDS = new Set(['model_call', 'context_prefix', 'model_output', 'todo', 'approval_decision'])
+
+function visible(row: Row, view: TranscriptView): boolean {
+  if (view === 'verbose') return true
+  if (HIDDEN_KINDS.has(row.item.kind)) return false
+  if (isKind(row.item, 'notice')) return !QUIET_NOTICES.has(row.item.code)
+  return true
+}
+
+export type Display =
+  | { type: 'row'; row: Row }
+  | { type: 'activity'; rows: Row[]; label: string }
+
+const GROUPABLE = new Set(['read', 'search', 'think'])
+const MIN_GROUP = 3
+
+function finishedQuietTool(row: Row): boolean {
+  return isKind(row.item, 'tool_call') && row.item.status === 'completed' && GROUPABLE.has(row.item.toolKind)
+}
+
+function label(rows: Row[]): string {
+  const counts = new Map<string, number>()
+  for (const r of rows) {
+    if (isKind(r.item, 'tool_call')) counts.set(r.item.toolKind, (counts.get(r.item.toolKind) ?? 0) + 1)
+  }
+  const part = (kind: string, one: string, many: string) => {
+    const n = counts.get(kind)
+    if (!n) return ''
+    return n === 1 ? one : many.replace('#', String(n))
+  }
+  const parts = [
+    part('read', 'Read 1 file', 'Read # files'),
+    part('search', 'searched once', 'searched # times'),
+    part('think', 'thought once', 'thought # times'),
+  ].filter(Boolean)
+  return parts.join(', ')
+}
+
+// display is the transcript in order. Runs of finished quiet tools collapse, and
+// nothing that changed anything can end up inside a group.
+export function display(s: LogState, view: TranscriptView = 'normal'): Display[] {
+  const rows = s.rows.filter((r) => visible(r, view))
+  if (view === 'verbose') return rows.map((row) => ({ type: 'row', row }))
+  const out: Display[] = []
+  let run: Row[] = []
+  const flush = () => {
+    if (run.length >= MIN_GROUP) out.push({ type: 'activity', rows: run, label: label(run) })
+    else out.push(...run.map((row): Display => ({ type: 'row', row })))
+    run = []
+  }
+  for (const row of rows) {
+    if (finishedQuietTool(row)) {
+      run.push(row)
+    } else {
+      flush()
+      out.push({ type: 'row', row })
+    }
+  }
+  flush()
+  return out
+}
+
+export type ChangedFile = { path: string; change: string; added: number; removed: number; patch?: string | null }
+
+// changes is the loaded range's files, latest diff per path.
+export function changes(s: LogState): ChangedFile[] {
+  const files = new Map<string, ChangedFile>()
+  for (const { item } of s.rows) {
+    if (!isKind(item, 'diff')) continue
+    for (const c of item.changes ?? []) {
+      files.set(c.path, {
+        path: c.path,
+        change: c.change,
+        added: c.added ?? 0,
+        removed: c.removed ?? 0,
+        patch: c.patch,
+      })
+    }
+  }
+  return [...files.values()]
+}
+
+// unfinished says a tool row can't still be working: no turn is open to run it.
+export const unfinished = (s: LogState, status: string): boolean =>
+  !s.turnOpen && (status === 'pending' || status === 'in_progress')
+
+// liveTool is the latest tool in progress, for the live strip.
+export function liveTool(s: LogState): string | undefined {
+  for (let i = s.rows.length - 1; i >= 0; i--) {
+    const { item } = s.rows[i] as Row
+    if (isKind(item, 'tool_call') && item.status === 'in_progress') return item.title
+  }
+  return undefined
+}
