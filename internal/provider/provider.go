@@ -23,13 +23,15 @@ type Request struct {
 	Thread event.ThreadID
 }
 
-// Stream is a model's response as it arrives.
+// Stream is a model's response as it arrives. Every error it returns, other
+// than io.EOF, is an *Error. A caller must Close it, even after io.EOF.
 type Stream interface {
 	Next() (StreamEvent, error) // io.EOF at the end
 	Close() error
 }
 
-// StreamEvent is one parsed event of a response.
+// StreamEvent is one parsed event of a response. See EventStart and the
+// constants around it for the types and their payloads.
 type StreamEvent struct {
 	Type string
 	Data json.RawMessage

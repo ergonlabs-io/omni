@@ -1,0 +1,518 @@
+package provider
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// DefaultIdleTimeout is how long a stream may stay silent. It is a limit on
+// the model, not the socket: a high-reasoning model can think for minutes
+// without sending anything. A dead connection is caught much sooner by the
+// HTTP/2 pings in defaultHTTPClient.
+const DefaultIdleTimeout = 10 * time.Minute
+
+// maxErrorBody bounds what is read of a failed response.
+const maxErrorBody = 1 << 20
+
+// Options configures an adapter.
+type Options struct {
+	// BaseURL is the origin plus any prefix, as in a backend's base_url. The
+	// API path is appended. Empty means the provider's own API.
+	BaseURL string
+	// APIKey is the credential. It may be empty only for a loopback URL.
+	APIKey string
+	// BearerToken is an Anthropic OAuth token, used instead of APIKey.
+	BearerToken string
+	// Headers are set on every request, after the adapter's own, so they can
+	// override anything but the credential.
+	Headers map[string]string
+	// HTTPClient replaces the default client. Its Timeout must be zero, since
+	// that would cap the whole stream.
+	HTTPClient *http.Client
+	// IdleTimeout replaces DefaultIdleTimeout.
+	IdleTimeout time.Duration
+}
+
+// decoder turns one family's frames into events. It holds a single response's
+// state, so each Stream has its own.
+type decoder interface {
+	// decode handles one frame. done means the response has ended, and it is
+	// the last call. Events returned alongside an error are still delivered.
+	decode(f frame) (events []StreamEvent, done bool, err error)
+	// usage reports what the response has consumed so far, nil if unknown.
+	usage() *Usage
+}
+
+// client is the transport both adapters share.
+type client struct {
+	family     string
+	url        string
+	secret     string
+	headers    http.Header
+	http       *http.Client
+	idle       time.Duration
+	classify   func(code, message string) Kind
+	newDecoder func() decoder
+}
+
+// newClient validates o and builds the transport. defaultBase is used when o
+// names none, and path is appended to the base.
+func newClient(family, defaultBase, path string, o Options, headers http.Header) (*client, error) {
+	base := strings.TrimRight(o.BaseURL, "/")
+	if base == "" {
+		base = defaultBase
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("%s: invalid base URL %q", family, base)
+	}
+	loopback := isLoopback(u.Hostname())
+	if u.Scheme != "https" && !loopback {
+		return nil, fmt.Errorf("%s: base URL %q must use https, or a credential crosses the network in clear", family, base)
+	}
+	secret := o.APIKey
+	if secret == "" {
+		secret = o.BearerToken
+	}
+	if secret == "" && !loopback {
+		return nil, fmt.Errorf("%s: no credential for %s", family, base)
+	}
+
+	headers.Set("Content-Type", "application/json")
+	headers.Set("Accept", "text/event-stream")
+	headers.Set("User-Agent", "omni")
+	for k, v := range o.Headers {
+		if !isCredentialHeader(k) {
+			headers.Set(k, v)
+		}
+	}
+
+	hc := o.HTTPClient
+	if hc == nil {
+		hc = defaultHTTPClient()
+	} else {
+		c := *hc
+		c.CheckRedirect = noRedirect
+		hc = &c
+	}
+	idle := o.IdleTimeout
+	if idle <= 0 {
+		idle = DefaultIdleTimeout
+	}
+	return &client{
+		family:  family,
+		url:     base + path,
+		secret:  secret,
+		headers: headers,
+		http:    hc,
+		idle:    idle,
+	}, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isCredentialHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "X-Api-Key":
+		return true
+	}
+	return false
+}
+
+// noRedirect refuses to follow a redirect. Following one would resend the
+// model call, and net/http keeps custom headers such as x-api-key across
+// hosts, so the credential would go wherever the redirect pointed.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// defaultHTTPClient is shared so connections are reused. It has no Timeout,
+// which would cap a whole stream. Compression stays off because a gzip reader
+// holds frames back, and the pings are what notice a dead socket.
+var defaultHTTPClient = sync.OnceValue(func() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableCompression = true
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
+	return &http.Client{Transport: t, CheckRedirect: noRedirect}
+})
+
+// stream sends req.Body as it is and returns the response as a Stream. It
+// makes one attempt. net/http itself resends only what it knows the server
+// never processed.
+func (c *client) stream(parent context.Context, req Request) (Stream, error) {
+	if err := c.checkBody(req); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithCancel(parent)
+	s := &stream{client: c, parent: parent, cancel: cancel, dec: c.newDecoder()}
+	s.timer = time.AfterFunc(c.idle, func() {
+		s.timedOut.Store(true)
+		cancel()
+	})
+
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(req.Body))
+	if err != nil {
+		s.shutdown()
+		return nil, &Error{Family: c.family, Kind: KindInvalidRequest, Message: c.redact(err.Error()), Err: err}
+	}
+	hreq.Header = c.headers.Clone()
+
+	resp, err := c.http.Do(hreq)
+	if err != nil {
+		s.shutdown()
+		return nil, s.transportError(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer s.shutdown()
+		defer resp.Body.Close()
+		return nil, c.statusError(resp)
+	}
+	if ct := resp.Header.Get("Content-Type"); isNotStream(ct) {
+		defer s.shutdown()
+		defer resp.Body.Close()
+		return nil, &Error{
+			Family:    c.family,
+			Kind:      KindProtocol,
+			Status:    resp.StatusCode,
+			Message:   fmt.Sprintf("expected an event stream, got content type %q", ct),
+			RequestID: requestID(resp.Header),
+		}
+	}
+
+	s.timer.Stop()
+	s.body = resp.Body
+	s.requestID = requestID(resp.Header)
+	s.sse = newSSEReader(&liveReader{r: resp.Body, timer: s.timer, idle: c.idle})
+	return s, nil
+}
+
+// isNotStream recognises a 200 that can't be an event stream, such as a
+// gateway's HTML page, which would otherwise read as a truncated stream and
+// invite a resend. It can't insist on text/event-stream: some Responses
+// endpoints send no content type at all.
+func isNotStream(contentType string) bool {
+	return strings.HasPrefix(contentType, "application/json") || strings.HasPrefix(contentType, "text/html")
+}
+
+// checkBody reads the two fields the adapter depends on and leaves the bytes
+// alone. A body with stream off would come back as one JSON object, after the
+// money is spent. A model that disagrees with req.Model would bill and log
+// different models. Neither reaches the provider.
+func (c *client) checkBody(req Request) error {
+	var head struct {
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
+	}
+	invalid := func(format string, args ...any) error {
+		return &Error{Family: c.family, Kind: KindInvalidRequest, Message: fmt.Sprintf(format, args...)}
+	}
+	if err := json.Unmarshal(req.Body, &head); err != nil {
+		return invalid("request body: %v", err)
+	}
+	if !head.Stream {
+		return invalid(`request body does not set "stream": true`)
+	}
+	if req.Model != "" && head.Model != req.Model {
+		return invalid("request is for model %q but its body says %q", req.Model, head.Model)
+	}
+	return nil
+}
+
+// statusError builds the error for a non-200 response. Both families put a
+// code and a message under a top-level "error" object.
+func (c *client) statusError(resp *http.Response) error {
+	var wire struct {
+		Error wireError `json:"error"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	_ = json.Unmarshal(body, &wire)
+
+	code, message := wire.Error.code(), wire.Error.Message
+	if message == "" {
+		message = http.StatusText(resp.StatusCode)
+	}
+	e := c.providerError(code, message)
+	if k := statusKind(resp.StatusCode); e.Kind == KindUnknown {
+		e.Kind = k
+	}
+	e.Status = resp.StatusCode
+	e.RequestID = requestID(resp.Header)
+	e.RetryAt = retryAt(resp.Header, time.Now())
+	return e
+}
+
+// providerError classifies a code and message from the provider.
+func (c *client) providerError(code, message string) *Error {
+	kind := c.classify(code, message)
+	if kind == "" {
+		kind = KindUnknown
+	}
+	return &Error{Family: c.family, Kind: kind, Code: code, Message: c.redact(message)}
+}
+
+// redact removes the credential from provider text. Some APIs quote part or
+// all of a rejected key back, and these messages end up in logs.
+func (c *client) redact(s string) string {
+	if c.secret == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, c.secret, "[redacted]")
+}
+
+// wireError is the shape of a provider error, with only the fields omni reads.
+type wireError struct {
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (w wireError) code() string {
+	if w.Code != "" {
+		return w.Code
+	}
+	return w.Type
+}
+
+func requestID(h http.Header) string {
+	if id := h.Get("request-id"); id != "" {
+		return id
+	}
+	return h.Get("x-request-id")
+}
+
+// retryAt turns a Retry-After header into a time, which stays right however
+// long the caller takes to look at it. The zero time means no usable header.
+func retryAt(h http.Header, now time.Time) time.Time {
+	v := h.Get("Retry-After")
+	if v == "" {
+		return time.Time{}
+	}
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		return now.Add(time.Duration(secs) * time.Second)
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return t
+	}
+	return time.Time{}
+}
+
+// stream is a Stream over one HTTP response.
+type stream struct {
+	*client
+	parent context.Context
+	cancel context.CancelFunc
+	dec    decoder
+	body   io.ReadCloser
+	sse    *sseReader
+
+	requestID string
+
+	// The idle timer runs only while Next is waiting for the network, so a
+	// consumer that takes its time between events is never timed out.
+	timer    *time.Timer
+	timedOut atomic.Bool
+	closed   atomic.Bool
+	once     sync.Once
+
+	queue []StreamEvent
+	end   error // what Next returns once queue is empty: io.EOF or *Error
+}
+
+// Next returns the next event. After a failure it keeps returning that error.
+func (s *stream) Next() (StreamEvent, error) {
+	for {
+		if len(s.queue) > 0 {
+			ev := s.queue[0]
+			s.queue = s.queue[1:]
+			return ev, nil
+		}
+		if s.end != nil {
+			return StreamEvent{}, s.end
+		}
+
+		s.timer.Reset(s.idle)
+		f, err := s.sse.next()
+		s.timer.Stop()
+		if err != nil {
+			s.finish(s.readError(err))
+			continue
+		}
+		if len(f.data) == 0 || bytes.Equal(f.data, []byte("[DONE]")) {
+			continue
+		}
+
+		events, done, err := s.dec.decode(f)
+		s.queue = events
+		switch {
+		case err != nil:
+			s.finish(err)
+		case done:
+			s.finish(io.EOF)
+		}
+	}
+}
+
+// Close ends the stream early and releases the connection. It may be called
+// from another goroutine, and it unblocks a waiting Next.
+func (s *stream) Close() error {
+	s.closed.Store(true)
+	s.shutdown()
+	return nil
+}
+
+func (s *stream) finish(err error) {
+	var e *Error
+	if errors.As(err, &e) {
+		e.Message = s.redact(e.Message)
+		e.Usage = s.dec.usage()
+		if e.RequestID == "" {
+			e.RequestID = s.requestID
+		}
+	}
+	s.end = err
+	s.shutdown()
+}
+
+func (s *stream) shutdown() {
+	s.once.Do(func() {
+		s.timer.Stop()
+		s.cancel()
+		if s.body != nil {
+			s.body.Close()
+		}
+	})
+}
+
+// readError names why reading the body stopped.
+func (s *stream) readError(err error) error {
+	switch {
+	case errors.Is(err, io.EOF):
+		return &Error{Family: s.family, Kind: KindStreamTruncated, Message: "stream ended before the response did"}
+	case errors.Is(err, bufio.ErrTooLong):
+		return &Error{Family: s.family, Kind: KindProtocol, Message: "stream line exceeds the frame limit", Err: err}
+	}
+	return s.transportError(err)
+}
+
+// transportError names a failure below HTTP. The order matters: cancelling on
+// a timeout or Close also surfaces as a context error.
+func (s *stream) transportError(err error) error {
+	e := &Error{Family: s.family, Kind: KindNetwork, Message: s.redact(err.Error()), Err: err}
+	switch {
+	case s.timedOut.Load():
+		e.Kind = KindIdleTimeout
+		e.Message = fmt.Sprintf("nothing received for %s", s.idle)
+	case s.closed.Load():
+		e.Kind = KindCanceled
+		e.Message = "stream closed"
+	case s.parent.Err() != nil:
+		e.Kind = KindCanceled
+		e.Err = s.parent.Err()
+	}
+	return e
+}
+
+// liveReader restarts the idle timer whenever bytes arrive, which counts a
+// provider's keep-alive pings as life even though they yield no event.
+type liveReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (l *liveReader) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	if n > 0 {
+		l.timer.Reset(l.idle)
+	}
+	return n, err
+}
+
+// turn is the part of decoding a response that both families share.
+type turn struct {
+	family string
+	usage  Usage
+	calls  []ToolCall
+	text   bool   // visible text arrived
+	bad    *Error // a call that must not run, reported at the end of the stream
+}
+
+// addCall records a finished call, or marks the response bad if its arguments
+// aren't complete. The failure waits for the end of the stream so that the
+// error carries the final usage.
+func (t *turn) addCall(id, name string, args json.RawMessage, freeform bool) {
+	switch {
+	case id == "" || name == "":
+		t.fail(KindProtocol, "tool call without an id or a name")
+	case len(args) == 0:
+		t.calls = append(t.calls, ToolCall{ID: id, Name: name, Arguments: json.RawMessage("{}"), Freeform: freeform})
+	case !json.Valid(args):
+		t.fail(KindTruncatedToolCall, fmt.Sprintf("arguments of tool call %s are not valid JSON", id))
+	default:
+		t.calls = append(t.calls, ToolCall{ID: id, Name: name, Arguments: args, Freeform: freeform})
+	}
+}
+
+func (t *turn) fail(kind Kind, message string) {
+	if t.bad == nil {
+		t.bad = &Error{Family: t.family, Kind: kind, Message: message}
+	}
+}
+
+// done closes the response. Everything that decides whether a tool call may
+// run is here, so both families apply the same rules.
+func (t *turn) done(stop, reason string, output []json.RawMessage) ([]StreamEvent, bool, error) {
+	fail := func(kind Kind, message string) ([]StreamEvent, bool, error) {
+		return nil, true, &Error{Family: t.family, Kind: kind, Code: reason, Message: message}
+	}
+	calls := t.calls
+	switch {
+	case stop == StopRefusal:
+		calls = nil
+	case t.bad != nil:
+		return nil, true, t.bad
+	case stop == StopMaxTokens && len(calls) > 0:
+		return fail(KindTruncatedToolCall, "the response hit its token limit with a tool call in it")
+	case stop == StopEnd && len(calls) > 0:
+		stop = StopToolUse
+	case stop == StopEnd && !t.text:
+		return fail(KindEmptyResponse, "the response has no text and no tool call")
+	case stop == StopToolUse && len(calls) == 0:
+		return fail(KindProtocol, "the response stopped for a tool call and has none")
+	case stop != StopToolUse:
+		calls = nil
+	}
+	return []StreamEvent{newEvent(EventDone, Done{
+		StopReason:     stop,
+		ProviderReason: reason,
+		ToolCalls:      calls,
+		Output:         output,
+		Usage:          t.usage,
+	})}, true, nil
+}
+
+func (t *turn) reportedUsage() *Usage {
+	if !t.usage.known() {
+		return nil
+	}
+	u := t.usage
+	return &u
+}
