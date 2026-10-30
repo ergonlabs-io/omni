@@ -5,9 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 )
 
 // Version is the item schema version this build writes.
+//
+// The schema only ever grows. Old logs and old clients must keep working, so
+// a new field is optional, and a field that is required stays required and
+// keeps its type. Anything else needs a new kind.
 const Version = 1
 
 // Kind names an item type on the wire. Kinds are open: besides the ones
@@ -34,39 +39,52 @@ const (
 	KindNotice           Kind = "notice"
 )
 
-// bodyDecoders is the one place kinds are registered. Anything not listed
+// bodyTypes is the one place kinds are registered. Anything not listed
 // decodes to Unknown.
-var bodyDecoders = map[Kind]func([]byte) (Body, error){
-	KindUserMessage:      decodeBody[UserMessage],
-	KindAssistantMessage: decodeBody[AssistantMessage],
-	KindReasoning:        decodeBody[Reasoning],
-	KindToolCall:         decodeBody[ToolCall],
-	KindDiff:             decodeBody[Diff],
-	KindTodo:             decodeBody[Todo],
-	KindApprovalRequest:  decodeBody[ApprovalRequest],
-	KindApprovalDecision: decodeBody[ApprovalDecision],
-	KindPeerMessage:      decodeBody[PeerMessage],
-	KindTask:             decodeBody[Task],
-	KindChildSession:     decodeBody[ChildSession],
-	KindResult:           decodeBody[Result],
-	KindModelCall:        decodeBody[ModelCall],
-	KindUsage:            decodeBody[Usage],
-	KindCompaction:       decodeBody[Compaction],
-	KindTaint:            decodeBody[Taint],
-	KindNotice:           decodeBody[Notice],
+var bodyTypes = map[Kind]bodyType{
+	KindUserMessage:      bodyOf[UserMessage](),
+	KindAssistantMessage: bodyOf[AssistantMessage](),
+	KindReasoning:        bodyOf[Reasoning](),
+	KindToolCall:         bodyOf[ToolCall](),
+	KindDiff:             bodyOf[Diff](),
+	KindTodo:             bodyOf[Todo](),
+	KindApprovalRequest:  bodyOf[ApprovalRequest](),
+	KindApprovalDecision: bodyOf[ApprovalDecision](),
+	KindPeerMessage:      bodyOf[PeerMessage](),
+	KindTask:             bodyOf[Task](),
+	KindChildSession:     bodyOf[ChildSession](),
+	KindResult:           bodyOf[Result](),
+	KindModelCall:        bodyOf[ModelCall](),
+	KindUsage:            bodyOf[Usage](),
+	KindCompaction:       bodyOf[Compaction](),
+	KindTaint:            bodyOf[Taint](),
+	KindNotice:           bodyOf[Notice](),
 }
 
-func decodeBody[T Body](data []byte) (Body, error) {
-	var b T
-	if err := json.Unmarshal(data, &b); err != nil {
-		return nil, err
-	}
-	return b, nil
+type bodyType struct {
+	typ    reflect.Type
+	decode func([]byte) (Body, error)
 }
 
-// Body is the kind-specific part of an Item.
+func bodyOf[T Body]() bodyType {
+	return bodyType{reflect.TypeFor[T](), func(data []byte) (Body, error) {
+		var b T
+		if err := json.Unmarshal(data, &b); err != nil {
+			return nil, err
+		}
+		if err := checkRequired(reflect.TypeFor[T](), data); err != nil {
+			return nil, err
+		}
+		return b, nil
+	}}
+}
+
+// Body is the kind-specific part of an Item. A Body is one of the types in
+// this package: text is what stops one reaching a terminal unsanitised.
 type Body interface {
 	ItemKind() Kind
+	// text is the body's row, before Item.Text cleans it.
+	text() string
 }
 
 // Item is one thing that happened in a session. On the wire it is a single
@@ -79,6 +97,11 @@ type Item struct {
 	ID      ItemID
 	Version int
 	Body    Body
+	// TurnID is not part of the item. It is how a writer says which turn an
+	// item belongs to, since every path into a log takes an Item: the log
+	// moves it to Entry.TurnID. Items read back from a log never have it, and
+	// one that still has it refuses to encode, so a turn can't be lost.
+	TurnID TurnID
 }
 
 // Kind returns the item's kind, or "" if it has no body.
@@ -97,15 +120,22 @@ type itemHead struct {
 }
 
 // MarshalJSON writes the flat wire form. An Unknown body is written back
-// exactly as it was read.
+// exactly as it was read. An item with no version gets this build's.
 func (it Item) MarshalJSON() ([]byte, error) {
 	if it.Body == nil {
 		return nil, errors.New("event: item has no body")
 	}
+	if it.TurnID != "" {
+		return nil, fmt.Errorf("event: item %s still has its turn: it belongs on the entry", it.ID)
+	}
 	if u, ok := it.Body.(Unknown); ok {
 		return u.Raw, nil
 	}
-	head, err := json.Marshal(itemHead{it.ID, it.Kind(), it.Version})
+	version := it.Version
+	if version == 0 {
+		version = Version
+	}
+	head, err := json.Marshal(itemHead{it.ID, it.Kind(), version})
 	if err != nil {
 		return nil, err
 	}
@@ -125,23 +155,38 @@ func (it Item) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads the flat wire form. An unrecognised kind is not an
-// error: logs outlive the binary that reads them, so it decodes to Unknown. A
-// malformed item of a known kind is an error.
+// error: logs outlive the binary that reads them, so it decodes to Unknown,
+// and nothing but its kind has to be understood. A malformed item of a known
+// kind is an error, and so is anything without a kind at all.
 func (it *Item) UnmarshalJSON(data []byte) error {
-	var head itemHead
-	if err := json.Unmarshal(data, &head); err != nil {
-		return err
+	var kind struct {
+		Kind Kind `json:"kind"`
 	}
-	decode, ok := bodyDecoders[head.Kind]
+	if err := json.Unmarshal(data, &kind); err != nil {
+		return fmt.Errorf("event: malformed item: %w", err)
+	}
+	if kind.Kind == "" {
+		return errors.New("event: malformed item: no kind")
+	}
+	var head itemHead
+	headErr := json.Unmarshal(data, &head)
+	registered, ok := bodyTypes[kind.Kind]
 	if !ok {
-		*it = Item{head.ID, head.Version, Unknown{Type: head.Kind, Raw: bytes.Clone(data)}}
+		// Best effort: another vendor's head need not look like ours.
+		*it = Item{ID: head.ID, Version: head.Version, Body: Unknown{Type: kind.Kind, Raw: bytes.Clone(data)}}
 		return nil
 	}
-	body, err := decode(data)
-	if err != nil {
-		return fmt.Errorf("event: malformed %s item: %w", head.Kind, err)
+	if headErr == nil {
+		headErr = checkRequired(reflect.TypeFor[itemHead](), data)
 	}
-	*it = Item{head.ID, head.Version, body}
+	if headErr != nil {
+		return fmt.Errorf("event: malformed %s item: %w", kind.Kind, headErr)
+	}
+	body, err := registered.decode(data)
+	if err != nil {
+		return fmt.Errorf("event: malformed %s item: %w", kind.Kind, err)
+	}
+	*it = Item{ID: head.ID, Version: head.Version, Body: body}
 	return nil
 }
 

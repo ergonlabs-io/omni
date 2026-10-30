@@ -2,23 +2,105 @@ package event
 
 import "encoding/json"
 
+// Every named string type in this file is an open enum: the constants are the
+// values known today, and a reader must tolerate any other.
+type (
+	// MessageSource says where a UserMessage came from.
+	MessageSource string
+	// MessagePhase says what an AssistantMessage is for.
+	MessagePhase string
+	// ToolKind is what a tool does, whatever it is called.
+	ToolKind string
+	// ToolStatus is where a ToolCall has got to.
+	ToolStatus string
+	// ChangeKind is what happened to a file in a Diff.
+	ChangeKind string
+	// StepStatus is where a TodoStep has got to.
+	StepStatus string
+	// ApprovalOption is one way to answer an ApprovalRequest.
+	ApprovalOption string
+	// ThreadKind says what a model call was for.
+	ThreadKind string
+	// LinkMethod says what evidence a ThreadLink rests on.
+	LinkMethod string
+	// LinkConfidence says how far a ThreadLink can be trusted.
+	LinkConfidence string
+)
+
+const (
+	SourceHuman  MessageSource = "human"
+	SourceParent MessageSource = "parent"
+	SourcePeer   MessageSource = "peer"
+	SourceSystem MessageSource = "system"
+
+	PhaseCommentary  MessagePhase = "commentary"
+	PhaseFinalAnswer MessagePhase = "final_answer"
+
+	ToolKindRead    ToolKind = "read"
+	ToolKindEdit    ToolKind = "edit"
+	ToolKindDelete  ToolKind = "delete"
+	ToolKindMove    ToolKind = "move"
+	ToolKindSearch  ToolKind = "search"
+	ToolKindExecute ToolKind = "execute"
+	ToolKindThink   ToolKind = "think"
+	ToolKindFetch   ToolKind = "fetch"
+	ToolKindOther   ToolKind = "other"
+
+	ToolPending    ToolStatus = "pending"
+	ToolInProgress ToolStatus = "in_progress"
+	ToolCompleted  ToolStatus = "completed"
+	ToolFailed     ToolStatus = "failed"
+	ToolCancelled  ToolStatus = "cancelled"
+
+	ChangeAdd    ChangeKind = "add"
+	ChangeDelete ChangeKind = "delete"
+	ChangeModify ChangeKind = "modify"
+	ChangeMove   ChangeKind = "move"
+	ChangeCopy   ChangeKind = "copy"
+	ChangeBinary ChangeKind = "binary"
+
+	StepPending    StepStatus = "pending"
+	StepInProgress StepStatus = "in_progress"
+	StepCompleted  StepStatus = "completed"
+
+	AllowOnce    ApprovalOption = "allow_once"
+	AllowAlways  ApprovalOption = "allow_always"
+	RejectOnce   ApprovalOption = "reject_once"
+	RejectAlways ApprovalOption = "reject_always"
+
+	ThreadMain     ThreadKind = "main"
+	ThreadSubagent ThreadKind = "subagent"
+	ThreadSide     ThreadKind = "side" // a helper request; never a thread of its own
+
+	LinkHeader       LinkMethod = "header"
+	LinkToolResult   LinkMethod = "tool_result"
+	LinkNotification LinkMethod = "notification"
+	LinkTaskName     LinkMethod = "task_name"
+	LinkPromptMatch  LinkMethod = "prompt_match"
+
+	ConfidenceExact     LinkConfidence = "exact"
+	ConfidenceAmbiguous LinkConfidence = "ambiguous" // e.g. sibling prompts were identical
+)
+
+// PartText is the Type of a Part that holds text. Other types are open.
+const PartText = "text"
+
 // Part is one block of message content.
 type Part struct {
 	Type string `json:"type"`
 	Text string `json:"text,omitempty"`
 }
 
-// UserMessage is input to a session. Source is "human", "parent", "peer" or
-// "system".
+// UserMessage is input to a session.
 type UserMessage struct {
-	Content []Part `json:"content"`
-	Source  string `json:"source"`
+	Content []Part        `json:"content"`
+	Source  MessageSource `json:"source"`
 }
 
-// AssistantMessage is model output. Phase is "commentary" or "final_answer".
+// AssistantMessage is model output.
 type AssistantMessage struct {
-	Content []Part `json:"content"`
-	Phase   string `json:"phase,omitempty"`
+	Content []Part       `json:"content"`
+	Phase   MessagePhase `json:"phase,omitempty"`
 }
 
 // Reasoning is the provider's summary of its reasoning, when it gives one.
@@ -28,13 +110,15 @@ type Reasoning struct {
 
 // ToolCall records a tool call by a native or wrapped agent. ToolKind, Title
 // and Locations let a client render any tool without switching on its name.
+// A call's progress is new entries with the same Item.ID, each a whole
+// ToolCall, so the result arrives as RawOutput on the entry that completes it.
 type ToolCall struct {
 	ToolCallID    ToolCallID      `json:"toolCallId"`
-	Tool          string          `json:"tool"`     // raw tool name
-	ToolKind      string          `json:"toolKind"` // read edit delete move search execute think fetch other
-	Title         string          `json:"title"`
+	Tool          string          `json:"tool"` // raw tool name
+	ToolKind      ToolKind        `json:"toolKind"`
+	Title         string          `json:"title"` // what a client shows
 	Locations     []Location      `json:"locations,omitempty"`
-	Status        string          `json:"status"` // pending in_progress completed failed cancelled
+	Status        ToolStatus      `json:"status"`
 	RawInput      json.RawMessage `json:"rawInput,omitempty"`
 	RawOutput     json.RawMessage `json:"rawOutput,omitempty"`
 	StartedAtMs   int64           `json:"startedAtMs,omitempty"`
@@ -53,16 +137,15 @@ type Diff struct {
 	Changes    []FileChange `json:"changes"`
 }
 
-// FileChange is one file's part of a Diff. Change is "add", "delete",
-// "modify", "move", "copy" or "binary".
+// FileChange is one file's part of a Diff.
 type FileChange struct {
-	Path    string `json:"path"`
-	Change  string `json:"change"`
-	OldHash string `json:"oldHash,omitempty"`
-	NewHash string `json:"newHash,omitempty"`
-	Patch   string `json:"patch,omitempty"`
-	Added   int    `json:"added,omitempty"`
-	Removed int    `json:"removed,omitempty"`
+	Path    string     `json:"path"`
+	Change  ChangeKind `json:"change"`
+	OldHash string     `json:"oldHash,omitempty"`
+	NewHash string     `json:"newHash,omitempty"`
+	Patch   string     `json:"patch,omitempty"`
+	Added   int        `json:"added,omitempty"`
+	Removed int        `json:"removed,omitempty"`
 }
 
 // Todo is the session's whole todo list, replaced each time.
@@ -72,23 +155,23 @@ type Todo struct {
 
 // TodoStep is one line of a Todo.
 type TodoStep struct {
-	Text   string `json:"text"`
-	Status string `json:"status"`
-	TaskID TaskID `json:"taskId,omitempty"`
+	Text   string     `json:"text"`
+	Status StepStatus `json:"status"`
+	TaskID TaskID     `json:"taskId,omitempty"`
 }
 
 // ApprovalRequest asks a client to decide on something the session wants to
 // do. ApprovalID is separate from ToolCallID because not every subject is a
 // tool call.
 type ApprovalRequest struct {
-	ApprovalID  ApprovalID `json:"approvalId"`
-	ToolCallID  ToolCallID `json:"toolCallId,omitempty"`
-	TaskID      TaskID     `json:"taskId,omitempty"`
-	Subject     Subject    `json:"subject"`
-	Title       string     `json:"title"`
-	Reason      string     `json:"reason,omitempty"`
-	Options     []string   `json:"options"`
-	ExpiresAtMs *int64     `json:"expiresAtMs,omitempty"`
+	ApprovalID  ApprovalID       `json:"approvalId"`
+	ToolCallID  ToolCallID       `json:"toolCallId,omitempty"`
+	TaskID      TaskID           `json:"taskId,omitempty"`
+	Subject     Subject          `json:"subject"`
+	Title       string           `json:"title"`
+	Reason      string           `json:"reason,omitempty"`
+	Options     []ApprovalOption `json:"options"`
+	ExpiresAtMs *int64           `json:"expiresAtMs,omitempty"`
 }
 
 // Subject is what an approval is about. Type is open: "tool", "message" and
@@ -102,10 +185,10 @@ type Subject struct {
 
 // ApprovalDecision answers an ApprovalRequest.
 type ApprovalDecision struct {
-	ApprovalID  ApprovalID `json:"approvalId"`
-	Decision    string     `json:"decision"`
-	By          string     `json:"by"`
-	IsAutomatic bool       `json:"isAutomatic"`
+	ApprovalID  ApprovalID     `json:"approvalId"`
+	Decision    ApprovalOption `json:"decision"`
+	By          string         `json:"by"`
+	IsAutomatic bool           `json:"isAutomatic"`
 }
 
 // PeerMessage is a message from another agent. Authority is issued by the
@@ -142,12 +225,33 @@ type Result struct {
 
 // ModelCall records one model request. Bodies are stored by reference, never
 // inline.
+//
+// ThreadID is the thread the request belongs to, as observed on the wire, so a
+// wrapped agent's subagents can be told apart. A wrapped agent often reveals
+// which tool call spawned a thread only after the thread has started, so Link
+// starts partial or absent and is filled in by a later entry with the same
+// Item.ID: the same latest-wins update that moves a tool call along.
 type ModelCall struct {
-	Model      string   `json:"model"`
-	PrefixHash string   `json:"prefixHash,omitempty"`
-	ThreadID   ThreadID `json:"threadId"`
-	ThreadKind string   `json:"threadKind"` // main subagent side
-	BodyRef    BlobRef  `json:"bodyRef"`
+	Model      string      `json:"model"`
+	PrefixHash string      `json:"prefixHash,omitempty"`
+	ThreadID   ThreadID    `json:"threadId"`
+	ThreadKind ThreadKind  `json:"threadKind"`
+	BodyRef    BlobRef     `json:"bodyRef"`
+	Link       *ThreadLink `json:"link,omitempty"`
+}
+
+// ThreadLink ties a child thread to the thread and tool call that spawned it.
+type ThreadLink struct {
+	ParentSession SessionID      `json:"parentSession"`
+	ParentThread  ThreadID       `json:"parentThread"`
+	ChildThread   ThreadID       `json:"childThread"`
+	SpawnCallID   ToolCallID     `json:"spawnCallId,omitempty"`
+	SpawnTool     string         `json:"spawnTool,omitempty"` // raw tool name, e.g. "Agent" or "spawn_agent"
+	SubagentType  string         `json:"subagentType,omitempty"`
+	AgentName     string         `json:"agentName,omitempty"`
+	Method        LinkMethod     `json:"linkMethod"`
+	Confidence    LinkConfidence `json:"confidence"`
+	ResolvedAtSeq uint64         `json:"resolvedAtSeq,omitempty"` // the parent log's entry that settled it
 }
 
 // Usage reports tokens and cost. Throughout, a missing field means unknown,
@@ -173,8 +277,8 @@ type ModelUsage struct {
 
 // ContextUsage is how full the model's context window is.
 type ContextUsage struct {
-	Used int64 `json:"used"`
-	Size int64 `json:"size"`
+	Used *int64 `json:"used,omitempty"`
+	Size *int64 `json:"size,omitempty"`
 }
 
 // Cost is what a Usage cost. Basis says how the amount was worked out.

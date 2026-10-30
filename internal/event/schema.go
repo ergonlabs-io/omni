@@ -1,0 +1,144 @@
+package event
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+)
+
+//go:generate go test -run TestSchemaFileIsCurrent -update .
+
+const jsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
+
+// openEnums lists the known values of each open enum. The schema gives them as
+// examples, not as an enum, because a client must accept others.
+var openEnums = map[reflect.Type][]string{
+	reflect.TypeFor[MessageSource]():  values(SourceHuman, SourceParent, SourcePeer, SourceSystem),
+	reflect.TypeFor[MessagePhase]():   values(PhaseCommentary, PhaseFinalAnswer),
+	reflect.TypeFor[ToolKind]():       values(ToolKindRead, ToolKindEdit, ToolKindDelete, ToolKindMove, ToolKindSearch, ToolKindExecute, ToolKindThink, ToolKindFetch, ToolKindOther),
+	reflect.TypeFor[ToolStatus]():     values(ToolPending, ToolInProgress, ToolCompleted, ToolFailed, ToolCancelled),
+	reflect.TypeFor[ChangeKind]():     values(ChangeAdd, ChangeDelete, ChangeModify, ChangeMove, ChangeCopy, ChangeBinary),
+	reflect.TypeFor[StepStatus]():     values(StepPending, StepInProgress, StepCompleted),
+	reflect.TypeFor[ApprovalOption](): values(AllowOnce, AllowAlways, RejectOnce, RejectAlways),
+	reflect.TypeFor[ThreadKind]():     values(ThreadMain, ThreadSubagent, ThreadSide),
+	reflect.TypeFor[LinkMethod]():     values(LinkHeader, LinkToolResult, LinkNotification, LinkTaskName, LinkPromptMatch),
+	reflect.TypeFor[LinkConfidence](): values(ConfidenceExact, ConfidenceAmbiguous),
+}
+
+func values[T ~string](known ...T) []string {
+	out := make([]string, len(known))
+	for i, v := range known {
+		out[i] = string(v)
+	}
+	return out
+}
+
+// Schema returns the JSON Schema of a log entry, for clients that generate
+// bindings from it. It says the same as the Go types: it is built from them,
+// by reflection, and a test keeps the checked-in schema.json current.
+//
+// The schema enforces the compatibility rules rather than just the shapes. A
+// kind or field it doesn't describe is valid, and only a known kind is checked
+// against its body.
+func Schema() ([]byte, error) {
+	g := schemaGen{defs: map[string]any{}}
+	g.defs["Item"] = g.item()
+	g.of(reflect.TypeFor[Entry]())
+	g.of(reflect.TypeFor[Delta]())
+	return json.MarshalIndent(map[string]any{
+		"$schema":        jsonSchemaDialect,
+		"title":          "omni session log entry",
+		"x-item-version": Version,
+		"$ref":           "#/$defs/Entry",
+		"$defs":          g.defs,
+	}, "", "  ")
+}
+
+type schemaGen struct {
+	defs map[string]any
+}
+
+// item describes the flat wire form. Each known kind is an if/then, not a
+// branch of a oneOf, so that an unknown kind matches nothing and stays valid.
+func (g *schemaGen) item() map[string]any {
+	item := g.object(reflect.TypeFor[itemHead]())
+	var kinds []any
+	for _, kind := range slices.Sorted(maps.Keys(bodyTypes)) {
+		kinds = append(kinds, map[string]any{
+			"if": map[string]any{
+				"properties": map[string]any{"kind": map[string]any{"const": kind}},
+				"required":   []string{"kind"},
+			},
+			"then": g.of(bodyTypes[kind].typ),
+		})
+	}
+	item["allOf"] = kinds
+	return item
+}
+
+func (g *schemaGen) of(t reflect.Type) map[string]any {
+	if known, ok := openEnums[t]; ok {
+		return map[string]any{"type": "string", "examples": known}
+	}
+	switch t {
+	case reflect.TypeFor[json.RawMessage]():
+		return map[string]any{}
+	case reflect.TypeFor[Item]():
+		return map[string]any{"$ref": "#/$defs/Item"}
+	case reflect.TypeFor[Kind]():
+		return map[string]any{"type": "string", "minLength": 1, "examples": slices.Sorted(maps.Keys(bodyTypes))}
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return map[string]any{"type": "string"}
+	case reflect.Bool:
+		return map[string]any{"type": "boolean"}
+	case reflect.Int, reflect.Int64:
+		return map[string]any{"type": "integer"}
+	case reflect.Uint64:
+		return map[string]any{"type": "integer", "minimum": 0}
+	case reflect.Float64:
+		return map[string]any{"type": "number"}
+	case reflect.Pointer:
+		return g.of(t.Elem())
+	case reflect.Slice:
+		return map[string]any{"type": "array", "items": g.of(t.Elem())}
+	case reflect.Struct:
+		if _, done := g.defs[t.Name()]; !done {
+			g.defs[t.Name()] = nil // a type that contains itself stops here
+			g.defs[t.Name()] = g.object(t)
+		}
+		return map[string]any{"$ref": "#/$defs/" + t.Name()}
+	}
+	panic(fmt.Sprintf("event: no schema for %s", t))
+}
+
+// object describes a struct. There is no additionalProperties, because an
+// unknown field is skipped rather than refused.
+func (g *schemaGen) object(t reflect.Type) map[string]any {
+	properties := map[string]any{}
+	required := []string{}
+	for _, f := range fieldsOf(t) {
+		s := g.of(f.typ)
+		if !f.required || f.typ.Kind() == reflect.Slice {
+			s = nullable(s, f.typ)
+		}
+		properties[f.name] = s
+		if f.required {
+			required = append(required, f.name)
+		}
+	}
+	return map[string]any{"type": "object", "properties": properties, "required": required}
+}
+
+// nullable allows null where the decoder does: on any optional field, as a
+// client may write "taskId": null, and on a required slice, as a nil one
+// encodes that way.
+func nullable(s map[string]any, t reflect.Type) map[string]any {
+	if t == reflect.TypeFor[json.RawMessage]() {
+		return s // already anything
+	}
+	return map[string]any{"anyOf": []any{s, map[string]any{"type": "null"}}}
+}

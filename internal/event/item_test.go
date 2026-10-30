@@ -7,36 +7,53 @@ import (
 	"testing"
 )
 
-// allBodies has one populated value per registered kind.
+// allBodies has one value per registered kind, with every field set: see
+// TestSamplesSetEveryField.
 func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
 	return []Body{
-		UserMessage{Content: []Part{{Type: "text", Text: "hi"}}, Source: "human"},
-		AssistantMessage{Content: []Part{{Type: "text", Text: "ok"}}, Phase: "final_answer"},
+		UserMessage{Content: []Part{{Type: PartText, Text: "hi"}}, Source: SourceHuman},
+		AssistantMessage{Content: []Part{{Type: PartText, Text: "ok"}}, Phase: PhaseFinalAnswer},
 		Reasoning{Summary: "thinking"},
 		ToolCall{
-			ToolCallID: "tc_1", Tool: "edit", ToolKind: "edit", Title: "Edit a.go",
-			Locations: []Location{{Path: "a.go", Line: 42}}, Status: "completed",
+			ToolCallID: "tc_1", Tool: "edit", ToolKind: ToolKindEdit, Title: "Edit a.go",
+			Locations: []Location{{Path: "a.go", Line: 42}}, Status: ToolCompleted,
 			RawInput: json.RawMessage(`{"a":1}`), RawOutput: json.RawMessage(`"done"`),
 			StartedAtMs: 1793335128412, CompletedAtMs: &done,
 		},
-		Diff{ToolCallID: "tc_1", Changes: []FileChange{{Path: "a.go", Change: "modify", Added: 1}}},
-		Todo{Steps: []TodoStep{{Text: "step", Status: "in_progress", TaskID: "tsk_1"}}},
+		Diff{ToolCallID: "tc_1", Changes: []FileChange{{
+			Path: "a.go", Change: ChangeModify, OldHash: "sha256:aa", NewHash: "sha256:bb",
+			Patch: "@@ -1 +1 @@", Added: 1, Removed: 2,
+		}}},
+		Todo{Steps: []TodoStep{{Text: "step", Status: StepInProgress, TaskID: "tsk_1"}}},
 		ApprovalRequest{
-			ApprovalID: "apr_1", ToolCallID: "tc_1", Title: "Run go test",
-			Subject: Subject{Type: "tool", Tool: "bash", Command: "go test ./..."},
-			Reason:  "session_tainted", Options: []string{"allow_once"}, ExpiresAtMs: &done,
+			ApprovalID: "apr_1", ToolCallID: "tc_1", TaskID: "tsk_1", Title: "Run go test",
+			Subject: Subject{
+				Type: "tool", Tool: "bash", Command: "go test ./...",
+				ResponseSchema: json.RawMessage(`{"type":"object"}`),
+			},
+			Reason: "session_tainted", Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,
 		},
-		ApprovalDecision{ApprovalID: "apr_1", Decision: "allow_once", By: "human", IsAutomatic: true},
+		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true},
 		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read"},
 		Task{TaskID: "tsk_1", TaskKind: "bash", State: "running", SessionID: "ses_2"},
 		ChildSession{SessionID: "ses_2", ToolCallID: "tc_1", State: "running"},
 		Result{Summary: "done", Artifacts: []string{"art_1"}, Status: "completed"},
-		ModelCall{Model: "m", PrefixHash: "h", ThreadID: "t", ThreadKind: "main", BodyRef: "sha256:ab"},
+		ModelCall{
+			Model: "m", PrefixHash: "h", ThreadID: "a1", ThreadKind: ThreadSubagent, BodyRef: "sha256:ab",
+			Link: &ThreadLink{
+				ParentSession: "ses_1", ParentThread: "main", ChildThread: "a1",
+				SpawnCallID: "toolu_1", SpawnTool: "Agent", SubagentType: "Explore", AgentName: "/root/x",
+				Method: LinkToolResult, Confidence: ConfidenceExact, ResolvedAtSeq: 40,
+			},
+		},
 		Usage{
-			Scope:   "turn",
-			Models:  []ModelUsage{{Provider: "anthropic", Model: "m", InputTokens: &tokens}},
-			Context: &ContextUsage{Used: 1, Size: 2},
+			Scope: "turn",
+			Models: []ModelUsage{{
+				Provider: "anthropic", Model: "m", InputTokens: &tokens, OutputTokens: &tokens,
+				CacheReadTokens: &tokens, CacheWriteTokens: &tokens, ReasoningTokens: &tokens,
+			}},
+			Context: &ContextUsage{Used: &tokens, Size: &done},
 			Cost:    &Cost{Amount: 0.04, Currency: "USD", Basis: "list"},
 		},
 		Compaction{Summarises: SeqRange{From: 1, To: 9}, Summary: "short"},
@@ -45,17 +62,57 @@ func allBodies() []Body {
 	}
 }
 
+func sampleEntry(body Body) Entry {
+	return Entry{
+		Seq: 107, SessionID: "ses_1", Epoch: 3, TurnID: "trn_1", EmittedAtMs: 1793335128412,
+		Item: Item{ID: "itm_1", Version: Version, Body: body},
+	}
+}
+
+// The round trip and the required-field tests only cover what the samples
+// set, so a field added to a type without a sample fails here.
+func TestSamplesSetEveryField(t *testing.T) {
+	var walk func(path string, v reflect.Value)
+	walk = func(path string, v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer:
+			if v.IsNil() {
+				t.Errorf("%s is not set", path)
+				return
+			}
+			walk(path, v.Elem())
+		case reflect.Slice:
+			if v.Len() == 0 {
+				t.Errorf("%s is not set", path)
+			}
+			if v.Type() != reflect.TypeFor[json.RawMessage]() {
+				for i := range v.Len() {
+					walk(path, v.Index(i))
+				}
+			}
+		case reflect.Struct:
+			for i := range v.NumField() {
+				walk(path+"."+v.Type().Field(i).Name, v.Field(i))
+			}
+		default:
+			if v.IsZero() {
+				t.Errorf("%s is not set", path)
+			}
+		}
+	}
+	for _, body := range allBodies() {
+		walk(reflect.TypeOf(body).Name(), reflect.ValueOf(body))
+	}
+}
+
 func TestEveryKindRoundTrips(t *testing.T) {
 	bodies := allBodies()
-	if len(bodies) != len(bodyDecoders) {
-		t.Fatalf("test covers %d kinds, %d are registered", len(bodies), len(bodyDecoders))
+	if len(bodies) != len(bodyTypes) {
+		t.Fatalf("test covers %d kinds, %d are registered", len(bodies), len(bodyTypes))
 	}
 	for _, body := range bodies {
 		t.Run(string(body.ItemKind()), func(t *testing.T) {
-			want := Entry{
-				Seq: 107, SessionID: "ses_1", Epoch: 3, TurnID: "trn_1", EmittedAtMs: 1793335128412,
-				Item: Item{ID: "itm_1", Version: Version, Body: body},
-			}
+			want := sampleEntry(body)
 			data, err := json.Marshal(want)
 			if err != nil {
 				t.Fatal(err)
@@ -74,18 +131,10 @@ func TestEveryKindRoundTrips(t *testing.T) {
 // A body field named id, kind or v would collide with the item's own in the
 // flat wire form, and silently replace it on the way back in.
 func TestBodiesLeaveItemFieldsAlone(t *testing.T) {
-	for _, body := range allBodies() {
-		data, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(data, &fields); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{"id", "kind", "v"} {
-			if _, ok := fields[name]; ok {
-				t.Errorf("%s declares a %q field", body.ItemKind(), name)
+	for kind, body := range bodyTypes {
+		for _, f := range fieldsOf(body.typ) {
+			if f.name == "id" || f.name == "kind" || f.name == "v" {
+				t.Errorf("%s declares a %q field", kind, f.name)
 			}
 		}
 	}
@@ -149,11 +198,108 @@ func TestUnknownFieldOnKnownKindIsSkipped(t *testing.T) {
 	}
 }
 
-func TestMalformedKnownItemIsAnError(t *testing.T) {
+func TestMalformedItemIsAnError(t *testing.T) {
+	for name, raw := range map[string]string{
+		"wrong field type":     `{"id":"i","kind":"reasoning","v":1,"summary":42}`,
+		"missing field":        `{"id":"i","kind":"reasoning","v":1}`,
+		"null field":           `{"id":"i","kind":"reasoning","v":1,"summary":null}`,
+		"missing nested field": `{"id":"i","kind":"todo","v":1,"steps":[{"status":"pending"}]}`,
+		"null array element":   `{"id":"i","kind":"todo","v":1,"steps":[null]}`,
+		"missing id":           `{"kind":"reasoning","v":1,"summary":"s"}`,
+		"missing version":      `{"id":"i","kind":"reasoning","summary":"s"}`,
+		"wrong id type":        `{"id":1,"kind":"reasoning","v":1,"summary":"s"}`,
+		"no kind":              `{"id":"i","v":1}`,
+		"empty kind":           `{"id":"i","kind":"","v":1}`,
+		"kind is not a string": `{"id":"i","kind":5,"v":1}`,
+		"null":                 `null`,
+		"array":                `[]`,
+		"string":               `"reasoning"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got Item
+			err := json.Unmarshal([]byte(raw), &got)
+			if err == nil || !strings.Contains(err.Error(), "malformed") {
+				t.Errorf("got %v, item %+v", err, got)
+			}
+		})
+	}
+}
+
+// A field the writer has nothing for may be missing or null, and a nil slice
+// encodes as null. None of that is malformed.
+func TestOptionalAndNilAreNotMalformed(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":"i","kind":"approval_request","v":1,"approvalId":"a","subject":{"type":"tool"},"title":"t","options":[],"taskId":null,"expiresAtMs":null}`,
+		`{"id":"i","kind":"tool_call","v":1,"toolCallId":"c","tool":"t","toolKind":"later","title":"t","status":"later","completedAtMs":null}`,
+	} {
+		var got Item
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Errorf("%v in %s", err, raw)
+		}
+	}
+	data, err := json.Marshal(Item{ID: "i", Body: Todo{}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got Item
-	err := json.Unmarshal([]byte(`{"id":"i","kind":"reasoning","summary":42}`), &got)
-	if err == nil || !strings.Contains(err.Error(), "malformed reasoning") {
-		t.Errorf("got %v", err)
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Errorf("a nil list does not read back: %v in %s", err, data)
+	}
+}
+
+func TestEntryNeedsItsEnvelope(t *testing.T) {
+	const item = `"item":{"id":"i","kind":"reasoning","v":1,"summary":"s"}`
+	for name, raw := range map[string]string{
+		"no item":   `{"seq":1,"sessionId":"s","epoch":1,"emittedAtMs":1}`,
+		"null item": `{"seq":1,"sessionId":"s","epoch":1,"emittedAtMs":1,"item":null}`,
+		"no seq":    `{"sessionId":"s","epoch":1,"emittedAtMs":1,` + item + `}`,
+		"no epoch":  `{"seq":1,"sessionId":"s","emittedAtMs":1,` + item + `}`,
+	} {
+		var got Entry
+		if err := json.Unmarshal([]byte(raw), &got); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	var got Entry
+	if err := json.Unmarshal([]byte(`{"seq":1,"sessionId":"s","epoch":1,"emittedAtMs":1,`+item+`}`), &got); err != nil {
+		t.Errorf("turnId is optional, got %v", err)
+	}
+	if got.TurnID != "" || got.Item.Kind() != KindReasoning {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// A kind we don't know may have any head at all: it is someone else's. All we
+// need from it is its kind.
+func TestUnknownKindNeedNotHaveOurHead(t *testing.T) {
+	const raw = `{"id":17,"kind":"acme:thing","v":"two"}`
+	var got Item
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind() != "acme:thing" {
+		t.Errorf("got %+v", got)
+	}
+	out, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != raw {
+		t.Errorf("got %s", out)
+	}
+}
+
+// The decoder reuses its buffer, so an Unknown must own the bytes it keeps.
+func TestUnknownKeepsItsOwnCopy(t *testing.T) {
+	data := []byte(`{"id":"i","kind":"acme:thing"}`)
+	var got Item
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := string(data)
+	clear(data)
+	if raw := got.Body.(Unknown).Raw; string(raw) != want {
+		t.Errorf("got %q, want %q", raw, want)
 	}
 }
 
@@ -161,4 +307,152 @@ func TestItemWithoutBodyDoesNotEncode(t *testing.T) {
 	if _, err := json.Marshal(Item{ID: "i"}); err == nil {
 		t.Error("expected an error")
 	}
+}
+
+func TestUnknownWithoutRawDoesNotEncode(t *testing.T) {
+	if _, err := json.Marshal(Item{ID: "i", Body: Unknown{Type: "acme:thing"}}); err == nil {
+		t.Error("expected an error")
+	}
+}
+
+func TestItemWithoutVersionGetsThisBuilds(t *testing.T) {
+	data, err := json.Marshal(Item{ID: "i", Body: Reasoning{Summary: "s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Item
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != Version {
+		t.Errorf("got %d, want %d", got.Version, Version)
+	}
+}
+
+// A newer writer's item is read as far as this build understands it.
+func TestNewerVersionOfKnownKindStillReads(t *testing.T) {
+	var got Item
+	raw := `{"id":"i","kind":"reasoning","v":99,"summary":"s","later":{"a":1}}`
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != 99 || got.Body != (Reasoning{Summary: "s"}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// The turn travels on the item until the log moves it to the entry. If that
+// never happens it must fail rather than vanish.
+func TestItemStillCarryingItsTurnDoesNotEncode(t *testing.T) {
+	entry := Entry{Seq: 1, Item: Item{ID: "i", TurnID: "trn_1", Body: Reasoning{Summary: "s"}}}
+	if _, err := json.Marshal(entry); err == nil {
+		t.Error("expected an error")
+	}
+
+	entry.TurnID, entry.Item.TurnID = entry.Item.TurnID, ""
+	data, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Entry
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TurnID != "trn_1" || got.Item.TurnID != "" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestToolCallWireFields(t *testing.T) {
+	data, err := json.Marshal(Item{ID: "itm_1", Body: ToolCall{
+		ToolCallID: "tc_1", Tool: "edit", ToolKind: ToolKindEdit, Title: "Edit a.go",
+		Locations: []Location{{Path: "a.go", Line: 42}}, Status: ToolInProgress,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"itm_1","kind":"tool_call","v":1,"toolCallId":"tc_1","tool":"edit","toolKind":"edit",` +
+		`"title":"Edit a.go","locations":[{"path":"a.go","line":42}],"status":"in_progress"}`
+	if string(data) != want {
+		t.Errorf("got  %s\nwant %s", data, want)
+	}
+}
+
+// A link is fillable: a call with no link has none on the wire, and a later
+// entry with the same item id adds it without touching the rest.
+func TestModelCallLinkIsFilledInByALaterEntry(t *testing.T) {
+	call := ModelCall{Model: "m", ThreadID: "a1", ThreadKind: ThreadSubagent, BodyRef: "sha256:ab"}
+	first, err := json.Marshal(Entry{Seq: 7, Item: Item{ID: "itm_7", Body: call}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(first), `"link"`) {
+		t.Errorf("an unlinked call has a link: %s", first)
+	}
+
+	call.Link = &ThreadLink{
+		ParentSession: "ses_1", ParentThread: "main", ChildThread: "a1",
+		Method: LinkPromptMatch, Confidence: ConfidenceAmbiguous,
+	}
+	partial, err := json.Marshal(Entry{Seq: 8, Item: Item{ID: "itm_7", Body: call}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(partial), `"spawnCallId"`) {
+		t.Errorf("an unresolved link names a call: %s", partial)
+	}
+
+	resolved := *call.Link
+	resolved.SpawnCallID, resolved.Method, resolved.Confidence = "toolu_1", LinkToolResult, ConfidenceExact
+	resolved.ResolvedAtSeq = 40
+	call.Link = &resolved
+	last, err := json.Marshal(Entry{Seq: 9, Item: Item{ID: "itm_7", Body: call}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	latest := map[ItemID]ModelCall{}
+	for _, line := range [][]byte{first, partial, last} {
+		var e Entry
+		if err := json.Unmarshal(line, &e); err != nil {
+			t.Fatal(err)
+		}
+		latest[e.Item.ID] = e.Item.Body.(ModelCall)
+	}
+	got := latest["itm_7"]
+	if got.ThreadID != "a1" || got.Link == nil || got.Link.SpawnCallID != "toolu_1" || got.Link.Confidence != ConfidenceExact {
+		t.Errorf("got %+v", got.Link)
+	}
+}
+
+// Whatever reads as an item must write back out and read the same again, and
+// render safely. Logs are read after a crash and after a downgrade.
+func FuzzItem(f *testing.F) {
+	for _, body := range allBodies() {
+		data, err := json.Marshal(Item{ID: "i", Version: Version, Body: body})
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(data)
+	}
+	f.Add([]byte(`{"kind":"acme:thing","\u001b":1}`))
+	f.Add([]byte(`{"id":"i","kind":"notice","v":1,"level":"\u001b[2J","code":"\r","text":"a\nb"}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var it Item
+		if json.Unmarshal(data, &it) != nil {
+			return
+		}
+		assertRow(t, it.Text())
+		out, err := json.Marshal(it)
+		if err != nil {
+			t.Fatalf("%v for %s", err, data)
+		}
+		var back Item
+		if err := json.Unmarshal(out, &back); err != nil {
+			t.Fatalf("%v for %s, from %s", err, out, data)
+		}
+		if back.Kind() != it.Kind() {
+			t.Errorf("kind %s became %s", it.Kind(), back.Kind())
+		}
+	})
 }

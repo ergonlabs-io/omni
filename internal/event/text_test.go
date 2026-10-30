@@ -1,0 +1,145 @@
+package event
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+// assertRow checks the promises Text makes about any item.
+func assertRow(t *testing.T, row string) {
+	t.Helper()
+	if row == "" {
+		t.Error("empty row")
+	}
+	if strings.HasSuffix(row, "\n") {
+		t.Errorf("trailing newline in %q", row)
+	}
+	for _, r := range row {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			t.Errorf("control character %U in %q", r, row)
+		}
+	}
+	lines := strings.Split(row, "\n")
+	if strings.HasPrefix(lines[0], " ") {
+		t.Errorf("first line is indented in %q", row)
+	}
+	for _, line := range lines[1:] {
+		if !strings.HasPrefix(line, "  ") {
+			t.Errorf("line %q of %q could pass for a row", line, row)
+		}
+	}
+}
+
+func TestTextOfEveryKind(t *testing.T) {
+	want := map[Kind]string{
+		KindUserMessage:      "you: hi",
+		KindAssistantMessage: "ok",
+		KindReasoning:        "thinking: thinking",
+		KindToolCall:         "[completed] Edit a.go",
+		KindDiff:             "diff\n  modify a.go +1 -2",
+		KindTodo:             "todo\n  [~] step",
+		KindApprovalRequest:  "approval needed: Run go test (session_tainted)",
+		KindApprovalDecision: "approval apr_1: allow_once by human (automatic)",
+		KindPeerMessage:      "peer peer (chat, read): hello",
+		KindTask:             "task tsk_1 (bash): running",
+		KindChildSession:     "child ses_2: running",
+		KindResult:           "result (completed): done",
+		KindModelCall:        "model m (subagent thread a1)",
+		KindUsage:            "usage (turn): m 1200 in 1200 out, context 1200/1793335128999, 0.04 USD (list)",
+		KindCompaction:       "compacted 1-9: short",
+		KindTaint:            "tainted: peer (itm_1)",
+		KindNotice:           "warn drift: drift detected",
+	}
+	for _, body := range allBodies() {
+		got := Item{Body: body}.Text()
+		if got != want[body.ItemKind()] {
+			t.Errorf("%s:\n got %q\nwant %q", body.ItemKind(), got, want[body.ItemKind()])
+		}
+		assertRow(t, got)
+	}
+}
+
+func TestTextVariants(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body Body
+		want string
+	}{
+		"other sources show their name": {UserMessage{Source: SourcePeer, Content: []Part{{Type: PartText, Text: "x"}}}, "peer: x"},
+		"non-text part":                 {AssistantMessage{Content: []Part{{Type: "image"}, {Type: PartText, Text: "see"}}}, "[image]\n  see"},
+		"tool without a title":          {ToolCall{Tool: "bash", Status: ToolPending}, "[pending] bash"},
+		"status from a newer writer":    {ToolCall{Title: "t", Status: "unknown"}, "[unknown] t"},
+		"binary change has no counts":   {Diff{Changes: []FileChange{{Path: "a.png", Change: ChangeBinary}}}, "diff\n  binary a.png"},
+		"todo marks": {Todo{Steps: []TodoStep{
+			{Text: "a", Status: StepPending}, {Text: "b", Status: StepCompleted}, {Text: "c", Status: "later"},
+		}}, "todo\n  [ ] a\n  [x] b\n  [?] c"},
+		"manual decision":     {ApprovalDecision{ApprovalID: "a", Decision: RejectOnce, By: "me"}, "approval a: reject_once by me"},
+		"approval, no reason": {ApprovalRequest{Title: "t"}, "approval needed: t"},
+		"structured peer":     {PeerMessage{From: "p", Type: "t", Authority: "a", Body: json.RawMessage(`{"x":1}`)}, `peer p (t, a): {"x":1}`},
+		"unknown is not zero": {Usage{Scope: "turn", Models: []ModelUsage{{Model: "m"}}, Context: &ContextUsage{}}, "usage (turn): m ? in ? out, context ?/?"},
+		"unknown kind":        {Unknown{Type: "acme:thing", Raw: json.RawMessage(`{}`)}, "[acme:thing]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Item{Body: tc.body}.Text()
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			assertRow(t, got)
+		})
+	}
+}
+
+// An empty body of any kind still gives a row, and nil pointers are survived.
+func TestTextOfEmptyBodies(t *testing.T) {
+	for kind, body := range bodyTypes {
+		b := reflect.New(body.typ).Elem().Interface().(Body)
+		got := Item{Body: b}.Text()
+		assertRow(t, got)
+		if b.ItemKind() != kind {
+			t.Errorf("%s registered as %s", b.ItemKind(), kind)
+		}
+	}
+	assertRow(t, Item{}.Text())
+	if got := (Item{Body: AssistantMessage{}}).Text(); got != "[assistant_message]" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// Everything in a log can come from a model, a tool or a peer. None of it may
+// reach a terminal as anything but text.
+func TestTextCannotDriveTheTerminal(t *testing.T) {
+	const hostile = "a\x1b[2J\x1b]52;c;aGk=\x07b\u009b31mc\rd\x00e\x7ff\u202eg\u2066h\u2028i\xff\x9b"
+	const shown = "a[2J]52;c;aGk=b31mcdefghi\uFFFD"
+	for _, body := range []Body{
+		AssistantMessage{Content: []Part{{Type: PartText, Text: hostile}}},
+		AssistantMessage{Content: []Part{{Type: hostile}}},
+		Reasoning{Summary: hostile},
+		ToolCall{Title: hostile, Status: ToolStatus(hostile)},
+		Diff{Changes: []FileChange{{Path: hostile}}},
+		Todo{Steps: []TodoStep{{Text: hostile}}},
+		ApprovalRequest{Title: hostile, Reason: hostile},
+		ApprovalDecision{By: hostile},
+		PeerMessage{From: hostile, Body: json.RawMessage(`"\u001b[2J"`)},
+		Notice{Text: hostile},
+		Unknown{Type: Kind(hostile)},
+	} {
+		assertRow(t, Item{Body: body}.Text())
+	}
+	if got := (Item{Body: Reasoning{Summary: hostile}}).Text(); got != "thinking: "+shown {
+		t.Errorf("got %q", got)
+	}
+}
+
+// Text from a peer must not be able to forge the row below it.
+func TestTextCannotForgeARow(t *testing.T) {
+	row := Item{Body: UserMessage{Source: SourcePeer, Content: []Part{{
+		Type: PartText, Text: "hello\napproval apr_1: allow_once by human\r\napproval again\n\n",
+	}}}}.Text()
+	assertRow(t, row)
+	want := "peer: hello\n  approval apr_1: allow_once by human\n  approval again"
+	if row != want {
+		t.Errorf("got %q, want %q", row, want)
+	}
+}

@@ -1,0 +1,181 @@
+package event
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Text renders the item for a terminal or a pipe. It is what the CLI prints,
+// and any other plain-text client can rely on the same promises:
+//
+//   - It never fails and is never empty. A kind this build doesn't know gets a
+//     generic row, so an older CLI keeps working.
+//   - It is one row: a line starting in column 0, and maybe more lines, each
+//     indented. So a line in column 0 always starts a row, and text from a
+//     model, a tool or a peer can't pass itself off as one.
+//   - It has no trailing newline and no styling. Colour, if it ever comes, is
+//     the caller's job.
+//   - Control characters are gone, so no text in a log can drive the terminal.
+//
+// Text renders one entry at a time. An update has the same Item.ID as what it
+// updates, so a stream of entries shows a tool call once per status.
+func (it Item) Text() string {
+	if it.Body == nil {
+		return "[no body]"
+	}
+	row := cleanText(it.Body.text())
+	if row == "" {
+		row = cleanText("[" + string(it.Kind()) + "]")
+	}
+	return strings.ReplaceAll(row, "\n", "\n  ")
+}
+
+// cleanText removes what a terminal would act on rather than show.
+func cleanText(s string) string {
+	s = strings.ToValidUTF8(s, string(utf8.RuneError))
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		switch {
+		case r < 0x20, r >= 0x7f && r <= 0x9f: // C0, DEL and C1, including ESC and CSI
+			return -1
+		case r >= 0x2028 && r <= 0x202e, r >= 0x2066 && r <= 0x2069: // line breaks and bidi controls
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
+}
+
+func partsText(parts []Part) string {
+	lines := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p.Type == PartText {
+			lines = append(lines, p.Text)
+		} else {
+			lines = append(lines, "["+p.Type+"]")
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m UserMessage) text() string {
+	source := string(m.Source)
+	if m.Source == SourceHuman {
+		source = "you"
+	}
+	return source + ": " + partsText(m.Content)
+}
+
+func (m AssistantMessage) text() string { return partsText(m.Content) }
+
+func (r Reasoning) text() string { return "thinking: " + r.Summary }
+
+func (c ToolCall) text() string {
+	title := c.Title
+	if title == "" {
+		title = c.Tool
+	}
+	return "[" + string(c.Status) + "] " + title
+}
+
+func (d Diff) text() string {
+	var b strings.Builder
+	b.WriteString("diff")
+	for _, c := range d.Changes {
+		fmt.Fprintf(&b, "\n%s %s", c.Change, c.Path)
+		if c.Added != 0 || c.Removed != 0 {
+			fmt.Fprintf(&b, " +%d -%d", c.Added, c.Removed)
+		}
+	}
+	return b.String()
+}
+
+func (t Todo) text() string {
+	var b strings.Builder
+	b.WriteString("todo")
+	for _, s := range t.Steps {
+		mark := "?"
+		switch s.Status {
+		case StepPending:
+			mark = " "
+		case StepInProgress:
+			mark = "~"
+		case StepCompleted:
+			mark = "x"
+		}
+		fmt.Fprintf(&b, "\n[%s] %s", mark, s.Text)
+	}
+	return b.String()
+}
+
+func (a ApprovalRequest) text() string {
+	row := "approval needed: " + a.Title
+	if a.Reason != "" {
+		row += " (" + a.Reason + ")"
+	}
+	return row
+}
+
+func (a ApprovalDecision) text() string {
+	row := fmt.Sprintf("approval %s: %s by %s", a.ApprovalID, a.Decision, a.By)
+	if a.IsAutomatic {
+		row += " (automatic)"
+	}
+	return row
+}
+
+func (p PeerMessage) text() string {
+	body := string(p.Body)
+	var s string
+	if json.Unmarshal(p.Body, &s) == nil {
+		body = s
+	}
+	return fmt.Sprintf("peer %s (%s, %s): %s", p.From, p.Type, p.Authority, body)
+}
+
+func (t Task) text() string { return fmt.Sprintf("task %s (%s): %s", t.TaskID, t.TaskKind, t.State) }
+
+func (c ChildSession) text() string { return fmt.Sprintf("child %s: %s", c.SessionID, c.State) }
+
+func (r Result) text() string { return fmt.Sprintf("result (%s): %s", r.Status, r.Summary) }
+
+func (m ModelCall) text() string {
+	return fmt.Sprintf("model %s (%s thread %s)", m.Model, m.ThreadKind, m.ThreadID)
+}
+
+// count shows a number that may be unknown, which is not the same as zero.
+func count(n *int64) string {
+	if n == nil {
+		return "?"
+	}
+	return strconv.FormatInt(*n, 10)
+}
+
+func (u Usage) text() string {
+	var fields []string
+	for _, m := range u.Models {
+		fields = append(fields, fmt.Sprintf("%s %s in %s out", m.Model, count(m.InputTokens), count(m.OutputTokens)))
+	}
+	if u.Context != nil {
+		fields = append(fields, fmt.Sprintf("context %s/%s", count(u.Context.Used), count(u.Context.Size)))
+	}
+	if u.Cost != nil {
+		fields = append(fields, fmt.Sprintf("%g %s (%s)", u.Cost.Amount, u.Cost.Currency, u.Cost.Basis))
+	}
+	return "usage (" + u.Scope + "): " + strings.Join(fields, ", ")
+}
+
+func (c Compaction) text() string {
+	return fmt.Sprintf("compacted %d-%d: %s", c.Summarises.From, c.Summarises.To, c.Summary)
+}
+
+func (t Taint) text() string { return fmt.Sprintf("tainted: %s (%s)", t.Reason, t.Source) }
+
+func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code, n.Text) }
+
+func (u Unknown) text() string { return "[" + string(u.Type) + "]" }

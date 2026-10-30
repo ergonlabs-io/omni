@@ -6,6 +6,12 @@
 // on it. A test at the module root keeps it that way.
 package event
 
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+)
+
 // The IDs are distinct string types so a session ID cannot be passed where a
 // turn ID is expected. They are opaque: nothing parses them.
 type (
@@ -32,6 +38,19 @@ type Entry struct {
 	TurnID      TurnID    `json:"turnId,omitempty"`
 	EmittedAtMs int64     `json:"emittedAtMs"`
 	Item        Item      `json:"item"`
+}
+
+// UnmarshalJSON reads an entry, which must have every envelope field but
+// turnId, and an item.
+func (e *Entry) UnmarshalJSON(data []byte) error {
+	type plain Entry
+	if err := json.Unmarshal(data, (*plain)(e)); err != nil {
+		return err
+	}
+	if err := checkRequired(reflect.TypeFor[Entry](), data); err != nil {
+		return fmt.Errorf("event: malformed entry: %w", err)
+	}
+	return nil
 }
 
 // SessionKind says who runs a session: "native", "wrapped:claude" or
