@@ -34,9 +34,9 @@ var (
 	// ErrFolderTaken means another project already has the folder. Two projects
 	// sharing one would leave a path with no single project to resolve to.
 	ErrFolderTaken = errors.New("project: folder belongs to another project")
-	// ErrTooBroad refuses to create a project silently for the filesystem root
-	// or the home directory. It would hold every folder below it, each of which
-	// would then resolve to it instead of getting a project of its own.
+	// ErrTooBroad refuses to create a project silently for the home directory or
+	// anything above it. It would hold every folder below it, each of which would
+	// then resolve to it instead of getting a project of its own.
 	ErrTooBroad = errors.New("project: folder too broad to create a project for silently")
 	// ErrInvalid marks a refusal of what the caller passed, as opposed to a
 	// failure of the store.
@@ -189,12 +189,13 @@ func (s *Store) ResolveOrCreate(path string) (Project, error) {
 	return s.create("", freeName(records, filepath.Base(folder)), []event.Folder{{Path: folder, Access: event.AccessRW}})
 }
 
+// tooBroad reports whether dir is the filesystem root, or holds the home directory.
 func (s *Store) tooBroad(dir string) bool {
 	if dir == filepath.Dir(dir) {
 		return true
 	}
 	home, err := Canonical(s.home)
-	return err == nil && s.home != "" && dir == home
+	return err == nil && s.home != "" && contains(dir, home)
 }
 
 // Create makes a project. Folders are made canonical first, so the list that

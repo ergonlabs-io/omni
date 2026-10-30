@@ -69,30 +69,102 @@ func Narrow(folders []event.Folder) ([]event.Folder, string, error) {
 			at[f.Path] = i
 		}
 	}
+	sp := make(speller)
 	var ignored ignoredRules
 	for _, f := range folders {
 		if f.Access != event.AccessRW {
 			continue
 		}
-		rules, err := config.LoadProjectReadOnly(f.Path)
+		targets, err := readOnlyTargets(sp, f.Path, &ignored)
 		if err != nil {
-			return nil, "", fmt.Errorf("project: read %s: %w", f.Path, err)
+			return nil, "", err
 		}
-		conf := config.ProjectConfigPath(f.Path)
-		if over := len(rules) - maxRules; over > 0 {
-			ignored.add(over, fmt.Sprintf("%s: only the first %d of %d read_only rules were read", conf, maxRules, len(rules)))
-			rules = rules[:maxRules]
-		}
-		for _, rule := range rules {
-			target, err := ruleTarget(f.Path, rule)
-			if err != nil {
-				ignored.add(1, fmt.Sprintf("%s: read_only %q: %v", conf, clip(rule), err))
-				continue
-			}
+		for _, target := range targets {
 			out = setReadOnly(out, at, target)
 		}
 	}
 	return out, ignored.notice(), nil
+}
+
+// NarrowGrant applies the repo's rules to a grant, so a folder gets the same
+// access whichever way a session comes to it. folders are what the session has
+// now, and path in g must be canonical. It returns the grant to log, with one
+// notice covering everything it ignored, or "" if it ignored nothing.
+//
+// The rules are those of the folder granted, of the repo it sits in and of every
+// folder the session has around it, so granting a read-only folder by its own
+// path changes nothing. A rule covering the whole grant makes it read-only, and
+// one inside it goes in ReadOnly. Like Narrow, this only takes access away, and
+// reads repos. A read-only grant is left as it is.
+func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant, string, error) {
+	if g.Access != event.AccessRW {
+		return g, "", nil
+	}
+	from := []string{g.Path}
+	if repo := findRepo(g.Path); !repo.none() {
+		from = append(from, repo.root)
+	}
+	for _, f := range folders {
+		if contains(f.Path, g.Path) {
+			from = append(from, f.Path)
+		}
+	}
+	slices.Sort(from)
+	sp := make(speller)
+	var ignored ignoredRules
+	for _, folder := range slices.Compact(from) {
+		targets, err := readOnlyTargets(sp, folder, &ignored)
+		if err != nil {
+			return event.FolderGrant{}, "", err
+		}
+		for _, target := range targets {
+			switch {
+			case contains(target, g.Path):
+				g.Access = event.AccessRO
+			case contains(g.Path, target):
+				g.ReadOnly = append(g.ReadOnly, target)
+			}
+		}
+	}
+	if g.Access == event.AccessRO {
+		g.ReadOnly = nil
+	}
+	slices.Sort(g.ReadOnly)
+	g.ReadOnly = slices.Compact(g.ReadOnly)
+	return g, ignored.notice(), nil
+}
+
+// readOnlyTargets returns the canonical paths folder's .omni.conf makes read-only
+// and adds what it ignores to ignored. The folder's own path comes from a record
+// that can be out of date, and a rule must still count if the disk spells it
+// differently by now.
+func readOnlyTargets(sp speller, folder string, ignored *ignoredRules) ([]string, error) {
+	rules, err := config.LoadProjectReadOnly(folder)
+	if err != nil {
+		return nil, fmt.Errorf("project: read %s: %w", folder, err)
+	}
+	conf := config.ProjectConfigPath(folder)
+	if over := len(rules) - maxRules; over > 0 {
+		ignored.add(over, fmt.Sprintf("%s: only the first %d of %d read_only rules were read", conf, maxRules, len(rules)))
+		rules = rules[:maxRules]
+	}
+	if len(rules) == 0 {
+		return nil, nil
+	}
+	folder, err = sp.canonical(folder)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		target, err := ruleTarget(sp, folder, rule)
+		if err != nil {
+			ignored.add(1, fmt.Sprintf("%s: read_only %q: %v", conf, clip(rule), err))
+			continue
+		}
+		targets = append(targets, target)
+	}
+	return targets, nil
 }
 
 // ignoredRules counts what Narrow ignored and keeps the first few lines of it, so
@@ -125,7 +197,7 @@ func clip(rule string) string {
 
 // ruleTarget returns the canonical path a rule in folder's file names. The
 // check is on the canonical path, so a symlink in the repo can't lead out.
-func ruleTarget(folder, rule string) (string, error) {
+func ruleTarget(sp speller, folder, rule string) (string, error) {
 	if rule == "" || filepath.IsAbs(rule) || !filepath.IsLocal(rule) {
 		return "", errors.New("must be a path inside the folder")
 	}
@@ -135,7 +207,7 @@ func ruleTarget(folder, rule string) (string, error) {
 	if strings.Count(filepath.Clean(rule), string(filepath.Separator)) >= maxRuleDeep {
 		return "", fmt.Errorf("is over %d folders deep", maxRuleDeep)
 	}
-	target, err := Canonical(filepath.Join(folder, rule))
+	target, err := sp.canonical(filepath.Join(folder, rule))
 	if err != nil {
 		return "", err
 	}
@@ -157,19 +229,29 @@ func setReadOnly(folders []event.Folder, at map[string]int, path string) []event
 }
 
 // WithGrants returns a session's folders given what it started with and its log:
-// the latest grant for a path replaces any earlier access to it.
+// the latest grant for a path replaces any earlier access to it, and each grant
+// also makes its ReadOnly paths read-only.
 func WithGrants(folders []event.Folder, entries []event.Entry) []event.Folder {
 	out := slices.Clone(folders)
+	at := make(map[string]int, len(out))
+	for i, f := range out {
+		if _, ok := at[f.Path]; !ok {
+			at[f.Path] = i
+		}
+	}
 	for _, e := range entries {
 		g, ok := e.Item.Body.(event.FolderGrant)
 		if !ok {
 			continue
 		}
-		i := slices.IndexFunc(out, func(f event.Folder) bool { return f.Path == g.Path })
-		if i < 0 {
-			out = append(out, event.Folder{Path: g.Path, Access: g.Access})
-		} else {
+		if i, ok := at[g.Path]; ok {
 			out[i].Access = g.Access
+		} else {
+			at[g.Path] = len(out)
+			out = append(out, event.Folder{Path: g.Path, Access: g.Access})
+		}
+		for _, path := range g.ReadOnly {
+			out = setReadOnly(out, at, path)
 		}
 	}
 	return out

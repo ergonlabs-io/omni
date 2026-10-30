@@ -410,9 +410,14 @@ type Notice struct {
 // and the latest grant for a path wins. It is an item rather than an edit to
 // the session's meta so that it reaches the model in the tail, and the frozen
 // prefix, and with it the prompt cache, stays as it was.
+//
+// ReadOnly holds the paths inside Path that the repo's own rules keep read-only.
+// They are in this item, and not in items of their own, so that no log can hold
+// the grant without them.
 type FolderGrant struct {
-	Path   string       `json:"path"`
-	Access FolderAccess `json:"access"`
+	Path     string       `json:"path"`
+	Access   FolderAccess `json:"access"`
+	ReadOnly []string     `json:"readOnly,omitempty"`
 }
 
 func (UserMessage) ItemKind() Kind      { return KindUserMessage }

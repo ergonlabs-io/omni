@@ -460,3 +460,180 @@ func TestWithGrants(t *testing.T) {
 		t.Error("changed the caller's list")
 	}
 }
+
+func TestWithGrantsKeepsWhatARepoHoldsBack(t *testing.T) {
+	entry := func(body event.Body) event.Entry { return event.Entry{Item: event.Item{Body: body}} }
+	got := WithGrants([]event.Folder{ro("/a/x")}, []event.Entry{
+		entry(event.FolderGrant{Path: "/a", Access: event.AccessRW, ReadOnly: []string{"/a/x", "/a/y"}}),
+	})
+	if want := []event.Folder{ro("/a/x"), rw("/a"), ro("/a/y")}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestNarrowGrant(t *testing.T) {
+	repo := tempDir(t)
+	writeConf(t, repo, `read_only = ["secrets", "secrets/deep", "docs/*", "../out"]`)
+	secrets := mkdir(t, filepath.Join(repo, "secrets"))
+	deep := mkdir(t, filepath.Join(secrets, "deep"))
+	held := []event.Folder{rw(repo)}
+
+	grant := func(path string, access event.FolderAccess) event.FolderGrant {
+		t.Helper()
+		g, _, err := NarrowGrant(held, event.FolderGrant{Path: path, Access: access})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	g := grant(repo, event.AccessRW)
+	if want := []string{filepath.Join(repo, "docs/*"), secrets, deep}; g.Access != event.AccessRW || !slices.Equal(g.ReadOnly, want) {
+		t.Errorf("the folder: %+v, want %v", g, want)
+	}
+	for _, path := range []string{secrets, deep, filepath.Join(deep, "more")} {
+		if g := grant(path, event.AccessRW); g.Access != event.AccessRO || g.ReadOnly != nil {
+			t.Errorf("%s: %+v", path, g)
+		}
+	}
+	if g := grant(filepath.Join(repo, "src"), event.AccessRW); g.Access != event.AccessRW || g.ReadOnly != nil {
+		t.Errorf("beside the rules: %+v", g)
+	}
+	if g := grant(repo, event.AccessRO); g.ReadOnly != nil {
+		t.Errorf("read-only already: %+v", g)
+	}
+	if _, notice, err := NarrowGrant(nil, event.FolderGrant{Path: repo, Access: event.AccessRW}); err != nil || !strings.Contains(notice, "../out") {
+		t.Errorf("notice = %q, %v", notice, err)
+	}
+	held = nil
+	if g := grant(secrets, event.AccessRW); g.Access != event.AccessRW {
+		t.Errorf("no folder around it and no repo, so no rule reaches it: %+v", g)
+	}
+}
+
+// volumeFoldsCase skips on a volume that tells case apart, where none of what
+// these tests guard against can happen.
+func volumeFoldsCase(t *testing.T, dir string) {
+	t.Helper()
+	probe := filepath.Join(dir, "CaseProbe")
+	writeFile(t, probe)
+	defer os.Remove(probe)
+	if _, err := os.Stat(filepath.Join(dir, "caseprobe")); err != nil {
+		t.Skip("this volume tells case apart")
+	}
+}
+
+func TestCanonicalIsTheDisksSpelling(t *testing.T) {
+	root := tempDir(t)
+	volumeFoldsCase(t, root)
+	nfd, nfc := "cafe\u0301", "caf\u00e9"
+	dir := mkdir(t, filepath.Join(root, "Foo", nfd, "Bar"))
+	writeFile(t, filepath.Join(dir, "File"))
+
+	got, err := Canonical(filepath.Join(root, "FOO", strings.ToUpper(nfc), "bar", "FILE"))
+	if want := filepath.Join(dir, "File"); err != nil || got != want {
+		t.Errorf("Canonical = %q, %v, want %q", got, err, want)
+	}
+	got, err = Canonical(filepath.Join(root, "FOO", "New", "Tail"))
+	if want := filepath.Join(root, "Foo", "New", "Tail"); err != nil || got != want {
+		t.Errorf("missing tail: %q, %v, want %q", got, err, want)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink("foo", link); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Canonical(link)
+	if want := filepath.Join(root, "Foo"); err != nil || got != want {
+		t.Errorf("through a symlink: %q, %v, want %q", got, err, want)
+	}
+}
+
+// A file can have several names. The one asked for stays, even with the kernel
+// remembering another.
+func TestCanonicalKeepsTheNameOfAHardLink(t *testing.T) {
+	root := tempDir(t)
+	a, b := mkdir(t, filepath.Join(root, "a")), mkdir(t, filepath.Join(root, "b"))
+	writeFile(t, filepath.Join(a, "one"))
+	if err := os.Link(filepath.Join(a, "one"), filepath.Join(b, "two")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(a, "one"), filepath.Join(a, "three")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{filepath.Join(a, "one"), filepath.Join(b, "two"), filepath.Join(a, "three")} {
+		if got, err := Canonical(want); err != nil || got != want {
+			t.Errorf("Canonical = %q, %v, want %q", got, err, want)
+		}
+	}
+}
+
+// walk is all other platforms have, so it gets the same case here.
+func TestSpellingFromListings(t *testing.T) {
+	root := tempDir(t)
+	volumeFoldsCase(t, root)
+	dir := mkdir(t, filepath.Join(root, "Foo", "cafe\u0301"))
+	got, err := make(speller).walk(filepath.Join(root, "FOO", "CAF\u00c9"))
+	if err != nil || got != dir {
+		t.Errorf("walk = %q, %v, want %q", got, err, dir)
+	}
+	if got, err := make(speller).walk("/"); err != nil || got != "/" {
+		t.Errorf("walk of the root = %q, %v", got, err)
+	}
+}
+
+func TestCanonicalThroughAFolderThatCannotBeListed(t *testing.T) {
+	root := tempDir(t)
+	dir := mkdir(t, filepath.Join(root, "locked"))
+	mkdir(t, filepath.Join(dir, "inner"))
+	if err := os.Chmod(dir, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	want := filepath.Join(dir, "inner")
+	if got, err := Canonical(want); err != nil || got != want {
+		t.Errorf("Canonical = %q, %v", got, err)
+	}
+}
+
+func TestReadOnlyHoldsInAnySpelling(t *testing.T) {
+	repo := tempDir(t)
+	volumeFoldsCase(t, repo)
+	mkdir(t, filepath.Join(repo, "secrets"))
+	writeConf(t, repo, `read_only = ["secrets"]`)
+	folders, _, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := Canonical(filepath.Join(repo, "SECRETS", "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := Access(folders, same); a != event.AccessRO {
+		t.Errorf("%s is %q", same, a)
+	}
+
+	// A rule spelled differently from the disk names the same folder.
+	writeConf(t, repo, `read_only = ["SECRETS"]`)
+	if folders, _, err = Narrow([]event.Folder{rw(repo)}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := Access(folders, filepath.Join(repo, "secrets", "key")); a != event.AccessRO {
+		t.Errorf("a rule in another spelling: %q in %v", a, folders)
+	}
+}
+
+// A record can hold a spelling the disk doesn't, as when a folder is renamed to
+// differ only by case. The rule still counts, and isn't taken to leave the folder.
+func TestRuleInAFolderSpelledDifferentlyByTheRecord(t *testing.T) {
+	root := tempDir(t)
+	volumeFoldsCase(t, root)
+	repo := mkdir(t, filepath.Join(root, "repo"))
+	mkdir(t, filepath.Join(repo, "secrets"))
+	writeConf(t, repo, `read_only = ["secrets"]`)
+	folders, notice, err := Narrow([]event.Folder{rw(filepath.Join(root, "REPO"))})
+	if err != nil || notice != "" {
+		t.Fatalf("Narrow: %q, %v", notice, err)
+	}
+	if a, _ := Access(folders, filepath.Join(repo, "secrets", "key")); a != event.AccessRO {
+		t.Errorf("%q in %v", a, folders)
+	}
+}

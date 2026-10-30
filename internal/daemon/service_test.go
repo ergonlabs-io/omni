@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -326,6 +327,7 @@ func TestGrantGoesThroughARunningWriter(t *testing.T) {
 		}
 		return nil
 	})
+	startSession(t, s, event.SessionMeta{ID: "ses_live", ProjectID: mustProject(t, s).ID}, "")
 	dir := folder(t)
 	seq, err := s.GrantFolder(context.Background(), "ses_live", "c/2", dir, event.AccessRW)
 	if err != nil || seq != 42 {
@@ -333,6 +335,139 @@ func TestGrantGoesThroughARunningWriter(t *testing.T) {
 	}
 	if g, ok := w.item.Body.(event.FolderGrant); w.key != "c/2" || !ok || g.Path != dir {
 		t.Errorf("submitted %q, %+v", w.key, w.item)
+	}
+}
+
+func writeRule(t *testing.T, dir string, rules ...string) {
+	t.Helper()
+	var b strings.Builder
+	for _, r := range rules {
+		fmt.Fprintf(&b, "%q,", r)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".omni.conf"), []byte("read_only = ["+b.String()+"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mkdirs(t *testing.T, path string) string {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The same folder gets the same access whichever way a session reaches it.
+func TestGrantGivesWhatStartingThereGives(t *testing.T) {
+	s, _ := newProjects(t)
+	ctx := context.Background()
+	other := folder(t)
+	secrets := mkdirs(t, filepath.Join(other, "secrets"))
+	writeRule(t, other, "secrets")
+	key := filepath.Join(secrets, "key")
+
+	direct := startSession(t, s, event.SessionMeta{ID: "ses_direct"}, other)
+	if a, _ := project.Access(direct.Folders, key); a != event.AccessRO {
+		t.Fatalf("started there: %q", a)
+	}
+
+	meta := startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	if _, err := s.GrantFolder(ctx, "ses_1", "c/2", other, event.AccessRW); err != nil {
+		t.Fatal(err)
+	}
+	folders := project.WithGrants(meta.Folders, entries(t, s, "ses_1"))
+	if a, _ := project.Access(folders, key); a != event.AccessRO {
+		t.Errorf("granted: secrets is %q in %v", a, folders)
+	}
+	if a, _ := project.Access(folders, filepath.Join(other, "src")); a != event.AccessRW {
+		t.Errorf("granted: the rest is %q", a)
+	}
+
+	// Asking for the read-only folder by its own path is the same grant.
+	if _, err := s.GrantFolder(ctx, "ses_direct", "c/3", secrets, event.AccessRW); err != nil {
+		t.Fatal(err)
+	}
+	folders = project.WithGrants(direct.Folders, entries(t, s, "ses_direct"))
+	if a, _ := project.Access(folders, key); a != event.AccessRO {
+		t.Errorf("granted by its own path: %q in %v", a, folders)
+	}
+}
+
+func TestGrantSeesARepoItIsInside(t *testing.T) {
+	s, _ := newProjects(t)
+	repo := folder(t)
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inner := mkdirs(t, filepath.Join(repo, "secrets", "inner"))
+	writeRule(t, repo, "secrets")
+	meta := startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	if _, err := s.GrantFolder(context.Background(), "ses_1", "c/2", inner, event.AccessRW); err != nil {
+		t.Fatal(err)
+	}
+	folders := project.WithGrants(meta.Folders, entries(t, s, "ses_1"))
+	if a, _ := project.Access(folders, filepath.Join(inner, "key")); a != event.AccessRO {
+		t.Errorf("under a rule in the repo around it: %q in %v", a, folders)
+	}
+}
+
+// A retry finds the first grant even if the repo has changed since, where
+// working it out again would give a different item for the same key.
+func TestGrantRetryIgnoresARepoThatChanged(t *testing.T) {
+	w := &fakeWriter{}
+	var live sessionlog.Writer
+	s := NewProjects(t.TempDir(), func(event.SessionID) sessionlog.Writer { return live })
+	startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	ctx := context.Background()
+	other := folder(t)
+	first, err := s.GrantFolder(ctx, "ses_1", "c/2", other, event.AccessRW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRule(t, other, "secrets")
+	live = w
+	if again, err := s.GrantFolder(ctx, "ses_1", "c/2", other, event.AccessRW); err != nil || again != first {
+		t.Errorf("retry = %d, %v, want %d", again, err, first)
+	}
+	if w.key != "" {
+		t.Errorf("the retry wrote %+v", w.item)
+	}
+}
+
+func TestGrantLogsWhatItIgnored(t *testing.T) {
+	s, _ := newProjects(t)
+	other := folder(t)
+	writeRule(t, other, "../outside")
+	startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	if _, err := s.GrantFolder(context.Background(), "ses_1", "c/2", other, event.AccessRW); err != nil {
+		t.Fatal(err)
+	}
+	var notices int
+	for _, e := range entries(t, s, "ses_1") {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == "repo_rule_ignored" {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Errorf("%d notices", notices)
+	}
+}
+
+func TestGrantFailsClosedOnAnUnreadableFile(t *testing.T) {
+	s, _ := newProjects(t)
+	other := folder(t)
+	if err := os.WriteFile(filepath.Join(other, ".omni.conf"), []byte("read_only = ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	if _, err := s.GrantFolder(context.Background(), "ses_1", "c/2", other, event.AccessRW); err == nil {
+		t.Error("granted a folder whose rules couldn't be read")
+	}
+	if _, err := s.GrantFolder(context.Background(), "ses_1", "c/3", other, event.AccessRO); err != nil {
+		t.Errorf("a read-only grant has nothing to narrow: %v", err)
 	}
 }
 

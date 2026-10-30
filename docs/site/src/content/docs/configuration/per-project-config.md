@@ -41,8 +41,9 @@ A project file may set exactly three things:
 folder holding the file, and an entry that leads out of that folder, through
 `..` or a symlink, is ignored. So is an entry over 1,024 bytes or 32 folders
 deep, and every entry after the first 1,000. A session started there gets one
-notice saying what was ignored. Only sessions the daemon starts apply it, so it
-has no effect yet on `omni claude` and `omni codex`.
+notice saying what was ignored. A folder granted to a running session is held to
+the same rules, so a grant can't undo them. Only sessions the daemon starts apply
+it, so it has no effect yet on `omni claude` and `omni codex`.
 
 Everything else in the file is **ignored and reported as a warning**, by
 name, with the file and line that set it:

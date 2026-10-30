@@ -151,7 +151,10 @@ func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, ign
 
 // GrantFolder gives a session a folder and returns the seq of the grant. It goes
 // to the log and nowhere else: not the session's meta, which a prefix could be
-// built from, and not the project, which other sessions copy from.
+// built from, and not the project, which other sessions copy from. The repo's own
+// rules narrow it as they would a session starting there, so the access logged
+// can be less than the access asked for.
+// It reads repos, so it mustn't run under anything other sessions wait for.
 func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error) {
 	if clientKey == "" {
 		return 0, errors.New("daemon: session.grantFolder needs a client key")
@@ -169,10 +172,40 @@ func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKe
 	// The item ID comes from the key, so a retry can be recognised in the log
 	// however long ago the first attempt was.
 	sum := sha256.Sum256([]byte(clientKey))
-	item := event.Item{
-		ID:   event.ItemID("itm_grant_" + hex.EncodeToString(sum[:16])),
-		Body: event.FolderGrant{Path: path, Access: access},
+	itemID := event.ItemID("itm_grant_" + hex.EncodeToString(sum[:16]))
+	meta, err := s.sessions.Get(ctx, id)
+	if err != nil {
+		return 0, err
 	}
+	entries, err := s.sessions.Peek(ctx, id, 0)
+	if err != nil {
+		return 0, err
+	}
+	// Found before the repo is read, because the repo may have changed since, and
+	// a retry gets the first grant whatever it says now.
+	if i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == itemID }); i >= 0 {
+		return entries[i].Seq, nil
+	}
+	grant, ignored, err := project.NarrowGrant(project.WithGrants(meta.Folders, entries), event.FolderGrant{Path: path, Access: access})
+	if err != nil {
+		return 0, err
+	}
+	if ignored != "" {
+		noticeID, err := randomItemID()
+		if err != nil {
+			return 0, err
+		}
+		notice := event.Item{ID: noticeID, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: ignored}}
+		if _, err := s.append(ctx, id, clientKey+"/notice", notice); err != nil {
+			return 0, err
+		}
+	}
+	return s.append(ctx, id, clientKey, event.Item{ID: itemID, Body: grant})
+}
+
+// append writes an item through the session's writer, or if nothing is running it,
+// to its log.
+func (s *Projects) append(ctx context.Context, id event.SessionID, clientKey string, item event.Item) (uint64, error) {
 	if w := s.live(id); w != nil {
 		return w.Submit(ctx, clientKey, item)
 	}

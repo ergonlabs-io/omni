@@ -451,6 +451,19 @@
         },
         "path": {
           "type": "string"
+        },
+        "readOnly": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

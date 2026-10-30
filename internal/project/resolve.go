@@ -3,17 +3,31 @@ package project
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// Canonical returns path absolute, clean and with symlinks resolved, so two
-// spellings of a folder compare equal. A path that doesn't exist yet, such as a
-// folder a project is moving to, keeps its missing tail.
+// Canonical returns path absolute, clean, with symlinks resolved and spelled the
+// way the disk spells it, so two spellings of a folder compare equal, on a volume
+// that ignores case too. A path that doesn't exist yet, such as a folder a project
+// is moving to, keeps its missing tail, which has no spelling to find.
 func Canonical(path string) (string, error) {
+	return make(speller).canonical(path)
+}
+
+// speller finds how paths are spelled on disk. Where the kernel can't say, only a
+// directory's listing can, so it keeps each listing, sorted, and one that checks
+// many paths lists each directory once.
+type speller map[string][]string
+
+func (sp speller) canonical(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", fmt.Errorf("project: %w", err)
@@ -22,13 +36,102 @@ func Canonical(path string) (string, error) {
 	for dir := abs; ; dir = filepath.Dir(dir) {
 		resolved, err := filepath.EvalSymlinks(dir)
 		if err == nil {
-			return filepath.Join(resolved, tail), nil
+			spelled, err := sp.spell(resolved)
+			if err != nil {
+				return "", fmt.Errorf("project: %w", err)
+			}
+			return filepath.Join(spelled, tail), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
 			return "", fmt.Errorf("project: %w", err)
 		}
 		tail = filepath.Join(filepath.Base(dir), tail)
 	}
+}
+
+// spell returns an existing path with no symlinks in it as the disk spells it.
+//
+// The kernel is asked about directories only. A file can have several names, and
+// which one it gives needn't be the one in this path, or even in this directory.
+func (sp speller) spell(path string) (string, error) {
+	dir, leaf := path, ""
+	if fi, err := os.Lstat(path); err == nil && !fi.IsDir() {
+		dir, leaf = filepath.Dir(path), filepath.Base(path)
+	}
+	spelled, ok := onDisk(dir)
+	if !ok || !sameName(spelled, dir) {
+		return sp.walk(path)
+	}
+	if leaf == "" {
+		return spelled, nil
+	}
+	leaf, err := sp.entry(spelled, leaf)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(spelled, leaf), nil
+}
+
+// walk spells path one directory at a time.
+func (sp speller) walk(path string) (string, error) {
+	out := filepath.VolumeName(path) + string(filepath.Separator)
+	if path == out {
+		return path, nil
+	}
+	for _, name := range strings.Split(path[len(out):], string(filepath.Separator)) {
+		name, err := sp.entry(out, name)
+		if err != nil {
+			return "", err
+		}
+		out = filepath.Join(out, name)
+	}
+	return out, nil
+}
+
+// entry returns the name in dir that name reaches. An exact match wins, as on a
+// volume that tells case apart it is the only one. Past that the path exists but
+// isn't listed, so the volume is folding it, by case and by Unicode form.
+//
+// A directory that can be entered but not listed keeps the name as given. Nothing
+// here can do better, and refusing would break every path through such a folder.
+func (sp speller) entry(dir, name string) (string, error) {
+	names, ok := sp[dir]
+	if !ok {
+		var err error
+		names, err = listNames(dir)
+		if err != nil && !errors.Is(err, fs.ErrPermission) {
+			return "", err
+		}
+		sp[dir] = names
+	}
+	if _, ok := slices.BinarySearch(names, name); ok {
+		return name, nil
+	}
+	for _, n := range names {
+		if sameName(n, name) {
+			return n, nil
+		}
+	}
+	return name, nil
+}
+
+// sameName reports whether a volume that folds names could take a and b for one.
+func sameName(a, b string) bool {
+	return strings.EqualFold(norm.NFC.String(a), norm.NFC.String(b))
+}
+
+func listNames(dir string) ([]string, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // contains reports whether path is folder or below it. Both must be canonical.

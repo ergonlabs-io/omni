@@ -236,5 +236,9 @@ func grantText(g event.FolderGrant) string {
 	if g.Access == event.AccessRW {
 		access = "read-write"
 	}
+	// The paths themselves stay out: a repo wrote them, and this is a user turn.
+	if n := len(g.ReadOnly); n > 0 {
+		return fmt.Sprintf("Folder access changed: %s is now %s, except read-only paths inside it: %d.", g.Path, access, n)
+	}
 	return fmt.Sprintf("Folder access changed: %s is now %s.", g.Path, access)
 }

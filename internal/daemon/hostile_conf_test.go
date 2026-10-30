@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
 // unrelatedCreateBudget is what a hostile repo may cost a session somewhere else.
@@ -105,4 +107,37 @@ func TestTrustHostileConfTooDeepRules(t *testing.T) {
 func TestTrustHostileConfDeepRules(t *testing.T) {
 	deep := strings.Repeat("a/", 31)
 	testHostileConf(t, func(i int) string { return fmt.Sprintf("%s%d", deep, i) })
+}
+
+// Through the API, the same folder is read-only whichever way a session came to it.
+func TestTrustGrantedFolderKeepsItsReadOnlyRules(t *testing.T) {
+	home := testHome(t)
+	work, other := folder(t), folder(t)
+	secrets := mkdirs(t, filepath.Join(other, "secrets"))
+	writeRule(t, other, "secrets")
+	start(t, home)
+	c := dialT(t, home, "c")
+	ctx := context.Background()
+
+	var direct api.SessionResult
+	if err := c.Call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: "d", Path: other}, &direct); err != nil {
+		t.Fatal(err)
+	}
+	var s api.SessionResult
+	if err := c.Call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: "s", Path: work}, &s); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(ctx, "session.grantFolder", api.GrantFolderParams{SessionID: s.Session.ID, ClientMsgID: "g", Path: other, Access: event.AccessRW}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var got api.SessionResult
+	if err := c.Call(ctx, "session.get", api.SessionRef{SessionID: s.Session.ID}, &got); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(secrets, "key")
+	da, _ := project.Access(direct.Session.Folders, key)
+	ga, _ := project.Access(got.Session.Folders, key)
+	if da != event.AccessRO || ga != event.AccessRO {
+		t.Errorf("started there %q, granted %q, in %v", da, ga, got.Session.Folders)
+	}
 }

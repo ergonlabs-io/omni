@@ -285,6 +285,54 @@ func TestBroadFoldersAreNotCreatedSilently(t *testing.T) {
 	}
 }
 
+func TestAboveHomeIsTooBroad(t *testing.T) {
+	root := tempDir(t)
+	s := newStore(t)
+	s.home = mkdir(t, filepath.Join(root, "Users", "me"))
+	for dir := filepath.Dir(s.home); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := s.ResolveOrCreate(dir); !errors.Is(err, ErrTooBroad) {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	if p, err := s.ResolveOrCreate(mkdir(t, filepath.Join(root, "Users", "other"))); err != nil || len(p.Folders) != 1 {
+		t.Errorf("a home's neighbour: %+v, %v", p, err)
+	}
+}
+
+func TestHomeIsTooBroadInAnySpelling(t *testing.T) {
+	root := tempDir(t)
+	volumeFoldsCase(t, root)
+	s := newStore(t)
+	s.home = mkdir(t, filepath.Join(root, "Users", "me"))
+	if p, err := s.ResolveOrCreate(filepath.Join(root, "users", "ME")); !errors.Is(err, ErrTooBroad) {
+		t.Errorf("home in another spelling: %+v, %v", p, err)
+	}
+	s.home = filepath.Join(root, "USERS", "Me")
+	if p, err := s.ResolveOrCreate(filepath.Join(root, "Users", "me")); !errors.Is(err, ErrTooBroad) {
+		t.Errorf("$HOME in another spelling: %+v, %v", p, err)
+	}
+}
+
+func TestOneFolderIsInOneProject(t *testing.T) {
+	root := tempDir(t)
+	volumeFoldsCase(t, root)
+	s := newStore(t)
+	dir := mkdir(t, filepath.Join(root, "Foo"))
+	p, err := s.Create("", "one", []event.Folder{rw(dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create("", "two", []event.Folder{ro(strings.ToUpper(dir))}); !errors.Is(err, ErrFolderTaken) {
+		t.Errorf("Create in another spelling: %v", err)
+	}
+	if _, err := s.Create("", "one again", []event.Folder{rw(dir), ro(filepath.Join(root, "FOO"))}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("listed twice: %v", err)
+	}
+	if got, ok, err := s.Resolve(filepath.Join(root, "foo", "sub")); err != nil || !ok || got.ID != p.ID {
+		t.Errorf("Resolve in another spelling: %+v, %v, %v", got, ok, err)
+	}
+}
+
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
