@@ -1,0 +1,1 @@
+{"model":"fixture-model","max_tokens":256,"stream":true,"metadata":{"user_id":"fixture-session-a"},"tools":[{"name":"read_file","description":"Read a file.","input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}],"messages":[{"role":"user","content":"What does greeting.txt say?"}]}

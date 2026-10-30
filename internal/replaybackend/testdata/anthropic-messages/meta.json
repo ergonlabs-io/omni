@@ -1,0 +1,13 @@
+{
+  "agent": "synthetic",
+  "omni_version": "fixture",
+  "redacted": true,
+  "start_time": "2026-01-01T00:00:00Z",
+  "exchanges": 2,
+  "summary": {
+    "input_tokens_total": 64,
+    "output_tokens_total": 24,
+    "cache_creation_input_tokens_total": 0,
+    "cache_read_input_tokens_total": 0
+  }
+}
