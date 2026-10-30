@@ -7,10 +7,12 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -395,5 +397,233 @@ func TestChainsAreCutAndStayExact(t *testing.T) {
 	r := NewRequestReader(dir)
 	for ref, want := range refs {
 		wantBody(t, r, ref, want)
+	}
+}
+
+func recordedRequests(t *testing.T) (*Requests, string, *syncRecorder) {
+	t.Helper()
+	s, dir := requestsFor(t)
+	rec := &syncRecorder{}
+	s.sync = rec.sync
+	return s, dir, rec
+}
+
+func fsynced(t *testing.T, rec *syncRecorder) []string {
+	t.Helper()
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	var names []string
+	for _, c := range rec.calls {
+		names = append(names, filepath.Base(c.path))
+	}
+	return names
+}
+
+func TestSyncCoversTheRecordAndTheEntriesLeadingToIt(t *testing.T) {
+	s, dir, rec := recordedRequests(t)
+	first := put(t, s, "main", []byte("one"))
+	if err := s.Sync(first); err != nil {
+		t.Fatal(err)
+	}
+	session := filepath.Base(dir)
+	want := []string{"main.delta", requestsDir, session}
+	if got := fsynced(t, rec); !slices.Equal(got, want) {
+		t.Fatalf("fsyncs = %v, want %v", got, want)
+	}
+
+	// Already durable, then a record that needs only its own file fsynced.
+	if err := s.Sync(first); err != nil {
+		t.Fatal(err)
+	}
+	if got := fsynced(t, rec); len(got) != len(want) {
+		t.Fatalf("fsyncs = %v, want no more", got)
+	}
+	if err := s.Sync(put(t, s, "main", []byte("two"))); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, "main.delta")
+	if got := fsynced(t, rec); !slices.Equal(got, want) {
+		t.Fatalf("fsyncs = %v, want %v", got, want)
+	}
+}
+
+func TestSyncOfTheNewestRecordCoversTheOlderOnes(t *testing.T) {
+	s, _, rec := recordedRequests(t)
+	older := put(t, s, "main", []byte("one"))
+	newest := put(t, s, "main", []byte("two"))
+	if err := s.Sync(newest); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(fsynced(t, rec))
+	if err := s.Sync(older); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(fsynced(t, rec)); got != asked {
+		t.Errorf("%d more fsyncs", got-asked)
+	}
+}
+
+// A power loss keeps what the last fsync covered, whatever the writes did.
+func TestPowerLossKeepsSyncedRecords(t *testing.T) {
+	s, dir, rec := recordedRequests(t)
+	snapshot := []byte(strings.Repeat("conversation ", 100))
+	delta := append(bytes.Clone(snapshot), " and a turn"...)
+	put(t, s, "main", snapshot)
+	synced := put(t, s, "main", delta)
+	if err := s.Sync(synced); err != nil {
+		t.Fatal(err)
+	}
+	size := rec.calls[0].size
+	unsynced := put(t, s, "main", append(bytes.Clone(delta), " and another"...))
+
+	if err := os.Truncate(filepath.Join(dir, requestsDir, "main"+requestSuffix), size); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRequestReader(dir)
+	wantBody(t, r, synced, delta)
+	if _, err := r.Get(unsynced); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Get(%s) = %v, want ErrCorrupt", unsynced, err)
+	}
+}
+
+func TestSyncOutlivesTheChain(t *testing.T) {
+	s, _, rec := recordedRequests(t)
+	evicted := put(t, s, "main", []byte("body"))
+	for i := range maxOpenChains {
+		put(t, s, event.ThreadID(fmt.Sprintf("t%d", i)), []byte("x"))
+	}
+	if _, open := s.chains["main"]; open {
+		t.Fatal("main was not pushed out")
+	}
+	if err := s.Sync(evicted); err != nil {
+		t.Fatal(err)
+	}
+
+	closing := put(t, s, "t0", []byte("y"))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(closing); err != nil {
+		t.Fatal(err)
+	}
+	got := fsynced(t, rec)
+	if !slices.Contains(got, "main.delta") || !slices.Contains(got, "t0.delta") {
+		t.Errorf("fsyncs = %v", got)
+	}
+}
+
+// A retried fsync can report success for data that never landed, so a thread
+// that failed once stays failed, and the disk isn't asked again.
+func TestFailedSyncSticksToTheThread(t *testing.T) {
+	s, _, rec := recordedRequests(t)
+	failure := errors.New("disk on fire")
+	rec.setFail(failure)
+	ref := put(t, s, "main", []byte("one"))
+	if err := s.Sync(ref); !errors.Is(err, failure) {
+		t.Fatalf("Sync = %v", err)
+	}
+	rec.setFail(nil)
+	asked := len(fsynced(t, rec))
+
+	if err := s.Sync(ref); !errors.Is(err, failure) {
+		t.Errorf("retry = %v, want the first failure", err)
+	}
+	if err := s.Sync(put(t, s, "main", []byte("two"))); !errors.Is(err, failure) {
+		t.Errorf("later record = %v, want the first failure", err)
+	}
+	if got := len(fsynced(t, rec)); got != asked {
+		t.Errorf("%d fsyncs after the failure", got-asked)
+	}
+	if err := s.Sync(put(t, s, "other", []byte("three"))); err != nil {
+		t.Errorf("another thread: %v", err)
+	}
+}
+
+func TestFailedDirectorySyncIsAFailure(t *testing.T) {
+	s, _ := requestsFor(t)
+	failure := errors.New("no")
+	s.sync = func(f *os.File) error {
+		if filepath.Base(f.Name()) == requestsDir {
+			return failure
+		}
+		return nil
+	}
+	if err := s.Sync(put(t, s, "main", []byte("x"))); !errors.Is(err, failure) {
+		t.Errorf("Sync = %v", err)
+	}
+}
+
+func TestSyncRefusesABadRef(t *testing.T) {
+	s, _ := requestsFor(t)
+	if err := s.Sync("../meta.json#1"); err == nil {
+		t.Error("Sync of a bad ref succeeded")
+	}
+}
+
+// PutRequest runs on the proxy's path, so it can't wait for a disk that has
+// stalled in an fsync, on its own thread or any other.
+func TestPutRequestNeverWaitsForAnFsync(t *testing.T) {
+	s, _ := requestsFor(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	s.sync = func(*os.File) error {
+		once.Do(func() { close(entered) })
+		<-release
+		return nil
+	}
+	ref := put(t, s, "main", []byte("one"))
+	synced := make(chan error, 1)
+	go func() { synced <- s.Sync(ref) }()
+	<-entered
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		put(t, s, "main", []byte("two"))
+		// Enough threads to push main out while its fsync is in flight.
+		for i := range maxOpenChains + 1 {
+			put(t, s, event.ThreadID(fmt.Sprintf("t%d", i)), []byte("x"))
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("PutRequest blocked on an fsync")
+	}
+	close(release)
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentSyncAndPut(t *testing.T) {
+	s, dir := requestsFor(t)
+	s.sync = func(*os.File) error { return nil }
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// More threads than stay open, so eviction runs under the fsyncs.
+			for j := range 50 {
+				thread := event.ThreadID(fmt.Sprintf("t%d", (i*50+j)%(maxOpenChains+8)))
+				ref, err := s.PutRequest(thread, []byte("body"))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err := s.Sync(ref); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, requestsDir)); err != nil {
+		t.Fatal(err)
 	}
 }

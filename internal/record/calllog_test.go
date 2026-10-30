@@ -225,7 +225,7 @@ func TestStuckLogDoesNotBlockTheHotPath(t *testing.T) {
 	r := newTestRecorder(t)
 	r.calls.close()
 	stuck := &fakeLog{gate: make(chan struct{})}
-	r.calls = newCallLog(stuck, fakeLease{})
+	r.calls = newCallLog(stuck, fakeLease{}, r.requests.Sync)
 
 	finished := make(chan struct{})
 	go func() {
@@ -254,7 +254,7 @@ func TestFailingLogIsLeftAlone(t *testing.T) {
 	r := newTestRecorder(t)
 	r.calls.close()
 	broken := &fakeLog{err: errors.New("disk full")}
-	r.calls = newCallLog(broken, fakeLease{})
+	r.calls = newCallLog(broken, fakeLease{}, r.requests.Sync)
 	for range 10 {
 		r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
 	}
@@ -266,6 +266,183 @@ func TestFailingLogIsLeftAlone(t *testing.T) {
 	}
 	if got := len(readEvents(t, r.Dir())); got != 10 {
 		t.Errorf("index has %d lines, want every exchange", got)
+	}
+}
+
+// useRealLog gives r a fresh callLog on its own session log, syncing with sync.
+func useRealLog(t *testing.T, r *Recorder, sync func(event.BlobRef) error) {
+	t.Helper()
+	r.calls.close()
+	store := sessionlog.NewStore(filepath.Dir(r.Dir()))
+	id := event.SessionID(filepath.Base(r.Dir()))
+	lease, err := store.Acquire(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := store.Open(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.calls = newCallLog(log, lease, sync)
+}
+
+// segmentBytes is what the session log has written, fsynced or not.
+func segmentBytes(t *testing.T, r *Recorder) int {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(r.Dir(), "log", "*.seg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += len(data)
+	}
+	return total
+}
+
+// A power loss during a body's fsync can't leave an item naming it, because the
+// item hasn't been written at all. This holds the writer in that gap and looks at
+// what's on disk, so a wrong order fails every run, however the timing falls.
+func TestItemIsNotWrittenUntilItsBodyIsDurable(t *testing.T) {
+	r := newTestRecorder(t)
+	inFsync, release := make(chan event.BlobRef), make(chan struct{})
+	useRealLog(t, r, func(ref event.BlobRef) error {
+		inFsync <- ref
+		<-release
+		return r.requests.Sync(ref)
+	})
+
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+	if ref := <-inFsync; ref != ex.call.BodyRef {
+		t.Fatalf("synced %q, want %q", ref, ex.call.BodyRef)
+	}
+	if got := segmentBytes(t, r); got != 0 {
+		t.Fatalf("log holds %d bytes before the body is durable", got)
+	}
+
+	close(release)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range latestCalls(t, readItems(t, r)) {
+		if call.BodyRef != ex.call.BodyRef || len(call.Flags) != 0 {
+			t.Errorf("call = %+v", call)
+		}
+	}
+}
+
+// A failed fsync costs the guarantee, which the item then says, and nothing else.
+// Both entries carry the flag, because the latest one wins.
+func TestFailedFsyncFlagsTheCall(t *testing.T) {
+	r := newTestRecorder(t)
+	useRealLog(t, r, func(event.BlobRef) error { return errors.New("disk on fire") })
+
+	body := []byte(`{"model":"m"}`)
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, body)
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{}), `{}`)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := readItems(t, r)
+	if len(entries) != 2 {
+		t.Fatalf("got %d entries, want both of the call's", len(entries))
+	}
+	for _, e := range entries {
+		if flags := e.Item.Body.(event.ModelCall).Flags; !slices.Contains(flags, ledger.FlagBodyNotDurable) {
+			t.Errorf("seq %d flags = %v", e.Seq, flags)
+		}
+	}
+	if got, err := sessionlog.NewRequestReader(r.Dir()).Get(ex.call.BodyRef); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("Get = %q, %v", got, err)
+	}
+	if got := len(readEvents(t, r.Dir())); got != 2 {
+		t.Errorf("index has %d lines", got)
+	}
+}
+
+// Calls that queue up behind an fsync share the next one: the newest of each thread
+// is synced first, which leaves nothing to do for the older ones.
+func TestQueuedCallsShareAnFsync(t *testing.T) {
+	r := newTestRecorder(t)
+	var refs []event.BlobRef
+	inFsync, release := make(chan struct{}), make(chan struct{})
+	first := true
+	useRealLog(t, r, func(ref event.BlobRef) error {
+		refs = append(refs, ref)
+		if first {
+			first = false
+			close(inFsync)
+			<-release
+		}
+		return r.requests.Sync(ref)
+	})
+
+	body := []byte(`{"model":"m"}`)
+	r.Begin("POST", "/v1/messages", http.Header{}, body)
+	<-inFsync
+	var newest event.BlobRef
+	for range 3 {
+		newest = r.Begin("POST", "/v1/messages", http.Header{}, body).call.BodyRef
+	}
+	close(release)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 4 || refs[1] != newest {
+		t.Errorf("synced %v, want the newest of the batch first", refs)
+	}
+	if got := len(latestCalls(t, readItems(t, r))); got != 4 {
+		t.Errorf("log has %d calls", got)
+	}
+}
+
+// An fsync stuck on a dead disk costs the proxy nothing, as a stuck log doesn't.
+func TestStuckFsyncDoesNotBlockTheHotPath(t *testing.T) {
+	r := newTestRecorder(t)
+	release := make(chan struct{})
+	useRealLog(t, r, func(event.BlobRef) error {
+		<-release
+		return nil
+	})
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for range callQueue * 4 {
+			r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Begin blocked on a stuck fsync")
+	}
+	close(release)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only what an item refers to is worth waiting for.
+func TestOnlyItemsWaitForAnFsync(t *testing.T) {
+	r := newTestRecorder(t)
+	var synced atomic.Int64
+	useRealLog(t, r, func(event.BlobRef) error {
+		synced.Add(1)
+		return nil
+	})
+	r.Begin("POST", "/v1/messages/count_tokens", http.Header{}, []byte(`{"messages":[]}`))
+	r.Begin("POST", "/v1/messages", http.Header{}, nil)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := synced.Load(); got != 0 {
+		t.Errorf("%d fsyncs", got)
 	}
 }
 

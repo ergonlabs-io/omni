@@ -141,12 +141,11 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		return nil, fmt.Errorf("record: creating session base directory: %w", err)
 	}
 
-	dir, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName)
+	dir, requests, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName)
 	if err != nil {
 		return nil, fmt.Errorf("record: creating session directory: %w", err)
 	}
-	r.dir, r.calls = dir, calls
-	r.requests = sessionlog.OpenRequests(r.dir)
+	r.dir, r.requests, r.calls = dir, requests, calls
 
 	// The index is opened once and appended to for the life of the session.
 	// Failing to open it is fail-open like every other write path here: the

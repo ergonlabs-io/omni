@@ -248,7 +248,8 @@ type ModelCall struct {
 	ResponseRef BlobRef `json:"responseRef,omitempty"`
 	Status      int     `json:"status,omitempty"`
 	// Flags say why the call's record can't be taken at face value. They are the
-	// ledger's: "dropped_frames" means response bytes were lost.
+	// ledger's: "dropped_frames" means response bytes were lost, and
+	// "body_not_durable" that BodyRef may not have survived a power loss.
 	Flags []string `json:"flags,omitempty"`
 
 	// PrefixParts and ProjectionVersion say what PrefixHash was made from, so a

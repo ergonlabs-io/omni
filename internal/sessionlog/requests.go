@@ -62,16 +62,24 @@ var requestCRC = crc32.MakeTable(crc32.Castagnoli)
 type Requests struct {
 	dir string
 
-	mu     sync.Mutex
-	chains map[string]*requestChain
-	clock  uint64
-	closed bool
+	sync func(*os.File) error
+
+	mu      sync.Mutex
+	chains  map[string]*requestChain
+	durable map[string]*chainDurability
+	clock   uint64
+	closed  bool
 }
 
 // OpenRequests returns the request store of the session in sessionDir. Nothing
 // is created until the first request.
 func OpenRequests(sessionDir string) *Requests {
-	return &Requests{dir: filepath.Join(sessionDir, requestsDir), chains: map[string]*requestChain{}}
+	return &Requests{
+		dir:     filepath.Join(sessionDir, requestsDir),
+		sync:    (*os.File).Sync,
+		chains:  map[string]*requestChain{},
+		durable: map[string]*chainDurability{},
+	}
 }
 
 // PutRequest stores body in thread's chain and returns a reference to it. The
@@ -94,6 +102,76 @@ func (s *Requests) PutRequest(thread event.ThreadID, body []byte) (event.BlobRef
 		c.mu.Unlock()
 		return ref, err
 	}
+}
+
+// chainDurability is how much of a thread's file is known to be on disk. It
+// outlives the chain, which eviction can close at any time, and has its own lock
+// because PutRequest must never wait for an fsync.
+type chainDurability struct {
+	mu    sync.Mutex
+	n     uint64 // last record fsynced
+	named bool   // the file's directory entry is durable too
+	err   error
+}
+
+// Sync makes the record ref names durable, and with it every record it is built
+// on, which are earlier in the same file. An item that refers to a record must
+// not reach the log before this returns. It can wait as long as the disk does,
+// so it belongs on a background goroutine, where it holds up nothing in
+// PutRequest. It still works after Close.
+//
+// It fsyncs through a handle of its own, since the chain's can be closed under
+// it. A failure sticks to the thread: retrying an fsync can report success
+// without the data having landed, so nothing later in that file can be vouched
+// for.
+func (s *Requests) Sync(ref event.BlobRef) error {
+	name, n, err := parseRequestRef(ref)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	d := s.durable[name]
+	if d == nil {
+		d = &chainDurability{}
+		s.durable[name] = d
+	}
+	s.mu.Unlock()
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err != nil {
+		return d.err
+	}
+	if n <= d.n {
+		return nil
+	}
+	if err := s.syncChain(name, d.named); err != nil {
+		d.err = fmt.Errorf("sessionlog: %s: %w", ref, err)
+		return d.err
+	}
+	d.n, d.named = n, true
+	return nil
+}
+
+// syncChain fsyncs a thread's file and, unless named, the directory entries that
+// lead to it. The session's directory is already durable, but requests/ may be
+// as new as the file is. Whether the file is new isn't checked: one reopened
+// after a crash can have an entry that never landed either.
+func (s *Requests) syncChain(name string, named bool) error {
+	f, err := os.OpenFile(filepath.Join(s.dir, name+requestSuffix), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(s.sync(f), f.Close()); err != nil {
+		return err
+	}
+	if named {
+		return nil
+	}
+	if err := syncDir(s.dir, s.sync); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(s.dir), s.sync)
 }
 
 // Close closes every chain. A later PutRequest gets ErrClosed.

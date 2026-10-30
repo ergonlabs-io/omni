@@ -22,6 +22,11 @@ const callQueue = 256
 // close. Closing runs on the way out of the agent, so a hung disk can't hold it.
 const callTimeout = 5 * time.Second
 
+// syncEvery is the least time between fsyncs of request bodies. An fsync makes
+// writes to its file wait, and those writes are on the proxy's path, so calls that
+// arrive close together share one. It is the session log's own batching interval.
+const syncEvery = 100 * time.Millisecond
+
 // modelPeek is how much of a request is read for its model while the request is
 // in flight. Agents send the key first, and a body without it isn't worth walking
 // now: the item gets the model that answered when the response ends.
@@ -32,7 +37,7 @@ const modelPeek = 4 << 10
 //
 // Losing the log must not lose the recording: if the log can't be created the
 // directory is made without one, and calls is nil.
-func createSession(baseDir, name, agent string) (dir string, calls *callLog, err error) {
+func createSession(baseDir, name, agent string) (dir string, requests *sessionlog.Requests, calls *callLog, err error) {
 	ctx := context.Background()
 	store := sessionlog.NewStore(baseDir)
 	meta := event.SessionMeta{Kind: event.SessionKind("wrapped:" + agent)}
@@ -49,18 +54,26 @@ func createSession(baseDir, name, agent string) (dir string, calls *callLog, err
 			warnf("record: failed creating session log, model calls will not be logged: %v", err)
 			break
 		}
-		return filepath.Join(baseDir, string(meta.ID)), newCallLog(log, lease), nil
+		dir = filepath.Join(baseDir, string(meta.ID))
+		requests = sessionlog.OpenRequests(dir)
+		return dir, requests, newCallLog(log, lease, requests.Sync), nil
 	}
 	dir, err = makeSessionDir(baseDir, name)
-	return dir, nil, err
+	return dir, sessionlog.OpenRequests(dir), nil, err
 }
 
 // callLog appends model_call items to the session log on its own goroutine, so
-// that nothing on the proxy's path ever waits for the log.
+// that nothing on the proxy's path ever waits for the log. That goroutine is also
+// where request bodies are made durable, because an item must never be durable
+// before the body it names: sync returns first, and only then is the item written.
 type callLog struct {
-	ch   chan loggedCall
-	done chan struct{}
-	warn sync.Once
+	ch      chan loggedCall
+	closing chan struct{}
+	done    chan struct{}
+	warn    sync.Once
+
+	sync     func(event.BlobRef) error
+	warnSync sync.Once
 }
 
 // loggedCall is one item on its way to the log. request is set for an item whose
@@ -71,8 +84,13 @@ type loggedCall struct {
 	request []byte
 }
 
-func newCallLog(log sessionlog.Log, lease sessionlog.Lease) *callLog {
-	c := &callLog{ch: make(chan loggedCall, callQueue), done: make(chan struct{})}
+func newCallLog(log sessionlog.Log, lease sessionlog.Lease, sync func(event.BlobRef) error) *callLog {
+	c := &callLog{
+		ch:      make(chan loggedCall, callQueue),
+		closing: make(chan struct{}),
+		done:    make(chan struct{}),
+		sync:    sync,
+	}
 	go c.run(log, lease)
 	return c
 }
@@ -81,24 +99,71 @@ func (c *callLog) run(log sessionlog.Log, lease sessionlog.Lease) {
 	defer close(c.done)
 	ctx := context.Background()
 	failed := false
+	var synced time.Time
+	var batch []loggedCall
 	for lc := range c.ch {
 		if failed {
 			continue // keep draining, so a sender is never the one who notices
 		}
-		if lc.request != nil {
-			lc.call.Model = ledger.RequestedModel(lc.request[:min(len(lc.request), modelPeek)])
+		batch = c.collect(append(batch[:0], lc), synced)
+		c.syncBodies(batch)
+		synced = time.Now()
+		for _, lc := range batch {
+			if lc.request != nil {
+				lc.call.Model = ledger.RequestedModel(lc.request[:min(len(lc.request), modelPeek)])
+			}
+			item := event.Item{ID: event.ItemID(fmt.Sprintf("call-%d", lc.n)), Body: lc.call}
+			if _, err := log.Append(ctx, lease.Epoch(), item); err != nil {
+				warnf("record: session log failed, later model calls will not be logged: %v", err)
+				failed = true
+				break
+			}
 		}
-		item := event.Item{ID: event.ItemID(fmt.Sprintf("call-%d", lc.n)), Body: lc.call}
-		if _, err := log.Append(ctx, lease.Epoch(), item); err != nil {
-			warnf("record: session log failed, later model calls will not be logged: %v", err)
-			failed = true
-		}
+		clear(batch) // it holds request bodies
 	}
 	if err := log.Close(); err != nil {
 		warnf("record: closing session log: %v", err)
 	}
 	if err := lease.Release(); err != nil {
 		warnf("record: releasing session log: %v", err)
+	}
+}
+
+// collect waits until syncEvery has passed since the last fsync, then adds
+// whatever has queued up. A lone call goes straight through.
+func (c *callLog) collect(batch []loggedCall, synced time.Time) []loggedCall {
+	select {
+	case <-time.After(time.Until(synced.Add(syncEvery))):
+	case <-c.closing:
+	}
+	for {
+		select {
+		case lc, ok := <-c.ch:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, lc)
+		default:
+			return batch
+		}
+	}
+}
+
+// syncBodies makes every body the batch names durable, newest first: an fsync
+// covers all of a thread's earlier records, so the rest cost nothing. A body that
+// can't be flags its call, on every entry, because the latest entry wins.
+func (c *callLog) syncBodies(batch []loggedCall) {
+	for i := len(batch) - 1; i >= 0; i-- {
+		call := &batch[i].call
+		if call.BodyRef == "" {
+			continue
+		}
+		if err := c.sync(call.BodyRef); err != nil {
+			c.warnSync.Do(func() {
+				warnf("record: request bodies may not survive a power loss: %v", err)
+			})
+			call.Flags = append(call.Flags[:len(call.Flags):len(call.Flags)], ledger.FlagBodyNotDurable)
+		}
 	}
 }
 
@@ -118,6 +183,7 @@ func (c *callLog) close() {
 	if c == nil {
 		return
 	}
+	close(c.closing)
 	close(c.ch)
 	select {
 	case <-c.done:
