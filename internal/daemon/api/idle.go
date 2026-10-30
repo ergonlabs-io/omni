@@ -1,0 +1,226 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+var _ sessionWriter = (*idle)(nil)
+
+// idle is a session this daemon has the lock on and hasn't written. Taking the
+// lease moves the epoch and opening the log repairs its tail, and neither is any
+// business of someone reading, so both wait for the first thing that writes. Until
+// then the files can't change, because nothing else can have the session, and what
+// they hold is served from them directly.
+type idle struct {
+	id    event.SessionID
+	store sessionlog.Store
+	hold  sessionlog.Hold
+	meta  event.SessionMeta
+	fold  *fold
+
+	mu    sync.Mutex
+	lease sessionlog.Lease
+	w     *writer       // set by the first write, and then everything goes to it
+	woke  chan struct{} // closed when w is set
+}
+
+func newIdle(ctx context.Context, store sessionlog.Store, id event.SessionID, hold sessionlog.Hold) (*idle, error) {
+	meta, err := store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := store.Peek(ctx, id, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := foldOf(entries)
+	f.running = false // as for a writer not being driven: whatever ran it has died
+	return &idle{id: id, store: store, hold: hold, meta: meta, fold: f, woke: make(chan struct{})}, nil
+}
+
+// writer takes up the lease and opens the log, once. If the log won't open the
+// lease is kept and the next write tries again, so that subscribers stay on.
+func (i *idle) writer(ctx context.Context) (*writer, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.w != nil {
+		return i.w, nil
+	}
+	if i.lease == nil {
+		lease, err := i.hold.Lease()
+		if err != nil {
+			return nil, err
+		}
+		i.lease = lease
+	}
+	log, err := i.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, err := newWriter(ctx, i.id, log, i.lease)
+	if err != nil {
+		_ = log.Close()
+		return nil, err
+	}
+	i.w = w
+	close(i.woke)
+	return w, nil
+}
+
+// open waits out the moment after a lease moves, when the last holder has yet to
+// close its log.
+func (i *idle) open(ctx context.Context) (log sessionlog.Log, err error) {
+	for range lockRetries {
+		log, err = i.store.Open(ctx, i.id)
+		if !errors.Is(err, sessionlog.ErrLocked) {
+			return log, err
+		}
+		time.Sleep(lockRetryWait)
+	}
+	return nil, err
+}
+
+func (i *idle) once(ctx context.Context, item event.Item, g guard) (uint64, error) {
+	w, err := i.writer(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return w.once(ctx, item, g)
+}
+
+func (i *idle) Submit(ctx context.Context, clientKey string, item event.Item) (uint64, error) {
+	w, err := i.writer(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return w.Submit(ctx, clientKey, item)
+}
+
+func (i *idle) SetTaint(ctx context.Context, t event.Taint) error {
+	w, err := i.writer(ctx)
+	if err != nil {
+		return err
+	}
+	return w.SetTaint(ctx, t)
+}
+
+func (i *idle) Subscribe(ctx context.Context, from uint64) (sessionlog.Subscription, error) {
+	_, sub, _, err := i.snapshot(ctx, &from)
+	return sub, err
+}
+
+// snapshot is writer.snapshot from the files: the entries there now, then whatever
+// the first write starts.
+func (i *idle) snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.Subscription, uint64, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.w != nil {
+		return i.w.snapshot(ctx, from)
+	}
+	view := i.fold.view()
+	next := view.lastSeq + 1
+	start := next
+	if from != nil {
+		start = *from
+	}
+	if start > next {
+		return nil, nil, 0, sessionlog.ErrBeyondHead
+	}
+	backlog, err := i.store.Peek(ctx, i.id, start)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	sub := &replay{entries: make(chan event.Entry)}
+	go sub.run(ctx, i, backlog, next)
+	return view, sub, start, nil
+}
+
+func (i *idle) view() *fold {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.w != nil {
+		return i.w.view()
+	}
+	return i.fold.view()
+}
+
+func (i *idle) epoch() uint64 {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.w != nil {
+		return i.w.epoch()
+	}
+	return i.meta.Epoch
+}
+
+func (i *idle) close() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	switch {
+	case i.w != nil:
+		i.w.close()
+	case i.lease != nil:
+		_ = i.lease.Release()
+	default:
+		_ = i.hold.Release()
+	}
+}
+
+// replay is a subscription to an idle session: the backlog, then the log once
+// there is a writer to follow.
+type replay struct {
+	entries chan event.Entry
+	err     error // set before entries closes
+}
+
+func (r *replay) Entries() <-chan event.Entry { return r.entries }
+func (r *replay) Err() error                  { return r.err }
+
+func (r *replay) run(ctx context.Context, i *idle, backlog []event.Entry, next uint64) {
+	defer close(r.entries)
+	for _, e := range backlog {
+		select {
+		case r.entries <- e:
+		case <-ctx.Done():
+			r.err = ctx.Err()
+			return
+		}
+	}
+	select {
+	case <-i.woke:
+	case <-ctx.Done():
+		r.err = ctx.Err()
+		return
+	}
+	tail, err := i.w.Subscribe(ctx, next)
+	if err != nil {
+		r.err = err
+		return
+	}
+	for e := range tail.Entries() {
+		select {
+		case r.entries <- e:
+		case <-ctx.Done():
+			r.err = ctx.Err()
+			return
+		}
+	}
+	r.err = tail.Err()
+}
+
+// localWriter returns the writer of a session only this daemon can write.
+func localWriter(ctx context.Context, w sessionWriter) (*writer, error) {
+	switch w := w.(type) {
+	case *writer:
+		return w, nil
+	case *idle:
+		return w.writer(ctx)
+	}
+	return nil, sessionlog.ErrLeaseHeld
+}

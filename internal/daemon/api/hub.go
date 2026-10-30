@@ -43,7 +43,9 @@ type live struct {
 // hub holds the leases of sessions in use. A session is held only while something
 // needs it, a subscription or a call in progress, because holding its lease keeps
 // out anything else that would write it: a daemon that collected them would slowly
-// lock its user out of their own sessions.
+// lock its user out of their own sessions. Holding one writes nothing until
+// something needs to write (see idle), so that a session only looked at is left
+// exactly as it was.
 //
 // A session a launch process writes is the exception. It costs that process nothing
 // to have this daemon on the line, so the hub keeps a use of its own for as long
@@ -73,8 +75,8 @@ func newHub(store sessionlog.Store, writers string, logf func(string, ...any)) *
 	}
 }
 
-// use returns the session held open, taking its lease if nobody here has it, or
-// getting on the line to whoever does. Every use ends in a done. It fails with
+// use returns the session held open, taking the lock on its lease if nobody here
+// has it, or getting on the line to whoever does. Every use ends in a done. It fails with
 // sessionlog.ErrLeaseHeld if another process has the session and can't be reached.
 func (h *hub) use(ctx context.Context, id event.SessionID) (*live, error) {
 	// Waiting out a deadline tells a client nothing the sweep doesn't already know.
@@ -139,11 +141,12 @@ func (h *hub) finishOpen(l *live) (*live, error) {
 	return l, nil
 }
 
-// open takes the lease, or, if a launch process has it, connects to that process.
+// open takes the lock on the lease, or, if a launch process has it, connects to
+// that process.
 // The lease decides, not the socket: holding it proves any socket is a dead
 // process's, and one that is held can't be taken by accident.
 func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, error) {
-	lease, err := h.store.Acquire(ctx, id)
+	hold, err := h.store.Hold(ctx, id)
 	if errors.Is(err, sessionlog.ErrLeaseHeld) && h.registered(id) {
 		return h.dial(ctx, id)
 	}
@@ -151,22 +154,11 @@ func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, erro
 		return nil, err
 	}
 	h.forget(id)
-	for range lockRetries {
-		var log sessionlog.Log
-		log, err = h.store.Open(ctx, id)
-		if err == nil {
-			w, err := newWriter(ctx, id, log, lease)
-			if err != nil {
-				return nil, errors.Join(err, log.Close(), lease.Release())
-			}
-			return w, nil
-		}
-		if !errors.Is(err, sessionlog.ErrLocked) {
-			break
-		}
-		time.Sleep(lockRetryWait)
+	w, err := newIdle(ctx, h.store, id, hold)
+	if err != nil {
+		return nil, errors.Join(err, hold.Release())
 	}
-	return nil, errors.Join(err, lease.Release())
+	return w, nil
 }
 
 // adopt takes a session that was just created, with its log and lease.

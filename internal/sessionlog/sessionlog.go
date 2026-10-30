@@ -37,6 +37,8 @@ var (
 	ErrLocked = errors.New("sessionlog: session open elsewhere")
 	// ErrLeaseHeld is returned when another holder has the session's lease.
 	ErrLeaseHeld = errors.New("sessionlog: lease held elsewhere")
+	// errHoldEnded is a Hold used after it was released or taken up.
+	errHoldEnded = errors.New("sessionlog: hold ended")
 	// ErrNoHolder is returned when nothing has the session's lease.
 	ErrNoHolder = errors.New("sessionlog: lease not held")
 	// ErrStaleEpoch matches every StaleEpochError, for callers that don't need
@@ -98,11 +100,25 @@ type Store interface {
 	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
 	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)
+	// Hold keeps out every other holder, like Acquire, without moving the epoch or
+	// writing anything. It is for someone who may only ever read.
+	Hold(ctx context.Context, id event.SessionID) (Hold, error)
 	// Holder returns the process that has the lease now, or ErrNoHolder if nothing
 	// does. A zero Holder means the lease is held by something that didn't say,
 	// such as an older build, or that has only just taken it.
 	Holder(ctx context.Context, id event.SessionID) (event.Holder, error)
 	List(ctx context.Context, f event.SessionFilter) ([]event.SessionMeta, error)
+}
+
+// Hold is a lease not yet taken up: nobody else can have the session, and its
+// files are as the last holder left them.
+type Hold interface {
+	// Lease takes up the hold at a new, higher epoch. Once that works the Hold is
+	// spent, and only the Lease ends the lock.
+	Lease() (Lease, error)
+	// Release lets go, leaving the epoch where it was. It does nothing after a Lease
+	// or another Release.
+	Release() error
 }
 
 // Lease is the right to write to a session's log. At most one exists per

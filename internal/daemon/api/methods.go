@@ -423,9 +423,9 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	}
 	defer c.s.hub.done(l)
 	// A fork is native, so nothing but this daemon writes it.
-	w, ok := l.w.(*writer)
-	if !ok {
-		return ForkResult{}, sessionlog.ErrLeaseHeld
+	w, err := localWriter(c.ctx, l.w)
+	if err != nil {
+		return ForkResult{}, err
 	}
 
 	done := itemIDFor(key)

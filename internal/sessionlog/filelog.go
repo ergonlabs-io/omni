@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ type options struct {
 	flushEvery   time.Duration
 	sync         func(*os.File) error
 	now          func() time.Time
+	warn         func(format string, args ...any)
 }
 
 func defaultOptions() options {
@@ -33,6 +35,7 @@ func defaultOptions() options {
 		flushEvery:   defaultFlushEvery,
 		sync:         (*os.File).Sync,
 		now:          time.Now,
+		warn:         log.Printf,
 	}
 }
 

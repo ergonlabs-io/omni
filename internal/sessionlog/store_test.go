@@ -1,10 +1,16 @@
 package sessionlog
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -143,6 +149,281 @@ func TestListSkipsOldRecordings(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].ID != "ses_1" {
 		t.Errorf("List = %+v", got)
+	}
+}
+
+// oldRecording makes a directory a recorder left before the session log.
+func oldRecording(t *testing.T, s *fileStore, name, meta string) string {
+	t.Helper()
+	dir := filepath.Join(s.root, name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, metaFile), []byte(meta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestAnOldRecordingIsNobodysSession(t *testing.T) {
+	s, _ := newStore(t)
+	const id event.SessionID = "2026-08-30T08-17-02-claude"
+	const orig = `{"agent":"claude","redacted":true,"start_time":"2026-08-30T08:17:02Z","exchanges":3,"summary":{"input_tokens_total":12}}`
+	dir := oldRecording(t, s, string(id), orig)
+
+	_, getErr := s.Get(ctx, id)
+	_, peekErr := s.Peek(ctx, id, 0)
+	_, openErr := s.Open(ctx, id)
+	_, holdErr := s.Hold(ctx, id)
+	_, acquireErr := s.Acquire(ctx, id)
+	_, holderErr := s.Holder(ctx, id)
+	for name, err := range map[string]error{"Get": getErr, "Peek": peekErr, "Open": openErr, "Hold": holdErr, "Acquire": acquireErr, "Holder": holderErr} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, _, err := s.Create(ctx, event.SessionMeta{ID: id}); !errors.Is(err, ErrExists) {
+		t.Errorf("Create: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, metaFile)); string(got) != orig {
+		t.Errorf("meta.json = %s", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("the recording gained files: %v", entries)
+	}
+}
+
+func TestListSkipsATornMetaAndSaysSoOnce(t *testing.T) {
+	var warnings []string
+	s, _ := newStore(t, func(o *options) {
+		o.warn = func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
+	})
+	create(t, s, "ses_1")
+	const torn event.SessionID = "2026-08-30T08-17-02-claude"
+	oldRecording(t, s, string(torn), `{"agent":"claude","start_ti`)
+	oldRecording(t, s, "2026-08-31T08-17-02-claude", `{"id":["not","a","string"]}`)
+
+	for range 3 {
+		got, err := s.List(ctx, event.SessionFilter{})
+		if err != nil {
+			t.Fatalf("one torn file hid every session: %v", err)
+		}
+		if len(got) != 1 || got[0].ID != "ses_1" {
+			t.Errorf("List = %+v", got)
+		}
+	}
+	if len(warnings) != 2 || !strings.Contains(warnings[0], string(torn)) {
+		t.Errorf("warnings = %q", warnings)
+	}
+	if _, err := s.Get(ctx, torn); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get: %v", err)
+	}
+	if _, _, err := s.Create(ctx, event.SessionMeta{ID: torn}); !errors.Is(err, ErrExists) {
+		t.Errorf("Create took over a directory it can't read: %v", err)
+	}
+}
+
+func TestAnEpochBumpKeepsWhatItDoesNotKnow(t *testing.T) {
+	s, _ := newStore(t)
+	l, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native", Name: "n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	dir := filepath.Join(s.root, "ses_1")
+
+	// As a newer build would leave it, with a number a float64 would round.
+	var fields map[string]json.RawMessage
+	data, err := os.ReadFile(filepath.Join(dir, metaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["future"] = json.RawMessage(`{"nested":[1,2,{"x":null}],"big":12345678901234567890}`)
+	if data, err = json.Marshal(fields); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, metaFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := func() map[string]json.RawMessage {
+		t.Helper()
+		var m map[string]json.RawMessage
+		data, err := os.ReadFile(filepath.Join(dir, metaFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	check := func(when string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, raw()["future"]); err != nil {
+			t.Fatal(err)
+		}
+		if buf.String() != `{"nested":[1,2,{"x":null}],"big":12345678901234567890}` {
+			t.Errorf("%s: future = %s", when, buf.String())
+		}
+	}
+
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	check("after Release")
+	if _, ok := raw()["holder"]; ok {
+		t.Error("Release left a holder")
+	}
+
+	next, err := s.Acquire(ctx, "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Release()
+	check("after Acquire")
+	meta, err := readMeta(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Epoch != next.Epoch() || meta.Name != "n" || meta.Kind != "native" || meta.CreatedAtMs == 0 {
+		t.Errorf("meta = %+v", meta)
+	}
+	if meta.Holder == nil || *meta.Holder != self() || meta.Holder.Start == 0 {
+		t.Errorf("holder = %+v, want %+v", meta.Holder, self())
+	}
+	if holder, err := s.Holder(ctx, "ses_1"); err != nil || holder != self() {
+		t.Errorf("Holder = %+v, %v", holder, err)
+	}
+}
+
+// tree is every file under dir with its bytes and time.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	state := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		state[path] = info.ModTime().String() + "\n" + string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func TestReadingASessionWritesNothing(t *testing.T) {
+	s, _ := newStore(t)
+	l, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append(ctx, lease.Epoch(), event.Item{ID: "a", Body: event.Notice{Level: "info", Code: "c", Text: "t"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(l.Close(), lease.Release()); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.root, "ses_1")
+	f, err := os.OpenFile(filepath.Join(dir, "log", "000001.seg"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"seq":2,"it`); err != nil { // a torn tail, which only Open repairs
+		t.Fatal(err)
+	}
+	f.Close()
+	before := tree(t, dir)
+
+	if _, err := s.Get(ctx, "ses_1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.List(ctx, event.SessionFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Peek(ctx, "ses_1", 0); err != nil || len(got) != 1 {
+		t.Fatalf("Peek = %v, %v", got, err)
+	}
+	if _, err := s.Holder(ctx, "ses_1"); !errors.Is(err, ErrNoHolder) {
+		t.Fatalf("Holder: %v", err)
+	}
+	hold, err := s.Hold(ctx, "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Acquire(ctx, "ses_1"); !errors.Is(err, ErrLeaseHeld) {
+		t.Errorf("Acquire past a hold: %v", err)
+	}
+	if err := hold.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if after := tree(t, dir); !maps.Equal(before, after) {
+		t.Errorf("a read changed the session:\n%v\n%v", before, after)
+	}
+	if err := hold.Release(); err != nil {
+		t.Errorf("second Release: %v", err)
+	}
+	if _, err := hold.Lease(); err == nil {
+		t.Error("a released hold became a lease")
+	}
+}
+
+func TestAHoldBecomesTheLease(t *testing.T) {
+	s, _ := newStore(t)
+	create(t, s, "ses_0")
+	l, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	lease.Release()
+	was := lease.Epoch() + 1 // Release retired it
+
+	hold, err := s.Hold(ctx, "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := hold.Lease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Epoch() != was+1 {
+		t.Errorf("epoch %d, want %d", next.Epoch(), was+1)
+	}
+	if err := hold.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Acquire(ctx, "ses_1"); !errors.Is(err, ErrLeaseHeld) {
+		t.Errorf("releasing a spent hold dropped the lease: %v", err)
+	}
+	if _, err := hold.Lease(); err == nil {
+		t.Error("a spent hold made a second lease")
+	}
+	if err := next.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.Acquire(ctx, "ses_1"); err != nil {
+		t.Errorf("Acquire after the lease ended: %v", err)
+	} else {
+		again.Release()
 	}
 }
 

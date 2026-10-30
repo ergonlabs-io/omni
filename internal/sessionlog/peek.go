@@ -22,11 +22,7 @@ func (s *fileStore) Get(ctx context.Context, id event.SessionID) (event.SessionM
 	if err != nil {
 		return event.SessionMeta{}, err
 	}
-	meta, err := readMeta(dir)
-	if err == nil && meta.ID != id {
-		return event.SessionMeta{}, fmt.Errorf("%w: %s", ErrNotFound, id) // a recording from before the session log
-	}
-	return meta, err
+	return ownSession(dir)
 }
 
 // Peek returns the entries a session's files hold now, oldest first, without

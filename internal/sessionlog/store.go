@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -20,6 +21,9 @@ const (
 	firstEpoch = 1
 )
 
+// errBadMeta is a meta.json that doesn't parse.
+var errBadMeta = errors.New("sessionlog: unreadable meta.json")
+
 var _ Store = (*fileStore)(nil)
 
 // NewStore returns a Store keeping one directory per session under root.
@@ -27,9 +31,19 @@ func NewStore(root string) Store {
 	return &fileStore{root: root, opts: defaultOptions()}
 }
 
+// NewStoreWarningTo is NewStore for a process with a log of its own, which gets
+// what the store would otherwise print.
+func NewStoreWarningTo(root string, warn func(format string, args ...any)) Store {
+	opts := defaultOptions()
+	opts.warn = warn
+	return &fileStore{root: root, opts: opts}
+}
+
 type fileStore struct {
 	root string
 	opts options
+
+	warned sync.Map // directories List has already warned about
 }
 
 // Dir is the directory a session's files live in, under a store's root. Anything
@@ -123,7 +137,7 @@ func (s *fileStore) Open(ctx context.Context, id event.SessionID) (Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := readMeta(dir); err != nil {
+	if _, err := ownSession(dir); err != nil {
 		return nil, err
 	}
 	return openLog(filepath.Join(dir, "log"), id, s.opts)
@@ -132,6 +146,20 @@ func (s *fileStore) Open(ctx context.Context, id event.SessionID) (Log, error) {
 // Acquire takes the session's lease at the next epoch. The bump is durable
 // before it returns, so no restart can hand out an epoch twice.
 func (s *fileStore) Acquire(ctx context.Context, id event.SessionID) (Lease, error) {
+	hold, err := s.Hold(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := hold.Lease()
+	if err != nil {
+		return nil, errors.Join(err, hold.Release())
+	}
+	return lease, nil
+}
+
+// Hold takes the lease's lock and writes nothing, so looking at a session leaves
+// it exactly as it was.
+func (s *fileStore) Hold(ctx context.Context, id event.SessionID) (Hold, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -141,21 +169,14 @@ func (s *fileStore) Acquire(ctx context.Context, id event.SessionID) (Lease, err
 	}
 	// Checked before locking too: taking the lock on a half-made session could
 	// make the Create that is finishing it fail.
-	if _, err := readMeta(dir); err != nil {
+	if _, err := ownSession(dir); err != nil {
 		return nil, err
 	}
-
 	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
 	if err != nil {
 		return nil, err
 	}
-	holder := self()
-	epoch, err := s.bumpEpoch(dir, &holder)
-	if err != nil {
-		syscall.Close(fd)
-		return nil, err
-	}
-	return &fileLease{store: s, dir: dir, epoch: epoch, fd: fd}, nil
+	return &fileHold{store: s, dir: dir, fd: fd}, nil
 }
 
 // Holder returns the process holding the session's lease. To find out it takes
@@ -169,7 +190,7 @@ func (s *fileStore) Holder(ctx context.Context, id event.SessionID) (event.Holde
 	if err != nil {
 		return event.Holder{}, err
 	}
-	if _, err := readMeta(dir); err != nil {
+	if _, err := ownSession(dir); err != nil {
 		return event.Holder{}, err
 	}
 	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
@@ -181,8 +202,9 @@ func (s *fileStore) Holder(ctx context.Context, id event.SessionID) (event.Holde
 		return event.Holder{}, err
 	}
 	// Read after the lock is known to be held. A holder that has only just got it
-	// may not have bumped yet, and then this names its predecessor, which is why a
-	// caller about to act on the answer checks IsRunning too.
+	// may not have bumped yet, and one with a Hold may never, and then this names
+	// its predecessor, which is why a caller about to act on the answer checks
+	// IsRunning too.
 	meta, err := readMeta(dir)
 	if err != nil {
 		return event.Holder{}, err
@@ -211,15 +233,16 @@ func (s *fileStore) List(ctx context.Context, f event.SessionFilter) ([]event.Se
 		if !d.IsDir() {
 			continue
 		}
-		meta, err := readMeta(filepath.Join(s.root, d.Name()))
+		meta, err := ownSession(filepath.Join(s.root, d.Name()))
+		if errors.Is(err, errBadMeta) {
+			s.warnOnce(d.Name(), err)
+			continue
+		}
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, err
-		}
-		if meta.ID != event.SessionID(d.Name()) {
-			continue // a recording from before the session log: same file, not ours
 		}
 		if (f.ProjectID == "" || f.ProjectID == meta.ProjectID) && (f.Kind == "" || f.Kind == meta.Kind) {
 			sessions = append(sessions, meta)
@@ -237,19 +260,52 @@ func (s *fileStore) List(ctx context.Context, f event.SessionFilter) ([]event.Se
 	return sessions, nil
 }
 
+// warnOnce reports a directory List is leaving out. Clients list often, so it
+// says so once for each.
+func (s *fileStore) warnOnce(name string, err error) {
+	if _, seen := s.warned.LoadOrStore(name, true); !seen {
+		s.opts.warn("sessionlog: skipping %s: %v", name, err)
+	}
+}
+
+// ownSession returns the meta of the session in dir. The directory is a session's
+// only if its meta.json names that directory. A recording from before the session
+// log shares the root and has a meta.json of its own, which holds its only summary,
+// and one that won't parse is no session anyone can use. Nothing may touch either,
+// so to everything but List's warning they are ErrNotFound.
+func ownSession(dir string) (event.SessionMeta, error) {
+	meta, err := readMeta(dir)
+	if errors.Is(err, errBadMeta) {
+		return event.SessionMeta{}, fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	if err != nil {
+		return event.SessionMeta{}, err
+	}
+	if string(meta.ID) != filepath.Base(dir) {
+		return event.SessionMeta{}, fmt.Errorf("%w: %s", ErrNotFound, filepath.Base(dir))
+	}
+	return meta, nil
+}
+
 func readMeta(dir string) (event.SessionMeta, error) {
+	meta, _, err := loadMeta(dir)
+	return meta, err
+}
+
+// loadMeta returns meta.json parsed and as written.
+func loadMeta(dir string) (event.SessionMeta, []byte, error) {
 	var meta event.SessionMeta
 	data, err := os.ReadFile(filepath.Join(dir, metaFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return meta, fmt.Errorf("%w: %s", ErrNotFound, filepath.Base(dir))
+		return meta, nil, fmt.Errorf("%w: %s", ErrNotFound, filepath.Base(dir))
 	}
 	if err != nil {
-		return meta, err
+		return meta, nil, err
 	}
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return meta, fmt.Errorf("sessionlog: %s: %w", filepath.Join(dir, metaFile), err)
+		return meta, nil, fmt.Errorf("%w: %s: %v", errBadMeta, filepath.Join(dir, metaFile), err)
 	}
-	return meta, nil
+	return meta, data, nil
 }
 
 // writeMeta replaces meta.json in one step, so a crash leaves the old epoch or
@@ -257,7 +313,7 @@ func readMeta(dir string) (event.SessionMeta, error) {
 // is what stops two updates from overwriting each other, across processes too.
 // Nothing outside the lease may write this file, however small the change: it
 // would put back an epoch the next holder had already moved past.
-func (s *fileStore) writeMeta(dir string, meta event.SessionMeta) error {
+func (s *fileStore) writeMeta(dir string, meta any) error {
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err

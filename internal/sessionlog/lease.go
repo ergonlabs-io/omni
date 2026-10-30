@@ -1,6 +1,7 @@
 package sessionlog
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"sync"
@@ -9,7 +10,45 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-var _ Lease = (*fileLease)(nil)
+var (
+	_ Lease = (*fileLease)(nil)
+	_ Hold  = (*fileHold)(nil)
+)
+
+// fileHold is the lease's flock with nothing written yet.
+type fileHold struct {
+	store *fileStore
+	dir   string
+	fd    int
+
+	mu   sync.Mutex
+	done bool // the lock has gone, to a Lease or to Release
+}
+
+func (h *fileHold) Lease() (Lease, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done {
+		return nil, errHoldEnded
+	}
+	holder := self()
+	epoch, err := h.store.bumpEpoch(h.dir, &holder)
+	if err != nil {
+		return nil, err
+	}
+	h.done = true
+	return &fileLease{store: h.store, dir: h.dir, epoch: epoch, fd: h.fd}, nil
+}
+
+func (h *fileHold) Release() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done {
+		return nil
+	}
+	h.done = true
+	return syscall.Close(h.fd)
+}
 
 // fileLease is a flock on the session's lease file, kept apart from the log's
 // own lock so that a lease can be held with no log open. The log's lock is what
@@ -44,18 +83,32 @@ func (l *fileLease) Release() error {
 
 // bumpEpoch moves the session to its next epoch and names who has it, nil for
 // nobody, in one write, so a holder can't be read against the wrong epoch. The
-// caller holds the lease, and this is the only update meta.json gets.
+// caller holds the lease, and this is the only update meta.json gets. It patches
+// the file rather than rewriting it from SessionMeta, because what's there may
+// have been written by a newer build, with fields this one has never heard of.
 func (s *fileStore) bumpEpoch(dir string, holder *event.Holder) (uint64, error) {
-	meta, err := readMeta(dir)
+	meta, data, err := loadMeta(dir)
 	if err != nil {
 		return 0, err
 	}
-	meta.Epoch++
-	meta.Holder = holder
-	if err := s.writeMeta(dir, meta); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
 		return 0, err
 	}
-	return meta.Epoch, nil
+	epoch := meta.Epoch + 1
+	if fields["epoch"], err = json.Marshal(epoch); err != nil {
+		return 0, err
+	}
+	delete(fields, "holder")
+	if holder != nil {
+		if fields["holder"], err = json.Marshal(holder); err != nil {
+			return 0, err
+		}
+	}
+	if err := s.writeMeta(dir, fields); err != nil {
+		return 0, err
+	}
+	return epoch, nil
 }
 
 // checkEpoch refuses any epoch but the session's current one. That includes a

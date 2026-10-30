@@ -129,7 +129,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	srv = api.New(api.Config{
-		Sessions: sessionlog.NewStore(filepath.Join(home, "sessions")),
+		Sessions: sessionlog.NewStoreWarningTo(filepath.Join(home, "sessions"), logger.Printf),
 		Projects: projects,
 		Writers:  p.Writers,
 		Version:  Version,

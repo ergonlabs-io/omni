@@ -7,7 +7,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -534,6 +537,221 @@ func TestListSkipsWhatAnOlderBuildLeft(t *testing.T) {
 	refused(t, c, "session.get", SessionRef{SessionID: "old-recording"}, CodeNotFound)
 }
 
+// oldRecording leaves a directory the way the recorder did before the session log.
+func oldRecording(t *testing.T, h *harness, name string) (dir, meta string) {
+	t.Helper()
+	dir = filepath.Join(h.home, "sessions", name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	meta = `{"agent":"claude","agent_version":"2.1","start_time":"2026-01-02T03:04:05Z","exchanges":1,"summary":{"input_tokens_total":7}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(meta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "exchanges.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir, meta
+}
+
+// dirState is every file under dir with its bytes, which is what "left alone"
+// means. A lock file is empty and taking one doesn't show.
+func dirState(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	state := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		state[path] = info.ModTime().String() + "\n" + string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func TestEveryCallRefusesAnOldRecordingAndLeavesIt(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	h.session(c, "s") // makes the sessions directory
+	const id event.SessionID = "2026-01-02T03-04-05-claude"
+	dir, meta := oldRecording(t, h, string(id))
+	before := dirState(t, dir)
+
+	refused(t, c, "session.get", SessionRef{SessionID: id}, CodeNotFound)
+	refused(t, c, "session.subscribe", SubscribeParams{SessionID: id}, CodeNotFound)
+	refused(t, c, "session.submit", SubmitParams{SessionID: id, ClientMsgID: "m", Input: Input{Content: textParts("x")}}, CodeNotFound)
+	refused(t, c, "session.resume", ResumeParams{SessionID: id, ClientMsgID: "m"}, CodeNotFound)
+	refused(t, c, "session.interrupt", InterruptParams{SessionID: id, ClientMsgID: "m"}, CodeNotFound)
+	refused(t, c, "session.grantFolder", GrantFolderParams{SessionID: id, ClientMsgID: "m", Path: "/tmp", Access: event.AccessRO}, CodeNotFound)
+
+	if got, _ := os.ReadFile(filepath.Join(dir, "meta.json")); string(got) != meta {
+		t.Fatalf("the recording's meta.json was rewritten:\n%s", got)
+	}
+	if after := dirState(t, dir); !maps.Equal(before, after) {
+		t.Errorf("the recording changed: %v", after)
+	}
+}
+
+func TestAMetaNamingAnotherSessionTakesNoWrites(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	h.session(c, "s")
+	dir := filepath.Join(h.home, "sessions", "rec1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const meta = `{"id":"other","note":"written by an older build"}`
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(meta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, c, "session.get", SessionRef{SessionID: "rec1"}, CodeNotFound)
+	refused(t, c, "session.submit", SubmitParams{SessionID: "rec1", ClientMsgID: "m", Input: Input{Content: textParts("x")}}, CodeNotFound)
+	if got, _ := os.ReadFile(filepath.Join(dir, "meta.json")); string(got) != meta {
+		t.Fatalf("meta.json was rewritten:\n%s", got)
+	}
+}
+
+func TestOneTornRecordingLeavesTheListWhole(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	s := h.session(c, "s")
+	dir, _ := oldRecording(t, h, "2026-08-30T08-17-02-claude")
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"agent":"claude","start_ti`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{})
+	if len(got.Sessions) != 1 || got.Sessions[0].ID != s.ID {
+		t.Errorf("sessions = %+v", got.Sessions)
+	}
+	refused(t, c, "session.get", SessionRef{SessionID: "2026-08-30T08-17-02-claude"}, CodeNotFound)
+}
+
+// waitIdle returns once nothing has the session open.
+func waitIdle(t *testing.T, h *harness, id event.SessionID) {
+	t.Helper()
+	deadline := time.Now().Add(testTimeout)
+	for {
+		hold, err := h.store.Hold(context.Background(), id)
+		if err == nil {
+			if err := hold.Release(); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if !errors.Is(err, sessionlog.ErrLeaseHeld) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A last line a crash left half written. Opening the log would cut it.
+func tearTail(t *testing.T, h *harness, id event.SessionID) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(h.home, "sessions", string(id), "log", "000001.seg"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(`{"seq":9,"it`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLookingAtASessionLeavesItAsItWas(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m1", "hello")
+	waitIdle(t, h, s.ID)
+	tearTail(t, h, s.ID)
+
+	dir := filepath.Join(h.home, "sessions", string(s.ID))
+	before := dirState(t, dir)
+
+	zero := uint64(0)
+	r := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero})
+	for want := uint64(1); want <= s.LastSeq+1; want++ {
+		if e := nextEntry(t, c); e.Seq != want {
+			t.Fatalf("got %d, want %d", e.Seq, want)
+		}
+	}
+	rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID})
+	rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{})
+	rpc[Empty](t, c, "session.unsubscribe", UnsubscribeParams{SubscriptionID: r.SubscriptionID})
+	waitIdle(t, h, s.ID)
+
+	after := dirState(t, dir)
+	if !maps.Equal(before, after) {
+		for path, state := range after {
+			if before[path] != state {
+				t.Errorf("%s changed", path)
+			}
+		}
+	}
+}
+
+func TestASubscriberFollowsAnIdleSessionIntoItsFirstWrite(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	s := h.session(c, "s")
+	head := say(t, c, s.ID, "m1", "hello")
+	waitIdle(t, h, s.ID)
+	epoch := func() uint64 {
+		meta, err := h.store.Get(context.Background(), s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return meta.Epoch
+	}
+	was := epoch()
+
+	from := head
+	rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &from})
+	if e := nextEntry(t, c); e.Seq != head {
+		t.Fatalf("replayed %d, want %d", e.Seq, head)
+	}
+	if epoch() != was {
+		t.Errorf("subscribing moved the epoch from %d to %d", was, epoch())
+	}
+
+	seq := say(t, h.client("other"), s.ID, "m2", "again")
+	if seq != head+1 {
+		t.Fatalf("seq %d after %d", seq, head)
+	}
+	if e := nextEntry(t, c); e.Seq != seq {
+		t.Fatalf("tailed %d, want %d", e.Seq, seq)
+	}
+	if epoch() <= was {
+		t.Errorf("a write didn't move the epoch from %d", was)
+	}
+}
+
+// Nothing here is running a session that stopped inside a turn, whichever way the
+// daemon came to have it open.
+func TestAnIdleSessionIsNotRunning(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	s := h.session(c, "s")
+	waitIdle(t, h, s.ID)
+	h.seed(s.ID, event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "turn started"})
+	r := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID})
+	if r.Session.State != StateIdle {
+		t.Errorf("state = %s", r.Session.State)
+	}
+}
+
 func TestListDoesNotDisturbASessionAnotherProcessIsWriting(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -913,7 +1131,11 @@ func TestLogFailureEndsTheSubscriptionTheSameWay(t *testing.T) {
 	r := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID})
 	l := h.srv.hub.held(s.ID)
 	defer h.srv.hub.done(l)
-	if err := l.w.(*writer).log.Close(); err != nil {
+	w, err := localWriter(context.Background(), l.w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.log.Close(); err != nil {
 		t.Fatal(err)
 	}
 	n := nextNote(t, c)

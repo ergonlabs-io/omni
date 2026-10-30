@@ -208,12 +208,16 @@ func (s *Server) nativeWriter(ctx context.Context, l *live) (event.SessionMeta, 
 	if s.cfg.Native == nil {
 		return event.SessionMeta{}, nil
 	}
-	w, ok := l.w.(*writer)
-	if !ok {
+	if _, ok := l.w.(*remote); ok {
 		return event.SessionMeta{}, nil
 	}
 	meta, err := s.cfg.Sessions.Get(ctx, l.id)
 	if err != nil || meta.Kind != nativeKind {
+		return event.SessionMeta{}, nil
+	}
+	w, err := localWriter(ctx, l.w)
+	if err != nil {
+		s.logf("session %s: %v", l.id, err)
 		return event.SessionMeta{}, nil
 	}
 	return meta, w
