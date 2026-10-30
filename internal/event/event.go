@@ -1,0 +1,85 @@
+// Package event defines the types that cross package boundaries: the log
+// entry envelope, the items a session records, and the Sink everything
+// reports through.
+//
+// It imports nothing else from omni, so any package at any layer can depend
+// on it. A test at the module root keeps it that way.
+package event
+
+// The IDs are distinct string types so a session ID cannot be passed where a
+// turn ID is expected. They are opaque: nothing parses them.
+type (
+	SessionID  string
+	TurnID     string
+	ItemID     string
+	ThreadID   string
+	ToolCallID string
+	ApprovalID string
+	TaskID     string
+)
+
+// BlobRef names stored content by digest, e.g. "sha256:ab12…".
+type BlobRef string
+
+// Entry is the envelope around every durable record. Seq is the only cursor:
+// it is per session, gapless and increasing. Items are never changed in
+// place, so an update is a new Entry with the same Item.ID and a higher Seq,
+// and the latest wins.
+type Entry struct {
+	Seq         uint64    `json:"seq"`
+	SessionID   SessionID `json:"sessionId"`
+	Epoch       uint64    `json:"epoch"` // writer lease
+	TurnID      TurnID    `json:"turnId,omitempty"`
+	EmittedAtMs int64     `json:"emittedAtMs"`
+	Item        Item      `json:"item"`
+}
+
+// SessionKind says who runs a session: "native", "wrapped:claude" or
+// "wrapped:codex". Like every enum here it is open, so readers must tolerate
+// values they don't know.
+type SessionKind string
+
+// SessionMeta is what a session is, as opposed to what has happened in it.
+// State, taint and the last seq are absent on purpose: they derive from the
+// log.
+type SessionMeta struct {
+	ID          SessionID   `json:"id"`
+	Kind        SessionKind `json:"kind"`
+	Epoch       uint64      `json:"epoch"`
+	Parent      *ParentRef  `json:"parent,omitempty"`
+	Project     string      `json:"project,omitempty"`
+	Name        string      `json:"name,omitempty"`
+	Address     string      `json:"address,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	CreatedAtMs int64       `json:"createdAtMs"`
+}
+
+// ParentRef links a nested session to the tool call that started it.
+type ParentRef struct {
+	Session    SessionID  `json:"session"`
+	ToolCallID ToolCallID `json:"toolCallId"`
+}
+
+// SessionFilter narrows a session listing. A zero field matches everything.
+type SessionFilter struct {
+	Project string
+	Kind    SessionKind
+}
+
+// Delta is an ephemeral preview of an item still being produced, such as
+// streaming assistant text. It has no seq, is never stored, and may be
+// dropped or merged under load: the final item carries the full content.
+type Delta struct {
+	SessionID SessionID `json:"sessionId"`
+	ItemID    ItemID    `json:"itemId"`
+	Field     string    `json:"field"`
+	Text      string    `json:"text"`
+}
+
+// Sink receives events. Implementations must not block the caller's hot path.
+type Sink interface {
+	// Emit reports a durable item.
+	Emit(item Item)
+	// EmitDelta reports an ephemeral delta, which may be dropped.
+	EmitDelta(d Delta)
+}

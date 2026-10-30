@@ -1,0 +1,230 @@
+package event
+
+import "encoding/json"
+
+// Part is one block of message content.
+type Part struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+// UserMessage is input to a session. Source is "human", "parent", "peer" or
+// "system".
+type UserMessage struct {
+	Content []Part `json:"content"`
+	Source  string `json:"source"`
+}
+
+// AssistantMessage is model output. Phase is "commentary" or "final_answer".
+type AssistantMessage struct {
+	Content []Part `json:"content"`
+	Phase   string `json:"phase,omitempty"`
+}
+
+// Reasoning is the provider's summary of its reasoning, when it gives one.
+type Reasoning struct {
+	Summary string `json:"summary"`
+}
+
+// ToolCall records a tool call by a native or wrapped agent. ToolKind, Title
+// and Locations let a client render any tool without switching on its name.
+type ToolCall struct {
+	ToolCallID    ToolCallID      `json:"toolCallId"`
+	Tool          string          `json:"tool"`     // raw tool name
+	ToolKind      string          `json:"toolKind"` // read edit delete move search execute think fetch other
+	Title         string          `json:"title"`
+	Locations     []Location      `json:"locations,omitempty"`
+	Status        string          `json:"status"` // pending in_progress completed failed cancelled
+	RawInput      json.RawMessage `json:"rawInput,omitempty"`
+	RawOutput     json.RawMessage `json:"rawOutput,omitempty"`
+	StartedAtMs   int64           `json:"startedAtMs,omitempty"`
+	CompletedAtMs *int64          `json:"completedAtMs,omitempty"`
+}
+
+// Location is a place in the workspace that a tool call touches.
+type Location struct {
+	Path string `json:"path"`
+	Line int    `json:"line,omitempty"`
+}
+
+// Diff is the set of file changes made by a tool call.
+type Diff struct {
+	ToolCallID ToolCallID   `json:"toolCallId"`
+	Changes    []FileChange `json:"changes"`
+}
+
+// FileChange is one file's part of a Diff. Change is "add", "delete",
+// "modify", "move", "copy" or "binary".
+type FileChange struct {
+	Path    string `json:"path"`
+	Change  string `json:"change"`
+	OldHash string `json:"oldHash,omitempty"`
+	NewHash string `json:"newHash,omitempty"`
+	Patch   string `json:"patch,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Removed int    `json:"removed,omitempty"`
+}
+
+// Todo is the session's whole todo list, replaced each time.
+type Todo struct {
+	Steps []TodoStep `json:"steps"`
+}
+
+// TodoStep is one line of a Todo.
+type TodoStep struct {
+	Text   string `json:"text"`
+	Status string `json:"status"`
+	TaskID TaskID `json:"taskId,omitempty"`
+}
+
+// ApprovalRequest asks a client to decide on something the session wants to
+// do. ApprovalID is separate from ToolCallID because not every subject is a
+// tool call.
+type ApprovalRequest struct {
+	ApprovalID  ApprovalID `json:"approvalId"`
+	ToolCallID  ToolCallID `json:"toolCallId,omitempty"`
+	TaskID      TaskID     `json:"taskId,omitempty"`
+	Subject     Subject    `json:"subject"`
+	Title       string     `json:"title"`
+	Reason      string     `json:"reason,omitempty"`
+	Options     []string   `json:"options"`
+	ExpiresAtMs *int64     `json:"expiresAtMs,omitempty"`
+}
+
+// Subject is what an approval is about. Type is open: "tool", "message" and
+// "ask" exist today, and an "ask" carries a ResponseSchema.
+type Subject struct {
+	Type           string          `json:"type"`
+	Tool           string          `json:"tool,omitempty"`
+	Command        string          `json:"command,omitempty"`
+	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
+}
+
+// ApprovalDecision answers an ApprovalRequest.
+type ApprovalDecision struct {
+	ApprovalID  ApprovalID `json:"approvalId"`
+	Decision    string     `json:"decision"`
+	By          string     `json:"by"`
+	IsAutomatic bool       `json:"isAutomatic"`
+}
+
+// PeerMessage is a message from another agent. Authority is issued by the
+// daemon, never claimed by the peer.
+type PeerMessage struct {
+	From      string          `json:"from"`
+	Type      string          `json:"type"`
+	Body      json.RawMessage `json:"body"`
+	Authority string          `json:"authority"`
+}
+
+// Task is a state change of a background task. The task's own kind is
+// taskKind on the wire, because "kind" is the item's.
+type Task struct {
+	TaskID    TaskID    `json:"taskId"`
+	TaskKind  string    `json:"taskKind"`
+	State     string    `json:"state"`
+	SessionID SessionID `json:"sessionId,omitempty"`
+}
+
+// ChildSession links to a nested session.
+type ChildSession struct {
+	SessionID  SessionID  `json:"sessionId"`
+	ToolCallID ToolCallID `json:"toolCallId"`
+	State      string     `json:"state"`
+}
+
+// Result is a child session's final result.
+type Result struct {
+	Summary   string   `json:"summary"`
+	Artifacts []string `json:"artifacts,omitempty"`
+	Status    string   `json:"status"`
+}
+
+// ModelCall records one model request. Bodies are stored by reference, never
+// inline.
+type ModelCall struct {
+	Model      string   `json:"model"`
+	PrefixHash string   `json:"prefixHash,omitempty"`
+	ThreadID   ThreadID `json:"threadId"`
+	ThreadKind string   `json:"threadKind"` // main subagent side
+	BodyRef    BlobRef  `json:"bodyRef"`
+}
+
+// Usage reports tokens and cost. Throughout, a missing field means unknown,
+// which is different from zero: a subscription session has tokens and no
+// Cost.
+type Usage struct {
+	Scope   string        `json:"scope"`
+	Models  []ModelUsage  `json:"models,omitempty"`
+	Context *ContextUsage `json:"context,omitempty"`
+	Cost    *Cost         `json:"cost,omitempty"`
+}
+
+// ModelUsage is one model's share of a Usage.
+type ModelUsage struct {
+	Provider         string `json:"provider"`
+	Model            string `json:"model"`
+	InputTokens      *int64 `json:"inputTokens,omitempty"`
+	OutputTokens     *int64 `json:"outputTokens,omitempty"`
+	CacheReadTokens  *int64 `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens *int64 `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens  *int64 `json:"reasoningTokens,omitempty"`
+}
+
+// ContextUsage is how full the model's context window is.
+type ContextUsage struct {
+	Used int64 `json:"used"`
+	Size int64 `json:"size"`
+}
+
+// Cost is what a Usage cost. Basis says how the amount was worked out.
+type Cost struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+	Basis    string  `json:"basis"`
+}
+
+// Compaction replaces a span of the log in the model's context. The originals
+// stay in the log.
+type Compaction struct {
+	Summarises SeqRange `json:"summarises"`
+	Summary    string   `json:"summary"`
+}
+
+// SeqRange is an inclusive span of log entries.
+type SeqRange struct {
+	From uint64 `json:"from"`
+	To   uint64 `json:"to"`
+}
+
+// Taint marks a session as having taken in untrusted content.
+type Taint struct {
+	Reason string `json:"reason"`
+	Source string `json:"source"`
+}
+
+// Notice is something a client should show, e.g. a tripped breaker or
+// detected drift.
+type Notice struct {
+	Level string `json:"level"`
+	Code  string `json:"code"`
+	Text  string `json:"text"`
+}
+
+func (UserMessage) ItemKind() Kind      { return KindUserMessage }
+func (AssistantMessage) ItemKind() Kind { return KindAssistantMessage }
+func (Reasoning) ItemKind() Kind        { return KindReasoning }
+func (ToolCall) ItemKind() Kind         { return KindToolCall }
+func (Diff) ItemKind() Kind             { return KindDiff }
+func (Todo) ItemKind() Kind             { return KindTodo }
+func (ApprovalRequest) ItemKind() Kind  { return KindApprovalRequest }
+func (ApprovalDecision) ItemKind() Kind { return KindApprovalDecision }
+func (PeerMessage) ItemKind() Kind      { return KindPeerMessage }
+func (Task) ItemKind() Kind             { return KindTask }
+func (ChildSession) ItemKind() Kind     { return KindChildSession }
+func (Result) ItemKind() Kind           { return KindResult }
+func (ModelCall) ItemKind() Kind        { return KindModelCall }
+func (Usage) ItemKind() Kind            { return KindUsage }
+func (Compaction) ItemKind() Kind       { return KindCompaction }
+func (Taint) ItemKind() Kind            { return KindTaint }
+func (Notice) ItemKind() Kind           { return KindNotice }
