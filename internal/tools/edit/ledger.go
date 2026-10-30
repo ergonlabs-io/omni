@@ -34,13 +34,14 @@ type postImage struct {
 type Ledger struct {
 	mu      sync.Mutex
 	read    map[string]string
+	shown   map[string]string // what a refusal showed anchors of, which isn't a read
 	applied map[string][]postImage
 	order   []string // keys of applied, oldest first
 }
 
 // NewLedger returns an empty ledger. Create one per session.
 func NewLedger() *Ledger {
-	return &Ledger{read: map[string]string{}, applied: map[string][]postImage{}}
+	return &Ledger{read: map[string]string{}, shown: map[string]string{}, applied: map[string][]postImage{}}
 }
 
 // Observe records that the model has read the file at an absolute path. data
@@ -55,10 +56,26 @@ func (l *Ledger) record(key, hash string) {
 	l.read[key] = hash
 }
 
+// show records that a refusal gave the model fresh anchors for this content.
+func (l *Ledger) show(key, hash string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.shown[key] = hash
+}
+
+// anchorsFor reports whether a refusal showed the model this content's anchors.
+func (l *Ledger) anchorsFor(key, hash string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h, ok := l.shown[key]
+	return ok && h == hash
+}
+
 func (l *Ledger) forget(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.read, key)
+	delete(l.shown, key)
 }
 
 // last returns the hash of key as last read.

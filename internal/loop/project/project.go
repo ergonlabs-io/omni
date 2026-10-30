@@ -55,6 +55,9 @@ type Policy struct {
 	// session stuck on a bad rule moves to a fixed one.
 	Version int
 	Thread  event.ThreadID
+	// Through stops the projection at this seq, so what lands after it waits for
+	// the next request. Zero means the whole log.
+	Through uint64
 }
 
 // Request is a projected request and what is known about it.
@@ -91,6 +94,7 @@ const (
 	RepairOrphanOutput  = "orphan_output"  // a result had no call, and was dropped
 	RepairNoOutput      = "no_output"      // a response held only reasoning, and was dropped
 	RepairEmptyMessage  = "empty_message"  // a message had no text, and was dropped
+	RepairBadOutput     = "bad_output"     // a response held an item no request can carry
 )
 
 // Repair is one thing the projection changed on the way out. The log still
@@ -99,6 +103,37 @@ type Repair struct {
 	Kind       string
 	ItemID     event.ItemID
 	ToolCallID event.ToolCallID
+}
+
+// Log is what Build needs of a session's log.
+type Log interface {
+	Read(ctx context.Context, from uint64, limit int) ([]event.Entry, error)
+	Append(ctx context.Context, epoch uint64, item event.Item) (event.Entry, error)
+}
+
+var _ Log = sessionlog.Log(nil)
+
+// EndsInInput reports whether a log ends with something for the model to answer:
+// a message, or the results of its last response. It is the condition for
+// sending a request at all, since a log ending on the model doesn't project.
+func EndsInInput(entries []event.Entry) (bool, error) {
+	state := scan(entries)
+	if state.prefix == nil {
+		return false, ErrNoPrefix
+	}
+	f, err := dialectOf(state.prefix.Family)
+	if err != nil {
+		return false, err
+	}
+	r, ok := versions[state.prefix.ProjectionVersion]
+	if !ok {
+		return false, fmt.Errorf("project: unknown projection version %d", state.prefix.ProjectionVersion)
+	}
+	turns, _, err := state.tail(f, r)
+	if err != nil {
+		return false, err
+	}
+	return len(turns) > 0 && !turns[len(turns)-1].assistant, nil
 }
 
 // Project builds the request for the log's next model call.
@@ -152,8 +187,8 @@ func Project(entries []event.Entry, p Policy) (Request, error) {
 // Build reads the log and projects it. It is the one way a request should be
 // made: a prefix mismatch reaches the log before the request exists, and if it
 // can't be logged, there is no request.
-func Build(ctx context.Context, log sessionlog.Log, epoch uint64, p Policy) (Request, error) {
-	entries, err := log.Read(ctx, 0, 0)
+func Build(ctx context.Context, log Log, epoch uint64, p Policy) (Request, error) {
+	entries, err := log.Read(ctx, 0, int(p.Through)) // seqs start at 1 and have no gaps
 	if err != nil {
 		return Request{}, err
 	}

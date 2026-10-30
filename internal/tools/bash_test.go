@@ -643,3 +643,19 @@ func TestToolsSatisfyEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskIDIsNeverUsedTwice(t *testing.T) {
+	env, _ := newEnv(t)
+	table := &Processes{Grace: 50 * time.Millisecond}
+	defer table.Shutdown(context.Background())
+	b := &Bash{Processes: table}
+	input := bashInput{Command: "exec sleep 30", TimeoutMs: 20}
+	for range 3 {
+		if _, err := b.Run(context.Background(), newCall(t, "bash", input), env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := table.Running(); got != 1 {
+		t.Fatalf("%d commands running under one ID", got)
+	}
+}

@@ -330,6 +330,19 @@ type ModelUsage struct {
 	CacheReadTokens  *int64 `json:"cacheReadTokens,omitempty"`
 	CacheWriteTokens *int64 `json:"cacheWriteTokens,omitempty"`
 	ReasoningTokens  *int64 `json:"reasoningTokens,omitempty"`
+
+	// The cache writes by lifetime, which price differently: 5m and 1h on
+	// Anthropic, 30m and 12h on OpenAI.
+	CacheWrite5mTokens  *int64 `json:"cacheWrite5mTokens,omitempty"`
+	CacheWrite1hTokens  *int64 `json:"cacheWrite1hTokens,omitempty"`
+	CacheWrite30mTokens *int64 `json:"cacheWrite30mTokens,omitempty"`
+	CacheWrite12hTokens *int64 `json:"cacheWrite12hTokens,omitempty"`
+
+	// ServiceTier, Speed and InferenceGeo are the provider's words for how the
+	// call was served, which a price depends on.
+	ServiceTier  string `json:"serviceTier,omitempty"`
+	Speed        string `json:"speed,omitempty"`
+	InferenceGeo string `json:"inferenceGeo,omitempty"`
 }
 
 // ContextUsage is how full the model's context window is.

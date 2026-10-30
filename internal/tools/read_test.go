@@ -332,3 +332,23 @@ func TestReadRelativePathNeedsAWorkspace(t *testing.T) {
 		t.Errorf("message %q", msg)
 	}
 }
+
+func TestReadLabelReplacesLineNumbers(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("x", maxReadLineBytes+1)
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("one\n"+long+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Read{Label: func(n int, line []byte) string { return fmt.Sprintf("L%d:%d|", n, len(line)) }}
+	res, err := r.Run(context.Background(), Call{ID: "c", Name: "read", Input: json.RawMessage(`{"path":"f"}`)}, Env{Workspace: dir, Sandbox: Unconfined{}, Sink: &recordingSink{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out readOutput
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.Content, "L1:3|one\n2\t") {
+		t.Fatalf("%.40q", out.Content)
+	}
+}

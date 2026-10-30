@@ -193,6 +193,32 @@ type fileResult struct {
 // Run implements tools.Tool. Refusals are results for the model to act on;
 // the error return is for a cancelled context only.
 func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
+	return tools.Report(call, env, callInfo(call.Input), func() (tools.Result, error) {
+		return t.run(ctx, call, env)
+	})
+}
+
+// callInfo is how a call shows up in the log. Input that doesn't parse is still a
+// call, and the refusal says what is wrong with it.
+func callInfo(input json.RawMessage) tools.CallInfo {
+	info := tools.CallInfo{Kind: event.ToolKindEdit, Title: toolName}
+	req, f := parseInput(input)
+	if f != nil {
+		return info
+	}
+	for _, o := range req.ops {
+		info.Locations = append(info.Locations, event.Location{Path: o.path})
+	}
+	if len(req.ops) > 0 {
+		info.Title = req.ops[0].path
+	}
+	if len(req.ops) > 1 {
+		info.Title += fmt.Sprintf(" and %d more", len(req.ops)-1)
+	}
+	return info
+}
+
+func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return tools.Result{}, err
 	}
@@ -252,9 +278,9 @@ func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 	t.ledger.remember(req.fingerprint, posts)
 
 	files, diff := report(call.ID, plan.changes)
-	if env.Sink != nil {
-		env.Sink.Emit(event.Item{ID: event.ItemID(string(call.ID) + "-diff"), Version: event.Version, Body: diff})
-	}
+	// The edit is done either way. A log that refuses this also refuses the call's
+	// outcome, which is what reports it.
+	_ = env.Sink.Emit(event.Item{ID: event.ItemID(string(call.ID) + "-diff"), Version: event.Version, Body: diff})
 	out := outcome{Status: StatusApplied, Files: files}
 	if req.format == FormatHashline && len(plan.changes) == 1 && !plan.changes[0].deleted {
 		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices)
@@ -389,12 +415,16 @@ func (t *Tool) alreadyApplied(req *request, root string) []fileResult {
 }
 
 // checkPrecondition refuses an edit to a file that isn't as the model last
-// read it. For a hash-anchored edit the refusal carries fresh anchors, and the
-// ledger moves on to the file as it now is: the model has been shown the
-// lines it was editing, and a retry still has to match them line by line.
+// read it. For a hash-anchored edit the refusal carries fresh anchors, and a
+// hash-anchored retry may go ahead on them: the model has been shown the lines
+// it was editing, and has to match them line by line. That is no read of the
+// file, so it does nothing for an edit in any other form, which has no such check.
 func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op) *Failure {
 	seen, ok := t.ledger.last(abs)
 	if ok && seen == snap.hash {
+		return nil
+	}
+	if len(o.anchors) > 0 && t.ledger.anchorsFor(abs, snap.hash) {
 		return nil
 	}
 	var f *Failure
@@ -406,7 +436,7 @@ func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op) *Failure 
 			hint("Read it first.")
 	}
 	if len(o.anchors) > 0 && !looksBinary(snap.data) {
-		t.ledger.record(abs, snap.hash)
+		t.ledger.show(abs, snap.hash)
 		recoverAnchors(f, newTextFile(snap.data), o.anchors)
 	}
 	return f

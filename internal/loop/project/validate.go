@@ -133,7 +133,6 @@ func validateOpenAI(raw json.RawMessage) error {
 	}
 
 	type open struct{ id, output string }
-	seen := map[string]bool{}
 	var queue []open
 	answering := false // outputs have started, so the response is over
 	for i, it := range items[1:] {
@@ -142,10 +141,11 @@ func validateOpenAI(raw json.RawMessage) error {
 			if answering {
 				return invalid("item %d: a call among the outputs of earlier calls", i+1)
 			}
-			if seen[it.CallID] {
+			// Only an unanswered ID has to be unique: some backends number each
+			// response's calls from zero.
+			if slices.ContainsFunc(queue, func(o open) bool { return o.id == it.CallID }) {
 				return invalid("item %d: tool call %q appears twice", i+1, it.CallID)
 			}
-			seen[it.CallID] = true
 			queue = append(queue, open{it.CallID, it.Type + "_output"})
 		case "function_call_output", "custom_tool_call_output":
 			if len(queue) == 0 {

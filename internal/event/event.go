@@ -124,10 +124,12 @@ type Delta struct {
 	Text      string    `json:"text"`
 }
 
-// Sink receives events. Implementations must not block the caller's hot path.
+// Sink receives events. A caller for whom an item decides what happens next, as
+// a tool's intent does, reads Emit's error. Anything on a hot path must not get
+// its sink from a writer that can block it.
 type Sink interface {
-	// Emit reports a durable item.
-	Emit(item Item)
+	// Emit reports a durable item, and returns once it is durable or can't be.
+	Emit(item Item) error
 	// EmitDelta reports an ephemeral delta, which may be dropped.
 	EmitDelta(d Delta)
 }

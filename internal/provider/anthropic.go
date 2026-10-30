@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -52,12 +53,19 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) (Stream, error) {
 }
 
 // anthropicUsage holds the fields of a usage object that omni reads. Both
-// message_start and message_delta carry one, and the later counts win.
+// message_start and message_delta carry one.
 type anthropicUsage struct {
-	InputTokens  *int64 `json:"input_tokens"`
-	OutputTokens *int64 `json:"output_tokens"`
-	CacheWrite   *int64 `json:"cache_creation_input_tokens"`
-	CacheRead    *int64 `json:"cache_read_input_tokens"`
+	InputTokens   *int64 `json:"input_tokens"`
+	OutputTokens  *int64 `json:"output_tokens"`
+	CacheWrite    *int64 `json:"cache_creation_input_tokens"`
+	CacheRead     *int64 `json:"cache_read_input_tokens"`
+	CacheCreation *struct {
+		Ephemeral5m *int64 `json:"ephemeral_5m_input_tokens"`
+		Ephemeral1h *int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+	ServiceTier  wireString `json:"service_tier"`
+	Speed        wireString `json:"speed"`
+	InferenceGeo wireString `json:"inference_geo"`
 }
 
 type anthropicDecoder struct {
@@ -98,6 +106,9 @@ func (d *anthropicDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		}
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
+		}
+		if m.Block == nil {
+			return nil, false, &Error{Family: d.family, Kind: KindProtocol, Message: "content block with no body"}
 		}
 		b := newAnthropicBlock(m.Block)
 		d.blocks[m.Index] = b
@@ -201,20 +212,25 @@ func (d *anthropicDecoder) delta(index int, b *anthropicBlock, delta map[string]
 	return nil
 }
 
+// mergeUsage keeps the largest of each count, the ledger's rule for the same
+// bytes: later reports may repeat, extend or null out earlier ones.
 func (d *anthropicDecoder) mergeUsage(u anthropicUsage) {
 	t := &d.turn.usage
-	if u.InputTokens != nil {
-		t.InputTokens = u.InputTokens
+	t.InputTokens = larger(t.InputTokens, u.InputTokens)
+	t.OutputTokens = larger(t.OutputTokens, u.OutputTokens)
+	t.CacheReadTokens = larger(t.CacheReadTokens, u.CacheRead)
+	t.CacheWriteTokens = larger(t.CacheWriteTokens, u.CacheWrite)
+	if c := u.CacheCreation; c != nil {
+		t.CacheWrite5mTokens = larger(t.CacheWrite5mTokens, c.Ephemeral5m)
+		t.CacheWrite1hTokens = larger(t.CacheWrite1hTokens, c.Ephemeral1h)
+		if u.CacheWrite == nil && c.Ephemeral5m != nil && c.Ephemeral1h != nil {
+			total := *c.Ephemeral5m + *c.Ephemeral1h
+			t.CacheWriteTokens = larger(t.CacheWriteTokens, &total)
+		}
 	}
-	if u.OutputTokens != nil {
-		t.OutputTokens = u.OutputTokens
-	}
-	if u.CacheWrite != nil {
-		t.CacheWriteTokens = u.CacheWrite
-	}
-	if u.CacheRead != nil {
-		t.CacheReadTokens = u.CacheRead
-	}
+	t.ServiceTier = cmp.Or(string(u.ServiceTier), t.ServiceTier)
+	t.Speed = cmp.Or(string(u.Speed), t.Speed)
+	t.InferenceGeo = cmp.Or(string(u.InferenceGeo), t.InferenceGeo)
 	if t.InputTokens != nil {
 		total := *t.InputTokens
 		if t.CacheWriteTokens != nil {

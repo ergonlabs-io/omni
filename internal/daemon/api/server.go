@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -45,14 +46,35 @@ type Projects interface {
 	GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error)
 }
 
+// NativeSession is a native session handed to a Native. Log is the session's
+// writer, which is the only way into a log the daemon holds.
+type NativeSession struct {
+	Meta  event.SessionMeta
+	Log   loop.Log
+	Lease sessionlog.Lease
+	Delta func(event.Delta)
+}
+
+// Native runs native sessions. It is an interface because it needs a provider and
+// a sandbox, which are the daemon's to choose.
+type Native interface {
+	// Prepare readies a session before its first input arrives.
+	Prepare(ctx context.Context, s NativeSession) error
+	// Run drives a session until it has nothing to do or ctx ends.
+	Run(ctx context.Context, s NativeSession) error
+}
+
 // Config is what a Server is built from.
 type Config struct {
 	Sessions sessionlog.Store
 	Projects Projects
-	Writers  string // where launch processes put their sockets; empty for none
-	Version  string // the daemon's build
-	Device   string // this machine's name
-	Logger   *log.Logger
+	// Native runs native sessions. Without it they take input and nothing acts on
+	// it.
+	Native  Native
+	Writers string // where launch processes put their sockets; empty for none
+	Version string // the daemon's build
+	Device  string // this machine's name
+	Logger  *log.Logger
 }
 
 // Server speaks the protocol to any number of clients.
@@ -75,15 +97,24 @@ type Server struct {
 	stopSweep  context.CancelFunc
 	swept      sync.WaitGroup
 
-	mu     sync.Mutex
-	conns  map[*conn]struct{}
-	closed bool
-	wg     sync.WaitGroup
+	mu      sync.Mutex
+	conns   map[*conn]struct{}
+	running map[event.SessionID]bool // sessions Native is running
+	closed  bool
+	wg      sync.WaitGroup
+
+	// runs is what every session Native runs is under, and stop ends them.
+	runs context.Context
+	stop context.CancelFunc
 }
 
 // New returns a Server. Nothing is listening until Serve.
 func New(cfg Config) *Server {
+	runs, stop := context.WithCancel(context.Background())
 	s := &Server{
+		runs:         runs,
+		stop:         stop,
+		running:      map[event.SessionID]bool{},
 		cfg:          cfg,
 		writeTimeout: writeTimeout,
 		sweepEvery:   sweepEvery,
@@ -141,6 +172,7 @@ func (s *Server) Close() error {
 		stopSweep()
 	}
 	err := s.http.Close()
+	s.stop()
 	for _, c := range conns {
 		c.cancel()
 	}
@@ -168,6 +200,84 @@ func (s *Server) serveConn(ws *websocket.Conn) {
 	s.mu.Lock()
 	delete(s.conns, c)
 	s.mu.Unlock()
+}
+
+// nativeWriter is the session's writer if this daemon holds it and it is native, so
+// that Native may run it. A session a launch process holds has a runner already.
+func (s *Server) nativeWriter(ctx context.Context, l *live) (event.SessionMeta, *writer) {
+	if s.cfg.Native == nil {
+		return event.SessionMeta{}, nil
+	}
+	w, ok := l.w.(*writer)
+	if !ok {
+		return event.SessionMeta{}, nil
+	}
+	meta, err := s.cfg.Sessions.Get(ctx, l.id)
+	if err != nil || meta.Kind != nativeKind {
+		return event.SessionMeta{}, nil
+	}
+	return meta, w
+}
+
+// prepare readies a session that is about to take input.
+func (s *Server) prepare(ctx context.Context, l *live) error {
+	meta, w := s.nativeWriter(ctx, l)
+	if w == nil {
+		return nil
+	}
+	return s.cfg.Native.Prepare(ctx, s.nativeSession(meta, w))
+}
+
+func (s *Server) nativeSession(meta event.SessionMeta, w *writer) NativeSession {
+	return NativeSession{Meta: meta, Log: w, Lease: w.lease, Delta: s.Delta}
+}
+
+// drive makes sure something is running a session the caller has a use of. The
+// run has a use of its own, which is what keeps the lease when the last client
+// leaves.
+func (s *Server) drive(l *live) {
+	meta, w := s.nativeWriter(s.runs, l)
+	if w == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.running[l.id] {
+		return
+	}
+	run := s.hub.held(l.id)
+	if run == nil {
+		return
+	}
+	s.running[l.id] = true
+	w.driven.Store(true)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer s.hub.done(run)
+		err := s.cfg.Native.Run(s.runs, s.nativeSession(meta, w))
+		if err != nil {
+			s.logf("session %s stopped: %v", l.id, err)
+		}
+		s.mu.Lock()
+		delete(s.running, l.id)
+		w.driven.Store(false)
+		s.mu.Unlock()
+		// Input that arrived as the run was deciding to stop found it still here,
+		// and so started nothing. Everything after this point starts its own.
+		if err == nil && s.hasWork(run) {
+			s.drive(run)
+		}
+	}()
+}
+
+func (s *Server) hasWork(l *live) bool {
+	_, w := s.nativeWriter(s.runs, l)
+	if w == nil {
+		return false
+	}
+	entries, err := w.Read(s.runs, 0, 0)
+	return err == nil && loop.HasWork(entries)
 }
 
 // Live returns the writer of a session this daemon has open, or nil.

@@ -14,6 +14,7 @@ package ledger
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"strings"
 	"time"
 )
@@ -144,6 +145,33 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 		row.LatencyMs = &ms
 	}
 	return row
+}
+
+// UsageRow is the row for a call whose usage reached the log as an item, as a
+// native session's does. It goes through Row, so a tier means what it means for a
+// recorded call, and the same call costs the same either way.
+func (c Call) UsageRow(u event.ModelUsage, latency *time.Duration) Row {
+	resp := Response{
+		Model:  u.Model,
+		Stream: true,
+		Tokens: Tokens{
+			Uncached:      u.InputTokens,
+			CacheWrite:    u.CacheWriteTokens,
+			CacheWrite5m:  u.CacheWrite5mTokens,
+			CacheWrite1h:  u.CacheWrite1hTokens,
+			CacheWrite30m: u.CacheWrite30mTokens,
+			CacheWrite12h: u.CacheWrite12hTokens,
+			CacheRead:     u.CacheReadTokens,
+			Output:        u.OutputTokens,
+		},
+		ServiceTier:  u.ServiceTier,
+		Speed:        u.Speed,
+		InferenceGeo: u.InferenceGeo,
+	}
+	if resp.Tokens == (Tokens{}) {
+		resp.flag(FlagNoUsage)
+	}
+	return c.Row(resp, latency)
 }
 
 // RequestedModel reads the top-level model out of a request body, or "" if it

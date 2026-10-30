@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
@@ -12,9 +13,9 @@ import (
 // log says what was asked and when, and whatever runs the session reads it from
 // there, the same as input.
 const (
-	noticeInterrupt = "session_interrupt"
-	noticeCancelled = "session_cancelled"
-	noticeResumed   = "session_resumed"
+	noticeInterrupt = loop.NoticeInterrupt
+	noticeCancelled = loop.NoticeCancelled
+	noticeResumed   = loop.NoticeResumed
 	noticeForked    = "session_forked"
 )
 
@@ -37,6 +38,7 @@ type fold struct {
 	lastSeq  uint64
 	tainted  bool
 	ended    bool
+	running  bool // the log is inside a turn, which needs a process to mean anything
 	pending  []event.ApprovalRequest
 	decided  map[event.ApprovalID]event.ApprovalDecision
 	todo     *event.Todo
@@ -104,6 +106,10 @@ func (f *fold) apply(e event.Entry) {
 			// waiting for an answer to a question asked in another session.
 			f.ended = false
 			f.pending = nil
+		case loop.NoticeTurnStarted:
+			f.running = true
+		case loop.NoticeTurnCompleted, loop.NoticeTurnInterrupted, loop.NoticeTurnFailed:
+			f.running = false
 		}
 	}
 }
@@ -128,6 +134,8 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		state = StateEnded
 	case len(f.pending) > 0:
 		state = StateRequiresAction
+	case f.running && live:
+		state = StateRunning
 	case meta.Kind != nativeKind && !live:
 		// A wrapped session's writer is its launch process, which this daemon
 		// has no line to yet.

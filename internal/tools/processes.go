@@ -27,6 +27,7 @@ type Processes struct {
 
 	mu      sync.Mutex
 	running map[event.TaskID]*process
+	used    map[event.TaskID]bool // every ID so far, as none is ever reused
 	closed  bool
 	wg      sync.WaitGroup
 }
@@ -52,11 +53,15 @@ func (t *Processes) adopt(id event.TaskID, p *process, out *capture, sink event.
 		return errors.New("the session is shutting down")
 	case len(t.running) >= limit:
 		return fmt.Errorf("%d background processes are already running", limit)
+	case t.used[id]:
+		return fmt.Errorf("task ID %s is already taken", id)
 	}
 	if t.running == nil {
 		t.running = make(map[event.TaskID]*process)
+		t.used = make(map[event.TaskID]bool)
 	}
 	t.running[id] = p
+	t.used[id] = true
 	report(sink, id, "running")
 
 	lifetime := t.MaxLifetime
@@ -95,12 +100,22 @@ func taskState(end exit, outOfTime bool) string {
 	return "completed"
 }
 
+// report logs a task's state. It has nobody to tell of a failure: the command is
+// running or ended either way, and a log that won't take this has stopped the
+// session, whose shutdown ends the rest.
 func report(sink event.Sink, id event.TaskID, state string) {
-	sink.Emit(event.Item{
+	_ = sink.Emit(event.Item{
 		ID:      event.ItemID("task:" + id),
 		Version: event.Version,
 		Body:    event.Task{TaskID: id, TaskKind: "bash", State: state},
 	})
+}
+
+// Running counts the commands in the background now.
+func (t *Processes) Running() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.running)
 }
 
 // Shutdown kills everything still running and waits for it, or for ctx. No

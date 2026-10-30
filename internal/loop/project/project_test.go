@@ -822,7 +822,8 @@ func TestValidate(t *testing.T) {
 		{"orphan output", "openai", []string{ouser, oa}, "has no call"},
 		{"call among outputs", "openai", []string{ouser, fa, fb, oa, `{"type":"function_call","call_id":"c"}`, ob}, "among the outputs"},
 		{"message among outputs", "openai", []string{ouser, fa, fb, oa, text, ob}, "among the outputs"},
-		{"repeated call", "openai", []string{ouser, fa, oa, fa, oa}, "twice"},
+		{"repeated call", "openai", []string{ouser, fa, fa, oa, oa}, "twice"},
+		{"call ID used again once answered", "openai", []string{ouser, fa, oa, fa, oa}, ""},
 		{"developer in the tail", "openai", []string{ouser, `{"role":"developer","content":[]}`, ouser}, "volatile"},
 		{"system in the tail", "openai", []string{ouser, `{"role":"system","content":[]}`, ouser}, "volatile"},
 		{"ends with the model", "openai", []string{ouser, text}, "not input"},
@@ -953,5 +954,54 @@ func TestProviderOutputEchoes(t *testing.T) {
 				t.Errorf("escaped text in %s", next.Body)
 			}
 		})
+	}
+}
+
+func TestEndsInInput(t *testing.T) {
+	for _, family := range families {
+		c := newConversation(t, family)
+		check := func(want bool) {
+			t.Helper()
+			got, err := EndsInInput(c.entries)
+			if err != nil || got != want {
+				t.Fatalf("%s: got %v, %v, want %v", family, got, err, want)
+			}
+		}
+		check(false)
+		c.user("u1", "hello")
+		check(true)
+		c.respond("r1", "hi")
+		check(false)
+		c.user("u2", "more")
+		c.respond("r2", "", "call_1")
+		check(true) // a call with no result yet is answered by the projection
+	}
+	if _, err := EndsInInput(nil); !errors.Is(err, ErrNoPrefix) {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildStopsAtThrough(t *testing.T) {
+	ctx := context.Background()
+	log, lease, err := sessionlog.NewStore(t.TempDir()).Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native", CreatedAtMs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	c := newConversation(t, provider.FamilyAnthropic)
+	c.user("u1", "early")
+	c.user("u2", "late")
+	for _, e := range c.entries {
+		if _, err := log.Append(ctx, lease.Epoch(), e.Item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := Build(ctx, log, lease.Epoch(), Policy{Through: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(req.Body, []byte("early")) || bytes.Contains(req.Body, []byte("late")) {
+		t.Fatalf("%s", req.Body)
 	}
 }

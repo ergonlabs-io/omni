@@ -584,3 +584,29 @@ func TestConcurrentAppendsAreGapless(t *testing.T) {
 	}
 	checkSeqs(t, entries, 1, 1600)
 }
+
+func TestTurnMovesFromItemToEntry(t *testing.T) {
+	store := NewStore(t.TempDir())
+	ctx := context.Background()
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: "ses_turn", Kind: "native", CreatedAtMs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	item := event.Item{ID: "a", Version: event.Version, TurnID: "turn_1", Body: event.Reasoning{Summary: "x"}}
+	got, err := log.Append(ctx, lease.Epoch(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TurnID != "turn_1" || got.Item.TurnID != "" {
+		t.Fatalf("%+v", got)
+	}
+	entries, err := log.Read(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].TurnID != "turn_1" {
+		t.Fatalf("%+v", entries)
+	}
+}

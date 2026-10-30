@@ -101,6 +101,25 @@ type Usage struct {
 	ContextTokens *int64 `json:"contextTokens,omitempty"`
 }
 
+// wireString is a string field that is allowed to be anything else: how a call was
+// served is worth having, and never worth failing a frame over.
+type wireString string
+
+func (w *wireString) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*w = wireString(s)
+	}
+	return nil
+}
+
+func larger(a, b *int64) *int64 {
+	if a == nil || (b != nil && *b > *a) {
+		return b
+	}
+	return a
+}
+
 func (u Usage) known() bool {
 	return u.InputTokens != nil || u.OutputTokens != nil ||
 		u.CacheReadTokens != nil || u.CacheWriteTokens != nil

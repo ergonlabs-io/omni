@@ -40,6 +40,12 @@ func (t *textFile) anchor(i int) string {
 	return strconv.Itoa(i+1) + ":" + lineHash(t.text(i))
 }
 
+// Label is how the read tool starts a line for a hash-anchored model, the same
+// as RenderAnchors does.
+func Label(n int, line []byte) string {
+	return strconv.Itoa(n) + ":" + lineHash(line) + "|"
+}
+
 // RenderAnchors returns a file as the hash-anchored format shows it, one
 // LINE:HASH|text per line. The read tool uses it for those model families.
 func RenderAnchors(data []byte) string {

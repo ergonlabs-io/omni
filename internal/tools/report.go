@@ -28,8 +28,8 @@ func CallItemID(id event.ToolCallID) event.ItemID {
 
 // Report runs fn with the call on the log: in progress before it starts, then
 // its outcome. A tool's own Run goes through here, so a call that fails on
-// bad input is on the log too. With no Sink nothing runs, because an
-// unrecorded call must not happen.
+// bad input is on the log too. With no Sink, or one that refuses the call,
+// nothing runs, because an unrecorded call must not happen.
 func Report(call Call, env Env, info CallInfo, fn func() (Result, error)) (Result, error) {
 	if env.Sink == nil {
 		return Result{}, fmt.Errorf("tools: %s: no sink to report to", call.Name)
@@ -44,10 +44,12 @@ func Report(call Call, env Env, info CallInfo, fn func() (Result, error)) (Resul
 		RawInput:    rawInput(call.Input),
 		StartedAtMs: time.Now().UnixMilli(),
 	}
-	emit := func() {
-		env.Sink.Emit(event.Item{ID: CallItemID(call.ID), Version: event.Version, Body: item})
+	emit := func() error {
+		return env.Sink.Emit(event.Item{ID: CallItemID(call.ID), Version: event.Version, Body: item})
 	}
-	emit()
+	if err := emit(); err != nil {
+		return Result{}, fmt.Errorf("tools: %s: the call could not be logged, so it did not run: %w", call.Name, err)
+	}
 
 	res, err := fn()
 
@@ -55,8 +57,7 @@ func Report(call Call, env Env, info CallInfo, fn func() (Result, error)) (Resul
 	item.CompletedAtMs = &done
 	item.RawOutput = res.Output
 	item.Status = callStatus(res, err)
-	emit()
-	return res, err
+	return res, errors.Join(err, emit())
 }
 
 func callStatus(res Result, err error) event.ToolStatus {

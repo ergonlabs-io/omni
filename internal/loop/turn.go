@@ -1,0 +1,352 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/provider"
+)
+
+// runTurn starts a turn and sees it to its notice. Only a failure of the log comes
+// back as an error: anything else is how the turn ended, and the session lives on.
+func (s *Session) runTurn(ctx context.Context) error {
+	id := event.TurnID("turn_" + randomID())
+	started, err := s.notify(id, "info", NoticeTurnStarted, "turn started")
+	if err != nil {
+		return err
+	}
+	turnCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	s.mu.Lock()
+	s.turn = &activeTurn{id: id, seq: started.Seq, cancel: cancel}
+	if s.interrupted > started.Seq {
+		cancel() // it arrived while this was being set up
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.turn = nil
+		s.mu.Unlock()
+	}()
+
+	end := s.steps(turnCtx, id)
+	if err := s.failure(); err != nil {
+		return err
+	}
+	// Everything the turn did is on the log by now, and each write was fsynced, so
+	// a client told it's over can rely on what it reads.
+	_, err = s.notify(id, end.level, end.code, end.text)
+	return err
+}
+
+// ending is how a turn finished.
+type ending struct {
+	level, code, text string
+}
+
+var (
+	completed   = ending{"info", NoticeTurnCompleted, "turn completed"}
+	interrupted = ending{"info", NoticeTurnInterrupted, "turn interrupted"}
+)
+
+func failedTurn(format string, args ...any) ending {
+	return ending{"error", NoticeTurnFailed, fmt.Sprintf(format, args...)}
+}
+
+// steps runs model calls and their tools until the model has nothing to add.
+func (s *Session) steps(ctx context.Context, turn event.TurnID) ending {
+	if err := s.refresh(s.logCtx, turn); err != nil {
+		return failedTurn("%v", err)
+	}
+	for n := 1; ; n++ {
+		if ctx.Err() != nil {
+			return interrupted
+		}
+		if n > s.lim.MaxSteps {
+			return failedTurn("stopped after %d model calls in one turn", s.lim.MaxSteps)
+		}
+		end, more := s.step(ctx, turn, n)
+		if !more {
+			return end
+		}
+	}
+}
+
+// step is one model call and whatever it asks for. more says to go round again.
+//
+// Input lands on the log as it arrives, even during a response, but a model must
+// not be shown a message as if it came before an answer that never saw it. So a
+// response takes its place in the log first, as an empty slot, and the request
+// reads up to there. An item keeps the place of its first entry, so the response
+// that fills the slot comes before anything that arrived while it was being
+// written. An interrupted response leaves its slot empty, which the projection
+// drops, and that is how partial output stays out of later requests.
+func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end ending, more bool) {
+	slotID := event.ItemID(fmt.Sprintf("out:%s:%d", turn, n))
+	slot, err := s.add(turn, slotID, event.ModelOutput{Family: s.family, Items: []json.RawMessage{}})
+	if err != nil {
+		return failedTurn("%v", err), false
+	}
+	req, err := project.Build(ctx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1})
+	switch {
+	case ctx.Err() != nil:
+		return interrupted, false
+	case err != nil:
+		return failedTurn("build the request: %v", err), false
+	}
+
+	res, end, ok := s.call(ctx, turn, n, req)
+	if !ok {
+		return end, false
+	}
+	done := res.done
+
+	// The whole response is on the log before any of it acts.
+	if err := s.written(turn, n, res); err != nil {
+		return failedTurn("%v", err), false
+	}
+	if _, err := s.add(turn, slotID, event.ModelOutput{Family: s.family, Items: done.Output}); err != nil {
+		return failedTurn("%v", err), false
+	}
+
+	if len(done.ToolCalls) > 0 {
+		s.dispatch(ctx, turn, done.ToolCalls)
+		if ctx.Err() != nil {
+			return interrupted, false
+		}
+		return end, s.failure() == nil
+	}
+
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return failedTurn("%v", err), false
+	}
+	if unseenInput(entries) {
+		return end, true // it came in as this response was finishing
+	}
+	if done.StopReason != provider.StopEnd {
+		if _, err := s.notify(turn, "warn", NoticeStopped, stopText(done)); err != nil {
+			return failedTurn("%v", err), false
+		}
+	}
+	return completed, false
+}
+
+func stopText(done *provider.Done) string {
+	reason := done.ProviderReason
+	if reason == "" {
+		reason = done.StopReason
+	}
+	return "the response stopped early: " + reason
+}
+
+// written logs a response for people to read.
+func (s *Session) written(turn event.TurnID, n int, res *response) error {
+	if res.reasoning.Len() > 0 {
+		id := event.ItemID(fmt.Sprintf("rsn:%s:%d", turn, n))
+		if _, err := s.add(turn, id, event.Reasoning{Summary: res.reasoning.String()}); err != nil {
+			return err
+		}
+	}
+	if res.text.Len() == 0 {
+		return nil
+	}
+	phase := event.PhaseFinalAnswer
+	if res.done == nil || len(res.done.ToolCalls) > 0 {
+		phase = event.PhaseCommentary
+	}
+	_, err := s.add(turn, messageID(turn, n), event.AssistantMessage{
+		Content: []event.Part{{Type: event.PartText, Text: res.text.String()}},
+		Phase:   phase,
+	})
+	return err
+}
+
+func messageID(turn event.TurnID, n int) event.ItemID {
+	return event.ItemID(fmt.Sprintf("msg:%s:%d", turn, n))
+}
+
+// response is what came back from a model call, whole or not.
+type response struct {
+	done      *provider.Done
+	text      strings.Builder
+	reasoning strings.Builder
+}
+
+// call sends a request until it works or there's no point. Each attempt is its own
+// model_call, because a failed one costs money too. Sending again is safe however
+// far the last attempt got, since nothing runs but what a finished response lists.
+func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req project.Request) (*response, ending, bool) {
+	ref, err := s.cfg.Requests.PutRequest(req.Thread, req.Body)
+	if err == nil {
+		err = s.cfg.Requests.Sync(ref)
+	}
+	if err != nil {
+		return nil, failedTurn("%v", s.fail(fmt.Errorf("loop: store request: %w", err))), false
+	}
+	began := time.Now()
+	for attempt := 1; ; attempt++ {
+		id := event.ItemID(fmt.Sprintf("call:%s:%d:%d", turn, n, attempt))
+		record := req.ModelCall(ref)
+		if _, err := s.add(turn, id, record); err != nil {
+			return nil, failedTurn("%v", err), false
+		}
+
+		res, err := s.attempt(ctx, turn, n, req)
+		if logErr := s.settle(ctx, turn, id, record, res, err); logErr != nil {
+			return nil, failedTurn("%v", logErr), false
+		}
+		if err == nil {
+			return res, ending{}, true
+		}
+
+		if ctx.Err() != nil {
+			if err := s.written(turn, n, res); err != nil {
+				return nil, failedTurn("%v", err), false
+			}
+			return nil, interrupted, false
+		}
+		var failure *provider.Error
+		errors.As(err, &failure)
+		wait, retry := s.retryWait(failure, attempt, began)
+		if !retry {
+			if err := s.written(turn, n, res); err != nil {
+				return nil, failedTurn("%v", err), false
+			}
+			if failure != nil && failure.Kind == provider.KindEmptyResponse && n > 1 {
+				// A model may have nothing to add after a tool result, and no
+				// amount of asking again changes that.
+				return nil, completed, false
+			}
+			return nil, failedTurn("model call failed: %v", err), false
+		}
+		text := fmt.Sprintf("model call failed, trying again in %s: %v", wait.Round(time.Millisecond), err)
+		if _, err := s.notify(turn, "warn", NoticeRetry, text); err != nil {
+			return nil, failedTurn("%v", err), false
+		}
+		select {
+		case <-ctx.Done():
+			return nil, interrupted, false
+		case <-time.After(wait):
+		}
+	}
+}
+
+// settle completes an attempt's model_call and logs what it used.
+func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID, record event.ModelCall, res *response, err error) error {
+	var usage *provider.Usage
+	var failure *provider.Error
+	switch {
+	case err == nil:
+		record.Status = 200
+		usage = &res.done.Usage
+	case errors.As(err, &failure):
+		record.Status = failure.Status
+		usage = failure.Usage
+		record.Flags = []string{"failed"}
+	default:
+		record.Flags = []string{"failed"}
+	}
+	if ctx.Err() != nil {
+		record.Flags = []string{"interrupted"}
+	}
+	if _, err := s.add(turn, id, record); err != nil {
+		return err
+	}
+	if usage == nil {
+		return nil
+	}
+	body := event.Usage{Scope: "model_call", Models: []event.ModelUsage{usage.ModelUsage}}
+	if usage.ContextTokens != nil {
+		body.Context = &event.ContextUsage{Used: usage.ContextTokens}
+	}
+	_, err = s.add(turn, event.ItemID("usage:"+id), body)
+	return err
+}
+
+// retryWait says how long to wait before trying again, if at all. The provider's
+// own deadline wins over the backoff, and a deadline past the budget is the same
+// as being told no.
+func (s *Session) retryWait(failure *provider.Error, attempt int, began time.Time) (time.Duration, bool) {
+	if failure == nil || !failure.Retryable() || attempt >= s.lim.MaxAttempts {
+		return 0, false
+	}
+	wait := s.lim.Backoff
+	for range attempt - 1 {
+		wait *= 2
+		if wait >= s.lim.MaxBackoff {
+			wait = s.lim.MaxBackoff
+			break
+		}
+	}
+	wait += rand.N(wait/4 + 1)
+	if !failure.RetryAt.IsZero() {
+		wait = max(wait, time.Until(failure.RetryAt))
+	}
+	return wait, time.Since(began)+wait <= s.lim.RetryBudget
+}
+
+// send is the only place a model request leaves the session. Anything that has to
+// stand between a session and its provider account goes here.
+func (s *Session) send(ctx context.Context, req project.Request) (provider.Stream, error) {
+	return s.cfg.Provider.Stream(ctx, req.Request)
+}
+
+// attempt reads one response. Tool calls are for display until Done lists them.
+func (s *Session) attempt(ctx context.Context, turn event.TurnID, n int, req project.Request) (*response, error) {
+	res := &response{}
+	stream, err := s.send(ctx, req)
+	if err != nil {
+		return res, err
+	}
+	defer stream.Close()
+	for {
+		ev, err := stream.Next()
+		if errors.Is(err, io.EOF) {
+			if res.done == nil {
+				return res, errors.New("loop: the stream ended without a result")
+			}
+			return res, nil
+		}
+		if err != nil {
+			return res, err
+		}
+		switch ev.Type {
+		case provider.EventTextDelta:
+			if err := s.delta(ev, &res.text, messageID(turn, n), "text"); err != nil {
+				return res, err
+			}
+		case provider.EventReasoningDelta:
+			if err := s.delta(ev, &res.reasoning, messageID(turn, n), "reasoning"); err != nil {
+				return res, err
+			}
+		case provider.EventDone:
+			var done provider.Done
+			if err := json.Unmarshal(ev.Data, &done); err != nil {
+				return res, fmt.Errorf("loop: read the response: %w", err)
+			}
+			res.done = &done
+		}
+	}
+}
+
+func (s *Session) delta(ev provider.StreamEvent, to *strings.Builder, id event.ItemID, field string) error {
+	var d provider.TextDelta
+	if err := json.Unmarshal(ev.Data, &d); err != nil {
+		return fmt.Errorf("loop: read the response: %w", err)
+	}
+	to.WriteString(d.Text)
+	if s.cfg.Deltas != nil {
+		s.cfg.Deltas(event.Delta{SessionID: s.cfg.Meta.ID, ItemID: id, Field: field, Text: d.Text})
+	}
+	return nil
+}

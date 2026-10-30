@@ -317,10 +317,13 @@ func (l *fileLog) Append(ctx context.Context, epoch uint64, item event.Item) (ev
 		return event.Entry{}, err
 	}
 
+	turn := item.TurnID
+	item.TurnID = ""
 	entry := event.Entry{
 		Seq:         l.head + 1,
 		SessionID:   l.id,
 		Epoch:       epoch,
+		TurnID:      turn,
 		EmittedAtMs: l.opts.now().UnixMilli(),
 		Item:        item,
 	}

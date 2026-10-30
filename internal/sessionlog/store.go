@@ -32,6 +32,12 @@ type fileStore struct {
 	opts options
 }
 
+// Dir is the directory a session's files live in, under a store's root. Anything
+// a session keeps beside its log belongs there.
+func Dir(root string, id event.SessionID) (string, error) {
+	return (&fileStore{root: root}).sessionDir(id)
+}
+
 // sessionDir maps an ID to its directory. IDs reach here from clients and
 // peers, so one that could name another directory is refused.
 func (s *fileStore) sessionDir(id event.SessionID) (string, error) {

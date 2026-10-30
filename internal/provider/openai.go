@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -48,9 +49,10 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
 
 // openaiResponse holds the fields of a response object that omni reads.
 type openaiResponse struct {
-	ID         string `json:"id"`
-	Model      string `json:"model"`
-	Incomplete struct {
+	ID          string     `json:"id"`
+	Model       string     `json:"model"`
+	ServiceTier wireString `json:"service_tier"`
+	Incomplete  struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
 	Error *wireError `json:"error"`
@@ -58,8 +60,12 @@ type openaiResponse struct {
 		InputTokens  *int64 `json:"input_tokens"`
 		OutputTokens *int64 `json:"output_tokens"`
 		InputDetails struct {
-			Cached     *int64 `json:"cached_tokens"`
-			CacheWrite *int64 `json:"cache_write_tokens"`
+			Cached      *int64 `json:"cached_tokens"`
+			CacheWrite  *int64 `json:"cache_write_tokens"`
+			WriteDetail *struct {
+				TTL30m *int64 `json:"ttl_30m_tokens"`
+				TTL12h *int64 `json:"ttl_12h_tokens"`
+			} `json:"cache_write_tokens_details"`
 		} `json:"input_tokens_details"`
 		OutputDetails struct {
 			Reasoning *int64 `json:"reasoning_tokens"`
@@ -248,7 +254,8 @@ func (d *openaiDecoder) streamError(w wireError) error {
 }
 
 // mergeUsage normalises OpenAI's counts. Its input_tokens is the whole prompt,
-// with cache reads and writes inside it.
+// with cache reads and writes inside it, so without the cached count the uncached
+// share is unknown, not all of it.
 func (d *openaiDecoder) mergeUsage(r openaiResponse) {
 	if r.Usage == nil {
 		return
@@ -263,15 +270,19 @@ func (d *openaiDecoder) mergeUsage(r openaiResponse) {
 	t.CacheReadTokens = r.Usage.InputDetails.Cached
 	t.CacheWriteTokens = r.Usage.InputDetails.CacheWrite
 	t.ContextTokens = r.Usage.InputTokens
-	if r.Usage.InputTokens != nil {
-		rest := *r.Usage.InputTokens
-		if t.CacheReadTokens != nil {
-			rest -= *t.CacheReadTokens
-		}
+	t.ServiceTier = cmp.Or(string(r.ServiceTier), t.ServiceTier)
+	if d := r.Usage.InputDetails.WriteDetail; d != nil {
+		t.CacheWrite30mTokens, t.CacheWrite12hTokens = d.TTL30m, d.TTL12h
+	}
+	t.InputTokens = nil
+	if r.Usage.InputTokens != nil && t.CacheReadTokens != nil {
+		rest := *r.Usage.InputTokens - *t.CacheReadTokens
 		if t.CacheWriteTokens != nil {
 			rest -= *t.CacheWriteTokens
 		}
-		t.InputTokens = &rest
+		if rest >= 0 {
+			t.InputTokens = &rest
+		}
 	}
 }
 

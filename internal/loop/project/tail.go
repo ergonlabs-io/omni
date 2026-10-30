@@ -44,6 +44,7 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 	var repairs []Repair
 	seen := make(map[event.ItemID]bool, len(s.final))
 	paired := map[event.ToolCallID]bool{}
+	occurrences := map[event.ToolCallID]int{}
 
 	for _, e := range s.entries {
 		id := e.Item.ID
@@ -73,8 +74,14 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			if body.Family != f.family() {
 				return nil, nil, fmt.Errorf("project: %s output in a %s session: item %s", body.Family, f.family(), id)
 			}
-			items := make([]json.RawMessage, len(body.Items))
-			for i, item := range body.Items {
+			items, dropped, err := clean(body.Items)
+			if err != nil {
+				return nil, nil, fmt.Errorf("project: item %s: %w", id, err)
+			}
+			if dropped {
+				repairs = append(repairs, Repair{Kind: RepairBadOutput, ItemID: id})
+			}
+			for i, item := range items {
 				items[i] = wire(item)
 			}
 			calls, visible, err := f.calls(items)
@@ -91,10 +98,12 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			}
 			var results []json.RawMessage
 			for _, c := range calls {
-				paired[c.id] = true
-				text, isError, repaired := outcome(s.calls[c.id], r)
+				occurrences[c.id]++
+				logged := LogCallID(c.id, occurrences[c.id])
+				paired[logged] = true
+				text, isError, repaired := outcome(s.calls[logged], r)
 				if repaired {
-					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: c.id})
+					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: logged})
 				}
 				results = append(results, f.result(c, text, isError))
 			}
@@ -109,6 +118,87 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 		}
 	}
 	return turns, repairs, nil
+}
+
+// LogCallID is what a call goes by in the log. A provider's call IDs are only
+// unique within a response, and some backends number them from zero every time,
+// so the nth response to use an ID gets its own. Only the log sees this: the wire
+// keeps the ID the model gave.
+func LogCallID(id event.ToolCallID, nth int) event.ToolCallID {
+	if nth <= 1 {
+		return id
+	}
+	return event.ToolCallID(fmt.Sprintf("%s~%d", id, nth))
+}
+
+// CallCounts says how many responses so far have used each call ID, which with
+// LogCallID names the calls of the latest response.
+func CallCounts(entries []event.Entry) (map[event.ToolCallID]int, error) {
+	state := scan(entries)
+	if state.prefix == nil {
+		return nil, ErrNoPrefix
+	}
+	f, err := dialectOf(state.prefix.Family)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[event.ToolCallID]int{}
+	seen := make(map[event.ItemID]bool, len(state.final))
+	for _, e := range entries {
+		if seen[e.Item.ID] {
+			continue
+		}
+		seen[e.Item.ID] = true
+		body, ok := state.final[e.Item.ID].Body.(event.ModelOutput)
+		if !ok {
+			continue
+		}
+		items, _, err := clean(body.Items)
+		if err != nil {
+			return nil, err
+		}
+		calls, _, err := f.calls(items)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range calls {
+			counts[c.id]++
+		}
+	}
+	return counts, nil
+}
+
+// clean drops what a response can't put in a request: a second call with one ID,
+// which has no way to be answered, and anything speaking as someone other than the
+// assistant. One such item would otherwise fail every later request of the session.
+func clean(items []json.RawMessage) (kept []json.RawMessage, dropped bool, err error) {
+	seen := map[string]bool{}
+	kept = make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		var fields struct {
+			Type   string `json:"type"`
+			ID     string `json:"id"`
+			CallID string `json:"call_id"`
+			Role   string `json:"role"`
+		}
+		if err := json.Unmarshal(item, &fields); err != nil {
+			return nil, false, fmt.Errorf("malformed output item: %w", err)
+		}
+		call := ""
+		switch fields.Type {
+		case "tool_use":
+			call = fields.ID
+		case "function_call", "custom_tool_call":
+			call = fields.CallID
+		}
+		if (call != "" && seen[call]) || (fields.Role != "" && fields.Role != "assistant") {
+			dropped = true
+			continue
+		}
+		seen[call] = call != ""
+		kept = append(kept, item)
+	}
+	return kept, dropped, nil
 }
 
 // outcome is what the model is told about a call. repaired means nothing on

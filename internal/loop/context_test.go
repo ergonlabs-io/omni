@@ -1,0 +1,205 @@
+package loop
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func realDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestInstructionsRunFromTheRepositoryDownToTheWorkspace(t *testing.T) {
+	root := realDir(t)
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "AGENTS.md"), "top rule\n")
+	write(t, filepath.Join(root, "CLAUDE.md"), "ignored, AGENTS.md is here\n")
+	write(t, filepath.Join(root, "svc", "CLAUDE.md"), "middle rule\n")
+	workspace := filepath.Join(root, "svc", "api")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := loadInstructions(workspace, tools.Unconfined{}.CheckRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, middle := strings.Index(got.text, "top rule"), strings.Index(got.text, "middle rule")
+	if top < 0 || middle < top {
+		t.Fatalf("%q", got.text)
+	}
+	if strings.Contains(got.text, "ignored") {
+		t.Fatalf("both files of one directory used: %q", got.text)
+	}
+	if !strings.Contains(got.text, "svc/CLAUDE.md") {
+		t.Fatalf("no source named: %q", got.text)
+	}
+}
+
+func TestInstructionsOutsideARepositoryStopAtTheWorkspace(t *testing.T) {
+	parent := realDir(t)
+	write(t, filepath.Join(parent, "AGENTS.md"), "from above\n")
+	workspace := filepath.Join(parent, "w")
+	write(t, filepath.Join(workspace, "AGENTS.md"), "here\n")
+	got, err := loadInstructions(workspace, tools.Unconfined{}.CheckRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.text, "from above") || !strings.Contains(got.text, "here") {
+		t.Fatalf("%q", got.text)
+	}
+}
+
+func TestInstructionsAreCutOnALineAndSaySo(t *testing.T) {
+	workspace := realDir(t)
+	write(t, filepath.Join(workspace, "AGENTS.md"), strings.Repeat("0123456789\n", maxInstructionBytes/5))
+	got, err := loadInstructions(workspace, tools.Unconfined{}.CheckRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.truncated {
+		t.Fatal("not marked")
+	}
+	if len(got.text) > maxInstructionBytes+100 {
+		t.Fatalf("%d bytes", len(got.text))
+	}
+	if !strings.HasSuffix(got.text, "0123456789") {
+		t.Fatalf("cut mid-line: %q", got.text[len(got.text)-20:])
+	}
+}
+
+func TestInstructionFileCantPointOutOfTheProject(t *testing.T) {
+	outside := filepath.Join(realDir(t), "secret")
+	write(t, outside, "private key\n")
+	workspace := realDir(t)
+	if err := os.Symlink(outside, filepath.Join(workspace, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadInstructions(workspace, tools.Unconfined{}.CheckRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.text, "private key") {
+		t.Fatalf("followed a symlink out of the project: %q", got.text)
+	}
+
+	write(t, filepath.Join(workspace, "docs", "agents.txt"), "shared rules\n")
+	if err := os.Remove(filepath.Join(workspace, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("docs", "agents.txt"), filepath.Join(workspace, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = loadInstructions(workspace, tools.Unconfined{}.CheckRead); err != nil || !strings.Contains(got.text, "shared rules") {
+		t.Fatalf("%q, %v", got.text, err)
+	}
+}
+
+func systemMessages(entries []event.Entry) []string {
+	var out []string
+	for _, e := range entries {
+		if m, ok := e.Item.Body.(event.UserMessage); ok && m.Source == event.SourceSystem {
+			out = append(out, m.Content[0].Text)
+		}
+	}
+	return out
+}
+
+func TestInstructionsReachTheModelBeforeTheFirstMessage(t *testing.T) {
+	b := newBench(t, reply(text("ok")))
+	b.file("AGENTS.md", "always use tabs\n")
+	if err := b.session().Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b.say("go")
+	b.complete(1)
+	sent := string(b.backend.Requests()[0])
+	rule, ask := strings.Index(sent, "always use tabs"), strings.LastIndex(sent, `"go"`)
+	if rule < 0 || ask < rule {
+		t.Fatalf("%s", sent)
+	}
+	if _, frozen, _ := strings.Cut(sent, `"system"`); !strings.Contains(frozen, "always use tabs") {
+		t.Fatalf("%s", sent)
+	}
+	if strings.Contains(sent[:strings.Index(sent, `"messages"`)], "always use tabs") {
+		t.Fatalf("instructions in the frozen prefix: %s", sent)
+	}
+}
+
+func TestChangedInstructionsAreSentAgainAndOnlyThen(t *testing.T) {
+	b := newBench(t, reply(text("one")), reply(text("two")), reply(text("three")))
+	b.file("AGENTS.md", "version one\n")
+	b.say("first")
+	s := b.session()
+	stop := b.start(s)
+	b.waitTurns(1)
+	b.say("second")
+	b.waitTurns(2)
+	b.file("AGENTS.md", "version two\n")
+	b.say("third")
+	b.waitTurns(3)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	for _, m := range systemMessages(b.entries()) {
+		if strings.Contains(m, "version") {
+			seen = append(seen, m)
+		}
+	}
+	if len(seen) != 2 || !strings.Contains(seen[1], "version two") {
+		t.Fatalf("%q", seen)
+	}
+}
+
+func TestRemovedInstructionsAreWithdrawn(t *testing.T) {
+	b := newBench(t, reply(text("one")), reply(text("two")))
+	b.file("AGENTS.md", "rule\n")
+	b.say("first")
+	stop := b.start(b.session())
+	b.waitTurns(1)
+	if err := os.Remove(filepath.Join(b.workspace, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	b.say("second")
+	b.waitTurns(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := systemMessages(b.entries()); got[len(got)-1] != noInstructions {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
+	workspace := realDir(t)
+	write(t, filepath.Join(workspace, "AGENTS.md"), "rule\n")
+	got, err := loadInstructions(workspace, func(string) error { return errors.New("no") })
+	if err != nil || got.text != "" {
+		t.Fatalf("%q, %v", got.text, err)
+	}
+}

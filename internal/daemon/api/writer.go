@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -42,6 +43,10 @@ type writer struct {
 	mu   sync.Mutex
 	fold *fold
 	seen map[event.ItemID]uint64 // first seq of each item ID
+
+	// driven says something here is running the session. A log that stops inside
+	// a turn is only running if so: otherwise whatever ran it has died.
+	driven atomic.Bool
 }
 
 func newWriter(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*writer, error) {
@@ -189,7 +194,7 @@ func (w *writer) SetTaint(ctx context.Context, t event.Taint) error {
 func (w *writer) snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.Subscription, uint64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	view := w.fold.view()
+	view := w.viewLocked()
 	start := view.lastSeq + 1
 	if from != nil {
 		start = *from
@@ -227,7 +232,26 @@ func (w *writer) has(id event.ItemID) bool {
 func (w *writer) view() *fold {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.fold.view()
+	return w.viewLocked()
+}
+
+func (w *writer) viewLocked() *fold {
+	v := w.fold.view()
+	v.running = v.running && w.driven.Load()
+	return v
+}
+
+// Append is how the session's own loop writes, which can repeat an ID: that is
+// how a tool call moves along. The epoch is the lease's, as it is for add.
+func (w *writer) Append(ctx context.Context, _ uint64, item event.Item) (event.Entry, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.add(ctx, item)
+}
+
+// Read reads the log.
+func (w *writer) Read(ctx context.Context, from uint64, limit int) ([]event.Entry, error) {
+	return w.log.Read(ctx, from, limit)
 }
 
 // clientKey joins a client's identity and a clientMsgId. The length keeps it

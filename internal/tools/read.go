@@ -30,6 +30,9 @@ const (
 type Read struct {
 	// Observer, if set, hears about every file read successfully.
 	Observer ReadObserver
+	// Label, if set, replaces a line's number and tab, for a model that edits by
+	// anchors. It gets a whole line, so a line cut short keeps its number.
+	Label func(n int, line []byte) string
 }
 
 // ReadObserver learns the whole of a file the model read, even if it was
@@ -171,7 +174,13 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 				out.NextOffset = lineNo
 				break
 			}
-			writeLine(&content, lineNo, line, cut)
+			if r.Label != nil && cut == 0 {
+				content.WriteString(r.Label(lineNo, line))
+				content.Write(line)
+				content.WriteByte('\n')
+			} else {
+				writeLine(&content, lineNo, line, cut)
+			}
 			if cut > 0 {
 				cutLines++
 			}

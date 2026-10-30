@@ -1,0 +1,145 @@
+package loop
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+// maxInstructionBytes is what project instructions may take up, together. They
+// sit in the tail, so they don't count against the prefix, but they are sent with
+// every request.
+const maxInstructionBytes = 32 << 10
+
+// noInstructions is what the model is told when a file it was given has gone.
+const noInstructions = "This project has no instruction files any more."
+
+// instructionFiles are looked for in each directory, and the first one found
+// counts. Most projects that have both keep them the same.
+var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}
+
+func environment(workspace, date string) string {
+	return fmt.Sprintf("Date: %s\nWorking directory: %s\nPlatform: %s/%s", date, workspace, runtime.GOOS, runtime.GOARCH)
+}
+
+type instructions struct {
+	text      string
+	truncated bool
+}
+
+// loadInstructions gathers instruction files from the top of the repository down
+// to the workspace, so the nearest speaks last. Outside a repository that is just
+// the workspace. A file can be a symlink, but only to somewhere inside that range:
+// otherwise a cloned repository could have omni send ~/.ssh to a model provider.
+// allowed is the sandbox's read check, since this reads from the daemon, where no
+// sandbox reaches.
+func loadInstructions(workspace string, allowed func(path string) error) (instructions, error) {
+	root, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return instructions{}, err
+	}
+	dirs := []string{root}
+	if top, ok := repositoryRoot(root); ok {
+		dirs = nil
+		for dir := root; ; dir = filepath.Dir(dir) {
+			dirs = append(dirs, dir)
+			if dir == top {
+				break
+			}
+		}
+		root = top
+		slices.Reverse(dirs)
+	}
+
+	var out instructions
+	left := maxInstructionBytes
+	for _, dir := range dirs {
+		if left == 0 {
+			out.truncated = true
+			break
+		}
+		name, data, cut, err := readInstructions(dir, root, left, allowed)
+		if err != nil {
+			return instructions{}, err
+		}
+		if name == "" {
+			continue
+		}
+		out.truncated = out.truncated || cut
+		left -= len(data)
+		rel, err := filepath.Rel(root, filepath.Join(dir, name))
+		if err != nil {
+			rel = name
+		}
+		out.text += fmt.Sprintf("Project instructions from %s:\n\n%s\n\n", rel, strings.TrimSpace(string(data)))
+	}
+	out.text = strings.TrimSpace(out.text)
+	return out, nil
+}
+
+// repositoryRoot walks up from dir to the nearest .git.
+func repositoryRoot(dir string) (string, bool) {
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+// readInstructions reads dir's instruction file, up to limit bytes and on a line
+// boundary. name is empty if there isn't one it can use.
+func readInstructions(dir, root string, limit int, allowed func(path string) error) (name string, data []byte, cut bool, err error) {
+	for _, candidate := range instructionFiles {
+		path := filepath.Join(dir, candidate)
+		real, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", nil, false, err
+		}
+		if real != root && !strings.HasPrefix(real, root+string(filepath.Separator)) {
+			continue
+		}
+		if allowed(real) != nil {
+			continue
+		}
+		info, err := os.Stat(real)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		f, err := os.Open(real)
+		if err != nil {
+			return "", nil, false, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+		if err != nil {
+			return "", nil, false, err
+		}
+		if len(data) <= limit {
+			return candidate, data, false, nil
+		}
+		data = data[:limit]
+		if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+			data = data[:i+1]
+		}
+		return candidate, data, true, nil
+	}
+	return "", nil, false, nil
+}

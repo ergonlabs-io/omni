@@ -64,6 +64,8 @@ func allBodies() []Body {
 			Models: []ModelUsage{{
 				Provider: "anthropic", Model: "m", InputTokens: &tokens, OutputTokens: &tokens,
 				CacheReadTokens: &tokens, CacheWriteTokens: &tokens, ReasoningTokens: &tokens,
+				CacheWrite5mTokens: &tokens, CacheWrite1hTokens: &tokens, CacheWrite30mTokens: &tokens, CacheWrite12hTokens: &tokens,
+				ServiceTier: "standard", Speed: "fast", InferenceGeo: "us",
 			}},
 			Context: &ContextUsage{Used: &tokens, Size: &done},
 			Cost:    &Cost{Amount: 0.04, Currency: "USD", Basis: "list"},

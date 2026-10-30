@@ -291,8 +291,13 @@ func checkInput(in Input) error {
 		return invalidParams("input has no content")
 	}
 	for _, part := range in.Content {
-		if part.Type == "" {
-			return invalidParams("input part has no type")
+		// A request only carries text, so anything else would be accepted here and
+		// then silently never reach the model.
+		if part.Type != event.PartText {
+			return invalidParams("input part has type %q: only text is supported", part.Type)
+		}
+		if part.Text == "" {
+			return invalidParams("input has an empty text part")
 		}
 	}
 	return nil
@@ -327,10 +332,14 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 		return SessionResult{}, err
 	}
 	defer c.s.hub.done(l)
+	if err := c.s.prepare(c.ctx, l); err != nil {
+		return SessionResult{}, err
+	}
 	if p.Input != nil {
 		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), *p.Input), guardNone); err != nil {
 			return SessionResult{}, err
 		}
+		c.s.drive(l)
 	}
 	s, err := c.sessionByID(id)
 	return SessionResult{s}, err
@@ -371,6 +380,9 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 		if _, err := l.w.once(c.ctx, item, guardNone); err != nil {
 			return SessionResult{}, err
 		}
+	}
+	if c.s.hasWork(l) {
+		c.s.drive(l)
 	}
 	s, err := c.sessionByID(p.SessionID)
 	return SessionResult{s}, err
@@ -520,6 +532,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
+	c.s.drive(l)
 	return SubmitResult{Accepted: true, Seq: seq}, nil
 }
 
@@ -549,7 +562,9 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 	if p.TurnID != "" {
 		text += " for turn " + string(p.TurnID)
 	}
-	_, err = l.w.once(c.ctx, noticeItem(id, noticeInterrupt, text), guardNone)
+	item := noticeItem(id, noticeInterrupt, text)
+	item.TurnID = p.TurnID
+	_, err = l.w.once(c.ctx, item, guardNone)
 	return Empty{}, err
 }
 

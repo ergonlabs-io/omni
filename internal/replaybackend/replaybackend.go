@@ -61,6 +61,9 @@ type Exchange struct {
 	Status   int // 0 means 200
 	Header   http.Header
 	Response []byte // the response body, verbatim, compressed if it was recorded so
+	// Stall holds the connection open after Response until the client hangs up,
+	// which is a stream going quiet partway through.
+	Stall bool
 }
 
 // Miss is a request no recording matched.
@@ -84,9 +87,12 @@ func (m Miss) Error() string {
 type Backend struct {
 	all []*entry
 
-	mu     sync.Mutex
-	byKey  map[string]*queue
-	misses []Miss
+	mu       sync.Mutex
+	byKey    map[string]*queue
+	misses   []Miss
+	script   []*entry // see Script
+	scripted bool
+	requests [][]byte
 }
 
 type entry struct {
@@ -116,6 +122,26 @@ func New(exchanges ...Exchange) *Backend {
 		q.entries = append(q.entries, e)
 	}
 	return b
+}
+
+// Script returns a Backend that serves exchanges in order, whatever is asked, and
+// keeps what was asked for [Backend.Requests]. It is for a request a test can't
+// write down ahead of time, because it holds a temporary path or a command's
+// timing. Anything past the last exchange is a miss.
+func Script(exchanges ...Exchange) *Backend {
+	b := New()
+	b.scripted = true
+	for _, ex := range exchanges {
+		b.script = append(b.script, &entry{Exchange: ex})
+	}
+	return b
+}
+
+// Requests returns the bodies a Script backend has received, in order.
+func (b *Backend) Requests() [][]byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.requests)
 }
 
 // Load returns a Backend serving the recordings in dirs, each a session
@@ -239,7 +265,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tgt, canon := target(r.Method, r.URL.String()), canonical(body)
 	key := fingerprint(tgt, canon)
-	e := b.take(key)
+	e := b.take(key, body)
 	if e == nil {
 		b.serveMiss(w, Miss{
 			Method:      r.Method,
@@ -268,12 +294,25 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(status)
 	writeFrames(w, e.Response)
+	if e.Stall {
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}
 }
 
 // take returns the next exchange for key, or nil if there is none.
-func (b *Backend) take(key string) *entry {
+func (b *Backend) take(key string, body []byte) *entry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.scripted {
+		b.requests = append(b.requests, body)
+		if len(b.script) == 0 {
+			return nil
+		}
+		e := b.script[0]
+		b.script = b.script[1:]
+		return e
+	}
 	q := b.byKey[key]
 	if q == nil {
 		return nil

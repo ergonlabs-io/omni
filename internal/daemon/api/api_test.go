@@ -84,6 +84,7 @@ type harness struct {
 	served chan struct{} // closed when the server's Serve returns
 	logs   bytes.Buffer
 	mu     sync.Mutex
+	native Native
 }
 
 func (h *harness) Write(p []byte) (int, error) {
@@ -92,14 +93,16 @@ func (h *harness) Write(p []byte) (int, error) {
 	return h.logs.Write(p)
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newNativeHarness(t, nil) }
+
+func newNativeHarness(t *testing.T, native Native) *harness {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "api")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	h := &harness{t: t, home: dir, socket: filepath.Join(dir, "s.sock")}
+	h := &harness{t: t, home: dir, socket: filepath.Join(dir, "s.sock"), native: native}
 	h.store = sessionlog.NewStore(filepath.Join(dir, "sessions"))
 	h.start()
 	return h
@@ -108,7 +111,7 @@ func newHarness(t *testing.T) *harness {
 func (h *harness) start() {
 	h.t.Helper()
 	fake := &fakeProjects{store: project.NewStore(h.home), sessions: h.store}
-	srv := New(Config{Sessions: h.store, Projects: fake, Writers: filepath.Join(h.home, "w"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
+	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Writers: filepath.Join(h.home, "w"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
 	fake.live = srv.Live
 	if h.tune != nil {
 		h.tune(srv)

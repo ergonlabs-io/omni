@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,12 +23,18 @@ import (
 type sink struct {
 	mu    sync.Mutex
 	items []event.Item
+	calls []event.ToolCall // the call itself, reported apart from what it did
 }
 
-func (s *sink) Emit(it event.Item) {
+func (s *sink) Emit(it event.Item) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if c, ok := it.Body.(event.ToolCall); ok {
+		s.calls = append(s.calls, c)
+		return nil
+	}
 	s.items = append(s.items, it)
+	return nil
 }
 
 func (s *sink) EmitDelta(event.Delta) {}
@@ -706,7 +713,7 @@ func TestOversizedFileIsRefused(t *testing.T) {
 
 func TestWorkspaceMustBeUsable(t *testing.T) {
 	tool := New(NewLedger())
-	res, err := tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{})
+	res, err := tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Sink: &sink{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -720,7 +727,7 @@ func TestCancelledContextWritesNothing(t *testing.T) {
 	b.file("f", "a\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	b.tool.beforeCommit = cancel
-	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir)})
+	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir), Sink: b.sink})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
@@ -949,13 +956,49 @@ func TestDiffLeavesOutTextThatWontSurviveJSON(t *testing.T) {
 	}
 }
 
-func TestNilSinkIsFine(t *testing.T) {
+func TestUnrecordedCallDoesNotRun(t *testing.T) {
 	b := newBench(t)
 	b.file("f", "a\n")
-	res, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir)})
-	if err != nil || res.IsError {
-		t.Fatalf("%v %s", err, res.Output)
+	if _, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir)}); err == nil {
+		t.Fatal("ran with nowhere to report")
 	}
+	b.wantContent("f", "a\n")
+}
+
+func TestCallIsReported(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	wantApplied(t, b.replace("f", "a", "b"))
+	wantCode(t, b.replace("f", "nope", "c"), CodeNoMatch)
+	var got []event.ToolStatus
+	for _, c := range b.sink.calls {
+		got = append(got, c.Status)
+		if c.Tool != toolName || c.ToolKind != event.ToolKindEdit || c.Title != "f" || len(c.Locations) != 1 {
+			t.Fatalf("%+v", c)
+		}
+	}
+	want := []event.ToolStatus{event.ToolInProgress, event.ToolCompleted, event.ToolInProgress, event.ToolFailed}
+	if !slices.Equal(got, want) {
+		t.Fatalf("statuses %v, want %v", got, want)
+	}
+}
+
+// A refusal with anchors shows part of a file. That lets a retry with anchors go
+// on, and is no read of the file for anything else.
+func TestAnchorRefusalIsNotARead(t *testing.T) {
+	bogus := map[string]any{"path": "f", "edits": []map[string]string{{"start": "1:aaa", "text": "x"}}}
+
+	b := newBench(t)
+	b.write("f", "one\ntwo\n")
+	wantCode(t, b.run(bogus), CodeNotRead)
+	wantCode(t, b.patch("*** Begin Patch\n*** Delete File: f\n*** End Patch"), CodeNotRead)
+	b.wantContent("f", "one\ntwo\n")
+
+	b = newBench(t)
+	b.file("f", "alpha\nbeta\n")
+	b.write("f", "alpha\ntheirs\nbeta\n")
+	wantCode(t, b.run(bogus), CodeStale)
+	wantCode(t, b.replace("f", "alpha", "ALPHA"), CodeStale)
 }
 
 // boundSandbox lets edits land in one directory, as a session's sandbox would.

@@ -557,7 +557,11 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 			if r.Signal != tc.signal {
 				t.Fatalf("signal %s, want %s", r.Signal, tc.signal)
 			}
-			if _, err := h.store.Holder(context.Background(), "held"); !errors.Is(err, sessionlog.ErrNoHolder) {
+			// The daemon may have taken the lease up by now, so only the writer's
+			// having let go of it is certain.
+			if holder, err := h.store.Holder(context.Background(), "held"); err == nil && holder.PID == pid {
+				t.Fatalf("the killed writer still holds the session: %+v", holder)
+			} else if err != nil && !errors.Is(err, sessionlog.ErrNoHolder) {
 				t.Fatalf("holder: %v", err)
 			}
 			waitUntil(t, "session comes back", func() bool {

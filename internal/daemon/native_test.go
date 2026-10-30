@@ -1,0 +1,253 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
+)
+
+const nativeTimeout = 15 * time.Second
+
+func sse(typ, data string) string { return "event: " + typ + "\ndata: " + data + "\n\n" }
+
+// anthropicReply is a response with one block: text, or a call to bash.
+func anthropicReply(text, command string) replaybackend.Exchange {
+	var b strings.Builder
+	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	stop := "end_turn"
+	if command != "" {
+		stop = "tool_use"
+		input, _ := json.Marshal(map[string]string{"command": command})
+		b.WriteString(sse("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"bash","input":{}}}`))
+		b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, input)))
+	} else {
+		b.WriteString(sse("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`))
+		b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, text)))
+	}
+	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	b.WriteString(sse("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":9}}`, stop)))
+	b.WriteString(sse("message_stop", `{"type":"message_stop"}`))
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
+}
+
+// nativeDaemon is the client protocol over a real socket, with sessions run by the
+// real loop against a scripted model.
+func nativeDaemon(t *testing.T, script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
+	t.Helper()
+	confine := func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }
+	return nativeDaemonWith(t, confine, script...)
+}
+
+func nativeDaemonWith(t *testing.T, confine func(api.NativeSession) (Confinement, error), script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
+	t.Helper()
+	home, err := os.MkdirTemp("", "omni-native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+
+	backend := replaybackend.Script(script...)
+	upstream := httptest.NewServer(backend)
+	t.Cleanup(upstream.Close)
+
+	root := filepath.Join(home, "sessions")
+	store := sessionlog.NewStore(root)
+	var srv *api.Server
+	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
+	srv = api.New(api.Config{
+		Sessions: store,
+		Projects: projects,
+		Native: &Native{
+			Root: root,
+			Provider: func(event.SessionMeta) (provider.Provider, error) {
+				return provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
+			},
+			Confine: confine,
+			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
+		},
+		Version: "test",
+		Logger:  log.New(io.Discard, "", 0),
+	})
+	socket := filepath.Join(home, "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	t.Cleanup(func() {
+		srv.Close()
+		<-served
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+	t.Cleanup(cancel)
+	client, _, err := api.Dial(ctx, socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "test", ID: "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return client, store, backend
+}
+
+// unconfined stands in for a session's sandbox: this test is about the protocol,
+// and a test host may not be able to nest one.
+type unconfined struct{ scratch string }
+
+func (u unconfined) Scratch() string { return u.scratch }
+func (unconfined) Close() error      { return nil }
+func (unconfined) Confine(c tools.Command) (tools.Command, error) {
+	return tools.Unconfined{}.Confine(c)
+}
+func (unconfined) CheckRead(string) error  { return nil }
+func (unconfined) CheckWrite(string) error { return nil }
+func (unconfined) Explain(string) string   { return "" }
+
+func nativeCall[R any](t *testing.T, c *api.Client, method string, params any) R {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+	defer cancel()
+	var out R
+	if err := c.Call(ctx, method, params, &out); err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	return out
+}
+
+func waitForState(t *testing.T, c *api.Client, id event.SessionID, ok func(api.Session) bool) api.Session {
+	t.Helper()
+	deadline := time.Now().Add(nativeTimeout)
+	var s api.Session
+	for time.Now().Before(deadline) {
+		s = nativeCall[api.SessionResult](t, c, "session.get", api.SessionRef{SessionID: id}).Session
+		if ok(s) {
+			return s
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("timed out; session is %+v", s)
+	return s
+}
+
+func TestNativeSessionOverTheClientProtocol(t *testing.T) {
+	c, store, backend := nativeDaemon(t, anthropicReply("", "touch ran"), anthropicReply("done", ""))
+	workspace := folder(t)
+
+	created := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{
+		ClientMsgID: "c1",
+		Path:        workspace,
+		Model:       "claude-test",
+		Input:       &api.Input{Content: []event.Part{{Type: event.PartText, Text: "make a file"}}},
+	}).Session
+
+	waitForState(t, c, created.ID, func(s api.Session) bool { return s.State == api.StateIdle && s.LastSeq > 5 })
+	if _, err := os.Stat(filepath.Join(workspace, "ran")); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(backend.Requests()); got != 2 {
+		t.Fatalf("%d requests", got)
+	}
+
+	entries, err := store.Peek(context.Background(), created.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []event.Kind
+	for _, e := range entries {
+		kinds = append(kinds, e.Item.Kind())
+	}
+	// The session was ready before its input arrived.
+	if kinds[0] != event.KindContextPrefix {
+		t.Fatalf("log starts %v", kinds)
+	}
+	last := entries[len(entries)-1].Item.Body.(event.Notice)
+	if last.Code != loop.NoticeTurnCompleted {
+		t.Fatalf("log ends %+v", last)
+	}
+}
+
+func TestSessionThatCantBeSandboxedIsRefused(t *testing.T) {
+	var calls atomic.Int32
+	confine := func(api.NativeSession) (Confinement, error) {
+		if calls.Add(1) == 1 {
+			return unconfined{t.TempDir()}, nil
+		}
+		return nil, sandbox.ErrUnavailable
+	}
+	c, store, backend := nativeDaemonWith(t, confine, anthropicReply("done", ""))
+	workspace := folder(t)
+
+	created := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: workspace, Model: "claude-test"}).Session
+	nativeCall[api.SubmitResult](t, c, "session.submit", api.SubmitParams{
+		SessionID: created.ID, ClientMsgID: "m1", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
+	})
+
+	deadline := time.Now().Add(nativeTimeout)
+	for {
+		entries, err := store.Peek(context.Background(), created.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last, _ := entries[len(entries)-1].Item.Body.(event.Notice)
+		if last.Code == noticeSandbox {
+			if !strings.Contains(last.Text, sandbox.ErrUnavailable.Error()) {
+				t.Fatalf("%+v", last)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the session never said why it isn't running")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := len(backend.Requests()); got != 0 {
+		t.Fatalf("%d requests went out with no sandbox", got)
+	}
+}
+
+func TestNativeSessionUnderTheRealSandbox(t *testing.T) {
+	probe, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{}, nil }})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+
+	c, _, _ := nativeDaemonWith(t, nil, anthropicReply("", "touch inside && touch /tmp/omni-native-test-outside; true"), anthropicReply("done", ""))
+	workspace := folder(t)
+	t.Cleanup(func() { os.Remove("/tmp/omni-native-test-outside") })
+	created := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{
+		ClientMsgID: "c1", Path: workspace, Model: "claude-test",
+		Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
+	}).Session
+	waitForState(t, c, created.ID, func(s api.Session) bool { return s.State == api.StateIdle && s.LastSeq > 5 })
+	if _, err := os.Stat(filepath.Join(workspace, "inside")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("/tmp/omni-native-test-outside"); err == nil {
+		t.Fatal("a command wrote outside the session's folders")
+	}
+}

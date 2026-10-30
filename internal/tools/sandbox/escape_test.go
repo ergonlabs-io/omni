@@ -513,7 +513,7 @@ func TestPolicyFailureStopsTheCommand(t *testing.T) {
 
 type sink struct{}
 
-func (sink) Emit(event.Item)       {}
+func (sink) Emit(event.Item) error { return nil }
 func (sink) EmitDelta(event.Delta) {}
 
 func (b *box) env() tools.Env {

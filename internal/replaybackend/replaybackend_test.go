@@ -367,3 +367,37 @@ func TestFixturesHoldNothingReal(t *testing.T) {
 		t.Fatal("no fixtures found")
 	}
 }
+
+func TestScriptServesInOrderWhateverIsAsked(t *testing.T) {
+	b := Script(Exchange{Response: []byte("one")}, Exchange{Status: 500, Response: []byte("two")})
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+	post := func(body string) (int, string) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/x", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(got)
+	}
+	if code, got := post(`{"a":1}`); code != 200 || got != "one" {
+		t.Fatalf("%d %q", code, got)
+	}
+	if code, got := post(`{"b":2}`); code != 500 || got != "two" {
+		t.Fatalf("%d %q", code, got)
+	}
+	if code, _ := post(`{"c":3}`); code == 200 {
+		t.Fatal("served past the end of the script")
+	}
+	if len(b.Misses()) != 1 {
+		t.Fatalf("%v", b.Misses())
+	}
+	if got := b.Requests(); len(got) != 3 || string(got[1]) != `{"b":2}` {
+		t.Fatalf("%q", got)
+	}
+}

@@ -43,10 +43,11 @@ type recordingSink struct {
 	items []event.Item
 }
 
-func (s *recordingSink) Emit(item event.Item) {
+func (s *recordingSink) Emit(item event.Item) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.items = append(s.items, item)
+	return nil
 }
 
 func (s *recordingSink) EmitDelta(event.Delta) {}
