@@ -51,6 +51,7 @@ const (
 	ToolCompleted  ToolStatus = "completed"
 	ToolFailed     ToolStatus = "failed"
 	ToolCancelled  ToolStatus = "cancelled"
+	ToolUnknown    ToolStatus = "unknown" // it may have run; nothing recorded how it ended
 
 	ChangeAdd    ChangeKind = "add"
 	ChangeDelete ChangeKind = "delete"
@@ -249,6 +250,50 @@ type ModelCall struct {
 	// Flags say why the call's record can't be taken at face value. They are the
 	// ledger's: "dropped_frames" means response bytes were lost.
 	Flags []string `json:"flags,omitempty"`
+
+	// PrefixParts and ProjectionVersion say what PrefixHash was made from, so a
+	// later request whose hash differs can name what changed. Only a native
+	// session has them.
+	PrefixParts       []PrefixPart `json:"prefixParts,omitempty"`
+	ProjectionVersion int          `json:"projectionVersion,omitempty"`
+}
+
+// PrefixPart is the hash of one component of a request's frozen prefix, such
+// as the system prompt or one tool.
+type PrefixPart struct {
+	Name string `json:"name"`
+	Hash string `json:"hash"`
+}
+
+// ContextPrefix is the frozen start of every request a native session sends.
+// It is in the log so that the log alone decides a request's bytes, including
+// after a restart under a newer build. A later one replaces it, which breaks
+// the prompt cache, so Reason has to say why.
+type ContextPrefix struct {
+	Family            string           `json:"family"`
+	Model             string           `json:"model"`
+	System            string           `json:"system"`
+	Tools             []ToolDefinition `json:"tools"`
+	Params            json.RawMessage  `json:"params,omitempty"` // other request fields, as a JSON object
+	CacheKey          string           `json:"cacheKey,omitempty"`
+	ProjectionVersion int              `json:"projectionVersion"`
+	Reason            string           `json:"reason,omitempty"`
+}
+
+// ToolDefinition is a tool as the model is told about it.
+type ToolDefinition struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+// ModelOutput is a finished response in its provider's own shape, which is
+// what the next request has to echo: it holds thinking signatures and encrypted
+// reasoning that nothing else can rebuild. AssistantMessage and Reasoning are
+// the same response for people to read.
+type ModelOutput struct {
+	Family string            `json:"family"`
+	Items  []json.RawMessage `json:"items"`
 }
 
 // ThreadLink ties a child thread to the thread and tool call that spawned it.
@@ -354,3 +399,5 @@ func (Compaction) ItemKind() Kind       { return KindCompaction }
 func (Taint) ItemKind() Kind            { return KindTaint }
 func (Notice) ItemKind() Kind           { return KindNotice }
 func (FolderGrant) ItemKind() Kind      { return KindFolderGrant }
+func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
+func (ModelOutput) ItemKind() Kind      { return KindModelOutput }

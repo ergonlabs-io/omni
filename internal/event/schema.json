@@ -177,6 +177,64 @@
       ],
       "type": "object"
     },
+    "ContextPrefix": {
+      "properties": {
+        "cacheKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "family": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "params": {},
+        "projectionVersion": {
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "system": {
+          "type": "string"
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ToolDefinition"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "family",
+        "model",
+        "system",
+        "tools",
+        "projectionVersion"
+      ],
+      "type": "object"
+    },
     "ContextUsage": {
       "properties": {
         "size": {
@@ -482,6 +540,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "context_prefix"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ContextPrefix"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "diff"
               }
             },
@@ -521,6 +594,21 @@
           },
           "then": {
             "$ref": "#/$defs/ModelCall"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "model_output"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ModelOutput"
           }
         },
         {
@@ -685,9 +773,11 @@
             "assistant_message",
             "child_session",
             "compaction",
+            "context_prefix",
             "diff",
             "folder_grant",
             "model_call",
+            "model_output",
             "notice",
             "peer_message",
             "reasoning",
@@ -775,6 +865,29 @@
             }
           ]
         },
+        "prefixParts": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PrefixPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectionVersion": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "responseRef": {
           "anyOf": [
             {
@@ -812,6 +925,29 @@
         "threadId",
         "threadKind",
         "bodyRef"
+      ],
+      "type": "object"
+    },
+    "ModelOutput": {
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "items": {
+          "anyOf": [
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "family",
+        "items"
       ],
       "type": "object"
     },
@@ -938,6 +1074,21 @@
         "type",
         "body",
         "authority"
+      ],
+      "type": "object"
+    },
+    "PrefixPart": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "hash"
       ],
       "type": "object"
     },
@@ -1256,7 +1407,8 @@
             "in_progress",
             "completed",
             "failed",
-            "cancelled"
+            "cancelled",
+            "unknown"
           ],
           "type": "string"
         },
@@ -1290,6 +1442,23 @@
         "toolKind",
         "title",
         "status"
+      ],
+      "type": "object"
+    },
+    "ToolDefinition": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "inputSchema": {},
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "inputSchema"
       ],
       "type": "object"
     },

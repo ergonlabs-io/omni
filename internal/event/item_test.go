@@ -14,6 +14,12 @@ func allBodies() []Body {
 	return []Body{
 		UserMessage{Content: []Part{{Type: PartText, Text: "hi"}}, Source: SourceHuman},
 		FolderGrant{Path: "/src/shop-api", Access: AccessRO},
+		ContextPrefix{
+			Family: "anthropic", Model: "m", System: "frozen",
+			Tools:  []ToolDefinition{{Name: "read", Description: "Read a file", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+			Params: json.RawMessage(`{"max_tokens":1}`), CacheKey: "ses_1", ProjectionVersion: 1, Reason: "model switch",
+		},
+		ModelOutput{Family: "anthropic", Items: []json.RawMessage{json.RawMessage(`{"type":"text","text":"ok"}`)}},
 		AssistantMessage{Content: []Part{{Type: PartText, Text: "ok"}}, Phase: PhaseFinalAnswer},
 		Reasoning{Summary: "thinking"},
 		ToolCall{
@@ -50,6 +56,8 @@ func allBodies() []Body {
 				SpawnCallID: "toolu_1", SpawnTool: "Agent", SubagentType: "Explore", AgentName: "/root/x",
 				Method: LinkToolResult, Confidence: ConfidenceExact, ResolvedAtSeq: 40,
 			},
+			PrefixParts:       []PrefixPart{{Name: "system", Hash: "sha256:ab"}},
+			ProjectionVersion: 1,
 		},
 		Usage{
 			Scope: "turn",

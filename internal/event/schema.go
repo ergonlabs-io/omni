@@ -18,7 +18,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[MessageSource]():  values(SourceHuman, SourceParent, SourcePeer, SourceSystem),
 	reflect.TypeFor[MessagePhase]():   values(PhaseCommentary, PhaseFinalAnswer),
 	reflect.TypeFor[ToolKind]():       values(ToolKindRead, ToolKindEdit, ToolKindDelete, ToolKindMove, ToolKindSearch, ToolKindExecute, ToolKindThink, ToolKindFetch, ToolKindOther),
-	reflect.TypeFor[ToolStatus]():     values(ToolPending, ToolInProgress, ToolCompleted, ToolFailed, ToolCancelled),
+	reflect.TypeFor[ToolStatus]():     values(ToolPending, ToolInProgress, ToolCompleted, ToolFailed, ToolCancelled, ToolUnknown),
 	reflect.TypeFor[ChangeKind]():     values(ChangeAdd, ChangeDelete, ChangeModify, ChangeMove, ChangeCopy, ChangeBinary),
 	reflect.TypeFor[StepStatus]():     values(StepPending, StepInProgress, StepCompleted),
 	reflect.TypeFor[ApprovalOption](): values(AllowOnce, AllowAlways, RejectOnce, RejectAlways),

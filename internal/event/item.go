@@ -38,6 +38,8 @@ const (
 	KindTaint            Kind = "taint"
 	KindNotice           Kind = "notice"
 	KindFolderGrant      Kind = "folder_grant"
+	KindContextPrefix    Kind = "context_prefix"
+	KindModelOutput      Kind = "model_output"
 )
 
 // bodyTypes is the one place kinds are registered. Anything not listed
@@ -61,6 +63,8 @@ var bodyTypes = map[Kind]bodyType{
 	KindTaint:            bodyOf[Taint](),
 	KindNotice:           bodyOf[Notice](),
 	KindFolderGrant:      bodyOf[FolderGrant](),
+	KindContextPrefix:    bodyOf[ContextPrefix](),
+	KindModelOutput:      bodyOf[ModelOutput](),
 }
 
 type bodyType struct {

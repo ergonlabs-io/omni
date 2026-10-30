@@ -180,4 +180,16 @@ func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code,
 
 func (g FolderGrant) text() string { return fmt.Sprintf("granted %s: %s", g.Access, g.Path) }
 
+func (p ContextPrefix) text() string {
+	row := fmt.Sprintf("context prefix: %s, %d tools", p.Model, len(p.Tools))
+	if p.Reason != "" {
+		row += " (" + p.Reason + ")"
+	}
+	return row
+}
+
+func (o ModelOutput) text() string {
+	return fmt.Sprintf("model output: %s, %d items", o.Family, len(o.Items))
+}
+
 func (u Unknown) text() string { return "[" + string(u.Type) + "]" }
