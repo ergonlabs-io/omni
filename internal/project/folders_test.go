@@ -85,7 +85,7 @@ func TestNarrow(t *testing.T) {
 	writeConf(t, repo, `read_only = ["vendor", "docs/", "not/there/yet"]`)
 
 	got, ignored, err := Narrow([]event.Folder{rw(repo)})
-	if err != nil || len(ignored) != 0 {
+	if err != nil || ignored != "" {
 		t.Fatalf("Narrow: %v, %v", ignored, err)
 	}
 	want := []event.Folder{
@@ -143,7 +143,7 @@ read_only = ["/"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got, start) || len(ignored) != 0 {
+	if !slices.Equal(got, start) || ignored != "" {
 		t.Errorf("other keys took effect: %v, %v", got, ignored)
 	}
 
@@ -157,8 +157,8 @@ read_only = ["/"]
 	if !slices.Equal(got, start) {
 		t.Errorf("entries leading out took effect: %v", got)
 	}
-	if len(ignored) != 10 {
-		t.Errorf("ignored %d of 10: %q", len(ignored), ignored)
+	if !strings.HasPrefix(ignored, "ignored 10 ") {
+		t.Errorf("not all 10 ignored: %q", ignored)
 	}
 	if _, ok := Access(got, filepath.Join(outside, "id_ed25519")); ok {
 		t.Error("the repo reached a folder outside the grant")
@@ -170,6 +170,148 @@ read_only = ["/"]
 	writeConf(t, repo, ``)
 	if _, _, err := Narrow(start); err != nil {
 		t.Errorf("read a read-only folder's file: %v", err)
+	}
+}
+
+func confOf(rules []string) string {
+	var b strings.Builder
+	b.WriteString("read_only = [\n")
+	for _, r := range rules {
+		fmt.Fprintf(&b, "%q,\n", r)
+	}
+	b.WriteString("]\n")
+	return b.String()
+}
+
+func numbered(n int, format string) []string {
+	rules := make([]string, n)
+	for i := range rules {
+		rules[i] = fmt.Sprintf(format, i)
+	}
+	return rules
+}
+
+func TestNarrowReadsAtMostMaxRules(t *testing.T) {
+	repo := tempDir(t)
+	writeConf(t, repo, confOf(numbered(maxRules+500, "d%d")))
+
+	got, ignored, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != maxRules+1 {
+		t.Errorf("session keeps %d folders", len(got))
+	}
+	if !strings.HasPrefix(ignored, "ignored 500 ") || !strings.Contains(ignored, ".omni.conf") {
+		t.Errorf("notice = %q", ignored)
+	}
+	last := filepath.Join(repo, fmt.Sprintf("d%d", maxRules-1))
+	if a, _ := Access(got, last); a != event.AccessRO {
+		t.Errorf("the last rule read gave %q", a)
+	}
+	if a, _ := Access(got, filepath.Join(repo, fmt.Sprintf("d%d", maxRules))); a != event.AccessRW {
+		t.Errorf("the first rule past the cap gave %q", a)
+	}
+}
+
+// The cap is per file, so a hostile repo can't use up the rules of the repo next
+// to it in the same project.
+func TestNarrowCapsEachFileAlone(t *testing.T) {
+	hostile, honest := tempDir(t), tempDir(t)
+	writeConf(t, hostile, confOf(numbered(maxRules+1, "d%d")))
+	writeConf(t, honest, `read_only = ["vendor"]`)
+
+	got, _, err := Narrow([]event.Folder{rw(hostile), rw(honest)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := Access(got, filepath.Join(honest, "vendor")); a != event.AccessRO {
+		t.Errorf("the second repo's rule gave %q", a)
+	}
+}
+
+func TestNarrowCollapsesIgnoredRules(t *testing.T) {
+	repo := tempDir(t)
+	rule := strings.Repeat("x", 1<<19)
+	writeConf(t, repo, confOf(append(numbered(maxRules-1, "../%d"), "../"+rule)))
+
+	got, ignored, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []event.Folder{rw(repo)}) {
+		t.Errorf("got %v", got)
+	}
+	if !strings.HasPrefix(ignored, fmt.Sprintf("ignored %d ", maxRules)) {
+		t.Errorf("notice = %q", ignored)
+	}
+	if len(ignored) > 4096 {
+		t.Errorf("the notice is %d bytes", len(ignored))
+	}
+}
+
+func TestNarrowSameRuleTwice(t *testing.T) {
+	repo := tempDir(t)
+	mkdir(t, filepath.Join(repo, "vendor"))
+	writeConf(t, repo, `read_only = ["vendor", "vendor/", "./vendor", "."]`)
+
+	got, ignored, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil || ignored != "" {
+		t.Fatalf("Narrow: %q, %v", ignored, err)
+	}
+	want := []event.Folder{ro(repo), ro(filepath.Join(repo, "vendor"))}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// One rule can be most of the file. A path is walked once per component, so this
+// is what a limit on the number of rules alone would leave open.
+func TestNarrowRefusesARuleTooLongToWalk(t *testing.T) {
+	repo := tempDir(t)
+	writeConf(t, repo, confOf([]string{strings.Repeat("a/", 1<<19-16)}))
+
+	got, ignored, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []event.Folder{rw(repo)}) {
+		t.Errorf("got %d folders", len(got))
+	}
+	if !strings.Contains(ignored, "over 1024 bytes") || len(ignored) > 4096 {
+		t.Errorf("notice = %.300q", ignored)
+	}
+}
+
+func TestNarrowRefusesARuleTooDeep(t *testing.T) {
+	repo := tempDir(t)
+	fits := strings.Repeat("a/", maxRuleDeep-1) + "b"
+	deep := strings.Repeat("a/", maxRuleDeep) + "b"
+	writeConf(t, repo, confOf([]string{fits, deep}))
+
+	got, ignored, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !strings.HasPrefix(ignored, "ignored 1 ") || !strings.Contains(ignored, "deep") {
+		t.Errorf("got %v, notice %q", got, ignored)
+	}
+}
+
+// As deep as the limits let a file go.
+func BenchmarkNarrowDeepRules(b *testing.B) {
+	repo, err := filepath.EvalSymlinks(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	rules := numbered(maxRules, strings.Repeat("a/", maxRuleDeep-1)+"%d")
+	if err := os.WriteFile(filepath.Join(repo, ".omni.conf"), []byte(confOf(rules)), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, _, err := Narrow([]event.Folder{rw(repo)}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

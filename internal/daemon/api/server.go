@@ -42,7 +42,8 @@ type Projects interface {
 	ResolveProject(path string) (*project.Project, error)
 	CreateProject(clientKey, name string, folders []event.Folder) (project.Project, error)
 	UpdateProject(id event.ProjectID, u project.Update) (project.Project, error)
-	StartSession(ctx context.Context, meta event.SessionMeta, path string) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error)
+	PlanSession(meta event.SessionMeta, path string) (event.SessionMeta, string, error)
+	StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error)
 	GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error)
 }
 
@@ -88,7 +89,9 @@ type Server struct {
 	grantsFor func(ClientInfo) []string
 
 	// createMu makes "find it or make it" one step, so that a retry overlapping
-	// the first attempt finds a whole session.
+	// the first attempt finds a whole session. Every session.create and
+	// session.fork on the daemon waits for it, so nothing that reads a repo runs
+	// under it.
 	createMu sync.Mutex
 
 	sweepEvery time.Duration

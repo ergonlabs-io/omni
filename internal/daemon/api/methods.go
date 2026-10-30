@@ -346,19 +346,43 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 }
 
 func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, error) {
+	if l, err := c.find(id); l != nil || err != nil {
+		return l, err
+	}
+	// The plan reads the repo, which is the repo's to make slow. It can run twice
+	// for a retry overlapping the first attempt; only one gets to start.
+	meta := event.SessionMeta{ID: id, Kind: nativeKind, ProjectID: p.ProjectID, Model: p.Model, Name: p.Name}
+	meta, ignored, err := c.s.cfg.Projects.PlanSession(meta, p.Path)
+	if err != nil {
+		return nil, err
+	}
+
 	c.s.createMu.Lock()
 	defer c.s.createMu.Unlock()
+	if l, err := c.findLocked(id); l != nil || err != nil {
+		return l, err
+	}
+	log, lease, err := c.s.cfg.Projects.StartSession(c.ctx, meta, ignored)
+	if err != nil {
+		return nil, err
+	}
+	return c.s.hub.adopt(c.ctx, id, log, lease)
+}
+
+// find returns the session if it exists, or nil if it doesn't.
+func (c *call) find(id event.SessionID) (*live, error) {
+	c.s.createMu.Lock()
+	defer c.s.createMu.Unlock()
+	return c.findLocked(id)
+}
+
+func (c *call) findLocked(id event.SessionID) (*live, error) {
 	if _, err := c.s.cfg.Sessions.Get(c.ctx, id); err == nil {
 		return c.s.hub.use(c.ctx, id)
 	} else if !errors.Is(err, sessionlog.ErrNotFound) {
 		return nil, err
 	}
-	meta := event.SessionMeta{ID: id, Kind: nativeKind, ProjectID: p.ProjectID, Model: p.Model, Name: p.Name}
-	_, log, lease, err := c.s.cfg.Projects.StartSession(c.ctx, meta, p.Path)
-	if err != nil {
-		return nil, err
-	}
-	return c.s.hub.adopt(c.ctx, id, log, lease)
+	return nil, nil
 }
 
 func noticeItem(id event.ItemID, code, text string) event.Item {
@@ -389,7 +413,7 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 }
 
 // sessionFork copies the log to a new session whose ID comes from the key. It
-// doesn't go through StartSession because a fork's project and folders are the
+// doesn't go through PlanSession because a fork's project and folders are the
 // source's, not whatever the project says now.
 //
 // The copy is resumable. The last thing written is the notice that says the fork

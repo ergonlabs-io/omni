@@ -39,7 +39,9 @@ A project file may set exactly three things:
 
 `read_only` can only take access away. Each entry is a path relative to the
 folder holding the file, and an entry that leads out of that folder, through
-`..` or a symlink, is ignored. Only sessions the daemon starts apply it, so it
+`..` or a symlink, is ignored. So is an entry over 1,024 bytes or 32 folders
+deep, and every entry after the first 1,000. A session started there gets one
+notice saying what was ignored. Only sessions the daemon starts apply it, so it
 has no effect yet on `omni claude` and `omni codex`.
 
 Everything else in the file is **ignored and reported as a warning**, by

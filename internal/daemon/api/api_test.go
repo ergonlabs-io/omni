@@ -39,6 +39,7 @@ type fakeProjects struct {
 	store    *project.Store
 	sessions sessionlog.Store
 	live     func(event.SessionID) sessionlog.Writer
+	planning func(path string) // runs where the daemon would read the repo
 }
 
 func (f *fakeProjects) ListProjects(limit int, cursor string) ([]project.Project, string, error) {
@@ -61,33 +62,39 @@ func (f *fakeProjects) CreateProject(key, name string, folders []event.Folder) (
 func (f *fakeProjects) UpdateProject(id event.ProjectID, u project.Update) (project.Project, error) {
 	return f.store.Update(id, u)
 }
-func (f *fakeProjects) StartSession(ctx context.Context, meta event.SessionMeta, path string) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
+func (f *fakeProjects) PlanSession(meta event.SessionMeta, path string) (event.SessionMeta, string, error) {
+	if f.planning != nil {
+		f.planning(path)
+	}
 	p, err := f.store.ResolveOrCreate(path)
 	if meta.ProjectID != "" {
 		p, err = f.store.Get(meta.ProjectID)
 	}
 	if err != nil {
-		return meta, nil, nil, err
+		return meta, "", err
 	}
 	meta.ProjectID, meta.Folders = p.ID, p.Folders
-	l, lease, err := f.sessions.Create(ctx, meta)
-	return meta, l, lease, err
+	return meta, "", nil
+}
+func (f *fakeProjects) StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error) {
+	return f.sessions.Create(ctx, meta)
 }
 func (f *fakeProjects) GrantFolder(ctx context.Context, id event.SessionID, key, path string, access event.FolderAccess) (uint64, error) {
 	return f.live(id).Submit(ctx, key, event.Item{Body: event.FolderGrant{Path: path, Access: access}})
 }
 
 type harness struct {
-	t      *testing.T
-	home   string
-	socket string
-	store  sessionlog.Store
-	srv    *Server
-	tune   func(*Server) // what a test changes before the server starts
-	served chan struct{} // closed when the server's Serve returns
-	logs   bytes.Buffer
-	mu     sync.Mutex
-	native Native
+	t        *testing.T
+	home     string
+	socket   string
+	store    sessionlog.Store
+	srv      *Server
+	tune     func(*Server)     // what a test changes before the server starts
+	planning func(path string) // likewise, for planning a session
+	served   chan struct{}     // closed when the server's Serve returns
+	logs     bytes.Buffer
+	mu       sync.Mutex
+	native   Native
 }
 
 func (h *harness) Write(p []byte) (int, error) {
@@ -113,7 +120,7 @@ func newNativeHarness(t *testing.T, native Native) *harness {
 
 func (h *harness) start() {
 	h.t.Helper()
-	fake := &fakeProjects{store: project.NewStore(h.home), sessions: h.store}
+	fake := &fakeProjects{store: project.NewStore(h.home), sessions: h.store, planning: h.planning}
 	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Writers: filepath.Join(h.home, "w"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
 	fake.live = srv.Live
 	if h.tune != nil {
@@ -1967,5 +1974,79 @@ func TestNoTwoProtocolTypesShareAName(t *testing.T) {
 	}
 	for _, n := range notificationTypes {
 		walk(n)
+	}
+}
+
+// A slow repo holds up its own session and nobody else's.
+func TestPlanningASessionHoldsNoOneUp(t *testing.T) {
+	h := newHarness(t)
+	slow := filepath.Join(h.home, "work", "slow")
+	if err := os.MkdirAll(slow, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reached, release := make(chan struct{}), make(chan struct{})
+	h.planning = func(path string) {
+		if path == slow {
+			close(reached)
+			<-release
+		}
+	}
+	h.restart()
+	c, waiting := h.client("c"), h.client("waiting")
+	source := h.session(c, "source")
+
+	created := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		created <- waiting.Call(ctx, "session.create", CreateSessionParams{ClientMsgID: "slow", Path: slow}, nil)
+	}()
+	<-reached
+
+	h.session(c, "other")
+	rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: source.ID, ClientMsgID: "fork"})
+	close(release)
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Planning is outside the lock, so a retry can overlap the first attempt there.
+// They still make one session.
+func TestOverlappingCreatesMakeOneSession(t *testing.T) {
+	h := newHarness(t)
+	reached, release := make(chan struct{}, 2), make(chan struct{})
+	h.planning = func(string) {
+		reached <- struct{}{}
+		<-release
+	}
+	h.restart()
+	clients := []*Client{h.client("c"), h.client("c")} // a connection runs one call at a time
+	dir := filepath.Join(h.home, "work")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make([]SessionResult, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			errs[i] = clients[i].Call(ctx, "session.create", CreateSessionParams{ClientMsgID: "k", Path: dir}, &got[i])
+		}()
+	}
+	<-reached
+	<-reached
+	close(release)
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Session.ID != got[1].Session.ID {
+		t.Errorf("made %s and %s", got[0].Session.ID, got[1].Session.ID)
 	}
 }

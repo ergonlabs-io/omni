@@ -35,7 +35,11 @@ func ro(path string) event.Folder { return event.Folder{Path: path, Access: even
 
 func startSession(t *testing.T, s *Projects, meta event.SessionMeta, path string) event.SessionMeta {
 	t.Helper()
-	got, log, lease, err := s.StartSession(context.Background(), meta, path)
+	got, ignored, err := s.PlanSession(meta, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, lease, err := s.StartSession(context.Background(), got, ignored)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +108,10 @@ func TestStartSessionFromAPathMakesTheProject(t *testing.T) {
 
 func TestStartSessionNeedsAProject(t *testing.T) {
 	s, _ := newProjects(t)
-	ctx := context.Background()
-	if _, _, _, err := s.StartSession(ctx, event.SessionMeta{ID: "ses_1"}, ""); err == nil {
+	if _, _, err := s.PlanSession(event.SessionMeta{ID: "ses_1"}, ""); err == nil {
 		t.Error("started with neither project nor path")
 	}
-	_, _, _, err := s.StartSession(ctx, event.SessionMeta{ID: "ses_1", ProjectID: "prj_missing"}, "")
+	_, _, err := s.PlanSession(event.SessionMeta{ID: "ses_1", ProjectID: "prj_missing"}, "")
 	if !errors.Is(err, project.ErrNotFound) {
 		t.Errorf("unknown project: %v", err)
 	}
@@ -186,7 +189,7 @@ func TestStartSessionAppliesTheRepoFile(t *testing.T) {
 			notices = append(notices, n.Text)
 		}
 	}
-	if len(notices) != 2 || !strings.Contains(notices[0], "../..") {
+	if len(notices) != 1 || !strings.Contains(notices[0], "../..") || !strings.Contains(notices[0], outside) {
 		t.Errorf("notices = %q", notices)
 	}
 }
@@ -292,7 +295,7 @@ func TestGrantRefusesBadInput(t *testing.T) {
 func TestGrantWaitsForNoOne(t *testing.T) {
 	s, _ := newProjects(t)
 	ctx := context.Background()
-	_, log, lease, err := s.StartSession(ctx, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	log, lease, err := s.StartSession(ctx, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

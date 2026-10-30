@@ -90,15 +90,15 @@ func (s *Projects) UpdateProject(id event.ProjectID, u project.Update) (project.
 	return s.projects.Update(id, u)
 }
 
-// StartSession creates a session in meta.ProjectID or, if that is empty, in the
-// project path resolves to, which is created if there is none. The session gets
-// a copy of the project's folders, less whatever the repos in them narrow away,
-// and the project's default model if it names none.
-// The caller owns the returned log and lease.
-func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, path string) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
-	fail := func(err error) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
-		return event.SessionMeta{}, nil, nil, err
-	}
+// PlanSession works out the session to start: in meta.ProjectID or, if that is
+// empty, in the project path resolves to, which is created if there is none. The
+// session gets a copy of the project's folders, less whatever the repos in them
+// narrow away, and the project's default model if it names none. It returns the
+// meta to pass to StartSession and the notice that goes with it.
+//
+// Nothing here is a session yet, so losing a race to start one wastes only this.
+// It reads repos, so it mustn't run under anything other sessions wait for.
+func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.SessionMeta, string, error) {
 	var p project.Project
 	var err error
 	switch {
@@ -110,15 +110,15 @@ func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, pat
 		err = errors.New("daemon: a session needs a project or a path")
 	}
 	if err != nil {
-		return fail(err)
+		return event.SessionMeta{}, "", err
 	}
 	folders, err := project.SessionFolders(p, path)
 	if err != nil {
-		return fail(err)
+		return event.SessionMeta{}, "", err
 	}
 	folders, ignored, err := project.Narrow(folders)
 	if err != nil {
-		return fail(err)
+		return event.SessionMeta{}, "", err
 	}
 
 	meta.ProjectID = p.ID
@@ -126,21 +126,27 @@ func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, pat
 	if meta.Model == "" {
 		meta.Model = p.Defaults.Model
 	}
+	return meta, ignored, nil
+}
+
+// StartSession creates the session PlanSession worked out, with its notice, if
+// any, as the first thing in its log. The caller owns the returned log and lease.
+func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error) {
 	log, lease, err := s.sessions.Create(ctx, meta)
 	if err != nil {
-		return fail(err)
+		return nil, nil, err
 	}
-	for _, line := range ignored {
+	if ignored != "" {
 		id, err := randomItemID()
 		if err == nil {
-			item := event.Item{ID: id, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: line}}
+			item := event.Item{ID: id, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: ignored}}
 			_, err = log.Append(ctx, lease.Epoch(), item)
 		}
 		if err != nil {
-			return fail(errors.Join(err, log.Close(), lease.Release()))
+			return nil, nil, errors.Join(err, log.Close(), lease.Release())
 		}
 	}
-	return meta, log, lease, nil
+	return log, lease, nil
 }
 
 // GrantFolder gives a session a folder and returns the seq of the grant. It goes

@@ -369,7 +369,11 @@ func TestNewSessionsTakeTheProjectsDefaultModel(t *testing.T) {
 	if _, err := p.UpdateProject(made.ID, project.Update{Defaults: &model}); err != nil {
 		t.Fatal(err)
 	}
-	meta, log, lease, err := p.StartSession(context.Background(), event.SessionMeta{ID: "ses_1", Kind: "native", ProjectID: made.ID}, "")
+	meta, ignored, err := p.PlanSession(event.SessionMeta{ID: "ses_1", Kind: "native", ProjectID: made.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, lease, err := p.StartSession(context.Background(), meta, ignored)
 	if err != nil {
 		t.Fatal(err)
 	}
