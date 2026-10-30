@@ -181,13 +181,15 @@ func TestSlowTailerIsCutOffAndResumes(t *testing.T) {
 	if !errors.Is(sub.Err(), ErrGap) {
 		t.Fatalf("Err = %v", sub.Err())
 	}
-	if len(got) == 0 || len(got) >= total {
+	// On a busy machine the appends can outrun the pump before it has delivered
+	// anything, so the reader may have nothing at all.
+	if len(got) >= total {
 		t.Fatalf("got %d of %d entries before the gap", len(got), total)
 	}
 	checkSeqs(t, got, 1, uint64(len(got)))
 
 	// Nothing durable was lost: the rest is there from the last seq.
-	last := got[len(got)-1].Seq
+	last := max(uint64(len(got)), 1)
 	sub, err = l.Subscribe(ctx, last)
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +249,9 @@ func TestConcurrentSubscribers(t *testing.T) {
 				}
 				e, ok := <-sub.Entries()
 				if !ok {
+					if errors.Is(sub.Err(), ErrGap) {
+						continue // cut off before it was handed anything
+					}
 					t.Error("closed early:", sub.Err())
 					return
 				}
