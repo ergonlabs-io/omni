@@ -1,0 +1,36 @@
+// Package provider defines how a native session talks to a model API.
+package provider
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// Provider is one model API.
+type Provider interface {
+	Family() string
+	// Stream sends exactly req.Body, unchanged, and yields parsed events.
+	Stream(ctx context.Context, req Request) (Stream, error)
+}
+
+// Request is a model call. Body is byte-exact: an adapter never re-serialises
+// it, so a hash of the prefix covers what is actually sent.
+type Request struct {
+	Model  string
+	Body   []byte
+	Thread event.ThreadID
+}
+
+// Stream is a model's response as it arrives.
+type Stream interface {
+	Next() (StreamEvent, error) // io.EOF at the end
+	Close() error
+}
+
+// StreamEvent is one parsed event of a response.
+type StreamEvent struct {
+	Type string
+	Data json.RawMessage
+}
