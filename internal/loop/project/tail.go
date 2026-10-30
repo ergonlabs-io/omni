@@ -209,18 +209,26 @@ func outcome(c event.ToolCall, r rules) (text string, isError, repaired bool) {
 	switch c.Status {
 	case event.ToolCompleted:
 		return output, false, false
-	case event.ToolFailed, event.ToolCancelled:
-		if output == "" {
-			output = r.failed
-		}
-		return output, true, false
+	case event.ToolFailed:
+		return r.ended(c.Status, output, r.failed), true, false
+	case event.ToolCancelled:
+		return r.ended(c.Status, output, r.cancelled), true, false
 	case event.ToolUnknown:
-		if output == "" {
-			output = r.unknown
-		}
-		return output, true, false
+		return r.ended(c.Status, output, r.unknown), true, false
 	}
 	return r.interrupted, true, true
+}
+
+// ended is the text of a call that didn't complete.
+func (r rules) ended(status event.ToolStatus, output, empty string) string {
+	switch head := r.status[status]; {
+	case output == "":
+		return empty
+	case head == "":
+		return output
+	default:
+		return head + "\n" + output
+	}
 }
 
 func grantText(g event.FolderGrant) string {

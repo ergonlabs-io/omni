@@ -201,6 +201,26 @@ type PeerMessage struct {
 	Authority string          `json:"authority"`
 }
 
+// Task states. States are open, so a client must treat one it doesn't know as
+// still live. These are the ones omni writes.
+const (
+	TaskRunning   = "running"
+	TaskCompleted = "completed"
+	TaskFailed    = "failed"
+	TaskCancelled = "cancelled"
+	TaskKilled    = "killed" // by a signal, or at the limit of its lifetime
+	TaskLost      = "lost"   // nothing recorded how it ended
+)
+
+// TaskFinished reports whether a task state means the task is over.
+func TaskFinished(state string) bool {
+	switch state {
+	case TaskCompleted, TaskFailed, TaskCancelled, TaskKilled, TaskLost:
+		return true
+	}
+	return false
+}
+
 // Task is a state change of a background task. The task's own kind is
 // taskKind on the wire, because "kind" is the item's.
 type Task struct {

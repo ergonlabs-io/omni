@@ -19,12 +19,6 @@ const (
 	noticeForked    = "session_forked"
 )
 
-// finishedTask reports whether a task state means it is over. States are open, so
-// anything else counts as still live.
-func finishedTask(state string) bool {
-	return state == "completed" || state == "failed" || state == "cancelled"
-}
-
 // childRef is a child session and where its parent announced it.
 type childRef struct {
 	id  event.SessionID

@@ -31,9 +31,14 @@ func (s *Session) Prepare(ctx context.Context) error {
 		if prefix.Family != s.family {
 			return fmt.Errorf("loop: session %s is a %s session, and the provider is %s", s.cfg.Meta.ID, prefix.Family, s.family)
 		}
-		s.model = prefix.Model
+		if s.model == "" || s.model == prefix.Model {
+			s.model = prefix.Model
+			s.tools = s.build()
+			return nil
+		}
+		// Only a fork names a model its log doesn't: the prefix came with the copy.
 		s.tools = s.build()
-		return nil
+		return s.freeze(ctx, prefix.System, prefix.Params, "forked to "+s.model)
 	}
 
 	if s.model == "" {
@@ -46,21 +51,29 @@ func (s *Session) Prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := s.freeze(ctx, systemPrompt, params, ""); err != nil {
+		return err
+	}
+	return s.refresh(ctx, "")
+}
+
+// freeze logs a prefix for the session's model. The tools are rendered for it,
+// as the model decides what the edit tool looks like.
+func (s *Session) freeze(ctx context.Context, system string, params []byte, reason string) error {
 	item, err := project.Freeze(project.Spec{
 		Family:   s.family,
 		Model:    s.model,
-		System:   systemPrompt,
+		System:   system,
 		Tools:    Specs(s.tools, s.model),
 		Params:   params,
 		CacheKey: string(s.cfg.Meta.ID),
+		Reason:   reason,
 	})
 	if err != nil {
 		return err
 	}
-	if _, err := s.cfg.Log.Append(ctx, s.cfg.Lease.Epoch(), item); err != nil {
-		return err
-	}
-	return s.refresh(ctx, "")
+	_, err = s.cfg.Log.Append(ctx, s.cfg.Lease.Epoch(), item)
+	return err
 }
 
 // maxTokens is the response limit. Only Anthropic requires one in the request.

@@ -352,3 +352,37 @@ func TestReadLabelReplacesLineNumbers(t *testing.T) {
 		t.Fatalf("%.40q", out.Content)
 	}
 }
+
+// A file that is one line has only one check between lines, so the check has to
+// be inside the line too.
+func TestReadStopsInsideOneHugeLine(t *testing.T) {
+	env, _ := newEnv(t)
+	path := filepath.Join(env.Workspace, "sparse")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(strings.Repeat("a", 9000)); err != nil { // past the binary sniff
+		t.Fatal(err)
+	}
+	if err := f.Truncate(1 << 40); err != nil {
+		t.Skip(err)
+	}
+	f.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := Read{}.Run(ctx, newCall(t, "read", readInput{Path: path, Offset: 2}), env)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("read outlived its context")
+	}
+}

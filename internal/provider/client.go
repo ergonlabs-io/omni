@@ -337,7 +337,15 @@ type stream struct {
 }
 
 // Next returns the next event. After a failure it keeps returning that error.
-func (s *stream) Next() (StreamEvent, error) {
+// What it reads comes from outside, so a panic decoding it is that stream's
+// failure, and goes no further than whoever is reading it.
+func (s *stream) Next() (ev StreamEvent, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.finish(&Error{Family: s.family, Kind: KindProtocol, Message: fmt.Sprintf("reading the stream panicked: %v", r)})
+			ev, err = StreamEvent{}, s.end
+		}
+	}()
 	for {
 		if len(s.queue) > 0 {
 			ev := s.queue[0]
@@ -407,7 +415,7 @@ func (s *stream) readError(err error) error {
 	case errors.Is(err, io.EOF):
 		return &Error{Family: s.family, Kind: KindStreamTruncated, Message: "stream ended before the response did"}
 	case errors.Is(err, bufio.ErrTooLong):
-		return &Error{Family: s.family, Kind: KindProtocol, Message: "stream line exceeds the frame limit", Err: err}
+		return &Error{Family: s.family, Kind: KindProtocol, Message: "stream frame exceeds the size limit", Err: err}
 	}
 	return s.transportError(err)
 }

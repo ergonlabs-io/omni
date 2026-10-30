@@ -3,6 +3,7 @@ package project
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -71,6 +72,13 @@ func checkPrefix(p event.ContextPrefix) error {
 			return fmt.Errorf("project: prefix has two tools named %q", t.Name)
 		}
 		seen[t.Name] = true
+		// Both families refuse a tool whose schema isn't an object.
+		var schema struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(t.InputSchema, &schema); err != nil || schema.Type != "object" {
+			return fmt.Errorf("project: tool %q has no object input schema", t.Name)
+		}
 	}
 	return nil
 }

@@ -1831,6 +1831,20 @@ func TestGrantFolderGoesThroughTheWriter(t *testing.T) {
 	}
 }
 
+func TestEndedTasksAreNotLive(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	id := h.session(c, "m1").ID
+	for _, state := range []string{event.TaskCompleted, event.TaskFailed, event.TaskCancelled, event.TaskKilled, event.TaskLost} {
+		h.seed(id, event.Task{TaskID: event.TaskID(state), TaskKind: "bash", State: state})
+	}
+	h.seed(id, event.Task{TaskID: "live", TaskKind: "bash", State: event.TaskRunning})
+	got := rpc[ListTasksResult](t, c, "task.list", ListTasksParams{SessionID: id})
+	if len(got.Tasks) != 1 || got.Tasks[0].TaskID != "live" {
+		t.Fatalf("%+v", got.Tasks)
+	}
+}
+
 func TestTasksComeFromTheLog(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("a")

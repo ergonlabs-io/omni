@@ -62,7 +62,7 @@ func (t *Processes) adopt(id event.TaskID, p *process, out *capture, sink event.
 	}
 	t.running[id] = p
 	t.used[id] = true
-	report(sink, id, "running")
+	report(sink, id, event.TaskRunning)
 
 	lifetime := t.MaxLifetime
 	if lifetime == 0 {
@@ -93,11 +93,11 @@ func (t *Processes) adopt(id event.TaskID, p *process, out *capture, sink event.
 func taskState(end exit, outOfTime bool) string {
 	switch {
 	case outOfTime, end.Signal != "":
-		return "killed"
+		return event.TaskKilled
 	case end.Code != 0:
-		return "failed"
+		return event.TaskFailed
 	}
-	return "completed"
+	return event.TaskCompleted
 }
 
 // report logs a task's state. It has nobody to tell of a failure: the command is

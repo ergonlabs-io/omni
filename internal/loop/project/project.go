@@ -22,7 +22,7 @@ import (
 )
 
 // Version is the projection version new sessions are frozen at.
-const Version = 1
+const Version = 2
 
 // MainThread is the thread a native session's own requests belong to.
 const MainThread event.ThreadID = "main"
@@ -36,6 +36,10 @@ type rules struct {
 	interrupted string // a call with no outcome on the log
 	unknown     string // a call logged as ToolUnknown with no output
 	failed      string // a failed call with no output
+	cancelled   string // a cancelled call with no output
+	// status heads the output of a call that didn't complete, as a result
+	// otherwise reads the same however the call ended: OpenAI has no error flag.
+	status map[event.ToolStatus]string
 }
 
 // versions must keep every released version, unchanged: TestGoldenRequests pins
@@ -45,6 +49,18 @@ var versions = map[int]rules{
 		interrupted: "This tool call was interrupted and has no result. It may have partly run: check the current state before repeating it.",
 		unknown:     "The outcome of this tool call is unknown. It may have run: check the current state before repeating it.",
 		failed:      "This tool call failed with no output.",
+		cancelled:   "This tool call failed with no output.",
+	},
+	2: {
+		interrupted: "This tool call was interrupted and has no result. It may have partly run: check the current state before repeating it.",
+		unknown:     "The outcome of this tool call is unknown. It may have run: check the current state before repeating it.",
+		failed:      "This tool call failed with no output.",
+		cancelled:   "This tool call was cancelled with no output. It may have partly run: check the current state before repeating it.",
+		status: map[event.ToolStatus]string{
+			event.ToolFailed:    "This tool call failed. Its output:",
+			event.ToolCancelled: "This tool call was cancelled. It may have partly run: check the current state before repeating it. Its output:",
+			event.ToolUnknown:   "The outcome of this tool call is unknown. It may have run: check the current state before repeating it. Its output:",
+		},
 	},
 }
 

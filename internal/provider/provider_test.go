@@ -984,3 +984,55 @@ func TestRetryAtParsesDates(t *testing.T) {
 		t.Errorf("garbage = %v", got)
 	}
 }
+
+func TestOversizedFrameFailsTheStream(t *testing.T) {
+	u := newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		line := "data: " + strings.Repeat("x", 1<<20) + "\n"
+		for range maxFrame>>20 + 1 {
+			fmt.Fprint(w, line)
+		}
+		fmt.Fprint(w, "\n")
+	})
+	_, err := run(t, newProvider(t, families[0], u.URL), anthropicBody)
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != KindProtocol {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// panicking stands in for a decoder bug a backend's bytes could reach.
+type panicking struct{}
+
+func (panicking) decode(frame) ([]StreamEvent, bool, error) { panic("bad frame") }
+func (panicking) usage() *Usage                             { return nil }
+
+func TestPanicDecodingIsAStreamError(t *testing.T) {
+	u := newUpstream(t, serveSSE("data: {}\n\n"))
+	p := newProvider(t, families[0], u.URL).(*Anthropic)
+	p.c.newDecoder = func() decoder { return panicking{} }
+	s, err := p.Stream(context.Background(), Request{Body: []byte(anthropicBody)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for range 2 { // and it stays failed
+		_, err = s.Next()
+		var e *Error
+		if !errors.As(err, &e) || e.Kind != KindProtocol || !strings.Contains(e.Message, "bad frame") {
+			t.Fatalf("got %v", err)
+		}
+	}
+}
+
+func TestNullContentBlockIsAStreamError(t *testing.T) {
+	sse := "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"x\",\"usage\":{\"input_tokens\":1}}}\n\n" +
+		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":null}\n\n" +
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n"
+	u := newUpstream(t, serveSSE(sse))
+	_, err := run(t, newProvider(t, families[0], u.URL), anthropicBody)
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != KindProtocol {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -646,8 +646,10 @@ type fakeTool struct {
 	run    func(context.Context, tools.Call, tools.Env) (tools.Result, error)
 }
 
-func (f fakeTool) Name() string                          { return f.name }
-func (f fakeTool) Render(string) tools.ToolSpec          { return tools.ToolSpec{Name: f.name} }
+func (f fakeTool) Name() string { return f.name }
+func (f fakeTool) Render(string) tools.ToolSpec {
+	return tools.ToolSpec{Name: f.name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
 func (f fakeTool) Classify(json.RawMessage) tools.Effect { return f.effect }
 func (f fakeTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	return f.run(ctx, call, env)
@@ -1282,8 +1284,10 @@ func TestReadsRunTogetherAndEverythingElseInOrder(t *testing.T) {
 
 type probeTool struct{ run func(id string, read bool) }
 
-func (probeTool) Name() string                 { return "probe" }
-func (probeTool) Render(string) tools.ToolSpec { return tools.ToolSpec{Name: "probe"} }
+func (probeTool) Name() string { return "probe" }
+func (probeTool) Render(string) tools.ToolSpec {
+	return tools.ToolSpec{Name: "probe", InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
 func (probeTool) Classify(in json.RawMessage) tools.Effect {
 	if bytes.Contains(in, []byte("read")) {
 		return tools.ReadOnly
@@ -1362,6 +1366,68 @@ func TestPrepareOnlyFreezesOnce(t *testing.T) {
 	}
 	if got := len(b.entries()); got != 2 {
 		t.Fatalf("%d entries:\n%s", got, dump(b.entries()))
+	}
+}
+
+// A fork copies its source's prefix. The session's own model is the one it was
+// told it would get, so the first run writes a prefix for it, tools included.
+func TestForkReplacesThePrefixModel(t *testing.T) {
+	b := newBench(t,
+		serve(openaiStream(text("one"))),
+		serve(openaiStream(text("two"))),
+	)
+	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
+	b.say("go")
+	b.complete(1)
+
+	b.model = "grok-test"
+	for range 2 {
+		if err := b.session().Prepare(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.say("again")
+	b.complete(2)
+
+	entries := b.entries()
+	var prefixes []event.ContextPrefix
+	var calls []string
+	for _, e := range entries {
+		switch body := e.Item.Body.(type) {
+		case event.ContextPrefix:
+			prefixes = append(prefixes, body)
+		case event.ModelCall:
+			calls = append(calls, body.Model)
+		}
+	}
+	if len(prefixes) != 2 || prefixes[1].Model != "grok-test" || prefixes[1].Reason == "" {
+		t.Fatalf("prefixes: %+v", prefixes)
+	}
+	if prefixes[1].System != prefixes[0].System {
+		t.Error("the system prompt changed")
+	}
+	schema := func(p event.ContextPrefix) string {
+		for _, tool := range p.Tools {
+			if tool.Name == "edit" {
+				return string(tool.InputSchema)
+			}
+		}
+		return ""
+	}
+	if schema(prefixes[0]) == schema(prefixes[1]) {
+		t.Error("the edit tool wasn't rendered for the new model")
+	}
+	if last := calls[len(calls)-1]; last != "grok-test" {
+		t.Fatalf("calls went to %v", calls)
+	}
+	var notice bool
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == project.NoticeCode {
+			notice = strings.Contains(n.Text, "forked to grok-test")
+		}
+	}
+	if !notice {
+		t.Fatalf("the change isn't explained:\n%s", dump(entries))
 	}
 }
 

@@ -804,7 +804,7 @@ func (c *call) taskList(p ListTasksParams) (ListTasksResult, error) {
 	out := ListTasksResult{Tasks: []event.Task{}}
 	err := c.eachSession(p.SessionID, func(_ event.SessionMeta, f *fold) bool {
 		for _, t := range f.tasks {
-			if p.State == t.State || (p.State == "" && !finishedTask(t.State)) {
+			if p.State == t.State || (p.State == "" && !event.TaskFinished(t.State)) {
 				out.Tasks = append(out.Tasks, t)
 			}
 		}

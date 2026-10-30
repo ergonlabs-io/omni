@@ -644,6 +644,28 @@ func TestToolsSatisfyEvent(t *testing.T) {
 	}
 }
 
+func TestKilledTaskReadsAsFinished(t *testing.T) {
+	env, sink := newEnv(t)
+	table := &Processes{Grace: 50 * time.Millisecond}
+	b := &Bash{Processes: table}
+	input := bashInput{Command: "exec sleep 30", TimeoutMs: 20}
+	if _, err := b.Run(context.Background(), newCall(t, "bash", input), env); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var last string
+	for _, it := range sink.snapshot() {
+		if task, ok := it.Body.(event.Task); ok {
+			last = task.State
+		}
+	}
+	if last != event.TaskKilled || !event.TaskFinished(last) {
+		t.Fatalf("task ended %q", last)
+	}
+}
+
 func TestTaskIDIsNeverUsedTwice(t *testing.T) {
 	env, _ := newEnv(t)
 	table := &Processes{Grace: 50 * time.Millisecond}

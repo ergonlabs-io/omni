@@ -72,3 +72,19 @@ func (zeros) Read(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+func TestFrameSizeIsCappedAcrossLines(t *testing.T) {
+	line := "data: " + strings.Repeat("x", 1<<20) + "\n"
+	r := newSSEReader(strings.NewReader(strings.Repeat(line, maxFrame>>20+1) + "\n"))
+	if _, err := r.next(); !errors.Is(err, bufio.ErrTooLong) {
+		t.Fatalf("got %v", err)
+	}
+	r = newSSEReader(strings.NewReader(strings.Repeat(line, maxFrame>>20-1) + "\n"))
+	f, err := r.next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.data) < maxFrame-2<<20 {
+		t.Fatalf("frame of %d bytes", len(f.data))
+	}
+}

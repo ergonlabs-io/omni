@@ -160,12 +160,15 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 				return Result{}, err
 			}
 		}
-		line, cut, err := nextLine(br, buf, maxReadLineBytes)
+		line, cut, err := nextLine(ctx, br, buf, maxReadLineBytes)
 		buf = line[:0]
 		if errors.Is(err, io.EOF) && len(line) == 0 && cut == 0 {
 			break
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
 			return failure("read %s: %v", in.Path, err)
 		}
 		lineNo++
@@ -228,8 +231,9 @@ func writeLine(w *strings.Builder, n int, line []byte, cut int64) {
 // nextLine returns one line without its newline, keeping at most limit bytes
 // in buf and counting the rest in cut, so a file that is one huge line stays
 // small in memory. err is io.EOF if the input ended, possibly with a last
-// line that had no newline.
-func nextLine(br *bufio.Reader, buf []byte, limit int) (line []byte, cut int64, err error) {
+// line that had no newline. One line can be the whole file, so ctx is checked
+// inside it too.
+func nextLine(ctx context.Context, br *bufio.Reader, buf []byte, limit int) (line []byte, cut int64, err error) {
 	line = buf[:0]
 	for {
 		frag, err := br.ReadSlice('\n')
@@ -240,6 +244,9 @@ func nextLine(br *bufio.Reader, buf []byte, limit int) (line []byte, cut int64, 
 		line = append(line, frag[:n]...)
 		cut += int64(len(frag) - n)
 		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, cut, err
+		}
+		if err := ctx.Err(); err != nil {
 			return line, cut, err
 		}
 	}

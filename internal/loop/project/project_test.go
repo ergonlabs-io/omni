@@ -132,9 +132,10 @@ func roundTrip(t *testing.T, entries []event.Entry) []event.Entry {
 	return out
 }
 
-// TestGoldenRequests pins version 1's bytes. A failure here means a released
-// version changed, which breaks every running session's cache. Change rules by
-// adding a version instead.
+// TestGoldenRequests pins the bytes of every released version, as the two agree
+// on a call that completed. A failure here means a released version changed,
+// which breaks every running session's cache. Change rules by adding a version
+// instead.
 func TestGoldenRequests(t *testing.T) {
 	want := map[string]string{
 		provider.FamilyAnthropic: `{"model":"test-model","stream":true,"max_tokens":1024,` +
@@ -157,12 +158,17 @@ func TestGoldenRequests(t *testing.T) {
 			c.user("u1", "read a.go")
 			c.respond("r1", "ok", "c1")
 			c.tool("c1", event.ToolCompleted, `{"text":"a < b"}`)
-			req := c.project()
-			if got := string(req.Body); got != want[family] {
-				t.Errorf("request changed\n got %s\nwant %s", got, want[family])
-			}
-			if got := hash(req.Body[:req.PrefixLen]); got != req.PrefixHash {
-				t.Errorf("prefix hash %s doesn't cover the prefix: %s", req.PrefixHash, got)
+			for version := range versions {
+				req, err := Project(c.entries, Policy{Version: version})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := string(req.Body); got != want[family] {
+					t.Errorf("version %d changed\n got %s\nwant %s", version, got, want[family])
+				}
+				if got := hash(req.Body[:req.PrefixLen]); got != req.PrefixHash {
+					t.Errorf("prefix hash %s doesn't cover the prefix: %s", req.PrefixHash, got)
+				}
 			}
 		})
 	}
@@ -491,7 +497,7 @@ func TestPrefixMismatchNamesItsCause(t *testing.T) {
 		{"system", func(s *Spec) { s.System = "changed" }, []string{"system changed"}},
 		{"tool", func(s *Spec) { s.Tools[1].Description = "changed" }, []string{"tool read changed"}},
 		{"tool added", func(s *Spec) {
-			s.Tools = append(s.Tools, tools.ToolSpec{Name: "bash", Description: "Run", InputSchema: json.RawMessage(`{}`)})
+			s.Tools = append(s.Tools, tools.ToolSpec{Name: "bash", Description: "Run", InputSchema: json.RawMessage(`{"type":"object"}`)})
 		}, []string{"tool bash added"}},
 		{"tool removed", func(s *Spec) { s.Tools = s.Tools[:1] }, []string{"tool read removed"}},
 		{"model", func(s *Spec) { s.Model = "other" }, []string{"model changed"}},
@@ -549,7 +555,7 @@ func TestProjectionVersionIsNamedAsACause(t *testing.T) {
 	call.ProjectionVersion = 9
 	c.body("m", call)
 	m := c.project().Mismatch
-	if m == nil || !strings.Contains(strings.Join(m.Causes, ";"), "projection version 9 became 1") {
+	if m == nil || !strings.Contains(strings.Join(m.Causes, ";"), "projection version 9 became 2") {
 		t.Fatalf("mismatch = %+v", m)
 	}
 }
@@ -714,6 +720,10 @@ func TestFreeze(t *testing.T) {
 		{"no system", provider.FamilyOpenAI, func(s *Spec) { s.System = "" }},
 		{"duplicate tool", provider.FamilyOpenAI, func(s *Spec) { s.Tools[0].Name = "read" }},
 		{"unnamed tool", provider.FamilyOpenAI, func(s *Spec) { s.Tools[0].Name = "" }},
+		{"no schema", provider.FamilyAnthropic, func(s *Spec) { s.Tools[0].InputSchema = nil }},
+		{"schema not JSON", provider.FamilyOpenAI, func(s *Spec) { s.Tools[0].InputSchema = []byte(`{`) }},
+		{"schema null", provider.FamilyOpenAI, func(s *Spec) { s.Tools[0].InputSchema = []byte(`null`) }},
+		{"schema not an object", provider.FamilyAnthropic, func(s *Spec) { s.Tools[0].InputSchema = []byte(`{"type":"string"}`) }},
 		{"params not an object", provider.FamilyOpenAI, func(s *Spec) { s.Params = []byte(`[1]`) }},
 		{"params null", provider.FamilyOpenAI, func(s *Spec) { s.Params = []byte(`null`) }},
 		{"no max_tokens", provider.FamilyAnthropic, func(s *Spec) { s.Params = nil }},
@@ -1003,5 +1013,46 @@ func TestBuildStopsAtThrough(t *testing.T) {
 	}
 	if !bytes.Contains(req.Body, []byte("early")) || bytes.Contains(req.Body, []byte("late")) {
 		t.Fatalf("%s", req.Body)
+	}
+}
+
+// A call that didn't complete says so in its result on either family, and version
+// 1 keeps the bytes it had.
+func TestResultsSayHowACallEnded(t *testing.T) {
+	const out = `{"output":"wrote half the file"}`
+	heads := map[event.ToolStatus]string{
+		event.ToolFailed:    "This tool call failed.",
+		event.ToolCancelled: "This tool call was cancelled.",
+		event.ToolUnknown:   "The outcome of this tool call is unknown.",
+	}
+	for _, family := range families {
+		log := func(status event.ToolStatus, output string) *conversation {
+			c := newConversation(t, family)
+			c.user("u1", "go")
+			c.respond("r1", "ok", "c1")
+			c.tool("c1", status, output)
+			return c
+		}
+		done := log(event.ToolCompleted, out).project()
+		if strings.Contains(string(done.Body), "This tool call") {
+			t.Errorf("%s: a completed call has a status: %s", family, done.Body)
+		}
+		for status, head := range heads {
+			bad := log(status, out).project()
+			if !strings.Contains(string(bad.Body), head) || !strings.Contains(string(bad.Body), "wrote half the file") {
+				t.Errorf("%s %s: %s", family, status, bad.Body)
+			}
+			old, err := Project(log(status, out).entries, Policy{Version: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(old.Body), head) {
+				t.Errorf("version 1 changed: %s", old.Body)
+			}
+		}
+		cancelled := log(event.ToolCancelled, "").project()
+		if !strings.Contains(string(cancelled.Body), "cancelled with no output") {
+			t.Errorf("%s: %s", family, cancelled.Body)
+		}
 	}
 }

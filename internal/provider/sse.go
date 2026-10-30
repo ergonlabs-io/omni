@@ -6,9 +6,10 @@ import (
 	"io"
 )
 
-// maxFrameLine bounds one SSE line. A finished OpenAI output item repeats its
-// whole tool arguments in one line, so this has to fit a large file write.
-const maxFrameLine = 64 << 20
+// maxFrame bounds one SSE frame, whether it comes as one line or many. A finished
+// OpenAI output item repeats its whole tool arguments in one line, so this has to
+// fit a large file write.
+const maxFrame = 64 << 20
 
 // frame is one server-sent event.
 type frame struct {
@@ -24,7 +25,7 @@ type sseReader struct {
 
 func newSSEReader(r io.Reader) *sseReader {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), maxFrameLine)
+	sc.Buffer(make([]byte, 0, 64<<10), maxFrame)
 	return &sseReader{sc: sc}
 }
 
@@ -49,6 +50,9 @@ func (r *sseReader) next() (frame, error) {
 		case "event":
 			f.event = string(value)
 		case "data":
+			if len(f.data)+len(value)+1 > maxFrame {
+				return frame{}, bufio.ErrTooLong
+			}
 			if f.data != nil {
 				f.data = append(f.data, '\n')
 			}
