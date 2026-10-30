@@ -1,0 +1,406 @@
+//go:build unix
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
+)
+
+// beOmniEnv makes this test binary behave as omni. It stays set for the whole
+// test process, so a test that reaches the autostart path spawns a daemon and
+// not another run of the test suite.
+const beOmniEnv = "OMNI_TEST_BE_OMNI"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(beOmniEnv) != "" {
+		os.Exit(run(os.Args[1:]))
+	}
+	os.Setenv(beOmniEnv, "1")
+	os.Exit(m.Run())
+}
+
+// serveHome returns a fresh home, short enough for a socket path, and stops any
+// daemon left in it when the test ends.
+func serveHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if pid := lockPid(home); pid != 0 && daemon.Ready(home) {
+			syscall.Kill(pid, syscall.SIGTERM)
+		}
+		os.RemoveAll(home)
+	})
+	return home
+}
+
+func lockPid(home string) int {
+	b, err := os.ReadFile(daemon.PathsFor(home).Lock)
+	if err != nil {
+		return 0
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid
+}
+
+// omni runs this binary as omni. The wait delay is what catches a process left
+// holding our stdout: without it the call would hang, with it Run reports
+// ErrWaitDelay.
+func omni(t *testing.T, env []string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	cmd.Env = append(os.Environ(), env...)
+	cmd.WaitDelay = 2 * time.Second
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+func exitCode(t *testing.T, err error) int {
+	t.Helper()
+	var exit *exec.ExitError
+	if err == nil {
+		return 0
+	}
+	if !errors.As(err, &exit) {
+		t.Fatalf("not an exit status: %v", err)
+	}
+	return exit.ExitCode()
+}
+
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func startServe(t *testing.T, home string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "serve")
+	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	waitUntil(t, "daemon to answer", func() bool { return daemon.Ready(home) })
+	return cmd
+}
+
+func TestServeLifecycle(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	first := startServe(t, home)
+
+	// A second daemon refuses, and says why and what to do.
+	_, stderr, err := omni(t, env, "serve")
+	if got := exitCode(t, err); got != exitUnavailable {
+		t.Errorf("second daemon exit %d, want %d; stderr %q", got, exitUnavailable, stderr)
+	}
+	if !strings.HasPrefix(stderr, "omni: daemon already running (pid "+strconv.Itoa(first.Process.Pid)+")") {
+		t.Errorf("stderr %q", stderr)
+	}
+	if !daemon.Ready(home) {
+		t.Fatal("the refused daemon disturbed the first")
+	}
+
+	// kill -9 leaves the socket and lock file behind. The next daemon takes over.
+	if err := first.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	first.Wait()
+	if _, err := os.Lstat(daemon.PathsFor(home).Socket); err != nil {
+		t.Fatalf("expected a stale socket after kill -9: %v", err)
+	}
+	second := startServe(t, home)
+
+	// SIGTERM is a clean exit that leaves no socket.
+	if err := second.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Wait(); err != nil {
+		t.Errorf("exit after SIGTERM: %v", err)
+	}
+	if _, err := os.Lstat(daemon.PathsFor(home).Socket); !os.IsNotExist(err) {
+		t.Errorf("socket survived SIGTERM: %v", err)
+	}
+}
+
+func TestCommandsAutostartTheDaemon(t *testing.T) {
+	for _, args := range [][]string{{"init"}, {"config", "check"}, {"config", "path"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			home := serveHome(t)
+			env := []string{config.HomeEnvVar + "=" + home}
+			// A home with no daemon yet: the state of a machine after a reboot.
+			if err := os.WriteFile(filepath.Join(home, "omni.conf"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// omni() fails with ErrWaitDelay if the daemon kept our stdout.
+			if _, stderr, err := omni(t, env, args...); err != nil {
+				t.Fatalf("%v: %q", err, stderr)
+			}
+			waitUntil(t, "autostart", func() bool { return daemon.Ready(home) })
+			pid := lockPid(home)
+
+			// Already running: a second command leaves it alone.
+			if _, _, err := omni(t, env, args...); err != nil {
+				t.Fatal(err)
+			}
+			if got := lockPid(home); got != pid {
+				t.Errorf("daemon changed from pid %d to %d", pid, got)
+			}
+
+			// It outlives the command, and answers SIGTERM.
+			if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, "shutdown", func() bool { return !daemon.Ready(home) })
+			log, err := os.ReadFile(daemon.PathsFor(home).Log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, "socket removal", func() bool {
+				_, err := os.Lstat(daemon.PathsFor(home).Socket)
+				return os.IsNotExist(err)
+			})
+			if !strings.Contains(string(log), "daemon listening on") {
+				t.Errorf("daemon log: %q", log)
+			}
+		})
+	}
+}
+
+func TestConcurrentAutostartsLeaveOneDaemon(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	if err := os.WriteFile(filepath.Join(home, "omni.conf"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, stderr, err := omni(t, env, "config", "path"); err != nil {
+				t.Errorf("%v: %q", err, stderr)
+			}
+		})
+	}
+	wg.Wait()
+	waitUntil(t, "a daemon", func() bool { return daemon.Ready(home) })
+
+	// The commands have exited, but what they spawned may still be starting.
+	// Every one of those writes a line, so a log that has stopped growing means
+	// they have all decided.
+	logPath := daemon.PathsFor(home).Log
+	var log []byte
+	waitUntil(t, "the losers to finish", func() bool {
+		prev := log
+		time.Sleep(300 * time.Millisecond)
+		log, _ = os.ReadFile(logPath)
+		return len(log) > 0 && bytes.Equal(prev, log)
+	})
+	if got := bytes.Count(log, []byte("daemon listening on")); got != 1 {
+		t.Fatalf("%d daemons listened, want 1:\n%s", got, log)
+	}
+
+	if err := syscall.Kill(lockPid(home), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "shutdown", func() bool { return !daemon.Ready(home) })
+}
+
+func TestAutostartedDaemonIsDetached(t *testing.T) {
+	home := serveHome(t)
+	if _, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "init"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "a daemon", func() bool { return daemon.Ready(home) })
+
+	// A session of its own: the terminal's hangup and ctrl-C don't reach it.
+	pid := lockPid(home)
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid != pid {
+		t.Errorf("daemon %d is in session %d, want its own", pid, sid)
+	}
+}
+
+func TestAutostartKeepsStdoutClean(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	if _, _, err := omni(t, env, "init"); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := omni(t, env, "config", "path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != home+"\n" || stderr != "" {
+		t.Errorf("stdout %q, stderr %q", stdout, stderr)
+	}
+}
+
+func TestCommandsWithoutADaemonStayThatWay(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	for _, args := range [][]string{{"--version"}, {"--help"}, {"version"}, {"help"}, {"serve", "--help"}, {}} {
+		omni(t, env, args...)
+	}
+	if entries, _ := os.ReadDir(home); len(entries) != 0 {
+		t.Errorf("wrote to the home: %v", entries)
+	}
+}
+
+func TestConfigPathDoesNotCreateAHome(t *testing.T) {
+	home := filepath.Join(serveHome(t), "absent")
+	if _, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "config", "path"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("home was created: %v", err)
+	}
+}
+
+// fakeAgent puts a `claude` on PATH that exits with the given status.
+func fakeAgent(t *testing.T, status int) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\nexit " + strconv.Itoa(status) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+func TestAgentsIgnoreTheDaemon(t *testing.T) {
+	t.Run("no autostart", func(t *testing.T) {
+		home := serveHome(t)
+		env := []string{config.HomeEnvVar + "=" + home, "PATH=" + fakeAgent(t, 7)}
+		_, stderr, err := omni(t, env, "claude")
+		if got := exitCode(t, err); got != 7 {
+			t.Fatalf("exit %d, want the agent's 7; stderr %q", got, stderr)
+		}
+		if _, err := os.Stat(daemon.PathsFor(home).Dir); !os.IsNotExist(err) {
+			t.Errorf("run directory appeared: %v", err)
+		}
+	})
+
+	// Everything the daemon uses is broken here, and the agent can't tell.
+	t.Run("broken run directory", func(t *testing.T) {
+		home := serveHome(t)
+		if err := os.WriteFile(daemon.PathsFor(home).Dir, []byte("not a directory"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{config.HomeEnvVar + "=" + home, "PATH=" + fakeAgent(t, 0)}
+		if _, stderr, err := omni(t, env, "claude"); err != nil {
+			t.Fatalf("%v: %q", err, stderr)
+		}
+	})
+}
+
+func TestBrokenDaemonDoesNotFailACommand(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	if _, _, err := omni(t, env, "init"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "daemon", func() bool { return daemon.Ready(home) })
+	syscall.Kill(lockPid(home), syscall.SIGTERM)
+	waitUntil(t, "shutdown", func() bool { return !daemon.Ready(home) })
+
+	dir := daemon.PathsFor(home).Dir
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err := omni(t, env, "config", "path")
+	if err != nil || stdout != home+"\n" || stderr != "" {
+		t.Errorf("stdout %q, stderr %q, err %v", stdout, stderr, err)
+	}
+	if _, stderr, _ := omni(t, env, "-v", "config", "path"); !strings.Contains(stderr, "omni: warning: daemon not started") {
+		t.Errorf("--verbose stderr %q", stderr)
+	}
+}
+
+func TestServeUsage(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+
+	_, stderr, err := omni(t, env, "serve", "--nope")
+	if got := exitCode(t, err); got != exitUsage {
+		t.Errorf("exit %d, want %d", got, exitUsage)
+	}
+	if !strings.HasPrefix(stderr, `omni: unknown serve argument "--nope"`) {
+		t.Errorf("stderr %q", stderr)
+	}
+
+	stdout, _, err := omni(t, env, "serve", "--help")
+	if err != nil || !strings.Contains(stdout, "omni serve --install") {
+		t.Errorf("stdout %q, err %v", stdout, err)
+	}
+}
+
+func TestServeInstall(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no service manager support")
+	}
+	home, user := serveHome(t), t.TempDir()
+	env := []string{config.HomeEnvVar + "=" + home, "HOME=" + user, "XDG_CONFIG_HOME="}
+
+	stdout, stderr, err := omni(t, env, "serve", "--install")
+	if err != nil {
+		t.Fatalf("%v: %q", err, stderr)
+	}
+	want := map[string]string{
+		"darwin": filepath.Join(user, "Library", "LaunchAgents", "io.ergonlabs.omni.plist"),
+		"linux":  filepath.Join(user, ".config", "systemd", "user", "omni.service"),
+	}[runtime.GOOS]
+	body, err := os.ReadFile(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), os.Args[0]) || !strings.Contains(string(body), home) {
+		t.Errorf("definition lacks binary or home:\n%s", body)
+	}
+	if !strings.Contains(stdout, want) {
+		t.Errorf("stdout %q does not name %s", stdout, want)
+	}
+	if daemon.Ready(home) {
+		t.Error("--install started a daemon")
+	}
+}

@@ -21,6 +21,11 @@ func TestPassthroughRule(t *testing.T) {
 			agent: "claude",
 		},
 		{
+			name:   "serve is a subcommand, not an agent",
+			argv:   []string{"serve", "--install"},
+			subcmd: "serve",
+		},
+		{
 			// The canonical ambiguity: --model belongs to claude, not omni.
 			name:      "agent flags are never omni's",
 			argv:      []string{"claude", "--model", "opus"},

@@ -70,6 +70,8 @@ which of the two is stopping it.
 | `config show [--agent X]` | Effective configuration, annotated with the layer that set each value. |
 | `config check [--agent X]` | Validate configuration and exit. Binds nothing, launches nothing. |
 | `run <agent>` | Run an agent — the unambiguous form of `omni <agent>`. |
+| `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and `config` start it in the background if it isn't running. Agents don't need it. |
+| `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
 | `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
 | `sessions` | List and prune recorded sessions. Not yet implemented. |
 | `completions` | Generate shell completions. Not yet implemented. |
@@ -87,7 +89,7 @@ codes, which are unlikely to collide with an agent's own:
 |---|---|---|
 | `64` | `EX_USAGE` | Bad flags, unknown agent, malformed invocation. |
 | `66` | `EX_NOINPUT` | A referenced config file is unreadable. |
-| `69` | `EX_UNAVAILABLE` | Agent binary not on `PATH`, or the proxy could not bind. |
+| `69` | `EX_UNAVAILABLE` | Agent binary not on `PATH`, the proxy could not bind, or a daemon is already running. |
 | `70` | `EX_SOFTWARE` | Internal error — a bug in omni. |
 | `78` | `EX_CONFIG` | Configuration invalid, syntactically or semantically. |
 

@@ -1,0 +1,20 @@
+//go:build !(darwin || dragonfly || freebsd || linux || netbsd || openbsd)
+
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+)
+
+// acquireLock is unsupported on this platform, which stops Run before it binds
+// anything. Callers should surface this rather than attempt a daemon.
+func acquireLock(string) (*os.File, error) {
+	return nil, fmt.Errorf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func checkOwner(os.FileInfo) error { return nil }
+
+func detach(*exec.Cmd) {}

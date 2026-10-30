@@ -131,9 +131,19 @@ func runSubcommand(inv *Invocation) int {
 		fmt.Fprintln(os.Stdout, versionString())
 		return exitOK
 	case "init":
-		return runInit()
+		code := runInit()
+		if code == exitOK {
+			autostartDaemon(inv)
+		}
+		return code
 	case "config":
-		return runConfig(inv)
+		code := runConfig(inv)
+		if code == exitOK {
+			autostartDaemon(inv)
+		}
+		return code
+	case "serve":
+		return runServe(inv)
 	case "ca", "sessions", "completions":
 		errorf("not yet implemented: %s", inv.Subcommand)
 		return exitSoftware

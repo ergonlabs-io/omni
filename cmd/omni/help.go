@@ -47,6 +47,7 @@ SUBCOMMANDS
     init         create or repair ~/.omni
     config       show, check, and locate configuration
     run          run an agent (unambiguous form)
+    serve        run the omni daemon, or install it as a service
 
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority

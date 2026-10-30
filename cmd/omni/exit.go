@@ -17,7 +17,8 @@ const (
 	exitUsage = 64 // EX_USAGE
 	// exitNoInput: a config file was referenced but is unreadable.
 	exitNoInput = 66 // EX_NOINPUT
-	// exitUnavailable: agent binary not on PATH, proxy could not bind.
+	// exitUnavailable: agent binary not on PATH, proxy could not bind, daemon
+	// could not start.
 	exitUnavailable = 69 // EX_UNAVAILABLE
 	// exitSoftware: internal error. A bug in omni.
 	exitSoftware = 70 // EX_SOFTWARE

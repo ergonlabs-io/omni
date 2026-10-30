@@ -1,0 +1,226 @@
+// Package daemon is the long-running omni process: one per machine, reached
+// over a Unix socket under ~/.omni/run.
+//
+// So far it is only the process itself. It takes the single-instance lock,
+// listens on the socket, and shuts down cleanly; clients can connect, and are
+// hung up on until there is a protocol for them to speak.
+//
+// Nothing here is on the path of a wrapped session. `omni claude` and
+// `omni codex` run with no daemon at all, and a daemon that dies takes none of
+// them with it.
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// ErrRunning reports that another daemon holds the lock for this home.
+var ErrRunning = errors.New("daemon already running")
+
+const (
+	// sunPathMax is the smallest sun_path on the platforms omni ships for
+	// (104 bytes on macOS and the BSDs, 108 on Linux), less its trailing NUL.
+	// Past it, bind fails with a bare "invalid argument", which is no help to
+	// someone with a deep $OMNI_HOME.
+	sunPathMax = 103
+
+	// socketCheckInterval is how often the daemon checks that its socket is
+	// still the one on disk.
+	socketCheckInterval = 5 * time.Second
+
+	dialTimeout = 200 * time.Millisecond
+
+	privatePerm = 0o700
+	socketPerm  = 0o600
+	lockPerm    = 0o600
+	logPerm     = 0o600
+)
+
+// Paths locates the daemon's files under an omni home.
+type Paths struct {
+	Dir    string // run directory, 0700
+	Socket string // client socket, 0600
+	Lock   string // single-instance lock, holding the owner's pid
+	Log    string // an autostarted daemon's stdout and stderr
+}
+
+// PathsFor returns the daemon's paths under home.
+func PathsFor(home string) Paths {
+	dir := filepath.Join(home, "run")
+	return Paths{
+		Dir:    dir,
+		Socket: filepath.Join(dir, "daemon.sock"),
+		Lock:   filepath.Join(dir, "daemon.lock"),
+		Log:    filepath.Join(dir, "daemon.log"),
+	}
+}
+
+func (p Paths) validate() error {
+	if len(p.Socket) > sunPathMax {
+		return fmt.Errorf("socket path %s is %d bytes, over the %d a Unix socket allows; set OMNI_HOME to a shorter path",
+			p.Socket, len(p.Socket), sunPathMax)
+	}
+	return nil
+}
+
+// Run is the daemon. It serves until ctx ends, then stops listening, removes
+// the socket, releases the lock and returns nil. It returns an error wrapping
+// ErrRunning if another daemon holds the lock.
+func Run(ctx context.Context, home string, logger *log.Logger) error {
+	return run(ctx, home, logger, socketCheckInterval)
+}
+
+func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.Duration) error {
+	home, err := filepath.Abs(home)
+	if err != nil {
+		return fmt.Errorf("daemon: resolve home: %w", err)
+	}
+	p := PathsFor(home)
+	if err := p.validate(); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	if err := prepareDir(p.Dir); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+
+	// The lock is what makes everything after it safe: while we hold it, a
+	// socket on disk can only be a dead daemon's. The kernel drops it when the
+	// process dies, however it dies, so there is no stale state to detect and a
+	// `kill -9` needs no cleanup. The file is never removed, because a process
+	// waiting on an unlinked lock would hold a lock nobody else can see.
+	lock, err := acquireLock(p.Lock)
+	if errors.Is(err, ErrRunning) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	defer lock.Close()
+
+	ln, sock, err := listen(p.Socket)
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	defer ln.Close()
+	logger.Printf("daemon listening on %s (pid %d)", p.Socket, os.Getpid())
+
+	accepted := make(chan error, 1)
+	go func() { accepted <- accept(ln) }()
+
+	tick := time.NewTicker(checkEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			ln.Close()
+			<-accepted
+			logger.Printf("daemon stopped")
+			return nil
+		case err := <-accepted:
+			return fmt.Errorf("daemon: accept: %w", err)
+		case <-tick.C:
+			// With the socket gone, no client can reach this process and no
+			// new daemon can replace it while it holds the lock, so every
+			// autostart would fail until someone found the pid. Exiting lets
+			// the next command start a working one. That also ends a daemon
+			// whose whole home was deleted, such as a temporary $OMNI_HOME.
+			cur, err := os.Stat(p.Socket)
+			if err != nil || !os.SameFile(sock, cur) {
+				// Whatever is at that path now isn't ours to unlink.
+				ln.SetUnlinkOnClose(false)
+				return fmt.Errorf("daemon: socket %s was removed", p.Socket)
+			}
+		}
+	}
+}
+
+// accept takes connections until ln closes. There is no protocol yet, so each
+// one is closed at once. Accepting at all keeps the backlog from filling, and
+// a successful connect is what tells a client that a daemon is up.
+func accept(ln net.Listener) error {
+	for {
+		c, err := ln.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		c.Close()
+	}
+}
+
+// listen binds the socket, replacing a dead daemon's. The caller must hold the
+// lock. It returns the socket's identity, for noticing later that it's gone.
+func listen(path string) (*net.UnixListener, os.FileInfo, error) {
+	fi, err := os.Lstat(path)
+	switch {
+	case err == nil && fi.Mode().Type() != os.ModeSocket:
+		return nil, nil, fmt.Errorf("%s exists and is not a socket; move it out of the way", path)
+	case err == nil:
+		if err := os.Remove(path); err != nil {
+			return nil, nil, fmt.Errorf("remove stale socket: %w", err)
+		}
+	case !os.IsNotExist(err):
+		return nil, nil, err
+	}
+
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, nil, err
+	}
+	// The run directory is the real boundary. This is the second wall.
+	if err := os.Chmod(path, socketPerm); err != nil {
+		ln.Close()
+		return nil, nil, err
+	}
+	sock, err := os.Stat(path)
+	if err != nil {
+		ln.Close()
+		return nil, nil, err
+	}
+	return ln, sock, nil
+}
+
+// prepareDir makes the run directory private. Whoever can reach the socket can
+// drive the daemon, so this fails closed where the home directory's rules fail
+// open: a directory that is a symlink, or isn't ours, is refused rather than
+// warned about. Unlike the home, it belongs to omni, so a loose mode is simply
+// corrected.
+func prepareDir(dir string) error {
+	if err := os.MkdirAll(dir, privatePerm); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if err := checkOwner(fi); err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	if fi.Mode().Perm() != privatePerm {
+		return os.Chmod(dir, privatePerm)
+	}
+	return nil
+}
+
+// Ready reports whether a daemon is answering on home's socket. A socket file
+// alone doesn't count: it might be a dead daemon's.
+func Ready(home string) bool {
+	c, err := net.DialTimeout("unix", PathsFor(home).Socket, dialTimeout)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}

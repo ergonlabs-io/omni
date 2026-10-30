@@ -116,7 +116,7 @@ func (p *Profile) Resolve() (string, error) {
 // Reserved names can never be agent names; they always resolve as subcommands.
 // See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
-	"init", "config", "ca", "version", "help", "completions", "sessions", "run",
+	"init", "config", "ca", "version", "help", "completions", "sessions", "run", "serve",
 }
 
 // IsReserved reports whether name collides with the subcommand namespace.
