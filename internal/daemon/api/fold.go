@@ -16,7 +16,7 @@ const (
 	noticeInterrupt = loop.NoticeInterrupt
 	noticeCancelled = loop.NoticeCancelled
 	noticeResumed   = loop.NoticeResumed
-	noticeForked    = "session_forked"
+	noticeForked    = loop.NoticeForked
 )
 
 // childRef is a child session and where its parent announced it.

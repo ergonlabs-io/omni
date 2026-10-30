@@ -172,8 +172,8 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 }
 
 // approveEscalation asks the session's gate to let one command out of its usual
-// bounds, and puts the question and the answer on the log whatever they are. It
-// reports whether the command may go ahead; if not, the result says why.
+// bounds, with the question on the log. It reports whether the command may go
+// ahead; if not, the result says why.
 func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (Result, bool, error) {
 	if in.Escalate != EscalateNetwork && in.Escalate != EscalateFull {
 		res, err := failure("escalate must be network or full")
@@ -195,12 +195,18 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		Reason:     in.Justification,
 		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}
-	env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-approval"), Version: event.Version, Body: req})
+	// Nobody can answer a question that isn't on the log.
+	if err := env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-approval"), Version: event.Version, Body: req}); err != nil {
+		return Result{}, false, err
+	}
 	decision, err := env.Gate.Wait(ctx, req)
 	if err != nil {
 		return Result{}, false, err
 	}
-	env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-decision"), Version: event.Version, Body: decision})
+	// An answer doesn't bring back a turn that has been stopped.
+	if err := ctx.Err(); err != nil {
+		return Result{}, false, err
+	}
 	if decision.Decision != event.AllowOnce {
 		res, err := failure("%s access was not approved, so the command did not run", in.Escalate)
 		return res, false, err

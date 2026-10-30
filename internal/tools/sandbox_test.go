@@ -180,6 +180,7 @@ func TestEscalationIsApprovedAndLogged(t *testing.T) {
 	if seen.Escalation != EscalateNetwork {
 		t.Errorf("sandbox saw %q", seen.Escalation)
 	}
+	// The decision is the decider's to write, so one answer is one entry.
 	var requests, decisions int
 	for _, item := range sink.snapshot() {
 		switch item.Body.(type) {
@@ -189,9 +190,52 @@ func TestEscalationIsApprovedAndLogged(t *testing.T) {
 			decisions++
 		}
 	}
-	if requests != 1 || decisions != 1 {
-		t.Errorf("log has %d requests, %d decisions", requests, decisions)
+	if requests != 1 || decisions != 0 {
+		t.Errorf("log has %d requests, %d decisions from the tool", requests, decisions)
 	}
+}
+
+func TestEscalationStopsIfTheRequestCantBeLogged(t *testing.T) {
+	env, _ := newEnv(t)
+	env.Sink = refusingApprovals{env.Sink}
+	asked := false
+	env.Gate = gateFunc(func(r event.ApprovalRequest) (event.ApprovalDecision, error) {
+		asked = true
+		return event.ApprovalDecision{ApprovalID: r.ApprovalID, Decision: event.AllowOnce}, nil
+	})
+	in := bashInput{Command: "touch ran", Escalate: EscalateFull, Justification: "x"}
+	if _, err := newBash(t).Run(context.Background(), newCall(t, "bash", in), env); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := os.Stat(filepath.Join(env.Workspace, "ran")); err == nil || asked {
+		t.Errorf("went ahead, asked=%v", asked)
+	}
+}
+
+func TestEscalationApprovedAfterAStopDoesNotRun(t *testing.T) {
+	env, _ := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	env.Gate = gateFunc(func(r event.ApprovalRequest) (event.ApprovalDecision, error) {
+		cancel()
+		return event.ApprovalDecision{ApprovalID: r.ApprovalID, Decision: event.AllowOnce}, nil
+	})
+	in := bashInput{Command: "touch ran", Escalate: EscalateFull, Justification: "x"}
+	if _, err := newBash(t).Run(ctx, newCall(t, "bash", in), env); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.Workspace, "ran")); err == nil {
+		t.Error("the command ran")
+	}
+}
+
+// refusingApprovals is a log that can't take a request.
+type refusingApprovals struct{ event.Sink }
+
+func (r refusingApprovals) Emit(item event.Item) error {
+	if _, ok := item.Body.(event.ApprovalRequest); ok {
+		return errors.New("disk full")
+	}
+	return r.Sink.Emit(item)
 }
 
 func TestEscalationIsNeverReadOnly(t *testing.T) {

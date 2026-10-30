@@ -98,6 +98,7 @@ approvalId: string
 by: string
 decision: string
 isAutomatic: boolean
+reasonCode?: (string | null)
 }
 export interface ApprovalRequest {
 approvalId: string

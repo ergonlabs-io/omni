@@ -42,7 +42,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindDiff:             "diff\n  modify a.go +1 -2",
 		KindTodo:             "todo\n  [~] step",
 		KindApprovalRequest:  "approval needed: Run go test (session_tainted)",
-		KindApprovalDecision: "approval apr_1: allow_once by human (automatic)",
+		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",
 		KindPeerMessage:      "peer peer (chat, read): hello",
 		KindTask:             "task tsk_1 (bash): running",
 		KindChildSession:     "child ses_2: running",

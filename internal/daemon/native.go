@@ -66,6 +66,7 @@ func (n *Native) config(s api.NativeSession, sb tools.Sandbox, requests loop.Req
 		Requests:  requests,
 		OutputDir: outputDir,
 		Sandbox:   sb,
+		Gate:      loop.Gate{Log: s.Log},
 		Deltas:    s.Delta,
 		Limits:    n.Limits,
 	}, nil

@@ -37,6 +37,7 @@ const (
 	NoticeInterrupt = "session_interrupt"
 	NoticeCancelled = "session_cancelled"
 	NoticeResumed   = "session_resumed"
+	NoticeForked    = "session_forked"
 
 	NoticeTurnStarted     = "turn_started"
 	NoticeTurnCompleted   = "turn_completed"
@@ -114,6 +115,9 @@ type Config struct {
 	// Sandbox confines the session's tools, and is required: without one they
 	// refuse to run.
 	Sandbox tools.Sandbox
+	// Gate answers a tool's approval requests. A session without one has nobody
+	// to ask, so anything that needs asking doesn't happen.
+	Gate tools.Gate
 	// Deltas receives previews of output still being produced. It must not block.
 	Deltas func(event.Delta)
 	Limits Limits

@@ -19,6 +19,9 @@ type (
 	StepStatus string
 	// ApprovalOption is one way to answer an ApprovalRequest.
 	ApprovalOption string
+	// ApprovalReason is the daemon's own account of an approval. It never holds
+	// text from a model.
+	ApprovalReason string
 	// ThreadKind says what a model call was for.
 	ThreadKind string
 	// LinkMethod says what evidence a ThreadLink rests on.
@@ -68,6 +71,8 @@ const (
 	AllowAlways  ApprovalOption = "allow_always"
 	RejectOnce   ApprovalOption = "reject_once"
 	RejectAlways ApprovalOption = "reject_always"
+
+	ReasonSessionStopped ApprovalReason = "session_stopped" // what was running it died
 
 	ThreadMain     ThreadKind = "main"
 	ThreadSubagent ThreadKind = "subagent"
@@ -190,6 +195,17 @@ type ApprovalDecision struct {
 	Decision    ApprovalOption `json:"decision"`
 	By          string         `json:"by"`
 	IsAutomatic bool           `json:"isAutomatic"`
+	// ReasonCode says why an automatic decision was made.
+	ReasonCode ApprovalReason `json:"reasonCode,omitempty"`
+}
+
+// DecidedByOmni is the By of a decision no client made. A client's identity is
+// never this, because it always has a length and an ID.
+const DecidedByOmni = "omni"
+
+// Expired ends a request nobody will answer now, which is never a yes.
+func Expired(id ApprovalID, why ApprovalReason) ApprovalDecision {
+	return ApprovalDecision{ApprovalID: id, Decision: RejectOnce, By: DecidedByOmni, IsAutomatic: true, ReasonCode: why}
 }
 
 // PeerMessage is a message from another agent. Authority is issued by the

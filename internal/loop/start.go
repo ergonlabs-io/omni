@@ -161,8 +161,18 @@ func prior(entries []event.Entry, prefix string) string {
 // recover closes what a dead writer left open. A call with no outcome may have
 // run, so nothing here runs it again. One that could have changed anything is
 // unknown, and the model is told to check before repeating it; the rest are
-// cancelled. If the session won't carry on by itself, the turn is closed too.
+// cancelled. A call still waiting on an approval is the exception: it can't have
+// run, and its request ends here, because nothing is waiting for the answer. If
+// the session won't carry on by itself, the turn is closed too.
 func (s *Session) recover(entries []event.Entry, resume bool) error {
+	waiting := map[event.ToolCallID]bool{}
+	for _, r := range Unanswered(entries) {
+		if err := s.endRequest(r, event.ReasonSessionStopped); err != nil {
+			return err
+		}
+		waiting[r.ToolCallID] = true
+	}
+
 	latest := map[event.ToolCallID]event.ToolCall{}
 	var order []event.ToolCallID
 	for _, e := range entries {
@@ -181,6 +191,16 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 		}
 		done := time.Now().UnixMilli()
 		c.CompletedAtMs = &done
+		if waiting[id] {
+			c.Status = event.ToolCancelled
+			c.RawOutput, _ = json.Marshal(struct {
+				Error string `json:"error"`
+			}{"not run: the session stopped while this waited for approval"})
+			if _, err := s.add("", tools.CallItemID(id), c); err != nil {
+				return err
+			}
+			continue
+		}
 		if s.effectOf(c) == tools.ReadOnly {
 			c.Status = event.ToolCancelled
 			if _, err := s.add("", tools.CallItemID(id), c); err != nil {

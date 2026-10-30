@@ -110,8 +110,10 @@ type Command struct {
 
 var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")
 
-// Gate blocks until an approval is decided. The policy package implements it;
-// it is declared here so tools needn't import a sibling service.
+// Gate blocks until an approval is decided. It is declared here so tools needn't
+// import a sibling service. A request goes on the log before Wait, and whoever
+// decides writes the decision there, so it is on the log by the time Wait returns
+// and a tool never writes one.
 type Gate interface {
 	Wait(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error)
 }

@@ -253,3 +253,38 @@ func TestInputTheModelCantBeSentIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// A client's answer and the loop's ending can cross. Whichever gets there first
+// stands, so the log never holds two.
+func TestTheLoopCantDecideAfterAClient(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	c := h.client("a")
+	s, f := h.nativeSession(c)
+	say(t, c, s.ID, "m1", "go")
+	run := started(t, f)
+	ctx := context.Background()
+	if _, err := run.Log.Append(ctx, run.Lease.Epoch(), event.Item{ID: "apr", Body: approval("a1")}); err != nil {
+		t.Fatal(err)
+	}
+	rpc[SeqResult](t, c, "approval.decide", DecideParams{SessionID: s.ID, ApprovalID: "a1", ClientMsgID: "d", Decision: event.AllowOnce})
+	if _, err := run.Log.Append(ctx, run.Lease.Epoch(), event.Item{ID: "late", Body: event.Expired("a1", event.ReasonSessionStopped)}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := run.Log.Read(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decisions := 0
+	for _, e := range entries {
+		if d, ok := e.Item.Body.(event.ApprovalDecision); ok {
+			decisions++
+			if d.IsAutomatic {
+				t.Fatalf("the loop's decision went in: %+v", d)
+			}
+		}
+	}
+	if decisions != 1 {
+		t.Fatalf("%d decisions", decisions)
+	}
+	f.finish <- nil
+}

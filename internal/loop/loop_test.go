@@ -115,6 +115,7 @@ type bench struct {
 	limits    Limits
 	onDelta   func(event.Delta)
 	wrapLog   func(Log) Log
+	gate      bool // its sessions have a gate, as the daemon's do
 }
 
 func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
@@ -185,6 +186,10 @@ func (b *bench) session() *Session {
 	if b.wrapLog != nil {
 		log = b.wrapLog(log)
 	}
+	var gate tools.Gate
+	if b.gate {
+		gate = Gate{Log: log}
+	}
 	s, err := New(Config{
 		Meta:     b.meta(),
 		Log:      log,
@@ -192,6 +197,7 @@ func (b *bench) session() *Session {
 		Provider: b.provider(),
 		Requests: requests,
 		Sandbox:  tools.Unconfined{},
+		Gate:     gate,
 		Limits:   b.limits,
 		Deltas:   b.onDelta,
 		Now:      func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },

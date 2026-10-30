@@ -242,10 +242,17 @@ func (w *writer) viewLocked() *fold {
 }
 
 // Append is how the session's own loop writes, which can repeat an ID: that is
-// how a tool call moves along. The epoch is the lease's, as it is for add.
+// how a tool call moves along. The epoch is the lease's, as it is for add. The
+// loop ends requests of its own, and a client may have got there first: the first
+// decision stands, so a later one writes nothing.
 func (w *writer) Append(ctx context.Context, _ uint64, item event.Item) (event.Entry, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if d, ok := item.Body.(event.ApprovalDecision); ok {
+		if _, done := w.fold.decided[d.ApprovalID]; done {
+			return event.Entry{}, nil
+		}
+	}
 	return w.add(ctx, item)
 }
 

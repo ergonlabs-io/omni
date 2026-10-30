@@ -51,6 +51,19 @@ func anthropicReply(text, command string) replaybackend.Exchange {
 	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
 }
 
+// anthropicToolCall is a response with one call to bash, with these arguments.
+func anthropicToolCall(input map[string]string) replaybackend.Exchange {
+	data, _ := json.Marshal(input)
+	var b strings.Builder
+	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	b.WriteString(sse("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"bash","input":{}}}`))
+	b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, data)))
+	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	b.WriteString(sse("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}`))
+	b.WriteString(sse("message_stop", `{"type":"message_stop"}`))
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
+}
+
 // nativeDaemon is the client protocol over a real socket, with sessions run by the
 // real loop against a scripted model.
 func nativeDaemon(t *testing.T, script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
@@ -184,6 +197,89 @@ func TestNativeSessionOverTheClientProtocol(t *testing.T) {
 	last := entries[len(entries)-1].Item.Body.(event.Notice)
 	if last.Code != loop.NoticeTurnCompleted {
 		t.Fatalf("log ends %+v", last)
+	}
+}
+
+func askToEscalate() replaybackend.Exchange {
+	return anthropicToolCall(map[string]string{"command": "touch ran", "escalate": "network", "justification": "it needs the registry"})
+}
+
+// waitingSession is a real session stopped at a real approval. The request comes
+// from a real tool call, which is the whole of what a client needs to see.
+func waitingSession(t *testing.T, c *api.Client, workspace string) (api.Session, event.ApprovalRequest) {
+	t.Helper()
+	s := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{
+		ClientMsgID: "c1",
+		Path:        workspace,
+		Model:       "claude-test",
+		Input:       &api.Input{Content: []event.Part{{Type: event.PartText, Text: "make a file"}}},
+	}).Session
+	waitForState(t, c, s.ID, func(s api.Session) bool { return s.State == api.StateRequiresAction })
+	list := nativeCall[api.ListApprovalsResult](t, c, "approval.list", api.ListApprovalsParams{SessionID: s.ID})
+	if len(list.Approvals) != 1 {
+		t.Fatalf("approvals %+v", list)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "ran")); err == nil {
+		t.Fatal("it ran before anyone answered")
+	}
+	return s, list.Approvals[0].Request
+}
+
+func decisionsIn(t *testing.T, store sessionlog.Store, id event.SessionID) []event.ApprovalDecision {
+	t.Helper()
+	entries, err := store.Peek(context.Background(), id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []event.ApprovalDecision
+	for _, e := range entries {
+		if d, ok := e.Item.Body.(event.ApprovalDecision); ok {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func TestApprovedToolCallOverTheClientProtocol(t *testing.T) {
+	c, store, _ := nativeDaemon(t, askToEscalate(), anthropicReply("done", ""))
+	workspace := folder(t)
+	s, req := waitingSession(t, c, workspace)
+
+	nativeCall[api.SeqResult](t, c, "approval.decide", api.DecideParams{SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: "d", Decision: event.AllowOnce})
+	waitForState(t, c, s.ID, func(s api.Session) bool { return s.State == api.StateIdle })
+	if _, err := os.Stat(filepath.Join(workspace, "ran")); err != nil {
+		t.Fatal(err)
+	}
+
+	// One answer is one entry, and everything after it hears the same answer.
+	got := decisionsIn(t, store, s.ID)
+	if len(got) != 1 || got[0].ApprovalID != req.ApprovalID || got[0].Decision != event.AllowOnce {
+		t.Fatalf("%+v", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+	defer cancel()
+	err := c.Call(ctx, "approval.decide", api.DecideParams{SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: "d2", Decision: event.RejectOnce}, nil)
+	var refused *api.Error
+	if !errors.As(err, &refused) || refused.Data.Code != api.CodeAlreadyDecided || refused.Data.Decision.Decision != event.AllowOnce {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRejectedToolCallOverTheClientProtocol(t *testing.T) {
+	c, store, backend := nativeDaemon(t, askToEscalate(), anthropicReply("I won't, then", ""))
+	workspace := folder(t)
+	s, req := waitingSession(t, c, workspace)
+
+	nativeCall[api.SeqResult](t, c, "approval.decide", api.DecideParams{ApprovalID: req.ApprovalID, ClientMsgID: "d", Decision: event.RejectOnce})
+	waitForState(t, c, s.ID, func(s api.Session) bool { return s.State == api.StateIdle })
+	if _, err := os.Stat(filepath.Join(workspace, "ran")); err == nil {
+		t.Fatal("it ran")
+	}
+	if got := decisionsIn(t, store, s.ID); len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if !strings.Contains(string(backend.Requests()[1]), "not approved") {
+		t.Fatalf("the model wasn't told: %s", backend.Requests()[1])
 	}
 }
 

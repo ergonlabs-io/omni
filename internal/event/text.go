@@ -124,7 +124,10 @@ func (a ApprovalRequest) text() string {
 
 func (a ApprovalDecision) text() string {
 	row := fmt.Sprintf("approval %s: %s by %s", a.ApprovalID, a.Decision, a.By)
-	if a.IsAutomatic {
+	switch {
+	case a.IsAutomatic && a.ReasonCode != "":
+		row += fmt.Sprintf(" (automatic: %s)", a.ReasonCode)
+	case a.IsAutomatic:
 		row += " (automatic)"
 	}
 	return row
