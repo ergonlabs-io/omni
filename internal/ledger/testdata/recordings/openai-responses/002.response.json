@@ -1,0 +1,9 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_fixture","object":"response","model":"fixture-gpt","status":"in_progress","output":[]}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":1,"delta":"hi"}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":2,"response":{"id":"resp_fixture","object":"response","model":"fixture-gpt","status":"completed","output":[],"usage":{"input_tokens":14000,"input_tokens_details":{"cached_tokens":13000,"cache_write_tokens":200},"output_tokens":90,"output_tokens_details":{"reasoning_tokens":40},"total_tokens":14090,"attribution":{"items":{"fixture":{"input_tokens":1}}}}}}
+

@@ -30,6 +30,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
 // exchangeLogName is the session's append-only index: one JSON object per
@@ -57,12 +59,13 @@ type Recorder struct {
 	usage        usageTotals
 	closed       bool
 
-	// logMu guards log and is deliberately separate from mu: appending an
-	// index line must not contend with the sink goroutines calling addUsage,
-	// and holding one lock while taking the other is what would make that a
-	// deadlock rather than just contention.
+	// logMu guards log and rows, and is deliberately separate from mu:
+	// appending an index line must not contend with the sink goroutines
+	// calling addUsage, and holding one lock while taking the other is what
+	// would make that a deadlock rather than just contention.
 	logMu sync.Mutex
 	log   *os.File
+	rows  *os.File
 
 	startTime time.Time
 
@@ -146,6 +149,15 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		r.log = f
 	}
 
+	// The usage rows are fail-open in the same way: they can be rebuilt from
+	// the bodies with [ledger.FromRecording].
+	if f, ferr := os.OpenFile(filepath.Join(r.dir, ledger.RowsFile),
+		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); ferr != nil {
+		warnf("record: failed creating %s, usage rows will not be written: %v", ledger.RowsFile, ferr)
+	} else {
+		r.rows = f
+	}
+
 	// Write an initial meta.json immediately, so a session that crashes or is
 	// killed before Close still leaves a trace of when it started and with
 	// what agent. Close overwrites it with the final summary.
@@ -213,6 +225,12 @@ type Exchange struct {
 	r     *Recorder
 	n     int
 	start time.Time
+
+	// provider is the wire format of a model call, or "" for other traffic.
+	// request is held only for a model call, and only so that decoding it can
+	// wait for the background goroutine: it's far too big to do on the way out.
+	provider string
+	request  []byte
 }
 
 // Begin starts recording one request/response exchange: it writes the
@@ -234,7 +252,10 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	r.mu.Unlock()
 
 	start := r.now()
-	ex := &Exchange{r: r, n: n, start: start}
+	ex := &Exchange{r: r, n: n, start: start, provider: ledger.ProviderFor(method, url)}
+	if ex.provider != "" {
+		ex.request = body
+	}
 
 	bodyFile := exchangeFile(n, "request.json")
 	if err := os.WriteFile(filepath.Join(r.dir, bodyFile), body, 0o600); err != nil {
@@ -301,21 +322,77 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		f = nil // fall through: still track usage even if we can't persist bytes.
 	}
 
+	call := ledger.Call{
+		Seq:      e.n,
+		Session:  filepath.Base(r.dir),
+		Agent:    r.agentName,
+		Provider: e.provider,
+		Start:    e.start,
+		Request:  e.request,
+		Status:   status,
+		TTFB:     at.Sub(e.start),
+	}
+	var parse func(io.Reader) ledger.Response
+	if e.provider != "" {
+		parse = func(body io.Reader) ledger.Response { return ledger.Parse(body, e.provider, status) }
+	}
+
 	r.wg.Add(1)
-	n := e.n
-	return newAsyncSink(f, sse, func(u usageTotals) {
-		r.addUsage(u)
-		r.wg.Done()
-	}, n)
+	return newAsyncSink(f, parse, func(res sinkResult) {
+		defer r.wg.Done()
+		if parse != nil {
+			r.finishCall(call, res)
+		}
+	}, r.now, e.n)
 }
 
-func (r *Recorder) addUsage(u usageTotals) {
+// finishCall records the usage of a model call whose response has ended.
+func (r *Recorder) finishCall(call ledger.Call, res sinkResult) {
+	r.addUsage(res.parsed.Tokens)
+
+	latency := res.ended.Sub(call.Start)
+	row := call.Row(res.parsed, &latency)
+	if res.dropped {
+		row.Flags = append(row.Flags, ledger.FlagDroppedFrames)
+	}
+	r.appendRow(row)
+}
+
+func (r *Recorder) addUsage(t ledger.Tokens) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.usage.InputTokens += u.InputTokens
-	r.usage.OutputTokens += u.OutputTokens
-	r.usage.CacheCreationInputTokens += u.CacheCreationInputTokens
-	r.usage.CacheReadInputTokens += u.CacheReadInputTokens
+	r.usage.InputTokens += known(t.Uncached)
+	r.usage.OutputTokens += known(t.Output)
+	r.usage.CacheCreationInputTokens += known(t.CacheWrite)
+	r.usage.CacheReadInputTokens += known(t.CacheRead)
+}
+
+// known reads a count into a total, which can only count what it was told.
+func known(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// appendRow writes one line to usage.jsonl. Like appendEvent it is fail-open:
+// a failure costs this session one row, never the proxied exchange.
+func (r *Recorder) appendRow(row ledger.Row) {
+	b, err := json.Marshal(row)
+	if err != nil {
+		warnf("record: exchange %03d: failed encoding usage row: %v", row.Seq, err)
+		return
+	}
+	b = append(b, '\n')
+
+	r.logMu.Lock()
+	defer r.logMu.Unlock()
+	if r.rows == nil {
+		return // could not be opened, or the session is already closed.
+	}
+	if _, err := r.rows.Write(b); err != nil {
+		warnf("record: exchange %03d: failed appending usage row: %v", row.Seq, err)
+	}
 }
 
 // appendEvent writes one line to exchanges.jsonl. Like every other write
@@ -348,7 +425,7 @@ func exchangeFile(n int, suffix string) string {
 }
 
 // Close finalizes the session: waits for any in-flight response recording to
-// flush, closes the exchange index, then writes the final meta.json
+// flush, closes the exchange index and usage rows, then writes the final meta.json
 // (start/end time, exchange count, and the usage summary — including the
 // cache_read_input_tokens totals that are our canary for prompt-cache health
 // per internal-docs/05 §1). Safe to call once; a second call is a no-op.
@@ -375,6 +452,12 @@ func (r *Recorder) Close() error {
 			warnf("record: closing %s: %v", exchangeLogName, cerr)
 		}
 		r.log = nil // later appendEvent calls become no-ops rather than panics.
+	}
+	if r.rows != nil {
+		if cerr := r.rows.Close(); cerr != nil {
+			warnf("record: closing %s: %v", ledger.RowsFile, cerr)
+		}
+		r.rows = nil
 	}
 	r.logMu.Unlock()
 
@@ -416,6 +499,10 @@ type sessionMeta struct {
 // out in internal-docs/05-constraints.md §1 as "our canary that omni is not
 // silently costing the user money": if it stays at zero across a multi-turn
 // session, the prompt cache prefix is being invalidated somewhere.
+//
+// The classes don't overlap: as in [ledger.Tokens], input_tokens_total is
+// uncached input on every provider. Calls with an unknown count add nothing,
+// so usage.jsonl is where to look for a precise answer.
 type summary struct {
 	InputTokensTotal              int64 `json:"input_tokens_total"`
 	OutputTokensTotal             int64 `json:"output_tokens_total"`

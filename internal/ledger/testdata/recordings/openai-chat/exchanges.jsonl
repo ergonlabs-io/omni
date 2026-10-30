@@ -1,0 +1,4 @@
+{"seq":1,"type":"request","time":"2026-01-01T00:00:02Z","method":"POST","url":"/v1/chat/completions","header":{"Content-Type":["application/json"]},"body_file":"001.request.json"}
+{"seq":1,"type":"response","time":"2026-01-01T00:00:03Z","status":200,"ttfb_ms":250,"header":{"Content-Type":["text/event-stream; charset=utf-8"]},"body_file":"001.response.sse"}
+{"seq":2,"type":"request","time":"2026-01-01T00:00:04Z","method":"POST","url":"/v1/chat/completions","header":{"Content-Type":["application/json"]},"body_file":"002.request.json"}
+{"seq":2,"type":"response","time":"2026-01-01T00:00:05Z","status":200,"ttfb_ms":500,"header":{"Content-Type":["application/json"]},"body_file":"002.response.json"}

@@ -35,6 +35,7 @@ for when it started and which agent ran:
 ~/.omni/sessions/2026-08-31T09-14-02-claude/
 ├── meta.json
 ├── exchanges.jsonl
+├── usage.jsonl
 ├── 001.request.json
 ├── 001.response.sse
 ├── 002.request.json
@@ -51,6 +52,7 @@ Exchanges are numbered in the order the proxy saw them.
 | File | Contents |
 |---|---|
 | `exchanges.jsonl` | One JSON object per line: headers, status, timing, for every exchange. |
+| `usage.jsonl` | One JSON object per line: token counts, model and latency, for every model call. |
 | `NNN.request.json` | The request body, byte for byte. |
 | `NNN.response.sse` or `.json` | The response body. `.sse` when the response was a stream, `.json` otherwise. |
 

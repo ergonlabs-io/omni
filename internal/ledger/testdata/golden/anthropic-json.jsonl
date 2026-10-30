@@ -1,0 +1,2 @@
+{"seq":1,"session":"anthropic-json","agent":"claude","time":"2026-01-01T00:00:02Z","provider":"anthropic","model":"fixture-haiku","requested_model":"fixture-haiku","status":200,"stream":false,"uncached":8,"cache_write":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0,"output":3,"ttfb_ms":250}
+{"seq":2,"session":"anthropic-json","agent":"claude","time":"2026-01-01T00:00:04Z","provider":"anthropic","model":"fixture-haiku","requested_model":"fixture-haiku","status":200,"stream":false,"uncached":8,"cache_write":500,"output":3,"ttfb_ms":500}

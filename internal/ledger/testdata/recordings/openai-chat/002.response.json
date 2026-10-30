@@ -1,0 +1,1 @@
+{"id": "c2", "object": "chat.completion", "model": "fixture-chat", "choices": [{"message": {"role": "assistant", "content": "hi"}}], "usage": {"prompt_tokens": 60, "completion_tokens": 7, "total_tokens": 67, "prompt_tokens_details": {"cached_tokens": 0}}}

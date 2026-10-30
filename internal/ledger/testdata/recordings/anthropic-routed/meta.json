@@ -1,0 +1,8 @@
+{
+  "agent": "claude",
+  "omni_version": "fixture",
+  "redacted": true,
+  "start_time": "2026-01-01T00:00:00Z",
+  "exchanges": 1,
+  "summary": {}
+}

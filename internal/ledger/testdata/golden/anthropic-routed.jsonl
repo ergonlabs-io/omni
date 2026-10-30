@@ -1,0 +1,1 @@
+{"seq":1,"session":"anthropic-routed","agent":"claude","time":"2026-01-01T00:00:02Z","provider":"anthropic","model":"vendor/fixture-open","requested_model":"fixture-sonnet","status":200,"stream":true,"uncached":700,"cache_read":0,"output":45,"ttfb_ms":250}

@@ -1,0 +1,301 @@
+package ledger
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+)
+
+const (
+	// maxBodyBytes bounds how much of a non-streamed response is held in memory
+	// to read its usage.
+	maxBodyBytes = 8 << 20
+	// maxFrameBytes bounds one SSE line. It is generous because a final event
+	// can repeat the whole response.
+	maxFrameBytes = 64 << 20
+)
+
+// Response is what a response body says about its model call.
+type Response struct {
+	Model  string
+	Stream bool
+	Tokens
+	Flags []string
+}
+
+func (r *Response) flag(f string) {
+	if !slices.Contains(r.Flags, f) {
+		r.Flags = append(r.Flags, f)
+	}
+}
+
+// Parse reads a response body for its usage. The body's bytes decide how it is
+// read, because headers can't be trusted to: Claude Code's streams arrive
+// gzipped, and Codex's arrive with no Content-Type. A response that isn't 2xx
+// has nothing to read, and is left unread.
+//
+// Parse reports trouble through flags, never as an error. It is safe to run on
+// anything an upstream sends.
+func Parse(body io.Reader, provider string, status int) (resp Response) {
+	defer func() {
+		if recover() != nil {
+			resp.flag(FlagMalformed)
+		}
+		if resp.Tokens == (Tokens{}) {
+			resp.flag(FlagNoUsage)
+		}
+	}()
+	if status < 200 || status >= 300 {
+		return resp
+	}
+
+	br := bufio.NewReader(body)
+	if head, _ := br.Peek(2); len(head) == 2 && head[0] == 0x1f && head[1] == 0x8b {
+		zr, err := gzip.NewReader(br)
+		if err != nil {
+			resp.flag(FlagIncomplete)
+			return resp
+		}
+		defer zr.Close()
+		br = bufio.NewReader(zr)
+	}
+
+	head, _ := br.Peek(6)
+	if isSSE(head) {
+		resp.Stream = true
+		parseStream(br, provider, &resp)
+	} else {
+		parseBody(br, provider, &resp)
+	}
+	return resp
+}
+
+func isSSE(head []byte) bool {
+	for _, prefix := range []string{"event:", "data:", ":", "id:", "retry:"} {
+		if bytes.HasPrefix(head, []byte(prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseBody reads a non-streamed response, which is one JSON object.
+func parseBody(r io.Reader, provider string, resp *Response) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBodyBytes+1))
+	if err != nil {
+		resp.flag(readFailure(err))
+	}
+	if len(b) == 0 {
+		return
+	}
+	if len(b) > maxBodyBytes {
+		resp.flag(FlagMalformed)
+		return
+	}
+	var f frame
+	if err := json.Unmarshal(b, &f); err != nil {
+		resp.flag(FlagMalformed)
+		return
+	}
+	f.applyTo(provider, resp)
+}
+
+// parseStream reads an SSE stream a line at a time. Only data lines matter,
+// and each one holds a whole JSON object: neither API splits one across lines.
+func parseStream(r io.Reader, provider string, resp *Response) {
+	finished := false
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, maxFrameBytes)
+	for sc.Scan() {
+		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
+		if !ok {
+			continue
+		}
+		data = bytes.TrimSpace(data)
+		if len(data) == 0 {
+			continue
+		}
+		if string(data) == "[DONE]" {
+			finished = true
+			continue
+		}
+		var f frame
+		if err := json.Unmarshal(data, &f); err != nil {
+			resp.flag(FlagMalformed)
+			continue
+		}
+		f.applyTo(provider, resp)
+		finished = finished || f.isFinal()
+	}
+	if err := sc.Err(); err != nil {
+		resp.flag(readFailure(err))
+	}
+	if !finished {
+		resp.flag(FlagIncomplete)
+	}
+}
+
+// readFailure names what a failed read means: a body that stops short is
+// incomplete, and any other failure means it couldn't be decoded.
+func readFailure(err error) string {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return FlagIncomplete
+	}
+	return FlagMalformed
+}
+
+// frame is the part of a response body or SSE event that matters here. A frame
+// that fails to decode is ignored whole, because a mistyped count decodes to a
+// zero that looks known. Usage sits in one of three places: at the top level (non-streamed responses,
+// Anthropic's message_delta, OpenAI chat chunks), under "message" (Anthropic's
+// message_start) or under "response" (OpenAI's response.completed).
+type frame struct {
+	Type     string     `json:"type"`
+	Model    string     `json:"model"`
+	Usage    *wireUsage `json:"usage"`
+	Message  envelope   `json:"message"`
+	Response envelope   `json:"response"`
+}
+
+// envelope is a nested model and usage. Some events have a "message" that is a
+// string, such as OpenAI's error event, so anything that isn't an object is
+// skipped rather than failing the frame.
+type envelope struct {
+	Model string     `json:"model"`
+	Usage *wireUsage `json:"usage"`
+}
+
+func (e *envelope) UnmarshalJSON(b []byte) error {
+	if len(b) == 0 || b[0] != '{' {
+		return nil
+	}
+	type plain envelope
+	return json.Unmarshal(b, (*plain)(e))
+}
+
+// isFinal reports whether this is the last event of a response.
+func (f *frame) isFinal() bool {
+	switch f.Type {
+	case "message_stop", "response.completed", "response.failed", "response.incomplete":
+		return true
+	}
+	return false
+}
+
+// applyTo folds what the frame says into resp.
+func (f *frame) applyTo(provider string, resp *Response) {
+	for _, e := range []envelope{{f.Model, f.Usage}, f.Message, f.Response} {
+		if resp.Model == "" {
+			resp.Model = e.Model
+		}
+		if e.Usage != nil {
+			resp.Tokens.merge(e.Usage.tokens(provider))
+		}
+	}
+}
+
+// wireUsage covers both providers' usage objects. Every count is a pointer
+// because null and absent both occur in real traffic, and both mean unknown.
+type wireUsage struct {
+	// Anthropic, and OpenAI's Responses API for the two shared names.
+	InputTokens              *int64 `json:"input_tokens"`
+	OutputTokens             *int64 `json:"output_tokens"`
+	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	CacheCreation            *struct {
+		Ephemeral5m *int64 `json:"ephemeral_5m_input_tokens"`
+		Ephemeral1h *int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+
+	// OpenAI's Chat Completions API uses other names for the same counts.
+	PromptTokens     *int64 `json:"prompt_tokens"`
+	CompletionTokens *int64 `json:"completion_tokens"`
+
+	InputTokensDetails  *openAIInputDetails `json:"input_tokens_details"`
+	PromptTokensDetails *openAIInputDetails `json:"prompt_tokens_details"`
+}
+
+type openAIInputDetails struct {
+	CachedTokens     *int64 `json:"cached_tokens"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens"`
+}
+
+// tokens sorts a usage object into billing classes.
+func (u *wireUsage) tokens(provider string) Tokens {
+	if provider == ProviderOpenAI {
+		return u.openAITokens()
+	}
+	t := Tokens{
+		Uncached:   u.InputTokens,
+		CacheWrite: u.CacheCreationInputTokens,
+		CacheRead:  u.CacheReadInputTokens,
+		Output:     u.OutputTokens,
+	}
+	if c := u.CacheCreation; c != nil {
+		t.CacheWrite5m, t.CacheWrite1h = c.Ephemeral5m, c.Ephemeral1h
+		if t.CacheWrite == nil && c.Ephemeral5m != nil && c.Ephemeral1h != nil {
+			total := *c.Ephemeral5m + *c.Ephemeral1h
+			t.CacheWrite = &total
+		}
+	}
+	return t
+}
+
+// openAITokens takes cached tokens out of the input count. OpenAI's input
+// count includes them, so without the cached count the uncached share is
+// unknown, not the whole of it.
+func (u *wireUsage) openAITokens() Tokens {
+	t := Tokens{Output: firstKnown(u.OutputTokens, u.CompletionTokens)}
+	details := u.InputTokensDetails
+	if details == nil {
+		details = u.PromptTokensDetails
+	}
+	if details == nil {
+		return t
+	}
+	t.CacheRead, t.CacheWrite = details.CachedTokens, details.CacheWriteTokens
+
+	input := firstKnown(u.InputTokens, u.PromptTokens)
+	if input == nil || t.CacheRead == nil {
+		return t
+	}
+	uncached := *input - *t.CacheRead
+	if t.CacheWrite != nil {
+		uncached -= *t.CacheWrite
+	}
+	if uncached >= 0 {
+		t.Uncached = &uncached
+	}
+	return t
+}
+
+func firstKnown(a, b *int64) *int64 {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+// merge folds another report for the same call into t, keeping the largest
+// value per class. One stream can report usage more than once, and Anthropic's
+// later reports may repeat, extend or null out the earlier ones, so the largest
+// is the most complete.
+func (t *Tokens) merge(o Tokens) {
+	t.Uncached = larger(t.Uncached, o.Uncached)
+	t.CacheWrite = larger(t.CacheWrite, o.CacheWrite)
+	t.CacheWrite5m = larger(t.CacheWrite5m, o.CacheWrite5m)
+	t.CacheWrite1h = larger(t.CacheWrite1h, o.CacheWrite1h)
+	t.CacheRead = larger(t.CacheRead, o.CacheRead)
+	t.Output = larger(t.Output, o.Output)
+}
+
+func larger(a, b *int64) *int64 {
+	if a == nil || (b != nil && *b > *a) {
+		return b
+	}
+	return a
+}

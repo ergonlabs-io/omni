@@ -1,0 +1,2 @@
+{"seq":1,"session":"openai-chat","agent":"codex","time":"2026-01-01T00:00:02Z","provider":"openai","model":"fixture-chat","requested_model":"fixture-chat","status":200,"stream":true,"uncached":10,"cache_read":50,"output":7,"ttfb_ms":250}
+{"seq":2,"session":"openai-chat","agent":"codex","time":"2026-01-01T00:00:04Z","provider":"openai","model":"fixture-chat","requested_model":"fixture-chat","status":200,"stream":false,"uncached":60,"cache_read":0,"output":7,"ttfb_ms":500}

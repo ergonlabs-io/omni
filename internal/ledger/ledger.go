@@ -1,0 +1,173 @@
+// Package ledger turns recorded model traffic into usage rows: one row per
+// model call, saying what it used and how far to trust that.
+//
+// Two rules shape the package:
+//
+//   - A missing field means unknown, never zero. Token counts are pointers,
+//     and a row that can't be trusted carries a flag rather than a guess: a
+//     wrong receipt is worse than none.
+//   - Parsing is observability, so it fails open. [Parse] never returns an
+//     error and never panics. The worst a bad response can do is produce a
+//     flagged row.
+package ledger
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// RowsFile is the name of the per-session usage file, which sits beside the
+// recording it was derived from. It holds one [Row] per line, in the order the
+// calls finished.
+const RowsFile = "usage.jsonl"
+
+// maxModelScan is how far into a request body the model is looked for.
+const maxModelScan = 64 << 10
+
+// The wire formats a model call can use.
+const (
+	ProviderAnthropic = "anthropic"
+	ProviderOpenAI    = "openai"
+)
+
+// Flags say why a row's numbers can't be taken at face value.
+const (
+	// FlagDroppedFrames: the recorder fell behind and lost response bytes, so
+	// even a row that looks complete may be missing some of what was sent.
+	FlagDroppedFrames = "dropped_frames"
+	// FlagIncomplete: the response stopped before its final event, because the
+	// stream was cut, the session was killed or no response arrived.
+	FlagIncomplete = "incomplete"
+	// FlagMalformed: part of the response could not be decoded.
+	FlagMalformed = "malformed"
+	// FlagNoUsage: the response had no token counts at all. Failed calls
+	// always have this one, and Status tells them apart.
+	FlagNoUsage = "no_usage"
+)
+
+// Tokens are a model call's token counts by billing class. The classes don't
+// overlap, across providers: Uncached excludes cached tokens even though
+// OpenAI's input_tokens includes them.
+type Tokens struct {
+	Uncached *int64 `json:"uncached,omitempty"`
+	// CacheWrite is every token written to the cache. CacheWrite5m and
+	// CacheWrite1h split it by lifetime, for providers that say.
+	CacheWrite   *int64 `json:"cache_write,omitempty"`
+	CacheWrite5m *int64 `json:"cache_write_5m,omitempty"`
+	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
+	CacheRead    *int64 `json:"cache_read,omitempty"`
+	Output       *int64 `json:"output,omitempty"`
+}
+
+// Row is one model call.
+type Row struct {
+	Seq      int       `json:"seq"` // the exchange's number in the recording
+	Session  string    `json:"session"`
+	Agent    string    `json:"agent"`
+	Time     time.Time `json:"time"` // when the request was sent
+	Provider string    `json:"provider"`
+
+	// Model is the model that answered, or the requested one if the response
+	// didn't say. RequestedModel is what the agent asked for, which can differ
+	// on a routed session.
+	Model          string `json:"model,omitempty"`
+	RequestedModel string `json:"requested_model,omitempty"`
+
+	Status int  `json:"status"` // 0 means no response arrived
+	Stream bool `json:"stream"`
+
+	Tokens
+
+	TTFBMs int64 `json:"ttfb_ms"`
+	// LatencyMs runs to the end of the response body. It is unknown for a row
+	// rebuilt by [FromRecording], since the recording has no end time.
+	LatencyMs *int64 `json:"latency_ms,omitempty"`
+
+	Flags []string `json:"flags,omitempty"`
+}
+
+// Call is what's known about a model call apart from its response body.
+type Call struct {
+	Seq      int
+	Session  string
+	Agent    string
+	Provider string
+	Start    time.Time
+	Request  []byte // the request body, for the requested model
+	Status   int
+	TTFB     time.Duration
+}
+
+// Row combines a call with its parsed response. latency is nil if unknown.
+func (c Call) Row(resp Response, latency *time.Duration) Row {
+	row := Row{
+		Seq:            c.Seq,
+		Session:        c.Session,
+		Agent:          c.Agent,
+		Time:           c.Start,
+		Provider:       c.Provider,
+		Model:          resp.Model,
+		RequestedModel: requestedModel(c.Request),
+		Status:         c.Status,
+		Stream:         resp.Stream,
+		Tokens:         resp.Tokens,
+		TTFBMs:         c.TTFB.Milliseconds(),
+		Flags:          resp.Flags,
+	}
+	if row.Model == "" {
+		row.Model = row.RequestedModel
+	}
+	if latency != nil {
+		ms := latency.Milliseconds()
+		row.LatencyMs = &ms
+	}
+	return row
+}
+
+// requestedModel reads the top-level model out of a request body, or "" if it
+// has no readable one. Agents send the key near the start, and their bodies are
+// too large to walk for one field, so only the first maxModelScan bytes are read.
+func requestedModel(body []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(body[:min(len(body), maxModelScan)]))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return ""
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		if key == "model" {
+			value, _ := dec.Token()
+			model, _ := value.(string)
+			return model
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return ""
+		}
+	}
+	return ""
+}
+
+// ProviderFor returns the wire format of a request, or "" if it isn't a model
+// call. The path decides, not the response, because a routed session keeps the
+// agent's format whichever backend answers. An agent's base URL can add a
+// prefix to the path, so only the end of it is compared.
+func ProviderFor(method, url string) string {
+	if method != "POST" {
+		return ""
+	}
+	path, _, _ := strings.Cut(url, "?")
+	switch {
+	case strings.HasSuffix(path, "/messages"):
+		return ProviderAnthropic
+	case strings.HasSuffix(path, "/responses"),
+		strings.HasSuffix(path, "/responses/compact"),
+		strings.HasSuffix(path, "/chat/completions"):
+		return ProviderOpenAI
+	}
+	return ""
+}

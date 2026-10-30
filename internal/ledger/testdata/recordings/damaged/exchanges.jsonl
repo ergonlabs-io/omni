@@ -1,0 +1,18 @@
+{"seq":1,"type":"request","time":"2026-01-01T00:00:02Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"001.request.json"}
+{"seq":1,"type":"response","time":"2026-01-01T00:00:03Z","status":200,"ttfb_ms":250,"header":{"Content-Type":["text/event-stream; charset=utf-8"]},"body_file":"001.response.sse"}
+{"seq":2,"type":"request","time":"2026-01-01T00:00:04Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"002.request.json"}
+{"seq":2,"type":"response","time":"2026-01-01T00:00:05Z","status":200,"ttfb_ms":500,"header":{"Content-Type":["text/event-stream; charset=utf-8"],"Content-Encoding":["gzip"]},"body_file":"002.response.sse"}
+{"seq":3,"type":"request","time":"2026-01-01T00:00:06Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"003.request.json"}
+{"seq":3,"type":"response","time":"2026-01-01T00:00:07Z","status":200,"ttfb_ms":750,"header":{"Content-Type":["text/event-stream; charset=utf-8"]},"body_file":"003.response.sse"}
+{"seq":4,"type":"request","time":"2026-01-01T00:00:08Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"004.request.json"}
+{"seq":4,"type":"response","time":"2026-01-01T00:00:09Z","status":200,"ttfb_ms":1000,"header":{"Content-Type":["application/json"]},"body_file":"004.response.json"}
+{"seq":5,"type":"request","time":"2026-01-01T00:00:10Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"005.request.json"}
+{"seq":5,"type":"response","time":"2026-01-01T00:00:11Z","status":200,"ttfb_ms":1250,"header":{"Content-Type":["application/json"]},"body_file":"005.response.json"}
+{"seq":6,"type":"request","time":"2026-01-01T00:00:12Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"006.request.json"}
+{"seq":7,"type":"request","time":"2026-01-01T00:00:14Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"007.request.json"}
+{"seq":7,"type":"response","time":"2026-01-01T00:00:15Z","status":200,"ttfb_ms":1750,"header":{"Content-Type":["text/event-stream; charset=utf-8"]},"body_file":"007.response.sse"}
+{"seq":8,"type":"request","time":"2026-01-01T00:00:16Z","method":"POST","url":"/v1/messages","header":{"Content-Type":["application/json"]},"body_file":"008.request.json"}
+{"seq":8,"type":"response","time":"2026-01-01T00:00:17Z","status":200,"ttfb_ms":2000,"header":{"Content-Type":["application/json"]},"body_file":"008.response.json"}
+{"seq":9,"type":"request","time":"2026-01-01T00:00:18Z","method":"POST","url":"/responses","header":{"Content-Type":["application/json"]},"body_file":"009.request.json"}
+{"seq":9,"type":"response","time":"2026-01-01T00:00:19Z","status":200,"ttfb_ms":2250,"header":{"Content-Type":["application/json"]},"body_file":"009.response.json"}
+{"seq":99,"type":"requ

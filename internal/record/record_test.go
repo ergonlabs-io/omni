@@ -1,6 +1,8 @@
 package record
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,10 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
 func newTestRecorder(t *testing.T, opts ...Option) *Recorder {
@@ -119,13 +124,13 @@ func TestExchangeFileNaming(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// Two files per exchange (verbatim bodies only), plus the two
+	// Two files per exchange (verbatim bodies only), plus the three
 	// session-level files. Header metadata lives in exchanges.jsonl, not in
 	// a NNN.*.headers.json pair.
 	wantFiles := []string{
 		"001.request.json", "001.response.json",
 		"002.request.json", "002.response.sse",
-		exchangeLogName, "meta.json",
+		exchangeLogName, ledger.RowsFile, "meta.json",
 	}
 	for _, f := range wantFiles {
 		if _, err := os.Stat(filepath.Join(r.Dir(), f)); err != nil {
@@ -572,5 +577,180 @@ func TestExchangesCount(t *testing.T) {
 	// defer that closed the recorder.
 	if got := r.Exchanges(); got != 3 {
 		t.Errorf("after Close, Exchanges() = %d, want 3", got)
+	}
+}
+
+func readRows(t *testing.T, r *Recorder) []ledger.Row {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(r.Dir(), ledger.RowsFile))
+	if err != nil {
+		t.Fatalf("reading rows: %v", err)
+	}
+	var rows []ledger.Row
+	for line := range strings.Lines(string(data)) {
+		var row ledger.Row
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatalf("decoding row %q: %v", line, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func TestModelCallsGetARow(t *testing.T) {
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	r := newTestRecorder(t, withClock(func() time.Time {
+		clock = clock.Add(time.Second)
+		return clock
+	}))
+
+	r.Begin("HEAD", "/api/hello", http.Header{}, nil).ResponseWriter(200, http.Header{}).Close()
+	ex := r.Begin("POST", "/v1/messages?beta=true", http.Header{}, []byte(`{"model":"asked-for"}`))
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"application/json"}}),
+		`{"model":"answered","usage":{"input_tokens":10,"output_tokens":5}}`)
+
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	rows := readRows(t, r)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want one for the model call only: %+v", len(rows), rows)
+	}
+	row := rows[0]
+	if row.Seq != 2 || row.Agent != "claude" || row.Session != filepath.Base(r.Dir()) {
+		t.Errorf("identity: %+v", row)
+	}
+	if row.Model != "answered" || row.RequestedModel != "asked-for" || row.Provider != ledger.ProviderAnthropic {
+		t.Errorf("model: %+v", row)
+	}
+	if row.Uncached == nil || *row.Uncached != 10 || row.Output == nil || *row.Output != 5 {
+		t.Errorf("tokens: %+v", row.Tokens)
+	}
+	if row.TTFBMs != 1000 || row.LatencyMs == nil || *row.LatencyMs != 2000 {
+		t.Errorf("timing: ttfb %d, latency %v", row.TTFBMs, row.LatencyMs)
+	}
+}
+
+// TestDroppedFramesAreFlagged stalls the parser so the sink falls behind, the
+// way a slow disk would, and expects the row to say that bytes were lost.
+func TestDroppedFramesAreFlagged(t *testing.T) {
+	r := newTestRecorder(t)
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, nil)
+
+	release := make(chan struct{})
+	finished := make(chan sinkResult, 1)
+	sink := newAsyncSink(nil, func(body io.Reader) ledger.Response {
+		<-release
+		return ledger.Parse(body, ledger.ProviderAnthropic, 200)
+	}, func(res sinkResult) { finished <- res }, time.Now, ex.n)
+
+	frame := []byte("data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1}}\n\n")
+	for range 1000 {
+		sink.Write(frame)
+	}
+	close(release)
+	sink.Close()
+
+	res := <-finished
+	if !res.dropped {
+		t.Fatal("1000 writes into a stalled sink dropped nothing")
+	}
+
+	r.finishCall(ledger.Call{Seq: 1, Provider: ledger.ProviderAnthropic, Start: time.Now()}, res)
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	rows := readRows(t, r)
+	if len(rows) != 1 || !slices.Contains(rows[0].Flags, ledger.FlagDroppedFrames) {
+		t.Errorf("rows = %+v, want one flagged %s", rows, ledger.FlagDroppedFrames)
+	}
+}
+
+// TestSlowParseDoesNotHoldTheResponse: the client is waiting for the end of the
+// body until the sink closes, so closing must not wait for parsing.
+func TestSlowParseDoesNotHoldTheResponse(t *testing.T) {
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	sink := newAsyncSink(nil, func(body io.Reader) ledger.Response {
+		io.Copy(io.Discard, body)
+		<-release
+		return ledger.Response{}
+	}, func(sinkResult) { close(finished) }, time.Now, 1)
+
+	sink.Write([]byte("data: {}\n\n"))
+	closed := make(chan struct{})
+	go func() {
+		sink.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for the parser")
+	}
+	close(release)
+	<-finished
+}
+
+// TestParserThatStopsEarlyDoesNotStallTheSink covers a parser that returns
+// before the body ends, such as on a broken gzip header: bytes keep reaching
+// the file.
+func TestParserThatStopsEarlyDoesNotStallTheSink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "body")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{})
+	sink := newAsyncSink(f, func(io.Reader) ledger.Response { return ledger.Response{} },
+		func(sinkResult) { close(finished) }, time.Now, 1)
+
+	for range 10 {
+		sink.Write([]byte("0123456789"))
+	}
+	sink.Close()
+	<-finished
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 100 {
+		t.Errorf("recorded %d bytes, want 100", len(got))
+	}
+}
+
+// TestSummaryCountsGzippedAndOpenAIStreams covers the two stream shapes the
+// real agents send, which the session summary used to read as zero.
+func TestSummaryCountsGzippedAndOpenAIStreams(t *testing.T) {
+	r := newTestRecorder(t)
+
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	zw.Write([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":1000,"output_tokens":1}}}` + "\n\n" +
+		`data: {"type":"message_delta","usage":{"output_tokens":42}}` + "\n\n"))
+	zw.Close()
+	ex1 := r.Begin("POST", "/v1/messages", http.Header{}, nil)
+	writeAndClose(t, ex1.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}, "Content-Encoding": {"gzip"}}), zipped.String())
+
+	ex2 := r.Begin("POST", "/responses", http.Header{}, nil)
+	writeAndClose(t, ex2.ResponseWriter(200, http.Header{}),
+		`data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":60},"output_tokens":7}}}`+"\n\n")
+
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(r.Dir(), "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta sessionMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatal(err)
+	}
+	want := summary{InputTokensTotal: 50, OutputTokensTotal: 49, CacheReadInputTokensTotal: 1060}
+	if meta.Summary != want {
+		t.Errorf("summary = %+v, want %+v", meta.Summary, want)
 	}
 }

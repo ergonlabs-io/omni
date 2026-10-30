@@ -1,0 +1,6 @@
+data: {"id":"c1","object":"chat.completion.chunk","model":"fixture-chat","choices":[{"index":0,"delta":{"content":"hi"}}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","model":"fixture-chat","choices":[],"usage":{"prompt_tokens":60,"completion_tokens":7,"total_tokens":67,"prompt_tokens_details":{"cached_tokens":50}}}
+
+data: [DONE]
+

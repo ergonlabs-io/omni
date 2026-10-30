@@ -183,6 +183,7 @@ started and which agent ran:
 ~/.omni/sessions/2026-08-31T09-14-02-claude/
 ├── meta.json
 ├── exchanges.jsonl
+├── usage.jsonl
 ├── 001.request.json
 ├── 001.response.sse
 └── ...
@@ -195,8 +196,9 @@ verbatim rather than reformatted or escaped — a prettified copy answers a
 different question than the one you will be asking, and a byte-identical copy is
 what makes a session replayable. The response extension is chosen from
 `Content-Type`, so streams and non-streams are distinguishable without opening
-them. `meta.json` carries the agent, omni version, timings, exchange count, and a
-token summary.
+them. `usage.jsonl` has one line per model call: tokens by class, model and
+latency. `meta.json` carries the agent, omni version, timings, exchange count, and
+a token summary.
 
 ```sh
 jq -r 'select(.type=="response") | "\(.seq) \(.status) \(.ttfb_ms)ms"' exchanges.jsonl

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/record"
 )
 
@@ -443,6 +444,61 @@ func TestRecorderRedactionThroughProxy(t *testing.T) {
 				t.Errorf("file %s leaked credential material via the live proxy path: %q", e.Name(), secret)
 			}
 		}
+	}
+}
+
+// TestUnparseableUsageDoesNotAffectTheResponse sends garbage down a model call:
+// the client must get it byte for byte, and the row must say it was unreadable.
+func TestUnparseableUsageDoesNotAffectTheResponse(t *testing.T) {
+	bodies := map[string][]byte{
+		"broken stream": []byte("event: message_start\ndata: {\"type\":\"mess\n\n"),
+		"broken gzip":   {0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef},
+		"binary":        {0x00, 0xff, 0xfe, 0x01},
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Write(body)
+			}))
+			defer upstream.Close()
+
+			rec, err := record.New(filepath.Join(t.TempDir(), "sessions"), "claude", "omni-test/0.0.0")
+			if err != nil {
+				t.Fatalf("record.New: %v", err)
+			}
+			s := startProxy(t, upstream, rec)
+
+			req, err := http.NewRequest("POST", s.URL()+"/v1/messages", strings.NewReader(`{"model":"m"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Stops net/http unpacking the body for us, like a real agent's client.
+			req.Header.Set("Accept-Encoding", "identity")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("POST: %v", err)
+			}
+			defer resp.Body.Close()
+			got, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("reading response: %v", err)
+			}
+			if resp.StatusCode != http.StatusOK || !bytes.Equal(got, body) {
+				t.Errorf("status %d, body %q, want 200 and %q", resp.StatusCode, got, body)
+			}
+
+			if err := rec.Close(); err != nil {
+				t.Fatalf("rec.Close: %v", err)
+			}
+			rows, err := os.ReadFile(filepath.Join(rec.Dir(), ledger.RowsFile))
+			if err != nil {
+				t.Fatalf("reading rows: %v", err)
+			}
+			if !bytes.Contains(rows, []byte(ledger.FlagNoUsage)) {
+				t.Errorf("row is not flagged: %s", rows)
+			}
+		})
 	}
 }
 
