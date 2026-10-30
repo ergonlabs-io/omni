@@ -1,0 +1,131 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// CallInfo is how a call shows up in the log, so a client can render it
+// without knowing the tool.
+type CallInfo struct {
+	Kind      event.ToolKind
+	Title     string
+	Locations []event.Location
+}
+
+// CallItemID is the log item that holds a call. Everything said about the
+// call updates this one item, so the latest entry is its state.
+func CallItemID(id event.ToolCallID) event.ItemID {
+	return event.ItemID("tool:" + id)
+}
+
+// Report runs fn with the call on the log: in progress before it starts, then
+// its outcome. A tool's own Run goes through here, so a call that fails on
+// bad input is on the log too. With no Sink nothing runs, because an
+// unrecorded call must not happen.
+func Report(call Call, env Env, info CallInfo, fn func() (Result, error)) (Result, error) {
+	if env.Sink == nil {
+		return Result{}, fmt.Errorf("tools: %s: no sink to report to", call.Name)
+	}
+	item := event.ToolCall{
+		ToolCallID:  call.ID,
+		Tool:        call.Name,
+		ToolKind:    info.Kind,
+		Title:       info.Title,
+		Locations:   info.Locations,
+		Status:      event.ToolInProgress,
+		RawInput:    rawInput(call.Input),
+		StartedAtMs: time.Now().UnixMilli(),
+	}
+	emit := func() {
+		env.Sink.Emit(event.Item{ID: CallItemID(call.ID), Version: event.Version, Body: item})
+	}
+	emit()
+
+	res, err := fn()
+
+	done := time.Now().UnixMilli()
+	item.CompletedAtMs = &done
+	item.RawOutput = res.Output
+	item.Status = callStatus(res, err)
+	emit()
+	return res, err
+}
+
+func callStatus(res Result, err error) event.ToolStatus {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return event.ToolCancelled
+	case err != nil, res.IsError:
+		return event.ToolFailed
+	}
+	return event.ToolCompleted
+}
+
+// rawInput makes input safe to log. Arguments cut off mid-stream aren't JSON,
+// and an item holding them could never be marshalled, so they go in as a
+// string.
+func rawInput(input json.RawMessage) json.RawMessage {
+	if len(input) == 0 || json.Valid(input) {
+		return input
+	}
+	quoted, err := json.Marshal(string(input))
+	if err != nil {
+		return nil
+	}
+	return quoted
+}
+
+// decode reads a call's arguments. Unknown fields are refused so a mistyped
+// option is an error the model can fix, not an option that silently does
+// nothing.
+func decode(input json.RawMessage, v any) error {
+	dec := json.NewDecoder(strings.NewReader(string(input)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
+	return nil
+}
+
+// success encodes v as a tool's output.
+func success(v any) (Result, error) {
+	out, err := json.Marshal(v)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Output: out}, nil
+}
+
+// failure is an error the model gets to read and act on, as opposed to a Go
+// error from Run, which means the call itself broke down.
+func failure(format string, args ...any) (Result, error) {
+	res, err := success(struct {
+		Error string `json:"error"`
+	}{fmt.Sprintf(format, args...)})
+	res.IsError = true
+	return res, err
+}
+
+func title(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	const maxTitle = 120
+	if len(line) > maxTitle {
+		return cutRune(line[:maxTitle]) + "…"
+	}
+	return line
+}
+
+func plural(n int64, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.FormatInt(n, 10) + " " + noun + "s"
+}

@@ -56,9 +56,21 @@ type Env struct {
 	Gate      Gate
 }
 
-// Sandbox confines the commands a tool runs. Its methods arrive with the
-// first sandbox backend.
-type Sandbox interface{}
+// Sandbox confines the commands a tool runs. A nil Sandbox in Env leaves them
+// unconfined.
+type Sandbox interface {
+	// Confine rewrites a command before it starts. An error means the command
+	// must not run. The wrapper it returns stays the process group's leader,
+	// so killing the group covers everything it starts.
+	Confine(cmd Command) (Command, error)
+}
+
+// Command is a process about to start. Env is the whole environment.
+type Command struct {
+	Argv []string
+	Env  []string
+	Dir  string
+}
 
 // Gate blocks until an approval is decided. The policy package implements it;
 // it is declared here so tools needn't import a sibling service.

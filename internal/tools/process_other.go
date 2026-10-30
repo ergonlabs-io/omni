@@ -1,0 +1,24 @@
+//go:build !unix
+
+package tools
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"syscall"
+)
+
+var errNoSessions = fmt.Errorf("running commands is not supported on %s", runtime.GOOS)
+
+// setSession refuses: a command that can't be killed as a group can't run.
+func setSession(*exec.Cmd) error { return errNoSessions }
+
+func startTTY(*exec.Cmd) (*os.File, error) { return nil, errNoSessions }
+
+func exitSignal(*os.ProcessState) string { return "" }
+
+func signalGroup(int, syscall.Signal) error { return errNoSessions }
+
+func groupAlive(int) bool { return false }

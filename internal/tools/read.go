@@ -1,0 +1,264 @@
+package tools
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+const (
+	defaultReadLines = 1000
+	maxReadBytes     = 100_000 // about 25k tokens
+	maxReadLineBytes = 2000
+	binarySniffBytes = 8192
+	maxObservedBytes = 64 << 20
+)
+
+// Read is the read tool: lines of a file, numbered, in pages. What it leaves
+// out it says, so the model always knows what it hasn't seen.
+type Read struct {
+	// Observer, if set, hears about every file read successfully.
+	Observer ReadObserver
+}
+
+// ReadObserver learns the whole of a file the model read, even if it was
+// shown only a range. The lines shown come from the same data, so a file
+// changing underneath can't make the two disagree. A file over 64 MiB isn't
+// held in memory for this, and isn't observed.
+type ReadObserver interface {
+	Observe(path string, data []byte)
+}
+
+var _ Tool = Read{}
+
+type readInput struct {
+	Path   string `json:"path"`
+	Offset int    `json:"offset,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+type readOutput struct {
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	StartLine  int    `json:"startLine"`
+	EndLine    int    `json:"endLine"`
+	TotalLines *int   `json:"totalLines,omitempty"` // once the end was reached
+	NextOffset int    `json:"nextOffset,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
+func (Read) Name() string { return "read" }
+
+func (Read) Render(string) ToolSpec {
+	return ToolSpec{
+		Name:        "read",
+		Description: "Read a text file as numbered lines. Long files come in pages; a note says where to continue.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+			`"path":{"type":"string","description":"Absolute, or relative to the workspace"},` +
+			`"offset":{"type":"integer","description":"First line, from 1"},` +
+			`"limit":{"type":"integer","description":"Lines to read. Default 1000"}` +
+			`},"required":["path"],"additionalProperties":false}`),
+	}
+}
+
+func (Read) Classify(json.RawMessage) Effect { return ReadOnly }
+
+func (r Read) Run(ctx context.Context, call Call, env Env) (Result, error) {
+	var in readInput
+	err := decode(call.Input, &in)
+	info := CallInfo{Kind: event.ToolKindRead, Title: in.Path}
+	if err == nil && in.Path != "" {
+		info.Locations = []event.Location{{Path: in.Path, Line: in.Offset}}
+	}
+	return Report(call, env, info, func() (Result, error) {
+		if err != nil {
+			return failure("%v", err)
+		}
+		return r.run(ctx, in, env)
+	})
+}
+
+func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
+	if in.Path == "" {
+		return failure("path is required")
+	}
+	if in.Offset < 0 || in.Limit < 0 {
+		return failure("offset and limit can't be negative")
+	}
+	path, err := resolve(env.Workspace, in.Path)
+	if err != nil {
+		return failure("%v", err)
+	}
+	offset := max(in.Offset, 1)
+	limit := in.Limit
+	if limit == 0 {
+		limit = defaultReadLines
+	}
+
+	f, size, err := openRegular(path)
+	if err != nil {
+		return failure("%v", err)
+	}
+	defer f.Close()
+
+	var src io.Reader = f
+	var whole []byte
+	observed := false
+	if r.Observer != nil && size <= maxObservedBytes {
+		whole, err = io.ReadAll(io.LimitReader(f, maxObservedBytes+1))
+		if err != nil {
+			return failure("read %s: %v", in.Path, err)
+		}
+		// Past the limit it grew after the size was taken, so it is streamed
+		// like any other big file.
+		observed = len(whole) <= maxObservedBytes
+		src = io.MultiReader(bytes.NewReader(whole), f)
+	}
+
+	br := bufio.NewReaderSize(src, 64<<10)
+	sniff, err := br.Peek(binarySniffBytes)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return failure("read %s: %v", in.Path, err)
+	}
+	if bytes.IndexByte(sniff, 0) >= 0 {
+		return failure("%s is a binary file (%s)", in.Path, plural(size, "byte"))
+	}
+
+	out := readOutput{Path: in.Path, StartLine: offset}
+	var content strings.Builder
+	var buf []byte
+	var cutLines int
+	lineNo := 0
+	for {
+		// Every line is scanned, even those before offset, and a slow disk
+		// or a huge file must not outlive the call.
+		if lineNo%4096 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
+		}
+		line, cut, err := nextLine(br, buf, maxReadLineBytes)
+		buf = line[:0]
+		if errors.Is(err, io.EOF) && len(line) == 0 && cut == 0 {
+			break
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return failure("read %s: %v", in.Path, err)
+		}
+		lineNo++
+		if lineNo >= offset {
+			if lineNo-offset >= limit || content.Len() >= maxReadBytes {
+				out.NextOffset = lineNo
+				break
+			}
+			writeLine(&content, lineNo, line, cut)
+			if cut > 0 {
+				cutLines++
+			}
+			out.EndLine = lineNo
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+	}
+
+	if offset > 1 && lineNo < offset {
+		return failure("offset %d is past the end of %s (%s)", offset, in.Path, plural(int64(lineNo), "line"))
+	}
+	if out.NextOffset == 0 {
+		total := lineNo
+		out.TotalLines = &total
+	} else {
+		out.Note = fmt.Sprintf("more of the file follows (%s in all); continue with offset=%d",
+			plural(size, "byte"), out.NextOffset)
+	}
+	if cutLines > 0 {
+		out.Note = strings.TrimPrefix(out.Note+fmt.Sprintf(
+			"; %s cut at %d bytes, marked in the content", plural(int64(cutLines), "long line"), maxReadLineBytes), "; ")
+	}
+	out.Content = strings.ToValidUTF8(content.String(), "\uFFFD")
+	if observed {
+		r.Observer.Observe(path, whole)
+	}
+	return success(out)
+}
+
+func writeLine(w *strings.Builder, n int, line []byte, cut int64) {
+	w.WriteString(strconv.Itoa(n))
+	w.WriteByte('\t')
+	if cut > 0 {
+		kept := cutRune(string(line))
+		w.WriteString(kept)
+		fmt.Fprintf(w, " [... line cut, %s more ...]", plural(cut+int64(len(line)-len(kept)), "byte"))
+	} else {
+		w.Write(line)
+	}
+	w.WriteByte('\n')
+}
+
+// nextLine returns one line without its newline, keeping at most limit bytes
+// in buf and counting the rest in cut, so a file that is one huge line stays
+// small in memory. err is io.EOF if the input ended, possibly with a last
+// line that had no newline.
+func nextLine(br *bufio.Reader, buf []byte, limit int) (line []byte, cut int64, err error) {
+	line = buf[:0]
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 && frag[len(frag)-1] == '\n' {
+			frag = frag[:len(frag)-1]
+		}
+		n := min(limit-len(line), len(frag))
+		line = append(line, frag[:n]...)
+		cut += int64(len(frag) - n)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, cut, err
+		}
+	}
+}
+
+// openRegular opens path for reading, and refuses anything but a regular
+// file. Opening without blocking matters: a plain open of a FIFO hangs until
+// a writer turns up, and reading a device may never end.
+func openRegular(path string) (*os.File, int64, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	switch {
+	case info.IsDir():
+		f.Close()
+		return nil, 0, fmt.Errorf("%s is a directory", path)
+	case !info.Mode().IsRegular():
+		f.Close()
+		return nil, 0, fmt.Errorf("%s is not a regular file", path)
+	}
+	return f, info.Size(), nil
+}
+
+// resolve makes a path from a tool call absolute. Whether it may be touched
+// is for the sandbox and policy to say, not the path's spelling.
+func resolve(workspace, path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	if workspace == "" {
+		return "", fmt.Errorf("relative path %q with no workspace", path)
+	}
+	return filepath.Join(workspace, path), nil
+}
