@@ -22,7 +22,7 @@ import (
 // redirected through it. Everything that can fail is validated by the caller
 // before we get here — failing after the child has started is much worse than
 // failing in 5ms (internal-docs/09-cli-design.md §9).
-func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string) int {
+func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string, routing codexRouting) int {
 	verbose := inv.Has("--verbose") || inv.Has("-v")
 
 	upstream := p.Upstream
@@ -69,10 +69,8 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 			// you thought you had.
 			if rec.Exchanges() == 0 {
 				errorf("warning: recorded 0 exchanges — no traffic reached omni, so %s is empty", rec.Dir())
-				if p.BaseURLEnv != "" {
-					errorf("  %s is launched with %s pointed at omni; an agent that ignores it,"+
-						" or that authenticates a way that uses a different endpoint, talks to its"+
-						" provider directly and omni never sees it", p.Name, p.BaseURLEnv)
+				for _, hint := range emptyRecordingHints(p, routing) {
+					errorf("  %s", hint)
 				}
 			}
 		}()
@@ -157,6 +155,10 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}
 	}
 
+	if routing.reason != "" {
+		errorf("warning: chatgpt_routing is on but inactive: %s", routing.reason)
+	}
+
 	// Tier 2 is not implemented yet; no CA path is injected.
 	env := childEnv(os.Environ(), eff.Env.V, p.Env(srv.URL(), ""))
 
@@ -170,7 +172,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 
 	res, err := launcher.Run(ctx, launcher.Spec{
 		Path:        binPath,
-		Args:        inv.AgentArgs, // verbatim, never interpreted
+		Args:        routing.agentArgs(srv.URL(), inv.AgentArgs), // user's args stay verbatim
 		Env:         env,
 		Diagnostics: diag,
 	})
@@ -242,11 +244,14 @@ func printCredentialSources(out io.Writer, eff *config.Effective, rules []config
 
 // dryRun prints what would happen without launching anything.
 // See internal-docs/09-cli-design.md §6.
-func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string) int {
+func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string, routing codexRouting) int {
 	out := os.Stdout // requested output, not a diagnostic
 	fmt.Fprintf(out, "would launch: %s\n", binPath)
-	if len(inv.AgentArgs) > 0 {
-		fmt.Fprintf(out, "with args:    %v\n", inv.AgentArgs)
+	if args := routing.agentArgs("http://127.0.0.1:<ephemeral>", inv.AgentArgs); len(args) > 0 {
+		fmt.Fprintf(out, "with args:    %v\n", args)
+	}
+	if routing.reason != "" {
+		fmt.Fprintf(out, "chatgpt routing: inactive — %s\n", routing.reason)
 	}
 	fmt.Fprintf(out, "with env:\n")
 	for _, e := range p.Env("http://127.0.0.1:<ephemeral>", "") {

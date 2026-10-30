@@ -151,6 +151,12 @@ func setRawAgentField(a *rawAgent, path, v string) (known bool, err error) {
 			return true, e
 		}
 		a.ListenPort = &n
+	case "chatgpt_routing":
+		b, e := strconv.ParseBool(v)
+		if e != nil {
+			return true, e
+		}
+		a.ChatGPTRouting = &b
 	default:
 		return false, nil
 	}

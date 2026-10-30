@@ -25,12 +25,13 @@ var knownDefaultsPaths = map[string]bool{
 }
 
 var knownAgentPaths = map[string]bool{
-	"mode":           true,
-	"redact":         true,
-	"record.enabled": true,
-	"binary":         true,
-	"upstream":       true,
-	"listen_port":    true,
+	"mode":            true,
+	"redact":          true,
+	"record.enabled":  true,
+	"binary":          true,
+	"upstream":        true,
+	"listen_port":     true,
+	"chatgpt_routing": true,
 }
 
 // knownAgentWildcards are the agent-shaped keys whose leaves are not

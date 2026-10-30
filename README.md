@@ -307,7 +307,20 @@ wire_api = "responses"
 ```
 
 That is API-key auth. A Codex signed in through ChatGPT sends its model traffic
-somewhere omni cannot reach, and no configuration changes that.
+over a WebSocket to `chatgpt.com`, so omni sees none of it by default. To capture
+it, opt in:
+
+```toml
+[agents.codex]
+chatgpt_routing = true
+```
+
+omni then passes per-run `-c` overrides that send Codex through omni over plain
+HTTP, up to the same ChatGPT backend with Codex's own login. `~/.codex/config.toml`
+is not touched and API-key logins are unaffected. It is off by default because it
+turns WebSockets off for the run and relies on a backend path Codex does not
+document, so it may stop working after a Codex update. Codex stores those
+sessions under the provider `omni_chatgpt` rather than `openai`.
 
 Two things a project-local `./.omni.conf` deliberately cannot do: declare a
 backend, or write a rule naming one. Renaming a model is a local preference;

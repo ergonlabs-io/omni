@@ -13,7 +13,9 @@ const redactedValue = "[REDACTED]"
 // IsCredentialHeader reports whether name carries a credential, per
 // internal-docs/05-constraints.md §6: "Redact Authorization, x-api-key, and
 // *-api-key in the recorder by default." This also catches provider-specific
-// variants such as "anthropic-api-key".
+// variants such as "anthropic-api-key". Cookies are credentials by another
+// name, and chatgpt-account-id identifies the account a ChatGPT login belongs
+// to, which no recording or third-party backend has any use for.
 //
 // Exported because the recorder is not the only thing that needs the
 // definition: the routing middleware must strip exactly these before
@@ -23,7 +25,7 @@ const redactedValue = "[REDACTED]"
 func IsCredentialHeader(name string) bool {
 	n := strings.ToLower(name)
 	switch n {
-	case "authorization", "x-api-key":
+	case "authorization", "x-api-key", "cookie", "set-cookie", "chatgpt-account-id":
 		return true
 	}
 	return strings.HasSuffix(n, "-api-key")

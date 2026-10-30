@@ -135,6 +135,15 @@ type Effective struct {
 	// configured by hand against a URL the user wrote down.
 	ListenPort Value[int]
 
+	// ChatGPTRouting opts a Codex signed in with ChatGPT into reaching its
+	// backend through omni, using per-run overrides on the codex command
+	// line. Without it that traffic is a WebSocket to chatgpt.com that omni
+	// never sees. Defaults to OFF: it replaces the WebSocket with HTTP and
+	// relies on a backend path Codex does not document, which is the user's
+	// call to make and not a default to impose. Global and per-agent only: a
+	// repo must not be able to change how a credential travels.
+	ChatGPTRouting Value[bool]
+
 	// Routes is the ordered routing rule list, first match wins. Per-agent.
 	// See Resolve to pair it with Backends.
 	Routes Value[[]Rule]

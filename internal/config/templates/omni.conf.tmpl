@@ -124,8 +124,13 @@ redact = true
 #   env_key  = "OPENAI_API_KEY"
 #   wire_api = "responses"
 #
-# This is API-key auth: a Codex signed in through ChatGPT sends its model
-# traffic somewhere omni cannot reach, and no setting here changes that.
+# This is API-key auth. A Codex signed in through ChatGPT sends its model
+# traffic over a WebSocket to chatgpt.com, which omni never sees. To capture it,
+# opt in below. omni then passes per-run overrides that switch Codex to HTTP
+# through omni, on a backend path Codex does not document. Your
+# ~/.codex/config.toml is not touched, and API-key logins are left alone.
+#
+# chatgpt_routing = true
 #
 # With that in place, rules below apply to Codex exactly as they do to
 # Claude — within the OpenAI wire format. A rule pointing at an Anthropic

@@ -156,3 +156,15 @@ func (e *Effective) Override(overrides map[string]string, source string) error {
 	}
 	return nil
 }
+
+// DeriveUpstream sets the upstream a launch decision implies, unless the user
+// has already named one, and re-runs the derived checks: the host a backend is
+// compared against decides whether the agent's credential may be forwarded to
+// it, so those checks must see the upstream the launch will really use.
+func (e *Effective) DeriveUpstream(upstream, source string) {
+	if e.Upstream.V != "" {
+		return
+	}
+	e.Upstream = Value[string]{upstream, source}
+	runChecks(e)
+}

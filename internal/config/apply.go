@@ -51,6 +51,9 @@ func applyAgent(e *Effective, r rawAgent, loc locator, issues *[]Issue) {
 	if r.ListenPort != nil {
 		applyListenPort(e, *r.ListenPort, loc("listen_port"), issues)
 	}
+	if r.ChatGPTRouting != nil {
+		e.ChatGPTRouting = Value[bool]{*r.ChatGPTRouting, loc("chatgpt_routing")}
+	}
 	applyRoutes(e, r.Route, loc, issues)
 	applyEnv(e, r.Env, loc)
 }

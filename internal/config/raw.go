@@ -40,8 +40,11 @@ type rawAgent struct {
 	// ListenPort pins omni's loopback port for this agent. Only the port is
 	// configurable: the host stays 127.0.0.1, so this cannot put a
 	// credential-bearing proxy on the network.
-	ListenPort *int       `toml:"listen_port"`
-	Route      []rawRoute `toml:"route"`
+	ListenPort *int `toml:"listen_port"`
+	// ChatGPTRouting opts a ChatGPT-signed-in Codex into reaching its backend
+	// through omni, over HTTP. Off by default; see Effective.ChatGPTRouting.
+	ChatGPTRouting *bool      `toml:"chatgpt_routing"`
+	Route          []rawRoute `toml:"route"`
 
 	Record rawRecord `toml:"record"`
 

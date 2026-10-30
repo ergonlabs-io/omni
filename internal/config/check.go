@@ -47,6 +47,23 @@ func runChecks(e *Effective) {
 	checkRoutes(e)
 	checkBackendCredentials(e)
 	checkBackendKeys(e)
+	checkChatGPTRouting(e)
+}
+
+// checkChatGPTRouting rejects chatgpt_routing on any agent but Codex. A
+// setting that names one agent's login and quietly does nothing on another
+// would leave the user believing traffic is being captured when it is not.
+func checkChatGPTRouting(e *Effective) {
+	if !e.ChatGPTRouting.V || e.Agent == "codex" {
+		return
+	}
+	e.checkIssues = append(e.checkIssues, Issue{
+		Path: "chatgpt_routing",
+		Message: fmt.Sprintf("chatgpt_routing applies only to codex, not %q — "+
+			"move it to [agents.codex]", e.Agent),
+		Source: e.ChatGPTRouting.Source,
+		Level:  LevelError,
+	})
 }
 
 // scanCredentials rejects any string value in the merged config that looks

@@ -35,6 +35,9 @@ func (e *Effective) Rows() []Row {
 	if e.ListenPort.V != 0 {
 		add("listen_port", fmt.Sprintf("%d", e.ListenPort.V), e.ListenPort.Source)
 	}
+	if e.ChatGPTRouting.Source != builtinSource {
+		add("chatgpt_routing", fmt.Sprintf("%v", e.ChatGPTRouting.V), e.ChatGPTRouting.Source)
+	}
 	for _, name := range sortedBackendNames(e.Backends.V) {
 		b := e.Backends.V[name]
 		add("backends."+name, fmt.Sprintf("%s (%s, $%s)", b.BaseURL, b.APIStyle, b.APIKeyEnv), b.Source)

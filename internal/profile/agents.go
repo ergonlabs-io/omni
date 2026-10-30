@@ -29,13 +29,14 @@ func init() {
 		// ancillary endpoints (plugins, analytics, MCP, settings). The model
 		// call follows the base_url of the [model_providers.*] entry in
 		// Codex's own config, and nothing else moves it. `chatgpt_base_url`
-		// does not move it either.
+		// does not move it either. Verified against codex 0.163.0: the model
+		// call is a WebSocket to wss://chatgpt.com/backend-api/codex/responses.
 		//
-		// It is kept because it is correct for API-key auth and costs
-		// nothing, but it must not be read as "codex is intercepted". Making
-		// that true needs the user to point a model_provider at omni against
-		// a pinned listen_port. Verified against codex 0.112.0: a POST to
-		// /responses, plain HTTP, 53KB body, top-level "model".
+		// An API-key login does not follow it for model calls either: 0.163.0
+		// went straight to https://api.openai.com/v1/responses with it set.
+		// It is kept because it costs nothing, but it must not be read as
+		// "codex is intercepted". An API-key login needs a provider the user
+		// aims at a pinned listen_port; codex.go has the opt-in for ChatGPT.
 		BaseURLEnv: "OPENAI_BASE_URL",
 		Upstream:   "https://api.openai.com",
 		APIStyle:   StyleOpenAI,

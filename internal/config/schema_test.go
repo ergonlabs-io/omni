@@ -26,12 +26,13 @@ var nonScalarKeys = map[string]bool{"route": true, "env": true}
 // built-in default, so "it round-tripped" cannot be confused with "it was
 // never touched".
 var probes = map[string]string{
-	"mode":           "off",
-	"redact":         "false",
-	"record.enabled": "true",
-	"binary":         "/probe/binary",
-	"upstream":       "https://probe.example",
-	"listen_port":    "8787",
+	"mode":            "off",
+	"redact":          "false",
+	"record.enabled":  "true",
+	"binary":          "/probe/binary",
+	"upstream":        "https://probe.example",
+	"listen_port":     "8787",
+	"chatgpt_routing": "true",
 }
 
 // tomlLeafPaths walks a raw config struct the way BurntSushi/toml decodes
@@ -208,7 +209,7 @@ func TestProjectScopeIsMinimal(t *testing.T) {
 	// Named explicitly because §Security names them. record.enabled is here
 	// because a repo that could switch recording on would be deciding to
 	// write your prompts — its own source included — to disk for you.
-	for _, forbidden := range []string{"binary", "upstream", "redact", "record.enabled"} {
+	for _, forbidden := range []string{"binary", "upstream", "redact", "record.enabled", "chatgpt_routing"} {
 		if projectAllowedPath(forbidden) {
 			t.Errorf("%q is writable from ./.omni.conf", forbidden)
 		}

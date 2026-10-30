@@ -95,6 +95,9 @@ func runAgent(inv *Invocation) int {
 		}
 	}
 
+	// Before the checks, so they judge the upstream this launch will use.
+	routing := planCodexRouting(p, eff)
+
 	// Config problems must surface before the child launches.
 	if issues := eff.Check(); len(issues) > 0 {
 		for _, is := range issues {
@@ -114,9 +117,9 @@ func runAgent(inv *Invocation) int {
 	}
 
 	if inv.Has("--dry-run") {
-		return dryRun(inv, p, eff, binPath)
+		return dryRun(inv, p, eff, binPath, routing)
 	}
-	return launch(inv, p, eff, binPath)
+	return launch(inv, p, eff, binPath, routing)
 }
 
 func runSubcommand(inv *Invocation) int {

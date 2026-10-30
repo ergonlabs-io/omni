@@ -21,6 +21,10 @@ func builtinDefaults(agent string) *Effective {
 	e.Binary = Value[string]{"", ""}
 	e.Upstream = Value[string]{"", ""}
 
+	// Opt-in: it changes how the official Codex binary reaches its own
+	// backend. See Effective.ChatGPTRouting.
+	e.ChatGPTRouting = Value[bool]{false, builtinSource}
+
 	e.Routes = Value[[]Rule]{nil, builtinSource}
 	e.Backends = Value[map[string]Backend]{map[string]Backend{}, builtinSource}
 	e.Env = Value[map[string]string]{map[string]string{}, builtinSource}
