@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -37,6 +38,10 @@ type bashInput struct {
 	Command   string `json:"command"`
 	TimeoutMs int64  `json:"timeout_ms,omitempty"`
 	TTY       bool   `json:"tty,omitempty"`
+	// Escalate asks to widen the sandbox for this one command, which needs
+	// approval. Justification is what the approver reads.
+	Escalate      Escalation `json:"escalate,omitempty"`
+	Justification string     `json:"justification,omitempty"`
 }
 
 // bashOutput is what the model gets. A command that is still running has a
@@ -58,11 +63,15 @@ func (*Bash) Render(string) ToolSpec {
 	return ToolSpec{
 		Name: "bash",
 		Description: "Run a command in bash, from the workspace, with stdin closed. Long output keeps its start and end. " +
-			"A command still running at the timeout keeps running in the background.",
+			"A command still running at the timeout keeps running in the background. " +
+			"It runs in a sandbox: it can write only the session's read-write folders, and has no network. " +
+			"If it needs more, set escalate and justification, which ask for approval.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"command":{"type":"string"},` +
 			`"timeout_ms":{"type":"integer","description":"Wait this long before moving to the background. Default 120000, max 600000"},` +
-			`"tty":{"type":"boolean","description":"Run in a terminal, for programs that need one"}` +
+			`"tty":{"type":"boolean","description":"Run in a terminal, for programs that need one"},` +
+			`"escalate":{"type":"string","enum":["network","full"],"description":"Ask to run this one command with network, or with network and write access everywhere. Protected paths stay closed either way"},` +
+			`"justification":{"type":"string","description":"Why the command needs it. Required with escalate"}` +
 			`},"required":["command"],"additionalProperties":false}`),
 	}
 }
@@ -72,6 +81,9 @@ func (*Bash) Render(string) ToolSpec {
 func (*Bash) Classify(input json.RawMessage) Effect {
 	var in bashInput
 	if err := decode(input, &in); err != nil {
+		return External
+	}
+	if in.Escalate != EscalateNone {
 		return External
 	}
 	return classifyCommand(in.Command)
@@ -104,10 +116,16 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 		return Result{}, err
 	}
 
+	if in.Escalate != EscalateNone {
+		if res, ok, err := approveEscalation(ctx, call, in, env); !ok {
+			return res, err
+		}
+	}
 	cmd, err := confine(env, Command{
-		Argv: []string{shell(), "-c", in.Command},
-		Env:  commandEnv(in.TTY),
-		Dir:  env.Workspace,
+		Argv:       []string{shell(), "-c", in.Command},
+		Env:        commandEnv(in.TTY),
+		Dir:        env.Workspace,
+		Escalation: in.Escalate,
 	})
 	if err != nil {
 		return failure("sandbox refused the command: %v", err)
@@ -127,7 +145,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 	case <-ctx.Done():
 		p.stop(b.Processes.grace())
 		out.close()
-		res, err := finished(p, out, started)
+		res, err := finished(p, out, started, env)
 		if err != nil {
 			return res, err
 		}
@@ -143,14 +161,51 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 		}
 		p.stop(b.Processes.grace())
 		out.close()
-		res, err := finished(p, out, started)
+		res, err := finished(p, out, started, env)
 		if err != nil {
 			return res, err
 		}
 		return annotate(res, fmt.Sprintf("hit its deadline and was killed: %v", adoptErr))
 	}
 	out.close()
-	return finished(p, out, started)
+	return finished(p, out, started, env)
+}
+
+// approveEscalation asks the session's gate to let one command out of its usual
+// bounds, and puts the question and the answer on the log whatever they are. It
+// reports whether the command may go ahead; if not, the result says why.
+func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (Result, bool, error) {
+	if in.Escalate != EscalateNetwork && in.Escalate != EscalateFull {
+		res, err := failure("escalate must be network or full")
+		return res, false, err
+	}
+	if strings.TrimSpace(in.Justification) == "" {
+		res, err := failure("escalate needs a justification")
+		return res, false, err
+	}
+	if env.Gate == nil {
+		res, err := failure("this session has nobody to approve an escalation, so the command did not run")
+		return res, false, err
+	}
+	req := event.ApprovalRequest{
+		ApprovalID: event.ApprovalID("apr-" + call.ID),
+		ToolCallID: call.ID,
+		Subject:    event.Subject{Type: "tool", Tool: "bash", Command: in.Command},
+		Title:      fmt.Sprintf("Run with %s access", in.Escalate),
+		Reason:     in.Justification,
+		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}
+	env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-approval"), Version: event.Version, Body: req})
+	decision, err := env.Gate.Wait(ctx, req)
+	if err != nil {
+		return Result{}, false, err
+	}
+	env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-decision"), Version: event.Version, Body: decision})
+	if decision.Decision != event.AllowOnce {
+		res, err := failure("%s access was not approved, so the command did not run", in.Escalate)
+		return res, false, err
+	}
+	return Result{}, true, nil
 }
 
 func foregroundTimeout(ms int64) time.Duration {
@@ -164,7 +219,7 @@ func foregroundTimeout(ms int64) time.Duration {
 }
 
 // finished reports a command that has ended.
-func finished(p *process, out *capture, started time.Time) (Result, error) {
+func finished(p *process, out *capture, started time.Time, env Env) (Result, error) {
 	snap := out.snapshot()
 	res := bashOutput{
 		Output:      snap.text,
@@ -184,8 +239,14 @@ func finished(p *process, out *capture, started time.Time) (Result, error) {
 	if end.Finished && p.stragglers {
 		res.Note = "the command left processes running, and they were stopped when it ended"
 	}
+	failed := !end.Finished || end.Signal != "" || end.Code != 0
+	if failed && env.Sandbox != nil {
+		if hint := env.Sandbox.Explain(snap.text); hint != "" {
+			res.Note = strings.TrimPrefix(res.Note+"; "+hint, "; ")
+		}
+	}
 	result, err := success(res)
-	result.IsError = !end.Finished || end.Signal != "" || end.Code != 0
+	result.IsError = failed
 	return result, err
 }
 
@@ -215,11 +276,11 @@ func annotate(res Result, note string) (Result, error) {
 	return updated, err
 }
 
-// confine applies the session's sandbox, if it has one. This is the only way
-// a tool gets a command it can start.
+// confine applies the session's sandbox. This is the only way a tool gets a
+// command it can start.
 func confine(env Env, cmd Command) (Command, error) {
 	if env.Sandbox == nil {
-		return cmd, nil
+		return Command{}, errNoSandbox
 	}
 	return env.Sandbox.Confine(cmd)
 }

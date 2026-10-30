@@ -1,0 +1,7 @@
+; Last, so that nothing above can reopen what this shuts. Seatbelt takes the
+; last rule that matches.
+;
+; XPC services run outside the sandbox, on behalf of whoever asks.
+(deny mach-lookup (xpc-service-name-prefix ""))
+; These fcntls change a file through a descriptor that was opened read-only.
+(deny system-fcntl (fcntl-command 80 110))

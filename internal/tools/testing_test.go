@@ -86,7 +86,7 @@ func (s *recordingSink) lastCall(t *testing.T) event.ToolCall {
 func newEnv(t *testing.T) (Env, *recordingSink) {
 	t.Helper()
 	sink := &recordingSink{}
-	return Env{Workspace: t.TempDir(), Sink: sink}, sink
+	return Env{Workspace: t.TempDir(), Sandbox: Unconfined{}, Sink: sink}, sink
 }
 
 func newCall(t *testing.T, name string, input any) Call {

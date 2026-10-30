@@ -1,0 +1,448 @@
+//go:build unix
+
+package sandbox
+
+import (
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+func testPlan() *plan {
+	return &plan{
+		read:     []string{"/tools"},
+		folders:  []access{{"/work", true}, {"/work/ro", false}},
+		scratch:  "/scratch",
+		hidden:   []string{"/home/u/.ssh"},
+		locked:   []string{"/work/.git/hooks"},
+		unlocked: []string{"/work/.claude/worktrees"},
+		anchors:  []string{"/work/.git"},
+	}
+}
+
+// Each of these rules closed a real hole, so each is pinned here as well as
+// being attacked in the escape tests.
+func TestSeatbeltBaseProfile(t *testing.T) {
+	for _, want := range []string{
+		"(deny default)",
+		"(allow signal (target same-sandbox))",
+		"(allow process-info* (target same-sandbox))",
+	} {
+		if !strings.Contains(seatbeltBase, want) {
+			t.Errorf("base profile lost %s", want)
+		}
+	}
+	for _, banned := range []string{"(allow default)", "(allow file-write* (subpath \"/\"))", "(allow network", "(allow mach-lookup)", "(allow file-read*)"} {
+		if strings.Contains(seatbeltBase, banned) {
+			t.Errorf("base profile has %s", banned)
+		}
+	}
+	for _, want := range []string{`(deny mach-lookup (xpc-service-name-prefix ""))`, "(deny system-fcntl (fcntl-command 80 110))"} {
+		if !strings.Contains(seatbeltFloor, want) {
+			t.Errorf("floor lost %s", want)
+		}
+	}
+	if !strings.Contains(seatbeltNetwork, "(remote ip)") || strings.Contains(seatbeltNetwork, "(allow network*)") {
+		t.Error("network must stay IP only, or a grant opens Unix sockets")
+	}
+}
+
+func TestSeatbeltOrderIsThePolicy(t *testing.T) {
+	profile, params := renderSeatbelt(testPlan())
+	at := func(s string) int {
+		t.Helper()
+		i := strings.Index(profile, s)
+		if i < 0 {
+			t.Fatalf("no %q in:\n%s", s, profile)
+		}
+		return i
+	}
+	order := []string{
+		"(deny default)",
+		`(allow file-read* (subpath (param "READ_0")))`,
+		`(allow file-write* (subpath (param "FOLDER_0")))`,
+		`(deny file-write* (subpath (param "FOLDER_1")))`,
+		`(deny mach-lookup (xpc-service-name-prefix ""))`,
+		`(deny file-write* (literal (param "LOCK_0")) (subpath (param "LOCK_0")))`,
+		`(allow file-write* (subpath (param "LOCK_1")))`,
+		`(deny file-write-unlink (literal (param "ANCHOR_0")))`,
+		`(deny file-read* file-write* file-map-executable process-exec (literal (param "HIDE_0")) (subpath (param "HIDE_0")))`,
+	}
+	for i := 1; i < len(order); i++ {
+		if at(order[i-1]) >= at(order[i]) {
+			t.Errorf("%s must come before %s", order[i-1], order[i])
+		}
+	}
+	if strings.Contains(profile, "network-outbound") {
+		t.Error("network rules with no grant")
+	}
+	if !slices.Contains(params, "-DHIDE_0=/home/u/.ssh") || !slices.Contains(params, "-DFOLDER_1=/work/ro") {
+		t.Errorf("params %v", params)
+	}
+}
+
+func TestSeatbeltNetworkComesBeforeTheFloor(t *testing.T) {
+	p := testPlan()
+	p.network = true
+	profile, _ := renderSeatbelt(p)
+	if strings.Index(profile, "(allow network-outbound (remote ip))") > strings.Index(profile, "(deny mach-lookup (xpc") {
+		t.Error("the floor must follow the network rules, or a grant reopens XPC")
+	}
+}
+
+// A path is data. Whatever it holds, it stays out of the profile's text.
+func TestSeatbeltPathsCantInjectRules(t *testing.T) {
+	p := testPlan()
+	evil := `/work/x")) (allow default) ;`
+	p.folders = append(p.folders, access{evil, true})
+	p.hidden = append(p.hidden, evil)
+	profile, params := renderSeatbelt(p)
+	if strings.Contains(profile, "(allow default)") {
+		t.Errorf("injected:\n%s", profile)
+	}
+	if !slices.ContainsFunc(params, func(s string) bool { return strings.HasSuffix(s, evil) }) {
+		t.Errorf("path lost: %v", params)
+	}
+}
+
+func TestSeatbeltUsesAnAbsolutePath(t *testing.T) {
+	argv, _, err := seatbelt{}.wrap(nil, testPlan(), []string{"/bin/sh", "-c", "x"}, "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv[0] != "/usr/bin/sandbox-exec" {
+		t.Errorf("argv[0] %q", argv[0])
+	}
+	i := slices.Index(argv, "--")
+	if i < 0 || !slices.Equal(argv[i+1:], []string{"/bin/sh", "-c", "x"}) {
+		t.Errorf("argv %q", argv)
+	}
+}
+
+func TestBubblewrapBaseProfile(t *testing.T) {
+	args, _ := bubblewrapArgs(testPlan(), "/work", func(lockedName) bool { return false })
+	joined := " " + strings.Join(args, " ") + " "
+	for _, want := range []string{"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent", "--cap-drop ALL", "--chdir /work"} {
+		if !strings.Contains(joined, " "+want+" ") {
+			t.Errorf("no %s", want)
+		}
+	}
+	// See the profile's comment: this flag would break the kill.
+	if strings.Contains(joined, " --new-session ") {
+		t.Error("--new-session takes the command out of its process group")
+	}
+	if strings.Contains(joined, "--bind / /") {
+		t.Error("the root must start empty")
+	}
+}
+
+func TestBubblewrapNetworkFlag(t *testing.T) {
+	p := testPlan()
+	p.network = true
+	args, _ := bubblewrapArgs(p, "/work", func(lockedName) bool { return false })
+	if slices.Contains(args, "--unshare-net") {
+		t.Error("network granted but unshared")
+	}
+}
+
+func TestBubblewrapOrderIsThePolicy(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string) string { return mkdir(t, filepath.Join(root, rel)) }
+	work, ro := mk("work"), mk("work/ro")
+	hook, ssh := mk("work/.git/hooks"), mk("work/ssh")
+	file := filepath.Join(work, "netrc")
+	write(t, file, "x")
+	p := &plan{
+		folders: []access{{work, true}, {ro, false}},
+		scratch: mk("scratch"),
+		hidden:  []string{ssh, file, filepath.Join(root, "unrelated")},
+		locked:  []string{hook},
+	}
+	args, held := bubblewrapArgs(p, work, func(lockedName) bool { return true })
+	if len(held) != 0 {
+		t.Errorf("held %v", held)
+	}
+	pos := func(flag, path string) int {
+		t.Helper()
+		for i := 0; i+2 < len(args); i++ {
+			if args[i] == flag && args[i+1] == path {
+				return i
+			}
+		}
+		t.Fatalf("no %s %s in %q", flag, path, args)
+		return -1
+	}
+	seq := []int{pos("--bind", work), pos("--ro-bind", ro), pos("--ro-bind", hook), pos("--tmpfs", ssh)}
+	if !slices.IsSorted(seq) {
+		t.Errorf("order %v in %q", seq, args)
+	}
+	for i, a := range args {
+		if a == "--ro-bind" && args[i+1] == "/dev/null" && args[i+2] == file {
+			return
+		}
+	}
+	t.Errorf("hidden file isn't masked: %q", args)
+}
+
+func TestMissingLocksGetAPlaceholder(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	s := &Sandbox{placeholders: map[string]int{}}
+	dir := lockedName{filepath.Join(root, ".codex"), true}
+	file := lockedName{filepath.Join(root, ".mcp.json"), false}
+	for _, l := range []lockedName{dir, file} {
+		if !s.placeholder(l) || !s.placeholder(l) {
+			t.Fatalf("no placeholder for %s", l.name)
+		}
+		s.release(l.name)
+		if !exists(l.name) {
+			t.Errorf("%s went while in use", l.name)
+		}
+		s.release(l.name)
+		wantAbsent(t, l.name)
+	}
+	// Someone else's file, or one with something in it, isn't ours to remove.
+	write(t, file.name, "{}")
+	if s.placeholder(file) {
+		t.Error("took over a real file")
+	}
+	s2 := &Sandbox{placeholders: map[string]int{file.name: 1}}
+	s2.release(file.name)
+	if !exists(file.name) {
+		t.Error("removed a file with content")
+	}
+}
+
+func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	git := mkdir(t, filepath.Join(root, ".git"))
+	p := &plan{folders: []access{{root, true}}, scratch: root}
+	p.lockFolder(root)
+	var asked []string
+	bubblewrapArgs(p, root, func(l lockedName) bool { asked = append(asked, l.name); return false })
+	if slices.Contains(asked, filepath.Join(git, "commondir")) || slices.Contains(asked, filepath.Join(git, "config.worktree")) {
+		t.Errorf("git would read an empty file: %v", asked)
+	}
+	if !slices.Contains(asked, filepath.Join(git, "hooks")) || !slices.Contains(asked, filepath.Join(root, ".mcp.json")) {
+		t.Errorf("asked %v", asked)
+	}
+}
+
+// run simulates the classic BPF subset the filter uses.
+func runFilter(t *testing.T, prog []bpfInsn, data [32]byte) uint32 {
+	t.Helper()
+	var acc uint32
+	for pc := 0; pc < len(prog); pc++ {
+		in := prog[pc]
+		switch in.code {
+		case bpfLdAbsW:
+			acc = binary.LittleEndian.Uint32(data[in.k:])
+		case bpfJeqK, bpfJgeK:
+			hit := acc == in.k
+			if in.code == bpfJgeK {
+				hit = acc >= in.k
+			}
+			if hit {
+				pc += int(in.jt)
+			} else {
+				pc += int(in.jf)
+			}
+		case bpfRetK:
+			return in.k
+		default:
+			t.Fatalf("unknown instruction %#x", in.code)
+		}
+	}
+	t.Fatal("ran off the end")
+	return 0
+}
+
+func call(audit, nr, arg0 uint32) [32]byte {
+	var d [32]byte
+	binary.LittleEndian.PutUint32(d[dataNr:], nr)
+	binary.LittleEndian.PutUint32(d[dataArch:], audit)
+	binary.LittleEndian.PutUint32(d[dataArg0:], arg0)
+	return d
+}
+
+func TestSeccompFilter(t *testing.T) {
+	const refused = retErrno | uint32(syscall.EPERM)
+	for arch, a := range seccompArches {
+		off, err := seccompProgram(arch, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		on, err := seccompProgram(arch, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cases := []struct {
+			name string
+			prog []bpfInsn
+			data [32]byte
+			want uint32
+		}{
+			{"read", off, call(a.audit, 0, 0), retAllow},
+			{"unix socket", off, call(a.audit, a.socket, 1), retAllow},
+			{"inet off", off, call(a.audit, a.socket, afInet), refused},
+			{"inet6 off", off, call(a.audit, a.socket, afInet6), refused},
+			{"packet off", off, call(a.audit, a.socket, afPacket), refused},
+			{"vsock off", off, call(a.audit, a.socket, afVsock), refused},
+			{"inet on", on, call(a.audit, a.socket, afInet), retAllow},
+			{"vsock on", on, call(a.audit, a.socket, afVsock), refused},
+			{"io_uring_setup", on, call(a.audit, 425, 0), refused},
+			{"io_uring_enter", on, call(a.audit, 426, 0), refused},
+			{"io_uring_register", on, call(a.audit, 427, 0), refused},
+			{"other arch", on, call(0x40000003, 0, 0), refused},
+		}
+		for _, c := range cases {
+			if got := runFilter(t, c.prog, c.data); got != c.want {
+				t.Errorf("%s %s: %#x, want %#x", arch, c.name, got, c.want)
+			}
+		}
+		if a.x32 {
+			if got := runFilter(t, on, call(a.audit, x32Bit+41, afInet)); got != refused {
+				t.Errorf("x32 call allowed: %#x", got)
+			}
+		}
+	}
+	if _, err := seccompProgram("riscv64", false); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("unknown arch: %v", err)
+	}
+}
+
+func TestSeccompFileHasNoName(t *testing.T) {
+	f, err := seccompFile("arm64", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) == 0 || len(data)%8 != 0 {
+		t.Errorf("%d bytes", len(data))
+	}
+	wantAbsent(t, f.Name())
+}
+
+// fakeBackend runs whatever a test says in place of the real wrapper.
+type fakeBackend struct{ argv []string }
+
+func (fakeBackend) systemRoots() []string { return nil }
+func (f fakeBackend) wrap(*Sandbox, *plan, []string, string) ([]string, []*os.File, error) {
+	return f.argv, nil, nil
+}
+
+func TestProbeCatchesASandboxThatRunsNothing(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"exits 0 without running anything": {"/usr/bin/true"},
+		"fails":                            {"/usr/bin/false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !exists(argv[0]) {
+				t.Skip("not on this machine")
+			}
+			s, err := build(Options{
+				Policy:   func() (Policy, error) { return Policy{}, nil },
+				Home:     t.TempDir(),
+				OmniHome: t.TempDir(),
+				Scratch:  t.TempDir(),
+			}, fakeBackend{argv})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.probe(); !errors.Is(err, ErrUnavailable) {
+				t.Errorf("probe: %v", err)
+			}
+		})
+	}
+}
+
+func TestNewRefusesASandboxThatDoesntWork(t *testing.T) {
+	backendFor = func(string) (backend, error) { return fakeBackend{[]string{"/bin/sh", "-c", "exit 0"}}, nil }
+	defer func() { backendFor = newBackend }()
+	_, err := New(Options{
+		Policy:   func() (Policy, error) { return Policy{}, nil },
+		Home:     t.TempDir(),
+		OmniHome: t.TempDir(),
+	})
+	if !errors.Is(err, ErrUnavailable) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestNoBackendIsAnError(t *testing.T) {
+	if _, err := newBackend("plan9"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("got %v", err)
+	}
+	if _, err := New(Options{}); err == nil {
+		t.Error("no policy accepted")
+	}
+}
+
+func TestExplainNeverAsksForMoreThanItCanSay(t *testing.T) {
+	s, err := build(Options{
+		Policy: func() (Policy, error) {
+			return Policy{Folders: []event.Folder{{Path: "/work", Access: event.AccessRW}}}, nil
+		},
+		Home: "/nonexistent-home", OmniHome: "/nonexistent-omni", Scratch: t.TempDir(),
+	}, fakeBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ output, want string }{
+		{"hello", ""},
+		{"exit status 1", ""},
+		{"bwrap: Can't mount proc on /newroot/proc: Operation not permitted", "did not run"},
+		{"sandbox-exec: sandbox_apply: Operation not permitted", "did not run"},
+		{"curl: (6) Could not resolve host: example.com", `"escalate":"network"`},
+		{"cat: /elsewhere/f: Operation not permitted", "outside this session's folders"},
+		{"touch: cannot touch '/elsewhere/f': Read-only file system", "outside this session's folders"},
+		{"rm: x: Permission denied", "can write to: /work"},
+		{"cat: /nonexistent-omni/run/s: Operation not permitted", "no grant can open it"},
+	}
+	for _, c := range cases {
+		got := s.Explain(c.output)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%q: got %q", c.output, got)
+		}
+	}
+}
+
+func TestConfineOnEveryEscalation(t *testing.T) {
+	s, err := build(Options{
+		Policy:   func() (Policy, error) { return Policy{}, nil },
+		Home:     t.TempDir(),
+		OmniHome: t.TempDir(),
+		Scratch:  t.TempDir(),
+	}, seatbelt{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Confine(tools.Command{Argv: []string{"x"}, Dir: s.Scratch(), Escalation: "root"}); err == nil {
+		t.Error("an unknown escalation went through")
+	}
+	if _, err := s.Confine(tools.Command{Dir: s.Scratch()}); err == nil {
+		t.Error("an empty command went through")
+	}
+}
+
+func TestProfilesNameNoHomeDirectory(t *testing.T) {
+	re := regexp.MustCompile(`/(Users|home)/`)
+	for name, text := range map[string]string{"base": seatbeltBase, "network": seatbeltNetwork, "floor": seatbeltFloor, "bwrap": bubblewrapBase} {
+		if re.MatchString(text) {
+			t.Errorf("%s names a home directory", name)
+		}
+	}
+}

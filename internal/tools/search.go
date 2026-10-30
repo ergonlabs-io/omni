@@ -151,11 +151,19 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	case code != 0 && result.Matches == "" && warnings == "":
 		return failure("ripgrep failed with exit code %d", code)
 	case code != 0 && result.Matches == "":
-		return failure("%s", warnings)
+		return failure("%s", withHint(warnings, env))
 	case warnings != "":
-		result.Note = warnings
+		result.Note = withHint(warnings, env)
 	}
 	return success(result)
+}
+
+// withHint adds what the sandbox has to say about ripgrep's complaints.
+func withHint(warnings string, env Env) string {
+	if hint := env.Sandbox.Explain(warnings); hint != "" {
+		return warnings + "\n" + hint
+	}
+	return warnings
 }
 
 // searchArgv builds the ripgrep command line. --no-config matters: a user's

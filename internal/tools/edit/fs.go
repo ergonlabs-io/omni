@@ -14,12 +14,16 @@ import (
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // maxFileSize caps what an edit loads into memory.
 const maxFileSize = 64 << 20
 
-var errDangling = errors.New("dangling symlink")
+var (
+	errDangling  = errors.New("dangling symlink")
+	errNoSandbox = errors.New("edit: this session has no sandbox, so nothing can be written")
+)
 
 // realPath resolves symlinks in p. Components that don't exist yet are kept
 // as they are, so the result is where a new file would land. A dangling
@@ -77,6 +81,22 @@ func resolve(root, workdir, path string) (abs, rel string, f *Failure) {
 		return "", "", fail(CodeNotRegular, path, "path is the workspace itself")
 	}
 	return abs, rel, nil
+}
+
+// checkAccess asks the session's sandbox about every path a commit would touch.
+// This runs in the daemon, so the sandbox can't refuse it any other way.
+func checkAccess(sb tools.Sandbox, changes []*change) *Failure {
+	for _, c := range changes {
+		for _, p := range []string{c.abs, c.from} {
+			if p == "" {
+				continue
+			}
+			if err := sb.CheckWrite(p); err != nil {
+				return fail(CodeDenied, c.rel, "%v", err)
+			}
+		}
+	}
+	return nil
 }
 
 // snapshot is a file as read. exists is false for a path with no file.

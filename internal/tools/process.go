@@ -14,6 +14,8 @@ const (
 	// stragglerGrace is how long processes left behind by a finished command
 	// get to exit after SIGTERM.
 	stragglerGrace = time.Second
+	// settleWait is how long a finished command's group gets to empty by itself.
+	settleWait = 100 * time.Millisecond
 	// killWait bounds the wait after SIGKILL. A process stuck in the kernel
 	// can't be helped, and must not hang the call.
 	killWait = 2 * time.Second
@@ -38,6 +40,7 @@ type process struct {
 	cmd     *exec.Cmd
 	pgid    int
 	stream  *os.File
+	cleanup func()
 	drained chan struct{}
 	done    chan struct{} // closed when the group is gone and output is read
 	stopped atomic.Bool
@@ -48,11 +51,16 @@ type process struct {
 }
 
 func startProcess(s spawn) (*process, error) {
+	defer func() {
+		for _, f := range s.ExtraFiles {
+			f.Close()
+		}
+	}()
 	if len(s.Argv) == 0 {
 		return nil, errors.New("empty command")
 	}
 	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
-	cmd.Env, cmd.Dir = s.Env, s.Dir
+	cmd.Env, cmd.Dir, cmd.ExtraFiles = s.Env, s.Dir, s.ExtraFiles
 	// Bounds the one stream Wait itself reads: a Stderr that isn't a file.
 	cmd.WaitDelay = drainWait
 
@@ -64,12 +72,16 @@ func startProcess(s spawn) (*process, error) {
 		stream, err = startPiped(cmd, s.Stderr)
 	}
 	if err != nil {
+		if s.Cleanup != nil {
+			s.Cleanup()
+		}
 		return nil, err
 	}
 	p := &process{
 		cmd:     cmd,
 		pgid:    cmd.Process.Pid,
 		stream:  stream,
+		cleanup: s.Cleanup,
 		drained: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -110,12 +122,16 @@ func (p *process) pump(out io.Writer) {
 
 func (p *process) reap() {
 	defer close(p.done)
+	if p.cleanup != nil {
+		defer p.cleanup()
+	}
 	_ = p.cmd.Wait()
 	p.state = p.cmd.ProcessState
 
 	// The shell is gone, but what it left in the group isn't owned by anyone
-	// now. A command that wants to outlive its call has to say so.
-	if groupAlive(p.pgid) {
+	// now. A command that wants to outlive its call has to say so. A sandbox
+	// wrapper's helpers take a moment to go, and don't count.
+	if !p.groupGone(settleWait) {
 		p.stragglers = !p.stopped.Load()
 		_ = signalGroup(p.pgid, syscall.SIGTERM)
 		if !p.groupGone(stragglerGrace) {

@@ -203,6 +203,9 @@ func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 	if !filepath.IsAbs(env.Workspace) {
 		return rejected(fail(CodeBadPath, env.Workspace, "workspace must be an absolute path")), nil
 	}
+	if env.Sandbox == nil {
+		return tools.Result{}, errNoSandbox
+	}
 	root, err := realPath(env.Workspace)
 	if err != nil {
 		return rejected(fail(CodeBadPath, env.Workspace, "workspace is not usable: %v", err)), nil
@@ -210,6 +213,9 @@ func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 
 	plan, f := t.prepare(req, root)
 	if f != nil {
+		return rejected(f), nil
+	}
+	if f := checkAccess(env.Sandbox, plan.changes); f != nil {
 		return rejected(f), nil
 	}
 	if plan.done != nil {

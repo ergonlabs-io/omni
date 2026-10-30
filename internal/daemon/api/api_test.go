@@ -498,7 +498,7 @@ func TestSessionListAndGet(t *testing.T) {
 	refused(t, c, "session.list", ListSessionsParams{Cursor: "nope"}, CodeInvalidParams)
 
 	s := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: a.ID}).Session
-	if s.LastSeq != 1 || s.State != StateIdle || s.Kind != nativeKind || s.ProjectID == "" {
+	if s.LastSeq != 1 || s.State != StateIdle || s.Kind != nativeKind || s.ProjectID == "" || s.FolderEnforcement != EnforcedBySandbox {
 		t.Errorf("session = %+v", s)
 	}
 }

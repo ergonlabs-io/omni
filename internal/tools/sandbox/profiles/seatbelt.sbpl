@@ -1,0 +1,57 @@
+; Base profile for commands in a native session. Everything is denied, and each
+; allow below is something ordinary programs fail without. Paths that vary reach
+; the profile only as parameters, so none of them can inject a rule.
+(version 1)
+(deny default)
+
+; Processes. Signals and process info stay inside the sandbox, so a command
+; can't touch the daemon that started it.
+(allow process-exec)
+(allow process-fork)
+(allow file-map-executable)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow sysctl-read)
+(allow pseudo-tty)
+(allow ipc-posix-sem)
+
+; Names of files can be seen; what is in them can't. getcwd, realpath and dyld
+; all stat the path on the way down.
+(allow file-read-metadata)
+(allow file-read-data (literal "/"))
+
+; The system. Nothing here is the user's.
+(allow file-read*
+  (subpath "/usr")
+  (subpath "/bin")
+  (subpath "/sbin")
+  (subpath "/System")
+  (subpath "/Library")
+  (subpath "/Applications")
+  (subpath "/opt")
+  (subpath "/private/etc")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/var/db/timezone")
+  (subpath "/private/var/select"))
+
+; Devices.
+(allow file-read*
+  (literal "/dev/null" "/dev/zero" "/dev/random" "/dev/urandom" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx")
+  (subpath "/dev/fd")
+  (regex #"^/dev/ttys[0-9]+$"))
+(allow file-write*
+  (literal "/dev/null" "/dev/zero" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx")
+  (subpath "/dev/fd")
+  (regex #"^/dev/ttys[0-9]+$"))
+(allow file-ioctl
+  (literal "/dev/null" "/dev/zero" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx")
+  (regex #"^/dev/ttys[0-9]+$"))
+
+; The few services libc itself needs. Anything else, launchd and LaunchServices
+; above all, would run work outside the sandbox.
+(allow mach-lookup
+  (global-name
+    "com.apple.system.opendirectoryd.libinfo"
+    "com.apple.system.notification_center"
+    "com.apple.system.logger"
+    "com.apple.logd"))

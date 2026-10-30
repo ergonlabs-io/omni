@@ -121,7 +121,7 @@ func (b *bench) run(input any) outcome {
 		ID:    event.ToolCallID("call" + strings.Repeat("x", b.calls)),
 		Name:  toolName,
 		Input: raw,
-	}, tools.Env{Workspace: b.dir, Sink: b.sink})
+	}, tools.Env{Workspace: b.dir, Sandbox: tools.Unconfined{}, Sink: b.sink})
 	if err != nil {
 		b.t.Fatalf("Run: %v", err)
 	}
@@ -721,7 +721,7 @@ func TestCancelledContextWritesNothing(t *testing.T) {
 	b.file("f", "a\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	b.tool.beforeCommit = cancel
-	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir})
+	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: tools.Unconfined{}})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
@@ -953,7 +953,7 @@ func TestDiffLeavesOutTextThatWontSurviveJSON(t *testing.T) {
 func TestNilSinkIsFine(t *testing.T) {
 	b := newBench(t)
 	b.file("f", "a\n")
-	res, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir})
+	res, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: tools.Unconfined{}})
 	if err != nil || res.IsError {
 		t.Fatalf("%v %s", err, res.Output)
 	}

@@ -268,7 +268,7 @@ func TestBashCancelKillsTheWholeGroup(t *testing.T) {
 		err error
 	}
 	finished := make(chan outcome, 1)
-	input := bashInput{Command: "sh -c 'echo $$ > child; exec sleep 300' & echo $$ > shell; echo up; wait"}
+	input := bashInput{Command: "sh -c 'echo $$ > child; exec sleep 300' & echo up; echo $$ > shell; wait"}
 	go func() {
 		res, err := b.Run(ctx, newCall(t, "bash", input), env)
 		finished <- outcome{res, err}
@@ -453,6 +453,9 @@ func TestBashKillCoversTheSandboxWrapper(t *testing.T) {
 type sandboxFunc func(Command) (Command, error)
 
 func (f sandboxFunc) Confine(c Command) (Command, error) { return f(c) }
+func (sandboxFunc) CheckRead(string) error               { return nil }
+func (sandboxFunc) CheckWrite(string) error              { return nil }
+func (sandboxFunc) Explain(string) string                { return "" }
 
 func TestBashRefusesBadInput(t *testing.T) {
 	env, sink := newEnv(t)

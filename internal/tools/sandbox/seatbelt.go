@@ -1,0 +1,114 @@
+package sandbox
+
+import (
+	"cmp"
+	_ "embed"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+)
+
+const seatbeltExec = "/usr/bin/sandbox-exec" // absolute, so PATH can't swap it
+
+var (
+	//go:embed profiles/seatbelt.sbpl
+	seatbeltBase string
+	//go:embed profiles/seatbelt-network.sbpl
+	seatbeltNetwork string
+	//go:embed profiles/seatbelt-floor.sbpl
+	seatbeltFloor string
+)
+
+type seatbelt struct{}
+
+func (seatbelt) systemRoots() []string {
+	return []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/Applications", "/opt",
+		"/etc", "/private/etc", "/var/db/timezone", "/private/var/db/timezone", "/dev/null"}
+}
+
+func (seatbelt) wrap(_ *Sandbox, p *plan, argv []string, _ string) ([]string, []*os.File, error) {
+	profile, params := renderSeatbelt(p)
+	out := []string{seatbeltExec, "-p", profile}
+	out = append(out, params...)
+	out = append(out, "--")
+	return append(out, argv...), nil, nil
+}
+
+// sbpl collects rules that refer to paths only as parameters, so a path can't
+// carry syntax into the profile.
+type sbpl struct {
+	rules  strings.Builder
+	params []string
+}
+
+func (b *sbpl) param(name string, n int, path string) string {
+	key := fmt.Sprintf("%s_%d", name, n)
+	b.params = append(b.params, "-D"+key+"="+path)
+	return fmt.Sprintf(`(param "%s")`, key)
+}
+
+// each writes one rule per path, with the path's parameter as %s.
+func (b *sbpl) each(name, rule string, paths []string) {
+	for i, path := range paths {
+		b.rules.WriteString(strings.ReplaceAll(rule, "%s", b.param(name, i, path)))
+		b.rules.WriteByte('\n')
+	}
+}
+
+type lockRule struct {
+	path string
+	open bool
+}
+
+func lockRules(p *plan) []lockRule {
+	var rules []lockRule
+	for _, path := range p.locked {
+		rules = append(rules, lockRule{path, false})
+	}
+	for _, path := range p.unlocked {
+		rules = append(rules, lockRule{path, true})
+	}
+	slices.SortStableFunc(rules, func(a, b lockRule) int { return cmp.Compare(len(a.path), len(b.path)) })
+	return rules
+}
+
+// renderSeatbelt builds the profile and its parameters. The order is the policy:
+// the last rule to match wins, so reading comes first, then writing with the
+// deepest folder last, and the floor after everything.
+func renderSeatbelt(p *plan) (string, []string) {
+	b := &sbpl{}
+	b.rules.WriteString(seatbeltBase)
+
+	b.each("READ", `(allow file-read* (subpath %s))`, p.read)
+	for i, f := range p.folders {
+		path := b.param("FOLDER", i, f.path)
+		fmt.Fprintf(&b.rules, "(allow file-read* (subpath %s))\n", path)
+		if f.write {
+			fmt.Fprintf(&b.rules, "(allow file-write* (subpath %s))\n", path)
+		} else {
+			fmt.Fprintf(&b.rules, "(deny file-write* (subpath %s))\n", path)
+		}
+	}
+	b.each("SCRATCH", `(allow file-read* file-write* (subpath %s))`, []string{p.scratch})
+
+	if p.network {
+		b.rules.WriteString(seatbeltNetwork)
+	}
+
+	b.rules.WriteString(seatbeltFloor)
+	// literal as well as subpath: subpath alone leaves mkdir of the path open.
+	// Deepest last, so a worktree opened inside .claude keeps its own locks.
+	for i, r := range lockRules(p) {
+		path := b.param("LOCK", i, r.path)
+		if r.open {
+			fmt.Fprintf(&b.rules, "(allow file-write* (subpath %s))\n", path)
+		} else {
+			fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) (subpath %s))\n", path, path)
+		}
+	}
+	// A rename moves a tree out from under the rules on its paths.
+	b.each("ANCHOR", `(deny file-write-unlink (literal %s))`, p.anchors)
+	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, p.hidden)
+	return b.rules.String(), b.params
+}

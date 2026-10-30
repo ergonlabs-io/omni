@@ -4,6 +4,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -56,21 +58,57 @@ type Env struct {
 	Gate      Gate
 }
 
-// Sandbox confines the commands a tool runs. A nil Sandbox in Env leaves them
-// unconfined.
+// Sandbox confines what a tool can reach. Tools refuse to work without one, so
+// a session that nobody set up runs nothing, and a nil Sandbox in Env can't pass
+// for a confined session. Unconfined is the explicit way to have none.
 type Sandbox interface {
 	// Confine rewrites a command before it starts. An error means the command
 	// must not run. The wrapper it returns stays the process group's leader,
 	// so killing the group covers everything it starts.
 	Confine(cmd Command) (Command, error)
+	// CheckRead and CheckWrite decide for a tool that does its own file access
+	// in the daemon, where no sandbox can reach. A nil error allows it. The
+	// path may be a symlink: the answer is about what it leads to.
+	CheckRead(path string) error
+	CheckWrite(path string) error
+	// Explain looks at a failed command's output and says what the sandbox may
+	// have refused, or nothing. It is advice for the reader: output is
+	// untrusted, so nothing may act on it.
+	Explain(output string) string
 }
+
+// Unconfined is a Sandbox that allows everything.
+type Unconfined struct{}
+
+func (Unconfined) Confine(cmd Command) (Command, error) { return cmd, nil }
+func (Unconfined) CheckRead(string) error               { return nil }
+func (Unconfined) CheckWrite(string) error              { return nil }
+func (Unconfined) Explain(string) string                { return "" }
+
+// Escalation widens what a single command may reach. It never opens the
+// sandbox's floor.
+type Escalation string
+
+const (
+	EscalateNone    Escalation = ""
+	EscalateNetwork Escalation = "network" // the session's folders, plus network
+	EscalateFull    Escalation = "full"    // the whole filesystem, plus network
+)
 
 // Command is a process about to start. Env is the whole environment.
 type Command struct {
 	Argv []string
 	Env  []string
 	Dir  string
+	// Escalation has been approved by the time a Sandbox sees it.
+	Escalation Escalation
+	// ExtraFiles are inherited from descriptor 3 up, and closed once it starts.
+	ExtraFiles []*os.File
+	// Cleanup, if set, runs once when the process has ended or failed to start.
+	Cleanup func()
 }
+
+var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")
 
 // Gate blocks until an approval is decided. The policy package implements it;
 // it is declared here so tools needn't import a sibling service.

@@ -100,6 +100,12 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if err != nil {
 		return failure("%v", err)
 	}
+	if env.Sandbox == nil {
+		return Result{}, errNoSandbox
+	}
+	if err := env.Sandbox.CheckRead(path); err != nil {
+		return failure("%v", err)
+	}
 	offset := max(in.Offset, 1)
 	limit := in.Limit
 	if limit == 0 {
@@ -111,6 +117,9 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 		return failure("%v", err)
 	}
 	defer f.Close()
+	if err := checkOpened(env.Sandbox, path, f); err != nil {
+		return failure("%v", err)
+	}
 
 	var src io.Reader = f
 	var whole []byte
@@ -249,6 +258,28 @@ func openRegular(path string) (*os.File, int64, error) {
 		return nil, 0, fmt.Errorf("%s is not a regular file", path)
 	}
 	return f, info.Size(), nil
+}
+
+// checkOpened asks the sandbox again about a file that is now open. Asking only
+// beforehand would leave a moment for a command to swap a symlink under the
+// path, so the answer is taken for where the path leads now, and has to be the
+// file in hand.
+func checkOpened(sb Sandbox, path string, f *os.File) error {
+	if err := sb.CheckRead(path); err != nil {
+		return err
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, current) {
+		return fmt.Errorf("%s changed while it was being opened", path)
+	}
+	return nil
 }
 
 // resolve makes a path from a tool call absolute. Whether it may be touched

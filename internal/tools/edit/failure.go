@@ -13,6 +13,7 @@ const (
 	CodeDiffHeader       Code = "unified_diff_header"
 	CodeDuplicatePath    Code = "duplicate_path"
 	CodeOutsideWorkspace Code = "outside_workspace"
+	CodeDenied           Code = "denied"
 	CodeBadPath          Code = "bad_path"
 	CodeNotFound         Code = "file_not_found"
 	CodeFileExists       Code = "file_exists"

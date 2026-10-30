@@ -1,0 +1,245 @@
+package sandbox
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// Why a path was refused.
+var (
+	ErrOutside   = errors.New("outside this session's folders")
+	ErrReadOnly  = errors.New("read-only in this session")
+	ErrProtected = errors.New("protected, and no grant can open it")
+)
+
+// access is a folder ready for use: canonical, and either writable or not.
+type access struct {
+	path  string
+	write bool
+}
+
+// plan is the session's policy turned into paths for one command.
+type plan struct {
+	system    []string
+	read      []string // beyond the system and the folders
+	folders   []access // shortest first, so that the deepest applies last
+	scratch   string
+	network   bool
+	hidden    []string
+	locked    []string
+	lockNames []lockedName // locked paths and what kind each is
+	unlocked  []string
+	anchors   []string // must not be renamed
+	cleanup   func()
+}
+
+// plan builds the plan for a command. It runs every time, because grants and
+// the tree the folders hold both change.
+func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
+	policy, err := s.policy()
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: %w", err)
+	}
+	p := &plan{
+		system:  s.backend.systemRoots(),
+		read:    slices.Clone(s.readRoots),
+		scratch: s.scratch,
+		network: policy.Network,
+		hidden:  slices.Clone(s.hidden),
+		locked:  slices.Clone(s.locked),
+	}
+	for _, f := range policy.Folders {
+		path, err := project.Canonical(f.Path)
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: folder %s: %w", f.Path, err)
+		}
+		// Anything but rw is read-only at most: the set of levels is open.
+		write := f.Access == event.AccessRW
+		i := slices.IndexFunc(p.folders, func(a access) bool { return a.path == path })
+		if i >= 0 {
+			p.folders[i].write = write
+		} else {
+			p.folders = append(p.folders, access{path, write})
+		}
+	}
+	// A grant can't reach into the floor. Left in, a folder would also be mounted
+	// where the floor's own mount can't see it.
+	p.folders = slices.DeleteFunc(p.folders, func(a access) bool { return p.isHidden(a.path) })
+	// Locks come from the session's own folders, even when an escalation below
+	// opens everything: an escalated command still can't edit a hook.
+	for _, f := range p.folders {
+		if f.write {
+			p.lockFolder(f.path)
+		}
+		for _, other := range p.folders {
+			if !f.write && other.write && f.path != other.path && within(other.path, f.path) {
+				p.anchors = append(p.anchors, parents(other.path, f.path)...)
+			}
+		}
+		if f.path != "/" {
+			p.anchors = append(p.anchors, f.path)
+		}
+	}
+	switch esc {
+	case tools.EscalateNone:
+	case tools.EscalateNetwork:
+		p.network = true
+	case tools.EscalateFull:
+		p.network = true
+		p.folders = append(p.folders, access{"/", true})
+	default:
+		return nil, fmt.Errorf("sandbox: unknown escalation %q", esc)
+	}
+	slices.SortStableFunc(p.folders, func(a, b access) int { return cmp.Compare(len(a.path), len(b.path)) })
+	return p, nil
+}
+
+func (p *plan) lockFolder(folder string) {
+	locks, anchors := folderLocks(folder)
+	for _, l := range locks {
+		p.lockNames = append(p.lockNames, l)
+		p.locked = appendBoth(p.locked, l.name)
+	}
+	p.anchors = append(p.anchors, anchors...)
+	for _, name := range unlockedInFolder {
+		p.unlocked = append(p.unlocked, filepath.Join(folder, name))
+	}
+}
+
+// reachable lists every root a command can see.
+func (p *plan) reachable() []string {
+	roots := slices.Concat(p.system, p.read, []string{p.scratch})
+	for _, f := range p.folders {
+		roots = append(roots, f.path)
+	}
+	return roots
+}
+
+func (p *plan) isHidden(path string) bool { return withinAny(p.hidden, path) }
+
+func (p *plan) isLocked(path string) bool {
+	return withinAny(p.locked, path) && !withinAny(p.unlocked, path)
+}
+
+// writable says what the deepest folder holding path allows.
+func (p *plan) writable(path string) (writable, found bool) {
+	if within(p.scratch, path) {
+		return true, true
+	}
+	best := -1
+	for _, f := range p.folders {
+		if within(f.path, path) && len(f.path) > best {
+			best, writable, found = len(f.path), f.write, true
+		}
+	}
+	return writable, found
+}
+
+// checkRead says whether a canonical or to-be-canonicalised path can be read.
+func (p *plan) checkRead(path string) error {
+	real, err := project.Canonical(path)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.isHidden(real) || p.isHidden(path):
+		return fmt.Errorf("%s is %w", path, ErrProtected)
+	case withinAny(p.reachable(), real):
+		return nil
+	}
+	return fmt.Errorf("%s is %w", path, ErrOutside)
+}
+
+func (p *plan) checkWrite(path string) error {
+	real, err := project.Canonical(path)
+	if err != nil {
+		return err
+	}
+	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || isGitLocked(real) {
+		return fmt.Errorf("%s is %w", path, ErrProtected)
+	}
+	switch writable, found := p.writable(real); {
+	case !found:
+		return fmt.Errorf("%s is %w", path, ErrOutside)
+	case !writable:
+		return fmt.Errorf("%s is %w", path, ErrReadOnly)
+	}
+	return nil
+}
+
+// isGitLocked catches what the walk for repositories can miss.
+func isGitLocked(path string) bool {
+	_, rest, ok := strings.Cut(path, "/.git/")
+	if !ok {
+		return strings.HasSuffix(path, "/.git")
+	}
+	first, _, _ := strings.Cut(rest, "/")
+	return slices.Contains(gitLocked, first)
+}
+
+// CheckRead implements tools.Sandbox.
+func (s *Sandbox) CheckRead(path string) error {
+	p, err := s.plan(tools.EscalateNone)
+	if err != nil {
+		return err
+	}
+	return p.checkRead(path)
+}
+
+// CheckWrite implements tools.Sandbox.
+func (s *Sandbox) CheckWrite(path string) error {
+	p, err := s.plan(tools.EscalateNone)
+	if err != nil {
+		return err
+	}
+	return p.checkWrite(path)
+}
+
+// placeholder holds a place for a lock on a path that doesn't exist, and
+// returns false if there is nothing to hold it with.
+func (s *Sandbox) placeholder(l lockedName) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.placeholders[l.name] > 0 {
+		s.placeholders[l.name]++
+		return true
+	}
+	var err error
+	if l.dir {
+		err = os.Mkdir(l.name, 0o700)
+	} else {
+		var f *os.File
+		if f, err = os.OpenFile(l.name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+			f.Close()
+		}
+	}
+	if err != nil {
+		return false
+	}
+	s.placeholders[l.name] = 1
+	return true
+}
+
+// release gives a place back. The last user removes it, and Remove leaves a
+// directory that has come to hold something.
+func (s *Sandbox) release(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.placeholders[path]--
+	if s.placeholders[path] > 0 {
+		return
+	}
+	delete(s.placeholders, path)
+	if info, err := os.Lstat(path); err == nil && (info.IsDir() || info.Size() == 0) {
+		os.Remove(path)
+	}
+}

@@ -1,0 +1,283 @@
+// Package sandbox confines what a native session's tools can reach: Seatbelt on
+// macOS, bubblewrap on Linux. Commands can read the session's folders and the
+// system, write the read-write folders, and reach no network unless granted one.
+// A floor of paths stays shut whatever the policy says. The tools that run in
+// the daemon can't be confined this way, so they ask CheckRead and CheckWrite.
+//
+// Known limits. On Linux a lock on a path that doesn't exist needs something to
+// mount over, so an empty placeholder sits there for as long as a command runs,
+// and for good if the daemon dies meanwhile; git's commondir and config.worktree
+// can't take one, since git would read it, so they are locked only if present.
+// Repositories are looked for three levels down. A nested repository created
+// during a command is protected from the next command on.
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// envMarker tells a command it is confined.
+const envMarker = "OMNI_SANDBOX"
+
+const (
+	probeMarker  = "omni-sandbox-ok"
+	probeTimeout = 10 * time.Second
+)
+
+// ErrUnavailable means this machine can't confine commands. A session must not
+// run them unconfined instead.
+var ErrUnavailable = errors.New("sandbox unavailable")
+
+// Policy is what a session may reach right now.
+type Policy struct {
+	Folders []event.Folder
+	Network bool
+}
+
+// Options configure a Sandbox.
+type Options struct {
+	// Policy is asked before every command and file check, which is what lets
+	// a grant apply without a restart. Required. FromLog builds one.
+	Policy func() (Policy, error)
+	// Home and OmniHome default to the user's home and omni's.
+	Home, OmniHome string
+	// Scratch is where commands keep temporary files and caches. It is
+	// writable by every command in the session. Default: a new directory,
+	// removed by Close.
+	Scratch string
+	// ReadPaths are more paths commands may read, for toolchains that live
+	// outside the system directories. The floor still applies.
+	ReadPaths []string
+}
+
+// Sandbox confines one session's tools.
+type Sandbox struct {
+	backend   backend
+	policy    func() (Policy, error)
+	home      string
+	hidden    []string
+	locked    []string
+	scratch   string
+	ownedDir  bool
+	readRoots []string // beyond the system, which readableSystem covers
+	gitConfig string
+
+	mu           sync.Mutex
+	placeholders map[string]int // what stands in for missing paths, by users
+}
+
+var _ tools.Sandbox = (*Sandbox)(nil)
+
+// backend is what differs between platforms.
+type backend interface {
+	// wrap returns the command line that runs argv under p. It may also return
+	// files for the process to inherit, from descriptor 3 up.
+	wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error)
+	// systemRoots lists what any command can read.
+	systemRoots() []string
+}
+
+// New sets up a sandbox and proves it can run a command, so that a machine that
+// can't confine anything finds out now. It returns ErrUnavailable, with what to
+// do about it, rather than something weaker.
+func New(opts Options) (*Sandbox, error) {
+	if opts.Policy == nil {
+		return nil, errors.New("sandbox: no policy")
+	}
+	backend, err := backendFor(runtime.GOOS)
+	if err != nil {
+		return nil, err
+	}
+	s, err := build(opts, backend)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.probe(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// build does everything but the probe.
+func build(opts Options, b backend) (*Sandbox, error) {
+	home := opts.Home
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: %w", err)
+		}
+		home = h
+	}
+	omniHome := opts.OmniHome
+	if omniHome == "" {
+		h, err := config.Home()
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: %w", err)
+		}
+		omniHome = h
+	}
+	scratch, owned := opts.Scratch, false
+	if scratch == "" {
+		dir, err := os.MkdirTemp("", "omni-sandbox-")
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: %w", err)
+		}
+		scratch, owned = dir, true
+	}
+	scratch, err := project.Canonical(scratch)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: %w", err)
+	}
+	for _, dir := range []string{"home", "tmp", "cache"} {
+		if err := os.MkdirAll(filepath.Join(scratch, dir), 0o700); err != nil {
+			return nil, fmt.Errorf("sandbox: %w", err)
+		}
+	}
+	hidden, locked := floorFor(home, omniHome)
+	s := &Sandbox{
+		backend:      b,
+		policy:       opts.Policy,
+		home:         home,
+		hidden:       hidden,
+		locked:       locked,
+		scratch:      scratch,
+		ownedDir:     owned,
+		placeholders: map[string]int{},
+	}
+	s.readRoots = s.toolRoots(opts.ReadPaths)
+	if gc := filepath.Join(home, ".gitconfig"); exists(gc) {
+		s.gitConfig = gc
+		s.readRoots = appendBoth(s.readRoots, gc)
+	}
+	return s, nil
+}
+
+// toolRoots is what commands can read beyond the system and the session's
+// folders: the configured paths, and PATH, or the programs it finds wouldn't
+// run. A PATH entry that would open up the home directory is left out.
+func (s *Sandbox) toolRoots(extra []string) []string {
+	var roots []string
+	for _, p := range extra {
+		roots = appendBoth(roots, p)
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) || within(dir, s.home) {
+			continue
+		}
+		roots = appendBoth(roots, dir)
+	}
+	return roots
+}
+
+// Scratch is the directory commands get for temporary files. It is a good place
+// for a tool's own output, because anything there can be read back.
+func (s *Sandbox) Scratch() string { return s.scratch }
+
+// Close removes the scratch directory, if this Sandbox made it.
+func (s *Sandbox) Close() error {
+	if !s.ownedDir {
+		return nil
+	}
+	return os.RemoveAll(s.scratch)
+}
+
+// Confine implements tools.Sandbox.
+func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
+	p, err := s.plan(cmd.Escalation)
+	if err != nil {
+		return tools.Command{}, err
+	}
+	if len(cmd.Argv) == 0 {
+		return tools.Command{}, errors.New("empty command")
+	}
+	if err := p.checkRead(cmd.Dir); err != nil {
+		return tools.Command{}, fmt.Errorf("working directory: %w", err)
+	}
+	if bin := cmd.Argv[0]; filepath.IsAbs(bin) && p.checkRead(bin) != nil {
+		// The program a tool chose to run, wherever it is installed.
+		p.read = appendBoth(p.read, bin)
+	}
+	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
+	if err != nil {
+		return tools.Command{}, err
+	}
+	return tools.Command{
+		Argv:       argv,
+		Env:        s.stripEnv(cmd.Env),
+		Dir:        cmd.Dir,
+		Escalation: cmd.Escalation,
+		ExtraFiles: files,
+		Cleanup:    p.cleanup,
+	}, nil
+}
+
+// probe runs a command the way a real one would run and looks for its output,
+// because a broken sandbox can exit 0 without having run anything.
+func (s *Sandbox) probe() error {
+	cmd, err := s.Confine(tools.Command{
+		Argv: []string{"/bin/sh", "-c", "echo " + probeMarker},
+		Env:  os.Environ(),
+		Dir:  s.scratch,
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer func() {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, cmd.Argv[0], cmd.Argv[1:]...)
+	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	err = c.Run()
+	for _, f := range cmd.ExtraFiles {
+		f.Close()
+	}
+	if err == nil && bytes.Contains(out.Bytes(), []byte(probeMarker)) {
+		return nil
+	}
+	return fmt.Errorf("%w: test command failed (%v): %s\n%s", ErrUnavailable, err,
+		bytes.TrimSpace(out.Bytes()), remedy(runtime.GOOS))
+}
+
+func remedy(goos string) string {
+	if goos == "darwin" {
+		return "sandbox-exec can't start inside another sandbox. Run omni outside it."
+	}
+	return "Install bubblewrap. If it is installed, unprivileged user namespaces are off: on Ubuntu 24.04 " +
+		"set kernel.apparmor_restrict_unprivileged_userns=0, and in a container allow them " +
+		"(docker: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)."
+}
+
+// appendBoth adds a path as written and as resolved, if those differ. Rules
+// match one or the other depending on the platform and the call.
+func appendBoth(paths []string, path string) []string {
+	path = filepath.Clean(path)
+	if !slices.Contains(paths, path) {
+		paths = append(paths, path)
+	}
+	if c, err := project.Canonical(path); err == nil && !slices.Contains(paths, c) {
+		paths = append(paths, c)
+	}
+	return paths
+}

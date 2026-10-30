@@ -1,0 +1,26 @@
+# Base arguments for commands in a native session, one per line. The root starts
+# empty, so only what is listed here exists.
+#
+# No --new-session: the command would leave its process group, and the kill that
+# ends a command is sent to the group. omni has already made the group its own
+# session, with no terminal to inject into.
+--unshare-user
+--unshare-pid
+--unshare-ipc
+--unshare-uts
+--unshare-cgroup-try
+--die-with-parent
+--cap-drop ALL
+--ro-bind /usr /usr
+--ro-bind-try /bin /bin
+--ro-bind-try /sbin /sbin
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /libx32 /libx32
+--ro-bind-try /etc /etc
+--ro-bind-try /opt /opt
+--ro-bind-try /nix /nix
+--proc /proc
+--dev /dev
+--tmpfs /tmp

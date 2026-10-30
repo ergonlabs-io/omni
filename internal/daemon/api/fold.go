@@ -140,11 +140,9 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		Address: meta.Address,
 		Name:    meta.Name,
 
-		ProjectID: meta.ProjectID,
-		Folders:   folders,
-		// No session runs in a sandbox yet, so no folder list is a hard boundary,
-		// and saying so is what stops a client showing one as if it were.
-		FolderEnforcement: EnforcedByAgent,
+		ProjectID:         meta.ProjectID,
+		Folders:           folders,
+		FolderEnforcement: folderEnforcement(meta.Kind),
 		Kind:              meta.Kind,
 		State:             state,
 		Parent:            meta.Parent,
@@ -153,6 +151,17 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		CreatedAtMs:       meta.CreatedAtMs,
 		LastSeq:           f.lastSeq,
 	}
+}
+
+// folderEnforcement says how far a session's folder list can be trusted. A
+// native session's tools refuse to run without a sandbox, so its list is a hard
+// boundary. A wrapped agent's isn't, and saying so is what stops a client
+// showing one as if it were.
+func folderEnforcement(kind event.SessionKind) string {
+	if kind == nativeKind {
+		return EnforcedBySandbox
+	}
+	return EnforcedByAgent
 }
 
 func (f *fold) state(meta event.SessionMeta, live bool, epoch uint64) SessionState {
