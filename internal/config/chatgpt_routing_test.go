@@ -72,3 +72,39 @@ func TestDeriveUpstreamKeepsExplicitValue(t *testing.T) {
 		t.Errorf("upstream = %+v", e.Upstream)
 	}
 }
+
+func TestChatGPTRoutingWarnsAboutAnotherUpstream(t *testing.T) {
+	cases := []struct {
+		name, upstream string
+		warned         bool
+	}{
+		{"none", "", false},
+		{"the backend, moved path", "https://chatgpt.com/backend-api/elsewhere", false},
+		{"a gateway", "https://llm-gateway.example.com/v1", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := testHome(t)
+			testCWD(t)
+			conf := "[agents.codex]\nchatgpt_routing = true\n"
+			if tc.upstream != "" {
+				conf += "upstream = \"" + tc.upstream + "\"\n"
+			}
+			writeTestFile(t, filepath.Join(home, "omni.conf"), conf)
+			e, err := LoadFrom(home, "codex")
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := e.ChatGPTUpstreamWarning() != ""; got != tc.warned {
+				t.Errorf("warning = %q", e.ChatGPTUpstreamWarning())
+			}
+			warned := false
+			for _, is := range e.Check() {
+				warned = warned || (is.Path == "upstream" && is.Level == LevelWarning)
+			}
+			if warned != tc.warned {
+				t.Errorf("config check: %v", e.Check())
+			}
+		})
+	}
+}

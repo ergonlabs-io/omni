@@ -43,6 +43,7 @@ func runChecks(e *Effective) {
 	// its finding once per call.
 	e.checkIssues = nil
 	scanCredentials(e)
+	checkUpstream(e)
 	checkRoutingCapability(e)
 	checkRoutes(e)
 	checkBackendCredentials(e)
@@ -50,20 +51,55 @@ func runChecks(e *Effective) {
 	checkChatGPTRouting(e)
 }
 
+// checkUpstream holds upstream to the rules of a backend's base_url. It
+// receives the agent's own credential, which is no less worth protecting.
+func checkUpstream(e *Effective) {
+	if e.Upstream.V == "" {
+		return
+	}
+	if is := validateBaseURL("upstream", e.Upstream.V, e.Upstream.Source); is != nil {
+		e.checkIssues = append(e.checkIssues, *is)
+	}
+}
+
 // checkChatGPTRouting rejects chatgpt_routing on any agent but Codex. A
 // setting that names one agent's login and quietly does nothing on another
 // would leave the user believing traffic is being captured when it is not.
 func checkChatGPTRouting(e *Effective) {
-	if !e.ChatGPTRouting.V || e.Agent == "codex" {
+	if !e.ChatGPTRouting.V {
 		return
 	}
-	e.checkIssues = append(e.checkIssues, Issue{
-		Path: "chatgpt_routing",
-		Message: fmt.Sprintf("chatgpt_routing applies only to codex, not %q — "+
-			"move it to [agents.codex]", e.Agent),
-		Source: e.ChatGPTRouting.Source,
-		Level:  LevelError,
-	})
+	if e.Agent != "codex" {
+		e.checkIssues = append(e.checkIssues, Issue{
+			Path: "chatgpt_routing",
+			Message: fmt.Sprintf("chatgpt_routing applies only to codex, not %q — "+
+				"move it to [agents.codex]", e.Agent),
+			Source: e.ChatGPTRouting.Source,
+			Level:  LevelError,
+		})
+		return
+	}
+	if msg := e.ChatGPTUpstreamWarning(); msg != "" {
+		e.checkIssues = append(e.checkIssues, Issue{
+			Path:    "upstream",
+			Message: msg,
+			Source:  e.Upstream.Source,
+			Level:   LevelWarning,
+		})
+	}
+}
+
+// ChatGPTUpstreamWarning says where a ChatGPT login will really go when
+// upstream names a host other than the ChatGPT backend's. The override stays
+// allowed, since it is the way out if that backend moves, but an upstream set
+// for API-key use would otherwise start receiving the login without a word
+// the moment chatgpt_routing is turned on. Empty when there is nothing to say.
+func (e *Effective) ChatGPTUpstreamWarning() string {
+	if e.Upstream.V == "" || sameHost(e.Upstream.V, profile.CodexChatGPTUpstream) {
+		return ""
+	}
+	return fmt.Sprintf("chatgpt_routing sends the ChatGPT token and account id to %s, "+
+		"because upstream names it instead of %s", e.Upstream.V, profile.CodexChatGPTUpstream)
 }
 
 // scanCredentials rejects any string value in the merged config that looks

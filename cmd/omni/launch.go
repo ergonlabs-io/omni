@@ -163,6 +163,9 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	if routing.reason != "" {
 		errorf("warning: chatgpt_routing is on but inactive: %s", routing.reason)
 	}
+	if routing.warning != "" {
+		errorf("warning: %s", routing.warning)
+	}
 
 	// Tier 2 is not implemented yet; no CA path is injected.
 	env := childEnv(os.Environ(), eff.Env.V, p.Env(srv.URL(), ""))
@@ -280,6 +283,9 @@ func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	}
 	if routing.reason != "" {
 		fmt.Fprintf(out, "chatgpt routing: inactive — %s\n", routing.reason)
+	}
+	if routing.warning != "" {
+		fmt.Fprintf(out, "chatgpt routing: %s\n", routing.warning)
 	}
 	fmt.Fprintf(out, "with env:\n")
 	for _, e := range p.Env("http://127.0.0.1:<ephemeral>", "") {

@@ -200,16 +200,18 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 
 func validAPIStyle(s string) bool { return s == "anthropic" || s == "openai" }
 
-// validateBaseURL rejects a backend URL omni cannot safely forward to.
-// Plaintext http is allowed only for loopback: a backend URL may carry a
-// live API key in its Authorization header, and sending that in the clear
-// to anywhere but this machine is a credential leak, not a preference.
+// validateBaseURL rejects a URL omni cannot safely forward to: a backend's
+// base_url, or the agent's upstream. Plaintext http is allowed only for
+// loopback: every request to one carries a live credential in its headers, and
+// sending that in the clear to anywhere but this machine is a credential leak,
+// not a preference.
 func validateBaseURL(path, raw, source string) *Issue {
+	key := path[strings.LastIndexByte(path, '.')+1:]
 	u, err := url.Parse(raw)
 	if err != nil {
 		return &Issue{
 			Path:    path,
-			Message: fmt.Sprintf("invalid base_url %q: %s", raw, err),
+			Message: fmt.Sprintf("invalid %s %q: %s", key, raw, err),
 			Source:  source,
 			Level:   LevelError,
 		}
@@ -217,7 +219,7 @@ func validateBaseURL(path, raw, source string) *Issue {
 	if u.Host == "" {
 		return &Issue{
 			Path:    path,
-			Message: fmt.Sprintf("base_url %q has no host", raw),
+			Message: fmt.Sprintf("%s %q has no host", key, raw),
 			Source:  source,
 			Level:   LevelError,
 		}
@@ -232,9 +234,9 @@ func validateBaseURL(path, raw, source string) *Issue {
 		return &Issue{
 			Path: path,
 			Message: fmt.Sprintf(
-				"base_url %q is plaintext http to a non-loopback host — omni may send this "+
-					"backend's API key on every request and will not transmit it unencrypted",
-				raw,
+				"%s %q is plaintext http to a non-loopback host — omni may send a live "+
+					"credential on every request and will not transmit it unencrypted",
+				key, raw,
 			),
 			Source: source,
 			Level:  LevelFatal,
@@ -242,7 +244,7 @@ func validateBaseURL(path, raw, source string) *Issue {
 	default:
 		return &Issue{
 			Path:    path,
-			Message: fmt.Sprintf("base_url %q must be https (or http on loopback), got scheme %q", raw, u.Scheme),
+			Message: fmt.Sprintf("%s %q must be https (or http on loopback), got scheme %q", key, raw, u.Scheme),
 			Source:  source,
 			Level:   LevelError,
 		}

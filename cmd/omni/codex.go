@@ -16,6 +16,9 @@ type codexRouting struct {
 	// reason says why a requested routing is not active, for --dry-run and
 	// for the warning at launch. Empty when active or not requested.
 	reason string
+	// warning says something the user should know about an active routing,
+	// in the same two places.
+	warning string
 }
 
 // planCodexRouting decides whether this launch routes a ChatGPT login through
@@ -46,6 +49,7 @@ func planCodexRouting(p *profile.Profile, eff *config.Effective) codexRouting {
 	default:
 		r.active = true
 		eff.DeriveUpstream(profile.CodexChatGPTUpstream, "chatgpt_routing")
+		r.warning = eff.ChatGPTUpstreamWarning()
 	}
 	return r
 }

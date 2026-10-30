@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -109,5 +110,44 @@ model = "claude-sonnet-5"
 	}
 	if !strings.Contains(out, "claude-opus-5 → claude-sonnet-5") {
 		t.Errorf("Show() missing route arrow formatting:\n%s", out)
+	}
+}
+
+// upstream receives the agent's own credential, so it answers to the same
+// check as a backend's base_url.
+func TestUpstreamIsCheckedLikeABaseURL(t *testing.T) {
+	cases := []struct {
+		name, upstream string
+		fatal, flagged bool
+	}{
+		{"https", "https://llm-gateway.example.com", false, false},
+		{"http on loopback", "http://127.0.0.1:8080", false, false},
+		{"plaintext", "http://llm-gateway.example.com", true, true},
+		{"no host", "https://", false, true},
+		{"wrong scheme", "ftp://llm-gateway.example.com", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := testHome(t)
+			testCWD(t)
+			writeTestFile(t, filepath.Join(home, "omni.conf"),
+				"[agents.claude]\nupstream = \""+tc.upstream+"\"\n")
+			e, err := LoadFrom(home, "claude")
+			if (err != nil) != tc.fatal {
+				t.Errorf("Load error = %v, want fatal %v", err, tc.fatal)
+			}
+			flagged := false
+			for _, is := range e.Check() {
+				if is.Path == "upstream" {
+					flagged = true
+					if !strings.Contains(is.Message, "upstream") {
+						t.Errorf("message names the wrong key: %s", is.Message)
+					}
+				}
+			}
+			if flagged != tc.flagged {
+				t.Errorf("flagged = %v: %v", flagged, e.Check())
+			}
+		})
 	}
 }

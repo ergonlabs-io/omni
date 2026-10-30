@@ -149,3 +149,9 @@ X-Omni-Error: upstream-unreachable
 
 so an agent, a script, or you can tell "the API failed" from "the proxy
 failed" without guessing from the status code.
+
+omni only serves local clients. The proxy adds a backend's key to requests that
+bring no credential of their own, so a web page must not be able to reach it. A
+request whose `Host` isn't a loopback name, or that carries an `Origin` other than
+the proxy's own, gets a 403 with `X-Omni-Error: forbidden-caller`. Agents send
+neither.

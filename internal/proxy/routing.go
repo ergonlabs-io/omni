@@ -3,9 +3,12 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -84,9 +87,9 @@ type RouteFailure struct {
 	// Status is the HTTP status the destination returned.
 	Status int
 	// Body is a short, sanitized excerpt of the error body: whitespace
-	// collapsed, non-printables dropped, the backend's own credential
-	// redacted if it was echoed back. Empty when no excerpt could safely be
-	// taken (a streaming or content-encoded response).
+	// collapsed, non-printables dropped, the agent's and the backend's
+	// credentials redacted if they were echoed back. Empty when no excerpt
+	// could safely be taken (a streaming or content-encoded response).
 	Body string
 }
 
@@ -113,6 +116,18 @@ func (rt *Router) lookup(model string) (Rule, bool) {
 	return Rule{}, false
 }
 
+// catchAll returns the first rule that claims every model, and whether it is
+// the first rule of all. Only such a rule has an answer for a request whose
+// model nobody can read.
+func (rt *Router) catchAll() (r Rule, first, ok bool) {
+	for i, r := range rt.rules {
+		if strings.Trim(r.Match, "*") == "" {
+			return r, i == 0, true
+		}
+	}
+	return Rule{}, false, false
+}
+
 // routeKey is the context key under which a claimed request's routing
 // decision travels from the routing middleware to the reverse proxy — to
 // Rewrite, which needs the backend, and to ModifyResponse, which needs the
@@ -132,6 +147,9 @@ type routeInfo struct {
 	to      string
 	backend *Backend
 	onFail  func(RouteFailure)
+	// secrets are the credentials the request arrived with, for keeping an
+	// echo of them out of a failure's excerpt. Set only when onFail is.
+	secrets []string
 }
 
 // routeFor returns the routing decision made for r, or nil when no rule
@@ -153,10 +171,10 @@ func backendFor(r *http.Request) *Backend {
 	return nil
 }
 
-// routableRequest reports whether this request carries an Anthropic
-// Messages body worth inspecting. Everything else — GETs, /v1/models, the
-// OAuth endpoints, anything omni does not model — passes through
-// untouched. Rewriting is opt-in per path, never best-effort.
+// routableRequest reports whether this request carries a model request body
+// worth inspecting. Everything else — GETs, /v1/models, the OAuth endpoints,
+// anything omni does not model — passes through untouched. Rewriting is
+// opt-in per path, never best-effort.
 func routableRequest(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
@@ -167,9 +185,12 @@ func routableRequest(r *http.Request) bool {
 	// names, so the /v1 may or may not be present) — matching on the suffix
 	// covers both shapes. Verified against a recorded Codex request: a
 	// 53KB body whose top-level "model" is the field routing rewrites.
+	// A compaction carries the whole conversation, so it goes where the
+	// conversation went.
 	return strings.HasSuffix(p, "/v1/messages") ||
 		strings.HasSuffix(p, "/v1/messages/count_tokens") ||
 		strings.HasSuffix(p, "/responses") ||
+		strings.HasSuffix(p, "/responses/compact") ||
 		strings.HasSuffix(p, "/chat/completions")
 }
 
@@ -200,20 +221,20 @@ func RoutingMiddleware(rt *Router) RawMiddleware {
 			if err != nil {
 				// Fail open, exactly as the recorder does: forward what we
 				// have rather than turning a read hiccup into an outage.
-				warnf("routing: reading request body: %v — forwarding unrouted", err)
 				r.Body = io.NopCloser(bytes.NewReader(body))
 				r.ContentLength = int64(len(body))
-				next(w, r)
+				rt.routeUnread(w, r, next, fmt.Sprintf("reading request body: %v", err))
 				return
 			}
 
 			_, _, model, err := modelField(body)
 			if err != nil {
-				if err != errNoModel {
-					warnf("routing: cannot read model from request: %v — forwarding unrouted", err)
-				}
 				restoreBody(r, body)
-				next(w, r)
+				why := ""
+				if err != errNoModel {
+					why = fmt.Sprintf("cannot read model from request: %v", err)
+				}
+				rt.routeUnread(w, r, next, why)
 				return
 			}
 
@@ -232,43 +253,125 @@ func RoutingMiddleware(rt *Router) RawMiddleware {
 					// not bad input. Forward the original: a request that
 					// reaches the wrong model is worse than one that reaches
 					// the right one at the wrong price.
-					warnf("routing: rewriting model %q -> %q failed: %v — forwarding unrouted", model, rule.Model, err)
 					restoreBody(r, body)
-					next(w, r)
+					rt.routeUnread(w, r, next, fmt.Sprintf("rewriting model %q -> %q failed: %v", model, rule.Model, err))
 					return
 				}
 				body = rewritten
 				target = rule.Model
 			}
 			restoreBody(r, body)
-
-			if rule.Backend != nil {
-				applyBackendAuth(r, rule.Backend)
-			}
-			// Attached for every matched rule, not only the ones naming a
-			// backend: a pure model rename is still a decision omni made on
-			// the agent's behalf, so a failure that follows it is still worth
-			// attributing. Rewrite reads only the backend field, which stays
-			// nil in that case and leaves the default upstream in place.
-			r = r.WithContext(context.WithValue(r.Context(), routeKey, &routeInfo{
-				from:    model,
-				to:      target,
-				backend: rule.Backend,
-				onFail:  rt.OnRouteFailure,
-			}))
-
-			if rt.OnRoute != nil {
-				name := ""
-				if rule.Backend != nil {
-					name = rule.Backend.Name
-				}
-				rt.OnRoute(model, target, name)
-			}
-
-			next(w, r)
+			rt.claim(w, r, next, rule, model, target)
 		}
 	}
 }
+
+// claim sends r where rule says, as a request for model to rewritten as target.
+func (rt *Router) claim(w http.ResponseWriter, r *http.Request, next RawHandler, rule Rule, model, target string) {
+	// Taken before applyBackendAuth removes them from the request.
+	var secrets []string
+	if rt.OnRouteFailure != nil {
+		secrets = requestSecrets(r)
+	}
+	if rule.Backend != nil {
+		applyBackendAuth(r, rule.Backend)
+	}
+	// Attached for every matched rule, not only the ones naming a
+	// backend: a pure model rename is still a decision omni made on
+	// the agent's behalf, so a failure that follows it is still worth
+	// attributing. Rewrite reads only the backend field, which stays
+	// nil in that case and leaves the default upstream in place.
+	r = r.WithContext(context.WithValue(r.Context(), routeKey, &routeInfo{
+		from:    model,
+		to:      target,
+		backend: rule.Backend,
+		onFail:  rt.OnRouteFailure,
+		secrets: secrets,
+	}))
+
+	if rt.OnRoute != nil {
+		name := ""
+		if rule.Backend != nil {
+			name = rule.Backend.Name
+		}
+		rt.OnRoute(model, target, name)
+	}
+
+	next(w, r)
+}
+
+// routeUnread decides what happens to a routable request whose model can't be
+// read: a compressed body, say, which omni has no reason to decode. why is ""
+// when that is not worth a warning.
+//
+// Rules can't be matched without a model, so such a request normally goes to
+// the default upstream as it came. A catch-all rule naming a backend changes
+// that: it says nothing leaves for the default upstream, and the agent's
+// credential would go there too. If that rule is the first, the model made no
+// difference to it, so it still applies. Otherwise omni can't tell which rule
+// was meant, or can't make the rewrite the rule asks for, and refuses: that
+// failure is visible, and the conversation stays on this machine.
+func (rt *Router) routeUnread(w http.ResponseWriter, r *http.Request, next RawHandler, why string) {
+	rule, first, ok := rt.catchAll()
+	if !ok || rule.Backend == nil {
+		if why != "" {
+			warnf("routing: %s — forwarding unrouted", why)
+		}
+		next(w, r)
+		return
+	}
+	if first && rule.Model == "" {
+		rt.claim(w, r, next, rule, unreadModel, unreadModel)
+		return
+	}
+	if why == "" {
+		why = errNoModel.Error()
+	}
+	warnf("routing: %s — refusing the request, because a catch-all rule keeps it from the default upstream", why)
+	w.Header().Set(OmniErrorHeader, "unroutable-request")
+	w.WriteHeader(http.StatusUnsupportedMediaType)
+}
+
+// unreadModel stands in for the model in diagnostics about a request omni
+// routed without reading it.
+const unreadModel = "(model not read)"
+
+// requestSecrets lists the credentials r arrived with, as they might be echoed
+// back: whole, or as the token after "Bearer" or a cookie's value.
+func requestSecrets(r *http.Request) []string {
+	var out []string
+	add := func(v string) {
+		out = append(out, v)
+		for _, f := range strings.FieldsFunc(v, func(c rune) bool { return strings.ContainsRune(" ;,=", c) }) {
+			// Shorter pieces are words like "Bearer", not secrets.
+			if len(f) >= minSecretPart && f != v {
+				out = append(out, f)
+			}
+		}
+	}
+	for k, vs := range r.Header {
+		if record.IsCredentialHeader(k) {
+			for _, v := range vs {
+				add(v)
+			}
+		}
+	}
+	if q, err := url.ParseQuery(r.URL.RawQuery); err == nil {
+		for k, vs := range q {
+			if record.IsCredentialParam(k) {
+				for _, v := range vs {
+					add(v)
+				}
+			}
+		}
+	}
+	// Longest first, so a whole value is replaced before a part of it can
+	// break it up.
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return slices.DeleteFunc(out, func(s string) bool { return s == "" })
+}
+
+const minSecretPart = 8
 
 // restoreBody puts b back on r as a re-readable body with a correct length.
 // Content-Length must be reset explicitly: a rewritten model name changes
@@ -289,7 +392,7 @@ func restoreBody(r *http.Request, b []byte) {
 // Claude Code sends `Authorization` today — 328 recorded requests, no other
 // credential header among them — but it sends `x-api-key` instead when
 // authenticated with ANTHROPIC_API_KEY rather than OAuth, and the predicate
-// covers provider variants ending in -api-key without anyone having to
+// covers whole families of provider variants without anyone having to
 // enumerate them.
 func stripCredentials(h http.Header) {
 	var drop []string
@@ -314,6 +417,9 @@ func stripCredentials(h http.Header) {
 // backend that rejects one says so, and a rejection you can see beats a
 // header omni silently ate.
 //
+// A credential in the query string goes the same way as one in a header, by
+// the same rule, and the rest of the query is left exactly as it was.
+//
 // PreserveAuth short-circuits even the credential swap: the destination is
 // the same host the agent would have reached anyway, so no boundary is being
 // crossed. cmd/omni is the only thing that sets it, and only after comparing
@@ -326,6 +432,7 @@ func applyBackendAuth(r *http.Request, b *Backend) {
 		return
 	}
 	stripCredentials(r.Header)
+	r.URL.RawQuery = record.StripCredentialParams(r.URL.RawQuery)
 	if b.APIKey != "" {
 		r.Header.Set("Authorization", "Bearer "+b.APIKey)
 	}

@@ -833,6 +833,20 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 }
 
+// An error's code comes off the wire like its message does, so a provider that
+// puts the rejected key there gets the same treatment.
+func TestCredentialIsNeverInAnErrorCode(t *testing.T) {
+	u := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		fmt.Fprintf(w, `{"error":{"type":"invalid_key:%s","message":"bad key"}}`, r.Header.Get("x-api-key"))
+	})
+	f := families[0]
+	_, err := newProvider(t, f, u.URL).Stream(context.Background(), Request{Body: []byte(f.body)})
+	if err == nil || strings.Contains(fmt.Sprintf("%v %+v", err, err), testKey) {
+		t.Errorf("error = %v", err)
+	}
+}
+
 func TestCredentialIsNeverInAnError(t *testing.T) {
 	echo := "Incorrect API key provided: " + testKey
 	wire := map[string][2]string{

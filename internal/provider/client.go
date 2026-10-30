@@ -265,7 +265,7 @@ func (c *client) providerError(code, message string) *Error {
 	if kind == "" {
 		kind = KindUnknown
 	}
-	return &Error{Family: c.family, Kind: kind, Code: code, Message: c.redact(message)}
+	return &Error{Family: c.family, Kind: kind, Code: c.redact(code), Message: c.redact(message)}
 }
 
 // redact removes the credential from provider text. Some APIs quote part or

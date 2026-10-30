@@ -295,9 +295,10 @@ is inherited by the agent omni launches; one kept in the credentials file is
 used by omni alone.
 
 Before a request leaves for a backend, the agent's credential headers are
-replaced with the backend's own — `Authorization`, `x-api-key`, and anything
-ending in `-api-key`, the same predicate the recorder redacts by. Those are
-the only headers omni removes; `anthropic-beta`, `anthropic-version`, client
+replaced with the backend's own — `Authorization`, `x-api-key`, `X-Auth-Token`
+and the rest of those families, the same predicate the recorder redacts by —
+and credentials in the query string are dropped. Those are the only things omni
+removes; `anthropic-beta`, `anthropic-version`, client
 telemetry and everything else are forwarded verbatim, because omni does not
 get to decide which headers a backend wants. That replacement is made **by
 host, not by name**: credentials are forwarded only when the backend resolves
@@ -331,7 +332,9 @@ HTTP, up to the same ChatGPT backend with Codex's own login. `~/.codex/config.to
 is not touched and API-key logins are unaffected. It is off by default because it
 turns WebSockets off for the run and relies on a backend path Codex does not
 document, so it may stop working after a Codex update. Codex stores those
-sessions under the provider `omni_chatgpt` rather than `openai`.
+sessions under the provider `omni_chatgpt` rather than `openai`. If `upstream` is
+also set, the login goes there instead, and omni warns at launch and in
+`omni config check` unless it is still `chatgpt.com`.
 
 Two things a project-local `./.omni.conf` deliberately cannot do: declare a
 backend, or write a rule naming one. Renaming a model is a local preference;

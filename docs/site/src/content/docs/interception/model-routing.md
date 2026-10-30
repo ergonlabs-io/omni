@@ -48,6 +48,13 @@ A rule sends the request to a `backend`, renames the model in place with
 `model` is used. Anything no rule matches goes to the agent's own upstream,
 byte for byte, exactly as if routing were off.
 
+A rule needs a model to match, and a compressed body doesn't show one. Such a
+request also goes to the agent's own upstream, with a warning, unless a
+`match = "*"` rule names a backend, because that rule says nothing leaves for
+the upstream. If it is your first rule and names no model, the request goes to
+its backend as it came. Otherwise omni can't tell which rule was meant, or can't
+make the rewrite, so it refuses with a 415 and `X-Omni-Error: unroutable-request`.
+
 The list is ordered rather than a table because globs overlap and TOML tables
 have no defined iteration order — a map of patterns would resolve differently
 from run to run. `omni config check` warns about a rule an earlier rule
@@ -97,12 +104,13 @@ arbitrary `base_url` would hand a live credential to whatever host that is,
 and `Authorization` has to be rewritten regardless, since that is where the
 backend's key goes.
 
-The set is exactly what the recorder redacts to disk — `Authorization`,
-`x-api-key`, and anything ending in `-api-key` — from one shared predicate,
-so the headers omni refuses to forward can never drift from the ones it
-treats as secret.
+The set is exactly what the recorder redacts to disk — see
+[Redaction](../../sessions/redaction/) for the families — from one shared
+predicate, so the headers omni refuses to forward can never drift from the ones
+it treats as secret. Credentials in the query string go the same way, and the
+rest of the query is left as it was.
 
-Those are the **only** headers omni removes. `anthropic-version`,
+Those are the **only** things omni removes. `anthropic-version`,
 `anthropic-beta` and its feature gates, the `x-stainless-*` client telemetry
 and everything else are forwarded verbatim — omni does not decide on the
 agent's behalf which headers a backend wants. A backend that rejects one says

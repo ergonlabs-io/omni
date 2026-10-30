@@ -21,6 +21,9 @@
 //     so it is stored as a delta and rebuilt byte for byte by
 //     [sessionlog.RequestReader]. Everything *about* an exchange — headers,
 //     status, timing — goes to the session's exchanges.jsonl index instead.
+//     The one exception is an OAuth exchange in a redacted session, whose
+//     bodies are the credential: they aren't stored at all, and the index says
+//     so. A model call is always stored.
 //
 // Each model call also becomes a model_call item in the session log, which
 // refers to those bodies and never holds them.
@@ -85,7 +88,8 @@ type Recorder struct {
 // Option configures a Recorder at construction time.
 type Option func(*Recorder)
 
-// WithRedaction controls credential redaction of recorded headers.
+// WithRedaction controls credential redaction: of recorded headers, of query
+// parameters in recorded URLs, and of OAuth exchanges' bodies.
 // Redaction is ON by default; this exists to let a caller turn it OFF
 // explicitly. There is deliberately no way to disable redaction other than
 // this explicit call — see internal-docs/05-constraints.md §6: "Un-redaction
@@ -253,6 +257,10 @@ type Exchange struct {
 	provider string
 	request  []byte
 
+	// withheld means this exchange's bodies stay off disk. See
+	// [Recorder.withholdBody].
+	withheld bool
+
 	// call is this exchange's model_call item, as far as it is known.
 	call event.ModelCall
 }
@@ -282,6 +290,7 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	if ex.provider != "" {
 		ex.request = body
 	}
+	ex.withheld = r.withholdBody(ex.provider, url, body)
 
 	chain := otherChain
 	if ex.provider != "" {
@@ -290,7 +299,7 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	}
 
 	var ref event.BlobRef
-	if len(body) > 0 {
+	if len(body) > 0 && !ex.withheld {
 		var err error
 		if ref, err = r.requests.PutRequest(chain, body); err != nil {
 			warnf("record: exchange %03d: failed writing request body: %v", n, err)
@@ -298,13 +307,14 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	}
 
 	r.appendEvent(exchangeEvent{
-		Seq:     n,
-		Type:    "request",
-		Time:    start,
-		Method:  method,
-		URL:     url,
-		Header:  r.redactHeader(header),
-		BodyRef: ref,
+		Seq:      n,
+		Type:     "request",
+		Time:     start,
+		Method:   method,
+		URL:      r.redactURL(url),
+		Header:   r.redactHeader(header),
+		BodyRef:  ref,
+		Withheld: ex.withheld && len(body) > 0,
 	})
 
 	if ex.provider != "" {
@@ -345,6 +355,9 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 	}
 
 	bodyFile := exchangeFile(e.n, "response."+ext)
+	if e.withheld {
+		bodyFile = ""
+	}
 	at := r.now()
 	r.appendEvent(exchangeEvent{
 		Seq:      e.n,
@@ -354,12 +367,17 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		TTFBMs:   at.Sub(e.start).Milliseconds(),
 		Header:   r.redactHeader(header),
 		BodyFile: bodyFile,
+		Withheld: e.withheld,
 	})
 
-	f, err := os.OpenFile(filepath.Join(r.dir, bodyFile), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		warnf("record: exchange %03d: failed creating response file: %v", e.n, err)
-		f = nil // fall through: still track usage even if we can't persist bytes.
+	var f *os.File
+	if !e.withheld {
+		var err error
+		f, err = os.OpenFile(filepath.Join(r.dir, bodyFile), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			warnf("record: exchange %03d: failed creating response file: %v", e.n, err)
+			f = nil // fall through: still track usage even if we can't persist bytes.
+		}
 	}
 
 	call := ledger.Call{
@@ -602,9 +620,10 @@ type exchangeEvent struct {
 
 	Header map[string][]string `json:"header"`
 	// BodyFile names a response's file, and BodyRef a request's record. A request
-	// with no body has neither.
+	// with no body has neither, and nor does a body that was withheld.
 	BodyFile string        `json:"body_file,omitempty"`
 	BodyRef  event.BlobRef `json:"body_ref,omitempty"`
+	Withheld bool          `json:"body_withheld,omitempty"`
 }
 
 func writeJSONFile(path string, v any) error {

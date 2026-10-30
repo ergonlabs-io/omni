@@ -120,8 +120,8 @@ jq -r 'select(.type == "response") | "\(.ttfb_ms)ms \(.seq)"' exchanges.jsonl | 
 }
 ```
 
-`redacted` records whether credential redaction was on for this capture, so a
-session's provenance travels with it — you never have to remember which
+`redacted` records whether [credential redaction](../redaction/) was on for this
+capture, so a session's provenance travels with it — you never have to remember which
 setting was in effect when it was made. An `agent_version` field is reserved
 for the agent's own version string and is omitted until omni learns it.
 
@@ -188,8 +188,9 @@ the prune command.
 
 A recorded session holds your prompts, the model's replies, and whatever
 source code, file contents, and command output the agent sent along with
-them. Credentials are redacted from headers; nothing else about the content
-is filtered.
+them. Credentials are redacted from headers and query strings, and login
+exchanges keep their bodies off disk; nothing else about the content is
+filtered.
 
 Directories are created `0700` and files `0600` — readable by you and not by
 other users on the machine. Treat the directory with the same care you would

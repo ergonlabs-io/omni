@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,10 @@ type Server struct {
 	mu   sync.Mutex
 	ln   net.Listener
 	addr string
+
+	// refuseOnce keeps a web page from filling the agent's terminal with
+	// warnings by retrying a refused request.
+	refuseOnce sync.Once
 }
 
 // New validates cfg and builds a Server. It does not bind a listener or
@@ -109,6 +114,14 @@ func New(cfg Config) (*Server, error) {
 
 	s.httpServer = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !localCaller(r) {
+				s.refuseOnce.Do(func() {
+					warnf("proxy: refused a request from Host %q, Origin %q: not a local client", r.Host, r.Header.Get("Origin"))
+				})
+				w.Header().Set(OmniErrorHeader, "forbidden-caller")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			handler(noSniffWriter{w}, r)
 		}),
 		// ReadHeaderTimeout guards against a slow-headers attack; it does not
@@ -210,12 +223,14 @@ func (s *Server) modifyResponse(resp *http.Response) error {
 	}
 
 	f := RouteFailure{From: ri.from, To: ri.to, Status: resp.StatusCode}
-	secret := ""
+	secrets := ri.secrets
 	if ri.backend != nil {
 		f.Backend = ri.backend.Name
-		secret = ri.backend.APIKey
+		if ri.backend.APIKey != "" {
+			secrets = append(secrets[:len(secrets):len(secrets)], ri.backend.APIKey)
+		}
 	}
-	f.Body = peekErrorBody(resp, secret)
+	f.Body = peekErrorBody(resp, secrets)
 	ri.onFail(f)
 	return nil
 }
@@ -223,7 +238,7 @@ func (s *Server) modifyResponse(resp *http.Response) error {
 // peekErrorBody reads a bounded prefix of resp.Body and puts it back, so the
 // caller can quote the error without the client losing a byte. It returns ""
 // rather than risk a response it cannot read safely.
-func peekErrorBody(resp *http.Response, secret string) string {
+func peekErrorBody(resp *http.Response, secrets []string) string {
 	if resp.Body == nil || resp.Body == http.NoBody {
 		return ""
 	}
@@ -241,7 +256,11 @@ func peekErrorBody(resp *http.Response, secret string) string {
 	// Read enough that a credential straddling the excerpt boundary is still
 	// whole when it is redacted below, plus one byte: filling the buffer is
 	// how we learn there was more body than we are going to quote.
-	full := errorExcerptMax + len(secret) + 1
+	longest := 0
+	for _, s := range secrets {
+		longest = max(longest, len(s))
+	}
+	full := errorExcerptMax + longest + 1
 	limit := full
 	if resp.ContentLength >= 0 && int64(limit) > resp.ContentLength {
 		limit = int(resp.ContentLength)
@@ -259,7 +278,7 @@ func peekErrorBody(resp *http.Response, secret string) string {
 		Reader: io.MultiReader(bytes.NewReader(peeked), orig),
 		Closer: orig,
 	}
-	return sanitizeExcerpt(peeked, secret, n == full)
+	return sanitizeExcerpt(peeked, secrets, n == full)
 }
 
 // peekedBody re-attaches an already-read prefix in front of the rest of a
@@ -271,8 +290,9 @@ type peekedBody struct {
 
 // sanitizeExcerpt makes upstream-controlled bytes safe to print on the stderr
 // of a terminal running a full-screen TUI: one line, printable characters
-// only, no escape sequences, and never the caller's own credential.
-func sanitizeExcerpt(b []byte, secret string, more bool) string {
+// only, no escape sequences, and never a credential that was on the request,
+// whole or quoted in part.
+func sanitizeExcerpt(b []byte, secrets []string, more bool) string {
 	var sb strings.Builder
 	space := false
 	for _, r := range string(b) {
@@ -293,9 +313,10 @@ func sanitizeExcerpt(b []byte, secret string, more bool) string {
 	}
 
 	out := sb.String()
-	if secret != "" {
-		out = strings.ReplaceAll(out, secret, "[redacted]")
+	for _, s := range secrets {
+		out = strings.ReplaceAll(out, s, "[redacted]")
 	}
+	out = keyShape.ReplaceAllString(out, "[redacted]")
 	if len(out) > errorExcerptMax {
 		out = strings.ToValidUTF8(out[:errorExcerptMax], "")
 		more = true
@@ -305,6 +326,10 @@ func sanitizeExcerpt(b []byte, secret string, more bool) string {
 	}
 	return out
 }
+
+// keyShape matches an API key a provider quoted back in part, which no exact
+// comparison finds: some of them echo a rejected key with its middle masked.
+var keyShape = regexp.MustCompile(`\bsk-[A-Za-z0-9_.*-]{8,}`)
 
 // errorHandler runs when the round trip to upstream itself fails (DNS,
 // connection refused, TLS failure, context canceled, etc — not an upstream
@@ -318,6 +343,36 @@ func (s *Server) errorHandler(w http.ResponseWriter, r *http.Request, err error)
 	w.WriteHeader(http.StatusBadGateway)
 }
 
+// localCaller reports whether r came from a local client rather than a web
+// page. The listener holds a backend's key and asks for no credential, so a
+// browser that can reach it could spend that key: a rebound DNS name still
+// says so in Host, and a cross-origin request says so in Origin. Agents send no
+// Origin at all, and only a page the proxy itself served would match.
+func localCaller(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !isLoopbackHost(strings.Trim(host, "[]")) {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
+}
+
+// isLoopbackHost reports whether host, without a port, names loopback.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // checkLoopback rejects any listen address that is not explicitly loopback.
 // No DNS resolution is performed (deliberately: resolution can be
 // non-deterministic and we would rather reject an ambiguous host than risk
@@ -327,14 +382,11 @@ func checkLoopback(addr string) error {
 	if err != nil {
 		return fmt.Errorf("proxy: invalid listen address %q: %w", addr, err)
 	}
-	switch host {
-	case "127.0.0.1", "::1", "localhost":
-		return nil
-	case "":
+	if host == "" {
 		// e.g. ":8080" — binds all interfaces. Explicitly rejected.
 		return fmt.Errorf("proxy: refusing to bind %q — omni holds live credentials and must stay on loopback only", addr)
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if isLoopbackHost(host) {
 		return nil
 	}
 	return fmt.Errorf("proxy: refusing to bind non-loopback address %q — omni holds live credentials and must stay on loopback only", addr)

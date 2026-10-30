@@ -91,6 +91,14 @@ func (rw *recordingResponseWriter) WriteHeader(status int) {
 	if rw.wroteHeader {
 		return
 	}
+	// An informational response goes to the client and the final status is
+	// still to come, so it must not latch wroteHeader, or the real status is
+	// dropped and the client gets an implicit 200. It isn't the exchange's
+	// response, so it isn't recorded. 101 is the exception: nothing follows it.
+	if status < http.StatusOK && status != http.StatusSwitchingProtocols {
+		rw.ResponseWriter.WriteHeader(status)
+		return
+	}
 	rw.wroteHeader = true
 	if rw.ex != nil {
 		// rw.Header() already holds the full response header set at this

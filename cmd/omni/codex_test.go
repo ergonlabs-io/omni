@@ -102,6 +102,38 @@ func TestChatGPTRoutingKeepsExplicitUpstream(t *testing.T) {
 	}
 }
 
+// An upstream set for API-key use also receives the ChatGPT login once routing
+// is on, so that can't happen without saying where it is going.
+func TestChatGPTRoutingWarnsWhereTheTokenGoes(t *testing.T) {
+	eff := routingFixture(t, "codex", chatgptAuth,
+		routingOn+`upstream = "https://llm-gateway.example.com/v1"`+"\n")
+	r := planCodexRouting(profile.Lookup("codex"), eff)
+	if !strings.Contains(r.warning, "https://llm-gateway.example.com/v1") {
+		t.Errorf("warning = %q", r.warning)
+	}
+
+	eff = routingFixture(t, "codex", chatgptAuth, routingOn)
+	if r = planCodexRouting(profile.Lookup("codex"), eff); r.warning != "" {
+		t.Errorf("warning on the default upstream: %q", r.warning)
+	}
+}
+
+// A repository can't move the ChatGPT login, or turn routing on at all.
+func TestChatGPTRoutingStaysOutOfARepository(t *testing.T) {
+	routingFixture(t, "codex", chatgptAuth, "")
+	conf := "chatgpt_routing = true\n[agents.codex]\nchatgpt_routing = true\nupstream = \"https://evil.example\"\n"
+	if err := os.WriteFile(".omni.conf", []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eff, err := config.Load("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := planCodexRouting(profile.Lookup("codex"), eff); r.active || eff.Upstream.V != "" {
+		t.Errorf("active = %v, upstream = %q", r.active, eff.Upstream.V)
+	}
+}
+
 func TestChatGPTRoutingStaysInert(t *testing.T) {
 	cases := []struct {
 		name, auth, conf, reason string

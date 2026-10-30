@@ -1,7 +1,7 @@
 ---
 title: Redaction
-summary: Which headers are scrubbed before anything reaches disk, what is
-  deliberately not scrubbed, and how to turn redaction off if you must.
+summary: Which headers, query parameters and login exchanges are kept off disk,
+  what is deliberately not scrubbed, and how to turn redaction off if you must.
 last_updated: 2026-08-31
 related:
   - ../sessions/recorded-sessions/
@@ -20,9 +20,16 @@ value replaced:
 
 | Header | Matched |
 |---|---|
-| `Authorization` | exact, case-insensitive |
-| `x-api-key` | exact, case-insensitive |
-| `*-api-key` | any header ending in `-api-key`, e.g. `anthropic-api-key` |
+| `Authorization`, `Proxy-Authorization`, `Authentication` | any header with `authorization`, `authentication` or `auth` as a word |
+| `x-api-key`, `api-key`, `x_api_key` | any header ending in `api-key`, or with `apikey` as a word |
+| `X-Auth-Token`, `X-Access-Token`, `X-Amz-Security-Token` | any header ending in `-token` |
+| `x-client-secret`, `x-api-password` | any header with `secret`, `password`, `credential` or `credentials` as a word |
+| `Cookie`, `Set-Cookie`, `ChatGPT-Account-Id` | exact |
+
+Matching ignores case and treats `_` and `-` alike. The rule goes by family
+because a provider's next header won't be on a list. It stops short of the
+words that merely look like credentials: `anthropic-ratelimit-tokens-remaining`
+and `idempotency-key` are kept as they are.
 
 ```json
 {
@@ -43,6 +50,22 @@ the value costs everything.
 
 Request and response headers are both redacted, on the same rules.
 
+**Query strings** get the same treatment. A parameter the header rule would
+match, or one named `key`, `sig`, `signature` or `code`, keeps its name and loses
+its value, and every other byte of the URL is recorded as it arrived:
+
+```
+/v1/messages?beta=true&key=[REDACTED]
+```
+
+**Login exchanges** aren't stored at all, because there the body is the
+credential. A request or response is withheld when it isn't a model call and
+either its path looks like an OAuth endpoint (a segment containing `oauth`, or
+one that is exactly `token`) or its body is JSON or a form with a top-level
+`grant_type`, `refresh_token`, `access_token`, `id_token`, `client_secret` or
+`code_verifier`. The index still lists the exchange, with its status and
+headers, and says `"body_withheld": true` in place of a body reference.
+
 Recording itself is off by default, so the first decision is yours: nothing
 reaches `~/.omni/sessions` until `--record` or `record.enabled` says so. What
 follows describes what happens to a session once you have asked for one.
@@ -55,12 +78,16 @@ the tests assert both the default and the opt-out, and one of them scans a
 full captured corpus for credential-shaped strings.
 
 The setting is recorded in each session's `recording.json` as `"redacted": true`
-or `false`, so a capture always states what was done to it.
+or `false`, so a capture always states what was done to it. `true` means the
+three things above: headers, query strings and login exchanges. It doesn't mean
+the session is free of secrets.
 
 ## What is not redacted
 
-**Bodies are stored verbatim.** Prompts, model output, file contents, diffs,
-command output, error messages — all of it, exactly as it crossed the wire.
+**Bodies are stored verbatim**, apart from the login exchanges above. Prompts,
+model output, file contents, diffs, command output, error messages — all of it,
+exactly as it crossed the wire. That includes a token in a response from an
+endpoint omni doesn't recognise as a login, when the request gave nothing away.
 
 This is deliberate. A recorded session exists to answer "what was actually
 sent?", and a body that has been pattern-matched and partially rewritten
