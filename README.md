@@ -181,24 +181,33 @@ started and which agent ran:
 
 ```
 ~/.omni/sessions/2026-08-31T09-14-02-claude/
-├── meta.json
+├── recording.json
 ├── exchanges.jsonl
 ├── usage.jsonl
-├── 001.request.json
 ├── 001.response.sse
-└── ...
+├── ...
+├── requests/main.delta
+├── log/
+└── meta.json
 ```
 
 `exchanges.jsonl` is the index: one JSON line per request and per response, in
 the order they happened, carrying method, URL, status, headers, time-to-first-byte,
-and the name of the body file. Bodies live in their own files and are stored
-verbatim rather than reformatted or escaped — a prettified copy answers a
-different question than the one you will be asking, and a byte-identical copy is
-what makes a session replayable. The response extension is chosen from
-`Content-Type`, so streams and non-streams are distinguishable without opening
-them. `usage.jsonl` has one line per model call: tokens by class, model and
-latency. `meta.json` carries the agent, omni version, timings, exchange count, and
-a token summary.
+and where the body is. Bodies are kept verbatim rather than reformatted or escaped —
+a prettified copy answers a different question than the one you will be asking, and
+a byte-identical copy is what makes a session replayable. Responses live in their
+own files, and the extension is chosen from `Content-Type`, so streams and
+non-streams are distinguishable without opening them.
+
+Every request repeats the whole conversation, so requests are stored as deltas
+against an earlier request, one file per thread under `requests/`, which keeps a
+long session's size proportional to its length. The index's `body_ref` names a
+record, which rebuilds byte for byte. `usage.jsonl` has one line per model
+call: tokens by class, model and latency. `recording.json` carries the agent, omni
+version, timings, exchange count, and a token summary. `log/` and `meta.json` are
+the session log, with one `model_call` item per call that refers to those bodies.
+Older recordings, with `NNN.request.json` files and the summary in `meta.json`,
+stay readable.
 
 ```sh
 jq -r 'select(.type=="response") | "\(.seq) \(.status) \(.ttfb_ms)ms"' exchanges.jsonl

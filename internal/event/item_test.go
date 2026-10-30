@@ -41,7 +41,10 @@ func allBodies() []Body {
 		ChildSession{SessionID: "ses_2", ToolCallID: "tc_1", State: "running"},
 		Result{Summary: "done", Artifacts: []string{"art_1"}, Status: "completed"},
 		ModelCall{
-			Model: "m", PrefixHash: "h", ThreadID: "a1", ThreadKind: ThreadSubagent, BodyRef: "sha256:ab",
+			ResponseRef: "001.response.sse",
+			Status:      200,
+			Flags:       []string{"dropped_frames"},
+			Model:       "m", PrefixHash: "h", ThreadID: "a1", ThreadKind: ThreadSubagent, BodyRef: "sha256:ab",
 			Link: &ThreadLink{
 				ParentSession: "ses_1", ParentThread: "main", ChildThread: "a1",
 				SpawnCallID: "toolu_1", SpawnTool: "Agent", SubagentType: "Explore", AgentName: "/root/x",

@@ -429,21 +429,24 @@ func TestRecorderRedactionThroughProxy(t *testing.T) {
 		t.Fatalf("rec.Close: %v", err)
 	}
 
-	entries, err := os.ReadDir(rec.Dir())
-	if err != nil {
-		t.Fatalf("reading session dir: %v", err)
-	}
 	secrets := []string{apiKey, oauth, "Bearer " + oauth}
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(rec.Dir(), e.Name()))
+	err = filepath.WalkDir(rec.Dir(), func(path string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("reading %s: %v", e.Name(), err)
+			return err
 		}
 		for _, secret := range secrets {
 			if strings.Contains(string(data), secret) {
 				t.Errorf("file %s leaked credential material via the live proxy path: %q", e.Name(), secret)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walking session dir: %v", err)
 	}
 }
 

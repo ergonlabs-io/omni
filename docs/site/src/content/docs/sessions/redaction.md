@@ -54,7 +54,7 @@ path through the code where forgetting a flag produces an unredacted capture;
 the tests assert both the default and the opt-out, and one of them scans a
 full captured corpus for credential-shaped strings.
 
-The setting is recorded in each session's `meta.json` as `"redacted": true`
+The setting is recorded in each session's `recording.json` as `"redacted": true`
 or `false`, so a capture always states what was done to it.
 
 ## What is not redacted

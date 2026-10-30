@@ -1,0 +1,385 @@
+package record
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// readItems returns a closed recording's model_call entries, oldest first.
+func readItems(t *testing.T, r *Recorder) []event.Entry {
+	t.Helper()
+	store := sessionlog.NewStore(filepath.Dir(r.Dir()))
+	log, err := store.Open(context.Background(), event.SessionID(filepath.Base(r.Dir())))
+	if err != nil {
+		t.Fatalf("opening session log: %v", err)
+	}
+	defer log.Close()
+	entries, err := log.Read(context.Background(), 1, 0)
+	if err != nil {
+		t.Fatalf("reading session log: %v", err)
+	}
+	return entries
+}
+
+// latestCalls folds entries the way a reader does: the latest with an ID wins.
+func latestCalls(t *testing.T, entries []event.Entry) map[event.ItemID]event.ModelCall {
+	t.Helper()
+	out := map[event.ItemID]event.ModelCall{}
+	for _, e := range entries {
+		call, ok := e.Item.Body.(event.ModelCall)
+		if !ok {
+			t.Fatalf("seq %d is %T, want a model call", e.Seq, e.Item.Body)
+		}
+		out[e.Item.ID] = call
+	}
+	return out
+}
+
+func TestModelCallItemRefersToVerbatimBodies(t *testing.T) {
+	r := newTestRecorder(t)
+	request := []byte(`{"model":"claude-opus-4-6","messages":[],"tools":[{"name":"x"}],"max_tokens":64000,"stream":true}`)
+	response := "event: message_stop\ndata: {}\n\n"
+	ex := r.Begin("POST", "/v1/messages?beta=true", http.Header{}, request)
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), response)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := readItems(t, r)
+	if len(entries) != 2 {
+		t.Fatalf("got %d entries, want one for the request and one for the response", len(entries))
+	}
+	sent := entries[0].Item.Body.(event.ModelCall)
+	if sent.Model != "claude-opus-4-6" || sent.ResponseRef != "" {
+		t.Errorf("first entry = %+v", sent)
+	}
+
+	calls := latestCalls(t, entries)
+	if len(calls) != 1 {
+		t.Fatalf("got %d distinct calls, want 1", len(calls))
+	}
+	call := calls[entries[0].Item.ID]
+	if call.ThreadID != mainThread || call.ThreadKind != event.ThreadMain || call.Status != 200 {
+		t.Errorf("call = %+v", call)
+	}
+	got, err := sessionlog.NewRequestReader(r.Dir()).Get(call.BodyRef)
+	if err != nil {
+		t.Fatalf("BodyRef %q: %v", call.BodyRef, err)
+	}
+	if !bytes.Equal(got, request) {
+		t.Errorf("request via item = %q", got)
+	}
+	gotResp, err := os.ReadFile(filepath.Join(r.Dir(), string(call.ResponseRef)))
+	if err != nil {
+		t.Fatalf("ResponseRef %q: %v", call.ResponseRef, err)
+	}
+	if string(gotResp) != response {
+		t.Errorf("response via item = %q", gotResp)
+	}
+}
+
+// A kill mid-stream leaves the call in the log with the request it sent.
+func TestCallWithoutAResponseIsStillInTheLog(t *testing.T) {
+	r := newTestRecorder(t)
+	r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	calls := latestCalls(t, readItems(t, r))
+	if len(calls) != 1 {
+		t.Fatalf("calls = %+v", calls)
+	}
+	for _, call := range calls {
+		if call.Model != "m" || call.BodyRef == "" || call.ResponseRef != "" {
+			t.Errorf("call = %+v", call)
+		}
+	}
+}
+
+func TestOtherTrafficIsNotAModelCall(t *testing.T) {
+	r := newTestRecorder(t)
+	body := []byte(`{"messages":[]}`)
+	ex := r.Begin("POST", "/v1/messages/count_tokens", http.Header{}, body)
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{}), `{}`)
+	ex = r.Begin("GET", "/v1/models", http.Header{}, nil)
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{}), `{}`)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readItems(t, r); len(got) != 0 {
+		t.Errorf("entries = %+v", got)
+	}
+	ref := eventFor(t, r.Dir(), "request", 1).BodyRef
+	if got, err := sessionlog.NewRequestReader(r.Dir()).Get(ref); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("Get(%q) = %q, %v", ref, got, err)
+	}
+	if got := eventFor(t, r.Dir(), "request", 2); got.BodyRef != "" || got.BodyFile != "" {
+		t.Errorf("a request with no body names one: %+v", got)
+	}
+}
+
+func TestDroppedFramesAreFlaggedInTheItem(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		res  sinkResult
+		want bool
+	}{
+		{"recorder fell behind", sinkResult{dropped: true}, true},
+		{"disk refused bytes", sinkResult{unwritten: true}, true},
+		{"nothing lost", sinkResult{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestRecorder(t)
+			ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+			tt.res.ended = time.Now()
+			row := r.finishCall(ledger.Call{Seq: 1, Provider: ledger.ProviderAnthropic, Start: time.Now()}, tt.res)
+			r.logFinished(ex.n, ex.call, row, tt.res)
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, call := range latestCalls(t, readItems(t, r)) {
+				if got := slices.Contains(call.Flags, ledger.FlagDroppedFrames); got != tt.want {
+					t.Errorf("flags = %v, want dropped_frames %v", call.Flags, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// The whole way through a real sink: frames lost to a stalled recorder reach the
+// item, and the row beside it agrees.
+func TestStalledRecorderFlagsTheItem(t *testing.T) {
+	r := newTestRecorder(t)
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+
+	release := make(chan struct{})
+	done := make(chan struct{})
+	row := make(chan ledger.Row, 1)
+	sink := newAsyncSink(nil, func(body io.Reader) ledger.Response {
+		<-release
+		return ledger.Parse(body, ledger.ProviderAnthropic, 200)
+	}, func(res sinkResult) {
+		got := r.finishCall(ledger.Call{Seq: ex.n, Provider: ledger.ProviderAnthropic, Start: time.Now()}, res)
+		r.logFinished(ex.n, ex.call, got, res)
+		row <- got
+		close(done)
+	}, time.Now, ex.n)
+	for range 1000 {
+		sink.Write([]byte("data: {}\n\n"))
+	}
+	close(release)
+	sink.Close()
+	<-done
+	<-row
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range latestCalls(t, readItems(t, r)) {
+		if !slices.Contains(call.Flags, ledger.FlagDroppedFrames) {
+			t.Errorf("flags = %v", call.Flags)
+		}
+	}
+}
+
+// fakeLog stands in for a log that fails or hangs.
+type fakeLog struct {
+	sessionlog.Log
+	gate    chan struct{}
+	err     error
+	appends atomic.Int64
+}
+
+func (l *fakeLog) Append(ctx context.Context, epoch uint64, item event.Item) (event.Entry, error) {
+	l.appends.Add(1)
+	if l.gate != nil {
+		<-l.gate
+	}
+	return event.Entry{}, l.err
+}
+func (l *fakeLog) Close() error { return nil }
+
+type fakeLease struct{}
+
+func (fakeLease) Epoch() uint64  { return 1 }
+func (fakeLease) Release() error { return nil }
+func (fakeLease) Renew() error   { return nil }
+
+// A log stuck on a dead disk must cost the proxy nothing, however many calls
+// come through, and must not stop the recording.
+func TestStuckLogDoesNotBlockTheHotPath(t *testing.T) {
+	r := newTestRecorder(t)
+	r.calls.close()
+	stuck := &fakeLog{gate: make(chan struct{})}
+	r.calls = newCallLog(stuck, fakeLease{})
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for range callQueue * 4 {
+			r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Begin blocked on a stuck log")
+	}
+	close(stuck.gate)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(readEvents(t, r.Dir())); got != callQueue*4 {
+		t.Errorf("index has %d lines", got)
+	}
+}
+
+// A log that starts failing is tried once and left alone: under a stale epoch
+// every later append would only fail again.
+func TestFailingLogIsLeftAlone(t *testing.T) {
+	r := newTestRecorder(t)
+	r.calls.close()
+	broken := &fakeLog{err: errors.New("disk full")}
+	r.calls = newCallLog(broken, fakeLease{})
+	for range 10 {
+		r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := broken.appends.Load(); got != 1 {
+		t.Errorf("%d appends after the first failure", got-1)
+	}
+	if got := len(readEvents(t, r.Dir())); got != 10 {
+		t.Errorf("index has %d lines, want every exchange", got)
+	}
+}
+
+// Losing the log must not lose the recording.
+func TestRecordingSurvivesNoSessionLog(t *testing.T) {
+	// An ID the session log refuses, in a name the filesystem accepts.
+	r, err := New(filepath.Join(t.TempDir(), "sessions"), `odd\agent`, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.calls != nil {
+		t.Fatal("expected no session log")
+	}
+	body := []byte(`{"model":"m"}`)
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, body)
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{}), `{}`)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ref := eventFor(t, r.Dir(), "request", 1).BodyRef
+	if got, err := sessionlog.NewRequestReader(r.Dir()).Get(ref); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("Get(%q) = %q, %v", ref, got, err)
+	}
+}
+
+func TestRecordingIsASessionInTheStore(t *testing.T) {
+	r := newTestRecorder(t)
+	r.Close()
+	got, err := sessionlog.NewStore(filepath.Dir(r.Dir())).List(context.Background(), event.SessionFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || string(got[0].ID) != filepath.Base(r.Dir()) || got[0].Kind != "wrapped:claude" {
+		t.Errorf("List = %+v", got)
+	}
+}
+
+// syntheticRequest is a Claude Code request after n turns: the conversation first,
+// then system and tools, with the cache marker moving along the last message.
+func syntheticRequest(messages []byte, marker int, tools []byte) []byte {
+	var b bytes.Buffer
+	b.WriteString(`{"model":"claude-opus-4-6","messages":[`)
+	b.Write(messages)
+	fmt.Fprintf(&b, `{"role":"user","content":"turn %d","cache_control":{"type":"ephemeral"}}],"system":`, marker)
+	b.Write(tools)
+	b.WriteString(`,"tools":[`)
+	b.Write(tools)
+	b.WriteString(`],"max_tokens":64000,"stream":true}`)
+	return b.Bytes()
+}
+
+func recordTurns(t *testing.T, turns int) (dir string, onDisk, verbatim int64) {
+	t.Helper()
+	r := newTestRecorder(t)
+	turn := []byte(`{"role":"assistant","content":"` + strings.Repeat("words ", 512) + `"},`)
+	tools := []byte(`"` + strings.Repeat("schema ", 4096) + `"`)
+	var messages []byte
+	refs := make([]event.BlobRef, 0, turns)
+	bodies := make([][]byte, 0, turns)
+	for i := range turns {
+		messages = append(messages[:len(messages):len(messages)], turn...)
+		body := syntheticRequest(messages, i, tools)
+		ex := r.Begin("POST", "/v1/messages", http.Header{}, body)
+		writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), "data: {}\n\n")
+		verbatim += int64(len(body))
+		refs = append(refs, ex.call.BodyRef)
+		bodies = append(bodies, body)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := sessionlog.NewRequestReader(r.Dir())
+	for i, ref := range refs {
+		got, err := reader.Get(ref)
+		if err != nil {
+			t.Fatalf("turn %d: %v", i, err)
+		}
+		if !bytes.Equal(got, bodies[i]) {
+			t.Fatalf("turn %d: rebuilt body differs", i)
+		}
+	}
+
+	err := filepath.WalkDir(r.Dir(), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			onDisk += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Dir(), onDisk, verbatim
+}
+
+// TestLongSessionStaysLinear is a 500-turn session of about 3 KB a turn on 56 KB
+// of system and tools. Storing each request whole would take about 400 MB.
+func TestLongSessionStaysLinear(t *testing.T) {
+	if testing.Short() {
+		t.Skip("records 750 turns")
+	}
+	_, half, _ := recordTurns(t, 250)
+	_, full, verbatim := recordTurns(t, 500)
+	t.Logf("500 turns: %d bytes on disk, %d bytes of requests (%.1f%%); 250 turns: %d bytes",
+		full, verbatim, 100*float64(full)/float64(verbatim), half)
+
+	if ratio := float64(full) / float64(half); ratio > 2.5 {
+		t.Errorf("doubling the turns grew the session %.2fx (%d to %d bytes), want about 2x", ratio, half, full)
+	}
+	if full > verbatim/20 {
+		t.Errorf("session took %d bytes, more than 5%% of the %d bytes of requests", full, verbatim)
+	}
+}

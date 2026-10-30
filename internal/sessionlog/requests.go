@@ -1,0 +1,517 @@
+package sessionlog
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// Every request repeats the whole conversation, so storing each one whole grows
+// with the square of the turn count. Requests hold deltas against an earlier
+// request of the same thread instead, one append-only file per thread:
+//
+//	omni-req1 <n> <base> <keep> <end> <tail-len> <crc>\n<tail>\n
+//
+// Record n is the first keep bytes of record base, then tail, then the last end
+// bytes of base. A record with base 0 is a snapshot, whose tail is the whole
+// body. keep is the part an agent's prompt cache can reuse, so it doubles as the
+// cache-miss signal. end is there because Claude Code sends system and tools
+// after messages, which would otherwise repeat in every tail.
+//
+// The CRC covers the header fields and the tail. A reader skips a record that
+// fails it, so damage costs only the records built on that one.
+const (
+	requestsDir   = "requests"
+	requestSuffix = ".delta"
+	requestMagic  = "omni-req1"
+	// maxRequestHeader is longer than any header can be: six numbers of at most
+	// 20 digits, an 8-digit CRC, and the magic.
+	maxRequestHeader = 256
+
+	// requestWindow is how many recent records of a thread are tried as a base.
+	// A retry or a parallel request means the best base isn't always the last.
+	requestWindow = 4
+	// maxOpenChains bounds the file handles and bodies held for long sessions
+	// with many subagents. A thread pushed out starts again from a snapshot.
+	maxOpenChains = 32
+	// snapshotMinRecords is the shortest chain worth cutting. A snapshot on a
+	// fixed schedule would cost the whole body each time and bring back the
+	// quadratic growth, so a chain is cut only once its tails come to half the
+	// body. Snapshots then total at most twice the tails, and rebuilding a record
+	// reads at most about one and a half times its size.
+	snapshotMinRecords = 64
+
+	maxBufferedTail = 64 << 10
+	compareChunk    = 4 << 10
+)
+
+var requestCRC = crc32.MakeTable(crc32.Castagnoli)
+
+// Requests stores one session's request bodies as prefix deltas, per thread. It
+// is safe for concurrent use.
+type Requests struct {
+	dir string
+
+	mu     sync.Mutex
+	chains map[string]*requestChain
+	clock  uint64
+	closed bool
+}
+
+// OpenRequests returns the request store of the session in sessionDir. Nothing
+// is created until the first request.
+func OpenRequests(sessionDir string) *Requests {
+	return &Requests{dir: filepath.Join(sessionDir, requestsDir), chains: map[string]*requestChain{}}
+}
+
+// PutRequest stores body in thread's chain and returns a reference to it. The
+// base is whichever recent record shares the most with body, and a body that
+// shares less than half with all of them is a snapshot. body is kept to compare
+// later requests against, so it must not change afterwards.
+func (s *Requests) PutRequest(thread event.ThreadID, body []byte) (event.BlobRef, error) {
+	name := chainName(thread)
+	for {
+		c, err := s.chain(name)
+		if err != nil {
+			return "", err
+		}
+		c.mu.Lock()
+		if c.f == nil { // pushed out since the lookup
+			c.mu.Unlock()
+			continue
+		}
+		ref, err := c.put(body)
+		c.mu.Unlock()
+		return ref, err
+	}
+}
+
+// Close closes every chain. A later PutRequest gets ErrClosed.
+func (s *Requests) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	var errs []error
+	for _, c := range s.chains {
+		errs = append(errs, c.close())
+	}
+	s.chains = nil
+	return errors.Join(errs...)
+}
+
+func (s *Requests) chain(name string) (*requestChain, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, ErrClosed
+	}
+	c := s.chains[name]
+	if c == nil {
+		if len(s.chains) >= maxOpenChains {
+			if err := s.evict(); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		if c, err = openChain(s.dir, name); err != nil {
+			return nil, err
+		}
+		s.chains[name] = c
+	}
+	s.clock++
+	c.used = s.clock
+	return c, nil
+}
+
+// evict closes the least recently used chain. s.mu is held.
+func (s *Requests) evict() error {
+	var oldest string
+	for name, c := range s.chains {
+		if oldest == "" || c.used < s.chains[oldest].used {
+			oldest = name
+		}
+	}
+	c := s.chains[oldest]
+	delete(s.chains, oldest)
+	return c.close()
+}
+
+// requestChain is the writing side of one thread's file. mu is held for each
+// record, so requests in one thread take turns and other threads never wait.
+type requestChain struct {
+	name string
+	used uint64 // guarded by Requests.mu
+
+	mu     sync.Mutex
+	f      *os.File // nil once closed
+	size   int64    // end of the last good record
+	n      uint64
+	recent []recentRequest // oldest first
+	buf    []byte
+}
+
+type recentRequest struct {
+	n     uint64
+	body  []byte
+	depth int // records back to its snapshot
+	tails int // bytes of tail back to its snapshot
+}
+
+// openChain opens a thread's file, cutting off anything after its last good
+// record: that was never acknowledged, and it must not sit in front of new ones.
+func openChain(dir, name string) (*requestChain, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, name+requestSuffix)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	c := &requestChain{name: name, f: f}
+	good := scanRequests(data, func(r requestRecord) { c.n = max(c.n, r.n) })
+	c.size = int64(good)
+	if good < len(data) {
+		if err := f.Truncate(c.size); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+func (c *requestChain) put(body []byte) (event.BlobRef, error) {
+	rec := recentRequest{n: c.n + 1, body: body}
+	var baseN uint64
+	keep, end := 0, 0
+	if base, k, e := c.pick(body); base != nil && (base.depth < snapshotMinRecords || base.tails*2 < len(body)) {
+		baseN, keep, end = base.n, k, e
+		rec.depth = base.depth + 1
+		rec.tails = base.tails + len(body) - k - e
+	}
+	tail := body[keep : len(body)-end]
+
+	if err := c.write(rec.n, baseN, keep, end, tail); err != nil {
+		c.recover()
+		return "", err
+	}
+	c.n = rec.n
+
+	if len(c.recent) == requestWindow {
+		c.recent = append(c.recent[:0], c.recent[1:]...)
+	}
+	c.recent = append(c.recent, rec)
+	return requestRef(c.name, rec.n), nil
+}
+
+// write appends a record. A snapshot goes straight to the file rather than through
+// buf, which would then keep a second copy of the body for no gain.
+func (c *requestChain) write(n, base uint64, keep, end int, tail []byte) error {
+	c.buf = appendRequestHeader(c.buf[:0], n, base, keep, end, tail)
+	size := len(c.buf) + len(tail) + 1
+	if len(tail) < maxBufferedTail {
+		c.buf = append(append(c.buf, tail...), '\n')
+		tail = nil
+	}
+	if _, err := c.f.Write(c.buf); err != nil {
+		return err
+	}
+	if tail != nil {
+		if _, err := c.f.Write(tail); err != nil {
+			return err
+		}
+		if _, err := c.f.Write([]byte{'\n'}); err != nil {
+			return err
+		}
+	}
+	c.size += int64(size)
+	return nil
+}
+
+// pick finds the recent record that shares the most with body, or nil if none
+// shares at least half.
+func (c *requestChain) pick(body []byte) (base *recentRequest, keep, end int) {
+	for i := len(c.recent) - 1; i >= 0; i-- {
+		r := &c.recent[i]
+		k := commonPrefix(r.body, body)
+		e := commonSuffix(r.body[k:], body[k:])
+		if k+e > keep+end {
+			base, keep, end = r, k, e
+		}
+		if k+e == len(body) {
+			break
+		}
+	}
+	if (keep+end)*2 < len(body) {
+		return nil, 0, 0
+	}
+	return base, keep, end
+}
+
+// recover gets past a failed write. Whatever landed is cut off, and if even that
+// fails a reader skips it. Either way no base is trusted past this point.
+func (c *requestChain) recover() {
+	if c.f.Truncate(c.size) != nil {
+		if fi, err := c.f.Stat(); err == nil {
+			c.size = fi.Size()
+		}
+	}
+	c.recent = c.recent[:0]
+}
+
+func (c *requestChain) close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.f
+	c.f, c.recent, c.buf = nil, nil, nil
+	return f.Close()
+}
+
+func appendRequestHeader(dst []byte, n, base uint64, keep, end int, tail []byte) []byte {
+	start := len(dst)
+	dst = fmt.Appendf(dst, "%s %d %d %d %d %d ", requestMagic, n, base, keep, end, len(tail))
+	crc := crc32.Update(crc32.Checksum(dst[start:], requestCRC), requestCRC, tail)
+	return fmt.Appendf(dst, "%08x\n", crc)
+}
+
+type requestRecord struct {
+	n, base   uint64
+	keep, end int
+	tail      []byte
+}
+
+func (r requestRecord) size() int { return r.keep + len(r.tail) + r.end }
+
+// parseRequest reads the record at the start of data and returns its length, or
+// 0 if there isn't a good one there.
+func parseRequest(data []byte) (requestRecord, int) {
+	var r requestRecord
+	line := data[:min(len(data), maxRequestHeader)]
+	nl := bytes.IndexByte(line, '\n')
+	if nl < 0 {
+		return r, 0
+	}
+	fields := strings.Fields(string(line[:nl]))
+	if len(fields) != 7 || fields[0] != requestMagic {
+		return r, 0
+	}
+	var nums [5]uint64
+	for i := range nums {
+		v, err := strconv.ParseUint(fields[i+1], 10, 63)
+		if err != nil {
+			return r, 0
+		}
+		nums[i] = v
+	}
+	crc, err := strconv.ParseUint(fields[6], 16, 32)
+	if err != nil {
+		return r, 0
+	}
+
+	tailLen := nums[4]
+	total := uint64(nl) + 1 + tailLen + 1
+	if tailLen > uint64(len(data)) || total > uint64(len(data)) || data[total-1] != '\n' {
+		return r, 0
+	}
+	tail := data[nl+1 : total-1]
+	header := data[:nl-len(fields[6])]
+	if uint32(crc) != crc32.Update(crc32.Checksum(header, requestCRC), requestCRC, tail) {
+		return r, 0
+	}
+	r = requestRecord{n: nums[0], base: nums[1], keep: int(nums[2]), end: int(nums[3]), tail: tail}
+	if r.n == 0 || r.base >= r.n || (r.base == 0 && (r.keep != 0 || r.end != 0)) {
+		return requestRecord{}, 0
+	}
+	return r, int(total)
+}
+
+// scanRequests calls visit for every good record in data and returns the offset
+// just past the last one. After a bad record it searches for the next good one.
+// Text that looks like a record but is really a body's bytes fails the CRC.
+func scanRequests(data []byte, visit func(requestRecord)) int {
+	marker := []byte(requestMagic + " ")
+	good := 0
+	for pos := 0; pos < len(data); {
+		r, n := parseRequest(data[pos:])
+		if n > 0 {
+			visit(r)
+			pos += n
+			good = pos
+			continue
+		}
+		next := bytes.Index(data[pos+1:], marker)
+		if next < 0 {
+			break
+		}
+		pos += 1 + next
+	}
+	return good
+}
+
+// RequestReader rebuilds the bodies of a session's requests, byte for byte. It
+// reads a whole thread's file on first use, so it is meant for a session that
+// isn't being written. It is not safe for concurrent use.
+type RequestReader struct {
+	dir    string
+	chains map[string]map[uint64]requestRecord
+}
+
+// NewRequestReader returns a reader for the session in sessionDir.
+func NewRequestReader(sessionDir string) *RequestReader {
+	return &RequestReader{
+		dir:    filepath.Join(sessionDir, requestsDir),
+		chains: map[string]map[uint64]requestRecord{},
+	}
+}
+
+// Get returns the body ref names. It returns ErrCorrupt if the record, or one it
+// is built on, is damaged or missing.
+func (r *RequestReader) Get(ref event.BlobRef) ([]byte, error) {
+	name, n, err := parseRequestRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	records, err := r.load(name)
+	if err != nil {
+		return nil, err
+	}
+	rec, ok := records[n]
+	if !ok {
+		return nil, fmt.Errorf("%w: no record %s", ErrCorrupt, ref)
+	}
+	body, err := appendRequestRange(make([]byte, 0, rec.size()), records, rec, 0, rec.size())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, ref, err)
+	}
+	return body, nil
+}
+
+func (r *RequestReader) load(name string) (map[uint64]requestRecord, error) {
+	if records, ok := r.chains[name]; ok {
+		return records, nil
+	}
+	data, err := os.ReadFile(filepath.Join(r.dir, name+requestSuffix))
+	if err != nil {
+		return nil, err
+	}
+	records := map[uint64]requestRecord{}
+	scanRequests(data, func(rec requestRecord) { records[rec.n] = rec })
+	r.chains[name] = records
+	return records, nil
+}
+
+// appendRequestRange appends bytes lo to hi of a record's body. Only the ranges
+// that are wanted are followed down the chain, so a long chain of small tails
+// costs what the body costs and doesn't rebuild every body along the way.
+func appendRequestRange(dst []byte, records map[uint64]requestRecord, r requestRecord, lo, hi int) ([]byte, error) {
+	var base requestRecord
+	if r.base != 0 {
+		var ok bool
+		if base, ok = records[r.base]; !ok {
+			return nil, fmt.Errorf("base record %d is missing", r.base)
+		}
+		if r.keep+r.end > base.size() {
+			return nil, fmt.Errorf("record %d reuses more than base %d holds", r.n, r.base)
+		}
+	}
+
+	var err error
+	if lo < r.keep {
+		if dst, err = appendRequestRange(dst, records, base, lo, min(hi, r.keep)); err != nil {
+			return nil, err
+		}
+	}
+	endStart := r.keep + len(r.tail)
+	if tailLo, tailHi := max(lo, r.keep), min(hi, endStart); tailLo < tailHi {
+		dst = append(dst, r.tail[tailLo-r.keep:tailHi-r.keep]...)
+	}
+	if hi > endStart {
+		shift := base.size() - r.end - endStart
+		if dst, err = appendRequestRange(dst, records, base, max(lo, endStart)+shift, hi+shift); err != nil {
+			return nil, err
+		}
+	}
+	return dst, nil
+}
+
+func requestRef(name string, n uint64) event.BlobRef {
+	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d", requestsDir, name, requestSuffix, n))
+}
+
+// parseRequestRef refuses a ref that could name a file outside the requests
+// directory: refs are read back out of files on disk.
+func parseRequestRef(ref event.BlobRef) (name string, n uint64, err error) {
+	file, num, ok := strings.Cut(string(ref), "#")
+	dir, base, ok2 := strings.Cut(file, "/")
+	name, ok3 := strings.CutSuffix(base, requestSuffix)
+	if !ok || !ok2 || !ok3 || dir != requestsDir || !safeChainName(name) {
+		return "", 0, fmt.Errorf("sessionlog: bad request ref %q", ref)
+	}
+	if n, err = strconv.ParseUint(num, 10, 63); err != nil {
+		return "", 0, fmt.Errorf("sessionlog: bad request ref %q", ref)
+	}
+	return name, n, nil
+}
+
+// chainName maps a thread to a file name. Thread IDs come from request headers,
+// so one that isn't plainly safe is hashed rather than trusted in a path.
+func chainName(thread event.ThreadID) string {
+	if safeChainName(string(thread)) {
+		return string(thread)
+	}
+	sum := sha256.Sum256([]byte(thread))
+	return "thread-" + hex.EncodeToString(sum[:16])
+}
+
+func safeChainName(s string) bool {
+	if s == "" || len(s) > 64 || s[0] == '.' {
+		return false
+	}
+	for _, c := range []byte(s) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func commonPrefix(a, b []byte) int {
+	n := min(len(a), len(b))
+	i := 0
+	for i+compareChunk <= n && bytes.Equal(a[i:i+compareChunk], b[i:i+compareChunk]) {
+		i += compareChunk
+	}
+	for i < n && a[i] == b[i] {
+		i++
+	}
+	return i
+}
+
+func commonSuffix(a, b []byte) int {
+	n := min(len(a), len(b))
+	i := 0
+	for i+compareChunk <= n && bytes.Equal(a[len(a)-i-compareChunk:len(a)-i], b[len(b)-i-compareChunk:len(b)-i]) {
+		i += compareChunk
+	}
+	for i < n && a[len(a)-i-1] == b[len(b)-i-1] {
+		i++
+	}
+	return i
+}

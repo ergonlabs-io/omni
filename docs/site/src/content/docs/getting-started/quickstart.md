@@ -96,7 +96,7 @@ ls ~/.omni/sessions
 # 2026-08-31T09-14-02-claude
 
 cd ~/.omni/sessions/2026-08-31T09-14-02-claude
-cat meta.json
+cat recording.json
 ```
 
 ```json
@@ -116,13 +116,13 @@ cat meta.json
 }
 ```
 
-Bodies are files, numbered in order; everything about an exchange lives in
-one append-only index:
+Bodies are kept verbatim; everything about an exchange lives in one
+append-only index:
 
 ```
 exchanges.jsonl             headers, status, and timing — two lines per exchange
-001.request.json            the request body, verbatim
 001.response.sse            the response body — .sse when streaming, .json otherwise
+requests/main.delta         the request bodies, as deltas between turns
 ```
 
 ```sh

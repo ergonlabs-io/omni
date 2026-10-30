@@ -121,8 +121,8 @@ func TestRequestedModel(t *testing.T) {
 		{`{"model":"m","messages":["` + strings.Repeat("x", maxModelScan) + `"]}`, "m"},
 	}
 	for _, tt := range tests {
-		if got := requestedModel([]byte(tt.body)); got != tt.want {
-			t.Errorf("requestedModel(%.40s) = %q, want %q", tt.body, got, tt.want)
+		if got := RequestedModel([]byte(tt.body)); got != tt.want {
+			t.Errorf("RequestedModel(%.40s) = %q, want %q", tt.body, got, tt.want)
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package record
 
 import (
+	"bytes"
+	"crypto/rand"
 	"fmt"
 	"net/http"
 	"testing"
@@ -26,9 +28,9 @@ func benchRec(b *testing.B) *Recorder {
 	return r
 }
 
-// BenchmarkBegin measures the request-side cost: a JSON header file plus the
-// whole request body, both written synchronously before the request is
-// forwarded.
+// BenchmarkBegin measures the request-side cost: an index line plus the request
+// body's delta, both written synchronously before the request is forwarded. The
+// body never changes, so this is a delta's best case.
 func BenchmarkBegin(b *testing.B) {
 	h := http.Header{
 		"Content-Type":  []string{"application/json"},
@@ -42,6 +44,50 @@ func BenchmarkBegin(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				r.Begin("POST", "/v1/messages", h, body)
+			}
+		})
+	}
+}
+
+// BenchmarkBeginTurn is a real conversation at a given size: each request is the
+// last one with a few KB changed in the middle and the same tools after it. The
+// size is held steady so that a long run measures that size.
+func BenchmarkBeginTurn(b *testing.B) {
+	for _, kb := range []int{64, 512} {
+		b.Run(fmt.Sprintf("body=%dKB", kb), func(b *testing.B) {
+			r := benchRec(b)
+			base := make([]byte, kb*1024)
+			at := len(base) * 3 / 4
+			bodies := make([][]byte, 256)
+			for i := range bodies {
+				bodies[i] = bytes.Clone(base)
+				for j := range 4096 {
+					bodies[i][at+j] = byte(i)
+				}
+			}
+			b.ResetTimer()
+			for i := range b.N {
+				r.Begin("POST", "/v1/messages", nil, bodies[i%len(bodies)])
+			}
+		})
+	}
+}
+
+// BenchmarkBeginUnrelated is a delta's worst case: nothing in common with any
+// earlier body, so the base search finds nothing and the whole body is written,
+// as it was on every request before deltas.
+func BenchmarkBeginUnrelated(b *testing.B) {
+	for _, kb := range []int{4, 64, 512} {
+		b.Run(fmt.Sprintf("body=%dKB", kb), func(b *testing.B) {
+			r := benchRec(b)
+			bodies := make([][]byte, 16)
+			for i := range bodies {
+				bodies[i] = make([]byte, kb*1024)
+				rand.Read(bodies[i])
+			}
+			b.ResetTimer()
+			for i := range b.N {
+				r.Begin("POST", "/v1/messages", nil, bodies[i%len(bodies)])
 			}
 		})
 	}

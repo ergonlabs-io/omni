@@ -162,6 +162,9 @@ func (s *fileStore) List(ctx context.Context, f event.SessionFilter) ([]event.Se
 		if err != nil {
 			return nil, err
 		}
+		if meta.ID != event.SessionID(d.Name()) {
+			continue // a recording from before the session log: same file, not ours
+		}
 		if (f.ProjectID == "" || f.ProjectID == meta.ProjectID) && (f.Kind == "" || f.Kind == meta.Kind) {
 			sessions = append(sessions, meta)
 		}

@@ -33,6 +33,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // MissHeader is set on a miss, with the value "replay-miss". It is the proxy's
@@ -142,6 +145,9 @@ type indexEvent struct {
 	Status   int         `json:"status"`
 	Header   http.Header `json:"header"`
 	BodyFile string      `json:"body_file"`
+	// BodyRef names a request stored as a delta. Older recordings have a
+	// BodyFile instead.
+	BodyRef event.BlobRef `json:"body_ref"`
 }
 
 func loadDir(dir string) ([]Exchange, error) {
@@ -179,10 +185,11 @@ func loadDir(dir string) ([]Exchange, error) {
 	}
 	slices.Sort(seqs)
 
+	bodies := sessionlog.NewRequestReader(dir)
 	out := make([]Exchange, 0, len(seqs))
 	for _, seq := range seqs {
 		req, resp := requests[seq], responses[seq]
-		reqBody, err := os.ReadFile(filepath.Join(dir, req.BodyFile))
+		reqBody, err := requestBody(dir, bodies, req)
 		if err != nil {
 			return nil, err
 		}
@@ -200,6 +207,18 @@ func loadDir(dir string) ([]Exchange, error) {
 		})
 	}
 	return out, nil
+}
+
+// requestBody reads a request from wherever its recording keeps it. One with no
+// body has no record at all.
+func requestBody(dir string, bodies *sessionlog.RequestReader, req indexEvent) ([]byte, error) {
+	switch {
+	case req.BodyRef != "":
+		return bodies.Get(req.BodyRef)
+	case req.BodyFile != "":
+		return os.ReadFile(filepath.Join(dir, req.BodyFile))
+	}
+	return nil, nil
 }
 
 // Misses returns the requests that matched nothing, in arrival order. A test

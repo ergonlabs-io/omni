@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // FromRecording rebuilds the rows of a recorded session from its bodies, for a
@@ -35,8 +38,11 @@ func FromRecording(dir string) ([]Row, error) {
 	var meta struct {
 		Agent string `json:"agent"`
 	}
-	if b, err := os.ReadFile(filepath.Join(abs, "meta.json")); err == nil {
-		_ = json.Unmarshal(b, &meta) // an agent we can't read stays blank
+	for _, name := range []string{SummaryFile, "meta.json"} {
+		if b, err := os.ReadFile(filepath.Join(abs, name)); err == nil {
+			_ = json.Unmarshal(b, &meta) // an agent we can't read stays blank
+			break
+		}
 	}
 
 	calls := map[int]*recordedCall{}
@@ -60,13 +66,14 @@ func FromRecording(dir string) ([]Row, error) {
 		}
 	}
 
+	requests := sessionlog.NewRequestReader(abs)
 	var rows []Row
 	for seq, c := range calls {
 		provider := ProviderFor(c.request.Method, c.request.URL)
 		if provider == "" {
 			continue
 		}
-		rows = append(rows, c.row(abs, Call{
+		rows = append(rows, c.row(abs, requests, Call{
 			Seq:      seq,
 			Session:  filepath.Base(abs),
 			Agent:    meta.Agent,
@@ -90,13 +97,21 @@ type indexEvent struct {
 	Status   int       `json:"status"`
 	TTFBMs   int64     `json:"ttfb_ms"`
 	BodyFile string    `json:"body_file"`
+	// BodyRef names a request stored as a delta. Older recordings have a
+	// BodyFile instead.
+	BodyRef event.BlobRef `json:"body_ref"`
 }
 
 type recordedCall struct{ request, response indexEvent }
 
-func (c *recordedCall) row(dir string, call Call) Row {
-	// Base keeps a damaged index from reading outside the session.
-	if b, err := os.ReadFile(filepath.Join(dir, filepath.Base(c.request.BodyFile))); err == nil {
+func (c *recordedCall) row(dir string, requests *sessionlog.RequestReader, call Call) Row {
+	// Base keeps a damaged index from reading outside the session, as parsing a
+	// ref does for BodyRef.
+	if c.request.BodyRef != "" {
+		if b, err := requests.Get(c.request.BodyRef); err == nil {
+			call.Request = b
+		}
+	} else if b, err := os.ReadFile(filepath.Join(dir, filepath.Base(c.request.BodyFile))); err == nil {
 		call.Request = b
 	}
 

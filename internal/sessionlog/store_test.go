@@ -124,3 +124,24 @@ func TestList(t *testing.T) {
 		}
 	}
 }
+
+// A directory left by the recorder before there was a session log has a
+// meta.json too, but it isn't a session's.
+func TestListSkipsOldRecordings(t *testing.T) {
+	s, _ := newStore(t)
+	create(t, s, "ses_1")
+	old := filepath.Join(s.root, "2026-08-31T09-14-02-claude")
+	if err := os.Mkdir(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, metaFile), []byte(`{"agent":"claude","exchanges":3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.List(ctx, event.SessionFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "ses_1" {
+		t.Errorf("List = %+v", got)
+	}
+}

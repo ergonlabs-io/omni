@@ -13,12 +13,17 @@
 //     errors are logged to stderr and swallowed, never returned to a caller
 //     in a way that could abort an in-flight response (internal-docs/05
 //     §5). Package record never writes to stdout (internal-docs/09 §3).
-//   - Bodies stay verbatim, in their own files. The round-trip gate in
+//   - Bodies stay verbatim, outside the index. The round-trip gate in
 //     internal-docs/07 §Tier 1 requires the exact bytes off the wire, so a
 //     body is never re-encoded, and never escaped into a JSON string where
 //     jq, git diff, and a human reading testdata/ could no longer see it.
-//     Everything *about* an exchange — headers, status, timing — goes to the
-//     session's exchanges.jsonl index instead.
+//     A response has its own file. A request repeats the whole conversation,
+//     so it is stored as a delta and rebuilt byte for byte by
+//     [sessionlog.RequestReader]. Everything *about* an exchange — headers,
+//     status, timing — goes to the session's exchanges.jsonl index instead.
+//
+// Each model call also becomes a model_call item in the session log, which
+// refers to those bodies and never holds them.
 package record
 
 import (
@@ -31,7 +36,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // exchangeLogName is the session's append-only index: one JSON object per
@@ -63,9 +70,11 @@ type Recorder struct {
 	// appending an index line must not contend with the sink goroutines
 	// calling addUsage, and holding one lock while taking the other is what
 	// would make that a deadlock rather than just contention.
-	logMu sync.Mutex
-	log   *os.File
-	rows  *os.File
+	logMu    sync.Mutex
+	log      *os.File
+	rows     *os.File
+	calls    *callLog // nil if the session log could not be opened
+	requests *sessionlog.Requests
 
 	startTime time.Time
 
@@ -85,7 +94,7 @@ func WithRedaction(enabled bool) Option {
 }
 
 // WithAgentVersion records the agent's version string in the session's
-// meta.json, when known at construction time. It can also be set later via
+// summary, when known at construction time. It can also be set later via
 // [Recorder.SetAgentVersion].
 func WithAgentVersion(v string) Option {
 	return func(r *Recorder) { r.agentVersion = v }
@@ -106,7 +115,7 @@ func withClock(now func() time.Time) Option {
 //
 // The session directory is named "<timestamp>-<agentName>", e.g.
 // "2026-08-30T08-17-02-claude" (colons are filesystem-hostile, hence the
-// hyphenated time format). omniVersion is recorded in meta.json so a captured
+// hyphenated time format). omniVersion is recorded in the summary so a captured
 // corpus can be traced back to the omni build that produced it.
 func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, error) {
 	if baseDir == "" {
@@ -132,11 +141,12 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		return nil, fmt.Errorf("record: creating session base directory: %w", err)
 	}
 
-	dir, err := makeSessionDir(baseDir, sessionDirName(r.startTime, agentName))
+	dir, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName)
 	if err != nil {
 		return nil, fmt.Errorf("record: creating session directory: %w", err)
 	}
-	r.dir = dir
+	r.dir, r.calls = dir, calls
+	r.requests = sessionlog.OpenRequests(r.dir)
 
 	// The index is opened once and appended to for the life of the session.
 	// Failing to open it is fail-open like every other write path here: the
@@ -158,11 +168,11 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		r.rows = f
 	}
 
-	// Write an initial meta.json immediately, so a session that crashes or is
+	// Write an initial summary immediately, so a session that crashes or is
 	// killed before Close still leaves a trace of when it started and with
 	// what agent. Close overwrites it with the final summary.
-	if err := writeJSONFile(filepath.Join(r.dir, "meta.json"), r.meta(nil)); err != nil {
-		warnf("record: failed writing initial meta.json: %v", err)
+	if err := writeJSONFile(filepath.Join(r.dir, ledger.SummaryFile), r.meta(nil)); err != nil {
+		warnf("record: failed writing initial %s: %v", ledger.SummaryFile, err)
 	}
 
 	return r, nil
@@ -203,7 +213,7 @@ func (r *Recorder) Dir() string { return r.dir }
 //
 // It exists so a caller can tell the difference between a session that
 // recorded a conversation and one that recorded nothing, which look
-// identical from the outside: both leave a directory, a meta.json, and a
+// identical from the outside: both leave a directory, a summary, and a
 // zero exit status. Zero means no traffic ever reached omni.
 func (r *Recorder) Exchanges() int {
 	r.mu.Lock()
@@ -212,7 +222,7 @@ func (r *Recorder) Exchanges() int {
 }
 
 // SetAgentVersion records the agent's version string, once known, for the
-// final meta.json written by Close. Safe to call at any point before Close.
+// final summary written by Close. Safe to call at any point before Close.
 func (r *Recorder) SetAgentVersion(v string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -231,12 +241,17 @@ type Exchange struct {
 	// wait for the background goroutine: it's far too big to do on the way out.
 	provider string
 	request  []byte
+
+	// call is this exchange's model_call item, as far as it is known.
+	call event.ModelCall
 }
 
-// Begin starts recording one request/response exchange: it writes the
-// verbatim request body to its own file and appends a "request" line to the
-// session's exchanges.jsonl carrying the redacted headers. It returns an
-// Exchange used to record the eventual response.
+// Begin starts recording one request/response exchange: it stores the request
+// body as a delta and appends a "request" line to the session's exchanges.jsonl
+// carrying the redacted headers. It returns an Exchange used to record the
+// eventual response. A model call also goes to the session log, by way of a
+// background goroutine: the log can wait on a disk, and this runs before the
+// request is forwarded.
 //
 // Begin is fail-open (internal-docs/05 §5): if writing fails, it logs to
 // stderr and returns an Exchange that safely no-ops for the rest of its
@@ -257,20 +272,34 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 		ex.request = body
 	}
 
-	bodyFile := exchangeFile(n, "request.json")
-	if err := os.WriteFile(filepath.Join(r.dir, bodyFile), body, 0o600); err != nil {
-		warnf("record: exchange %03d: failed writing request body: %v", n, err)
+	chain := otherChain
+	if ex.provider != "" {
+		ex.call.ThreadID, ex.call.ThreadKind = classify(ex.provider, header, body)
+		chain = chainFor(ex.call)
+	}
+
+	var ref event.BlobRef
+	if len(body) > 0 {
+		var err error
+		if ref, err = r.requests.PutRequest(chain, body); err != nil {
+			warnf("record: exchange %03d: failed writing request body: %v", n, err)
+		}
 	}
 
 	r.appendEvent(exchangeEvent{
-		Seq:      n,
-		Type:     "request",
-		Time:     start,
-		Method:   method,
-		URL:      url,
-		Header:   r.redactHeader(header),
-		BodyFile: bodyFile,
+		Seq:     n,
+		Type:    "request",
+		Time:    start,
+		Method:  method,
+		URL:     url,
+		Header:  r.redactHeader(header),
+		BodyRef: ref,
 	})
+
+	if ex.provider != "" {
+		ex.call.BodyRef = ref
+		r.logCall(n, ex.call, body)
+	}
 
 	return ex
 }
@@ -337,17 +366,25 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		parse = func(body io.Reader) ledger.Response { return ledger.Parse(body, e.provider, status) }
 	}
 
+	item := e.call
+	item.Status = status
+	if f != nil {
+		item.ResponseRef = event.BlobRef(bodyFile)
+	}
+
 	r.wg.Add(1)
 	return newAsyncSink(f, parse, func(res sinkResult) {
 		defer r.wg.Done()
 		if parse != nil {
-			r.finishCall(call, res)
+			row := r.finishCall(call, res)
+			r.logFinished(e.n, item, row, res)
 		}
 	}, r.now, e.n)
 }
 
-// finishCall records the usage of a model call whose response has ended.
-func (r *Recorder) finishCall(call ledger.Call, res sinkResult) {
+// finishCall records the usage of a model call whose response has ended, and
+// returns its row.
+func (r *Recorder) finishCall(call ledger.Call, res sinkResult) ledger.Row {
 	r.addUsage(res.parsed.Tokens)
 
 	latency := res.ended.Sub(call.Start)
@@ -356,6 +393,19 @@ func (r *Recorder) finishCall(call ledger.Call, res sinkResult) {
 		row.Flags = append(row.Flags, ledger.FlagDroppedFrames)
 	}
 	r.appendRow(row)
+	return row
+}
+
+// logFinished updates a model call's item now its response has ended. Bytes the
+// disk refused were still parsed, so the row can be right while the body on disk
+// is short. The item is about the body, so it is flagged either way.
+func (r *Recorder) logFinished(n int, item event.ModelCall, row ledger.Row, res sinkResult) {
+	item.Model = row.Model
+	item.Flags = row.Flags
+	if res.unwritten && !res.dropped {
+		item.Flags = append(item.Flags[:len(item.Flags):len(item.Flags)], ledger.FlagDroppedFrames)
+	}
+	r.logCall(n, item, nil)
 }
 
 func (r *Recorder) addUsage(t ledger.Tokens) {
@@ -447,6 +497,8 @@ func (r *Recorder) Close() error {
 	r.mu.Unlock()
 
 	r.logMu.Lock()
+	calls := r.calls
+	r.calls = nil // later logCall calls become no-ops, like appendEvent's.
 	if r.log != nil {
 		if cerr := r.log.Close(); cerr != nil {
 			warnf("record: closing %s: %v", exchangeLogName, cerr)
@@ -461,7 +513,12 @@ func (r *Recorder) Close() error {
 	}
 	r.logMu.Unlock()
 
-	return writeJSONFile(filepath.Join(r.dir, "meta.json"), m)
+	calls.close()
+	if cerr := r.requests.Close(); cerr != nil {
+		warnf("record: closing request store: %v", cerr)
+	}
+
+	return writeJSONFile(filepath.Join(r.dir, ledger.SummaryFile), m)
 }
 
 // meta must be called with r.mu held, except from New (before any other
@@ -516,8 +573,8 @@ type summary struct {
 //
 //	jq 'select(.type == "response" and .status != 200)' exchanges.jsonl
 //
-// Body bytes are deliberately absent — BodyFile names the sibling file
-// holding them verbatim. See the package doc's third invariant.
+// Body bytes are deliberately absent — BodyFile and BodyRef say where they
+// are. See the package doc's third invariant.
 type exchangeEvent struct {
 	Seq  int       `json:"seq"`
 	Type string    `json:"type"` // "request" or "response"
@@ -532,8 +589,11 @@ type exchangeEvent struct {
 	Status int   `json:"status,omitempty"`
 	TTFBMs int64 `json:"ttfb_ms,omitempty"`
 
-	Header   map[string][]string `json:"header"`
-	BodyFile string              `json:"body_file"`
+	Header map[string][]string `json:"header"`
+	// BodyFile names a response's file, and BodyRef a request's record. A request
+	// with no body has neither.
+	BodyFile string        `json:"body_file,omitempty"`
+	BodyRef  event.BlobRef `json:"body_ref,omitempty"`
 }
 
 func writeJSONFile(path string, v any) error {

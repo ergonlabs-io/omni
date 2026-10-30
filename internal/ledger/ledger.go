@@ -23,6 +23,11 @@ import (
 // calls finished.
 const RowsFile = "usage.jsonl"
 
+// SummaryFile is the name of the recording's own summary: agent, versions,
+// timings and token totals. Recordings older than the session log kept it in
+// meta.json, which now belongs to the log.
+const SummaryFile = "recording.json"
+
 // maxModelScan is how far into a request body the model is looked for.
 const maxModelScan = 64 << 10
 
@@ -118,7 +123,7 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 		Time:           c.Start,
 		Provider:       c.Provider,
 		Model:          resp.Model,
-		RequestedModel: requestedModel(c.Request),
+		RequestedModel: RequestedModel(c.Request),
 		Status:         c.Status,
 		Stream:         resp.Stream,
 		Tokens:         resp.Tokens,
@@ -137,10 +142,10 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 	return row
 }
 
-// requestedModel reads the top-level model out of a request body, or "" if it
+// RequestedModel reads the top-level model out of a request body, or "" if it
 // has no readable one. Agents send the key near the start, and their bodies are
 // too large to walk for one field, so only the first maxModelScan bytes are read.
-func requestedModel(body []byte) string {
+func RequestedModel(body []byte) string {
 	dec := json.NewDecoder(bytes.NewReader(body[:min(len(body), maxModelScan)]))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return ""

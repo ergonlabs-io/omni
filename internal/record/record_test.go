@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 func newTestRecorder(t *testing.T, opts ...Option) *Recorder {
@@ -124,13 +125,13 @@ func TestExchangeFileNaming(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// Two files per exchange (verbatim bodies only), plus the three
-	// session-level files. Header metadata lives in exchanges.jsonl, not in
-	// a NNN.*.headers.json pair.
+	// One response file per exchange, plus the session-level files. Requests
+	// are in requests/, and header metadata lives in exchanges.jsonl, not in a
+	// NNN.*.headers.json pair.
 	wantFiles := []string{
-		"001.request.json", "001.response.json",
-		"002.request.json", "002.response.sse",
-		exchangeLogName, ledger.RowsFile, "meta.json",
+		"001.response.json", "002.response.sse",
+		exchangeLogName, ledger.RowsFile, ledger.SummaryFile,
+		"meta.json", "lease", "log", "requests",
 	}
 	for _, f := range wantFiles {
 		if _, err := os.Stat(filepath.Join(r.Dir(), f)); err != nil {
@@ -177,11 +178,12 @@ func TestExchangeIndex(t *testing.T) {
 		typ      string
 		bodyFile string
 	}{
-		{1, "request", "001.request.json"},
+		{1, "request", ""},
 		{1, "response", "001.response.sse"},
-		{2, "request", "002.request.json"},
+		{2, "request", ""},
 		{2, "response", "002.response.json"},
 	}
+	requests := sessionlog.NewRequestReader(r.Dir())
 	for i, w := range want {
 		got := events[i]
 		if got.Seq != w.seq || got.Type != w.typ {
@@ -190,7 +192,11 @@ func TestExchangeIndex(t *testing.T) {
 		if got.BodyFile != w.bodyFile {
 			t.Errorf("line %d: body_file = %q, want %q", i+1, got.BodyFile, w.bodyFile)
 		}
-		if _, err := os.Stat(filepath.Join(r.Dir(), got.BodyFile)); err != nil {
+		if w.typ == "request" {
+			if _, err := requests.Get(got.BodyRef); err != nil {
+				t.Errorf("line %d: body_ref %q does not resolve: %v", i+1, got.BodyRef, err)
+			}
+		} else if _, err := os.Stat(filepath.Join(r.Dir(), got.BodyFile)); err != nil {
 			t.Errorf("line %d: body_file %q does not exist: %v", i+1, got.BodyFile, err)
 		}
 		if got.Time.IsZero() {
@@ -285,9 +291,9 @@ func TestRequestBodyWrittenVerbatim(t *testing.T) {
 	r.Begin("POST", "/v1/messages", http.Header{}, body)
 	r.Close()
 
-	got, err := os.ReadFile(filepath.Join(r.Dir(), "001.request.json"))
+	got, err := sessionlog.NewRequestReader(r.Dir()).Get(eventFor(t, r.Dir(), "request", 1).BodyRef)
 	if err != nil {
-		t.Fatalf("reading request file: %v", err)
+		t.Fatalf("reading request body: %v", err)
 	}
 	if string(got) != string(body) {
 		t.Errorf("request body not verbatim:\n got: %s\nwant: %s", got, body)
@@ -358,11 +364,17 @@ func TestCorpusHasNoCredentials(t *testing.T) {
 
 	credentialShapes := []string{apiKey, bearerToken, "Bearer " + bearerToken}
 
-	for _, e := range entries {
-		path := filepath.Join(r.Dir(), e.Name())
+	// Walked, not listed: the session log and request deltas are in subdirectories.
+	if len(entries) == 0 {
+		t.Fatal("session directory is empty")
+	}
+	err = filepath.WalkDir(r.Dir(), func(path string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("reading %s: %v", e.Name(), err)
+			return err
 		}
 		content := string(data)
 		for _, secret := range credentialShapes {
@@ -370,6 +382,10 @@ func TestCorpusHasNoCredentials(t *testing.T) {
 				t.Errorf("file %s contains unredacted credential material: %q", e.Name(), secret)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walking session: %v", err)
 	}
 
 	// The header *keys* must still be visible (shape of auth used is
@@ -450,13 +466,13 @@ func TestCacheReadTokensSurfacedInSummary(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(r.Dir(), "meta.json"))
+	data, err := os.ReadFile(filepath.Join(r.Dir(), ledger.SummaryFile))
 	if err != nil {
-		t.Fatalf("reading meta.json: %v", err)
+		t.Fatalf("reading summary: %v", err)
 	}
 	var meta sessionMeta
 	if err := json.Unmarshal(data, &meta); err != nil {
-		t.Fatalf("unmarshaling meta.json: %v", err)
+		t.Fatalf("unmarshaling summary: %v", err)
 	}
 
 	if meta.Exchanges != 2 {
@@ -535,12 +551,12 @@ func TestSetAgentVersion(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(r.Dir(), "meta.json"))
+	data, err := os.ReadFile(filepath.Join(r.Dir(), ledger.SummaryFile))
 	if err != nil {
-		t.Fatalf("reading meta.json: %v", err)
+		t.Fatalf("reading summary: %v", err)
 	}
 	if !strings.Contains(string(data), "claude-code/1.2.3") {
-		t.Errorf("agent version not present in meta.json: %s", data)
+		t.Errorf("agent version not present in summary: %s", data)
 	}
 }
 
@@ -741,7 +757,7 @@ func TestSummaryCountsGzippedAndOpenAIStreams(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(r.Dir(), "meta.json"))
+	data, err := os.ReadFile(filepath.Join(r.Dir(), ledger.SummaryFile))
 	if err != nil {
 		t.Fatal(err)
 	}

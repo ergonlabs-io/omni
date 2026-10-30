@@ -206,7 +206,7 @@ backend echoes the key back in its error, omni redacts it before printing.
 
 ## Watching the cost
 
-Every recorded session's `meta.json` totals four token counters, and
+Every recorded session's `recording.json` totals four token counters, and
 `cache_read_input_tokens_total` is the one that answers "is this costing me
 money I did not expect?" You need a recording to read them, so run the
 comparison with `omni --record <agent>` at both ends of it.

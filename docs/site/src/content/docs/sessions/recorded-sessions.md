@@ -1,6 +1,6 @@
 ---
 title: Recorded sessions
-summary: The on-disk format of a recorded session, what meta.json summarizes,
+summary: The on-disk format of a recorded session, what recording.json summarizes,
   and how recording stays out of the way of the traffic it captures.
 last_updated: 2026-08-31
 related:
@@ -33,19 +33,21 @@ for when it started and which agent ran:
 
 ```
 ~/.omni/sessions/2026-08-31T09-14-02-claude/
-├── meta.json
+├── recording.json
 ├── exchanges.jsonl
 ├── usage.jsonl
-├── 001.request.json
 ├── 001.response.sse
-├── 002.request.json
-└── ...
+├── 002.response.sse
+├── ...
+├── requests/main.delta
+├── log/
+└── meta.json
 ```
 
 Two sessions started in the same second get a numeric suffix rather than
 sharing a directory.
 
-## Bodies are files; everything else is one index
+## Bodies stay verbatim; everything else is one index
 
 Exchanges are numbered in the order the proxy saw them.
 
@@ -53,14 +55,20 @@ Exchanges are numbered in the order the proxy saw them.
 |---|---|
 | `exchanges.jsonl` | One JSON object per line: headers, status, timing, for every exchange. |
 | `usage.jsonl` | One JSON object per line: token counts, model and latency, for every model call. |
-| `NNN.request.json` | The request body, byte for byte. |
 | `NNN.response.sse` or `.json` | The response body. `.sse` when the response was a stream, `.json` otherwise. |
+| `requests/<thread>.delta` | The request bodies of one thread, as deltas. |
+| `log/`, `meta.json` | The session log, with one `model_call` item per call that refers to these bodies. |
 
-Bodies are stored verbatim, not reformatted, and always in their own files.
-What is on disk is what crossed the wire, which is the only version worth
-keeping — a prettified copy answers a different question than the one you
-will be asking, and a body escaped into a JSON string is one neither `jq`,
-`git diff`, nor you can read.
+Bodies are stored verbatim, not reformatted. What is on disk is what crossed
+the wire, which is the only version worth keeping — a prettified copy answers a
+different question than the one you will be asking, and a body escaped into a
+JSON string is one neither `jq`, `git diff`, nor you can read.
+
+Every request repeats the whole conversation, so storing each one whole would
+make a session's size grow with the square of its length. Each request is
+instead stored as the bytes that differ from an earlier request in the same
+thread, and omni rebuilds it byte for byte. Requests that aren't part of a
+conversation go in `side.delta` and `other.delta`.
 
 The extension is chosen from the response's `Content-Type`, so streaming and
 non-streaming responses are distinguishable without opening them.
@@ -72,12 +80,13 @@ appended as soon as its headers are known, so a session killed mid-stream
 still leaves an accurate index of everything that completed.
 
 ```json
-{"seq":1,"type":"request","time":"2026-08-31T09:14:02.118Z","method":"POST","url":"/v1/messages","header":{"X-Api-Key":["[REDACTED]"]},"body_file":"001.request.json"}
+{"seq":1,"type":"request","time":"2026-08-31T09:14:02.118Z","method":"POST","url":"/v1/messages","header":{"X-Api-Key":["[REDACTED]"]},"body_ref":"requests/main.delta#1"}
 {"seq":1,"type":"response","time":"2026-08-31T09:14:03.402Z","status":200,"ttfb_ms":1284,"header":{"Content-Type":["text/event-stream"]},"body_file":"001.response.sse"}
 ```
 
-`body_file` names the sibling file holding the bytes, so the index stays
-valid after the directory is moved or committed to a corpus. `ttfb_ms` is
+`body_file` names the sibling file holding a response, and `body_ref` the
+record holding a request. Both are relative, so the index stays valid after
+the directory is moved or committed to a corpus. `ttfb_ms` is
 measured from the request line, so for a streamed response it is
 time-to-first-byte rather than total duration.
 
@@ -92,7 +101,7 @@ jq 'select(.type == "response" and .status != 200)' exchanges.jsonl
 jq -r 'select(.type == "response") | "\(.ttfb_ms)ms \(.seq)"' exchanges.jsonl | sort -rn | head
 ```
 
-## meta.json
+## recording.json
 
 ```json
 {
@@ -116,9 +125,12 @@ session's provenance travels with it — you never have to remember which
 setting was in effect when it was made. An `agent_version` field is reserved
 for the agent's own version string and is omitted until omni learns it.
 
-An initial `meta.json` is written when the session starts and finalized on
-exit, so a session that ends in a crash still leaves a readable, if
+An initial `recording.json` is written when the session starts and finalized
+on exit, so a session that ends in a crash still leaves a readable, if
 incomplete, record.
+
+Recordings made by older versions keep this summary in `meta.json` and each
+request in an `NNN.request.json` file. omni still reads them.
 
 ### The numbers that matter
 

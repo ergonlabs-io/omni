@@ -231,6 +231,11 @@ type Result struct {
 // which tool call spawned a thread only after the thread has started, so Link
 // starts partial or absent and is filled in by a later entry with the same
 // Item.ID: the same latest-wins update that moves a tool call along.
+//
+// A wrapped session writes one entry when the request goes out and another with
+// the same Item.ID when the response ends, so a call a kill cut short still
+// shows. ResponseRef, Status and Flags arrive with the second. Refs to a wrapped
+// session's bodies are paths relative to the session directory.
 type ModelCall struct {
 	Model      string      `json:"model"`
 	PrefixHash string      `json:"prefixHash,omitempty"`
@@ -238,6 +243,12 @@ type ModelCall struct {
 	ThreadKind ThreadKind  `json:"threadKind"`
 	BodyRef    BlobRef     `json:"bodyRef"`
 	Link       *ThreadLink `json:"link,omitempty"`
+
+	ResponseRef BlobRef `json:"responseRef,omitempty"`
+	Status      int     `json:"status,omitempty"`
+	// Flags say why the call's record can't be taken at face value. They are the
+	// ledger's: "dropped_frames" means response bytes were lost.
+	Flags []string `json:"flags,omitempty"`
 }
 
 // ThreadLink ties a child thread to the thread and tool call that spawned it.

@@ -10,7 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
-// usageTotals holds the session-wide token counts for meta.json.
+// usageTotals holds the session-wide token counts for the session summary.
 // cache_read_input_tokens is the field internal-docs/05-constraints.md §1
 // calls "our canary that omni is not silently costing the user money."
 type usageTotals struct {
@@ -23,8 +23,11 @@ type usageTotals struct {
 // sinkResult is what an asyncSink knows once its response has been processed.
 type sinkResult struct {
 	parsed  ledger.Response
-	dropped bool      // bytes were lost, so parsed may be wrong
-	ended   time.Time // when the caller finished copying the response
+	dropped bool // bytes were lost, so parsed may be wrong
+	// unwritten means the disk refused bytes after they reached the parser, so
+	// parsed is right but the body on disk is short.
+	unwritten bool
+	ended     time.Time // when the caller finished copying the response
 }
 
 // asyncSink is an io.WriteCloser that records response bytes to disk on a
@@ -132,7 +135,7 @@ func (s *asyncSink) run(f *os.File, parse func(io.Reader) ledger.Response, onDon
 	}
 	close(s.done)
 
-	res := sinkResult{dropped: s.dropped.Load(), ended: s.ended}
+	res := sinkResult{dropped: s.dropped.Load(), unwritten: writeErrored, ended: s.ended}
 	if parse != nil {
 		res.parsed = <-parsed
 	}

@@ -25,7 +25,9 @@ type (
 	TaskID     string
 )
 
-// BlobRef names stored content by digest, e.g. "sha256:ab12…".
+// BlobRef names stored content: by digest, e.g. "sha256:ab12…", or by its place
+// in a session, e.g. "requests/main.delta#12". Refs are opaque to everything but
+// the store that issued them.
 type BlobRef string
 
 // Entry is the envelope around every durable record. Seq is the only cursor:

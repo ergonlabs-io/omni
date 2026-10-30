@@ -144,6 +144,48 @@ func TestRecorderWritesGoldenRows(t *testing.T) {
 	}
 }
 
+// TestFromRecordingReadsDeltas rebuilds rows from a recording in today's format,
+// where requests are deltas: a rebuilt row must still find the requested model.
+func TestFromRecordingReadsDeltas(t *testing.T) {
+	rec, err := record.New(t.TempDir(), "claude", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for turn := range 3 {
+		body := fmt.Appendf(nil, `{"model":"claude-opus-4-6","messages":["%s"],"tools":[{}],"max_tokens":64000,"stream":true}`,
+			strings.Repeat("x", 1000+turn))
+		ex := rec.Begin("POST", "/v1/messages", http.Header{}, body)
+		w := ex.ResponseWriter(200, http.Header{"Content-Type": {"application/json"}})
+		fmt.Fprint(w, `{"model":"claude-opus-4-6","usage":{"input_tokens":1,"output_tokens":2}}`)
+		w.Close()
+	}
+	if err := rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := ledger.FromRecording(rec.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("got %d rows", len(rows))
+	}
+	for _, row := range rows {
+		if row.RequestedModel != "claude-opus-4-6" || row.Agent != "claude" {
+			t.Errorf("seq %d: requested %q, agent %q", row.Seq, row.RequestedModel, row.Agent)
+		}
+	}
+	live, err := os.ReadFile(filepath.Join(rec.Dir(), ledger.RowsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodeRows(t, live)
+	slices.SortFunc(got, func(a, b ledger.Row) int { return a.Seq - b.Seq })
+	if g, w := comparable(got), comparable(rows); g != w {
+		t.Errorf("rebuilt rows differ from live ones\n got:\n%s\nwant:\n%s", w, g)
+	}
+}
+
 // replay plays a recording into rec and returns the exchanges it answered. An
 // exchange whose response is missing can't happen live, so it's skipped.
 func replay(t *testing.T, dir string, rec *record.Recorder) map[int]bool {
