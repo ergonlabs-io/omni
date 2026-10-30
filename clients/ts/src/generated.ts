@@ -36,6 +36,7 @@ Input?: Input
 InterruptParams?: InterruptParams
 KillWriterParams?: KillWriterParams
 KillWriterResult?: KillWriterResult
+LastTurn?: LastTurn
 ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
 ListProjectsParams?: ListProjectsParams
@@ -82,6 +83,7 @@ Task?: Task
 TaskRef?: TaskRef
 TaskResult?: TaskResult
 ThreadLink?: ThreadLink
+Title?: Title
 Todo?: Todo
 TodoStep?: TodoStep
 ToolCall?: ToolCall
@@ -279,7 +281,9 @@ folderEnforcement: string
 folders: (Folder[] | null)
 id: string
 kind: string
+lastActivityAtMs: number
 lastSeq: number
+lastTurn?: (LastTurn | null)
 model?: (string | null)
 name?: (string | null)
 parent: (ParentRef | null)
@@ -287,6 +291,11 @@ projectId?: (string | null)
 state: string
 stuckWriter?: (StuckWriter | null)
 tainted: boolean
+title: Title
+}
+export interface LastTurn {
+atMs: number
+outcome: string
 }
 export interface ParentRef {
 session: string
@@ -294,6 +303,10 @@ toolCallId: string
 }
 export interface StuckWriter {
 pid: number
+}
+export interface Title {
+source: string
+text: string
 }
 export interface GapParams {
 lastSeq: number

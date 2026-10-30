@@ -52,6 +52,18 @@ func Clean(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// Excerpt makes text fit a one-line label: cleaned, with every run of whitespace
+// down to one space, and cut to at most limit characters, the last of them an
+// ellipsis if anything was cut.
+func Excerpt(text string, limit int) string {
+	line := strings.Join(strings.Fields(Clean(text)), " ")
+	if utf8.RuneCountInString(line) <= limit {
+		return line
+	}
+	kept := []rune(line)[:max(limit-1, 0)]
+	return strings.TrimRight(string(kept), " ") + "…"
+}
+
 func partsText(parts []Part) string {
 	lines := make([]string, 0, len(parts))
 	for _, p := range parts {

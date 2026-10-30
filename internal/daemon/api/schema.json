@@ -1412,6 +1412,21 @@
       ],
       "type": "object"
     },
+    "LastTurn": {
+      "properties": {
+        "atMs": {
+          "type": "integer"
+        },
+        "outcome": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "atMs"
+      ],
+      "type": "object"
+    },
     "ListApprovalsParams": {
       "properties": {
         "sessionId": {
@@ -2313,9 +2328,22 @@
         "kind": {
           "type": "string"
         },
+        "lastActivityAtMs": {
+          "type": "integer"
+        },
         "lastSeq": {
           "minimum": 0,
           "type": "integer"
+        },
+        "lastTurn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastTurn"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "model": {
           "anyOf": [
@@ -2372,6 +2400,9 @@
         },
         "tainted": {
           "type": "boolean"
+        },
+        "title": {
+          "$ref": "#/$defs/Title"
         }
       },
       "required": [
@@ -2383,7 +2414,9 @@
         "parent",
         "tainted",
         "createdAtMs",
-        "lastSeq"
+        "lastSeq",
+        "title",
+        "lastActivityAtMs"
       ],
       "type": "object"
     },
@@ -2842,6 +2875,21 @@
         "childThread",
         "linkMethod",
         "confidence"
+      ],
+      "type": "object"
+    },
+    "Title": {
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "source"
       ],
       "type": "object"
     },

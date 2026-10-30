@@ -163,10 +163,47 @@ type Session struct {
 	Tainted           bool              `json:"tainted"`
 	CreatedAtMs       int64             `json:"createdAtMs"`
 	LastSeq           uint64            `json:"lastSeq"`
+	// Title is what to call the session in a list. See Title.
+	Title Title `json:"title"`
+	// LastActivityAtMs is when the session's log last grew, or when the session was
+	// created if nothing has been written to it.
+	LastActivityAtMs int64 `json:"lastActivityAtMs"`
+	// LastTurn is how the latest finished turn ended. It is absent until one has.
+	LastTurn *LastTurn `json:"lastTurn,omitempty"`
 	// StuckWriter is set while the process writing this session has stopped
 	// answering. It is what session.killWriter needs.
 	StuckWriter *StuckWriter `json:"stuckWriter,omitempty"`
 }
+
+// Title is a session's label. Source says where Text came from, which is what lets
+// a client treat the two differently: a name was given to the session on purpose,
+// but a prompt is text a person or an agent typed, and a client shows it as
+// that, never as something the daemon is saying. With TitleNone, Text is empty.
+type Title struct {
+	Text   string `json:"text"`
+	Source string `json:"source"`
+}
+
+// Where a title came from. The set is open.
+const (
+	TitleName   = "name"   // the session's name
+	TitlePrompt = "prompt" // an excerpt of the first human prompt: not a daemon fact
+	TitleNone   = "none"   // no name and no prompt yet, so Text is empty
+)
+
+// LastTurn is how a turn ended and when.
+type LastTurn struct {
+	Outcome string `json:"outcome"`
+	AtMs    int64  `json:"atMs"`
+}
+
+// How a turn can end. The set is open.
+const (
+	TurnCompleted   = "completed"
+	TurnInterrupted = "interrupted" // someone asked it to stop
+	TurnFailed      = "failed"
+	TurnStopped     = "stopped" // it ended short with no error: the response was cut off, or the session died
+)
 
 // StuckWriter is a writer that is alive and not answering. PID is zero if the
 // process didn't say who it is.

@@ -3,6 +3,7 @@ package api
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -40,7 +41,16 @@ type fold struct {
 	children []childRef
 	grants   []event.Entry
 	context  *int64 // the latest usage's context size, if any said
+
+	activityMs int64     // the latest entry's time
+	prompt     string    // an excerpt of the first human prompt
+	lastTurn   *LastTurn // how the latest turn to finish ended
+	turnOpen   bool      // the log is inside a turn, whatever is or isn't running it
+	cutShort   bool      // this turn's response stopped before it was finished
 }
+
+// titleLength is how long a title taken from a prompt can be, in characters.
+const titleLength = 80
 
 func foldOf(entries []event.Entry) *fold {
 	f := &fold{decided: map[event.ApprovalID]event.ApprovalDecision{}}
@@ -52,7 +62,12 @@ func foldOf(entries []event.Entry) *fold {
 
 func (f *fold) apply(e event.Entry) {
 	f.lastSeq = e.Seq
+	f.activityMs = max(f.activityMs, e.EmittedAtMs)
 	switch b := e.Item.Body.(type) {
+	case event.UserMessage:
+		if f.prompt == "" && b.Source == event.SourceHuman {
+			f.prompt = promptExcerpt(b.Content)
+		}
 	case event.ApprovalRequest:
 		if _, done := f.decided[b.ApprovalID]; done {
 			return
@@ -100,12 +115,44 @@ func (f *fold) apply(e event.Entry) {
 			// waiting for an answer to a question asked in another session.
 			f.ended = false
 			f.pending = nil
+			f.turnOpen = false
+		case loop.NoticeStopped:
+			f.cutShort = true
 		case loop.NoticeTurnStarted:
-			f.running = true
+			f.running, f.turnOpen, f.cutShort = true, true, false
 		case loop.NoticeTurnCompleted, loop.NoticeTurnInterrupted, loop.NoticeTurnFailed:
-			f.running = false
+			f.lastTurn = &LastTurn{Outcome: f.outcome(b), AtMs: e.EmittedAtMs}
+			f.running, f.turnOpen = false, false
 		}
 	}
+}
+
+// outcome reads the notice that ended a turn. A log says less than a client needs
+// here: a response cut off by its provider still ends in turn_completed, after
+// a notice of its own, and a turn found open by recovery ends in a turn_failed that
+// is only a warning, because nothing went wrong in it.
+func (f *fold) outcome(end event.Notice) string {
+	switch {
+	case end.Code == loop.NoticeTurnInterrupted:
+		return TurnInterrupted
+	case end.Code == loop.NoticeTurnCompleted && f.cutShort:
+		return TurnStopped
+	case end.Code == loop.NoticeTurnCompleted:
+		return TurnCompleted
+	case end.Level == "warn":
+		return TurnStopped
+	}
+	return TurnFailed
+}
+
+func promptExcerpt(parts []event.Part) string {
+	var text []string
+	for _, p := range parts {
+		if p.Type == event.PartText {
+			text = append(text, p.Text)
+		}
+	}
+	return event.Excerpt(strings.Join(text, " "), titleLength)
 }
 
 // view is a copy of a fold that outlives the writer's lock.
@@ -154,7 +201,32 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		Tainted:           f.tainted,
 		CreatedAtMs:       meta.CreatedAtMs,
 		LastSeq:           f.lastSeq,
+
+		Title:            f.title(meta),
+		LastActivityAtMs: max(meta.CreatedAtMs, f.activityMs),
+		LastTurn:         f.finishedTurn(meta, live),
 	}
+}
+
+func (f *fold) title(meta event.SessionMeta) Title {
+	switch {
+	case meta.Name != "":
+		return Title{Text: meta.Name, Source: TitleName}
+	case f.prompt != "":
+		return Title{Text: f.prompt, Source: TitlePrompt}
+	}
+	return Title{Source: TitleNone}
+}
+
+// finishedTurn is lastTurn, allowing for a native session whose log stops inside a
+// turn that nothing is running. Whatever was running it died, and no notice will
+// say so until something next runs the session, which may be never. A session
+// someone else runs may just not be open here, so that says nothing.
+func (f *fold) finishedTurn(meta event.SessionMeta, live bool) *LastTurn {
+	if f.turnOpen && meta.Kind == nativeKind && !(f.running && live) {
+		return &LastTurn{Outcome: TurnStopped, AtMs: f.activityMs}
+	}
+	return f.lastTurn
 }
 
 // folderEnforcement says how far a session's folder list can be trusted. A

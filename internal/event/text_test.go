@@ -112,6 +112,27 @@ func TestTextOfEmptyBodies(t *testing.T) {
 
 // Everything in a log can come from a model, a tool or a peer. None of it may
 // reach a terminal as anything but text.
+func TestExcerpt(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"", 10, ""},
+		{"short", 10, "short"},
+		{"exactly 10", 10, "exactly 10"},
+		{"one more 11", 10, "one more…"},
+		{"two\n  lines\t", 10, "two lines"},
+		{"\x1b[2J‮", 10, "[2J"},
+		{"日本語のテキストです", 5, "日本語の…"},
+		{"anything", 0, "…"},
+	} {
+		if got := Excerpt(tc.in, tc.limit); got != tc.want {
+			t.Errorf("Excerpt(%q, %d) = %q, want %q", tc.in, tc.limit, got, tc.want)
+		}
+	}
+}
+
 func TestTextCannotDriveTheTerminal(t *testing.T) {
 	const hostile = "a\x1b[2J\x1b]52;c;aGk=\x07b\u009b31mc\rd\x00e\x7ff\u202eg\u2066h\u2028i\xff\x9b"
 	const shown = "a[2J]52;c;aGk=b31mcdefghi\uFFFD"
