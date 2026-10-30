@@ -80,11 +80,14 @@ func newStore(t *testing.T, tweak ...func(*options)) (*fileStore, *syncRecorder)
 
 func create(t *testing.T, s *fileStore, id event.SessionID) Log {
 	t.Helper()
-	l, _, err := s.Create(ctx, event.SessionMeta{ID: id, Kind: "native"})
+	l, lease, err := s.Create(ctx, event.SessionMeta{ID: id, Kind: "native"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() {
+		l.Close()
+		lease.Release()
+	})
 	return l
 }
 
@@ -144,12 +147,12 @@ func TestAppendThenRead(t *testing.T) {
 	l := create(t, s, "ses_1")
 
 	item := event.Item{ID: "itm_1", Body: event.Reasoning{Summary: "thinking"}}
-	got, err := l.Append(ctx, 3, item)
+	got, err := l.Append(ctx, 1, item)
 	if err != nil {
 		t.Fatal(err)
 	}
 	item.Version = event.Version
-	want := event.Entry{Seq: 1, SessionID: "ses_1", Epoch: 3, EmittedAtMs: now.UnixMilli(), Item: item}
+	want := event.Entry{Seq: 1, SessionID: "ses_1", Epoch: 1, EmittedAtMs: now.UnixMilli(), Item: item}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Append returned %+v, want %+v", got, want)
 	}

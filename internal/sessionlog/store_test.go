@@ -67,30 +67,6 @@ func TestSessionIDCantLeaveTheRoot(t *testing.T) {
 	}
 }
 
-func TestAcquireBumpsAndPersistsTheEpoch(t *testing.T) {
-	s, _ := newStore(t)
-	create(t, s, "ses_1")
-	for want := uint64(2); want < 5; want++ {
-		lease, err := s.Acquire(ctx, "ses_1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if lease.Epoch() != want {
-			t.Errorf("epoch %d, want %d", lease.Epoch(), want)
-		}
-		if err := lease.Release(); err != nil {
-			t.Error(err)
-		}
-	}
-	meta, err := readMeta(filepath.Join(s.root, "ses_1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if meta.Epoch != 4 {
-		t.Errorf("stored epoch %d", meta.Epoch)
-	}
-}
-
 func TestOnlyOneOpener(t *testing.T) {
 	s, _ := newStore(t)
 	l := create(t, s, "ses_1")

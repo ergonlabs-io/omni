@@ -5,6 +5,7 @@ package sessionlog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -32,11 +33,31 @@ var (
 	// ErrLocked is returned when another Log has the session open. Opening
 	// repairs the tail, so a second opener could cut a live writer's last line.
 	ErrLocked = errors.New("sessionlog: session open elsewhere")
+	// ErrLeaseHeld is returned when another holder has the session's lease.
+	ErrLeaseHeld = errors.New("sessionlog: lease held elsewhere")
+	// ErrStaleEpoch matches every StaleEpochError, for callers that don't need
+	// the numbers.
+	ErrStaleEpoch = errors.New("sessionlog: stale epoch")
 )
+
+// StaleEpochError refuses a write at an epoch that isn't the session's current
+// one. The writer has lost its lease and must stop.
+type StaleEpochError struct {
+	Epoch   uint64 // the epoch offered
+	Current uint64 // the session's epoch
+}
+
+func (e *StaleEpochError) Error() string {
+	return fmt.Sprintf("%v: %d, session is at %d", ErrStaleEpoch, e.Epoch, e.Current)
+}
+
+func (e *StaleEpochError) Is(target error) bool { return target == ErrStaleEpoch }
 
 // Log is one session's entries.
 type Log interface {
-	// Append assigns seq. Durable entries are fsynced before it returns.
+	// Append assigns seq. Durable entries are fsynced before it returns. An epoch
+	// other than the session's current one gets a StaleEpochError and writes
+	// nothing.
 	Append(ctx context.Context, epoch uint64, item event.Item) (event.Entry, error)
 	// Read returns entries with seq >= from, oldest first. A limit of zero or
 	// less means no limit.
@@ -58,18 +79,34 @@ type Subscription interface {
 	Err() error
 }
 
-// Store creates and finds session logs.
+// Store creates and finds session logs. A writer acquires the lease, then opens
+// the log, and on the way out closes the log, then releases the lease. A new
+// holder's Open gets ErrLocked until the previous writer has closed the log.
 type Store interface {
+	// Create makes a session at epoch 1 and returns it with its lease held.
 	Create(ctx context.Context, meta event.SessionMeta) (Log, Lease, error)
 	Open(ctx context.Context, id event.SessionID) (Log, error)
+	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
+	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)
 	List(ctx context.Context, f event.SessionFilter) ([]event.SessionMeta, error)
 }
 
-// Lease is the right to write to a session's log. Epoch fences off any
-// earlier holder.
+// Lease is the right to write to a session's log. At most one exists per
+// session. The kernel holds it, so it ends when its holder exits or is killed,
+// and it has no timer that a slow disk or a sleeping laptop could run out. A
+// holder that is stuck but alive keeps it, because a live process can't be
+// stopped partway through a write by anything short of killing it.
 type Lease interface {
+	// Epoch is what the holder passes to Append. Each lease gets a higher one
+	// than the last, which fences off every earlier holder.
 	Epoch() uint64
+	// Renew reports whether the lease is still current, with a StaleEpochError
+	// if it isn't. It has no expiry to extend. A writer calls it to check it is
+	// still the writer before acting outside the log.
+	Renew() error
+	// Release gives up the lease and retires its epoch, so Append refuses that
+	// epoch from then on. A second Release does nothing.
 	Release() error
 }
 

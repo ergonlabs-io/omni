@@ -53,7 +53,7 @@ type fileLog struct {
 	dir  string
 	id   event.SessionID
 	opts options
-	lock *os.File // flock held for as long as the log is open
+	lock int // flock held for as long as the log is open
 
 	mu       sync.Mutex
 	segments []segment // the last is active
@@ -74,32 +74,36 @@ type fileLog struct {
 // left in the file is fsynced before anything is served, because a process that
 // was killed can leave acknowledged batches only in the page cache.
 func openLog(dir string, id event.SessionID, opts options) (*fileLog, error) {
-	lock, err := lockDir(dir)
+	lock, err := lockFile(filepath.Join(dir, "lock"), ErrLocked)
 	if err != nil {
 		return nil, err
 	}
 	l := &fileLog{dir: dir, id: id, opts: opts, lock: lock, subs: map[*subscription]struct{}{}}
 	if err := l.load(); err != nil {
-		lock.Close()
+		syscall.Close(lock)
 		return nil, err
 	}
 	return l, nil
 }
 
-// lockDir takes the log's flock, which the kernel drops if the process dies.
-func lockDir(dir string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+// lockFile takes an exclusive flock on path, or fails with held if someone else
+// has it. The kernel drops the lock if the process dies. It is a bare descriptor
+// because a dropped os.File closes itself during garbage collection, which
+// would end the lock without anyone asking. Close-on-exec stops a child, such as
+// the agent a launch process starts, from keeping it after the process dies.
+func lockFile(path string, held error) (int, error) {
+	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
-		return nil, err
+		return -1, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		syscall.Close(fd)
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%w: %s", ErrLocked, dir)
+			return -1, fmt.Errorf("%w: %s", held, path)
 		}
-		return nil, err
+		return -1, err
 	}
-	return f, nil
+	return fd, nil
 }
 
 func (l *fileLog) load() error {
@@ -289,8 +293,10 @@ func (l *fileLog) active() *segment {
 	return &l.segments[len(l.segments)-1]
 }
 
-// Append adds item to the log. The epoch is stamped on the entry as given:
-// refusing a stale one is the lease's job.
+// Append adds item to the log. The epoch is checked against the one on disk on
+// every call, because the lease that replaces this writer's can be taken by
+// another process. An Append that passes just as that happens is safe: the new
+// holder can't open the log until this one is closed, so it lands first.
 func (l *fileLog) Append(ctx context.Context, epoch uint64, item event.Item) (event.Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return event.Entry{}, err
@@ -305,6 +311,9 @@ func (l *fileLog) Append(ctx context.Context, epoch uint64, item event.Item) (ev
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.usable(); err != nil {
+		return event.Entry{}, err
+	}
+	if err := checkEpoch(filepath.Dir(l.dir), epoch); err != nil {
 		return event.Entry{}, err
 	}
 
@@ -495,7 +504,7 @@ func (l *fileLog) Close() error {
 	for s := range l.subs {
 		s.end(ErrClosed)
 	}
-	err = errors.Join(err, l.file.Close(), l.index.Close(), l.lock.Close())
+	err = errors.Join(err, l.file.Close(), l.index.Close(), syscall.Close(l.lock))
 	l.mu.Unlock()
 	l.pumps.Wait()
 	return err

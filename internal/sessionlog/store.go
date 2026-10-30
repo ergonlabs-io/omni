@@ -9,12 +9,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const metaFile = "meta.json"
+const (
+	metaFile   = "meta.json"
+	leaseFile  = "lease"
+	firstEpoch = 1
+)
 
 var _ Store = (*fileStore)(nil)
 
@@ -26,7 +30,6 @@ func NewStore(root string) Store {
 type fileStore struct {
 	root string
 	opts options
-	mu   sync.Mutex // serialises meta.json updates
 }
 
 // sessionDir maps an ID to its directory. IDs reach here from clients and
@@ -39,9 +42,9 @@ func (s *fileStore) sessionDir(id event.SessionID) (string, error) {
 	return filepath.Join(s.root, name), nil
 }
 
-// Create makes a session at epoch 1. The epoch in meta is ignored, and a zero
-// CreatedAtMs is set to now. meta.json is written last, so a session a crash
-// left half made never shows up in List.
+// Create makes a session at epoch 1 and holds its lease. The epoch in meta is
+// ignored, and a zero CreatedAtMs is set to now. meta.json is written last, so a
+// session a crash left half made never shows up in List.
 func (s *fileStore) Create(ctx context.Context, meta event.SessionMeta) (Log, Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -63,21 +66,30 @@ func (s *fileStore) Create(ctx context.Context, meta event.SessionMeta) (Log, Le
 		return nil, nil, err
 	}
 
-	meta.Epoch = 1
+	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
+	if err != nil {
+		return nil, nil, err
+	}
+	log, err := s.initSession(dir, meta)
+	if err != nil {
+		syscall.Close(fd)
+		return nil, nil, err
+	}
+	return log, &fileLease{store: s, dir: dir, epoch: firstEpoch, fd: fd}, nil
+}
+
+func (s *fileStore) initSession(dir string, meta event.SessionMeta) (Log, error) {
+	meta.Epoch = firstEpoch
 	if meta.CreatedAtMs == 0 {
 		meta.CreatedAtMs = s.opts.now().UnixMilli()
 	}
 	if err := s.writeMeta(dir, meta); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := syncDir(s.root, s.opts.sync); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	log, err := openLog(filepath.Join(dir, "log"), meta.ID, s.opts)
-	if err != nil {
-		return nil, nil, err
-	}
-	return log, lease{meta.Epoch}, nil
+	return openLog(filepath.Join(dir, "log"), meta.ID, s.opts)
 }
 
 // Open opens a session's log for writing. Only one Log can have a session open
@@ -97,7 +109,8 @@ func (s *fileStore) Open(ctx context.Context, id event.SessionID) (Log, error) {
 	return openLog(filepath.Join(dir, "log"), id, s.opts)
 }
 
-// Acquire takes the next epoch. It doesn't yet exclude another holder.
+// Acquire takes the session's lease at the next epoch. The bump is durable
+// before it returns, so no restart can hand out an epoch twice.
 func (s *fileStore) Acquire(ctx context.Context, id event.SessionID) (Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -106,18 +119,22 @@ func (s *fileStore) Acquire(ctx context.Context, id event.SessionID) (Lease, err
 	if err != nil {
 		return nil, err
 	}
+	// Checked before locking too: taking the lock on a half-made session could
+	// make the Create that is finishing it fail.
+	if _, err := readMeta(dir); err != nil {
+		return nil, err
+	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	meta, err := readMeta(dir)
+	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
 	if err != nil {
 		return nil, err
 	}
-	meta.Epoch++
-	if err := s.writeMeta(dir, meta); err != nil {
+	epoch, err := s.bumpEpoch(dir)
+	if err != nil {
+		syscall.Close(fd)
 		return nil, err
 	}
-	return lease{meta.Epoch}, nil
+	return &fileLease{store: s, dir: dir, epoch: epoch, fd: fd}, nil
 }
 
 // List returns the matching sessions, oldest first.
@@ -177,7 +194,8 @@ func readMeta(dir string) (event.SessionMeta, error) {
 }
 
 // writeMeta replaces meta.json in one step, so a crash leaves the old epoch or
-// the new one and never half of either.
+// the new one and never half of either. Callers hold the session's lease, which
+// is what stops two updates from overwriting each other, across processes too.
 func (s *fileStore) writeMeta(dir string, meta event.SessionMeta) error {
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
@@ -200,12 +218,3 @@ func (s *fileStore) writeMeta(dir string, meta event.SessionMeta) error {
 	}
 	return syncDir(dir, s.opts.sync)
 }
-
-// lease holds an epoch. Releasing one has nothing to give back yet, because
-// Acquire doesn't exclude anyone.
-type lease struct {
-	epoch uint64
-}
-
-func (l lease) Epoch() uint64  { return l.epoch }
-func (l lease) Release() error { return nil }
