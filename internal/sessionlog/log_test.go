@@ -72,6 +72,7 @@ func newStore(t *testing.T, tweak ...func(*options)) (*fileStore, *syncRecorder)
 	opts := defaultOptions()
 	opts.sync = rec.sync
 	opts.flushEvery = time.Hour
+	opts.warn = t.Logf
 	for _, f := range tweak {
 		f(&opts)
 	}

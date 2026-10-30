@@ -770,3 +770,33 @@ func TestSummaryCountsGzippedAndOpenAIStreams(t *testing.T) {
 		t.Errorf("summary = %+v, want %+v", meta.Summary, want)
 	}
 }
+
+// Two subagents whose IDs differ only by case, all the way through the recorder.
+func TestSubagentsDifferingByCaseKeepTheirOwnBodies(t *testing.T) {
+	r, err := New(t.TempDir(), "claude", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := func(id string) http.Header { return http.Header{"X-Claude-Code-Agent-Id": {id}} }
+	bodies := map[int][]byte{
+		1: []byte(`{"model":"m","stream":true,"tools":[{}],"max_tokens":9999,"messages":["FIRST agent"]}`),
+		2: []byte(`{"model":"m","stream":true,"tools":[{}],"max_tokens":9999,"messages":["SECOND agent"]}`),
+		3: []byte(`{"model":"m","stream":true,"tools":[{}],"max_tokens":9999,"messages":["FIRST agent","again"]}`),
+	}
+	const url = "/v1/messages"
+	r.Begin("POST", url, h("a1b2C3"), bodies[1])
+	r.Begin("POST", url, h("A1B2c3"), bodies[2])
+	r.Begin("POST", url, h("a1b2C3"), bodies[3])
+	r.Close()
+
+	reader := sessionlog.NewRequestReader(r.Dir())
+	for seq, want := range bodies {
+		got, err := reader.Get(eventFor(t, r.Dir(), "request", seq).BodyRef)
+		if err != nil {
+			t.Fatalf("exchange %d: %v", seq, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("exchange %d rebuilt to %s", seq, got)
+		}
+	}
+}

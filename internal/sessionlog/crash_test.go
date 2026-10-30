@@ -45,6 +45,23 @@ func appendBytes(t *testing.T, path string, b []byte) {
 	}
 }
 
+// setWatermark replaces a log's watermark, which is how a test says what was
+// fsynced at the moment of the crash it stages.
+func setWatermark(t *testing.T, dir string, w watermark) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, watermarkFile), w.encode(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dropWatermark makes a log look like one from before watermarks.
+func dropWatermark(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(dir, watermarkFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTornTailIsTruncatedOnOpen(t *testing.T) {
 	cases := map[string]func(line []byte) []byte{
 		"half a line":      func(line []byte) []byte { return line[:len(line)/2] },
@@ -57,40 +74,55 @@ func TestTornTailIsTruncatedOnOpen(t *testing.T) {
 		"seq skipped":      func([]byte) []byte { return []byte(`{"seq":9,"item":{"kind":"reasoning"}}` + "\n") },
 	}
 	for name, tear := range cases {
-		t.Run(name, func(t *testing.T) {
-			s, _ := newStore(t)
-			l := create(t, s, crashID)
-			appendN(t, l, 4)
-			l.Close()
-
-			path := segmentPath(logDir(s, crashID), 1)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			offsets := lineOffsets(t, path)
-			if err := os.Truncate(path, int64(offsets[3])); err != nil {
-				t.Fatal(err)
-			}
-			want := offsets[3]
-			appendBytes(t, path, tear(data[offsets[3]:]))
-
-			l = reopen(t, s, crashID)
-			if l.Head() != 3 {
-				t.Fatalf("Head = %d, want 3", l.Head())
-			}
-			if info, _ := os.Stat(path); info.Size() != int64(want) {
-				t.Errorf("file is %d bytes, want %d", info.Size(), want)
-			}
-			// The lost seq goes to the next entry, leaving no gap.
-			appendN(t, l, 2)
-			entries, err := l.Read(ctx, 0, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkSeqs(t, entries, 1, 5)
-		})
+		for _, marked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/watermark=%v", name, marked), func(t *testing.T) {
+				testTornTail(t, tear, marked)
+			})
+		}
 	}
+}
+
+func testTornTail(t *testing.T, tear func([]byte) []byte, marked bool) {
+	s, _ := newStore(t)
+	l := create(t, s, crashID)
+	appendN(t, l, 4)
+	l.Close()
+
+	path := segmentPath(logDir(s, crashID), 1)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offsets := lineOffsets(t, path)
+	if err := os.Truncate(path, int64(offsets[3])); err != nil {
+		t.Fatal(err)
+	}
+	want := offsets[3]
+	if marked {
+		setWatermark(t, logDir(s, crashID), watermark{1, 3, int64(want)})
+	} else {
+		dropWatermark(t, logDir(s, crashID))
+	}
+	torn := tear(data[offsets[3]:])
+	appendBytes(t, path, torn)
+
+	l = reopen(t, s, crashID)
+	if l.Head() != 3 {
+		t.Fatalf("Head = %d, want 3", l.Head())
+	}
+	if info, _ := os.Stat(path); info.Size() != int64(want) {
+		t.Errorf("file is %d bytes, want %d", info.Size(), want)
+	}
+	if side, err := os.ReadFile(tornPath(path)); err != nil || !bytes.HasSuffix(side, torn) {
+		t.Errorf("sidecar = %q, %v, want it to hold %q", side, err, torn)
+	}
+	// The lost seq goes to the next entry, leaving no gap.
+	appendN(t, l, 2)
+	entries, err := l.Read(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSeqs(t, entries, 1, 5)
 }
 
 func TestTornFirstEntry(t *testing.T) {
@@ -124,7 +156,7 @@ func TestTornSegmentJustAfterRotating(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := nums[len(nums)-1]
-	sealed, err := scanSegment(segmentPath(dir, last-1), 0)
+	sealed, err := scanSegment(segmentPath(dir, last-1), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +164,7 @@ func TestTornSegmentJustAfterRotating(t *testing.T) {
 	if err := os.WriteFile(segmentPath(dir, last), []byte(`{"seq":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	setWatermark(t, dir, watermark{last - 1, sealed.last, sealed.good})
 
 	l = reopen(t, s, crashID)
 	if l.Head() != sealed.last {
@@ -177,7 +210,8 @@ func TestDamageBeforeAFsyncedEntryIsNotRepaired(t *testing.T) {
 
 // A power cut can keep later pages and lose earlier ones. If nothing after the
 // hole can have been fsynced, the hole is a torn tail. A final durable line may
-// be one whose fsync was cut short, so it doesn't prove anything either.
+// be one whose fsync was cut short, so it doesn't prove anything either. With no
+// watermark, these lines are all the evidence there is.
 func TestHoleInUnsyncedTail(t *testing.T) {
 	for name, tc := range map[string]struct {
 		after   []event.Item
@@ -202,6 +236,7 @@ func TestHoleInUnsyncedTail(t *testing.T) {
 			}
 			l.Close()
 
+			dropWatermark(t, logDir(s, crashID))
 			path := segmentPath(logDir(s, crashID), 1)
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -247,7 +282,8 @@ func TestMissingSegmentIsCorrupt(t *testing.T) {
 }
 
 // powerCut copies a live session to a new store, keeping only what the last
-// fsync of each segment covered, which is the most a power cut promises.
+// fsync of each segment covered, which is the most a power cut promises. The
+// watermark comes too, since it can land as soon as it's written.
 func powerCut(t *testing.T, s *fileStore, rec *syncRecorder) *fileStore {
 	t.Helper()
 	synced := map[string]int64{}
@@ -265,6 +301,13 @@ func powerCut(t *testing.T, s *fileStore, rec *syncRecorder) *fileStore {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(cut.root, string(crashID), metaFile), meta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mark, err := os.ReadFile(filepath.Join(src, watermarkFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, watermarkFile), mark, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	nums, err := segmentNumbers(src)

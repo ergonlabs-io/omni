@@ -80,7 +80,7 @@ appended as soon as its headers are known, so a session killed mid-stream
 still leaves an accurate index of everything that completed.
 
 ```json
-{"seq":1,"type":"request","time":"2026-08-31T09:14:02.118Z","method":"POST","url":"/v1/messages","header":{"X-Api-Key":["[REDACTED]"]},"body_ref":"requests/main.delta#1"}
+{"seq":1,"type":"request","time":"2026-08-31T09:14:02.118Z","method":"POST","url":"/v1/messages","header":{"X-Api-Key":["[REDACTED]"]},"body_ref":"requests/main.delta#1:1a2b3c4d"}
 {"seq":1,"type":"response","time":"2026-08-31T09:14:03.402Z","status":200,"ttfb_ms":1284,"header":{"Content-Type":["text/event-stream"]},"body_file":"001.response.sse"}
 ```
 

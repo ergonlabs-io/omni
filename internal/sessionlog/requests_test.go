@@ -99,7 +99,8 @@ func TestRequestsRebuildByteForByte(t *testing.T) {
 // the format itself.
 func TestRequestBodiesThatLookLikeRecords(t *testing.T) {
 	s, dir := requestsFor(t)
-	fake := append(appendRequestHeader(nil, 2, 1, 0, 0, []byte("not really")), "not really\n"...)
+	header, _ := appendRequestHeader(nil, 2, 1, 0, 0, []byte("not really"))
+	fake := append(header, "not really\n"...)
 	bodies := [][]byte{fake, append(bytes.Repeat(fake, 3), '\n'), []byte("\n\n\n"), {0}}
 	var refs []event.BlobRef
 	for _, b := range bodies {
@@ -176,7 +177,7 @@ func TestTornRequestRecord(t *testing.T) {
 	defer s.Close()
 	fourth := append(bytes.Clone(second), "d"...)
 	ref := put(t, s, "main", fourth)
-	if ref != "requests/main.delta#3" {
+	if !strings.HasPrefix(string(ref), "requests/main.delta#3:") {
 		t.Errorf("first record after the tear is %s, want #3", ref)
 	}
 	r = NewRequestReader(dir)
@@ -625,5 +626,310 @@ func TestConcurrentSyncAndPut(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, requestsDir)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A number is issued again once the record that had it is lost, so a ref an
+// earlier log item holds must not read the record that has the number now.
+func TestReissuedRecordNumberIsNotReadByTheOldRef(t *testing.T) {
+	s, dir := requestsFor(t)
+	first := []byte(`{"turn":1,"text":"what the model was really sent"}`)
+	ref := put(t, s, "main", first)
+	path := filepath.Join(dir, requestsDir, "main"+requestSuffix)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-3] ^= 1
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxOpenChains { // ordinary traffic pushes main out
+		put(t, s, event.ThreadID(fmt.Sprintf("agent-%d", i)), []byte("x"))
+	}
+	later := []byte(`{"turn":2,"text":"a different request entirely"}`)
+	ref2 := put(t, s, "main", later)
+	s.Close()
+
+	if ref == ref2 {
+		t.Fatalf("both records have the ref %s", ref)
+	}
+	r := NewRequestReader(dir)
+	if got, err := r.Get(ref); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Get(%s) = %q, %v", ref, got, err)
+	}
+	wantBody(t, r, ref2, later)
+}
+
+// The record that a damaged record's bytes were set aside from is still there to
+// look at in the sidecar.
+func TestDamagedLastRecordMovesToASidecar(t *testing.T) {
+	s, dir := requestsFor(t)
+	put(t, s, "main", []byte("one"))
+	put(t, s, "main", []byte("completely different"))
+	s.Close()
+	path := filepath.Join(dir, requestsDir, "main"+requestSuffix)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-3] ^= 1
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var warned bool
+	s = OpenRequests(dir)
+	s.warn = func(string, ...any) { warned = true }
+	defer s.Close()
+	put(t, s, "main", []byte("three"))
+	side, err := os.ReadFile(tornPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(side, []byte("completely")) || !warned {
+		t.Errorf("sidecar = %q, warned %v", side, warned)
+	}
+}
+
+// Recordings made before refs had a CRC still read.
+func TestRefWithoutACRCStillReads(t *testing.T) {
+	s, dir := requestsFor(t)
+	body := []byte("an older recording")
+	ref := put(t, s, "main", body)
+	s.Close()
+	old, _, ok := strings.Cut(string(ref), ":")
+	if !ok {
+		t.Fatalf("ref %s has no CRC", ref)
+	}
+	wantBody(t, NewRequestReader(dir), event.BlobRef(old), body)
+}
+
+func TestRefsWithABadCRCAreRefused(t *testing.T) {
+	s, dir := requestsFor(t)
+	ref := put(t, s, "main", []byte("x"))
+	s.Close()
+	r := NewRequestReader(dir)
+	for _, bad := range []event.BlobRef{ref + "0", "requests/main.delta#1:", "requests/main.delta#1:zz", "requests/main.delta#1:1:2"} {
+		if _, err := r.Get(bad); err == nil {
+			t.Errorf("Get(%q) succeeded", bad)
+		}
+	}
+}
+
+// Sync reads the same refs Get does.
+func TestSyncAcceptsARefWithACRC(t *testing.T) {
+	s, _ := requestsFor(t)
+	ref := put(t, s, "main", []byte("x"))
+	if !strings.Contains(string(ref), ":") {
+		t.Fatalf("ref %s has no CRC", ref)
+	}
+	if err := s.Sync(ref); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// On a case-insensitive volume two names differing by case would be one file, in
+// which both threads number from one.
+func TestThreadsDifferingByCaseKeepTheirOwnBodies(t *testing.T) {
+	s, dir := requestsFor(t)
+	a := []byte(`{"thread":"lower","secret":"AAAA"}`)
+	b := []byte(`{"thread":"UPPER","secret":"BBBB"}`)
+	refA := put(t, s, "agent-ab", a)
+	refB := put(t, s, "AGENT-AB", b)
+	refC := put(t, s, "Agent-Ab", b)
+	refA2 := put(t, s, "agent-ab", append(bytes.Clone(a), "more"...))
+	s.Close()
+
+	r := NewRequestReader(dir)
+	wantBody(t, r, refA, a)
+	wantBody(t, r, refB, b)
+	wantBody(t, r, refC, b)
+	wantBody(t, r, refA2, append(bytes.Clone(a), "more"...))
+	names, err := filepath.Glob(filepath.Join(dir, requestsDir, "*"+requestSuffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 3 {
+		t.Errorf("files: %v", names)
+	}
+	for _, name := range names {
+		if base := filepath.Base(name); base != strings.ToLower(base) {
+			t.Errorf("%s has an uppercase letter", base)
+		}
+	}
+	if !strings.HasPrefix(string(refA), "requests/agent-ab.delta#") {
+		t.Errorf("a lowercase name was hashed: %s", refA)
+	}
+}
+
+// A recording from before names were hashed has its uppercase name in its refs
+// and on its file. A writer coming back starts a hashed file beside it.
+func TestLiteralChainFileFromAnOlderRecordingStillReads(t *testing.T) {
+	s, dir := requestsFor(t)
+	body := []byte("from an older build")
+	ref := put(t, s, "old", body)
+	s.Close()
+	requests := filepath.Join(dir, requestsDir)
+	if err := os.Rename(filepath.Join(requests, "old"+requestSuffix), filepath.Join(requests, "Agent-AB"+requestSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	_, n, _ := strings.Cut(string(ref), "#")
+	literal := event.BlobRef("requests/Agent-AB" + requestSuffix + "#" + n)
+	wantBody(t, NewRequestReader(dir), literal, body)
+
+	s = OpenRequests(dir)
+	defer s.Close()
+	newer := []byte("from this build")
+	wantBody(t, NewRequestReader(dir), put(t, s, "Agent-AB", newer), newer)
+	wantBody(t, NewRequestReader(dir), literal, body)
+}
+
+// After damage, resynchronising can land in a body whose bytes are a valid
+// record. It must not be read as the record that really has that number.
+func TestResyncCannotPassAForgedRecordOffAsAGoodOne(t *testing.T) {
+	s, dir := requestsFor(t)
+	good := []byte("the real first request")
+	ref := put(t, s, "other", good)
+
+	evil := []byte("forged bytes, valid crc")
+	forged, _ := appendRequestHeader(nil, 1, 0, 0, 0, evil)
+	forged = append(append(forged, evil...), '\n')
+	body := append([]byte("uploaded file:\n"), forged...)
+	put(t, s, "other", append(body, strings.Repeat("x", 200)...))
+	s.Close()
+
+	path := filepath.Join(dir, requestsDir, "other"+requestSuffix)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[bytes.Index(data, []byte(requestMagic+" 2 "))+len(requestMagic)+1] = '9'
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewRequestReader(dir).Get(ref)
+	if err == nil && !bytes.Equal(got, good) {
+		t.Fatalf("Get(%s) = %q with no error", ref, got)
+	}
+}
+
+// Random edits, bodies prone to overlap, eviction and reopening all rebuild exactly.
+func TestDeltaRoundTripProperty(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for round := range 10 {
+		dir := t.TempDir()
+		s := OpenRequests(dir)
+		type stored struct {
+			ref  event.BlobRef
+			body []byte
+		}
+		var all []stored
+		threads := []event.ThreadID{"t0", "T1", "t2"}
+		cur := map[event.ThreadID][]byte{}
+		alpha := []byte("ab\n ")
+		for i := range 400 {
+			th := threads[rng.IntN(len(threads))]
+			b := bytes.Clone(cur[th])
+			switch rng.IntN(7) {
+			case 0: // insert
+				at := rng.IntN(len(b) + 1)
+				ins := make([]byte, rng.IntN(50))
+				for j := range ins {
+					ins[j] = alpha[rng.IntN(len(alpha))]
+				}
+				b = append(b[:at:at], append(ins, b[at:]...)...)
+			case 1: // delete
+				if len(b) > 0 {
+					at := rng.IntN(len(b))
+					n := rng.IntN(len(b)-at) + 1
+					b = append(b[:at:at], b[at+n:]...)
+				}
+			case 2: // shrink to a prefix
+				b = b[:rng.IntN(len(b)+1)]
+			case 3: // repeat
+			case 4: // repeat its own end, the keep and end overlap shape
+				if len(b) > 1 {
+					b = append(b, b[len(b)/2:]...)
+				}
+			case 5:
+				b = nil
+			case 6: // a body that embeds record-like text
+				b = append(b, "omni-req1 1 0 0 0 1 00000000\nx\n"...)
+			}
+			cur[th] = b
+			all = append(all, stored{put(t, s, th, b), b})
+			if i%97 == 96 {
+				s.Close()
+				s = OpenRequests(dir)
+			}
+		}
+		s.Close()
+		r := NewRequestReader(dir)
+		for _, st := range all {
+			got, err := r.Get(st.ref)
+			if err != nil {
+				t.Fatalf("round %d %s: %v", round, st.ref, err)
+			}
+			if !bytes.Equal(got, st.body) {
+				t.Fatalf("round %d %s: wrong bytes", round, st.ref)
+			}
+		}
+	}
+}
+
+// Every flipped bit and every cut of a thread's file ends in the right bytes or
+// an error, for every ref.
+func TestDeltaFileDamageSweep(t *testing.T) {
+	s, dir := requestsFor(t)
+	bodies := [][]byte{
+		[]byte(`{"m":[1],"tools":"TTTTTTTTTT"}`),
+		[]byte(`{"m":[1,2],"tools":"TTTTTTTTTT"}`),
+		[]byte(`{"m":[1,2,3],"tools":"TTTTTTTTTT"}`),
+		[]byte(`{"m":[1,2],"tools":"TTTTTTTTTT"}`),
+		[]byte(``),
+		[]byte(`{"m":[1,2,3,4],"tools":"TTTTTTTTTT"}`),
+	}
+	var refs []event.BlobRef
+	for _, b := range bodies {
+		refs = append(refs, put(t, s, "main", b))
+	}
+	s.Close()
+	path := filepath.Join(dir, requestsDir, "main"+requestSuffix)
+	orig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string) {
+		t.Helper()
+		r := NewRequestReader(dir)
+		for i, ref := range refs {
+			if got, err := r.Get(ref); err == nil && !bytes.Equal(got, bodies[i]) {
+				t.Errorf("%s: %s silently wrong: %q", label, ref, got)
+			}
+		}
+	}
+	for i := range orig {
+		for bit := range 8 {
+			d := bytes.Clone(orig)
+			d[i] ^= 1 << bit
+			if err := os.WriteFile(path, d, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check(fmt.Sprintf("flip byte %d bit %d", i, bit))
+		}
+	}
+	for cut := range orig {
+		if err := os.WriteFile(path, orig[:cut], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// A writer coming back reissues numbers, which the refs must catch.
+		s := OpenRequests(dir)
+		s.warn = t.Logf
+		ref := put(t, s, "main", []byte("after"))
+		s.Close()
+		check(fmt.Sprintf("cut %d", cut))
+		if got, err := NewRequestReader(dir).Get(ref); err != nil || string(got) != "after" {
+			t.Errorf("cut %d: new record reads %q, %v", cut, got, err)
+		}
 	}
 }

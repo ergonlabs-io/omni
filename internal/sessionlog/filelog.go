@@ -62,6 +62,7 @@ type fileLog struct {
 	segments []segment // the last is active
 	file     *os.File  // the active segment
 	index    *os.File  // the active segment's index
+	mark     *os.File  // the watermark, overwritten after each fsync
 	written  int64     // bytes written to the active segment
 	head     uint64    // last seq assigned
 	synced   uint64    // last seq fsynced, which is as far as readers can see
@@ -73,7 +74,7 @@ type fileLog struct {
 	pumps sync.WaitGroup
 }
 
-// openLog opens a log directory for writing, repairing a torn tail. Everything
+// openLog opens a log directory for writing, setting a torn tail aside. Everything
 // left in the file is fsynced before anything is served, because a process that
 // was killed can leave acknowledged batches only in the page cache.
 func openLog(dir string, id event.SessionID, opts options) (*fileLog, error) {
@@ -82,7 +83,13 @@ func openLog(dir string, id event.SessionID, opts options) (*fileLog, error) {
 		return nil, err
 	}
 	l := &fileLog{dir: dir, id: id, opts: opts, lock: lock, subs: map[*subscription]struct{}{}}
-	if err := l.load(); err != nil {
+	claimed := loadWatermark(dir)
+	if l.mark, err = os.OpenFile(filepath.Join(dir, watermarkFile), os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+		syscall.Close(lock)
+		return nil, err
+	}
+	if err := l.load(claimed); err != nil {
+		l.mark.Close()
 		syscall.Close(lock)
 		return nil, err
 	}
@@ -109,12 +116,16 @@ func lockFile(path string, held error) (int, error) {
 	return fd, nil
 }
 
-func (l *fileLog) load() error {
+func (l *fileLog) load(claimed watermark) error {
 	nums, err := segmentNumbers(l.dir)
 	if err != nil {
 		return err
 	}
-	if len(nums) == 0 {
+	if len(nums) == 0 || claimed.segment > nums[len(nums)-1] {
+		if claimed.segment > 0 {
+			return fmt.Errorf("%w: %s: segment %d is gone, with seq %d fsynced in it",
+				ErrCorrupt, l.dir, claimed.segment, claimed.seq)
+		}
 		return l.startSegment(1, 1)
 	}
 
@@ -136,7 +147,7 @@ func (l *fileLog) load() error {
 		l.segments = append(l.segments, segment{num: num, path: path, first: first, size: info.Size()})
 	}
 
-	if err := l.recoverTail(nums[len(nums)-1]); err != nil {
+	if err := l.recoverTail(nums[len(nums)-1], claimed); err != nil {
 		return err
 	}
 	last := len(l.segments) - 1
@@ -163,25 +174,44 @@ func (l *fileLog) load() error {
 		return err
 	}
 	l.written = active.size
+	if l.head > 0 {
+		l.writeWatermark()
+	}
 	return nil
 }
 
-// recoverTail finds the active segment, truncating a torn tail. A crash just
-// after rotating can leave the newest segment with nothing good in it, and then
-// the one before it is the tail again.
-func (l *fileLog) recoverTail(num int) error {
-	for {
+// recoverTail finds the active segment, setting a torn tail aside. A bad line
+// the watermark covers is damage, and so is a file that stops short of it. A
+// crash just after rotating can leave the newest segment with nothing good in
+// it, and then the one before it is the tail again. That one was fsynced whole
+// before the newest was created, so nothing in it can be a tear. The newest is
+// removed only once that holds, or a refused open would leave the next open
+// with less proof than this one had.
+func (l *fileLog) recoverTail(num int, claimed watermark) error {
+	var empty []string // newest first, so a crash partway leaves no gap
+	for sealed := false; ; sealed = true {
 		path := segmentPath(l.dir, num)
 		wantFirst := uint64(0)
 		if len(l.segments) == 0 {
 			wantFirst = 1
 		}
-		scan, err := scanSegment(path, wantFirst)
+		scan, err := scanSegment(path, wantFirst, claimed.claim(num))
 		if err != nil {
 			return err
 		}
+		proven := claimed.claim(num)
+		if sealed {
+			proven = max(proven, scan.size)
+		}
+		if scan.good < proven {
+			return fmt.Errorf("%w: %s: bad at byte %d, but %d bytes were fsynced", ErrCorrupt, path, scan.good, proven)
+		}
+		if claimed.claim(num) > 0 && scan.claimedSeq != claimed.seq {
+			return fmt.Errorf("%w: %s: byte %d ends seq %d, but seq %d was fsynced there",
+				ErrCorrupt, path, claimed.offset, scan.claimedSeq, claimed.seq)
+		}
 		if scan.size > scan.good {
-			if err := os.Truncate(path, scan.good); err != nil {
+			if err := setAside(path, scan.good, scan.size, l.opts.sync, l.opts.warn); err != nil {
 				return err
 			}
 		}
@@ -192,13 +222,16 @@ func (l *fileLog) recoverTail(num int) error {
 			}
 			l.segments = append(l.segments, seg)
 			l.head, l.synced = scan.last, scan.last
+			for _, path := range empty {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				os.Remove(indexPath(path))
+			}
 			return nil
 		}
 
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-		os.Remove(indexPath(path))
+		empty = append(empty, path)
 		prev := l.segments[len(l.segments)-1]
 		l.segments = l.segments[:len(l.segments)-1]
 		num = prev.num
@@ -207,12 +240,12 @@ func (l *fileLog) recoverTail(num int) error {
 
 // openIndex loads a sealed segment's index, rebuilding it if it is unusable.
 func (s *segment) openIndex() error {
-	records, err := loadIndex(indexPath(s.path), s.size)
+	records, err := loadIndex(indexPath(s.path), s.first, s.size)
 	if err == nil {
 		s.index = records
 		return nil
 	}
-	scan, err := scanSegment(s.path, s.first)
+	scan, err := scanSegment(s.path, s.first, 0)
 	if err != nil {
 		return err
 	}
@@ -402,10 +435,18 @@ func (l *fileLog) syncLocked() error {
 	}
 	l.active().size = l.written
 	l.synced = l.head
+	l.writeWatermark()
 	for s := range l.subs {
 		s.notify(l.synced)
 	}
 	return nil
+}
+
+// writeWatermark records what the fsync just done covers, before a subscriber
+// can see any of it. Nothing waits for this to reach the disk, and a write that
+// fails leaves an older watermark, which only claims less.
+func (l *fileLog) writeWatermark() {
+	_, _ = l.mark.WriteAt(watermark{l.active().num, l.head, l.written}.encode(), 0)
 }
 
 // flush is the batch timer. A failure here surfaces on the next call.
@@ -510,7 +551,7 @@ func (l *fileLog) Close() error {
 	for s := range l.subs {
 		s.end(ErrClosed)
 	}
-	err = errors.Join(err, l.file.Close(), l.index.Close(), syscall.Close(l.lock))
+	err = errors.Join(err, l.file.Close(), l.index.Close(), l.mark.Close(), syscall.Close(l.lock))
 	l.mu.Unlock()
 	l.pumps.Wait()
 	return err

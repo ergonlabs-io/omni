@@ -709,6 +709,45 @@ func TestLookingAtASessionLeavesItAsItWas(t *testing.T) {
 	}
 }
 
+// A read of a session nothing has open comes from the files, and a bad line under
+// the watermark must not read as a short history. Refusing it writes nothing: only
+// a write opens the log, and that is refused too.
+func TestReadingAnIdleSessionReportsDamageBelowTheWatermark(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("c")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m1", "hello")
+	say(t, c, s.ID, "m2", "again")
+	waitIdle(t, h, s.ID)
+
+	seg := filepath.Join(h.home, "sessions", string(s.ID), "log", "000001.seg")
+	data, err := os.ReadFile(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[bytes.IndexByte(data, '\n')+1] = 'X' // the second line
+	if err := os.WriteFile(seg, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.home, "sessions", string(s.ID))
+	before := dirState(t, dir)
+
+	zero := uint64(0)
+	refused(t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero}, CodeInternal)
+	refused(t, c, "session.get", SessionRef{SessionID: s.ID}, CodeInternal)
+	if after := dirState(t, dir); !maps.Equal(before, after) {
+		for path, state := range after {
+			if before[path] != state {
+				t.Errorf("%s changed", path)
+			}
+		}
+		t.Errorf("%d files became %d", len(before), len(after))
+	}
+
+	// Another client, in another call, gets the same answer, so nothing was held.
+	refused(t, h.client("d"), "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero}, CodeInternal)
+}
+
 func TestASubscriberFollowsAnIdleSessionIntoItsFirstWrite(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("c")

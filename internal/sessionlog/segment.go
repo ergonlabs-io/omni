@@ -2,7 +2,6 @@ package sessionlog
 
 import (
 	"bufio"
-	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -87,18 +85,22 @@ type segmentScan struct {
 	first, last uint64 // zero if it has no good lines
 	good        int64  // bytes up to the end of the last good line
 	size        int64  // bytes in the file
+	claimedSeq  uint64 // the seq of the good line ending at the claimed offset
 	index       []indexRecord
 }
 
 // scanSegment validates a segment's lines. first is the seq the first line must
-// have, or zero if that isn't known.
+// have, or zero if that isn't known. claimed is the offset to report a seq for,
+// or zero.
 //
 // Reading stops at the first bad line, and what follows decides what it means.
 // Fsync covers the file up to that point, so a durable entry that was fsynced
 // after the bad line proves the bad line was too: durable history is damaged,
-// and that is ErrCorrupt. Otherwise it is a torn tail. That also covers a hole
-// left by a power cut, which can keep later pages and lose earlier ones.
-func scanSegment(path string, first uint64) (segmentScan, error) {
+// and that is ErrCorrupt. Otherwise the watermark decides, and the caller holds
+// that. This proof stands apart from it for when the watermark is stale or
+// missing. A bad line neither of them covers is a torn tail, which includes a
+// hole left by a power cut, since that can keep later pages and lose earlier ones.
+func scanSegment(path string, first uint64, claimed int64) (segmentScan, error) {
 	var s segmentScan
 	f, err := os.Open(path)
 	if err != nil {
@@ -130,6 +132,9 @@ func scanSegment(path string, first uint64) (segmentScan, error) {
 		}
 		s.last, next = h.Seq, h.Seq+1
 		s.good += int64(len(line))
+		if s.good == claimed {
+			s.claimedSeq = h.Seq
+		}
 	}
 }
 
@@ -179,11 +184,11 @@ func firstSeq(path string) (uint64, error) {
 // readRange appends the segment's entries with seq >= from to out, up to limit
 // entries. A limit of zero or less means no limit.
 func (s segment) readRange(from uint64, limit int, out []event.Entry) ([]event.Entry, error) {
-	start := s.floor(from)
+	start, origin := s.floor(from), indexRecord{s.first, 0}
 	got, err := s.decode(start, from, limit, out)
-	if err != nil && start.offset > 0 {
+	if err != nil && start != origin {
 		// The index is only a hint, so a bad one must not fail a read.
-		return s.decode(indexRecord{s.first, 0}, from, limit, out)
+		return s.decode(origin, from, limit, out)
 	}
 	return got, err
 }
@@ -234,9 +239,11 @@ func encodeIndex(records []indexRecord) []byte {
 	return buf
 }
 
-// loadIndex reads an index file, failing if it can't be right for a segment of
-// this size. One that passes can still be stale, which readers catch.
-func loadIndex(path string, size int64) ([]indexRecord, error) {
+// loadIndex reads an index file, failing if it can't be right for a segment that
+// starts at seq first and has this size. Zeros are what a power cut leaves in a
+// file nothing fsyncs, and they fail here. One that passes can still be stale,
+// which readers catch.
+func loadIndex(path string, first uint64, size int64) ([]indexRecord, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -253,10 +260,13 @@ func loadIndex(path string, size int64) ([]indexRecord, error) {
 		if r.offset < 0 || r.offset >= size {
 			return nil, errors.New("index points outside the segment")
 		}
+		if r.seq < first || r.seq%indexEvery != 0 {
+			return nil, errors.New("index names a seq it would not hold")
+		}
+		if n := len(records); n > 0 && r.seq <= records[n-1].seq {
+			return nil, errors.New("index is out of order")
+		}
 		records = append(records, r)
-	}
-	if !slices.IsSortedFunc(records, func(a, b indexRecord) int { return cmp.Compare(a.seq, b.seq) }) {
-		return nil, errors.New("index is out of order")
 	}
 	return records, nil
 }

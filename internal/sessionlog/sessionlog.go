@@ -20,8 +20,13 @@ var (
 	// ErrClosed is returned once a Log is closed, and is what Subscription.Err
 	// reports when the log closing ended it.
 	ErrClosed = errors.New("sessionlog: log closed")
-	// ErrCorrupt means durable history is damaged. It is never repaired
-	// silently: only a torn tail, which was never acknowledged, is truncated.
+	// ErrCorrupt means durable history is visibly damaged. It covers structure
+	// and order: a line that doesn't parse, a seq out of place, a segment or
+	// bytes missing below the synced watermark, or a request record that fails
+	// its CRC. It doesn't cover content. Log lines carry no checksum, so a flipped
+	// bit that still parses reads back as different data with no error. It is
+	// never repaired: only a torn tail, which was never acknowledged, is cut, and
+	// its bytes move to a sidecar.
 	ErrCorrupt = errors.New("sessionlog: log corrupt")
 	// ErrBeyondHead is returned for a Subscribe past the end of the log. The
 	// cursor can't be one this log issued, so waiting for it would hide that.

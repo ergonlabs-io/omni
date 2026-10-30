@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,7 +30,9 @@ import (
 // after messages, which would otherwise repeat in every tail.
 //
 // The CRC covers the header fields and the tail. A reader skips a record that
-// fails it, so damage costs only the records built on that one.
+// fails it, so damage costs only the records built on that one. A ref carries
+// the CRC of the record it names: a number can be issued again after a record is
+// lost, and the ref must then fail rather than read the newer one.
 const (
 	requestsDir   = "requests"
 	requestSuffix = ".delta"
@@ -63,6 +66,7 @@ type Requests struct {
 	dir string
 
 	sync func(*os.File) error
+	warn func(format string, args ...any)
 
 	mu      sync.Mutex
 	chains  map[string]*requestChain
@@ -77,6 +81,7 @@ func OpenRequests(sessionDir string) *Requests {
 	return &Requests{
 		dir:     filepath.Join(sessionDir, requestsDir),
 		sync:    (*os.File).Sync,
+		warn:    log.Printf,
 		chains:  map[string]*requestChain{},
 		durable: map[string]*chainDurability{},
 	}
@@ -125,10 +130,11 @@ type chainDurability struct {
 // without the data having landed, so nothing later in that file can be vouched
 // for.
 func (s *Requests) Sync(ref event.BlobRef) error {
-	name, n, err := parseRequestRef(ref)
+	id, err := parseRequestRef(ref)
 	if err != nil {
 		return err
 	}
+	name, n := id.name, id.n
 	s.mu.Lock()
 	d := s.durable[name]
 	if d == nil {
@@ -201,7 +207,7 @@ func (s *Requests) chain(name string) (*requestChain, error) {
 			}
 		}
 		var err error
-		if c, err = openChain(s.dir, name); err != nil {
+		if c, err = s.openChain(name); err != nil {
 			return nil, err
 		}
 		s.chains[name] = c
@@ -245,13 +251,13 @@ type recentRequest struct {
 	tails int // bytes of tail back to its snapshot
 }
 
-// openChain opens a thread's file, cutting off anything after its last good
-// record: that was never acknowledged, and it must not sit in front of new ones.
-func openChain(dir, name string) (*requestChain, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// openChain opens a thread's file, setting aside anything after its last good
+// record, which must not sit in front of new ones.
+func (s *Requests) openChain(name string) (*requestChain, error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, name+requestSuffix)
+	path := filepath.Join(s.dir, name+requestSuffix)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
@@ -265,7 +271,7 @@ func openChain(dir, name string) (*requestChain, error) {
 	good := scanRequests(data, func(r requestRecord) { c.n = max(c.n, r.n) })
 	c.size = int64(good)
 	if good < len(data) {
-		if err := f.Truncate(c.size); err != nil {
+		if err := setAside(path, c.size, int64(len(data)), s.sync, s.warn); err != nil {
 			f.Close()
 			return nil, err
 		}
@@ -284,7 +290,8 @@ func (c *requestChain) put(body []byte) (event.BlobRef, error) {
 	}
 	tail := body[keep : len(body)-end]
 
-	if err := c.write(rec.n, baseN, keep, end, tail); err != nil {
+	crc, err := c.write(rec.n, baseN, keep, end, tail)
+	if err != nil {
 		c.recover()
 		return "", err
 	}
@@ -294,31 +301,33 @@ func (c *requestChain) put(body []byte) (event.BlobRef, error) {
 		c.recent = append(c.recent[:0], c.recent[1:]...)
 	}
 	c.recent = append(c.recent, rec)
-	return requestRef(c.name, rec.n), nil
+	return requestRef(c.name, rec.n, crc), nil
 }
 
-// write appends a record. A snapshot goes straight to the file rather than through
-// buf, which would then keep a second copy of the body for no gain.
-func (c *requestChain) write(n, base uint64, keep, end int, tail []byte) error {
-	c.buf = appendRequestHeader(c.buf[:0], n, base, keep, end, tail)
+// write appends a record and returns its CRC. A snapshot goes straight to the
+// file rather than through buf, which would then keep a second copy of the body
+// for no gain.
+func (c *requestChain) write(n, base uint64, keep, end int, tail []byte) (uint32, error) {
+	var crc uint32
+	c.buf, crc = appendRequestHeader(c.buf[:0], n, base, keep, end, tail)
 	size := len(c.buf) + len(tail) + 1
 	if len(tail) < maxBufferedTail {
 		c.buf = append(append(c.buf, tail...), '\n')
 		tail = nil
 	}
 	if _, err := c.f.Write(c.buf); err != nil {
-		return err
+		return 0, err
 	}
 	if tail != nil {
 		if _, err := c.f.Write(tail); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := c.f.Write([]byte{'\n'}); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	c.size += int64(size)
-	return nil
+	return crc, nil
 }
 
 // pick finds the recent record that shares the most with body, or nil if none
@@ -360,17 +369,18 @@ func (c *requestChain) close() error {
 	return f.Close()
 }
 
-func appendRequestHeader(dst []byte, n, base uint64, keep, end int, tail []byte) []byte {
+func appendRequestHeader(dst []byte, n, base uint64, keep, end int, tail []byte) ([]byte, uint32) {
 	start := len(dst)
 	dst = fmt.Appendf(dst, "%s %d %d %d %d %d ", requestMagic, n, base, keep, end, len(tail))
 	crc := crc32.Update(crc32.Checksum(dst[start:], requestCRC), requestCRC, tail)
-	return fmt.Appendf(dst, "%08x\n", crc)
+	return fmt.Appendf(dst, "%08x\n", crc), crc
 }
 
 type requestRecord struct {
 	n, base   uint64
 	keep, end int
 	tail      []byte
+	crc       uint32
 }
 
 func (r requestRecord) size() int { return r.keep + len(r.tail) + r.end }
@@ -411,7 +421,7 @@ func parseRequest(data []byte) (requestRecord, int) {
 	if uint32(crc) != crc32.Update(crc32.Checksum(header, requestCRC), requestCRC, tail) {
 		return r, 0
 	}
-	r = requestRecord{n: nums[0], base: nums[1], keep: int(nums[2]), end: int(nums[3]), tail: tail}
+	r = requestRecord{n: nums[0], base: nums[1], keep: int(nums[2]), end: int(nums[3]), tail: tail, crc: uint32(crc)}
 	if r.n == 0 || r.base >= r.n || (r.base == 0 && (r.keep != 0 || r.end != 0)) {
 		return requestRecord{}, 0
 	}
@@ -458,19 +468,23 @@ func NewRequestReader(sessionDir string) *RequestReader {
 }
 
 // Get returns the body ref names. It returns ErrCorrupt if the record, or one it
-// is built on, is damaged or missing.
+// is built on, is damaged or missing, or if the record there now isn't the one
+// the ref was issued for. A ref from before refs had a CRC can't be checked.
 func (r *RequestReader) Get(ref event.BlobRef) ([]byte, error) {
-	name, n, err := parseRequestRef(ref)
+	id, err := parseRequestRef(ref)
 	if err != nil {
 		return nil, err
 	}
-	records, err := r.load(name)
+	records, err := r.load(id.name)
 	if err != nil {
 		return nil, err
 	}
-	rec, ok := records[n]
+	rec, ok := records[id.n]
 	if !ok {
 		return nil, fmt.Errorf("%w: no record %s", ErrCorrupt, ref)
+	}
+	if id.checked && rec.crc != id.crc {
+		return nil, fmt.Errorf("%w: %s: record is now a different one", ErrCorrupt, ref)
 	}
 	body, err := appendRequestRange(make([]byte, 0, rec.size()), records, rec, 0, rec.size())
 	if err != nil {
@@ -527,30 +541,53 @@ func appendRequestRange(dst []byte, records map[uint64]requestRecord, r requestR
 	return dst, nil
 }
 
-func requestRef(name string, n uint64) event.BlobRef {
-	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d", requestsDir, name, requestSuffix, n))
+func requestRef(name string, n uint64, crc uint32) event.BlobRef {
+	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d:%08x", requestsDir, name, requestSuffix, n, crc))
+}
+
+// requestID is a parsed ref. checked is false for a ref with no CRC.
+type requestID struct {
+	name    string
+	n       uint64
+	crc     uint32
+	checked bool
 }
 
 // parseRequestRef refuses a ref that could name a file outside the requests
-// directory: refs are read back out of files on disk.
-func parseRequestRef(ref event.BlobRef) (name string, n uint64, err error) {
+// directory: refs are read back out of files on disk. The name is taken as it
+// stands, which is how a recording from before names were hashed finds its file.
+func parseRequestRef(ref event.BlobRef) (requestID, error) {
+	bad := fmt.Errorf("sessionlog: bad request ref %q", ref)
 	file, num, ok := strings.Cut(string(ref), "#")
 	dir, base, ok2 := strings.Cut(file, "/")
 	name, ok3 := strings.CutSuffix(base, requestSuffix)
 	if !ok || !ok2 || !ok3 || dir != requestsDir || !safeChainName(name) {
-		return "", 0, fmt.Errorf("sessionlog: bad request ref %q", ref)
+		return requestID{}, bad
 	}
-	if n, err = strconv.ParseUint(num, 10, 63); err != nil {
-		return "", 0, fmt.Errorf("sessionlog: bad request ref %q", ref)
+	id := requestID{name: name}
+	num, sum, checked := strings.Cut(num, ":")
+	var err error
+	if id.n, err = strconv.ParseUint(num, 10, 63); err != nil {
+		return requestID{}, bad
 	}
-	return name, n, nil
+	if checked {
+		crc, err := strconv.ParseUint(sum, 16, 32)
+		if err != nil {
+			return requestID{}, bad
+		}
+		id.crc, id.checked = uint32(crc), true
+	}
+	return id, nil
 }
 
 // chainName maps a thread to a file name. Thread IDs come from request headers,
-// so one that isn't plainly safe is hashed rather than trusted in a path.
+// so one that isn't plainly safe is hashed rather than trusted in a path. So is
+// one with an uppercase letter: on a case-insensitive volume, names differing
+// only by case would share a file, and each thread's records would number from
+// one in it.
 func chainName(thread event.ThreadID) string {
-	if safeChainName(string(thread)) {
-		return string(thread)
+	if s := string(thread); safeChainName(s) && s == strings.ToLower(s) {
+		return s
 	}
 	sum := sha256.Sum256([]byte(thread))
 	return "thread-" + hex.EncodeToString(sum[:16])

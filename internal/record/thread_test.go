@@ -94,7 +94,8 @@ func TestSideRequestsHaveTheirOwnChain(t *testing.T) {
 	if side.call.ThreadID != mainThread || side.call.ThreadKind != event.ThreadSide {
 		t.Errorf("side call = %+v: it belongs to its thread, and isn't one", side.call)
 	}
-	if main1.call.BodyRef != "requests/main.delta#1" || main2.call.BodyRef != "requests/main.delta#2" {
+	if !strings.HasPrefix(string(main1.call.BodyRef), "requests/main.delta#1:") ||
+		!strings.HasPrefix(string(main2.call.BodyRef), "requests/main.delta#2:") {
 		t.Errorf("main refs = %s, %s", main1.call.BodyRef, main2.call.BodyRef)
 	}
 }
