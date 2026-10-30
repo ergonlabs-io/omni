@@ -43,7 +43,7 @@ fmt:
 	gofmt -w .
 
 fmt-check:
-	@out=$$(gofmt -l .); \
+	@out=$$(git ls-files -z '*.go' | xargs -0 gofmt -l); \
 	if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi
 
 # Full pre-commit gate.
