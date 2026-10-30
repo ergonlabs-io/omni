@@ -24,7 +24,31 @@ type Response struct {
 	Model  string
 	Stream bool
 	Tokens
-	Flags []string
+	// ServiceTier is the provider's word for the tier that served the call, in
+	// the last frame that named one. Speed is Anthropic's separate fast mode
+	// setting, and InferenceGeo where it ran.
+	ServiceTier  string
+	Speed        string
+	InferenceGeo string
+	Flags        []string
+}
+
+// tier reduces what the response said to a [Row.Tier].
+func (r Response) tier(provider string) string {
+	if r.Speed == "fast" {
+		return TierFast
+	}
+	switch r.ServiceTier {
+	case "", "auto", "default", "standard":
+		return ""
+	case "priority":
+		// OpenAI renamed its priority tier to fast, and still reports the old
+		// name. Anthropic's Priority Tier is a separate contract with no list price.
+		if provider == ProviderOpenAI {
+			return TierFast
+		}
+	}
+	return r.ServiceTier
 }
 
 func (r *Response) flag(f string) {
@@ -154,19 +178,21 @@ func readFailure(err error) string {
 // Anthropic's message_delta, OpenAI chat chunks), under "message" (Anthropic's
 // message_start) or under "response" (OpenAI's response.completed).
 type frame struct {
-	Type     string     `json:"type"`
-	Model    string     `json:"model"`
-	Usage    *wireUsage `json:"usage"`
-	Message  envelope   `json:"message"`
-	Response envelope   `json:"response"`
+	Type        string     `json:"type"`
+	Model       string     `json:"model"`
+	ServiceTier wireString `json:"service_tier"`
+	Usage       *wireUsage `json:"usage"`
+	Message     envelope   `json:"message"`
+	Response    envelope   `json:"response"`
 }
 
 // envelope is a nested model and usage. Some events have a "message" that is a
 // string, such as OpenAI's error event, so anything that isn't an object is
 // skipped rather than failing the frame.
 type envelope struct {
-	Model string     `json:"model"`
-	Usage *wireUsage `json:"usage"`
+	Model       string     `json:"model"`
+	ServiceTier wireString `json:"service_tier"`
+	Usage       *wireUsage `json:"usage"`
 }
 
 func (e *envelope) UnmarshalJSON(b []byte) error {
@@ -175,6 +201,18 @@ func (e *envelope) UnmarshalJSON(b []byte) error {
 	}
 	type plain envelope
 	return json.Unmarshal(b, (*plain)(e))
+}
+
+// wireString is a string that decodes to "" from anything else, so that a
+// backend's odd label can't cost the frame its token counts.
+type wireString string
+
+func (s *wireString) UnmarshalJSON(b []byte) error {
+	var v string
+	if json.Unmarshal(b, &v) == nil {
+		*s = wireString(v)
+	}
+	return nil
 }
 
 // isFinal reports whether this is the last event of a response.
@@ -188,13 +226,29 @@ func (f *frame) isFinal() bool {
 
 // applyTo folds what the frame says into resp.
 func (f *frame) applyTo(provider string, resp *Response) {
-	for _, e := range []envelope{{f.Model, f.Usage}, f.Message, f.Response} {
+	for _, e := range []envelope{{f.Model, f.ServiceTier, f.Usage}, f.Message, f.Response} {
 		if resp.Model == "" {
 			resp.Model = e.Model
 		}
+		// Later frames win: OpenAI's first event says "auto", or the tier that
+		// was asked for, and only its last says what served the call.
+		resp.noteTier(e.ServiceTier)
 		if e.Usage != nil {
 			resp.Tokens.merge(e.Usage.tokens(provider))
+			resp.noteTier(e.Usage.ServiceTier)
+			if e.Usage.Speed != "" && resp.Speed != "fast" {
+				resp.Speed = string(e.Usage.Speed)
+			}
+			if e.Usage.InferenceGeo != "" {
+				resp.InferenceGeo = string(e.Usage.InferenceGeo)
+			}
 		}
+	}
+}
+
+func (r *Response) noteTier(tier wireString) {
+	if tier != "" {
+		r.ServiceTier = string(tier)
 	}
 }
 
@@ -217,11 +271,20 @@ type wireUsage struct {
 
 	InputTokensDetails  *openAIInputDetails `json:"input_tokens_details"`
 	PromptTokensDetails *openAIInputDetails `json:"prompt_tokens_details"`
+
+	// Anthropic reports these inside usage, and OpenAI beside it.
+	ServiceTier  wireString `json:"service_tier"`
+	Speed        wireString `json:"speed"`
+	InferenceGeo wireString `json:"inference_geo"`
 }
 
 type openAIInputDetails struct {
 	CachedTokens     *int64 `json:"cached_tokens"`
 	CacheWriteTokens *int64 `json:"cache_write_tokens"`
+	CacheWriteDetail *struct {
+		TTL30m *int64 `json:"ttl_30m_tokens"`
+		TTL12h *int64 `json:"ttl_12h_tokens"`
+	} `json:"cache_write_tokens_details"`
 }
 
 // tokens sorts a usage object into billing classes.
@@ -258,6 +321,9 @@ func (u *wireUsage) openAITokens() Tokens {
 		return t
 	}
 	t.CacheRead, t.CacheWrite = details.CachedTokens, details.CacheWriteTokens
+	if d := details.CacheWriteDetail; d != nil {
+		t.CacheWrite30m, t.CacheWrite12h = d.TTL30m, d.TTL12h
+	}
 
 	input := firstKnown(u.InputTokens, u.PromptTokens)
 	if input == nil || t.CacheRead == nil {
@@ -289,6 +355,8 @@ func (t *Tokens) merge(o Tokens) {
 	t.CacheWrite = larger(t.CacheWrite, o.CacheWrite)
 	t.CacheWrite5m = larger(t.CacheWrite5m, o.CacheWrite5m)
 	t.CacheWrite1h = larger(t.CacheWrite1h, o.CacheWrite1h)
+	t.CacheWrite30m = larger(t.CacheWrite30m, o.CacheWrite30m)
+	t.CacheWrite12h = larger(t.CacheWrite12h, o.CacheWrite12h)
 	t.CacheRead = larger(t.CacheRead, o.CacheRead)
 	t.Output = larger(t.Output, o.Output)
 }

@@ -52,13 +52,16 @@ const (
 // OpenAI's input_tokens includes them.
 type Tokens struct {
 	Uncached *int64 `json:"uncached,omitempty"`
-	// CacheWrite is every token written to the cache. CacheWrite5m and
-	// CacheWrite1h split it by lifetime, for providers that say.
-	CacheWrite   *int64 `json:"cache_write,omitempty"`
-	CacheWrite5m *int64 `json:"cache_write_5m,omitempty"`
-	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
-	CacheRead    *int64 `json:"cache_read,omitempty"`
-	Output       *int64 `json:"output,omitempty"`
+	// CacheWrite is every token written to the cache. The others split it by
+	// lifetime, for providers that say: 5m and 1h on Anthropic, 30m and 12h on
+	// OpenAI.
+	CacheWrite    *int64 `json:"cache_write,omitempty"`
+	CacheWrite5m  *int64 `json:"cache_write_5m,omitempty"`
+	CacheWrite1h  *int64 `json:"cache_write_1h,omitempty"`
+	CacheWrite30m *int64 `json:"cache_write_30m,omitempty"`
+	CacheWrite12h *int64 `json:"cache_write_12h,omitempty"`
+	CacheRead     *int64 `json:"cache_read,omitempty"`
+	Output        *int64 `json:"output,omitempty"`
 }
 
 // Row is one model call.
@@ -79,6 +82,12 @@ type Row struct {
 	Stream bool `json:"stream"`
 
 	Tokens
+
+	// Tier is the service tier that answered, empty for the standard one. It
+	// is the provider's word except that [TierFast] covers both providers.
+	Tier string `json:"tier,omitempty"`
+	// InferenceGeo is where the call ran, for providers that say.
+	InferenceGeo string `json:"inference_geo,omitempty"`
 
 	TTFBMs int64 `json:"ttfb_ms"`
 	// LatencyMs runs to the end of the response body. It is unknown for a row
@@ -113,6 +122,8 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 		Status:         c.Status,
 		Stream:         resp.Stream,
 		Tokens:         resp.Tokens,
+		Tier:           resp.tier(c.Provider),
+		InferenceGeo:   resp.InferenceGeo,
 		TTFBMs:         c.TTFB.Milliseconds(),
 		Flags:          resp.Flags,
 	}
