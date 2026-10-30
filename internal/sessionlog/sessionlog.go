@@ -15,13 +15,35 @@ import (
 // last seq.
 var ErrGap = errors.New("sessionlog: subscriber fell behind")
 
+var (
+	// ErrClosed is returned once a Log is closed, and is what Subscription.Err
+	// reports when the log closing ended it.
+	ErrClosed = errors.New("sessionlog: log closed")
+	// ErrCorrupt means durable history is damaged. It is never repaired
+	// silently: only a torn tail, which was never acknowledged, is truncated.
+	ErrCorrupt = errors.New("sessionlog: log corrupt")
+	// ErrBeyondHead is returned for a Subscribe past the end of the log. The
+	// cursor can't be one this log issued, so waiting for it would hide that.
+	ErrBeyondHead = errors.New("sessionlog: cursor beyond head")
+	// ErrExists is returned when creating a session that already exists.
+	ErrExists = errors.New("sessionlog: session exists")
+	// ErrNotFound is returned for a session that doesn't exist.
+	ErrNotFound = errors.New("sessionlog: session not found")
+	// ErrLocked is returned when another Log has the session open. Opening
+	// repairs the tail, so a second opener could cut a live writer's last line.
+	ErrLocked = errors.New("sessionlog: session open elsewhere")
+)
+
 // Log is one session's entries.
 type Log interface {
 	// Append assigns seq. Durable entries are fsynced before it returns.
 	Append(ctx context.Context, epoch uint64, item event.Item) (event.Entry, error)
-	// Read returns entries with seq >= from, oldest first.
+	// Read returns entries with seq >= from, oldest first. A limit of zero or
+	// less means no limit.
 	Read(ctx context.Context, from uint64, limit int) ([]event.Entry, error)
-	// Subscribe replays from `from`, then tails.
+	// Subscribe replays from `from`, then tails. It delivers an entry only once
+	// it is fsynced, so a reader never sees a seq a crash could reassign. from
+	// is inclusive, like Read's, so resuming from the last seq seen repeats it.
 	Subscribe(ctx context.Context, from uint64) (Subscription, error)
 	Head() uint64
 	Close() error
