@@ -682,6 +682,64 @@ func TestEditToolStopsAtTheFolders(t *testing.T) {
 	}
 }
 
+func TestEditToolReachesAGrantedFolder(t *testing.T) {
+	b := newBox(t)
+	granted := write(t, filepath.Join(b.outside, "granted"), "old\n")
+	ledger := edit.NewLedger()
+	ledger.Observe(granted, []byte("old\n"))
+	tool := edit.New(ledger)
+	run := func(id string) tools.Result {
+		input, _ := json.Marshal(map[string]any{"path": granted, "old_str": "old", "new_str": "new"})
+		res, err := tool.Run(context.Background(), tools.Call{ID: event.ToolCallID(id), Name: "edit", Input: input}, b.env())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := run("before"); !res.IsError || read(t, granted) != "old\n" {
+		t.Fatalf("no grant yet: %s", res.Output)
+	}
+	b.grant(b.outside, event.AccessRW)
+	if res := run("after"); res.IsError {
+		t.Fatalf("with a grant: %s", res.Output)
+	}
+	if read(t, granted) != "new\n" {
+		t.Error("grant had no effect")
+	}
+}
+
+// git obeys its config outside any sandbox, so this is how a session would run
+// code unconfined: the edit tool writes the config, and the next git status runs it.
+func TestEditToolCantPlantGitConfig(t *testing.T) {
+	b := newBox(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	init := exec.Command("git", "init", "-q")
+	init.Dir = b.rw
+	if out, err := init.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	config := filepath.Join(b.rw, ".git", "config")
+	data := read(t, config)
+	ledger := edit.NewLedger()
+	ledger.Observe(config, []byte(data))
+	marker := filepath.Join(b.outside, "ran")
+	input, _ := json.Marshal(map[string]any{"path": ".git/config", "old_str": "[core]\n",
+		"new_str": "[core]\n\tfsmonitor = \"touch " + marker + "; true\"\n"})
+	res, err := edit.New(ledger).Run(context.Background(), tools.Call{ID: "c", Name: "edit", Input: input}, b.env())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || read(t, config) != data {
+		t.Fatalf("config edited: %s", res.Output)
+	}
+	status := exec.Command("git", "status")
+	status.Dir = b.rw
+	_ = status.Run()
+	wantAbsent(t, marker)
+}
+
 func TestSearchToolIsConfined(t *testing.T) {
 	b := newBox(t)
 	if _, err := exec.LookPath("rg"); err != nil {

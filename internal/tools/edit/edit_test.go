@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,7 +123,7 @@ func (b *bench) run(input any) outcome {
 		ID:    event.ToolCallID("call" + strings.Repeat("x", b.calls)),
 		Name:  toolName,
 		Input: raw,
-	}, tools.Env{Workspace: b.dir, Sandbox: tools.Unconfined{}, Sink: b.sink})
+	}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir), Sink: b.sink})
 	if err != nil {
 		b.t.Fatalf("Run: %v", err)
 	}
@@ -587,12 +589,9 @@ func TestWriteReplacesTheFileAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := ""
-	b.tool.ops.rename = func(from, to string) error {
+	b.tool.ops.rename = func(dir *os.Root, from, to string) error {
 		seen = b.content("f") // still whole, right up to the rename
-		if filepath.Dir(from) != filepath.Dir(to) {
-			t.Errorf("temp %s isn't beside %s, so rename could cross devices", from, to)
-		}
-		return os.Rename(from, to)
+		return dir.Rename(from, to)
 	}
 	wantApplied(t, b.replace("f", "old", "new"))
 	if seen != "old\n" {
@@ -721,7 +720,7 @@ func TestCancelledContextWritesNothing(t *testing.T) {
 	b.file("f", "a\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	b.tool.beforeCommit = cancel
-	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: tools.Unconfined{}})
+	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir)})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
@@ -749,12 +748,12 @@ func TestFailedRenameRollsEarlierFilesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	renames := 0
-	b.tool.ops.rename = func(from, to string) error {
+	b.tool.ops.rename = func(dir *os.Root, from, to string) error {
 		renames++
 		if renames == 2 {
 			return errors.New("disk on fire")
 		}
-		return os.Rename(from, to)
+		return dir.Rename(from, to)
 	}
 	f := wantCode(t, b.patch(twoFilePatch), CodeWriteFailed)
 	if !strings.Contains(f.Message, "disk on fire") {
@@ -774,7 +773,7 @@ func TestFailedRenameRollsEarlierFilesBack(t *testing.T) {
 	}
 
 	// The ledger didn't move, so the edit can simply be sent again.
-	b.tool.ops.rename = os.Rename
+	b.tool.ops.rename = (*os.Root).Rename
 	wantApplied(t, b.patch(twoFilePatch))
 }
 
@@ -784,12 +783,12 @@ func TestRollbackUndoesAddDeleteAndMove(t *testing.T) {
 	b.file("src", "s\n")
 	b.file("z", "z\n")
 	renames := 0
-	b.tool.ops.rename = func(from, to string) error {
+	b.tool.ops.rename = func(dir *os.Root, from, to string) error {
 		renames++
 		if renames == 3 { // add, move, then the update fails
 			return errors.New("no")
 		}
-		return os.Rename(from, to)
+		return dir.Rename(from, to)
 	}
 	wantCode(t, b.patch(`*** Begin Patch
 *** Add File: new/dir/added
@@ -816,12 +815,12 @@ func TestFailedRollbackIsReportedAndForgotten(t *testing.T) {
 	b.file("a", "1\n")
 	b.file("b", "2\n")
 	renames := 0
-	b.tool.ops.rename = func(from, to string) error {
+	b.tool.ops.rename = func(dir *os.Root, from, to string) error {
 		renames++
 		if renames >= 2 {
 			return errors.New("no")
 		}
-		return os.Rename(from, to)
+		return dir.Rename(from, to)
 	}
 	f := wantCode(t, b.patch(twoFilePatch), CodePartialApply)
 	if f.Path != "a" {
@@ -953,8 +952,249 @@ func TestDiffLeavesOutTextThatWontSurviveJSON(t *testing.T) {
 func TestNilSinkIsFine(t *testing.T) {
 	b := newBench(t)
 	b.file("f", "a\n")
-	res, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: tools.Unconfined{}})
+	res, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir)})
 	if err != nil || res.IsError {
 		t.Fatalf("%v %s", err, res.Output)
+	}
+}
+
+// boundSandbox lets edits land in one directory, as a session's sandbox would.
+type boundSandbox struct {
+	tools.Unconfined
+	dir string
+}
+
+func bound(t *testing.T, dir string) tools.Sandbox {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return boundSandbox{dir: real}
+}
+
+func (s boundSandbox) CheckWrite(path string) error {
+	if path != s.dir && !strings.HasPrefix(path, s.dir+string(filepath.Separator)) {
+		return errors.New("path is outside the session's folders")
+	}
+	return nil
+}
+
+// refuseUnder is a session where one directory is read-only.
+type refuseUnder struct {
+	tools.Sandbox
+	dir string
+}
+
+func (s refuseUnder) CheckWrite(path string) error {
+	if path == s.dir || strings.HasPrefix(path, s.dir+string(filepath.Separator)) {
+		return errors.New("read-only in this session")
+	}
+	return s.Sandbox.CheckWrite(path)
+}
+
+func (b *bench) runIn(sb tools.Sandbox, input any) (outcome, tools.Result) {
+	b.t.Helper()
+	raw, err := json.Marshal(input)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.calls++
+	res, err := b.tool.Run(context.Background(), tools.Call{ID: event.ToolCallID(strings.Repeat("y", b.calls)), Name: toolName, Input: raw},
+		tools.Env{Workspace: b.dir, Sandbox: sb, Sink: b.sink})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	var o outcome
+	if err := json.Unmarshal(res.Output, &o); err != nil {
+		b.t.Fatal(err)
+	}
+	return o, res
+}
+
+func TestEditAskedForEveryPathBeforeReadingIt(t *testing.T) {
+	b := newBench(t)
+	b.file("vendor/lib.go", "package lib\n")
+	sb := refuseUnder{bound(t, b.dir), b.path("vendor")}
+	o, _ := b.runIn(sb, map[string]string{"path": "vendor/lib.go", "old_str": "lib", "new_str": "hacked"})
+	if o.Status != StatusRejected || o.Error.Code != CodeDenied {
+		t.Fatalf("%+v", o)
+	}
+	o, _ = b.runIn(sb, map[string]string{"patch": "*** Begin Patch\n*** Add File: vendor/new\n+x\n*** End Patch"})
+	if o.Status != StatusRejected {
+		t.Fatalf("add: %+v", o)
+	}
+	b.file("mine", "a\n")
+	o, _ = b.runIn(sb, map[string]string{"patch": "*** Begin Patch\n*** Update File: mine\n*** Move to: vendor/mine\n-a\n+b\n*** End Patch"})
+	if o.Status != StatusRejected {
+		t.Fatalf("move: %+v", o)
+	}
+	b.wantContent("vendor/lib.go", "package lib\n")
+	b.wantContent("mine", "a\n")
+}
+
+func TestEditReachesAFolderTheSessionHolds(t *testing.T) {
+	b := newBench(t)
+	granted, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(granted, "a.txt")
+	if err := os.WriteFile(path, []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.ledger.Observe(path, []byte("one\n"))
+	o, res := b.runIn(tools.Unconfined{}, map[string]string{"path": path, "old_str": "one", "new_str": "two"})
+	if o.Status != StatusApplied {
+		t.Fatalf("%s", res.Output)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "two\n" {
+		t.Fatalf("content %q", got)
+	}
+}
+
+func TestEditRefusesAnySwapBetweenCheckAndWrite(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(b *bench) map[string]string
+		seed func(b *bench)
+	}{
+		{"add", func(*bench) map[string]string {
+			return map[string]string{"patch": "*** Begin Patch\n*** Add File: sub/evil\n+pwned\n*** End Patch"}
+		}, func(b *bench) { b.write("sub/keep", "x\n") }},
+		{"add in a new directory", func(*bench) map[string]string {
+			return map[string]string{"patch": "*** Begin Patch\n*** Add File: sub/new/evil\n+pwned\n*** End Patch"}
+		}, func(b *bench) { b.write("sub/keep", "x\n") }},
+		{"update", func(*bench) map[string]string {
+			return map[string]string{"path": "sub/f", "old_str": "old", "new_str": "new"}
+		}, func(b *bench) { b.file("sub/f", "old\n") }},
+		{"delete", func(*bench) map[string]string {
+			return map[string]string{"patch": "*** Begin Patch\n*** Delete File: sub/f\n*** End Patch"}
+		}, func(b *bench) { b.file("sub/f", "old\n") }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBench(t)
+			outside := t.TempDir()
+			if err := os.WriteFile(filepath.Join(outside, "f"), []byte("old\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			c.seed(b)
+			b.tool.beforeCommit = func() {
+				if err := os.Rename(b.path("sub"), b.path("sub.real")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, b.path("sub")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o, res := b.runIn(bound(t, b.dir), c.edit(b))
+			if o.Status == StatusApplied {
+				t.Errorf("applied: %s", res.Output)
+			}
+			entries, _ := os.ReadDir(outside)
+			if len(entries) != 1 {
+				t.Errorf("outside now holds %v", entries)
+			}
+			if got, _ := os.ReadFile(filepath.Join(outside, "f")); string(got) != "old\n" {
+				t.Errorf("outside file is %q", got)
+			}
+		})
+	}
+}
+
+// Staying inside the root isn't enough: the swap can lead to a part of it the
+// session may not write.
+func TestEditSwapCantReachAProtectedPlaceInTheWorkspace(t *testing.T) {
+	b := newBench(t)
+	b.write("sub/keep", "x\n")
+	b.write(".git/hooks/keep", "x\n")
+	sb := refuseUnder{bound(t, b.dir), b.path(".git/hooks")}
+	b.tool.beforeCommit = func() {
+		if err := os.Rename(b.path("sub"), b.path("sub.real")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(b.path(".git/hooks"), b.path("sub")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, res := b.runIn(sb, map[string]string{"patch": "*** Begin Patch\n*** Add File: sub/pre-commit\n+pwned\n*** End Patch"})
+	if o.Status == StatusApplied {
+		t.Errorf("applied: %s", res.Output)
+	}
+	b.absent(".git/hooks/pre-commit")
+}
+
+// A file swapped for a symlink is replaced, never followed.
+func TestEditReplacesASymlinkSwappedInForTheFile(t *testing.T) {
+	b := newBench(t)
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.file("f", "old\n")
+	b.tool.beforeCommit = func() {
+		if err := os.Remove(b.path("f")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, b.path("f")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.runIn(bound(t, b.dir), map[string]string{"path": "f", "old_str": "old", "new_str": "new"})
+	if got, _ := os.ReadFile(outside); string(got) != "old\n" {
+		t.Errorf("wrote through the symlink: %q", got)
+	}
+}
+
+func TestEditHoldsUpAgainstAConcurrentSwap(t *testing.T) {
+	b := newBench(t)
+	outside := t.TempDir()
+	b.write("sub/keep", "x\n")
+	sb := bound(t, b.dir)
+	var stop atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for !stop.Load() {
+			os.Rename(b.path("sub"), b.path("subreal"))
+			os.Symlink(outside, b.path("sub"))
+			time.Sleep(5 * time.Millisecond)
+			os.Remove(b.path("sub"))
+			os.Rename(b.path("subreal"), b.path("sub"))
+			time.Sleep(300 * time.Microsecond)
+		}
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for i := 0; time.Now().Before(deadline); i++ {
+		b.runIn(sb, map[string]string{"patch": fmt.Sprintf("*** Begin Patch\n*** Add File: sub/e%d\n+pwned\n*** End Patch", i)})
+	}
+	stop.Store(true)
+	<-done
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("wrote outside: %v", entries)
+	}
+}
+
+// The check is made on where a path leads now, so it says nothing unless that is
+// also the directory in hand.
+func TestPinRefusesADirectoryThatMovedAfterOpening(t *testing.T) {
+	b := newBench(t)
+	b.write("sub/keep", "x\n")
+	root, err := os.OpenRoot(b.path("sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := bound(t, b.dir)
+	if err := verifyPin(sb, root, b.path("sub"), "f"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(b.path("sub"), b.path("elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	b.write("sub/other", "x\n")
+	if err := verifyPin(sb, root, b.path("sub"), "f"); err == nil {
+		t.Error("a different directory passed")
 	}
 }

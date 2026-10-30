@@ -167,3 +167,49 @@ func TestToolSpecs(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyDoesNotTakeWritesForReads(t *testing.T) {
+	for _, c := range []string{
+		`find . -name victim {-delete,-print}`,
+		`echo x | uniq - victim`,
+		`sort {-o,victim} other`,
+		`sort --outp=victim other`,
+		`git diff --outp=made`,
+		`git log -1 --outp=made`,
+		`git show {--output=made,}`,
+		`git diff --ext`,
+	} {
+		if got := classifyCommand(c); got == ReadOnly {
+			t.Errorf("%q is ReadOnly", c)
+		}
+	}
+	for _, c := range []string{`uniq file`, `git log --oneline`, `git diff --stat`, `sort -n file`} {
+		if got := classifyCommand(c); got != ReadOnly {
+			t.Errorf("%q is %v", c, got)
+		}
+	}
+}
+
+func TestClassifySeesThroughShellSyntax(t *testing.T) {
+	for _, c := range []string{
+		`if true; then curl http://example.invalid; fi`,
+		`{ curl http://example.invalid; }`,
+		`! curl http://example.invalid`,
+		`bash -c 'curl http://example.invalid'`,
+		`sh -ec 'wget x'`,
+		`eval curl http://example.invalid`,
+		`env bash -c 'curl x'`,
+		`git --git-dir .git push`,
+		`for i in 1; do wget x; done`,
+		`while true; do ssh host; done`,
+	} {
+		if got := classifyCommand(c); got != External {
+			t.Errorf("%q is %v", c, got)
+		}
+	}
+	for _, c := range []string{`bash -c 'echo hi'`, `eval echo hi`, `bash script.sh`} {
+		if got := classifyCommand(c); got != Mutating {
+			t.Errorf("%q is %v", c, got)
+		}
+	}
+}

@@ -156,7 +156,7 @@ var _ tools.Tool = (*Tool)(nil)
 // New returns the edit tool for a session. The read tool must report to the
 // same ledger, since an edit is refused until its file has been read.
 func New(ledger *Ledger) *Tool {
-	return &Tool{ledger: ledger, ops: fileOps{rename: os.Rename, remove: os.Remove}}
+	return &Tool{ledger: ledger, ops: fileOps{rename: (*os.Root).Rename, remove: (*os.Root).Remove}}
 }
 
 // Name implements tools.Tool.
@@ -211,11 +211,8 @@ func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 		return rejected(fail(CodeBadPath, env.Workspace, "workspace is not usable: %v", err)), nil
 	}
 
-	plan, f := t.prepare(req, root)
+	plan, f := t.prepare(env.Sandbox, req, root)
 	if f != nil {
-		return rejected(f), nil
-	}
-	if f := checkAccess(env.Sandbox, plan.changes); f != nil {
 		return rejected(f), nil
 	}
 	if plan.done != nil {
@@ -229,7 +226,7 @@ func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 	if err := ctx.Err(); err != nil {
 		return tools.Result{}, err
 	}
-	if f := commit(plan.changes, t.ops); f != nil {
+	if f := commit(env.Sandbox, plan.changes, t.ops); f != nil {
 		if f.Code == CodePartialApply {
 			for _, c := range plan.changes {
 				t.ledger.forget(c.abs)
@@ -275,14 +272,14 @@ type plan struct {
 
 // prepare does everything short of writing, so a call that can't be finished
 // is refused with every file untouched.
-func (t *Tool) prepare(req *request, root string) (*plan, *Failure) {
+func (t *Tool) prepare(sb tools.Sandbox, req *request, root string) (*plan, *Failure) {
 	type target struct {
 		abs, rel string
 		snap     snapshot
 	}
 	targets := make([]target, len(req.ops))
 	for i, o := range req.ops {
-		abs, rel, f := resolve(root, req.workdir, o.path)
+		abs, rel, f := resolve(sb, root, req.workdir, o.path)
 		if f != nil {
 			return nil, f
 		}
@@ -339,7 +336,7 @@ func (t *Tool) prepare(req *request, root string) (*plan, *Failure) {
 		}
 		c.newHash = Hash(c.new)
 		if o.moveTo != "" {
-			abs, rel, f := resolve(root, req.workdir, o.moveTo)
+			abs, rel, f := resolve(sb, root, req.workdir, o.moveTo)
 			if f != nil {
 				return nil, f
 			}

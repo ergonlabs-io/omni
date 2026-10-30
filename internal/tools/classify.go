@@ -128,6 +128,11 @@ func lexShell(s string) (commands []simpleCommand, opaque bool) {
 			if !closed {
 				return commands, true
 			}
+		case '{':
+			// Brace expansion can make a word into anything, flags included.
+			opaque = true
+			inWord = true
+			word.WriteByte(c)
 		case '*', '?', '[':
 			cur.glob = true
 			inWord = true
@@ -185,12 +190,32 @@ var networkSubcommands = map[string][]string{
 	"go":    {"get", "install"},
 }
 
+// shellKeywords come before a command without changing which one it is. The
+// lexer splits at the semicolons, so "then curl x" arrives as one command.
+var shellKeywords = map[string]bool{
+	"if": true, "then": true, "elif": true, "else": true, "while": true, "until": true,
+	"do": true, "{": true, "!": true,
+}
+
+// shells run the text they are given.
+var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
+
 func reachesOut(c simpleCommand) bool {
-	name, args := program(c)
+	words := c.words
+	for len(words) > 0 && shellKeywords[words[0]] {
+		words = words[1:]
+	}
+	name, args := program(simpleCommand{words: words})
 	base := path.Base(name)
+	if text, ok := shellText(base, args); ok {
+		return classifyCommand(text) == External
+	}
 	if launchers[base] {
 		for i, word := range args {
 			if isNetwork(path.Base(word), args[i+1:]) {
+				return true
+			}
+			if text, ok := shellText(path.Base(word), args[i+1:]); ok && classifyCommand(text) == External {
 				return true
 			}
 		}
@@ -198,6 +223,28 @@ func reachesOut(c simpleCommand) bool {
 	}
 	return isNetwork(base, args)
 }
+
+// shellText returns what a command hands to a shell to run, if it does.
+func shellText(name string, args []string) (string, bool) {
+	if name == "eval" {
+		return strings.Join(args, " "), true
+	}
+	if !shells[name] {
+		return "", false
+	}
+	for i, word := range args {
+		if !strings.HasPrefix(word, "-") {
+			return "", false
+		}
+		if !strings.HasPrefix(word, "--") && strings.IndexByte(word, 'c') >= 0 && i+1 < len(args) {
+			return args[i+1], true
+		}
+	}
+	return "", false
+}
+
+// gitValueOptions are git's global options that take the next word as a value.
+var gitValueOptions = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
 
 func isNetwork(name string, args []string) bool {
 	if networkPrograms[name] {
@@ -209,8 +256,8 @@ func isNetwork(name string, args []string) bool {
 	}
 	for i := 0; i < len(args); i++ {
 		switch word := args[i]; {
-		case name == "git" && (word == "-C" || word == "-c"):
-			i++ // these two take a value
+		case name == "git" && slices.Contains(gitValueOptions, word):
+			i++
 		case strings.HasPrefix(word, "-"):
 		default:
 			return slices.Contains(verbs, word)
@@ -237,15 +284,14 @@ var readOnlyPrograms = map[string]func(c simpleCommand, args []string) bool{
 		return strings.HasPrefix(w, "--pre") || strings.HasPrefix(w, "--hostname-bin")
 	}),
 	"sort": flagFree(func(w string) bool {
-		return shortFlag(w, 'o') || strings.HasPrefix(w, "--output") ||
-			strings.HasPrefix(w, "--compress-program")
+		return shortFlag(w, 'o') || longFlag(w, "--output") || longFlag(w, "--compress-program")
 	}),
 	"tree": flagFree(func(w string) bool { return shortFlag(w, 'o') }),
 	"uniq": func(_ simpleCommand, args []string) bool {
-		// A second file name is where uniq writes.
+		// A second file name is where uniq writes, and - is a file name.
 		files := 0
 		for _, w := range args {
-			if !strings.HasPrefix(w, "-") {
+			if w == "-" || !strings.HasPrefix(w, "-") {
 				files++
 			}
 		}
@@ -258,8 +304,8 @@ var readOnlyPrograms = map[string]func(c simpleCommand, args []string) bool{
 			return false
 		}
 		return !slices.ContainsFunc(args[1:], func(w string) bool {
-			return strings.HasPrefix(w, "--output") || strings.HasPrefix(w, "--ext-diff") ||
-				strings.HasPrefix(w, "--open-files-in-pager") || strings.HasPrefix(w, "-O")
+			return longFlag(w, "--output") || longFlag(w, "--ext-diff") ||
+				longFlag(w, "--open-files-in-pager") || strings.HasPrefix(w, "-O")
 		})
 	},
 }
@@ -274,6 +320,14 @@ func flagFree(forbidden func(word string) bool) func(simpleCommand, []string) bo
 	return func(c simpleCommand, args []string) bool {
 		return !c.glob && !slices.ContainsFunc(args, forbidden)
 	}
+}
+
+// longFlag reports whether word is a long flag, or any abbreviation of one:
+// git and GNU tools accept the shortest form that is unique, and which forms
+// those are changes between versions.
+func longFlag(word, flag string) bool {
+	name, _, _ := strings.Cut(word, "=")
+	return strings.HasPrefix(word, flag) || (len(name) > 2 && strings.HasPrefix(flag, name))
 }
 
 func shortFlag(word string, flag byte) bool {

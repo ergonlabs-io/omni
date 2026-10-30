@@ -52,10 +52,11 @@ func realPath(p string) (string, error) {
 	return filepath.Join(rp, filepath.Base(p)), nil
 }
 
-// resolve turns a path from the model into a real path inside the workspace,
-// and the path relative to it. The tool runs in the daemon, outside any
-// sandbox, so this check is what confines it.
-func resolve(root, workdir, path string) (abs, rel string, f *Failure) {
+// resolve turns a path from the model into a real path, and the name to report
+// it by: relative to the workspace if it is inside. The tool runs in the daemon,
+// outside any sandbox, so the session's sandbox is asked here, before anything is
+// read. commit asks again, for the directory it really writes to.
+func resolve(sb tools.Sandbox, root, workdir, path string) (abs, rel string, f *Failure) {
 	if path == "" {
 		return "", "", fail(CodeBadPath, path, "empty path")
 	}
@@ -74,8 +75,15 @@ func resolve(root, workdir, path string) (abs, rel string, f *Failure) {
 		return "", "", fail(CodeBadPath, path, "cannot resolve path: %v", err)
 	}
 	rel, err = filepath.Rel(root, abs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", "", fail(CodeOutsideWorkspace, path, "path is outside the workspace")
+	outside := err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if err := sb.CheckWrite(abs); err != nil {
+		if outside {
+			return "", "", fail(CodeOutsideWorkspace, path, "%v", err)
+		}
+		return "", "", fail(CodeDenied, rel, "%v", err)
+	}
+	if outside {
+		return abs, abs, nil
 	}
 	if rel == "." {
 		return "", "", fail(CodeNotRegular, path, "path is the workspace itself")
@@ -83,20 +91,50 @@ func resolve(root, workdir, path string) (abs, rel string, f *Failure) {
 	return abs, rel, nil
 }
 
-// checkAccess asks the session's sandbox about every path a commit would touch.
-// This runs in the daemon, so the sandbox can't refuse it any other way.
-func checkAccess(sb tools.Sandbox, changes []*change) *Failure {
-	for _, c := range changes {
-		for _, p := range []string{c.abs, c.from} {
-			if p == "" {
-				continue
-			}
-			if err := sb.CheckWrite(p); err != nil {
-				return fail(CodeDenied, c.rel, "%v", err)
-			}
-		}
+// pin opens a directory for a file about to be written in it, and proves that
+// the handle is what the sandbox allows. From here on the commit works by single
+// names relative to the handle, so swapping a directory on the way to it for a
+// symlink changes nothing: no path is looked up again. name is the file in dir.
+// open opens dir; the check is made on where the path leads now, and has to be
+// the directory in hand.
+func pin(sb tools.Sandbox, dir, name string, open func() (*os.Root, error)) (*os.Root, error) {
+	root, err := open()
+	if err != nil {
+		return nil, err
+	}
+	err = verifyPin(sb, root, dir, name)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+func verifyPin(sb tools.Sandbox, root *os.Root, dir, name string) error {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if err := sb.CheckWrite(filepath.Join(real, name)); err != nil {
+		return err
+	}
+	held, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(real)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(held, current) {
+		return fmt.Errorf("%s changed while it was being opened", dir)
 	}
 	return nil
+}
+
+func pinParent(sb tools.Sandbox, path string) (*os.Root, error) {
+	dir := filepath.Dir(path)
+	return pin(sb, dir, filepath.Base(path), func() (*os.Root, error) { return os.OpenRoot(dir) })
 }
 
 // snapshot is a file as read. exists is false for a path with no file.
@@ -148,7 +186,9 @@ type change struct {
 	new           []byte
 	newHash       string
 	splices       []splice
-	tmp           string
+	dir           *os.Root // pinned parent of abs, once commit has it
+	fromDir       *os.Root // pinned parent of from
+	tmp           string   // name in dir
 	madeDirs      []string
 	published     bool
 	restoreFailed error
@@ -174,17 +214,27 @@ func (c *change) changeKind() event.ChangeKind {
 	return event.ChangeModify
 }
 
-// fileOps are the steps of a commit that tests need to fail on demand.
+// fileOps are the steps of a commit that tests need to fail on demand. Names
+// are single path elements in dir.
 type fileOps struct {
-	rename func(from, to string) error
-	remove func(path string) error
+	rename func(dir *os.Root, from, to string) error
+	remove func(dir *os.Root, name string) error
 }
 
 // commit makes every change or none. It rechecks each file against what was
 // verified, stages every result beside its target so that a full disk is met
 // before anything moves, then renames them into place. A failure part way
 // through restores what was already published.
-func commit(changes []*change, ops fileOps) *Failure {
+func commit(sb tools.Sandbox, changes []*change, ops fileOps) *Failure {
+	defer func() {
+		for _, c := range changes {
+			for _, dir := range []*os.Root{c.dir, c.fromDir} {
+				if dir != nil {
+					dir.Close()
+				}
+			}
+		}
+	}()
 	for _, c := range changes {
 		cur, f := readSnapshot(c.source(), c.rel)
 		if f != nil {
@@ -204,10 +254,16 @@ func commit(changes []*change, ops fileOps) *Failure {
 	}
 
 	for _, c := range changes {
-		if c.deleted {
-			continue
+		var err error
+		if c.from != "" {
+			c.fromDir, err = pinParent(sb, c.from)
 		}
-		if err := stage(c); err != nil {
+		if err == nil && c.deleted {
+			c.dir, err = pinParent(sb, c.abs)
+		} else if err == nil {
+			err = stage(sb, c)
+		}
+		if err != nil {
 			cleanup(changes)
 			return fail(CodeWriteFailed, c.rel, "nothing was applied: %v", err)
 		}
@@ -249,43 +305,78 @@ func commit(changes []*change, ops fileOps) *Failure {
 
 // stage writes the new content to a temporary file beside the target, with
 // the old file's mode and owner.
-func stage(c *change) error {
+func stage(sb tools.Sandbox, c *change) error {
 	dir := filepath.Dir(c.abs)
-	made, err := mkdirs(dir)
-	c.madeDirs = made
+	root, made, err := pinDir(sb, dir, filepath.Base(c.abs))
+	c.dir, c.madeDirs = root, made
 	if err != nil {
 		return err
 	}
 	perm := fs.FileMode(0o666) // the umask applies to a new file
+	var attrs fs.FileInfo
 	if c.old.exists {
-		perm = 0o600
+		perm, attrs = 0o600, c.old.info
 	}
-	tmp, err := writeTemp(dir, c.new, perm)
+	c.tmp, err = writeTemp(root, c.new, perm, attrs)
+	return err
+}
+
+// pinDir pins dir, first creating whatever is missing of it from the nearest
+// directory that exists, and returns the directories it made, outermost first.
+func pinDir(sb tools.Sandbox, dir, name string) (*os.Root, []string, error) {
+	existing := dir
+	var missing []string
+	for {
+		if _, err := os.Stat(existing); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		missing = append([]string{filepath.Base(existing)}, missing...)
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return nil, nil, fmt.Errorf("no directory to start from for %s", dir)
+		}
+		existing = parent
+	}
+	if len(missing) == 0 {
+		root, err := pin(sb, dir, name, func() (*os.Root, error) { return os.OpenRoot(dir) })
+		return root, nil, err
+	}
+	base, err := pin(sb, existing, filepath.Join(filepath.Join(missing...), name),
+		func() (*os.Root, error) { return os.OpenRoot(existing) })
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	c.tmp = tmp
-	if c.old.exists {
-		return copyAttrs(tmp, c.old.info)
+	defer base.Close()
+	var made []string
+	rel := ""
+	for _, part := range missing {
+		rel = filepath.Join(rel, part)
+		if err := base.Mkdir(rel, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, made, err
+		}
+		made = append(made, filepath.Join(existing, rel))
 	}
-	return nil
+	root, err := pin(sb, dir, name, func() (*os.Root, error) { return base.OpenRoot(rel) })
+	return root, made, err
 }
 
 func publish(c *change, ops fileOps) error {
 	if c.deleted {
-		if err := ops.remove(c.abs); err != nil {
+		if err := ops.remove(c.dir, filepath.Base(c.abs)); err != nil {
 			return err
 		}
 		c.published = true
 		return nil
 	}
-	if err := ops.rename(c.tmp, c.abs); err != nil {
+	if err := ops.rename(c.dir, c.tmp, filepath.Base(c.abs)); err != nil {
 		return err
 	}
 	c.tmp = ""
 	c.published = true
 	if c.from != "" {
-		return ops.remove(c.from)
+		return ops.remove(c.fromDir, filepath.Base(c.from))
 	}
 	return nil
 }
@@ -296,30 +387,27 @@ func restore(c *change, ops fileOps) error {
 		return nil
 	}
 	if c.from != "" { // the source may or may not be gone yet
-		if _, err := os.Lstat(c.from); errors.Is(err, fs.ErrNotExist) {
-			if err := putBack(c.from, c.old, ops); err != nil {
+		name := filepath.Base(c.from)
+		if _, err := c.fromDir.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			if err := putBack(c.fromDir, name, c.old, ops); err != nil {
 				return err
 			}
 		}
-		return ops.remove(c.abs)
+		return ops.remove(c.dir, filepath.Base(c.abs))
 	}
 	if c.old.exists {
-		return putBack(c.abs, c.old, ops)
+		return putBack(c.dir, filepath.Base(c.abs), c.old, ops)
 	}
-	return ops.remove(c.abs)
+	return ops.remove(c.dir, filepath.Base(c.abs))
 }
 
-func putBack(path string, old snapshot, ops fileOps) error {
-	tmp, err := writeTemp(filepath.Dir(path), old.data, 0o600)
+func putBack(dir *os.Root, name string, old snapshot, ops fileOps) error {
+	tmp, err := writeTemp(dir, old.data, 0o600, old.info)
 	if err != nil {
 		return err
 	}
-	if err := copyAttrs(tmp, old.info); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := ops.rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	if err := ops.rename(dir, tmp, name); err != nil {
+		dir.Remove(tmp)
 		return err
 	}
 	return nil
@@ -330,7 +418,7 @@ func putBack(path string, old snapshot, ops fileOps) error {
 func cleanup(changes []*change) {
 	for _, c := range changes {
 		if c.tmp != "" {
-			os.Remove(c.tmp)
+			c.dir.Remove(c.tmp)
 			c.tmp = ""
 		}
 		for i := len(c.madeDirs) - 1; i >= 0; i-- {
@@ -339,42 +427,23 @@ func cleanup(changes []*change) {
 	}
 }
 
-// mkdirs creates dir and any missing parents, returning those it made, outermost first.
-func mkdirs(dir string) ([]string, error) {
-	var missing []string
-	for p := dir; ; p = filepath.Dir(p) {
-		if _, err := os.Stat(p); err == nil {
-			break
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		missing = append([]string{p}, missing...)
-		if filepath.Dir(p) == p {
-			break
-		}
-	}
-	var made []string
-	for _, p := range missing {
-		if err := os.Mkdir(p, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
-			return made, err
-		}
-		made = append(made, p)
-	}
-	return made, nil
-}
-
-// writeTemp writes data, durably, to a new file in dir and returns its path.
-func writeTemp(dir string, data []byte, perm fs.FileMode) (string, error) {
+// writeTemp writes data, durably, to a new file in dir and returns its name.
+// attrs, if set, gives the file the mode and owner of the one it replaces. They
+// are set through the open file, so nothing can be swapped in under the name.
+func writeTemp(dir *os.Root, data []byte, perm fs.FileMode, attrs fs.FileInfo) (string, error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, ".omni-edit-"+hex.EncodeToString(suffix[:]))
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	name := ".omni-edit-" + hex.EncodeToString(suffix[:])
+	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return "", err
 	}
 	_, err = io.Copy(file, bytes.NewReader(data))
+	if err == nil && attrs != nil {
+		err = copyAttrs(file, attrs)
+	}
 	if err == nil {
 		err = file.Sync()
 	}
@@ -382,19 +451,19 @@ func writeTemp(dir string, data []byte, perm fs.FileMode) (string, error) {
 		err = cerr
 	}
 	if err != nil {
-		os.Remove(path)
+		dir.Remove(name)
 		return "", err
 	}
-	return path, nil
+	return name, nil
 }
 
-// copyAttrs gives path the mode of the file it replaces, and its owner where
+// copyAttrs gives file the mode of the file it replaces, and its owner where
 // the process may. Extended attributes aren't carried over.
-func copyAttrs(path string, info fs.FileInfo) error {
+func copyAttrs(file *os.File, info fs.FileInfo) error {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(path, int(st.Uid), int(st.Gid)) // needs privilege to change the owner
+		_ = file.Chown(int(st.Uid), int(st.Gid)) // needs privilege to change the owner
 	}
-	return os.Chmod(path, info.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky))
+	return file.Chmod(info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky))
 }
 
 // syncDir makes a rename durable. A failure here can't undo the edit, and not
