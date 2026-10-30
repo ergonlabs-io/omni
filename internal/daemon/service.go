@@ -1,0 +1,207 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// Projects holds the operations behind the client protocol that concern projects
+// and the folders sessions get. Each one maps to a single protocol method. A
+// clientKey is the client's identity with its clientMsgId, which is what makes a
+// retry find the first attempt.
+type Projects struct {
+	projects *project.Store
+	sessions sessionlog.Store
+	// live returns the writer of a running session. A running session's log
+	// belongs to its writer, so a nil result means nothing is running it.
+	live func(event.SessionID) sessionlog.Writer
+}
+
+// NewProjects returns the operations for an omni home. live may be nil.
+func NewProjects(home string, live func(event.SessionID) sessionlog.Writer) *Projects {
+	if live == nil {
+		live = func(event.SessionID) sessionlog.Writer { return nil }
+	}
+	return &Projects{
+		projects: project.NewStore(home),
+		sessions: sessionlog.NewStore(filepath.Join(home, "sessions")),
+		live:     live,
+	}
+}
+
+// ListProjects returns up to limit projects after cursor, oldest first, and the
+// cursor for the next page, which is empty on the last one. A limit of zero or
+// less means no limit, and cursor is empty for the first page.
+func (s *Projects) ListProjects(limit int, cursor string) ([]project.Project, string, error) {
+	projects, err := s.projects.List()
+	if err != nil {
+		return nil, "", err
+	}
+	if cursor != "" {
+		i := slices.IndexFunc(projects, func(p project.Project) bool { return string(p.ID) == cursor })
+		if i < 0 {
+			return nil, "", fmt.Errorf("daemon: unknown cursor %q", cursor)
+		}
+		projects = projects[i+1:]
+	}
+	if limit <= 0 || limit >= len(projects) {
+		return projects, "", nil
+	}
+	projects = projects[:limit]
+	return projects, string(projects[limit-1].ID), nil
+}
+
+// GetProject returns a project by ID.
+func (s *Projects) GetProject(id event.ProjectID) (project.Project, error) {
+	return s.projects.Get(id)
+}
+
+// ResolveProject returns the project containing path, or nil if none does. It
+// never creates one: only starting a session does that.
+func (s *Projects) ResolveProject(path string) (*project.Project, error) {
+	p, ok, err := s.projects.Resolve(path)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// CreateProject makes a project.
+func (s *Projects) CreateProject(clientKey, name string, folders []event.Folder) (project.Project, error) {
+	if clientKey == "" {
+		return project.Project{}, errors.New("daemon: project.create needs a client key")
+	}
+	return s.projects.Create(clientKey, name, folders)
+}
+
+// UpdateProject changes a project. Running sessions are unaffected, because each
+// has its own copy of the folders.
+func (s *Projects) UpdateProject(id event.ProjectID, u project.Update) (project.Project, error) {
+	return s.projects.Update(id, u)
+}
+
+// StartSession creates a session in meta.ProjectID or, if that is empty, in the
+// project path resolves to, which is created if there is none. The session gets
+// a copy of the project's folders, less whatever the repos in them narrow away.
+// The caller owns the returned log and lease.
+func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, path string) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
+	fail := func(err error) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
+		return event.SessionMeta{}, nil, nil, err
+	}
+	var p project.Project
+	var err error
+	switch {
+	case meta.ProjectID != "":
+		p, err = s.projects.Get(meta.ProjectID)
+	case path != "":
+		p, err = s.projects.ResolveOrCreate(path)
+	default:
+		err = errors.New("daemon: a session needs a project or a path")
+	}
+	if err != nil {
+		return fail(err)
+	}
+	folders, err := project.SessionFolders(p, path)
+	if err != nil {
+		return fail(err)
+	}
+	folders, ignored, err := project.Narrow(folders)
+	if err != nil {
+		return fail(err)
+	}
+
+	meta.ProjectID = p.ID
+	meta.Folders = folders
+	log, lease, err := s.sessions.Create(ctx, meta)
+	if err != nil {
+		return fail(err)
+	}
+	for _, line := range ignored {
+		id, err := randomItemID()
+		if err == nil {
+			item := event.Item{ID: id, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: line}}
+			_, err = log.Append(ctx, lease.Epoch(), item)
+		}
+		if err != nil {
+			return fail(errors.Join(err, log.Close(), lease.Release()))
+		}
+	}
+	return meta, log, lease, nil
+}
+
+// GrantFolder gives a session a folder and returns the seq of the grant. It goes
+// to the log and nowhere else: not the session's meta, which a prefix could be
+// built from, and not the project, which other sessions copy from.
+func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error) {
+	if clientKey == "" {
+		return 0, errors.New("daemon: session.grantFolder needs a client key")
+	}
+	if access != event.AccessRW && access != event.AccessRO {
+		return 0, fmt.Errorf("daemon: invalid access %q", access)
+	}
+	if !filepath.IsAbs(path) {
+		return 0, fmt.Errorf("daemon: folder %q is not an absolute path", path)
+	}
+	path, err := project.Canonical(path)
+	if err != nil {
+		return 0, err
+	}
+	// The item ID comes from the key, so a retry can be recognised in the log
+	// however long ago the first attempt was.
+	sum := sha256.Sum256([]byte(clientKey))
+	item := event.Item{
+		ID:   event.ItemID("itm_grant_" + hex.EncodeToString(sum[:16])),
+		Body: event.FolderGrant{Path: path, Access: access},
+	}
+	if w := s.live(id); w != nil {
+		return w.Submit(ctx, clientKey, item)
+	}
+	return s.appendOnce(ctx, id, item)
+}
+
+// appendOnce writes an item to a session nothing is running, unless the log
+// already has it. It fails if something took the session's lease in the meantime.
+func (s *Projects) appendOnce(ctx context.Context, id event.SessionID, item event.Item) (uint64, error) {
+	lease, err := s.sessions.Acquire(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	defer lease.Release()
+	log, err := s.sessions.Open(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	defer log.Close()
+	entries, err := log.Read(ctx, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		if e.Item.ID == item.ID {
+			return e.Seq, nil
+		}
+	}
+	e, err := log.Append(ctx, lease.Epoch(), item)
+	if err != nil {
+		return 0, err
+	}
+	return e.Seq, nil
+}
+
+func randomItemID() (event.ItemID, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return event.ItemID("itm_" + hex.EncodeToString(b[:])), nil
+}

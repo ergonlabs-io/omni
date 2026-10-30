@@ -315,6 +315,16 @@ type Notice struct {
 	Text  string `json:"text"`
 }
 
+// FolderGrant gives a running session one more folder, or changes its access
+// to one it has. The session's folders are what it was started with plus these,
+// and the latest grant for a path wins. It is an item rather than an edit to
+// the session's meta so that it reaches the model in the tail, and the frozen
+// prefix, and with it the prompt cache, stays as it was.
+type FolderGrant struct {
+	Path   string       `json:"path"`
+	Access FolderAccess `json:"access"`
+}
+
 func (UserMessage) ItemKind() Kind      { return KindUserMessage }
 func (AssistantMessage) ItemKind() Kind { return KindAssistantMessage }
 func (Reasoning) ItemKind() Kind        { return KindReasoning }
@@ -332,3 +342,4 @@ func (Usage) ItemKind() Kind            { return KindUsage }
 func (Compaction) ItemKind() Kind       { return KindCompaction }
 func (Taint) ItemKind() Kind            { return KindTaint }
 func (Notice) ItemKind() Kind           { return KindNotice }
+func (FolderGrant) ItemKind() Kind      { return KindFolderGrant }

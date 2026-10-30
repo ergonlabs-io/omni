@@ -382,6 +382,25 @@
       ],
       "type": "object"
     },
+    "FolderGrant": {
+      "properties": {
+        "access": {
+          "examples": [
+            "rw",
+            "ro"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "access"
+      ],
+      "type": "object"
+    },
     "Item": {
       "allOf": [
         {
@@ -472,6 +491,21 @@
           },
           "then": {
             "$ref": "#/$defs/Diff"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "folder_grant"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/FolderGrant"
           }
         },
         {
@@ -652,6 +686,7 @@
             "child_session",
             "compaction",
             "diff",
+            "folder_grant",
             "model_call",
             "notice",
             "peer_message",

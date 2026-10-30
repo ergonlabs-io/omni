@@ -116,6 +116,9 @@ are ordered, and there is no predictable order between two files' lists.
 A project `./.omni.conf` may write rules, but only ones that rename a model;
 a rule naming a `backend` is rejected.
 
+It may also set `read_only`, a list of repo paths sessions can't write. See
+[Per-project config](../../configuration/per-project-config/).
+
 ## `[env]`
 
 A table of user-chosen keys, so it cannot be set from the environment.

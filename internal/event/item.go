@@ -37,6 +37,7 @@ const (
 	KindCompaction       Kind = "compaction"
 	KindTaint            Kind = "taint"
 	KindNotice           Kind = "notice"
+	KindFolderGrant      Kind = "folder_grant"
 )
 
 // bodyTypes is the one place kinds are registered. Anything not listed
@@ -59,6 +60,7 @@ var bodyTypes = map[Kind]bodyType{
 	KindCompaction:       bodyOf[Compaction](),
 	KindTaint:            bodyOf[Taint](),
 	KindNotice:           bodyOf[Notice](),
+	KindFolderGrant:      bodyOf[FolderGrant](),
 }
 
 type bodyType struct {

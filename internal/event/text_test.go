@@ -52,6 +52,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindCompaction:       "compacted 1-9: short",
 		KindTaint:            "tainted: peer (itm_1)",
 		KindNotice:           "warn drift: drift detected",
+		KindFolderGrant:      "granted ro: /src/shop-api",
 	}
 	for _, body := range allBodies() {
 		got := Item{Body: body}.Text()

@@ -12,7 +12,7 @@ import (
 
 func TestCreateWritesTheLayout(t *testing.T) {
 	s, _ := newStore(t)
-	l, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native", Project: "shop", Epoch: 9})
+	l, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native", ProjectID: "prj_shop", Epoch: 9})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestCreateWritesTheLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta.Epoch != 1 || meta.Project != "shop" || meta.CreatedAtMs == 0 {
+	if meta.Epoch != 1 || meta.ProjectID != "prj_shop" || meta.CreatedAtMs == 0 {
 		t.Errorf("meta = %+v", meta)
 	}
 }
@@ -86,9 +86,9 @@ func TestList(t *testing.T) {
 	}
 
 	sessions := []event.SessionMeta{
-		{ID: "ses_b", Kind: "native", Project: "shop", CreatedAtMs: 2},
-		{ID: "ses_a", Kind: "native", Project: "shop", CreatedAtMs: 2},
-		{ID: "ses_c", Kind: "wrapped:claude", Project: "other", CreatedAtMs: 1},
+		{ID: "ses_b", Kind: "native", ProjectID: "prj_shop", CreatedAtMs: 2},
+		{ID: "ses_a", Kind: "native", ProjectID: "prj_shop", CreatedAtMs: 2},
+		{ID: "ses_c", Kind: "wrapped:claude", ProjectID: "prj_other", CreatedAtMs: 1},
 	}
 	for _, m := range sessions {
 		l, _, err := s.Create(ctx, m)
@@ -107,9 +107,9 @@ func TestList(t *testing.T) {
 		want   []event.SessionID
 	}{
 		{event.SessionFilter{}, []event.SessionID{"ses_c", "ses_a", "ses_b"}},
-		{event.SessionFilter{Project: "shop"}, []event.SessionID{"ses_a", "ses_b"}},
+		{event.SessionFilter{ProjectID: "prj_shop"}, []event.SessionID{"ses_a", "ses_b"}},
 		{event.SessionFilter{Kind: "wrapped:claude"}, []event.SessionID{"ses_c"}},
-		{event.SessionFilter{Project: "shop", Kind: "wrapped:claude"}, nil},
+		{event.SessionFilter{ProjectID: "prj_shop", Kind: "wrapped:claude"}, nil},
 	} {
 		got, err := s.List(ctx, tc.filter)
 		if err != nil {

@@ -51,12 +51,14 @@ var knownAgentWildcards = []string{"route", "env"}
 // pins the list.
 //
 // route is allowed here and is not in the schema table; it is admitted in
-// its rename form only, which assignProjectRoutes enforces.
+// its rename form only, which assignProjectRoutes enforces. read_only is not
+// in it either: it can only take access away, and internal/project, which
+// applies it, is what guarantees that.
 func projectAllowedPath(path string) bool {
 	if path == "route" || strings.HasPrefix(path, "route.") {
 		return true
 	}
-	return path == "mode"
+	return path == "mode" || path == "read_only"
 }
 
 // knownPath reports whether dotted path p is recognized against exact,

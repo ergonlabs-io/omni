@@ -178,4 +178,6 @@ func (t Taint) text() string { return fmt.Sprintf("tainted: %s (%s)", t.Reason, 
 
 func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code, n.Text) }
 
+func (g FolderGrant) text() string { return fmt.Sprintf("granted %s: %s", g.Access, g.Path) }
+
 func (u Unknown) text() string { return "[" + string(u.Type) + "]" }

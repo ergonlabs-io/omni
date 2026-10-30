@@ -1,0 +1,463 @@
+// Package project keeps the records that say what a project is: a stable ID,
+// a local name, the folders it covers and its defaults. Sessions store the ID,
+// so renaming a project or moving its folders doesn't orphan them.
+//
+// A project's folders are a grant the daemon holds. Nothing read from a repo
+// can add to them: see Narrow.
+package project
+
+import (
+	"cmp"
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+var (
+	// ErrNotFound is returned for a project that doesn't exist.
+	ErrNotFound = errors.New("project: not found")
+	// ErrNameTaken means another project has the name, now or as an alias. An
+	// alias stays reserved so an old name can't come to mean a different project.
+	ErrNameTaken = errors.New("project: name taken")
+	// ErrFolderTaken means another project already has the folder. Two projects
+	// sharing one would leave a path with no single project to resolve to.
+	ErrFolderTaken = errors.New("project: folder belongs to another project")
+	// ErrTooBroad refuses to create a project silently for the filesystem root
+	// or the home directory. It would hold every folder below it, each of which
+	// would then resolve to it instead of getting a project of its own.
+	ErrTooBroad = errors.New("project: folder too broad to create a project for silently")
+)
+
+// Project is the record a client sees.
+type Project struct {
+	ID          event.ProjectID `json:"id"`
+	Name        string          `json:"name"`
+	Aliases     []string        `json:"aliases"` // earlier names, which still resolve
+	Folders     []event.Folder  `json:"folders"`
+	Defaults    Defaults        `json:"defaults"`
+	CreatedAtMs int64           `json:"createdAtMs"`
+}
+
+// Defaults are what a new session in the project starts with.
+type Defaults struct {
+	Model  string `json:"model,omitempty"`
+	Policy string `json:"policy,omitempty"`
+	Budget string `json:"budget,omitempty"`
+	Bridge bool   `json:"bridge"`
+}
+
+// Update changes a project. A nil field is left as it is. Folders replaces the
+// whole list.
+type Update struct {
+	Name     *string
+	Folders  []event.Folder
+	Defaults *Defaults
+}
+
+// record is a project's file. The client key stays out of Project because it
+// is the daemon's business, not a client's.
+type record struct {
+	Project
+	ClientKey string `json:"clientKey,omitempty"`
+}
+
+// Store is the daemon's projects, one file each. Files are read on every call,
+// and the daemon is the only writer. The mutex is what makes finding a project
+// and creating one a single step, so two sessions starting in a new folder get
+// one project.
+type Store struct {
+	dir  string
+	home string // the user's home, which is never created silently
+	now  func() time.Time
+	mu   sync.Mutex
+}
+
+// NewStore returns the store under omniHome, in projects/.
+func NewStore(omniHome string) *Store {
+	home, _ := os.UserHomeDir()
+	return &Store{dir: filepath.Join(omniHome, "projects"), home: home, now: time.Now}
+}
+
+// Get returns a project by ID.
+func (s *Store) Get(id event.ProjectID) (Project, error) {
+	path, err := s.file(id)
+	if err != nil {
+		return Project{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := readRecord(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Project{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return r.Project, err
+}
+
+// List returns every project, oldest first.
+func (s *Store) List() ([]Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.records()
+	if err != nil {
+		return nil, err
+	}
+	projects := make([]Project, len(records))
+	for i, r := range records {
+		projects[i] = r.Project
+	}
+	return projects, nil
+}
+
+// Named returns the project with this name or, failing that, this alias.
+func (s *Store) Named(name string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.records()
+	if err != nil {
+		return Project{}, err
+	}
+	for _, r := range records {
+		if r.Name == name {
+			return r.Project, nil
+		}
+	}
+	for _, r := range records {
+		if slices.Contains(r.Aliases, name) {
+			return r.Project, nil
+		}
+	}
+	return Project{}, fmt.Errorf("%w: %s", ErrNotFound, name)
+}
+
+// Resolve returns the project that path belongs to, or false if there is none.
+func (s *Store) Resolve(path string) (Project, bool, error) {
+	path, err := Canonical(path)
+	if err != nil {
+		return Project{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.records()
+	if err != nil {
+		return Project{}, false, err
+	}
+	r, ok := match(records, findRepo(path), path)
+	return r.Project, ok, nil
+}
+
+// ResolveOrCreate returns the project that path belongs to, creating one if
+// there is none. A new project covers the repo the path is in, read-write, or
+// else the path itself, and is named after that folder.
+func (s *Store) ResolveOrCreate(path string) (Project, error) {
+	path, err := Canonical(path)
+	if err != nil {
+		return Project{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.records()
+	if err != nil {
+		return Project{}, err
+	}
+	repo := findRepo(path)
+	if r, ok := match(records, repo, path); ok {
+		return r.Project, nil
+	}
+
+	folder := path
+	if !repo.none() && !s.tooBroad(repo.main) {
+		folder = repo.main
+	}
+	if s.tooBroad(folder) {
+		return Project{}, fmt.Errorf("%w: %s", ErrTooBroad, folder)
+	}
+	return s.create("", freeName(records, filepath.Base(folder)), []event.Folder{{Path: folder, Access: event.AccessRW}})
+}
+
+func (s *Store) tooBroad(dir string) bool {
+	if dir == filepath.Dir(dir) {
+		return true
+	}
+	home, err := Canonical(s.home)
+	return err == nil && s.home != "" && dir == home
+}
+
+// Create makes a project. Folders are made canonical first, so the list that
+// comes back may not read as it was passed. A repeat of the same non-empty
+// clientKey returns the project the first call made, so a retry after a dropped
+// connection doesn't fail on its own name.
+func (s *Store) Create(clientKey, name string, folders []event.Folder) (Project, error) {
+	folders, err := cleanFolders(folders)
+	if err != nil {
+		return Project{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.records()
+	if err != nil {
+		return Project{}, err
+	}
+	if clientKey != "" {
+		for _, r := range records {
+			if r.ClientKey == clientKey {
+				return r.Project, nil
+			}
+		}
+	}
+	if err := checkName(name); err != nil {
+		return Project{}, err
+	}
+	if err := checkFree(records, "", name, folders); err != nil {
+		return Project{}, err
+	}
+	return s.create(clientKey, name, folders)
+}
+
+func (s *Store) create(clientKey, name string, folders []event.Folder) (Project, error) {
+	id, err := newID()
+	if err != nil {
+		return Project{}, err
+	}
+	r := record{ClientKey: clientKey, Project: Project{
+		ID:          id,
+		Name:        name,
+		Aliases:     []string{},
+		Folders:     folders,
+		CreatedAtMs: s.now().UnixMilli(),
+	}}
+	if err := s.write(r); err != nil {
+		return Project{}, err
+	}
+	return r.Project, nil
+}
+
+// Update changes a project and returns it. The ID and everything keyed by it
+// stay. The old name becomes an alias, and moving a project is giving it new
+// folders. Running sessions keep the folders they started with.
+func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
+	path, err := s.file(id)
+	if err != nil {
+		return Project{}, err
+	}
+	folders := u.Folders
+	if folders != nil {
+		if folders, err = cleanFolders(folders); err != nil {
+			return Project{}, err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := readRecord(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Project{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return Project{}, err
+	}
+	records, err := s.records()
+	if err != nil {
+		return Project{}, err
+	}
+
+	name := r.Name
+	if u.Name != nil {
+		name = *u.Name
+		if err := checkName(name); err != nil {
+			return Project{}, err
+		}
+	}
+	if err := checkFree(records, id, name, folders); err != nil {
+		return Project{}, err
+	}
+	if name != r.Name {
+		// Going back to an earlier name takes it off the alias list.
+		r.Aliases = slices.DeleteFunc(append(r.Aliases, r.Name), func(a string) bool { return a == name })
+		r.Name = name
+	}
+	if folders != nil {
+		r.Folders = folders
+	}
+	if u.Defaults != nil {
+		r.Defaults = *u.Defaults
+	}
+	if err := s.write(r); err != nil {
+		return Project{}, err
+	}
+	return r.Project, nil
+}
+
+// file maps an ID to its file. IDs reach here from clients, so one that could
+// name another file is refused.
+func (s *Store) file(id event.ProjectID) (string, error) {
+	name := string(id)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+		return "", fmt.Errorf("project: invalid id %q", name)
+	}
+	return filepath.Join(s.dir, name+".json"), nil
+}
+
+// records reads every project, oldest first. One unreadable file fails the
+// whole read: carrying on without it would make its folders look unclaimed, and
+// a silent create would then hand them to a new project.
+func (s *Store) records() ([]record, error) {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var records []record
+	for _, e := range entries {
+		// A crash can leave a temporary file, whose name doesn't end this way.
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		r, err := readRecord(filepath.Join(s.dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, r)
+	}
+	slices.SortFunc(records, func(a, b record) int {
+		return cmp.Or(cmp.Compare(a.CreatedAtMs, b.CreatedAtMs), cmp.Compare(a.ID, b.ID))
+	})
+	return records, nil
+}
+
+func readRecord(path string) (record, error) {
+	var r record
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return r, fmt.Errorf("project: %s: %w", path, err)
+	}
+	if string(r.ID)+".json" != filepath.Base(path) {
+		return r, fmt.Errorf("project: %s holds project %q", path, r.ID)
+	}
+	return r, nil
+}
+
+// write replaces the record's file in one step, so a crash leaves the old
+// project or the new one and never half of either.
+func (s *Store) write(r record) error {
+	path, err := s.file(r.ID)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(append(data, '\n'))
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(s.dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+// checkFree reports whether name and folders are free for project id, whose
+// own name, aliases and folders don't count against it. The empty id is a
+// project that doesn't exist yet.
+func checkFree(records []record, id event.ProjectID, name string, folders []event.Folder) error {
+	for _, r := range records {
+		if r.ID == id {
+			continue
+		}
+		if r.Name == name || slices.Contains(r.Aliases, name) {
+			return fmt.Errorf("%w: %s", ErrNameTaken, name)
+		}
+		for _, f := range folders {
+			if slices.ContainsFunc(r.Folders, func(o event.Folder) bool { return o.Path == f.Path }) {
+				return fmt.Errorf("%w: %s is in %s", ErrFolderTaken, f.Path, r.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// checkName refuses a name that can't sit in an address, where a slash
+// separates the parts.
+func checkName(name string) error {
+	if name == "" || name == "." || name == ".." ||
+		strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || unicode.IsControl(r) }) {
+		return fmt.Errorf("project: invalid name %q", name)
+	}
+	return nil
+}
+
+// freeName picks a name for a silent create, where a clash is nobody's mistake.
+func freeName(records []record, base string) string {
+	if checkName(base) != nil {
+		base = "project"
+	}
+	name := base
+	for n := 2; checkFree(records, "", name, nil) != nil; n++ {
+		name = base + "-" + strconv.Itoa(n)
+	}
+	return name
+}
+
+// cleanFolders checks folders and makes their paths canonical. It always
+// returns a non-nil list, so an Update can clear a project's folders.
+func cleanFolders(folders []event.Folder) ([]event.Folder, error) {
+	out := make([]event.Folder, 0, len(folders))
+	for _, f := range folders {
+		if f.Access != event.AccessRW && f.Access != event.AccessRO {
+			return nil, fmt.Errorf("project: %s: invalid access %q", f.Path, f.Access)
+		}
+		if !filepath.IsAbs(f.Path) {
+			return nil, fmt.Errorf("project: folder %q is not an absolute path", f.Path)
+		}
+		path, err := Canonical(f.Path)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(out, func(o event.Folder) bool { return o.Path == path }) {
+			return nil, fmt.Errorf("project: folder %s is listed twice", path)
+		}
+		out = append(out, event.Folder{Path: path, Access: f.Access})
+	}
+	return out, nil
+}
+
+func newID() (event.ProjectID, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	enc := base32.StdEncoding.WithPadding(base32.NoPadding)
+	return event.ProjectID("prj_" + enc.EncodeToString(b[:])), nil
+}

@@ -1,12 +1,16 @@
 package config
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"os"
+)
 
 // loadProjectConfig reads and filters ./.omni.conf, the per-project,
 // repo-local config layer. This is the SECURITY-CRITICAL boundary in this
 // package: a repo you `cd` into and did not write is untrusted input, and
 // must not be able to change omni's binary, upstream, redaction, recording,
-// traffic scope, or proxy bind address. Only mode and route are
+// traffic scope, or proxy bind address. Only mode, route and read_only are
 // honored; every other key found in the file is dropped and reported as a
 // LevelWarning Issue (not an error — a stray key here is a mistake, not a
 // reason to fail the launch).
@@ -39,7 +43,7 @@ func loadProjectConfig(path string) (rawAgent, *fileLoad, error) {
 			fl.issues = append(fl.issues, Issue{
 				Path: p,
 				Message: fmt.Sprintf(
-					"%q is not permitted in project config (./.omni.conf may only set mode and route) — ignored",
+					"%q is not permitted in project config (./.omni.conf may only set mode, route and read_only) — ignored",
 					p,
 				),
 				Source: fl.src(p),
@@ -72,10 +76,84 @@ func assignProjectLeaf(dst *rawAgent, path string, v interface{}, source string)
 	case "route":
 		return assignProjectRoutes(dst, path, v, source)
 
+	case "read_only":
+		// Nothing to merge: LoadProjectReadOnly reads it for the session that
+		// needs it. This only reports a bad value to `omni config check`.
+		if _, ok := stringList(v); !ok {
+			iss := typeIssue(path, "array of strings", v, source)
+			return &iss
+		}
+		return nil
+
 	default:
 		// Unreachable: caller only invokes this after projectAllowedPath(path).
 		return nil
 	}
+}
+
+// maxProjectFile bounds what LoadProjectReadOnly will read. The file is the
+// repo's to choose, and the reader is a daemon that everything else waits on.
+const maxProjectFile = 1 << 20
+
+// LoadProjectReadOnly returns the read_only list of the .omni.conf in dir, as
+// written, or nil if there is none. Each entry names a path under dir that a
+// session must not write, and the caller has to check that: nothing here makes
+// an entry safe.
+//
+// Failing to read the list is an error rather than an empty list, because the
+// repo's owner asked for less access and the caller can't tell what they asked
+// for. Only this one key is ever looked at, so the rest of the file, whatever
+// it holds, has no effect.
+func LoadProjectReadOnly(dir string) ([]string, error) {
+	path := ProjectConfigPath(dir)
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A FIFO or a device would block the read, or never end it.
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if fi.Size() > maxProjectFile {
+		return nil, fmt.Errorf("%s is over %d bytes", path, maxProjectFile)
+	}
+	fl, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	generic, err := decodeGeneric(fl)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	v, present := generic["read_only"]
+	if !present {
+		return nil, nil
+	}
+	list, ok := stringList(v)
+	if !ok {
+		return nil, fmt.Errorf("%s: read_only must be an array of strings", path)
+	}
+	return list, nil
+}
+
+// stringList converts a TOML array of strings as decodeGeneric hands it back.
+func stringList(v interface{}) ([]string, bool) {
+	elems, ok := v.([]interface{})
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(elems))
+	for _, el := range elems {
+		s, ok := el.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
 }
 
 // assignProjectRoutes accepts a project config's [[route]] list, but only

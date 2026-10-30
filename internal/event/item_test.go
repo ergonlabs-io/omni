@@ -13,6 +13,7 @@ func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
 	return []Body{
 		UserMessage{Content: []Part{{Type: PartText, Text: "hi"}}, Source: SourceHuman},
+		FolderGrant{Path: "/src/shop-api", Access: AccessRO},
 		AssistantMessage{Content: []Part{{Type: PartText, Text: "ok"}}, Phase: PhaseFinalAnswer},
 		Reasoning{Summary: "thinking"},
 		ToolCall{

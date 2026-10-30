@@ -16,6 +16,7 @@ import (
 // turn ID is expected. They are opaque: nothing parses them.
 type (
 	SessionID  string
+	ProjectID  string
 	TurnID     string
 	ItemID     string
 	ThreadID   string
@@ -66,11 +67,27 @@ type SessionMeta struct {
 	Kind        SessionKind `json:"kind"`
 	Epoch       uint64      `json:"epoch"`
 	Parent      *ParentRef  `json:"parent,omitempty"`
-	Project     string      `json:"project,omitempty"`
+	ProjectID   ProjectID   `json:"projectId,omitempty"`
+	Folders     []Folder    `json:"folders,omitempty"` // copied at start; later grants are log items
 	Name        string      `json:"name,omitempty"`
 	Address     string      `json:"address,omitempty"`
 	Model       string      `json:"model,omitempty"`
 	CreatedAtMs int64       `json:"createdAtMs"`
+}
+
+// FolderAccess says what a session may do in a folder. Like every enum here it
+// is open, so anything but AccessRW must be treated as no more than read-only.
+type FolderAccess string
+
+const (
+	AccessRW FolderAccess = "rw"
+	AccessRO FolderAccess = "ro"
+)
+
+// Folder is a directory a project covers or a session may reach.
+type Folder struct {
+	Path   string       `json:"path"`
+	Access FolderAccess `json:"access"`
 }
 
 // ParentRef links a nested session to the tool call that started it.
@@ -81,8 +98,8 @@ type ParentRef struct {
 
 // SessionFilter narrows a session listing. A zero field matches everything.
 type SessionFilter struct {
-	Project string
-	Kind    SessionKind
+	ProjectID ProjectID
+	Kind      SessionKind
 }
 
 // Delta is an ephemeral preview of an item still being produced, such as

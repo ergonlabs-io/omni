@@ -59,6 +59,7 @@ var layers = map[string]layer{
 	"internal/inbox":         layerServices,
 	"internal/ledger":        layerServices,
 	"internal/policy":        layerServices,
+	"internal/project":       layerServices,
 	"internal/provider":      layerServices,
 	"internal/record":        layerServices,
 	"internal/replaybackend": layerServices,

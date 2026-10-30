@@ -162,7 +162,7 @@ func (s *fileStore) List(ctx context.Context, f event.SessionFilter) ([]event.Se
 		if err != nil {
 			return nil, err
 		}
-		if (f.Project == "" || f.Project == meta.Project) && (f.Kind == "" || f.Kind == meta.Kind) {
+		if (f.ProjectID == "" || f.ProjectID == meta.ProjectID) && (f.Kind == "" || f.Kind == meta.Kind) {
 			sessions = append(sessions, meta)
 		}
 	}

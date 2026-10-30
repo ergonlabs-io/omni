@@ -1,7 +1,10 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -192,7 +195,7 @@ func TestSchemaRoundTrips(t *testing.T) {
 // fails, read loadProjectConfig and internal-docs/08-configuration.md
 // §Security before changing the expectation.
 func TestProjectScopeIsMinimal(t *testing.T) {
-	for _, allowed := range []string{"mode", "route"} {
+	for _, allowed := range []string{"mode", "route", "read_only"} {
 		if !projectAllowedPath(allowed) {
 			t.Errorf("%q should be settable from ./.omni.conf", allowed)
 		}
@@ -223,4 +226,55 @@ func contains(hay []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+func TestLoadProjectReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := LoadProjectReadOnly(dir); got != nil || err != nil {
+		t.Errorf("no file: %v, %v", got, err)
+	}
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(ProjectConfigPath(dir), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mode = \"off\"\n")
+	if got, err := LoadProjectReadOnly(dir); got != nil || err != nil {
+		t.Errorf("no key: %v, %v", got, err)
+	}
+	write("mode = \"off\"\nread_only = [\"vendor\", \"docs\"]\n")
+	got, err := LoadProjectReadOnly(dir)
+	if err != nil || !slices.Equal(got, []string{"vendor", "docs"}) {
+		t.Errorf("got %v, %v", got, err)
+	}
+	write("read_only = \"vendor\"\n")
+	if _, err := LoadProjectReadOnly(dir); err == nil {
+		t.Error("a string was accepted")
+	}
+}
+
+// read_only is allowed in the file, so `omni config check` must not warn about
+// it, and must report a value that can't be used.
+func TestProjectReadOnlyInConfigCheck(t *testing.T) {
+	for _, tc := range []struct {
+		content string
+		bad     bool
+	}{
+		{"read_only = [\"vendor\"]\n", false},
+		{"read_only = 7\n", true},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, ProjectConfigName)
+		if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, fl, err := loadProjectConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(fl.issues) != 0; got != tc.bad {
+			t.Errorf("%q: issues = %+v", tc.content, fl.issues)
+		}
+	}
 }
