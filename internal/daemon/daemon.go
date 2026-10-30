@@ -1,9 +1,8 @@
 // Package daemon is the long-running omni process: one per machine, reached
 // over a Unix socket under ~/.omni/run.
 //
-// So far it is only the process itself. It takes the single-instance lock,
-// listens on the socket, and shuts down cleanly; clients can connect, and are
-// hung up on until there is a protocol for them to speak.
+// It takes the single-instance lock, listens on the socket, serves the client
+// protocol there, and shuts down cleanly. The protocol itself is in package api.
 //
 // Nothing here is on the path of a wrapped session. `omni claude` and
 // `omni codex` run with no daemon at all, and a daemon that dies takes none of
@@ -18,11 +17,19 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // ErrRunning reports that another daemon holds the lock for this home.
 var ErrRunning = errors.New("daemon already running")
+
+// Version is the build the daemon reports to clients. main sets it.
+var Version = "dev"
 
 const (
 	// sunPathMax is the smallest sun_path on the platforms omni ships for
@@ -111,8 +118,21 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	defer ln.Close()
 	logger.Printf("daemon listening on %s (pid %d)", p.Socket, os.Getpid())
 
+	// The two need each other: a session's folders go through its writer, and the
+	// server holds the writers.
+	var srv *api.Server
+	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
+	srv = api.New(api.Config{
+		Sessions: sessionlog.NewStore(filepath.Join(home, "sessions")),
+		Projects: projects,
+		Version:  Version,
+		Device:   deviceName(),
+		Logger:   logger,
+	})
+	defer srv.Close()
+
 	accepted := make(chan error, 1)
-	go func() { accepted <- accept(ln) }()
+	go func() { accepted <- srv.Serve(ln) }()
 
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
@@ -138,22 +158,6 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 				return fmt.Errorf("daemon: socket %s was removed", p.Socket)
 			}
 		}
-	}
-}
-
-// accept takes connections until ln closes. There is no protocol yet, so each
-// one is closed at once. Accepting at all keeps the backlog from filling, and
-// a successful connect is what tells a client that a daemon is up.
-func accept(ln net.Listener) error {
-	for {
-		c, err := ln.Accept()
-		if errors.Is(err, net.ErrClosed) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		c.Close()
 	}
 }
 
@@ -212,6 +216,15 @@ func prepareDir(dir string) error {
 		return os.Chmod(dir, privatePerm)
 	}
 	return nil
+}
+
+// deviceName is this machine's name, as clients see it.
+func deviceName() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return "unknown"
+	}
+	return strings.TrimSuffix(name, ".local")
 }
 
 // Ready reports whether a daemon is answering on home's socket. A socket file

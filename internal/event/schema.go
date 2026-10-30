@@ -44,18 +44,37 @@ func values[T ~string](known ...T) []string {
 // kind or field it doesn't describe is valid, and only a known kind is checked
 // against its body.
 func Schema() ([]byte, error) {
-	g := schemaGen{defs: map[string]any{}}
-	g.defs["Item"] = g.item()
-	g.of(reflect.TypeFor[Entry]())
-	g.of(reflect.TypeFor[Delta]())
+	g := NewSchemaBuilder()
+	g.Of(reflect.TypeFor[Entry]())
+	g.Of(reflect.TypeFor[Delta]())
 	return json.MarshalIndent(map[string]any{
 		"$schema":        jsonSchemaDialect,
 		"title":          "omni session log entry",
 		"x-item-version": Version,
 		"$ref":           "#/$defs/Entry",
-		"$defs":          g.defs,
+		"$defs":          g.Defs(),
 	}, "", "  ")
 }
+
+// SchemaBuilder describes Go types the way Schema does, for a protocol whose
+// messages are built from this package's types. Struct types land in Defs by
+// name, so two with the same name must not meet in one builder.
+type SchemaBuilder struct {
+	gen schemaGen
+}
+
+// NewSchemaBuilder returns a builder that already has Item.
+func NewSchemaBuilder() *SchemaBuilder {
+	g := schemaGen{defs: map[string]any{}}
+	g.defs["Item"] = g.item()
+	return &SchemaBuilder{gen: g}
+}
+
+// Of returns the schema of t, adding what it refers to to Defs.
+func (b *SchemaBuilder) Of(t reflect.Type) map[string]any { return b.gen.of(t) }
+
+// Defs returns the definitions Of has added.
+func (b *SchemaBuilder) Defs() map[string]any { return b.gen.defs }
 
 type schemaGen struct {
 	defs map[string]any
@@ -106,6 +125,8 @@ func (g *schemaGen) of(t reflect.Type) map[string]any {
 		return g.of(t.Elem())
 	case reflect.Slice:
 		return map[string]any{"type": "array", "items": g.of(t.Elem())}
+	case reflect.Map:
+		return map[string]any{"type": "object", "additionalProperties": g.of(t.Elem())}
 	case reflect.Struct:
 		if _, done := g.defs[t.Name()]; !done {
 			g.defs[t.Name()] = nil // a type that contains itself stops here
@@ -123,7 +144,7 @@ func (g *schemaGen) object(t reflect.Type) map[string]any {
 	required := []string{}
 	for _, f := range fieldsOf(t) {
 		s := g.of(f.typ)
-		if !f.required || f.typ.Kind() == reflect.Slice {
+		if !f.required || f.typ.Kind() == reflect.Slice || f.typ.Kind() == reflect.Pointer {
 			s = nullable(s, f.typ)
 		}
 		properties[f.name] = s
@@ -135,8 +156,8 @@ func (g *schemaGen) object(t reflect.Type) map[string]any {
 }
 
 // nullable allows null where the decoder does: on any optional field, as a
-// client may write "taskId": null, and on a required slice, as a nil one
-// encodes that way.
+// client may write "taskId": null, and on a required slice or pointer, as a nil
+// one encodes that way.
 func nullable(s map[string]any, t reflect.Type) map[string]any {
 	if t == reflect.TypeFor[json.RawMessage]() {
 		return s // already anything

@@ -30,6 +30,8 @@ var (
 	ErrExists = errors.New("sessionlog: session exists")
 	// ErrNotFound is returned for a session that doesn't exist.
 	ErrNotFound = errors.New("sessionlog: session not found")
+	// ErrInvalidID is returned for an ID that can't name a session.
+	ErrInvalidID = errors.New("sessionlog: invalid session id")
 	// ErrLocked is returned when another Log has the session open. Opening
 	// repairs the tail, so a second opener could cut a live writer's last line.
 	ErrLocked = errors.New("sessionlog: session open elsewhere")
@@ -86,6 +88,11 @@ type Store interface {
 	// Create makes a session at epoch 1 and returns it with its lease held.
 	Create(ctx context.Context, meta event.SessionMeta) (Log, Lease, error)
 	Open(ctx context.Context, id event.SessionID) (Log, error)
+	// Get returns one session's meta, or ErrNotFound if there is none.
+	Get(ctx context.Context, id event.SessionID) (event.SessionMeta, error)
+	// Peek reads a session's entries with seq >= from without opening its log,
+	// so it works while another process is writing.
+	Peek(ctx context.Context, id event.SessionID, from uint64) ([]event.Entry, error)
 	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
 	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)

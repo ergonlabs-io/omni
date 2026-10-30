@@ -1,0 +1,456 @@
+// Package api is the client protocol: JSON-RPC 2.0 over WebSocket on the
+// daemon's Unix socket. The CLI, the desktop and the phone all speak exactly
+// this, with no private shortcuts.
+//
+// A session's log is the state. Every command is either a read of it or an item
+// added to it by the session's single writer, so a client that reconnects needs
+// nothing but a cursor. session.subscribe replays from a seq and then tails, down
+// one path.
+//
+// The types in this file are the wire form. schema.json is generated from them,
+// and a test keeps it current, so a change to the protocol shows up in a diff.
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
+)
+
+// ProtocolVersion is the major version of this protocol. Additions don't change
+// it: unknown fields and item kinds are skipped, and capabilities are strings.
+const ProtocolVersion = 0
+
+// JSON-RPC 2.0's own error codes, and the one this protocol uses for the rest.
+// What a client should act on is the string in error.data.code.
+const (
+	rpcParseError     = -32700
+	rpcInvalidRequest = -32600
+	rpcMethodNotFound = -32601
+	rpcInvalidParams  = -32602
+	rpcInternal       = -32603
+	rpcServerError    = -32000
+)
+
+// The string codes a client acts on. Like every enum here they are open.
+const (
+	CodeVersionMismatch = "version_mismatch"
+	CodeNotPermitted    = "not_permitted"
+	CodeNotFound        = "not_found"
+	CodeGone            = "gone"
+	CodeAlreadyDecided  = "already_decided"
+	CodeSessionBusy     = "session_busy"
+	CodeStaleEpoch      = "stale_epoch"
+	CodeBudgetExceeded  = "budget_exceeded"
+	CodeRateLimited     = "rate_limited"
+
+	CodeNotInitialized = "not_initialized"
+	CodeInvalidParams  = "invalid_params"
+	CodeMethodNotFound = "method_not_found"
+	CodeInvalidRequest = "invalid_request"
+	CodeInternal       = "internal"
+	CodeClientMsgReuse = "client_msg_id_reused"
+	CodeNameTaken      = "name_taken"
+	CodeFolderTaken    = "folder_taken"
+	CodeTooBroad       = "folder_too_broad"
+)
+
+// Error is a failed call.
+type Error struct {
+	RPC     int
+	Message string
+	Data    ErrorData
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Data.Code, e.Message) }
+
+// ErrorData is error.data. Code is always set, and the rest belongs to one code.
+type ErrorData struct {
+	Code         string                  `json:"code"`
+	Decision     *event.ApprovalDecision `json:"decision,omitempty"`  // already_decided: the winner
+	Supported    []int                   `json:"supported,omitempty"` // version_mismatch
+	RetryAfterMs int64                   `json:"retryAfterMs,omitempty"`
+}
+
+func fail(rpc int, code, format string, args ...any) *Error {
+	return &Error{RPC: rpc, Message: fmt.Sprintf(format, args...), Data: ErrorData{Code: code}}
+}
+
+func invalidParams(format string, args ...any) *Error {
+	return fail(rpcInvalidParams, CodeInvalidParams, format, args...)
+}
+
+type request struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"` // absent on a notification
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type response struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *wireError      `json:"error,omitempty"`
+}
+
+type wireError struct {
+	Code    int       `json:"code"`
+	Message string    `json:"message"`
+	Data    ErrorData `json:"data"`
+}
+
+type notification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
+
+// ClientInfo says who is connecting. ID is what tells two copies of one client
+// apart, so a client that may run more than once at a time sets it and keeps it
+// across reconnects. Without it the name is the identity, and a clientMsgId is
+// only unique among everything using that name.
+type ClientInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
+// HelloParams opens a connection.
+type HelloParams struct {
+	Protocol     int        `json:"protocol"`
+	Client       ClientInfo `json:"client"`
+	Capabilities []string   `json:"capabilities,omitempty"`
+}
+
+// DaemonInfo says what is answering.
+type DaemonInfo struct {
+	Version string `json:"version"`
+	Device  string `json:"device"`
+}
+
+// HelloResult is the handshake's answer. Capabilities never change how a session
+// behaves, only what a client may expect to be told. Grants are what this client
+// may do.
+type HelloResult struct {
+	Protocol     int        `json:"protocol"`
+	Daemon       DaemonInfo `json:"daemon"`
+	Capabilities []string   `json:"capabilities"`
+	Grants       []string   `json:"grants"`
+}
+
+// VersionResult answers daemon.version, the one call that works before hello.
+type VersionResult struct {
+	Protocol int    `json:"protocol"`
+	Version  string `json:"version"`
+}
+
+// Session is what a client sees of a session.
+type Session struct {
+	ID                event.SessionID   `json:"id"`
+	Address           string            `json:"address,omitempty"`
+	Name              string            `json:"name,omitempty"`
+	ProjectID         event.ProjectID   `json:"projectId,omitempty"`
+	Folders           []event.Folder    `json:"folders"`
+	FolderEnforcement string            `json:"folderEnforcement"`
+	Kind              event.SessionKind `json:"kind"`
+	State             string            `json:"state"`
+	Parent            *event.ParentRef  `json:"parent"`
+	Model             string            `json:"model,omitempty"`
+	Tainted           bool              `json:"tainted"`
+	CreatedAtMs       int64             `json:"createdAtMs"`
+	LastSeq           uint64            `json:"lastSeq"`
+}
+
+// The states a session is in. The set is open.
+const (
+	StateIdle           = "idle"
+	StateRunning        = "running"
+	StateRequiresAction = "requires_action"
+	StateEnded          = "ended"
+	StateUnknown        = "unknown" // omni has lost sight of it
+)
+
+// How far a session's folder list can be trusted. The set is open.
+const (
+	EnforcedBySandbox = "sandbox"
+	EnforcedByAgent   = "agent" // only as strong as the agent's own controls
+)
+
+// Input is what a client sends a session. On the wire it is {"content": [...]},
+// or a bare string as shorthand for one text part.
+type Input struct {
+	Content []event.Part `json:"content"`
+}
+
+// UnmarshalJSON reads either form.
+func (in *Input) UnmarshalJSON(data []byte) error {
+	var text string
+	if json.Unmarshal(data, &text) == nil {
+		in.Content = []event.Part{{Type: event.PartText, Text: text}}
+		return nil
+	}
+	type plain Input
+	return json.Unmarshal(data, (*plain)(in))
+}
+
+type (
+	// SessionRef names a session.
+	SessionRef struct {
+		SessionID event.SessionID `json:"sessionId"`
+	}
+	// SessionResult carries one session.
+	SessionResult struct {
+		Session Session `json:"session"`
+	}
+	// SeqResult says where a command landed in a session's log.
+	SeqResult struct {
+		Seq uint64 `json:"seq"`
+	}
+	// Empty is the result of a call with nothing to say.
+	Empty struct{}
+
+	// ListSessionsParams narrows session.list.
+	ListSessionsParams struct {
+		ProjectID event.ProjectID `json:"projectId,omitempty"`
+		State     string          `json:"state,omitempty"`
+		Parent    event.SessionID `json:"parent,omitempty"`
+		Limit     int             `json:"limit,omitempty"`
+		Cursor    string          `json:"cursor,omitempty"`
+	}
+	// ListSessionsResult is a page of sessions. nextCursor is empty on the last.
+	ListSessionsResult struct {
+		Sessions   []Session `json:"sessions"`
+		NextCursor string    `json:"nextCursor,omitempty"`
+	}
+	// CreateSessionParams starts a session in a project, or in the project path
+	// resolves to, which is created if there is none.
+	CreateSessionParams struct {
+		ClientMsgID string          `json:"clientMsgId"`
+		ProjectID   event.ProjectID `json:"projectId,omitempty"`
+		Path        string          `json:"path,omitempty"`
+		Model       string          `json:"model,omitempty"`
+		Name        string          `json:"name,omitempty"`
+		Input       *Input          `json:"input,omitempty"`
+	}
+	// ResumeParams reopens an ended session.
+	ResumeParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+	}
+	// ForkParams copies a session's log, up to fromSeq if given, to a new session.
+	ForkParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+		FromSeq     *uint64         `json:"fromSeq,omitempty"`
+		Model       string          `json:"model,omitempty"`
+	}
+	// RebuildEstimate is what a fork's first model call has to send again without
+	// the parent's cache. A missing field means unknown.
+	RebuildEstimate struct {
+		ContextTokens *int64 `json:"contextTokens,omitempty"`
+	}
+	// ForkResult is the new session.
+	ForkResult struct {
+		Session Session         `json:"session"`
+		Rebuild RebuildEstimate `json:"rebuild"`
+	}
+	// SubmitParams gives a session input.
+	SubmitParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+		Input       Input           `json:"input"`
+		Urgent      bool            `json:"urgent,omitempty"`
+	}
+	// SubmitResult says the writer has it.
+	SubmitResult struct {
+		Accepted bool   `json:"accepted"`
+		Seq      uint64 `json:"seq"`
+	}
+	// InterruptParams asks a session to stop its turn.
+	InterruptParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		TurnID      event.TurnID    `json:"turnId,omitempty"`
+		ClientMsgID string          `json:"clientMsgId,omitempty"`
+	}
+	// CancelParams ends a session and every session below it.
+	CancelParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+	}
+	// CancelResult lists the sessions that were ended.
+	CancelResult struct {
+		Cancelled []event.SessionID `json:"cancelled"`
+	}
+
+	// SubscribeParams starts following a session. Omitting from skips history.
+	// With tree, child sessions come too, and cursors gives a start for any of
+	// them a client has seen. A child with no cursor starts at its beginning if
+	// from was given, and at its tail if not.
+	SubscribeParams struct {
+		SessionID event.SessionID            `json:"sessionId"`
+		From      *uint64                    `json:"from,omitempty"`
+		Tree      bool                       `json:"tree,omitempty"`
+		Cursors   map[event.SessionID]uint64 `json:"cursors,omitempty"`
+		Deltas    bool                       `json:"deltas,omitempty"`
+	}
+	// SessionState is one session's state at one seq. The writer takes it in one
+	// step, so an entry with a seq above HeadSeq supersedes it and nothing at or
+	// below it can be missing from it.
+	SessionState struct {
+		Session          Session                 `json:"session"`
+		PendingApprovals []event.ApprovalRequest `json:"pendingApprovals"`
+		Todo             *event.Todo             `json:"todo"`
+		Tasks            []event.Task            `json:"tasks"`
+		HeadSeq          uint64                  `json:"headSeq"`
+		WriterEpoch      uint64                  `json:"writerEpoch"`
+	}
+	// SubscribeResult is the snapshot. Entries follow it. Tree has the same for
+	// each child session known at the time, because cursors are per session.
+	SubscribeResult struct {
+		SubscriptionID string `json:"subscriptionId"`
+		SessionState
+		Tree []SessionState `json:"tree,omitempty"`
+	}
+	// UnsubscribeParams ends a subscription.
+	UnsubscribeParams struct {
+		SubscriptionID string `json:"subscriptionId"`
+	}
+
+	// ListProjectsParams pages through projects.
+	ListProjectsParams struct {
+		Limit  int    `json:"limit,omitempty"`
+		Cursor string `json:"cursor,omitempty"`
+	}
+	// ListProjectsResult is a page of projects. nextCursor is empty on the last.
+	ListProjectsResult struct {
+		Projects   []project.Project `json:"projects"`
+		NextCursor string            `json:"nextCursor,omitempty"`
+	}
+	// ProjectRef names a project.
+	ProjectRef struct {
+		ProjectID event.ProjectID `json:"projectId"`
+	}
+	// ProjectResult carries one project.
+	ProjectResult struct {
+		Project project.Project `json:"project"`
+	}
+	// ResolveParams asks which project holds a path.
+	ResolveParams struct {
+		Path string `json:"path"`
+	}
+	// ResolveResult is null if no project does.
+	ResolveResult struct {
+		Project *project.Project `json:"project"`
+	}
+	// CreateProjectParams makes a project.
+	CreateProjectParams struct {
+		ClientMsgID string         `json:"clientMsgId"`
+		Name        string         `json:"name"`
+		Folders     []event.Folder `json:"folders"`
+	}
+	// UpdateProjectParams changes a project. A field left out stays as it is, and
+	// folders replaces the whole list.
+	UpdateProjectParams struct {
+		ProjectID event.ProjectID   `json:"projectId"`
+		Name      *string           `json:"name,omitempty"`
+		Folders   []event.Folder    `json:"folders,omitempty"`
+		Defaults  *project.Defaults `json:"defaults,omitempty"`
+	}
+	// GrantFolderParams gives a session a folder.
+	GrantFolderParams struct {
+		SessionID   event.SessionID    `json:"sessionId"`
+		ClientMsgID string             `json:"clientMsgId"`
+		Path        string             `json:"path"`
+		Access      event.FolderAccess `json:"access"`
+	}
+
+	// ListApprovalsParams narrows approval.list.
+	ListApprovalsParams struct {
+		SessionID event.SessionID `json:"sessionId,omitempty"`
+	}
+	// PendingApproval is a request still waiting, and where it came from.
+	PendingApproval struct {
+		SessionID event.SessionID       `json:"sessionId"`
+		Request   event.ApprovalRequest `json:"request"`
+	}
+	// ListApprovalsResult is every pending request in scope.
+	ListApprovalsResult struct {
+		Approvals []PendingApproval `json:"approvals"`
+	}
+	// DecideParams answers a request. sessionId is optional, and saves the daemon
+	// looking through every session for it.
+	DecideParams struct {
+		ApprovalID  event.ApprovalID     `json:"approvalId"`
+		ClientMsgID string               `json:"clientMsgId"`
+		Decision    event.ApprovalOption `json:"decision"`
+		SessionID   event.SessionID      `json:"sessionId,omitempty"`
+		AmendPolicy json.RawMessage      `json:"amendPolicy,omitempty"`
+	}
+
+	// ListTasksParams narrows task.list. With no state it returns the tasks that
+	// haven't finished.
+	ListTasksParams struct {
+		SessionID event.SessionID `json:"sessionId,omitempty"`
+		State     string          `json:"state,omitempty"`
+	}
+	// ListTasksResult is the tasks in scope.
+	ListTasksResult struct {
+		Tasks []event.Task `json:"tasks"`
+	}
+	// TaskRef names a task.
+	TaskRef struct {
+		TaskID event.TaskID `json:"taskId"`
+	}
+	// TaskResult carries one task.
+	TaskResult struct {
+		Task event.Task `json:"task"`
+	}
+	// WriteStdinParams sends a task input.
+	WriteStdinParams struct {
+		TaskID      event.TaskID `json:"taskId"`
+		ClientMsgID string       `json:"clientMsgId"`
+		Data        string       `json:"data"`
+	}
+	// ReadOutputParams reads a task's output.
+	ReadOutputParams struct {
+		TaskID event.TaskID `json:"taskId"`
+		Offset int64        `json:"offset,omitempty"`
+		Limit  int          `json:"limit,omitempty"`
+	}
+	// ReadOutputResult is a piece of a task's output.
+	ReadOutputResult struct {
+		Data       string `json:"data"`
+		NextOffset int64  `json:"nextOffset"`
+	}
+)
+
+// EntryParams is session.entry: a durable entry, ordered and replayable.
+type EntryParams struct {
+	SubscriptionID string      `json:"subscriptionId"`
+	Entry          event.Entry `json:"entry"`
+}
+
+// DeltaParams is session.delta: an ephemeral preview, dropped under load and
+// never replayed. The final item has the full content.
+type DeltaParams struct {
+	SubscriptionID string `json:"subscriptionId"`
+	event.Delta
+}
+
+// GapParams is session.gap: the subscription is closed, and the client
+// resubscribes from the last seq it saw of each session.
+type GapParams struct {
+	SubscriptionID string          `json:"subscriptionId"`
+	SessionID      event.SessionID `json:"sessionId"`
+	LastSeq        uint64          `json:"lastSeq"`
+}
+
+// Notification names, and the parameter type of each, for the schema.
+const (
+	NotifyEntry = "session.entry"
+	NotifyDelta = "session.delta"
+	NotifyGap   = "session.gap"
+)

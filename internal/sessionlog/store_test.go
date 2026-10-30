@@ -145,3 +145,69 @@ func TestListSkipsOldRecordings(t *testing.T) {
 		t.Errorf("List = %+v", got)
 	}
 }
+
+func TestPeekReadsWithoutTheLog(t *testing.T) {
+	root := t.TempDir()
+	s := NewStore(root)
+	log, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	for _, id := range []event.ItemID{"a", "b", "c"} {
+		if _, err := log.Append(ctx, lease.Epoch(), event.Item{ID: id, Body: event.Notice{Level: "info", Code: "c", Text: "t"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Peek(ctx, "ses_1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Seq != 2 || got[1].Seq != 3 {
+		t.Fatalf("peek = %+v", got)
+	}
+	if lease.Renew() != nil || log.Head() != 3 {
+		t.Error("peeking disturbed the writer")
+	}
+
+	// A line still being written ends the read. It isn't damage.
+	f, err := os.OpenFile(filepath.Join(root, "ses_1", "log", "000001.seg"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(`{"seq":4,"sessi`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Peek(ctx, "ses_1", 0); err != nil || len(got) != 3 {
+		t.Errorf("peek = %d entries, %v", len(got), err)
+	}
+}
+
+func TestPeekOfNoSession(t *testing.T) {
+	s := NewStore(t.TempDir())
+	if _, err := s.Peek(ctx, "ses_none", 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := s.Get(ctx, "../evil"); !errors.Is(err, ErrInvalidID) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCreateFinishesAHalfMadeSession(t *testing.T) {
+	root := t.TempDir()
+	s := NewStore(root)
+	if err := os.MkdirAll(filepath.Join(root, "ses_1", "log"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	if _, _, err := s.Create(ctx, event.SessionMeta{ID: "ses_1"}); !errors.Is(err, ErrExists) {
+		t.Errorf("err = %v", err)
+	}
+}

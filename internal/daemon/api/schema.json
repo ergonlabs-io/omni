@@ -1,0 +1,3268 @@
+{
+  "$defs": {
+    "ApprovalDecision": {
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "decision": {
+          "examples": [
+            "allow_once",
+            "allow_always",
+            "reject_once",
+            "reject_always"
+          ],
+          "type": "string"
+        },
+        "isAutomatic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "approvalId",
+        "decision",
+        "by",
+        "isAutomatic"
+      ],
+      "type": "object"
+    },
+    "ApprovalRequest": {
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "expiresAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "examples": [
+                  "allow_once",
+                  "allow_always",
+                  "reject_once",
+                  "reject_always"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        },
+        "taskId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approvalId",
+        "subject",
+        "title",
+        "options"
+      ],
+      "type": "object"
+    },
+    "AssistantMessage": {
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Part"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "examples": [
+                "commentary",
+                "final_answer"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "CancelParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "CancelResult": {
+      "properties": {
+        "cancelled": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    "ChildSession": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "toolCallId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ClientInfo": {
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Compaction": {
+      "properties": {
+        "summarises": {
+          "$ref": "#/$defs/SeqRange"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "summarises",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "ContextPrefix": {
+      "properties": {
+        "cacheKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "family": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "params": {},
+        "projectionVersion": {
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "system": {
+          "type": "string"
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ToolDefinition"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "family",
+        "model",
+        "system",
+        "tools",
+        "projectionVersion"
+      ],
+      "type": "object"
+    },
+    "ContextUsage": {
+      "properties": {
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "used": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Cost": {
+      "properties": {
+        "amount": {
+          "type": "number"
+        },
+        "basis": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "currency",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "CreateProjectParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "folders": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Folder"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientMsgId",
+        "name",
+        "folders"
+      ],
+      "type": "object"
+    },
+    "CreateSessionParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Input"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "DaemonInfo": {
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "device"
+      ],
+      "type": "object"
+    },
+    "DecideParams": {
+      "properties": {
+        "amendPolicy": {},
+        "approvalId": {
+          "type": "string"
+        },
+        "clientMsgId": {
+          "type": "string"
+        },
+        "decision": {
+          "examples": [
+            "allow_once",
+            "allow_always",
+            "reject_once",
+            "reject_always"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approvalId",
+        "clientMsgId",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "Defaults": {
+      "properties": {
+        "bridge": {
+          "type": "boolean"
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "bridge"
+      ],
+      "type": "object"
+    },
+    "DeltaParams": {
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "sessionId",
+        "itemId",
+        "field",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Diff": {
+      "properties": {
+        "changes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/FileChange"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolCallId",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "Empty": {
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "Entry": {
+      "properties": {
+        "emittedAtMs": {
+          "type": "integer"
+        },
+        "epoch": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/Item"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "sessionId",
+        "epoch",
+        "emittedAtMs",
+        "item"
+      ],
+      "type": "object"
+    },
+    "EntryParams": {
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/Entry"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "entry"
+      ],
+      "type": "object"
+    },
+    "ErrorData": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retryAfterMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supported": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "FileChange": {
+      "properties": {
+        "added": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "examples": [
+            "add",
+            "delete",
+            "modify",
+            "move",
+            "copy",
+            "binary"
+          ],
+          "type": "string"
+        },
+        "newHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oldHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "change"
+      ],
+      "type": "object"
+    },
+    "Folder": {
+      "properties": {
+        "access": {
+          "examples": [
+            "rw",
+            "ro"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "access"
+      ],
+      "type": "object"
+    },
+    "FolderGrant": {
+      "properties": {
+        "access": {
+          "examples": [
+            "rw",
+            "ro"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "access"
+      ],
+      "type": "object"
+    },
+    "ForkParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "fromSeq": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "ForkResult": {
+      "properties": {
+        "rebuild": {
+          "$ref": "#/$defs/RebuildEstimate"
+        },
+        "session": {
+          "$ref": "#/$defs/Session"
+        }
+      },
+      "required": [
+        "session",
+        "rebuild"
+      ],
+      "type": "object"
+    },
+    "GapParams": {
+      "properties": {
+        "lastSeq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "sessionId",
+        "lastSeq"
+      ],
+      "type": "object"
+    },
+    "GrantFolderParams": {
+      "properties": {
+        "access": {
+          "examples": [
+            "rw",
+            "ro"
+          ],
+          "type": "string"
+        },
+        "clientMsgId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId",
+        "path",
+        "access"
+      ],
+      "type": "object"
+    },
+    "HelloParams": {
+      "properties": {
+        "capabilities": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client": {
+          "$ref": "#/$defs/ClientInfo"
+        },
+        "protocol": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol",
+        "client"
+      ],
+      "type": "object"
+    },
+    "HelloResult": {
+      "properties": {
+        "capabilities": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "daemon": {
+          "$ref": "#/$defs/DaemonInfo"
+        },
+        "grants": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "protocol": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "protocol",
+        "daemon",
+        "capabilities",
+        "grants"
+      ],
+      "type": "object"
+    },
+    "Input": {
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Part"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "InterruptParams": {
+      "properties": {
+        "clientMsgId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "Item": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "approval_decision"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ApprovalDecision"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "approval_request"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ApprovalRequest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "assistant_message"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/AssistantMessage"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "child_session"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ChildSession"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "compaction"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Compaction"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "context_prefix"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ContextPrefix"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "diff"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Diff"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "folder_grant"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/FolderGrant"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "model_call"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ModelCall"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "model_output"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ModelOutput"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "notice"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Notice"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "peer_message"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/PeerMessage"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "reasoning"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Reasoning"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "result"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Result"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "taint"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Taint"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Task"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "todo"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Todo"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "tool_call"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ToolCall"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "usage"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Usage"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "user_message"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/UserMessage"
+          }
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "examples": [
+            "approval_decision",
+            "approval_request",
+            "assistant_message",
+            "child_session",
+            "compaction",
+            "context_prefix",
+            "diff",
+            "folder_grant",
+            "model_call",
+            "model_output",
+            "notice",
+            "peer_message",
+            "reasoning",
+            "result",
+            "taint",
+            "task",
+            "todo",
+            "tool_call",
+            "usage",
+            "user_message"
+          ],
+          "minLength": 1,
+          "type": "string"
+        },
+        "v": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "v"
+      ],
+      "type": "object"
+    },
+    "ListApprovalsParams": {
+      "properties": {
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListApprovalsResult": {
+      "properties": {
+        "approvals": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PendingApproval"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approvals"
+      ],
+      "type": "object"
+    },
+    "ListProjectsParams": {
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListProjectsResult": {
+      "properties": {
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projects": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Project"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
+    "ListSessionsParams": {
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListSessionsResult": {
+      "properties": {
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Session"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "ListTasksParams": {
+      "properties": {
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListTasksResult": {
+      "properties": {
+        "tasks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Task"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "properties": {
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ModelCall": {
+      "properties": {
+        "bodyRef": {
+          "type": "string"
+        },
+        "flags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "prefixHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefixParts": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PrefixPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectionVersion": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "responseRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "threadKind": {
+          "examples": [
+            "main",
+            "subagent",
+            "side"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "threadId",
+        "threadKind",
+        "bodyRef"
+      ],
+      "type": "object"
+    },
+    "ModelOutput": {
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "items": {
+          "anyOf": [
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "family",
+        "items"
+      ],
+      "type": "object"
+    },
+    "ModelUsage": {
+      "properties": {
+        "cacheReadTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cacheWriteTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "outputTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoningTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    },
+    "Notice": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "code",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ParentRef": {
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "toolCallId"
+      ],
+      "type": "object"
+    },
+    "Part": {
+      "properties": {
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "PeerMessage": {
+      "properties": {
+        "authority": {
+          "type": "string"
+        },
+        "body": {},
+        "from": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "type",
+        "body",
+        "authority"
+      ],
+      "type": "object"
+    },
+    "PendingApproval": {
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/ApprovalRequest"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "request"
+      ],
+      "type": "object"
+    },
+    "PrefixPart": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "Project": {
+      "properties": {
+        "aliases": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAtMs": {
+          "type": "integer"
+        },
+        "defaults": {
+          "$ref": "#/$defs/Defaults"
+        },
+        "folders": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Folder"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "aliases",
+        "folders",
+        "defaults",
+        "createdAtMs"
+      ],
+      "type": "object"
+    },
+    "ProjectRef": {
+      "properties": {
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ProjectResult": {
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "ReadOutputParams": {
+      "properties": {
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "ReadOutputResult": {
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "nextOffset": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "data",
+        "nextOffset"
+      ],
+      "type": "object"
+    },
+    "Reasoning": {
+      "properties": {
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "type": "object"
+    },
+    "RebuildEstimate": {
+      "properties": {
+        "contextTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ResolveParams": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ResolveResult": {
+      "properties": {
+        "project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Project"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "Result": {
+      "properties": {
+        "artifacts": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ResumeParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "SeqRange": {
+      "properties": {
+        "from": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "SeqResult": {
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq"
+      ],
+      "type": "object"
+    },
+    "Session": {
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAtMs": {
+          "type": "integer"
+        },
+        "folderEnforcement": {
+          "type": "string"
+        },
+        "folders": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Folder"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "lastSeq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParentRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "tainted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "folders",
+        "folderEnforcement",
+        "kind",
+        "state",
+        "parent",
+        "tainted",
+        "createdAtMs",
+        "lastSeq"
+      ],
+      "type": "object"
+    },
+    "SessionRef": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionResult": {
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/Session"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionState": {
+      "properties": {
+        "headSeq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingApprovals": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ApprovalRequest"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/Session"
+        },
+        "tasks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Task"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "todo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Todo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writerEpoch": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "pendingApprovals",
+        "todo",
+        "tasks",
+        "headSeq",
+        "writerEpoch"
+      ],
+      "type": "object"
+    },
+    "Subject": {
+      "properties": {
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "responseSchema": {},
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "SubmitParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/Input"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "urgent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId",
+        "input"
+      ],
+      "type": "object"
+    },
+    "SubmitResult": {
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "accepted",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "SubscribeParams": {
+      "properties": {
+        "cursors": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deltas": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "tree": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SubscribeResult": {
+      "properties": {
+        "headSeq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingApprovals": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ApprovalRequest"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/Session"
+        },
+        "subscriptionId": {
+          "type": "string"
+        },
+        "tasks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Task"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "todo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Todo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tree": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SessionState"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writerEpoch": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "session",
+        "pendingApprovals",
+        "todo",
+        "tasks",
+        "headSeq",
+        "writerEpoch"
+      ],
+      "type": "object"
+    },
+    "Taint": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Task": {
+      "properties": {
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "taskKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "taskKind",
+        "state"
+      ],
+      "type": "object"
+    },
+    "TaskRef": {
+      "properties": {
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "TaskResult": {
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "ThreadLink": {
+      "properties": {
+        "agentName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "childThread": {
+          "type": "string"
+        },
+        "confidence": {
+          "examples": [
+            "exact",
+            "ambiguous"
+          ],
+          "type": "string"
+        },
+        "linkMethod": {
+          "examples": [
+            "header",
+            "tool_result",
+            "notification",
+            "task_name",
+            "prompt_match"
+          ],
+          "type": "string"
+        },
+        "parentSession": {
+          "type": "string"
+        },
+        "parentThread": {
+          "type": "string"
+        },
+        "resolvedAtSeq": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spawnCallId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spawnTool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subagentType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "parentSession",
+        "parentThread",
+        "childThread",
+        "linkMethod",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "Todo": {
+      "properties": {
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TodoStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    },
+    "TodoStep": {
+      "properties": {
+        "status": {
+          "examples": [
+            "pending",
+            "in_progress",
+            "completed"
+          ],
+          "type": "string"
+        },
+        "taskId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ToolCall": {
+      "properties": {
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locations": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Location"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rawInput": {},
+        "rawOutput": {},
+        "startedAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "examples": [
+            "pending",
+            "in_progress",
+            "completed",
+            "failed",
+            "cancelled",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "toolKind": {
+          "examples": [
+            "read",
+            "edit",
+            "delete",
+            "move",
+            "search",
+            "execute",
+            "think",
+            "fetch",
+            "other"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolCallId",
+        "tool",
+        "toolKind",
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ToolDefinition": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "inputSchema": {},
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "inputSchema"
+      ],
+      "type": "object"
+    },
+    "UnsubscribeParams": {
+      "properties": {
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "UpdateProjectParams": {
+      "properties": {
+        "defaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Defaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folders": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Folder"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "Usage": {
+      "properties": {
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContextUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelUsage"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "UserMessage": {
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Part"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "examples": [
+            "human",
+            "parent",
+            "peer",
+            "system"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "source"
+      ],
+      "type": "object"
+    },
+    "VersionResult": {
+      "properties": {
+        "protocol": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "version"
+      ],
+      "type": "object"
+    },
+    "WriteStdinParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "clientMsgId",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "omni client protocol",
+  "x-error-data": {
+    "$ref": "#/$defs/ErrorData"
+  },
+  "x-item-version": 1,
+  "x-methods": {
+    "approval.decide": {
+      "params": {
+        "$ref": "#/$defs/DecideParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SeqResult"
+      },
+      "x-grant": "approval.decide"
+    },
+    "approval.list": {
+      "params": {
+        "$ref": "#/$defs/ListApprovalsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListApprovalsResult"
+      },
+      "x-grant": "approval.decide"
+    },
+    "daemon.hello": {
+      "params": {
+        "$ref": "#/$defs/HelloParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HelloResult"
+      }
+    },
+    "daemon.version": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/VersionResult"
+      }
+    },
+    "project.create": {
+      "params": {
+        "$ref": "#/$defs/CreateProjectParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "project.get": {
+      "params": {
+        "$ref": "#/$defs/ProjectRef"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "project.list": {
+      "params": {
+        "$ref": "#/$defs/ListProjectsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListProjectsResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "project.resolve": {
+      "params": {
+        "$ref": "#/$defs/ResolveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResolveResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "project.update": {
+      "params": {
+        "$ref": "#/$defs/UpdateProjectParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.cancel": {
+      "params": {
+        "$ref": "#/$defs/CancelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CancelResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.create": {
+      "params": {
+        "$ref": "#/$defs/CreateSessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.fork": {
+      "params": {
+        "$ref": "#/$defs/ForkParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForkResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.get": {
+      "params": {
+        "$ref": "#/$defs/SessionRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "session.grantFolder": {
+      "params": {
+        "$ref": "#/$defs/GrantFolderParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SeqResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.interrupt": {
+      "params": {
+        "$ref": "#/$defs/InterruptParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.prompt"
+    },
+    "session.list": {
+      "params": {
+        "$ref": "#/$defs/ListSessionsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListSessionsResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "session.resume": {
+      "params": {
+        "$ref": "#/$defs/ResumeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.submit": {
+      "params": {
+        "$ref": "#/$defs/SubmitParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubmitResult"
+      },
+      "x-grant": "session.prompt"
+    },
+    "session.subscribe": {
+      "params": {
+        "$ref": "#/$defs/SubscribeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscribeResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "session.unsubscribe": {
+      "params": {
+        "$ref": "#/$defs/UnsubscribeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.observe"
+    },
+    "task.cancel": {
+      "params": {
+        "$ref": "#/$defs/TaskRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "task.manage"
+    },
+    "task.get": {
+      "params": {
+        "$ref": "#/$defs/TaskRef"
+      },
+      "result": {
+        "$ref": "#/$defs/TaskResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "task.list": {
+      "params": {
+        "$ref": "#/$defs/ListTasksParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListTasksResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "task.read_output": {
+      "params": {
+        "$ref": "#/$defs/ReadOutputParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReadOutputResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "task.write_stdin": {
+      "params": {
+        "$ref": "#/$defs/WriteStdinParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "task.manage"
+    }
+  },
+  "x-notifications": {
+    "session.delta": {
+      "params": {
+        "$ref": "#/$defs/DeltaParams"
+      }
+    },
+    "session.entry": {
+      "params": {
+        "$ref": "#/$defs/EntryParams"
+      }
+    },
+    "session.gap": {
+      "params": {
+        "$ref": "#/$defs/GapParams"
+      }
+    }
+  },
+  "x-protocol-version": 0
+}

@@ -50,6 +50,7 @@ func runServe(inv *Invocation) int {
 		return installService(home)
 	}
 
+	daemon.Version = version
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 

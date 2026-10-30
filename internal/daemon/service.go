@@ -50,7 +50,7 @@ func (s *Projects) ListProjects(limit int, cursor string) ([]project.Project, st
 	if cursor != "" {
 		i := slices.IndexFunc(projects, func(p project.Project) bool { return string(p.ID) == cursor })
 		if i < 0 {
-			return nil, "", fmt.Errorf("daemon: unknown cursor %q", cursor)
+			return nil, "", fmt.Errorf("%w cursor %q", project.ErrInvalid, cursor)
 		}
 		projects = projects[i+1:]
 	}
@@ -92,7 +92,8 @@ func (s *Projects) UpdateProject(id event.ProjectID, u project.Update) (project.
 
 // StartSession creates a session in meta.ProjectID or, if that is empty, in the
 // project path resolves to, which is created if there is none. The session gets
-// a copy of the project's folders, less whatever the repos in them narrow away.
+// a copy of the project's folders, less whatever the repos in them narrow away,
+// and the project's default model if it names none.
 // The caller owns the returned log and lease.
 func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, path string) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
 	fail := func(err error) (event.SessionMeta, sessionlog.Log, sessionlog.Lease, error) {
@@ -122,6 +123,9 @@ func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, pat
 
 	meta.ProjectID = p.ID
 	meta.Folders = folders
+	if meta.Model == "" {
+		meta.Model = p.Defaults.Model
+	}
 	log, lease, err := s.sessions.Create(ctx, meta)
 	if err != nil {
 		return fail(err)
@@ -147,10 +151,10 @@ func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKe
 		return 0, errors.New("daemon: session.grantFolder needs a client key")
 	}
 	if access != event.AccessRW && access != event.AccessRO {
-		return 0, fmt.Errorf("daemon: invalid access %q", access)
+		return 0, fmt.Errorf("%w access %q", project.ErrInvalid, access)
 	}
 	if !filepath.IsAbs(path) {
-		return 0, fmt.Errorf("daemon: folder %q is not an absolute path", path)
+		return 0, fmt.Errorf("%w folder %q: not an absolute path", project.ErrInvalid, path)
 	}
 	path, err := project.Canonical(path)
 	if err != nil {

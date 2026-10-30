@@ -12,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
 // testHome returns a fresh home. It isn't t.TempDir, whose paths carry the test
@@ -274,5 +278,101 @@ func TestAutostartDoesNothingWhenADaemonAnswers(t *testing.T) {
 	}
 	if err := stop(); err != nil {
 		t.Error(err)
+	}
+}
+
+// The whole path, with the real Projects: a client over the real socket creates a
+// session, grants it a folder and gets the same answer when it retries.
+func TestClientProtocolOverTheSocket(t *testing.T) {
+	home := testHome(t)
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := start(t, home)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	hello := api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "test"}}
+	c, _, err := api.Dial(ctx, PathsFor(home).Socket, hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	var created api.SessionResult
+	params := api.CreateSessionParams{ClientMsgID: "c1", Path: work, Name: "orders", Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: "hi"}}}}
+	if err := c.Call(ctx, "session.create", params, &created); err != nil {
+		t.Fatal(err)
+	}
+	s := created.Session
+	if s.ProjectID == "" || len(s.Folders) != 1 || s.Folders[0].Path != work || s.LastSeq != 1 {
+		t.Fatalf("session = %+v", s)
+	}
+
+	extra := t.TempDir()
+	grant := api.GrantFolderParams{SessionID: s.ID, ClientMsgID: "g1", Path: extra, Access: event.AccessRO}
+	var first, again api.SeqResult
+	if err := c.Call(ctx, "session.grantFolder", grant, &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(ctx, "session.grantFolder", grant, &again); err != nil {
+		t.Fatal(err)
+	}
+	if first.Seq != 2 || again.Seq != 2 {
+		t.Errorf("grant at %d, retry at %d", first.Seq, again.Seq)
+	}
+
+	// A session's project comes from the same place for every client.
+	var resolved api.ResolveResult
+	if err := c.Call(ctx, "project.resolve", api.ResolveParams{Path: work}, &resolved); err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Project == nil || resolved.Project.ID != s.ProjectID {
+		t.Errorf("resolve = %+v", resolved.Project)
+	}
+
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	// Stopping gave up the session's lease, so a client of the next daemon can
+	// have it, and the grant is still there.
+	stop = start(t, home)
+	c2, _, err := api.Dial(context.Background(), PathsFor(home).Socket, hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	if err := c2.Call(context.Background(), "session.grantFolder", grant, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.Seq != 2 {
+		t.Errorf("retry after a restart landed at %d", again.Seq)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewSessionsTakeTheProjectsDefaultModel(t *testing.T) {
+	home := testHome(t)
+	p := NewProjects(home, nil)
+	work := t.TempDir()
+	made, err := p.CreateProject("k", "shop", []event.Folder{{Path: work, Access: event.AccessRW}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := project.Defaults{Model: "claude-sonnet-5"}
+	if _, err := p.UpdateProject(made.ID, project.Update{Defaults: &model}); err != nil {
+		t.Fatal(err)
+	}
+	meta, log, lease, err := p.StartSession(context.Background(), event.SessionMeta{ID: "ses_1", Kind: "native", ProjectID: made.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	if meta.Model != "claude-sonnet-5" {
+		t.Errorf("model = %q", meta.Model)
 	}
 }

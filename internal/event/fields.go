@@ -33,6 +33,10 @@ func fieldsOf(t reflect.Type) []field {
 		if !f.IsExported() || name == "-" {
 			continue
 		}
+		if f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct {
+			fields = append(fields, fieldsOf(f.Type)...) // encoding/json flattens it
+			continue
+		}
 		if name == "" {
 			name = f.Name
 		}

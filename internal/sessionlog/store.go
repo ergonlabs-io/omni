@@ -37,14 +37,15 @@ type fileStore struct {
 func (s *fileStore) sessionDir(id event.SessionID) (string, error) {
 	name := string(id)
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
-		return "", fmt.Errorf("sessionlog: invalid session id %q", name)
+		return "", fmt.Errorf("%w: %q", ErrInvalidID, name)
 	}
 	return filepath.Join(s.root, name), nil
 }
 
 // Create makes a session at epoch 1 and holds its lease. The epoch in meta is
 // ignored, and a zero CreatedAtMs is set to now. meta.json is written last, so a
-// session a crash left half made never shows up in List.
+// session a crash left half made never shows up in List, and a Create of the same
+// ID finishes it.
 func (s *fileStore) Create(ctx context.Context, meta event.SessionMeta) (Log, Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -57,18 +58,29 @@ func (s *fileStore) Create(ctx context.Context, meta event.SessionMeta) (Log, Le
 		return nil, nil, err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		if errors.Is(err, os.ErrExist) {
+		if !errors.Is(err, os.ErrExist) {
+			return nil, nil, err
+		}
+		if _, err := readMeta(dir); !errors.Is(err, ErrNotFound) {
 			return nil, nil, fmt.Errorf("%w: %s", ErrExists, meta.ID)
 		}
-		return nil, nil, err
 	}
-	if err := os.Mkdir(filepath.Join(dir, "log"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "log"), 0o700); err != nil {
 		return nil, nil, err
 	}
 
+	// Whoever gets the lock makes the session. Anyone else, here or after a
+	// half-made one was found, lost the same race.
 	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
+	if errors.Is(err, ErrLeaseHeld) {
+		return nil, nil, fmt.Errorf("%w: %s", ErrExists, meta.ID)
+	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if _, err := readMeta(dir); !errors.Is(err, ErrNotFound) {
+		syscall.Close(fd)
+		return nil, nil, fmt.Errorf("%w: %s", ErrExists, meta.ID)
 	}
 	log, err := s.initSession(dir, meta)
 	if err != nil {

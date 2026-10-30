@@ -1,0 +1,222 @@
+package api
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// node is one session a subscription follows.
+type node struct {
+	id      event.SessionID
+	l       *live
+	sub     sessionlog.Subscription
+	start   uint64 // the seq the entries begin at
+	started bool   // guarded by subscription.mu
+	last    atomic.Uint64
+}
+
+// subscription is one call to session.subscribe: a session and, with tree, the
+// sessions below it. Each session has its own pump in the log and its own
+// goroutine here, so nothing orders one session against another, and the only
+// order kept across them is the one the protocol promises: a child's entries wait
+// for the parent's entry that announces it.
+type subscription struct {
+	id     string
+	s      *Server
+	c      *conn
+	ctx    context.Context
+	cancel context.CancelFunc
+	tree   bool
+	deltas bool
+
+	// fromGiven and cursors decide where a child starts. See SubscribeParams.
+	fromGiven bool
+	cursors   map[event.SessionID]uint64
+
+	mu      sync.Mutex
+	claimed map[event.SessionID]bool  // sessions met, whether or not they could be followed
+	nodes   map[event.SessionID]*node // sessions followed
+	armed   bool                      // the snapshot has gone out, so entries may follow
+	queued  []*node                   // waiting for that
+	wg      sync.WaitGroup
+	once    sync.Once
+}
+
+// add follows a session and whatever is below it, without delivering anything
+// yet. states receives each session's snapshot, parents first. A child that can't
+// be followed is left out: the parent's entries still say it exists.
+func (sub *subscription) add(id event.SessionID, from *uint64, states *[]SessionState) (*node, error) {
+	sub.mu.Lock()
+	seen := sub.claimed[id]
+	sub.claimed[id] = true
+	sub.mu.Unlock()
+	if seen {
+		// Whoever claimed it starts it. This also ends a loop, should a log ever
+		// make a session its own descendant.
+		return nil, nil
+	}
+	l, err := sub.s.hub.use(sub.ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	view, stream, start, err := l.w.snapshot(sub.ctx, from)
+	if err != nil {
+		sub.s.hub.done(l)
+		return nil, err
+	}
+	meta, err := sub.s.cfg.Sessions.Get(sub.ctx, id)
+	if err != nil {
+		sub.s.hub.done(l)
+		return nil, err
+	}
+	n := &node{id: id, l: l, sub: stream, start: start}
+	sub.mu.Lock()
+	sub.nodes[id] = n
+	sub.mu.Unlock()
+	if states != nil {
+		*states = append(*states, view.state(meta, true, l.w.lease.Epoch()))
+	}
+	if sub.tree {
+		sub.addChildren(n, view, states)
+	}
+	return n, nil
+}
+
+// addChildren follows the children a session had when it was snapshotted. A child
+// announced before the parent's entries begin goes straight away, as the client
+// has seen or skipped the announcement. Any other waits for its announcement to
+// come through.
+func (sub *subscription) addChildren(parent *node, view *fold, states *[]SessionState) {
+	for _, child := range view.children {
+		n, err := sub.add(child.id, sub.childFrom(child.id), states)
+		if err != nil {
+			sub.s.logf("api: follow child %s of %s: %v", child.id, parent.id, err)
+			continue
+		}
+		if n != nil && child.seq < parent.start {
+			sub.start(n)
+		}
+	}
+}
+
+func (sub *subscription) childFrom(id event.SessionID) *uint64 {
+	if seq, ok := sub.cursors[id]; ok {
+		return &seq
+	}
+	if sub.fromGiven {
+		zero := uint64(0)
+		return &zero
+	}
+	return nil
+}
+
+// arm lets entries flow. It runs once the snapshot is on its way, because a client
+// has to get that first.
+func (sub *subscription) arm() {
+	sub.mu.Lock()
+	queued := sub.queued
+	sub.armed, sub.queued = true, nil
+	sub.mu.Unlock()
+	for _, n := range queued {
+		sub.start(n)
+	}
+}
+
+// start delivers a node's entries, or queues it until arm.
+func (sub *subscription) start(n *node) {
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	if !sub.armed {
+		sub.queued = append(sub.queued, n)
+		return
+	}
+	if n.started || sub.ctx.Err() != nil {
+		return
+	}
+	n.started = true
+	sub.s.hub.mu.Lock()
+	n.l.subs[sub] = struct{}{}
+	sub.s.hub.mu.Unlock()
+	sub.wg.Add(1)
+	go sub.forward(n)
+}
+
+func (sub *subscription) forward(n *node) {
+	defer sub.wg.Done()
+	for e := range n.sub.Entries() {
+		if !sub.c.notify(NotifyEntry, EntryParams{SubscriptionID: sub.id, Entry: e}) {
+			return
+		}
+		n.last.Store(e.Seq)
+		if child, ok := e.Item.Body.(event.ChildSession); ok && sub.tree {
+			// The entry is queued, so the child's can only go out after it.
+			sub.announce(child.SessionID)
+		}
+	}
+	if sub.ctx.Err() != nil {
+		return
+	}
+	// The log cut this reader off or closed. Either way this subscription can't
+	// go on, and the client's cursor says where the next one starts.
+	sub.s.logf("api: subscription %s on %s ended: %v", sub.id, n.id, n.sub.Err())
+	last := n.last.Load()
+	if last == 0 && n.start > 0 {
+		last = n.start - 1
+	}
+	sub.c.notify(NotifyGap, GapParams{SubscriptionID: sub.id, SessionID: n.id, LastSeq: last})
+	// stop waits for this goroutine, so it can't run on it. The connection still
+	// lists the subscription while it runs, so hanging up waits for it too.
+	go func() {
+		sub.stop()
+		sub.c.takeSub(sub.id)
+	}()
+}
+
+// announce starts a child whose announcement has just gone out. One this
+// subscription hasn't met appeared after the snapshot.
+func (sub *subscription) announce(id event.SessionID) {
+	sub.mu.Lock()
+	n := sub.nodes[id]
+	sub.mu.Unlock()
+	if n != nil {
+		sub.start(n)
+		return
+	}
+	n, err := sub.addLate(id)
+	if err != nil {
+		sub.s.logf("api: follow child %s: %v", id, err)
+		return
+	}
+	if n != nil {
+		sub.start(n)
+	}
+}
+
+// addLate follows a child announced after the snapshot, from its beginning unless
+// a cursor says otherwise, because the client can't have seen any of it.
+func (sub *subscription) addLate(id event.SessionID) (*node, error) {
+	from := uint64(0)
+	if seq, ok := sub.cursors[id]; ok {
+		from = seq
+	}
+	return sub.add(id, &from, nil)
+}
+
+// stop ends the subscription and lets go of its sessions. It runs once, and
+// returns when nothing of it is left.
+func (sub *subscription) stop() {
+	sub.once.Do(func() {
+		sub.cancel()
+		sub.wg.Wait()
+		for _, n := range sub.nodes {
+			sub.s.hub.mu.Lock()
+			delete(n.l.subs, sub)
+			sub.s.hub.mu.Unlock()
+			sub.s.hub.done(n.l)
+		}
+	})
+}

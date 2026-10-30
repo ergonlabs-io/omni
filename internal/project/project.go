@@ -38,6 +38,9 @@ var (
 	// or the home directory. It would hold every folder below it, each of which
 	// would then resolve to it instead of getting a project of its own.
 	ErrTooBroad = errors.New("project: folder too broad to create a project for silently")
+	// ErrInvalid marks a refusal of what the caller passed, as opposed to a
+	// failure of the store.
+	ErrInvalid = errors.New("project: invalid")
 )
 
 // Project is the record a client sees.
@@ -303,7 +306,7 @@ func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
 func (s *Store) file(id event.ProjectID) (string, error) {
 	name := string(id)
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
-		return "", fmt.Errorf("project: invalid id %q", name)
+		return "", fmt.Errorf("%w id %q", ErrInvalid, name)
 	}
 	return filepath.Join(s.dir, name+".json"), nil
 }
@@ -413,7 +416,7 @@ func checkFree(records []record, id event.ProjectID, name string, folders []even
 func checkName(name string) error {
 	if name == "" || name == "." || name == ".." ||
 		strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || unicode.IsControl(r) }) {
-		return fmt.Errorf("project: invalid name %q", name)
+		return fmt.Errorf("%w name %q", ErrInvalid, name)
 	}
 	return nil
 }
@@ -436,17 +439,17 @@ func cleanFolders(folders []event.Folder) ([]event.Folder, error) {
 	out := make([]event.Folder, 0, len(folders))
 	for _, f := range folders {
 		if f.Access != event.AccessRW && f.Access != event.AccessRO {
-			return nil, fmt.Errorf("project: %s: invalid access %q", f.Path, f.Access)
+			return nil, fmt.Errorf("%w access %q for %s", ErrInvalid, f.Access, f.Path)
 		}
 		if !filepath.IsAbs(f.Path) {
-			return nil, fmt.Errorf("project: folder %q is not an absolute path", f.Path)
+			return nil, fmt.Errorf("%w folder %q: not an absolute path", ErrInvalid, f.Path)
 		}
 		path, err := Canonical(f.Path)
 		if err != nil {
 			return nil, err
 		}
 		if slices.ContainsFunc(out, func(o event.Folder) bool { return o.Path == path }) {
-			return nil, fmt.Errorf("project: folder %s is listed twice", path)
+			return nil, fmt.Errorf("%w folder %s: listed twice", ErrInvalid, path)
 		}
 		out = append(out, event.Folder{Path: path, Access: f.Access})
 	}
