@@ -1,0 +1,960 @@
+package edit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// sink keeps what the tool emits.
+type sink struct {
+	mu    sync.Mutex
+	items []event.Item
+}
+
+func (s *sink) Emit(it event.Item) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items = append(s.items, it)
+}
+
+func (s *sink) EmitDelta(event.Delta) {}
+
+// bench is a workspace with one session's tool over it.
+type bench struct {
+	t      *testing.T
+	dir    string
+	ledger *Ledger
+	tool   *Tool
+	sink   *sink
+	calls  int
+}
+
+func newBench(t *testing.T) *bench {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := NewLedger()
+	return &bench{t: t, dir: dir, ledger: l, tool: New(l), sink: &sink{}}
+}
+
+func (b *bench) path(rel string) string { return filepath.Join(b.dir, rel) }
+
+func (b *bench) write(rel, content string) {
+	b.t.Helper()
+	p := b.path(rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// file writes a file and marks it read.
+func (b *bench) file(rel, content string) {
+	b.t.Helper()
+	b.write(rel, content)
+	b.ledger.Observe(b.path(rel), []byte(content))
+}
+
+func (b *bench) content(rel string) string {
+	b.t.Helper()
+	data, err := os.ReadFile(b.path(rel))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (b *bench) absent(rel string) {
+	b.t.Helper()
+	if _, err := os.Lstat(b.path(rel)); !errors.Is(err, fs.ErrNotExist) {
+		b.t.Fatalf("%s exists, want it gone (err %v)", rel, err)
+	}
+}
+
+// entries lists the workspace, so a test can see that nothing was left behind.
+func (b *bench) entries() []string {
+	b.t.Helper()
+	var out []string
+	err := filepath.WalkDir(b.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p != b.dir {
+			rel, _ := filepath.Rel(b.dir, p)
+			out = append(out, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return out
+}
+
+// run sends one call and decodes the outcome.
+func (b *bench) run(input any) outcome {
+	b.t.Helper()
+	raw, ok := input.(json.RawMessage)
+	if !ok {
+		var err error
+		if raw, err = json.Marshal(input); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	b.calls++
+	res, err := b.tool.Run(context.Background(), tools.Call{
+		ID:    event.ToolCallID("call" + strings.Repeat("x", b.calls)),
+		Name:  toolName,
+		Input: raw,
+	}, tools.Env{Workspace: b.dir, Sink: b.sink})
+	if err != nil {
+		b.t.Fatalf("Run: %v", err)
+	}
+	var out outcome
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		b.t.Fatalf("decode %s: %v", res.Output, err)
+	}
+	if res.IsError != (out.Status == StatusRejected) {
+		b.t.Fatalf("IsError %v with status %s", res.IsError, out.Status)
+	}
+	return out
+}
+
+func (b *bench) patch(text string) outcome {
+	b.t.Helper()
+	return b.run(map[string]string{"patch": text})
+}
+
+func (b *bench) replace(path, old, repl string) outcome {
+	b.t.Helper()
+	return b.run(map[string]string{"path": path, "old_str": old, "new_str": repl})
+}
+
+func (b *bench) anchored(path string, edits ...hashEdit) outcome {
+	b.t.Helper()
+	return b.run(rawInput{Path: path, Edits: edits})
+}
+
+func wantApplied(t *testing.T, o outcome) {
+	t.Helper()
+	if o.Status != StatusApplied {
+		t.Fatalf("status %s, want applied: %+v", o.Status, o.Error)
+	}
+}
+
+func wantAlready(t *testing.T, o outcome) {
+	t.Helper()
+	if o.Status != StatusAlreadyApplied {
+		t.Fatalf("status %s, want already_applied: %+v", o.Status, o.Error)
+	}
+}
+
+func wantCode(t *testing.T, o outcome, code Code) *Failure {
+	t.Helper()
+	if o.Status != StatusRejected || o.Error == nil {
+		t.Fatalf("status %s, want rejected with %s", o.Status, code)
+	}
+	if o.Error.Code != code {
+		t.Fatalf("code %s, want %s: %s", o.Error.Code, code, o.Error.Message)
+	}
+	return o.Error
+}
+
+func (b *bench) wantContent(rel, want string) {
+	b.t.Helper()
+	if got := b.content(rel); got != want {
+		b.t.Fatalf("%s:\n got %q\nwant %q", rel, got, want)
+	}
+}
+
+// --- format selection ------------------------------------------------------
+
+func TestFormatFollowsFamily(t *testing.T) {
+	cases := map[string]Format{
+		"anthropic":          FormatStrReplace,
+		"claude":             FormatStrReplace,
+		"claude-opus-5-5":    FormatStrReplace,
+		"Anthropic":          FormatStrReplace,
+		"openai":             FormatApplyPatch,
+		"gpt-5.5":            FormatApplyPatch,
+		"codex":              FormatApplyPatch,
+		" GPT-5 ":            FormatApplyPatch,
+		"grok-4":             FormatHashline,
+		"gemini-3":           FormatHashline,
+		"kimi":               FormatHashline,
+		"":                   FormatHashline,
+		"openclaw-something": FormatHashline,
+	}
+	for family, want := range cases {
+		if got := FormatFor(family); got != want {
+			t.Errorf("FormatFor(%q) = %s, want %s", family, got, want)
+		}
+	}
+}
+
+func TestRenderIsOneToolPerFormat(t *testing.T) {
+	tool := New(NewLedger())
+	seen := map[string]bool{}
+	for family, field := range map[string]string{"anthropic": "old_str", "openai": "patch", "grok": "edits"} {
+		spec := tool.Render(family)
+		if spec.Name != "edit" {
+			t.Errorf("%s: name %q", family, spec.Name)
+		}
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
+			t.Fatalf("%s: schema: %v", family, err)
+		}
+		if _, ok := schema.Properties[field]; !ok {
+			t.Errorf("%s: schema has no %s: %s", family, field, spec.InputSchema)
+		}
+		if seen[spec.Description] {
+			t.Errorf("%s: description shared with another format", family)
+		}
+		seen[spec.Description] = true
+		// These sit in a frozen prefix with a budget of about 2k tokens.
+		if len(spec.Description) > 700 {
+			t.Errorf("%s: description is %d bytes", family, len(spec.Description))
+		}
+	}
+}
+
+func TestClassifyIsMutatingEvenForGarbage(t *testing.T) {
+	tool := New(NewLedger())
+	for _, in := range []string{`{}`, `not json`, ``} {
+		if got := tool.Classify(json.RawMessage(in)); got != tools.Mutating {
+			t.Errorf("Classify(%q) = %v", in, got)
+		}
+	}
+}
+
+func TestEveryFormatRunsWhateverWasRendered(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "one\ntwo\n")
+	wantApplied(t, b.replace("f", "one", "1"))
+	wantApplied(t, b.patch("*** Begin Patch\n*** Update File: f\n-two\n+2\n*** End Patch"))
+	b.ledger.Observe(b.path("f"), []byte(b.content("f")))
+	wantApplied(t, b.anchored("f", hashEdit{Start: newTextFile([]byte("1\n2\n")).anchor(0), Text: "x"}))
+	b.wantContent("f", "x\n2\n")
+}
+
+func TestInputThatMatchesNoFormat(t *testing.T) {
+	b := newBench(t)
+	wantCode(t, b.run(map[string]string{"path": "f"}), CodeInvalidInput)
+	wantCode(t, b.run(json.RawMessage(`{"path":`)), CodeInvalidInput)
+	wantCode(t, b.run(json.RawMessage(`   `)), CodeInvalidInput)
+}
+
+func TestFreeformPatchArrivesAsStringOrRawText(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Update File: f\n-a\n+b\n*** End Patch"
+	quoted, _ := json.Marshal(patch)
+	for name, input := range map[string]json.RawMessage{"string": quoted, "raw": json.RawMessage(patch)} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.file("f", "a\n")
+			wantApplied(t, b.run(input))
+			b.wantContent("f", "b\n")
+		})
+	}
+}
+
+// --- preconditions ---------------------------------------------------------
+
+func TestStaleFileIsRejectedInEveryFormat(t *testing.T) {
+	const orig, later = "alpha\nbeta\n", "alpha\nbeta\ngamma\n"
+	cases := map[string]func(b *bench) outcome{
+		"str_replace": func(b *bench) outcome { return b.replace("f", "alpha", "ALPHA") },
+		"apply_patch": func(b *bench) outcome {
+			return b.patch("*** Begin Patch\n*** Update File: f\n-alpha\n+ALPHA\n*** End Patch")
+		},
+		"hashline": func(b *bench) outcome {
+			return b.anchored("f", hashEdit{Start: newTextFile([]byte(orig)).anchor(0), Text: "ALPHA"})
+		},
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.file("f", orig)
+			b.write("f", later) // changed behind the model's back
+			wantCode(t, edit(b), CodeStale)
+			b.wantContent("f", later)
+		})
+	}
+}
+
+func TestUnreadFileIsRejected(t *testing.T) {
+	b := newBench(t)
+	b.write("f", "a\n")
+	wantCode(t, b.replace("f", "a", "b"), CodeNotRead)
+	wantCode(t, b.patch("*** Begin Patch\n*** Delete File: f\n*** End Patch"), CodeNotRead)
+	b.wantContent("f", "a\n")
+}
+
+func TestReadThroughASymlinkCountsForTheTarget(t *testing.T) {
+	b := newBench(t)
+	b.write("real", "a\n")
+	if err := os.Symlink("real", b.path("link")); err != nil {
+		t.Fatal(err)
+	}
+	b.ledger.Observe(b.path("link"), []byte("a\n"))
+	wantApplied(t, b.replace("real", "a", "b"))
+}
+
+func TestConsecutiveEditsNeedNoReread(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\nb\n")
+	wantApplied(t, b.replace("f", "a", "A"))
+	wantApplied(t, b.replace("f", "b", "B"))
+	b.wantContent("f", "A\nB\n")
+}
+
+// Between verifying and writing, the file may change. What was verified is
+// what gets written, or nothing is.
+func TestChangeDuringVerifyIsNotOverwritten(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	b.tool.beforeCommit = func() { b.write("f", "theirs\n") }
+	wantCode(t, b.replace("f", "a", "b"), CodeStale)
+	b.wantContent("f", "theirs\n")
+}
+
+func TestDestinationAppearingDuringVerifyIsNotOverwritten(t *testing.T) {
+	b := newBench(t)
+	b.file("src", "a\n")
+	b.tool.beforeCommit = func() { b.write("dest", "theirs\n") }
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: src\n*** Move to: dest\n*** End Patch"), CodeFileExists)
+	b.wantContent("dest", "theirs\n")
+	b.wantContent("src", "a\n")
+}
+
+// --- already applied -------------------------------------------------------
+
+func TestRetryReportsAlreadyApplied(t *testing.T) {
+	cases := map[string]struct {
+		before, after string
+		edit          func(b *bench) outcome
+	}{
+		"str_replace": {"a\nb\n", "a\nB\n", func(b *bench) outcome { return b.replace("f", "b", "B") }},
+		"apply_patch replace": {"a\nb\n", "a\nB\n", func(b *bench) outcome {
+			return b.patch("*** Begin Patch\n*** Update File: f\n a\n-b\n+B\n*** End Patch")
+		}},
+		"apply_patch insert only": {"a\nb\n", "a\nx\nb\n", func(b *bench) outcome {
+			return b.patch("*** Begin Patch\n*** Update File: f\n@@ a\n+x\n*** End Patch")
+		}},
+		"hashline": {"a\nb\n", "a\nB\n", func(b *bench) outcome {
+			return b.anchored("f", hashEdit{Start: "2:" + lineHash([]byte("b")), Text: "B"})
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.file("f", c.before)
+			wantApplied(t, c.edit(b))
+			b.wantContent("f", c.after)
+			for range 3 {
+				wantAlready(t, c.edit(b))
+				b.wantContent("f", c.after)
+			}
+		})
+	}
+}
+
+func TestRetryOfDeleteAndMove(t *testing.T) {
+	b := newBench(t)
+	b.file("gone", "x\n")
+	b.file("src", "y\n")
+	const del = "*** Begin Patch\n*** Delete File: gone\n*** End Patch"
+	const move = "*** Begin Patch\n*** Update File: src\n*** Move to: dest\n*** End Patch"
+	wantApplied(t, b.patch(del))
+	wantAlready(t, b.patch(del))
+	wantApplied(t, b.patch(move))
+	wantAlready(t, b.patch(move))
+	b.wantContent("dest", "y\n")
+}
+
+func TestRetrySpelledDifferentlyIsStillARetry(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	wantApplied(t, b.patch("*** Begin Patch\n*** Update File: f\n-a\n+b\n*** End Patch"))
+	wantAlready(t, b.patch("\n\n```\n*** Begin Patch\n*** Update File: f\n-a\n+b\n*** End Patch\n```\n"))
+	wantAlready(t, b.run(json.RawMessage(`  {"patch" : "*** Begin Patch\n*** Update File: f\n-a\n+b\n*** End Patch"}`)))
+}
+
+// A -> B -> A -> B is three real edits. Only a file still as the edit left it
+// is a retry.
+func TestRepeatAfterTheFileMovedOnIsARealEdit(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	wantApplied(t, b.replace("f", "a", "b"))
+	wantApplied(t, b.replace("f", "b", "a"))
+	wantApplied(t, b.replace("f", "a", "b"))
+	b.wantContent("f", "b\n")
+}
+
+func TestRetryAfterTheFileWasRevertedIsStale(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	wantApplied(t, b.replace("f", "a", "b"))
+	b.write("f", "a\n")
+	wantCode(t, b.replace("f", "a", "b"), CodeStale)
+	b.wantContent("f", "a\n")
+}
+
+func TestAddFileRetryAndOverwrite(t *testing.T) {
+	b := newBench(t)
+	const add = "*** Begin Patch\n*** Add File: dir/new.txt\n+hello\n*** End Patch"
+	wantApplied(t, b.patch(add))
+	b.wantContent("dir/new.txt", "hello\n")
+	wantAlready(t, b.patch(add))
+
+	// Same content needs no ledger entry: the file proves it.
+	other := newBench(t)
+	other.write("dir/new.txt", "hello\n")
+	wantAlready(t, other.patch(add))
+
+	// Codex overwrites silently here.
+	differs := newBench(t)
+	differs.write("dir/new.txt", "precious\n")
+	wantCode(t, differs.patch(add), CodeFileExists)
+	differs.wantContent("dir/new.txt", "precious\n")
+}
+
+// An add that's already satisfied must not swallow the rest of its patch.
+func TestSettledAddDoesNotDropOtherFiles(t *testing.T) {
+	b := newBench(t)
+	b.write("same", "x\n")
+	b.file("f", "a\n")
+	wantApplied(t, b.patch("*** Begin Patch\n*** Add File: same\n+x\n*** Update File: f\n-a\n+b\n*** End Patch"))
+	b.wantContent("f", "b\n")
+}
+
+// A model that reads the file after a crash gets a normal edit; one that
+// retries blind gets a refusal, never a second application.
+func TestLedgerSurvivesRestartThroughTheLog(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\nb\n")
+	input := map[string]string{"path": "f", "old_str": "b", "new_str": "B"}
+	wantApplied(t, b.run(input))
+
+	raw, _ := json.Marshal(input)
+	items := append([]event.Item{{ID: "i1", Body: event.ToolCall{
+		ToolCallID: "callx", Tool: "edit", ToolKind: event.ToolKindEdit,
+		Title: "edit f", Status: event.ToolCompleted, RawInput: raw,
+	}}}, b.sink.items...)
+	for i := range items {
+		wire, err := json.Marshal(items[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(wire, &items[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fresh := NewLedger()
+	fresh.Restore(b.dir, items)
+	b.ledger, b.tool = fresh, New(fresh)
+	wantAlready(t, b.run(input))
+	wantApplied(t, b.replace("f", "a", "A")) // the restored hash still allows edits
+
+	blind := NewLedger()
+	b.ledger, b.tool = blind, New(blind)
+	wantCode(t, b.run(input), CodeNotRead)
+}
+
+func TestLedgerBoundsWhatItRemembers(t *testing.T) {
+	l := NewLedger()
+	for i := range maxApplied + 10 {
+		l.remember(strings.Repeat("k", i+1), []postImage{{"p", "h"}})
+	}
+	if len(l.applied) != maxApplied || len(l.order) != maxApplied {
+		t.Fatalf("kept %d/%d", len(l.applied), len(l.order))
+	}
+	if l.posts("k") != nil {
+		t.Fatal("oldest entry was kept")
+	}
+}
+
+func TestLedgerIsSafeForConcurrentUse(t *testing.T) {
+	l := NewLedger()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 100 {
+				key := strings.Repeat("k", (i+j)%5+1)
+				l.Observe("/nonexistent/"+key, []byte{byte(j)})
+				l.last("/nonexistent/" + key)
+				l.remember(key, nil)
+				l.posts(key)
+				l.forget(key)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// --- no-ops and false success ----------------------------------------------
+
+func TestNoChangeIsNotReportedAsSuccess(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	before, _ := os.Stat(b.path("f"))
+	wantCode(t, b.replace("f", "a", "a"), CodeNoChange)
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: f\n-a\n+a\n*** End Patch"), CodeNoChange)
+	after, _ := os.Stat(b.path("f"))
+	if !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("a no-op wrote the file")
+	}
+	if len(b.sink.items) != 0 {
+		t.Fatal("a no-op was logged as a diff")
+	}
+}
+
+// --- writes ----------------------------------------------------------------
+
+func TestWritePreservesMode(t *testing.T) {
+	for _, mode := range []fs.FileMode{0o755, 0o600, 0o444} {
+		b := newBench(t)
+		b.file("f", "a\n")
+		if err := os.Chmod(b.path("f"), mode); err != nil {
+			t.Fatal(err)
+		}
+		wantApplied(t, b.replace("f", "a", "b"))
+		info, err := os.Stat(b.path("f"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != mode {
+			t.Errorf("mode %o, want %o", info.Mode().Perm(), mode)
+		}
+	}
+}
+
+func TestMovePreservesMode(t *testing.T) {
+	b := newBench(t)
+	b.file("src", "a\n")
+	if err := os.Chmod(b.path("src"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	wantApplied(t, b.patch("*** Begin Patch\n*** Update File: src\n*** Move to: sub/dest\n-a\n+b\n*** End Patch"))
+	info, err := os.Stat(b.path("sub/dest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o750 {
+		t.Fatalf("mode %o", info.Mode().Perm())
+	}
+	b.wantContent("sub/dest", "b\n")
+	b.absent("src")
+}
+
+func TestNewFileGetsDefaultPermissions(t *testing.T) {
+	b := newBench(t)
+	wantApplied(t, b.patch("*** Begin Patch\n*** Add File: f\n+a\n*** End Patch"))
+	info, err := os.Stat(b.path("f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o600 != 0o600 || info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("mode %o", info.Mode().Perm())
+	}
+}
+
+func TestWriteReplacesTheFileAtomically(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "old\n")
+	before, err := os.Stat(b.path("f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := ""
+	b.tool.ops.rename = func(from, to string) error {
+		seen = b.content("f") // still whole, right up to the rename
+		if filepath.Dir(from) != filepath.Dir(to) {
+			t.Errorf("temp %s isn't beside %s, so rename could cross devices", from, to)
+		}
+		return os.Rename(from, to)
+	}
+	wantApplied(t, b.replace("f", "old", "new"))
+	if seen != "old\n" {
+		t.Fatalf("file was %q just before rename", seen)
+	}
+	after, err := os.Stat(b.path("f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Fatal("file was written in place")
+	}
+	if got := b.entries(); len(got) != 1 {
+		t.Fatalf("left behind: %v", got)
+	}
+}
+
+func TestEditFollowsSymlinkAndKeepsIt(t *testing.T) {
+	b := newBench(t)
+	b.file("real", "a\n")
+	if err := os.Symlink("real", b.path("link")); err != nil {
+		t.Fatal(err)
+	}
+	wantApplied(t, b.replace("link", "a", "b"))
+	b.wantContent("real", "b\n")
+	info, err := os.Lstat(b.path("link"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatal("symlink was replaced by a file")
+	}
+}
+
+func TestPathsStayInsideTheWorkspace(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, []byte("s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := newBench(t)
+	if err := os.Symlink(outside, b.path("escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, b.path("leak")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "new"), b.path("dangling")); err != nil {
+		t.Fatal(err)
+	}
+	b.ledger.Observe(secret, []byte("s\n"))
+
+	for _, p := range []string{"../x", "a/../../x", secret, "escape/secret", "leak", "escape/new"} {
+		wantCode(t, b.replace(p, "s", "t"), CodeOutsideWorkspace)
+		wantCode(t, b.patch("*** Begin Patch\n*** Add File: "+p+"\n+x\n*** End Patch"), CodeOutsideWorkspace)
+	}
+	wantCode(t, b.patch("*** Begin Patch\n*** Add File: dangling\n+x\n*** End Patch"), CodeBadPath)
+	wantCode(t, b.run(rawInput{Patch: "*** Begin Patch\n*** Add File: x\n+y\n*** End Patch", Workdir: "../.."}), CodeOutsideWorkspace)
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: "+"ok"+"\n*** Move to: ../out\n*** End Patch"), CodeNotFound)
+
+	b.file("ok", "a\n")
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: ok\n*** Move to: ../out\n-a\n+b\n*** End Patch"), CodeOutsideWorkspace)
+	b.wantContent("ok", "a\n")
+
+	data, err := os.ReadFile(secret)
+	if err != nil || string(data) != "s\n" {
+		t.Fatalf("secret: %q %v", data, err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 1 {
+		t.Fatalf("wrote outside the workspace: %v", entries)
+	}
+}
+
+func TestRefusesWhatIsntARegularFile(t *testing.T) {
+	b := newBench(t)
+	if err := os.Mkdir(b.path("dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, b.replace("dir", "a", "b"), CodeNotRegular)
+	wantCode(t, b.replace(".", "a", "b"), CodeNotRegular)
+	wantCode(t, b.patch("*** Begin Patch\n*** Delete File: dir\n*** End Patch"), CodeNotRegular)
+}
+
+func TestFIFODoesNotHang(t *testing.T) {
+	b := newBench(t)
+	p := b.path("fifo")
+	if err := mkfifo(p); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan outcome, 1)
+	go func() { done <- b.replace("fifo", "a", "b") }()
+	select {
+	case o := <-done:
+		wantCode(t, o, CodeNotRegular)
+	case <-time.After(10 * time.Second):
+		t.Fatal("edit hung on a FIFO")
+	}
+}
+
+func TestOversizedFileIsRefused(t *testing.T) {
+	b := newBench(t)
+	f, err := os.Create(b.path("big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxFileSize + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	wantCode(t, b.replace("big", "a", "b"), CodeTooLarge)
+}
+
+func TestWorkspaceMustBeUsable(t *testing.T) {
+	tool := New(NewLedger())
+	res, err := tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError {
+		t.Fatalf("empty workspace accepted: %s", res.Output)
+	}
+}
+
+func TestCancelledContextWritesNothing(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	b.tool.beforeCommit = cancel
+	_, err := b.tool.Run(ctx, tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	b.wantContent("f", "a\n")
+}
+
+// --- multi-file atomicity --------------------------------------------------
+
+const twoFilePatch = "*** Begin Patch\n*** Update File: a\n-1\n+one\n*** Update File: b\n-2\n+two\n*** End Patch"
+
+func TestLaterFileFailingLeavesEarlierFilesAlone(t *testing.T) {
+	b := newBench(t)
+	b.file("a", "1\n")
+	b.file("b", "not two\n")
+	wantCode(t, b.patch(twoFilePatch), CodeNoMatch)
+	b.wantContent("a", "1\n")
+	b.wantContent("b", "not two\n")
+}
+
+func TestFailedRenameRollsEarlierFilesBack(t *testing.T) {
+	b := newBench(t)
+	b.file("a", "1\n")
+	b.file("b", "2\n")
+	if err := os.Chmod(b.path("a"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	renames := 0
+	b.tool.ops.rename = func(from, to string) error {
+		renames++
+		if renames == 2 {
+			return errors.New("disk on fire")
+		}
+		return os.Rename(from, to)
+	}
+	f := wantCode(t, b.patch(twoFilePatch), CodeWriteFailed)
+	if !strings.Contains(f.Message, "disk on fire") {
+		t.Fatalf("message %q", f.Message)
+	}
+	b.wantContent("a", "1\n")
+	b.wantContent("b", "2\n")
+	info, _ := os.Stat(b.path("a"))
+	if info.Mode().Perm() != 0o640 {
+		t.Fatalf("rollback lost the mode: %o", info.Mode().Perm())
+	}
+	if got := b.entries(); len(got) != 2 {
+		t.Fatalf("left behind: %v", got)
+	}
+	if len(b.sink.items) != 0 {
+		t.Fatal("rolled-back edit was logged as a diff")
+	}
+
+	// The ledger didn't move, so the edit can simply be sent again.
+	b.tool.ops.rename = os.Rename
+	wantApplied(t, b.patch(twoFilePatch))
+}
+
+func TestRollbackUndoesAddDeleteAndMove(t *testing.T) {
+	b := newBench(t)
+	b.file("del", "d\n")
+	b.file("src", "s\n")
+	b.file("z", "z\n")
+	renames := 0
+	b.tool.ops.rename = func(from, to string) error {
+		renames++
+		if renames == 3 { // add, move, then the update fails
+			return errors.New("no")
+		}
+		return os.Rename(from, to)
+	}
+	wantCode(t, b.patch(`*** Begin Patch
+*** Add File: new/dir/added
++x
+*** Delete File: del
+*** Update File: src
+*** Move to: moved
+*** Update File: z
+-z
++Z
+*** End Patch`), CodeWriteFailed)
+	b.absent("new")
+	b.absent("moved")
+	b.wantContent("del", "d\n")
+	b.wantContent("src", "s\n")
+	b.wantContent("z", "z\n")
+	if got := b.entries(); len(got) != 3 {
+		t.Fatalf("left behind: %v", got)
+	}
+}
+
+func TestFailedRollbackIsReportedAndForgotten(t *testing.T) {
+	b := newBench(t)
+	b.file("a", "1\n")
+	b.file("b", "2\n")
+	renames := 0
+	b.tool.ops.rename = func(from, to string) error {
+		renames++
+		if renames >= 2 {
+			return errors.New("no")
+		}
+		return os.Rename(from, to)
+	}
+	f := wantCode(t, b.patch(twoFilePatch), CodePartialApply)
+	if f.Path != "a" {
+		t.Fatalf("path %q", f.Path)
+	}
+	if _, ok := b.ledger.last(b.path("a")); ok {
+		t.Fatal("ledger still vouches for a file in an unknown state")
+	}
+}
+
+func TestStageFailureLeavesEverythingUntouched(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	b := newBench(t)
+	b.file("a", "1\n")
+	b.file("ro/b", "2\n")
+	if err := os.Chmod(b.path("ro"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(b.path("ro"), 0o755) })
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: a\n-1\n+one\n*** Update File: ro/b\n-2\n+two\n*** End Patch"), CodeWriteFailed)
+	b.wantContent("a", "1\n")
+	b.wantContent("ro/b", "2\n")
+	if got := b.entries(); len(got) != 3 {
+		t.Fatalf("left behind: %v", got)
+	}
+}
+
+func TestPatchTouchingAPathTwiceIsRefused(t *testing.T) {
+	b := newBench(t)
+	b.file("a", "1\n2\n")
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: a\n-1\n+x\n*** Update File: ./a\n-2\n+y\n*** End Patch"), CodeDuplicatePath)
+	wantCode(t, b.patch("*** Begin Patch\n*** Update File: a\n-1\n+x\n*** Delete File: a\n*** End Patch"), CodeDuplicatePath)
+	b.wantContent("a", "1\n2\n")
+}
+
+func TestMoveOntoExistingFileIsRefused(t *testing.T) {
+	b := newBench(t)
+	b.file("src", "a\n")
+	b.write("dest", "precious\n")
+	f := wantCode(t, b.patch("*** Begin Patch\n*** Update File: src\n*** Move to: dest\n*** End Patch"), CodeFileExists)
+	if !strings.Contains(f.Message, "already exists") {
+		t.Fatalf("message %q: refused only at commit, not when verifying", f.Message)
+	}
+	b.wantContent("dest", "precious\n")
+	b.wantContent("src", "a\n")
+}
+
+// --- the log ---------------------------------------------------------------
+
+func TestDiffIsEmittedForEachCommittedFile(t *testing.T) {
+	b := newBench(t)
+	b.file("a", "one\ntwo\nthree\n")
+	b.file("gone", "x\n")
+	wantApplied(t, b.patch(`*** Begin Patch
+*** Update File: a
+ one
+-two
++TWO
++2.5
+*** Delete File: gone
+*** Add File: new
++n
+*** End Patch`))
+	if len(b.sink.items) != 1 {
+		t.Fatalf("%d items", len(b.sink.items))
+	}
+	it := b.sink.items[0]
+	if it.ID == "" {
+		t.Fatal("item has no ID, so the log would refuse it")
+	}
+	d := it.Body.(event.Diff)
+	if d.ToolCallID != "callx" {
+		t.Fatalf("tool call %q", d.ToolCallID)
+	}
+	byPath := map[string]event.FileChange{}
+	for _, c := range d.Changes {
+		byPath[c.Path] = c
+	}
+	mod := byPath["a"]
+	if mod.Change != "modify" || mod.Added != 2 || mod.Removed != 1 {
+		t.Fatalf("%+v", mod)
+	}
+	if mod.OldHash != Hash([]byte("one\ntwo\nthree\n")) || mod.NewHash != Hash([]byte(b.content("a"))) {
+		t.Fatalf("hashes: %+v", mod)
+	}
+	if want := "@@ -2,1 +2,2 @@\n-two\n+TWO\n+2.5\n"; mod.Patch != want {
+		t.Fatalf("patch %q", mod.Patch)
+	}
+	if c := byPath["gone"]; c.Change != "delete" || c.NewHash != "" || c.Removed != 1 {
+		t.Fatalf("%+v", c)
+	}
+	if c := byPath["new"]; c.Change != "add" || c.OldHash != "" || c.Added != 1 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestDiffOfAMoveNamesTheDestination(t *testing.T) {
+	b := newBench(t)
+	b.file("src", "a\n")
+	wantApplied(t, b.patch("*** Begin Patch\n*** Update File: src\n*** Move to: dest\n*** End Patch"))
+	c := b.sink.items[0].Body.(event.Diff).Changes[0]
+	if c.Change != "move" || c.Path != "dest" || c.OldHash != c.NewHash {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestDiffLeavesOutTextThatWontSurviveJSON(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "caf\xe9\nb\n")
+	wantApplied(t, b.replace("f", "b", "c"))
+	wantApplied(t, b.patch("*** Begin Patch\n*** Update File: f\n@@ c\n+d\n*** End Patch"))
+	if len(b.sink.items) != 2 {
+		t.Fatalf("%d items", len(b.sink.items))
+	}
+	c := b.sink.items[0].Body.(event.Diff).Changes[0]
+	if c.Patch == "" || c.Added != 1 {
+		t.Fatalf("clean hunk should still show: %+v", c)
+	}
+	other := newBench(t)
+	other.file("f", "caf\xe9 b\n")
+	wantApplied(t, other.replace("f", "b", "c"))
+	if c := other.sink.items[0].Body.(event.Diff).Changes[0]; c.Patch != "" || c.Added != 1 || c.Removed != 1 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestNilSinkIsFine(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\n")
+	res, err := b.tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Workspace: b.dir})
+	if err != nil || res.IsError {
+		t.Fatalf("%v %s", err, res.Output)
+	}
+}

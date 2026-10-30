@@ -1,0 +1,137 @@
+package edit
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+	"sync"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// maxApplied bounds the post-images a ledger remembers. Retries follow their
+// call closely, so the oldest are safe to drop: a retry that finds nothing
+// here is refused as stale, never applied twice.
+const maxApplied = 1024
+
+// Hash names file content the way the log does.
+func Hash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// postImage is what an edit left at a path. An empty hash means no file.
+type postImage struct {
+	path, hash string
+}
+
+// Ledger is one session's record of what its model has seen. It holds the
+// hash of each file as last read, which is the precondition for editing it,
+// and what each edit left behind, which is how a retry is recognised.
+//
+// The model never handles these hashes: patch text has no slot for one, and
+// models copy them badly.
+type Ledger struct {
+	mu      sync.Mutex
+	read    map[string]string
+	applied map[string][]postImage
+	order   []string // keys of applied, oldest first
+}
+
+// NewLedger returns an empty ledger. Create one per session.
+func NewLedger() *Ledger {
+	return &Ledger{read: map[string]string{}, applied: map[string][]postImage{}}
+}
+
+// Observe records that the model has read the file at an absolute path. data
+// is the whole file, even if only part of it was shown.
+func (l *Ledger) Observe(path string, data []byte) {
+	l.record(canonical(path), Hash(data))
+}
+
+func (l *Ledger) record(key, hash string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.read[key] = hash
+}
+
+func (l *Ledger) forget(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.read, key)
+}
+
+// last returns the hash of key as last read.
+func (l *Ledger) last(key string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h, ok := l.read[key]
+	return h, ok
+}
+
+// remember stores what the edit with this fingerprint left behind.
+func (l *Ledger) remember(fingerprint string, posts []postImage) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.applied[fingerprint]; !ok {
+		l.order = append(l.order, fingerprint)
+	}
+	l.applied[fingerprint] = posts
+	for len(l.order) > maxApplied {
+		delete(l.applied, l.order[0])
+		l.order = l.order[1:]
+	}
+}
+
+func (l *Ledger) posts(fingerprint string) []postImage {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.applied[fingerprint]
+}
+
+// Restore rebuilds what the log can tell a new daemon: the edits it recorded,
+// from each edit's tool call and diff, so a retry after a restart is still
+// recognised. Reads aren't in those items, so a file read before the restart
+// has to be read again before it can be edited. An edit whose diff never
+// reached the log counts as not applied here, and the retry is refused as
+// stale rather than repeated.
+func (l *Ledger) Restore(workspace string, items []event.Item) {
+	root, err := realPath(workspace)
+	if err != nil {
+		root = filepath.Clean(workspace)
+	}
+	inputs := map[event.ToolCallID]string{}
+	for _, it := range items {
+		switch b := it.Body.(type) {
+		case event.ToolCall:
+			if b.Tool != toolName || len(b.RawInput) == 0 {
+				continue
+			}
+			if req, f := parseInput(b.RawInput); f == nil {
+				inputs[b.ToolCallID] = req.fingerprint
+			}
+		case event.Diff:
+			var posts []postImage
+			for _, c := range b.Changes {
+				key := canonical(filepath.Join(root, c.Path))
+				posts = append(posts, postImage{key, c.NewHash})
+				if c.NewHash == "" {
+					l.forget(key)
+				} else {
+					l.record(key, c.NewHash)
+				}
+			}
+			if fp, ok := inputs[b.ToolCallID]; ok {
+				l.remember(fp, posts)
+			}
+		}
+	}
+}
+
+// canonical gives one key to every path naming a file.
+func canonical(path string) string {
+	if p, err := realPath(path); err == nil {
+		return p
+	}
+	return filepath.Clean(path)
+}

@@ -1,0 +1,552 @@
+// Package edit is the native loop's one edit tool. A model sees it in the
+// format it was trained on, and every format runs through the same engine:
+// parse, check the file against what the model last read, compute the result
+// in memory, then write it atomically.
+package edit
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+const toolName = "edit"
+
+// Result statuses, as the model reads them.
+const (
+	StatusApplied        = "applied"
+	StatusAlreadyApplied = "already_applied"
+	StatusRejected       = "rejected"
+)
+
+// maxPatchBytes caps the diff text one file puts in the log.
+const maxPatchBytes = 256 << 10
+
+type opKind int
+
+const (
+	opUpdate opKind = iota
+	opCreate
+	opDelete
+)
+
+// op is one file's part of a call, in a form every format reduces to.
+type op struct {
+	path    string
+	moveTo  string
+	kind    opKind
+	content []byte                                 // opCreate
+	compute func(t *textFile) ([]splice, *Failure) // opUpdate; nil for a bare move
+	anchors []anchorRef                            // hash-anchored calls, for recovery
+}
+
+// request is a parsed call. fingerprint identifies it across retries, which
+// have new call IDs and may be spelled differently as JSON.
+type request struct {
+	format      Format
+	workdir     string
+	ops         []op
+	fingerprint string
+}
+
+// rawInput is every field any format sends. Formats don't share field names,
+// so which ones are present says which format a call is in.
+type rawInput struct {
+	Patch      string     `json:"patch,omitempty"`
+	Workdir    string     `json:"workdir,omitempty"`
+	Path       string     `json:"path,omitempty"`
+	OldStr     string     `json:"old_str,omitempty"`
+	NewStr     string     `json:"new_str,omitempty"`
+	ReplaceAll bool       `json:"replace_all,omitempty"`
+	Edits      []hashEdit `json:"edits,omitempty"`
+	Create     *string    `json:"create,omitempty"`
+}
+
+// parseInput reads a call in any format. A freeform patch arrives as a JSON
+// string, or as raw text from a caller that has already unwrapped it.
+func parseInput(input json.RawMessage) (*request, *Failure) {
+	trimmed := bytes.TrimSpace(input)
+	if len(trimmed) == 0 {
+		return nil, fail(CodeInvalidInput, "", "empty input")
+	}
+	var in rawInput
+	switch trimmed[0] {
+	case '{':
+		if err := json.Unmarshal(trimmed, &in); err != nil {
+			return nil, fail(CodeInvalidInput, "", "input is not valid JSON: %v", err)
+		}
+	case '"':
+		if err := json.Unmarshal(trimmed, &in.Patch); err != nil {
+			return nil, fail(CodeInvalidInput, "", "input is not valid JSON: %v", err)
+		}
+	default:
+		in.Patch = string(input)
+	}
+
+	req := &request{workdir: in.Workdir}
+	switch {
+	case in.Patch != "":
+		req.format = FormatApplyPatch
+		parsed, f := parsePatch(in.Patch)
+		if f != nil {
+			return nil, f
+		}
+		seen := map[string]bool{}
+		for _, o := range parsed {
+			paths := []string{filepath.Clean(o.path)}
+			if o.moveTo != "" && filepath.Clean(o.moveTo) != paths[0] {
+				paths = append(paths, filepath.Clean(o.moveTo))
+			}
+			for _, p := range paths {
+				if seen[p] {
+					return nil, fail(CodeDuplicatePath, p, "a patch may touch each path once; merge the hunks")
+				}
+				seen[p] = true
+			}
+			req.ops = append(req.ops, patchOpFor(o))
+		}
+		in = rawInput{Patch: cleanPatch(in.Patch), Workdir: in.Workdir}
+	case len(in.Edits) > 0 || in.Create != nil:
+		req.format = FormatHashline
+		o, f := hashOp(&in)
+		if f != nil {
+			return nil, f
+		}
+		req.ops = []op{o}
+	case in.Path != "" && (in.OldStr != "" || in.NewStr != ""):
+		req.format = FormatStrReplace
+		o, f := strReplaceOp(&in)
+		if f != nil {
+			return nil, f
+		}
+		req.ops = []op{o}
+	default:
+		return nil, fail(CodeInvalidInput, in.Path, "input matches no edit format")
+	}
+
+	canon, err := json.Marshal(in)
+	if err != nil {
+		return nil, fail(CodeInvalidInput, "", "cannot encode input: %v", err)
+	}
+	sum := sha256.Sum256(canon)
+	req.fingerprint = hex.EncodeToString(sum[:])
+	return req, nil
+}
+
+// Tool is the edit tool. Each session has its own, over its own Ledger.
+type Tool struct {
+	ledger *Ledger
+	ops    fileOps
+	// beforeCommit runs between verifying and writing, for tests.
+	beforeCommit func()
+}
+
+var _ tools.Tool = (*Tool)(nil)
+
+// New returns the edit tool for a session. The read tool must report to the
+// same ledger, since an edit is refused until its file has been read.
+func New(ledger *Ledger) *Tool {
+	return &Tool{ledger: ledger, ops: fileOps{rename: os.Rename, remove: os.Remove}}
+}
+
+// Name implements tools.Tool.
+func (t *Tool) Name() string { return toolName }
+
+// Render implements tools.Tool. Every family's tool has the same name and
+// reaches the same engine, and Run takes a call in any format, so a session
+// resumed under another build can't strand a call.
+func (t *Tool) Render(family string) tools.ToolSpec {
+	s := formats[FormatFor(family)]
+	return tools.ToolSpec{Name: toolName, Description: s.description, InputSchema: json.RawMessage(s.schema)}
+}
+
+// Classify implements tools.Tool. An edit always mutates, malformed or not.
+func (t *Tool) Classify(json.RawMessage) tools.Effect { return tools.Mutating }
+
+// outcome is the Result a model reads.
+type outcome struct {
+	Status  string       `json:"status"`
+	Message string       `json:"message,omitempty"`
+	Files   []fileResult `json:"files,omitempty"`
+	Anchors string       `json:"anchors,omitempty"`
+	Error   *Failure     `json:"error,omitempty"`
+}
+
+type fileResult struct {
+	Path    string `json:"path"`
+	Change  string `json:"change"`
+	Hash    string `json:"hash,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Removed int    `json:"removed,omitempty"`
+}
+
+// Run implements tools.Tool. Refusals are results for the model to act on;
+// the error return is for a cancelled context only.
+func (t *Tool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return tools.Result{}, err
+	}
+	req, f := parseInput(call.Input)
+	if f != nil {
+		return rejected(f), nil
+	}
+	if !filepath.IsAbs(env.Workspace) {
+		return rejected(fail(CodeBadPath, env.Workspace, "workspace must be an absolute path")), nil
+	}
+	root, err := realPath(env.Workspace)
+	if err != nil {
+		return rejected(fail(CodeBadPath, env.Workspace, "workspace is not usable: %v", err)), nil
+	}
+
+	plan, f := t.prepare(req, root)
+	if f != nil {
+		return rejected(f), nil
+	}
+	if plan.done != nil {
+		return result(outcome{Status: StatusAlreadyApplied, Files: plan.done,
+			Message: "This edit is already applied, so nothing was written. To make the same change again, send a different edit."})
+	}
+
+	if t.beforeCommit != nil {
+		t.beforeCommit()
+	}
+	if err := ctx.Err(); err != nil {
+		return tools.Result{}, err
+	}
+	if f := commit(plan.changes, t.ops); f != nil {
+		if f.Code == CodePartialApply {
+			for _, c := range plan.changes {
+				t.ledger.forget(c.abs)
+				t.ledger.forget(c.from)
+			}
+		}
+		return rejected(f), nil
+	}
+
+	var posts []postImage
+	for _, c := range plan.changes {
+		if c.deleted {
+			t.ledger.forget(c.abs)
+		} else {
+			t.ledger.record(c.abs, c.newHash)
+		}
+		posts = append(posts, postImage{c.abs, c.newHash})
+		if c.from != "" {
+			t.ledger.forget(c.from)
+			posts = append(posts, postImage{c.from, ""})
+		}
+	}
+	t.ledger.remember(req.fingerprint, posts)
+
+	files, diff := report(call.ID, plan.changes)
+	if env.Sink != nil {
+		env.Sink.Emit(event.Item{ID: event.ItemID(string(call.ID) + "-diff"), Version: event.Version, Body: diff})
+	}
+	out := outcome{Status: StatusApplied, Files: files}
+	if req.format == FormatHashline && len(plan.changes) == 1 && !plan.changes[0].deleted {
+		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices)
+		out.Message = "Line numbers below an edit have moved; use these anchors, not older ones."
+	}
+	return result(out)
+}
+
+// plan is a verified call: either the changes to write, or done when the call
+// already took effect.
+type plan struct {
+	changes []*change
+	done    []fileResult
+}
+
+// prepare does everything short of writing, so a call that can't be finished
+// is refused with every file untouched.
+func (t *Tool) prepare(req *request, root string) (*plan, *Failure) {
+	type target struct {
+		abs, rel string
+		snap     snapshot
+	}
+	targets := make([]target, len(req.ops))
+	for i, o := range req.ops {
+		abs, rel, f := resolve(root, req.workdir, o.path)
+		if f != nil {
+			return nil, f
+		}
+		snap, f := readSnapshot(abs, rel)
+		if f != nil {
+			return nil, f
+		}
+		targets[i] = target{abs, rel, snap}
+	}
+
+	if done := t.alreadyApplied(req, root); done != nil {
+		return &plan{done: done}, nil
+	}
+
+	p := &plan{}
+	var settled []fileResult // files that already hold what the call adds
+	for i, o := range req.ops {
+		tg := targets[i]
+		c := &change{rel: tg.rel, abs: tg.abs, old: tg.snap}
+
+		if o.kind == opCreate {
+			if tg.snap.exists {
+				if bytes.Equal(tg.snap.data, o.content) {
+					t.ledger.record(tg.abs, tg.snap.hash)
+					settled = append(settled, fileResult{Path: tg.rel, Change: "add", Hash: tg.snap.hash})
+					continue
+				}
+				return nil, fail(CodeFileExists, tg.rel, "file already exists with other content; nothing was applied").
+					hint("Read it and update it instead.")
+			}
+			c.new, c.newHash = o.content, Hash(o.content)
+			p.changes = append(p.changes, c)
+			continue
+		}
+
+		if !tg.snap.exists {
+			return nil, fail(CodeNotFound, tg.rel, "no such file")
+		}
+		if f := t.checkPrecondition(tg.abs, tg.rel, tg.snap, o); f != nil {
+			return nil, f
+		}
+
+		if o.kind == opDelete {
+			c.deleted = true
+			p.changes = append(p.changes, c)
+			continue
+		}
+
+		c.new = tg.snap.data
+		if o.compute != nil {
+			if f := computeUpdate(c, o); f != nil {
+				return nil, f
+			}
+		}
+		c.newHash = Hash(c.new)
+		if o.moveTo != "" {
+			abs, rel, f := resolve(root, req.workdir, o.moveTo)
+			if f != nil {
+				return nil, f
+			}
+			if abs != tg.abs {
+				dest, f := readSnapshot(abs, rel)
+				if f != nil {
+					return nil, f
+				}
+				if dest.exists {
+					return nil, fail(CodeFileExists, rel, "move destination already exists; nothing was applied")
+				}
+				c.from, c.abs, c.rel = tg.abs, abs, rel
+			}
+		}
+		if c.from == "" && c.newHash == tg.snap.hash {
+			return nil, fail(CodeNoChange, tg.rel, "this edit would leave the file as it is; nothing was written")
+		}
+		p.changes = append(p.changes, c)
+	}
+	if len(p.changes) == 0 {
+		p.done = settled
+	}
+	return p, nil
+}
+
+// alreadyApplied returns the call's files if a previous identical call left
+// every one of them as it is now.
+func (t *Tool) alreadyApplied(req *request, root string) []fileResult {
+	posts := t.ledger.posts(req.fingerprint)
+	if len(posts) == 0 {
+		return nil
+	}
+	var files []fileResult
+	for _, p := range posts {
+		rel, err := filepath.Rel(root, p.path)
+		if err != nil {
+			return nil
+		}
+		snap, f := readSnapshot(p.path, rel)
+		if f != nil || snap.hash != p.hash {
+			return nil
+		}
+		change := "modify"
+		if p.hash == "" {
+			change = "delete"
+		}
+		files = append(files, fileResult{Path: rel, Change: change, Hash: p.hash})
+	}
+	return files
+}
+
+// checkPrecondition refuses an edit to a file that isn't as the model last
+// read it. For a hash-anchored edit the refusal carries fresh anchors, and the
+// ledger moves on to the file as it now is: the model has been shown the
+// lines it was editing, and a retry still has to match them line by line.
+func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op) *Failure {
+	seen, ok := t.ledger.last(abs)
+	if ok && seen == snap.hash {
+		return nil
+	}
+	var f *Failure
+	if ok {
+		f = fail(CodeStale, rel, "file changed since it was last read; nothing was applied").
+			hint("Read the file again and redo the edit against what's there now.")
+	} else {
+		f = fail(CodeNotRead, rel, "file hasn't been read in this session; nothing was applied").
+			hint("Read it first.")
+	}
+	if len(o.anchors) > 0 && !looksBinary(snap.data) {
+		t.ledger.record(abs, snap.hash)
+		recoverAnchors(f, newTextFile(snap.data), o.anchors)
+	}
+	return f
+}
+
+// computeUpdate works out an update's new content from the snapshot.
+func computeUpdate(c *change, o op) *Failure {
+	data := c.old.data
+	if looksBinary(data) {
+		return fail(CodeBinary, c.rel, "file looks binary or UTF-16; nothing was applied").
+			hint("Edit it with a tool that understands the format.")
+	}
+	splices, f := o.compute(newTextFile(data))
+	if f != nil {
+		f.Path = c.rel
+		return f
+	}
+	if sortSplices(splices) {
+		return fail(CodeOverlap, c.rel, "two edits touch the same text; nothing was applied")
+	}
+	if !utf8.Valid(data) {
+		for _, s := range splices {
+			if !isASCII(s.repl) {
+				return fail(CodeEncoding, c.rel, "file isn't valid UTF-8, so non-ASCII text can't be added safely; nothing was applied").
+					hint("Use ASCII, or convert the file first.")
+			}
+		}
+	}
+	c.splices = splices
+	c.new = applySplices(data, splices)
+	return nil
+}
+
+func rejected(f *Failure) tools.Result {
+	r, _ := result(outcome{Status: StatusRejected, Error: f})
+	r.IsError = true
+	return r
+}
+
+func result(o outcome) (tools.Result, error) {
+	raw, err := json.Marshal(o)
+	if err != nil {
+		return tools.Result{}, fmt.Errorf("edit: encode result: %w", err)
+	}
+	return tools.Result{Output: raw}, nil
+}
+
+// report describes what was committed, to the model and to the log.
+func report(id event.ToolCallID, changes []*change) ([]fileResult, event.Diff) {
+	diff := event.Diff{ToolCallID: id}
+	files := make([]fileResult, 0, len(changes))
+	for _, c := range changes {
+		fc := event.FileChange{Path: c.rel, Change: c.changeKind(), OldHash: c.old.hash, NewHash: c.newHash}
+		fc.Patch, fc.Added, fc.Removed = lineDiff(c)
+		diff.Changes = append(diff.Changes, fc)
+		files = append(files, fileResult{Path: c.rel, Change: string(fc.Change), Hash: c.newHash, Added: fc.Added, Removed: fc.Removed})
+	}
+	return files, diff
+}
+
+// lineDiff renders a change as zero-context hunks, grouped over whole lines.
+// Text that isn't UTF-8 can't go in JSON intact, so it's counted but not shown.
+func lineDiff(c *change) (string, int, int) {
+	old := c.old.data
+	splices := c.splices
+	if len(splices) == 0 {
+		switch {
+		case !c.old.exists:
+			splices = []splice{{repl: c.new}}
+		case c.deleted:
+			splices = []splice{{end: len(old)}}
+		default:
+			return "", 0, 0 // a bare move
+		}
+	}
+	t := newTextFile(old)
+	var b strings.Builder
+	added, removed, shift := 0, 0, 0
+	for i := 0; i < len(splices); {
+		first := t.lineStartOf(splices[i].off)
+		endOff := t.lineEndOf(splices[i].end)
+		j := i + 1
+		for j < len(splices) && splices[j].off <= endOff {
+			endOff = t.lineEndOf(splices[j].end)
+			j++
+		}
+		oldText := old[first:endOff]
+		newText := applySplices(oldText, offsetSplices(splices[i:j], first))
+		oldLines, newLines := diffLines(oldText), diffLines(newText)
+		line := t.lineAt(first) + 1
+		fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n", line, len(oldLines), line+shift, len(newLines))
+		for _, l := range oldLines {
+			b.WriteString("-" + l + "\n")
+		}
+		for _, l := range newLines {
+			b.WriteString("+" + l + "\n")
+		}
+		added += len(newLines)
+		removed += len(oldLines)
+		shift += len(newLines) - len(oldLines)
+		i = j
+	}
+	patch := b.String()
+	if !utf8.ValidString(patch) || len(patch) > maxPatchBytes {
+		patch = ""
+	}
+	return patch, added, removed
+}
+
+func offsetSplices(s []splice, by int) []splice {
+	out := make([]splice, len(s))
+	for i, sp := range s {
+		out[i] = splice{sp.off - by, sp.end - by, sp.repl}
+	}
+	return out
+}
+
+func diffLines(b []byte) []string {
+	if len(b) == 0 {
+		return nil
+	}
+	return splitText(string(b))
+}
+
+// lineStartOf returns the start of the line holding offset.
+func (t *textFile) lineStartOf(offset int) int {
+	if i := t.lineAt(offset); i < len(t.lines) {
+		return t.lines[i].start
+	}
+	if n := len(t.lines); n > 0 && len(t.ending(n-1)) == 0 {
+		return t.lines[n-1].start // appending joins the unterminated last line
+	}
+	return len(t.data)
+}
+
+// lineEndOf returns the end of the line holding the last byte before offset,
+// terminator included.
+func (t *textFile) lineEndOf(offset int) int {
+	if offset == 0 {
+		return 0
+	}
+	if i := t.lineAt(offset - 1); i < len(t.lines) {
+		return t.lines[i].next
+	}
+	return len(t.data)
+}
