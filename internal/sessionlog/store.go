@@ -92,6 +92,8 @@ func (s *fileStore) Create(ctx context.Context, meta event.SessionMeta) (Log, Le
 
 func (s *fileStore) initSession(dir string, meta event.SessionMeta) (Log, error) {
 	meta.Epoch = firstEpoch
+	holder := self()
+	meta.Holder = &holder
 	if meta.CreatedAtMs == 0 {
 		meta.CreatedAtMs = s.opts.now().UnixMilli()
 	}
@@ -141,12 +143,48 @@ func (s *fileStore) Acquire(ctx context.Context, id event.SessionID) (Lease, err
 	if err != nil {
 		return nil, err
 	}
-	epoch, err := s.bumpEpoch(dir)
+	holder := self()
+	epoch, err := s.bumpEpoch(dir, &holder)
 	if err != nil {
 		syscall.Close(fd)
 		return nil, err
 	}
 	return &fileLease{store: s, dir: dir, epoch: epoch, fd: fd}, nil
+}
+
+// Holder returns the process holding the session's lease. To find out it takes
+// the lock for a moment, so an Acquire at that moment gets ErrLeaseHeld. That is
+// why it is for the rare decision and not for a listing.
+func (s *fileStore) Holder(ctx context.Context, id event.SessionID) (event.Holder, error) {
+	if err := ctx.Err(); err != nil {
+		return event.Holder{}, err
+	}
+	dir, err := s.sessionDir(id)
+	if err != nil {
+		return event.Holder{}, err
+	}
+	if _, err := readMeta(dir); err != nil {
+		return event.Holder{}, err
+	}
+	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
+	if err == nil {
+		syscall.Close(fd)
+		return event.Holder{}, fmt.Errorf("%w: %s", ErrNoHolder, id)
+	}
+	if !errors.Is(err, ErrLeaseHeld) {
+		return event.Holder{}, err
+	}
+	// Read after the lock is known to be held. A holder that has only just got it
+	// may not have bumped yet, and then this names its predecessor, which is why a
+	// caller about to act on the answer checks IsRunning too.
+	meta, err := readMeta(dir)
+	if err != nil {
+		return event.Holder{}, err
+	}
+	if meta.Holder == nil {
+		return event.Holder{}, nil
+	}
+	return *meta.Holder, nil
 }
 
 // List returns the matching sessions, oldest first.
@@ -211,6 +249,8 @@ func readMeta(dir string) (event.SessionMeta, error) {
 // writeMeta replaces meta.json in one step, so a crash leaves the old epoch or
 // the new one and never half of either. Callers hold the session's lease, which
 // is what stops two updates from overwriting each other, across processes too.
+// Nothing outside the lease may write this file, however small the change: it
+// would put back an epoch the next holder had already moved past.
 func (s *fileStore) writeMeta(dir string, meta event.SessionMeta) error {
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {

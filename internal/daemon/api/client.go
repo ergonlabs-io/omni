@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/net/websocket"
 )
@@ -37,21 +38,41 @@ type Client struct {
 
 // Dial connects to the daemon's socket and says hello.
 func Dial(ctx context.Context, socket string, hello HelloParams) (*Client, HelloResult, error) {
+	c, err := connect(ctx, socket)
+	if err != nil {
+		return nil, HelloResult{}, err
+	}
+	var result HelloResult
+	if err := c.Call(ctx, "daemon.hello", hello, &result); err != nil {
+		c.Close()
+		return nil, HelloResult{}, err
+	}
+	return c, result, nil
+}
+
+// connect opens a WebSocket on a Unix socket. A process that is stopped still has
+// its connections accepted by the kernel and just never answers, so ctx's deadline
+// has to reach the handshake.
+func connect(ctx context.Context, socket string) (*Client, error) {
 	var dialer net.Dialer
 	nc, err := dialer.DialContext(ctx, "unix", socket)
 	if err != nil {
-		return nil, HelloResult{}, err
+		return nil, err
 	}
 	cfg, err := websocket.NewConfig("ws://omni/", localOrigin)
 	if err != nil {
 		nc.Close()
-		return nil, HelloResult{}, err
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		nc.SetDeadline(deadline)
 	}
 	ws, err := websocket.NewClient(cfg, nc)
 	if err != nil {
 		nc.Close()
-		return nil, HelloResult{}, err
+		return nil, err
 	}
+	nc.SetDeadline(time.Time{})
 	c := &Client{
 		ws:      ws,
 		notes:   make(chan Notification, notificationBuffer),
@@ -59,12 +80,7 @@ func Dial(ctx context.Context, socket string, hello HelloParams) (*Client, Hello
 		pending: map[string]chan response{},
 	}
 	go c.read()
-	var result HelloResult
-	if err := c.Call(ctx, "daemon.hello", hello, &result); err != nil {
-		c.Close()
-		return nil, HelloResult{}, err
-	}
-	return c, result, nil
+	return c, nil
 }
 
 // Notifications delivers what the daemon sends unasked. It closes when the
@@ -97,6 +113,12 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		c.mu.Unlock()
 	}()
 
+	// A peer that has stopped reading fills the socket, and then a send is what
+	// waits, so ctx has to bound that too.
+	deadline, _ := ctx.Deadline()
+	if err := c.ws.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
 	if err := websocket.Message.Send(c.ws, string(frame)); err != nil {
 		return err
 	}

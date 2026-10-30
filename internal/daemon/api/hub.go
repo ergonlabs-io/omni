@@ -17,36 +17,74 @@ const (
 	lockRetryWait = 10 * time.Millisecond
 )
 
-// live is a session this daemon holds open.
+// sessionWriter is what this daemon does to a session it has open, whichever
+// process writes it: this one, with the lease, or a launch process, down a socket.
+type sessionWriter interface {
+	sessionlog.Writer
+	once(ctx context.Context, item event.Item, g guard) (uint64, error)
+	view() *fold
+	snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.Subscription, uint64, error)
+	epoch() uint64
+	close()
+}
+
+// live is a session this daemon has open.
 type live struct {
-	id     event.SessionID
-	refs   int                        // guarded by hub.mu
-	subs   map[*subscription]struct{} // guarded by hub.mu
-	opened chan struct{}              // closed when w and err are set
-	closed chan struct{}              // closed once the lease is released
-	w      *writer
-	err    error
+	id      event.SessionID
+	refs    int                        // guarded by hub.mu
+	subs    map[*subscription]struct{} // guarded by hub.mu
+	dropped bool                       // guarded by hub.mu; its writer has gone
+	opened  chan struct{}              // closed when w and err are set
+	closed  chan struct{}              // closed once the lease is released
+	w       sessionWriter
+	err     error
 }
 
 // hub holds the leases of sessions in use. A session is held only while something
 // needs it, a subscription or a call in progress, because holding its lease keeps
 // out anything else that would write it: a daemon that collected them would slowly
 // lock its user out of their own sessions.
+//
+// A session a launch process writes is the exception. It costs that process nothing
+// to have this daemon on the line, so the hub keeps a use of its own for as long
+// as the connection lasts, which is what makes re-adopting one worth doing.
 type hub struct {
-	store sessionlog.Store
+	store   sessionlog.Store
+	writers string // the directory of writer sockets; empty if there are none
+	logf    func(string, ...any)
+
+	probeTimeout time.Duration
+	stuckProbes  int
 
 	mu       sync.Mutex
 	sessions map[event.SessionID]*live
+	misses   map[event.SessionID]int // probes in a row its writer failed
 }
 
-func newHub(store sessionlog.Store) *hub {
-	return &hub{store: store, sessions: map[event.SessionID]*live{}}
+func newHub(store sessionlog.Store, writers string, logf func(string, ...any)) *hub {
+	return &hub{
+		store:        store,
+		writers:      writers,
+		logf:         logf,
+		probeTimeout: probeTimeout,
+		stuckProbes:  stuckProbes,
+		sessions:     map[event.SessionID]*live{},
+		misses:       map[event.SessionID]int{},
+	}
 }
 
-// use returns the session held open, taking its lease if nobody here has it. Every
-// use ends in a done. It fails with sessionlog.ErrLeaseHeld if another process has
-// the session.
+// use returns the session held open, taking its lease if nobody here has it, or
+// getting on the line to whoever does. Every use ends in a done. It fails with
+// sessionlog.ErrLeaseHeld if another process has the session and can't be reached.
 func (h *hub) use(ctx context.Context, id event.SessionID) (*live, error) {
+	// Waiting out a deadline tells a client nothing the sweep doesn't already know.
+	if h.stuck(id) {
+		return nil, sessionlog.ErrLeaseHeld
+	}
+	return h.reach(ctx, id)
+}
+
+func (h *hub) reach(ctx context.Context, id event.SessionID) (*live, error) {
 	for {
 		h.mu.Lock()
 		l := h.sessions[id]
@@ -56,8 +94,11 @@ func (h *hub) use(ctx context.Context, id event.SessionID) (*live, error) {
 			h.sessions[id] = l
 			h.mu.Unlock()
 			l.w, l.err = h.open(ctx, id)
+			if r, ok := l.w.(*remote); ok {
+				h.keep(l, r)
+			}
 			return h.finishOpen(l)
-		case l.refs == 0:
+		case l.refs == 0 || l.dropped:
 			// The last user is closing it. The lease comes free when it's done.
 			h.mu.Unlock()
 			select {
@@ -98,11 +139,18 @@ func (h *hub) finishOpen(l *live) (*live, error) {
 	return l, nil
 }
 
-func (h *hub) open(ctx context.Context, id event.SessionID) (*writer, error) {
+// open takes the lease, or, if a launch process has it, connects to that process.
+// The lease decides, not the socket: holding it proves any socket is a dead
+// process's, and one that is held can't be taken by accident.
+func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, error) {
 	lease, err := h.store.Acquire(ctx, id)
+	if errors.Is(err, sessionlog.ErrLeaseHeld) && h.registered(id) {
+		return h.dial(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
+	h.forget(id)
 	for range lockRetries {
 		var log sessionlog.Log
 		log, err = h.store.Open(ctx, id)
@@ -124,10 +172,11 @@ func (h *hub) open(ctx context.Context, id event.SessionID) (*writer, error) {
 // adopt takes a session that was just created, with its log and lease.
 func (h *hub) adopt(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*live, error) {
 	l := newLive(id)
-	l.w, l.err = newWriter(ctx, id, log, lease)
-	if l.err != nil {
-		l.err = errors.Join(l.err, log.Close(), lease.Release())
-		l.w = nil
+	w, err := newWriter(ctx, id, log, lease)
+	if err != nil {
+		l.err = errors.Join(err, log.Close(), lease.Release())
+	} else {
+		l.w = w
 	}
 	h.mu.Lock()
 	h.sessions[id] = l
@@ -135,7 +184,8 @@ func (h *hub) adopt(ctx context.Context, id event.SessionID, log sessionlog.Log,
 	return h.finishOpen(l)
 }
 
-// done ends a use. The last one closes the log and gives up the lease.
+// done ends a use. The last one closes the log and gives up the lease, or hangs
+// up on the process that has them.
 func (h *hub) done(l *live) {
 	h.mu.Lock()
 	l.refs--
@@ -145,10 +195,7 @@ func (h *hub) done(l *live) {
 		return
 	}
 	if l.w != nil {
-		// A failure here costs nothing durable: everything acknowledged was
-		// fsynced, and the next holder repairs the rest.
-		_ = l.w.log.Close()
-		_ = l.w.lease.Release()
+		l.w.close()
 	}
 	h.mu.Lock()
 	delete(h.sessions, l.id)
@@ -172,15 +219,14 @@ func (h *hub) held(id event.SessionID) *live {
 func (l *live) usable() bool {
 	select {
 	case <-l.opened:
-		return l.refs > 0 && l.err == nil
+		return l.refs > 0 && l.err == nil && !l.dropped
 	default:
 		return false
 	}
 }
 
 // writerOf returns the writer of a session that is open here, or nil. The answer
-// holds for as long as the caller has a use of the session. A nil interface, not
-// a nil *writer, is what its callers test for.
+// holds for as long as the caller has a use of the session.
 func (h *hub) writerOf(id event.SessionID) sessionlog.Writer {
 	h.mu.Lock()
 	defer h.mu.Unlock()

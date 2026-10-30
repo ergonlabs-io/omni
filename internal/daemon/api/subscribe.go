@@ -78,7 +78,7 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 	sub.nodes[id] = n
 	sub.mu.Unlock()
 	if states != nil {
-		*states = append(*states, view.state(meta, true, l.w.lease.Epoch()))
+		*states = append(*states, view.state(meta, true, l.w.epoch()))
 	}
 	if sub.tree {
 		sub.addChildren(n, view, states)

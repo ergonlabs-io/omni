@@ -68,6 +68,7 @@ type SessionMeta struct {
 	ID          SessionID   `json:"id"`
 	Kind        SessionKind `json:"kind"`
 	Epoch       uint64      `json:"epoch"`
+	Holder      *Holder     `json:"holder,omitempty"` // who took this epoch; nil once released
 	Parent      *ParentRef  `json:"parent,omitempty"`
 	ProjectID   ProjectID   `json:"projectId,omitempty"`
 	Folders     []Folder    `json:"folders,omitempty"` // copied at start; later grants are log items
@@ -75,6 +76,15 @@ type SessionMeta struct {
 	Address     string      `json:"address,omitempty"`
 	Model       string      `json:"model,omitempty"`
 	CreatedAtMs int64       `json:"createdAtMs"`
+}
+
+// Holder is the process that took a session's lease. It is a claim made when the
+// lease was taken and is left behind by a crash, so only sessionlog's Store.Holder,
+// which also checks the lease is held, says it is true now. A PID can be reused,
+// and Start, an opaque stamp of when the process started, tells the two apart.
+type Holder struct {
+	PID   int   `json:"pid"`
+	Start int64 `json:"start,omitempty"`
 }
 
 // FolderAccess says what a session may do in a folder. Like every enum here it

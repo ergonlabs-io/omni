@@ -80,6 +80,8 @@ type harness struct {
 	socket string
 	store  sessionlog.Store
 	srv    *Server
+	tune   func(*Server) // what a test changes before the server starts
+	served chan struct{} // closed when the server's Serve returns
 	logs   bytes.Buffer
 	mu     sync.Mutex
 }
@@ -106,16 +108,23 @@ func newHarness(t *testing.T) *harness {
 func (h *harness) start() {
 	h.t.Helper()
 	fake := &fakeProjects{store: project.NewStore(h.home), sessions: h.store}
-	srv := New(Config{Sessions: h.store, Projects: fake, Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
+	srv := New(Config{Sessions: h.store, Projects: fake, Writers: filepath.Join(h.home, "w"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
 	fake.live = srv.Live
+	if h.tune != nil {
+		h.tune(srv)
+	}
 	os.Remove(h.socket)
 	ln, err := net.Listen("unix", h.socket)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	h.srv = srv
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ln) }()
+	done := make(chan struct{})
+	h.served = done
+	go func() {
+		defer close(done)
+		srv.Serve(ln)
+	}()
 	h.t.Cleanup(func() {
 		srv.Close()
 		<-done
@@ -128,6 +137,8 @@ func (h *harness) restart() {
 	if err := h.srv.Close(); err != nil {
 		h.t.Fatal(err)
 	}
+	// Serve closing its listener removes the socket, which must not be the next one.
+	<-h.served
 	h.start()
 }
 
@@ -899,7 +910,7 @@ func TestLogFailureEndsTheSubscriptionTheSameWay(t *testing.T) {
 	r := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID})
 	l := h.srv.hub.held(s.ID)
 	defer h.srv.hub.done(l)
-	if err := l.w.log.Close(); err != nil {
+	if err := l.w.(*writer).log.Close(); err != nil {
 		t.Fatal(err)
 	}
 	n := nextNote(t, c)

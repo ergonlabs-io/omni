@@ -310,7 +310,7 @@ func detail(err error) string { return err.Error() }
 var errorCodes = []errorCode{
 	{sessionlog.ErrNotFound, rpcServerError, CodeNotFound, fixed("no such session")},
 	{sessionlog.ErrInvalidID, rpcInvalidParams, CodeInvalidParams, detail},
-	{sessionlog.ErrLeaseHeld, rpcServerError, CodeSessionBusy, fixed("another process is writing this session")},
+	{sessionlog.ErrLeaseHeld, rpcServerError, CodeSessionBusy, fixed("another process is writing this session and isn't answering")},
 	{sessionlog.ErrStaleEpoch, rpcServerError, CodeStaleEpoch, fixed("this daemon no longer holds the session")},
 	{sessionlog.ErrBeyondHead, rpcInvalidParams, CodeInvalidParams, fixed("cursor is past the end of the log")},
 	{errKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},

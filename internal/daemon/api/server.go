@@ -49,6 +49,7 @@ type Projects interface {
 type Config struct {
 	Sessions sessionlog.Store
 	Projects Projects
+	Writers  string // where launch processes put their sockets; empty for none
 	Version  string // the daemon's build
 	Device   string // this machine's name
 	Logger   *log.Logger
@@ -68,6 +69,12 @@ type Server struct {
 	// the first attempt finds a whole session.
 	createMu sync.Mutex
 
+	sweepEvery time.Duration
+	killGrace  time.Duration
+	killWait   time.Duration
+	stopSweep  context.CancelFunc
+	swept      sync.WaitGroup
+
 	mu     sync.Mutex
 	conns  map[*conn]struct{}
 	closed bool
@@ -78,11 +85,14 @@ type Server struct {
 func New(cfg Config) *Server {
 	s := &Server{
 		cfg:          cfg,
-		hub:          newHub(cfg.Sessions),
 		writeTimeout: writeTimeout,
+		sweepEvery:   sweepEvery,
+		killGrace:    killGrace,
+		killWait:     killWait,
 		grantsFor:    func(ClientInfo) []string { return []string{grantAll} },
 		conns:        map[*conn]struct{}{},
 	}
+	s.hub = newHub(cfg.Sessions, cfg.Writers, s.logf)
 	s.http = &http.Server{
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: s.serveConn},
 		ReadHeaderTimeout: headerTimeout,
@@ -108,6 +118,7 @@ func checkOrigin(cfg *websocket.Config, r *http.Request) error {
 // Serve takes connections until ln closes or Close is called, and returns nil
 // then. A client that connects and hangs up, as daemon.Ready does, costs nothing.
 func (s *Server) Serve(ln net.Listener) error {
+	s.startSweep()
 	err := s.http.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
@@ -115,20 +126,27 @@ func (s *Server) Serve(ln net.Listener) error {
 	return err
 }
 
-// Close drops every client and gives up every session's lease.
+// Close drops every client and gives up every session's lease. A session a launch
+// process writes carries on without this daemon.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
+	stopSweep := s.stopSweep
 	conns := make([]*conn, 0, len(s.conns))
 	for c := range s.conns {
 		conns = append(conns, c)
 	}
 	s.mu.Unlock()
+	if stopSweep != nil {
+		stopSweep()
+	}
 	err := s.http.Close()
 	for _, c := range conns {
 		c.cancel()
 	}
 	s.wg.Wait()
+	s.swept.Wait()
+	s.hub.hangUp()
 	return err
 }
 

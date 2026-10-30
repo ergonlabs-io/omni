@@ -75,6 +75,7 @@ type Recorder struct {
 	rows     *os.File
 	calls    *callLog // nil if the session log could not be opened
 	requests *sessionlog.Requests
+	host     LogHost
 
 	startTime time.Time
 
@@ -98,6 +99,17 @@ func WithRedaction(enabled bool) Option {
 // [Recorder.SetAgentVersion].
 func WithAgentVersion(v string) Option {
 	return func(r *Recorder) { r.agentVersion = v }
+}
+
+// LogHost takes a new session's log and lease and returns the Log model calls go
+// through, or nil to keep using the log as it is. The recorder goes on closing what
+// it returns and then releasing the lease, whichever it was.
+type LogHost func(event.SessionID, sessionlog.Log, sessionlog.Lease) sessionlog.Log
+
+// WithLogHost puts something between the recorder and the session log, which is how
+// a launch process makes itself the session's writer for anyone else who needs one.
+func WithLogHost(host LogHost) Option {
+	return func(r *Recorder) { r.host = host }
 }
 
 // withClock overrides the time source, for tests.
@@ -141,7 +153,7 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		return nil, fmt.Errorf("record: creating session base directory: %w", err)
 	}
 
-	dir, requests, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName)
+	dir, requests, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName, r.host)
 	if err != nil {
 		return nil, fmt.Errorf("record: creating session directory: %w", err)
 	}

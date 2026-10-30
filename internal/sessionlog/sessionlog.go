@@ -37,6 +37,8 @@ var (
 	ErrLocked = errors.New("sessionlog: session open elsewhere")
 	// ErrLeaseHeld is returned when another holder has the session's lease.
 	ErrLeaseHeld = errors.New("sessionlog: lease held elsewhere")
+	// ErrNoHolder is returned when nothing has the session's lease.
+	ErrNoHolder = errors.New("sessionlog: lease not held")
 	// ErrStaleEpoch matches every StaleEpochError, for callers that don't need
 	// the numbers.
 	ErrStaleEpoch = errors.New("sessionlog: stale epoch")
@@ -96,6 +98,10 @@ type Store interface {
 	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
 	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)
+	// Holder returns the process that has the lease now, or ErrNoHolder if nothing
+	// does. A zero Holder means the lease is held by something that didn't say,
+	// such as an older build, or that has only just taken it.
+	Holder(ctx context.Context, id event.SessionID) (event.Holder, error)
 	List(ctx context.Context, f event.SessionFilter) ([]event.SessionMeta, error)
 }
 
@@ -103,7 +109,8 @@ type Store interface {
 // session. The kernel holds it, so it ends when its holder exits or is killed,
 // and it has no timer that a slow disk or a sleeping laptop could run out. A
 // holder that is stuck but alive keeps it, because a live process can't be
-// stopped partway through a write by anything short of killing it.
+// stopped partway through a write by anything short of killing it. So a lease is
+// never broken, only ended, and meta.json names the holder so that it can be.
 type Lease interface {
 	// Epoch is what the holder passes to Append. Each lease gets a higher one
 	// than the last, which fences off every earlier holder.

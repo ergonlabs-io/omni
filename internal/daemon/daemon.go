@@ -6,7 +6,9 @@
 //
 // Nothing here is on the path of a wrapped session. `omni claude` and
 // `omni codex` run with no daemon at all, and a daemon that dies takes none of
-// them with it.
+// them with it. Each of them owns its session's log and listens on a socket of its
+// own under ~/.omni/run/writers, which is the registry of what is running: a daemon
+// finds them there, however it came to be started, and submits through them.
 package daemon
 
 import (
@@ -56,6 +58,8 @@ type Paths struct {
 	Socket string // client socket, 0600
 	Lock   string // single-instance lock, holding the owner's pid
 	Log    string // an autostarted daemon's stdout and stderr
+
+	Writers string // the launch processes' sockets, one per running session, 0700
 }
 
 // PathsFor returns the daemon's paths under home.
@@ -66,6 +70,8 @@ func PathsFor(home string) Paths {
 		Socket: filepath.Join(dir, "daemon.sock"),
 		Lock:   filepath.Join(dir, "daemon.lock"),
 		Log:    filepath.Join(dir, "daemon.log"),
+
+		Writers: filepath.Join(dir, "writers"),
 	}
 }
 
@@ -93,7 +99,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err := p.validate(); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
-	if err := prepareDir(p.Dir); err != nil {
+	if err := prepareWriters(p); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
 
@@ -125,6 +131,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	srv = api.New(api.Config{
 		Sessions: sessionlog.NewStore(filepath.Join(home, "sessions")),
 		Projects: projects,
+		Writers:  p.Writers,
 		Version:  Version,
 		Device:   deviceName(),
 		Logger:   logger,
@@ -216,6 +223,31 @@ func prepareDir(dir string) error {
 		return os.Chmod(dir, privatePerm)
 	}
 	return nil
+}
+
+func prepareWriters(p Paths) error {
+	if err := prepareDir(p.Dir); err != nil {
+		return err
+	}
+	return prepareDir(p.Writers)
+}
+
+// ListenWriter binds the socket a launch process serves a session on. Whoever can
+// reach it can write the session, so it goes behind the same walls as the daemon's.
+// The caller must hold the session's lease, which makes anything at that path a dead
+// process's.
+func ListenWriter(home string, id event.SessionID) (*net.UnixListener, error) {
+	p := PathsFor(home)
+	path := api.WriterSocket(p.Writers, id)
+	if len(path) > sunPathMax {
+		return nil, fmt.Errorf("socket path %s is %d bytes, over the %d a Unix socket allows; set OMNI_HOME to a shorter path",
+			path, len(path), sunPathMax)
+	}
+	if err := prepareWriters(p); err != nil {
+		return nil, err
+	}
+	ln, _, err := listen(path)
+	return ln, err
 }
 
 // deviceName is this machine's name, as clients see it.

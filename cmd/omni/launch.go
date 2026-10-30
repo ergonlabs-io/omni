@@ -12,10 +12,14 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/launcher"
 	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/proxy"
 	"github.com/ergonlabs-io/omni/internal/record"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // launch starts the proxy, then runs the agent in a PTY with its API traffic
@@ -50,6 +54,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 			rec, err = record.New(
 				filepath.Join(home, "sessions"), p.Name, version,
 				record.WithRedaction(eff.Redact.V),
+				record.WithLogHost(hostWriter(home)),
 			)
 			if err != nil {
 				errorf("warning: recording disabled: %v", err)
@@ -181,6 +186,29 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitSoftware
 	}
 	return res.ExitCode
+}
+
+// hostWriter makes this process the session's writer, for the daemon to reach.
+//
+// A session stays worth having without any of that, so what can't be set up costs
+// a warning: with no socket the daemon just can't see the session, and with no host
+// the recorder writes to the log itself. The daemon needn't be running, and isn't
+// told: the socket is the registration, and it finds it whenever it next looks.
+func hostWriter(home string) record.LogHost {
+	return func(id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) sessionlog.Log {
+		host, err := api.NewHost(context.Background(), id, log, lease)
+		if err != nil {
+			errorf("warning: daemon can't reach this session: %v", err)
+			return nil
+		}
+		ln, err := daemon.ListenWriter(home, id)
+		if err != nil {
+			errorf("warning: daemon can't reach this session: %v", err)
+			return host
+		}
+		host.Serve(ln)
+		return host
+	}
 }
 
 // childEnv builds the environment for the agent process: the inherited

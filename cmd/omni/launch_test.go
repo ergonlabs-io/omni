@@ -1,10 +1,19 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/daemon"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/profile"
+	"github.com/ergonlabs-io/omni/internal/record"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // resolveEnv returns the value exec would use for key: the last occurrence
@@ -89,5 +98,32 @@ func TestChildEnvDoesNotAliasBase(t *testing.T) {
 	}
 	if len(env) != 4 {
 		t.Errorf("len(env) = %d, want 4: %v", len(env), env)
+	}
+}
+
+func TestRecordedSessionIsServedOnASocketForItsLife(t *testing.T) {
+	// Not the system's temp directory, which on macOS leaves no room for a socket.
+	home, err := os.MkdirTemp("/tmp", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	r, err := record.New(filepath.Join(home, "sessions"), "claude", "test", record.WithLogHost(hostWriter(home)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := event.SessionID(filepath.Base(r.Dir()))
+	socket := api.WriterSocket(daemon.PathsFor(home).Writers, id)
+	if _, err := os.Stat(socket); err != nil {
+		t.Fatalf("no socket while running: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket after exit: %v", err)
+	}
+	if _, err := sessionlog.NewStore(filepath.Join(home, "sessions")).Holder(context.Background(), id); !errors.Is(err, sessionlog.ErrNoHolder) {
+		t.Fatalf("lease after exit: %v", err)
 	}
 }

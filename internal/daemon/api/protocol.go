@@ -42,6 +42,7 @@ const (
 	CodeGone            = "gone"
 	CodeAlreadyDecided  = "already_decided"
 	CodeSessionBusy     = "session_busy"
+	CodeWriterNotStuck  = "writer_not_stuck"
 	CodeStaleEpoch      = "stale_epoch"
 	CodeBudgetExceeded  = "budget_exceeded"
 	CodeRateLimited     = "rate_limited"
@@ -162,6 +163,27 @@ type Session struct {
 	Tainted           bool              `json:"tainted"`
 	CreatedAtMs       int64             `json:"createdAtMs"`
 	LastSeq           uint64            `json:"lastSeq"`
+	// StuckWriter is set while the process writing this session has stopped
+	// answering. It is what session.killWriter needs.
+	StuckWriter *StuckWriter `json:"stuckWriter,omitempty"`
+}
+
+// StuckWriter is a writer that is alive and not answering. PID is zero if the
+// process didn't say who it is.
+type StuckWriter struct {
+	PID int `json:"pid"`
+}
+
+// KillWriterParams asks to end a stuck writer. PID is the one the session showed,
+// so a kill can't land on whatever replaced it since.
+type KillWriterParams struct {
+	SessionID event.SessionID `json:"sessionId"`
+	PID       int             `json:"pid"`
+}
+
+// KillWriterResult says which signal ended it.
+type KillWriterResult struct {
+	Signal string `json:"signal"`
 }
 
 // The states a session is in. The set is open.

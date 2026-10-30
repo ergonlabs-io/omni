@@ -1,0 +1,296 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"golang.org/x/net/websocket"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// The writer socket's protocol: JSON-RPC, like the client protocol, between a
+// daemon and a launch process. Those two can be different builds, because a wrapped
+// session outlives a daemon that is upgraded under it, so it carries items and
+// entries and leaves it to each side to add them up.
+const (
+	WriterProtocol = 1
+
+	methodWriterHello     = "writer.hello"
+	methodWriterSubmit    = "writer.submit"
+	methodWriterTaint     = "writer.taint"
+	methodWriterSubscribe = "writer.subscribe"
+	methodWriterPing      = "writer.ping"
+
+	noteWriterEntry = "writer.entry"
+	noteWriterEnd   = "writer.end"
+
+	// The reasons a subscription ends, which become what its Err reports.
+	endGap    = "gap"
+	endClosed = "closed"
+)
+
+type writerHello struct {
+	Protocol int `json:"protocol"`
+}
+
+// WriterInfo is what a launch process says about itself.
+type WriterInfo struct {
+	Protocol int             `json:"protocol"`
+	Session  event.SessionID `json:"session"`
+	PID      int             `json:"pid"`
+	Epoch    uint64          `json:"epoch"`
+	Head     uint64          `json:"head"`
+}
+
+type writerSubmit struct {
+	Item  event.Item `json:"item"`
+	Guard guard      `json:"guard,omitempty"`
+}
+
+type writerSeq struct {
+	Seq uint64 `json:"seq"`
+}
+
+type writerSubscribe struct {
+	From uint64 `json:"from"`
+}
+
+type writerEnd struct {
+	Reason string `json:"reason"`
+}
+
+// Host is the single writer of a wrapped session, kept by its launch process. It
+// is a sessionlog.Log, so what records the session goes on appending to it as it
+// would to the log, and it serves the same writer on a Unix socket, which is how
+// the daemon gets items in and entries out. Everything goes through the one writer,
+// so an item from either side gets its seq in one order.
+//
+// Close closes the log, and the lease is still the caller's to release, last.
+type Host struct {
+	sessionlog.Log
+	id event.SessionID
+	w  *writer
+
+	http *http.Server
+	wg   sync.WaitGroup
+
+	mu     sync.Mutex
+	conns  map[*hostConn]struct{}
+	closed bool
+}
+
+// NewHost takes over a session's log and lease. Nothing can reach it until Serve.
+func NewHost(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*Host, error) {
+	w, err := newWriter(ctx, id, log, lease)
+	if err != nil {
+		return nil, err
+	}
+	h := &Host{Log: log, id: id, w: w, conns: map[*hostConn]struct{}{}}
+	h.http = &http.Server{
+		Handler:           websocket.Server{Handshake: checkOrigin, Handler: h.serveConn},
+		ReadHeaderTimeout: headerTimeout,
+	}
+	return h, nil
+}
+
+// Serve answers on ln until Close, which also closes ln, and removes a Unix socket.
+func (h *Host) Serve(ln net.Listener) {
+	h.wg.Go(func() { _ = h.http.Serve(ln) })
+}
+
+// Append adds an item, as the log would. The lease can't move while this process
+// holds it, so the epoch has nothing to add to what the writer knows.
+func (h *Host) Append(ctx context.Context, _ uint64, item event.Item) (event.Entry, error) {
+	h.w.mu.Lock()
+	defer h.w.mu.Unlock()
+	return h.w.add(ctx, item)
+}
+
+// Close stops serving and closes the log. The socket goes first: for as long as
+// it exists the lease must be held, or the daemon would take it for a dead one's
+// while something still answered on it.
+func (h *Host) Close() error {
+	h.mu.Lock()
+	h.closed = true
+	conns := make([]*hostConn, 0, len(h.conns))
+	for c := range h.conns {
+		conns = append(conns, c)
+	}
+	h.mu.Unlock()
+	err := h.http.Close()
+	for _, c := range conns {
+		c.cancel()
+	}
+	h.wg.Wait()
+	return errors.Join(err, h.Log.Close())
+}
+
+func (h *Host) serveConn(ws *websocket.Conn) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &hostConn{h: h, ws: ws, ctx: ctx, cancel: cancel}
+	h.conns[c] = struct{}{}
+	h.wg.Add(1)
+	h.mu.Unlock()
+	defer h.wg.Done()
+
+	c.run()
+
+	h.mu.Lock()
+	delete(h.conns, c)
+	h.mu.Unlock()
+}
+
+// hostConn is one connection from a daemon. Requests run one at a time, and a
+// connection carries one subscription at most, whose entries go out as fast as
+// the daemon reads them: a daemon that falls behind gets a gap, and this process
+// never waits for it.
+type hostConn struct {
+	h      *Host
+	ws     *websocket.Conn
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	sendMu sync.Mutex
+	pump   sync.WaitGroup
+	sub    bool
+}
+
+func (c *hostConn) run() {
+	c.ws.MaxPayloadBytes = maxFrame
+	stop := context.AfterFunc(c.ctx, func() { c.ws.Close() })
+	defer stop()
+	defer c.pump.Wait()
+	defer c.cancel()
+	for {
+		var data []byte
+		if err := websocket.Message.Receive(c.ws, &data); err != nil {
+			return
+		}
+		var req request
+		if err := json.Unmarshal(data, &req); err != nil {
+			return
+		}
+		result, after, err := c.dispatch(req)
+		if !c.reply(req.ID, result, err) {
+			return
+		}
+		if after != nil {
+			after()
+		}
+	}
+}
+
+// dispatch runs a request. after, if any, runs once the reply has gone.
+func (c *hostConn) dispatch(req request) (any, func(), error) {
+	w := c.h.w
+	switch req.Method {
+	case methodWriterHello:
+		var p writerHello
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, nil, invalidParams("%v", err)
+		}
+		if p.Protocol != WriterProtocol {
+			return nil, nil, fail(rpcServerError, CodeVersionMismatch, "this writer speaks protocol %d, and the daemon speaks %d", WriterProtocol, p.Protocol)
+		}
+		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: os.Getpid(), Epoch: w.epoch(), Head: w.ping()}, nil, nil
+	case methodWriterPing:
+		return writerSeq{w.ping()}, nil, nil
+	case methodWriterSubmit:
+		var p writerSubmit
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, nil, invalidParams("%v", err)
+		}
+		seq, err := w.once(c.ctx, p.Item, p.Guard)
+		return writerSeq{seq}, nil, err
+	case methodWriterTaint:
+		var t event.Taint
+		if err := json.Unmarshal(req.Params, &t); err != nil {
+			return nil, nil, invalidParams("%v", err)
+		}
+		return Empty{}, nil, w.SetTaint(c.ctx, t)
+	case methodWriterSubscribe:
+		var p writerSubscribe
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, nil, invalidParams("%v", err)
+		}
+		if c.sub {
+			return nil, nil, invalidParams("this connection already has a subscription")
+		}
+		sub, err := w.Subscribe(c.ctx, p.From)
+		if err != nil {
+			return nil, nil, err
+		}
+		c.sub = true
+		return writerSeq{w.ping()}, func() {
+			c.pump.Add(1)
+			go c.forward(sub)
+		}, nil
+	}
+	return nil, nil, fail(rpcMethodNotFound, CodeMethodNotFound, "no method %q", req.Method)
+}
+
+func (c *hostConn) forward(sub sessionlog.Subscription) {
+	defer c.pump.Done()
+	for e := range sub.Entries() {
+		if !c.notify(noteWriterEntry, e) {
+			return
+		}
+	}
+	if c.ctx.Err() != nil {
+		return
+	}
+	reason := endClosed
+	if errors.Is(sub.Err(), sessionlog.ErrGap) {
+		reason = endGap
+	}
+	c.notify(noteWriterEnd, writerEnd{reason})
+	c.cancel()
+}
+
+func (c *hostConn) reply(id json.RawMessage, result any, err error) bool {
+	if id == nil {
+		id = json.RawMessage("null")
+	}
+	r := response{JSONRPC: "2.0", ID: id}
+	if err == nil {
+		r.Result, err = json.Marshal(result)
+	}
+	if err != nil {
+		e := errorOf(err)
+		r.Error = &wireError{Code: e.RPC, Message: e.Message, Data: e.Data}
+	}
+	return c.send(r)
+}
+
+func (c *hostConn) notify(method string, params any) bool {
+	return c.send(notification{JSONRPC: "2.0", Method: method, Params: params})
+}
+
+// send writes one frame. A daemon that stops reading is dropped at the deadline,
+// and reconnecting costs it nothing, because it resumes from its cursor.
+func (c *hostConn) send(v any) bool {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return false
+	}
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.ws.SetWriteDeadline(time.Now().Add(writeTimeout)) != nil || websocket.Message.Send(c.ws, string(data)) != nil {
+		c.cancel()
+		return false
+	}
+	return true
+}

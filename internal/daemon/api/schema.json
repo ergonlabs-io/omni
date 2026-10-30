@@ -1360,6 +1360,32 @@
       ],
       "type": "object"
     },
+    "KillWriterParams": {
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "pid"
+      ],
+      "type": "object"
+    },
+    "KillWriterResult": {
+      "properties": {
+        "signal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "signal"
+      ],
+      "type": "object"
+    },
     "ListApprovalsParams": {
       "properties": {
         "sessionId": {
@@ -2238,6 +2264,16 @@
         "state": {
           "type": "string"
         },
+        "stuckWriter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StuckWriter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tainted": {
           "type": "boolean"
         }
@@ -2334,6 +2370,17 @@
         "tasks",
         "headSeq",
         "writerEpoch"
+      ],
+      "type": "object"
+    },
+    "StuckWriter": {
+      "properties": {
+        "pid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid"
       ],
       "type": "object"
     },
@@ -3155,6 +3202,15 @@
         "$ref": "#/$defs/Empty"
       },
       "x-grant": "session.prompt"
+    },
+    "session.killWriter": {
+      "params": {
+        "$ref": "#/$defs/KillWriterParams"
+      },
+      "result": {
+        "$ref": "#/$defs/KillWriterResult"
+      },
+      "x-grant": "session.manage"
     },
     "session.list": {
       "params": {

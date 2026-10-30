@@ -560,3 +560,62 @@ func TestLongSessionStaysLinear(t *testing.T) {
 		t.Errorf("session took %d bytes, more than 5%% of the %d bytes of requests", full, verbatim)
 	}
 }
+
+// hostedLog counts what goes through it, as a launch process's writer would see it.
+type hostedLog struct {
+	sessionlog.Log
+	appends atomic.Int32
+	closed  atomic.Bool
+}
+
+func (h *hostedLog) Append(ctx context.Context, epoch uint64, item event.Item) (event.Entry, error) {
+	h.appends.Add(1)
+	return h.Log.Append(ctx, epoch, item)
+}
+
+func (h *hostedLog) Close() error {
+	h.closed.Store(true)
+	return h.Log.Close()
+}
+
+func TestLogHostSeesEveryCallAndIsClosedBeforeTheLeaseGoes(t *testing.T) {
+	var host *hostedLog
+	var id event.SessionID
+	r, err := New(t.TempDir(), "claude", "test", WithLogHost(func(sid event.SessionID, log sessionlog.Log, _ sessionlog.Lease) sessionlog.Log {
+		id = sid
+		host = &hostedLog{Log: log}
+		return host
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host == nil || string(id) != filepath.Base(r.Dir()) {
+		t.Fatalf("host not called for %s: got %q", r.Dir(), id)
+	}
+	r.logCall(1, event.ModelCall{Model: "m"}, nil)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if host.appends.Load() != 1 || !host.closed.Load() {
+		t.Fatalf("appends %d, closed %v", host.appends.Load(), host.closed.Load())
+	}
+	if got := readItems(t, r); len(got) != 1 {
+		t.Fatalf("%d entries", len(got))
+	}
+}
+
+func TestLogHostThatDeclinesLeavesTheLogAsItWas(t *testing.T) {
+	r, err := New(t.TempDir(), "claude", "test", WithLogHost(func(event.SessionID, sessionlog.Log, sessionlog.Lease) sessionlog.Log {
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.logCall(1, event.ModelCall{Model: "m"}, nil)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readItems(t, r); len(got) != 1 {
+		t.Fatalf("%d entries", len(got))
+	}
+}

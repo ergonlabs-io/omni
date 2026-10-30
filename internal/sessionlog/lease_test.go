@@ -506,6 +506,8 @@ func TestLeaseChildProcess(t *testing.T) {
 		crasherProcess(root)
 	case "stale":
 		staleProcess(root)
+	case "holder":
+		holderProcess(root)
 	default:
 		t.Skip("only runs as a child of the tests below")
 	}
@@ -545,6 +547,15 @@ func crasherProcess(root string) {
 		}
 		fmt.Printf("lease: seq %d\n", e.Seq)
 	}
+}
+
+// holderProcess makes a session and holds it until killed.
+func holderProcess(root string) {
+	if _, _, err := NewStore(root).Create(ctx, event.SessionMeta{ID: leaseID}); err != nil {
+		panic(err)
+	}
+	fmt.Println("lease: holding")
+	io.Copy(io.Discard, os.Stdin)
 }
 
 // staleProcess gives up its lease but keeps its log, then appends when told to.
@@ -714,5 +725,116 @@ func TestStaleWriterInAnotherProcess(t *testing.T) {
 	}
 	if _, err := l.Append(ctx, lease.Epoch(), toolIntent(3)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLeaseNamesItsHolderInOneWriteWithTheEpoch(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: leaseID, Holder: &event.Holder{PID: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	meta, err := store.Get(ctx, leaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Holder == nil || meta.Holder.PID != os.Getpid() || meta.Holder.Start == 0 {
+		t.Fatalf("after Create, holder = %+v", meta.Holder)
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ = store.Get(ctx, leaseID)
+	if meta.Holder != nil {
+		t.Fatalf("after Release, holder = %+v", meta.Holder)
+	}
+	lease, err = store.Acquire(ctx, leaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	meta, _ = store.Get(ctx, leaseID)
+	if meta.Epoch != lease.Epoch() || meta.Holder == nil || meta.Holder.PID != os.Getpid() {
+		t.Fatalf("after Acquire, meta = %+v, lease epoch %d", meta, lease.Epoch())
+	}
+}
+
+func TestHolderIsTheLiveOneAndACrashLeavesOnlyAClaim(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	c := startChild(t, "holder", root)
+	if got := c.next(t); got != "holding" {
+		t.Fatal(got)
+	}
+	holder, err := store.Holder(ctx, leaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if holder.PID != c.cmd.Process.Pid || !IsRunning(holder) {
+		t.Fatalf("holder = %+v, child is %d", holder, c.cmd.Process.Pid)
+	}
+
+	c.cmd.Process.Kill()
+	c.cmd.Wait()
+	if _, err := store.Holder(ctx, leaseID); !errors.Is(err, ErrNoHolder) {
+		t.Fatalf("after kill: %v", err)
+	}
+	meta, _ := store.Get(ctx, leaseID)
+	if meta.Holder == nil || meta.Holder.PID != holder.PID {
+		t.Fatalf("a crash should leave the claim where it was: %+v", meta.Holder)
+	}
+	if IsRunning(holder) {
+		t.Error("a dead process reads as running")
+	}
+	// The epoch is what takes over, and the claim goes with it.
+	lease, err := store.Acquire(ctx, leaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	meta, _ = store.Get(ctx, leaseID)
+	if meta.Holder.PID != os.Getpid() {
+		t.Errorf("holder = %+v", meta.Holder)
+	}
+}
+
+func TestHolderOfASessionNobodyHolds(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.Holder(ctx, leaseID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no session: %v", err)
+	}
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: leaseID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	lease.Release()
+	if _, err := store.Holder(ctx, leaseID); !errors.Is(err, ErrNoHolder) {
+		t.Fatalf("released: %v", err)
+	}
+	// Looking must not have taken anything.
+	again, err := store.Acquire(ctx, leaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Release()
+}
+
+func TestIsRunningWontVouchForAReusedPID(t *testing.T) {
+	me := self()
+	if !IsRunning(me) {
+		t.Fatalf("this process isn't running: %+v", me)
+	}
+	for _, h := range []event.Holder{
+		{PID: me.PID, Start: me.Start + 1}, // the same number, a different process
+		{PID: me.PID},                      // nothing to compare
+		{PID: 0, Start: me.Start},
+		{PID: -1, Start: me.Start},
+	} {
+		if IsRunning(h) {
+			t.Errorf("%+v reads as running", h)
+		}
 	}
 }

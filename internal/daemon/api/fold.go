@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -110,6 +111,7 @@ func (f *fold) apply(e event.Entry) {
 // view is a copy of a fold that outlives the writer's lock.
 func (f *fold) view() *fold {
 	v := *f
+	v.decided = maps.Clone(f.decided)
 	v.pending = slices.Clone(f.pending)
 	v.tasks = slices.Clone(f.tasks)
 	v.children = slices.Clone(f.children)

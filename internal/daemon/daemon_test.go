@@ -16,6 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // testHome returns a fresh home. It isn't t.TempDir, whose paths carry the test
@@ -374,5 +375,98 @@ func TestNewSessionsTakeTheProjectsDefaultModel(t *testing.T) {
 	defer log.Close()
 	if meta.Model != "claude-sonnet-5" {
 		t.Errorf("model = %q", meta.Model)
+	}
+}
+
+// The whole of it on real paths: a writer that got its socket the way a launch
+// process does, and a daemon that goes down and comes back around it.
+func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
+	home := testHome(t)
+	ctx := context.Background()
+	store := sessionlog.NewStore(filepath.Join(home, "sessions"))
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: "w1", Kind: "wrapped:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := api.NewHost(ctx, "w1", log, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := ListenWriter(home, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Serve(ln)
+	defer func() {
+		host.Close()
+		lease.Release()
+	}()
+	socket := api.WriterSocket(PathsFor(home).Writers, "w1")
+	fi, err := os.Stat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != socketPerm {
+		t.Errorf("socket mode %v", fi.Mode().Perm())
+	}
+
+	submit := func(msgID string) uint64 {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		c, _, err := api.Dial(ctx, PathsFor(home).Socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "t", ID: "1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		var r api.SubmitResult
+		params := api.SubmitParams{SessionID: "w1", ClientMsgID: msgID, Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "hi"}}}}
+		if err := c.Call(ctx, "session.submit", params, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.Seq
+	}
+
+	stop := start(t, home)
+	first := submit("m1")
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Renew(); err != nil {
+		t.Fatalf("a daemon going down cost the writer its lease: %v", err)
+	}
+	stop = start(t, home)
+	defer stop()
+	if again := submit("m1"); again != first {
+		t.Fatalf("retry got seq %d, first %d", again, first)
+	}
+	if next := submit("m2"); next != first+1 {
+		t.Fatalf("seq %d after %d", next, first)
+	}
+}
+
+func TestListenWriterRefusesAPathItCantBind(t *testing.T) {
+	home := testHome(t)
+	_, err := ListenWriter(home, event.SessionID(strings.Repeat("x", sunPathMax)))
+	if err == nil || !strings.Contains(err.Error(), "OMNI_HOME") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestListenWriterKeepsTheRunDirPrivate(t *testing.T) {
+	home := testHome(t)
+	ln, err := ListenWriter(home, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, dir := range []string{PathsFor(home).Dir, PathsFor(home).Writers} {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != privatePerm {
+			t.Errorf("%s mode %v", dir, fi.Mode().Perm())
+		}
 	}
 }

@@ -1,0 +1,713 @@
+package api
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// peekless is a store that fails a test for reading a session's files. A session
+// with a writer on the line must never need that.
+type peekless struct {
+	sessionlog.Store
+	t     *testing.T
+	guard atomic.Value // the session.ID nobody may peek
+}
+
+func (p *peekless) Peek(ctx context.Context, id event.SessionID, from uint64) ([]event.Entry, error) {
+	if p.guard.Load() == id {
+		p.t.Errorf("read %s's files while its writer was running", id)
+	}
+	return p.Store.Peek(ctx, id, from)
+}
+
+// wrapped stands in for `omni claude`: it owns a session's log and lease and
+// serves the socket, with the daemon a client of it.
+type wrapped struct {
+	id    event.SessionID
+	host  *Host
+	lease sessionlog.Lease
+	once  sync.Once
+}
+
+func (h *harness) wrap(id event.SessionID) *wrapped {
+	h.t.Helper()
+	ctx := context.Background()
+	log, lease, err := h.store.Create(ctx, event.SessionMeta{ID: id, Kind: "wrapped:claude"})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	host, err := NewHost(ctx, id, log, lease)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.listen(host, id)
+	w := &wrapped{id: id, host: host, lease: lease}
+	h.t.Cleanup(w.exit)
+	return w
+}
+
+func (h *harness) listen(host *Host, id event.SessionID) {
+	h.t.Helper()
+	dir := filepath.Join(h.home, "w")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", WriterSocket(dir, id))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	host.Serve(ln)
+}
+
+// exit is the launch process leaving: the way the recorder does it.
+func (w *wrapped) exit() {
+	w.once.Do(func() {
+		w.host.Close()
+		w.lease.Release()
+	})
+}
+
+func (w *wrapped) append(t *testing.T, body event.Body) event.Entry {
+	t.Helper()
+	id, err := randomItemID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := w.host.Append(context.Background(), w.lease.Epoch(), event.Item{ID: id, Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(testTimeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting: %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func (h *harness) peekless() *peekless {
+	p := &peekless{Store: h.store, t: h.t}
+	h.store = p
+	h.restart()
+	return p
+}
+
+func TestWrappedSessionIsReachedThroughItsWriter(t *testing.T) {
+	h := newHarness(t)
+	p := h.peekless()
+	p.guard.Store(event.SessionID("wrapped"))
+	w := h.wrap("wrapped")
+	w.append(t, event.ModelCall{Model: "m"})
+	c := h.client("a")
+
+	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session
+	if got.State != StateIdle || got.LastSeq != 1 || got.Kind != "wrapped:claude" {
+		t.Fatalf("session = %+v", got)
+	}
+
+	// The seq comes back from the launch process, in order with what it wrote
+	// itself, and is durable by the time the daemon replies.
+	if seq := say(t, c, w.id, "m1", "hello"); seq != 2 {
+		t.Fatalf("seq %d", seq)
+	}
+	if e := w.append(t, event.ModelCall{Model: "m"}); e.Seq != 3 {
+		t.Fatalf("seq %d", e.Seq)
+	}
+	entries, err := w.host.Read(context.Background(), 2, 1)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("%v %v", entries, err)
+	}
+	if _, ok := entries[0].Item.Body.(event.UserMessage); !ok {
+		t.Fatalf("got %T", entries[0].Item.Body)
+	}
+	// It reads its own writes.
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session; got.LastSeq < 2 {
+		t.Fatalf("session = %+v", got)
+	}
+	// Nothing about being on the line takes the lease from the launch process.
+	if err := w.lease.Renew(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEverythingTheDaemonOriginatesLandsInAWrappedLog(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	c := h.client("a")
+	rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id})
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	live := h.srv.Live(w.id)
+	if live == nil {
+		t.Fatal("no live writer for a running wrapped session")
+	}
+	if err := live.SetTaint(ctx, event.Taint{Reason: "web", Source: "fetch"}); err != nil {
+		t.Fatal(err)
+	}
+	inbox := event.UserMessage{Content: textParts("from a peer"), Source: event.SourcePeer}
+	first, err := live.Submit(ctx, "inbox-1", event.Item{Body: inbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := live.Submit(ctx, "inbox-1", event.Item{Body: inbox})
+	if err != nil || again != first {
+		t.Fatalf("retry: %d %v, first %d", again, err, first)
+	}
+	decided := rpc[SeqResult](t, c, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d", Decision: event.AllowOnce})
+	if decided.Seq != first+1 {
+		t.Fatalf("decision seq %d, submit %d", decided.Seq, first)
+	}
+	// The refusal the writer makes survives the socket with its detail.
+	e := refused(t, c, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d2", Decision: event.RejectOnce}, CodeAlreadyDecided)
+	if e.Data.Decision == nil || e.Data.Decision.Decision != event.AllowOnce {
+		t.Fatalf("data = %+v", e.Data)
+	}
+
+	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session
+	if !got.Tainted || got.LastSeq != decided.Seq {
+		t.Fatalf("session = %+v", got)
+	}
+}
+
+func TestRefusalsFromTheWriterKeepTheirCodes(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	c := h.client("a")
+	refused(t, c, "approval.decide", DecideParams{SessionID: w.id, ApprovalID: "apr_1", ClientMsgID: "d", Decision: "nonsense"}, CodeInvalidParams)
+	say(t, c, w.id, "m", "one")
+	refused(t, c, "session.submit", SubmitParams{SessionID: w.id, ClientMsgID: "m", Input: Input{Content: textParts("two")}}, CodeClientMsgReuse)
+	refused(t, c, "session.subscribe", SubscribeParams{SessionID: w.id, From: new(uint64(99))}, CodeInvalidParams)
+
+	rpc[CancelResult](t, c, "session.cancel", CancelParams{SessionID: w.id, ClientMsgID: "x"})
+	refused(t, c, "session.submit", SubmitParams{SessionID: w.id, ClientMsgID: "m2", Input: Input{Content: textParts("three")}}, CodeSessionBusy)
+	got := rpc[SessionResult](t, c, "session.resume", ResumeParams{SessionID: w.id, ClientMsgID: "r"}).Session
+	if got.State != StateRequiresAction {
+		t.Fatalf("session = %+v", got)
+	}
+}
+
+func TestApprovalRaceOverTheSocketHasOneWinner(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	const n = 12
+	results := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		c := h.client(fmt.Sprint("c", i))
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			results[i] = c.Call(ctx, "approval.decide", DecideParams{SessionID: w.id, ApprovalID: "apr_1", ClientMsgID: "d", Decision: event.AllowOnce}, nil)
+		})
+	}
+	wg.Wait()
+	winners := 0
+	for _, err := range results {
+		var e *Error
+		switch {
+		case err == nil:
+			winners++
+		case !errors.As(err, &e) || e.Data.Code != CodeAlreadyDecided:
+			t.Fatal(err)
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("%d winners", winners)
+	}
+}
+
+func TestUnknownGuardIsRefusedNotIgnored(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	c, err := connect(ctx, WriterSocket(filepath.Join(h.home, "w"), w.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	item := noticeItem("x", "code", "text")
+	err = c.Call(ctx, methodWriterSubmit, writerSubmit{item, "from_the_future"}, nil)
+	var e *Error
+	if !errors.As(err, &e) || e.Data.Code != CodeInvalidParams {
+		t.Fatalf("got %v", err)
+	}
+	if head := w.host.Head(); head != 0 {
+		t.Fatalf("head %d", head)
+	}
+}
+
+func TestAWriterOnAnotherProtocolIsNotAdopted(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	c, err := connect(ctx, WriterSocket(filepath.Join(h.home, "w"), w.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	err = c.Call(ctx, methodWriterHello, writerHello{WriterProtocol + 1}, nil)
+	var e *Error
+	if !errors.As(err, &e) || e.Data.Code != CodeVersionMismatch {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSubscribeOnAWrappedSessionReplaysThenTails(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, event.Todo{Steps: []event.TodoStep{{Text: "a", Status: event.StepPending}}})
+	c := h.client("a")
+	from := uint64(0)
+	r := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: w.id, From: &from})
+	if r.HeadSeq != 1 || r.Todo == nil || r.WriterEpoch != w.lease.Epoch() {
+		t.Fatalf("snapshot = %+v", r)
+	}
+	if e := nextEntry(t, c); e.Seq != 1 {
+		t.Fatalf("seq %d", e.Seq)
+	}
+	w.append(t, event.ModelCall{Model: "m"}) // batched, so it needs the fsync
+	if e := nextEntry(t, c); e.Seq != 2 {
+		t.Fatalf("seq %d", e.Seq)
+	}
+	other := h.client("b")
+	say(t, other, w.id, "m", "hi")
+	if e := nextEntry(t, c); e.Seq != 3 {
+		t.Fatalf("seq %d", e.Seq)
+	}
+}
+
+func TestSnapshotOfAWrappedSessionHasNoHoleBeforeItsTail(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	c := h.client("a")
+	hold := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: w.id})
+	go func() {
+		for range c.Notifications() {
+		}
+	}()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				w.append(t, event.Todo{Steps: []event.TodoStep{{Text: fmt.Sprint(i), Status: event.StepPending}}})
+			}
+		}
+	})
+	reader := h.client("reader")
+	for range 30 {
+		r := rpc[SubscribeResult](t, reader, "session.subscribe", SubscribeParams{SessionID: w.id})
+		if r.HeadSeq > hold.HeadSeq {
+			if r.Todo == nil || r.Todo.Steps[0].Text != fmt.Sprint(r.HeadSeq-hold.HeadSeq-1) {
+				t.Fatalf("head %d, todo %+v", r.HeadSeq, r.Todo)
+			}
+		}
+		if e := nextEntry(t, reader); e.Seq != r.HeadSeq+1 {
+			t.Fatalf("head %d, then entry %d", r.HeadSeq, e.Seq)
+		}
+		rpc[Empty](t, reader, "session.unsubscribe", UnsubscribeParams{SubscriptionID: r.SubscriptionID})
+		for len(reader.Notifications()) > 0 {
+			<-reader.Notifications()
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestDaemonRestartReadoptsRunningSessions(t *testing.T) {
+	h := newHarness(t)
+	p := h.peekless()
+	p.guard.Store(event.SessionID("wrapped"))
+	h.tune = func(s *Server) { s.sweepEvery = 10 * time.Millisecond }
+	h.restart()
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	c := h.client("a")
+	first := say(t, c, w.id, "m1", "hello")
+	waitUntil(t, "adopted", func() bool { return h.srv.Live(w.id) != nil })
+	c.Close()
+
+	h.restart()
+	// Nobody asked about the session: the sweep found it.
+	waitUntil(t, "adopted after restart", func() bool { return h.srv.Live(w.id) != nil })
+	w.append(t, event.ModelCall{Model: "m"}) // the agent carried on without a daemon
+
+	c = h.client("a")
+	if err := w.lease.Renew(); err != nil {
+		t.Fatalf("the launch process lost its lease over a daemon restart: %v", err)
+	}
+	// The same key from the same client is the same message, across the restart.
+	if again := say(t, c, w.id, "m1", "hello"); again != first {
+		t.Fatalf("retry got seq %d, first %d", again, first)
+	}
+	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session
+	if got.State != StateRequiresAction {
+		t.Fatalf("session = %+v", got)
+	}
+	approvals := rpc[ListApprovalsResult](t, c, "approval.list", ListApprovalsParams{})
+	if len(approvals.Approvals) != 1 {
+		t.Fatalf("approvals = %+v", approvals)
+	}
+}
+
+func TestLaterSessionIsFoundWithoutWaitingForASweep(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	w := h.wrap("wrapped")
+	sessions := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{})
+	if len(sessions.Sessions) != 1 || sessions.Sessions[0].State != StateIdle {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	if h.srv.Live(w.id) == nil {
+		t.Fatal("a listing should have left the daemon on the line")
+	}
+}
+
+func TestForkOfARunningWrappedSessionReadsThroughTheWriter(t *testing.T) {
+	h := newHarness(t)
+	p := h.peekless()
+	p.guard.Store(event.SessionID("wrapped"))
+	w := h.wrap("wrapped")
+	w.append(t, event.ModelCall{Model: "m"})
+	w.append(t, event.Todo{Steps: []event.TodoStep{{Text: "a", Status: event.StepPending}}})
+	c := h.client("a")
+	rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id})
+	fork := rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: w.id, ClientMsgID: "f"}).Session
+	if fork.LastSeq != 3 || fork.Kind != nativeKind {
+		t.Fatalf("fork = %+v", fork)
+	}
+}
+
+func TestWhenAWriterExitsItsSubscribersAreToldAndTheDaemonCanTakeOver(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	c := h.client("a")
+	rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: w.id})
+	epoch := w.lease.Epoch()
+
+	w.exit()
+	if n := nextNote(t, c); n.Method != NotifyGap {
+		t.Fatalf("got %s", n.Method)
+	}
+	if _, err := os.Stat(WriterSocket(filepath.Join(h.home, "w"), w.id)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket after exit: %v", err)
+	}
+	waitUntil(t, "writer dropped", func() bool { return h.srv.Live(w.id) == nil })
+
+	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session
+	if got.State != StateUnknown {
+		t.Fatalf("session = %+v", got)
+	}
+	var seq uint64
+	waitUntil(t, "daemon takes the session", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		var r SubmitResult
+		err := c.Call(ctx, "session.submit", SubmitParams{SessionID: w.id, ClientMsgID: "m", Input: Input{Content: textParts("hi")}}, &r)
+		seq = r.Seq
+		return err == nil
+	})
+	if seq != 1 {
+		t.Fatalf("seq %d", seq)
+	}
+	meta, err := h.store.Get(context.Background(), w.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Epoch <= epoch {
+		t.Fatalf("epoch %d after %d", meta.Epoch, epoch)
+	}
+}
+
+// A socket with no process behind it is what a crash leaves.
+func TestADeadWritersSocketIsClearedOnlyWithTheLease(t *testing.T) {
+	h := newHarness(t)
+	h.tune = func(s *Server) { s.sweepEvery = 5 * time.Millisecond }
+	h.restart()
+	dir := filepath.Join(h.home, "w")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := func(path string) {
+		ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.SetUnlinkOnClose(false)
+		ln.Close()
+	}
+
+	// One whose session is gone, and one whose session nobody holds.
+	stale(WriterSocket(dir, "nosuch"))
+	log, lease, err := h.store.Create(context.Background(), event.SessionMeta{ID: "dead", Kind: "wrapped:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	lease.Release()
+	stale(WriterSocket(dir, "dead"))
+	gone := func(id event.SessionID) bool {
+		_, err := os.Stat(WriterSocket(dir, id))
+		return errors.Is(err, os.ErrNotExist)
+	}
+	waitUntil(t, "stale sockets cleared", func() bool { return gone("nosuch") && gone("dead") })
+
+	// One whose lease is held stays, however dead the socket looks: it can be a
+	// writer between binding and listening.
+	log, lease, err = h.store.Create(context.Background(), event.SessionMeta{ID: "held", Kind: "wrapped:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	stale(WriterSocket(dir, "held"))
+	time.Sleep(50 * time.Millisecond)
+	if gone("held") {
+		t.Fatal("removed the socket of a session whose lease is held")
+	}
+}
+
+func tuneForStuck(s *Server) {
+	s.sweepEvery = 5 * time.Millisecond
+	s.killGrace = 200 * time.Millisecond
+	s.hub.probeTimeout = 40 * time.Millisecond
+	s.hub.stuckProbes = 3
+}
+
+func (h *harness) stuckPID(c *Client, id event.SessionID) int {
+	h.t.Helper()
+	var pid int
+	waitUntil(h.t, "writer reported stuck", func() bool {
+		got := rpc[SessionResult](h.t, c, "session.get", SessionRef{SessionID: id}).Session
+		if got.StuckWriter == nil {
+			return false
+		}
+		if got.State != StateUnknown {
+			h.t.Fatalf("session = %+v", got)
+		}
+		pid = got.StuckWriter.PID
+		return true
+	})
+	return pid
+}
+
+func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
+	for _, tc := range []struct{ name, mode, signal string }{
+		{"stopped", "stop", "SIGKILL"}, // SIGSTOP: a SIGTERM just waits
+		{"wedged", "wedge", "SIGTERM"}, // its writer holds, as on a hung fsync
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tune = tuneForStuck
+			h.restart()
+			child := startWriterChild(t, h, "held", tc.mode)
+			c := h.client("owner")
+			say(t, c, "held", "m1", "before")
+			child.misbehave(t)
+
+			pid := h.stuckPID(c, "held")
+			if pid != child.cmd.Process.Pid {
+				t.Fatalf("pid %d, child %d", pid, child.cmd.Process.Pid)
+			}
+			// Everything the writer would do is refused quickly, and nothing took
+			// the lease in the meantime.
+			refused(t, c, "session.submit", SubmitParams{SessionID: "held", ClientMsgID: "m2", Input: Input{Content: textParts("during")}}, CodeSessionBusy)
+			if _, err := h.store.Acquire(context.Background(), "held"); !errors.Is(err, sessionlog.ErrLeaseHeld) {
+				t.Fatalf("acquire: %v", err)
+			}
+
+			// Being stuck for a while kills nothing: the daemon waits to be told.
+			if err := syscall.Kill(pid, 0); err != nil {
+				t.Fatalf("the daemon killed it unasked: %v", err)
+			}
+			refused(t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: pid + 1}, CodeWriterNotStuck)
+
+			r := rpc[KillWriterResult](t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: pid})
+			if r.Signal != tc.signal {
+				t.Fatalf("signal %s, want %s", r.Signal, tc.signal)
+			}
+			if _, err := h.store.Holder(context.Background(), "held"); !errors.Is(err, sessionlog.ErrNoHolder) {
+				t.Fatalf("holder: %v", err)
+			}
+			waitUntil(t, "session comes back", func() bool {
+				got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session
+				return got.StuckWriter == nil
+			})
+			seq := say(t, c, "held", "m3", "after")
+			if seq < 2 {
+				t.Fatalf("seq %d", seq)
+			}
+		})
+	}
+}
+
+func TestAWriterThatRecoversIsNoLongerStuck(t *testing.T) {
+	h := newHarness(t)
+	h.tune = tuneForStuck
+	h.restart()
+	child := startWriterChild(t, h, "held", "stop")
+	c := h.client("owner")
+	say(t, c, "held", "m1", "before")
+	child.misbehave(t)
+	pid := h.stuckPID(c, "held")
+
+	if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "recovered", func() bool {
+		return rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session.StuckWriter == nil
+	})
+	refused(t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: pid}, CodeWriterNotStuck)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatal(err)
+	}
+	if seq := say(t, c, "held", "m2", "after"); seq != 2 {
+		t.Fatalf("seq %d", seq)
+	}
+}
+
+func TestAHealthyWriterCantBeKilled(t *testing.T) {
+	h := newHarness(t)
+	child := startWriterChild(t, h, "held", "stop")
+	c := h.client("owner")
+	say(t, c, "held", "m1", "hi")
+	refused(t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: child.cmd.Process.Pid}, CodeWriterNotStuck)
+	if err := syscall.Kill(child.cmd.Process.Pid, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKillWriterRefusesThisProcessAndNonsense(t *testing.T) {
+	h := newHarness(t)
+	h.tune = tuneForStuck
+	h.restart()
+	w := h.wrap("wrapped")
+	c := h.client("owner")
+	rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id})
+	// In-process, so the holder is this test, standing in for the daemon's own.
+	refused(t, c, "session.killWriter", KillWriterParams{SessionID: w.id, PID: os.Getpid()}, CodeWriterNotStuck)
+	for _, pid := range []int{-1, 0, 1} {
+		refused(t, c, "session.killWriter", KillWriterParams{SessionID: w.id, PID: pid}, CodeInvalidParams)
+	}
+	refused(t, c, "session.killWriter", KillWriterParams{SessionID: "nosuch", PID: 2}, CodeNotFound)
+}
+
+// The kill is for whoever holds session.manage, which an observer doesn't.
+func TestKillWriterNeedsTheManageGrant(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve} }
+	w := h.wrap("wrapped")
+	c := h.client("watcher")
+	refused(t, c, "session.killWriter", KillWriterParams{SessionID: w.id, PID: 99}, CodeNotPermitted)
+}
+
+// writerChild is a launch process, for the tests that have to stop or kill one.
+type writerChild struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	mode  string
+}
+
+func startWriterChild(t *testing.T, h *harness, id event.SessionID, mode string) *writerChild {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWriterChildProcess$")
+	cmd.Env = append(os.Environ(), "API_WRITER_CHILD="+string(id), "API_WRITER_HOME="+h.home)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		if strings.HasPrefix(lines.Text(), "writer: serving") {
+			return &writerChild{cmd, stdin, mode}
+		}
+	}
+	t.Fatalf("child ended: %v", lines.Err())
+	return nil
+}
+
+func (c *writerChild) misbehave(t *testing.T) {
+	t.Helper()
+	if c.mode == "stop" {
+		if err := c.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if _, err := io.WriteString(c.stdin, "wedge\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWriterChildProcess(t *testing.T) {
+	id := event.SessionID(os.Getenv("API_WRITER_CHILD"))
+	if id == "" {
+		t.Skip("only runs as a child of the tests above")
+	}
+	home := os.Getenv("API_WRITER_HOME")
+	ctx := context.Background()
+	store := sessionlog.NewStore(filepath.Join(home, "sessions"))
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: id, Kind: "wrapped:claude"})
+	if err != nil {
+		panic(err)
+	}
+	host, err := NewHost(ctx, id, log, lease)
+	if err != nil {
+		panic(err)
+	}
+	dir := filepath.Join(home, "w")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		panic(err)
+	}
+	ln, err := net.Listen("unix", WriterSocket(dir, id))
+	if err != nil {
+		panic(err)
+	}
+	host.Serve(ln)
+	fmt.Println("writer: serving")
+	bufio.NewReader(os.Stdin).ReadString('\n')
+	host.w.mu.Lock() // what a hung fsync does to it
+	select {}
+}

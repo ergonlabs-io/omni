@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -19,7 +20,7 @@ import (
 
 const nativeKind event.SessionKind = "native"
 
-var _ sessionlog.Writer = (*writer)(nil)
+var _ sessionWriter = (*writer)(nil)
 
 // errKeyReused is a clientMsgId coming back with different content. It isn't a
 // retry, so answering with the first result would lose what was sent.
@@ -72,19 +73,60 @@ func (w *writer) add(ctx context.Context, item event.Item) (event.Entry, error) 
 	return e, nil
 }
 
+// guard is what must be true of a session for an item to go in. It is checked in
+// one step with the append, by whoever writes the log, so it has to be something
+// that can be named on a socket and not a function.
+type guard string
+
+const (
+	guardNone     guard = ""
+	guardOpen     guard = "open"     // the session hasn't ended
+	guardDecision guard = "decision" // the item answers an approval still waiting
+)
+
+func (g guard) check(f *fold, item event.Item) error {
+	switch g {
+	case guardNone:
+		return nil
+	case guardOpen:
+		if f.ended {
+			return fail(rpcServerError, CodeSessionBusy, "the session has ended; session.resume reopens it")
+		}
+		return nil
+	case guardDecision:
+		d, ok := item.Body.(event.ApprovalDecision)
+		if !ok {
+			return invalidParams("only a decision can answer an approval")
+		}
+		if winner, done := f.decided[d.ApprovalID]; done {
+			err := fail(rpcServerError, CodeAlreadyDecided, "already answered: %s by %s", winner.Decision, winner.By)
+			err.Data.Decision = &winner
+			return err
+		}
+		i := slices.IndexFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == d.ApprovalID })
+		if i < 0 {
+			return fail(rpcServerError, CodeNotFound, "no approval %q", d.ApprovalID)
+		}
+		if !slices.Contains(f.pending[i].Options, d.Decision) {
+			return invalidParams("%q is not one of this request's options", d.Decision)
+		}
+		return nil
+	}
+	// A daemon newer than this writer. Letting it through would drop the check.
+	return invalidParams("unknown guard %q", string(g))
+}
+
 // once adds item unless the log already has its ID, in which case the first
-// result stands. check runs only for an item that is new, so a retry of something
-// that worked gets the same answer whatever has happened since.
-func (w *writer) once(ctx context.Context, item event.Item, check func(*fold) error) (uint64, error) {
+// result stands. The guard runs only for an item that is new, so a retry of
+// something that worked gets the same answer whatever has happened since.
+func (w *writer) once(ctx context.Context, item event.Item, g guard) (uint64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if seq, ok := w.seen[item.ID]; ok {
 		return seq, w.sameItem(ctx, seq, item)
 	}
-	if check != nil {
-		if err := check(w.fold); err != nil {
-			return 0, err
-		}
+	if err := g.check(w.fold, item); err != nil {
+		return 0, err
 	}
 	e, err := w.add(ctx, item)
 	if err != nil {
@@ -121,7 +163,7 @@ func (w *writer) Submit(ctx context.Context, clientKey string, item event.Item) 
 	if item.ID == "" {
 		item.ID = itemIDFor(clientKey)
 	}
-	return w.once(ctx, item, nil)
+	return w.once(ctx, item, guardNone)
 }
 
 // Subscribe follows the log.
@@ -157,6 +199,22 @@ func (w *writer) snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.
 		return nil, nil, 0, err
 	}
 	return view, sub, start, nil
+}
+
+func (w *writer) epoch() uint64 { return w.lease.Epoch() }
+
+// close gives up the session. A failure here costs nothing durable: everything
+// acknowledged was fsynced, and the next holder repairs the rest.
+func (w *writer) close() {
+	_ = w.log.Close()
+	_ = w.lease.Release()
+}
+
+// ping returns once the writer can take an item, which a stuck disk stops it doing.
+func (w *writer) ping() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.fold.lastSeq
 }
 
 func (w *writer) has(id event.ItemID) bool {

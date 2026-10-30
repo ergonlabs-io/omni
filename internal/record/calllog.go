@@ -37,7 +37,7 @@ const modelPeek = 4 << 10
 //
 // Losing the log must not lose the recording: if the log can't be created the
 // directory is made without one, and calls is nil.
-func createSession(baseDir, name, agent string) (dir string, requests *sessionlog.Requests, calls *callLog, err error) {
+func createSession(baseDir, name, agent string, host LogHost) (dir string, requests *sessionlog.Requests, calls *callLog, err error) {
 	ctx := context.Background()
 	store := sessionlog.NewStore(baseDir)
 	meta := event.SessionMeta{Kind: event.SessionKind("wrapped:" + agent)}
@@ -53,6 +53,11 @@ func createSession(baseDir, name, agent string) (dir string, requests *sessionlo
 		if err != nil {
 			warnf("record: failed creating session log, model calls will not be logged: %v", err)
 			break
+		}
+		if host != nil {
+			if hosted := host(meta.ID, log, lease); hosted != nil {
+				log = hosted
+			}
 		}
 		dir = filepath.Join(baseDir, string(meta.ID))
 		requests = sessionlog.OpenRequests(dir)

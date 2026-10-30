@@ -109,6 +109,7 @@ var methodTable = func() map[string]method {
 		def("session.interrupt", grantPrompt, (*call).sessionInterrupt),
 		def("session.cancel", grantManage, (*call).sessionCancel),
 		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
+		def("session.killWriter", grantManage, (*call).sessionKillWriter),
 
 		def("project.list", grantObserve, (*call).projectList),
 		def("project.get", grantObserve, (*call).projectGet),
@@ -180,9 +181,9 @@ func (c *call) daemonVersion(Empty) (VersionResult, error) {
 // and otherwise from the files, which is the only way to see a session some other
 // process is writing, and doesn't disturb one that nothing is.
 func (c *call) look(meta event.SessionMeta) (*fold, bool, error) {
-	if l := c.s.hub.held(meta.ID); l != nil {
+	if l := c.line(meta); l != nil {
 		defer c.s.hub.done(l)
-		return l.w.view(), true, nil
+		return l.w.view(), !c.s.hub.stuck(meta.ID), nil
 	}
 	entries, err := c.s.cfg.Sessions.Peek(c.ctx, meta.ID, 0)
 	if err != nil {
@@ -191,12 +192,46 @@ func (c *call) look(meta event.SessionMeta) (*fold, bool, error) {
 	return foldOf(entries), false, nil
 }
 
+// line returns the session if there is a way to it, with a use the caller must
+// end. A wrapped session the daemon hasn't met yet is reached here, so the sweep
+// is never what a client is waiting for.
+func (c *call) line(meta event.SessionMeta) *live {
+	if l := c.s.hub.held(meta.ID); l != nil {
+		return l
+	}
+	if meta.Kind == nativeKind || !c.s.hub.registered(meta.ID) || c.s.hub.failing(meta.ID) {
+		return nil
+	}
+	l, err := c.s.hub.use(c.ctx, meta.ID)
+	if err != nil {
+		c.s.logf("api: reach writer of %s: %v", meta.ID, err)
+		return nil
+	}
+	return l
+}
+
+// history returns a session's entries, through the writer if another process has
+// the session. A one-off look at the files of a session nothing is writing is fine.
+func (c *call) history(meta event.SessionMeta) ([]event.Entry, error) {
+	if l := c.line(meta); l != nil {
+		defer c.s.hub.done(l)
+		if r, ok := l.w.(*remote); ok {
+			return r.entries(c.ctx)
+		}
+	}
+	return c.s.cfg.Sessions.Peek(c.ctx, meta.ID, 0)
+}
+
 func (c *call) sessionOf(meta event.SessionMeta) (Session, error) {
 	f, live, err := c.look(meta)
 	if err != nil {
 		return Session{}, err
 	}
-	return f.session(meta, live), nil
+	s := f.session(meta, live)
+	if c.s.hub.stuck(meta.ID) {
+		s.StuckWriter = &StuckWriter{PID: holderPID(meta)}
+	}
+	return s, nil
 }
 
 func (c *call) sessionByID(id event.SessionID) (Session, error) {
@@ -293,7 +328,7 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 	}
 	defer c.s.hub.done(l)
 	if p.Input != nil {
-		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), *p.Input), nil); err != nil {
+		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), *p.Input), guardNone); err != nil {
 			return SessionResult{}, err
 		}
 	}
@@ -333,7 +368,7 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 	defer c.s.hub.done(l)
 	if l.w.view().ended {
 		item := noticeItem(itemIDFor(key), noticeResumed, "session resumed")
-		if _, err := l.w.once(c.ctx, item, nil); err != nil {
+		if _, err := l.w.once(c.ctx, item, guardNone); err != nil {
 			return SessionResult{}, err
 		}
 	}
@@ -358,7 +393,7 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	if err != nil {
 		return ForkResult{}, err
 	}
-	entries, err := c.s.cfg.Sessions.Peek(c.ctx, p.SessionID, 0)
+	entries, err := c.history(source)
 	if err != nil {
 		return ForkResult{}, err
 	}
@@ -375,22 +410,27 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		return ForkResult{}, err
 	}
 	defer c.s.hub.done(l)
+	// A fork is native, so nothing but this daemon writes it.
+	w, ok := l.w.(*writer)
+	if !ok {
+		return ForkResult{}, sessionlog.ErrLeaseHeld
+	}
 
 	done := itemIDFor(key)
-	if !l.w.has(done) {
+	if !w.has(done) {
 		// A retry naming an earlier fromSeq can find more here than it asked for.
-		copied := min(l.w.view().lastSeq, uint64(len(entries)))
+		copied := min(w.view().lastSeq, uint64(len(entries)))
 		for _, e := range entries[copied:] {
 			item := e.Item
 			item.TurnID = e.TurnID
-			if err := l.w.copied(c.ctx, item); err != nil {
+			if err := w.copied(c.ctx, item); err != nil {
 				return ForkResult{}, err
 			}
 		}
 	}
 	text := fmt.Sprintf("forked from %s at seq %d", p.SessionID, len(entries))
-	if !l.w.has(done) {
-		if _, err := l.w.once(c.ctx, noticeItem(done, noticeForked, text), nil); err != nil {
+	if !w.has(done) {
+		if _, err := w.once(c.ctx, noticeItem(done, noticeForked, text), guardNone); err != nil {
 			return ForkResult{}, err
 		}
 	}
@@ -476,12 +516,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 		return SubmitResult{}, err
 	}
 	defer c.s.hub.done(l)
-	seq, err := l.w.once(c.ctx, userMessage(itemIDFor(key), p.Input), func(f *fold) error {
-		if f.ended {
-			return fail(rpcServerError, CodeSessionBusy, "the session has ended; session.resume reopens it")
-		}
-		return nil
-	})
+	seq, err := l.w.once(c.ctx, userMessage(itemIDFor(key), p.Input), guardOpen)
 	if err != nil {
 		return SubmitResult{}, err
 	}
@@ -514,7 +549,7 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 	if p.TurnID != "" {
 		text += " for turn " + string(p.TurnID)
 	}
-	_, err = l.w.once(c.ctx, noticeItem(id, noticeInterrupt, text), nil)
+	_, err = l.w.once(c.ctx, noticeItem(id, noticeInterrupt, text), guardNone)
 	return Empty{}, err
 }
 
@@ -562,7 +597,7 @@ func (c *call) cancelOne(id event.SessionID, key string) ([]event.SessionID, err
 	defer c.s.hub.done(l)
 	view := l.w.view()
 	if !view.ended {
-		if _, err := l.w.once(c.ctx, noticeItem(itemIDFor(key), noticeCancelled, "session cancelled"), nil); err != nil {
+		if _, err := l.w.once(c.ctx, noticeItem(itemIDFor(key), noticeCancelled, "session cancelled"), guardNone); err != nil {
 			return nil, err
 		}
 	}
@@ -719,21 +754,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		Decision:   p.Decision,
 		By:         c.c.identity,
 	}}
-	seq, err := l.w.once(c.ctx, item, func(f *fold) error {
-		if winner, done := f.decided[p.ApprovalID]; done {
-			err := fail(rpcServerError, CodeAlreadyDecided, "already answered: %s by %s", winner.Decision, winner.By)
-			err.Data.Decision = &winner
-			return err
-		}
-		i := slices.IndexFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == p.ApprovalID })
-		if i < 0 {
-			return fail(rpcServerError, CodeNotFound, "no approval %q", p.ApprovalID)
-		}
-		if !slices.Contains(f.pending[i].Options, p.Decision) {
-			return invalidParams("%q is not one of this request's options", p.Decision)
-		}
-		return nil
-	})
+	seq, err := l.w.once(c.ctx, item, guardDecision)
 	if err != nil {
 		return SeqResult{}, err
 	}
