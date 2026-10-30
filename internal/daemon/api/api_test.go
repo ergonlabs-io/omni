@@ -812,13 +812,12 @@ func TestListDoesNotDisturbASessionAnotherProcessIsWriting(t *testing.T) {
 	}
 	c := h.client("a")
 	s := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "ses_wrapped"}).Session
-	if s.LastSeq != 1 || s.State != StateUnknown || s.FolderEnforcement != EnforcedByAgent {
+	if s.LastSeq != 1 || s.State != StateIdle || s.FolderEnforcement != EnforcedByAgent {
 		t.Errorf("session = %+v", s)
 	}
 	if err := lease.Renew(); err != nil {
 		t.Errorf("looking moved the lease: %v", err)
 	}
-	refused(t, c, "session.subscribe", SubscribeParams{SessionID: "ses_wrapped"}, CodeSessionBusy)
 	refused(t, c, "session.submit", SubmitParams{SessionID: "ses_wrapped", ClientMsgID: "m", Input: Input{Content: textParts("x")}}, CodeSessionBusy)
 	refused(t, c, "session.grantFolder", GrantFolderParams{SessionID: "ses_wrapped", ClientMsgID: "m", Path: "/tmp", Access: event.AccessRO}, CodeSessionBusy)
 }

@@ -258,8 +258,8 @@ func (f *fold) view() *fold {
 	return &v
 }
 
-// session is the client's view of a session. live says this daemon has its log
-// open.
+// session is the client's view of a session. live says something is writing it (see
+// Server.alive).
 func (f *fold) session(meta event.SessionMeta, live bool) Session {
 	state := StateIdle
 	switch {
@@ -270,8 +270,8 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 	case f.running && live:
 		state = StateRunning
 	case meta.Kind != nativeKind && !live:
-		// A wrapped session's writer is its launch process, which this daemon
-		// has no line to yet.
+		// A wrapped session's writer is its launch process, and that has gone
+		// or stopped answering.
 		state = StateUnknown
 	}
 	folders := project.WithGrants(meta.Folders, f.grants)

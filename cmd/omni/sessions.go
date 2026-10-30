@@ -285,7 +285,7 @@ func busyHint(err error) error {
 	var refused *api.Error
 	if errors.As(err, &refused) && refused.Data.Code == api.CodeSessionBusy {
 		return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
-			"a running agent writes its own session, and the daemon can't follow that yet",
+			"another process has this session, and the daemon can't reach it",
 			"run this again once the agent has exited",
 		}}
 	}

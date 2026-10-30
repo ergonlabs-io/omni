@@ -31,7 +31,7 @@ func (s *fileStore) Get(ctx context.Context, id event.SessionID) (event.SessionM
 // has the log. So it sees what has reached the files, durable or not, and stops
 // at a torn tail, which is the end of what can be read rather than damage. A bad
 // line the watermark covers is damage. It is for looking at a session, not for
-// following one.
+// following one, which is what Watch does.
 func (s *fileStore) Peek(ctx context.Context, id event.SessionID, from uint64) ([]event.Entry, error) {
 	var out []event.Entry
 	if _, _, err := s.scan(ctx, id, Cursor{}, from, func(e event.Entry) { out = append(out, e) }); err != nil {

@@ -45,7 +45,9 @@ type live struct {
 // out anything else that would write it: a daemon that collected them would slowly
 // lock its user out of their own sessions. Holding one writes nothing until
 // something needs to write (see idle), so that a session only looked at is left
-// exactly as it was.
+// exactly as it was. Nothing that only reads a wrapped session comes here for a
+// lease at all, since its launch process may want it back at any moment: a
+// subscription follows its files instead (see watchSession).
 //
 // A session a launch process writes is the exception. It costs that process nothing
 // to have this daemon on the line, so the hub keeps a use of its own for as long
@@ -104,31 +106,41 @@ func (h *hub) reach(ctx context.Context, id event.SessionID) (*live, error) {
 				h.keep(l, r)
 			}
 			return h.finishOpen(l)
-		case l.refs == 0 || l.dropped:
-			// The last user is closing it. The lease comes free when it's done.
-			h.mu.Unlock()
-			select {
-			case <-l.closed:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		default:
-			l.refs++
-			h.mu.Unlock()
-			select {
-			case <-l.opened:
-			case <-ctx.Done():
-				h.done(l)
-				return nil, ctx.Err()
-			}
-			if l.err != nil {
-				err := l.err
-				h.done(l)
-				return nil, err
-			}
-			return l, nil
+		}
+		if got, err := h.join(ctx, l); got != nil || err != nil {
+			return got, err
 		}
 	}
+}
+
+// join takes a use of a session someone else has open, once that has finished
+// opening. If it is on its way out this waits for that and returns nothing. The caller
+// holds hub.mu, which this lets go of.
+func (h *hub) join(ctx context.Context, l *live) (*live, error) {
+	if l.refs == 0 || l.dropped {
+		// The last user is closing it. The lease comes free when it's done.
+		h.mu.Unlock()
+		select {
+		case <-l.closed:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	l.refs++
+	h.mu.Unlock()
+	select {
+	case <-l.opened:
+	case <-ctx.Done():
+		h.done(l)
+		return nil, ctx.Err()
+	}
+	if l.err != nil {
+		err := l.err
+		h.done(l)
+		return nil, err
+	}
+	return l, nil
 }
 
 func newLive(id event.SessionID) *live {
@@ -163,6 +175,59 @@ func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, erro
 		return nil, errors.Join(err, hold.Release())
 	}
 	return w, nil
+}
+
+// tap connects to the launch process serving a session, if there is one that
+// answers, without going near the lease. It returns a use the caller must end, or
+// nil. Answering is proof enough of a live writer: a launch process takes its socket
+// down before it lets go of the lease. A socket left behind just fails to connect,
+// and clearing that is for the sweep, which needs the lease to do it.
+func (h *hub) tap(ctx context.Context, id event.SessionID) *live {
+	if !h.registered(id) || h.failing(id) {
+		return nil
+	}
+	h.mu.Lock()
+	if l := h.sessions[id]; l != nil {
+		got, _ := h.join(ctx, l)
+		return got
+	}
+	h.mu.Unlock()
+	w, err := h.dial(ctx, id)
+	if err != nil {
+		return nil
+	}
+	r := w.(*remote)
+	h.mu.Lock()
+	if l := h.sessions[id]; l != nil {
+		got, _ := h.join(ctx, l)
+		r.close()
+		return got
+	}
+	l := newLive(id)
+	l.w = r
+	h.sessions[id] = l
+	h.mu.Unlock()
+	h.keep(l, r)
+	close(l.opened)
+	return l
+}
+
+// writerLine returns a use of a session on the line to its launch process, or nil if
+// there is no such thing to be had. A session this daemon has open itself doesn't
+// count: staying on that would be keeping a lease.
+func (h *hub) writerLine(ctx context.Context, id event.SessionID) *live {
+	l := h.held(id)
+	if l == nil {
+		l = h.tap(ctx, id)
+	}
+	if l == nil {
+		return nil
+	}
+	if _, ok := l.w.(*remote); !ok || h.failing(id) {
+		h.done(l)
+		return nil
+	}
+	return l
 }
 
 // adopt takes a session that was just created, with its log and lease.

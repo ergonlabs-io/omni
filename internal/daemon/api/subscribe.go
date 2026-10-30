@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
@@ -12,7 +13,7 @@ import (
 // node is one session a subscription follows.
 type node struct {
 	id      event.SessionID
-	l       *live
+	l       *live // nil if it is followed from its files
 	sub     sessionlog.Subscription
 	start   uint64 // the seq the entries begin at
 	started bool   // guarded by subscription.mu
@@ -59,18 +60,22 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 		// make a session its own descendant.
 		return nil, nil
 	}
-	l, err := sub.s.hub.use(sub.ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	view, stream, start, err := l.w.snapshot(sub.ctx, from)
-	if err != nil {
-		sub.s.hub.done(l)
-		return nil, err
-	}
 	meta, err := sub.s.cfg.Sessions.Get(sub.ctx, id)
 	if err != nil {
-		sub.s.hub.done(l)
+		return nil, err
+	}
+	var (
+		l      *live
+		view   *fold
+		stream sessionlog.Subscription
+		start  uint64
+	)
+	if meta.Kind == nativeKind {
+		l, view, stream, start, err = sub.drivenSession(id, from)
+	} else {
+		l, view, stream, start, err = sub.wrappedSession(meta, from)
+	}
+	if err != nil {
 		return nil, err
 	}
 	n := &node{id: id, l: l, sub: stream, start: start}
@@ -78,12 +83,58 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 	sub.nodes[id] = n
 	sub.mu.Unlock()
 	if states != nil {
-		*states = append(*states, view.state(meta, true, l.w.epoch()))
+		var w sessionWriter
+		epoch := meta.Epoch
+		if l != nil {
+			w, epoch = l.w, l.w.epoch()
+		}
+		alive := sub.s.alive(meta, w)
+		if l == nil && !alive {
+			view.abandon()
+		}
+		*states = append(*states, view.state(meta, alive, epoch))
 	}
 	if sub.tree {
 		sub.addChildren(n, view, states)
 	}
 	return n, nil
+}
+
+// drivenSession opens a session this daemon runs, which only it writes, so holding
+// the lease costs nobody anything.
+func (sub *subscription) drivenSession(id event.SessionID, from *uint64) (*live, *fold, sessionlog.Subscription, uint64, error) {
+	l, err := sub.s.hub.use(sub.ctx, id)
+	if err != nil {
+		return nil, nil, nil, 0, err
+	}
+	view, stream, start, err := l.w.snapshot(sub.ctx, from)
+	if err != nil {
+		sub.s.hub.done(l)
+		return nil, nil, nil, 0, err
+	}
+	return l, view, stream, start, nil
+}
+
+// wrappedSession follows a session whose writer is a launch process. Watching it
+// must not get in that process's way, now or when one comes along, so this never
+// takes the lease: it goes through the writer if one answers, and otherwise reads the
+// files, which show whatever comes to write them. A refusal from the writer stands.
+// One that can't be reached is just a writer that isn't answering.
+func (sub *subscription) wrappedSession(meta event.SessionMeta, from *uint64) (*live, *fold, sessionlog.Subscription, uint64, error) {
+	if l := sub.s.hub.writerLine(sub.ctx, meta.ID); l != nil {
+		view, stream, start, err := l.w.snapshot(sub.ctx, from)
+		if err == nil {
+			return l, view, stream, start, nil
+		}
+		sub.s.hub.done(l)
+		var refused *Error
+		if errors.As(err, &refused) {
+			return nil, nil, nil, 0, err
+		}
+		sub.s.logf("api: follow %s through its writer: %v", meta.ID, err)
+	}
+	view, stream, start, err := watchSession(sub.ctx, sub.s.cfg.Sessions, meta.ID, from)
+	return nil, view, stream, start, err
 }
 
 // addChildren follows the children a session had when it was snapshotted. A child
@@ -138,9 +189,11 @@ func (sub *subscription) start(n *node) {
 		return
 	}
 	n.started = true
-	sub.s.hub.mu.Lock()
-	n.l.subs[sub] = struct{}{}
-	sub.s.hub.mu.Unlock()
+	if n.l != nil {
+		sub.s.hub.mu.Lock()
+		n.l.subs[sub] = struct{}{}
+		sub.s.hub.mu.Unlock()
+	}
 	sub.wg.Add(1)
 	go sub.forward(n)
 }
@@ -213,6 +266,9 @@ func (sub *subscription) stop() {
 		sub.cancel()
 		sub.wg.Wait()
 		for _, n := range sub.nodes {
+			if n.l == nil {
+				continue
+			}
 			sub.s.hub.mu.Lock()
 			delete(n.l.subs, sub)
 			sub.s.hub.mu.Unlock()

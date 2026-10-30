@@ -185,15 +185,35 @@ func (c *call) daemonVersion(Empty) (VersionResult, error) {
 func (c *call) look(meta event.SessionMeta) (*fold, bool, error) {
 	if l := c.line(meta); l != nil {
 		defer c.s.hub.done(l)
-		return l.w.view(), !c.s.hub.stuck(meta.ID), nil
+		return l.w.view(), c.s.alive(meta, l.w), nil
 	}
 	entries, err := c.s.cfg.Sessions.Peek(c.ctx, meta.ID, 0)
 	if err != nil {
 		return nil, false, err
 	}
 	f := foldOf(entries)
-	f.abandon()
-	return f, false, nil
+	alive := c.s.alive(meta, nil)
+	if !alive {
+		f.abandon()
+	}
+	return f, alive, nil
+}
+
+// alive says whether anything is writing a session, for a client to be told, given
+// its writer if it has one here. Having it open here says nothing about a wrapped
+// session, which this daemon only ever has open for a moment: what counts is whether
+// its launch process exists, and looking at the session can't change that.
+func (s *Server) alive(meta event.SessionMeta, w sessionWriter) bool {
+	if s.hub.stuck(meta.ID) {
+		return false
+	}
+	if meta.Kind == nativeKind {
+		return w != nil
+	}
+	if _, ok := w.(*remote); ok {
+		return true
+	}
+	return sessionlog.Writing(meta)
 }
 
 // line returns the session if there is a way to it, with a use the caller must
@@ -203,15 +223,10 @@ func (c *call) line(meta event.SessionMeta) *live {
 	if l := c.s.hub.held(meta.ID); l != nil {
 		return l
 	}
-	if meta.Kind == nativeKind || !c.s.hub.registered(meta.ID) || c.s.hub.failing(meta.ID) {
+	if meta.Kind == nativeKind {
 		return nil
 	}
-	l, err := c.s.hub.use(c.ctx, meta.ID)
-	if err != nil {
-		c.s.logf("api: reach writer of %s: %v", meta.ID, err)
-		return nil
-	}
-	return l
+	return c.s.hub.tap(c.ctx, meta.ID)
 }
 
 // history returns a session's entries, through the writer if another process has

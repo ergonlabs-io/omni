@@ -229,7 +229,7 @@ const (
 	StateRunning        = "running"
 	StateRequiresAction = "requires_action"
 	StateEnded          = "ended"
-	StateUnknown        = "unknown" // omni has lost sight of it
+	StateUnknown        = "unknown" // no process is writing it, or the one that was has stopped answering
 )
 
 // How far a session's folder list can be trusted. The set is open.
@@ -347,7 +347,9 @@ type (
 	// SubscribeParams starts following a session. Omitting from skips history.
 	// With tree, child sessions come too, and cursors gives a start for any of
 	// them a client has seen. A child with no cursor starts at its beginning if
-	// from was given, and at its tail if not.
+	// from was given, and at its tail if not. A session the daemon doesn't run is
+	// never held for this, so a subscription doesn't stop anything resuming it, and
+	// it carries on through whatever writes the session next.
 	SubscribeParams struct {
 		SessionID event.SessionID            `json:"sessionId"`
 		From      *uint64                    `json:"from,omitempty"`

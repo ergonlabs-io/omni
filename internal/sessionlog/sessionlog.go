@@ -109,6 +109,9 @@ type Store interface {
 	// is new and not for the whole log. fn gets each entry. Tail returns how far it
 	// got, even with an error, and whether that far is known to be fsynced.
 	Tail(ctx context.Context, id event.SessionID, at Cursor, fn func(event.Entry)) (Cursor, bool, error)
+	// Watch reads a session's files as they grow, so that it can be followed with
+	// no lease, whoever writes it or stops writing it meanwhile.
+	Watch(ctx context.Context, id event.SessionID) (Watch, error)
 	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
 	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)
@@ -139,6 +142,25 @@ type Hold interface {
 	// Release lets go, leaving the epoch where it was. It does nothing after a Lease
 	// or another Release.
 	Release() error
+}
+
+// Watch is a place in a session's files. It locks nothing and writes nothing, so it
+// can't get in the way of anyone who wants the session.
+type Watch interface {
+	// Read returns the entries that have landed since the last Read, oldest first.
+	// Like a subscription it delivers nothing a crash could reassign: while a
+	// process has the session, an entry waits for the fsync. Once none does, nothing
+	// is coming to cover what's left, and it goes out. It returns ErrGap if the log
+	// was cut back past what was read.
+	Read(ctx context.Context) ([]event.Entry, error)
+	// Head is the last seq found in the files, which an fsync may yet have to reach.
+	Head() uint64
+}
+
+// Writing reports whether the process that meta names as the session's holder is
+// still running. It takes no lock, so unlike Holder it is fit for a listing.
+func Writing(meta event.SessionMeta) bool {
+	return meta.Holder != nil && IsRunning(*meta.Holder)
 }
 
 // Lease is the right to write to a session's log. At most one exists per

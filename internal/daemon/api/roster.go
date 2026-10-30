@@ -255,18 +255,20 @@ func (r *roster) tail(ctx context.Context, e *rosterEntry) error {
 // taken, because this must never be what keeps a session held.
 func (r *roster) rowOf(e *rosterEntry) *rosterRow {
 	id := e.meta.ID
-	f, live, running := e.fold.view(), false, false
-	if w := r.s.hub.opened(id); w != nil {
+	f := e.fold.view()
+	w := r.s.hub.opened(id)
+	alive := r.s.alive(e.meta, w)
+	running := alive && w == nil // nothing here to ask, so the log's word stands
+	if w != nil {
 		// A writer that has moved on will be heard from, and until then a turn that
 		// ended since must not read as a turn nobody is running.
 		v := w.view()
 		running = v.running || v.lastSeq != f.lastSeq
-		live = !r.s.hub.stuck(id)
 	}
 	if !running {
 		f.abandon()
 	}
-	row := &rosterRow{session: f.session(e.meta, live), approvals: []PendingApproval{}}
+	row := &rosterRow{session: f.session(e.meta, alive), approvals: []PendingApproval{}}
 	if r.s.hub.stuck(id) {
 		row.session.StuckWriter = &StuckWriter{PID: holderPID(e.meta)}
 	}
