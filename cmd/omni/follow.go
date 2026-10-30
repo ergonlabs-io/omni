@@ -1,0 +1,209 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// endCheckWait bounds the look at a session after a notice. The reply comes in
+// behind the entries already queued, so it can't be waited for without limit.
+const endCheckWait = 2 * time.Second
+
+// follower prints a session's entries. Its only state is a cursor: however a
+// subscription ends, the next starts just past the last entry shown, so a gap and
+// a lost connection take one path, and nothing is shown twice or skipped.
+type follower struct {
+	d    *daemonConn
+	id   event.SessionID
+	out  io.Writer
+	json bool
+	verb string // the command that is following, for the way back in
+
+	from *uint64 // where the next subscription starts; nil skips history
+	last uint64  // the last entry shown, or what came before the first
+
+	ready chan struct{} // closed once the first subscription has answered
+	once  sync.Once
+	head  uint64 // the log's end at that point
+	state string // the session's state at that point
+
+	ended bool         // the session has ended; read once run has returned
+	stop  atomic.Int64 // leave after this seq; negative means don't
+	wake  chan struct{}
+}
+
+func newFollower(d *daemonConn, id event.SessionID, verb string, a followArgs) *follower {
+	f := &follower{d: d, id: id, out: a.out, json: a.json, verb: verb, from: a.from,
+		ready: make(chan struct{}), wake: make(chan struct{}, 1)}
+	f.stop.Store(-1)
+	if a.from != nil && *a.from > 0 {
+		f.last = *a.from - 1
+	}
+	return f
+}
+
+// finishAt says to leave once seq has been shown.
+func (f *follower) finishAt(seq uint64) {
+	f.stop.Store(int64(seq))
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (f *follower) finished() bool {
+	stop := f.stop.Load()
+	return stop >= 0 && f.last >= uint64(stop)
+}
+
+// run follows the session until there is nothing left to wait for. A refusal
+// from the daemon is returned as it is, and so is ctx ending.
+func (f *follower) run(ctx context.Context) error {
+	var lostAt time.Time
+	for {
+		c, err := f.d.reconnect(ctx)
+		if err != nil {
+			return f.lost(ctx, err)
+		}
+		var snap api.SubscribeResult
+		err = c.Call(ctx, "session.subscribe", api.SubscribeParams{SessionID: f.id, From: f.from}, &snap)
+		if err == nil {
+			lostAt = time.Time{}
+			if f.from == nil {
+				f.last = snap.HeadSeq
+			}
+			f.settle(snap)
+			again, err := f.pump(ctx, c, snap.HeadSeq)
+			if !again {
+				return err
+			}
+			next := f.last + 1
+			f.from = &next
+		} else {
+			var refused *api.Error
+			if errors.As(err, &refused) || ctx.Err() != nil {
+				return err
+			}
+			if lostAt.IsZero() {
+				lostAt = time.Now()
+			} else if time.Since(lostAt) > reconnectWait {
+				return f.lost(ctx, err)
+			}
+		}
+		f.d.drop(c)
+	}
+}
+
+func (f *follower) lost(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return &failure{code: exitUnavailable, msg: fmt.Sprintf("lost the daemon: %v", err), hints: []string{
+		fmt.Sprintf("it didn't come back within %s; the session itself isn't affected", reconnectWait),
+		fmt.Sprintf("pick up where this left off: omni %s %s --from %d", f.verb, f.id, f.last+1),
+	}}
+}
+
+// settle takes in what a subscription's snapshot says.
+func (f *follower) settle(snap api.SubscribeResult) {
+	if snap.Session.State == api.StateEnded {
+		f.ended = true
+		f.finishAt(snap.HeadSeq)
+	}
+	f.once.Do(func() {
+		f.head, f.state = snap.HeadSeq, snap.Session.State
+		close(f.ready)
+	})
+}
+
+// pump shows what arrives on one subscription. It returns true if the
+// subscription ended and another should take over.
+func (f *follower) pump(ctx context.Context, c *api.Client, head uint64) (bool, error) {
+	notes := c.Notifications()
+	for !f.finished() {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-f.wake:
+		case n, ok := <-notes:
+			if !ok {
+				return true, nil
+			}
+			switch n.Method {
+			case api.NotifyEntry:
+				if err := f.entry(ctx, c, n.Params, head); err != nil {
+					return false, err
+				}
+			case api.NotifyGap:
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// entry prints one entry. --json is the daemon's bytes, so a field or a kind this
+// build doesn't know comes through whole.
+func (f *follower) entry(ctx context.Context, c *api.Client, params json.RawMessage, head uint64) error {
+	var p struct {
+		Entry json.RawMessage `json:"entry"`
+	}
+	var seen struct {
+		Seq  uint64 `json:"seq"`
+		Item struct {
+			Kind event.Kind `json:"kind"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return f.malformed(err)
+	}
+	if err := json.Unmarshal(p.Entry, &seen); err != nil {
+		return f.malformed(err)
+	}
+	var err error
+	if f.json {
+		_, err = fmt.Fprintf(f.out, "%s\n", p.Entry)
+	} else {
+		var e event.Entry
+		if err := json.Unmarshal(p.Entry, &e); err != nil {
+			return f.malformed(err)
+		}
+		_, err = fmt.Fprintln(f.out, e.Item.Text())
+	}
+	if err != nil {
+		return err
+	}
+	f.last = seen.Seq
+	// The snapshot covers everything up to head, so only a later notice can be
+	// news. Which notices end a session is the daemon's to say, not the client's.
+	if seen.Item.Kind == event.KindNotice && seen.Seq > head {
+		f.checkEnded(ctx, c)
+	}
+	return nil
+}
+
+func (f *follower) malformed(err error) error {
+	return &failure{code: exitSoftware, msg: fmt.Sprintf("session %s, after entry %d: malformed entry: %v", f.id, f.last, err),
+		hints: []string{"omni attach --json shows it as the daemon sent it"}}
+}
+
+// checkEnded asks the daemon whether the session is over. Not finding out only
+// means following on.
+func (f *follower) checkEnded(ctx context.Context, c *api.Client) {
+	ctx, cancel := context.WithTimeout(ctx, endCheckWait)
+	defer cancel()
+	var got api.SessionResult
+	if c.Call(ctx, "session.get", api.SessionRef{SessionID: f.id}, &got) == nil && got.Session.State == api.StateEnded {
+		f.ended = true
+		f.finishAt(got.Session.LastSeq)
+	}
+}

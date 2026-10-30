@@ -30,6 +30,7 @@ EXAMPLES
     omni --model-map claude-opus-5=claude-sonnet-5 claude
     omni codex --search                          flags after the agent go to it
     omni config show --agent claude              effective config + provenance
+    omni attach backend-orders                   follow a session as it runs
 
 AGENTS
 `)
@@ -48,10 +49,12 @@ SUBCOMMANDS
     config       show, check, and locate configuration
     run          run an agent (unambiguous form)
     serve        run the omni daemon, or install it as a service
+    sessions     list the daemon's sessions
+    attach       follow a session, read-only
+    chat         talk to a session, one line at a time
 
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority
-    sessions     list and prune recorded sessions
     completions  generate shell completions
 
 FLAGS

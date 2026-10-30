@@ -26,15 +26,16 @@ func (it Item) Text() string {
 	if it.Body == nil {
 		return "[no body]"
 	}
-	row := cleanText(it.Body.text())
+	row := Clean(it.Body.text())
 	if row == "" {
-		row = cleanText("[" + string(it.Kind()) + "]")
+		row = Clean("[" + string(it.Kind()) + "]")
 	}
 	return strings.ReplaceAll(row, "\n", "\n  ")
 }
 
-// cleanText removes what a terminal would act on rather than show.
-func cleanText(s string) string {
+// Clean removes what a terminal would act on rather than show. Anything from a
+// log that reaches a terminal goes through it, as Text does for items.
+func Clean(s string) string {
 	s = strings.ToValidUTF8(s, string(utf8.RuneError))
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {

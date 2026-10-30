@@ -1,0 +1,426 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/suggest"
+)
+
+const sessionsHelp = `omni sessions — list the daemon's sessions
+
+USAGE
+    omni sessions [--json]
+
+FLAGS
+    --json    one session per line, as the daemon sent it
+
+The list comes from the daemon, which is started if it isn't running. A
+recording from before the session log isn't a session and doesn't show.
+`
+
+const attachHelp = `omni attach — follow a session, read-only
+
+USAGE
+    omni attach <session> [--from <seq> | --tail] [--json]
+
+<session> is an ID, an unambiguous start of one, or a name. attach shows the
+session from its beginning, then follows it until it ends. ctrl-C leaves, and
+the session carries on.
+
+FLAGS
+    --from <seq>   start at this entry
+    --tail         skip the history, and show only what comes next
+    --json         one log entry per line, as the daemon sent it
+`
+
+const chatHelp = `omni chat — talk to a session, one line at a time
+
+USAGE
+    omni chat <session> [--from <seq> | --tail] [--json]
+
+<session> is an ID, an unambiguous start of one, or a name. chat shows what
+attach shows, and sends each line of stdin to the session. Your own message
+comes back in the session like everything else.
+
+Leave with ctrl-D or ctrl-C, or when stdin ends. chat doesn't wait for a reply,
+and the session carries on.
+
+FLAGS
+    --from <seq>   start at this entry
+    --tail         skip the history, and show only what comes next
+    --json         one log entry per line, as the daemon sent it
+`
+
+func runSessions(inv *Invocation) int {
+	asJSON := false
+	for _, arg := range inv.SubcommandArgs {
+		switch arg {
+		case "--json":
+			asJSON = true
+		case "--help", "-h":
+			fmt.Fprint(os.Stdout, sessionsHelp)
+			return exitOK
+		default:
+			errorf("unknown sessions argument %q\n", arg)
+			fmt.Fprint(os.Stderr, sessionsHelp)
+			return exitUsage
+		}
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+
+	raw, err := listSessions(ctx, d)
+	if err != nil {
+		return report(err)
+	}
+	if asJSON {
+		for _, s := range raw {
+			fmt.Fprintf(os.Stdout, "%s\n", s)
+		}
+		return exitOK
+	}
+	sessions, err := decodeSessions(raw)
+	if err != nil {
+		return report(err)
+	}
+	if len(sessions) == 0 {
+		fmt.Fprintln(os.Stderr, "no sessions yet")
+		return exitOK
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME")
+	for _, s := range sessions {
+		created := time.UnixMilli(s.CreatedAtMs).Format("2006-01-02 15:04")
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
+			cell(s.Model), s.LastSeq, created, cell(s.Name))
+	}
+	w.Flush()
+	return exitOK
+}
+
+// cell makes text from a session fit in one cell of a table.
+func cell(s string) string {
+	s = strings.Join(strings.Fields(event.Clean(s)), " ")
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// listSessions returns every session as the daemon sent it, so --json loses
+// nothing this build doesn't know about.
+func listSessions(ctx context.Context, d *daemonConn) ([]json.RawMessage, error) {
+	var all []json.RawMessage
+	cursor := ""
+	for {
+		var page struct {
+			Sessions   []json.RawMessage `json:"sessions"`
+			NextCursor string            `json:"nextCursor"`
+		}
+		if err := d.call(ctx, "session.list", api.ListSessionsParams{Cursor: cursor}, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Sessions...)
+		if page.NextCursor == "" {
+			return all, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+func decodeSessions(raw []json.RawMessage) ([]api.Session, error) {
+	sessions := make([]api.Session, len(raw))
+	for i, r := range raw {
+		if err := json.Unmarshal(r, &sessions[i]); err != nil {
+			return nil, &failure{code: exitSoftware, msg: fmt.Sprintf("malformed session from the daemon: %v", err)}
+		}
+	}
+	return sessions, nil
+}
+
+// resolveSession finds what the user meant by arg: an ID, a name, or the start of
+// an ID.
+func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.SessionID, error) {
+	var got api.SessionResult
+	err := d.call(ctx, "session.get", api.SessionRef{SessionID: event.SessionID(arg)}, &got)
+	if err == nil {
+		return got.Session.ID, nil
+	}
+	var refused *api.Error
+	if !errors.As(err, &refused) || (refused.Data.Code != api.CodeNotFound && refused.Data.Code != api.CodeInvalidParams) {
+		return "", err
+	}
+
+	raw, err := listSessions(ctx, d)
+	if err != nil {
+		return "", err
+	}
+	sessions, err := decodeSessions(raw)
+	if err != nil {
+		return "", err
+	}
+	var named, started []api.Session
+	var names []string
+	for _, s := range sessions {
+		if s.Name == arg {
+			named = append(named, s)
+		}
+		if strings.HasPrefix(string(s.ID), arg) {
+			started = append(started, s)
+		}
+		if s.Name != "" {
+			names = append(names, s.Name)
+		}
+	}
+	matches := named
+	if len(matches) == 0 {
+		matches = started
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].ID, nil
+	case 0:
+		var hints []string
+		if near := suggest.Near(arg, names); len(near) > 0 {
+			hints = append(hints, "did you mean: "+strings.Join(near, ", "))
+		}
+		hints = append(hints, "omni sessions lists the sessions there are")
+		return "", &failure{code: exitUsage, msg: fmt.Sprintf("no session %q", arg), hints: hints}
+	default:
+		hints := []string{"it could be any of these, so give more of the ID:"}
+		for _, s := range matches {
+			hints = append(hints, fmt.Sprintf("  %s  %s", cell(string(s.ID)), cell(s.Name)))
+		}
+		return "", &failure{code: exitUsage, msg: fmt.Sprintf("session %q is ambiguous", arg), hints: hints}
+	}
+}
+
+// followArgs is the command line attach and chat share.
+type followArgs struct {
+	session string
+	from    *uint64 // nil skips history
+	json    bool
+	out     io.Writer
+}
+
+// parseFollow reads the arguments of attach or chat. A nil result means it has
+// dealt with them, and the command should return the code.
+func parseFollow(verb, help string, args []string) (*followArgs, int) {
+	usage := func(format string, a ...any) (*followArgs, int) {
+		errorf(format+"\n", a...)
+		fmt.Fprint(os.Stderr, help)
+		return nil, exitUsage
+	}
+	zero := uint64(0)
+	a := &followArgs{from: &zero, out: os.Stdout}
+	tail, from := false, false
+	setFrom := func(v string) bool {
+		seq, err := strconv.ParseUint(v, 10, 64)
+		a.from, from = &seq, true
+		return err == nil
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--help" || arg == "-h":
+			fmt.Fprint(os.Stdout, help)
+			return nil, exitOK
+		case arg == "--json":
+			a.json = true
+		case arg == "--tail":
+			tail = true
+		case arg == "--from":
+			i++
+			if i == len(args) {
+				return usage("flag --from requires a value")
+			}
+			if !setFrom(args[i]) {
+				return usage("--from needs an entry's seq, not %q", args[i])
+			}
+		case strings.HasPrefix(arg, "--from="):
+			if v := strings.TrimPrefix(arg, "--from="); !setFrom(v) {
+				return usage("--from needs an entry's seq, not %q", v)
+			}
+		case strings.HasPrefix(arg, "-"):
+			return usage("unknown %s argument %q", verb, arg)
+		case a.session != "":
+			return usage("%s takes one session, and got %q and %q", verb, a.session, arg)
+		default:
+			a.session = arg
+		}
+	}
+	if a.session == "" {
+		return usage("%s requires a session", verb)
+	}
+	if tail && from {
+		return usage("--tail and --from each say where to start; give one")
+	}
+	if tail {
+		a.from = nil
+	}
+	return a, exitOK
+}
+
+// busyHint explains the one refusal a follower can do something about.
+func busyHint(err error) error {
+	var refused *api.Error
+	if errors.As(err, &refused) && refused.Data.Code == api.CodeSessionBusy {
+		return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
+			"a running agent writes its own session, and the daemon can't follow that yet",
+			"run this again once the agent has exited",
+		}}
+	}
+	return err
+}
+
+// startFollowing connects and works out which session is meant.
+func startFollowing(ctx context.Context, verb string, a *followArgs) (*daemonConn, *follower, error) {
+	d, err := connect(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	id, err := resolveSession(ctx, d, a.session)
+	if err != nil {
+		d.close()
+		return nil, nil, err
+	}
+	return d, newFollower(d, id, verb, *a), nil
+}
+
+func runAttach(inv *Invocation) int {
+	a, code := parseFollow("attach", attachHelp, inv.SubcommandArgs)
+	if a == nil {
+		return code
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, f, err := startFollowing(ctx, "attach", a)
+	if err != nil {
+		return leave(err)
+	}
+	defer d.close()
+	if err := f.run(ctx); err != nil {
+		return leave(busyHint(err))
+	}
+	if f.ended {
+		fmt.Fprintln(os.Stderr, "session ended")
+	}
+	return exitOK
+}
+
+// leave turns how a command ended into an exit code. A cancelled context is the
+// user leaving, which isn't a failure.
+func leave(err error) int {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return exitOK
+	}
+	return report(err)
+}
+
+func runChat(inv *Invocation) int {
+	a, code := parseFollow("chat", chatHelp, inv.SubcommandArgs)
+	if a == nil {
+		return code
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, f, err := startFollowing(ctx, "chat", a)
+	if err != nil {
+		return leave(err)
+	}
+	defer d.close()
+
+	following := make(chan error, 1)
+	go func() { following <- f.run(ctx) }()
+	select {
+	case err := <-following:
+		return endChat(f, err, exitOK)
+	case <-f.ready:
+	}
+	if f.state == api.StateUnknown {
+		fmt.Fprintf(os.Stderr, "omni: warning: omni has lost sight of session %s, so nothing may read what you send\n", f.id)
+	}
+
+	exit := exitOK
+	last := f.head
+	lines := readLines(os.Stdin)
+	for {
+		select {
+		case err := <-following:
+			return endChat(f, err, exit)
+		case line, ok := <-lines:
+			if !ok {
+				lines = nil
+				f.finishAt(last)
+				continue
+			}
+			var r api.SubmitResult
+			err := d.call(ctx, "session.submit", api.SubmitParams{
+				SessionID:   f.id,
+				ClientMsgID: rand.Text(),
+				Input:       api.Input{Content: []event.Part{{Type: event.PartText, Text: line}}},
+			}, &r)
+			switch {
+			case err == nil:
+				last = max(last, r.Seq)
+			case ctx.Err() == nil:
+				exit = report(err)
+			}
+		}
+	}
+}
+
+func endChat(f *follower, err error, exit int) int {
+	if err != nil {
+		if code := leave(busyHint(err)); code != exitOK {
+			return code
+		}
+		return exit
+	}
+	if f.ended {
+		return report(&failure{code: exitUnavailable, msg: fmt.Sprintf("session %s has ended", f.id), hints: []string{
+			"an ended session can't take input",
+			fmt.Sprintf("its history is still there: omni attach %s", f.id),
+		}})
+	}
+	return exit
+}
+
+// readLines delivers stdin line by line, skipping blank ones, and closes at the
+// end of it. A line has no length limit, because a paste has none.
+func readLines(r io.Reader) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		br := bufio.NewReader(r)
+		for {
+			line, err := br.ReadString('\n')
+			if line = strings.TrimRight(line, "\r\n"); strings.TrimSpace(line) != "" {
+				lines <- line
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return lines
+}

@@ -144,7 +144,13 @@ func runSubcommand(inv *Invocation) int {
 		return code
 	case "serve":
 		return runServe(inv)
-	case "ca", "sessions", "completions":
+	case "sessions":
+		return runSessions(inv)
+	case "attach":
+		return runAttach(inv)
+	case "chat":
+		return runChat(inv)
+	case "ca", "completions":
 		errorf("not yet implemented: %s", inv.Subcommand)
 		return exitSoftware
 	default:

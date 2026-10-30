@@ -179,9 +179,9 @@ still forwards. Per-agent and per-project overrides work the same way — see
 :::note[Phase 0]
 Bodies are always captured while recording, and old sessions are not pruned
 automatically. There are no config keys for either, because there is nothing
-behind them to control. The `omni sessions` subcommand, which will list and
-prune them, is not implemented; for now `~/.omni/sessions` is an ordinary
-directory and `rm -rf` is the prune command.
+behind them to control. `omni sessions` lists what the daemon can see, but
+nothing prunes yet: `~/.omni/sessions` is an ordinary directory and `rm -rf` is
+the prune command.
 :::
 
 ## What a session contains

@@ -1,0 +1,691 @@
+//go:build unix
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/net/websocket"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// dialDaemon connects the way any other client would, for what a test needs done
+// to a session from outside the command it is testing.
+func dialDaemon(t *testing.T, home string) *api.Client {
+	t.Helper()
+	c, _, err := api.Dial(context.Background(), daemon.PathsFor(home).Socket, api.HelloParams{
+		Protocol: api.ProtocolVersion,
+		Client:   api.ClientInfo{Name: "test", ID: t.Name()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func createSession(t *testing.T, c *api.Client, name string) api.Session {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got api.SessionResult
+	err = c.Call(context.Background(), "session.create", api.CreateSessionParams{ClientMsgID: "create-" + name, Path: dir, Name: name}, &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got.Session
+}
+
+func submit(t *testing.T, c *api.Client, id event.SessionID, msgID, text string) {
+	t.Helper()
+	err := c.Call(context.Background(), "session.submit", api.SubmitParams{
+		SessionID:   id,
+		ClientMsgID: msgID,
+		Input:       api.Input{Content: []event.Part{{Type: event.PartText, Text: text}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// running is a command left running, whose stdout a test reads a line at a time.
+type running struct {
+	t     *testing.T
+	cmd   *exec.Cmd
+	lines chan string
+	errb  *strings.Builder
+	done  chan struct{}
+}
+
+func startOmni(t *testing.T, home string, stdin io.Reader, args ...string) *running {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home)
+	cmd.Stdin = stdin
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &running{t: t, cmd: cmd, lines: make(chan string, 1024), errb: &strings.Builder{}, done: make(chan struct{})}
+	cmd.Stderr = r.errb
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		defer close(r.lines)
+		s := bufio.NewScanner(out)
+		for s.Scan() {
+			r.lines <- s.Text()
+		}
+	}()
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		r.wait()
+	})
+	return r
+}
+
+func (r *running) line() string {
+	r.t.Helper()
+	select {
+	case line, ok := <-r.lines:
+		if !ok {
+			r.t.Fatalf("output ended early; stderr: %s", r.errb)
+		}
+		return line
+	case <-time.After(15 * time.Second):
+		r.t.Fatal("timed out waiting for a line")
+	}
+	return ""
+}
+
+func (r *running) wait() int {
+	for range r.lines { // everything has to be read before Wait can run
+	}
+	select {
+	case <-r.done:
+	default:
+		close(r.done)
+		r.cmd.Wait()
+	}
+	return r.cmd.ProcessState.ExitCode()
+}
+
+func TestSessionsLists(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	stdout, stderr, err := omni(t, env, "sessions")
+	if err != nil || stdout != "" || !strings.Contains(stderr, "no sessions yet") {
+		t.Fatalf("empty: %v %q %q", err, stdout, stderr)
+	}
+
+	c := dialDaemon(t, home) // the command above started it
+	first := createSession(t, c, "backend-orders")
+	second := createSession(t, c, "web\x1b[31m-ui")
+	submit(t, c, first.ID, "m1", "hello")
+
+	stdout, _, err = omni(t, env, "sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	if len(rows) != 3 || !strings.HasPrefix(rows[0], "ID ") || !strings.Contains(stdout, "backend-orders") {
+		t.Fatalf("table: %q", stdout)
+	}
+	if strings.Contains(stdout, "\x1b") {
+		t.Fatalf("a name reached the terminal unclean: %q", stdout)
+	}
+
+	stdout, _, err = omni(t, env, "sessions", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []api.Session
+	for _, line := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
+		var s api.Session
+		if err := json.Unmarshal([]byte(line), &s); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		got = append(got, s)
+	}
+	if len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID || got[0].LastSeq == 0 {
+		t.Fatalf("json: %+v", got)
+	}
+}
+
+func TestSessionsNeedsAHome(t *testing.T) {
+	home := filepath.Join(serveHome(t), "missing")
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "sessions")
+	if code := exitCode(t, err); code != exitConfig || !strings.Contains(stderr, "omni init") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatal("a command made the home")
+	}
+}
+
+func TestTwoAttachedTerminalsSeeTheSameEntries(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "shared")
+	submit(t, c, s.ID, "before", "before anyone attached")
+
+	a := startOmni(t, home, nil, "attach", "shared", "--json")
+	b := startOmni(t, home, nil, "attach", string(s.ID), "--json")
+	human := startOmni(t, home, nil, "attach", "shared")
+	first := a.line()
+	if line := b.line(); line != first {
+		t.Fatalf("replay differs:\n%s\n%s", first, line)
+	}
+	if line := human.line(); line != "you: before anyone attached" {
+		t.Fatalf("text row: %q", line)
+	}
+
+	for i := range 20 {
+		submit(t, c, s.ID, fmt.Sprintf("m%d", i), fmt.Sprintf("line %d", i))
+		left, right := a.line(), b.line()
+		if left != right {
+			t.Fatalf("entry %d differs:\n%s\n%s", i, left, right)
+		}
+		var e event.Entry
+		if err := json.Unmarshal([]byte(left), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Seq != uint64(i)+2 || e.Item.Text() != fmt.Sprintf("you: line %d", i) {
+			t.Fatalf("entry %d: %s", i, left)
+		}
+		if line := human.line(); line != e.Item.Text() {
+			t.Fatalf("text row %d: %q", i, line)
+		}
+	}
+}
+
+func TestAttachStartsWhereItIsTold(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "cursor")
+	for i := range 3 {
+		submit(t, c, s.ID, fmt.Sprintf("m%d", i), fmt.Sprintf("line %d", i))
+	}
+
+	from := startOmni(t, home, nil, "attach", "cursor", "--from", "2")
+	tail := startOmni(t, home, nil, "attach", "cursor", "--tail")
+	if line := from.line(); line != "you: line 1" {
+		t.Fatalf("--from: %q", line)
+	}
+	if line := from.line(); line != "you: line 2" {
+		t.Fatalf("--from: %q", line)
+	}
+	// Nothing says when --tail has subscribed, and an entry from before that is
+	// history. So keep sending until one shows.
+	for i := 3; ; i++ {
+		submit(t, c, s.ID, fmt.Sprintf("m%d", i), "line")
+		select {
+		case line := <-tail.lines:
+			if line != "you: line" {
+				t.Fatalf("--tail: %q", line)
+			}
+		case <-time.After(50 * time.Millisecond):
+			continue
+		}
+		break
+	}
+
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "cursor", "--from", "99")
+	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "past the end") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestAttachLeavesWhenTheSessionEnds(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "ending")
+	submit(t, c, s.ID, "m1", "hello")
+
+	r := startOmni(t, home, nil, "attach", "ending")
+	if line := r.line(); line != "you: hello" {
+		t.Fatalf("got %q", line)
+	}
+	err := c.Call(context.Background(), "session.cancel", api.CancelParams{SessionID: s.ID, ClientMsgID: "bye"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.line() // the cancellation's own row
+	if code := r.wait(); code != exitOK {
+		t.Fatalf("exit %d, stderr %s", code, r.errb)
+	}
+	if !strings.Contains(r.errb.String(), "session ended") {
+		t.Fatalf("stderr: %q", r.errb)
+	}
+
+	// One that has already ended shows its history and goes.
+	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ending")
+	if err != nil || !strings.HasPrefix(stdout, "you: hello\n") {
+		t.Fatalf("%v %q", err, stdout)
+	}
+}
+
+func TestAttachSurvivesADaemonRestart(t *testing.T) {
+	home := serveHome(t)
+	serve := startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "restart")
+	submit(t, c, s.ID, "m1", "one")
+
+	r := startOmni(t, home, nil, "attach", "restart")
+	if line := r.line(); line != "you: one" {
+		t.Fatalf("got %q", line)
+	}
+
+	serve.Process.Signal(syscall.SIGTERM)
+	serve.Wait()
+	startServe(t, home)
+	c = dialDaemon(t, home)
+	submit(t, c, s.ID, "m2", "two")
+	if line := r.line(); line != "you: two" {
+		t.Fatalf("got %q; stderr: %s", line, r.errb)
+	}
+}
+
+func TestSessionNames(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	env := []string{config.HomeEnvVar + "=" + home}
+	s := createSession(t, c, "orders")
+	createSession(t, c, "ordrs-two")
+	submit(t, c, s.ID, "m1", "hello")
+	if err := c.Call(context.Background(), "session.cancel", api.CancelParams{SessionID: s.ID, ClientMsgID: "bye"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, err := omni(t, env, "attach", string(s.ID)[:16])
+	if err != nil || !strings.HasPrefix(stdout, "you: hello\n") {
+		t.Fatalf("by the start of an ID: %v %q", err, stdout)
+	}
+
+	_, stderr, err := omni(t, env, "attach", "orderz")
+	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "did you mean: orders") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+
+	_, stderr, err = omni(t, env, "attach", "ses_")
+	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "ambiguous") || !strings.Contains(stderr, "ordrs-two") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestChatSendsLinesAndShowsTheSession(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "talk")
+	watcher := startOmni(t, home, nil, "attach", "talk")
+
+	stdin, in := io.Pipe()
+	chat := startOmni(t, home, stdin, "chat", "talk")
+	fmt.Fprintln(in, "first line")
+	if line := chat.line(); line != "you: first line" {
+		t.Fatalf("chat: %q; stderr: %s", line, chat.errb)
+	}
+	if line := watcher.line(); line != "you: first line" {
+		t.Fatalf("watcher: %q", line)
+	}
+
+	// Someone else's message shows up while chat waits for input.
+	submit(t, c, s.ID, "other", "from elsewhere")
+	if line := chat.line(); line != "you: from elsewhere" {
+		t.Fatalf("chat: %q", line)
+	}
+
+	fmt.Fprint(in, "\n   \nlast line, no newline")
+	in.Close()
+	if line := chat.line(); line != "you: last line, no newline" {
+		t.Fatalf("chat: %q", line)
+	}
+	if code := chat.wait(); code != exitOK {
+		t.Fatalf("exit %d, stderr %s", code, chat.errb)
+	}
+}
+
+func TestChatPipedLeavesAfterItsLinesAreIn(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	createSession(t, dialDaemon(t, home), "piped")
+	r := startOmni(t, home, strings.NewReader("one\ntwo\n"), "chat", "piped", "--json")
+	var rows []string
+	for line := range r.lines {
+		var e event.Entry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		rows = append(rows, e.Item.Text())
+	}
+	if code := r.wait(); code != exitOK {
+		t.Fatalf("exit %d, stderr %s", code, r.errb)
+	}
+	if strings.Join(rows, "|") != "you: one|you: two" {
+		t.Fatalf("rows: %q", rows)
+	}
+}
+
+func TestChatWithNoInputLeavesAfterTheHistory(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "silent")
+	submit(t, c, s.ID, "m1", "hello")
+	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "silent")
+	if err != nil || stdout != "you: hello\n" {
+		t.Fatalf("%v %q", err, stdout)
+	}
+}
+
+func TestChatOnAnEndedSessionFails(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "over")
+	if err := c.Call(context.Background(), "session.cancel", api.CancelParams{SessionID: s.ID, ClientMsgID: "bye"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := startOmni(t, home, strings.NewReader("anyone there?\n"), "chat", "over")
+	if code := r.wait(); code != exitUnavailable {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(r.errb.String(), "has ended") || !strings.Contains(r.errb.String(), "omni attach") {
+		t.Fatalf("stderr: %q", r.errb)
+	}
+}
+
+func TestAttachExplainsASessionAnotherProcessHolds(t *testing.T) {
+	// Only a daemon's refusal is at issue, so a fake one can make it.
+	home := serveHome(t)
+	fakeDaemon(t, home, func(c *fakeCall) bool {
+		switch c.method {
+		case "session.get":
+			c.reply(api.SessionResult{Session: api.Session{ID: "ses_A"}})
+		case "session.subscribe":
+			c.refuse(api.CodeSessionBusy, "another process is writing this session")
+		}
+		return true
+	})
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A")
+	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "run this again once the agent has exited") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestProtocolMismatchIsSaidPlainly(t *testing.T) {
+	home := serveHome(t)
+	fakeDaemon(t, home, nil, "this daemon speaks protocol 7, and the client speaks 0; update whichever is older")
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "sessions")
+	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "omni: this daemon speaks protocol 7") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestAttachPicksUpAfterAGap(t *testing.T) {
+	home := serveHome(t)
+	var mu sync.Mutex
+	var froms []uint64
+	fakeDaemon(t, home, func(c *fakeCall) bool {
+		switch c.method {
+		case "session.get":
+			c.reply(api.SessionResult{Session: api.Session{ID: "ses_A"}})
+		case "session.subscribe":
+			var p api.SubscribeParams
+			json.Unmarshal(c.params, &p)
+			mu.Lock()
+			froms = append(froms, *p.From)
+			mu.Unlock()
+			if *p.From == 0 {
+				c.reply(snapshot(api.StateIdle, 2))
+				c.entry(1, userItem("one"))
+				c.notify(api.NotifyGap, api.GapParams{SessionID: "ses_A", LastSeq: 1})
+			} else {
+				c.reply(snapshot(api.StateEnded, 2))
+				c.entry(2, userItem("two"))
+			}
+		}
+		return true
+	})
+	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A")
+	if err != nil || stdout != "you: one\nyou: two\n" {
+		t.Fatalf("%v %q", err, stdout)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(froms) != 2 || froms[0] != 0 || froms[1] != 2 {
+		t.Fatalf("subscribed from %v", froms)
+	}
+}
+
+func TestAttachShowsWhatItDoesNotKnow(t *testing.T) {
+	unknown := `{"id":"itm_1","kind":"acme:thing","shiny":true}`
+	daemonWith := func(t *testing.T, item string) string {
+		home := serveHome(t)
+		fakeDaemon(t, home, func(c *fakeCall) bool {
+			switch c.method {
+			case "session.get":
+				c.reply(api.SessionResult{Session: api.Session{ID: "ses_A"}})
+			case "session.subscribe":
+				c.reply(snapshot(api.StateEnded, 1))
+				c.entry(1, item)
+			}
+			return true
+		})
+		return home
+	}
+
+	home := daemonWith(t, unknown)
+	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A")
+	if err != nil || stdout != "[acme:thing]\n" {
+		t.Fatalf("text: %v %q", err, stdout)
+	}
+	stdout, _, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A", "--json")
+	if err != nil || !strings.Contains(stdout, unknown) {
+		t.Fatalf("--json must pass it through whole: %v %q", err, stdout)
+	}
+
+	// A kind it does know, broken, is an error, and --json still shows it.
+	home = daemonWith(t, `{"id":"itm_1","kind":"user_message"}`)
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A")
+	if code := exitCode(t, err); code != exitSoftware || !strings.Contains(stderr, "malformed") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if _, _, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A", "--json"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChatRetriesASubmitWithTheSameKey(t *testing.T) {
+	home := serveHome(t)
+	var mu sync.Mutex
+	var keys []string
+	var identities []string
+	fakeDaemon(t, home, func(c *fakeCall) bool {
+		switch c.method {
+		case "session.get":
+			c.reply(api.SessionResult{Session: api.Session{ID: "ses_A"}})
+		case "session.subscribe":
+			var p api.SubscribeParams
+			json.Unmarshal(c.params, &p)
+			c.reply(snapshot(api.StateIdle, *p.From))
+			if *p.From == 2 {
+				c.entry(2, userItem("hello"))
+			}
+		case "session.submit":
+			var p api.SubmitParams
+			json.Unmarshal(c.params, &p)
+			mu.Lock()
+			defer mu.Unlock()
+			keys = append(keys, p.ClientMsgID)
+			identities = append(identities, c.clientID)
+			if len(keys) == 1 {
+				return false // the connection dies before the reply
+			}
+			c.reply(api.SubmitResult{Accepted: true, Seq: 2})
+		}
+		return true
+	})
+	r := startOmni(t, home, strings.NewReader("hello\n"), "chat", "ses_A", "--from", "2")
+	if line := r.line(); line != "you: hello" {
+		t.Fatalf("got %q; stderr %s", line, r.errb)
+	}
+	if code := r.wait(); code != exitOK {
+		t.Fatalf("exit %d, stderr %s", code, r.errb)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(keys) != 2 || keys[0] != keys[1] || identities[0] != identities[1] {
+		t.Fatalf("keys %q, identities %q", keys, identities)
+	}
+}
+
+func TestReservedWords(t *testing.T) {
+	for _, name := range []string{"sessions", "attach", "chat"} {
+		inv, err := ParseArgs([]string{name, "x", "--json"})
+		if err != nil || inv.Subcommand != name || len(inv.SubcommandArgs) != 2 {
+			t.Errorf("%s: %+v %v", name, inv, err)
+		}
+	}
+}
+
+func TestFollowUsage(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	for _, args := range [][]string{
+		{"attach"},
+		{"chat"},
+		{"attach", "a", "b"},
+		{"attach", "a", "--wat"},
+		{"attach", "a", "--from"},
+		{"attach", "a", "--from", "x"},
+		{"attach", "a", "--from=x"},
+		{"attach", "a", "--from", "1", "--tail"},
+		{"sessions", "--wat"},
+	} {
+		if _, _, err := omni(t, env, args...); exitCode(t, err) != exitUsage {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	for _, args := range [][]string{{"attach", "--help"}, {"chat", "-h"}, {"sessions", "--help"}} {
+		stdout, _, err := omni(t, env, args...)
+		if err != nil || !strings.HasPrefix(stdout, "omni "+args[0]+" — ") {
+			t.Errorf("%v: %v %q", args, err, stdout)
+		}
+	}
+	if pid := lockPid(home); pid != 0 {
+		t.Fatal("a usage error started the daemon")
+	}
+}
+
+// fakeCall is one request to a fakeDaemon.
+type fakeCall struct {
+	method   string
+	params   json.RawMessage
+	clientID string
+	id       json.RawMessage
+	ws       *websocket.Conn
+}
+
+func (c *fakeCall) reply(result any) {
+	websocket.JSON.Send(c.ws, map[string]any{"jsonrpc": "2.0", "id": c.id, "result": result})
+}
+
+func (c *fakeCall) refuse(code, message string) {
+	websocket.JSON.Send(c.ws, map[string]any{"jsonrpc": "2.0", "id": c.id,
+		"error": map[string]any{"code": -32000, "message": message, "data": map[string]string{"code": code}}})
+}
+
+func (c *fakeCall) notify(method string, params any) {
+	websocket.JSON.Send(c.ws, map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+}
+
+func (c *fakeCall) entry(seq uint64, item string) {
+	c.notify(api.NotifyEntry, map[string]any{"subscriptionId": "sub_1", "entry": map[string]any{
+		"seq": seq, "sessionId": "ses_A", "epoch": 1, "emittedAtMs": 1, "item": json.RawMessage(item),
+	}})
+}
+
+func userItem(text string) string {
+	return fmt.Sprintf(`{"id":"itm_%s","v":1,"kind":"user_message","content":[{"type":"text","text":%q}],"source":"human"}`, text, text)
+}
+
+func snapshot(state string, head uint64) api.SubscribeResult {
+	return api.SubscribeResult{SubscriptionID: "sub_1", SessionState: api.SessionState{
+		Session: api.Session{ID: "ses_A", State: state, LastSeq: head},
+		HeadSeq: head,
+	}}
+}
+
+// fakeDaemon answers on home's socket by calling handle for everything but hello.
+// handle returns false to drop the connection instead. It is for what a real
+// daemon can't be made to do on cue. A refusal, if given, is what hello gets.
+func fakeDaemon(t *testing.T, home string, handle func(*fakeCall) bool, refuseHello ...string) {
+	t.Helper()
+	paths := daemon.PathsFor(home)
+	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: websocket.Server{Handler: func(ws *websocket.Conn) {
+		clientID := ""
+		for {
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
+			if err := websocket.JSON.Receive(ws, &req); err != nil {
+				return
+			}
+			c := &fakeCall{method: req.Method, params: req.Params, id: req.ID, ws: ws}
+			if req.Method == "daemon.hello" {
+				if len(refuseHello) > 0 {
+					c.refuse(api.CodeVersionMismatch, refuseHello[0])
+					continue
+				}
+				var p api.HelloParams
+				json.Unmarshal(req.Params, &p)
+				clientID = p.Client.ID
+				c.reply(api.HelloResult{Grants: []string{"*"}})
+				continue
+			}
+			c.clientID = clientID
+			if !handle(c) {
+				return
+			}
+		}
+	}}}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+}

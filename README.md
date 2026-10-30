@@ -353,8 +353,8 @@ it is simply what omni does.
 | 4 | Tier 2 full MITM, opt-in | Designed |
 | 5 | Second provider | Later |
 
-`omni sessions`, `omni ca` and `omni completions` are reserved names: they
-parse, and exit with *not yet implemented* rather than pretending to work.
+`omni ca` and `omni completions` are reserved names: they parse, and exit with
+*not yet implemented* rather than pretending to work.
 
 Recording comes first because every later phase is written against the corpus
 it produces. Cross-provider translation — making Codex talk to Anthropic — is
