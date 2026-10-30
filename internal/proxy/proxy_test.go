@@ -600,3 +600,87 @@ func TestLargeStreamingBodyPassesThroughIntact(t *testing.T) {
 		t.Fatalf("large streamed body corrupted through the recording tee (len got=%d want=%d)", len(got), len(payload))
 	}
 }
+
+// TestProxyAddsNoContentType: a response the upstream sent untyped stays that
+// way. net/http sniffs a type if the first body write beats the flush of the
+// headers, and that's a race, so one request proves nothing.
+func TestProxyAddsNoContentType(t *testing.T) {
+	const body = "event: response.created\ndata: {}\n\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Content-Type"] = nil
+		io.WriteString(w, body)
+	}))
+	defer upstream.Close()
+
+	rec, err := record.New(filepath.Join(t.TempDir(), "sessions"), "claude", "omni-test/0.0.0")
+	if err != nil {
+		t.Fatalf("record.New: %v", err)
+	}
+	proxies := map[string]*Server{
+		"plain":     startProxy(t, upstream, nil),
+		"recording": startProxy(t, upstream, rec),
+	}
+	for name, p := range proxies {
+		t.Run(name, func(t *testing.T) {
+			for i := 0; i < 200; i++ {
+				resp, err := http.Get(p.URL() + "/responses")
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if string(got) != body {
+					t.Fatalf("request %d: body = %q", i, got)
+				}
+				if ct, ok := resp.Header["Content-Type"]; ok {
+					t.Fatalf("request %d: Content-Type = %q, want none", i, ct)
+				}
+			}
+		})
+	}
+	if err := rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The recorder must see the upstream's headers, not the marker that keeps
+	// the type out of the client's response.
+	logs, err := filepath.Glob(filepath.Join(rec.Dir(), "exchanges.jsonl"))
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("exchange log: %v %v", logs, err)
+	}
+	log, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(log)), `"content-type"`) {
+		t.Errorf("the recording holds a Content-Type nobody sent:\n%s", log)
+	}
+}
+
+// TestProxyKeepsUpstreamContentType guards the other direction, and the flush
+// that streaming depends on.
+func TestProxyKeepsUpstreamContentType(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: 1\n\n")
+		w.(http.Flusher).Flush()
+		<-release
+		io.WriteString(w, "data: 2\n\n")
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	resp, err := http.Get(startProxy(t, upstream, nil).URL() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	frame := make([]byte, len("data: 1\n\n"))
+	if _, err := io.ReadFull(resp.Body, frame); err != nil {
+		t.Fatalf("the first frame was held back: %v", err)
+	}
+}

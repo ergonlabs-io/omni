@@ -135,6 +135,30 @@ func (rw *recordingResponseWriter) Close() {
 	}
 }
 
+// noSniffWriter stops net/http from inventing a Content-Type. A response with
+// none gets one sniffed from its first bytes, unless the headers have already
+// been flushed. ReverseProxy flushes them from a timer that races its first
+// body write, so with FlushInterval -1 a stream the upstream sent untyped would
+// reach the client as text/plain only some of the time. A nil entry is how
+// net/http is told to leave the header out.
+//
+// It wraps the client's connection, outside the recorder, so the nil entry
+// never ends up in a recorded header set.
+type noSniffWriter struct{ http.ResponseWriter }
+
+func (w noSniffWriter) WriteHeader(status int) {
+	if h := w.Header(); status >= http.StatusOK {
+		if _, ok := h["Content-Type"]; !ok {
+			h["Content-Type"] = nil
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap keeps Flush and Hijack reachable through http.ResponseController,
+// which is how ReverseProxy calls them.
+func (w noSniffWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func warnf(format string, args ...any) {
 	// stderr only — see internal-docs/09-cli-design.md §3.
 	fmt.Fprintf(os.Stderr, "omni: "+format+"\n", args...)

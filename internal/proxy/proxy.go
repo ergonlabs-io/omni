@@ -103,19 +103,14 @@ func New(cfg Config) (*Server, error) {
 
 	rp := s.newReverseProxy(cfg.Upstream)
 
-	terminal := RawHandler(func(w http.ResponseWriter, r *http.Request) {
-		// A nil entry stops net/http sniffing a type onto a response that
-		// arrived without one. Whether it sniffs otherwise depends on whether
-		// the first flush beats the first body bytes, so the client would see
-		// a Content-Type upstream never sent, some of the time.
-		w.Header()["Content-Type"] = nil
-		rp.ServeHTTP(w, r)
-	})
+	terminal := RawHandler(rp.ServeHTTP)
 	mw := append([]RawMiddleware{RecordingMiddleware(cfg.Recorder)}, cfg.ExtraMiddleware...)
 	handler := Chain(terminal, mw...)
 
 	s.httpServer = &http.Server{
-		Handler: http.HandlerFunc(handler),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler(noSniffWriter{w}, r)
+		}),
 		// ReadHeaderTimeout guards against a slow-headers attack; it does not
 		// affect body streaming (request or response), which can legitimately
 		// run for minutes during a long tool loop — internal-docs/05 §2/§5.
