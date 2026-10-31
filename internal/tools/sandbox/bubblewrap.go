@@ -105,8 +105,8 @@ func wholeMachine(p *plan) bool {
 // A mount at a path, and which of several at the same path wins: the highest.
 const (
 	rankAnchor = iota
-	rankFolder // says read-only or not, which an anchor doesn't
 	rankUnlock
+	rankFolder // says read-only or not, which an anchor or an unlock doesn't
 	rankLock
 )
 
@@ -140,7 +140,9 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		}
 	}
 	for _, path := range p.unlocked {
-		if exists(path) && withinAny(rw, path) {
+		// An unlock lifts a lock, so like an anchor it can't open a read-only folder.
+		writable, _ := p.writable(path)
+		if exists(path) && withinAny(rw, path) && writable {
 			mounts = append(mounts, mount{"--bind", path, rankUnlock})
 		}
 	}

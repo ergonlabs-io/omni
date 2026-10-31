@@ -204,6 +204,51 @@ func TestBubblewrapOrderIsThePolicy(t *testing.T) {
 	t.Errorf("hidden file isn't masked: %q", args)
 }
 
+// An unlock only lifts a lock. Whether the path can be written is the folders'
+// to say, at the unlock and around it.
+func TestBubblewrapUnlockLeavesAccessToTheFolders(t *testing.T) {
+	root := t.TempDir()
+	work := mkdir(t, filepath.Join(root, "work"))
+	claude := mkdir(t, filepath.Join(work, ".claude"))
+	worktrees := mkdir(t, filepath.Join(claude, "worktrees"))
+	for _, tt := range []struct {
+		name    string
+		folders []access
+		want    string
+	}{
+		{"no folder of its own", []access{{work, true}}, "--bind"},
+		{"read-write folder there", []access{{work, true}, {worktrees, true}}, "--bind"},
+		{"read-only folder there", []access{{work, true}, {worktrees, false}}, "--ro-bind"},
+		{"read-only folder around it", []access{{work, true}, {claude, false}}, ""},
+		{"read-write inside read-only", []access{{work, true}, {claude, false}, {worktrees, true}}, "--bind"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &plan{
+				folders:  tt.folders,
+				scratch:  mkdir(t, filepath.Join(root, "scratch")),
+				locked:   []string{claude},
+				unlocked: []string{worktrees},
+			}
+			args, _, err := bubblewrapArgs(p, work, func(lockedName) (bool, error) { return true, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for i := 0; i+2 < len(args); i++ {
+				if args[i+1] == worktrees && args[i+2] == worktrees {
+					got = append(got, args[i])
+				}
+			}
+			switch {
+			case tt.want == "" && len(got) != 0:
+				t.Errorf("mounted with %q in %q", got, args)
+			case tt.want != "" && !slices.Equal(got, []string{tt.want}):
+				t.Errorf("mounted with %q, want %s, in %q", got, tt.want, args)
+			}
+		})
+	}
+}
+
 func TestMissingLocksGetAPlaceholder(t *testing.T) {
 	root := canonical(t, t.TempDir())
 	s := &Sandbox{placeholders: map[string]int{}}

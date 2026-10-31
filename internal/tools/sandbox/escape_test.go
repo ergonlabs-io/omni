@@ -447,6 +447,17 @@ func TestReadOnlyFolderHoldsInsideClaudeWorktrees(t *testing.T) {
 	whole.grant(worktrees, event.AccessRO)
 	whole.mustFail(t, "echo y > "+filepath.Join(worktrees, "new"))
 	wantAbsent(t, filepath.Join(worktrees, "new"))
+
+	// A read-only folder around the unlock, and a read-write one back inside it.
+	around := newBox(t)
+	claude := mkdir(t, filepath.Join(around.rw, ".claude"))
+	worktrees = mkdir(t, filepath.Join(claude, "worktrees"))
+	reopened := mkdir(t, filepath.Join(worktrees, "reopened"))
+	around.grant(claude, event.AccessRO)
+	around.grant(reopened, event.AccessRW)
+	around.mustFail(t, "echo y > "+filepath.Join(worktrees, "new"))
+	wantAbsent(t, filepath.Join(worktrees, "new"))
+	around.mustPass(t, "echo y > "+filepath.Join(reopened, "new"))
 }
 
 func TestFloorHoldsAgainstGrants(t *testing.T) {
