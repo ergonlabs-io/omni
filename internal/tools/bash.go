@@ -72,10 +72,10 @@ func (*Bash) Render(string) ToolSpec {
 			`"command":{"type":"string"},` +
 			`"timeout_ms":{"type":"integer","description":"Default 120000, max 600000"},` +
 			`"tty":{"type":"boolean","description":"Run in a terminal"},` +
-			`"escalate":{"type":"string","enum":["network","full"],"description":` + strconv.Quote("Ask to run this one command with more access. "+
+			`"escalate":{"type":"string","enum":["network","full"],"description":` + strconv.Quote("Ask for more access for this command. "+
 			"network: "+escalationReach(runtime.GOOS, EscalateNetwork)+" "+
 			"full: "+escalationReach(runtime.GOOS, EscalateFull)) + `},` +
-			`"justification":{"type":"string","description":"Why the command needs it. Required with escalate"}` +
+			`"justification":{"type":"string","description":"Required with escalate"}` +
 			`},"required":["command"],"additionalProperties":false}`),
 	}
 }
@@ -203,8 +203,8 @@ func escalationReach(goos string, esc Escalation) string {
 	case esc == EscalateNetwork:
 		return "network for this command, with the same folders. Unix sockets stay closed. " + floor
 	case esc == EscalateFull && goos == "linux":
-		return "network, write access to the whole machine, and every Unix socket on it, " +
-			"such as docker.sock, which can mean root on this machine. " + floor
+		return "network, write access to the whole machine, and every Unix socket, " +
+			"such as docker.sock, which can mean root. " + floor
 	case esc == EscalateFull:
 		return "network and write access to the whole machine. Unix sockets stay closed. " + floor
 	}
