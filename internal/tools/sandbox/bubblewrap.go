@@ -191,7 +191,8 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 // hold is asked to put something at a locked path that doesn't exist; the paths
 // it held are returned, even with an error, for the caller to give back.
 func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, error) {
-	p.lockRepos()
+	p.addLocks(gitLocks(p.gitDirs, p.gitKids))
+	p.anchors = append(p.anchors, p.gitDirs...)
 	var base []string
 	for _, line := range strings.Split(bubblewrapBase, "\n") {
 		if line != "" && !strings.HasPrefix(line, "#") {

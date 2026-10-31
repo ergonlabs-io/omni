@@ -73,11 +73,26 @@ func lockScope(lock, param string, unlocked, unlockParams []string) string {
 }
 
 // foldCase spells a lowercase pattern for a file system that ignores case, since
-// a Seatbelt regex can't: .GIT/config is .git/config there.
+// a Seatbelt regex can't: a repository can be in .GIT there.
 func foldCase(pattern string) string {
 	return regexp.MustCompile(`[a-z]`).ReplaceAllStringFunc(pattern, func(c string) string {
 		return "[" + c + strings.ToUpper(c) + "]"
 	})
+}
+
+// denyAll writes one rule covering every path. Seatbelt's compile time grows with
+// about the square of what it is given, and far faster with rules than with the
+// paths in one: a rule to a path costs a second a command at a hundred
+// repositories, and one rule costs well under a tenth of that.
+func (b *sbpl) denyAll(name, head, tail string, paths []string, filter string) {
+	if len(paths) == 0 {
+		return
+	}
+	b.rules.WriteString(head)
+	for i, path := range paths {
+		fmt.Fprintf(&b.rules, " (%s %s)", filter, b.param(name, i, path))
+	}
+	b.rules.WriteString(tail + "\n")
 }
 
 // renderSeatbelt builds the profile and its parameters. The order is the policy:
@@ -113,10 +128,11 @@ func renderSeatbelt(p *plan) (string, []string) {
 		lock := b.param("LOCK", i, path)
 		fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) %s)\n", lock, lockScope(path, lock, p.unlocked, unlocks))
 	}
-	// Whatever the unlocks say: a repository in a worktree folder stays locked.
-	fmt.Fprintf(&b.rules, "(deny file-write* (regex #\"%s\"))\n", foldCase(gitPattern))
+	// The pattern only inside repositories found: one made later stays writable.
+	b.denyAll("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDirPattern)), ")))", p.gitDirs, "subpath")
+	b.denyAll("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitChildPattern)), ")))", p.gitKids, "subpath")
 	// A rename moves a tree out from under the rules on its paths.
-	b.each("ANCHOR", `(deny file-write-unlink (literal %s))`, p.anchors)
+	b.denyAll("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "literal")
 	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, p.hidden)
 	return b.rules.String(), b.params
 }

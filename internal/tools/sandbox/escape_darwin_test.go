@@ -97,7 +97,15 @@ func TestCaseDoesNotHideARepository(t *testing.T) {
 			t.Errorf("CheckWrite(%s): %v", path, err)
 		}
 	}
-	if read(t, config) != "[core]\n" {
+	b.mustFail(t, "echo x > vendor/dep/.GIT/HOOKS/post-commit")
+	b.mustFail(t, "mv vendor/dep/.GIT vendor/dep/moved")
+	b.mustFail(t, "mv VENDOR/dep VENDOR/moved")
+
+	// A repository really kept under that spelling.
+	spelled := write(t, filepath.Join(b.rw, "other", ".GIT", "config"), "[core]\n")
+	b.mustFail(t, "echo x >> "+spelled)
+	b.mustFail(t, "echo x >> other/.git/config")
+	if read(t, spelled) != "[core]\n" || read(t, config) != "[core]\n" {
 		t.Error("config changed")
 	}
 }

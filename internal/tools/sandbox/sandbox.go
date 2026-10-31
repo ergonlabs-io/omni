@@ -13,23 +13,26 @@
 //
 // Git. What git runs or obeys later, outside any sandbox, is locked in every
 // .git: hooks, config, config.worktree, commondir, the same in its linked
-// worktrees and submodules, and .git itself. CheckWrite refuses those by path, on
-// both platforms, whether or not the repository has been seen. Commands differ:
+// worktrees and submodules, and .git itself. CheckWrite refuses those by path,
+// wherever they are, without needing to have seen the repository. Commands can't
+// be held to a rule on the name, because git init, git clone and git worktree add
+// have to work, and a rule can't tell a new repository from an old one. So before
+// each command omni looks through the session's read-write folders, shallowest
+// first, and locks the repositories it finds, including under dot-directories,
+// vendor and node_modules. The same walk runs on both platforms.
 //
-// On macOS a Seatbelt rule does the same, in any spelling of the name, so no
-// repository can go unprotected, under any folder and at any depth. The price is
-// that nothing called .git can be made either, even in scratch, because a
-// repository built elsewhere could otherwise be moved into place: git init, git
-// clone and git worktree add fail in a command, and a tree holding a repository
-// can't be deleted.
+// That leaves gaps, on both platforms. A repository is missed if the walk runs
+// out first, after repoScanDirs directories in a folder. One made during a command
+// is open until the next command starts, so that command can write its hooks and
+// config, and a repository is writable in scratch, which isn't looked through at
+// all. Under a full escalation the same goes for repositories outside the
+// session's folders. edit refuses in all of these cases, since it never makes a
+// repository of its own.
 //
-// Linux has no rule on a name, only mounts, and a mount needs a path. So before
-// each command omni looks through the read-write folders, shallowest first, and
-// locks what it finds, including under dot-directories, vendor and node_modules.
-// A repository is missed if the walk runs out first, after repoScanDirs
-// directories in a folder. One created during a command is unprotected until the
-// next command starts, so that command can write its hooks and config, and scratch
-// isn't looked through at all.
+// Locked means deleted too. A tree holding a repository that existed when a
+// command started can't be deleted or moved by that command, whoever made the
+// repository, so git worktree remove fails, as does rm -rf of a clone from an
+// earlier command. Neither applies in scratch.
 //
 // Neither platform covers a repository that isn't in a directory called .git.
 // git obeys a bare repository's config from inside it, and one can be made
@@ -244,6 +247,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		// The program a tool chose to run, wherever it is installed.
 		p.read = appendBoth(p.read, bin)
 	}
+	p.lockRepos()
 	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
 	if err != nil {
 		return tools.Command{}, err

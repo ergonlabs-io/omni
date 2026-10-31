@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // The floor is what a session never gets, whatever its folders or grants say.
@@ -90,12 +92,16 @@ var gitLocked = []string{"hooks", "config", "config.worktree", "commondir"}
 // repository's git directory.
 var gitChildLocked = []string{"hooks", "config", "config.worktree", "commondir", "gitdir"}
 
-// gitPattern is the rule on .git that doesn't depend on finding a repository:
-// .git itself, and what the lists above name in it. Lowercase, because macOS
-// folds case and foldCase and gitLockedPath have to as well.
-var gitPattern = `/\.git($|/(` + anyOf(gitLocked) + `)($|/)|/(worktrees|modules)/([^/]+/)+(` + anyOf(gitChildLocked) + `)($|/))`
+// gitDirPattern and gitChildPattern match what those two lists name in a git
+// directory, and .git itself. Lowercase, since macOS folds case: gitLockedPath and
+// foldCase both allow for that.
+var (
+	gitDirPattern   = `/\.git($|/(` + anyOf(gitLocked) + `)($|/))`
+	gitChildPattern = `/\.git/(worktrees|modules)/([^/]+/)+(` + anyOf(gitChildLocked) + `)($|/)`
+)
 
-var gitLockedPath = regexp.MustCompile("(?i)" + gitPattern)
+// gitLockedPath is what CheckWrite refuses without looking for a repository.
+var gitLockedPath = regexp.MustCompile("(?i)" + gitDirPattern + "|" + gitChildPattern)
 
 func anyOf(names []string) string {
 	quoted := make([]string, len(names))
@@ -105,8 +111,8 @@ func anyOf(names []string) string {
 	return strings.Join(quoted, "|")
 }
 
-// repoScanDirs bounds the walk for repositories, which runs before every command
-// on Linux. See the package comment for what lies past it.
+// repoScanDirs bounds the walk for repositories, which runs before every command.
+// See the package comment for what lies past it.
 const repoScanDirs = 20000
 
 // floorFor returns the floor for a session, as canonical paths.
@@ -133,36 +139,33 @@ func folderLocks(folder string) []lockedName {
 	return locks
 }
 
-// repoLocks returns what is locked in the repositories in a read-write folder:
-// the paths, and the directories on the way to them, which must not be renamed
-// or a lock's path stops matching.
-func repoLocks(folder string) (locks []lockedName, anchors []string) {
-	for _, repo := range findRepos(folder, repoScanDirs) {
-		git := filepath.Join(repo, ".git")
+// gitLocks returns the paths locked in a git directory and in the linked
+// worktrees and submodules beneath it, for a backend that has to name each one.
+func gitLocks(gitDirs, children []string) []lockedName {
+	var locks []lockedName
+	for _, git := range gitDirs {
 		info, err := os.Lstat(git)
 		if err != nil {
 			continue
 		}
-		anchors = append(anchors, parents(folder, git)...)
 		if !info.IsDir() {
 			// A pointer to the real git directory. Changing it changes which
 			// hooks and config apply.
 			locks = append(locks, lockedName{git, false})
 			continue
 		}
-		anchors = append(anchors, git)
 		for _, name := range gitLocked {
 			locks = append(locks, lockedName{filepath.Join(git, name), name == "hooks"})
 		}
-		for _, child := range gitChildren(git) {
-			for _, name := range gitChildLocked {
-				if p := filepath.Join(child, name); name == "hooks" || exists(p) {
-					locks = append(locks, lockedName{p, name == "hooks"})
-				}
+	}
+	for _, child := range children {
+		for _, name := range gitChildLocked {
+			if p := filepath.Join(child, name); name == "hooks" || exists(p) {
+				locks = append(locks, lockedName{p, name == "hooks"})
 			}
 		}
 	}
-	return locks, anchors
+	return locks
 }
 
 // gitChildren returns the git directories of a repository's linked worktrees and
@@ -193,30 +196,55 @@ func gitChildren(git string) []string {
 	return children
 }
 
-// findRepos returns the repositories at or below folder, wherever they are:
-// under dot-directories, vendor and node_modules as much as anywhere. The walk
-// is breadth first, so a budget that runs out leaves the deepest directories,
-// and a huge folder costs a fixed amount per command.
-func findRepos(folder string, budget int) []string {
-	var repos []string
-	queue := []string{folder}
-	for ; len(queue) > 0 && budget > 0; budget-- {
-		dir := queue[0]
-		queue = queue[1:]
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			switch {
-			case e.Name() == ".git":
-				repos = append(repos, dir)
-			case e.IsDir():
-				queue = append(queue, filepath.Join(dir, e.Name()))
-			}
+// findGitDirs returns every .git at or below folder, wherever it is: under
+// dot-directories, vendor and node_modules as much as anywhere, and in any
+// spelling, since macOS folds case. The walk goes a level at a time, so a budget
+// that runs out leaves the deepest directories, and it reads each level in
+// parallel, because on macOS reading one directory at a time is what costs.
+func findGitDirs(folder string, budget int) []string {
+	var found []string
+	level := []string{folder}
+	for len(level) > 0 && budget > 0 {
+		level = level[:min(len(level), budget)]
+		budget -= len(level)
+		reads := readLevel(level)
+		level = nil
+		for _, r := range reads {
+			found = append(found, r.gits...)
+			level = append(level, r.dirs...)
 		}
 	}
-	return repos
+	return found
+}
+
+type dirRead struct{ gits, dirs []string }
+
+func readLevel(dirs []string) []dirRead {
+	reads := make([]dirRead, len(dirs))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(dirs)) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(dirs) {
+					return
+				}
+				entries, _ := os.ReadDir(dirs[i])
+				for _, e := range entries {
+					path := filepath.Join(dirs[i], e.Name())
+					switch {
+					case strings.EqualFold(e.Name(), ".git"):
+						reads[i].gits = append(reads[i].gits, path)
+					case e.IsDir():
+						reads[i].dirs = append(reads[i].dirs, path)
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return reads
 }
 
 // parents returns the directories strictly between folder and path.

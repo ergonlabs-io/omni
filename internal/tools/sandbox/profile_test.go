@@ -5,6 +5,7 @@ package sandbox
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ func testPlan() *plan {
 		locked:   []string{"/work/.git/hooks"},
 		unlocked: []string{"/work/.claude/worktrees"},
 		anchors:  []string{"/work/.git"},
+		gitDirs:  []string{"/work/.git"},
 	}
 }
 
@@ -77,7 +79,7 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 		`(deny mach-lookup (xpc-service-name-prefix ""))`,
 		`(deny file-write* (literal (param "LOCK_0")) (subpath (param "LOCK_0")))`,
 		`(deny file-write* (literal (param "LOCK_1")) (require-all (subpath (param "LOCK_1")) (require-not (subpath (param "UNLOCK_0")))))`,
-		`(deny file-write* (regex #"`,
+		`(deny file-write* (require-all (regex #"`,
 		`(deny file-write-unlink (literal (param "ANCHOR_0")))`,
 		`(deny file-read* file-write* file-map-executable process-exec (literal (param "HIDE_0")) (subpath (param "HIDE_0")))`,
 	}
@@ -336,6 +338,7 @@ func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
 	git := mkdir(t, filepath.Join(root, ".git"))
 	p := &plan{folders: []access{{root, true}}, scratch: root}
 	p.lockFolder(root)
+	p.lockRepos()
 	var asked []string
 	bubblewrapArgs(p, root, func(l lockedName) (bool, error) { asked = append(asked, l.name); return false, nil })
 	if slices.Contains(asked, filepath.Join(git, "commondir")) || slices.Contains(asked, filepath.Join(git, "config.worktree")) {
@@ -348,8 +351,7 @@ func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
 	}
 }
 
-func TestGitPatternIsWhatBothRulesApply(t *testing.T) {
-	seatbelt := regexp.MustCompile(foldCase(gitPattern))
+func TestGitPatternRefusesWhatGitObeys(t *testing.T) {
 	for path, locked := range map[string]bool{
 		"/w/.git":                             true,
 		"/w/.git/config":                      true,
@@ -378,23 +380,20 @@ func TestGitPatternIsWhatBothRulesApply(t *testing.T) {
 		if isGitLocked(path) != locked {
 			t.Errorf("isGitLocked(%s) = %v", path, !locked)
 		}
-		if seatbelt.MatchString(path) != locked {
-			t.Errorf("Seatbelt's rule on %s: %v", path, !locked)
-		}
 	}
 }
 
-func TestFindReposLooksEverywhere(t *testing.T) {
+func TestFindGitDirsLooksEverywhere(t *testing.T) {
 	root := canonical(t, t.TempDir())
 	var want []string
 	for _, repo := range []string{"", "vendor/a", "node_modules/b", ".hidden/c", "1/2/3/4/5/6"} {
-		dir := filepath.Join(root, repo)
-		mkdir(t, filepath.Join(dir, ".git"))
-		want = append(want, dir)
+		git := filepath.Join(root, repo, ".git")
+		mkdir(t, git)
+		want = append(want, git)
 	}
 	// Not a repository: what a git directory happens to hold.
 	mkdir(t, filepath.Join(root, ".git", "modules", "m", ".git"))
-	got := findRepos(root, repoScanDirs)
+	got := findGitDirs(root, repoScanDirs)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
@@ -402,13 +401,29 @@ func TestFindReposLooksEverywhere(t *testing.T) {
 	}
 }
 
-func TestFindReposSpendsItsBudgetOnTheShallowest(t *testing.T) {
+func TestFindGitDirsSpendsItsBudgetOnTheShallowest(t *testing.T) {
 	root := canonical(t, t.TempDir())
 	mkdir(t, filepath.Join(root, "a", "b", "c", "d", ".git"))
-	shallow := filepath.Join(root, "z")
-	mkdir(t, filepath.Join(shallow, ".git"))
-	if got := findRepos(root, 3); !slices.Equal(got, []string{shallow}) {
+	shallow := mkdir(t, filepath.Join(root, "z", ".git"))
+	if got := findGitDirs(root, 3); !slices.Equal(got, []string{shallow}) {
 		t.Errorf("got %v", got)
+	}
+}
+
+// Rules are what Seatbelt's compile time grows with, so more repositories must
+// not mean more of them.
+func TestSeatbeltRulesDontGrowWithRepositories(t *testing.T) {
+	count := func(repos int) int {
+		p := testPlan()
+		for i := range repos {
+			p.gitDirs = append(p.gitDirs, fmt.Sprintf("/work/r%d/.git", i))
+			p.anchors = append(p.anchors, fmt.Sprintf("/work/r%d", i))
+		}
+		profile, _ := renderSeatbelt(p)
+		return strings.Count(profile, "\n")
+	}
+	if few, many := count(1), count(500); few != many {
+		t.Errorf("%d rules for one repository, %d for 500", few, many)
 	}
 }
 

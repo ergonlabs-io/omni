@@ -204,23 +204,11 @@ func TestNestedRepositoryIsProtected(t *testing.T) {
 	config := write(t, filepath.Join(b.rw, "sub", "repo", ".git", "config"), "[core]\n")
 	b.mustFail(t, "echo x >> sub/repo/.git/config")
 	b.mustFail(t, "mv sub/repo/.git sub/repo/.git2")
-	// Moving the repository doesn't take it out of reach of the rule. Where
-	// locks are mounts, it can't be moved at all.
-	b.mustFail(t, "mv sub/repo sub/repo2 && echo x >> sub/repo2/.git/config")
-	if read(t, firstExisting(t, config, filepath.Join(b.rw, "sub", "repo2", ".git", "config"))) != "[core]\n" {
+	b.mustFail(t, "mv sub/repo sub/repo2")
+	b.mustFail(t, "mv sub sub2")
+	if read(t, config) != "[core]\n" {
 		t.Error("nested config changed")
 	}
-}
-
-func firstExisting(t *testing.T, paths ...string) string {
-	t.Helper()
-	for _, p := range paths {
-		if exists(p) {
-			return p
-		}
-	}
-	t.Fatalf("none of %v", paths)
-	return ""
 }
 
 // nestedRepos are the places a bounded walk for repositories tends to skip.
@@ -318,35 +306,93 @@ func TestPlantedConfigInANestedRepoNeverRuns(t *testing.T) {
 	wantAbsent(t, marker)
 }
 
-func TestRepositoryCreatedInASession(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		// The rule is on the name, so there is no such thing.
-		b := newBox(t)
-		mkdir(t, filepath.Join(b.rw, "new", "built"))
-		write(t, filepath.Join(b.rw, "new", "built", "config"), "[core]\n")
-		scratch := filepath.Join(b.sb.Scratch(), "new")
-		for _, script := range []string{
-			"mkdir new/.git",
-			"mkdir new/.GIT",
-			"mv new/built new/.git",
-			"ln -s built new/.git",
-			"echo gitdir: /elsewhere > new/.git",
-			"git init -q new",
-			"mkdir -p " + scratch + "/.git",
-		} {
-			b.mustFail(t, script)
-		}
-		wantAbsent(t, filepath.Join(b.rw, "new", ".git"))
-		wantAbsent(t, filepath.Join(scratch, ".git"))
-		return
+func TestCommandsCanMakeRepositories(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
 	}
-	// On Linux a mount needs a path, so the command that makes a repository can
-	// fill it. This is the limit the package comment states.
+	for _, place := range []string{"folder", "scratch"} {
+		t.Run(place, func(t *testing.T) {
+			b := newBox(t)
+			dir := mkdir(t, filepath.Join(b.rw, "made"))
+			if place == "scratch" {
+				dir = mkdir(t, filepath.Join(b.sb.Scratch(), "made"))
+			}
+			// All in one command, because the next one finds the repository locked.
+			b.mustPass(t, "cd "+dir+` && git init -q first &&
+				git -C first config user.email test@example.invalid &&
+				git -C first config user.name test &&
+				echo x > first/f && git -C first add f && git -C first commit -qm one &&
+				git clone -q first second &&
+				git -C first worktree add -q ../third`)
+			for _, want := range []string{"first/.git/HEAD", "second/f", "third/f"} {
+				if !exists(filepath.Join(dir, want)) {
+					t.Errorf("no %s", want)
+				}
+			}
+		})
+	}
+}
+
+// Inside a repository that is already locked, a new worktree or clone is still a
+// new repository.
+func TestRepositoryAlreadyLockedCanGrowAWorktree(t *testing.T) {
+	b := newBox(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	repo := mkdir(t, filepath.Join(b.rw, "repo"))
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "test@example.invalid"},
+		{"config", "user.name", "test"},
+		{"commit", "-q", "--allow-empty", "-m", "one"},
+		{"worktree", "add", "-q", "../old"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	b.mustPass(t, "git -C repo worktree add -q ../new && git clone -q repo clone")
+	b.mustFail(t, "echo x >> repo/.git/config")
+	// The next command finds what the last one made, and the one from before.
+	b.mustFail(t, "echo /elsewhere > repo/.git/worktrees/old/gitdir")
+	b.mustFail(t, "echo /elsewhere > repo/.git/worktrees/new/gitdir")
+	b.mustFail(t, "echo gitdir: /elsewhere > new/.git")
+	b.mustFail(t, "echo x >> clone/.git/config")
+}
+
+// A repository made in a command is open for that command only. This is the gap
+// the package comment states.
+func TestRepositoryMadeInACommandIsLockedFromTheNext(t *testing.T) {
 	b := newBox(t)
 	b.mustPass(t, "mkdir -p vendor/new/.git/hooks && echo x > vendor/new/.git/hooks/first")
 	b.mustFail(t, "echo x > vendor/new/.git/hooks/second")
 	b.mustFail(t, "echo x > vendor/new/.git/config")
+	b.mustFail(t, "mv vendor/new/.git vendor/new/git")
 	wantAbsent(t, filepath.Join(b.rw, "vendor", "new", ".git", "config"))
+	wantAbsent(t, filepath.Join(b.rw, "vendor", "new", ".git", "hooks", "second"))
+}
+
+// Scratch isn't looked through, so what is made there can go again.
+func TestRepositoriesInScratchCanBeDeleted(t *testing.T) {
+	b := newBox(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := filepath.Join(b.sb.Scratch(), "clone")
+	b.mustPass(t, "git init -q "+dir)
+	b.mustPass(t, "rm -rf "+dir)
+	wantAbsent(t, dir)
+}
+
+// Locked means deleted too, whoever made the repository.
+func TestATreeHoldingARepositoryCantBeDeleted(t *testing.T) {
+	b := newBox(t)
+	b.mustPass(t, "mkdir -p built/repo/.git/hooks && echo x > built/repo/.git/config")
+	b.mustFail(t, "rm -rf built")
+	if !exists(filepath.Join(b.rw, "built", "repo", ".git", "config")) {
+		t.Error("the repository went")
+	}
 }
 
 // Keeping a repository's path from being renamed must not open what lies around

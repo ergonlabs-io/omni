@@ -40,7 +40,9 @@ type plan struct {
 	lockNames []lockedName // locked paths and what kind each is
 	unlocked  []string
 	anchors   []string // must not be renamed
-	repoRoots []string // folders to look for repositories in, if the backend must
+	repoRoots []string // folders to look for repositories in
+	gitDirs   []string // the .git of each repository found there
+	gitKids   []string // the git directories of their worktrees and submodules
 	cleanup   func()
 }
 
@@ -113,15 +115,20 @@ func (p *plan) lockFolder(folder string) {
 	}
 }
 
-// lockRepos adds the locks of the repositories that can be found. Only a backend
-// with no rule for gitPattern needs them, and it is the slow part of a plan, so
-// nothing else pays for it: CheckWrite has isGitLocked.
+// lockRepos finds the repositories in the read-write folders and keeps their
+// paths from being renamed. Each backend locks gitDirs and gitKids in its own way.
+// It is the slow part of a plan, so only a command pays for it: CheckWrite has
+// isGitLocked.
 func (p *plan) lockRepos() {
 	for _, folder := range p.repoRoots {
-		locks, anchors := repoLocks(folder)
-		p.addLocks(locks)
-		p.anchors = append(p.anchors, anchors...)
+		for _, git := range findGitDirs(folder, repoScanDirs) {
+			p.gitDirs = append(p.gitDirs, git)
+			p.gitKids = append(p.gitKids, gitChildren(git)...)
+			p.anchors = append(p.anchors, parents(folder, git)...)
+		}
 	}
+	slices.Sort(p.anchors)
+	p.anchors = slices.Compact(p.anchors)
 }
 
 func (p *plan) addLocks(locks []lockedName) {
