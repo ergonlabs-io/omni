@@ -535,8 +535,8 @@ func (w *watcher) pump() {
 			w.c.notify(NotifyRosterResync, WatchResyncParams{SubscriptionID: w.id})
 			// stop waits for this goroutine, so it can't run on it.
 			go func() {
-				w.stop()
 				w.c.takeWatch(w.id)
+				w.stop()
 			}()
 			return
 		}

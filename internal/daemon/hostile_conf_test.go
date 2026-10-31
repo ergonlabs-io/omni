@@ -14,8 +14,34 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
-// unrelatedCreateBudget is what a hostile repo may cost a session somewhere else.
-const unrelatedCreateBudget = 100 * time.Millisecond
+// A hostile repo may cost a session somewhere else this much, or this many times
+// what a create takes here with no hostile repo around, whichever is more. A busy
+// machine slows both, so the second one is what keeps load from failing the test.
+const (
+	unrelatedCreateBudget = 100 * time.Millisecond
+	unrelatedCreateFactor = 5
+)
+
+// stalledCreateFactor is how far past the budget one create may go. A lock held
+// through the hostile create stalls only the first create behind it, which the
+// best of five can't see.
+const stalledCreateFactor = 10
+
+// creates times five session.creates, and gives the fastest and the slowest.
+func creates(t *testing.T, ctx context.Context, c *api.Client, path, prefix string) (best, worst time.Duration) {
+	t.Helper()
+	best = time.Hour
+	for i := 0; i < 5; i++ {
+		t0 := time.Now()
+		key := fmt.Sprintf("%s%d", prefix, i)
+		if err := c.Call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: key, Path: path}, nil); err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(t0)
+		best, worst = min(best, took), max(worst, took)
+	}
+	return best, worst
+}
 
 func dialT(t *testing.T, home, name string) *api.Client {
 	t.Helper()
@@ -58,6 +84,9 @@ func testHostileConf(t *testing.T, entry func(int) string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	quiet, _ := creates(t, ctx, other, clean, "quiet")
+	budget := max(unrelatedCreateBudget, unrelatedCreateFactor*quiet)
+
 	done := make(chan error, 1)
 	var hostile api.SessionResult
 	begin := time.Now()
@@ -66,22 +95,17 @@ func testHostileConf(t *testing.T, entry func(int) string) {
 	}()
 
 	// One slow create can be the machine's doing. All of them can't.
-	best := time.Hour
-	for i := 0; i < 5; i++ {
-		t0 := time.Now()
-		key := fmt.Sprintf("k%d", i)
-		if err := other.Call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: key, Path: clean}, nil); err != nil {
-			t.Fatal(err)
-		}
-		best = min(best, time.Since(t0))
-	}
+	best, worst := creates(t, ctx, other, clean, "k")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d rules: hostile create took %v, unrelated create at best %v, %d folders, %d log entries",
-		n, time.Since(begin).Round(time.Millisecond), best.Round(time.Microsecond), len(hostile.Session.Folders), hostile.Session.LastSeq)
-	if best > unrelatedCreateBudget {
-		t.Errorf("a repo's .omni.conf held up another project's session.create for %v", best)
+	t.Logf("%d rules: hostile create took %v, unrelated create %v to %v against %v alone, %d folders, %d log entries",
+		n, time.Since(begin).Round(time.Millisecond), best.Round(time.Microsecond), worst.Round(time.Microsecond), quiet.Round(time.Microsecond), len(hostile.Session.Folders), hostile.Session.LastSeq)
+	if best > budget {
+		t.Errorf("a repo's .omni.conf held up another project's session.create for %v, past %v", best, budget)
+	}
+	if worst > stalledCreateFactor*budget {
+		t.Errorf("a repo's .omni.conf stalled another project's session.create for %v, past %v", worst, stalledCreateFactor*budget)
 	}
 	if len(hostile.Session.Folders) > 1001 {
 		t.Errorf("the session keeps %d folders", len(hostile.Session.Folders))

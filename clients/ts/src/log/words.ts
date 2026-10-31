@@ -10,7 +10,7 @@ const STATES: Record<string, Glyph> = {
   waiting_for_capacity: { glyph: '◐', word: 'Waiting for capacity', tone: 'muted' },
   idle: { glyph: '○', word: 'Idle', tone: 'muted' },
   ended: { glyph: '✓', word: 'Ended', tone: 'faint' },
-  unknown: { glyph: '?', word: 'Lost contact', tone: 'muted' },
+  unknown: { glyph: '?', word: 'Not running', tone: 'muted' },
 }
 
 export function stateOf(s: Pick<Session, 'state' | 'stuckWriter'>): Glyph {
