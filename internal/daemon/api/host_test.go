@@ -711,7 +711,9 @@ func TestWriterChildProcess(t *testing.T) {
 	}
 	host.Serve(ln)
 	fmt.Println("writer: serving")
-	bufio.NewReader(os.Stdin).ReadString('\n')
+	if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+		return // the test that started this has gone
+	}
 	host.w.mu.Lock() // what a hung fsync does to it
 	select {}
 }

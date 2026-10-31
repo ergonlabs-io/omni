@@ -23,33 +23,28 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 )
 
-// beOmniEnv makes this test binary behave as omni. It stays set for the whole
-// test process, so a test that reaches the autostart path spawns a daemon and
-// not another run of the test suite.
+// beOmniEnv makes this test binary behave as omni, and holds the path of the leash
+// that omni is on. It stays set for the whole test process, so a test that reaches
+// the autostart path spawns a daemon and not another run of the test suite.
 const beOmniEnv = "OMNI_TEST_BE_OMNI"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(beOmniEnv) != "" {
+	if path := os.Getenv(beOmniEnv); path != "" {
+		followLeash(path)
 		os.Exit(run(os.Args[1:]))
 	}
-	os.Setenv(beOmniEnv, "1")
-	os.Exit(m.Run())
+	os.Exit(runSuite(m))
 }
 
-// serveHome returns a fresh home, short enough for a socket path, and stops any
-// daemon left in it when the test ends.
+// serveHome returns a fresh home, short enough for a socket path. Any daemon in
+// it stops as the test ends, because omni and startServe put it on a leash.
 func serveHome(t *testing.T) string {
 	t.Helper()
 	home, err := os.MkdirTemp("", "omni")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if pid := lockPid(home); pid != 0 && daemon.Ready(home) {
-			syscall.Kill(pid, syscall.SIGTERM)
-		}
-		os.RemoveAll(home)
-	})
+	t.Cleanup(func() { os.RemoveAll(home) })
 	return home
 }
 
@@ -70,7 +65,7 @@ func omni(t *testing.T, env []string, args ...string) (stdout, stderr string, er
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(append(os.Environ(), leashEnv(t)), env...)
 	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -104,7 +99,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 func startServe(t *testing.T, home string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "serve")
-	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home)
+	cmd.Env = append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+home)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

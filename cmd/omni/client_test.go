@@ -104,7 +104,7 @@ func startOmniIn(t *testing.T, dir string, all bool, home string, stdin io.Reade
 	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home)
+	cmd.Env = append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+home)
 	cmd.Stdin = stdin
 	out, err := cmd.StdoutPipe()
 	if err != nil {
