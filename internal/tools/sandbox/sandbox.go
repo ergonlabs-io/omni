@@ -14,6 +14,14 @@
 // omni reads as no file. So while a command runs, anything else reading one gets a
 // directory, and writing one from outside the sandbox fails.
 //
+// Links on Linux. bubblewrap can't mount on a link, and only a mount keeps a name
+// from being removed. So a directory holding a link on the floor, or one leading to
+// it, is read-only for that command, and what is in it is put back: nothing there
+// can be added, removed or renamed, while what it holds can still be written. With
+// ~/.ssh a link under a home grant, a command can't make a new file at the top of
+// the home. CheckWrite doesn't know this, so edit can. macOS denies by path and
+// needs none of it.
+//
 // Git. What git runs or obeys later, outside any sandbox, is locked in every
 // .git: hooks, config, config.worktree, commondir, the same in its linked
 // worktrees and submodules, and .git itself. CheckWrite refuses those by path,
