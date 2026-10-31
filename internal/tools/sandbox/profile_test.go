@@ -58,7 +58,9 @@ func TestSeatbeltBaseProfile(t *testing.T) {
 }
 
 func TestSeatbeltOrderIsThePolicy(t *testing.T) {
-	profile, params := renderSeatbelt(testPlan())
+	p := testPlan()
+	p.locked = append(p.locked, "/work/.claude")
+	profile, params := renderSeatbelt(p)
 	at := func(s string) int {
 		t.Helper()
 		i := strings.Index(profile, s)
@@ -74,7 +76,7 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 		`(deny file-write* (subpath (param "FOLDER_1")))`,
 		`(deny mach-lookup (xpc-service-name-prefix ""))`,
 		`(deny file-write* (literal (param "LOCK_0")) (subpath (param "LOCK_0")))`,
-		`(allow file-write* (subpath (param "LOCK_1")))`,
+		`(deny file-write* (literal (param "LOCK_1")) (require-all (subpath (param "LOCK_1")) (require-not (subpath (param "UNLOCK_0")))))`,
 		`(deny file-write-unlink (literal (param "ANCHOR_0")))`,
 		`(deny file-read* file-write* file-map-executable process-exec (literal (param "HIDE_0")) (subpath (param "HIDE_0")))`,
 	}
@@ -82,6 +84,10 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 		if at(order[i-1]) >= at(order[i]) {
 			t.Errorf("%s must come before %s", order[i-1], order[i])
 		}
+	}
+	// An allow past the folders would reopen a read-only folder under it.
+	if strings.LastIndex(profile, "(allow file-write*") > at(`(deny mach-lookup (xpc-service-name-prefix ""))`) {
+		t.Errorf("writing allowed after the folders:\n%s", profile)
 	}
 	if strings.Contains(profile, "network-outbound") {
 		t.Error("network rules with no grant")

@@ -1,11 +1,9 @@
 package sandbox
 
 import (
-	"cmp"
 	_ "embed"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 )
 
@@ -56,21 +54,21 @@ func (b *sbpl) each(name, rule string, paths []string) {
 	}
 }
 
-type lockRule struct {
-	path string
-	open bool
-}
-
-func lockRules(p *plan) []lockRule {
-	var rules []lockRule
-	for _, path := range p.locked {
-		rules = append(rules, lockRule{path, false})
+// lockScope is what a lock covers. An unlock is a hole in the lock around it,
+// not an allow of its own: the folder rules still decide inside the hole, and an
+// allow after them would reopen a read-only folder there.
+func lockScope(lock, param string, unlocked, unlockParams []string) string {
+	scope := fmt.Sprintf("(subpath %s)", param)
+	var holes strings.Builder
+	for i, path := range unlocked {
+		if within(lock, path) {
+			fmt.Fprintf(&holes, " (require-not (subpath %s))", unlockParams[i])
+		}
 	}
-	for _, path := range p.unlocked {
-		rules = append(rules, lockRule{path, true})
+	if holes.Len() == 0 {
+		return scope
 	}
-	slices.SortStableFunc(rules, func(a, b lockRule) int { return cmp.Compare(len(a.path), len(b.path)) })
-	return rules
+	return "(require-all " + scope + holes.String() + ")"
 }
 
 // renderSeatbelt builds the profile and its parameters. The order is the policy:
@@ -97,15 +95,14 @@ func renderSeatbelt(p *plan) (string, []string) {
 	}
 
 	b.rules.WriteString(seatbeltFloor)
+	unlocks := make([]string, len(p.unlocked))
+	for i, path := range p.unlocked {
+		unlocks[i] = b.param("UNLOCK", i, path)
+	}
 	// literal as well as subpath: subpath alone leaves mkdir of the path open.
-	// Deepest last, so a worktree opened inside .claude keeps its own locks.
-	for i, r := range lockRules(p) {
-		path := b.param("LOCK", i, r.path)
-		if r.open {
-			fmt.Fprintf(&b.rules, "(allow file-write* (subpath %s))\n", path)
-		} else {
-			fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) (subpath %s))\n", path, path)
-		}
+	for i, path := range p.locked {
+		lock := b.param("LOCK", i, path)
+		fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) %s)\n", lock, lockScope(path, lock, p.unlocked, unlocks))
 	}
 	// A rename moves a tree out from under the rules on its paths.
 	b.each("ANCHOR", `(deny file-write-unlink (literal %s))`, p.anchors)

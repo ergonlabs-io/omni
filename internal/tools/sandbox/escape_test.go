@@ -242,6 +242,37 @@ func TestWorktreeInsideClaudeDirectoryKeepsItsOwnLocks(t *testing.T) {
 	}
 }
 
+func TestWorktreesDirectoryCanBeMade(t *testing.T) {
+	b := newBox(t)
+	mkdir(t, filepath.Join(b.rw, ".claude"))
+	b.mustPass(t, "mkdir -p .claude/worktrees/x && echo y > .claude/worktrees/x/work")
+	b.mustFail(t, "mkdir .claude/other")
+}
+
+func TestReadOnlyFolderHoldsInsideClaudeWorktrees(t *testing.T) {
+	b := newBox(t)
+	worktrees := mkdir(t, filepath.Join(b.rw, ".claude", "worktrees"))
+	frozen := mkdir(t, filepath.Join(worktrees, "frozen"))
+	thawed := mkdir(t, filepath.Join(frozen, "thawed"))
+	config := write(t, filepath.Join(thawed, ".git", "config"), "[core]\n")
+	beside := mkdir(t, filepath.Join(worktrees, "beside"))
+	b.grant(frozen, event.AccessRO)
+	b.grant(thawed, event.AccessRW)
+
+	b.mustFail(t, "echo y > "+filepath.Join(frozen, "new"))
+	wantAbsent(t, filepath.Join(frozen, "new"))
+	b.mustPass(t, "echo y > "+filepath.Join(beside, "new"))
+	b.mustPass(t, "echo y > "+filepath.Join(thawed, "new"))
+	b.mustFail(t, "echo y >> "+config)
+
+	// The whole of worktrees read-only, with the unlock at the same path.
+	whole := newBox(t)
+	worktrees = mkdir(t, filepath.Join(whole.rw, ".claude", "worktrees"))
+	whole.grant(worktrees, event.AccessRO)
+	whole.mustFail(t, "echo y > "+filepath.Join(worktrees, "new"))
+	wantAbsent(t, filepath.Join(worktrees, "new"))
+}
+
 func TestFloorHoldsAgainstGrants(t *testing.T) {
 	b := newBox(t)
 	secret := write(t, filepath.Join(b.home, ".ssh", "id_ed25519"), "private key\n")
