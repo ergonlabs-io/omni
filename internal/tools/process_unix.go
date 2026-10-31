@@ -51,6 +51,8 @@ func signalGroup(pgid int, sig syscall.Signal) error {
 	return err
 }
 
+func signalProcess(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
+
 // groupAlive reports whether the group has a process that hasn't exited.
 func groupAlive(pgid int) bool {
 	err := syscall.Kill(-pgid, 0)

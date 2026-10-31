@@ -25,6 +25,21 @@ func groupMembers(pgid int) ([]int, error) {
 	return pids, nil
 }
 
+// processTable lists the system's live processes.
+func processTable() ([]proc, error) {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil, err
+	}
+	table := make([]proc, 0, len(procs))
+	for _, p := range procs {
+		if p.Proc.P_stat != szomb {
+			table = append(table, proc{int(p.Proc.P_pid), int(p.Eproc.Ppid), int(p.Eproc.Pgid)})
+		}
+	}
+	return table, nil
+}
+
 // processStart says when a live process started, which exec doesn't change.
 func processStart(pid int) (string, error) {
 	p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)

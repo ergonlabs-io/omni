@@ -533,7 +533,7 @@ func (c *call) sessionSubscribe(p SubscribeParams) (SubscribeResult, error) {
 		nodes:     map[event.SessionID]*node{},
 	}
 	var states []SessionState
-	root, err := sub.add(p.SessionID, p.From, &states)
+	root, err := sub.add(p.SessionID, p.From, &states, false)
 	if err != nil {
 		sub.stop()
 		return SubscribeResult{}, err

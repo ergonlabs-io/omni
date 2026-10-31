@@ -59,6 +59,7 @@ type fold struct {
 	todo     *event.Todo
 	tasks    []event.Task
 	children []childRef
+	forkedAt uint64 // the seq of the notice that made this a fork, if it is one
 	grants   []event.Entry
 	context  *int64 // the latest usage's context size, if any said
 
@@ -147,9 +148,12 @@ func (f *fold) apply(e event.Entry) {
 		case noticeForked:
 			// A fork starts live whatever its history says, and nothing is
 			// waiting for an answer to a question asked in another session.
+			// The children in that history are the source's.
 			f.ended = false
 			f.pending = nil
 			f.turnOpen = false
+			f.children = nil
+			f.forkedAt = e.Seq
 		case loop.NoticeStopped:
 			f.cutShort = true
 		case loop.NoticeTurnStarted:
@@ -227,6 +231,7 @@ type foldFile struct {
 	Todo       *event.Todo                                 `json:"todo,omitempty"`
 	Tasks      []event.Task                                `json:"tasks,omitempty"`
 	Children   []childFile                                 `json:"children,omitempty"`
+	ForkedAt   uint64                                      `json:"forkedAt,omitempty"`
 	Grants     []event.Entry                               `json:"grants,omitempty"`
 	Context    *int64                                      `json:"context,omitempty"`
 	ActivityMs int64                                       `json:"activityMs,omitempty"`
@@ -249,7 +254,7 @@ func (f *fold) file() foldFile {
 	return foldFile{
 		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Tasks: f.tasks,
-		Children: children, Grants: f.grants, Context: f.context,
+		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Context: f.context,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
 	}
@@ -259,7 +264,7 @@ func (s foldFile) fold() *fold {
 	f := &fold{
 		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, tasks: s.Tasks,
-		grants: s.Grants, context: s.Context,
+		forkedAt: s.ForkedAt, grants: s.Grants, context: s.Context,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 	}

@@ -116,12 +116,15 @@ type SessionFilter struct {
 
 // Delta is an ephemeral preview of an item still being produced, such as
 // streaming assistant text. It has no seq, is never stored, and may be
-// dropped or merged under load: the final item carries the full content.
+// dropped or merged under load: the final item carries the full content. A retried
+// model call starts its response again under the same item ID, with a new Attempt,
+// and a preview throws away what it had from any other.
 type Delta struct {
 	SessionID SessionID `json:"sessionId"`
 	ItemID    ItemID    `json:"itemId"`
 	Field     string    `json:"field"`
 	Text      string    `json:"text"`
+	Attempt   int       `json:"attempt,omitempty"`
 }
 
 // Sink receives events. A caller for whom an item decides what happens next, as

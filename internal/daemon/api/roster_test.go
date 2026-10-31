@@ -640,6 +640,7 @@ func TestAFoldSurvivesACheckpoint(t *testing.T) {
 	}
 	size := int64(7)
 	f := foldOf(nil)
+	f.apply(event.Entry{Seq: 1, EmittedAtMs: 5, Item: event.Item{ID: "z", Body: notice("info", noticeForked)}})
 	f.apply(event.Entry{Seq: 1, EmittedAtMs: 10, Item: event.Item{ID: "a", Body: humanSays("hi")}})
 	f.apply(event.Entry{Seq: 2, EmittedAtMs: 20, Item: event.Item{ID: "b", Body: approval("ap_1")}})
 	f.apply(event.Entry{Seq: 3, EmittedAtMs: 30, Item: event.Item{ID: "c", Body: approval("ap_2")}})

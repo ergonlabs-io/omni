@@ -3,10 +3,13 @@ package loop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -165,5 +168,228 @@ func TestToolDoesNotRunIfItsProgressCantBeLogged(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.workspace, "ran")); err == nil {
 		t.Fatal("ran with no record of it")
+	}
+}
+
+// Anthropic's API refuses an ID used twice, so a backend that numbers calls from zero
+// gets IDs it can't have seen twice, and a session goes on working.
+func TestReusedCallIDsAreRenamedForAnthropic(t *testing.T) {
+	b := newBench(t,
+		reply(call("call_0", "bash", `{"command":"echo first"}`)),
+		reply(call("call_0", "bash", `{"command":"echo '<second>'"}`)),
+		reply(text("ok")),
+		reply(text("still ok")),
+	)
+	b.say("go")
+	stop := b.start(b.session())
+	b.waitTurns(1)
+	b.say("anything at all")
+	b.waitTurns(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ends(b.entries()); got[0] != NoticeTurnCompleted || got[1] != NoticeTurnCompleted {
+		t.Fatalf("ended %v\n%s", got, dump(b.entries()))
+	}
+	requests := b.backend.Requests()
+	last := requests[len(requests)-1]
+	if err := project.Validate(provider.FamilyAnthropic, last); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"id":"call_0"`, `"id":"call_0_2"`, `"tool_use_id":"call_0"`, `"tool_use_id":"call_0_2"`, `echo '<second>'`} {
+		if !bytes.Contains(last, []byte(want)) {
+			t.Fatalf("no %s in %s", want, last)
+		}
+	}
+	// A name made here doesn't change between requests.
+	if earlier := requests[2]; !bytes.Contains(earlier, []byte(`"tool_use_id":"call_0_2"`)) {
+		t.Fatalf("%s", earlier)
+	}
+}
+
+// A model's ID can look like one made here. It must not take over that call's
+// result, and the renaming must get out of its way too.
+func TestCallIDSuffixCollisions(t *testing.T) {
+	for _, tc := range []struct {
+		family, model, lookalike string
+		stream                   func(...part) []byte
+	}{
+		{provider.FamilyOpenAI, "gpt-test", "x~2", openaiStream},
+		{provider.FamilyAnthropic, testModel, "x_2", anthropicStream},
+	} {
+		t.Run(tc.family, func(t *testing.T) {
+			b := newBench(t,
+				serve(tc.stream(call("x", "bash", `{"command":"echo first"}`))),
+				serve(tc.stream(call("x", "bash", `{"command":"echo second"}`))),
+				serve(tc.stream(call(tc.lookalike, "bash", `{"command":"echo third"}`))),
+				serve(tc.stream(text("ok"))),
+			)
+			b.family, b.model = tc.family, tc.model
+			b.say("go")
+			b.complete(1)
+			if calls := finalCalls(b.entries()); len(calls) != 3 {
+				t.Fatalf("%d calls:\n%s", len(calls), dump(b.entries()))
+			}
+			requests := b.backend.Requests()
+			last := requests[3]
+			if err := project.Validate(tc.family, last); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"first", "second", "third"} {
+				if n := bytes.Count(last, []byte(`output\":\"`+want)); n != 1 {
+					t.Fatalf("%s reaches the model %d times: %s", want, n, last)
+				}
+			}
+			// Anthropic's cache markers move along a request, so it's compared by ID.
+			kept := requests[2][:bytes.Index(requests[2], []byte("second"))]
+			if tc.family == provider.FamilyOpenAI && !bytes.HasPrefix(last, kept) {
+				t.Fatal("an earlier request's bytes changed")
+			}
+			if tc.family == provider.FamilyAnthropic && !bytes.Contains(last, []byte(`"id":"x_2_2"`)) {
+				t.Fatalf("the lookalike wasn't moved aside: %s", last)
+			}
+		})
+	}
+}
+
+// bigProvider sends text until it's stopped.
+type bigProvider struct{}
+
+type bigStream struct{}
+
+func (bigStream) Close() error { return nil }
+
+func (bigStream) Next() (provider.StreamEvent, error) {
+	data, err := json.Marshal(provider.TextDelta{Text: strings.Repeat("x", 1<<16)})
+	return provider.StreamEvent{Type: provider.EventTextDelta, Data: data}, err
+}
+
+func (bigProvider) Family() string { return provider.FamilyAnthropic }
+
+func (bigProvider) Stream(context.Context, provider.Request) (provider.Stream, error) {
+	return bigStream{}, nil
+}
+
+// max_tokens is only a request. A backend that doesn't stop is cut off, the turn says
+// why, and the session lives on.
+func TestAResponseHasABound(t *testing.T) {
+	b := newBench(t)
+	b.limits.MaxResponseBytes = 1 << 20
+	b.say("go")
+	s := b.session()
+	s.cfg.Provider = bigProvider{}
+	stop := b.start(s)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ends(b.entries()); got[0] != NoticeTurnFailed {
+		t.Fatalf("ended %v", got)
+	}
+	failed := false
+	for _, e := range b.entries() {
+		switch body := e.Item.Body.(type) {
+		case event.Notice:
+			failed = failed || (body.Code == NoticeTurnFailed && strings.Contains(body.Text, "passed 1048576 bytes"))
+			if body.Code == NoticeRetry {
+				t.Fatal("a response that big was tried again")
+			}
+		case event.AssistantMessage:
+			if n := len(body.Content[0].Text); n > 1<<20 {
+				t.Fatalf("logged %d bytes", n)
+			}
+		}
+	}
+	if !failed {
+		t.Fatalf("no notice says why:\n%s", dump(b.entries()))
+	}
+}
+
+// A retry starts the response again, and a preview has to be able to tell.
+func TestARetriedResponseStartsItsPreviewAgain(t *testing.T) {
+	var mu sync.Mutex
+	var deltas []event.Delta
+	b := newBench(t, serve(anthropicStream(part{text: "Hello", unfinished: true})), reply(text("Hi")))
+	b.onDelta = func(d event.Delta) {
+		mu.Lock()
+		defer mu.Unlock()
+		deltas = append(deltas, d)
+	}
+	b.say("go")
+	b.complete(1)
+	mu.Lock()
+	defer mu.Unlock()
+	var preview strings.Builder
+	attempt := 0
+	for _, d := range deltas {
+		if d.Attempt != attempt {
+			preview.Reset()
+			attempt = d.Attempt
+		}
+		preview.WriteString(d.Text)
+	}
+	if got := preview.String(); got != "Hi" {
+		t.Fatalf("a client following deltas shows %q", got)
+	}
+}
+
+// bigProvider's cousin: reasoning for a preview to match to its final item.
+type thinkingProvider struct{}
+
+type thinkingStream struct{ sent *int }
+
+func (s thinkingStream) Close() error { return nil }
+
+func (s thinkingStream) Next() (provider.StreamEvent, error) {
+	*s.sent++
+	switch *s.sent {
+	case 1:
+		data, err := json.Marshal(provider.TextDelta{Text: "hmm"})
+		return provider.StreamEvent{Type: provider.EventReasoningDelta, Data: data}, err
+	case 2:
+		data, err := json.Marshal(provider.Done{
+			Output:     []json.RawMessage{json.RawMessage(`{"type":"text","text":"ok"}`)},
+			StopReason: provider.StopEnd,
+		})
+		return provider.StreamEvent{Type: provider.EventDone, Data: data}, err
+	}
+	return provider.StreamEvent{}, io.EOF
+}
+
+func (thinkingProvider) Family() string { return provider.FamilyAnthropic }
+
+func (thinkingProvider) Stream(context.Context, provider.Request) (provider.Stream, error) {
+	return thinkingStream{new(int)}, nil
+}
+
+func TestReasoningDeltasCarryTheReasoningItemsID(t *testing.T) {
+	var mu sync.Mutex
+	var previewed []event.ItemID
+	b := newBench(t)
+	b.onDelta = func(d event.Delta) {
+		mu.Lock()
+		defer mu.Unlock()
+		if d.Field == "reasoning" {
+			previewed = append(previewed, d.ItemID)
+		}
+	}
+	b.say("go")
+	s := b.session()
+	s.cfg.Provider = thinkingProvider{}
+	stop := b.start(s)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	var final event.ItemID
+	for _, e := range b.entries() {
+		if _, ok := e.Item.Body.(event.Reasoning); ok {
+			final = e.Item.ID
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(previewed) != 1 || previewed[0] != final {
+		t.Fatalf("previewed as %v, logged as %q:\n%s", previewed, final, dump(b.entries()))
 	}
 }

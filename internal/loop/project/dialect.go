@@ -37,6 +37,9 @@ type dialect interface {
 	// calls finds the tool calls in a response. visible is false when it holds
 	// nothing a provider accepts on its own, which is to say only reasoning.
 	calls(items []json.RawMessage) (calls []call, visible bool, err error)
+	// unique makes a response's calls fit to send after the ones before them,
+	// changing items where it has to, and returns them as sent.
+	unique(items []json.RawMessage, calls []call, names *callNames) ([]call, error)
 	// finish closes the body.
 	finish(head []byte, turns []turn) []byte
 }
@@ -258,6 +261,40 @@ func (anthropic) calls(items []json.RawMessage) ([]call, bool, error) {
 	return calls, visible, nil
 }
 
+// unique renames a call whose ID an earlier one has, because the API refuses an ID
+// used twice in a conversation. Its real IDs never are, so the IDs a backend numbers
+// from zero are the only ones this touches, and no request that ever worked changes.
+func (anthropic) unique(items []json.RawMessage, calls []call, names *callNames) ([]call, error) {
+	sent := slices.Clone(calls)
+	n := 0
+	for i, item := range items {
+		typ, id, _, err := typeOf(item)
+		if err != nil {
+			return nil, err
+		}
+		if typ != "tool_use" {
+			continue
+		}
+		name := names.take(event.ToolCallID(id))
+		sent[n].id = name
+		n++
+		if string(name) == id {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(item, &fields); err != nil {
+			return nil, fmt.Errorf("malformed output item: %w", err)
+		}
+		fields["id"] = str(string(name))
+		renamed, err := json.Marshal(fields)
+		if err != nil {
+			return nil, fmt.Errorf("rename a tool call: %w", err)
+		}
+		items[i] = wire(renamed)
+	}
+	return sent, nil
+}
+
 // finish places the two moving cache breakpoints, on the last user turn and on
 // the one before the last response, which is where the previous request ended.
 // That second one matters in a long tool loop, where a cache lookup can't reach
@@ -406,6 +443,11 @@ func (openai) calls(items []json.RawMessage) ([]call, bool, error) {
 		}
 	}
 	return calls, visible, nil
+}
+
+// unique has nothing to do: only an unanswered ID has to be unique here.
+func (openai) unique(_ []json.RawMessage, calls []call, _ *callNames) ([]call, error) {
+	return calls, nil
 }
 
 func (openai) finish(head []byte, turns []turn) []byte {

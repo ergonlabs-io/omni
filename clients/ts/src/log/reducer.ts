@@ -15,7 +15,7 @@ export type Row = {
   startedEarlier: boolean // it began before the window this store loaded
 }
 
-export type Provisional = { itemId: string; field: string; text: string }
+export type Provisional = { itemId: string; field: string; text: string; attempt?: number | undefined }
 
 export type LogState = {
   cursor: number // the last seq applied, so a resubscribe starts at cursor + 1
@@ -109,8 +109,12 @@ export function applyDelta(s: LogState, d: Delta): LogState {
   if (s.index.has(d.itemId) || s.deadDeltas.has(d.itemId) || !s.turnOpen) return s
   const i = s.provisional.findIndex((p) => p.itemId === d.itemId && p.field === d.field)
   const provisional = s.provisional.slice()
-  if (i < 0) provisional.push({ itemId: d.itemId, field: d.field, text: d.text })
-  else provisional[i] = { ...(provisional[i] as Provisional), text: (provisional[i] as Provisional).text + d.text }
+  const p = provisional[i]
+  // A retry starts the response again, so its first delta replaces the last try's.
+  const text = p && p.attempt === d.attempt ? p.text + d.text : d.text
+  const next: Provisional = { itemId: d.itemId, field: d.field, text, attempt: d.attempt }
+  if (i < 0) provisional.push(next)
+  else provisional[i] = next
   return { ...s, provisional }
 }
 

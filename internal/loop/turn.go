@@ -210,8 +210,7 @@ func stopText(done *provider.Done) string {
 // written logs a response for people to read.
 func (s *Session) written(turn event.TurnID, n int, res *response) error {
 	if res.reasoning.Len() > 0 {
-		id := event.ItemID(fmt.Sprintf("rsn:%s:%d", turn, n))
-		if _, err := s.add(turn, id, event.Reasoning{Summary: res.reasoning.String()}); err != nil {
+		if _, err := s.add(turn, reasoningID(turn, n), event.Reasoning{Summary: res.reasoning.String()}); err != nil {
 			return err
 		}
 	}
@@ -231,6 +230,10 @@ func (s *Session) written(turn event.TurnID, n int, res *response) error {
 
 func messageID(turn event.TurnID, n int) event.ItemID {
 	return event.ItemID(fmt.Sprintf("msg:%s:%d", turn, n))
+}
+
+func reasoningID(turn event.TurnID, n int) event.ItemID {
+	return event.ItemID(fmt.Sprintf("rsn:%s:%d", turn, n))
 }
 
 // response is what came back from a model call, whole or not.
@@ -259,7 +262,7 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 			return nil, failedTurn("%v", err), false
 		}
 
-		res, err := s.attempt(ctx, turn, n, req)
+		res, err := s.attempt(ctx, turn, n, attempt, req)
 		if logErr := s.settle(ctx, turn, id, record, res, err); logErr != nil {
 			return nil, failedTurn("%v", logErr), false
 		}
@@ -360,13 +363,15 @@ func (s *Session) send(ctx context.Context, req project.Request) (provider.Strea
 }
 
 // attempt reads one response. Tool calls are for display until Done lists them.
-func (s *Session) attempt(ctx context.Context, turn event.TurnID, n int, req project.Request) (*response, error) {
+// max_tokens is only a request to the model, so what a backend sends is bounded here.
+func (s *Session) attempt(ctx context.Context, turn event.TurnID, n, attempt int, req project.Request) (*response, error) {
 	res := &response{}
 	stream, err := s.send(ctx, req)
 	if err != nil {
 		return res, err
 	}
 	defer stream.Close()
+	size := 0
 	for {
 		ev, err := stream.Next()
 		if errors.Is(err, io.EOF) {
@@ -378,13 +383,16 @@ func (s *Session) attempt(ctx context.Context, turn event.TurnID, n int, req pro
 		if err != nil {
 			return res, err
 		}
+		if size += len(ev.Data); size > s.lim.MaxResponseBytes {
+			return res, &provider.Error{Family: s.family, Kind: provider.KindProtocol, Message: fmt.Sprintf("the response passed %d bytes", s.lim.MaxResponseBytes)}
+		}
 		switch ev.Type {
 		case provider.EventTextDelta:
-			if err := s.delta(ev, &res.text, messageID(turn, n), "text"); err != nil {
+			if err := s.delta(ev, &res.text, messageID(turn, n), "text", attempt); err != nil {
 				return res, err
 			}
 		case provider.EventReasoningDelta:
-			if err := s.delta(ev, &res.reasoning, messageID(turn, n), "reasoning"); err != nil {
+			if err := s.delta(ev, &res.reasoning, reasoningID(turn, n), "reasoning", attempt); err != nil {
 				return res, err
 			}
 		case provider.EventDone:
@@ -397,14 +405,14 @@ func (s *Session) attempt(ctx context.Context, turn event.TurnID, n int, req pro
 	}
 }
 
-func (s *Session) delta(ev provider.StreamEvent, to *strings.Builder, id event.ItemID, field string) error {
+func (s *Session) delta(ev provider.StreamEvent, to *strings.Builder, id event.ItemID, field string, attempt int) error {
 	var d provider.TextDelta
 	if err := json.Unmarshal(ev.Data, &d); err != nil {
 		return fmt.Errorf("loop: read the response: %w", err)
 	}
 	to.WriteString(d.Text)
 	if s.cfg.Deltas != nil {
-		s.cfg.Deltas(event.Delta{SessionID: s.cfg.Meta.ID, ItemID: id, Field: field, Text: d.Text})
+		s.cfg.Deltas(event.Delta{SessionID: s.cfg.Meta.ID, ItemID: id, Field: field, Text: d.Text, Attempt: attempt})
 	}
 	return nil
 }

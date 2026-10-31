@@ -221,6 +221,7 @@ model?: (string | null)
 policy?: (string | null)
 }
 export interface DeltaParams {
+attempt?: (number | null)
 field: string
 itemId: string
 sessionId: string

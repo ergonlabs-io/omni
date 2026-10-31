@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -679,5 +680,72 @@ func TestTaskIDIsNeverUsedTwice(t *testing.T) {
 	}
 	if got := table.Running(); got != 1 {
 		t.Fatalf("%d commands running under one ID", got)
+	}
+}
+
+// setsid leaves the group, so a signal to the group misses it, but it's still under
+// the command when the command is cancelled.
+func TestCancelReachesAProcessThatCalledSetsid(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	input := bashInput{Command: `perl -e 'use POSIX; POSIX::setsid(); open(F,">child"); print F "$$\n"; close(F); exec "sleep","300"' </dev/null >/dev/null 2>&1 & wait`}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = b.Run(ctx, newCall(t, "bash", input), env)
+	}()
+	child := pidFrom(t, filepath.Join(env.Workspace, "child"))
+	killAtEnd(t, child)
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if alive(child) {
+		t.Fatalf("pid %d left the group and outlived the cancelled call", child)
+	}
+}
+
+// A signal it ignores gets the same treatment as the group's.
+func TestStopKillsAnEscapeeThatIgnoresSIGTERM(t *testing.T) {
+	dir := t.TempDir()
+	script := `perl -e 'use POSIX; POSIX::setsid(); $SIG{TERM}="IGNORE"; open(F,">child"); print F "$$\n"; close(F); exec "sleep","300"' </dev/null >/dev/null 2>&1 & wait`
+	p, err := startProcess(spawn{Command: Command{Argv: []string{"bash", "-c", script}, Dir: dir}, Stdout: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := pidFrom(t, filepath.Join(dir, "child"))
+	killAtEnd(t, child)
+	p.stop(100 * time.Millisecond)
+	deadline := time.Now().Add(15 * time.Second)
+	for alive(child) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d survived SIGKILL", child)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The limit of the above: once its parent has gone, nothing says where a process
+// came from. If it kept the output, the call can at least say so.
+func TestAnEscapeeNothingCanFindIsReportedIfItKeptTheOutput(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	input := bashInput{Command: `perl -e 'exit if fork; use POSIX; POSIX::setsid(); open(F,">child"); print F "$$\n"; close(F); exec "sleep","300"' & wait`}
+	res, err := b.Run(context.Background(), newCall(t, "bash", input), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := pidFrom(t, filepath.Join(env.Workspace, "child"))
+	killAtEnd(t, child)
+	var out bashOutput
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Note, "left the command's process group") {
+		t.Fatalf("note %q", out.Note)
 	}
 }

@@ -85,9 +85,9 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 	}
 	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
 	if err == nil {
-		var counts map[event.ToolCallID]int
-		if counts, err = project.CallCounts(entries); err == nil {
-			s.counts = counts
+		var names map[event.ToolCallID]event.ToolCallID
+		if names, err = project.CallNames(entries); err == nil {
+			s.callNames = names
 		}
 	}
 	if err != nil {
@@ -131,10 +131,13 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 // resolve works out what a call really is. A patch sent to the shell, which GPT
 // models do out of habit, is an edit, and goes through the edit engine.
 func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
-	id := project.LogCallID(event.ToolCallID(c.ID), s.counts[event.ToolCallID(c.ID)])
-	call := tools.Call{ID: id, Name: c.Name, Input: c.Arguments}
-	tool, ok := s.tools[call.Name]
+	id, ok := s.callNames[event.ToolCallID(c.ID)]
 	if !ok {
+		id = event.ToolCallID(c.ID)
+	}
+	call := tools.Call{ID: id, Name: c.Name, Input: c.Arguments}
+	tool, known := s.tools[call.Name]
+	if !known {
 		tool = unavailable{name: call.Name, why: "there is no tool called " + call.Name}
 	}
 	if call.Name == "bash" {

@@ -44,7 +44,7 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 	var repairs []Repair
 	seen := make(map[event.ItemID]bool, len(s.final))
 	paired := map[event.ToolCallID]bool{}
-	occurrences := map[event.ToolCallID]int{}
+	logged, wired := newCallNames(logCallID), newCallNames(wireCallID)
 
 	for _, e := range s.entries {
 		id := e.Item.ID
@@ -92,20 +92,23 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 				repairs = append(repairs, Repair{Kind: RepairNoOutput, ItemID: id})
 				continue
 			}
+			sent, err := f.unique(items, calls, wired)
+			if err != nil {
+				return nil, nil, fmt.Errorf("project: item %s: %w", id, err)
+			}
 			turns = append(turns, f.assistant(items))
 			if len(calls) == 0 {
 				continue
 			}
 			var results []json.RawMessage
-			for _, c := range calls {
-				occurrences[c.id]++
-				logged := LogCallID(c.id, occurrences[c.id])
-				paired[logged] = true
-				text, isError, repaired := outcome(s.calls[logged], r)
+			for i, c := range calls {
+				name := logged.take(c.id)
+				paired[name] = true
+				text, isError, repaired := outcome(s.calls[name], r)
 				if repaired {
-					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: logged})
+					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: name})
 				}
-				results = append(results, f.result(c, text, isError))
+				results = append(results, f.result(sent[i], text, isError))
 			}
 			turns = append(turns, f.results(results))
 		}
@@ -120,20 +123,52 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 	return turns, repairs, nil
 }
 
-// LogCallID is what a call goes by in the log. A provider's call IDs are only
-// unique within a response, and some backends number them from zero every time,
-// so the nth response to use an ID gets its own. Only the log sees this: the wire
-// keeps the ID the model gave.
-func LogCallID(id event.ToolCallID, nth int) event.ToolCallID {
+// callNames gives each call an ID no call before it has. A provider's call IDs are
+// only unique within a response, and some backends number them from zero every
+// time, so the nth response to use an ID gets its own. An ID a model sends can look
+// just like one made here, so a name that's taken is passed over. Names depend only
+// on the calls before them, which keeps them the same in every later request.
+type callNames struct {
+	spell func(id event.ToolCallID, nth int) event.ToolCallID
+	uses  map[event.ToolCallID]int
+	taken map[event.ToolCallID]bool
+}
+
+func newCallNames(spell func(event.ToolCallID, int) event.ToolCallID) *callNames {
+	return &callNames{spell: spell, uses: map[event.ToolCallID]int{}, taken: map[event.ToolCallID]bool{}}
+}
+
+func (n *callNames) take(id event.ToolCallID) event.ToolCallID {
+	for {
+		n.uses[id]++
+		name := n.spell(id, n.uses[id])
+		if !n.taken[name] {
+			n.taken[name] = true
+			return name
+		}
+	}
+}
+
+// logCallID is what a call goes by in the log.
+func logCallID(id event.ToolCallID, nth int) event.ToolCallID {
 	if nth <= 1 {
 		return id
 	}
 	return event.ToolCallID(fmt.Sprintf("%s~%d", id, nth))
 }
 
-// CallCounts says how many responses so far have used each call ID, which with
-// LogCallID names the calls of the latest response.
-func CallCounts(entries []event.Entry) (map[event.ToolCallID]int, error) {
+// wireCallID is what a call goes by in a request to a family that wants its IDs
+// unique. Anthropic's IDs can't hold a ~.
+func wireCallID(id event.ToolCallID, nth int) event.ToolCallID {
+	if nth <= 1 {
+		return id
+	}
+	return event.ToolCallID(fmt.Sprintf("%s_%d", id, nth))
+}
+
+// CallNames says what each call ID the log's responses have used goes by in the
+// log, as of the latest response to use it.
+func CallNames(entries []event.Entry) (map[event.ToolCallID]event.ToolCallID, error) {
 	state := scan(entries)
 	if state.prefix == nil {
 		return nil, ErrNoPrefix
@@ -142,7 +177,8 @@ func CallCounts(entries []event.Entry) (map[event.ToolCallID]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	counts := map[event.ToolCallID]int{}
+	logged := newCallNames(logCallID)
+	names := map[event.ToolCallID]event.ToolCallID{}
 	seen := make(map[event.ItemID]bool, len(state.final))
 	for _, e := range entries {
 		if seen[e.Item.ID] {
@@ -162,10 +198,10 @@ func CallCounts(entries []event.Entry) (map[event.ToolCallID]int, error) {
 			return nil, err
 		}
 		for _, c := range calls {
-			counts[c.id]++
+			names[c.id] = logged.take(c.id)
 		}
 	}
-	return counts, nil
+	return names, nil
 }
 
 // clean drops what a response can't put in a request: a second call with one ID,

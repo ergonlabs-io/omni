@@ -2114,3 +2114,84 @@ func TestOverlappingCreatesMakeOneSession(t *testing.T) {
 		t.Errorf("made %s and %s", got[0].Session.ID, got[1].Session.ID)
 	}
 }
+
+// entriesFor reads what a client is sent until it goes quiet, by session.
+func entriesFor(t *testing.T, c *Client, wait time.Duration) map[event.SessionID]int {
+	t.Helper()
+	got := map[event.SessionID]int{}
+	for {
+		select {
+		case n, ok := <-c.Notifications():
+			if !ok {
+				return got
+			}
+			if n.Method == NotifyEntry {
+				var p EntryParams
+				if err := json.Unmarshal(n.Params, &p); err != nil {
+					t.Fatal(err)
+				}
+				got[p.Entry.SessionID]++
+			}
+		case <-time.After(wait):
+			return got
+		}
+	}
+}
+
+// A child announced after the snapshot is new to the client, and so is everything
+// below it.
+func TestALateChildBringsItsWholeTree(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "a")
+	rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, Tree: true})
+
+	h.newChild(s.ID, "ses_child", note("c1"))
+	h.newChild("ses_child", "ses_grand", note("g1"), note("g2"))
+	h.newChild("ses_grand", "ses_great", note("gg1"))
+	h.seed("ses_child", announce("ses_grand"))
+	h.seed("ses_grand", announce("ses_great"))
+	if _, err := h.srv.Live(s.ID).Submit(context.Background(), "k", event.Item{Body: announce("ses_child")}); err != nil {
+		t.Fatal(err)
+	}
+	got := entriesFor(t, c, 300*time.Millisecond)
+	if got["ses_child"] != 2 || got["ses_grand"] != 3 || got["ses_great"] != 1 {
+		t.Fatalf("entries per session: %v", got)
+	}
+}
+
+// A fork's history names the source's children, and they stay the source's. Its own
+// are another matter.
+func TestAForkDoesNotOwnTheSourcesChildren(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "a")
+	h.newChild(s.ID, "ses_child", note("c1"))
+	h.seed(s.ID, announce("ses_child"))
+	fork := rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f"}).Session
+
+	for name, from := range map[string]*uint64{"from its head": nil, "from its start": new(uint64)} {
+		t.Run(name, func(t *testing.T) {
+			watcher := h.client("watch" + name)
+			r := rpc[SubscribeResult](t, watcher, "session.subscribe", SubscribeParams{SessionID: fork.ID, From: from, Tree: true})
+			if len(r.Tree) != 0 {
+				t.Fatalf("a tree of %v", r.Tree)
+			}
+			if got := entriesFor(t, watcher, 200*time.Millisecond); got["ses_child"] != 0 {
+				t.Fatalf("followed the source's child: %v", got)
+			}
+		})
+	}
+
+	h.newChild(fork.ID, "ses_own", note("o1"))
+	if _, err := h.srv.Live(fork.ID).Submit(context.Background(), "own", event.Item{Body: announce("ses_own")}); err != nil {
+		t.Fatal(err)
+	}
+	r := rpc[CancelResult](t, c, "session.cancel", CancelParams{SessionID: fork.ID, ClientMsgID: "x"})
+	if !slices.Equal(r.Cancelled, []event.SessionID{fork.ID, "ses_own"}) {
+		t.Fatalf("cancelled %v", r.Cancelled)
+	}
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "ses_child"}).Session; got.State == StateEnded {
+		t.Fatal("cancelling the fork ended the source's child")
+	}
+}

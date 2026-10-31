@@ -54,7 +54,7 @@ export type Entry = {
   item: Item
 }
 
-export type Delta = { sessionId: string; itemId: string; field: string; text: string }
+export type Delta = { sessionId: string; itemId: string; field: string; text: string; attempt?: number }
 
 export const isKind = <K extends KnownItem['kind']>(item: Item, kind: K): item is Extract<KnownItem, { kind: K }> =>
   item.kind === kind

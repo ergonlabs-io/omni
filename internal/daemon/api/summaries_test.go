@@ -306,6 +306,7 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 	newSession(t, h, "ses_a")
 	used := int64(7)
 	appendOutside(t, h.store, "ses_a",
+		event.Notice{Level: "info", Code: noticeForked, Text: "t"},
 		event.UserMessage{Content: textParts("first"), Source: event.SourceHuman},
 		event.UserMessage{Content: textParts("second"), Source: event.SourceHuman},
 		event.AssistantMessage{Content: textParts("hello")},

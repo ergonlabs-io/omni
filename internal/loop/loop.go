@@ -63,6 +63,9 @@ type Limits struct {
 	RetryBudget time.Duration // all the waiting one model call may do
 	Grace       time.Duration // how long an interrupted tool has to stop
 	IdleTimeout time.Duration // how long a session with nothing to do stays open
+
+	// MaxResponseBytes bounds all a response's stream events together, as encoded.
+	MaxResponseBytes int
 }
 
 func (l Limits) withDefaults() Limits {
@@ -76,6 +79,10 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxSteps == 0 {
 		l.MaxSteps = 200
+	}
+	if l.MaxResponseBytes == 0 {
+		// Far past any max_tokens, and an entry this size still fits a client's frame.
+		l.MaxResponseBytes = 8 << 20
 	}
 	if l.MaxAttempts == 0 {
 		l.MaxAttempts = 5
@@ -146,7 +153,7 @@ type Session struct {
 	extra     []tools.Tool // added to the set, for tests
 	ledger    *edit.Ledger
 	procs     *tools.Processes
-	counts    map[event.ToolCallID]int // how often each call ID has been used
+	callNames map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping

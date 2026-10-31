@@ -285,6 +285,9 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	if end.Finished && p.stragglers {
 		res.Note = "the command left processes running, and they were stopped when it ended"
 	}
+	if p.escaped {
+		res.Note = strings.TrimPrefix(res.Note+"; a process that left the command's process group kept its output open and may still be running", "; ")
+	}
 	failed := !end.Finished || end.Signal != "" || end.Code != 0
 	if failed && env.Sandbox != nil {
 		if hint := env.Sandbox.Explain(snap.text); hint != "" {

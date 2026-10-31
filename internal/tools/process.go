@@ -5,9 +5,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 const (
@@ -48,6 +51,7 @@ type process struct {
 	// Set before done closes.
 	state      *os.ProcessState
 	stragglers bool
+	escaped    bool // something outside the group still holds the output open
 }
 
 func startProcess(s spawn) (*process, error) {
@@ -143,6 +147,7 @@ func (p *process) reap() {
 	select {
 	case <-p.drained:
 	case <-time.After(drainWait):
+		p.escaped = true
 	}
 	p.stream.Close()
 }
@@ -159,18 +164,87 @@ func (p *process) groupGone(wait time.Duration) bool {
 }
 
 // stop ends the whole group: SIGTERM, then SIGKILL once grace has passed. It
-// returns when the process is done, or when waiting longer can't help.
+// returns when the process is done, or when waiting longer can't help. Whatever
+// has left the group goes the same way, as far as it can be found: see escapees.
 func (p *process) stop(grace time.Duration) {
 	if p.ended() {
 		return
 	}
 	p.stopped.Store(true)
+	deadline := time.Now().Add(grace)
+	// Before the signal, because the group's end is the end of what ties them to it.
+	left := escapees(p.pgid)
+	signalEach(left, syscall.SIGTERM)
 	_ = signalGroup(p.pgid, syscall.SIGTERM)
-	if p.waitDone(grace) {
-		return
+	if !p.waitDone(grace) {
+		_ = signalGroup(p.pgid, syscall.SIGKILL)
+		p.waitDone(killWait + stragglerGrace + drainWait)
 	}
-	_ = signalGroup(p.pgid, syscall.SIGKILL)
-	p.waitDone(killWait + stragglerGrace + drainWait)
+	for anyAlive(left) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	signalEach(left, syscall.SIGKILL)
+}
+
+// proc is a line of the system's process table.
+type proc struct {
+	pid, parent, group int
+}
+
+// escapees finds what started in a group and has since left it, as a process that
+// calls setsid does, which puts it out of reach of a signal to the group. Its
+// parent is all that still ties it to the command. So this can't find one whose
+// parent has exited by now, as a daemon's has: nothing on the system says where
+// that came from. finished reports such a process if it kept the command's output.
+func escapees(pgid int) []event.ProcessRef {
+	table, err := processTable()
+	if err != nil {
+		return nil
+	}
+	children := map[int][]proc{}
+	var walk []proc
+	for _, p := range table {
+		children[p.parent] = append(children[p.parent], p)
+		if p.group == pgid {
+			walk = append(walk, p)
+		}
+	}
+	var left []event.ProcessRef
+	for len(walk) > 0 {
+		p := walk[0]
+		walk = walk[1:]
+		if p.group != pgid {
+			if ref, err := Identify(p.pid); err == nil {
+				left = append(left, ref)
+			}
+		}
+		for _, child := range children[p.pid] {
+			// One still in the group is in the walk already.
+			if child.group != pgid {
+				walk = append(walk, child)
+			}
+		}
+	}
+	return left
+}
+
+// sameProcess reports whether a process is still the one it was: its number could
+// have gone to something of the user's.
+func sameProcess(ref event.ProcessRef) bool {
+	start, err := processStart(ref.PGID)
+	return err == nil && start == ref.Start
+}
+
+func signalEach(refs []event.ProcessRef, sig syscall.Signal) {
+	for _, ref := range refs {
+		if sameProcess(ref) {
+			_ = signalProcess(ref.PGID, sig)
+		}
+	}
+}
+
+func anyAlive(refs []event.ProcessRef) bool {
+	return slices.ContainsFunc(refs, sameProcess)
 }
 
 func (p *process) ended() bool {

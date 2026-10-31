@@ -16,6 +16,7 @@ type node struct {
 	l       *live // nil if it is followed from its files
 	sub     sessionlog.Subscription
 	start   uint64 // the seq the entries begin at
+	forked  uint64 // entries up to here were copied from another session
 	started bool   // guarded by subscription.mu
 	last    atomic.Uint64
 }
@@ -49,8 +50,9 @@ type subscription struct {
 
 // add follows a session and whatever is below it, without delivering anything
 // yet. states receives each session's snapshot, parents first. A child that can't
-// be followed is left out: the parent's entries still say it exists.
-func (sub *subscription) add(id event.SessionID, from *uint64, states *[]SessionState) (*node, error) {
+// be followed is left out: the parent's entries still say it exists. late says the
+// client can't have seen any of this session, so nor can it have seen what's below.
+func (sub *subscription) add(id event.SessionID, from *uint64, states *[]SessionState, late bool) (*node, error) {
 	sub.mu.Lock()
 	seen := sub.claimed[id]
 	sub.claimed[id] = true
@@ -78,7 +80,7 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 	if err != nil {
 		return nil, err
 	}
-	n := &node{id: id, l: l, sub: stream, start: start}
+	n := &node{id: id, l: l, sub: stream, start: start, forked: view.forkedAt}
 	sub.mu.Lock()
 	sub.nodes[id] = n
 	sub.mu.Unlock()
@@ -95,7 +97,7 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 		*states = append(*states, view.state(meta, alive, epoch))
 	}
 	if sub.tree {
-		sub.addChildren(n, view, states)
+		sub.addChildren(n, view, states, late)
 	}
 	return n, nil
 }
@@ -141,9 +143,9 @@ func (sub *subscription) wrappedSession(meta event.SessionMeta, from *uint64) (*
 // announced before the parent's entries begin goes straight away, as the client
 // has seen or skipped the announcement. Any other waits for its announcement to
 // come through.
-func (sub *subscription) addChildren(parent *node, view *fold, states *[]SessionState) {
+func (sub *subscription) addChildren(parent *node, view *fold, states *[]SessionState, late bool) {
 	for _, child := range view.children {
-		n, err := sub.add(child.id, sub.childFrom(child.id), states)
+		n, err := sub.add(child.id, sub.childFrom(child.id, late), states, late)
 		if err != nil {
 			sub.s.logf("api: follow child %s of %s: %v", child.id, parent.id, err)
 			continue
@@ -154,11 +156,11 @@ func (sub *subscription) addChildren(parent *node, view *fold, states *[]Session
 	}
 }
 
-func (sub *subscription) childFrom(id event.SessionID) *uint64 {
+func (sub *subscription) childFrom(id event.SessionID, late bool) *uint64 {
 	if seq, ok := sub.cursors[id]; ok {
 		return &seq
 	}
-	if sub.fromGiven {
+	if sub.fromGiven || late {
 		zero := uint64(0)
 		return &zero
 	}
@@ -205,7 +207,7 @@ func (sub *subscription) forward(n *node) {
 			return
 		}
 		n.last.Store(e.Seq)
-		if child, ok := e.Item.Body.(event.ChildSession); ok && sub.tree {
+		if child, ok := e.Item.Body.(event.ChildSession); ok && sub.tree && e.Seq > n.forked {
 			// The entry is queued, so the child's can only go out after it.
 			sub.announce(child.SessionID)
 		}
@@ -249,14 +251,11 @@ func (sub *subscription) announce(id event.SessionID) {
 	}
 }
 
-// addLate follows a child announced after the snapshot, from its beginning unless
-// a cursor says otherwise, because the client can't have seen any of it.
+// addLate follows a child announced after the snapshot, and what's below it, from
+// the beginning unless a cursor says otherwise, because the client can't have seen
+// any of it.
 func (sub *subscription) addLate(id event.SessionID) (*node, error) {
-	from := uint64(0)
-	if seq, ok := sub.cursors[id]; ok {
-		from = seq
-	}
-	return sub.add(id, &from, nil)
+	return sub.add(id, sub.childFrom(id, true), nil, true)
 }
 
 // stop ends the subscription and lets go of its sessions. It runs once, and

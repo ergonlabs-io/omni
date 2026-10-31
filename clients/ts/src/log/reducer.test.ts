@@ -87,6 +87,12 @@ describe('deltas', () => {
     expect(s.provisional).toHaveLength(2)
   })
 
+  it('starts again when a retried call does', () => {
+    const attempt = (t: string, n: number) => ({ ...delta('m', t), attempt: n })
+    const s = applyDelta(applyDelta(applyDelta(open, attempt('Hel', 1)), attempt('lo', 1)), attempt('Hi', 2))
+    expect(s.provisional.map((p) => p.text)).toEqual(['Hi'])
+  })
+
   it('lets the entry replace the preview, and ignores a late delta', () => {
     let s = applyDelta(open, delta('m', 'Add'))
     s = applyEntry(s, entry(2, text('m', 'Adding a 422')))

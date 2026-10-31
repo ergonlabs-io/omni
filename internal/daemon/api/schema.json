@@ -565,6 +565,16 @@
     },
     "DeltaParams": {
       "properties": {
+        "attempt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "field": {
           "type": "string"
         },

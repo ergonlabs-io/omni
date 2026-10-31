@@ -21,6 +21,10 @@ func exitSignal(*os.ProcessState) string { return "" }
 
 func signalGroup(int, syscall.Signal) error { return errNoSessions }
 
+func signalProcess(int, syscall.Signal) error { return errNoSessions }
+
 func groupAlive(int) bool { return false }
 
 func processStart(int) (string, error) { return "", errNoSessions }
+
+func processTable() ([]proc, error) { return nil, errNoSessions }
