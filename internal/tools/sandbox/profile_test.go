@@ -496,7 +496,7 @@ func TestProbeCatchesASandboxThatRunsNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !exists(argv[0]) {
-				t.Skip("not on this machine")
+				unmet(t, "no %s here", argv[0])
 			}
 			s, err := build(Options{
 				Policy:   func() (Policy, error) { return Policy{}, nil },

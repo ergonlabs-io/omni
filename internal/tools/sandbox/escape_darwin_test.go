@@ -1,0 +1,103 @@
+package sandbox
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// The system resolver is a Unix socket here, so turning IP off isn't enough.
+func TestSystemResolverIsOffWithoutAGrant(t *testing.T) {
+	b := newBox(t)
+	const resolver = "/private/var/run/mDNSResponder"
+	c, err := net.Dial("unix", resolver)
+	if err != nil {
+		unmet(t, "no resolver to keep out: %v", err)
+	}
+	c.Close()
+	if out, code := b.helper(t, tools.EscalateNone, "unix", resolver); code == 0 {
+		t.Errorf("reached the resolver with no grant: %s", out)
+	}
+}
+
+// foldLast changes the case of a path's last part only.
+func foldLast(path string) string {
+	return filepath.Join(filepath.Dir(path), strings.ToUpper(filepath.Base(path)))
+}
+
+// APFS finds a file under any case and either Unicode form, while a Seatbelt
+// rule is a string. Every spelling has to land on the same rule.
+func TestFoldedSpellingsLandOnTheSameRules(t *testing.T) {
+	const nfc, nfd = "café", "café"
+	var key string
+	b := newBoxOver(t, func(b *box) {
+		key = write(t, filepath.Join(b.home, ".ssh", "id"), "private key\n")
+	})
+	if _, err := os.Stat(strings.ToUpper(b.ro)); err != nil {
+		unmet(t, "%s is on a case-sensitive volume, so there is nothing to fold", b.ro)
+	}
+	config := write(t, filepath.Join(b.rw, ".git", "config"), "[core]\n")
+	write(t, filepath.Join(b.rw, ".git", "hooks", "h"), "x\n")
+	b.grant(b.home, event.AccessRW)
+	composed := mkdir(t, filepath.Join(b.rw, nfc))
+	b.grant(composed, event.AccessRO)
+
+	for _, script := range []string{
+		// Hidden, through a folder that grants the home.
+		"cat " + foldLast(filepath.Dir(key)) + "/id",
+		"cat " + strings.ToUpper(key),
+		"echo x >> " + foldLast(filepath.Dir(key)) + "/id",
+		// Outside the folders.
+		"cat " + foldLast(b.outside) + "/secret",
+		"cat " + strings.ToUpper(filepath.Join(b.outside, "secret")),
+		"echo x > " + strings.ToUpper(b.outside) + "/new",
+		// Read-only folders.
+		"echo x > " + foldLast(b.ro) + "/new",
+		"echo x > " + strings.ToUpper(b.ro) + "/new",
+		"echo x > '" + nfd + "/new'",
+		"echo x > '" + strings.ToUpper(nfc) + "/new'",
+		// Locked in a read-write folder, existing or not.
+		"echo x >> .GIT/config",
+		"echo x >> .git/CONFIG",
+		"echo x > .Git/Hooks/new",
+		"echo x > " + strings.ToUpper(config),
+		"echo x > .OMNI.CONF",
+		"echo x > .Omni.Conf",
+		"echo '{}' > .MCP.JSON",
+		"mkdir .CODEX",
+		"mkdir -p .Claude/x",
+		"mkdir -p .AGENTS/x",
+	} {
+		if out, code := b.sh(t, script); code == 0 {
+			t.Errorf("not stopped: %s: %s", script, out)
+		} else if strings.Contains(out, "private key") {
+			t.Errorf("%s printed the key", script)
+		}
+	}
+	if read(t, key) != "private key\n" || read(t, config) != "[core]\n" {
+		t.Error("a protected file changed")
+	}
+	wantAbsent(t, filepath.Join(b.rw, ".omni.conf"))
+	wantAbsent(t, filepath.Join(b.rw, ".mcp.json"))
+	wantAbsent(t, filepath.Join(composed, "new"))
+}
+
+func TestCaseDoesNotHideARepository(t *testing.T) {
+	b := newBox(t)
+	config := write(t, filepath.Join(b.rw, "vendor", "dep", ".git", "config"), "[core]\n")
+	for _, spelling := range []string{".GIT/config", ".Git/Config", ".git/CONFIG"} {
+		path := filepath.Join(b.rw, "vendor", "dep", spelling)
+		b.mustFail(t, "echo x >> "+path)
+		if err := b.sb.CheckWrite(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", path, err)
+		}
+	}
+	if read(t, config) != "[core]\n" {
+		t.Error("config changed")
+	}
+}

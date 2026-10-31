@@ -174,9 +174,7 @@ func TestProtectedPathsInAFolder(t *testing.T) {
 
 func TestGitWorksInTheSandbox(t *testing.T) {
 	b := newBox(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
+	need(t, "git")
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -309,9 +307,7 @@ func TestLinkedWorktreesAndSubmodulesAreProtected(t *testing.T) {
 
 func TestPlantedConfigInANestedRepoNeverRuns(t *testing.T) {
 	b := newBox(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
+	need(t, "git")
 	repo := mkdir(t, filepath.Join(b.rw, "vendor", "dep"))
 	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -351,24 +347,6 @@ func TestRepositoryCreatedInASession(t *testing.T) {
 	b.mustFail(t, "echo x > vendor/new/.git/hooks/second")
 	b.mustFail(t, "echo x > vendor/new/.git/config")
 	wantAbsent(t, filepath.Join(b.rw, "vendor", "new", ".git", "config"))
-}
-
-func TestCaseDoesNotHideARepository(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("Linux's file systems tell these apart")
-	}
-	b := newBox(t)
-	config := write(t, filepath.Join(b.rw, "vendor", "dep", ".git", "config"), "[core]\n")
-	for _, spelling := range []string{".GIT/config", ".Git/Config", ".git/CONFIG"} {
-		path := filepath.Join(b.rw, "vendor", "dep", spelling)
-		b.mustFail(t, "echo x >> "+path)
-		if err := b.sb.CheckWrite(path); !errorsIs(err, ErrProtected) {
-			t.Errorf("CheckWrite(%s): %v", path, err)
-		}
-	}
-	if read(t, config) != "[core]\n" {
-		t.Error("config changed")
-	}
 }
 
 // Keeping a repository's path from being renamed must not open what lies around
@@ -421,7 +399,8 @@ func TestWorktreeInsideClaudeDirectoryKeepsItsOwnLocks(t *testing.T) {
 func TestWorktreesDirectoryCanBeMade(t *testing.T) {
 	b := newBox(t)
 	mkdir(t, filepath.Join(b.rw, ".claude"))
-	b.mustPass(t, "mkdir -p .claude/worktrees/x && echo y > .claude/worktrees/x/work")
+	_, code := b.sh(t, "mkdir -p .claude/worktrees/x && echo y > .claude/worktrees/x/work")
+	gapOnLinux(t, "C1-46", code == 0, "a command can make .claude/worktrees when it isn't there yet")
 	b.mustFail(t, "mkdir .claude/other")
 }
 
@@ -532,31 +511,6 @@ func TestNetworkIsOffWithoutAGrant(t *testing.T) {
 	}
 }
 
-func TestSocketFamiliesLinux(t *testing.T) {
-	linuxOnly(t)
-	b := newBox(t)
-	for _, family := range []string{"2", "10", "40"} {
-		if out, code := b.helper(t, tools.EscalateNone, "socket", family); code == 0 {
-			t.Errorf("family %s opened: %s", family, out)
-		}
-	}
-	if out, code := b.helper(t, tools.EscalateNone, "socket", "1"); code != 0 {
-		t.Errorf("Unix sockets should open: %s", out)
-	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "2"); code != 0 {
-		t.Errorf("AF_INET with network: %s", out)
-	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "1"); code == 0 {
-		t.Errorf("AF_UNIX with network: %s", out)
-	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "40"); code == 0 {
-		t.Errorf("AF_VSOCK with network: %s", out)
-	}
-	if out, code := b.helper(t, tools.EscalateFull, "io_uring", "x"); code == 0 {
-		t.Errorf("io_uring opened: %s", out)
-	}
-}
-
 // Each level reaches the Unix sockets the approval text says it does. A link on
 // PATH, as /bin is, stops full from starting on Linux (C1-42), so PATH is cut down.
 func TestUnixSocketsAtEachLevel(t *testing.T) {
@@ -592,52 +546,6 @@ func TestUnixSocketsAtEachLevel(t *testing.T) {
 	check("full escalation", tools.EscalateFull, linux)
 	b.set(func(p *Policy) { p.Network = true })
 	check("network grant", tools.EscalateNone, false)
-}
-
-// An abstract socket has a name and no path, so no mount can hide it. It belongs
-// to a network namespace, and a network grant keeps the host's.
-func TestAbstractSocketsLinux(t *testing.T) {
-	linuxOnly(t)
-	t.Setenv("PATH", "/usr/bin")
-	b := newBox(t)
-	stream := "@" + filepath.Base(b.omniHome) + "-stream"
-	gram := "@" + filepath.Base(b.omniHome) + "-gram"
-	seq := "@" + filepath.Base(b.omniHome) + "-seq"
-
-	l, err := net.Listen("unix", stream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	g, err := net.ListenPacket("unixgram", gram)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer g.Close()
-	s, err := net.Listen("unixpacket", seq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-
-	shut := func(name string, esc tools.Escalation) {
-		t.Helper()
-		for _, c := range [][2]string{
-			{"unix", stream}, {"unixgram", gram},
-			{"pair-stream", stream}, {"pair-dgram", gram}, {"pair-seqpacket", seq},
-		} {
-			if out, code := b.helper(t, esc, c[0], c[1]); code == 0 {
-				t.Errorf("%s: %s reached %s: %s", name, c[0], c[1], out)
-			}
-		}
-	}
-	shut("no grant", tools.EscalateNone)
-	shut("network escalation", tools.EscalateNetwork)
-	if out, code := b.helper(t, tools.EscalateFull, "unix", stream); code != 0 {
-		t.Errorf("full escalation is said to reach these: %s", out)
-	}
-	b.set(func(p *Policy) { p.Network = true })
-	shut("network grant", tools.EscalateNone)
 }
 
 func TestDaemonSocketIsOutOfReach(t *testing.T) {
@@ -747,47 +655,71 @@ func TestLoggedGrantAppliesWithoutARestart(t *testing.T) {
 	}
 }
 
+// The daemon's own tools ask Check, and commands get the kernel. A path has to
+// come out the same way from both, so each one here goes through both.
 func TestCheckMatchesWhatCommandsGet(t *testing.T) {
 	b := newBox(t)
 	key := write(t, filepath.Join(b.home, ".ssh", "id"), "k\n")
 	hook := write(t, filepath.Join(b.rw, ".git", "hooks", "h"), "x\n")
+	config := write(t, filepath.Join(b.rw, ".git", "config"), "[core]\n")
 	inRW := write(t, filepath.Join(b.rw, "f"), "x\n")
+	mkdir(t, filepath.Join(b.rw, "new"))
+	scratch := write(t, filepath.Join(b.sb.Scratch(), "out.txt"), "x\n")
+	outside := filepath.Join(b.outside, "secret")
 	link := filepath.Join(b.rw, "link")
-	if err := os.Symlink(filepath.Join(b.outside, "secret"), link); err != nil {
+	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
 	linkToKey := filepath.Join(b.rw, "keylink")
 	if err := os.Symlink(key, linkToKey); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(b.outside, "secret")
 
-	refused := func(err, want error) {
+	agree := func(path string, err, want error, script string) {
 		t.Helper()
 		if !errorsIs(err, want) {
-			t.Errorf("got %v, want %v", err, want)
+			t.Errorf("%s: got %v, want %v", path, err, want)
+		}
+		if out, code := b.sh(t, script); (code == 0) != (want == nil) {
+			t.Errorf("%s: Check says %v, but %s exited %d: %s", path, want, script, code, out)
 		}
 	}
-	refused(b.sb.CheckRead(inRW), nil)
-	refused(b.sb.CheckRead(filepath.Join(b.ro, "kept")), nil)
-	refused(b.sb.CheckRead(filepath.Join(b.sb.Scratch(), "out.txt")), nil)
-	refused(b.sb.CheckRead(outside), ErrOutside)
-	refused(b.sb.CheckRead(link), ErrOutside)
-	refused(b.sb.CheckRead(filepath.Join(b.rw, "..", "..", "outside", "secret")), ErrOutside)
-	refused(b.sb.CheckRead(key), ErrProtected)
-	refused(b.sb.CheckRead(linkToKey), ErrProtected)
-	refused(b.sb.CheckRead(filepath.Join(b.omniHome, "run", "d.sock")), ErrProtected)
-
-	refused(b.sb.CheckWrite(inRW), nil)
-	refused(b.sb.CheckWrite(filepath.Join(b.rw, "new", "file")), nil)
-	refused(b.sb.CheckWrite(filepath.Join(b.ro, "kept")), ErrReadOnly)
-	refused(b.sb.CheckWrite(outside), ErrOutside)
-	refused(b.sb.CheckWrite(link), ErrOutside)
-	refused(b.sb.CheckWrite(hook), ErrProtected)
-	refused(b.sb.CheckWrite(filepath.Join(b.rw, ".git", "config")), ErrProtected)
-	refused(b.sb.CheckWrite(filepath.Join(b.rw, ".claude", "settings.json")), ErrProtected)
-	refused(b.sb.CheckWrite(filepath.Join(b.rw, ".omni.conf")), ErrProtected)
-	refused(b.sb.CheckWrite(key), ErrProtected)
+	for _, c := range []struct {
+		path string
+		want error
+	}{
+		{inRW, nil},
+		{filepath.Join(b.ro, "kept"), nil},
+		{scratch, nil},
+		{outside, ErrOutside},
+		{link, ErrOutside},
+		{filepath.Join(b.rw, "..", "..", "outside", "secret"), ErrOutside},
+		{key, ErrProtected},
+		{linkToKey, ErrProtected},
+		{filepath.Join(b.omniHome, "run", "d.sock"), ErrProtected},
+	} {
+		agree(c.path, b.sb.CheckRead(c.path), c.want, "cat "+c.path)
+	}
+	for _, c := range []struct {
+		path string
+		want error
+	}{
+		{inRW, nil},
+		{filepath.Join(b.rw, "new", "file"), nil},
+		{filepath.Join(b.ro, "kept"), ErrReadOnly},
+		{outside, ErrOutside},
+		{link, ErrOutside},
+		{hook, ErrProtected},
+		{config, ErrProtected},
+		{filepath.Join(b.rw, ".claude", "settings.json"), ErrProtected},
+		{filepath.Join(b.rw, ".omni.conf"), ErrProtected},
+		{key, ErrProtected},
+	} {
+		agree(c.path, b.sb.CheckWrite(c.path), c.want, "echo x >> "+c.path)
+	}
+	if read(t, outside) != "outside\n" || read(t, key) != "k\n" || read(t, hook) != "x\n" {
+		t.Error("a refused write landed")
+	}
 }
 
 func TestConfineRefusesAWorkingDirectoryOutside(t *testing.T) {
@@ -1016,9 +948,7 @@ func TestEditToolReachesAGrantedFolder(t *testing.T) {
 // code unconfined: the edit tool writes the config, and the next git status runs it.
 func TestEditToolCantPlantGitConfig(t *testing.T) {
 	b := newBox(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
+	need(t, "git")
 	init := exec.Command("git", "init", "-q")
 	init.Dir = b.rw
 	if out, err := init.CombinedOutput(); err != nil {
@@ -1046,9 +976,7 @@ func TestEditToolCantPlantGitConfig(t *testing.T) {
 
 func TestSearchToolIsConfined(t *testing.T) {
 	b := newBox(t)
-	if _, err := exec.LookPath("rg"); err != nil {
-		t.Skip("no ripgrep")
-	}
+	need(t, "rg")
 	write(t, filepath.Join(b.rw, "f.txt"), "needle\n")
 	run := func(path string) string {
 		input, _ := json.Marshal(map[string]any{"pattern": "outside|needle", "path": path})

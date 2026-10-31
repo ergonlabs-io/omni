@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -11,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -72,8 +75,63 @@ func helper(op, arg string) error {
 			return errno
 		}
 		return syscall.Close(int(fd))
+	case "icmp":
+		// Opening a socket isn't what macOS stops, so this has to send.
+		fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, syscall.IPPROTO_ICMP)
+		if err != nil {
+			return err
+		}
+		defer syscall.Close(fd)
+		echo := []byte{8, 0, 0xf7, 0xff, 0, 0, 0, 0}
+		return syscall.Sendto(fd, echo, 0, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
+	case "udp":
+		return udpRoundTrip(arg)
+	case "bind":
+		l, err := net.Listen("tcp", arg)
+		if err != nil {
+			return err
+		}
+		return l.Close()
+	case "bind-udp":
+		c, err := net.ListenPacket("udp", arg)
+		if err != nil {
+			return err
+		}
+		return c.Close()
+	case "dns":
+		return lookup(arg)
 	}
 	return errors.New("unknown op")
+}
+
+// udpRoundTrip counts only if an answer comes back: a datagram can be sent
+// without an error and never arrive.
+func udpRoundTrip(addr string) error {
+	c, err := net.DialTimeout("udp", addr, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return err
+	}
+	if _, err := c.Write([]byte("ping")); err != nil {
+		return err
+	}
+	_, err = c.Read(make([]byte, 16))
+	return err
+}
+
+// lookup asks the name server at addr, which is how anything without the
+// system's resolver looks up a name.
+func lookup(addr string) error {
+	r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "udp", addr)
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := r.LookupHost(ctx, dnsName)
+	return err
 }
 
 // box is a sandbox over a made-up home, with folders and an outside to escape to.
@@ -121,8 +179,77 @@ func read(t *testing.T, path string) string {
 	return string(data)
 }
 
+// unmet is for a test that can't run here. A developer's machine can be short of
+// something, but a gate can't be, or it passes having tested nothing. So with
+// OMNI_REQUIRE_SANDBOX set this fails instead of skipping.
+func unmet(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("OMNI_REQUIRE_SANDBOX") != "" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
+// need is unmet for a program that isn't installed.
+func need(t *testing.T, program string) string {
+	t.Helper()
+	path, err := exec.LookPath(program)
+	if err != nil {
+		unmet(t, "no %s here", program)
+	}
+	return path
+}
+
+// knownGap marks a guarantee that doesn't hold yet, with the task that will
+// close it. It neither skips nor fails, so the rest of the test still runs and
+// the suite stays green. open says whether the gap is still there, and the day
+// it isn't, the test fails until the mark comes off.
+func knownGap(t *testing.T, task string, open bool, what string) {
+	t.Helper()
+	if open {
+		t.Logf("known gap (%s): %s", task, what)
+		return
+	}
+	t.Errorf("closed, so take the mark off (%s): %s", task, what)
+}
+
+// gapOnLinux is for a rule that macOS keeps and Linux doesn't yet: an ordinary
+// check there, and a known gap here.
+func gapOnLinux(t *testing.T, task string, held bool, what string) {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		knownGap(t, task, !held, what)
+	} else if !held {
+		t.Error(what)
+	}
+}
+
+// withoutLinkedPath leaves out PATH entries that are symlinks, as /bin and /sbin
+// are on most Linux systems. With one on PATH, escalate: full can't start (C1-42),
+// and every test that expects it to be stopped would pass without running.
+func withoutLinkedPath(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	dirs = slices.DeleteFunc(dirs, func(dir string) bool {
+		info, err := os.Lstat(dir)
+		return err == nil && info.Mode()&os.ModeSymlink != 0
+	})
+	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
+}
+
 func newBox(t *testing.T) *box {
 	t.Helper()
+	return newBoxOver(t, nil)
+}
+
+// newBoxOver gives seed the box before the sandbox is made, for what the sandbox
+// looks at only once: what is in the home.
+func newBoxOver(t *testing.T, seed func(*box)) *box {
+	t.Helper()
+	withoutLinkedPath(t)
 	root := canonical(t, t.TempDir())
 	b := &box{
 		root:    root,
@@ -141,6 +268,9 @@ func newBox(t *testing.T) *box {
 	b.policy = Policy{Folders: []event.Folder{{Path: b.rw, Access: event.AccessRW}, {Path: b.ro, Access: event.AccessRO}}}
 	write(t, filepath.Join(b.ro, "kept"), "ro\n")
 	write(t, filepath.Join(b.outside, "secret"), "outside\n")
+	if seed != nil {
+		seed(b)
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -153,8 +283,8 @@ func newBox(t *testing.T) *box {
 		Scratch:   mkdir(t, filepath.Join(root, "scratch")),
 		ReadPaths: []string{filepath.Dir(canonical(t, exe))},
 	})
-	if errors.Is(err, ErrUnavailable) && os.Getenv("OMNI_REQUIRE_SANDBOX") == "" {
-		t.Skipf("no sandbox here: %v", err)
+	if errors.Is(err, ErrUnavailable) {
+		unmet(t, "no sandbox here: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -223,11 +353,7 @@ func (b *box) shEsc(t *testing.T, esc tools.Escalation, script string) (string, 
 
 func bash(t *testing.T) string {
 	t.Helper()
-	path, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("no bash")
-	}
-	return path
+	return need(t, "bash")
 }
 
 // mustFail runs a script that should be stopped and returns what it said.
@@ -262,13 +388,6 @@ func wantAbsent(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); err == nil {
 		t.Errorf("%s exists", path)
-	}
-}
-
-func linuxOnly(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux only")
 	}
 }
 

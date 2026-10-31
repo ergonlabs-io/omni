@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all build test vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
+.PHONY: all build test test-sandbox test-sandbox-linux vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
 
 all: check build
 
@@ -48,6 +48,36 @@ fmt-check:
 
 # Full pre-commit gate.
 check: fmt-check vet test
+
+# A Mac always has a sandbox to test, unless this is running inside another one.
+# Either way that should stop the gate rather than quietly skip the escape tests.
+ifeq ($(shell uname -s),Darwin)
+check: test-sandbox
+endif
+
+# The escape tests alone, on this machine. A skip fails, and so does finding no
+# tests at all: the suite proves nothing unless it ran. The variable stays on this
+# one package because the config package reads OMNI_* as settings.
+test-sandbox:
+	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	OMNI_REQUIRE_SANDBOX=1 go test -v -count=1 ./internal/tools/sandbox >"$$log" 2>&1; code=$$?; \
+	grep -vE '^ *(=== [A-Z]+|--- PASS: |PASS$$)' "$$log"; \
+	ran=$$(grep -cE '^ *--- (PASS|FAIL|SKIP): ' "$$log"); \
+	skipped=$$(grep -cE '^ *--- SKIP: ' "$$log"); \
+	echo "sandbox tests: $$ran ran, $$skipped skipped"; \
+	[ "$$code" = 0 ] && [ "$$ran" -gt 0 ] && [ "$$skipped" = 0 ]
+
+# The same on Linux with real bubblewrap, from any machine with Docker. The
+# container is thrown away, runs as an ordinary user, and gets a read-only copy
+# of the source and the module cache, no network and no credentials. bwrap needs
+# the three --security-opt flags to make its namespaces inside a container.
+test-sandbox-linux:
+	docker build -q -t omni-sandbox-test - < internal/tools/sandbox/testdata/linux.Dockerfile
+	docker run --rm --network none --cap-drop ALL \
+		--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+		-v "$$PWD":/src:ro -v "$$(go env GOMODCACHE)":/go/pkg/mod:ro -w /src \
+		-e GOFLAGS=-buildvcs=false -e GOPROXY=off -e GOTOOLCHAIN=local \
+		omni-sandbox-test make test-sandbox
 
 # Doc 09 §3: `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
 # omni must never print a banner. Guard it in the build, not just in review.

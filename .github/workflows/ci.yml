@@ -32,7 +32,28 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Ubuntu blocks unprivileged user namespaces by default, and bubblewrap
+      # is made of them.
+      - name: Install what the sandbox tests need (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install what the sandbox tests need (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ripgrep
+
       - run: make check
+      # A missing sandbox fails the job. Without the variable the escape tests
+      # skip, and the job passes having tested nothing. make check does this
+      # itself on macOS. It stays on this step because the config package reads
+      # OMNI_* as settings.
+      - run: make test-sandbox
+        if: runner.os == 'Linux'
+        env:
+          OMNI_REQUIRE_SANDBOX: "1"
       - run: make test-race
       - run: make smoke
 
