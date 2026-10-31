@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -88,7 +89,7 @@ func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, st
 				return p, false, err
 			},
 			Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
-			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Millisecond},
+			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),
@@ -119,6 +120,15 @@ func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, st
 	return &server{srv: srv, client: client, stop: stop}
 }
 
+// stalledReply is a response that goes quiet partway through, so its turn stays
+// open until something hangs up.
+func stalledReply() replaybackend.Exchange {
+	x := anthropicReply("x", "")
+	x.Response, _, _ = bytes.Cut(x.Response, []byte("event: content_block_stop"))
+	x.Stall = true
+	return x
+}
+
 func tempHome(t *testing.T) string {
 	t.Helper()
 	// A socket's path is short, and t.TempDir's isn't.
@@ -138,9 +148,7 @@ func anthropicOnly(_ event.SessionMeta, url string) (provider.Provider, error) {
 // nobody asking.
 func TestRestartResumesTheTurnACleanStopLeft(t *testing.T) {
 	home := tempHome(t)
-	stalled := anthropicReply("x", "")
-	stalled.Stall = true
-	backend := replaybackend.Script(stalled, anthropicReply("resumed", ""))
+	backend := replaybackend.Script(stalledReply(), anthropicReply("resumed", ""))
 	upstream := httptest.NewServer(backend)
 	t.Cleanup(upstream.Close)
 
@@ -161,12 +169,18 @@ func TestRestartResumesTheTurnACleanStopLeft(t *testing.T) {
 	if hasNotice(t, store, created.ID, loop.NoticeTurnInterrupted) {
 		t.Fatal("a stopping daemon interrupted the turn")
 	}
+	if hasNotice(t, store, created.ID, loop.NoticeTurnCompleted) {
+		t.Fatal("the turn finished before the stop, so nothing here is resumed")
+	}
 	startServer(t, home, upstream.URL, anthropicOnly)
 	for !hasNotice(t, store, created.ID, loop.NoticeTurnCompleted) {
 		if time.Now().After(deadline) {
 			t.Fatalf("not resumed; %d model requests", len(backend.Requests()))
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if got := len(backend.Requests()); got != 2 {
+		t.Fatalf("%d model requests", got)
 	}
 }
 
