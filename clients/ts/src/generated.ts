@@ -152,8 +152,13 @@ name: string
 version?: (string | null)
 }
 export interface Compaction {
+keep?: (number[] | null)
+model?: (string | null)
+prefixEpoch?: (number | null)
 summarises: SeqRange
 summary: string
+tokensAfter?: (number | null)
+tokensBefore?: (number | null)
 }
 export interface SeqRange {
 from: number

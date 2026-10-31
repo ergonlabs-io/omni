@@ -429,9 +429,22 @@ type Cost struct {
 
 // Compaction replaces a span of the log in the model's context. The originals
 // stay in the log.
+//
+// A compaction covers the log from its start up to Summarises.To, and whatever
+// comes after that stays as it was. The latest one wins, as its summary was
+// written from the one before. PrefixEpoch counts them: everything before the end
+// of the frozen prefix is the same in every epoch, and the rest of the request is
+// new. Keep lists the entries inside the span that the model still gets word for
+// word, and it is here rather than worked out again so that a later build can't
+// change what an old compaction sends.
 type Compaction struct {
-	Summarises SeqRange `json:"summarises"`
-	Summary    string   `json:"summary"`
+	Summarises   SeqRange `json:"summarises"`
+	Summary      string   `json:"summary"`
+	PrefixEpoch  int      `json:"prefixEpoch,omitempty"`
+	Keep         []uint64 `json:"keep,omitempty"`
+	Model        string   `json:"model,omitempty"`        // who wrote the summary
+	TokensBefore int64    `json:"tokensBefore,omitempty"` // the context it replaced
+	TokensAfter  int64    `json:"tokensAfter,omitempty"`  // an estimate, from bytes
 }
 
 // SeqRange is an inclusive span of log entries.

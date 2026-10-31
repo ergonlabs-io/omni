@@ -15,6 +15,9 @@ type state struct {
 	final   map[event.ItemID]event.Item
 	calls   map[event.ToolCallID]event.ToolCall
 	prefix  *event.ContextPrefix
+	// compaction is the latest one that can be used, and keep is its Keep.
+	compaction *event.Compaction
+	keep       map[uint64]bool
 }
 
 func scan(entries []event.Entry) *state {
@@ -30,28 +33,90 @@ func scan(entries []event.Entry) *state {
 			s.prefix = &body
 		case event.ToolCall:
 			s.calls[body.ToolCallID] = body
+		case event.Compaction:
+			// A summary of what hasn't happened yet can only be damage.
+			if body.Summary != "" && body.Summarises.To < e.Seq {
+				s.compaction = &body
+				s.keep = make(map[uint64]bool, len(body.Keep))
+				for _, seq := range body.Keep {
+					s.keep[seq] = true
+				}
+			}
 		}
 	}
 	return s
 }
 
+// hidden reports whether a compaction has replaced an entry. Only what stands by
+// itself can be kept: half a conversation can't be sent.
+func (s *state) hidden(r rules, e event.Entry) bool {
+	if r.closing == "" || s.compaction == nil || e.Seq > s.compaction.Summarises.To {
+		return false
+	}
+	switch e.Item.Body.(type) {
+	case event.UserMessage, event.FolderGrant, event.Todo:
+		return !s.keep[e.Seq]
+	}
+	return true
+}
+
+// summary is the turns that stand for what a compaction replaced. They are the
+// same whatever comes after them, and end on input, so that a compaction leaves a
+// request that can be sent and a cache that lasts.
+func (s *state) summary(f dialect, r rules) []turn {
+	return []turn{
+		f.user([]string{fmt.Sprintf(r.opener, s.compaction.Summarises.To)}),
+		f.summary(s.compaction.Summary),
+		f.user([]string{r.closing}),
+	}
+}
+
+// count notes the calls of a response the model won't see. They still take up their
+// names in the log, and have their results. The wire is another matter: those IDs
+// aren't sent, so nothing later has to avoid them.
+func (s *state) count(f dialect, output event.ModelOutput, logged *callNames, paired map[event.ToolCallID]bool) {
+	items, _, err := clean(output.Items)
+	if err != nil {
+		return // it isn't being sent, so it can't do any harm
+	}
+	calls, _, err := f.calls(items)
+	if err != nil {
+		return
+	}
+	for _, c := range calls {
+		paired[logged.take(c.id)] = true
+	}
+}
+
 // tail renders everything after the frozen prefix. It is a list of turns in
 // log order, except that a response's tool results always follow it directly,
 // however late they were logged. So a message that arrived while tools ran
-// sorts after the whole batch.
+// sorts after the whole batch. A compaction takes out what it replaced and puts its
+// summary where the replaced span ends, so what came later stays where it was.
 func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 	var turns []turn
 	var repairs []Repair
 	seen := make(map[event.ItemID]bool, len(s.final))
 	paired := map[event.ToolCallID]bool{}
 	logged, wired := newCallNames(logCallID), newCallNames(wireCallID)
+	summarised := s.compaction == nil || r.closing == ""
 
 	for _, e := range s.entries {
+		if !summarised && e.Seq > s.compaction.Summarises.To {
+			summarised = true
+			turns = append(turns, s.summary(f, r)...)
+		}
 		id := e.Item.ID
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
+		if s.hidden(r, e) {
+			if body, ok := s.final[id].Body.(event.ModelOutput); ok {
+				s.count(f, body, logged, paired)
+			}
+			continue
+		}
 
 		switch body := s.final[id].Body.(type) {
 		case event.UserMessage:
@@ -69,6 +134,12 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 
 		case event.FolderGrant:
 			turns = append(turns, f.user([]string{grantText(body)}))
+
+		case event.Todo:
+			// The list is otherwise only in the todo calls, which went with the rest.
+			if r.closing != "" && s.keep[e.Seq] {
+				turns = append(turns, f.user([]string{todoText(r, body)}))
+			}
 
 		case event.ModelOutput:
 			if body.Family != f.family() {
@@ -113,9 +184,12 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			turns = append(turns, f.results(results))
 		}
 	}
+	if !summarised {
+		turns = append(turns, s.summary(f, r)...)
+	}
 
 	for _, e := range s.entries {
-		if call, ok := e.Item.Body.(event.ToolCall); ok && !paired[call.ToolCallID] {
+		if call, ok := e.Item.Body.(event.ToolCall); ok && !paired[call.ToolCallID] && !s.hidden(r, e) {
 			paired[call.ToolCallID] = true // one repair per call, however many updates it had
 			repairs = append(repairs, Repair{Kind: RepairOrphanOutput, ItemID: e.Item.ID, ToolCallID: call.ToolCallID})
 		}
@@ -265,6 +339,14 @@ func (r rules) ended(status event.ToolStatus, output, empty string) string {
 	default:
 		return head + "\n" + output
 	}
+}
+
+func todoText(r rules, t event.Todo) string {
+	text := r.todo
+	for _, step := range t.Steps {
+		text += fmt.Sprintf("\n[%s] %s", step.Status, step.Text)
+	}
+	return text
 }
 
 func grantText(g event.FolderGrant) string {

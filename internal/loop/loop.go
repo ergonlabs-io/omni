@@ -53,6 +53,10 @@ const (
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
+
+	NoticeCompactionFailed  = "compaction_failed"       // this try came to nothing, and the session goes on
+	NoticeCompactionStopped = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
+	NoticeNoOriginals       = "compaction_no_originals" // the model can't be given what was compacted
 )
 
 // Limits are a session's bounds. A zero field takes its default.
@@ -65,6 +69,10 @@ type Limits struct {
 	RetryBudget time.Duration // all the waiting one model call may do
 	Grace       time.Duration // how long an interrupted tool has to stop
 	IdleTimeout time.Duration // how long a session with nothing to do stays open
+	// ContextWindow is how many tokens of context the model takes. Nothing says so
+	// per model yet, and too low only compacts early.
+	ContextWindow int64
+	CacheTTL      time.Duration // how long a provider's cache lasts unused
 
 	// MaxResponseBytes bounds all a response's stream events together, as encoded.
 	MaxResponseBytes int
@@ -96,6 +104,10 @@ func (l Limits) withDefaults() Limits {
 	// tool that has run out of this has been given all of that.
 	set(&l.Grace, 7*time.Second)
 	set(&l.IdleTimeout, 10*time.Minute)
+	set(&l.CacheTTL, 5*time.Minute)
+	if l.ContextWindow == 0 {
+		l.ContextWindow = 200000
+	}
 	return l
 }
 

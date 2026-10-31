@@ -93,6 +93,7 @@ type Backend struct {
 	script   []*entry // see Script
 	scripted bool
 	requests [][]byte
+	respond  func(body []byte) Exchange // see Respond
 }
 
 type entry struct {
@@ -134,6 +135,16 @@ func Script(exchanges ...Exchange) *Backend {
 	for _, ex := range exchanges {
 		b.script = append(b.script, &entry{Exchange: ex})
 	}
+	return b
+}
+
+// Respond returns a Backend that works out each response from the request, and
+// keeps what was asked for [Backend.Requests]. It is for a test long enough that
+// which request comes when is what's being tested, so no script could be written
+// down ahead of time. respond may be called concurrently.
+func Respond(respond func(body []byte) Exchange) *Backend {
+	b := New()
+	b.respond = respond
 	return b
 }
 
@@ -304,6 +315,10 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (b *Backend) take(key string, body []byte) *entry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.respond != nil {
+		b.requests = append(b.requests, body)
+		return &entry{Exchange: b.respond(body)}
+	}
 	if b.scripted {
 		b.requests = append(b.requests, body)
 		if len(b.script) == 0 {

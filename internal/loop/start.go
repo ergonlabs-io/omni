@@ -87,6 +87,7 @@ func (s *Session) maxTokens() int {
 const (
 	environmentItem  = "context:environment:"
 	instructionsItem = "context:instructions:"
+	originalsItem    = "context:originals:"
 )
 
 // refresh logs what has changed about the world the model is working in. All of

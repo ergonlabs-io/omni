@@ -127,15 +127,16 @@ func stepsTaken(entries []event.Entry, turn event.TurnID) int {
 // ending is how a turn finished.
 type ending struct {
 	level, code, text string
+	overflow          bool // the request was too big for the model
 }
 
 var (
-	completed   = ending{"info", NoticeTurnCompleted, "turn completed"}
-	interrupted = ending{"info", NoticeTurnInterrupted, "turn interrupted"}
+	completed   = ending{level: "info", code: NoticeTurnCompleted, text: "turn completed"}
+	interrupted = ending{level: "info", code: NoticeTurnInterrupted, text: "turn interrupted"}
 )
 
 func failedTurn(format string, args ...any) ending {
-	return ending{"error", NoticeTurnFailed, fmt.Sprintf(format, args...)}
+	return ending{level: "error", code: NoticeTurnFailed, text: fmt.Sprintf(format, args...)}
 }
 
 // steps runs model calls and their tools, numbered from first, until the model has
@@ -144,12 +145,21 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 	if err := s.refresh(s.logCtx, turn); err != nil {
 		return failedTurn("%v", err)
 	}
+	if err := s.pointToOriginals(s.logCtx, turn); err != nil {
+		return failedTurn("%v", err)
+	}
 	for n := first; ; n++ {
 		if ctx.Err() != nil {
 			return interrupted
 		}
 		if n > s.lim.MaxSteps {
 			return failedTurn("stopped after %d model calls in one turn", s.lim.MaxSteps)
+		}
+		// Before the slot, so that a failure here costs nothing: the step goes ahead
+		// as if nothing had been tried, and a turn only ends by reaching a model.
+		s.compact(ctx, turn, false)
+		if ctx.Err() != nil {
+			return interrupted
 		}
 		end, more := s.step(ctx, turn, n)
 		if !more {
@@ -183,6 +193,13 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 
 	res, end, ok := s.call(ctx, turn, n, req)
 	if !ok {
+		// Send it again if that made room. This step's slot stays empty.
+		if end.overflow && s.compact(ctx, turn, true) {
+			return ending{}, true
+		}
+		if end.overflow && ctx.Err() != nil {
+			return interrupted, false
+		}
 		return end, false
 	}
 	done := res.done
@@ -316,7 +333,9 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 				// amount of asking again changes that.
 				return nil, completed, false
 			}
-			return nil, failedTurn("model call failed: %v", err), false
+			end := failedTurn("model call failed: %v", err)
+			end.overflow = failure != nil && failure.Kind == provider.KindContextOverflow
+			return nil, end, false
 		}
 		text := fmt.Sprintf("model call failed, trying again in %s: %v", wait.Round(time.Millisecond), err)
 		if _, err := s.notify(turn, "warn", NoticeRetry, text); err != nil {
@@ -434,6 +453,10 @@ func (s slotStream) Close() error {
 // max_tokens is only a request to the model, so what a backend sends is bounded here.
 func (s *Session) attempt(ctx context.Context, turn event.TurnID, n, attempt int, req project.Request, slot *capacity.Slot) (*response, error) {
 	res := &response{}
+	message, reasoning := messageID(turn, n), reasoningID(turn, n)
+	if req.Side {
+		message, reasoning = "", "" // nothing to show anyone
+	}
 	stream, err := s.send(ctx, req, slot)
 	if err != nil {
 		return res, err
@@ -456,11 +479,11 @@ func (s *Session) attempt(ctx context.Context, turn event.TurnID, n, attempt int
 		}
 		switch ev.Type {
 		case provider.EventTextDelta:
-			if err := s.delta(ev, &res.text, messageID(turn, n), "text", attempt); err != nil {
+			if err := s.delta(ev, &res.text, message, "text", attempt); err != nil {
 				return res, err
 			}
 		case provider.EventReasoningDelta:
-			if err := s.delta(ev, &res.reasoning, reasoningID(turn, n), "reasoning", attempt); err != nil {
+			if err := s.delta(ev, &res.reasoning, reasoning, "reasoning", attempt); err != nil {
 				return res, err
 			}
 		case provider.EventDone:
@@ -479,7 +502,7 @@ func (s *Session) delta(ev provider.StreamEvent, to *strings.Builder, id event.I
 		return fmt.Errorf("loop: read the response: %w", err)
 	}
 	to.WriteString(d.Text)
-	if s.cfg.Deltas != nil {
+	if s.cfg.Deltas != nil && id != "" {
 		s.cfg.Deltas(event.Delta{SessionID: s.cfg.Meta.ID, ItemID: id, Field: field, Text: d.Text, Attempt: attempt})
 	}
 	return nil

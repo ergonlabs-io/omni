@@ -33,6 +33,9 @@ type dialect interface {
 	user(text []string) turn
 	assistant(items []json.RawMessage) turn
 	results(blocks []json.RawMessage) turn
+	// summary is a compaction's summary, in the assistant's voice because that is
+	// whose it is: as a user turn it would read as something the user said.
+	summary(text string) turn
 	result(c call, text string, isError bool) json.RawMessage
 	// calls finds the tool calls in a response. visible is false when it holds
 	// nothing a provider accepts on its own, which is to say only reasoning.
@@ -170,7 +173,9 @@ func typeOf(item json.RawMessage) (typ, id, callID string, err error) {
 
 // anthropic is the Messages API. Its cache runs tools, then system, then
 // messages, so the body is laid out in that order.
-type anthropic struct{}
+type anthropic struct {
+	uncached bool // the turns carry no breakpoints
+}
 
 const anthropicMarker = `"cache_control":{"type":"ephemeral"}`
 
@@ -232,6 +237,10 @@ func (anthropic) assistant(items []json.RawMessage) turn {
 }
 
 func (anthropic) results(blocks []json.RawMessage) turn { return turn{blocks: blocks} }
+
+func (anthropic) summary(text string) turn {
+	return turn{assistant: true, blocks: []json.RawMessage{fmt.Appendf(nil, `{"type":"text","text":%s}`, str(text))}}
+}
 
 func (anthropic) result(c call, text string, isError bool) json.RawMessage {
 	block := fmt.Appendf(nil, `{"type":"tool_result","tool_use_id":%s,"content":%s`, str(string(c.id)), str(text))
@@ -304,6 +313,9 @@ func (a anthropic) finish(head []byte, turns []turn) []byte {
 	last, previous := -1, -1
 	crossed := false
 	for i, t := range slices.Backward(turns) {
+		if a.uncached {
+			break
+		}
 		switch {
 		case t.assistant:
 			crossed = last >= 0
@@ -415,6 +427,11 @@ func (openai) assistant(items []json.RawMessage) turn {
 }
 
 func (openai) results(blocks []json.RawMessage) turn { return turn{blocks: blocks} }
+
+func (openai) summary(text string) turn {
+	item := fmt.Appendf(nil, `{"type":"message","role":"assistant","content":[{"type":"output_text","text":%s}]}`, str(text))
+	return turn{assistant: true, blocks: []json.RawMessage{item}}
+}
 
 // result has no error flag to set: the Responses API takes only text.
 func (openai) result(c call, text string, _ bool) json.RawMessage {

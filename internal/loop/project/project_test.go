@@ -564,7 +564,7 @@ func TestProjectionVersionIsNamedAsACause(t *testing.T) {
 	call.ProjectionVersion = 9
 	c.body("m", call)
 	m := c.project().Mismatch
-	if m == nil || !strings.Contains(strings.Join(m.Causes, ";"), "projection version 9 became 2") {
+	if m == nil || !strings.Contains(strings.Join(m.Causes, ";"), fmt.Sprintf("projection version 9 became %d", Version)) {
 		t.Fatalf("mismatch = %+v", m)
 	}
 }

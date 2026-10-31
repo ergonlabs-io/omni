@@ -55,6 +55,31 @@ func Freeze(s Spec) (event.Item, error) {
 	return event.Item{ID: event.ItemID("prefix:" + hash(head)), Version: event.Version, Body: prefix}, nil
 }
 
+// Advance is the item that moves a session frozen at a version that can't compact
+// to one that can. Nothing the provider sees changes, so it has the ID of the
+// prefix it follows, and the cache stays good. ok is false if there's nothing to do.
+func Advance(entries []event.Entry) (item event.Item, ok bool, err error) {
+	state := scan(entries)
+	if state.prefix == nil {
+		return event.Item{}, false, ErrNoPrefix
+	}
+	if versions[state.prefix.ProjectionVersion].closing != "" {
+		return event.Item{}, false, nil
+	}
+	prefix := *state.prefix
+	prefix.ProjectionVersion = Version
+	prefix.Reason = "compaction needs a newer projection"
+	f, err := dialectOf(prefix.Family)
+	if err != nil {
+		return event.Item{}, false, err
+	}
+	head, _, err := f.head(prefix)
+	if err != nil {
+		return event.Item{}, false, err
+	}
+	return event.Item{ID: event.ItemID("prefix:" + hash(head)), Version: event.Version, Body: prefix}, true, nil
+}
+
 // checkPrefix refuses a prefix no request could be built from.
 func checkPrefix(p event.ContextPrefix) error {
 	switch {
@@ -122,7 +147,7 @@ func mismatchID(seq uint64, to string) event.ItemID {
 func (s *state) mismatch(req Request, frozen event.ContextPrefix) *Mismatch {
 	for _, e := range slices.Backward(s.entries) {
 		call, ok := e.Item.Body.(event.ModelCall)
-		if !ok || call.ThreadID != req.Thread || call.PrefixHash == "" {
+		if !ok || call.ThreadID != req.Thread || call.PrefixHash == "" || call.ThreadKind == event.ThreadSide {
 			continue
 		}
 		if call.PrefixHash == req.PrefixHash {

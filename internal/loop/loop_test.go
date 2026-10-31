@@ -124,6 +124,11 @@ type bench struct {
 
 func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
 	t.Helper()
+	return benchOn(t, replaybackend.Script(script...))
+}
+
+func benchOn(t *testing.T, backend *replaybackend.Backend) *bench {
+	t.Helper()
 	dir := t.TempDir()
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -133,7 +138,7 @@ func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
 		t:         t,
 		root:      filepath.Join(dir, "sessions"),
 		workspace: workspace,
-		backend:   replaybackend.Script(script...),
+		backend:   backend,
 		family:    provider.FamilyAnthropic,
 		model:     testModel,
 		limits:    Limits{Backoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, Grace: 2 * time.Second, IdleTimeout: time.Hour},
