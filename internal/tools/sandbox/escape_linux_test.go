@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -139,5 +140,30 @@ func TestPlaceholderStaysForTheLastCommand(t *testing.T) {
 			second.Cleanup()
 			wantAbsent(t, filepath.Join(b.rw, ".omni.conf"))
 		})
+	}
+}
+
+// bubblewrap can't mount on a link, so the directory holding one takes no new names
+// and loses none. Everything already in it stays as writable as it was.
+func TestDirectoryHoldingAHiddenLinkIsFrozen(t *testing.T) {
+	var note, ssh string
+	b := newBoxOver(t, func(b *box) {
+		ssh = mkdir(t, filepath.Join(b.home, "dotfiles", "ssh"))
+		note = write(t, filepath.Join(b.home, "note"), "note\n")
+		mkdir(t, filepath.Join(b.home, "src"))
+		if err := os.Symlink(ssh, filepath.Join(b.home, ".ssh")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	b.grant(b.home, event.AccessRW)
+	b.mustPass(t, "echo y >> "+note)
+	b.mustPass(t, "echo y > "+filepath.Join(b.home, "src", "new"))
+	b.mustPass(t, "mkdir "+filepath.Join(b.home, "src", "deep"))
+	b.mustFail(t, "echo y > "+filepath.Join(b.home, "new"))
+	wantAbsent(t, filepath.Join(b.home, "new"))
+	b.mustFail(t, "rm "+note)
+	b.mustFail(t, "mv "+filepath.Join(b.home, "src")+" "+filepath.Join(b.home, "src2"))
+	if read(t, note) != "note\ny\n" {
+		t.Error("note changed")
 	}
 }

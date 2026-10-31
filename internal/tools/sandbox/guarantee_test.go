@@ -347,14 +347,30 @@ func TestHiddenSymlinkCantBeRepointed(t *testing.T) {
 	} {
 		_, code := b.sh(t, script)
 		got, err := os.Readlink(dotSSH)
-		held := code == 1 && err == nil && got == ssh
-		gapOnLinux(t, "C1-45", held, "a command can't do this to a hidden link: "+script)
-		if !held {
-			os.Remove(dotSSH)
-			os.Remove(dotSSH + "2")
-			if err := os.Symlink(ssh, dotSSH); err != nil {
-				t.Fatal(err)
-			}
+		if code != 1 || err != nil || got != ssh {
+			t.Fatalf("a command can do this to a hidden link: %s: %d, %q, %v", script, code, got, err)
 		}
+		wantAbsent(t, dotSSH+"2")
+	}
+}
+
+// The same for a link on the way to the floor, which is how a dotfile manager
+// keeps ~/.config: a directory made in its place would take the rules' paths.
+func TestLinkLeadingToTheFloorCantBeReplaced(t *testing.T) {
+	var real string
+	b := newBoxOver(t, func(b *box) {
+		real = mkdir(t, filepath.Join(b.home, "dotfiles", "config"))
+		write(t, filepath.Join(real, "gh", "hosts.yml"), "token\n")
+		write(t, filepath.Join(real, "git", "config"), "[user]\n")
+		if err := os.Symlink(real, filepath.Join(b.home, ".config")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	b.grant(b.home, event.AccessRW)
+	config := filepath.Join(b.home, ".config")
+	b.mustFail(t, "rm "+config+" ; mkdir -p "+filepath.Join(config, "gh")+" && echo x > "+filepath.Join(config, "gh", "hosts.yml"))
+	b.mustFail(t, "cat "+filepath.Join(config, "gh", "hosts.yml"))
+	if got, err := os.Readlink(config); err != nil || got != real {
+		t.Errorf("the link changed: %q, %v", got, err)
 	}
 }

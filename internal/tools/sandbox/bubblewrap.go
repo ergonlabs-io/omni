@@ -107,6 +107,7 @@ const (
 	rankAnchor = iota
 	rankUnlock
 	rankFolder // says read-only or not, which an anchor or an unlock doesn't
+	rankFrozen // takes the write away from a folder at the same path
 	rankLock
 )
 
@@ -205,6 +206,17 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 			mounts = append(mounts, mount{"--bind", path, rankAnchor})
 		}
 	}
+	dirs, err := p.linkDirs(rw)
+	if err != nil {
+		return nil, held, err
+	}
+	for _, dir := range dirs {
+		frozen, err := p.freeze(dir)
+		if err != nil {
+			return nil, held, err
+		}
+		mounts = append(mounts, frozen...)
+	}
 	slices.SortStableFunc(mounts, func(a, b mount) int {
 		return cmp.Or(cmp.Compare(len(a.path), len(b.path)), cmp.Compare(a.rank, b.rank))
 	})
@@ -216,6 +228,54 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		}
 	}
 	return kept, held, nil
+}
+
+// linkDirs lists the writable directories that hold a link on the floor, or one
+// that leads to the floor. bubblewrap can't mount on a link, and only a mount
+// keeps a name from being removed, so the directory has to be what holds it.
+func (p *plan) linkDirs(rw []string) ([]string, error) {
+	var dirs []string
+	for _, path := range slices.Concat(p.hidden, p.anchors) {
+		if !isLink(path) || !withinAny(rw, path) {
+			continue
+		}
+		dir, err := project.Canonical(filepath.Dir(path))
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: can't protect %s, so the command didn't run: %w", path, err)
+		}
+		if writable, _ := p.writable(dir); writable && !p.isLocked(dir) && !p.isHidden(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs), nil
+}
+
+// freeze makes a directory read-only and puts back what it holds, so that what
+// changes is only its list of names: nothing there can be added, removed or
+// renamed. A link in it stays as it is, like the one this is for.
+func (p *plan) freeze(dir string) ([]mount, error) {
+	entries, err := os.ReadDir(dir)
+	if dir == "/" {
+		err = errors.New("the root can't be made read-only")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: can't protect the links in %s, so the command didn't run: %w", dir, err)
+	}
+	mounts := []mount{{"--ro-bind", dir, rankFrozen}}
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		writable, _ := p.writable(path)
+		if (e.IsDir() || e.Type().IsRegular()) && writable && !p.isLocked(path) && !p.isHidden(path) {
+			mounts = append(mounts, mount{"--bind", path, rankAnchor})
+		}
+	}
+	return mounts, nil
+}
+
+func isLink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 // bubblewrapArgs builds the arguments. Order is the policy: a later mount covers
@@ -301,8 +361,8 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		case missing || info.IsDir():
 			args = append(args, "--tmpfs", path, "--remount-ro", path)
 		case info.Mode()&os.ModeSymlink != 0:
-			// A mount would land on the link's target, not the link. That target
-			// is hidden in its own right, as long as it's the one the floor saw.
+			// bubblewrap won't mount on a link. Its target is hidden in its own right,
+			// as long as it's the one the floor saw, and linkDirs keeps the link there.
 			if real, err := project.Canonical(path); err != nil || !p.isHidden(real) {
 				return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: it is a link to somewhere else", path)
 			}
