@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"io"
 	"slices"
 )
@@ -30,7 +31,12 @@ type Response struct {
 	ServiceTier  string
 	Speed        string
 	InferenceGeo string
-	Flags        []string
+	// Context is how much of the model's context window the prompt filled, and
+	// Reasoning how much of the output was thinking, where the response says.
+	// Neither is a billing class, so neither reaches a [Row].
+	Context   *int64
+	Reasoning *int64
+	Flags     []string
 }
 
 // tier reduces what the response said to a [Row.Tier].
@@ -98,6 +104,62 @@ func Parse(body io.Reader, provider string, status int) (resp Response) {
 	return resp
 }
 
+// Counter adds up one response's usage a frame at a time. It is the only reader
+// of a usage object: [Parse] runs it over recorded bytes and the provider
+// adapters run it over the frames they stream, so one response can't count two
+// ways. Only a [Row] of a cut stream can differ, and it says so with a flag.
+type Counter struct {
+	provider string
+	resp     Response
+	finished bool
+}
+
+// NewCounter returns a Counter for one response in a provider's wire format.
+func NewCounter(provider string) *Counter {
+	return &Counter{provider: provider, resp: Response{Stream: true}}
+}
+
+// Frame reads the data of one SSE event.
+func (c *Counter) Frame(data []byte) {
+	c.finished = c.resp.frame(data, c.provider) || c.finished
+}
+
+// Response is what the frames so far add up to, flagged as [Parse] would flag a
+// body that ended here.
+func (c *Counter) Response() Response {
+	resp := c.resp
+	resp.Flags = slices.Clone(resp.Flags)
+	if !c.finished {
+		resp.flag(FlagIncomplete)
+	}
+	if resp.Tokens == (Tokens{}) {
+		resp.flag(FlagNoUsage)
+	}
+	return resp
+}
+
+// ModelUsage is the response as a log item carries it. [Call.UsageRow] reads it
+// back, so a row made from the item matches one made from the bytes.
+func (r Response) ModelUsage(provider string) event.ModelUsage {
+	return event.ModelUsage{
+		Provider:            provider,
+		Model:               r.Model,
+		InputTokens:         r.Uncached,
+		OutputTokens:        r.Output,
+		CacheReadTokens:     r.CacheRead,
+		CacheWriteTokens:    r.CacheWrite,
+		ReasoningTokens:     r.Reasoning,
+		CacheWrite5mTokens:  r.CacheWrite5m,
+		CacheWrite1hTokens:  r.CacheWrite1h,
+		CacheWrite30mTokens: r.CacheWrite30m,
+		CacheWrite12hTokens: r.CacheWrite12h,
+		ServiceTier:         r.ServiceTier,
+		Speed:               r.Speed,
+		InferenceGeo:        r.InferenceGeo,
+		Flags:               r.Flags,
+	}
+}
+
 func isSSE(head []byte) bool {
 	for _, prefix := range []string{"event:", "data:", ":", "id:", "retry:"} {
 		if bytes.HasPrefix(head, []byte(prefix)) {
@@ -139,21 +201,7 @@ func parseStream(r io.Reader, provider string, resp *Response) {
 		if !ok {
 			continue
 		}
-		data = bytes.TrimSpace(data)
-		if len(data) == 0 {
-			continue
-		}
-		if string(data) == "[DONE]" {
-			finished = true
-			continue
-		}
-		var f frame
-		if err := json.Unmarshal(data, &f); err != nil {
-			resp.flag(FlagMalformed)
-			continue
-		}
-		f.applyTo(provider, resp)
-		finished = finished || f.isFinal()
+		finished = resp.frame(data, provider) || finished
 	}
 	if err := sc.Err(); err != nil {
 		resp.flag(readFailure(err))
@@ -161,6 +209,25 @@ func parseStream(r io.Reader, provider string, resp *Response) {
 	if !finished {
 		resp.flag(FlagIncomplete)
 	}
+}
+
+// frame folds the data of one SSE event into r, and reports whether it ended the
+// response.
+func (r *Response) frame(data []byte, provider string) bool {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 {
+		return false
+	}
+	if string(data) == "[DONE]" {
+		return true
+	}
+	var f frame
+	if err := json.Unmarshal(data, &f); err != nil {
+		r.flag(FlagMalformed)
+		return false
+	}
+	f.applyTo(provider, r)
+	return f.isFinal()
 }
 
 // readFailure names what a failed read means: a body that stops short is
@@ -235,6 +302,7 @@ func (f *frame) applyTo(provider string, resp *Response) {
 		resp.noteTier(e.ServiceTier)
 		if e.Usage != nil {
 			resp.Tokens.merge(e.Usage.tokens(provider))
+			resp.noteExtras(e.Usage, provider)
 			resp.noteTier(e.Usage.ServiceTier)
 			if e.Usage.Speed != "" && resp.Speed != "fast" {
 				resp.Speed = string(e.Usage.Speed)
@@ -249,6 +317,24 @@ func (f *frame) applyTo(provider string, resp *Response) {
 func (r *Response) noteTier(tier wireString) {
 	if tier != "" {
 		r.ServiceTier = string(tier)
+	}
+}
+
+// noteExtras keeps the counts that aren't billing classes. OpenAI reports the
+// whole prompt, and Anthropic's is the sum of the classes.
+func (r *Response) noteExtras(u *wireUsage, provider string) {
+	for _, d := range []*outputDetails{u.OutputTokensDetails, u.CompletionTokensDetails} {
+		if d != nil {
+			r.Reasoning = larger(r.Reasoning, d.Reasoning)
+		}
+	}
+	if provider == ProviderOpenAI {
+		r.Context = larger(r.Context, firstKnown(u.InputTokens, u.PromptTokens))
+		return
+	}
+	if r.Uncached != nil {
+		total := *r.Uncached + deref(r.CacheWrite) + deref(r.CacheRead)
+		r.Context = &total
 	}
 }
 
@@ -272,6 +358,9 @@ type wireUsage struct {
 	InputTokensDetails  *openAIInputDetails `json:"input_tokens_details"`
 	PromptTokensDetails *openAIInputDetails `json:"prompt_tokens_details"`
 
+	OutputTokensDetails     *outputDetails `json:"output_tokens_details"`
+	CompletionTokensDetails *outputDetails `json:"completion_tokens_details"`
+
 	// Anthropic reports these inside usage, and OpenAI beside it.
 	ServiceTier  wireString `json:"service_tier"`
 	Speed        wireString `json:"speed"`
@@ -285,6 +374,10 @@ type openAIInputDetails struct {
 		TTL30m *int64 `json:"ttl_30m_tokens"`
 		TTL12h *int64 `json:"ttl_12h_tokens"`
 	} `json:"cache_write_tokens_details"`
+}
+
+type outputDetails struct {
+	Reasoning *int64 `json:"reasoning_tokens"`
 }
 
 // tokens sorts a usage object into billing classes.

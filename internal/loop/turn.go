@@ -377,7 +377,7 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 	if usage.ContextTokens != nil {
 		body.Context = &event.ContextUsage{Used: usage.ContextTokens}
 	}
-	_, err = s.add(turn, event.ItemID("usage:"+id), body)
+	_, err = s.add(turn, event.UsageItemID(id), body)
 	return err
 }
 

@@ -8,10 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
@@ -126,20 +126,14 @@ func TestNativeUsagePricesLikeARecordedCall(t *testing.T) {
 	b := newBench(t, serve([]byte(raw)))
 	b.say("go")
 	b.complete(1)
-	var logged *event.ModelUsage
-	for _, e := range b.entries() {
-		if u, ok := e.Item.Body.(event.Usage); ok {
-			logged = &u.Models[0]
-		}
+	rows := ledger.FromLog(b.entries())
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v", rows)
 	}
-	if logged == nil {
-		t.Fatal("no usage on the log")
-	}
+	native := rows[0]
 
-	at := time.Now()
-	call := ledger.Call{Provider: ledger.ProviderAnthropic, Start: at, Status: 200}
+	call := ledger.Call{Provider: ledger.ProviderAnthropic, Start: native.Time, Status: 200}
 	recorded := call.Row(ledger.Parse(strings.NewReader(raw), ledger.ProviderAnthropic, 200), nil)
-	native := call.UsageRow(*logged, nil)
 	want, got := prices.Cost(recorded), prices.Cost(native)
 	if want.Effective == nil || got.Effective == nil {
 		t.Fatalf("no cost: %+v %+v", want, got)
@@ -147,8 +141,8 @@ func TestNativeUsagePricesLikeARecordedCall(t *testing.T) {
 	if fmt.Sprintf("%.6f", *want.Effective) != fmt.Sprintf("%.6f", *got.Effective) {
 		t.Fatalf("recorded $%.4f, native $%.4f", *want.Effective, *got.Effective)
 	}
-	if recorded.Tier != native.Tier {
-		t.Fatalf("tier %q, want %q", native.Tier, recorded.Tier)
+	if recorded.Tier != native.Tier || !slices.Equal(recorded.Flags, native.Flags) {
+		t.Fatalf("native %+v, recorded %+v", native, recorded)
 	}
 }
 

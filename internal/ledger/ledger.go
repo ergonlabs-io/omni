@@ -1,5 +1,6 @@
-// Package ledger turns recorded model traffic into usage rows: one row per
-// model call, saying what it used and how far to trust that.
+// Package ledger turns model traffic into usage rows: one row per model call,
+// saying what it used and how far to trust that. A wrapped session's rows come
+// from its recorded bytes, and a native session's from its log.
 //
 // Two rules shape the package:
 //
@@ -13,8 +14,10 @@ package ledger
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"slices"
 	"strings"
 	"time"
 )
@@ -118,6 +121,7 @@ type Call struct {
 	Provider string
 	Start    time.Time
 	Request  []byte // the request body, for the requested model
+	Model    string // the requested model, where there's no body to read it from
 	Status   int
 	TTFB     time.Duration
 }
@@ -131,7 +135,7 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 		Time:           c.Start,
 		Provider:       c.Provider,
 		Model:          resp.Model,
-		RequestedModel: RequestedModel(c.Request),
+		RequestedModel: cmp.Or(c.Model, RequestedModel(c.Request)),
 		Status:         c.Status,
 		Stream:         resp.Stream,
 		Tokens:         resp.Tokens,
@@ -170,6 +174,7 @@ func (c Call) UsageRow(u event.ModelUsage, latency *time.Duration) Row {
 		ServiceTier:  u.ServiceTier,
 		Speed:        u.Speed,
 		InferenceGeo: u.InferenceGeo,
+		Flags:        slices.Clone(u.Flags),
 	}
 	if resp.Tokens == (Tokens{}) {
 		resp.flag(FlagNoUsage)

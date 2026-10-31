@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -39,7 +38,7 @@ func NewAnthropic(o Options) (*Anthropic, error) {
 	}
 	c.classify = anthropicKind
 	c.newDecoder = func() decoder {
-		return &anthropicDecoder{turn: turn{family: FamilyAnthropic}, blocks: map[int]*anthropicBlock{}}
+		return &anthropicDecoder{turn: newTurn(FamilyAnthropic), blocks: map[int]*anthropicBlock{}}
 	}
 	return &Anthropic{c: c}, nil
 }
@@ -52,30 +51,12 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) (Stream, error) {
 	return a.c.stream(ctx, req)
 }
 
-// anthropicUsage holds the fields of a usage object that omni reads. Both
-// message_start and message_delta carry one.
-type anthropicUsage struct {
-	InputTokens   *int64 `json:"input_tokens"`
-	OutputTokens  *int64 `json:"output_tokens"`
-	CacheWrite    *int64 `json:"cache_creation_input_tokens"`
-	CacheRead     *int64 `json:"cache_read_input_tokens"`
-	CacheCreation *struct {
-		Ephemeral5m *int64 `json:"ephemeral_5m_input_tokens"`
-		Ephemeral1h *int64 `json:"ephemeral_1h_input_tokens"`
-	} `json:"cache_creation"`
-	ServiceTier  wireString `json:"service_tier"`
-	Speed        wireString `json:"speed"`
-	InferenceGeo wireString `json:"inference_geo"`
-}
-
 type anthropicDecoder struct {
 	turn
 	blocks map[int]*anthropicBlock
 	order  []*anthropicBlock
 	stop   string
 }
-
-func (d *anthropicDecoder) usage() *Usage { return d.reportedUsage() }
 
 func (d *anthropicDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 	typ, err := frameType(d.family, f)
@@ -86,17 +67,13 @@ func (d *anthropicDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 	case "message_start":
 		var m struct {
 			Message struct {
-				ID    string         `json:"id"`
-				Model string         `json:"model"`
-				Usage anthropicUsage `json:"usage"`
+				ID    string `json:"id"`
+				Model string `json:"model"`
 			} `json:"message"`
 		}
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
 		}
-		d.turn.usage.Provider = d.family
-		d.turn.usage.Model = m.Message.Model
-		d.mergeUsage(m.Message.Usage)
 		return []StreamEvent{newEvent(EventStart, Start{ID: m.Message.ID, Model: m.Message.Model})}, false, nil
 
 	case "content_block_start":
@@ -149,7 +126,6 @@ func (d *anthropicDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 			Delta struct {
 				StopReason string `json:"stop_reason"`
 			} `json:"delta"`
-			Usage anthropicUsage `json:"usage"`
 		}
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
@@ -157,7 +133,6 @@ func (d *anthropicDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if m.Delta.StopReason != "" {
 			d.stop = m.Delta.StopReason
 		}
-		d.mergeUsage(m.Usage)
 		return nil, false, nil
 
 	case "message_stop":
@@ -210,37 +185,6 @@ func (d *anthropicDecoder) delta(index int, b *anthropicBlock, delta map[string]
 		return []StreamEvent{newEvent(EventToolCallDelta, ToolCallDelta{Index: index, Fragment: field})}
 	}
 	return nil
-}
-
-// mergeUsage keeps the largest of each count, the ledger's rule for the same
-// bytes: later reports may repeat, extend or null out earlier ones.
-func (d *anthropicDecoder) mergeUsage(u anthropicUsage) {
-	t := &d.turn.usage
-	t.InputTokens = larger(t.InputTokens, u.InputTokens)
-	t.OutputTokens = larger(t.OutputTokens, u.OutputTokens)
-	t.CacheReadTokens = larger(t.CacheReadTokens, u.CacheRead)
-	t.CacheWriteTokens = larger(t.CacheWriteTokens, u.CacheWrite)
-	if c := u.CacheCreation; c != nil {
-		t.CacheWrite5mTokens = larger(t.CacheWrite5mTokens, c.Ephemeral5m)
-		t.CacheWrite1hTokens = larger(t.CacheWrite1hTokens, c.Ephemeral1h)
-		if u.CacheWrite == nil && c.Ephemeral5m != nil && c.Ephemeral1h != nil {
-			total := *c.Ephemeral5m + *c.Ephemeral1h
-			t.CacheWriteTokens = larger(t.CacheWriteTokens, &total)
-		}
-	}
-	t.ServiceTier = cmp.Or(string(u.ServiceTier), t.ServiceTier)
-	t.Speed = cmp.Or(string(u.Speed), t.Speed)
-	t.InferenceGeo = cmp.Or(string(u.InferenceGeo), t.InferenceGeo)
-	if t.InputTokens != nil {
-		total := *t.InputTokens
-		if t.CacheWriteTokens != nil {
-			total += *t.CacheWriteTokens
-		}
-		if t.CacheReadTokens != nil {
-			total += *t.CacheReadTokens
-		}
-		t.ContextTokens = &total
-	}
 }
 
 // output renders each block for the next request and collects the tool

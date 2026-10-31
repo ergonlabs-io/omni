@@ -1138,6 +1138,19 @@
             }
           ]
         },
+        "flags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "inferenceGeo": {
           "anyOf": [
             {

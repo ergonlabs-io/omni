@@ -430,7 +430,14 @@ type ModelUsage struct {
 	ServiceTier  string `json:"serviceTier,omitempty"`
 	Speed        string `json:"speed,omitempty"`
 	InferenceGeo string `json:"inferenceGeo,omitempty"`
+
+	// Flags say why the counts can't be taken at face value. They are the
+	// ledger's, and a stream cut short has "incomplete".
+	Flags []string `json:"flags,omitempty"`
 }
+
+// UsageItemID is the ID of the usage item that reports on a model_call item.
+func UsageItemID(call ItemID) ItemID { return "usage:" + call }
 
 // ContextUsage is how full the model's context window is.
 type ContextUsage struct {
@@ -476,6 +483,10 @@ type Taint struct {
 	Reason string `json:"reason"`
 	Source string `json:"source"`
 }
+
+// NoticeForked is a Notice's Code for the first item of a fork's own. Everything
+// before it was copied from the session it forked from.
+const NoticeForked = "session_forked"
 
 // Notice is something a client should show, e.g. a tripped breaker or
 // detected drift.

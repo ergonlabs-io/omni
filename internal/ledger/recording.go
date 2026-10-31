@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,6 +86,100 @@ func FromRecording(dir string) ([]Row, error) {
 	}
 	slices.SortFunc(rows, func(a, b Row) int { return a.Seq - b.Seq })
 	return rows, nil
+}
+
+// NativeAgent is the Agent of a native session's rows.
+const NativeAgent = "omni"
+
+// FromLog makes the rows of a native session from its entries, oldest first, for
+// the calls this session made: one row per attempt, in the order they were sent.
+//
+// This is the only place a native row is made, and nothing writes them to
+// [RowsFile]. A native session keeps no response bytes to rebuild a row from, and
+// its model_call and usage items are already durable, so a second copy could only
+// disagree with them. A row costs the same as a recorded one because the item
+// holds what [Counter] read off the same frames.
+//
+// A call that left no usage item has no Provider, since only that item names it.
+// TTFBMs is 0 because the log doesn't hold it, and LatencyMs runs from when the
+// call was logged to when it settled. Calls with no ProjectionVersion are a
+// wrapped session's, and their rows come from the bytes.
+func FromLog(entries []event.Entry) []Row {
+	var calls []*loggedCall
+	byItem := map[event.ItemID]*loggedCall{}
+	for _, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.Notice:
+			// A fork copies its source's calls, which the source already paid for.
+			if b.Code == event.NoticeForked {
+				calls = nil
+				clear(byItem)
+			}
+		case event.ModelCall:
+			if b.ProjectionVersion == 0 {
+				continue
+			}
+			c := byItem[e.Item.ID]
+			if c == nil {
+				c = &loggedCall{session: string(e.SessionID), sent: e.EmittedAtMs}
+				calls = append(calls, c)
+				byItem[e.Item.ID] = c
+				byItem[event.UsageItemID(e.Item.ID)] = c
+			} else {
+				settled := e.EmittedAtMs
+				c.settled = &settled
+			}
+			c.call = b
+		case event.Usage:
+			if c := byItem[e.Item.ID]; c != nil && len(b.Models) == 1 {
+				c.usage = &b.Models[0]
+			}
+		}
+	}
+	rows := make([]Row, len(calls))
+	for i, c := range calls {
+		rows[i] = c.row(i + 1)
+	}
+	return rows
+}
+
+// loggedCall is one model_call item and the usage item that reports on it.
+type loggedCall struct {
+	session string
+	sent    int64  // when the item was first logged, just before sending
+	settled *int64 // when it was completed, if it was
+	call    event.ModelCall
+	usage   *event.ModelUsage
+}
+
+func (c *loggedCall) row(seq int) Row {
+	call := Call{
+		Seq:     seq,
+		Session: c.session,
+		Agent:   NativeAgent,
+		Start:   time.UnixMilli(c.sent),
+		Model:   c.call.Model,
+		Status:  c.call.Status,
+	}
+	var latency *time.Duration
+	if c.settled != nil {
+		d := time.Duration(*c.settled-c.sent) * time.Millisecond
+		latency = &d
+	}
+	var usage event.ModelUsage
+	switch {
+	case c.usage != nil:
+		usage = *c.usage
+		call.Provider = usage.Provider
+		// A stream that fails has no status of its own, but its counts arrived on
+		// a response, which status 0 says didn't happen.
+		if call.Status == 0 {
+			call.Status = http.StatusOK
+		}
+	case call.Status < http.StatusBadRequest:
+		usage.Flags = []string{FlagIncomplete}
+	}
+	return call.UsageRow(usage, latency)
 }
 
 // indexEvent is the part of an exchanges.jsonl line that a row needs.

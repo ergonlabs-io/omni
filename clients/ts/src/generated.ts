@@ -452,6 +452,7 @@ cacheWrite1hTokens?: (number | null)
 cacheWrite30mTokens?: (number | null)
 cacheWrite5mTokens?: (number | null)
 cacheWriteTokens?: (number | null)
+flags?: (string[] | null)
 inferenceGeo?: (string | null)
 inputTokens?: (number | null)
 model: string

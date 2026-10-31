@@ -1024,6 +1024,7 @@ func TestOversizedFrameFailsTheStream(t *testing.T) {
 type panicking struct{}
 
 func (panicking) decode(frame) ([]StreamEvent, bool, error) { panic("bad frame") }
+func (panicking) count(frame)                               {}
 func (panicking) usage() *Usage                             { return nil }
 
 func TestPanicDecodingIsAStreamError(t *testing.T) {

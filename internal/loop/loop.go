@@ -39,7 +39,7 @@ const (
 	NoticeInterrupt = "session_interrupt"
 	NoticeCancelled = "session_cancelled"
 	NoticeResumed   = "session_resumed"
-	NoticeForked    = "session_forked" // a fork starts live, whatever it copied
+	NoticeForked    = event.NoticeForked // a fork starts live, whatever it copied
 
 	NoticeTurnStarted     = "turn_started"
 	NoticeTurnCompleted   = "turn_completed"

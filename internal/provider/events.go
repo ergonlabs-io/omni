@@ -96,28 +96,13 @@ type Done struct {
 // InputTokens is the uncached remainder, billed at the full rate, and the
 // cache fields are the rest of the prompt. ContextTokens is the whole prompt,
 // which is how full the context window is rather than what was billed.
+//
+// The counting is [ledger.Counter]'s, over the same frames, so a native call and
+// a recorded one read the same. Tier, cache lifetime and region are the
+// embedded fields a price needs.
 type Usage struct {
 	event.ModelUsage
 	ContextTokens *int64 `json:"contextTokens,omitempty"`
-}
-
-// wireString is a string field that is allowed to be anything else: how a call was
-// served is worth having, and never worth failing a frame over.
-type wireString string
-
-func (w *wireString) UnmarshalJSON(b []byte) error {
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		*w = wireString(s)
-	}
-	return nil
-}
-
-func larger(a, b *int64) *int64 {
-	if a == nil || (b != nil && *b > *a) {
-		return b
-	}
-	return a
 }
 
 func (u Usage) known() bool {

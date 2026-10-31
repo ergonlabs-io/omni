@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
 // DefaultIdleTimeout is how long a stream may stay silent. It is a limit on
@@ -52,6 +54,9 @@ type decoder interface {
 	// decode handles one frame. done means the response has ended, and it is
 	// the last call. Events returned alongside an error are still delivered.
 	decode(f frame) (events []StreamEvent, done bool, err error)
+	// count reads a frame for its usage, before decode sees it, so a frame that
+	// fails the response still counts.
+	count(f frame)
 	// usage reports what the response has consumed so far, nil if unknown.
 	usage() *Usage
 }
@@ -363,6 +368,7 @@ func (s *stream) Next() (ev StreamEvent, err error) {
 			s.finish(s.readError(err))
 			continue
 		}
+		s.dec.count(f)
 		if len(f.data) == 0 || bytes.Equal(f.data, []byte("[DONE]")) {
 			continue
 		}
@@ -457,11 +463,17 @@ func (l *liveReader) Read(p []byte) (int, error) {
 // turn is the part of decoding a response that both families share.
 type turn struct {
 	family string
-	usage  Usage
+	counts *ledger.Counter
 	calls  []ToolCall
 	text   bool   // visible text arrived
 	bad    *Error // a call that must not run, reported at the end of the stream
 }
+
+func newTurn(family string) turn {
+	return turn{family: family, counts: ledger.NewCounter(family)}
+}
+
+func (t *turn) count(f frame) { t.counts.Frame(f.data) }
 
 // addCall records a finished call, or marks the response bad if its arguments
 // aren't complete. The failure waits for the end of the stream so that the
@@ -513,14 +525,20 @@ func (t *turn) done(stop, reason string, output []json.RawMessage) ([]StreamEven
 		ProviderReason: reason,
 		ToolCalls:      calls,
 		Output:         output,
-		Usage:          t.usage,
+		Usage:          t.report(),
 	})}, true, nil
 }
 
-func (t *turn) reportedUsage() *Usage {
-	if !t.usage.known() {
+func (t *turn) usage() *Usage {
+	u := t.report()
+	if !u.known() {
 		return nil
 	}
-	u := t.usage
 	return &u
+}
+
+// report is the response's usage so far.
+func (t *turn) report() Usage {
+	r := t.counts.Response()
+	return Usage{ModelUsage: r.ModelUsage(t.family), ContextTokens: r.Context}
 }

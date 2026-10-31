@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -34,7 +33,7 @@ func NewOpenAI(o Options) (*OpenAI, error) {
 	}
 	c.classify = openaiKind
 	c.newDecoder = func() decoder {
-		return &openaiDecoder{turn: turn{family: FamilyOpenAI}, open: map[int]string{}}
+		return &openaiDecoder{turn: newTurn(FamilyOpenAI), open: map[int]string{}}
 	}
 	return &OpenAI{c: c}, nil
 }
@@ -49,28 +48,12 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) (Stream, error) {
 
 // openaiResponse holds the fields of a response object that omni reads.
 type openaiResponse struct {
-	ID          string     `json:"id"`
-	Model       string     `json:"model"`
-	ServiceTier wireString `json:"service_tier"`
-	Incomplete  struct {
+	ID         string `json:"id"`
+	Model      string `json:"model"`
+	Incomplete struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
 	Error *wireError `json:"error"`
-	Usage *struct {
-		InputTokens  *int64 `json:"input_tokens"`
-		OutputTokens *int64 `json:"output_tokens"`
-		InputDetails struct {
-			Cached      *int64 `json:"cached_tokens"`
-			CacheWrite  *int64 `json:"cache_write_tokens"`
-			WriteDetail *struct {
-				TTL30m *int64 `json:"ttl_30m_tokens"`
-				TTL12h *int64 `json:"ttl_12h_tokens"`
-			} `json:"cache_write_tokens_details"`
-		} `json:"input_tokens_details"`
-		OutputDetails struct {
-			Reasoning *int64 `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
-	} `json:"usage"`
 }
 
 // openaiItem holds the fields of an output item that omni reads. The item
@@ -99,8 +82,6 @@ type openaiDecoder struct {
 	refused bool
 }
 
-func (d *openaiDecoder) usage() *Usage { return d.reportedUsage() }
-
 func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 	typ, err := frameType(d.family, f)
 	if err != nil {
@@ -114,8 +95,6 @@ func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
 		}
-		d.turn.usage.Provider = d.family
-		d.turn.usage.Model = m.Response.Model
 		return []StreamEvent{newEvent(EventStart, Start{ID: m.Response.ID, Model: m.Response.Model})}, false, nil
 
 	case "response.output_item.added":
@@ -177,7 +156,6 @@ func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
 		}
-		d.mergeUsage(m.Response)
 		for _, id := range d.open {
 			d.fail(KindTruncatedToolCall, "tool call "+id+" never finished")
 		}
@@ -198,7 +176,6 @@ func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
 		}
-		d.mergeUsage(m.Response)
 		var wire wireError
 		if m.Response.Error != nil {
 			wire = *m.Response.Error
@@ -251,39 +228,6 @@ func (d *openaiDecoder) streamError(w wireError) error {
 		kind = KindUnknown
 	}
 	return &Error{Family: d.family, Kind: kind, Code: w.code(), Message: w.Message}
-}
-
-// mergeUsage normalises OpenAI's counts. Its input_tokens is the whole prompt,
-// with cache reads and writes inside it, so without the cached count the uncached
-// share is unknown, not all of it.
-func (d *openaiDecoder) mergeUsage(r openaiResponse) {
-	if r.Usage == nil {
-		return
-	}
-	t := &d.turn.usage
-	t.Provider = d.family
-	if r.Model != "" {
-		t.Model = r.Model
-	}
-	t.OutputTokens = r.Usage.OutputTokens
-	t.ReasoningTokens = r.Usage.OutputDetails.Reasoning
-	t.CacheReadTokens = r.Usage.InputDetails.Cached
-	t.CacheWriteTokens = r.Usage.InputDetails.CacheWrite
-	t.ContextTokens = r.Usage.InputTokens
-	t.ServiceTier = cmp.Or(string(r.ServiceTier), t.ServiceTier)
-	if d := r.Usage.InputDetails.WriteDetail; d != nil {
-		t.CacheWrite30mTokens, t.CacheWrite12hTokens = d.TTL30m, d.TTL12h
-	}
-	t.InputTokens = nil
-	if r.Usage.InputTokens != nil && t.CacheReadTokens != nil {
-		rest := *r.Usage.InputTokens - *t.CacheReadTokens
-		if t.CacheWriteTokens != nil {
-			rest -= *t.CacheWriteTokens
-		}
-		if rest >= 0 {
-			t.InputTokens = &rest
-		}
-	}
 }
 
 func (d *openaiDecoder) output() []json.RawMessage {

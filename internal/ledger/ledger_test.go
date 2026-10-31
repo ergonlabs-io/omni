@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/record"
 )
@@ -260,5 +261,111 @@ func TestProviderFor(t *testing.T) {
 func TestFromRecordingWithoutAnIndex(t *testing.T) {
 	if _, err := ledger.FromRecording(t.TempDir()); err == nil {
 		t.Fatal("want an error for a directory that isn't a recording")
+	}
+}
+
+// logEntries numbers bodies as a session log would, one second apart.
+func logEntries(session string, items ...event.Item) []event.Entry {
+	entries := make([]event.Entry, len(items))
+	for i, it := range items {
+		entries[i] = event.Entry{Seq: uint64(i + 1), SessionID: event.SessionID(session), EmittedAtMs: int64(i+1) * 1000, Item: it}
+	}
+	return entries
+}
+
+func nativeCall(id string, status int) event.Item {
+	return event.Item{ID: event.ItemID(id), Body: event.ModelCall{Model: "asked-for", ProjectionVersion: 1, Status: status}}
+}
+
+func nativeUsage(call string, u event.ModelUsage) event.Item {
+	return event.Item{ID: event.UsageItemID(event.ItemID(call)), Body: event.Usage{Scope: "model_call", Models: []event.ModelUsage{u}}}
+}
+
+func count(n int64) *int64 { return &n }
+
+func TestFromLogMakesOneRowPerAttempt(t *testing.T) {
+	rows := ledger.FromLog(logEntries("s",
+		nativeCall("a", 0),
+		nativeCall("a", 200),
+		nativeUsage("a", event.ModelUsage{Provider: "anthropic", Model: "answered", InputTokens: count(7), Speed: "fast"}),
+		event.Item{ID: "not-a-call", Body: event.Usage{Scope: "model_call", Models: []event.ModelUsage{{InputTokens: count(99)}}}},
+		nativeCall("refused", 0),
+		nativeCall("refused", 429),
+		nativeCall("cut", 0),
+		nativeCall("cut", 0),
+		nativeUsage("cut", event.ModelUsage{Provider: "anthropic", InputTokens: count(3), Flags: []string{ledger.FlagIncomplete}}),
+		nativeCall("killed", 0),
+	))
+	if len(rows) != 4 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	first := rows[0]
+	if first.Seq != 1 || first.Session != "s" || first.Agent != ledger.NativeAgent || first.Provider != "anthropic" ||
+		first.Model != "answered" || first.RequestedModel != "asked-for" || first.Status != 200 || first.Tier != ledger.TierFast ||
+		*first.Uncached != 7 || *first.LatencyMs != 1000 || first.Time.UnixMilli() != 1000 || !first.Stream || first.Flags != nil {
+		t.Errorf("first = %+v", first)
+	}
+	refused := rows[1]
+	if refused.Status != 429 || !slices.Equal(refused.Flags, []string{ledger.FlagNoUsage}) || refused.Model != "asked-for" {
+		t.Errorf("refused = %+v", refused)
+	}
+	// Counts arrived, so a response did, whatever the failure had for a status.
+	cut := rows[2]
+	if cut.Status != 200 || !slices.Equal(cut.Flags, []string{ledger.FlagIncomplete}) {
+		t.Errorf("cut = %+v", cut)
+	}
+	killed := rows[3]
+	if killed.Status != 0 || killed.LatencyMs != nil || !slices.Equal(killed.Flags, []string{ledger.FlagIncomplete, ledger.FlagNoUsage}) {
+		t.Errorf("killed = %+v", killed)
+	}
+
+	table := ledger.DefaultPrices()
+	if got := table.Session(rows); got.Failed != 1 || got.Calls != 4 {
+		t.Errorf("session = %+v", got)
+	}
+}
+
+// A fork copies its source's items, and the source paid for those calls already.
+func TestFromLogLeavesOutWhatAForkCopied(t *testing.T) {
+	forked := func(id string) event.Item {
+		return event.Item{ID: event.ItemID(id), Body: event.Notice{Code: event.NoticeForked}}
+	}
+	rows := ledger.FromLog(logEntries("fork-of-a-fork",
+		nativeCall("a", 200), nativeUsage("a", event.ModelUsage{InputTokens: count(1)}),
+		forked("n1"),
+		nativeCall("b", 200), nativeUsage("b", event.ModelUsage{InputTokens: count(2)}),
+		forked("n2"),
+		nativeCall("c", 200), nativeUsage("c", event.ModelUsage{InputTokens: count(3)}),
+	))
+	if len(rows) != 1 || *rows[0].Uncached != 3 || rows[0].Seq != 1 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+// A wrapped session's log has model_calls too, and their rows come from the bytes.
+func TestFromLogLeavesOutRecordedCalls(t *testing.T) {
+	rows := ledger.FromLog(logEntries("wrapped",
+		event.Item{ID: "w", Body: event.ModelCall{Model: "m", ResponseRef: "001.response.sse", Status: 200}}))
+	if len(rows) != 0 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+// A counter that stops early says what Parse would say of the same bytes.
+func TestCounterFlagsLikeParse(t *testing.T) {
+	c := ledger.NewCounter(ledger.ProviderOpenAI)
+	if got := c.Response().Flags; !slices.Equal(got, []string{ledger.FlagIncomplete, ledger.FlagNoUsage}) {
+		t.Errorf("flags = %v", got)
+	}
+	data := `{"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":1,"input_tokens_details":{"cached_tokens":4},"output_tokens_details":{"reasoning_tokens":1}}}}`
+	c.Frame([]byte("not json"))
+	c.Frame([]byte(data))
+	got, want := c.Response(), ledger.Parse(strings.NewReader("data: not json\n\ndata: "+data+"\n\n"), ledger.ProviderOpenAI, 200)
+	if !bytes.Equal(encodeRows(t, []ledger.Row{{Tokens: got.Tokens}}), encodeRows(t, []ledger.Row{{Tokens: want.Tokens}})) ||
+		!slices.Equal(got.Flags, want.Flags) || !got.Stream {
+		t.Errorf("counter %+v, parse %+v", got, want)
+	}
+	if *got.Context != 9 || *got.Reasoning != 1 {
+		t.Errorf("counter %+v", got)
 	}
 }

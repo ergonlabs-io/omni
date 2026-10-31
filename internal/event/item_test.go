@@ -68,7 +68,7 @@ func allBodies() []Body {
 				Provider: "anthropic", Model: "m", InputTokens: &tokens, OutputTokens: &tokens,
 				CacheReadTokens: &tokens, CacheWriteTokens: &tokens, ReasoningTokens: &tokens,
 				CacheWrite5mTokens: &tokens, CacheWrite1hTokens: &tokens, CacheWrite30mTokens: &tokens, CacheWrite12hTokens: &tokens,
-				ServiceTier: "standard", Speed: "fast", InferenceGeo: "us",
+				ServiceTier: "standard", Speed: "fast", InferenceGeo: "us", Flags: []string{"incomplete"},
 			}},
 			Context: &ContextUsage{Used: &tokens, Size: &done},
 			Schemas: []SchemaUsage{{Source: "mcp:docs", Tools: 3, CatalogBytes: 900, NameBytes: 30, LoadedBytes: 200}},
