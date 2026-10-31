@@ -183,6 +183,9 @@ var lockedInHomeOn = map[string][]lockedName{
 // someone asks stays open, because a session has work to do there:
 // .devcontainer needs a rebuild, launch configurations need a start, and .envrc
 // and mise's files need the user to trust them, which any change to .envrc undoes.
+// .mcp.json and .omni.conf are files, but only a directory can stand in for them:
+// git add would commit an empty file, and creating either is too good to leave
+// open as noStandIn does.
 var lockedInFolder = []lockedName{
 	{".agents", true},
 	{".aws", true},
@@ -191,8 +194,8 @@ var lockedInFolder = []lockedName{
 	{".cursor", true},
 	{".cursorrules", false},
 	{".idea", true},
-	{".mcp.json", false},
-	{".omni.conf", false},
+	{".mcp.json", true},
+	{".omni.conf", true},
 	{".vscode", true},
 }
 
@@ -201,6 +204,7 @@ var lockedInFolder = []lockedName{
 // doesn't have that problem, and repoLocks applies the same to repoLocked.
 var noStandIn = []string{".cursorrules"}
 
+// lockedName is a locked path, and whether what stands in for it is a directory.
 type lockedName struct {
 	name string
 	dir  bool

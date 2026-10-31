@@ -9,7 +9,10 @@
 // long as a command runs, and for good if the daemon dies meanwhile; git's
 // commondir and config.worktree can't take one, since git would read it, so they
 // are locked only if present. If a placeholder can't be made a command doesn't
-// run, unless nothing running as the user could make that path either.
+// run, unless nothing running as the user could make that path either. What stands
+// in for .mcp.json and .omni.conf is an empty directory, which git doesn't see and
+// omni reads as no file. So while a command runs, anything else reading one gets a
+// directory, and writing one from outside the sandbox fails.
 //
 // Git. What git runs or obeys later, outside any sandbox, is locked in every
 // .git: hooks, config, config.worktree, commondir, the same in its linked

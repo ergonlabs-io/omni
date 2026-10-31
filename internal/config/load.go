@@ -96,6 +96,10 @@ func loadProjectLayer(e *Effective) error {
 		return nil
 	}
 	path := ProjectConfigPath(cwd)
+	// The sandbox holds this path with a directory while a command runs on Linux.
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
+		return nil
+	}
 	r, fl, err := loadProjectConfig(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

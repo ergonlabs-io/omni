@@ -105,10 +105,40 @@ func TestLocksLeaveNothingForGitToAdd(t *testing.T) {
 	b := newBox(t)
 	gitIn(t, b.rw, "init", "-q")
 	out := b.mustPass(t, "git status --short --untracked-files=all")
-	if strings.Contains(out, ".cursorrules") || strings.Contains(out, ".pre-commit") || strings.Contains(out, "lefthook") {
+	if strings.Contains(out, ".cursorrules") || strings.Contains(out, ".pre-commit") || strings.Contains(out, "lefthook") ||
+		strings.Contains(out, ".mcp.json") || strings.Contains(out, ".omni.conf") {
 		t.Errorf("placeholders showed up: %s", out)
 	}
 	wantAbsent(t, filepath.Join(b.rw, ".husky"))
+
+	script := "echo y > work && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm first && git ls-files"
+	if out := b.mustPass(t, script); out != "work\n" {
+		t.Errorf("committed: %q", out)
+	}
+	wantAbsent(t, filepath.Join(b.rw, ".mcp.json"))
+	wantAbsent(t, filepath.Join(b.rw, ".omni.conf"))
+}
+
+// What stands in for them is a directory, which is no use for getting past it.
+func TestMissingFolderConfigsCantBeCreated(t *testing.T) {
+	b := newBox(t)
+	for _, name := range []string{".mcp.json", ".omni.conf"} {
+		for _, script := range []string{
+			"echo x > " + name,
+			"echo x > " + name + "/f",
+			"rmdir " + name + " ; echo x > " + name,
+			"rm -rf " + name + " ; echo x > " + name,
+			"mv " + name + " moved ; echo x > " + name,
+			"ln -s work " + name,
+		} {
+			b.mustFail(t, script)
+			wantAbsent(t, filepath.Join(b.rw, name))
+			wantAbsent(t, filepath.Join(b.rw, "moved"))
+		}
+		if err := b.sb.CheckWrite(filepath.Join(b.rw, name)); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", name, err)
+		}
+	}
 }
 
 func TestHookManagersAreLocked(t *testing.T) {

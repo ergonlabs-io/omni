@@ -140,3 +140,19 @@ x = 1
 		}
 	})
 }
+
+// The sandbox holds .omni.conf with a directory while a command runs on Linux, and
+// a session or a launch in that folder at that moment has to carry on.
+func TestDirectoryAtProjectConfigIsNoFile(t *testing.T) {
+	home := testHome(t)
+	dir := testCWD(t)
+	if err := os.Mkdir(ProjectConfigPath(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFrom(home, "claude"); err != nil {
+		t.Errorf("Load: %v", err)
+	}
+	if got, err := LoadProjectReadOnly(dir); got != nil || err != nil {
+		t.Errorf("read_only: %v, %v", got, err)
+	}
+}

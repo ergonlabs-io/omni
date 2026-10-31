@@ -113,6 +113,10 @@ func LoadProjectReadOnly(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The sandbox holds this path with a directory while a command runs on Linux.
+	if fi.IsDir() {
+		return nil, nil
+	}
 	// A FIFO or a device would block the read, or never end it.
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", path)
