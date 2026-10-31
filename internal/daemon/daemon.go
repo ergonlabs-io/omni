@@ -194,18 +194,25 @@ func listen(path string) (*net.UnixListener, os.FileInfo, error) {
 		return nil, nil, err
 	}
 
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	// Nothing can connect until listen, so a client that gets through has a
+	// socket with its mode set, and Ready can't get ahead of this function.
+	bound, err := bindSocket(path)
 	if err != nil {
 		return nil, nil, err
 	}
 	// The run directory is the real boundary. This is the second wall.
 	if err := os.Chmod(path, socketPerm); err != nil {
-		ln.Close()
+		bound.discard()
 		return nil, nil, err
 	}
 	sock, err := os.Stat(path)
 	if err != nil {
-		ln.Close()
+		bound.discard()
+		return nil, nil, err
+	}
+	ln, err := bound.listen()
+	if err != nil {
+		bound.discard()
 		return nil, nil, err
 	}
 	return ln, sock, nil

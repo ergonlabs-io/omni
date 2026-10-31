@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -41,6 +42,58 @@ func acquireLock(path string) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+// boundSocket is a Unix socket with its path on disk that refuses connections.
+// net.ListenUnix binds and listens in one step, which leaves no moment to set the
+// path's mode before a client can reach it.
+type boundSocket struct {
+	fd   int
+	path string
+}
+
+func bindSocket(path string) (*boundSocket, error) {
+	// The lock keeps a fork from inheriting the descriptor before it's marked.
+	syscall.ForkLock.RLock()
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, fmt.Errorf("socket: %w", err)
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: path}); err != nil {
+		syscall.Close(fd)
+		return nil, fmt.Errorf("bind %s: %w", path, err)
+	}
+	return &boundSocket{fd: fd, path: path}, nil
+}
+
+// listen starts accepting. The listener unlinks the path when closed, as one
+// from net.ListenUnix does. On an error the caller still owns the socket.
+func (b *boundSocket) listen() (*net.UnixListener, error) {
+	if err := syscall.Listen(b.fd, syscall.SOMAXCONN); err != nil {
+		return nil, fmt.Errorf("listen %s: %w", b.path, err)
+	}
+	f := os.NewFile(uintptr(b.fd), b.path)
+	l, err := net.FileListener(f) // takes a duplicate of the descriptor
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		l.Close()
+		return nil, err
+	}
+	ln := l.(*net.UnixListener)
+	ln.SetUnlinkOnClose(true)
+	return ln, nil
+}
+
+// discard closes the socket and removes its path.
+func (b *boundSocket) discard() {
+	syscall.Close(b.fd)
+	os.Remove(b.path)
 }
 
 // raiseFileLimit takes the soft file limit as high as it will go, and says where

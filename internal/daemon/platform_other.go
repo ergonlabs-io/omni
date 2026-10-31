@@ -5,6 +5,7 @@ package daemon
 import (
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -15,6 +16,18 @@ import (
 func acquireLock(string) (*os.File, error) {
 	return nil, fmt.Errorf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
 }
+
+type boundSocket struct{}
+
+func bindSocket(string) (*boundSocket, error) {
+	return nil, fmt.Errorf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func (*boundSocket) listen() (*net.UnixListener, error) {
+	return nil, fmt.Errorf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func (*boundSocket) discard() {}
 
 func checkOwner(os.FileInfo) error { return nil }
 

@@ -108,6 +108,49 @@ func TestRunServesThenShutsDownClean(t *testing.T) {
 	}
 }
 
+// A client that gets through must find the socket finished: reaching it early
+// means it's still at the umask's mode, with no identity recorded for it yet.
+func TestASocketRefusesConnectionsUntilItIsReady(t *testing.T) {
+	path := filepath.Join(testHome(t), "s.sock")
+	bound, err := bindSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := net.Dial("unix", path); err == nil {
+		c.Close()
+		t.Fatal("connected to a socket that isn't listening")
+	}
+	ln, err := bound.listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("closing the listener left the socket: %v", err)
+	}
+}
+
+// Whatever fails after the bind, the next daemon must not find a socket here.
+func TestAbandoningABoundSocketRemovesIt(t *testing.T) {
+	path := filepath.Join(testHome(t), "s.sock")
+	bound, err := bindSocket(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound.discard()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("socket survived: %v", err)
+	}
+}
+
 func TestSecondDaemonRefuses(t *testing.T) {
 	home := testHome(t)
 	stop := start(t, home)
@@ -250,9 +293,7 @@ func TestRemovedSocketEndsTheDaemon(t *testing.T) {
 
 	select {
 	case err := <-done:
-		// A socket answers as soon as it's bound, so this can land while the
-		// daemon is still starting, and it fails on the path a different way.
-		if err == nil || !strings.Contains(err.Error(), p.Socket) {
+		if err == nil || !strings.Contains(err.Error(), "was removed") {
 			t.Fatalf("Run returned %v", err)
 		}
 	case <-time.After(5 * time.Second):
