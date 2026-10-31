@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 const (
 	seedSegmentBytes = 64 << 20
 	seedIndexEvery   = 256
+	seedWatermark    = "synced"
 )
 
 // textPool is what bodies are cut from: words, with the quotes and newlines that
@@ -162,6 +164,20 @@ func (w *seedWriter) closeSegment() error {
 	return w.seg.Close()
 }
 
+// finish ends the log the way a clean close does, with a watermark that vouches for
+// all of it.
+func (w *seedWriter) finish() error {
+	if err := w.closeSegment(); err != nil {
+		return err
+	}
+	rec := make([]byte, 0, 28)
+	rec = binary.BigEndian.AppendUint64(rec, uint64(w.num))
+	rec = binary.BigEndian.AppendUint64(rec, w.seq)
+	rec = binary.BigEndian.AppendUint64(rec, uint64(w.written))
+	rec = binary.BigEndian.AppendUint32(rec, crc32.Checksum(rec, crc32.MakeTable(crc32.Castagnoli)))
+	return os.WriteFile(filepath.Join(w.dir, seedWatermark), rec, 0o600)
+}
+
 func (w *seedWriter) add(item event.Item) error {
 	w.seq++
 	if item.Version == 0 {
@@ -218,7 +234,7 @@ func seedBig(root string, id event.SessionID, entries uint64) (uint64, int64, er
 			total += w.written
 		}
 	}
-	return w.seq, total, w.closeSegment()
+	return w.seq, total, w.finish()
 }
 
 // seedProfile says what one ordinary session in a large home holds.
@@ -299,7 +315,7 @@ func seedOrdinary(root string, i int) (int64, error) {
 			return 0, err
 		}
 	}
-	return total, w.closeSegment()
+	return total, w.finish()
 }
 
 // seedHome writes count ordinary sessions, on every core, and returns their size.

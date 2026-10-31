@@ -87,9 +87,16 @@ func (h *harness) fileDescriptors(ctx context.Context) error {
 			failures++
 		}
 	}
-	after, err := strict.fds()
-	if err != nil {
-		return err
+	// The last call's log is closed just after its answer goes out, so a descriptor
+	// has to stay for this long to count as held.
+	var after int
+	for settle := time.Now().Add(2 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if after, err = strict.fds(); err != nil {
+			return err
+		}
+		if after <= before || time.Now().After(settle) {
+			break
+		}
 	}
 	add("calls that failed under a limit of 256", "calls", float64(failures), 0.5, "")
 	add("descriptors held for idle sessions", "fds", float64(max(after-before, 0)), 0.5, "growth after touching every session")

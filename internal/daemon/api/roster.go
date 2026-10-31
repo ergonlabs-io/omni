@@ -227,6 +227,10 @@ func (r *roster) advance(ctx context.Context, e *rosterEntry) {
 	if e.at == (sessionlog.Cursor{}) {
 		r.load(e)
 	}
+	// A pass goes over every session every few seconds, and most haven't moved.
+	if changed, err := r.s.cfg.Sessions.Changed(e.meta.ID, e.at); err == nil && !changed && e.durable && !e.failed {
+		return
+	}
 	err := r.tail(ctx, e)
 	if errors.Is(err, sessionlog.ErrStaleCursor) {
 		e.fold, e.at, e.saved = foldOf(nil), sessionlog.Cursor{}, sessionlog.Cursor{}

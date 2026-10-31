@@ -5,7 +5,7 @@
       "case": "big",
       "metric": "open, warm cache, p50",
       "unit": "ms",
-      "value": 38.967042,
+      "value": 33.064458,
       "target": 200,
       "note": "active segment nearly full"
     },
@@ -13,130 +13,130 @@
       "case": "big",
       "metric": "open, cold cache, p50",
       "unit": "ms",
-      "value": 113.196667,
+      "value": 118.142875,
       "target": 200
     },
     {
       "case": "big",
       "metric": "Read(seq, 1) at start, warm, p99",
       "unit": "ms",
-      "value": 5.761084,
+      "value": 6.043875,
       "target": 10
     },
     {
       "case": "big",
       "metric": "Read(seq, 1) at middle, warm, p99",
       "unit": "ms",
-      "value": 5.735917,
+      "value": 5.737958,
       "target": 10
     },
     {
       "case": "big",
       "metric": "Read(seq, 1) at end, warm, p99",
       "unit": "ms",
-      "value": 5.588959,
+      "value": 5.79625,
       "target": 10
     },
     {
       "case": "big",
       "metric": "Read(seq, 1) at random, warm, p99",
       "unit": "ms",
-      "value": 2.653125,
+      "value": 3.455042,
       "target": 10
     },
     {
       "case": "big",
       "metric": "Read(seq, 1), cold, max",
       "unit": "ms",
-      "value": 6.76225,
+      "value": 8.3365,
       "target": 10
     },
     {
       "case": "big",
       "metric": "subscribe from 0, first entry",
       "unit": "ms",
-      "value": 36.568458
+      "value": 39.389375
     },
     {
       "case": "big",
       "metric": "subscribe from 0, whole replay",
       "unit": "ms",
-      "value": 145629.294708,
-      "note": "1004608 of 1004608 entries, 6898 entries/s"
+      "value": 150543.217833,
+      "note": "1004608 of 1004608 entries, 6673 entries/s"
     },
     {
       "case": "big",
       "metric": "session.get on it, first call",
       "unit": "ms",
-      "value": 11825.325583,
+      "value": 16287.892083,
       "note": "daemon peak 20 MB"
     },
     {
       "case": "big",
       "metric": "session.subscribe from 0, first entry",
       "unit": "ms",
-      "value": 6.809625,
+      "value": 14.456,
       "note": "daemon peak 0 MB"
     },
     {
       "case": "big",
       "metric": "session.submit on it, session not held",
       "unit": "ms",
-      "value": 121.749458,
-      "note": "daemon peak 20 MB"
+      "value": 234.15175,
+      "note": "daemon peak 21 MB"
     },
     {
       "case": "big",
       "metric": "crash recovery, Open after kill -9, cold",
       "unit": "ms",
-      "value": 127.546667,
+      "value": 196.211,
       "target": 200,
-      "note": "torn tail repaired at seq 1016001"
+      "note": "torn tail repaired at seq 1006232"
     },
     {
       "case": "big",
       "metric": "crash recovery, first subscribe",
       "unit": "ms",
-      "value": 3.181417,
+      "value": 1.223709,
       "note": "daemon peak 0 MB"
     },
     {
       "case": "many",
       "metric": "daemon start, first start",
       "unit": "ms",
-      "value": 34.30675,
+      "value": 290.3095,
       "target": 1000
     },
     {
       "case": "many",
       "metric": "first session.list after first start",
       "unit": "ms",
-      "value": 4917.28975
+      "value": 3063.740125
     },
     {
       "case": "many",
       "metric": "daemon start, restart",
       "unit": "ms",
-      "value": 9.51675,
+      "value": 49.044584,
       "target": 1000
     },
     {
       "case": "many",
       "metric": "first session.list after restart",
       "unit": "ms",
-      "value": 93.0485
+      "value": 142.356375
     },
     {
       "case": "many",
       "metric": "daemon RSS, idle, all sessions known",
       "unit": "MB",
-      "value": 14.875
+      "value": 17.640625
     },
     {
       "case": "many",
       "metric": "session.list, first page, p95",
       "unit": "ms",
-      "value": 39.077125,
+      "value": 93.4545,
       "target": 100,
       "note": "100 calls"
     },
@@ -144,7 +144,7 @@
       "case": "many",
       "metric": "session.list, page at the end, p95",
       "unit": "ms",
-      "value": 39.114625,
+      "value": 69.358458,
       "target": 100,
       "note": "100 calls"
     },
@@ -152,7 +152,7 @@
       "case": "many",
       "metric": "session.list by state, p95",
       "unit": "ms",
-      "value": 60.665542,
+      "value": 80.863958,
       "target": 100,
       "note": "100 calls"
     },
@@ -160,7 +160,7 @@
       "case": "many",
       "metric": "session.get, p95",
       "unit": "ms",
-      "value": 0.082041,
+      "value": 0.073125,
       "target": 100,
       "note": "100 calls"
     },
@@ -168,7 +168,7 @@
       "case": "many",
       "metric": "approval.list, no session, p95",
       "unit": "ms",
-      "value": 46.796625,
+      "value": 75.859583,
       "target": 100,
       "note": "100 calls"
     },
@@ -176,7 +176,7 @@
       "case": "many",
       "metric": "task.list, no session, p95",
       "unit": "ms",
-      "value": 43.035584,
+      "value": 79.673625,
       "target": 100,
       "note": "100 calls"
     },
@@ -184,7 +184,7 @@
       "case": "many",
       "metric": "task.get, last task, p95",
       "unit": "ms",
-      "value": 42.077417,
+      "value": 76.722542,
       "target": 100,
       "note": "100 calls"
     },
@@ -192,7 +192,7 @@
       "case": "many",
       "metric": "approval.decide, no such approval, p95",
       "unit": "ms",
-      "value": 43.074625,
+      "value": 77.187709,
       "target": 100,
       "note": "100 calls"
     },
@@ -200,7 +200,21 @@
       "case": "many",
       "metric": "approval.decide, no sessionId, p95",
       "unit": "ms",
-      "value": 104.404,
+      "value": 108.734166,
+      "target": 100,
+      "note": "100 calls"
+    },
+    {
+      "case": "many",
+      "metric": "daemon.watch and back, first",
+      "unit": "ms",
+      "value": 23506.954458
+    },
+    {
+      "case": "many",
+      "metric": "daemon.watch and back, again, p95",
+      "unit": "ms",
+      "value": 611.908625,
       "target": 100,
       "note": "100 calls"
     },
@@ -208,118 +222,118 @@
       "case": "many",
       "metric": "daemon RSS peak under these calls",
       "unit": "MB",
-      "value": 43.078125
+      "value": 112.578125
     },
     {
       "case": "active",
       "metric": "100 sessions at 1/s each, p50",
       "unit": "ms",
-      "value": 5.643917,
+      "value": 5.816834,
       "note": "100 appends/s in all"
     },
     {
       "case": "active",
       "metric": "100 sessions at 1/s each, p99",
       "unit": "ms",
-      "value": 226.99075,
+      "value": 86.396666,
       "target": 50
     },
     {
       "case": "active",
       "metric": "100 sessions at 1/s each, max",
       "unit": "ms",
-      "value": 287.494208
+      "value": 141.159042
     },
     {
       "case": "active",
       "metric": "100 sessions at 5/s each, p50",
       "unit": "ms",
-      "value": 295.473792,
-      "note": "323 appends/s in all"
+      "value": 247.968125,
+      "note": "372 appends/s in all"
     },
     {
       "case": "active",
       "metric": "100 sessions at 5/s each, p99",
       "unit": "ms",
-      "value": 748.4395,
+      "value": 682.270375,
       "target": 50
     },
     {
       "case": "active",
       "metric": "100 sessions at 5/s each, max",
       "unit": "ms",
-      "value": 1107.931917
+      "value": 1030.256791
     },
     {
       "case": "active",
       "metric": "100 sessions at 10/s each, p50",
       "unit": "ms",
-      "value": 293.412333,
-      "note": "326 appends/s in all"
+      "value": 276.909125,
+      "note": "337 appends/s in all"
     },
     {
       "case": "active",
       "metric": "100 sessions at 10/s each, p99",
       "unit": "ms",
-      "value": 720.30775,
+      "value": 740.980833,
       "target": 50
     },
     {
       "case": "active",
       "metric": "100 sessions at 10/s each, max",
       "unit": "ms",
-      "value": 1053.386167
+      "value": 1002.044333
     },
     {
       "case": "active",
       "metric": "100 sessions at closed loop, p50",
       "unit": "ms",
-      "value": 304.722,
-      "note": "322 appends/s in all"
+      "value": 269.437625,
+      "note": "345 appends/s in all"
     },
     {
       "case": "active",
       "metric": "100 sessions at closed loop, p99",
       "unit": "ms",
-      "value": 746.731292
+      "value": 740.882875
     },
     {
       "case": "active",
       "metric": "100 sessions at closed loop, max",
       "unit": "ms",
-      "value": 1076.749292
+      "value": 1051.800708
     },
     {
       "case": "active",
       "metric": "quiet session alone, p99",
       "unit": "ms",
-      "value": 14.894459
+      "value": 18.756709
     },
     {
       "case": "active",
       "metric": "quiet session beside one busy, p99",
       "unit": "ms",
-      "value": 11.8145,
-      "target": 29.788918
+      "value": 20.425333,
+      "target": 37.513418
     },
     {
       "case": "active",
       "metric": "quiet session beside 99 busy, p99",
       "unit": "ms",
-      "value": 711.679167,
+      "value": 560.900166,
       "note": "the disk is shared; the fsync queue is the coupling"
     },
     {
       "case": "active",
       "metric": "daemon RSS, no sessions",
       "unit": "MB",
-      "value": 12.953125
+      "value": 13.53125
     },
     {
       "case": "active",
       "metric": "session.submit, 100 sessions at 5/s each, p99",
       "unit": "ms",
-      "value": 740.739209,
+      "value": 723.730125,
       "target": 50,
       "note": "through the socket, durable"
     },
@@ -327,55 +341,55 @@
       "case": "active",
       "metric": "daemon RSS under that load, peak",
       "unit": "MB",
-      "value": 70.4375,
+      "value": 69.9375,
       "target": 200
     },
     {
       "case": "subscribers",
       "metric": "Append alone, p99",
       "unit": "ms",
-      "value": 8.854833,
+      "value": 15.559917,
       "note": "50 durable appends/s"
     },
     {
       "case": "subscribers",
       "metric": "Append with 20 subscribers, p99",
       "unit": "ms",
-      "value": 9.395417,
-      "target": 13.282249499999999
+      "value": 16.781083,
+      "target": 23.3398755
     },
     {
       "case": "subscribers",
       "metric": "Append with 5 of 20 slow, p99",
       "unit": "ms",
-      "value": 9.414416,
-      "target": 13.282249499999999,
+      "value": 14.020583,
+      "target": 23.3398755,
       "note": "slow readers cut off: 0"
     },
     {
       "case": "subscribers",
       "metric": "session.submit alone, p99",
       "unit": "ms",
-      "value": 9.689375
+      "value": 11.336375
     },
     {
       "case": "subscribers",
       "metric": "session.submit with 20 clients, 5 stuck, p99",
       "unit": "ms",
-      "value": 12.26325,
-      "target": 14.534062500000001
+      "value": 12.945708,
+      "target": 17.0045625
     },
     {
       "case": "subscribers",
       "metric": "daemon RSS peak",
       "unit": "MB",
-      "value": 76.171875
+      "value": 93.953125
     },
     {
       "case": "fds",
       "metric": "descriptors, 1000 sessions known",
       "unit": "fds",
-      "value": 17,
+      "value": 12,
       "note": "soft and hard limit 256"
     },
     {
@@ -399,27 +413,28 @@
       "unit": "calls",
       "value": 0,
       "target": 0.5,
-      "note": "159 descriptors open"
+      "note": "163 descriptors open"
     },
     {
       "case": "soak",
       "metric": "cycles of connect, subscribe, submit, list, hang up",
       "unit": "cycles",
-      "value": 11098,
+      "value": 8566,
       "note": "5m0s"
     },
     {
       "case": "soak",
       "metric": "daemon RSS after warm-up",
       "unit": "MB",
-      "value": 20.953125
+      "value": 21.109375
     },
     {
       "case": "soak",
       "metric": "daemon RSS at the end",
       "unit": "MB",
-      "value": 24.828125,
-      "target": 30.953125
+      "value": 22.125,
+      "target": 33.35966491699219,
+      "note": "limit allows 2.3 MB of retry keys"
     },
     {
       "case": "soak",
@@ -431,13 +446,13 @@
     }
   ],
   "notes": [
-    "case big starts with load average 3.25 3.96 6.39 on 8 CPUs",
-    "big session: 1004608 entries, 11.0 GB, seeded in 1m54s",
-    "case many starts with load average 2.33 3.25 5.41 on 8 CPUs",
-    "10000 sessions, 4.5 GB of logs, seeded in 10s",
-    "case active starts with load average 6.78 4.42 5.72 on 8 CPUs",
-    "case subscribers starts with load average 2.70 3.57 5.01 on 8 CPUs",
-    "case fds starts with load average 4.18 3.29 4.55 on 8 CPUs",
-    "case soak starts with load average 5.43 3.59 4.64 on 8 CPUs"
+    "case big starts with load average 4.05 5.07 11.48 on 8 CPUs",
+    "big session: 1004608 entries, 11.0 GB, seeded in 2m2s",
+    "case many starts with load average 5.96 4.91 9.50 on 8 CPUs",
+    "10000 sessions, 4.5 GB of logs, seeded in 21s",
+    "case active starts with load average 14.26 11.01 11.10 on 8 CPUs",
+    "case subscribers starts with load average 3.76 6.98 9.29 on 8 CPUs",
+    "case fds starts with load average 7.45 7.57 9.04 on 8 CPUs",
+    "case soak starts with load average 8.05 7.70 9.07 on 8 CPUs"
   ]
 }
