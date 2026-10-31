@@ -585,13 +585,17 @@ func TestWorktreeUnderTheRealSandbox(t *testing.T) {
 	if err := shell(`echo new > file && git add file && git -c user.name=t -c user.email=t@example.com commit -q -m second`); err != nil {
 		t.Fatalf("git doesn't work in the worktree: %v", err)
 	}
-	for _, script := range []string{
-		"echo x > " + filepath.Join(repo, "file"),
-		"echo x > " + filepath.Join(repo, ".git", "config"),
-		"echo x > " + filepath.Join(repo, ".git", "hooks", "pre-commit"),
+	// What counts is the disk. On Linux a repository under /tmp isn't in the
+	// sandbox, whose own /tmp can take the write and then goes with the command.
+	for _, target := range []string{
+		filepath.Join(repo, "file"),
+		filepath.Join(repo, ".git", "config"),
+		filepath.Join(repo, ".git", "hooks", "pre-commit"),
 	} {
-		if shell(script) == nil {
-			t.Errorf("a worktree child could run %q", script)
+		before, _ := os.ReadFile(target)
+		shell("echo x > " + target)
+		if after, _ := os.ReadFile(target); string(before) != string(after) {
+			t.Errorf("a worktree child could write %s", target)
 		}
 	}
 	if err := sb.CheckWrite(filepath.Join(repo, "file")); err == nil {

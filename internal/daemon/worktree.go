@@ -107,10 +107,14 @@ func confined(ctx context.Context, sb tools.Sandbox, dir string, argv ...string)
 		defer cmd.Cleanup()
 	}
 	c := exec.CommandContext(ctx, cmd.Argv[0], cmd.Argv[1:]...)
-	c.Env, c.Dir = cmd.Env, cmd.Dir
+	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
 	var out, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &out, &stderr
-	if err := c.Run(); err != nil {
+	err = c.Run()
+	for _, f := range cmd.ExtraFiles {
+		f.Close()
+	}
+	if err != nil {
 		why := strings.TrimSpace(stderr.String())
 		if why == "" {
 			why = err.Error()
