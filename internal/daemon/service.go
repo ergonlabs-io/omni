@@ -172,21 +172,35 @@ func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKe
 	// The item ID comes from the key, so a retry can be recognised in the log
 	// however long ago the first attempt was.
 	sum := sha256.Sum256([]byte(clientKey))
-	itemID := event.ItemID("itm_grant_" + hex.EncodeToString(sum[:16]))
+	itemID := event.ItemID(sessionlog.ClientItemPrefix + "grant_" + hex.EncodeToString(sum[:16]))
 	meta, err := s.sessions.Get(ctx, id)
 	if err != nil {
 		return 0, err
 	}
-	entries, err := s.sessions.Peek(ctx, id, 0)
+	var grants []event.Entry
+	var granted uint64
+	err = s.sessions.Walk(ctx, id, 0, func(l sessionlog.Line) error {
+		if granted == 0 && l.ID == itemID {
+			granted = l.Seq
+		}
+		if l.Kind != event.KindFolderGrant {
+			return nil
+		}
+		e, err := l.Entry()
+		if err == nil {
+			grants = append(grants, e)
+		}
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
 	// Found before the repo is read, because the repo may have changed since, and
 	// a retry gets the first grant whatever it says now.
-	if i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == itemID }); i >= 0 {
-		return entries[i].Seq, nil
+	if granted != 0 {
+		return granted, nil
 	}
-	grant, ignored, err := project.NarrowGrant(project.WithGrants(meta.Folders, entries), event.FolderGrant{Path: path, Access: access})
+	grant, ignored, err := project.NarrowGrant(project.WithGrants(meta.Folders, grants), event.FolderGrant{Path: path, Access: access})
 	if err != nil {
 		return 0, err
 	}
@@ -225,14 +239,15 @@ func (s *Projects) appendOnce(ctx context.Context, id event.SessionID, item even
 		return 0, err
 	}
 	defer log.Close()
-	entries, err := log.Read(ctx, 0, 0)
-	if err != nil {
-		return 0, err
-	}
-	for _, e := range entries {
-		if e.Item.ID == item.ID {
-			return e.Seq, nil
+	var first uint64
+	err = s.sessions.Walk(ctx, id, 0, func(l sessionlog.Line) error {
+		if first == 0 && l.ID == item.ID {
+			first = l.Seq
 		}
+		return nil
+	})
+	if err != nil || first != 0 {
+		return first, err
 	}
 	e, err := log.Append(ctx, lease.Epoch(), item)
 	if err != nil {

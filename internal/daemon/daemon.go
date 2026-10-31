@@ -50,6 +50,10 @@ const (
 	socketPerm  = 0o600
 	lockPerm    = 0o600
 	logPerm     = 0o600
+
+	// summaryFile is what the daemon knows about sessions between runs. It can
+	// always be rebuilt from the logs, so it sits with the other run state.
+	summaryFile = "summaries.json"
 )
 
 // Paths locates the daemon's files under an omni home.
@@ -116,6 +120,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	defer lock.Close()
+	raiseFileLimit(logger)
 
 	ln, sock, err := listen(p.Socket)
 	if err != nil {
@@ -129,13 +134,14 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	srv = api.New(api.Config{
-		Sessions: sessionlog.NewStoreWarningTo(filepath.Join(home, "sessions"), logger.Printf),
-		Projects: projects,
-		Writers:  p.Writers,
-		Roster:   filepath.Join(home, "roster"),
-		Version:  Version,
-		Device:   deviceName(),
-		Logger:   logger,
+		Sessions:    sessionlog.NewStoreWarningTo(filepath.Join(home, "sessions"), logger.Printf),
+		SummaryFile: filepath.Join(p.Dir, summaryFile),
+		Projects:    projects,
+		Writers:     p.Writers,
+		Roster:      filepath.Join(home, "roster"),
+		Version:     Version,
+		Device:      deviceName(),
+		Logger:      logger,
 	})
 	defer srv.Close()
 

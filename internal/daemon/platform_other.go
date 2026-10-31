@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"runtime"
@@ -16,5 +17,7 @@ func acquireLock(string) (*os.File, error) {
 }
 
 func checkOwner(os.FileInfo) error { return nil }
+
+func raiseFileLimit(*log.Logger) {}
 
 func detach(*exec.Cmd) {}

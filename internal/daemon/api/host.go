@@ -89,7 +89,7 @@ type Host struct {
 
 // NewHost takes over a session's log and lease. Nothing can reach it until Serve.
 func NewHost(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*Host, error) {
-	w, err := newWriter(ctx, id, log, lease)
+	w, err := newWriter(ctx, id, log, lease, emptySummary())
 	if err != nil {
 		return nil, err
 	}

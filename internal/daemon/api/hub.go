@@ -54,6 +54,7 @@ type live struct {
 // as the connection lasts, which is what makes re-adopting one worth doing.
 type hub struct {
 	store   sessionlog.Store
+	sums    *summaries
 	writers string // the directory of writer sockets; empty if there are none
 	logf    func(string, ...any)
 
@@ -68,9 +69,10 @@ type hub struct {
 	misses   map[event.SessionID]int // probes in a row its writer failed
 }
 
-func newHub(store sessionlog.Store, writers string, logf func(string, ...any)) *hub {
+func newHub(store sessionlog.Store, sums *summaries, writers string, logf func(string, ...any)) *hub {
 	return &hub{
 		store:        store,
+		sums:         sums,
 		writers:      writers,
 		logf:         logf,
 		probeTimeout: probeTimeout,
@@ -170,7 +172,7 @@ func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, erro
 		return nil, err
 	}
 	h.forget(id)
-	w, err := newIdle(ctx, h.store, id, hold, h.changed)
+	w, err := newIdle(ctx, h.store, h.sums, id, hold, h.changed)
 	if err != nil {
 		return nil, errors.Join(err, hold.Release())
 	}
@@ -233,7 +235,7 @@ func (h *hub) writerLine(ctx context.Context, id event.SessionID) *live {
 // adopt takes a session that was just created, with its log and lease.
 func (h *hub) adopt(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*live, error) {
 	l := newLive(id)
-	w, err := newWriter(ctx, id, log, lease)
+	w, err := newWriter(ctx, id, log, lease, emptySummary())
 	if err != nil {
 		l.err = errors.Join(err, log.Close(), lease.Release())
 	} else {

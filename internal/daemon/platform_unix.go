@@ -5,12 +5,17 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 )
+
+// fileLimitCeiling is what to ask for if the hard limit itself is refused, as
+// macOS refuses "unlimited" past kern.maxfilesperproc.
+const fileLimitCeiling = 10240
 
 // acquireLock takes the single-instance lock and records our pid in it. The
 // caller keeps the returned file open for as long as it runs: closing it, or
@@ -36,6 +41,29 @@ func acquireLock(path string) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+// raiseFileLimit takes the soft file limit as high as it will go, and says where
+// that was. launchd starts a daemon at 256, and each session in use holds four
+// descriptors. The Go runtime raises the limit too, but that is a detail of the
+// runtime and it reports nothing, and this number matters when a daemon runs out.
+func raiseFileLimit(logger *log.Logger) {
+	var lim syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim); err != nil {
+		logger.Printf("file limit: %v", err)
+		return
+	}
+	for _, want := range []uint64{lim.Max, fileLimitCeiling} {
+		if want <= lim.Cur {
+			continue
+		}
+		next := syscall.Rlimit{Cur: min(want, lim.Max), Max: lim.Max}
+		if syscall.Setrlimit(syscall.RLIMIT_NOFILE, &next) == nil {
+			lim = next
+			break
+		}
+	}
+	logger.Printf("file limit %d", lim.Cur)
 }
 
 // runningError names the lock's holder. The pid is a courtesy: the holder may

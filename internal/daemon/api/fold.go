@@ -30,7 +30,7 @@ type childRef struct {
 // without reading the log itself. It is a pure function of the entries, so a
 // writer keeps one up to date and anyone else can build one from the files.
 //
-// The roster keeps these on disk. A new field goes in foldFile too, and any change
+// The roster and the summaries keep these on disk. A new field goes in foldFile too, and any change
 // to what a log adds up to changes checkpointVersion.
 type fold struct {
 	lastSeq  uint64
@@ -62,6 +62,19 @@ func foldOf(entries []event.Entry) *fold {
 		f.apply(e)
 	}
 	return f
+}
+
+// wants reports whether apply does anything with a kind but note its seq and time.
+// It is how a reader of a long log skips decoding most of it.
+func (f *fold) wants(k event.Kind) bool {
+	switch k {
+	case event.KindApprovalRequest, event.KindApprovalDecision, event.KindTodo, event.KindTask,
+		event.KindChildSession, event.KindTaint, event.KindFolderGrant, event.KindUsage, event.KindNotice:
+		return true
+	case event.KindUserMessage:
+		return f.prompt == ""
+	}
+	return false
 }
 
 func (f *fold) apply(e event.Entry) {

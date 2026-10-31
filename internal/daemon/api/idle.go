@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -12,6 +13,9 @@ import (
 
 var _ sessionWriter = (*idle)(nil)
 
+// errReplayed ends a replay at the end of its backlog.
+var errReplayed = errors.New("api: replayed")
+
 // idle is a session this daemon has the lock on and hasn't written. Taking the
 // lease moves the epoch and opening the log repairs its tail, and neither is any
 // business of someone reading, so both wait for the first thing that writes. Until
@@ -20,6 +24,7 @@ var _ sessionWriter = (*idle)(nil)
 type idle struct {
 	id    event.SessionID
 	store sessionlog.Store
+	sums  *summaries
 	hold  sessionlog.Hold
 	meta  event.SessionMeta
 	fold  *fold
@@ -32,18 +37,18 @@ type idle struct {
 	woke  chan struct{} // closed when w is set
 }
 
-func newIdle(ctx context.Context, store sessionlog.Store, id event.SessionID, hold sessionlog.Hold, changed func(event.SessionID)) (*idle, error) {
+func newIdle(ctx context.Context, store sessionlog.Store, sums *summaries, id event.SessionID, hold sessionlog.Hold, changed func(event.SessionID)) (*idle, error) {
 	meta, err := store.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := store.Peek(ctx, id, 0)
+	sum, err := sums.latest(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	f := foldOf(entries)
+	f := sum.fold.view()
 	f.abandon() // as for a writer not being driven
-	return &idle{id: id, store: store, hold: hold, meta: meta, fold: f, changed: changed, woke: make(chan struct{})}, nil
+	return &idle{id: id, store: store, sums: sums, hold: hold, meta: meta, fold: f, changed: changed, woke: make(chan struct{})}, nil
 }
 
 // writer takes up the lease and opens the log, once. If the log won't open the
@@ -65,7 +70,7 @@ func (i *idle) writer(ctx context.Context) (*writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := newWriter(ctx, i.id, log, i.lease)
+	w, err := i.sums.writer(ctx, i.id, log, i.lease)
 	if err != nil {
 		_ = log.Close()
 		return nil, err
@@ -135,12 +140,8 @@ func (i *idle) snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.Su
 	if start > next {
 		return nil, nil, 0, sessionlog.ErrBeyondHead
 	}
-	backlog, err := i.store.Peek(ctx, i.id, start)
-	if err != nil {
-		return nil, nil, 0, err
-	}
 	sub := &replay{entries: make(chan event.Entry)}
-	go sub.run(ctx, i, backlog, next)
+	go sub.run(ctx, i, start, next)
 	return view, sub, start, nil
 }
 
@@ -175,8 +176,9 @@ func (i *idle) close() {
 	}
 }
 
-// replay is a subscription to an idle session: the backlog, then the log once
-// there is a writer to follow.
+// replay is a subscription to an idle session: the backlog, read from the files as
+// the client takes it because it can be any size, then the log once there is a
+// writer to follow.
 type replay struct {
 	entries chan event.Entry
 	err     error // set before entries closes
@@ -185,15 +187,26 @@ type replay struct {
 func (r *replay) Entries() <-chan event.Entry { return r.entries }
 func (r *replay) Err() error                  { return r.err }
 
-func (r *replay) run(ctx context.Context, i *idle, backlog []event.Entry, next uint64) {
+func (r *replay) run(ctx context.Context, i *idle, start, next uint64) {
 	defer close(r.entries)
-	for _, e := range backlog {
+	err := i.store.Walk(ctx, i.id, start, func(l sessionlog.Line) error {
+		if l.Seq >= next {
+			return errReplayed // a writer may be repairing what is past here
+		}
+		e, err := l.Entry()
+		if err != nil {
+			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
+		}
 		select {
 		case r.entries <- e:
+			return nil
 		case <-ctx.Done():
-			r.err = ctx.Err()
-			return
+			return ctx.Err()
 		}
+	})
+	if err != nil && !errors.Is(err, errReplayed) {
+		r.err = err
+		return
 	}
 	select {
 	case <-i.woke:

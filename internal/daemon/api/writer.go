@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -19,7 +20,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
-const nativeKind event.SessionKind = "native"
+const (
+	nativeKind event.SessionKind = "native"
+	// catchUpBatch is how many entries a new writer reads at a time.
+	catchUpBatch = 1024
+)
 
 var _ sessionWriter = (*writer)(nil)
 
@@ -42,7 +47,7 @@ type writer struct {
 
 	mu   sync.Mutex
 	fold *fold
-	seen map[event.ItemID]uint64 // first seq of each item ID
+	seen map[event.ItemID]uint64 // first seq of each item that can be retried
 
 	changed func(event.SessionID) // told after each entry; nil for nobody
 
@@ -51,21 +56,34 @@ type writer struct {
 	driven atomic.Bool
 }
 
-func newWriter(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*writer, error) {
-	entries, err := log.Read(ctx, 0, 0)
-	if err != nil {
-		return nil, err
+// newWriter starts from what the log added up to as of sum, which has no history
+// held in memory for any length of log, and catches up on whatever is past it.
+func newWriter(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease, sum *summary) (*writer, error) {
+	w := &writer{id: id, log: log, lease: lease, fold: sum.fold.view(), seen: maps.Clone(sum.seen)}
+	for {
+		entries, err := log.Read(ctx, w.fold.lastSeq+1, catchUpBatch)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 {
+			return w, nil
+		}
+		for _, e := range entries {
+			w.fold.apply(e)
+			w.remember(e.Item.ID, e.Seq)
+		}
 	}
-	w := &writer{id: id, log: log, lease: lease, fold: foldOf(entries), seen: make(map[event.ItemID]uint64, len(entries))}
-	for _, e := range entries {
-		w.remember(e)
-	}
-	return w, nil
 }
 
-func (w *writer) remember(e event.Entry) {
-	if _, ok := w.seen[e.Item.ID]; !ok {
-		w.seen[e.Item.ID] = e.Seq
+// remember keeps an item a client could send again. Items with no client behind
+// them can't be retried, and leaving them out is what keeps this table small on a
+// long session.
+func (w *writer) remember(id event.ItemID, seq uint64) {
+	if !sessionlog.ClientItem(id) {
+		return
+	}
+	if _, ok := w.seen[id]; !ok {
+		w.seen[id] = seq
 	}
 }
 
@@ -76,7 +94,7 @@ func (w *writer) add(ctx context.Context, item event.Item) (event.Entry, error) 
 		return event.Entry{}, err
 	}
 	w.fold.apply(e)
-	w.remember(e)
+	w.remember(e.Item.ID, e.Seq)
 	if w.changed != nil {
 		w.changed(w.id)
 	}
@@ -147,6 +165,10 @@ func (w *writer) once(ctx context.Context, item event.Item, g guard) (uint64, er
 	e, err := w.add(ctx, item)
 	if err != nil {
 		return 0, err
+	}
+	// Whatever came in here can come in again, for as long as this writer lasts.
+	if _, ok := w.seen[item.ID]; !ok {
+		w.seen[item.ID] = e.Seq
 	}
 	return e.Seq, nil
 }
@@ -292,7 +314,7 @@ func clientKey(identity, clientMsgID string) string {
 
 func itemIDFor(clientKey string) event.ItemID {
 	sum := sha256.Sum256([]byte(clientKey))
-	return event.ItemID("itm_c_" + hex.EncodeToString(sum[:16]))
+	return event.ItemID(sessionlog.ClientItemPrefix + hex.EncodeToString(sum[:16]))
 }
 
 // sessionIDFor makes a session's ID from the key that created it, so that a retry

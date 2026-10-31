@@ -80,6 +80,9 @@ type Config struct {
 	Version string // the daemon's build
 	Device  string // this machine's name
 	Logger  *log.Logger
+	// SummaryFile is where session summaries are kept between runs. They can
+	// always be rebuilt, so with none set they just start empty.
+	SummaryFile string
 }
 
 // Server speaks the protocol to any number of clients.
@@ -87,6 +90,7 @@ type Server struct {
 	cfg          Config
 	hub          *hub
 	roster       *roster
+	sums         *summaries
 	http         *http.Server
 	writeTimeout time.Duration
 	watchBacklog int
@@ -136,7 +140,8 @@ func New(cfg Config) *Server {
 		grantsFor:     func(ClientInfo) []string { return []string{grantAll} },
 		conns:         map[*conn]struct{}{},
 	}
-	s.hub = newHub(cfg.Sessions, cfg.Writers, s.logf)
+	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
+	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
 	s.roster = newRoster(s)
 	s.hub.changed = s.roster.touch
 	s.http = &http.Server{
@@ -165,6 +170,7 @@ func checkOrigin(cfg *websocket.Config, r *http.Request) error {
 // then. A client that connects and hangs up, as daemon.Ready does, costs nothing.
 func (s *Server) Serve(ln net.Listener) error {
 	s.startSweep()
+	s.sums.start()
 	s.resumeSessions()
 	err := s.http.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
@@ -195,6 +201,7 @@ func (s *Server) Close() error {
 	s.wg.Wait()
 	s.swept.Wait()
 	s.hub.hangUp()
+	s.sums.stop()
 	return err
 }
 

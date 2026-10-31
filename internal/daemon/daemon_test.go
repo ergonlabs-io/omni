@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
+
+// launchdSoftLimit is the soft file limit launchd gives a daemon.
+const launchdSoftLimit = 256
 
 // testHome returns a fresh home. It isn't t.TempDir, whose paths carry the test
 // name and can overrun what a Unix socket path allows.
@@ -474,5 +478,32 @@ func TestListenWriterKeepsTheRunDirPrivate(t *testing.T) {
 		if fi.Mode().Perm() != privatePerm {
 			t.Errorf("%s mode %v", dir, fi.Mode().Perm())
 		}
+	}
+}
+
+func TestRaiseFileLimit(t *testing.T) {
+	var was syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was) })
+	if was.Max <= launchdSoftLimit {
+		t.Skipf("hard limit is only %d", was.Max)
+	}
+	low := syscall.Rlimit{Cur: launchdSoftLimit, Max: was.Max}
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &low); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	raiseFileLimit(log.New(&out, "", 0))
+	var now syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &now); err != nil {
+		t.Fatal(err)
+	}
+	if now.Cur <= launchdSoftLimit {
+		t.Errorf("soft limit still %d", now.Cur)
+	}
+	if want := fmt.Sprintf("file limit %d\n", now.Cur); out.String() != want {
+		t.Errorf("logged %q, want %q", out.String(), want)
 	}
 }

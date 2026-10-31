@@ -180,23 +180,20 @@ func (c *call) daemonVersion(Empty) (VersionResult, error) {
 }
 
 // look returns what a session adds up to now, from its writer if it has one here
-// and otherwise from the files, which is the only way to see a session some other
-// process is writing, and doesn't disturb one that nothing is.
-func (c *call) look(meta event.SessionMeta) (*fold, bool, error) {
-	if l := c.line(meta); l != nil {
+// or down a socket, and otherwise from its summary, which doesn't disturb a session
+// that nothing is writing.
+func (c *call) look(sum *summary) (*fold, bool) {
+	if l := c.line(sum.meta); l != nil {
 		defer c.s.hub.done(l)
-		return l.w.view(), c.s.alive(meta, l.w), nil
+		return l.w.view(), c.s.alive(sum.meta, l.w)
 	}
-	entries, err := c.s.cfg.Sessions.Peek(c.ctx, meta.ID, 0)
-	if err != nil {
-		return nil, false, err
+	alive := c.s.alive(sum.meta, nil)
+	if alive || !sum.fold.running {
+		return sum.fold, alive
 	}
-	f := foldOf(entries)
-	alive := c.s.alive(meta, nil)
-	if !alive {
-		f.abandon()
-	}
-	return f, alive, nil
+	f := sum.fold.view()
+	f.abandon()
+	return f, false
 }
 
 // alive says whether anything is writing a session, for a client to be told, given
@@ -241,37 +238,34 @@ func (c *call) history(meta event.SessionMeta) ([]event.Entry, error) {
 	return c.s.cfg.Sessions.Peek(c.ctx, meta.ID, 0)
 }
 
-func (c *call) sessionOf(meta event.SessionMeta) (Session, error) {
-	f, live, err := c.look(meta)
-	if err != nil {
-		return Session{}, err
+func (c *call) sessionOf(sum *summary) Session {
+	f, live := c.look(sum)
+	s := f.session(sum.meta, live)
+	if c.s.hub.stuck(sum.meta.ID) {
+		s.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
 	}
-	s := f.session(meta, live)
-	if c.s.hub.stuck(meta.ID) {
-		s.StuckWriter = &StuckWriter{PID: holderPID(meta)}
-	}
-	return s, nil
+	return s
 }
 
 func (c *call) sessionByID(id event.SessionID) (Session, error) {
-	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
+	sum, err := c.s.sums.latest(c.ctx, id)
 	if err != nil {
 		return Session{}, err
 	}
-	return c.sessionOf(meta)
+	return c.sessionOf(sum), nil
 }
 
 func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
-	metas, err := c.s.cfg.Sessions.List(c.ctx, event.SessionFilter{ProjectID: p.ProjectID})
+	sums, err := c.s.sums.all(c.ctx)
 	if err != nil {
 		return ListSessionsResult{}, err
 	}
 	if p.Cursor != "" {
-		i := slices.IndexFunc(metas, func(m event.SessionMeta) bool { return string(m.ID) == p.Cursor })
+		i := slices.IndexFunc(sums, func(s *summary) bool { return string(s.meta.ID) == p.Cursor })
 		if i < 0 {
 			return ListSessionsResult{}, invalidParams("unknown cursor %q", p.Cursor)
 		}
-		metas = metas[i+1:]
+		sums = sums[i+1:]
 	}
 	limit := p.Limit
 	if limit <= 0 {
@@ -280,14 +274,15 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 	limit = min(limit, maxSessionPage)
 
 	out := ListSessionsResult{Sessions: []Session{}}
-	for _, m := range metas {
+	for _, sum := range sums {
+		m := sum.meta
+		if p.ProjectID != "" && m.ProjectID != p.ProjectID {
+			continue
+		}
 		if p.Parent != "" && (m.Parent == nil || m.Parent.Session != p.Parent) {
 			continue
 		}
-		s, err := c.sessionOf(m)
-		if err != nil {
-			return ListSessionsResult{}, err
-		}
+		s := c.sessionOf(sum)
 		if p.State != "" && s.State != p.State {
 			continue
 		}
@@ -726,33 +721,29 @@ func (c *call) projectUpdate(p UpdateProjectParams) (ProjectResult, error) {
 
 // eachSession calls fn on the sessions in scope until it returns true: one if id
 // is set, or else all of them, with the ones open here first, because that's where
-// anything current is. Sessions that have gone from disk since listing are skipped.
+// anything current is. It reads summaries, not logs, so it costs the same however
+// long the logs are.
 func (c *call) eachSession(id event.SessionID, fn func(event.SessionMeta, *fold) bool) error {
 	if id != "" {
-		meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
+		sum, err := c.s.sums.latest(c.ctx, id)
 		if err != nil {
 			return err
 		}
-		f, _, err := c.look(meta)
-		if err != nil {
-			return err
-		}
-		fn(meta, f)
+		f, _ := c.look(sum)
+		fn(sum.meta, f)
 		return nil
 	}
-	metas, err := c.s.cfg.Sessions.List(c.ctx, event.SessionFilter{})
+	sums, err := c.s.sums.all(c.ctx)
 	if err != nil {
 		return err
 	}
-	slices.SortStableFunc(metas, func(a, b event.SessionMeta) int {
-		return c.openRank(a.ID) - c.openRank(b.ID)
+	sums = slices.Clone(sums)
+	slices.SortStableFunc(sums, func(a, b *summary) int {
+		return c.openRank(a.meta.ID) - c.openRank(b.meta.ID)
 	})
-	for _, meta := range metas {
-		f, _, err := c.look(meta)
-		if err != nil {
-			return err
-		}
-		if fn(meta, f) {
+	for _, sum := range sums {
+		f, _ := c.look(sum)
+		if fn(sum.meta, f) {
 			return nil
 		}
 	}
