@@ -19,6 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -123,6 +124,7 @@ type bench struct {
 	account   *capacity.Account
 	limit     int  // the account's
 	parent    bool // its session has a parent
+	mcpAuth   mcp.Auth
 }
 
 func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
@@ -219,6 +221,7 @@ func (b *bench) session() *Session {
 		Gate:     gate,
 		Limits:   b.limits,
 		Deltas:   b.onDelta,
+		MCPAuth:  b.mcpAuth,
 
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,

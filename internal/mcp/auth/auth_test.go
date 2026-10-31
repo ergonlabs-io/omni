@@ -249,7 +249,7 @@ func TestListenerIsOnLoopbackOnly(t *testing.T) {
 	m.Cancel(prompt.SignIn)
 }
 
-func openSignIn(t *testing.T, w *authtest.World, m *auth.Manager) (auth.Prompt, auth.Opened, url.Values) {
+func openSignIn(t *testing.T, w *authtest.World, m *auth.Manager) (auth.SignInPrompt, auth.SignInOpened, url.Values) {
 	t.Helper()
 	prompt, err := m.Begin(t.Context(), auth.BeginRequest{URL: w.URL()})
 	if err != nil {

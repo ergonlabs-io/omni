@@ -146,6 +146,9 @@ func (m *Servers) read(ctx context.Context, call tools.Call, s *server, conn *co
 	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.session.ReadResource(callCtx, &sdk.ReadResourceParams{URI: in.Resource})
+	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused: %s", s.Name, cut(text, 500))
 	}
@@ -198,6 +201,9 @@ func (m *Servers) subscribe(ctx context.Context, call tools.Call, s *server, con
 		delete(s.updated, in.Resource)
 		m.mu.Unlock()
 	}
+	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused: %s", s.Name, cut(text, 500))
 	}
@@ -232,6 +238,9 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *
 	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.session.GetPrompt(callCtx, &sdk.GetPromptParams{Name: in.Prompt, Arguments: args})
+	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused: %s", in.Server, cut(text, 500))
 	}
@@ -273,6 +282,9 @@ func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn
 		params.Context = &sdk.CompleteContext{Arguments: known}
 	}
 	res, err := conn.client.session.Complete(callCtx, params)
+	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused: %s", in.Server, cut(text, 500))
 	}

@@ -319,9 +319,9 @@ func cutPrefixFold(s, prefix string) (string, bool) {
 	return s, false
 }
 
-// Entry is one binding as a person may see it. There's no field that could hold a
+// BoundServer is one binding as a person may see it. There's no field that could hold a
 // credential, so no answer built from this can leak one.
-type Entry struct {
+type BoundServer struct {
 	URL               string   `json:"url"`
 	Kind              string   `json:"kind"`
 	State             string   `json:"state"`
@@ -332,16 +332,16 @@ type Entry struct {
 }
 
 // List says what is bound.
-func (m *Manager) List() ([]Entry, error) {
+func (m *Manager) List() ([]BoundServer, error) {
 	m.ensure()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.failed {
 		return nil, refusal("the keychain can't be read")
 	}
-	out := []Entry{}
+	out := []BoundServer{}
 	for _, b := range m.data.Bindings {
-		e := Entry{
+		e := BoundServer{
 			URL: b.URL, Kind: b.Kind, State: StateReady, Issuer: b.Issuer,
 			AuthorizationHost: b.AuthorizationHost, Scopes: b.Scopes,
 		}
@@ -353,7 +353,7 @@ func (m *Manager) List() ([]Entry, error) {
 		}
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.URL, b.URL) })
+	slices.SortFunc(out, func(a, b BoundServer) int { return strings.Compare(a.URL, b.URL) })
 	return out, nil
 }
 

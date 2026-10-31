@@ -186,6 +186,68 @@
       ],
       "type": "object"
     },
+    "BoundServer": {
+      "properties": {
+        "authorizationHost": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "scopes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "kind",
+        "state"
+      ],
+      "type": "object"
+    },
     "CancelParams": {
       "properties": {
         "clientMsgId": {
@@ -1771,6 +1833,98 @@
       ],
       "type": "object"
     },
+    "MCPBeginParams": {
+      "properties": {
+        "clientId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scopes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "MCPListResult": {
+      "properties": {
+        "bindings": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BoundServer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "bindings"
+      ],
+      "type": "object"
+    },
+    "MCPServerRef": {
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "MCPSignInRef": {
+      "properties": {
+        "signIn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "signIn"
+      ],
+      "type": "object"
+    },
+    "MCPTokenParams": {
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "token"
+      ],
+      "type": "object"
+    },
     "ModelCall": {
       "properties": {
         "bodyRef": {
@@ -1905,47 +2059,6 @@
       "required": [
         "family",
         "items"
-      ],
-      "type": "object"
-    },
-    "ModelStatus": {
-      "properties": {
-        "default": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "problem": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "ready": {
-          "type": "boolean"
-        },
-        "reasonCode": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "ready"
       ],
       "type": "object"
     },
@@ -2301,39 +2414,6 @@
       ],
       "type": "object"
     },
-    "ProviderStatus": {
-      "properties": {
-        "active": {
-          "type": "boolean"
-        },
-        "detail": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "kind": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "state": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "kind",
-        "active",
-        "state"
-      ],
-      "type": "object"
-    },
     "ReadOutputParams": {
       "properties": {
         "limit": {
@@ -2451,31 +2531,11 @@
             }
           ]
         },
-        "sessionId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "status": {
           "type": "string"
         },
         "summary": {
           "type": "string"
-        },
-        "toolCallId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -2496,27 +2556,6 @@
       "required": [
         "sessionId",
         "clientMsgId"
-      ],
-      "type": "object"
-    },
-    "SandboxStatus": {
-      "properties": {
-        "detail": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "state"
       ],
       "type": "object"
     },
@@ -2787,16 +2826,55 @@
       ],
       "type": "object"
     },
-    "StatusResult": {
+    "SignInOpened": {
       "properties": {
-        "model": {
-          "$ref": "#/$defs/ModelStatus"
+        "authorizationHost": {
+          "type": "string"
         },
-        "providers": {
+        "authorizeUrl": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "authorizeUrl",
+        "authorizationHost"
+      ],
+      "type": "object"
+    },
+    "SignInProgress": {
+      "properties": {
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "SignInPrompt": {
+      "properties": {
+        "authorizationHost": {
+          "type": "string"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "scopes": {
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/ProviderStatus"
+                "type": "string"
               },
               "type": "array"
             },
@@ -2805,18 +2883,34 @@
             }
           ]
         },
-        "ready": {
-          "type": "boolean"
+        "server": {
+          "type": "string"
         },
-        "sandbox": {
-          "$ref": "#/$defs/SandboxStatus"
+        "signIn": {
+          "type": "string"
         }
       },
       "required": [
-        "ready",
-        "model",
-        "providers",
-        "sandbox"
+        "signIn",
+        "server",
+        "issuer",
+        "authorizationHost",
+        "scopes"
+      ],
+      "type": "object"
+    },
+    "SignOutResult": {
+      "properties": {
+        "offered": {
+          "type": "boolean"
+        },
+        "revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "offered",
+        "revoked"
       ],
       "type": "object"
     },
@@ -3733,15 +3827,6 @@
         "$ref": "#/$defs/HelloResult"
       }
     },
-    "daemon.status": {
-      "params": {
-        "$ref": "#/$defs/Empty"
-      },
-      "result": {
-        "$ref": "#/$defs/StatusResult"
-      },
-      "x-grant": "session.observe"
-    },
     "daemon.unwatch": {
       "params": {
         "$ref": "#/$defs/UnwatchParams"
@@ -3767,6 +3852,69 @@
         "$ref": "#/$defs/WatchResult"
       },
       "x-grant": "session.observe"
+    },
+    "mcpAuth.begin": {
+      "params": {
+        "$ref": "#/$defs/MCPBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SignInPrompt"
+      },
+      "x-grant": "mcp.auth"
+    },
+    "mcpAuth.cancel": {
+      "params": {
+        "$ref": "#/$defs/MCPSignInRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "mcp.auth"
+    },
+    "mcpAuth.list": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/MCPListResult"
+      },
+      "x-grant": "mcp.auth"
+    },
+    "mcpAuth.open": {
+      "params": {
+        "$ref": "#/$defs/MCPSignInRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SignInOpened"
+      },
+      "x-grant": "mcp.auth"
+    },
+    "mcpAuth.setToken": {
+      "params": {
+        "$ref": "#/$defs/MCPTokenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "mcp.auth"
+    },
+    "mcpAuth.signOut": {
+      "params": {
+        "$ref": "#/$defs/MCPServerRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SignOutResult"
+      },
+      "x-grant": "mcp.auth"
+    },
+    "mcpAuth.status": {
+      "params": {
+        "$ref": "#/$defs/MCPSignInRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SignInProgress"
+      },
+      "x-grant": "mcp.auth"
     },
     "project.create": {
       "params": {

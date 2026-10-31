@@ -17,18 +17,15 @@ import (
 // no sandbox stands between it and the network, and it is why an approval names the
 // URL and says so. The approved origin is the one place requests go: a redirect
 // isn't followed, and the older SSE transport, where a server names the address to
-// POST to, can't name another. Only what the file gave is sent, and the file has no
-// way to name a credential.
-//
-// authorize is the seam for credentials, if a server is ever given any. It stays
-// nil: see the package comment.
+// POST to, can't name another. What the file gave is sent, and the file has no way
+// to name a credential. A credential a person bound to this URL is added below this,
+// in base, and only for that URL: see package auth.
 type guard struct {
-	base      http.RoundTripper
-	scheme    string
-	host      string
-	headers   map[string]string
-	authorize func(*http.Request) error
-	tasks     *follower // takes over a response that turns out to be a task handle
+	base    http.RoundTripper
+	scheme  string
+	host    string
+	headers map[string]string
+	tasks   *follower // takes over a response that turns out to be a task handle
 }
 
 // taskRequests can come back as a task handle.
@@ -41,11 +38,6 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	for k, v := range g.headers {
 		req.Header.Set(k, v)
-	}
-	if g.authorize != nil {
-		if err := g.authorize(req); err != nil {
-			return nil, err
-		}
 	}
 	resp, err := g.base.RoundTrip(req)
 	if err != nil {
@@ -70,12 +62,16 @@ type limitedBody struct {
 	io.Closer
 }
 
-func newHTTPClient(s Server, offer offer) (*http.Client, error) {
+func newHTTPClient(s Server, offer offer, wrap func(http.RoundTripper) http.RoundTripper) (*http.Client, error) {
 	u, err := url.Parse(s.URL)
 	if err != nil {
 		return nil, err
 	}
-	g := &guard{base: http.DefaultTransport.(*http.Transport).Clone(), scheme: u.Scheme, host: u.Host, headers: s.Headers}
+	var base http.RoundTripper = http.DefaultTransport.(*http.Transport).Clone()
+	if wrap != nil {
+		base = wrap(base)
+	}
+	g := &guard{base: base, scheme: u.Scheme, host: u.Host, headers: s.Headers}
 	client := &http.Client{
 		Transport: g,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -92,8 +88,8 @@ func newHTTPClient(s Server, offer offer) (*http.Client, error) {
 // connectHTTP reaches a server by the file's word for its transport. A server that
 // has only the older SSE transport can be behind "http", and the way to find out is
 // to try: the spec's fallback, on the origin that was approved either way.
-func connectHTTP(ctx context.Context, s Server, offer offer) (*client, error) {
-	httpClient, err := newHTTPClient(s, offer)
+func connectHTTP(ctx context.Context, s Server, offer offer, wrap func(http.RoundTripper) http.RoundTripper) (*client, error) {
+	httpClient, err := newHTTPClient(s, offer, wrap)
 	if err != nil {
 		return nil, err
 	}

@@ -48,9 +48,9 @@ type BeginRequest struct {
 	Scopes   []string
 }
 
-// Prompt is what a person is shown before anything opens. The host is read from the
+// SignInPrompt is what a person is shown before anything opens. The host is read from the
 // address the browser would be sent to, not from anything the server calls itself.
-type Prompt struct {
+type SignInPrompt struct {
 	SignIn            string   `json:"signIn"`
 	Server            string   `json:"server"`
 	Issuer            string   `json:"issuer"`
@@ -58,14 +58,14 @@ type Prompt struct {
 	Scopes            []string `json:"scopes"`
 }
 
-// Opened is what to send a browser to.
-type Opened struct {
+// SignInOpened is what to send a browser to.
+type SignInOpened struct {
 	AuthorizeURL      string `json:"authorizeUrl"`
 	AuthorizationHost string `json:"authorizationHost"`
 }
 
-// Progress is where a sign-in has got to, and why it failed if it did.
-type Progress struct {
+// SignInProgress is where a sign-in has got to, and why it failed if it did.
+type SignInProgress struct {
 	State   string `json:"state"`
 	Problem string `json:"problem,omitempty"`
 }
@@ -86,16 +86,16 @@ type signIn struct {
 	authorize string
 
 	mu       sync.Mutex
-	progress Progress
+	progress SignInProgress
 }
 
-func (s *signIn) status() Progress {
+func (s *signIn) status() SignInProgress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.progress
 }
 
-func (s *signIn) set(p Progress) {
+func (s *signIn) set(p SignInProgress) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.progress = p
@@ -118,29 +118,29 @@ func challengeFor(verifier string) string {
 // Begin finds out what signing in to a server involves, and opens nothing. The
 // result is for a person to read and agree to: nothing a server said reaches a
 // browser until Open is called with it.
-func (m *Manager) Begin(ctx context.Context, r BeginRequest) (Prompt, error) {
+func (m *Manager) Begin(ctx context.Context, r BeginRequest) (SignInPrompt, error) {
 	server, err := serverURL(r.URL)
 	if err != nil {
-		return Prompt{}, err
+		return SignInPrompt{}, err
 	}
 	u, err := url.Parse(server)
 	if err != nil {
-		return Prompt{}, err
+		return SignInPrompt{}, err
 	}
 	m.ensure()
 	f := newFetcher(reachOf(ctx, u.Hostname()))
 	d, err := discover(ctx, f, server)
 	if err != nil {
-		return Prompt{}, err
+		return SignInPrompt{}, err
 	}
 	client, err := m.chooseClient(ctx, f, d, r.ClientID)
 	if err != nil {
-		return Prompt{}, err
+		return SignInPrompt{}, err
 	}
 	scopes := m.scopesFor(d, r.Scopes)
 	authorize, err := f.endpoint(d.doc.AuthorizationEndpoint, "authorization endpoint")
 	if err != nil {
-		return Prompt{}, err
+		return SignInPrompt{}, err
 	}
 	s := &signIn{
 		id:       randomText(18),
@@ -151,18 +151,18 @@ func (m *Manager) Begin(ctx context.Context, r BeginRequest) (Prompt, error) {
 		state:    NewSecret(randomText(32)),
 		verifier: NewSecret(randomText(48)),
 		created:  m.now(),
-		progress: Progress{State: SignInPending},
+		progress: SignInProgress{State: SignInPending},
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return Prompt{}, errors.New("the daemon is stopping")
+		return SignInPrompt{}, errors.New("the daemon is stopping")
 	}
 	if m.reap() >= maxPending {
-		return Prompt{}, refusal("too many sign-ins are waiting. Finish or cancel one first")
+		return SignInPrompt{}, refusal("too many sign-ins are waiting. Finish or cancel one first")
 	}
 	m.signIns[s.id] = s
-	return Prompt{
+	return SignInPrompt{
 		SignIn:            s.id,
 		Server:            server,
 		Issuer:            d.doc.Issuer,
@@ -222,28 +222,28 @@ func (m *Manager) find(id string) (*signIn, error) {
 // Open goes ahead with a sign-in a person has agreed to. It starts the listener and
 // returns the address to send a browser to. The caller opens it: this daemon may not
 // be where the person's browser is, and a person chose this, not a session.
-func (m *Manager) Open(ctx context.Context, id string) (Opened, error) {
+func (m *Manager) Open(ctx context.Context, id string) (SignInOpened, error) {
 	s, err := m.find(id)
 	if err != nil {
-		return Opened{}, err
+		return SignInOpened{}, err
 	}
 	s.mu.Lock()
 	if s.progress.State != SignInPending {
 		defer s.mu.Unlock()
-		return Opened{}, refusal("that sign-in has already been started")
+		return SignInOpened{}, refusal("that sign-in has already been started")
 	}
 	s.progress.State = SignInOpen
 	s.mu.Unlock()
 
 	if err := m.listen(ctx, s); err != nil {
-		s.set(Progress{State: SignInFailed, Problem: err.Error()})
-		return Opened{}, err
+		s.set(SignInProgress{State: SignInFailed, Problem: err.Error()})
+		return SignInOpened{}, err
 	}
 	authorize, err := buildAuthorize(s)
 	if err != nil {
 		s.listener.Close()
-		s.set(Progress{State: SignInFailed, Problem: err.Error()})
-		return Opened{}, err
+		s.set(SignInProgress{State: SignInFailed, Problem: err.Error()})
+		return SignInOpened{}, err
 	}
 	s.authorize = authorize.String()
 	limit := m.opts.SignInTimeout
@@ -255,7 +255,7 @@ func (m *Manager) Open(ctx context.Context, id string) (Opened, error) {
 	s.cancel = cancel
 	s.mu.Unlock()
 	go m.await(waiting, s)
-	return Opened{AuthorizeURL: s.authorize, AuthorizationHost: authorize.Host}, nil
+	return SignInOpened{AuthorizeURL: s.authorize, AuthorizationHost: authorize.Host}, nil
 }
 
 // listen starts the loopback listener, on an address the client is registered for.
@@ -345,10 +345,10 @@ func (m *Manager) await(ctx context.Context, s *signIn) {
 		got.err = m.redeem(s, got.code)
 	}
 	if got.err != nil {
-		s.set(Progress{State: SignInFailed, Problem: got.err.Error()})
+		s.set(SignInProgress{State: SignInFailed, Problem: got.err.Error()})
 		return
 	}
-	s.set(Progress{State: SignInDone})
+	s.set(SignInProgress{State: SignInDone})
 }
 
 // handler answers the browser's redirect. A page gets the same few words whatever
@@ -485,10 +485,10 @@ func expiry(t tokenResponse, now time.Time) time.Time {
 }
 
 // Status says how a sign-in stands.
-func (m *Manager) Status(id string) (Progress, error) {
+func (m *Manager) Status(id string) (SignInProgress, error) {
 	s, err := m.find(id)
 	if err != nil {
-		return Progress{}, err
+		return SignInProgress{}, err
 	}
 	return s.status(), nil
 }
@@ -513,6 +513,6 @@ func (s *signIn) stop() {
 		return
 	}
 	if s.progress.State == SignInPending {
-		s.progress = Progress{State: SignInFailed, Problem: "the sign-in was cancelled"}
+		s.progress = SignInProgress{State: SignInFailed, Problem: "the sign-in was cancelled"}
 	}
 }

@@ -51,6 +51,17 @@ type Credentials struct {
 	vals map[string]string
 }
 
+// CredentialValues returns the secrets in the credentials file, for comparing
+// against, as when refusing to bind a provider key to something else.
+func CredentialValues(home string) []string {
+	c, _ := loadCredentials(home)
+	out := make([]string, 0, len(c.vals))
+	for _, v := range c.vals {
+		out = append(out, v)
+	}
+	return out
+}
+
 // Path returns the file these credentials were read from, whether or not it
 // existed. Callers use it in error messages ("set it in the environment, or
 // add it to <path>"), so it is populated even for an empty set.

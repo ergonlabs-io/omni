@@ -103,6 +103,9 @@ type Config struct {
 	// SummaryFile is where session summaries are kept between runs. They can
 	// always be rebuilt, so with none set they just start empty.
 	SummaryFile string
+	// MCPAuth is where a person signs in to HTTP MCP servers. Without it the
+	// mcpAuth methods say so.
+	MCPAuth MCPAuth
 }
 
 // Server speaks the protocol to any number of clients.

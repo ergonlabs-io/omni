@@ -4,6 +4,7 @@ export interface Protocol {
 ApprovalDecision?: ApprovalDecision
 ApprovalRequest?: ApprovalRequest
 AssistantMessage?: AssistantMessage
+BoundServer?: BoundServer
 CancelParams?: CancelParams
 CancelResult?: CancelResult
 ChildSession?: ChildSession
@@ -46,9 +47,13 @@ ListSessionsResult?: ListSessionsResult
 ListTasksParams?: ListTasksParams
 ListTasksResult?: ListTasksResult
 Location?: Location
+MCPBeginParams?: MCPBeginParams
+MCPListResult?: MCPListResult
+MCPServerRef?: MCPServerRef
+MCPSignInRef?: MCPSignInRef
+MCPTokenParams?: MCPTokenParams
 ModelCall?: ModelCall
 ModelOutput?: ModelOutput
-ModelStatus?: ModelStatus
 ModelUsage?: ModelUsage
 Notice?: Notice
 ParentRef?: ParentRef
@@ -60,7 +65,6 @@ ProcessRef?: ProcessRef
 Project?: Project
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
-ProviderStatus?: ProviderStatus
 ReadOutputParams?: ReadOutputParams
 ReadOutputResult?: ReadOutputResult
 Reasoning?: Reasoning
@@ -69,7 +73,6 @@ ResolveParams?: ResolveParams
 ResolveResult?: ResolveResult
 Result?: Result
 ResumeParams?: ResumeParams
-SandboxStatus?: SandboxStatus
 SchemaUsage?: SchemaUsage
 SeqRange?: SeqRange
 SeqResult?: SeqResult
@@ -77,7 +80,10 @@ Session?: Session
 SessionRef?: SessionRef
 SessionResult?: SessionResult
 SessionState?: SessionState
-StatusResult?: StatusResult
+SignInOpened?: SignInOpened
+SignInProgress?: SignInProgress
+SignInPrompt?: SignInPrompt
+SignOutResult?: SignOutResult
 StuckWriter?: StuckWriter
 Subject?: Subject
 SubmitParams?: SubmitParams
@@ -141,6 +147,15 @@ phase?: (string | null)
 export interface Part {
 text?: (string | null)
 type: string
+}
+export interface BoundServer {
+authorizationHost?: (string | null)
+expires?: (string | null)
+issuer?: (string | null)
+kind: string
+scopes?: (string[] | null)
+state: string
+url: string
 }
 export interface CancelParams {
 clientMsgId: string
@@ -419,6 +434,24 @@ export interface Location {
 line?: (number | null)
 path: string
 }
+export interface MCPBeginParams {
+clientId?: (string | null)
+scopes?: (string[] | null)
+url: string
+}
+export interface MCPListResult {
+bindings: (BoundServer[] | null)
+}
+export interface MCPServerRef {
+url: string
+}
+export interface MCPSignInRef {
+signIn: string
+}
+export interface MCPTokenParams {
+token: string
+url: string
+}
 export interface ModelCall {
 bodyRef: string
 flags?: (string[] | null)
@@ -452,12 +485,6 @@ name: string
 export interface ModelOutput {
 family: string
 items: (unknown[] | null)
-}
-export interface ModelStatus {
-default?: (string | null)
-problem?: (string | null)
-ready: boolean
-reasonCode?: (string | null)
 }
 export interface ModelUsage {
 cacheReadTokens?: (number | null)
@@ -498,13 +525,6 @@ projectId: string
 export interface ProjectResult {
 project: Project
 }
-export interface ProviderStatus {
-active: boolean
-detail?: (string | null)
-kind: string
-name: string
-state: string
-}
 export interface ReadOutputParams {
 limit?: (number | null)
 offset?: (number | null)
@@ -525,18 +545,12 @@ project: (Project | null)
 }
 export interface Result {
 artifacts?: (string[] | null)
-sessionId?: (string | null)
 status: string
 summary: string
-toolCallId?: (string | null)
 }
 export interface ResumeParams {
 clientMsgId: string
 sessionId: string
-}
-export interface SandboxStatus {
-detail?: (string | null)
-state: string
 }
 export interface SchemaUsage {
 catalogBytes: number
@@ -570,11 +584,24 @@ status: string
 taskId?: (string | null)
 text: string
 }
-export interface StatusResult {
-model: ModelStatus
-providers: (ProviderStatus[] | null)
-ready: boolean
-sandbox: SandboxStatus
+export interface SignInOpened {
+authorizationHost: string
+authorizeUrl: string
+}
+export interface SignInProgress {
+problem?: (string | null)
+state: string
+}
+export interface SignInPrompt {
+authorizationHost: string
+issuer: string
+scopes: (string[] | null)
+server: string
+signIn: string
+}
+export interface SignOutResult {
+offered: boolean
+revoked: boolean
 }
 export interface SubmitParams {
 clientMsgId: string
@@ -691,10 +718,16 @@ export interface Methods {
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
   'daemon.hello': { params: HelloParams; result: HelloResult }
-  'daemon.status': { params: Empty; result: StatusResult }
   'daemon.unwatch': { params: UnwatchParams; result: Empty }
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
+  'mcpAuth.begin': { params: MCPBeginParams; result: SignInPrompt }
+  'mcpAuth.cancel': { params: MCPSignInRef; result: Empty }
+  'mcpAuth.list': { params: Empty; result: MCPListResult }
+  'mcpAuth.open': { params: MCPSignInRef; result: SignInOpened }
+  'mcpAuth.setToken': { params: MCPTokenParams; result: Empty }
+  'mcpAuth.signOut': { params: MCPServerRef; result: SignOutResult }
+  'mcpAuth.status': { params: MCPSignInRef; result: SignInProgress }
   'project.create': { params: CreateProjectParams; result: ProjectResult }
   'project.get': { params: ProjectRef; result: ProjectResult }
   'project.list': { params: ListProjectsParams; result: ListProjectsResult }

@@ -25,6 +25,9 @@ const (
 	grantManage   = "session.manage"
 	grantApproval = "approval.decide"
 	grantTask     = "task.manage"
+	// grantMCPAuth is a person's own sign-ins, so nothing but the local owner holds
+	// it. A paired phone doesn't get to bind a token to a URL.
+	grantMCPAuth = "mcp.auth"
 )
 
 const (
@@ -155,6 +158,14 @@ var methodTable = func() map[string]method {
 		def("task.cancel", grantTask, (*call).taskCancel),
 		def("task.write_stdin", grantTask, (*call).taskWriteStdin),
 		def("task.read_output", grantObserve, (*call).taskReadOutput),
+
+		def("mcpAuth.list", grantMCPAuth, (*call).mcpAuthList),
+		def("mcpAuth.begin", grantMCPAuth, (*call).mcpAuthBegin),
+		def("mcpAuth.open", grantMCPAuth, (*call).mcpAuthOpen),
+		def("mcpAuth.status", grantMCPAuth, (*call).mcpAuthStatus),
+		def("mcpAuth.cancel", grantMCPAuth, (*call).mcpAuthCancel),
+		def("mcpAuth.setToken", grantMCPAuth, (*call).mcpAuthSetToken),
+		def("mcpAuth.signOut", grantMCPAuth, (*call).mcpAuthSignOut),
 	}
 	table := make(map[string]method, len(all))
 	for _, m := range all {

@@ -178,7 +178,9 @@ type Config struct {
 	Mail Mail
 	// Deltas receives previews of output still being produced. It must not block.
 	Deltas func(event.Delta)
-	Limits Limits
+	// MCPAuth is the daemon's sign-ins for HTTP MCP servers, if it has any.
+	MCPAuth mcp.Auth
+	Limits  Limits
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
@@ -255,6 +257,7 @@ func New(cfg Config) (*Session, error) {
 	}
 	s.mcp = mcp.New(mcp.Options{
 		OutputDir: cfg.OutputDir,
+		Auth:      cfg.MCPAuth,
 		Load:      s.loadServers,
 		Folders:   s.folders,
 		Sampler:   s.sample,

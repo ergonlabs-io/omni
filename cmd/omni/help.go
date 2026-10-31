@@ -52,6 +52,7 @@ SUBCOMMANDS
     sessions     list the daemon's sessions
     attach       follow a session, read-only
     chat         talk to a session, one line at a time
+    mcp          sign in to HTTP MCP servers
 
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority

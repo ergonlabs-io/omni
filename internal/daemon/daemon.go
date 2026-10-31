@@ -141,13 +141,17 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	models := Models{Home: home, Overrides: Overrides}
 	projects.DefaultModel = models.Default
 	root := filepath.Join(home, "sessions")
+	signIns := NewMCPAuth(home, logger)
+	defer signIns.Close()
 	srv = api.New(api.Config{
+		MCPAuth:     signIns,
 		Sessions:    sessionlog.NewStoreWarningTo(root, logger.Printf),
 		SummaryFile: filepath.Join(p.Dir, summaryFile),
 		Projects:    projects,
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
+			MCPAuth: signIns,
 		},
 		TreeLimits: models.TreeLimits,
 		Status:     (&Readiness{Models: models, Sandbox: sandboxProbe(home)}).Status,

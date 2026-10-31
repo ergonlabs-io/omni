@@ -57,6 +57,7 @@ const (
 	CodeNameTaken      = "name_taken"
 	CodeFolderTaken    = "folder_taken"
 	CodeTooBroad       = "folder_too_broad"
+	CodeSignInFailed   = "sign_in_failed"
 )
 
 // Error is a failed call.

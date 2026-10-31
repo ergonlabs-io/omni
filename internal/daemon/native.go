@@ -12,6 +12,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -39,6 +40,9 @@ type Native struct {
 	// so a change applies from a session's next one. Nil means Limits and nothing else.
 	Settings func(model string) SessionSettings
 	Limits   loop.Limits
+	// MCPAuth is the sign-ins people have made for HTTP MCP servers. Sessions use
+	// them through a transport, and never hold one.
+	MCPAuth mcp.Auth
 }
 
 // SessionSettings is what config gives one session.
@@ -117,6 +121,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		Limits:          tuned.Limits,
 		ReasoningEffort: tuned.ReasoningEffort,
 		SubagentModel:   tuned.SubagentModel,
+		MCPAuth:         n.MCPAuth,
 	}
 }
 

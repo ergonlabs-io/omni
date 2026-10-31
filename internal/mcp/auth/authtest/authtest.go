@@ -354,7 +354,7 @@ func Browser(authorizeURL string) (int, error) {
 }
 
 // SignIn goes through a whole sign-in, as a person agreeing to everything would.
-func SignIn(t *testing.T, m *auth.Manager, server string) auth.Prompt {
+func SignIn(t *testing.T, m *auth.Manager, server string) auth.SignInPrompt {
 	t.Helper()
 	ctx := t.Context()
 	prompt, err := m.Begin(ctx, auth.BeginRequest{URL: server})
@@ -375,7 +375,7 @@ func SignIn(t *testing.T, m *auth.Manager, server string) auth.Prompt {
 }
 
 // WaitSignIn waits for a sign-in to end.
-func WaitSignIn(t *testing.T, m *auth.Manager, id string) auth.Progress {
+func WaitSignIn(t *testing.T, m *auth.Manager, id string) auth.SignInProgress {
 	t.Helper()
 	for range 20000 {
 		p, err := m.Status(id)
@@ -388,5 +388,5 @@ func WaitSignIn(t *testing.T, m *auth.Manager, id string) auth.Progress {
 		sleep()
 	}
 	t.Fatal("the sign-in never ended")
-	return auth.Progress{}
+	return auth.SignInProgress{}
 }

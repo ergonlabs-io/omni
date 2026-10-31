@@ -19,10 +19,13 @@
 //   - A Streamable HTTP server is reached from the daemon, outside any sandbox, so
 //     connecting is approved as network access, to that one URL. Redirects are
 //     refused, and anything but loopback has to be https.
-//   - Neither gets a credential. A server's environment is a short list of names
-//     that hold none, placeholders in the file aren't filled from the daemon's
-//     environment, the only headers sent are the file's own text, and a setting that
-//     looks like a credential makes a server unusable.
+//   - The file gives neither a credential. A server's environment is a short list
+//     of names that hold none, placeholders in the file aren't filled from the
+//     daemon's environment, the only headers it can set are its own text, and a
+//     setting that looks like a credential makes a server unusable. An HTTP server
+//     can get one other way: a person binds a sign-in or a token to its exact URL,
+//     outside the repository (see package auth), and the approval to connect says it
+//     will be used. A stdio server can't.
 //   - Every tool call is approved, and a server's hints about a tool count for
 //     nothing: read-only is a claim, by the party it would benefit. A call may
 //     always have had an effect, so one interrupted partway is reported as unknown.
@@ -45,6 +48,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +84,8 @@ type Options struct {
 	Folders func() []event.Folder
 	// Sampler answers a server's sampling requests. Without it they're refused.
 	Sampler Sampler
+	// Auth is the daemon's sign-ins for HTTP servers. Nil means there are none.
+	Auth Auth
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:
@@ -107,6 +113,7 @@ type server struct {
 	refreshing bool
 	updated    map[string]bool // subscribed resources it says have changed
 	subscribed map[string]bool
+	signIn     string // what to say until a person has signed in
 }
 
 // inCall is a request to a server in progress. A server can only act for a client
@@ -133,6 +140,7 @@ type connection struct {
 	usage    event.SchemaUsage
 	reported bool // the log has the latest usage
 	logged   int  // notices this connection has been let write
+	trap     *signInTrap
 }
 
 // New returns a session's servers. Nothing is read or started yet.
@@ -188,6 +196,8 @@ func (m *Servers) Summary() (string, error) {
 		switch {
 		case s.Problem != "":
 			fmt.Fprintf(&b, "- %s: can't be used\n", name)
+		case s.signIn != "":
+			fmt.Fprintf(&b, "- %s: needs sign-in\n", name)
 		case s.running():
 			fmt.Fprintf(&b, "- %s: %s\n", name, s.summary(maxSummaryBytes-b.Len()))
 		default:
@@ -482,6 +492,8 @@ func (m *Servers) listing() any {
 		switch {
 		case s.Problem != "":
 			e.State = "unusable"
+		case s.signIn != "":
+			e.State, e.Problem = "needs sign-in", s.signIn
 		case s.running():
 			e.State, e.Protocol = "running", s.conn.client.protocol()
 			for _, t := range s.conn.catalog.tools {
@@ -541,6 +553,9 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if in.Escalate != tools.EscalateNone && strings.TrimSpace(in.Justification) == "" {
 		return nil, refused("escalate needs a justification")
 	}
+	if err := m.awaitsSignIn(s); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	conn := s.conn
 	if conn != nil && (!conn.client.alive() || (in.Escalate != tools.EscalateNone && conn.access != in.Escalate)) {
@@ -561,10 +576,14 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if s.URL != "" {
 		in.Escalate = tools.EscalateNetwork
 	}
-	if err := approveStart(ctx, call, s.Server, in, env); err != nil {
+	if err := approveStart(ctx, call, s.Server, in, env, m.opts.Auth); err != nil {
 		return nil, err
 	}
-	conn, err := start(ctx, s.Server, in.Escalate, env, m.offerTo(s))
+	wrap, trap := m.authTransport(s.Server)
+	conn, err := start(ctx, s.Server, in.Escalate, env, m.offerTo(s), wrap)
+	if needs := trap.take(); needs != nil && err != nil {
+		return nil, m.signInNeeded(s, needs)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -574,6 +593,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 		m.mu.Unlock()
 		return nil, refused("%s did not start: %v", s.Name, err)
 	}
+	conn.trap = trap
 	m.mu.Lock()
 	closed := m.closed
 	if !closed {
@@ -589,7 +609,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 
 // start connects to a server that has been approved, and asks what it offers. Its
 // time limit covers everything, as a server that won't talk has to end here.
-func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, offer offer) (*connection, error) {
+func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, offer offer, wrap func(http.RoundTripper) http.RoundTripper) (*connection, error) {
 	ctx, stop := context.WithTimeout(ctx, s.startLimit())
 	defer stop()
 	var c *client
@@ -597,7 +617,7 @@ func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env
 	if s.dial != nil {
 		c, err = connect(ctx, s.dial(), offer, func() {}, func() error { return nil })
 	} else if s.URL != "" {
-		c, err = connectHTTP(ctx, s, offer)
+		c, err = connectHTTP(ctx, s, offer, wrap)
 	} else {
 		c, err = connectStdio(ctx, env, s, access, offer)
 	}
@@ -632,7 +652,7 @@ func (c *connection) report(env tools.Env, m *Servers) error {
 
 // approveStart asks to run a server. Everything shown is checked or fixed here, so
 // an approver sees what will happen, and only Justification is the model's.
-func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env) error {
+func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth) error {
 	subject := event.Subject{Type: "tool", Tool: "mcp", Escalation: in.Escalate}
 	var title string
 	if s.URL != "" {
@@ -641,6 +661,11 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 			subject.Command += " with headers " + strings.Join(sortedKeys(s.Headers), ", ")
 		}
 		title = fmt.Sprintf("Connect to MCP server %s from %s. It is reached from outside the sandbox, and gets whatever the model sends it.", s.Name, s.origin())
+		if signIns != nil {
+			if use := signIns.Describe(s.URL); use != "" {
+				title += fmt.Sprintf(" omni will use %s for this server, so what the session does there, it does as you.", use)
+			}
+		}
 	} else {
 		subject.Command = shellLine(argv(s))
 		title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with the session's folders and no network.", s.Name, s.origin())
@@ -699,6 +724,9 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments, string(call.ID))
+	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused the call: %s", in.Server, cut(text, 500))
 	}

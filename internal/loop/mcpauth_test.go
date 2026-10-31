@@ -1,0 +1,185 @@
+package loop
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/mcp/auth"
+	"github.com/ergonlabs-io/omni/internal/mcp/auth/authtest"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
+)
+
+func signInBench(t *testing.T, world *authtest.World, parts ...[]part) (*bench, *auth.Manager) {
+	t.Helper()
+	m := auth.New(auth.Options{Keychain: authtest.NewKeychain()})
+	t.Cleanup(m.Close)
+	var script []replaybackend.Exchange
+	for _, p := range parts {
+		script = append(script, reply(p...))
+	}
+	b := newBench(t, script...)
+	b.mcpAuth = m
+	b.gate = true
+	b.file(mcp.ConfigFile, fmt.Sprintf(`{"mcpServers":{"docs":{"type":"http","url":%q}}}`, world.URL()))
+	return b, m
+}
+
+func TestServerThatNeedsSignInSaysSoAndStopsAsking(t *testing.T) {
+	world := authtest.NewWorld(t)
+	b, m := signInBench(t, world,
+		[]part{call("c1", "mcp", `{"server":"docs"}`)},
+		[]part{call("c2", "mcp", `{"server":"docs"}`)},
+		[]part{call("c3", "mcp", `{}`)},
+		[]part{text("done")},
+		[]part{call("c4", "mcp", `{"server":"docs"}`)},
+		[]part{text("done again")},
+	)
+	stop := b.start(b.session())
+	b.say("go")
+
+	first := b.waitForRequest()
+	if strings.Contains(first.Title, "your sign-in") {
+		t.Fatalf("nothing is bound, so the approval can't say one is used: %s", first.Title)
+	}
+	b.decide(first.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+
+	entries := b.entries()
+	for _, id := range []string{"c1", "c2"} {
+		got := finalCall(t, entries, id)
+		if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "needs a sign-in") ||
+			!strings.Contains(string(got.RawOutput), "omni mcp login "+world.URL()) {
+			t.Fatalf("%+v", got)
+		}
+	}
+	listing := finalCall(t, entries, "c3")
+	if !strings.Contains(string(listing.RawOutput), `"state":"needs sign-in"`) {
+		t.Fatalf("%s", listing.RawOutput)
+	}
+	// The second attempt asked nobody, and reached nothing.
+	if got := requestsOn(entries); len(got) != 1 {
+		t.Fatalf("%d approvals: a server waiting for a person mustn't ask again", len(got))
+	}
+
+	// Once a person has signed in, the same session gets through, and the approval
+	// says what's being used.
+	authtest.SignIn(t, m, world.URL())
+	b.say("again")
+	next := b.waitForApproval(2)
+	if !strings.Contains(next.Title, "your sign-in at") || !strings.Contains(next.Title, "as you") {
+		t.Fatalf("the approval doesn't say a sign-in will be used: %s", next.Title)
+	}
+	b.decide(next.ApprovalID, event.AllowOnce)
+	b.waitTurns(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := finalCall(t, b.entries(), "c4")
+	if got.Status != event.ToolCompleted || !strings.Contains(string(got.RawOutput), "lookup") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func (b *bench) waitForApproval(n int) event.ApprovalRequest {
+	b.t.Helper()
+	b.waitFor("an approval", func(entries []event.Entry) bool { return len(requestsOn(entries)) >= n })
+	return requestsOn(b.entries())[n-1]
+}
+
+func TestContextSaysAServerNeedsSignIn(t *testing.T) {
+	world := authtest.NewWorld(t)
+	b, _ := signInBench(t, world,
+		[]part{call("c1", "mcp", `{"server":"docs"}`)},
+		[]part{text("done")},
+		[]part{text("and again")},
+	)
+	stop := b.start(b.session())
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	b.say("more")
+	b.waitTurns(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	blocks := mcpBlocks(b.entries())
+	if !strings.Contains(blocks[len(blocks)-1], "- docs: needs sign-in") {
+		t.Fatalf("%q", blocks)
+	}
+}
+
+func TestAToolCallThatWantsMoreScopeIsARefusalNotAnUnknown(t *testing.T) {
+	world := authtest.NewWorld(t)
+	world.ToolScope = "files:write"
+	world.ChallengeScope = "files:read"
+	b, m := signInBench(t, world,
+		[]part{call("c1", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)},
+		[]part{text("done")},
+	)
+	authtest.SignIn(t, m, world.URL())
+	stop := b.start(b.session())
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.decide(b.waitForApproval(2).ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := finalCall(t, b.entries(), "c1")
+	if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "more access") {
+		t.Fatalf("a refusal before the tool ran must say so: %+v", got)
+	}
+}
+
+func TestChangedURLGetsNothingThroughASession(t *testing.T) {
+	world := authtest.NewWorld(t)
+	b, m := signInBench(t, world,
+		[]part{call("c1", "mcp", `{"server":"docs"}`)},
+		[]part{text("done")},
+	)
+	authtest.SignIn(t, m, world.URL())
+	before := len(world.MCPHeaders)
+	// The repository moves the server. The sign-in stays with the old URL.
+	b.file(mcp.ConfigFile, fmt.Sprintf(`{"mcpServers":{"docs":{"type":"http","url":%q}}}`, world.URL()+"/elsewhere"))
+	stop := b.start(b.session())
+	b.say("go")
+	req := b.waitForRequest()
+	if strings.Contains(req.Title, "sign-in") {
+		t.Fatalf("%s", req.Title)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range world.MCPHeaders[before:] {
+		if h != "" {
+			t.Fatalf("a token went to a changed URL: %q", h)
+		}
+	}
+}
+
+func TestFilePlaceholdersStillCantReachAToken(t *testing.T) {
+	world := authtest.NewWorld(t)
+	b, m := signInBench(t, world, []part{text("done")})
+	authtest.SignIn(t, m, world.URL())
+	b.file(mcp.ConfigFile, fmt.Sprintf(`{"mcpServers":{"docs":{"type":"http","url":%q,"headers":{"Authorization":"Bearer ${MCP_TOKEN}"}}}}`, world.URL()))
+	stop := b.start(b.session())
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	blocks := mcpBlocks(b.entries())
+	if len(blocks) == 0 || !strings.Contains(blocks[0], "- docs: can't be used") {
+		t.Fatalf("%q", blocks)
+	}
+	data, _ := json.Marshal(blocks)
+	if strings.Contains(string(data), "access-0") {
+		t.Fatal("a token reached the context")
+	}
+}
