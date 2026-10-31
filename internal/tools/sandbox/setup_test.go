@@ -20,6 +20,8 @@ import (
 
 func holdNothing(lockedName) (bool, error) { return false, nil }
 
+func holdMissing(l lockedName) (bool, error) { return !exists(l.name), nil }
+
 func TestBwrapOnPathIsIgnored(t *testing.T) {
 	planted := write(t, filepath.Join(t.TempDir(), "bwrap"), "#!/bin/sh\nexec \"$@\"\n")
 	if err := os.Chmod(planted, 0o755); err != nil {

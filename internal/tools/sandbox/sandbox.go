@@ -64,7 +64,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -118,14 +117,13 @@ type Sandbox struct {
 	home      string
 	omniHome  string
 	hidden    []string
-	locked    []string
+	locked    []lockedName
 	scratch   string
 	ownedDir  bool
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
 
-	mu           sync.Mutex
-	placeholders map[string]int // what stands in for missing paths, by users
+	placeholders map[string]int // places, unless a test gives it its own
 }
 
 var _ tools.Sandbox = (*Sandbox)(nil)
@@ -207,7 +205,7 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		locked:       locked,
 		scratch:      scratch,
 		ownedDir:     owned,
-		placeholders: map[string]int{},
+		placeholders: places,
 	}
 	s.readRoots = s.toolRoots(opts.ReadPaths)
 	if gc := filepath.Join(home, ".gitconfig"); exists(gc) {

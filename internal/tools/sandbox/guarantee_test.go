@@ -231,26 +231,28 @@ func TestOmniConfNarrowsACommand(t *testing.T) {
 func TestEveryLockInHomeHoldsUnderAGrant(t *testing.T) {
 	b := newBox(t)
 	b.grant(b.home, event.AccessRW)
-	for _, name := range homeLocks() {
-		path := filepath.Join(b.home, name)
+	for _, l := range homeLocks() {
+		path := filepath.Join(b.home, l.name)
 		_, code := b.sh(t, "mkdir -p "+filepath.Dir(path)+" ; echo x > "+path)
-		held := code != 0 && !exists(path)
-		what := "a command can't create ~/" + name
-		if withinAny(b.sb.hidden, path) {
-			if !held {
-				t.Error(what)
-			}
-			continue
+		if code == 0 || exists(path) {
+			t.Errorf("a command can create ~/%s", l.name)
 		}
-		gapOnLinux(t, "C1-43", held, what)
+		// Nor by moving what leads to it out of the way.
+		if parent := filepath.Dir(l.name); parent != "." {
+			from := filepath.Join(b.home, parent)
+			_, code := b.sh(t, "mv "+from+" "+from+".old ; mkdir -p "+filepath.Dir(path)+" ; echo x > "+path)
+			if code == 0 || exists(path) {
+				t.Errorf("a command can create ~/%s by moving ~/%s", l.name, parent)
+			}
+		}
 	}
 }
 
 func TestEveryExistingLockInHomeHoldsUnderAGrant(t *testing.T) {
 	var paths []string
 	b := newBoxOver(t, func(b *box) {
-		for _, name := range homeLocks() {
-			paths = append(paths, write(t, filepath.Join(b.home, name), "# rc\n"))
+		for _, l := range homeLocks() {
+			paths = append(paths, write(t, filepath.Join(b.home, l.name), "# rc\n"))
 		}
 	})
 	b.grant(b.home, event.AccessRW)

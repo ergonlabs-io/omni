@@ -146,22 +146,23 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		if !withinAny(rw, path) {
 			continue
 		}
-		if !exists(path) {
-			dir, known := kinds[path]
-			// git would read an empty commondir, so those aren't invented. An
-			// empty config is one it takes for what it is.
-			gitFile := strings.Contains(path, "/.git/") && !dir && filepath.Base(path) != "config"
-			if !known || gitFile || slices.Contains(noStandIn, filepath.Base(path)) {
-				continue
-			}
-			ok, err := hold(lockedName{path, dir})
-			if err != nil {
-				return nil, held, fmt.Errorf("sandbox: can't lock %s, so the command didn't run: %w", path, err)
-			}
-			if !ok {
-				continue
-			}
+		missing := !exists(path)
+		dir, known := kinds[path]
+		// git would read an empty commondir, so those aren't invented. An empty
+		// config is one it takes for what it is.
+		gitFile := strings.Contains(path, "/.git/") && !dir && filepath.Base(path) != "config"
+		// A mask goes over a hidden path, and a place under it would be for nothing.
+		if missing && (!known || gitFile || slices.Contains(noStandIn, filepath.Base(path)) || p.isHidden(path)) {
+			continue
+		}
+		ok, err := hold(lockedName{path, dir})
+		if err != nil {
+			return nil, held, fmt.Errorf("sandbox: can't lock %s, so the command didn't run: %w", path, err)
+		}
+		if ok {
 			held = append(held, path)
+		} else if missing {
+			continue
 		}
 		mounts = append(mounts, mount{"--ro-bind", path, rankLock})
 	}
@@ -251,23 +252,23 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 			continue
 		}
 		info, err := os.Lstat(path)
-		switch {
-		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-			if !withinAny(rw, path) {
-				continue
-			}
-			ok, err := hold(lockedName{path, true})
-			if err != nil {
-				return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
-			}
-			if !ok {
-				continue
-			}
-			held = append(held, path)
-			args = append(args, "--tmpfs", path, "--remount-ro", path)
-		case err != nil:
+		missing := errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+		if err != nil && !missing {
 			return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
-		case info.IsDir():
+		}
+		if missing && !withinAny(rw, path) {
+			continue
+		}
+		ok, err := hold(lockedName{path, true})
+		if err != nil {
+			return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
+		}
+		if ok {
+			held = append(held, path)
+		}
+		switch {
+		case missing && !ok:
+		case missing || info.IsDir():
 			args = append(args, "--tmpfs", path, "--remount-ro", path)
 		case info.Mode()&os.ModeSymlink != 0:
 			// A mount would land on the link's target, not the link. That target

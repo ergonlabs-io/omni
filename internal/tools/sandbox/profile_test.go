@@ -229,7 +229,7 @@ func TestBubblewrapOrderIsThePolicy(t *testing.T) {
 		hidden:  []string{ssh, file, filepath.Join(root, "unrelated")},
 		locked:  []string{hook},
 	}
-	args, held, err := bubblewrapArgs(p, work, func(lockedName) (bool, error) { return true, nil })
+	args, held, err := bubblewrapArgs(p, work, holdMissing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestBubblewrapUnlockLeavesAccessToTheFolders(t *testing.T) {
 				locked:   []string{claude},
 				unlocked: []string{worktrees},
 			}
-			args, _, err := bubblewrapArgs(p, work, func(lockedName) (bool, error) { return true, nil })
+			args, _, err := bubblewrapArgs(p, work, holdMissing)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,13 +323,29 @@ func TestMissingLocksGetAPlaceholder(t *testing.T) {
 	}
 	// Someone else's file, or one with something in it, isn't ours to remove.
 	write(t, file.name, "{}")
-	if ok, err := s.placeholder(file); ok || err == nil {
+	if ok, err := s.placeholder(file); ok || err != nil {
 		t.Errorf("took over a real file: %v, %v", ok, err)
 	}
 	s2 := &Sandbox{placeholders: map[string]int{file.name: 1}}
 	s2.release(file.name)
 	if !exists(file.name) {
 		t.Error("removed a file with content")
+	}
+}
+
+// ~/.ssh/rc is locked and hidden. The mask covers it, and an empty file left in
+// the real ~/.ssh by a daemon that died would be one sshd runs.
+func TestNoPlaceholderUnderAMask(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	ssh := mkdir(t, filepath.Join(root, ".ssh"))
+	rc := lockedName{filepath.Join(ssh, "rc"), false}
+	p := &plan{folders: []access{{root, true}}, scratch: root, hidden: []string{ssh}, locked: []string{rc.name}, lockNames: []lockedName{rc}}
+	var asked []string
+	if _, _, err := bubblewrapArgs(p, root, func(l lockedName) (bool, error) { asked = append(asked, l.name); return false, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(asked, rc.name) {
+		t.Errorf("asked for %s", rc.name)
 	}
 }
 

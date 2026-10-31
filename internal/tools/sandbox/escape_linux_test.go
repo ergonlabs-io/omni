@@ -3,8 +3,10 @@ package sandbox
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -85,5 +87,57 @@ func TestFullEscalationWithALinkedPathEntry(t *testing.T) {
 	}
 	if out, code := b.shEsc(t, tools.EscalateFull, "echo ran"); code != 0 || out != "ran\n" {
 		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
+// A second command can start while the first holds the place it needs, and then
+// the first can end. Removing the placeholder then would detach the second one's
+// mount, and with it the lock. The two can be in different sessions.
+func TestPlaceholderStaysForTheLastCommand(t *testing.T) {
+	need(t, "bash")
+	for _, name := range []string{"one session", "two sessions"} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			other := b.sb
+			if name == "two sessions" {
+				s, err := build(Options{Policy: b.sb.policy, Home: b.home, OmniHome: b.omniHome}, b.sb.backend)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.Close() })
+				other = s
+			}
+			ready, proceed := filepath.Join(b.sb.Scratch(), "ready"), filepath.Join(b.sb.Scratch(), "go")
+			first, err := other.Confine(tools.Command{Argv: []string{"/bin/true"}, Env: os.Environ(), Dir: b.rw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := b.sb.Confine(tools.Command{
+				Argv: []string{bash(t), "-c", "touch " + ready + "; while [ ! -e " + proceed + " ]; do sleep 0.05; done; echo x > .omni.conf"},
+				Env:  os.Environ(),
+				Dir:  b.rw,
+			})
+			if err != nil {
+				first.Cleanup()
+				t.Fatal(err)
+			}
+			c := exec.Command(second.Argv[0], second.Argv[1:]...)
+			c.Env, c.Dir, c.ExtraFiles = second.Env, second.Dir, second.ExtraFiles
+			if err := c.Start(); err != nil {
+				first.Cleanup()
+				second.Cleanup()
+				t.Fatal(err)
+			}
+			for !exists(ready) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			first.Cleanup()
+			write(t, proceed, "")
+			if c.Wait() == nil {
+				t.Error("the lock went with the first command")
+			}
+			second.Cleanup()
+			wantAbsent(t, filepath.Join(b.rw, ".omni.conf"))
+		})
 	}
 }

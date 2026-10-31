@@ -139,42 +139,42 @@ var hiddenSystem = map[string][]string{
 
 // lockedInHome is relative to the user's home, and matters once a session has
 // a folder that covers it.
-var lockedInHome = []string{
-	".bashrc",
-	".bash_profile",
-	".bash_login",
-	".profile",
-	".zshrc",
-	".zshenv",
-	".zprofile",
-	".zlogin",
-	".bash_logout",
-	".zlogout",
-	".inputrc",
-	".tmux.conf",
-	".vimrc",
-	".vim",
-	".gitconfig",
-	".config/git",
-	".config/fish",
-	".config/nvim",
+var lockedInHome = []lockedName{
+	{".bashrc", false},
+	{".bash_profile", false},
+	{".bash_login", false},
+	{".profile", false},
+	{".zshrc", false},
+	{".zshenv", false},
+	{".zprofile", false},
+	{".zlogin", false},
+	{".bash_logout", false},
+	{".zlogout", false},
+	{".inputrc", false},
+	{".tmux.conf", false},
+	{".vimrc", false},
+	{".vim", true},
+	{".gitconfig", false},
+	{".config/git", true},
+	{".config/fish", true},
+	{".config/nvim", true},
 	// direnv's list of folders it trusts unasked, which would turn off its asking.
-	".config/direnv",
-	".cargo/config",
-	".cargo/config.toml",
-	".gradle/init.d",
-	".local/bin",
-	".cargo/bin",
-	"go/bin",
-	"bin",
-	".ssh/rc",
-	"Library/LaunchAgents",
+	{".config/direnv", true},
+	{".cargo/config", false},
+	{".cargo/config.toml", false},
+	{".gradle/init.d", true},
+	{".local/bin", true},
+	{".cargo/bin", true},
+	{"go/bin", true},
+	{"bin", true},
+	{".ssh/rc", false},
+	{"Library/LaunchAgents", true},
 }
 
 // lockedInHomeOn is the same for what one platform's desktop starts by itself.
-var lockedInHomeOn = map[string][]string{
-	"darwin": {"Library/Preferences/com.apple.Terminal.plist"},
-	"linux":  {".config/autostart", ".config/systemd/user"},
+var lockedInHomeOn = map[string][]lockedName{
+	"darwin": {{"Library/Preferences/com.apple.Terminal.plist", false}},
+	"linux":  {{".config/autostart", true}, {".config/systemd/user", true}},
 }
 
 // lockedInFolder is relative to each read-write folder. Each is protected even
@@ -258,12 +258,12 @@ const repoScanDirs = 20000
 const maxGitFile = 1 << 20
 
 // homeLocks is every lock in the home on this platform.
-func homeLocks() []string {
+func homeLocks() []lockedName {
 	return slices.Concat(lockedInHome, lockedInHomeOn[runtime.GOOS])
 }
 
 // floorFor returns the floor for a session, as canonical paths.
-func floorFor(home, omniHome string) (hidden, locked []string) {
+func floorFor(home, omniHome string) (hidden []string, locked []lockedName) {
 	for _, p := range slices.Concat(hiddenInHome, hiddenInHomeOn[runtime.GOOS]) {
 		hidden = appendBoth(hidden, filepath.Join(home, p))
 	}
@@ -271,8 +271,10 @@ func floorFor(home, omniHome string) (hidden, locked []string) {
 	for _, p := range hiddenSystem[runtime.GOOS] {
 		hidden = appendBoth(hidden, p)
 	}
-	for _, p := range homeLocks() {
-		locked = appendBoth(locked, filepath.Join(home, p))
+	for _, l := range homeLocks() {
+		for _, path := range appendBoth(nil, filepath.Join(home, l.name)) {
+			locked = append(locked, lockedName{path, l.dir})
+		}
 	}
 	return hidden, locked
 }

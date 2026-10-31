@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -61,8 +62,11 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		scratch: s.scratch,
 		network: policy.Network,
 		hidden:  slices.Clone(s.hidden),
-		locked:  slices.Clone(s.locked),
 		home:    s.home,
+	}
+	for _, l := range s.locked {
+		p.lockNames = append(p.lockNames, l)
+		p.locked = append(p.locked, l.name)
 	}
 	for _, f := range policy.Folders {
 		path, err := project.Canonical(f.Path)
@@ -266,15 +270,29 @@ func (s *Sandbox) CheckWrite(path string) error {
 	return p.checkWrite(path)
 }
 
-// holdFunc puts something at a path that doesn't exist, so that a lock or mask
-// has something to mount over. It returns false with no error if there's no need
-// to. An error means the lock or mask can't be applied, so the command must stop.
+// holdFunc keeps a place at a path for as long as a command runs, so that a lock
+// or mask has something to mount over. It returns true if it did, and the caller
+// has to give the place back. It returns false with no error if there's no need:
+// the path is there in its own right, or nothing could make it. An error means
+// the lock or mask can't be applied, so the command must stop.
 type holdFunc func(lockedName) (bool, error)
+
+// places is what stands in for missing paths, by users, and placesMu guards it.
+// It is the daemon's, not a session's, because two sessions can share a folder.
+var (
+	placesMu sync.Mutex
+	places   = map[string]int{}
+)
 
 // placeholder is the holdFunc for real commands.
 func (s *Sandbox) placeholder(l lockedName) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	placesMu.Lock()
+	defer placesMu.Unlock()
+	// One that another command holds still counts: removing a path takes the
+	// mounts on it away in every command, not only in the one that is ending.
+	if s.placeholders[l.name] == 0 && exists(l.name) {
+		return false, nil
+	}
 	if err := s.hold(l); err != nil {
 		if outOfReach(l.name, err) {
 			return false, nil
@@ -342,8 +360,8 @@ func (s *Sandbox) hold(l lockedName) error {
 
 // release gives a place back.
 func (s *Sandbox) release(path string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	placesMu.Lock()
+	defer placesMu.Unlock()
 	s.drop(path)
 }
 
