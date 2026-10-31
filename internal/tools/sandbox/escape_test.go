@@ -484,9 +484,39 @@ func TestCheckWriteHoldsLocksInsideAWorktree(t *testing.T) {
 func TestWorktreesDirectoryCanBeMade(t *testing.T) {
 	b := newBox(t)
 	mkdir(t, filepath.Join(b.rw, ".claude"))
-	_, code := b.sh(t, "mkdir -p .claude/worktrees/x && echo y > .claude/worktrees/x/work")
-	gapOnLinux(t, "C1-46", code == 0, "a command can make .claude/worktrees when it isn't there yet")
+	work := filepath.Join(b.rw, ".claude", "worktrees", "x", "work")
+	b.mustPass(t, "mkdir -p .claude/worktrees/x && echo y > .claude/worktrees/x/work")
+	if read(t, work) != "y\n" {
+		t.Error("the worktree didn't reach the disk")
+	}
 	b.mustFail(t, "mkdir .claude/other")
+	wantAbsent(t, filepath.Join(b.rw, ".claude", "other"))
+}
+
+// A command that doesn't use it leaves nothing behind, on the disk or for git.
+func TestWorktreesPlaceGoesWithTheCommand(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	mkdir(t, filepath.Join(b.rw, ".claude"))
+	gitIn(t, b.rw, "init", "-q")
+	if out := b.mustPass(t, "git status --short --untracked-files=all"); strings.Contains(out, "worktrees") {
+		t.Errorf("git saw it: %s", out)
+	}
+	wantAbsent(t, filepath.Join(b.rw, ".claude", "worktrees"))
+}
+
+// With no .claude there is no lock to lift, so both platforms stop this.
+func TestWorktreesNeedTheDirectoryAboveThem(t *testing.T) {
+	b := newBox(t)
+	b.mustFail(t, "mkdir -p .claude/worktrees/x")
+	wantAbsent(t, filepath.Join(b.rw, ".claude"))
+}
+
+// Something in the way of the place isn't a reason to stop every command.
+func TestClaudeBeingAFileDoesntStopCommands(t *testing.T) {
+	b := newBox(t)
+	write(t, filepath.Join(b.rw, ".claude"), "not a directory\n")
+	b.mustPass(t, "true")
 }
 
 func TestReadOnlyFolderHoldsInsideClaudeWorktrees(t *testing.T) {

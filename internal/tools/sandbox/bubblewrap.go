@@ -150,9 +150,23 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 	for _, path := range p.unlocked {
 		// An unlock lifts a lock, so like an anchor it can't open a read-only folder.
 		writable, _ := p.writable(path)
-		if exists(path) && withinAny(rw, path) && writable {
-			mounts = append(mounts, mount{"--bind", path, rankUnlock})
+		if !withinAny(rw, path) || !writable {
+			continue
 		}
+		// The lock above it would stop it being made, so it needs a place. With
+		// nothing above it there's no lock to lift yet, and macOS won't make that
+		// either. Failing to hold one only leaves the lock in force.
+		missing := !exists(path)
+		if missing && !exists(filepath.Dir(path)) {
+			continue
+		}
+		ok, err := hold(lockedName{path, true})
+		if ok {
+			held = append(held, path)
+		} else if missing || err != nil {
+			continue
+		}
+		mounts = append(mounts, mount{"--bind", path, rankUnlock})
 	}
 	kinds := map[string]bool{}
 	for _, l := range p.lockNames {
