@@ -442,6 +442,11 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 				}
 				continue
 			}
+			// What sessions say goes into the summary, and can't push out what a
+			// person said however much of it there is.
+			if b.Source == event.SourcePeer {
+				continue
+			}
 			size := 0
 			for _, part := range b.Content {
 				size += len(part.Text)

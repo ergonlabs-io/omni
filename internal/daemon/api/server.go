@@ -62,6 +62,7 @@ type NativeSession struct {
 	Lease sessionlog.Lease
 	Delta func(event.Delta)
 	Nest  loop.Nest
+	Mail  loop.Mail
 }
 
 // Native runs native sessions. It is an interface because it needs a provider and
@@ -290,7 +291,8 @@ func (s *Server) prepare(ctx context.Context, l *live) error {
 }
 
 func (s *Server) nativeSession(ctx context.Context, meta event.SessionMeta, w *writer) NativeSession {
-	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: &nest{s: s, id: meta.ID}}
+	n := &nest{s: s, id: meta.ID}
+	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: n, Mail: n}
 }
 
 // treeOf finds the top of a session's tree. A parent that can't be read, or a chain

@@ -112,6 +112,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		Sandbox:         sb,
 		Gate:            loop.Gate{Log: s.Log},
 		Nest:            s.Nest,
+		Mail:            s.Mail,
 		Deltas:          s.Delta,
 		Limits:          tuned.Limits,
 		ReasoningEffort: tuned.ReasoningEffort,

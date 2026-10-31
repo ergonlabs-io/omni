@@ -306,7 +306,7 @@ func (*Servers) Render(string) tools.ToolSpec {
 	return tools.ToolSpec{
 		Name: "mcp",
 		Description: "Use the project's MCP servers. With no arguments, list them. With server, start it, which asks the user, and list what it offers. " +
-			"Then set tool, prompt or resource to read one, and arguments to run it. A message describes the rest if there are servers.",
+			"Then set tool, prompt or resource to read one, and arguments to run it.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"server":{"type":"string"},"tool":{"type":"string"},"prompt":{"type":"string"},"resource":{"type":"string"},` +
 			`"subscribe":{"type":"boolean"},"complete":{"type":"string"},"value":{"type":"string"},"arguments":{"type":"object"},` +

@@ -12,6 +12,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -50,7 +51,8 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	if err != nil {
 		return err
 	}
-	if interruptWaiting(entries, id) {
+	// An urgent message that drive didn't deliver came in after it looked.
+	if interruptWaiting(entries, id) || urgentWaiting(inbox.Pending(entries)) {
 		cancel()
 	}
 	s.priority = s.priorityOf(entries)

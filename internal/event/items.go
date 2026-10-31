@@ -250,12 +250,14 @@ func Expired(id ApprovalID, why ApprovalReason) ApprovalDecision {
 }
 
 // PeerMessage is a message from another agent. Authority is issued by the
-// daemon, never claimed by the peer.
+// daemon, never claimed by the peer, and so is Urgent: that it may interrupt the
+// turn it finds running. A request for that in Body counts for nothing here.
 type PeerMessage struct {
 	From      string          `json:"from"`
 	Type      string          `json:"type"`
 	Body      json.RawMessage `json:"body"`
 	Authority string          `json:"authority"`
+	Urgent    bool            `json:"urgent,omitempty"`
 }
 
 // Task states. States are open, so a client must treat one it doesn't know as

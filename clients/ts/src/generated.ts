@@ -486,6 +486,7 @@ authority: string
 body: unknown
 from: string
 type: string
+urgent?: (boolean | null)
 }
 export interface ProcessRef {
 pgid: number

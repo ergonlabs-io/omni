@@ -156,8 +156,15 @@ func (a ApprovalDecision) text() string {
 func (p PeerMessage) text() string {
 	body := string(p.Body)
 	var s string
+	var envelope struct {
+		Parts []struct {
+			Text string `json:"text"`
+		} `json:"parts"`
+	}
 	if json.Unmarshal(p.Body, &s) == nil {
 		body = s
+	} else if json.Unmarshal(p.Body, &envelope) == nil && len(envelope.Parts) > 0 {
+		body = envelope.Parts[0].Text
 	}
 	return fmt.Sprintf("peer %s (%s, %s): %s", p.From, p.Type, p.Authority, body)
 }

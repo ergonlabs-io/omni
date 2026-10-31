@@ -1,0 +1,103 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+const parentAddress = "parent"
+
+var _ loop.Mail = (*nest)(nil)
+
+// route finds who an address means, and by what right the sender reaches them. A
+// session can reach its parent and its children, which needs no grant. Anyone else
+// gets the same answer whether they exist or not.
+func route(meta event.SessionMeta, children []childRef, to string) (event.SessionID, string, error) {
+	id := event.SessionID(to)
+	switch {
+	case to == parentAddress && meta.Parent == nil:
+		return "", "", errors.New("this session has no parent")
+	case to == parentAddress:
+		return meta.Parent.Session, inbox.AuthorityChild, nil
+	case id == meta.ID:
+		return "", "", errors.New("a session can't send a message to itself")
+	case meta.Parent != nil && id == meta.Parent.Session:
+		return id, inbox.AuthorityChild, nil
+	case slices.ContainsFunc(children, func(c childRef) bool { return c.id == id }):
+		return id, inbox.AuthorityParent, nil
+	}
+	return "", "", fmt.Errorf("no session %q that this one can reach: only its parent and its children", to)
+}
+
+// Post implements loop.Mail. The daemon says who sent a message and what it may do,
+// so nothing the sender wrote has any say in either. A tainted sender taints the
+// recipient before the message is there to be read, or a session could launder what
+// it took in by passing it on. A session that has ended takes nothing: its sender
+// has to hear that, as nobody would ever read it.
+func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Posted, error) {
+	s := n.s
+	if err := env.Validate(); err != nil {
+		return loop.Posted{}, err
+	}
+	meta, err := s.cfg.Sessions.Get(ctx, n.id)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	from, err := s.hub.use(ctx, n.id)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	defer s.hub.done(from)
+	sender := from.w.view()
+	target, authority, err := route(meta, sender.children, to)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	if env.Metadata.Type == inbox.Result && authority != inbox.AuthorityChild {
+		return loop.Posted{}, errors.New("a result goes to the parent of the session sending it")
+	}
+
+	l, err := s.hub.use(ctx, target)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return loop.Posted{}, fmt.Errorf("session %s is gone", target)
+	}
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	defer s.hub.done(l)
+	view := l.w.view()
+	if view.ended {
+		return loop.Posted{}, fmt.Errorf("session %s has ended", target)
+	}
+	if sender.tainted && !view.tainted {
+		t := event.Taint{Reason: "a message from a tainted session", Source: string(n.id)}
+		if err := l.w.SetTaint(ctx, t); err != nil {
+			return loop.Posted{}, err
+		}
+	}
+
+	body, err := json.Marshal(env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	urgent := env.Metadata.Urgent && inbox.MayInterrupt(authority)
+	item := event.Item{
+		ID: itemIDFor("message\x00" + string(n.id) + "\x00" + env.MessageID),
+		Body: event.PeerMessage{
+			From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent,
+		},
+	}
+	if _, err := l.w.once(ctx, item, guardOpen); err != nil {
+		return loop.Posted{}, err
+	}
+	s.drive(l)
+	return loop.Posted{To: target, Urgent: urgent}, nil
+}

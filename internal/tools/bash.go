@@ -65,13 +65,12 @@ func (*Bash) Render(string) ToolSpec {
 	return ToolSpec{
 		Name: "bash",
 		Description: "Run a command in bash, from the workspace, with stdin closed. Long output keeps its start and end. " +
-			"A command still running at the timeout keeps running in the background. " +
-			"It runs in a sandbox: it can write only the session's read-write folders, and has no network. " +
-			"If it needs more, set escalate and justification, which ask for approval.",
+			"One still running at the timeout moves to the background. " +
+			"It can write only the session's read-write folders, and has no network: for more, set escalate and justification, which ask for approval.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"command":{"type":"string"},` +
-			`"timeout_ms":{"type":"integer","description":"Wait this long before moving to the background. Default 120000, max 600000"},` +
-			`"tty":{"type":"boolean","description":"Run in a terminal, for programs that need one"},` +
+			`"timeout_ms":{"type":"integer","description":"Default 120000, max 600000"},` +
+			`"tty":{"type":"boolean","description":"Run in a terminal"},` +
 			`"escalate":{"type":"string","enum":["network","full"],"description":` + strconv.Quote("Ask to run this one command with more access. "+
 			"network: "+escalationReach(runtime.GOOS, EscalateNetwork)+" "+
 			"full: "+escalationReach(runtime.GOOS, EscalateFull)) + `},` +

@@ -37,7 +37,7 @@ func (s *Session) build() map[string]tools.Tool {
 		tools.Search{},
 		spawnTool{s},
 		unavailable{name: "todo", description: todoDescription, schema: todoSchema},
-		unavailable{name: "message", description: messageDescription, schema: messageSchema},
+		messageTool{s},
 		s.mcp,
 	}
 	out := make(map[string]tools.Tool, len(set))
@@ -64,12 +64,12 @@ func Specs(set map[string]tools.Tool, model string) []tools.ToolSpec {
 }
 
 const (
-	spawnDescription   = "Start a child session on a task and wait for its result. It starts with fresh context unless fork is set, and shares your files unless worktree gives it its own git worktree."
+	spawnDescription   = "Start a child session on a task and wait for its result. It starts fresh unless fork is set, and shares your files unless worktree is set."
 	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"}},"required":["task"],"additionalProperties":false}`
 	todoDescription    = "Replace the session's todo list. Each step has text and a status: pending, in_progress or completed."
 	todoSchema         = `{"type":"object","properties":{"steps":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"status":{"type":"string"}},"required":["text","status"]}}},"required":["steps"],"additionalProperties":false}`
-	messageDescription = "Send a message to another session."
-	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false}`
+	messageDescription = "Message parent or a child session. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result."
+	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"type":{"type":"string"},"text":{"type":"string"},"reply_to":{"type":"string"},"topic":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"urgent":{"type":"boolean"}},"required":["to"]}`
 )
 
 // unavailable is a tool a model can see and can't use yet, or one it made up. A

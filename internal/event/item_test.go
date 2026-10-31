@@ -44,7 +44,7 @@ func allBodies() []Body {
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,
 		},
 		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true, ReasonCode: ReasonSessionStopped, Response: json.RawMessage(`{"name":"Ada"}`)},
-		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read"},
+		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read", Urgent: true},
 		Task{TaskID: "tsk_1", TaskKind: "bash", State: "running", SessionID: "ses_2"},
 		ChildSession{SessionID: "ses_2", ToolCallID: "tc_1", State: "running"},
 		Result{Summary: "done", Artifacts: []string{"art_1"}, Status: "completed", SessionID: "ses_1", ToolCallID: "call_1"},

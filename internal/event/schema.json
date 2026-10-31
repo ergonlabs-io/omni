@@ -1280,6 +1280,16 @@
         },
         "type": {
           "type": "string"
+        },
+        "urgent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

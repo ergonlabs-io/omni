@@ -174,6 +174,8 @@ type Config struct {
 	// Nest is the daemon's side of the session's tree. A session without one can't
 	// start children, and has no limits but its own.
 	Nest Nest
+	// Mail carries messages to other sessions. A session without one can't send any.
+	Mail Mail
 	// Deltas receives previews of output still being produced. It must not block.
 	Deltas func(event.Delta)
 	Limits Limits
@@ -298,13 +300,13 @@ func Workspace(meta event.SessionMeta) (string, error) {
 }
 
 // HasWork reports whether a log has something a session should run for: input
-// no model has seen, a turn that died partway through a task, or a call or task
-// that nothing is left to finish.
+// no model has seen, a message waiting to be delivered, a turn that died partway
+// through a task, or a call or task that nothing is left to finish.
 func HasWork(entries []event.Entry) bool {
 	if ended(entries) {
 		return false
 	}
-	return unseenInput(entries) || abandoned(entries) || dangling(entries)
+	return unseenInput(entries) || abandoned(entries) || dangling(entries) || len(deliverable(entries)) > 0
 }
 
 // NeedsRecovery reports whether a log stops in the middle of something, which is
@@ -447,6 +449,17 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 		if err != nil {
 			return s.ending(ctx, err)
 		}
+		// Nothing is running here, or the one in resume is yet to, and that is the only
+		// time a message goes in. A resumed turn ends first, as any other would.
+		if resume == nil {
+			delivered, err := s.deliver(entries)
+			if err != nil {
+				return err
+			}
+			if delivered {
+				continue
+			}
+		}
 		if resume != nil || unseenInput(entries) {
 			turn := resume
 			resume = nil
@@ -536,10 +549,12 @@ func (s *Session) observe(e event.Entry) {
 	switch b := e.Item.Body.(type) {
 	case event.UserMessage:
 		if b.Source != event.SourceSystem {
-			select {
-			case s.wake <- struct{}{}:
-			default:
-			}
+			s.nudge()
+		}
+	case event.PeerMessage:
+		s.nudge()
+		if b.Urgent {
+			s.interrupt(e)
 		}
 	case event.Notice:
 		switch b.Code {
@@ -549,6 +564,14 @@ func (s *Session) observe(e event.Entry) {
 			s.over.Store(true)
 			s.stop()
 		}
+	}
+}
+
+// nudge tells an idle session to look at its log.
+func (s *Session) nudge() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 }
 
