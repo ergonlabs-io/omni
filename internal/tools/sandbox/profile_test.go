@@ -162,6 +162,58 @@ func TestBubblewrapNetworkFlag(t *testing.T) {
 	}
 }
 
+func TestBubblewrapLeavesLinksInPlace(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	mounted, target := mkdir(t, filepath.Join(root, "mounted")), mkdir(t, filepath.Join(root, "target"))
+	symlink := func(path string) string {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	inTree, inRoot := symlink(filepath.Join(mounted, "link")), symlink(filepath.Join(target, "link"))
+	alone := symlink(filepath.Join(root, "alone"))
+	scratch := mkdir(t, filepath.Join(root, "scratch"))
+
+	for _, tc := range []struct {
+		name          string
+		folders       []access
+		mounted, kept []string
+	}{
+		{"short list", nil, []string{target, alone}, []string{inTree, inRoot}},
+		{"full", []access{{"/", true}}, []string{target}, []string{inTree, inRoot, alone}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &plan{
+				system:  []string{mounted},
+				read:    []string{target, inRoot, inTree, alone},
+				folders: tc.folders,
+				scratch: scratch,
+			}
+			args, _, err := bubblewrapArgs(p, root, holdNothing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for i, a := range args {
+				if a == "--ro-bind-try" && strings.HasPrefix(args[i+1], root) {
+					got = append(got, args[i+1])
+				}
+			}
+			// What a link leads to stays read-only even when the link needs no mount.
+			if !slices.Equal(got, tc.mounted) {
+				t.Errorf("mounted %q, want %q", got, tc.mounted)
+			}
+			for _, path := range tc.kept {
+				if slices.Contains(args, path) {
+					t.Errorf("mount on the link %s: %q", path, args)
+				}
+			}
+		})
+	}
+}
+
 func TestBubblewrapOrderIsThePolicy(t *testing.T) {
 	root := t.TempDir()
 	mk := func(rel string) string { return mkdir(t, filepath.Join(root, rel)) }

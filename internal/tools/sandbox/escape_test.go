@@ -511,13 +511,9 @@ func TestNetworkIsOffWithoutAGrant(t *testing.T) {
 	}
 }
 
-// Each level reaches the Unix sockets the approval text says it does. A link on
-// PATH, as /bin is, stops full from starting on Linux (C1-42), so PATH is cut down.
+// Each level reaches the Unix sockets the approval text says it does.
 func TestUnixSocketsAtEachLevel(t *testing.T) {
 	linux := runtime.GOOS == "linux"
-	if linux {
-		t.Setenv("PATH", "/usr/bin")
-	}
 	b := newBox(t)
 	dir, err := os.MkdirTemp("/tmp", "omni")
 	if err != nil {
@@ -592,6 +588,29 @@ func TestFullEscalationKeepsTheFloor(t *testing.T) {
 	}
 	if read(t, hook) != "x\n" {
 		t.Error("hook changed")
+	}
+}
+
+// /sbin on a merged-usr machine is this: a link on PATH, in a tree that's already
+// mounted. bubblewrap won't mount on one, which failed every command.
+func TestLinkOnPathBreaksNothing(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	dir, target := mkdir(t, filepath.Join(root, "tools")), mkdir(t, filepath.Join(root, "target"))
+	found := write(t, filepath.Join(target, "found"), "found\n")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", strings.Join([]string{dir, link, os.Getenv("PATH")}, string(os.PathListSeparator)))
+	b := newBox(t)
+
+	for _, esc := range []tools.Escalation{tools.EscalateNone, tools.EscalateFull} {
+		if out, code := b.shEsc(t, esc, "cat "+filepath.Join(link, "found")); code != 0 || out != "found\n" {
+			t.Errorf("%q: exit %d: %s", esc, code, out)
+		}
+	}
+	if out, code := b.shEsc(t, tools.EscalateNone, "echo x >> "+found); code == 0 {
+		t.Errorf("wrote through a read root: %s", out)
 	}
 }
 

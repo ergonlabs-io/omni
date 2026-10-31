@@ -4,7 +4,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -79,14 +78,12 @@ func TestAbstractSocketsLinux(t *testing.T) {
 	shut("network grant", tools.EscalateNone)
 }
 
-// The box leaves linked PATH entries out so that everything else here can test
-// full. This puts them back: the rest of the machine is normal.
 func TestFullEscalationWithALinkedPathEntry(t *testing.T) {
 	b := newBoxOver(t, func(*box) { t.Setenv("PATH", "/usr/bin:/bin") })
 	if info, err := os.Lstat("/bin"); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		unmet(t, "/bin isn't a link here")
 	}
-	out, code := b.shEsc(t, tools.EscalateFull, "echo ran")
-	knownGap(t, "C1-42", code != 0 && strings.Contains(out, "symlink destination"),
-		"escalate: full starts on a system where /bin is a link")
+	if out, code := b.shEsc(t, tools.EscalateFull, "echo ran"); code != 0 || out != "ran\n" {
+		t.Errorf("exit %d: %s", code, out)
+	}
 }

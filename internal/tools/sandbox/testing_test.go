@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -224,22 +223,6 @@ func gapOnLinux(t *testing.T, task string, held bool, what string) {
 	}
 }
 
-// withoutLinkedPath leaves out PATH entries that are symlinks, as /bin and /sbin
-// are on most Linux systems. With one on PATH, escalate: full can't start (C1-42),
-// and every test that expects it to be stopped would pass without running.
-func withoutLinkedPath(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS != "linux" {
-		return
-	}
-	dirs := filepath.SplitList(os.Getenv("PATH"))
-	dirs = slices.DeleteFunc(dirs, func(dir string) bool {
-		info, err := os.Lstat(dir)
-		return err == nil && info.Mode()&os.ModeSymlink != 0
-	})
-	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
-}
-
 func newBox(t *testing.T) *box {
 	t.Helper()
 	return newBoxOver(t, nil)
@@ -249,7 +232,6 @@ func newBox(t *testing.T) *box {
 // looks at only once: what is in the home.
 func newBoxOver(t *testing.T, seed func(*box)) *box {
 	t.Helper()
-	withoutLinkedPath(t)
 	root := canonical(t, t.TempDir())
 	b := &box{
 		root:    root,

@@ -211,8 +211,19 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		args = append(args, "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve")
 	}
 
+	// bubblewrap won't mount on a link, and one in a tree already mounted needs
+	// no mount: it is there, and what it leads to is on this list too.
+	present := slices.Clone(p.system)
+	if full {
+		present = []string{"/"}
+	}
 	for _, path := range p.read {
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 && withinAny(present, path) {
+			continue
+		}
 		args = append(args, "--ro-bind-try", path, path)
+		present = append(present, path)
 	}
 	args = append(args, "--bind", p.scratch, p.scratch)
 
