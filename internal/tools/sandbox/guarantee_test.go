@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -223,9 +224,21 @@ func TestOmniConfNarrowsACommand(t *testing.T) {
 	if err := b.sb.CheckWrite(filepath.Join(missing, "f")); !errorsIs(err, ErrReadOnly) {
 		t.Errorf("CheckWrite on a missing path: %v", err)
 	}
-	_, code := b.sh(t, "mkdir -p "+missing+" && echo y > "+filepath.Join(missing, "f"))
-	gapOnLinux(t, "C1-44", code != 0 && !exists(filepath.Join(missing, "f")),
-		"a read-only rule on a path that doesn't exist yet stops a command")
+	b.mustFail(t, "mkdir -p "+missing+" && echo y > "+filepath.Join(missing, "f"))
+	wantAbsent(t, filepath.Join(missing, "f"))
+	// Nor by moving what leads to it, and making it again.
+	b.mustFail(t, "mv not moved ; mkdir -p "+missing+" && echo y > "+filepath.Join(missing, "f"))
+	wantAbsent(t, filepath.Join(missing, "f"))
+	wantAbsent(t, filepath.Join(b.rw, "moved"))
+	if runtime.GOOS == "linux" {
+		wantAbsent(t, filepath.Join(b.rw, "not")) // only a placeholder, gone with the command
+	}
+
+	// The same for one that was there and has gone since.
+	os.RemoveAll(filepath.Join(b.rw, "not"))
+	os.RemoveAll(filepath.Join(b.rw, "vendor"))
+	b.mustFail(t, "mkdir -p vendor && echo y > vendor/f")
+	wantAbsent(t, filepath.Join(b.rw, "vendor", "f"))
 }
 
 func TestEveryLockInHomeHoldsUnderAGrant(t *testing.T) {

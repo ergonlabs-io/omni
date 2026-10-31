@@ -4,12 +4,12 @@
 // A floor of paths stays shut whatever the policy says. The tools that run in
 // the daemon can't be confined this way, so they ask CheckRead and CheckWrite.
 //
-// Known limits. On Linux a lock on a path that doesn't exist needs something to
-// mount over, so an empty placeholder sits there for as long as a command runs,
-// and for good if the daemon dies meanwhile; git's commondir and config.worktree
-// can't take one, since git would read it, so they are locked only if present.
-// If a placeholder can't be made a command doesn't run, unless nothing running
-// as the user could make that path either.
+// Known limits. On Linux a lock on a path that doesn't exist, or a read-only rule
+// on one, needs something to mount over, so an empty placeholder sits there for as
+// long as a command runs, and for good if the daemon dies meanwhile; git's
+// commondir and config.worktree can't take one, since git would read it, so they
+// are locked only if present. If a placeholder can't be made a command doesn't
+// run, unless nothing running as the user could make that path either.
 //
 // Git. What git runs or obeys later, outside any sandbox, is locked in every
 // .git: hooks, config, config.worktree, commondir, the same in its linked

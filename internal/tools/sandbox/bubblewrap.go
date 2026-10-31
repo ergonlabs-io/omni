@@ -123,11 +123,27 @@ type mount struct {
 func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []string, err error) {
 	for _, f := range p.folders {
 		switch {
-		case f.path == "/" || !exists(f.path):
-			// Nothing to mount, and nothing to protect yet.
+		case f.path == "/":
 		case f.write:
-			mounts = append(mounts, mount{"--bind", f.path, rankFolder})
+			if exists(f.path) {
+				mounts = append(mounts, mount{"--bind", f.path, rankFolder})
+			}
 		default:
+			missing := !exists(f.path)
+			// One that isn't there can be made under a writable folder, so it needs
+			// a place like a lock does. Anywhere else nothing can make it.
+			if above, _ := p.writable(filepath.Dir(f.path)); missing && (!above || !withinAny(rw, f.path)) {
+				continue
+			}
+			ok, err := hold(lockedName{f.path, true})
+			if err != nil {
+				return nil, held, fmt.Errorf("sandbox: can't keep %s read-only, so the command didn't run: %w", f.path, err)
+			}
+			if ok {
+				held = append(held, f.path)
+			} else if missing {
+				continue
+			}
 			mounts = append(mounts, mount{"--ro-bind", f.path, rankFolder})
 		}
 	}
