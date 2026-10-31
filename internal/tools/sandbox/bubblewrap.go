@@ -158,7 +158,7 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		// nothing above it there's no lock to lift yet, and macOS won't make that
 		// either. Failing to hold one only leaves the lock in force.
 		missing := !exists(path)
-		if missing && !exists(filepath.Dir(path)) {
+		if isLink(path) || missing && !exists(filepath.Dir(path)) {
 			continue
 		}
 		ok, err := hold(lockedName{path, true})
@@ -175,6 +175,14 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 	}
 	for _, path := range p.locked {
 		if !withinAny(rw, path) {
+			continue
+		}
+		// bubblewrap won't mount on a link. Its target is locked in its own right,
+		// as long as it's the one the lock saw, and linkDirs keeps the link there.
+		if isLink(path) {
+			if real, err := project.Canonical(path); err != nil || !p.isLocked(real) {
+				return nil, held, fmt.Errorf("sandbox: can't lock %s, so the command didn't run: it is a link to somewhere else", path)
+			}
 			continue
 		}
 		missing := !exists(path)
@@ -235,7 +243,7 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 // keeps a name from being removed, so the directory has to be what holds it.
 func (p *plan) linkDirs(rw []string) ([]string, error) {
 	var dirs []string
-	for _, path := range slices.Concat(p.hidden, p.anchors) {
+	for _, path := range slices.Concat(p.hidden, p.locked, p.anchors) {
 		if !isLink(path) || !withinAny(rw, path) {
 			continue
 		}

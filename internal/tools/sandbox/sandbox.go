@@ -19,8 +19,10 @@
 // it, is read-only for that command, and what is in it is put back: nothing there
 // can be added, removed or renamed, while what it holds can still be written. With
 // ~/.ssh a link under a home grant, a command can't make a new file at the top of
-// the home. CheckWrite doesn't know this, so edit can. macOS denies by path and
-// needs none of it.
+// the home, and with .cursorrules a link, none at the top of the repository. With
+// .git/hooks a link, git can't commit in a command, since it renames files in .git.
+// CheckWrite doesn't know this, so edit can. macOS denies by path and needs none
+// of it.
 //
 // Git. What git runs or obeys later, outside any sandbox, is locked in every
 // .git: hooks, config, config.worktree, commondir, the same in its linked
@@ -85,6 +87,9 @@ import (
 
 // envMarker tells a command it is confined.
 const envMarker = "OMNI_SANDBOX"
+
+// maxDanglingLinks bounds how far appendBoth follows links with nothing at the end.
+const maxDanglingLinks = 8
 
 const (
 	probeMarker = "omni-sandbox-ok"
@@ -356,14 +361,30 @@ func remedy(goos string) string {
 }
 
 // appendBoth adds a path as written and as resolved, if those differ. Rules
-// match one or the other depending on the platform and the call.
+// match one or the other depending on the platform and the call. A link that leads
+// nowhere keeps its own name when resolved, but writing to it makes what it names,
+// so that counts as well.
 func appendBoth(paths []string, path string) []string {
 	path = filepath.Clean(path)
 	if !slices.Contains(paths, path) {
 		paths = append(paths, path)
 	}
-	if c, err := project.Canonical(path); err == nil && !slices.Contains(paths, c) {
-		paths = append(paths, c)
+	for range maxDanglingLinks {
+		c, err := project.Canonical(path)
+		if err != nil {
+			return paths
+		}
+		if !slices.Contains(paths, c) {
+			paths = append(paths, c)
+		}
+		target, err := os.Readlink(c)
+		if err != nil {
+			return paths
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(c), target)
+		}
+		path = filepath.Clean(target)
 	}
 	return paths
 }
