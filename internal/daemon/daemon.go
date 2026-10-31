@@ -146,6 +146,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account,
 		},
 		TreeLimits: models.TreeLimits,
+		Status:     (&Readiness{Models: models, Sandbox: sandboxProbe(home)}).Status,
 		Writers:    p.Writers,
 		Roster:     filepath.Join(home, "roster"),
 		Version:    Version,

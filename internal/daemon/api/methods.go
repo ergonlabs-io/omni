@@ -124,6 +124,7 @@ var methodTable = func() map[string]method {
 	all := []method{
 		hello(),
 		version(),
+		def("daemon.status", grantObserve, (*call).daemonStatus),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 
@@ -202,6 +203,18 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 
 func (c *call) daemonVersion(Empty) (VersionResult, error) {
 	return VersionResult{Protocol: ProtocolVersion, Version: c.s.cfg.Version}, nil
+}
+
+func (c *call) daemonStatus(Empty) (StatusResult, error) {
+	if c.s.cfg.Status != nil {
+		return c.s.cfg.Status(), nil
+	}
+	const problem = "this daemon doesn't run native sessions"
+	return StatusResult{
+		Model:     ModelStatus{ReasonCode: ReasonProvider, Problem: problem},
+		Providers: []ProviderStatus{},
+		Sandbox:   SandboxStatus{State: SandboxUnavailable, Detail: problem},
+	}, nil
 }
 
 // look returns what a session adds up to now, from its writer if it has one here

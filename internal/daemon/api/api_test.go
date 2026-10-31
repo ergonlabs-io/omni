@@ -306,6 +306,16 @@ func TestHelloReportsVersionAndGrants(t *testing.T) {
 	refused(t, c, "daemon.hello", HelloParams{Protocol: 0, Client: ClientInfo{Name: "x"}}, CodeInvalidRequest)
 }
 
+// With nothing to run sessions, the daemon says so rather than leaving a client to
+// guess from an empty answer.
+func TestStatusWithoutNativeSessions(t *testing.T) {
+	h := newHarness(t)
+	got := rpc[StatusResult](t, h.client("x"), "daemon.status", Empty{})
+	if got.Ready || got.Model.Ready || got.Model.Problem == "" || got.Sandbox.State != SandboxUnavailable || got.Providers == nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestUnknownVersionGetsAClearError(t *testing.T) {
 	h := newHarness(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)

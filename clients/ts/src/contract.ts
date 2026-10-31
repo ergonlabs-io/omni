@@ -19,6 +19,10 @@ export async function runContract(transport: Transport, path: string): Promise<v
   try {
     if (client.hello.protocol !== PROTOCOL_VERSION) fail(`protocol ${client.hello.protocol}`)
 
+    const status = await client.call('daemon.status', {})
+    if (typeof status.ready !== 'boolean' || !status.sandbox.state) fail('daemon.status said nothing')
+    if (!status.model.ready && !status.model.problem) fail('daemon.status gave no reason')
+
     const { session } = await client.call('session.create', { clientMsgId: newMsgId(), path, name: 'contract' })
     if (!session.id) fail('session.create gave no id')
 

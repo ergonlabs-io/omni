@@ -1,0 +1,157 @@
+package daemon
+
+import (
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
+)
+
+// sandboxFreshFor is how long one answer about the sandbox stands. Asking runs a
+// command, and clients poll while a person sets things up.
+const sandboxFreshFor = time.Minute
+
+// Readiness answers daemon.status. It's the check a run makes, with nothing run: a
+// session that would fail for a reason here reads as not ready, and a first turn
+// doesn't have to fail to say so.
+type Readiness struct {
+	Models Models
+	// Sandbox says if this machine can confine a session, with what to do if not.
+	Sandbox func() error
+
+	mu      sync.Mutex
+	asked   time.Time
+	refused error
+}
+
+// sandboxProbe builds and proves a sandbox, the way a run does, and closes it. It
+// covers no folders, because what's in question is the machine.
+func sandboxProbe(home string) func() error {
+	return func() error {
+		s, err := sandbox.New(sandbox.Options{
+			OmniHome: home,
+			Policy:   func() (sandbox.Policy, error) { return sandbox.Policy{}, nil },
+		})
+		if err != nil {
+			return err
+		}
+		return s.Close()
+	}
+}
+
+// Status reads config afresh, because that's what a run does, and a person who has
+// just set a model should see it take effect.
+func (r *Readiness) Status() api.StatusResult {
+	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox()}
+	eff, err := config.LoadFrom(r.Models.Home, nativeAgent)
+	if err != nil {
+		got.Model = api.ModelStatus{ReasonCode: api.ReasonConfig, Problem: err.Error()}
+		return got
+	}
+	got.Model = r.model(eff)
+	got.Providers = providers(eff, got.Model.Default)
+	got.Ready = got.Model.Ready && got.Sandbox.State == api.SandboxAvailable
+	return got
+}
+
+func (r *Readiness) sandbox() api.SandboxStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.asked.IsZero() || time.Since(r.asked) > sandboxFreshFor {
+		r.refused = r.Sandbox()
+		r.asked = time.Now()
+	}
+	if r.refused != nil {
+		return api.SandboxStatus{State: api.SandboxUnavailable, Detail: r.refused.Error()}
+	}
+	return api.SandboxStatus{State: api.SandboxAvailable}
+}
+
+func (r *Readiness) model(eff *config.Effective) api.ModelStatus {
+	model := r.Models.Default()
+	status := api.ModelStatus{Default: model}
+	if model == "" {
+		status.ReasonCode = api.ReasonNoModel
+		status.Problem = "no default model: set native.model in omni.conf, or name one when you create a session"
+		return status
+	}
+	if hold := credentialHold(eff, model); hold != nil && !eff.NativeRealCredentials.V {
+		status.ReasonCode = api.ReasonHeld
+		status.Problem = hold.Error()
+		return status
+	}
+	if _, err := provider.ForModel(eff, model); err != nil {
+		status.ReasonCode = api.ReasonProvider
+		if name := activeProvider(eff, model); name != "" && needsCredential(eff, name) {
+			status.ReasonCode = api.ReasonNoCredential
+		}
+		status.Problem = err.Error()
+		return status
+	}
+	status.Ready = true
+	return status
+}
+
+// activeProvider names what a session of this model calls, if anything does.
+func activeProvider(eff *config.Effective, model string) string {
+	if eff.NativeBackend.V != "" {
+		return eff.NativeBackend.V
+	}
+	family, _ := provider.FamilyOf(model)
+	return family
+}
+
+// needsCredential says if a provider is short of only its key.
+func needsCredential(eff *config.Effective, name string) bool {
+	if b, ok := eff.Backends.V[name]; ok {
+		if b.APIKeyEnv == "" {
+			return false
+		}
+		_, _, found := eff.SecretFor(b.APIKeyEnv)
+		return !found
+	}
+	return name == provider.FamilyAnthropic || name == provider.FamilyOpenAI
+}
+
+// providers lists every way config offers of reaching a model: each provider's own
+// API, then each backend. The state of one is what a session using it would meet.
+func providers(eff *config.Effective, model string) []api.ProviderStatus {
+	active := activeProvider(eff, model)
+	held := !eff.NativeRealCredentials.V
+	list := []api.ProviderStatus{}
+	for _, family := range []string{provider.FamilyAnthropic, provider.FamilyOpenAI} {
+		p := api.ProviderStatus{Name: family, Kind: "family", Active: family == active}
+		_, err := provider.New(eff, family)
+		switch {
+		case err != nil:
+			p.State, p.Detail = api.ProviderNoCredential, err.Error()
+		case held:
+			p.State, p.Detail = api.ProviderHeld, familyHold(family).Error()
+		default:
+			p.State = api.ProviderReady
+		}
+		list = append(list, p)
+	}
+	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {
+		b := eff.Backends.V[name]
+		p := api.ProviderStatus{Name: name, Kind: "backend", Active: name == active}
+		_, err := provider.NewBackend(eff, b)
+		switch {
+		case err != nil && needsCredential(eff, name):
+			p.State, p.Detail = api.ProviderNoCredential, err.Error()
+		case err != nil:
+			p.State, p.Detail = api.ProviderUnusable, err.Error()
+		case held && backendHold(b) != nil:
+			p.State, p.Detail = api.ProviderHeld, backendHold(b).Error()
+		default:
+			p.State = api.ProviderReady
+		}
+		list = append(list, p)
+	}
+	return list
+}

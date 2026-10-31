@@ -144,6 +144,63 @@ type HelloResult struct {
 }
 
 // VersionResult answers daemon.version, the one call that works before hello.
+// What ModelStatus.ReasonCode can be. A client that doesn't know one still has
+// Problem to show.
+const (
+	ReasonNoModel      = "no_model"          // nothing names a model
+	ReasonConfig       = "config_unreadable" // omni.conf can't be read
+	ReasonHeld         = "credentials_held"  // real provider credentials are refused
+	ReasonNoCredential = "no_credential"     // the provider's key isn't set
+	ReasonProvider     = "provider_unusable" // the model has no working provider
+)
+
+// What ProviderStatus.State can be.
+const (
+	ProviderReady        = "ready"
+	ProviderNoCredential = "no_credential"
+	ProviderHeld         = "held" // set up, and refused until real credentials are allowed
+	ProviderUnusable     = "unusable"
+)
+
+// What SandboxStatus.State can be.
+const (
+	SandboxAvailable   = "available"
+	SandboxUnavailable = "unavailable"
+)
+
+// StatusResult says whether a native session would run now, without running one.
+// It's the same check a run makes, so it can't say ready and then fail for one of
+// these reasons. Ready is the whole answer, and the rest says what to fix.
+type StatusResult struct {
+	Ready     bool             `json:"ready"`
+	Model     ModelStatus      `json:"model"`
+	Providers []ProviderStatus `json:"providers"`
+	Sandbox   SandboxStatus    `json:"sandbox"`
+}
+
+// ModelStatus is the model a session that names none gets, and whether it can run.
+type ModelStatus struct {
+	Default    string `json:"default,omitempty"`
+	Ready      bool   `json:"ready"`
+	ReasonCode string `json:"reasonCode,omitempty"`
+	Problem    string `json:"problem,omitempty"` // says what to do, in the daemon's words
+}
+
+// ProviderStatus is one way of reaching a model. It carries no key, URL or header.
+type ProviderStatus struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`   // "family", a provider's own API, or "backend"
+	Active bool   `json:"active"` // new sessions use this one
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// SandboxStatus says whether this machine can confine a session's tools.
+type SandboxStatus struct {
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+}
+
 type VersionResult struct {
 	Protocol int    `json:"protocol"`
 	Version  string `json:"version"`

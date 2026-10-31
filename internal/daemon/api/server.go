@@ -88,7 +88,10 @@ type Config struct {
 	// TreeLimits says how far a tree of nested sessions can go. It is asked each
 	// time, so a new limit applies at once. Nil means the defaults.
 	TreeLimits func() TreeLimits
-	Writers    string // where launch processes put their sockets; empty for none
+	// Status says whether a native session would run now. It's asked on every
+	// daemon.status, and clients poll that while a person sets things up.
+	Status  func() StatusResult
+	Writers string // where launch processes put their sockets; empty for none
 	// Roster is where the daemon keeps its place in each session's log, so that a
 	// restart doesn't read them all again. It is a cache, and anything in it can be
 	// deleted. Empty keeps none.

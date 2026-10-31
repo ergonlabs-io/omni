@@ -108,17 +108,25 @@ func credentialHold(eff *config.Effective, model string) error {
 		if !ok {
 			return nil
 		}
-		return fmt.Errorf("native sessions can't call the %s API: %s", family, holdFix)
+		return familyHold(family)
 	}
 	b, ok := eff.Backends.V[name]
 	if !ok {
 		return nil
 	}
+	return backendHold(b)
+}
+
+func familyHold(family string) error {
+	return fmt.Errorf("native sessions can't call the %s API: %s", family, holdFix)
+}
+
+func backendHold(b config.Backend) error {
 	if !onLoopback(b.BaseURL) {
-		return fmt.Errorf("native.backend %q isn't at a loopback address: %s", name, holdFix)
+		return fmt.Errorf("native.backend %q isn't at a loopback address: %s", b.Name, holdFix)
 	}
 	if b.APIKeyEnv != "" {
-		return fmt.Errorf("native.backend %q names api_key_env: %s", name, holdFix)
+		return fmt.Errorf("native.backend %q names api_key_env: %s", b.Name, holdFix)
 	}
 	return nil
 }
