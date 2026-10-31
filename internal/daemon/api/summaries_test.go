@@ -420,3 +420,24 @@ func TestSummaryNoticesAChangeToTheMeta(t *testing.T) {
 		t.Errorf("still at epoch %d after a new lease", after.meta.Epoch)
 	}
 }
+
+// Every start looks over every native session, so it can't hold their logs.
+func TestStartFindsWhatToRecoverWithoutHoldingALog(t *testing.T) {
+	f := newFakeNative()
+	h := newNativeHarness(t, f)
+	count := &countingStore{Store: h.store}
+	h.store = count
+	newSession(t, h, "ses_quiet")
+	newSession(t, h, "ses_cut_off")
+	appendOutside(t, h.store, "ses_quiet", event.Notice{Level: "info", Code: "c", Text: "t"})
+	appendOutside(t, h.store, "ses_cut_off", event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "t"})
+	count.peeks.Store(0)
+	h.restart()
+	if run := started(t, f); run.Meta.ID != "ses_cut_off" {
+		t.Errorf("recovered %s", run.Meta.ID)
+	}
+	if n := count.peeks.Load(); n != 0 {
+		t.Errorf("start peeked %d times", n)
+	}
+	f.finish <- nil
+}

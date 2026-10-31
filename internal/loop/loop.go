@@ -217,10 +217,64 @@ func HasWork(entries []event.Entry) bool {
 // what a process that died leaves. Input that was only waiting isn't enough: that
 // can be old, and the person who sent it may not want it answered now.
 func NeedsRecovery(entries []event.Entry) bool {
-	if ended(entries) {
-		return false
+	var r Recovery
+	for _, e := range entries {
+		r.Add(e)
 	}
-	return turnOpen(entries) || dangling(entries)
+	return r.Needed()
+}
+
+// Recovery is NeedsRecovery for a log too long to hold: it takes entries one at a
+// time and keeps only what is still open.
+type Recovery struct {
+	over, inTurn bool
+	calls        map[event.ToolCallID]bool
+	tasks        map[event.TaskID]bool
+}
+
+// RecoveryReads reports whether Add does anything with a kind.
+func RecoveryReads(k event.Kind) bool {
+	return k == event.KindNotice || k == event.KindToolCall || k == event.KindTask
+}
+
+// Add takes the next entry of the log.
+func (r *Recovery) Add(e event.Entry) {
+	switch b := e.Item.Body.(type) {
+	case event.Notice:
+		switch b.Code {
+		case NoticeCancelled:
+			r.over = true
+		case NoticeResumed, NoticeForked:
+			r.over = false
+		case NoticeTurnStarted:
+			r.inTurn = true
+		case NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnFailed:
+			r.inTurn = false
+		}
+	case event.ToolCall:
+		if r.calls == nil {
+			r.calls = map[event.ToolCallID]bool{}
+		}
+		if open(b.Status) {
+			r.calls[b.ToolCallID] = true
+		} else {
+			delete(r.calls, b.ToolCallID)
+		}
+	case event.Task:
+		if r.tasks == nil {
+			r.tasks = map[event.TaskID]bool{}
+		}
+		if event.TaskFinished(b.State) {
+			delete(r.tasks, b.TaskID)
+		} else {
+			r.tasks[b.TaskID] = true
+		}
+	}
+}
+
+// Needed reports whether the log so far stops in the middle of something.
+func (r *Recovery) Needed() bool {
+	return !r.over && (r.inTurn || len(r.calls) > 0 || len(r.tasks) > 0)
 }
 
 // Run drives the session until it is cancelled, ctx ends or it has been idle for

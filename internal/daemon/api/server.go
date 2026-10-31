@@ -329,8 +329,20 @@ func (s *Server) resumeSessions() {
 }
 
 func (s *Server) resumeSession(id event.SessionID) error {
-	entries, err := s.cfg.Sessions.Peek(s.runs, id, 0)
-	if err != nil || !loop.NeedsRecovery(entries) {
+	// A stream, because this runs for every native session at every start.
+	var r loop.Recovery
+	err := s.cfg.Sessions.Walk(s.runs, id, 0, func(l sessionlog.Line) error {
+		if !loop.RecoveryReads(l.Kind) {
+			return nil
+		}
+		e, err := l.Entry()
+		if err != nil {
+			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
+		}
+		r.Add(e)
+		return nil
+	})
+	if err != nil || !r.Needed() {
 		return err
 	}
 	l, err := s.hub.use(s.runs, id)
