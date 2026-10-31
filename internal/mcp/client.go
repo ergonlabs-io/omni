@@ -37,13 +37,21 @@ type client struct {
 	gone   chan struct{}
 }
 
+// offer is what a client presents to a server.
+type offer struct {
+	options *sdk.ClientOptions
+	roots   []*sdk.Root
+	follow  func(rpc requester) follower
+}
+
 // connect opens a connection over a transport that is ready to use, and takes over
 // closer. A server's instructions, in whatever form it sends them, go unread: they
 // are text that a server wants put in front of a model.
-func connect(ctx context.Context, t sdk.Transport, opts *sdk.ClientOptions, closer func(), why func() error) (*client, error) {
+func connect(ctx context.Context, t sdk.Transport, offer offer, closer func(), why func() error) (*client, error) {
 	c := &client{closer: closer, gone: make(chan struct{})}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
-	omni := sdk.NewClient(&sdk.Implementation{Name: "omni", Version: "1"}, opts)
+	omni := sdk.NewClient(&sdk.Implementation{Name: "omni", Version: "1"}, offer.options)
+	omni.AddRoots(offer.roots...)
 	session, err := omni.Connect(ctx, t, nil)
 	if err != nil {
 		c.cancel()

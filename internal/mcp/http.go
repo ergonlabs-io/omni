@@ -28,7 +28,11 @@ type guard struct {
 	host      string
 	headers   map[string]string
 	authorize func(*http.Request) error
+	tasks     *follower // takes over a response that turns out to be a task handle
 }
+
+// taskRequests can come back as a task handle.
+var taskRequests = map[string]bool{"tools/call": true, "prompts/get": true, "resources/read": true}
 
 func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != g.scheme || req.URL.Host != g.host {
@@ -51,6 +55,13 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); kind != "text/event-stream" {
 		resp.Body = limitedBody{io.LimitReader(resp.Body, maxMessage), resp.Body}
 	}
+	var tasks *follower
+	if taskRequests[req.Header.Get("Mcp-Method")] {
+		tasks = g.tasks
+	}
+	if err := watch(req.Context(), resp, tasks); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
@@ -59,42 +70,48 @@ type limitedBody struct {
 	io.Closer
 }
 
-func newHTTPClient(s Server) (*http.Client, error) {
+func newHTTPClient(s Server, offer offer) (*http.Client, error) {
 	u, err := url.Parse(s.URL)
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{
-		Transport: &guard{base: http.DefaultTransport.(*http.Transport).Clone(), scheme: u.Scheme, host: u.Host, headers: s.Headers},
+	g := &guard{base: http.DefaultTransport.(*http.Transport).Clone(), scheme: u.Scheme, host: u.Host, headers: s.Headers}
+	client := &http.Client{
+		Transport: g,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}, nil
+	}
+	if offer.follow != nil {
+		tasks := offer.follow(httpTasks(client, s.URL, offer.options.Capabilities))
+		g.tasks = &tasks
+	}
+	return client, nil
 }
 
 // connectHTTP reaches a server by the file's word for its transport. A server that
 // has only the older SSE transport can be behind "http", and the way to find out is
 // to try: the spec's fallback, on the origin that was approved either way.
-func connectHTTP(ctx context.Context, s Server, opts *sdk.ClientOptions) (*client, error) {
-	httpClient, err := newHTTPClient(s)
+func connectHTTP(ctx context.Context, s Server, offer offer) (*client, error) {
+	httpClient, err := newHTTPClient(s, offer)
 	if err != nil {
 		return nil, err
 	}
 	closer := func() { httpClient.CloseIdleConnections() }
 	none := func() error { return nil }
 	if s.Legacy {
-		c, err := connectSSE(ctx, s, httpClient, opts)
+		c, err := connectSSE(ctx, s, httpClient, offer)
 		return c, explain(err)
 	}
 	streamable := &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
-	c, err := connect(ctx, streamable, opts, closer, none)
+	c, err := connect(ctx, streamable, offer, closer, none)
 	if err == nil {
 		return c, nil
 	}
 	if !noStreamableHTTP(err) {
 		return nil, explain(err)
 	}
-	c, sseErr := connectSSE(ctx, s, httpClient, opts)
+	c, sseErr := connectSSE(ctx, s, httpClient, offer)
 	if sseErr != nil {
 		return nil, explain(err)
 	}
@@ -104,11 +121,11 @@ func connectHTTP(ctx context.Context, s Server, opts *sdk.ClientOptions) (*clien
 // connectSSE opens the older transport, whose one GET lasts as long as the
 // connection does and takes its context from the call that opens it. So that context
 // has to outlast the call, and the call's limit only applies until it is open.
-func connectSSE(ctx context.Context, s Server, httpClient *http.Client, opts *sdk.ClientOptions) (*client, error) {
+func connectSSE(ctx context.Context, s Server, httpClient *http.Client, offer offer) (*client, error) {
 	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stopWatching := context.AfterFunc(ctx, cancel)
 	transport := &sdk.SSEClientTransport{Endpoint: s.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
-	c, err := connect(stream, transport, opts, func() {
+	c, err := connect(stream, transport, offer, func() {
 		cancel()
 		httpClient.CloseIdleConnections()
 	}, func() error { return nil })

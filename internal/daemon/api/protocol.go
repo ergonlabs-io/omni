@@ -451,6 +451,8 @@ type (
 		Decision    event.ApprovalOption `json:"decision"`
 		SessionID   event.SessionID      `json:"sessionId,omitempty"`
 		AmendPolicy json.RawMessage      `json:"amendPolicy,omitempty"`
+		// Response answers an "ask". Anything else takes none.
+		Response json.RawMessage `json:"response,omitempty"`
 	}
 
 	// ListTasksParams narrows task.list. With no state it returns the tasks that

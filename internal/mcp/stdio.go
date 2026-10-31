@@ -26,7 +26,7 @@ var serverEnv = []string{"PATH", "USER", "LOGNAME", "SHELL", "TZ", "LANG", "LC_A
 // env inside the sandbox, because a variable handed to the sandbox's own wrapper
 // would run before confinement does: LD_PRELOAD is one. The sandbox would drop them
 // in any case.
-func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escalation, opts *sdk.ClientOptions) (*client, error) {
+func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escalation, offer offer) (*client, error) {
 	cmd := tools.Command{Argv: argv(s), Dir: env.Workspace, Escalation: esc}
 	for _, name := range serverEnv {
 		if value, ok := os.LookupEnv(name); ok {
@@ -40,8 +40,12 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 	pipe := servicePipe{svc}
 	// A line past the limit ends the connection: there's no way back into step
 	// after one.
-	transport := &sdk.IOTransport{Reader: pipe, Writer: pipe, MaxLineLength: maxMessage}
-	return connect(ctx, transport, opts, func() { svc.Stop(stopGrace) }, func() error {
+	transport := &taskTransport{
+		Transport: &sdk.IOTransport{Reader: pipe, Writer: pipe, MaxLineLength: maxMessage},
+		follow:    offer.follow,
+		caps:      offer.options.Capabilities,
+	}
+	return connect(ctx, transport, offer, func() { svc.Stop(stopGrace) }, func() error {
 		if !svc.Ended() {
 			return nil
 		}

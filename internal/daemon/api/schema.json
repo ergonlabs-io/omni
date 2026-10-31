@@ -27,6 +27,8 @@
                 "sandbox_escalation",
                 "mcp_server",
                 "mcp_tool",
+                "mcp_sampling",
+                "mcp_elicitation",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -38,7 +40,8 @@
               "type": "null"
             }
           ]
-        }
+        },
+        "response": {}
       },
       "required": [
         "approvalId",
@@ -99,6 +102,8 @@
                 "sandbox_escalation",
                 "mcp_server",
                 "mcp_tool",
+                "mcp_sampling",
+                "mcp_elicitation",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -562,6 +567,7 @@
           ],
           "type": "string"
         },
+        "response": {},
         "sessionId": {
           "anyOf": [
             {
@@ -2694,6 +2700,16 @@
           ]
         },
         "responseSchema": {},
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tool": {
           "anyOf": [
             {

@@ -27,6 +27,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -154,6 +155,9 @@ type Config struct {
 	// Sandbox confines the session's tools, and is required: without one they
 	// refuse to run.
 	Sandbox tools.Sandbox
+	// UserSettings is the user's Claude Code settings file, for MCP servers they've
+	// configured for themselves. Empty means there are none.
+	UserSettings string
 	// Gate answers a tool's approval requests. A session without one has nobody
 	// to ask, so anything that needs asking doesn't happen.
 	Gate tools.Gate
@@ -215,7 +219,7 @@ func New(cfg Config) (*Session, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Session{
+	s := &Session{
 		cfg:       cfg,
 		lim:       cfg.Limits.withDefaults(),
 		workspace: workspace,
@@ -223,21 +227,44 @@ func New(cfg Config) (*Session, error) {
 		family:    cfg.Provider.Family(),
 		ledger:    edit.NewLedger(),
 		procs:     &tools.Processes{},
-		mcp: mcp.New(mcp.Options{
-			OutputDir: cfg.OutputDir,
-			Load: func() ([]mcp.Server, error) {
-				dirs, root, err := projectDirs(workspace)
-				if err != nil {
-					return nil, err
-				}
-				return mcp.Load(dirs, root, cfg.Sandbox.CheckRead)
-			},
-		}),
-		logCtx: context.Background(),
-		outer:  context.Background(),
-		stop:   func() {},
-		wake:   make(chan struct{}, 1),
-	}, nil
+		logCtx:    context.Background(),
+		outer:     context.Background(),
+		stop:      func() {},
+		wake:      make(chan struct{}, 1),
+	}
+	s.mcp = mcp.New(mcp.Options{
+		OutputDir: cfg.OutputDir,
+		Load:      s.loadServers,
+		Folders:   s.folders,
+		Sampler:   s.sample,
+	})
+	return s, nil
+}
+
+// loadServers is the MCP servers a session has: the user's own, then the project's.
+func (s *Session) loadServers() ([]mcp.Server, error) {
+	dirs, root, err := projectDirs(s.workspace)
+	if err != nil {
+		return nil, err
+	}
+	inProject, err := mcp.Load(dirs, root, s.cfg.Sandbox.CheckRead)
+	if err != nil {
+		return nil, err
+	}
+	var user []mcp.Server
+	if s.cfg.UserSettings != "" {
+		user, err = mcp.LoadUser(s.cfg.UserSettings, s.workspace)
+	}
+	return mcp.Merge(user, inProject), err
+}
+
+// folders is what the session can reach right now, grants included.
+func (s *Session) folders() []event.Folder {
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return s.cfg.Meta.Folders
+	}
+	return folders.WithGrants(s.cfg.Meta.Folders, entries)
 }
 
 // Workspace is where a session works: its first read-write folder. Tools resolve

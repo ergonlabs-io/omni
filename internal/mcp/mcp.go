@@ -46,8 +46,6 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -72,6 +70,11 @@ type Options struct {
 	Load func() ([]Server, error)
 	// OutputDir keeps the whole of a result too long to return.
 	OutputDir string
+	// Folders are the session's, which is all a server can be told as its roots.
+	// Without it a server hears of none.
+	Folders func() []event.Folder
+	// Sampler answers a server's sampling requests. Without it they're refused.
+	Sampler Sampler
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:
@@ -108,6 +111,12 @@ type inCall struct {
 	ctx  context.Context
 	call tools.Call
 	env  tools.Env
+
+	mu     sync.Mutex
+	limit  time.Duration
+	expire context.CancelFunc
+	timer  *time.Timer
+	paused int
 }
 
 // connection is a running server and what it offered when it started.
@@ -229,6 +238,19 @@ func (c *connection) toolNames(limit int) string {
 	return strings.Join(out, ", ")
 }
 
+// Missing names a required server that can't be used, if there is one.
+func (m *Servers) Missing() string {
+	m.load()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, name := range m.names {
+		if s := m.all[name]; s.Required && s.Problem != "" {
+			return fmt.Sprintf("MCP server %s is required, and can't be used: %s", name, s.Problem)
+		}
+	}
+	return ""
+}
+
 // Close stops every server.
 func (m *Servers) Close() {
 	m.mu.Lock()
@@ -322,10 +344,16 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 		if err != nil {
 			return failure(err.Error())
 		}
-		res, err := m.run(ctx, call, in, env)
+		res, err := safely(func() (tools.Result, error) { return m.run(ctx, call, in, env) })
 		var r refusal
-		if errors.As(err, &r) {
+		var crash crashed
+		switch {
+		case errors.As(err, &r):
 			return failure(string(r))
+		case errors.As(err, &crash):
+			// What a server sent broke the client, and a request may be under way.
+			res, err = failure(fmt.Sprintf("the answer couldn't be read, and the request may have taken effect: %v", crash))
+			res.Unknown = true
 		}
 		return res, err
 	})
@@ -359,9 +387,9 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	defer end()
 	switch {
 	case in.Complete != "":
-		return m.complete(ctx, call, conn, in, env)
+		return m.complete(ctx, call, s, conn, in, env)
 	case in.Prompt != "":
-		return m.prompt(ctx, call, conn, in, env)
+		return m.prompt(ctx, call, s, conn, in, env)
 	case in.Resource != "" && in.Subscribe != nil:
 		return m.subscribe(ctx, call, s, conn, in, env)
 	case in.Resource != "":
@@ -382,14 +410,14 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	if in.Arguments == nil {
 		return m.definition(conn, def, in.Server, env)
 	}
-	return m.call(ctx, call, conn, def, in, env)
+	return m.call(ctx, call, s, conn, def, in, env)
 }
 
 // begin marks a server as busy for a call, until the function it returns is called.
 func (m *Servers) begin(s *server, ctx context.Context, call tools.Call, env tools.Env) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s.active = &inCall{ctx, call, env}
+	s.active = &inCall{ctx: ctx, call: call, env: env}
 	s.recent = s.active
 	return func() {
 		m.mu.Lock()
@@ -531,7 +559,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if err := approveStart(ctx, call, s.Server, in, env); err != nil {
 		return nil, err
 	}
-	conn, err := start(ctx, s.Server, in.Escalate, env, m.options(s))
+	conn, err := start(ctx, s.Server, in.Escalate, env, m.offerTo(s))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -556,15 +584,15 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 
 // start connects to a server that has been approved, and asks what it offers. Its
 // time limit covers everything, as a server that won't talk has to end here.
-func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, opts *sdk.ClientOptions) (*connection, error) {
-	ctx, stop := context.WithTimeout(ctx, startTimeout)
+func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, offer offer) (*connection, error) {
+	ctx, stop := context.WithTimeout(ctx, s.startLimit())
 	defer stop()
 	var c *client
 	var err error
 	if s.URL != "" {
-		c, err = connectHTTP(ctx, s, opts)
+		c, err = connectHTTP(ctx, s, offer)
 	} else {
-		c, err = connectStdio(ctx, env, s, access, opts)
+		c, err = connectStdio(ctx, env, s, access, offer)
 	}
 	if err != nil {
 		return nil, err
@@ -605,12 +633,12 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		if len(s.Headers) > 0 {
 			subject.Command += " with headers " + strings.Join(sortedKeys(s.Headers), ", ")
 		}
-		title = fmt.Sprintf("Connect to MCP server %s from %s. It is reached from outside the sandbox, and gets whatever the model sends it.", s.Name, ConfigFile)
+		title = fmt.Sprintf("Connect to MCP server %s from %s. It is reached from outside the sandbox, and gets whatever the model sends it.", s.Name, s.origin())
 	} else {
 		subject.Command = shellLine(argv(s))
-		title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with the session's folders and no network.", s.Name, ConfigFile)
+		title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with the session's folders and no network.", s.Name, s.origin())
 		if in.Escalate != tools.EscalateNone {
-			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, ConfigFile, tools.EscalationReach(in.Escalate))
+			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate))
 		}
 	}
 	req := event.ApprovalRequest{
@@ -626,42 +654,42 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 	if err != nil {
 		return err
 	}
-	if decision != event.AllowOnce {
+	if decision.Decision != event.AllowOnce {
 		return refused("starting %s was not approved, so it is not running", s.Name)
 	}
 	return nil
 }
 
 // ask puts a question on the log and waits for its answer.
-func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env tools.Env) (event.ApprovalOption, error) {
+func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env tools.Env) (event.ApprovalDecision, error) {
 	if env.Gate == nil {
-		return "", refused("this session has nobody to approve that, so it did not happen")
+		return event.ApprovalDecision{}, refused("this session has nobody to approve that, so it did not happen")
 	}
 	// Nobody can answer a question that isn't on the log.
 	if err := env.Sink.Emit(event.Item{ID: id, Version: event.Version, Body: req}); err != nil {
-		return "", err
+		return event.ApprovalDecision{}, err
 	}
 	decision, err := env.Gate.Wait(ctx, req)
 	if err != nil {
-		return "", err
+		return event.ApprovalDecision{}, err
 	}
 	// An answer doesn't bring back a turn that has been stopped.
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return event.ApprovalDecision{}, err
 	}
-	return decision.Decision, nil
+	return decision, nil
 }
 
 // call runs a tool, once someone has said it may. The sandbox doesn't reach into a
 // server's protocol, so this is the only check there is on what a call asks for.
-func (m *Servers) call(ctx context.Context, call tools.Call, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
+func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
 	subject := in.Server + " " + def.Name + " " + string(in.Arguments)
 	title := fmt.Sprintf("Let MCP server %s run %s.", in.Server, def.Name)
 	if err := m.approve(ctx, call, in, env, in.Server+"/"+def.Name, title, subject, "the call to "+def.Name); err != nil {
 		return tools.Result{}, err
 	}
 
-	callCtx, stop := context.WithTimeout(ctx, callTimeout)
+	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments, string(call.ID))
 	if text, ok := answered(err); ok {
@@ -700,7 +728,7 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, in input, env to
 	if err != nil {
 		return err
 	}
-	switch decision {
+	switch decision.Decision {
 	case event.AllowOnce:
 	case event.AllowAlways:
 		m.mu.Lock()

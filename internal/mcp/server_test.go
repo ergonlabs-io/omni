@@ -25,6 +25,10 @@ func TestMain(m *testing.M) {
 		serveStdio(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == taskFlag {
+		serveTasks()
+		return
+	}
 	if len(os.Args) > 2 && os.Args[1] == conformanceFlag {
 		serveConformance(os.Args[2])
 		return
@@ -38,9 +42,14 @@ type behaviour map[string]bool
 // serveStdio is the fake server's process. startedFile, if given, shows it ran.
 func serveStdio(args []string) {
 	b := behaviour{}
+	flood := ""
 	for _, arg := range args {
 		if name, ok := strings.CutPrefix(arg, "--started="); ok {
 			_ = os.WriteFile(name, nil, 0o600)
+			continue
+		}
+		if name, ok := strings.CutPrefix(arg, "flood="); ok {
+			flood = name
 			continue
 		}
 		b[arg] = true
@@ -62,6 +71,12 @@ func serveStdio(args []string) {
 		var req testRequest
 		if json.Unmarshal(line, &req) != nil || req.ID == nil {
 			continue
+		}
+		if flood != "" && req.Method == "tools/call" {
+			data, _ := os.ReadFile(flood)
+			out.Write(data)
+			out.Flush()
+			time.Sleep(200 * time.Millisecond)
 		}
 		if b["ask-for-sampling"] && req.Method == "tools/list" {
 			fmt.Fprintln(out, `{"jsonrpc":"2.0","id":"s1","method":"sampling/createMessage","params":{}}`)

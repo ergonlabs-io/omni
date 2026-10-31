@@ -26,8 +26,14 @@ const (
 func (m *Servers) options(s *server) *sdk.ClientOptions {
 	changed := func() { m.changed(s) }
 	return &sdk.ClientOptions{
-		Capabilities:               &sdk.ClientCapabilities{},
-		KeepAlive:                  keepAlive,
+		Capabilities: m.capabilities(),
+		KeepAlive:    keepAlive,
+		ElicitationHandler: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return safely(func() (*sdk.ElicitResult, error) { return m.elicit(s, req) })
+		},
+		CreateMessageHandler: func(_ context.Context, req *sdk.CreateMessageRequest) (*sdk.CreateMessageResult, error) {
+			return safely(func() (*sdk.CreateMessageResult, error) { return m.sample(s, req) })
+		},
 		ToolListChangedHandler:     func(context.Context, *sdk.ToolListChangedRequest) { changed() },
 		PromptListChangedHandler:   func(context.Context, *sdk.PromptListChangedRequest) { changed() },
 		ResourceListChangedHandler: func(context.Context, *sdk.ResourceListChangedRequest) { changed() },
@@ -41,6 +47,28 @@ func (m *Servers) options(s *server) *sdk.ClientOptions {
 			m.progress(s, req.Params)
 		},
 	}
+}
+
+// offerTo is everything a new connection to a server gets.
+func (m *Servers) offerTo(s *server) offer {
+	return offer{m.options(s), m.roots(), func(rpc requester) follower { return follower{m, s, rpc} }}
+}
+
+// capabilities is what omni tells a server it can do. Form elicitation alone, as URL
+// mode exists for what mustn't pass through a client, and that's credentials. Sampling
+// has no tools and no context. Roots don't change while a session runs.
+func (m *Servers) capabilities() *sdk.ClientCapabilities {
+	caps := &sdk.ClientCapabilities{
+		Elicitation: &sdk.ElicitationCapabilities{Form: &sdk.FormElicitationCapabilities{}},
+	}
+	if m.opts.Sampler != nil {
+		caps.Sampling = &sdk.SamplingCapabilities{}
+	}
+	if m.opts.Folders != nil {
+		caps.RootsV2 = &sdk.RootCapabilities{}
+	}
+	caps.AddExtension(tasksExtension, map[string]any{})
+	return caps
 }
 
 // startLogging asks a server for its logs, which only some revisions need asking.
@@ -115,7 +143,7 @@ func (m *Servers) read(ctx context.Context, call tools.Call, s *server, conn *co
 	if err := m.approve(ctx, call, in, env, s.Name+"/resources", title, subject, "reading that resource"); err != nil {
 		return tools.Result{}, err
 	}
-	callCtx, stop := context.WithTimeout(ctx, callTimeout)
+	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.session.ReadResource(callCtx, &sdk.ReadResourceParams{URI: in.Resource})
 	if text, ok := answered(err); ok {
@@ -145,7 +173,7 @@ func (m *Servers) subscribe(ctx context.Context, call tools.Call, s *server, con
 	if err := m.approve(ctx, call, in, env, s.Name+"/resources", title, s.Name+" subscribe "+in.Resource, "following that resource"); err != nil {
 		return tools.Result{}, err
 	}
-	callCtx, stop := context.WithTimeout(ctx, callTimeout)
+	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	var err error
 	if *in.Subscribe {
@@ -187,7 +215,7 @@ const maxSubscriptions = 32
 
 // prompt gets a prompt. A person may have asked for it, but what comes back is what
 // a server wrote, so it goes to the model as a tool result like anything else.
-func (m *Servers) prompt(ctx context.Context, call tools.Call, conn *connection, in input, env tools.Env) (tools.Result, error) {
+func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *connection, in input, env tools.Env) (tools.Result, error) {
 	args := map[string]string{}
 	if in.Arguments != nil {
 		if err := json.Unmarshal(in.Arguments, &args); err != nil {
@@ -199,7 +227,7 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, conn *connection,
 	if err := m.approve(ctx, call, in, env, in.Server+"/prompts/"+in.Prompt, title, subject, "that prompt"); err != nil {
 		return tools.Result{}, err
 	}
-	callCtx, stop := context.WithTimeout(ctx, callTimeout)
+	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.session.GetPrompt(callCtx, &sdk.GetPromptParams{Name: in.Prompt, Arguments: args})
 	if text, ok := answered(err); ok {
@@ -213,7 +241,7 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, conn *connection,
 
 // complete asks for suggestions. It's a lookup, but what's typed so far still goes
 // to the server, so it counts as using it.
-func (m *Servers) complete(ctx context.Context, call tools.Call, conn *connection, in input, env tools.Env) (tools.Result, error) {
+func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn *connection, in input, env tools.Env) (tools.Result, error) {
 	if caps := conn.client.capabilities(); caps == nil || caps.Completions == nil {
 		return tools.Result{}, refused("%s doesn't offer completion", in.Server)
 	}
@@ -235,7 +263,7 @@ func (m *Servers) complete(ctx context.Context, call tools.Call, conn *connectio
 	if err := m.approve(ctx, call, in, env, in.Server+"/completion", title, subject, "that lookup"); err != nil {
 		return tools.Result{}, err
 	}
-	callCtx, stop := context.WithTimeout(ctx, callTimeout)
+	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	params := &sdk.CompleteParams{Ref: ref, Argument: sdk.CompleteParamsArgument{Name: in.Complete, Value: in.Value}}
 	if known != nil {

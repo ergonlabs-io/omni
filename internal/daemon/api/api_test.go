@@ -2198,3 +2198,40 @@ func TestAForkDoesNotOwnTheSourcesChildren(t *testing.T) {
 		t.Fatal("cancelling the fork ended the source's child")
 	}
 }
+
+func TestAQuestionTakesAnAnswerAndNothingElseDoes(t *testing.T) {
+	h := newHarness(t)
+	a := h.client("alice")
+	s := h.session(a, "a")
+	h.seed(s.ID, event.ApprovalRequest{
+		ApprovalID: "ask_1", Title: "t", Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+		Subject: event.Subject{Type: "ask", Source: "mcp:docs", ResponseSchema: json.RawMessage(`{"type":"object"}`)},
+	})
+	h.seed(s.ID, approval("apr_1"))
+
+	refused(t, a, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d1", Decision: event.AllowOnce,
+		Response: json.RawMessage(`{"name":"Ada"}`)}, "invalid_params")
+	refused(t, a, "approval.decide", DecideParams{ApprovalID: "ask_1", ClientMsgID: "d2", Decision: event.AllowOnce,
+		Response: json.RawMessage(`"` + strings.Repeat("x", maxResponseBytes) + `"`)}, "invalid_params")
+
+	rpc[SeqResult](t, a, "approval.decide", DecideParams{ApprovalID: "ask_1", ClientMsgID: "d3", Decision: event.AllowOnce,
+		Response: json.RawMessage(`{"name":"Ada"}`)})
+	l, err := h.store.Open(context.Background(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	entries, err := l.Read(context.Background(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *event.ApprovalDecision
+	for _, e := range entries {
+		if d, ok := e.Item.Body.(event.ApprovalDecision); ok && d.ApprovalID == "ask_1" {
+			got = &d
+		}
+	}
+	if got == nil || string(got.Response) != `{"name":"Ada"}` {
+		t.Fatalf("decision: %+v", got)
+	}
+}

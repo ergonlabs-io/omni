@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -38,7 +40,30 @@ type Server struct {
 	Headers map[string]string
 	Legacy  bool // it asked for the older HTTP+SSE transport by name
 
+	// CallTimeout and StartTimeout replace the defaults, within reason.
+	CallTimeout  time.Duration
+	StartTimeout time.Duration
+	// Required stops a turn if the server can't be used. It can't make one start:
+	// that always takes an approval.
+	Required bool
+	// User says it comes from the user's own settings, not from a project.
+	User bool
+
 	Problem string
+}
+
+// callLimit is how long one request gets.
+func (s Server) callLimit() time.Duration { return cmp.Or(s.CallTimeout, callTimeout) }
+
+// startLimit is how long a server gets to start.
+func (s Server) startLimit() time.Duration { return cmp.Or(s.StartTimeout, startTimeout) }
+
+// origin is where an approval says a server came from.
+func (s Server) origin() string {
+	if s.User {
+		return "your Claude Code settings"
+	}
+	return ConfigFile
 }
 
 // fileServer is a server as .mcp.json has it.
@@ -49,6 +74,11 @@ type fileServer struct {
 	Env     map[string]string `json:"env"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
+
+	// Milliseconds, as Claude Code has them.
+	Timeout        int64 `json:"timeout"`
+	StartupTimeout int64 `json:"startupTimeout"`
+	Required       bool  `json:"required"`
 }
 
 var (
@@ -57,6 +87,14 @@ var (
 	validName    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 	validEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	placeholder  = regexp.MustCompile(`\$\{([^{}:]*)(:-[^{}]*)?\}`)
+	// holdsSecret is a setting that looks like it's carrying a credential. A literal
+	// one in a file is still one, and servers don't get any: see the package comment.
+	holdsSecret = regexp.MustCompile(`(?i)authorization|\bauth|cookie|token|secret|passw|api[-_]?key|access[-_]?key|private[-_]?key|credential`)
+)
+
+const (
+	minTimeout = time.Second
+	maxTimeout = time.Hour
 )
 
 // Load reads the servers configured in dirs, which run from the top of the project
@@ -90,6 +128,58 @@ func Load(dirs []string, root string, allowed func(path string) error) ([]Server
 	}
 	slices.SortFunc(out, func(a, b Server) int { return strings.Compare(a.Name, b.Name) })
 	return out, errors.Join(problems...)
+}
+
+// LoadUser reads the servers in the user's own Claude Code settings: those for
+// everywhere, then those for this project, which go by its path. It's the user's file
+// and the daemon's to read, so no sandbox rule applies, and it's read for nothing but
+// these entries: the rest of it is none of a session's business, and there are
+// credentials in it. A file that isn't there is no servers.
+func LoadUser(path, project string) ([]Server, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var file struct {
+		Servers  map[string]json.RawMessage `json:"mcpServers"`
+		Projects map[string]struct {
+			Servers map[string]json.RawMessage `json:"mcpServers"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	found := map[string]Server{}
+	for _, entries := range []map[string]json.RawMessage{file.Servers, file.Projects[project].Servers} {
+		for _, s := range entriesOf(entries) {
+			s.User = true
+			found[s.Name] = s
+		}
+	}
+	out := make([]Server, 0, len(found))
+	for _, s := range found {
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// Merge lays servers over each other. Later ones win a name, and the result is sorted.
+func Merge(layers ...[]Server) []Server {
+	found := map[string]Server{}
+	for _, layer := range layers {
+		for _, s := range layer {
+			found[s.Name] = s
+		}
+	}
+	out := make([]Server, 0, len(found))
+	for _, s := range found {
+		out = append(out, s)
+	}
+	slices.SortFunc(out, func(a, b Server) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 // readConfig returns nil if there is no file it can use.
@@ -138,8 +228,12 @@ func parse(data []byte) ([]Server, error) {
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, err
 	}
+	return entriesOf(file.Servers), nil
+}
+
+func entriesOf(entries map[string]json.RawMessage) []Server {
 	var out []Server
-	for name, raw := range file.Servers {
+	for name, raw := range entries {
 		if !validName.MatchString(name) {
 			continue
 		}
@@ -150,11 +244,12 @@ func parse(data []byte) ([]Server, error) {
 		}
 		out = append(out, entry.server(name))
 	}
-	return out, nil
+	return out
 }
 
 func (f fileServer) server(name string) Server {
-	s := Server{Name: name, Command: f.Command, Args: f.Args, Env: f.Env, URL: f.URL, Headers: f.Headers}
+	s := Server{Name: name, Command: f.Command, Args: f.Args, Env: f.Env, URL: f.URL, Headers: f.Headers, Required: f.Required,
+		CallTimeout: limit(f.Timeout), StartTimeout: limit(f.StartupTimeout)}
 	switch f.Type {
 	case "", "stdio", "http", "streamable-http":
 	case "sse":
@@ -179,6 +274,9 @@ func (f fileServer) server(name string) Server {
 		if s.Problem == "" {
 			s.Problem = checkURL(s.URL)
 		}
+		if s.Problem == "" {
+			s.Problem = noSecrets("header", s.Headers)
+		}
 		return s
 	}
 	s.URL, s.Headers = "", nil
@@ -190,7 +288,31 @@ func (f fileServer) server(name string) Server {
 			s.Problem = fmt.Sprintf("it sets an environment variable called %q", k)
 		}
 	}
+	if s.Problem == "" {
+		s.Problem = noSecrets("environment variable", s.Env)
+	}
 	return s
+}
+
+// noSecrets refuses a server configured with what looks like a credential.
+func noSecrets(kind string, values map[string]string) string {
+	for k := range values {
+		if holdsSecret.MatchString(k) {
+			return fmt.Sprintf("it sets a %s called %s, and native sessions don't give servers credentials yet", kind, k)
+		}
+	}
+	return ""
+}
+
+// limit reads a timeout in milliseconds, held to something sane. Zero is the default.
+func limit(ms int64) time.Duration {
+	if ms <= 0 {
+		return 0
+	}
+	if ms > int64(maxTimeout/time.Millisecond) {
+		return maxTimeout
+	}
+	return max(time.Duration(ms)*time.Millisecond, minTimeout)
 }
 
 // expand fills in placeholders. A value from the daemon's environment could be one

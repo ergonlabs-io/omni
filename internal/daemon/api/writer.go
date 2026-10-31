@@ -145,6 +145,9 @@ func (g guard) check(f *fold, item event.Item) error {
 		if !slices.Contains(f.pending[i].Options, d.Decision) {
 			return invalidParams("%q is not one of this request's options", d.Decision)
 		}
+		if len(d.Response) > 0 && f.pending[i].Subject.Type != "ask" {
+			return invalidParams("only a question takes a response")
+		}
 		return nil
 	}
 	// A daemon newer than this writer. Letting it through would drop the check.

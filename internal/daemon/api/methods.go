@@ -811,6 +811,9 @@ func (c *call) approvalList(p ListApprovalsParams) (ListApprovalsResult, error) 
 	return out, err
 }
 
+// maxResponseBytes is the most a person's answer to a form can take on the log.
+const maxResponseBytes = 64 << 10
+
 // approvalDecide lets the writer settle it: the check and the append are one step,
 // so of any number of clients answering at once exactly one gets a seq. Nothing makes
 // an approval ID unique across sessions, and a fork copies them, so without a
@@ -823,6 +826,9 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	}
 	if p.Decision == "" {
 		return SeqResult{}, invalidParams("decision is required")
+	}
+	if len(p.Response) > maxResponseBytes {
+		return SeqResult{}, invalidParams("response is over %d bytes", maxResponseBytes)
 	}
 	var session event.SessionID
 	ambiguous := false
@@ -856,6 +862,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		ApprovalID: p.ApprovalID,
 		Decision:   p.Decision,
 		By:         c.c.identity,
+		Response:   p.Response,
 	}}
 	seq, err := l.w.once(c.ctx, item, guardDecision)
 	if err != nil {

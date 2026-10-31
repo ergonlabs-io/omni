@@ -255,9 +255,11 @@ func (m *Servers) refresh(s *server, conn *connection) {
 		s.stale = false
 		m.mu.Unlock()
 
-		ctx, stop := context.WithTimeout(conn.client.ctx, startTimeout)
-		fresh, err := conn.client.list(ctx)
-		stop()
+		fresh, err := safely(func() (catalog, error) {
+			ctx, stop := context.WithTimeout(conn.client.ctx, startTimeout)
+			defer stop()
+			return conn.client.list(ctx)
+		})
 		if err == nil {
 			m.install(s, conn, fresh)
 		}

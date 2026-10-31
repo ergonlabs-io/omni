@@ -109,6 +109,7 @@ by: string
 decision: string
 isAutomatic: boolean
 reasonCode?: (string | null)
+response?: unknown
 }
 export interface ApprovalRequest {
 approvalId: string
@@ -125,6 +126,7 @@ export interface Subject {
 command?: (string | null)
 escalation?: (string | null)
 responseSchema?: unknown
+source?: (string | null)
 tool?: (string | null)
 type: string
 }
@@ -219,6 +221,7 @@ amendPolicy?: unknown
 approvalId: string
 clientMsgId: string
 decision: string
+response?: unknown
 sessionId?: (string | null)
 }
 export interface Defaults {

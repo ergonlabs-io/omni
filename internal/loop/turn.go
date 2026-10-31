@@ -145,6 +145,14 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 	if err := s.refresh(s.logCtx, turn); err != nil {
 		return failedTurn("%v", err)
 	}
+	if why := s.mcp.Missing(); why != "" {
+		// A turn that ends before its first slot leaves its input looking unseen, and
+		// the next one would stop here too, for ever.
+		if _, err := s.add(turn, event.ItemID(fmt.Sprintf("out:%s:%d", turn, first)), event.ModelOutput{Family: s.family, Items: []json.RawMessage{}}); err != nil {
+			return failedTurn("%v", err)
+		}
+		return failedTurn("%s", why)
+	}
 	if err := s.pointToOriginals(s.logCtx, turn); err != nil {
 		return failedTurn("%v", err)
 	}

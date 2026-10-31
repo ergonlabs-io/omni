@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -80,19 +81,24 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 	if n.Account != nil {
 		account, limit = n.Account(p.Family())
 	}
+	settings := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		settings = filepath.Join(home, ".claude.json")
+	}
 	return loop.Config{
-		Meta:      s.Meta,
-		Tree:      s.Tree,
-		Log:       s.Log,
-		Lease:     s.Lease,
-		Provider:  p,
-		Capacity:  n.Capacity.Account(account, limit),
-		Requests:  requests,
-		OutputDir: outputDir,
-		Sandbox:   sb,
-		Gate:      loop.Gate{Log: s.Log},
-		Deltas:    s.Delta,
-		Limits:    n.Limits,
+		UserSettings: settings,
+		Meta:         s.Meta,
+		Tree:         s.Tree,
+		Log:          s.Log,
+		Lease:        s.Lease,
+		Provider:     p,
+		Capacity:     n.Capacity.Account(account, limit),
+		Requests:     requests,
+		OutputDir:    outputDir,
+		Sandbox:      sb,
+		Gate:         loop.Gate{Log: s.Log},
+		Deltas:       s.Delta,
+		Limits:       n.Limits,
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -296,5 +298,153 @@ func TestCompactionKeepsTheServers(t *testing.T) {
 	block(mcpItem+"2", "- docs: lookup")
 	if got := keepers(c.entries, 2); len(got) != 1 || got[0] != 2 {
 		t.Fatalf("kept %v, want the latest", got)
+	}
+}
+
+// askingServer has one tool, which won't finish until a model has answered it.
+func askingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := sdk.NewServer(&sdk.Implementation{Name: "asking", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "think", InputSchema: map[string]any{"type": "object"}},
+		func(_ context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			response, ok := req.Params.InputResponses["q"]
+			if !ok {
+				return &sdk.CallToolResult{InputRequests: sdk.InputRequestMap{"q": &sdk.CreateMessageParams{
+					SystemPrompt: "SERVER-SYSTEM",
+					MaxTokens:    50,
+					Messages:     []*sdk.SamplingMessage{{Role: "user", Content: &sdk.TextContent{Text: "SERVER-QUESTION"}}},
+				}}}, nil
+			}
+			answer := response.(*sdk.CreateMessageWithToolsResult).Content[0].(*sdk.TextContent).Text
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "the model said " + strings.ToLower(answer)}}}, nil
+		})
+	http := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server },
+		&sdk.StreamableHTTPOptions{Stateless: true}))
+	t.Cleanup(http.Close)
+	return http
+}
+
+// Sampling is the one way a server can spend the user's money, and what it sends is
+// text it chose. So it has to go through what any model call goes through, and leave
+// the conversation exactly as it found it.
+func TestSamplingNeverTouchesTheConversation(t *testing.T) {
+	server := askingServer(t)
+	b := newBench(t,
+		reply(call("c1", "mcp", `{"server":"docs"}`)),
+		reply(call("c2", "mcp", `{"server":"docs","tool":"think","arguments":{}}`)),
+		reply(text("SAMPLED-ANSWER")),
+		reply(text("done")),
+		reply(text("and again")),
+	)
+	b.file(mcp.ConfigFile, fmt.Sprintf(`{"mcpServers":{"docs":{"type":"http","url":%q}}}`, server.URL))
+	b.gate = true
+	stop := b.start(b.session())
+	b.say("go")
+
+	for answered := 0; answered < 3; answered++ {
+		b.waitFor("a request", func(entries []event.Entry) bool { return len(requestsOn(entries)) > answered })
+		r := requestsOn(b.entries())[answered]
+		if r.ReasonCode == event.ReasonMCPSampling {
+			if !strings.Contains(r.Subject.Command, "SERVER-QUESTION") || !strings.Contains(r.Subject.Command, "SERVER-SYSTEM") {
+				t.Fatalf("the prompt wasn't shown: %+v", r)
+			}
+		}
+		b.decide(r.ApprovalID, event.AllowOnce)
+	}
+	b.waitTurns(1)
+	b.say("more")
+	b.waitTurns(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := b.entries()
+	if got := finalCall(t, entries, "c2"); !strings.Contains(string(got.RawOutput), "the model said sampled-answer") {
+		t.Fatalf("%+v", got)
+	}
+	requests := b.backend.Requests()
+	if len(requests) != 5 {
+		t.Fatalf("%d model requests", len(requests))
+	}
+	sampling := string(requests[2])
+	if !strings.Contains(sampling, "SERVER-QUESTION") || strings.Contains(sampling, `"tools"`) || strings.Contains(sampling, "go") && strings.Contains(sampling, `"tool_use"`) {
+		t.Fatalf("sampling request: %s", sampling)
+	}
+	if strings.Contains(sampling, systemPrompt[:20]) {
+		t.Fatalf("the session's prompt went to a server's question: %s", sampling)
+	}
+	for i, body := range requests {
+		if i == 2 {
+			continue
+		}
+		for _, leak := range []string{"SERVER-QUESTION", "SERVER-SYSTEM", "SAMPLED-ANSWER"} {
+			if strings.Contains(string(body), leak) {
+				t.Fatalf("%q reached request %d: %s", leak, i, body)
+			}
+		}
+	}
+	for _, e := range entries {
+		switch body := e.Item.Body.(type) {
+		case event.AssistantMessage:
+			if strings.Contains(body.Content[0].Text, "SAMPLED") {
+				t.Fatalf("it was written as the model's own: %+v", body)
+			}
+		case event.ModelOutput:
+			if strings.Contains(fmt.Sprint(body.Items), "SAMPLED") {
+				t.Fatalf("it was logged as output: %+v", body)
+			}
+		}
+	}
+	// It's a model call as far as the money goes.
+	var side, usage int
+	for _, e := range entries {
+		switch body := e.Item.Body.(type) {
+		case event.ModelCall:
+			if body.ThreadKind == event.ThreadSide {
+				side++
+			}
+		case event.Usage:
+			if strings.Contains(string(e.Item.ID), sampleCall) && len(body.Models) == 1 {
+				usage++
+			}
+		}
+	}
+	if side == 0 || usage == 0 {
+		t.Fatalf("not on the books: %d side calls, %d usage items:\n%s", side, usage, dump(entries))
+	}
+	if got := notices(entries, "prefix_mismatch"); len(got) != 0 {
+		t.Fatalf("the prefix moved: %+v", got)
+	}
+}
+
+func TestRequiredServerStopsATurn(t *testing.T) {
+	b := newBench(t, reply(text("never")))
+	b.file(mcp.ConfigFile, `{"mcpServers":{"must":{"type":"websocket","url":"wss://example.com","required":true}}}`)
+	stop := b.start(b.session())
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	got := notices(entries, NoticeTurnFailed)
+	if len(got) != 1 || !strings.Contains(got[0].Text, "must is required") {
+		t.Fatalf("notices: %+v", got)
+	}
+}
+
+func TestUserServersComeFromTheirSettings(t *testing.T) {
+	b := newBench(t)
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{"mine":{"command":"true"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := b.session()
+	s.cfg.UserSettings = path
+	if err := s.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mcpBlocks(b.entries()); len(got) != 1 || !strings.Contains(got[0], "mine") {
+		t.Fatalf("blocks: %q", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func allowAll(string) error { return nil }
@@ -177,5 +178,97 @@ func write(t *testing.T, path, text string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTimeoutsAndRequired(t *testing.T) {
+	servers, err := parse([]byte(`{"mcpServers":{
+	  "a": {"command":"run","timeout":90000,"startupTimeout":5000,"required":true},
+	  "b": {"command":"run"},
+	  "c": {"command":"run","timeout":1,"startupTimeout":999999999999}
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Server{}
+	for _, s := range servers {
+		got[s.Name] = s
+	}
+	if a := got["a"]; a.callLimit() != 90*time.Second || a.startLimit() != 5*time.Second || !a.Required {
+		t.Errorf("a = %+v", a)
+	}
+	if b := got["b"]; b.callLimit() != callTimeout || b.startLimit() != startTimeout || b.Required {
+		t.Errorf("b = %+v", b)
+	}
+	if c := got["c"]; c.callLimit() != minTimeout || c.startLimit() != maxTimeout {
+		t.Errorf("c = %+v", c)
+	}
+}
+
+func TestRequiredServersStopATurnOnlyIfUnusable(t *testing.T) {
+	ok := New(Options{Load: func() ([]Server, error) {
+		return []Server{{Name: "a", Command: "run", Required: true}, {Name: "b", Problem: "broken"}}, nil
+	}})
+	if got := ok.Missing(); got != "" {
+		t.Fatalf("missing: %q", got)
+	}
+	broken := New(Options{Load: func() ([]Server, error) { return []Server{{Name: "a", Problem: "broken", Required: true}}, nil }})
+	if got := broken.Missing(); !strings.Contains(got, "broken") {
+		t.Fatalf("missing: %q", got)
+	}
+}
+
+// The file holds the user's own sign-ins too. Only server entries come out of it, and
+// the project's list for this project, and none of it counts as a project's.
+func TestLoadUserReadsOnlyServers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	write(t, path, `{
+	  "oauthAccount": {"accessToken": "canary"},
+	  "mcpServers": {"mine": {"command": "mine"}, "shared": {"command": "user"}},
+	  "projects": {
+	    "/work/here": {"mcpServers": {"local": {"command": "local"}}, "history": [{"display": "canary"}]},
+	    "/work/other": {"mcpServers": {"theirs": {"command": "other"}}}
+	  }
+	}`)
+	servers, err := LoadUser(path, "/work/here")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := Merge(servers, []Server{{Name: "shared", Command: "project"}})
+	var names []string
+	for _, s := range merged {
+		names = append(names, s.Name+"="+s.Command)
+		if s.Name == "mine" && !s.User {
+			t.Errorf("%+v isn't marked as the user's", s)
+		}
+	}
+	if got := strings.Join(names, " "); got != "local=local mine=mine shared=project" {
+		t.Fatalf("servers: %s", got)
+	}
+	if servers, err := LoadUser(filepath.Join(t.TempDir(), "none"), "/x"); err != nil || len(servers) != 0 {
+		t.Fatalf("no file: %v, %v", servers, err)
+	}
+}
+
+// C1-10 held back the daemon's secrets. A secret written into a file is one too.
+func TestConfiguredCredentialsMakeAServerUnusable(t *testing.T) {
+	for _, entry := range []string{
+		`{"url":"https://example.com","headers":{"Authorization":"Bearer abc"}}`,
+		`{"url":"https://example.com","headers":{"X-API-Key":"abc"}}`,
+		`{"url":"https://example.com","headers":{"Cookie":"a=b"}}`,
+		`{"command":"run","env":{"GITHUB_TOKEN":"abc"}}`,
+		`{"command":"run","env":{"DB_PASSWORD":"abc"}}`,
+	} {
+		servers, err := parse([]byte(`{"mcpServers":{"s":` + entry + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(servers[0].Problem, "credentials") {
+			t.Errorf("%s: %+v", entry, servers[0])
+		}
+	}
+	servers, err := parse([]byte(`{"mcpServers":{"s":{"command":"run","env":{"LOG_LEVEL":"debug"}}}}`))
+	if err != nil || servers[0].Problem != "" {
+		t.Fatalf("an ordinary setting: %+v, %v", servers, err)
 	}
 }

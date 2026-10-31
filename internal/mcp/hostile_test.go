@@ -1,0 +1,272 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// answers are what a server can send where a result should be. Nothing here is
+// clever: it's every wrong shape that a decoder or a handler might trust.
+var answers = []string{
+	`null`, `3`, `"x"`, `[]`, `{}`, `true`,
+	`{"resultType":"nonsense"}`,
+	`{"tools":null}`, `{"tools":[null]}`, `{"tools":[{}]}`, `{"tools":[{"name":null}]}`, `{"tools":[{"name":"t","inputSchema":3}]}`,
+	`{"tools":[{"name":"t","inputSchema":{"$ref":"#/x","type":"object"},"outputSchema":{"$ref":"#"}}]}`,
+	`{"tools":[{"name":"t","inputSchema":{"type":"object"},"outputSchema":{"allOf":[{"$ref":"#"}]}}]}`,
+	`{"tools":[{"name":"t","inputSchema":{},"annotations":3}]}`, `{"nextCursor":3}`,
+	`{"content":null}`, `{"content":[null]}`, `{"content":3}`, `{"content":[{}]}`, `{"content":[{"type":"nothing"}]}`,
+	`{"content":[{"type":"text"}]}`, `{"content":[{"type":"image","data":3}]}`, `{"content":[{"type":"image","data":"!!"}]}`,
+	`{"content":[{"type":"resource"}]}`, `{"content":[{"type":"resource","resource":null}]}`, `{"content":[{"type":"resource","resource":{"blob":"!!"}}]}`,
+	`{"content":[{"type":"resource_link"}]}`, `{"structuredContent":null,"content":[]}`, `{"structuredContent":3}`,
+	`{"prompts":[null]}`, `{"prompts":[{"name":"p","arguments":[null]}]}`, `{"messages":[null]}`, `{"messages":[{"role":"user"}]}`, `{"messages":[{"content":{"type":"text"}}]}`,
+	`{"resources":[null]}`, `{"resourceTemplates":[null]}`, `{"contents":[null]}`, `{"contents":null}`, `{"contents":[{"uri":3}]}`,
+	`{"completion":null}`, `{"completion":{"values":null}}`, `{"completion":3}`,
+	`{"resultType":"input_required"}`,
+	`{"resultType":"input_required","inputRequests":null}`,
+	`{"resultType":"input_required","inputRequests":{"q":null}}`,
+	`{"resultType":"input_required","inputRequests":{"q":3}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"nothing"}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create"}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":null}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{"message":"m","requestedSchema":3}}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":{"mode":"url","message":"m","url":"javascript:alert(1)"}}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"sampling/createMessage"}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"sampling/createMessage","params":{"messages":[null],"maxTokens":-1}}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"sampling/createMessage","params":{"messages":[{"role":"user"}]}}}}`,
+	`{"resultType":"input_required","inputRequests":{"q":{"method":"roots/list","params":3}}}`,
+	`{"resultType":"task"}`, `{"resultType":"task","taskId":3}`, `{"resultType":"task","taskId":"t"}`, `{"resultType":"task","taskId":"t","status":3}`,
+	`{"resultType":"task","taskId":"t","status":"nothing","pollIntervalMs":-5}`,
+	`{"resultType":"task","taskId":"t","status":"input_required"}`,
+	`{"resultType":"task","taskId":"t","status":"input_required","inputRequests":{"q":null}}`,
+	`{"resultType":"task","taskId":"t","status":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":null}}}`,
+	`{"resultType":"task","taskId":"t","status":"completed"}`, `{"resultType":"task","taskId":"t","status":"failed"}`,
+}
+
+// hostile is a server that behaves until asked for one method, and then says answer.
+func hostile(t *testing.T, method, answer string, modern, split bool) *httptest.Server {
+	t.Helper()
+	version := "2025-06-18"
+	if modern {
+		version = modernRevision
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(body, &req) != nil || req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Mcp-Session-Id", "s")
+		result := `{}`
+		capabilities := `{"tools":{"listChanged":true},"prompts":{},"resources":{"subscribe":true},"completions":{},"logging":{},"extensions":{"io.modelcontextprotocol/tasks":{}}}`
+		switch {
+		case req.Method == method:
+			result = answer
+		case req.Method == "server/discover" && modern:
+			result = fmt.Sprintf(`{"resultType":"complete","supportedVersions":[%q],"capabilities":%s,"ttlMs":0,"cacheScope":"private"}`, version, capabilities)
+		case req.Method == "server/discover":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no"}}`, req.ID)
+			return
+		case req.Method == "initialize":
+			result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":%s,"serverInfo":{"name":"h","version":"1"}}`, version, capabilities)
+		case req.Method == "tools/list":
+			result = `{"resultType":"complete","ttlMs":0,"cacheScope":"private","tools":[{"name":"t","inputSchema":{"type":"object"}}]}`
+		case req.Method == "prompts/list", req.Method == "resources/list", req.Method == "resources/templates/list":
+			result = `{"resultType":"complete","ttlMs":0,"cacheScope":"private"}`
+		case req.Method == "tasks/get":
+			result = `{"resultType":"complete","taskId":"t","status":"failed"}`
+		}
+		out := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+		if split {
+			// One message, over as many lines as it has commas, to get past anything
+			// that looks at a line at a time.
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: %s\n\n", strings.ReplaceAll(out, ",", ",\ndata: "))
+			return
+		}
+		fmt.Fprint(w, out)
+	}))
+}
+
+// All a hostile answer can do is fail its own request. It's a test of whether anything
+// on the way trusts one: a panic on any goroutine here would be the daemon's.
+func TestHostileAnswersOnlyFailTheirOwnRequest(t *testing.T) {
+	var cases atomic.Int32
+	for _, shape := range []struct{ modern, split bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		modern := shape.modern
+		for _, method := range []string{"server/discover", "initialize", "tools/list", "prompts/list", "resources/list", "resources/templates/list",
+			"tools/call", "prompts/get", "resources/read", "completion/complete"} {
+			for _, answer := range answers {
+				name := fmt.Sprintf("%+v/%s/%s", shape, method, answer)
+				server := hostile(t, method, answer, modern, shape.split)
+				b := newBench(t, Server{Name: "s", URL: server.URL})
+				b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"name":"x"}`)}
+				for _, input := range []string{
+					`{"server":"s"}`,
+					`{"server":"s","tool":"t","arguments":{}}`,
+					`{"server":"s","prompt":"p"}`,
+					`{"server":"s","resource":"file:///a"}`,
+					`{"server":"s","prompt":"p","complete":"a","value":"b"}`,
+				} {
+					cases.Add(1)
+					if res, err := b.runCtx(t.Context(), input); err != nil {
+						t.Errorf("%s: %s: a Go error, not an answer: %v (%+v)", name, input, err, res)
+					}
+				}
+				if listing := b.ok(`{}`); !strings.Contains(listing, `"servers"`) {
+					t.Errorf("%s: listing: %s", name, listing)
+				}
+				b.servers.Close()
+				server.Close()
+			}
+		}
+	}
+	t.Logf("%d requests", cases.Load())
+}
+
+// messages are what a server can send without being asked, on a stream it has open.
+// The SDK reads these on goroutines of its own, which nothing of omni's can recover,
+// so they have to be harmless by the time they arrive.
+var messages = []string{
+	`{"jsonrpc":"2.0"}`, `null`, `3`, `[]`, `{"jsonrpc":"2.0","method":3}`, `{"jsonrpc":"2.0","id":null,"method":"x"}`,
+	`{"jsonrpc":"2.0","id":99,"result":{}}`, `{"jsonrpc":"2.0","id":99,"error":null}`, `{"jsonrpc":"2.0","id":{},"result":{}}`,
+	`{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":3}`,
+	`{"jsonrpc":"2.0","method":"notifications/resources/updated","params":null}`,
+	`{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":3}}`,
+	`{"jsonrpc":"2.0","method":"notifications/message","params":null}`,
+	`{"jsonrpc":"2.0","method":"notifications/message","params":{"level":3,"data":{}}}`,
+	`{"jsonrpc":"2.0","method":"notifications/progress","params":null}`,
+	`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":{},"progress":"x"}}`,
+	`{"jsonrpc":"2.0","method":"notifications/cancelled","params":null}`,
+	`{"jsonrpc":"2.0","id":"r","method":"sampling/createMessage"}`,
+	`{"jsonrpc":"2.0","id":"r","method":"sampling/createMessage","params":null}`,
+	`{"jsonrpc":"2.0","id":"r","method":"sampling/createMessage","params":{"messages":[null]}}`,
+	`{"jsonrpc":"2.0","id":"r","method":"sampling/createMessage","params":{"messages":[{"role":"user","content":null}],"maxTokens":3}}`,
+	`{"jsonrpc":"2.0","id":"r","method":"sampling/createMessage","params":{"messages":[{"role":"user","content":3}]}}`,
+	`{"jsonrpc":"2.0","id":"r","method":"elicitation/create"}`,
+	`{"jsonrpc":"2.0","id":"r","method":"elicitation/create","params":null}`,
+	`{"jsonrpc":"2.0","id":"r","method":"elicitation/create","params":{"requestedSchema":3}}`,
+	`{"jsonrpc":"2.0","id":"r","method":"elicitation/create","params":{"requestedSchema":{"properties":{"a":null}}}}`,
+	`{"jsonrpc":"2.0","id":"r","method":"elicitation/create","params":{"mode":"url"}}`,
+	`{"jsonrpc":"2.0","id":"r","method":"roots/list","params":3}`,
+	`{"jsonrpc":"2.0","id":"r","method":"ping","params":3}`,
+	`{"jsonrpc":"2.0","id":"r","method":"nothing"}`,
+}
+
+func TestHostileMessagesHarmNothing(t *testing.T) {
+	flood := filepath.Join(t.TempDir(), "messages")
+	var all strings.Builder
+	for _, m := range messages {
+		all.WriteString(m + "\n")
+	}
+	write(t, flood, all.String())
+	b := newBench(t, fake(t, "a", "flood="+flood))
+	b.ok(`{"server":"a"}`)
+	// A server that sends this deserves whatever happens to its call. It's that nothing
+	// else happens that this is about: a panic on any goroutine here ends the test.
+	b.run(`{"server":"a","tool":"echo","arguments":{"text":"still here"}}`)
+	if listing := b.ok(`{}`); !strings.Contains(listing, `"name":"a"`) {
+		t.Fatalf("listing: %s", listing)
+	}
+}
+
+// FuzzWire feeds a connection whatever a server could send, past the handshake. Only
+// a panic counts as a failure.
+func FuzzWire(f *testing.F) {
+	for _, m := range messages {
+		f.Add([]byte(m))
+	}
+	for _, answer := range answers {
+		f.Add(fmt.Appendf(nil, `{"jsonrpc":"2.0","id":2,"result":%s}`, answer))
+		f.Add(fmt.Appendf(nil, `{"jsonrpc":"2.0","id":3,"result":%s}`, answer))
+	}
+	f.Fuzz(func(t *testing.T, sent []byte) {
+		fromServer, toClient := io.Pipe()
+		fromClient, toServer := io.Pipe()
+		defer toClient.Close()
+		defer fromClient.Close()
+		go func() {
+			in := bufio.NewScanner(fromClient)
+			in.Buffer(make([]byte, 1<<16), 1<<20)
+			for in.Scan() {
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(in.Bytes(), &req) != nil || req.ID == nil {
+					continue
+				}
+				if req.Method == "initialize" {
+					fmt.Fprintf(toClient, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"f","version":"1"}}}`+"\n", req.ID)
+					continue
+				}
+				toClient.Write(append(bytes.ReplaceAll(sent, []byte("\n"), nil), '\n'))
+				fmt.Fprintf(toClient, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no"}}`+"\n", req.ID)
+			}
+		}()
+		m := New(Options{Folders: func() []event.Folder { return nil }})
+		s := &server{Server: Server{Name: "f"}}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		transport := &taskTransport{
+			Transport: &sdk.IOTransport{Reader: fromServer, Writer: toServer, MaxLineLength: maxMessage},
+			follow:    m.offerTo(s).follow,
+			caps:      m.capabilities(),
+		}
+		c, err := connect(ctx, transport, m.offerTo(s), func() {}, func() error { return nil })
+		if err != nil {
+			return
+		}
+		defer c.close()
+		_, _ = safely(func() (catalog, error) { return c.list(ctx) })
+		_, _ = safely(func() (toolResult, error) { return c.callTool(ctx, "t", json.RawMessage(`{}`), "x") })
+	})
+}
+
+func TestTheFilterLooksAtWholeMessages(t *testing.T) {
+	for raw, keep := range map[string]bool{
+		`{"jsonrpc":"2.0","method":"sampling/createMessage","id":1,"params":{"messages":[null]}}`:            false,
+		`{"jsonrpc":"2.0","method":"sampling/createMessage","id":1,"params":{"messages":[{"role":"user"}]}}`: true,
+		`{"jsonrpc":"2.0","method":"notifications/message","params":null}`:                                   false,
+		`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`:                                      true,
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[],"note":null}}`:                                       true,
+		`{"jsonrpc":"2.0","id":1,"result":{"inputRequests":{"q":{"method":"roots/list"}}}}`:                  true,
+		`not json`: true,
+	} {
+		if _, got := harmless([]byte(raw)); got != keep {
+			t.Errorf("%s: %v", raw, got)
+		}
+	}
+	out, keep := harmless([]byte(`{"jsonrpc":"2.0","id":7,"result":{"inputRequests":{"q":{"method":"sampling/createMessage","params":{"messages":[null]}}}}}`))
+	if !keep || !strings.Contains(string(out), `"error"`) || !strings.Contains(string(out), `"id":7`) || strings.Contains(string(out), "inputRequests") {
+		t.Fatalf("replaced with: %s", out)
+	}
+	deep := strings.Repeat(`{"a":`, 20000) + "1" + strings.Repeat("}", 20000)
+	if !hasNull([]byte(deep)) {
+		t.Fatal("JSON too deep to read should count")
+	}
+}

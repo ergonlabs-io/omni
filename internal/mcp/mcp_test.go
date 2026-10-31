@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,10 +90,35 @@ func (l *log) last() event.ToolCall {
 }
 
 // gate answers every request the same way.
-type gate struct{ answer event.ApprovalOption }
+type gate struct {
+	answer   event.ApprovalOption
+	response json.RawMessage
+}
 
 func (g gate) Wait(context.Context, event.ApprovalRequest) (event.ApprovalDecision, error) {
-	return event.ApprovalDecision{Decision: g.answer}, nil
+	return event.ApprovalDecision{Decision: g.answer, Response: g.response}, nil
+}
+
+// allowCallsOnly lets the model use a server, and says no to anything the server
+// asks in return.
+type allowCallsOnly struct{}
+
+func (allowCallsOnly) Wait(_ context.Context, r event.ApprovalRequest) (event.ApprovalDecision, error) {
+	if r.ReasonCode == event.ReasonMCPTool || r.ReasonCode == event.ReasonMCPServer {
+		return event.ApprovalDecision{Decision: event.AllowOnce}, nil
+	}
+	return event.ApprovalDecision{Decision: event.RejectOnce}, nil
+}
+
+// slowGate takes its time.
+type slowGate struct {
+	gate
+	wait time.Duration
+}
+
+func (g slowGate) Wait(ctx context.Context, r event.ApprovalRequest) (event.ApprovalDecision, error) {
+	time.Sleep(g.wait)
+	return g.gate.Wait(ctx, r)
 }
 
 // bench runs calls against servers, as a session would.
@@ -102,16 +128,28 @@ type bench struct {
 	log     *log
 	env     tools.Env
 	calls   int
+	samples atomic.Int32
+	sampled atomic.Pointer[SampleRequest]
 }
 
 func newBench(t *testing.T, servers ...Server) *bench {
 	t.Helper()
-	m := New(Options{Load: func() ([]Server, error) { return servers, nil }, OutputDir: t.TempDir()})
-	t.Cleanup(m.Close)
-	l := &log{}
-	return &bench{t: t, servers: m, log: l, env: tools.Env{
-		Workspace: t.TempDir(), Sandbox: tools.Unconfined{}, Sink: l, Gate: gate{event.AllowOnce},
-	}}
+	b := &bench{t: t, log: &log{}}
+	b.servers = New(Options{
+		Load:      func() ([]Server, error) { return servers, nil },
+		OutputDir: t.TempDir(),
+		Folders: func() []event.Folder {
+			return []event.Folder{{Path: "/project/one", Access: event.AccessRW}, {Path: "/project/two", Access: event.AccessRO}}
+		},
+		Sampler: func(_ context.Context, req SampleRequest) (SampleReply, error) {
+			b.samples.Add(1)
+			b.sampled.Store(&req)
+			return SampleReply{Text: "sampled answer", Model: "test", StopReason: "endTurn"}, nil
+		},
+	})
+	t.Cleanup(b.servers.Close)
+	b.env = tools.Env{Workspace: t.TempDir(), Sandbox: tools.Unconfined{}, Sink: b.log, Gate: gate{answer: event.AllowOnce}}
+	return b
 }
 
 // fake is the test binary, as a configured stdio server.
@@ -199,7 +237,7 @@ func TestNothingStartsUntilItIsApproved(t *testing.T) {
 		t.Fatalf("listing: %s", listing)
 	}
 
-	b.env.Gate = gate{event.RejectOnce}
+	b.env.Gate = gate{answer: event.RejectOnce}
 	b.refused(`{"server":"a"}`, "not approved")
 	b.env.Gate = nil
 	b.refused(`{"server":"a"}`, "nobody to approve")
@@ -215,7 +253,7 @@ func TestNothingStartsUntilItIsApproved(t *testing.T) {
 		t.Fatalf("request: %+v", r)
 	}
 
-	b.env.Gate = gate{event.AllowOnce}
+	b.env.Gate = gate{answer: event.AllowOnce}
 	b.ok(`{"server":"a"}`)
 	if _, err := os.Stat(started); err != nil {
 		t.Fatalf("approved and not run: %v", err)
@@ -227,7 +265,7 @@ func TestApprovalShowsWhatWillRun(t *testing.T) {
 	s.Args = append(s.Args, "innocent\nrm -rf ~")
 	s.Env = map[string]string{"MODE": "a b"}
 	b := newBench(t, s)
-	b.env.Gate = gate{event.RejectOnce}
+	b.env.Gate = gate{answer: event.RejectOnce}
 	b.refused(`{"server":"a"}`, "not approved")
 	got := b.log.requests()[0].Subject.Command
 	if !strings.Contains(got, `"MODE=a b"`) || !strings.Contains(got, `"innocent\nrm -rf ~"`) {
@@ -235,7 +273,7 @@ func TestApprovalShowsWhatWillRun(t *testing.T) {
 	}
 
 	web := newBench(t, Server{Name: "w", URL: "https://example.test/mcp", Headers: map[string]string{"X-Key": "hunter2"}})
-	web.env.Gate = gate{event.RejectOnce}
+	web.env.Gate = gate{answer: event.RejectOnce}
 	web.refused(`{"server":"w"}`, "not approved")
 	r := web.log.requests()[0]
 	if r.Subject.Escalation != event.EscalateNetwork || !strings.Contains(r.Subject.Command, "https://example.test/mcp") {
@@ -323,17 +361,17 @@ func TestEveryCallIsApproved(t *testing.T) {
 		t.Errorf("nonsense = %v", got)
 	}
 
-	b.env.Gate = gate{event.RejectOnce}
+	b.env.Gate = gate{answer: event.RejectOnce}
 	b.refused(`{"server":"a","tool":"echo","arguments":{}}`, "not approved")
 }
 
 func TestAlwaysAllowingCoversOneTool(t *testing.T) {
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
-	b.env.Gate = gate{event.AllowAlways}
+	b.env.Gate = gate{answer: event.AllowAlways}
 	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
 	asked := len(b.log.requests())
-	b.env.Gate = gate{event.RejectOnce}
+	b.env.Gate = gate{answer: event.RejectOnce}
 	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
 	if len(b.log.requests()) != asked {
 		t.Fatal("asked again about a tool that was always allowed")
@@ -450,7 +488,7 @@ func TestNetworkTakesAnApprovedEscalation(t *testing.T) {
 		t.Fatal("asked about something that can't be done")
 	}
 
-	b.env.Gate = gate{event.RejectOnce}
+	b.env.Gate = gate{answer: event.RejectOnce}
 	b.refused(`{"server":"a","escalate":"network","justification":"it fetches"}`, "not approved")
 	if sb.cmd.Argv != nil {
 		t.Fatalf("started: %v", sb.cmd.Argv)
@@ -460,7 +498,7 @@ func TestNetworkTakesAnApprovedEscalation(t *testing.T) {
 		t.Fatalf("request: %+v", r)
 	}
 
-	b.env.Gate = gate{event.AllowOnce}
+	b.env.Gate = gate{answer: event.AllowOnce}
 	b.ok(`{"server":"a"}`)
 	if sb.cmd.Escalation != tools.EscalateNone {
 		t.Fatalf("access nobody approved: %+v", sb.cmd)

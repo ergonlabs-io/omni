@@ -80,8 +80,10 @@ const (
 
 	// Why a request was raised.
 	ReasonSandboxEscalation ApprovalReason = "sandbox_escalation"
-	ReasonMCPServer         ApprovalReason = "mcp_server" // starting one, which runs what the project says to
-	ReasonMCPTool           ApprovalReason = "mcp_tool"   // calling one of its tools
+	ReasonMCPServer         ApprovalReason = "mcp_server"      // starting one, which runs what the project says to
+	ReasonMCPTool           ApprovalReason = "mcp_tool"        // calling one of its tools
+	ReasonMCPSampling       ApprovalReason = "mcp_sampling"    // it wants a model to answer it
+	ReasonMCPElicitation    ApprovalReason = "mcp_elicitation" // it wants a person to answer it
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
 	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died
@@ -218,7 +220,10 @@ type Subject struct {
 	Command string `json:"command,omitempty"`
 	// Escalation is what allowing this grants. It is a daemon fact: a client can
 	// show it in its own voice, unlike anything in Title or Justification.
-	Escalation     Escalation      `json:"escalation,omitempty"`
+	Escalation Escalation `json:"escalation,omitempty"`
+	// Source is who's asking, when that isn't the session: mcp:<server>. It is a
+	// daemon fact as well, so a client can say so in its own voice.
+	Source         string          `json:"source,omitempty"`
 	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
 }
 
@@ -230,6 +235,9 @@ type ApprovalDecision struct {
 	IsAutomatic bool           `json:"isAutomatic"`
 	// ReasonCode says why an automatic decision was made.
 	ReasonCode ApprovalReason `json:"reasonCode,omitempty"`
+	// Response is the answer to an "ask", in the shape its ResponseSchema gives. It
+	// goes to whoever asked, and never into the conversation.
+	Response json.RawMessage `json:"response,omitempty"`
 }
 
 // DecidedByOmni is the By of a decision no client made. A client's identity is
