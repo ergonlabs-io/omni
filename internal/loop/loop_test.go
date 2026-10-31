@@ -1489,3 +1489,15 @@ func TestEditNeedsTheFileToHaveBeenRead(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestSpawnWithNowhereToGoTellsTheModel(t *testing.T) {
+	b := newBench(t, reply(call("c1", "spawn", `{"task":"x"}`)), reply(text("ok")))
+	stop := b.start(b.session())
+	defer stop()
+	b.say("go")
+	b.waitTurns(1)
+	c := finalCall(t, b.entries(), "c1")
+	if c.Status != event.ToolFailed || !strings.Contains(string(c.RawOutput), "not available") {
+		t.Fatalf("call = %+v", c)
+	}
+}

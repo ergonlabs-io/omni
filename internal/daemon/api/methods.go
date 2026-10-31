@@ -649,9 +649,7 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 	return Empty{}, err
 }
 
-// sessionCancel ends a session and everything below it. It carries on past a
-// child it can't reach, so one stuck child doesn't leave its siblings running, and
-// then reports the failure. A retry with the same key finishes the job.
+// sessionCancel ends a session and everything below it: see Server.cancelTree.
 func (c *call) sessionCancel(p CancelParams) (CancelResult, error) {
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {
@@ -660,48 +658,11 @@ func (c *call) sessionCancel(p CancelParams) (CancelResult, error) {
 	if _, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID); err != nil {
 		return CancelResult{}, err
 	}
-	out := CancelResult{Cancelled: []event.SessionID{}}
-	var failed []error
-	seen := map[event.SessionID]bool{}
-	queue := []event.SessionID{p.SessionID}
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		children, err := c.cancelOne(id, key)
-		if err != nil {
-			failed = append(failed, err)
-			continue
-		}
-		out.Cancelled = append(out.Cancelled, id)
-		queue = append(queue, children...)
-	}
-	if len(failed) > 0 {
-		return CancelResult{}, failed[0]
-	}
-	return out, nil
-}
-
-func (c *call) cancelOne(id event.SessionID, key string) ([]event.SessionID, error) {
-	l, err := c.s.hub.use(c.ctx, id)
+	cancelled, err := c.s.cancelTree(c.ctx, p.SessionID, key)
 	if err != nil {
-		return nil, err
+		return CancelResult{}, err
 	}
-	defer c.s.hub.done(l)
-	view := l.w.view()
-	if !view.ended {
-		if _, err := l.w.once(c.ctx, noticeItem(itemIDFor(key), noticeCancelled, "session cancelled"), guardNone); err != nil {
-			return nil, err
-		}
-	}
-	children := make([]event.SessionID, len(view.children))
-	for i, child := range view.children {
-		children[i] = child.id
-	}
-	return children, nil
+	return CancelResult{Cancelled: cancelled}, nil
 }
 
 func (c *call) sessionGrantFolder(p GrantFolderParams) (SeqResult, error) {

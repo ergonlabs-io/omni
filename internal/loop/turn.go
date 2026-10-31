@@ -163,6 +163,9 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 		if n > s.lim.MaxSteps {
 			return failedTurn("stopped after %d model calls in one turn", s.lim.MaxSteps)
 		}
+		if end, stop := s.overLimit(ctx, turn, n); stop {
+			return end
+		}
 		// Before the slot, so that a failure here costs nothing: the step goes ahead
 		// as if nothing had been tried, and a turn only ends by reaching a model.
 		s.compact(ctx, turn, false)

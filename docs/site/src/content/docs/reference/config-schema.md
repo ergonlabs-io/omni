@@ -65,6 +65,9 @@ Global only. A repo can't set these. See
 | `native.allow_real_credentials` | bool | `false` | Lets native sessions use real provider credentials, and logs each run that does. Without it they're refused, because the sandbox hasn't had an independent review. See [Native sessions](../../configuration/configuration-file/#native-sessions) |
 | `native.max_inflight` | integer | `8` | How many model requests one provider account takes at once, across every native session. See [Model capacity](../../configuration/configuration-file/#model-capacity) |
 | `native.provider_max_inflight.<name>` | integer | none | The same for one account, named `anthropic`, `openai` or a `[backends]` name |
+| `native.max_depth` | integer | `2` | How many levels of child sessions can be below a session. `0` turns `spawn` off |
+| `native.tree_max_tokens` | integer | `10000000` | What a tree of sessions can spend, in tokens, with a cached read counted as a tenth. A session's own spending counts from its first child |
+| `native.tree_max_minutes` | integer | `60` | How long child sessions can go on running without a break |
 
 ## `[backends.<name>]`
 

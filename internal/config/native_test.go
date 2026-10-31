@@ -153,3 +153,19 @@ func TestAnUnknownNativeKeyIsStillCaught(t *testing.T) {
 		t.Fatalf("issues: %v", e.Check())
 	}
 }
+
+func TestTreeLimits(t *testing.T) {
+	e := loadNative(t, "[native]\nmax_depth = 0\ntree_max_tokens = 5\ntree_max_minutes = 7\n")
+	if e.NativeMaxDepth.V != 0 || e.NativeTreeMaxTokens.V != 5 || e.NativeTreeMaxMinutes.V != 7 {
+		t.Fatalf("limits = %d %d %d", e.NativeMaxDepth.V, e.NativeTreeMaxTokens.V, e.NativeTreeMaxMinutes.V)
+	}
+	bad := loadNative(t, "[native]\nmax_depth = -1\ntree_max_tokens = 0\ntree_max_minutes = 0\n")
+	for _, path := range []string{"native.max_depth", "native.tree_max_tokens", "native.tree_max_minutes"} {
+		if !hasIssue(bad, path, "out of range") {
+			t.Errorf("%s went unnoticed: %+v", path, bad.Issues)
+		}
+	}
+	if bad.NativeMaxDepth.V != defaultMaxDepth || bad.NativeTreeMaxTokens.V != defaultTreeMaxTokens {
+		t.Fatalf("a bad limit replaced the default: %d %d", bad.NativeMaxDepth.V, bad.NativeTreeMaxTokens.V)
+	}
+}

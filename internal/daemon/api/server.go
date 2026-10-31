@@ -61,6 +61,7 @@ type NativeSession struct {
 	Log   loop.Log
 	Lease sessionlog.Lease
 	Delta func(event.Delta)
+	Nest  loop.Nest
 }
 
 // Native runs native sessions. It is an interface because it needs a provider and
@@ -72,6 +73,9 @@ type Native interface {
 	Settle(ctx context.Context, s NativeSession) error
 	// Run drives a session until it has nothing to do or ctx ends.
 	Run(ctx context.Context, s NativeSession) error
+	// Worktree makes a git worktree for a child of s. It fails rather than give
+	// back anything less than a checkout of its own.
+	Worktree(ctx context.Context, s NativeSession, child event.SessionID) (Worktree, error)
 }
 
 // Config is what a Server is built from.
@@ -80,8 +84,11 @@ type Config struct {
 	Projects Projects
 	// Native runs native sessions. Without it they take input and nothing acts on
 	// it.
-	Native  Native
-	Writers string // where launch processes put their sockets; empty for none
+	Native Native
+	// TreeLimits says how far a tree of nested sessions can go. It is asked each
+	// time, so a new limit applies at once. Nil means the defaults.
+	TreeLimits func() TreeLimits
+	Writers    string // where launch processes put their sockets; empty for none
 	// Roster is where the daemon keeps its place in each session's log, so that a
 	// restart doesn't read them all again. It is a cache, and anything in it can be
 	// deleted. Empty keeps none.
@@ -119,12 +126,17 @@ type Server struct {
 	sweepEvery time.Duration
 	killGrace  time.Duration
 	killWait   time.Duration
-	stopSweep  context.CancelFunc
-	swept      sync.WaitGroup
+	// cancelGrace is how long a cancelled session has before it's stopped by force.
+	cancelGrace time.Duration
+	stopSweep   context.CancelFunc
+	swept       sync.WaitGroup
 
 	mu      sync.Mutex
 	conns   map[*conn]struct{}
 	running map[event.SessionID]bool // sessions Native is running
+	stops   map[event.SessionID]*runStop
+	// children are the sessions started by a spawn that have yet to have a result.
+	children map[event.SessionID]*childRun
 	// settling holds sessions Native is clearing up, and whether someone has asked
 	// for a run in the meantime.
 	settling map[event.SessionID]bool
@@ -143,6 +155,9 @@ func New(cfg Config) *Server {
 		runs:          runs,
 		stop:          stop,
 		running:       map[event.SessionID]bool{},
+		stops:         map[event.SessionID]*runStop{},
+		children:      map[event.SessionID]*childRun{},
+		cancelGrace:   cancelGrace,
 		cfg:           cfg,
 		writeTimeout:  writeTimeout,
 		helloTimeout:  helloTimeout,
@@ -272,7 +287,7 @@ func (s *Server) prepare(ctx context.Context, l *live) error {
 }
 
 func (s *Server) nativeSession(ctx context.Context, meta event.SessionMeta, w *writer) NativeSession {
-	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta}
+	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: &nest{s: s, id: meta.ID}}
 }
 
 // treeOf finds the top of a session's tree. A parent that can't be read, or a chain
@@ -311,23 +326,35 @@ func (s *Server) drive(l *live) {
 		return
 	}
 	s.running[l.id] = true
+	ctx, cancel := context.WithCancel(s.runs)
+	stop := &runStop{cancel: cancel, done: make(chan struct{})}
+	s.stops[l.id] = stop
 	w.takeOver()
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		defer s.hub.done(run)
-		err := s.cfg.Native.Run(s.runs, s.nativeSession(s.runs, meta, w))
+		defer cancel()
+		err := s.cfg.Native.Run(ctx, s.nativeSession(s.runs, meta, w))
 		if err != nil {
 			s.logf("session %s stopped: %v", l.id, err)
 		}
 		s.mu.Lock()
 		delete(s.running, l.id)
+		delete(s.stops, l.id)
 		w.driven.Store(false)
 		s.mu.Unlock()
+		close(stop.done)
 		// Input that arrived as the run was deciding to stop found it still here,
 		// and so started nothing. Everything after this point starts its own.
 		if err == nil && s.hasWork(run) {
 			s.drive(run)
+			return
+		}
+		// A daemon going down ends every run, and that says nothing about any of
+		// them. They are for the next daemon to settle.
+		if s.runs.Err() == nil {
+			s.runEnded(run, meta, err)
 		}
 	}()
 }

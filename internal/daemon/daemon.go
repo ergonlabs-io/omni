@@ -145,11 +145,12 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account,
 		},
-		Writers: p.Writers,
-		Roster:  filepath.Join(home, "roster"),
-		Version: Version,
-		Device:  deviceName(),
-		Logger:  logger,
+		TreeLimits: models.TreeLimits,
+		Writers:    p.Writers,
+		Roster:     filepath.Join(home, "roster"),
+		Version:    Version,
+		Device:     deviceName(),
+		Logger:     logger,
 	})
 	defer srv.Close()
 

@@ -1,0 +1,705 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
+)
+
+// tree is a daemon whose model answers from what it is asked, because which session
+// asks when is what these tests are about.
+type tree struct {
+	c       *api.Client
+	store   sessionlog.Store
+	backend *replaybackend.Backend
+}
+
+func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), respond func(string) replaybackend.Exchange) *tree {
+	t.Helper()
+	home, err := os.MkdirTemp("", "omni-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	if confine == nil {
+		confine = func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }
+	}
+	backend := replaybackend.Respond(func(body []byte) replaybackend.Exchange { return respond(string(body)) })
+	upstream := httptest.NewServer(backend)
+	t.Cleanup(upstream.Close)
+
+	root := filepath.Join(home, "sessions")
+	store := sessionlog.NewStore(root)
+	var srv *api.Server
+	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
+	srv = api.New(api.Config{
+		Sessions: store,
+		Projects: projects,
+		Native: &Native{
+			Root: root,
+			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+				p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
+				return p, false, err
+			},
+			Capacity: capacity.New(capacity.Options{}),
+			Confine:  confine,
+			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
+		},
+		TreeLimits: func() api.TreeLimits { return limits },
+		Version:    "test",
+		Logger:     log.New(io.Discard, "", 0),
+	})
+	socket := filepath.Join(home, "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	t.Cleanup(func() {
+		srv.Close()
+		<-served
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+	t.Cleanup(cancel)
+	client, _, err := api.Dial(ctx, socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "test", ID: "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return &tree{c: client, store: store, backend: backend}
+}
+
+func (tr *tree) start(t *testing.T, workspace, prompt string) event.SessionID {
+	t.Helper()
+	return nativeCall[api.SessionResult](t, tr.c, "session.create", api.CreateSessionParams{
+		ClientMsgID: "c1", Path: workspace, Model: "claude-test",
+		Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: prompt}}},
+	}).Session.ID
+}
+
+func (tr *tree) entries(t *testing.T, id event.SessionID) []event.Entry {
+	t.Helper()
+	entries, err := tr.store.Peek(context.Background(), id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+// waitFor waits for a session's log to have what it's looking for.
+func (tr *tree) waitFor(t *testing.T, id event.SessionID, ok func([]event.Entry) bool) []event.Entry {
+	t.Helper()
+	deadline := time.Now().Add(nativeTimeout)
+	for time.Now().Before(deadline) {
+		if entries := tr.entries(t, id); ok(entries) {
+			return entries
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("timed out on %s: %s", id, describe(tr.entries(t, id)))
+	return nil
+}
+
+func describe(entries []event.Entry) string {
+	var b strings.Builder
+	for _, e := range entries {
+		fmt.Fprintf(&b, "\n  %d %s", e.Seq, e.Item.ID)
+		if n, ok := e.Item.Body.(event.Notice); ok {
+			fmt.Fprintf(&b, " %s %s", n.Code, n.Text)
+		}
+	}
+	return b.String()
+}
+
+func logHasNotice(code string) func([]event.Entry) bool {
+	return func(entries []event.Entry) bool { return findNotice(entries, code) != nil }
+}
+
+func findNotice(entries []event.Entry, code string) *event.Notice {
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == code {
+			return &n
+		}
+	}
+	return nil
+}
+
+func resultOf(entries []event.Entry) *event.Result {
+	for _, e := range entries {
+		if r, ok := e.Item.Body.(event.Result); ok {
+			return &r
+		}
+	}
+	return nil
+}
+
+func hasResult(entries []event.Entry) bool { return resultOf(entries) != nil }
+
+func childrenOf(entries []event.Entry) []event.SessionID {
+	var out []event.SessionID
+	for _, e := range entries {
+		if c, ok := e.Item.Body.(event.ChildSession); ok && c.State == event.ChildRunning {
+			out = append(out, c.SessionID)
+		}
+	}
+	return out
+}
+
+func toolOutput(entries []event.Entry, tool string) *event.ToolCall {
+	var out *event.ToolCall
+	for _, e := range entries {
+		if c, ok := e.Item.Body.(event.ToolCall); ok && c.Tool == tool && c.RawOutput != nil {
+			out = &c
+		}
+	}
+	return out
+}
+
+// spawnCall is a response with one call to spawn. Tests key replies on the prompt
+// in a request, so that the same words in a tool result don't answer for it.
+func spawnCall(input map[string]any) replaybackend.Exchange {
+	return toolCall("spawn", input)
+}
+
+func toolCall(name string, input map[string]any) replaybackend.Exchange {
+	data, _ := json.Marshal(input)
+	var b strings.Builder
+	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	b.WriteString(sse("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":%q,"input":{}}}`, name)))
+	b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, data)))
+	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	b.WriteString(sse("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}`))
+	b.WriteString(sse("message_stop", `{"type":"message_stop"}`))
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
+}
+
+func text(s string) replaybackend.Exchange { return anthropicReply(s, "") }
+
+// answered reports whether a request has a tool's result in it, which is how a test
+// tells a session's first request from the one after its call.
+func answered(body string) bool { return strings.Contains(body, `"tool_result"`) }
+
+func TestChildResultReachesItsParentAsATypedItem(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "the child's task"):
+			return text("the child's answer")
+		case answered(body):
+			return text("parent done")
+		}
+		return spawnCall(map[string]any{"task": "the child's task"})
+	})
+	id := tr.start(t, folder(t), "start something")
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+
+	res := resultOf(entries)
+	if res == nil {
+		t.Fatalf("no result on the parent's log: %s", describe(entries))
+	}
+	if res.Status != event.ResultCompleted || res.Summary != "the child's answer" || res.SessionID == "" || res.ToolCallID == "" {
+		t.Fatalf("result = %+v", res)
+	}
+	call := toolOutput(entries, "spawn")
+	if call == nil || call.Status != event.ToolCompleted || !strings.Contains(string(call.RawOutput), "the child's answer") {
+		t.Fatalf("the spawn call came back as %+v", call)
+	}
+	requests := tr.backend.Requests()
+	if last := string(requests[len(requests)-1]); !strings.Contains(last, "the child's answer") {
+		t.Fatalf("the parent's model never saw the result: %s", last)
+	}
+
+	child := res.SessionID
+	meta, err := tr.store.Get(context.Background(), child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Parent == nil || meta.Parent.Session != id || meta.Parent.ToolCallID != res.ToolCallID {
+		t.Fatalf("the child's link is %+v", meta.Parent)
+	}
+	childLog := tr.entries(t, child)
+	if r := resultOf(childLog); r == nil || r.Status != event.ResultCompleted {
+		t.Fatalf("the child's own log says %+v", r)
+	}
+	listed := nativeCall[api.ListSessionsResult](t, tr.c, "session.list", api.ListSessionsParams{Parent: id})
+	if len(listed.Sessions) != 1 || listed.Sessions[0].ID != child {
+		t.Fatalf("children = %+v", listed.Sessions)
+	}
+	// Nothing is left running: the child's task was all it had.
+	waitForState(t, tr.c, child, func(s api.Session) bool { return s.State != api.StateRunning })
+}
+
+func TestChildRunsOnItsOwnModel(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "the child's task"):
+			return text("done")
+		case answered(body):
+			return text("parent done")
+		}
+		return spawnCall(map[string]any{"task": "the child's task", "model": "claude-other"})
+	})
+	id := tr.start(t, folder(t), "go")
+	tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	models := map[string]string{}
+	for _, body := range tr.backend.Requests() {
+		var req struct {
+			Model string `json:"model"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), "the child's task\"") && !answered(string(body)) {
+			models["child"] = req.Model
+		} else {
+			models["parent"] = req.Model
+		}
+	}
+	if models["parent"] != "claude-test" || models["child"] != "claude-other" {
+		t.Fatalf("models = %v", models)
+	}
+}
+
+func TestForkedChildStartsFromItsParentsContext(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "this is your whole assignment"):
+			return text("forked and done")
+		case answered(body):
+			return text("parent done")
+		}
+		return spawnCall(map[string]any{"task": "look closer", "fork": true})
+	})
+	id := tr.start(t, folder(t), "the parent's own request")
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	res := resultOf(entries)
+	if res == nil || res.Status != event.ResultCompleted || res.Summary != "forked and done" {
+		t.Fatalf("result = %+v: %s", res, describe(entries))
+	}
+	var forked string
+	for _, body := range tr.backend.Requests() {
+		if strings.Contains(string(body), "this is your whole assignment") {
+			forked = string(body)
+		}
+	}
+	if !strings.Contains(forked, "the parent's own request") {
+		t.Fatalf("a fork lost its parent's context: %s", forked)
+	}
+	if strings.Contains(forked, `"tool_use"`) {
+		t.Fatalf("a fork was shown the call that made it: %s", forked)
+	}
+	child := tr.entries(t, res.SessionID)
+	if findNotice(child, loop.NoticeForked) == nil {
+		t.Fatalf("no fork notice: %s", describe(child))
+	}
+	turns := 0
+	for _, e := range child {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == loop.NoticeTurnStarted {
+			turns++
+		}
+	}
+	if turns != 2 { // the parent's, in what was copied, and its own
+		t.Fatalf("%d turns: %s", turns, describe(child))
+	}
+	if n := findNotice(child[len(child)/2:], loop.NoticeOutcomeUnknown); n != nil {
+		t.Fatalf("a fork reported on its parent's call: %+v", n)
+	}
+}
+
+func TestDepthLimitRefusesAndKeepsTheLog(t *testing.T) {
+	limits := api.DefaultTreeLimits()
+	tr := treeDaemon(t, limits, nil, func(body string) replaybackend.Exchange {
+		switch {
+		case answered(body):
+			return text("done")
+		case strings.Contains(body, "level three"):
+			t.Error("a session past the limit reached a model")
+			return text("done")
+		case strings.Contains(body, "level two"):
+			return spawnCall(map[string]any{"task": "level three"})
+		case strings.Contains(body, "level one"):
+			return spawnCall(map[string]any{"task": "level two"})
+		}
+		return spawnCall(map[string]any{"task": "level one"})
+	})
+	id := tr.start(t, folder(t), "go")
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	first := childrenOf(entries)
+	if len(first) != 1 {
+		t.Fatalf("children = %v", first)
+	}
+	second := childrenOf(tr.entries(t, first[0]))
+	if len(second) != 1 {
+		t.Fatalf("children of the child = %v", second)
+	}
+	deepest := tr.entries(t, second[0])
+	if got := childrenOf(deepest); len(got) != 0 {
+		t.Fatalf("depth went past the limit: %v", got)
+	}
+	call := toolOutput(deepest, "spawn")
+	if call == nil || call.Status != event.ToolFailed || !strings.Contains(string(call.RawOutput), "levels") {
+		t.Fatalf("the refused call came back as %+v", call)
+	}
+	if resultOf(deepest) == nil || resultOf(deepest).Status != event.ResultCompleted {
+		t.Fatalf("a refused child went on to finish, and got %+v", resultOf(deepest))
+	}
+}
+
+func TestTreeBudgetStopsTheTreeAndKeepsItsLogs(t *testing.T) {
+	limits := api.DefaultTreeLimits()
+	limits.MaxTokens = 10 // the child's first call spends 14
+	tr := treeDaemon(t, limits, nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "BUDGET-SECOND") && strings.Contains(body, "spent its budget"):
+			return text("parent done")
+		case strings.Contains(body, "BUDGET-SECOND"):
+			t.Error("a child ran on a spent budget")
+			return text("done")
+		case strings.Contains(body, event.ResultOverBudget):
+			return spawnCall(map[string]any{"task": "BUDGET-SECOND"})
+		case strings.Contains(body, "BUDGET-FIRST") && answered(body):
+			t.Error("a child called its model on a spent budget")
+			return text("done")
+		case strings.Contains(body, "BUDGET-FIRST"):
+			return toolCall("bash", map[string]any{"command": "true"})
+		}
+		return spawnCall(map[string]any{"task": "BUDGET-FIRST"})
+	})
+	id := tr.start(t, folder(t), "go")
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+
+	res := resultOf(entries)
+	if res == nil || res.Status != event.ResultOverBudget {
+		t.Fatalf("result = %+v: %s", res, describe(entries))
+	}
+	if got := childrenOf(entries); len(got) != 1 {
+		t.Fatalf("a spawn went through a spent budget: %v", got)
+	}
+	call := toolOutput(entries, "spawn")
+	if call == nil || !strings.Contains(string(call.RawOutput), "budget") {
+		t.Fatalf("the refused call came back as %+v", call)
+	}
+	child := tr.entries(t, res.SessionID)
+	if findNotice(child, loop.NoticeTreeLimit) == nil {
+		t.Fatalf("the child's log doesn't say why it stopped: %s", describe(child))
+	}
+	if toolOutput(child, "bash") == nil {
+		t.Fatalf("the child's log lost its work: %s", describe(child))
+	}
+}
+
+// stalled answers with the start of a response and then nothing, so a session waits
+// on its model until something stops it.
+func stalled() replaybackend.Exchange {
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Stall: true,
+		Response: []byte(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))}
+}
+
+// threeLevels is a tree whose bottom session is waiting on its model.
+func threeLevels(t *testing.T) (*tree, event.SessionID, event.SessionID, event.SessionID) {
+	t.Helper()
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "level two"):
+			return stalled()
+		case strings.Contains(body, "level one"):
+			return spawnCall(map[string]any{"task": "level two"})
+		}
+		return spawnCall(map[string]any{"task": "level one"})
+	})
+	root := tr.start(t, folder(t), "go")
+	first := childrenOf(tr.waitFor(t, root, func(e []event.Entry) bool { return len(childrenOf(e)) == 1 }))[0]
+	second := childrenOf(tr.waitFor(t, first, func(e []event.Entry) bool { return len(childrenOf(e)) == 1 }))[0]
+	tr.waitFor(t, second, logHasNotice(loop.NoticeTurnStarted))
+	return tr, root, first, second
+}
+
+func TestCancellingAParentCancelsEveryDescendant(t *testing.T) {
+	tr, root, first, second := threeLevels(t)
+	out := nativeCall[api.CancelResult](t, tr.c, "session.cancel", api.CancelParams{SessionID: root, ClientMsgID: "stop"})
+	if len(out.Cancelled) != 3 {
+		t.Fatalf("cancelled %v", out.Cancelled)
+	}
+	for _, id := range []event.SessionID{root, first, second} {
+		tr.waitFor(t, id, logHasNotice(loop.NoticeCancelled))
+	}
+	for _, id := range []event.SessionID{first, second} {
+		res := resultOf(tr.waitFor(t, id, hasResult))
+		if res.Status != event.ResultCancelled {
+			t.Fatalf("%s ended %+v", id, res)
+		}
+		waitForState(t, tr.c, id, func(s api.Session) bool { return s.State != api.StateRunning })
+	}
+}
+
+func TestInterruptingAParentCancelsItsChildren(t *testing.T) {
+	tr, root, first, second := threeLevels(t)
+	nativeCall[api.Empty](t, tr.c, "session.interrupt", api.InterruptParams{SessionID: root})
+	tr.waitFor(t, root, logHasNotice(loop.NoticeTurnInterrupted))
+	for _, id := range []event.SessionID{first, second} {
+		tr.waitFor(t, id, logHasNotice(loop.NoticeCancelled))
+		tr.waitFor(t, id, hasResult)
+	}
+}
+
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	dir := folder(t)
+	git(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("from the parent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "file")
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	return dir
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestWorktreeChildGetsItsOwnCheckout(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "isolated task") && answered(body):
+			return text("wrote it")
+		case strings.Contains(body, "isolated task"):
+			return toolCall("bash", map[string]any{"command": "echo from the child > file"})
+		case answered(body):
+			return text("parent done")
+		}
+		return spawnCall(map[string]any{"task": "isolated task", "worktree": true})
+	})
+	repo := gitRepo(t)
+	id := tr.start(t, repo, "go")
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	res := resultOf(entries)
+	if res == nil || res.Status != event.ResultCompleted {
+		t.Fatalf("result = %+v: %s", res, describe(entries))
+	}
+	if data, _ := os.ReadFile(filepath.Join(repo, "file")); string(data) != "from the parent\n" {
+		t.Fatalf("the child wrote the shared workspace: %q", data)
+	}
+	meta, err := tr.store.Get(context.Background(), res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := meta.Folders[0].Path
+	if data, _ := os.ReadFile(filepath.Join(work, "file")); string(data) != "from the child\n" {
+		t.Fatalf("the child's checkout has %q", data)
+	}
+	for _, f := range meta.Folders {
+		if f.Path == repo {
+			t.Fatalf("the child kept the shared workspace: %+v", meta.Folders)
+		}
+	}
+	if !strings.Contains(strings.Join(res.Artifacts, " "), work) {
+		t.Fatalf("the result doesn't say where the work is: %+v", res)
+	}
+	if status := git(t, repo, "status", "--short"); status != "" {
+		t.Fatalf("the worktree shows up in the parent's repository: %s", status)
+	}
+}
+
+func TestWorktreeFailureIsAHardError(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case answered(body):
+			return text("parent done")
+		case strings.Contains(body, "isolated task"):
+			t.Error("a child ran with no worktree")
+			return text("done")
+		}
+		return spawnCall(map[string]any{"task": "isolated task", "worktree": true})
+	})
+	id := tr.start(t, folder(t), "go") // no repository here
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	if got := childrenOf(entries); len(got) != 0 {
+		t.Fatalf("a child started with no worktree: %v", got)
+	}
+	call := toolOutput(entries, "spawn")
+	if call == nil || call.Status != event.ToolFailed || !strings.Contains(string(call.RawOutput), "worktree") {
+		t.Fatalf("the call came back as %+v", call)
+	}
+}
+
+// What a worktree child is confined to has to be enough for git and no more: its
+// parent's checkout and what git obeys stay out of reach.
+func TestWorktreeUnderTheRealSandbox(t *testing.T) {
+	probe, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{}, nil }})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+
+	repo := gitRepo(t)
+	child := "ses_TEST"
+	n := &Native{}
+	wt, err := n.Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: []event.Folder{rw(repo)}},
+		Log:  noLog{},
+	}, event.SessionID(child))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{Folders: wt.Folders}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sb.Close()
+	shell := func(script string) error {
+		_, err := confined(context.Background(), sb, wt.Path, "sh", "-c", script)
+		return err
+	}
+	if err := shell(`echo new > file && git add file && git -c user.name=t -c user.email=t@example.com commit -q -m second`); err != nil {
+		t.Fatalf("git doesn't work in the worktree: %v", err)
+	}
+	for _, script := range []string{
+		"echo x > " + filepath.Join(repo, "file"),
+		"echo x > " + filepath.Join(repo, ".git", "config"),
+		"echo x > " + filepath.Join(repo, ".git", "hooks", "pre-commit"),
+	} {
+		if shell(script) == nil {
+			t.Errorf("a worktree child could run %q", script)
+		}
+	}
+	if err := sb.CheckWrite(filepath.Join(repo, "file")); err == nil {
+		t.Error("the tools could write the parent's checkout")
+	}
+}
+
+// noLog is a log with no grants on it.
+type noLog struct{}
+
+func (noLog) Read(context.Context, uint64, int) ([]event.Entry, error) { return nil, nil }
+func (noLog) Append(context.Context, uint64, event.Item) (event.Entry, error) {
+	return event.Entry{}, errors.New("nothing writes here")
+}
+func (noLog) Subscribe(context.Context, uint64) (sessionlog.Subscription, error) {
+	return nil, errors.New("nothing follows this")
+}
+
+var _ tools.Sandbox = unconfined{}
+
+// All the limits are in one function, or a path that gets round one is only a matter
+// of time. The Codex failures this is here for came from a check in each tool.
+func TestLimitsAreEnforcedInOnePlace(t *testing.T) {
+	limit := regexp.MustCompile(`\.Max(Depth|Tokens|Wall)\b`)
+	files, err := filepath.Glob("api/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	more, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append(files, more...) {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != filepath.Join("api", "nest.go") && limit.Match(data) {
+			t.Errorf("%s reads a tree limit", name)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join("api", "nest.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	start := strings.Index(src, "func (s *Server) admit(")
+	end := start + strings.Index(src[start:], "\n}\n")
+	if outside := src[:start] + src[end:]; limit.MatchString(outside) {
+		t.Error("something in nest.go reads a tree limit outside admit")
+	}
+}
+
+func worktreeOf(t *testing.T, sb Confinement, workspace string) (api.Worktree, error) {
+	t.Helper()
+	n := &Native{Confine: func(api.NativeSession) (Confinement, error) { return sb, nil }}
+	return n.Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: []event.Folder{rw(workspace), ro("/elsewhere")}},
+	}, "ses_CHILD")
+}
+
+func TestWorktreeOfASubdirectoryStartsThere(t *testing.T) {
+	repo := gitRepo(t)
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt, err := worktreeOf(t, unconfined{t.TempDir()}, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(repo, ".omni", "worktrees", "ses_CHILD", "sub"); wt.Folders[0].Path != want || wt.Folders[0].Access != event.AccessRW {
+		t.Fatalf("workspace = %+v", wt.Folders[0])
+	}
+	for _, f := range wt.Folders {
+		if f.Path == sub {
+			t.Fatalf("the child kept its parent's folder: %+v", wt.Folders)
+		}
+	}
+	if got := wt.Folders[len(wt.Folders)-1]; got != ro("/elsewhere") {
+		t.Fatalf("the child lost a folder that isn't in the repository: %+v", wt.Folders)
+	}
+}
+
+// refusing can't write the repository's git directory, which is what a .git file
+// pointing out of a session's folders comes to.
+type refusing struct {
+	unconfined
+	path string
+}
+
+func (r refusing) CheckWrite(path string) error {
+	if strings.HasPrefix(path, r.path) {
+		return errors.New("no")
+	}
+	return nil
+}
+
+func TestWorktreeNeverWidensWhatASessionCanReach(t *testing.T) {
+	repo := gitRepo(t)
+	_, err := worktreeOf(t, refusing{unconfined{t.TempDir()}, filepath.Join(repo, ".git")}, repo)
+	if err == nil {
+		t.Fatal("a child was given a git directory its parent can't write")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(repo, ".omni")); len(entries) != 0 {
+		t.Fatalf("something was made anyway: %v", entries)
+	}
+}

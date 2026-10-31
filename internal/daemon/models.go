@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -71,6 +73,20 @@ func (m Models) Account(family string) (string, int) {
 		return name, n
 	}
 	return name, eff.NativeMaxInflight.V
+}
+
+// TreeLimits says how far a tree of nested sessions can go. A config that can't be
+// read has nothing to say, and the defaults hold.
+func (m Models) TreeLimits() api.TreeLimits {
+	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	if err != nil {
+		return api.DefaultTreeLimits()
+	}
+	return api.TreeLimits{
+		MaxDepth:  eff.NativeMaxDepth.V,
+		MaxTokens: eff.NativeTreeMaxTokens.V,
+		MaxWall:   time.Duration(eff.NativeTreeMaxMinutes.V) * time.Minute,
+	}
 }
 
 // holdFix is how to run a native session while the hold is on.

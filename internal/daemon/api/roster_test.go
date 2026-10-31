@@ -650,7 +650,7 @@ func TestAFoldSurvivesACheckpoint(t *testing.T) {
 	f.apply(event.Entry{Seq: 7, EmittedAtMs: 70, Item: event.Item{ID: "g", Body: event.ChildSession{SessionID: "ses_child"}}})
 	f.apply(event.Entry{Seq: 8, EmittedAtMs: 80, Item: event.Item{ID: "h", Body: event.Taint{Reason: "r"}}})
 	f.apply(event.Entry{Seq: 9, EmittedAtMs: 90, SessionID: "s", Epoch: 1, Item: event.Item{ID: "i", Version: event.Version, Body: event.FolderGrant{Path: "/p", Access: event.AccessRO}}})
-	f.apply(event.Entry{Seq: 10, EmittedAtMs: 100, Item: event.Item{ID: "j", Body: event.Usage{Context: &event.ContextUsage{Used: &size}}}})
+	f.apply(event.Entry{Seq: 10, EmittedAtMs: 100, Item: event.Item{ID: "j", Body: event.Usage{Scope: "model_call", Models: []event.ModelUsage{{InputTokens: &size}}, Context: &event.ContextUsage{Used: &size}}}})
 	f.apply(event.Entry{Seq: 11, EmittedAtMs: 110, Item: event.Item{ID: "k", Body: notice("info", loop.NoticeTurnStarted)}})
 	f.apply(event.Entry{Seq: 12, EmittedAtMs: 120, Item: event.Item{ID: "l", Body: notice("warn", loop.NoticeStopped)}})
 	f.apply(event.Entry{Seq: 13, EmittedAtMs: 130, Item: event.Item{ID: "m", Body: notice("info", loop.NoticeTurnCompleted)}})

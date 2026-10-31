@@ -56,6 +56,7 @@ const (
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
+	NoticeTreeLimit       = "tree_limit"               // the tree's limits stopped this session
 
 	NoticeCompactionFailed  = "compaction_failed"       // this try came to nothing, and the session goes on
 	NoticeCompactionStopped = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
@@ -161,6 +162,9 @@ type Config struct {
 	// Gate answers a tool's approval requests. A session without one has nobody
 	// to ask, so anything that needs asking doesn't happen.
 	Gate tools.Gate
+	// Nest is the daemon's side of the session's tree. A session without one can't
+	// start children, and has no limits but its own.
+	Nest Nest
 	// Deltas receives previews of output still being produced. It must not block.
 	Deltas func(event.Delta)
 	Limits Limits
@@ -374,8 +378,9 @@ func (s *Session) Settle(ctx context.Context) error {
 
 // Run drives the session until it is cancelled, ctx ends or it has been idle for
 // the idle timeout. An idle session keeps running while it has commands in the
-// background, because ending it would kill them. It returns an error only if the
-// session had to stop: the log couldn't be written, or the lease was lost.
+// background, because ending it would kill them. A child doesn't wait to be idle:
+// it has one task, and what it ends with is its result. Run returns an error only if
+// the session had to stop: the log couldn't be written, or the lease was lost.
 func (s *Session) Run(ctx context.Context) (err error) {
 	if err := s.Prepare(ctx); err != nil {
 		return s.ending(ctx, err)
@@ -441,6 +446,9 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			}
 			idle.Reset(s.lim.IdleTimeout)
 			continue
+		}
+		if s.cfg.Meta.Parent != nil {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

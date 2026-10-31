@@ -67,6 +67,8 @@ type fold struct {
 	forkedAt uint64 // the seq of the notice that made this a fork, if it is one
 	grants   []event.Entry
 	context  *int64 // the latest usage's context size, if any said
+	spent    int64  // what its model calls have cost, as loop.Spend counts it
+	spentAt  *int64 // what spent was at its first child, which is where a tree begins
 
 	activityMs int64     // the latest entry's time
 	prompt     string    // an excerpt of the first human prompt
@@ -135,6 +137,10 @@ func (f *fold) apply(e event.Entry) {
 			f.tasks[i] = b
 		}
 	case event.ChildSession:
+		if f.spentAt == nil {
+			at := f.spent
+			f.spentAt = &at
+		}
 		if !slices.ContainsFunc(f.children, func(c childRef) bool { return c.id == b.SessionID }) {
 			f.children = append(f.children, childRef{b.SessionID, e.Seq})
 		}
@@ -146,6 +152,7 @@ func (f *fold) apply(e event.Entry) {
 		if b.Context != nil && b.Context.Used != nil {
 			f.context = b.Context.Used
 		}
+		f.spent += loop.Spend(b)
 	case event.ModelCall:
 		f.waiting = false
 	case event.Notice:
@@ -165,6 +172,8 @@ func (f *fold) apply(e event.Entry) {
 			f.turnOpen, f.waiting = false, false
 			f.children = nil
 			f.forkedAt = e.Seq
+			// What the history cost was spent by the source, and is counted there.
+			f.spent, f.spentAt = 0, nil
 		case loop.NoticeStopped:
 			f.cutShort = true
 		case loop.NoticeTurnStarted:
@@ -246,6 +255,8 @@ type foldFile struct {
 	ForkedAt   uint64                                      `json:"forkedAt,omitempty"`
 	Grants     []event.Entry                               `json:"grants,omitempty"`
 	Context    *int64                                      `json:"context,omitempty"`
+	Spent      int64                                       `json:"spent,omitempty"`
+	SpentAt    *int64                                      `json:"spentAt,omitempty"`
 	ActivityMs int64                                       `json:"activityMs,omitempty"`
 	Prompt     string                                      `json:"prompt,omitempty"`
 	LastTurn   *LastTurn                                   `json:"lastTurn,omitempty"`
@@ -267,6 +278,7 @@ func (f *fold) file() foldFile {
 		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Context: f.context,
+		Spent: f.spent, SpentAt: f.spentAt,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
 	}
@@ -277,6 +289,7 @@ func (s foldFile) fold() *fold {
 		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, context: s.Context,
+		spent: s.Spent, spentAt: s.SpentAt,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 	}

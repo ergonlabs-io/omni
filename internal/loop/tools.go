@@ -35,7 +35,7 @@ func (s *Session) build() map[string]tools.Tool {
 		edit.New(s.ledger),
 		&tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir},
 		tools.Search{},
-		unavailable{name: "spawn", description: spawnDescription, schema: spawnSchema},
+		spawnTool{s},
 		unavailable{name: "todo", description: todoDescription, schema: todoSchema},
 		unavailable{name: "message", description: messageDescription, schema: messageSchema},
 		s.mcp,
@@ -64,8 +64,8 @@ func Specs(set map[string]tools.Tool, model string) []tools.ToolSpec {
 }
 
 const (
-	spawnDescription   = "Start a child session on a task and get its result."
-	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"worktree":{"type":"boolean"}},"required":["task"],"additionalProperties":false}`
+	spawnDescription   = "Start a child session on a task and wait for its result. It starts with fresh context unless fork is set, and shares your files unless worktree gives it its own git worktree."
+	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"}},"required":["task"],"additionalProperties":false}`
 	todoDescription    = "Replace the session's todo list. Each step has text and a status: pending, in_progress or completed."
 	todoSchema         = `{"type":"object","properties":{"steps":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"status":{"type":"string"}},"required":["text","status"]}}},"required":["steps"],"additionalProperties":false}`
 	messageDescription = "Send a message to another session."

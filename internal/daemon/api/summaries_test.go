@@ -320,7 +320,7 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 		event.ChildSession{SessionID: "ses_b", ToolCallID: "c", State: "running"},
 		event.Taint{Reason: "web"},
 		event.FolderGrant{Path: "/a", Access: event.AccessRO},
-		event.Usage{Scope: "turn", Context: &event.ContextUsage{Used: &used}},
+		event.Usage{Scope: "model_call", Models: []event.ModelUsage{{InputTokens: &used}}, Context: &event.ContextUsage{Used: &used}},
 		event.Notice{Level: "info", Code: noticeCancelled, Text: "t"},
 		event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "t"},
 		pendingApproval("apr_3"),

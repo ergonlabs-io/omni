@@ -97,6 +97,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		OutputDir:    outputDir,
 		Sandbox:      sb,
 		Gate:         loop.Gate{Log: s.Log},
+		Nest:         s.Nest,
 		Deltas:       s.Delta,
 		Limits:       n.Limits,
 	}

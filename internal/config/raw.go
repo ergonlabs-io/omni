@@ -26,6 +26,10 @@ type rawNative struct {
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`
 	ProviderMaxInflight map[string]int `toml:"provider_max_inflight"`
+	// MaxDepth, TreeMaxTokens and TreeMaxMinutes limit a tree of nested sessions.
+	MaxDepth       *int   `toml:"max_depth"`
+	TreeMaxTokens  *int64 `toml:"tree_max_tokens"`
+	TreeMaxMinutes *int   `toml:"tree_max_minutes"`
 }
 
 // rawDefaults mirrors omni.conf's [defaults] table.

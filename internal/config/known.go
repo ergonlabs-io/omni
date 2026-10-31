@@ -40,6 +40,9 @@ var knownNativePaths = map[string]bool{
 	"backend":                true,
 	"allow_real_credentials": true,
 	"max_inflight":           true,
+	"max_depth":              true,
+	"tree_max_tokens":        true,
+	"tree_max_minutes":       true,
 }
 
 // knownNativeWildcards are the [native] keys whose leaves are names, which

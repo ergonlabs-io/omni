@@ -169,6 +169,13 @@ type Effective struct {
 	// account is shared.
 	NativeMaxInflight         Value[int]
 	NativeProviderMaxInflight Value[map[string]int]
+	// NativeMaxDepth is how many levels of sessions a session can have below it.
+	// NativeTreeMaxTokens is what a tree may spend, and NativeTreeMaxMinutes how long
+	// its nested work may run without a break. Global config only: these are what
+	// stop a repo's instructions from starting a runaway tree.
+	NativeMaxDepth       Value[int]
+	NativeTreeMaxTokens  Value[int64]
+	NativeTreeMaxMinutes Value[int]
 
 	// Issues accumulates the problems found while *merging* layers: unknown
 	// keys, bad enums, unparsable durations. Each is discovered once, when

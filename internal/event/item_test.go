@@ -47,7 +47,7 @@ func allBodies() []Body {
 		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read"},
 		Task{TaskID: "tsk_1", TaskKind: "bash", State: "running", SessionID: "ses_2"},
 		ChildSession{SessionID: "ses_2", ToolCallID: "tc_1", State: "running"},
-		Result{Summary: "done", Artifacts: []string{"art_1"}, Status: "completed"},
+		Result{Summary: "done", Artifacts: []string{"art_1"}, Status: "completed", SessionID: "ses_1", ToolCallID: "call_1"},
 		ModelCall{
 			ResponseRef: "001.response.sse",
 			Status:      200,

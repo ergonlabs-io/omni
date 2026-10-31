@@ -86,17 +86,37 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 		}
 		e.NativeProviderMaxInflight = Value[map[string]int]{kept, loc("native.provider_max_inflight")}
 	}
+	if r.MaxDepth != nil {
+		if atLeast(*r.MaxDepth, 0, "native.max_depth", loc, issues) {
+			e.NativeMaxDepth = Value[int]{*r.MaxDepth, loc("native.max_depth")}
+		}
+	}
+	if r.TreeMaxTokens != nil {
+		if atLeast(*r.TreeMaxTokens, 1, "native.tree_max_tokens", loc, issues) {
+			e.NativeTreeMaxTokens = Value[int64]{*r.TreeMaxTokens, loc("native.tree_max_tokens")}
+		}
+	}
+	if r.TreeMaxMinutes != nil {
+		if atLeast(*r.TreeMaxMinutes, 1, "native.tree_max_minutes", loc, issues) {
+			e.NativeTreeMaxMinutes = Value[int]{*r.TreeMaxMinutes, loc("native.tree_max_minutes")}
+		}
+	}
 }
 
 // inflightOK refuses a limit that would stop every request. A bad value leaves the
 // default in place.
 func inflightOK(n int, path string, loc locator, issues *[]Issue) bool {
-	if n >= 1 {
+	return atLeast(n, 1, path, loc, issues)
+}
+
+// atLeast refuses a limit below low. A bad value leaves the default in place.
+func atLeast[N int | int64](n, low N, path string, loc locator, issues *[]Issue) bool {
+	if n >= low {
 		return true
 	}
 	*issues = append(*issues, Issue{
 		Path:    path,
-		Message: fmt.Sprintf("%d is out of range (want 1 or more)", n),
+		Message: fmt.Sprintf("%d is out of range (want %d or more)", n, low),
 		Source:  loc(path),
 		Level:   LevelError,
 	})

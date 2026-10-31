@@ -57,6 +57,9 @@ func (e *Effective) Rows() []Row {
 	for _, name := range slices.Sorted(maps.Keys(e.NativeProviderMaxInflight.V)) {
 		add("native.provider_max_inflight."+name, fmt.Sprintf("%d", e.NativeProviderMaxInflight.V[name]), e.NativeProviderMaxInflight.Source)
 	}
+	add("native.max_depth", fmt.Sprintf("%d", e.NativeMaxDepth.V), e.NativeMaxDepth.Source)
+	add("native.tree_max_tokens", fmt.Sprintf("%d", e.NativeTreeMaxTokens.V), e.NativeTreeMaxTokens.Source)
+	add("native.tree_max_minutes", fmt.Sprintf("%d", e.NativeTreeMaxMinutes.V), e.NativeTreeMaxMinutes.Source)
 	for i, r := range e.Routes.V {
 		add(fmt.Sprintf("route[%d]", i), formatRule(r), r.Source)
 	}

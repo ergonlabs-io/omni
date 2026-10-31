@@ -294,12 +294,30 @@ type ChildSession struct {
 	State      string     `json:"state"`
 }
 
-// Result is a child session's final result.
+// The states of a ChildSession. One that has finished has its Result's status.
+const (
+	ChildRunning  = "running"
+	ChildDetached = "detached" // its parent ended first; it goes on by itself
+)
+
+// Result is a child session's final result. It is on the child's log and its
+// parent's, where SessionID and ToolCallID say which child and which call.
 type Result struct {
-	Summary   string   `json:"summary"`
-	Artifacts []string `json:"artifacts,omitempty"`
-	Status    string   `json:"status"`
+	Summary    string     `json:"summary"`
+	Artifacts  []string   `json:"artifacts,omitempty"`
+	Status     string     `json:"status"`
+	SessionID  SessionID  `json:"sessionId,omitempty"`
+	ToolCallID ToolCallID `json:"toolCallId,omitempty"`
 }
+
+// The statuses of a Result.
+const (
+	ResultCompleted   = "completed"
+	ResultFailed      = "failed"
+	ResultInterrupted = "interrupted"
+	ResultCancelled   = "cancelled"
+	ResultOverBudget  = "over_budget" // its tree's limits stopped it
+)
 
 // ModelCall records one model request. Bodies are stored by reference, never
 // inline.

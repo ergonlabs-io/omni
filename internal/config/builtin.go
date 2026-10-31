@@ -7,6 +7,14 @@ const builtinSource = "(built-in default)"
 // until the benchmarks say otherwise.
 const defaultMaxInflight = 8
 
+// The limits on a tree of nested sessions. Depth is decision D20. The budgets are
+// guesses, set far above a real task and far below a runaway.
+const (
+	defaultMaxDepth       = 2
+	defaultTreeMaxTokens  = 10_000_000
+	defaultTreeMaxMinutes = 60
+)
+
 // builtinDefaults returns layer 1: the compiled-in defaults. These must match
 // the values `omni init` writes into omni.conf — see
 // internal-docs/08-configuration.md §Global config.
@@ -35,6 +43,9 @@ func builtinDefaults(agent string) *Effective {
 
 	e.NativeMaxInflight = Value[int]{defaultMaxInflight, builtinSource}
 	e.NativeProviderMaxInflight = Value[map[string]int]{map[string]int{}, builtinSource}
+	e.NativeMaxDepth = Value[int]{defaultMaxDepth, builtinSource}
+	e.NativeTreeMaxTokens = Value[int64]{defaultTreeMaxTokens, builtinSource}
+	e.NativeTreeMaxMinutes = Value[int]{defaultTreeMaxMinutes, builtinSource}
 
 	return e
 }

@@ -51,6 +51,10 @@ func (f *fakeNative) Settle(ctx context.Context, s NativeSession) error {
 	return nil
 }
 
+func (f *fakeNative) Worktree(context.Context, NativeSession, event.SessionID) (Worktree, error) {
+	return Worktree{}, errors.New("no worktrees here")
+}
+
 func (f *fakeNative) settleCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

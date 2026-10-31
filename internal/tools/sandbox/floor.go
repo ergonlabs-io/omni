@@ -537,8 +537,12 @@ func gitChildren(git string) []string {
 // dot-directories, vendor and node_modules as much as anywhere, and in any
 // spelling, since macOS folds case. The walk goes a level at a time, so a budget
 // that runs out leaves the deepest directories, and it reads each level in
-// parallel, because on macOS reading one directory at a time is what costs.
+// parallel, because on macOS reading one directory at a time is what costs. A folder
+// that is a .git, as a child in a worktree has, is the repository's all the same.
 func findGitDirs(folder string, budget int) []string {
+	if strings.EqualFold(filepath.Base(folder), ".git") {
+		return []string{folder}
+	}
 	var found []string
 	level := []string{folder}
 	for len(level) > 0 && budget > 0 {

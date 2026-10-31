@@ -107,6 +107,29 @@ backend = "local"            # one of your [backends], on this machine
 A session's model is the one it was created with, then its project's default, then
 `native.model`, then the `model` of the backend `native.backend` names.
 
+### Child sessions
+
+A native session can start child sessions with its `spawn` tool, and they can start
+their own. Limits apply to the whole tree:
+
+```toml
+[native]
+max_depth = 2             # levels below a session; 0 turns spawn off
+tree_max_tokens = 10000000 # what a tree can spend, with a cached read as a tenth
+tree_max_minutes = 60     # how long child sessions can run without a break
+```
+
+When a tree goes over a limit, its child sessions stop at their next model call and
+no new ones start. Their logs are kept, and the session at the top carries on, so you
+can ask it what happened. Cancelling a session cancels everything below it, and a turn
+that's interrupted cancels the child it was waiting for.
+
+A child with `worktree` set gets its own git worktree under `.omni/worktrees/` at the
+top of the repository, on a branch of its own, and can't write the checkout it came
+from. If the worktree can't be made, the spawn fails: it never falls back to the
+shared workspace. Merging the branch back is up to you, and so is removing the
+worktree, with `git worktree remove`.
+
 ### Model capacity
 
 Separate sessions can share one key, so omni limits how many model requests each
