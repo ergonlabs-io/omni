@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all build test vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help
+.PHONY: all build test vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
 
 all: check build
 
@@ -60,6 +60,23 @@ smoke: build
 	@./bin/$(BIN) --version >/dev/null || { echo "FAIL: --version"; exit 1; }
 	@./bin/$(BIN) --help    >/dev/null || { echo "FAIL: --help"; exit 1; }
 	@echo "smoke ok"
+
+# Measure the session log against its scale targets, on this machine's disk, and
+# flag anything over 20% worse than the checked-in baseline for this platform. Not
+# part of `check`: it writes over 10 GB and takes the better part of an hour.
+# Everything it writes is under a temporary directory it removes afterwards.
+# Pass more with BENCH_SCALE_ARGS, such as `-scale 0.01` for a quick pass.
+BENCH_SCALE_ARGS ?=
+bench-scale: build
+	go run ./internal/daemon/benchscale -omni bin/$(BIN) \
+		-baseline internal/daemon/benchscale/baseline/$$(go env GOOS).json $(BENCH_SCALE_ARGS)
+
+# The same in a Linux container, on the container's own ext4 disk rather than a
+# bind mount, which would measure the file sharing between host and container.
+bench-scale-linux:
+	docker run --rm -v "$$PWD":/src -w /src -e GOTOOLCHAIN=auto golang:1.26 \
+		sh -c 'go build -buildvcs=false -o /tmp/omni ./cmd/omni && go run -buildvcs=false ./internal/daemon/benchscale -omni /tmp/omni \
+		-baseline internal/daemon/benchscale/baseline/linux.json $(BENCH_SCALE_ARGS)'
 
 install: build
 	install -d $(PREFIX)/bin
