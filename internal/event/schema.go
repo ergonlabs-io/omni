@@ -22,7 +22,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[ChangeKind]():     values(ChangeAdd, ChangeDelete, ChangeModify, ChangeMove, ChangeCopy, ChangeBinary),
 	reflect.TypeFor[StepStatus]():     values(StepPending, StepInProgress, StepCompleted),
 	reflect.TypeFor[ApprovalOption](): values(AllowOnce, AllowAlways, RejectOnce, RejectAlways),
-	reflect.TypeFor[ApprovalReason](): values(ReasonSessionStopped),
+	reflect.TypeFor[ApprovalReason](): values(ReasonSessionStopped, ReasonTurnCompleted, ReasonTurnInterrupted, ReasonTurnFailed),
 	reflect.TypeFor[ThreadKind]():     values(ThreadMain, ThreadSubagent, ThreadSide),
 	reflect.TypeFor[LinkMethod]():     values(LinkHeader, LinkToolResult, LinkNotification, LinkTaskName, LinkPromptMatch),
 	reflect.TypeFor[LinkConfidence](): values(ConfidenceExact, ConfidenceAmbiguous),

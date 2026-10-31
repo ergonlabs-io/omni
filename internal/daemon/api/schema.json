@@ -24,7 +24,10 @@
           "anyOf": [
             {
               "examples": [
-                "session_stopped"
+                "session_stopped",
+                "turn_completed",
+                "turn_interrupted",
+                "turn_failed"
               ],
               "type": "string"
             },

@@ -16,9 +16,9 @@ import (
 )
 
 // callSink is a call's way onto the log. Once a turn has given up on a call, its
-// status is settled, so whatever the tool says about itself later is dropped. The
-// rest of what it reports still counts: a command it moved to the background goes
-// on being real.
+// status is settled, so whatever the tool says about itself later is dropped, and
+// so is anything it asks, which nobody would be left to act on. The rest of what it
+// reports still counts: a command it moved to the background goes on being real.
 type callSink struct {
 	s    *Session
 	turn event.TurnID
@@ -32,7 +32,8 @@ func (c *callSink) Emit(item event.Item) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	call, isCall := item.Body.(event.ToolCall)
-	if isCall && c.dropped {
+	_, isRequest := item.Body.(event.ApprovalRequest)
+	if (isCall || isRequest) && c.dropped {
 		return nil
 	}
 	_, err := c.s.add(c.turn, item.ID, item.Body)

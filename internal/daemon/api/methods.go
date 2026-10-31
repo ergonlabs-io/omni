@@ -189,7 +189,9 @@ func (c *call) look(meta event.SessionMeta) (*fold, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	return foldOf(entries), false, nil
+	f := foldOf(entries)
+	f.abandon()
+	return f, false, nil
 }
 
 // line returns the session if there is a way to it, with a use the caller must

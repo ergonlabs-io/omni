@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 const escalation = `{"command":"touch ran","escalate":"network","justification":"it needs the registry"}`
@@ -246,5 +248,148 @@ func TestUnanswered(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// expectEnded checks a request ended the way a client should hear about it, before
+// the notice that ends its turn.
+func expectEnded(t *testing.T, entries []event.Entry, why event.ApprovalReason) {
+	t.Helper()
+	got := decisionsOn(entries)
+	if len(got) != 1 || !got[0].IsAutomatic || got[0].Decision != event.RejectOnce || got[0].By != event.DecidedByOmni || got[0].ReasonCode != why {
+		t.Fatalf("%+v", got)
+	}
+	var decision, end uint64
+	for _, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.ApprovalDecision:
+			decision = e.Seq
+		case event.Notice:
+			if b.Code == NoticeTurnCompleted || b.Code == NoticeTurnInterrupted || b.Code == NoticeTurnFailed {
+				end = e.Seq
+			}
+		}
+	}
+	if decision == 0 || decision > end {
+		t.Fatalf("decision at %d, turn ended at %d:\n%s", decision, end, dump(entries))
+	}
+	if len(Unanswered(entries)) != 0 {
+		t.Fatalf("still waiting:\n%s", dump(entries))
+	}
+}
+
+func TestStoppingATurnEndsWhatItAsked(t *testing.T) {
+	for name, code := range map[string]string{"interrupted": NoticeInterrupt, "cancelled": NoticeCancelled} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, reply(call("c1", "bash", escalation)))
+			b.gate = true
+			stop := b.start(b.session())
+			b.say("go")
+			b.waitForRequest()
+			b.command(code, "")
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			entries := b.entries()
+			expectEnded(t, entries, event.ReasonTurnInterrupted)
+			if b.ran() {
+				t.Fatal("it ran")
+			}
+			if c := finalCall(t, entries, "c1"); c.Status != event.ToolCancelled {
+				t.Fatalf("%+v", c)
+			}
+		})
+	}
+}
+
+func TestStoppingARunEndsWhatItAsked(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", escalation)))
+	b.gate = true
+	stop := b.start(b.session())
+	b.say("go")
+	b.waitForRequest()
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	expectEnded(t, b.entries(), event.ReasonTurnInterrupted)
+}
+
+// askingTool asks and leaves without an answer, which nothing built in does: the
+// next thing to happen is the turn failing with the request still open.
+func askingTool() fakeTool {
+	return fakeTool{name: "asker", effect: tools.External, run: func(_ context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
+		req := event.ApprovalRequest{ApprovalID: "a1", ToolCallID: call.ID, Title: "x", Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce}}
+		err := env.Sink.Emit(event.Item{ID: "asked", Version: event.Version, Body: req})
+		return tools.Report(call, env, tools.CallInfo{Title: "asker"}, func() (tools.Result, error) {
+			return tools.Result{Output: []byte(`{}`)}, err
+		})
+	}}
+}
+
+func TestFailingATurnEndsWhatItAsked(t *testing.T) {
+	b := newBench(t, reply(call("c1", "asker", `{}`)), replaybackend.Exchange{Status: 400, Response: []byte(`{"error":{"message":"no"}}`)})
+	stop := b.startWith(b.session(), askingTool())
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	expectEnded(t, b.entries(), event.ReasonTurnFailed)
+}
+
+func TestFinishingATurnEndsWhatItAsked(t *testing.T) {
+	b := newBench(t, reply(call("c1", "asker", `{}`)), reply(text("done")))
+	stop := b.startWith(b.session(), askingTool())
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	expectEnded(t, b.entries(), event.ReasonTurnCompleted)
+}
+
+func TestCallTheTurnGaveUpOnCantAsk(t *testing.T) {
+	b := newBench(t)
+	s := b.session()
+	sink := &callSink{s: s}
+	if _, ok := sink.drop(); !ok {
+		t.Fatal("dropped twice")
+	}
+	item := event.Item{ID: "late", Version: event.Version, Body: event.ApprovalRequest{ApprovalID: "a1"}}
+	if err := sink.Emit(item); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestsOn(b.entries()); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestATurnsEndingsAreItsNoticeCodes(t *testing.T) {
+	for code, why := range map[string]event.ApprovalReason{
+		NoticeTurnCompleted:   event.ReasonTurnCompleted,
+		NoticeTurnInterrupted: event.ReasonTurnInterrupted,
+		NoticeTurnFailed:      event.ReasonTurnFailed,
+	} {
+		if string(why) != code {
+			t.Errorf("%q and %q", why, code)
+		}
+	}
+}
+
+func TestLogFromBeforeTurnsEndedTheirRequests(t *testing.T) {
+	inTurn := func(body event.Body) event.Entry { return event.Entry{TurnID: "t1", Item: event.Item{Body: body}} }
+	entries := []event.Entry{
+		inTurn(event.Notice{Code: NoticeTurnStarted}),
+		inTurn(event.ApprovalRequest{ApprovalID: "a1"}),
+		inTurn(event.Notice{Code: NoticeTurnInterrupted}),
+	}
+	if got := Unanswered(entries); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	// One that came from outside a turn isn't the turn's to end.
+	entries = append(entries, event.Entry{Item: event.Item{Body: event.ApprovalRequest{ApprovalID: "a2"}}}, inTurn(event.Notice{Code: NoticeTurnCompleted}))
+	if got := Unanswered(entries); len(got) != 1 || got[0].ApprovalID != "a2" {
+		t.Fatalf("%+v", got)
 	}
 }

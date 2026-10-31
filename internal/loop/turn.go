@@ -42,10 +42,29 @@ func (s *Session) runTurn(ctx context.Context) error {
 	if err := s.failure(); err != nil {
 		return err
 	}
+	// Nothing is left to act on an answer, so nothing is left to ask.
+	if err := s.endRequests(id, event.ApprovalReason(end.code)); err != nil {
+		return err
+	}
 	// Everything the turn did is on the log by now, and each write was fsynced, so
 	// a client told it's over can rely on what it reads.
 	_, err = s.notify(id, end.level, end.code, end.text)
 	return err
+}
+
+// endRequests ends every request still waiting, as a turn's end or a new run finds
+// them. Turns don't overlap, so whatever is waiting belongs to the one that's over.
+func (s *Session) endRequests(turn event.TurnID, why event.ApprovalReason) error {
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return s.fail(fmt.Errorf("loop: read the log: %w", err))
+	}
+	for _, r := range Unanswered(entries) {
+		if err := s.endRequest(turn, r, why); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ending is how a turn finished.

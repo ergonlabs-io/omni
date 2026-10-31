@@ -40,7 +40,7 @@ func newIdle(ctx context.Context, store sessionlog.Store, id event.SessionID, ho
 		return nil, err
 	}
 	f := foldOf(entries)
-	f.running = false // as for a writer not being driven: whatever ran it has died
+	f.abandon() // as for a writer not being driven
 	return &idle{id: id, store: store, hold: hold, meta: meta, fold: f, woke: make(chan struct{})}, nil
 }
 

@@ -288,3 +288,136 @@ func TestTheLoopCantDecideAfterAClient(t *testing.T) {
 	}
 	f.finish <- nil
 }
+
+// abandonedRequest leaves a log as a run dying in a turn, mid-question.
+func abandonedRequest(t *testing.T, h *harness, f *fakeNative) (event.SessionID, *Client) {
+	t.Helper()
+	c := h.client("a")
+	s, _ := h.nativeSession(c)
+	say(t, c, s.ID, "m1", "go")
+	run := started(t, f)
+	item := event.Item{ID: "apr", TurnID: "turn_dead", Body: approval("a1")}
+	if _, err := run.Log.Append(context.Background(), run.Lease.Epoch(), item); err != nil {
+		t.Fatal(err)
+	}
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID}).Session.State; got != StateRequiresAction {
+		t.Fatalf("state %q", got)
+	}
+	if err := h.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	return s.ID, h.client("b")
+}
+
+func TestRequestOfADeadRunCantBeAnswered(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	id, c := abandonedRequest(t, h, h.native.(*fakeNative))
+
+	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: id}).Session
+	if got.State != StateIdle {
+		t.Fatalf("state %q", got.State)
+	}
+	if list := rpc[ListApprovalsResult](t, c, "approval.list", ListApprovalsParams{}); len(list.Approvals) != 0 {
+		t.Fatalf("%+v", list)
+	}
+	head := got.LastSeq
+	for name, params := range map[string]DecideParams{
+		"naming the session": {SessionID: id, ApprovalID: "a1", ClientMsgID: "d1", Decision: event.AllowOnce},
+		"without":            {ApprovalID: "a1", ClientMsgID: "d2", Decision: event.AllowOnce},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := refused(t, c, "approval.decide", params, CodeAlreadyDecided)
+			if d := e.Data.Decision; d == nil || !d.IsAutomatic || d.Decision != event.RejectOnce || d.ReasonCode != event.ReasonSessionStopped {
+				t.Fatalf("%+v", d)
+			}
+		})
+	}
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: id}).Session.LastSeq; got != head {
+		t.Fatalf("looking wrote to the log: %d after %d", got, head)
+	}
+}
+
+// The first thing to write a session opens it, which mustn't bring a request back.
+func TestRequestOfADeadRunStaysEndedOnceTheSessionIsWritten(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	f := h.native.(*fakeNative)
+	id, c := abandonedRequest(t, h, f)
+	sub := rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: id})
+	if len(sub.PendingApprovals) != 0 || sub.Session.State != StateIdle {
+		t.Fatalf("%+v", sub)
+	}
+	refused(t, c, "approval.decide", DecideParams{SessionID: id, ApprovalID: "a1", ClientMsgID: "d", Decision: event.AllowOnce}, CodeAlreadyDecided)
+}
+
+func TestRequestOutsideATurnIsNobodysToEnd(t *testing.T) {
+	// A wrapped agent's request waits for its own process, whatever the daemon sees.
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	c := h.client("a")
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session.State; got != StateRequiresAction {
+		t.Fatalf("state %q", got)
+	}
+}
+
+func TestLogFromBeforeTurnsEndedTheirRequestsFolds(t *testing.T) {
+	inTurn := func(seq uint64, body event.Body) event.Entry {
+		return event.Entry{Seq: seq, TurnID: "t1", Item: event.Item{Body: body}}
+	}
+	f := foldOf([]event.Entry{
+		inTurn(1, event.Notice{Code: loop.NoticeTurnStarted}),
+		inTurn(2, approval("a1")),
+		inTurn(3, event.Notice{Code: loop.NoticeTurnInterrupted}),
+	})
+	if len(f.pending) != 0 {
+		t.Fatalf("%+v", f.pending)
+	}
+	if got := f.session(event.SessionMeta{Kind: nativeKind}, true).State; got != StateIdle {
+		t.Fatalf("state %q", got)
+	}
+	d := f.decided["a1"]
+	if !d.IsAutomatic || d.Decision != event.RejectOnce || d.ReasonCode != event.ReasonTurnInterrupted {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestDeadTurnEndsAtTheNextOne(t *testing.T) {
+	inTurn := func(seq uint64, id event.TurnID, body event.Body) event.Entry {
+		return event.Entry{Seq: seq, TurnID: id, Item: event.Item{Body: body}}
+	}
+	f := foldOf([]event.Entry{
+		inTurn(1, "t1", event.Notice{Code: loop.NoticeTurnStarted}),
+		inTurn(2, "t1", approval("a1")),
+		inTurn(3, "t2", event.Notice{Code: loop.NoticeTurnStarted}),
+	})
+	if len(f.pending) != 0 || f.decided["a1"].ReasonCode != event.ReasonSessionStopped {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// The fold and the loop each work out what's waiting, one entry at a time and over
+// a whole log. If they disagreed, a client would see a card the loop had ended, or
+// the loop would end a request a client had seen go.
+func TestFoldAndLoopAgreeOnWhatIsWaiting(t *testing.T) {
+	entry := func(turn event.TurnID, body event.Body) event.Entry {
+		return event.Entry{Seq: 1, TurnID: turn, Item: event.Item{Body: body}}
+	}
+	notice := func(code string) event.Entry { return entry("t", event.Notice{Code: code}) }
+	for name, entries := range map[string][]event.Entry{
+		"in a turn":       {notice(loop.NoticeTurnStarted), entry("t", approval("a"))},
+		"answered":        {entry("t", approval("a")), entry("t", event.ApprovalDecision{ApprovalID: "a"})},
+		"out of a turn":   {entry("", approval("a")), notice(loop.NoticeTurnCompleted)},
+		"turn ended":      {entry("t", approval("a")), notice(loop.NoticeTurnFailed)},
+		"next turn":       {entry("t", approval("a")), notice(loop.NoticeTurnStarted)},
+		"forked":          {entry("", approval("a")), notice(loop.NoticeForked)},
+		"answered before": {entry("", event.ApprovalDecision{ApprovalID: "a"}), entry("", approval("a"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, l := foldOf(entries).pending, loop.Unanswered(entries)
+			if len(f) != len(l) {
+				t.Fatalf("fold %+v, loop %+v", f, l)
+			}
+		})
+	}
+}

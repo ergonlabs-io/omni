@@ -130,7 +130,13 @@ func (w *writer) once(ctx context.Context, item event.Item, g guard) (uint64, er
 	if seq, ok := w.seen[item.ID]; ok {
 		return seq, w.sameItem(ctx, seq, item)
 	}
-	if err := g.check(w.fold, item); err != nil {
+	// A decision has to hear what a client would: a request whose run has died can't
+	// be answered, even if nothing has written that down yet.
+	f := w.fold
+	if g == guardDecision {
+		f = w.viewLocked()
+	}
+	if err := g.check(f, item); err != nil {
 		return 0, err
 	}
 	e, err := w.add(ctx, item)
@@ -237,7 +243,9 @@ func (w *writer) view() *fold {
 
 func (w *writer) viewLocked() *fold {
 	v := w.fold.view()
-	v.running = v.running && w.driven.Load()
+	if !w.driven.Load() {
+		v.abandon()
+	}
 	return v
 }
 

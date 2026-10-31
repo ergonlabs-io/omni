@@ -36,6 +36,7 @@ type fold struct {
 	running  bool // the log is inside a turn, which needs a process to mean anything
 	pending  []event.ApprovalRequest
 	decided  map[event.ApprovalID]event.ApprovalDecision
+	inTurn   map[event.ApprovalID]bool // pending requests a turn raised
 	todo     *event.Todo
 	tasks    []event.Task
 	children []childRef
@@ -53,7 +54,7 @@ type fold struct {
 const titleLength = 80
 
 func foldOf(entries []event.Entry) *fold {
-	f := &fold{decided: map[event.ApprovalID]event.ApprovalDecision{}}
+	f := &fold{decided: map[event.ApprovalID]event.ApprovalDecision{}, inTurn: map[event.ApprovalID]bool{}}
 	for _, e := range entries {
 		f.apply(e)
 	}
@@ -72,6 +73,7 @@ func (f *fold) apply(e event.Entry) {
 		if _, done := f.decided[b.ApprovalID]; done {
 			return
 		}
+		f.inTurn[b.ApprovalID] = e.TurnID != ""
 		i := slices.IndexFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == b.ApprovalID })
 		if i < 0 {
 			f.pending = append(f.pending, b)
@@ -119,8 +121,10 @@ func (f *fold) apply(e event.Entry) {
 		case loop.NoticeStopped:
 			f.cutShort = true
 		case loop.NoticeTurnStarted:
+			f.endTurn(event.ReasonSessionStopped) // the last one didn't say how it ended
 			f.running, f.turnOpen, f.cutShort = true, true, false
 		case loop.NoticeTurnCompleted, loop.NoticeTurnInterrupted, loop.NoticeTurnFailed:
+			f.endTurn(event.ApprovalReason(b.Code))
 			f.lastTurn = &LastTurn{Outcome: f.outcome(b), AtMs: e.EmittedAtMs}
 			f.running, f.turnOpen = false, false
 		}
@@ -155,10 +159,35 @@ func promptExcerpt(parts []event.Part) string {
 	return event.Excerpt(strings.Join(text, " "), titleLength)
 }
 
+// endTurn ends the requests of a turn that's over. The loop writes that down before
+// it says so, and this is what a log with no such decision folds to: the same
+// thing, so a request can't outlive its turn in any log.
+func (f *fold) endTurn(why event.ApprovalReason) {
+	f.pending = slices.DeleteFunc(f.pending, func(r event.ApprovalRequest) bool {
+		if !f.inTurn[r.ApprovalID] {
+			return false
+		}
+		f.decided[r.ApprovalID] = event.Expired(r.ApprovalID, why)
+		return true
+	})
+}
+
+// abandon is a fold learning that nothing is running its session. A log that stops
+// inside a turn says that turn is going on, but whatever ran it has died, so nothing
+// can act on an answer to what it asked. The loop writes that down when it next
+// runs, and looking at a session writes nothing.
+func (f *fold) abandon() {
+	if f.running {
+		f.endTurn(event.ReasonSessionStopped)
+		f.running = false
+	}
+}
+
 // view is a copy of a fold that outlives the writer's lock.
 func (f *fold) view() *fold {
 	v := *f
 	v.decided = maps.Clone(f.decided)
+	v.inTurn = maps.Clone(f.inTurn)
 	v.pending = slices.Clone(f.pending)
 	v.tasks = slices.Clone(f.tasks)
 	v.children = slices.Clone(f.children)

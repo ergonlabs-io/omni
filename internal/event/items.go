@@ -72,7 +72,11 @@ const (
 	RejectOnce   ApprovalOption = "reject_once"
 	RejectAlways ApprovalOption = "reject_always"
 
-	ReasonSessionStopped ApprovalReason = "session_stopped" // what was running it died
+	// Why an automatic decision ended a request. A turn's are its notice codes.
+	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died
+	ReasonTurnCompleted   ApprovalReason = "turn_completed"
+	ReasonTurnInterrupted ApprovalReason = "turn_interrupted"
+	ReasonTurnFailed      ApprovalReason = "turn_failed"
 
 	ThreadMain     ThreadKind = "main"
 	ThreadSubagent ThreadKind = "subagent"

@@ -283,6 +283,65 @@ func TestRejectedToolCallOverTheClientProtocol(t *testing.T) {
 	}
 }
 
+func TestStopEndsTheApprovalForEveryClient(t *testing.T) {
+	for name, stop := range map[string]func(c *api.Client, id event.SessionID){
+		"interrupt": func(c *api.Client, id event.SessionID) {
+			nativeCall[api.Empty](t, c, "session.interrupt", api.InterruptParams{SessionID: id})
+		},
+		"cancel": func(c *api.Client, id event.SessionID) {
+			nativeCall[api.CancelResult](t, c, "session.cancel", api.CancelParams{SessionID: id, ClientMsgID: "x"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, store, _ := nativeDaemon(t, askToEscalate())
+			workspace := folder(t)
+			s, req := waitingSession(t, c, workspace)
+			nativeCall[api.SubscribeResult](t, c, "session.subscribe", api.SubscribeParams{SessionID: s.ID})
+
+			stop(c, s.ID)
+
+			// A client that's following hears it from the log.
+			for ended := false; !ended; {
+				select {
+				case n := <-c.Notifications():
+					var p api.EntryParams
+					if json.Unmarshal(n.Params, &p) != nil {
+						continue
+					}
+					if d, ok := p.Entry.Item.Body.(event.ApprovalDecision); ok {
+						ended = d.ApprovalID == req.ApprovalID && d.IsAutomatic
+					}
+				case <-time.After(nativeTimeout):
+					t.Fatal("no decision reached the client")
+				}
+			}
+			waitForState(t, c, s.ID, func(s api.Session) bool { return s.State != api.StateRequiresAction })
+			list := nativeCall[api.ListApprovalsResult](t, c, "approval.list", api.ListApprovalsParams{SessionID: s.ID})
+			if len(list.Approvals) != 0 {
+				t.Fatalf("%+v", list)
+			}
+
+			// An answer that comes too late hears what happened.
+			ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+			defer cancel()
+			err := c.Call(ctx, "approval.decide", api.DecideParams{SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: "d", Decision: event.AllowOnce}, nil)
+			var refused *api.Error
+			if !errors.As(err, &refused) || refused.Data.Code != api.CodeAlreadyDecided {
+				t.Fatalf("%v", err)
+			}
+			if d := refused.Data.Decision; !d.IsAutomatic || d.Decision != event.RejectOnce || d.ReasonCode != event.ReasonTurnInterrupted {
+				t.Fatalf("%+v", d)
+			}
+			if got := decisionsIn(t, store, s.ID); len(got) != 1 {
+				t.Fatalf("%+v", got)
+			}
+			if _, err := os.Stat(filepath.Join(workspace, "ran")); err == nil {
+				t.Fatal("it ran")
+			}
+		})
+	}
+}
+
 func TestSessionThatCantBeSandboxedIsRefused(t *testing.T) {
 	var calls atomic.Int32
 	confine := func(api.NativeSession) (Confinement, error) {

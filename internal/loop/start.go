@@ -167,7 +167,7 @@ func prior(entries []event.Entry, prefix string) string {
 func (s *Session) recover(entries []event.Entry, resume bool) error {
 	waiting := map[event.ToolCallID]bool{}
 	for _, r := range Unanswered(entries) {
-		if err := s.endRequest(r, event.ReasonSessionStopped); err != nil {
+		if err := s.endRequest("", r, event.ReasonSessionStopped); err != nil {
 			return err
 		}
 		waiting[r.ToolCallID] = true
