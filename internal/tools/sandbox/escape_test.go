@@ -442,6 +442,45 @@ func TestWorktreeInsideClaudeDirectoryKeepsItsOwnLocks(t *testing.T) {
 	}
 }
 
+// An unlock is a hole in the lock around it, not a pass for all that is under it.
+func TestCheckWriteHoldsLocksInsideAWorktree(t *testing.T) {
+	b := newBox(t)
+	worktrees := mkdir(t, filepath.Join(b.rw, ".claude", "worktrees"))
+	tree := mkdir(t, filepath.Join(worktrees, "x"))
+	settings := write(t, filepath.Join(tree, ".claude", "settings.json"), "{}\n")
+	b.grant(tree, event.AccessRW)
+
+	for _, path := range []string{
+		settings,
+		filepath.Join(tree, ".claude", "new"),
+		filepath.Join(tree, ".mcp.json"),
+		filepath.Join(b.rw, ".claude", "settings.json"),
+	} {
+		if err := b.sb.CheckWrite(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", path, err)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(worktrees, "f"),
+		filepath.Join(tree, "work"),
+		filepath.Join(tree, "src", "f"),
+		// The worktree's own unlock, inside its own lock.
+		filepath.Join(tree, ".claude", "worktrees", "y", "f"),
+	} {
+		if err := b.sb.CheckWrite(path); err != nil {
+			t.Errorf("CheckWrite(%s): %v", path, err)
+		}
+	}
+
+	// bash agrees.
+	b.mustFail(t, "echo y >> "+settings)
+	b.mustPass(t, "echo y > "+filepath.Join(worktrees, "f"))
+	b.mustPass(t, "echo y > "+filepath.Join(tree, "work"))
+	if read(t, settings) != "{}\n" {
+		t.Error("settings changed")
+	}
+}
+
 func TestWorktreesDirectoryCanBeMade(t *testing.T) {
 	b := newBox(t)
 	mkdir(t, filepath.Join(b.rw, ".claude"))

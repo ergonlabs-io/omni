@@ -174,8 +174,22 @@ func (p *plan) reachable() []string {
 
 func (p *plan) isHidden(path string) bool { return withinAny(p.hidden, path) }
 
+// isLocked lets the deepest of the locks and unlocks over path decide, as the
+// Seatbelt profile and the mounts do: an unlock is a hole in the locks above it,
+// and a folder inside the hole has locks of its own.
 func (p *plan) isLocked(path string) bool {
-	return withinAny(p.locked, path) && !withinAny(p.unlocked, path)
+	return deepest(p.locked, path) > deepest(p.unlocked, path)
+}
+
+// deepest returns the length of the longest of folders holding path, or -1.
+func deepest(folders []string, path string) int {
+	best := -1
+	for _, f := range folders {
+		if within(f, path) {
+			best = max(best, len(f))
+		}
+	}
+	return best
 }
 
 // writable says what the deepest folder holding path allows.
