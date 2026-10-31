@@ -17,7 +17,10 @@ type fakeNative struct {
 	mu       sync.Mutex
 	prepared int
 	runs     int
-	hold     chan struct{} // if set, a run waits here before it writes anything
+	settled  int
+	last     event.SessionID // what was last settled
+	settling chan struct{}   // if set, a settle waits here
+	hold     chan struct{}   // if set, a run waits here before it writes anything
 	started  chan NativeSession
 	finish   chan error
 }
@@ -31,6 +34,27 @@ func (f *fakeNative) Prepare(context.Context, NativeSession) error {
 	defer f.mu.Unlock()
 	f.prepared++
 	return nil
+}
+
+func (f *fakeNative) Settle(ctx context.Context, s NativeSession) error {
+	f.mu.Lock()
+	f.settled++
+	f.last = s.Meta.ID
+	wait := f.settling
+	f.mu.Unlock()
+	if wait != nil {
+		select {
+		case <-wait:
+		case <-ctx.Done():
+		}
+	}
+	return nil
+}
+
+func (f *fakeNative) settleCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settled
 }
 
 func (f *fakeNative) Run(ctx context.Context, s NativeSession) error {
@@ -213,15 +237,70 @@ func TestCloseStopsRuns(t *testing.T) {
 	if err := h.srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The turn it stopped is still open, so the next daemon takes it up by itself.
+	// The turn it stopped is still open. The next daemon clears up and leaves it.
 	h.start()
-	started(t, f)
-	if got := f.runCount(); got != 2 {
-		t.Fatalf("%d runs", got)
-	}
-	f.finish <- nil
+	waitFor(t, func() bool { return f.settleCount() == 1 })
 	c = h.client("b")
 	waitState(t, c, s.ID, StateIdle)
+	if got := f.runCount(); got != 1 {
+		t.Fatalf("%d runs", got)
+	}
+	rpc[SessionResult](t, c, "session.resume", ResumeParams{SessionID: s.ID, ClientMsgID: "go-on"})
+	started(t, f)
+	f.finish <- nil
+	waitState(t, c, s.ID, StateIdle)
+}
+
+// A person who gets in while a start is clearing up isn't kept waiting, and isn't
+// lost when the session comes free.
+func TestInputDuringSettlingStillRuns(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	f := h.native.(*fakeNative)
+	c := h.client("a")
+	s, _ := h.nativeSession(c)
+	say(t, c, s.ID, "m1", "go")
+	started(t, f)
+	if err := h.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.settling = release
+	f.mu.Unlock()
+
+	h.start()
+	waitFor(t, func() bool { return f.settleCount() == 1 })
+	c = h.client("b")
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID}).Session.State; got != StateIdle {
+		t.Fatalf("clearing up reads as %q", got)
+	}
+	say(t, c, s.ID, "m2", "more")
+	if got := f.runCount(); got != 1 {
+		t.Fatalf("%d runs while settling", got)
+	}
+	close(release)
+	started(t, f)
+	f.finish <- nil
+}
+
+// Nothing asks for a run, so nothing starts one once a session is clear.
+func TestSettlingAloneStartsNoRun(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	f := h.native.(*fakeNative)
+	c := h.client("a")
+	s, _ := h.nativeSession(c)
+	say(t, c, s.ID, "m1", "go")
+	started(t, f)
+	if err := h.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	waitFor(t, func() bool { return f.settleCount() == 1 })
+	waitState(t, h.client("b"), s.ID, StateIdle)
+	time.Sleep(50 * time.Millisecond)
+	if got := f.runCount(); got != 1 {
+		t.Fatalf("%d runs", got)
+	}
 }
 
 // Waiting input isn't a turn in progress, so a new daemon leaves it for a client.
@@ -326,8 +405,6 @@ func TestTheLoopCantDecideAfterAClient(t *testing.T) {
 func abandonedRequest(t *testing.T, h *harness, f *fakeNative) (event.SessionID, *Client) {
 	t.Helper()
 	id := stopWithARequest(t, h, f)
-	// This is what a client sees before anything has picked the session up.
-	h.tune = func(s *Server) { s.resumeAtStart = false }
 	h.start()
 	return id, h.client("b")
 }
@@ -364,6 +441,7 @@ func TestARunStartingDoesNotBringARequestBack(t *testing.T) {
 
 	h.start()
 	c := h.client("b")
+	rpc[SessionResult](t, c, "session.resume", ResumeParams{SessionID: id, ClientMsgID: "go-on"})
 	deadline := time.Now().Add(testTimeout)
 	for f.runCount() < 2 {
 		if time.Now().After(deadline) {

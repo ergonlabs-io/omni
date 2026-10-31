@@ -235,6 +235,41 @@ func TestCrashMakesBackgroundTasksLost(t *testing.T) {
 	}
 }
 
+// Settling is everything a run does about a crash except ask a model, and it can be
+// repeated. The turn is left for someone to carry on, which works as if it had run.
+func TestSettlingAsksNoModelAndLeavesTheTurn(t *testing.T) {
+	b := newBench(t, reply(text("carrying on")))
+	s := b.session()
+	b.crash(s, call("mut", "bash", `{"command":"touch ran"}`), call("rd", "read", `{"path":"a"}`))
+	for range 2 {
+		if err := b.session().Settle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	entries := b.entries()
+	if c := finalCall(t, entries, "mut"); c.Status != event.ToolUnknown {
+		t.Fatalf("%+v", c)
+	}
+	if c := finalCall(t, entries, "rd"); c.Status != event.ToolCancelled {
+		t.Fatalf("%+v", c)
+	}
+	if got := len(notices(entries, NoticeOutcomeUnknown)); got != 1 {
+		t.Fatalf("%d notices after settling twice", got)
+	}
+	if got := len(b.backend.Requests()); got != 0 {
+		t.Fatalf("%d model requests", got)
+	}
+	if !turnOpen(entries) || !HasWork(entries) {
+		t.Fatalf("the turn isn't left to carry on:\n%s", dump(entries))
+	}
+
+	b.complete(1)
+	if got := len(b.backend.Requests()); got != 1 {
+		t.Fatalf("%d model requests", got)
+	}
+}
+
 // deafLog gives Subscribe a stream that ends at once with an error that isn't a gap.
 type deafLog struct {
 	Log

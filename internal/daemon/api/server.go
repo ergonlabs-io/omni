@@ -62,6 +62,8 @@ type NativeSession struct {
 type Native interface {
 	// Prepare readies a session before its first input arrives.
 	Prepare(ctx context.Context, s NativeSession) error
+	// Settle clears up after a run that died, and asks no model anything.
+	Settle(ctx context.Context, s NativeSession) error
 	// Run drives a session until it has nothing to do or ctx ends.
 	Run(ctx context.Context, s NativeSession) error
 }
@@ -95,8 +97,8 @@ type Server struct {
 	http         *http.Server
 	writeTimeout time.Duration
 	watchBacklog int
-	// resumeAtStart picks up what the last daemon left unfinished, as Serve starts.
-	resumeAtStart bool
+	// settleAtStart clears up what the last daemon left, as Serve starts.
+	settleAtStart bool
 	// grantsFor says what a client may do. Everyone reaching the Unix socket is
 	// the local owner, so that is everything, until there are remote clients.
 	grantsFor func(ClientInfo) []string
@@ -116,8 +118,11 @@ type Server struct {
 	mu      sync.Mutex
 	conns   map[*conn]struct{}
 	running map[event.SessionID]bool // sessions Native is running
-	closed  bool
-	wg      sync.WaitGroup
+	// settling holds sessions Native is clearing up, and whether someone has asked
+	// for a run in the meantime.
+	settling map[event.SessionID]bool
+	closed   bool
+	wg       sync.WaitGroup
 
 	// runs is what every session Native runs is under, and stop ends them.
 	runs context.Context
@@ -133,7 +138,8 @@ func New(cfg Config) *Server {
 		running:       map[event.SessionID]bool{},
 		cfg:           cfg,
 		writeTimeout:  writeTimeout,
-		resumeAtStart: true,
+		settleAtStart: true,
+		settling:      map[event.SessionID]bool{},
 		watchBacklog:  watchBacklog,
 		sweepEvery:    sweepEvery,
 		killGrace:     killGrace,
@@ -172,7 +178,7 @@ func checkOrigin(cfg *websocket.Config, r *http.Request) error {
 func (s *Server) Serve(ln net.Listener) error {
 	s.startSweep()
 	s.sums.start()
-	s.resumeSessions()
+	s.settleSessions()
 	err := s.http.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
@@ -285,6 +291,9 @@ func (s *Server) drive(l *live) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if asked, ok := s.settling[l.id]; ok && !asked {
+		s.settling[l.id] = true
+	}
 	if s.closed || s.running[l.id] {
 		return
 	}
@@ -314,10 +323,11 @@ func (s *Server) drive(l *live) {
 	}()
 }
 
-// resumeSessions picks up the native sessions the last daemon left in the middle of
-// something, however it ended. It leaves alone input that was only waiting.
-func (s *Server) resumeSessions() {
-	if s.cfg.Native == nil || !s.resumeAtStart {
+// settleSessions clears up the native sessions the last daemon left in the middle of
+// something, however it ended. Nothing here runs a model: carrying on costs money,
+// so a stopped turn and waiting input both stay put until a person asks.
+func (s *Server) settleSessions() {
+	if s.cfg.Native == nil || !s.settleAtStart {
 		return
 	}
 	s.mu.Lock()
@@ -337,14 +347,14 @@ func (s *Server) resumeSessions() {
 			if meta.Kind != nativeKind {
 				continue
 			}
-			if err := s.resumeSession(meta.ID); err != nil && s.runs.Err() == nil {
-				s.logf("resume session %s: %v", meta.ID, err)
+			if err := s.settleSession(meta.ID); err != nil && s.runs.Err() == nil {
+				s.logf("settle session %s: %v", meta.ID, err)
 			}
 		}
 	}()
 }
 
-func (s *Server) resumeSession(id event.SessionID) error {
+func (s *Server) settleSession(id event.SessionID) error {
 	// A stream, because this runs for every native session at every start.
 	var r loop.Recovery
 	err := s.cfg.Sessions.Walk(s.runs, id, 0, func(l sessionlog.Line) error {
@@ -366,8 +376,32 @@ func (s *Server) resumeSession(id event.SessionID) error {
 		return err
 	}
 	defer s.hub.done(l)
-	s.drive(l)
-	return nil
+	meta, w := s.nativeWriter(s.runs, l)
+	if w == nil {
+		return nil
+	}
+	// Clearing up isn't running, so the session goes on reading as stopped.
+	s.mu.Lock()
+	if s.closed || s.running[id] {
+		s.mu.Unlock()
+		return nil
+	}
+	s.running[id] = true
+	s.settling[id] = false
+	s.mu.Unlock()
+
+	err = s.cfg.Native.Settle(s.runs, s.nativeSession(s.runs, meta, w))
+
+	s.mu.Lock()
+	asked := s.settling[id]
+	delete(s.settling, id)
+	delete(s.running, id)
+	s.mu.Unlock()
+	// Someone sent input or asked to carry on while this held the session.
+	if asked {
+		s.drive(l)
+	}
+	return err
 }
 
 func (s *Server) hasWork(l *live) bool {
@@ -377,6 +411,17 @@ func (s *Server) hasWork(l *live) bool {
 	}
 	entries, err := w.Read(s.runs, 0, 0)
 	return err == nil && loop.HasWork(entries)
+}
+
+// canCarryOn is hasWork, and a stopped turn too. Someone has asked, so a run can take
+// up what a start left, or close a turn it can't carry on.
+func (s *Server) canCarryOn(l *live) bool {
+	_, w := s.nativeWriter(s.runs, l)
+	if w == nil {
+		return false
+	}
+	entries, err := w.Read(s.runs, 0, 0)
+	return err == nil && (loop.HasWork(entries) || loop.NeedsRecovery(entries))
 }
 
 // Live returns the writer of a session this daemon has open, or nil.

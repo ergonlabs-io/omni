@@ -325,6 +325,26 @@ func (r *Recovery) Needed() bool {
 	return !r.over && (r.inTurn || len(r.calls) > 0 || len(r.tasks) > 0)
 }
 
+// Settle does the part of a run that costs nothing and needs nobody: it stops what
+// the last run left going and says what became of it. It asks no model anything, so
+// a daemon can do it at every start. A turn that could carry on stays open for
+// someone to ask for that.
+func (s *Session) Settle(ctx context.Context) error {
+	if err := s.Prepare(ctx); err != nil {
+		return err
+	}
+	s.logCtx = context.WithoutCancel(ctx)
+	s.outer = ctx
+	entries, err := s.cfg.Log.Read(ctx, 0, 0)
+	if err != nil {
+		return err
+	}
+	if ended(entries) {
+		return nil
+	}
+	return s.recover(entries, abandoned(entries))
+}
+
 // Run drives the session until it is cancelled, ctx ends or it has been idle for
 // the idle timeout. An idle session keeps running while it has commands in the
 // background, because ending it would kill them. It returns an error only if the

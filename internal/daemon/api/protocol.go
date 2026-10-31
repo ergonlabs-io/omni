@@ -295,7 +295,7 @@ type (
 		Name        string          `json:"name,omitempty"`
 		Input       *Input          `json:"input,omitempty"`
 	}
-	// ResumeParams reopens an ended session.
+	// ResumeParams reopens an ended session, and carries on a turn that stopped.
 	ResumeParams struct {
 		SessionID   event.SessionID `json:"sessionId"`
 		ClientMsgID string          `json:"clientMsgId"`

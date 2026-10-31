@@ -117,6 +117,25 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 	return session.Prepare(ctx)
 }
 
+// Settle implements api.Native. It's a daemon's own doing, not an answer to anyone,
+// so what stops it goes to the daemon's log, and a run says so when someone asks.
+func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
+	s, p, _, err := n.resolve(s)
+	if err != nil {
+		return err
+	}
+	sb, err := n.confine(s)
+	if err != nil {
+		return err
+	}
+	defer sb.Close()
+	session, err := loop.New(n.config(s, p, sb, nil, ""))
+	if err != nil {
+		return err
+	}
+	return session.Settle(ctx)
+}
+
 // Run implements api.Native. Everything that can stop a run from starting ends up
 // on the log: input is accepted before a run starts, so that is the only place left
 // to say so. The input stays where it is, and the next run picks it up.

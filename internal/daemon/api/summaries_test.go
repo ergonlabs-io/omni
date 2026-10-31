@@ -435,11 +435,14 @@ func TestStartFindsWhatToRecoverWithoutHoldingALog(t *testing.T) {
 	appendOutside(t, h.store, "ses_cut_off", event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "t"})
 	count.peeks.Store(0)
 	h.restart()
-	if run := started(t, f); run.Meta.ID != "ses_cut_off" {
-		t.Errorf("recovered %s", run.Meta.ID)
+	waitFor(t, func() bool { return f.settleCount() > 0 })
+	f.mu.Lock()
+	settled, last := f.settled, f.last
+	f.mu.Unlock()
+	if settled != 1 || last != "ses_cut_off" {
+		t.Errorf("settled %d, last %s", settled, last)
 	}
 	if n := count.peeks.Load(); n != 0 {
 		t.Errorf("start peeked %d times", n)
 	}
-	f.finish <- nil
 }

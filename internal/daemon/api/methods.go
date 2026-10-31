@@ -419,7 +419,7 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 			return SessionResult{}, err
 		}
 	}
-	if c.s.hasWork(l) {
+	if c.s.canCarryOn(l) {
 		c.s.drive(l)
 	}
 	s, err := c.sessionByID(p.SessionID)

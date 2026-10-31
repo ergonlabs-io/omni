@@ -146,9 +146,9 @@ func anthropicOnly(_ event.SessionMeta, url string) (provider.Provider, error) {
 	return provider.NewAnthropic(provider.Options{BaseURL: url})
 }
 
-// A daemon that stops in the middle of a turn finishes it when it comes back, with
-// nobody asking.
-func TestRestartResumesTheTurnACleanStopLeft(t *testing.T) {
+// A daemon that stops in the middle of a turn leaves it for a person. Carrying on
+// costs money, and a restart can happen with nobody there.
+func TestRestartWaitsForAPersonToCarryOn(t *testing.T) {
 	home := tempHome(t)
 	backend := replaybackend.Script(stalledReply(), anthropicReply("resumed", ""))
 	upstream := httptest.NewServer(backend)
@@ -174,7 +174,16 @@ func TestRestartResumesTheTurnACleanStopLeft(t *testing.T) {
 	if hasNotice(t, store, created.ID, loop.NoticeTurnCompleted) {
 		t.Fatal("the turn finished before the stop, so nothing here is resumed")
 	}
-	startServer(t, home, upstream.URL, anthropicOnly)
+	next := startServer(t, home, upstream.URL, anthropicOnly)
+	waitForState(t, next.client, created.ID, func(s api.Session) bool {
+		return s.State == api.StateIdle && s.LastTurn != nil && s.LastTurn.Outcome == api.TurnStopped
+	})
+	time.Sleep(100 * time.Millisecond)
+	if got := len(backend.Requests()); got != 1 {
+		t.Fatalf("a restart asked the model: %d requests", got)
+	}
+
+	nativeCall[api.SessionResult](t, next.client, "session.resume", api.ResumeParams{SessionID: created.ID, ClientMsgID: "go-on"})
 	for !hasNotice(t, store, created.ID, loop.NoticeTurnCompleted) {
 		if time.Now().After(deadline) {
 			t.Fatalf("not resumed; %d model requests", len(backend.Requests()))
