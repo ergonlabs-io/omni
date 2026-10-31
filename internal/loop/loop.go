@@ -44,12 +44,13 @@ const (
 	NoticeTurnInterrupted = "turn_interrupted"
 	NoticeTurnFailed      = "turn_failed"
 
-	NoticeRetry          = "model_retry"
-	NoticeOutcomeUnknown = "tool_outcome_unknown"
-	NoticeStopped        = "response_stopped"     // it ended early, and the turn with it
-	NoticeInstructions   = "project_instructions" // something is wrong with them
-	NoticeCannotRun      = "session_cannot_run"   // a run couldn't start, and its input waits
-	NoticeSandbox        = "sandbox_unavailable"  // as NoticeCannotRun: there's no sandbox to run in
+	NoticeRetry           = "model_retry"
+	NoticeOutcomeUnknown  = "tool_outcome_unknown"
+	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
+	NoticeInstructions    = "project_instructions"     // something is wrong with them
+	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
+	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
+	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
 )
 
 // Limits are a session's bounds. A zero field takes its default.

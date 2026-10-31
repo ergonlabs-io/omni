@@ -48,6 +48,9 @@ func (e *Effective) Rows() []Row {
 	if e.NativeBackend.V != "" {
 		add("native.backend", fmt.Sprintf("%q", e.NativeBackend.V), e.NativeBackend.Source)
 	}
+	if e.NativeRealCredentials.V {
+		add("native.allow_real_credentials", "true", e.NativeRealCredentials.Source)
+	}
 	for i, r := range e.Routes.V {
 		add(fmt.Sprintf("route[%d]", i), formatRule(r), r.Source)
 	}

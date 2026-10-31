@@ -46,7 +46,7 @@ func TestDefaultModel(t *testing.T) {
 
 func TestProviderIsTheBackendConfigNames(t *testing.T) {
 	m := modelsIn(t, "[native]\nbackend = \"local\"\n"+localBackend)
-	p, err := m.Provider(event.SessionMeta{Model: "anything"})
+	p, _, err := m.Provider(event.SessionMeta{Model: "anything"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +62,13 @@ func TestProviderSaysWhatIsMissing(t *testing.T) {
 		want        []string
 	}{
 		"no model":        {"", "", []string{"no model", "native.model"}},
-		"no key":          {"", "claude-test", []string{"ANTHROPIC_API_KEY", "credentials"}},
-		"no key, openai":  {"", "gpt-test", []string{"OPENAI_API_KEY"}},
+		"no key":          {"[native]\n" + allowReal, "claude-test", []string{"ANTHROPIC_API_KEY", "credentials"}},
+		"no key, openai":  {"[native]\n" + allowReal, "gpt-test", []string{"OPENAI_API_KEY"}},
 		"unknown model":   {"", "mystery", []string{"mystery", "native.backend"}},
 		"unknown backend": {"[native]\nbackend = \"gone\"\n", "m", []string{"gone", "backends"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := modelsIn(t, c.conf).Provider(event.SessionMeta{Model: c.model})
+			_, _, err := modelsIn(t, c.conf).Provider(event.SessionMeta{Model: c.model})
 			if err == nil {
 				t.Fatal("no error")
 			}

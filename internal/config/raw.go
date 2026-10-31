@@ -19,6 +19,9 @@ type rawGlobal struct {
 type rawNative struct {
 	Model   *string `toml:"model"`
 	Backend *string `toml:"backend"`
+	// AllowRealCredentials lifts the hold on real provider credentials. See
+	// Effective.NativeRealCredentials.
+	AllowRealCredentials *bool `toml:"allow_real_credentials"`
 }
 
 // rawDefaults mirrors omni.conf's [defaults] table.

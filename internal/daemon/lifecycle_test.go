@@ -82,10 +82,13 @@ func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, st
 		Sessions: store,
 		Projects: projects,
 		Native: &Native{
-			Root:     root,
-			Provider: func(m event.SessionMeta) (provider.Provider, error) { return pick(m, url) },
-			Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
-			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Millisecond},
+			Root: root,
+			Provider: func(m event.SessionMeta) (provider.Provider, bool, error) {
+				p, err := pick(m, url)
+				return p, false, err
+			},
+			Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
+			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Millisecond},
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),

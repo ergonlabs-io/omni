@@ -36,8 +36,9 @@ var knownAgentPaths = map[string]bool{
 
 // knownNativePaths are the recognized keys of omni.conf's [native] table.
 var knownNativePaths = map[string]bool{
-	"model":   true,
-	"backend": true,
+	"model":                  true,
+	"backend":                true,
+	"allow_real_credentials": true,
 }
 
 // knownAgentWildcards are the agent-shaped keys whose leaves are not

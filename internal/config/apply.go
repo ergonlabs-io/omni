@@ -69,6 +69,9 @@ func applyNative(e *Effective, r rawNative, loc locator) {
 	if r.Backend != nil {
 		e.NativeBackend = Value[string]{*r.Backend, loc("native.backend")}
 	}
+	if r.AllowRealCredentials != nil {
+		e.NativeRealCredentials = Value[bool]{*r.AllowRealCredentials, loc("native.allow_real_credentials")}
+	}
 }
 
 func applyMode(e *Effective, raw, source string, issues *[]Issue) {

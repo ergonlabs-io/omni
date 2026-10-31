@@ -175,7 +175,7 @@ func TestSessionWithNoModelSaysSo(t *testing.T) {
 func TestSessionCreatedWithNoCredentialSaysSoAtOnce(t *testing.T) {
 	noKeys(t)
 	home := serveHome(t)
-	writeConf(t, home, "[native]\nmodel = \"claude-test\"\n")
+	writeConf(t, home, "[native]\nmodel = \"claude-test\"\nallow_real_credentials = true\n")
 	startServe(t, home)
 	c := dialDaemon(t, home)
 
@@ -189,6 +189,67 @@ func TestSessionCreatedWithNoCredentialSaysSoAtOnce(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "session_cannot_run") || !strings.Contains(stdout, "ANTHROPIC_API_KEY") {
 		t.Fatalf("stdout: %q", stdout)
+	}
+}
+
+// A key in the daemon's environment is no use to a native session, and it's told why
+// as soon as it exists.
+func TestSessionIsRefusedARealCredential(t *testing.T) {
+	noKeys(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-fake-not-a-real-key")
+	home := serveHome(t)
+	writeConf(t, home, "[native]\nmodel = \"claude-test\"\n")
+	startServe(t, home)
+	createSession(t, dialDaemon(t, home), "held")
+	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "session_cannot_run") || !strings.Contains(stdout, "independent review") {
+		t.Fatalf("stdout: %q", stdout)
+	}
+	if strings.Contains(stdout, "sk-fake") {
+		t.Fatalf("stdout: %q", stdout)
+	}
+}
+
+// A backend that takes a key is refused one even on this machine, and nothing is
+// sent. The setting in omni.conf lets it through, and the session's log says so.
+func TestOverrideRunsTheSessionAndLogsIt(t *testing.T) {
+	noKeys(t)
+	t.Setenv("HOLD_TEST_KEY", "sk-fake-not-a-real-key")
+	backend, conf := fakeModel(t, modelSays("hello from the fake"))
+	conf += "api_key_env = \"HOLD_TEST_KEY\"\n"
+	home := serveHome(t)
+	writeConf(t, home, conf)
+	startServe(t, home)
+	dir := workDir(t)
+
+	rows, stderr, code := chatThrough(t, dir, home, "hello\n", "--new")
+	if code != exitUnavailable || !strings.Contains(rows, "independent review") {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	if strings.Contains(rows, "real_credentials_allowed") {
+		t.Fatalf("rows:\n%s", rows)
+	}
+	if got := backend.Requests(); len(got) != 0 {
+		t.Fatalf("%s", got)
+	}
+
+	writeConf(t, home, strings.Replace(conf, "[native]\n", "[native]\nallow_real_credentials = true\n", 1))
+	var id string
+	if _, err := fmt.Sscanf(stderr, "session %s", &id); err != nil {
+		t.Fatalf("stderr %q: %v", stderr, err)
+	}
+	rows, stderr, code = chatThrough(t, dir, home, "are you there?\n", strings.TrimSuffix(id, ","), "--tail")
+	if code != exitOK || !strings.Contains(rows, "hello from the fake") {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	if !strings.Contains(rows, "real_credentials_allowed") {
+		t.Fatalf("rows:\n%s", rows)
+	}
+	if got := backend.Requests(); len(got) != 1 {
+		t.Fatalf("%s", got)
 	}
 }
 

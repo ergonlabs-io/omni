@@ -159,6 +159,10 @@ type Effective struct {
 	// NativeBackend names the backend native sessions call. Without one, the
 	// model's name picks its provider's own API. Global config only.
 	NativeBackend Value[string]
+	// NativeRealCredentials lets native sessions use a real provider's
+	// credentials, which they are otherwise refused. It is read from omni.conf
+	// and nowhere else: no repo, environment variable or client can set it.
+	NativeRealCredentials Value[bool]
 
 	// Issues accumulates the problems found while *merging* layers: unknown
 	// keys, bad enums, unparsable durations. Each is discovered once, when

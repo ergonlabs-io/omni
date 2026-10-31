@@ -61,7 +61,8 @@ Global only. A repo can't set these. See
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `native.model` | string | none | The model of a session that names none, and whose project doesn't |
-| `native.backend` | string | none | A `[backends]` name for native sessions to call. Without it, the model's name picks the API |
+| `native.backend` | string | none | A `[backends]` name for native sessions to call. It must be at a loopback address, with no `api_key_env`, unless `native.allow_real_credentials` is on |
+| `native.allow_real_credentials` | bool | `false` | Lets native sessions use real provider credentials, and logs each run that does. Without it they're refused, because the sandbox hasn't had an independent review. See [Native sessions](../../configuration/configuration-file/#native-sessions) |
 
 ## `[backends.<name>]`
 

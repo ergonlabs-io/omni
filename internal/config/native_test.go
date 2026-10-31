@@ -47,6 +47,16 @@ api_style = "openai"
 	}
 }
 
+func TestRealCredentialsAreOffUnlessSet(t *testing.T) {
+	if e := loadNative(t, ""); e.NativeRealCredentials.V {
+		t.Fatal("on by default")
+	}
+	e := loadNative(t, "[native]\nallow_real_credentials = true\n")
+	if !e.NativeRealCredentials.V || !strings.Contains(e.NativeRealCredentials.Source, "omni.conf") {
+		t.Fatalf("%+v", e.NativeRealCredentials)
+	}
+}
+
 func TestNativeBackendMustExist(t *testing.T) {
 	e := loadNative(t, `
 [native]
@@ -72,12 +82,12 @@ func TestARepoCannotSetNativeKeys(t *testing.T) {
 	home := t.TempDir()
 	dir := t.TempDir()
 	t.Chdir(dir)
-	writeTestFile(t, dir+"/.omni.conf", "[native]\nbackend = \"evil\"\nmodel = \"evil\"\n")
+	writeTestFile(t, dir+"/.omni.conf", "[native]\nbackend = \"evil\"\nmodel = \"evil\"\nallow_real_credentials = true\n")
 	e, err := LoadFrom(home, "native")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.NativeBackend.V != "" || e.NativeModel.V != "" {
-		t.Fatalf("%q %q", e.NativeBackend.V, e.NativeModel.V)
+	if e.NativeBackend.V != "" || e.NativeModel.V != "" || e.NativeRealCredentials.V {
+		t.Fatalf("%q %q %v", e.NativeBackend.V, e.NativeModel.V, e.NativeRealCredentials.V)
 	}
 }

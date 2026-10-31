@@ -93,8 +93,9 @@ func nativeDaemonWith(t *testing.T, confine func(api.NativeSession) (Confinement
 		Projects: projects,
 		Native: &Native{
 			Root: root,
-			Provider: func(event.SessionMeta) (provider.Provider, error) {
-				return provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
+			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+				p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
+				return p, false, err
 			},
 			Confine: confine,
 			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},

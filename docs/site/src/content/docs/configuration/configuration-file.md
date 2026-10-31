@@ -101,21 +101,64 @@ a key may be written down. See
 ```toml
 [native]
 model   = "claude-sonnet-5"  # a session that names no model, and whose project doesn't
-backend = "local"            # optional: one of your [backends]
+backend = "local"            # one of your [backends], on this machine
 ```
 
 A session's model is the one it was created with, then its project's default, then
 `native.model`, then the `model` of the backend `native.backend` names.
 
-Without `native.backend`, the name picks the API: `claude*` is Anthropic's, and
-`gpt*`, `codex*`, `o1*`, `o3*` and `o4*` are OpenAI's. The key comes from
-`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or `OPENAI_API_KEY`, in the daemon's
-environment or in `~/.omni/credentials`. Any other model needs `native.backend`.
+### Native sessions don't use real provider credentials
 
-With `native.backend`, every native session calls that backend, with its
-`api_key_env`, whatever the model is called.
+The sandbox native sessions run in hasn't had an independent review yet, so until it
+has, omni won't give one a real provider's credentials. A native session runs only
+on a `native.backend` whose `base_url` host is a loopback address, with no
+`api_key_env`:
 
-Both keys are global only: where a session's prompts go is not a repo's to decide.
+```toml
+[backends.local]
+base_url  = "http://127.0.0.1:11434"
+api_style = "openai"
+```
+
+Anything else gets a `session_cannot_run` notice saying why, wherever the key would
+have come from. That covers:
+
+- A model with no `native.backend`, which would call Anthropic's or OpenAI's API
+  with a key from the daemon's environment or `~/.omni/credentials`.
+- A `native.backend` that isn't on a loopback address.
+- A `native.backend` with `api_key_env`, even on a loopback address, because omni
+  can't tell a key that's real from one that isn't, or what the server does with it.
+
+Only an address counts as loopback: `127.0.0.1`, `[::1]` and the like. A name
+doesn't, not even `localhost`, so write the address.
+
+Agents you run through omni aren't affected: `omni claude` and `omni codex` use
+your credentials as before.
+
+`native.allow_real_credentials` lifts this, for testing a provider on purpose:
+
+```toml
+[native]
+allow_real_credentials = true  # off by default. Leave it off.
+```
+
+It can only be set in `~/.omni/omni.conf`. A repo's `.omni.conf`, an environment
+variable and a client can't set it. Each run it lets through logs a
+`real_credentials_allowed` notice in the session first, and the sandbox is still
+unreviewed, so a model given a key this way runs at your own risk.
+
+With it on, the model's name picks the API when there's no `native.backend`:
+`claude*` is Anthropic's, and `gpt*`, `codex*`, `o1*`, `o3*` and `o4*` are OpenAI's.
+The key comes from `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or
+`OPENAI_API_KEY`, in the daemon's environment or in `~/.omni/credentials`.
+
+### Where the keys apply
+
+With `native.backend`, every native session calls that backend, whatever the model
+is called. Any model whose name doesn't pick an API needs it.
+
+The `[native]` keys are global only: where a session's prompts go is not a repo's to
+decide.
 
 The daemon reads these on every run, so a change needs no restart. A session that
 can't run is still created, and says why in its log with a `session_cannot_run`

@@ -20,8 +20,9 @@ import (
 type Native struct {
 	// Root is the sessions directory, which a session's files live under.
 	Root string
-	// Provider picks the model API for a session.
-	Provider func(event.SessionMeta) (provider.Provider, error)
+	// Provider picks the model API for a session. overridden says config lifted the
+	// hold on real credentials to allow it, which the session has to log.
+	Provider func(event.SessionMeta) (p provider.Provider, overridden bool, err error)
 	// DefaultModel is what a session with no model runs as, if it is set.
 	DefaultModel func() string
 	// Confine makes a session's sandbox, for a run. Nil means the real one. It
@@ -43,6 +44,9 @@ type Confinement interface {
 // reason a run can't start is loop.NoticeCannotRun.
 const noticeSandbox = loop.NoticeSandbox
 
+// overrideText is what a session logs for a run that only the override let start.
+const overrideText = "native.allow_real_credentials in omni.conf is letting this run use real provider credentials, which native sessions are otherwise refused"
+
 // confine makes a run's sandbox. Grants are read from the log, so one takes effect
 // on the next command with no restart. It never falls back to no sandbox.
 func (n *Native) confine(s api.NativeSession) (Confinement, error) {
@@ -56,12 +60,12 @@ var _ api.Native = (*Native)(nil)
 
 // resolve picks a session's model and API. It is asked again by every run, so
 // setting a model or adding a key is enough to mend a session that couldn't run.
-func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, error) {
+func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, bool, error) {
 	if s.Meta.Model == "" && n.DefaultModel != nil {
 		s.Meta.Model = n.DefaultModel()
 	}
-	p, err := n.Provider(s.Meta)
-	return s, p, err
+	p, overridden, err := n.Provider(s.Meta)
+	return s, p, overridden, err
 }
 
 // config is what one session runs with.
@@ -85,7 +89,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 // it may only need a key adding, so it is created, and its log says what's missing.
 // The sandbox lasts only as long as the instructions take to read.
 func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
-	s, p, err := n.resolve(s)
+	s, p, _, err := n.resolve(s)
 	if err != nil {
 		return note(ctx, s, loop.NoticeCannotRun, err)
 	}
@@ -109,7 +113,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
-	s, p, err := n.resolve(s)
+	s, p, overridden, err := n.resolve(s)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
@@ -127,6 +131,12 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err := session.Prepare(ctx); err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
+	if overridden {
+		// A run that can't say so doesn't happen.
+		if err := appendNotice(ctx, s, "warn", loop.NoticeRealCredentials, overrideText); err != nil {
+			return err
+		}
+	}
 	return session.Run(ctx)
 }
 
@@ -140,8 +150,13 @@ func refuse(ctx context.Context, s api.NativeSession, code string, why error) er
 
 // note logs why a session can't run.
 func note(ctx context.Context, s api.NativeSession, code string, why error) error {
+	return appendNotice(ctx, s, "error", code, why.Error())
+}
+
+// appendNotice logs a notice from outside a run.
+func appendNotice(ctx context.Context, s api.NativeSession, level, code, text string) error {
 	item := event.Item{ID: event.ItemID("run:" + strconv.FormatInt(time.Now().UnixNano(), 36)), Version: event.Version,
-		Body: event.Notice{Level: "error", Code: code, Text: why.Error()}}
+		Body: event.Notice{Level: level, Code: code, Text: text}}
 	_, err := s.Log.Append(ctx, s.Lease.Epoch(), item)
 	return err
 }

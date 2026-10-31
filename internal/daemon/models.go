@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
+	"net"
+	"net/url"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -31,15 +34,66 @@ func (m Models) Default() string {
 	return eff.Backends.V[eff.NativeBackend.V].Model
 }
 
-// Provider builds the API a session calls. What it returns as an error is what the
-// person sees in the session's log, so it says what to do.
-func (m Models) Provider(meta event.SessionMeta) (provider.Provider, error) {
+// Provider builds the API a session calls, and says if that took
+// native.allow_real_credentials. What it returns as an error is what the person
+// sees in the session's log, so it says what to do.
+func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error) {
 	eff, err := config.LoadFrom(m.Home, nativeAgent)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if meta.Model == "" {
-		return nil, errors.New("this session has no model: set native.model in omni.conf, or name one when you create it")
+		return nil, false, errors.New("this session has no model: set native.model in omni.conf, or name one when you create it")
 	}
-	return provider.ForModel(eff, meta.Model)
+	hold := credentialHold(eff, meta.Model)
+	if hold != nil && !eff.NativeRealCredentials.V {
+		return nil, false, hold
+	}
+	p, err := provider.ForModel(eff, meta.Model)
+	return p, hold != nil, err
+}
+
+// holdFix is how to run a native session while the hold is on.
+const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
+	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env"
+
+// credentialHold says why config would hand a native session a real credential, or
+// nil if it wouldn't. It runs before anything reads one, so it is the same whether
+// the key is in the environment, in ~/.omni/credentials, or not there at all.
+//
+// A server on this machine stays allowed, because no key goes to it. A key does, if
+// the backend names one: nothing says that variable isn't a real key, or that what's
+// listening doesn't pass it on. Config ForModel refuses gets past here, and reads no
+// credential.
+func credentialHold(eff *config.Effective, model string) error {
+	name := eff.NativeBackend.V
+	if name == "" {
+		family, ok := provider.FamilyOf(model)
+		if !ok {
+			return nil
+		}
+		return fmt.Errorf("native sessions can't call the %s API: %s", family, holdFix)
+	}
+	b, ok := eff.Backends.V[name]
+	if !ok {
+		return nil
+	}
+	if !onLoopback(b.BaseURL) {
+		return fmt.Errorf("native.backend %q isn't at a loopback address: %s", name, holdFix)
+	}
+	if b.APIKeyEnv != "" {
+		return fmt.Errorf("native.backend %q names api_key_env: %s", name, holdFix)
+	}
+	return nil
+}
+
+// onLoopback reports whether a URL's host is a loopback address. Only an address
+// counts. A name, even localhost, is whatever the resolver says it is.
+func onLoopback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return ip != nil && ip.IsLoopback()
 }

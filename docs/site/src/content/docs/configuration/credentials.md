@@ -54,6 +54,9 @@ override the stored key for one run:
 OPENROUTER_API_KEY=sk-or-v1-other omni claude    # just this once
 ```
 
+Native sessions don't get either. See
+[Native sessions](../configuration-file/#native-sessions).
+
 ## The credentials file
 
 Create it yourself — `omni init` does not, because an empty secrets file
