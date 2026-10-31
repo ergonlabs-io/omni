@@ -2,6 +2,7 @@ package sessionlog
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,11 @@ const (
 	indexEvery = 256
 	// indexRecordBytes is one index record on disk: seq, then byte offset.
 	indexRecordBytes = 16
+)
+
+var (
+	seqPrefix = []byte(`{"seq":`)
+	entryEnd  = []byte("}}\n")
 )
 
 func segmentPath(dir string, num int) string {
@@ -67,6 +73,69 @@ type lineHead struct {
 	} `json:"item"`
 }
 
+// lineSeq reads a line's seq from the front of it, as this package writes it,
+// without decoding the rest. It is what lets a reader skip entries, and let
+// recovery cross a whole segment, for the cost of finding the newlines.
+func lineSeq(line []byte) (uint64, bool) {
+	if !bytes.HasPrefix(line, seqPrefix) {
+		return 0, false
+	}
+	var seq uint64
+	i := len(seqPrefix)
+	for ; i < len(line) && line[i] >= '0' && line[i] <= '9'; i++ {
+		if seq > (1<<64-1)/10-1 {
+			return 0, false
+		}
+		seq = seq*10 + uint64(line[i]-'0')
+	}
+	if i == len(seqPrefix) || i == len(line) || line[i] != ',' || seq == 0 {
+		return 0, false
+	}
+	return seq, true
+}
+
+// wholeLine reports the seq of a line that is whole: one with the front and the
+// end of an entry and no zero byte in it. Encoded JSON never has a raw zero, and a
+// page lost in a power cut reads back as zeros, so this finds what a full parse
+// of the line would on a torn tail, at the speed of a byte search. A line that
+// fails goes to parseLine, which has the last word.
+func wholeLine(line []byte) (uint64, bool) {
+	seq, ok := lineSeq(line)
+	if !ok || !bytes.HasSuffix(line, entryEnd) || bytes.IndexByte(line, 0) >= 0 {
+		return 0, false
+	}
+	return seq, true
+}
+
+// lineSeqUnder reads the seq of the line at offset. Lines an fsync is known to have
+// covered only need to be whole, which is what makes opening a long log quick.
+// Anything past that is what a tear would leave, so it has to parse.
+func lineSeqUnder(line []byte, offset, claimed int64) (uint64, bool) {
+	if offset+int64(len(line)) <= claimed {
+		if seq, ok := wholeLine(line); ok {
+			return seq, true
+		}
+	}
+	h, ok := parseLine(line)
+	return h.Seq, ok
+}
+
+// nextLine returns the next line of r, newline included, in memory that the next
+// call reuses. long is scratch space for a line longer than r's buffer, which
+// nextLine returns for the following call.
+func nextLine(r *bufio.Reader, long []byte) (line, scratch []byte, err error) {
+	line, err = r.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, long, err
+	}
+	long = append(long[:0], line...)
+	for errors.Is(err, bufio.ErrBufferFull) {
+		line, err = r.ReadSlice('\n')
+		long = append(long, line...)
+	}
+	return long, long, err
+}
+
 // parseLine reads a complete line. It fails on anything that isn't valid JSON
 // for an entry, which covers lines cut short and lines of zeros.
 func parseLine(line []byte) (lineHead, bool) {
@@ -109,9 +178,11 @@ func scanSegment(path string, first uint64, claimed int64) (segmentScan, error) 
 	defer f.Close()
 
 	r := bufio.NewReaderSize(f, 1<<16)
+	var long []byte
 	next := first
 	for {
-		line, err := r.ReadBytes('\n')
+		var line []byte
+		line, long, err = nextLine(r, long)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return s, err
 		}
@@ -119,21 +190,21 @@ func scanSegment(path string, first uint64, claimed int64) (segmentScan, error) 
 			s.size = s.good
 			return s, nil
 		}
-		h, ok := parseLine(line)
-		if !ok || (next != 0 && h.Seq != next) {
+		seq, ok := lineSeqUnder(line, s.good, claimed)
+		if !ok || (next != 0 && seq != next) {
 			s.size = s.good + int64(len(line))
 			return s, scanTail(r, path, &s)
 		}
 		if s.first == 0 {
-			s.first = h.Seq
+			s.first = seq
 		}
-		if h.Seq%indexEvery == 0 {
-			s.index = append(s.index, indexRecord{h.Seq, s.good})
+		if seq%indexEvery == 0 {
+			s.index = append(s.index, indexRecord{seq, s.good})
 		}
-		s.last, next = h.Seq, h.Seq+1
+		s.last, next = seq, seq+1
 		s.good += int64(len(line))
 		if s.good == claimed {
-			s.claimedSeq = h.Seq
+			s.claimedSeq = seq
 		}
 	}
 }
@@ -170,9 +241,12 @@ func firstSeq(path string) (uint64, error) {
 		return 0, err
 	}
 	defer f.Close()
-	line, err := bufio.NewReader(f).ReadBytes('\n')
+	line, _, err := nextLine(bufio.NewReader(f), nil)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return 0, err
+	}
+	if seq, ok := wholeLine(line); ok {
+		return seq, nil
 	}
 	h, ok := parseLine(line)
 	if !ok {
@@ -202,8 +276,10 @@ func (s segment) decode(start indexRecord, from uint64, limit int, out []event.E
 
 	base := len(out)
 	r := bufio.NewReaderSize(io.NewSectionReader(f, start.offset, s.size-start.offset), 1<<16)
+	var long []byte
 	for next := start.seq; ; next++ {
-		line, err := r.ReadBytes('\n')
+		var line []byte
+		line, long, err = nextLine(r, long)
 		if errors.Is(err, io.EOF) {
 			if len(line) > 0 {
 				return nil, fmt.Errorf("%w: %s: no end to line for seq %d", ErrCorrupt, s.path, next)
@@ -213,8 +289,11 @@ func (s segment) decode(start indexRecord, from uint64, limit int, out []event.E
 		if err != nil {
 			return nil, err
 		}
-		var e event.Entry
-		if err := json.Unmarshal(line, &e); err != nil {
+		if seq, ok := lineSeq(line); ok && seq == next && seq < from {
+			continue // the common way past what the index couldn't skip
+		}
+		e, err := decodeEntry(line)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %s: seq %d: %v", ErrCorrupt, s.path, next, err)
 		}
 		if e.Seq != next {

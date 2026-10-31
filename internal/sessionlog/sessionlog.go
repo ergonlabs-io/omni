@@ -112,6 +112,22 @@ type Store interface {
 	// Watch reads a session's files as they grow, so that it can be followed with
 	// no lease, whoever writes it or stops writing it meanwhile.
 	Watch(ctx context.Context, id event.SessionID) (Watch, error)
+	// Walk streams what Peek would return, for logs too big to hold.
+	Walk(ctx context.Context, id event.SessionID, from uint64, fn func(Line) error) error
+	// IDs lists the directories in the store that may be sessions, reading none.
+	IDs(ctx context.Context) ([]event.SessionID, error)
+	// Foreign reports a directory that isn't a session of this log, so that a
+	// reader needn't look at it again.
+	Foreign(id event.SessionID) bool
+	// Scan calls fn on each entry after at, oldest first, without opening the
+	// log, and returns how far it got and whether that far is fsynced. It streams,
+	// so it suits a log of any size.
+	Scan(ctx context.Context, id event.SessionID, at Cursor, fn func(Line) error) (Cursor, bool, error)
+	// Changed reports, for a stat or two, whether the session's files may hold
+	// more than at covers.
+	Changed(id event.SessionID, at Cursor) (bool, error)
+	// MetaStamp changes whenever the session's meta does, for the cost of a stat.
+	MetaStamp(id event.SessionID) (int64, error)
 	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
 	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)

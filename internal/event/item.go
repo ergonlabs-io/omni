@@ -165,34 +165,55 @@ func (it Item) MarshalJSON() ([]byte, error) {
 // and nothing but its kind has to be understood. A malformed item of a known
 // kind is an error, and so is anything without a kind at all.
 func (it *Item) UnmarshalJSON(data []byte) error {
-	var kind struct {
-		Kind Kind `json:"kind"`
+	// Pointers, so that a field that is absent can be told from one that is empty.
+	// One pass covers the kind and the head: this runs for every line of a log.
+	var head struct {
+		ID      *ItemID `json:"id"`
+		Kind    Kind    `json:"kind"`
+		Version *int    `json:"v"`
 	}
-	if err := json.Unmarshal(data, &kind); err != nil {
+	if err := json.Unmarshal(data, &head); err != nil {
+		var kind struct {
+			Kind Kind `json:"kind"`
+		}
+		// Only the head was wrong. Another vendor's need not look like ours, so a
+		// kind this build doesn't know still reads.
+		if json.Unmarshal(data, &kind) == nil && kind.Kind != "" {
+			if _, known := bodyTypes[kind.Kind]; !known {
+				*it = Item{Body: Unknown{Type: kind.Kind, Raw: bytes.Clone(data)}}
+				return nil
+			}
+			return fmt.Errorf("event: malformed %s item: %w", kind.Kind, err)
+		}
 		return fmt.Errorf("event: malformed item: %w", err)
 	}
-	if kind.Kind == "" {
+	if head.Kind == "" {
 		return errors.New("event: malformed item: no kind")
 	}
-	var head itemHead
-	headErr := json.Unmarshal(data, &head)
-	registered, ok := bodyTypes[kind.Kind]
+	var id ItemID
+	if head.ID != nil {
+		id = *head.ID
+	}
+	version := 0
+	if head.Version != nil {
+		version = *head.Version
+	}
+	registered, ok := bodyTypes[head.Kind]
 	if !ok {
-		// Best effort: another vendor's head need not look like ours.
-		*it = Item{ID: head.ID, Version: head.Version, Body: Unknown{Type: kind.Kind, Raw: bytes.Clone(data)}}
+		*it = Item{ID: id, Version: version, Body: Unknown{Type: head.Kind, Raw: bytes.Clone(data)}}
 		return nil
 	}
-	if headErr == nil {
-		headErr = checkRequired(reflect.TypeFor[itemHead](), data)
+	if head.ID == nil {
+		return fmt.Errorf(`event: malformed %s item: missing field "id"`, head.Kind)
 	}
-	if headErr != nil {
-		return fmt.Errorf("event: malformed %s item: %w", kind.Kind, headErr)
+	if head.Version == nil {
+		return fmt.Errorf(`event: malformed %s item: missing field "v"`, head.Kind)
 	}
 	body, err := registered.decode(data)
 	if err != nil {
-		return fmt.Errorf("event: malformed %s item: %w", kind.Kind, err)
+		return fmt.Errorf("event: malformed %s item: %w", head.Kind, err)
 	}
-	*it = Item{ID: head.ID, Version: head.Version, Body: body}
+	*it = Item{ID: id, Version: version, Body: body}
 	return nil
 }
 
