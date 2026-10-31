@@ -256,6 +256,293 @@
       ],
       "type": "object"
     },
+    "Artifact": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "mediaType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ArtifactBeginParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "mediaType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "clientMsgId",
+        "name",
+        "size"
+      ],
+      "type": "object"
+    },
+    "ArtifactBeginResult": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "maxChunkBytes": {
+          "type": "integer"
+        },
+        "next": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "next",
+        "maxChunkBytes"
+      ],
+      "type": "object"
+    },
+    "ArtifactCheckParams": {
+      "properties": {
+        "mediaType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ArtifactCheckResult": {
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Verdict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "limits"
+      ],
+      "type": "object"
+    },
+    "ArtifactFinishParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ArtifactFinishResult": {
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/Artifact"
+        }
+      },
+      "required": [
+        "artifact"
+      ],
+      "type": "object"
+    },
+    "ArtifactRef": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ArtifactWriteParams": {
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "contentEncoding": "base64",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "offset",
+        "data"
+      ],
+      "type": "object"
+    },
+    "ArtifactWriteResult": {
+      "properties": {
+        "next": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "next"
+      ],
+      "type": "object"
+    },
     "AssistantMessage": {
       "properties": {
         "content": {
@@ -955,6 +1242,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ApprovalDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -1717,6 +2014,41 @@
       "required": [
         "outcome",
         "atMs"
+      ],
+      "type": "object"
+    },
+    "Limits": {
+      "properties": {
+        "maxChunkBytes": {
+          "type": "integer"
+        },
+        "maxFileBytes": {
+          "type": "integer"
+        },
+        "maxPerMessage": {
+          "type": "integer"
+        },
+        "maxPerSession": {
+          "type": "integer"
+        },
+        "maxSessionBytes": {
+          "type": "integer"
+        },
+        "maxStagedBytes": {
+          "type": "integer"
+        },
+        "maxStagedPerClient": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxFileBytes",
+        "maxChunkBytes",
+        "maxPerMessage",
+        "maxPerSession",
+        "maxSessionBytes",
+        "maxStagedPerClient",
+        "maxStagedBytes"
       ],
       "type": "object"
     },
@@ -2521,6 +2853,16 @@
     },
     "Part": {
       "properties": {
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
           "anyOf": [
             {
@@ -4158,6 +4500,41 @@
       ],
       "type": "object"
     },
+    "Verdict": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "usable"
+      ],
+      "type": "object"
+    },
     "VersionResult": {
       "properties": {
         "protocol": {
@@ -4329,6 +4706,51 @@
         "$ref": "#/$defs/ListApprovalsResult"
       },
       "x-grant": "approval.decide"
+    },
+    "artifact.begin": {
+      "params": {
+        "$ref": "#/$defs/ArtifactBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ArtifactBeginResult"
+      },
+      "x-grant": "session.prompt"
+    },
+    "artifact.check": {
+      "params": {
+        "$ref": "#/$defs/ArtifactCheckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ArtifactCheckResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "artifact.discard": {
+      "params": {
+        "$ref": "#/$defs/ArtifactRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.prompt"
+    },
+    "artifact.finish": {
+      "params": {
+        "$ref": "#/$defs/ArtifactFinishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ArtifactFinishResult"
+      },
+      "x-grant": "session.prompt"
+    },
+    "artifact.write": {
+      "params": {
+        "$ref": "#/$defs/ArtifactWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ArtifactWriteResult"
+      },
+      "x-grant": "session.prompt"
     },
     "daemon.hello": {
       "params": {

@@ -107,6 +107,8 @@ func (g *schemaGen) of(t reflect.Type) map[string]any {
 	switch t {
 	case reflect.TypeFor[json.RawMessage]():
 		return map[string]any{}
+	case reflect.TypeFor[[]byte]():
+		return map[string]any{"type": "string", "contentEncoding": "base64"}
 	case reflect.TypeFor[Item]():
 		return map[string]any{"$ref": "#/$defs/Item"}
 	case reflect.TypeFor[Kind]():

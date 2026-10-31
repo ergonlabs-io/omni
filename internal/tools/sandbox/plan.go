@@ -40,6 +40,7 @@ type plan struct {
 	locked    []string
 	lockNames []lockedName // locked paths and what kind each is
 	unlocked  []string
+	attached  []string // holes in the floor, for reading only
 	anchors   []string // must not be renamed
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
@@ -81,6 +82,9 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		} else {
 			p.folders = append(p.folders, access{path, write})
 		}
+	}
+	for _, dir := range policy.Attached {
+		p.attached = appendBoth(p.attached, dir)
 	}
 	// A grant can't reach into the floor. Left in, a folder would also be mounted
 	// where the floor's own mount can't see it.
@@ -172,7 +176,7 @@ func (p *plan) addLocks(locks []lockedName) {
 
 // reachable lists every root a command can see.
 func (p *plan) reachable() []string {
-	roots := slices.Concat(p.system, p.read, []string{p.scratch})
+	roots := slices.Concat(p.system, p.read, p.attached, []string{p.scratch})
 	for _, f := range p.folders {
 		roots = append(roots, f.path)
 	}
@@ -220,6 +224,8 @@ func (p *plan) checkRead(path string) error {
 		return err
 	}
 	switch {
+	case withinAny(p.attached, real):
+		return nil
 	case p.isHidden(real) || p.isHidden(path):
 		return fmt.Errorf("%s is %w", path, ErrProtected)
 	case withinAny(p.reachable(), real):

@@ -106,13 +106,35 @@ const (
 	ConfidenceAmbiguous LinkConfidence = "ambiguous" // e.g. sibling prompts were identical
 )
 
-// PartText is the Type of a Part that holds text. Other types are open.
-const PartText = "text"
+// Part types. Other types are open.
+const (
+	PartText = "text"
+	// PartArtifact is a client's reference to a file it uploaded. It only exists in
+	// input: what the log holds is a PartText the daemon wrote, with Artifact set.
+	PartArtifact = "artifact"
+)
 
-// Part is one block of message content.
+// Part is one block of message content. A text part with Artifact set stands for an
+// attached file: Text is the daemon's own note telling the model where its copy is,
+// which a client shows as the file rather than as something anyone said.
 type Part struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type     string    `json:"type"`
+	Text     string    `json:"text,omitempty"`
+	Artifact *Artifact `json:"artifact,omitempty"`
+}
+
+// Artifact is a file attached to a session, as the log knows it. Name is what the
+// person's client called it, cleaned up, and nothing in it is a daemon fact. Session
+// is the session that holds the copy, which a fork's copied entries keep. There is
+// no path here: where it came from was never the daemon's to know, and where the
+// copy is follows from Session and ID. In input only ID is set.
+type Artifact struct {
+	ID        ArtifactID `json:"id"`
+	Session   SessionID  `json:"session,omitempty"`
+	Name      string     `json:"name,omitempty"`
+	Size      int64      `json:"size,omitempty"`
+	MediaType string     `json:"mediaType,omitempty"`
+	SHA256    string     `json:"sha256,omitempty"`
 }
 
 // UserMessage is input to a session.

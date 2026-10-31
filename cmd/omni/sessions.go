@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -63,8 +64,8 @@ FLAGS
 const chatHelp = `omni chat — talk to a session, one line at a time
 
 USAGE
-    omni chat <session> [--from <seq> | --tail] [--json]
-    omni chat --new [--model <model>] [--json]
+    omni chat <session> [--from <seq> | --tail] [--attach <file>]... [--json]
+    omni chat --new [--model <model>] [--attach <file>]... [--json]
 
 <session> is an ID, an unambiguous start of one, a name or an address. chat shows what
 attach shows, and sends each line of stdin to the session. Your own message
@@ -74,6 +75,12 @@ comes back in the session like everything else.
 daemon. Its model comes from --model, then the project, then native.model in
 omni.conf. Without one, or a key for it, the session says what's missing.
 
+--attach gives the session its own read-only copy of a file, which goes with the
+first line you send, or by itself if stdin ends first. The session gets the copy
+and not the folder it came from, and counts as having taken in outside content.
+Text and code files work on a native session. The daemon refuses anything else,
+and says why.
+
 Leave with ctrl-C, and the session carries on. At the end of stdin, or ctrl-D,
 chat leaves once a native session has replied, or says it can't, and exits 69
 if so. A wrapped session is left at once.
@@ -81,6 +88,7 @@ if so. A wrapped session is left at once.
 FLAGS
     --new            start a native session
     --model <model>  the model to start it with
+    --attach <file>  attach a file; repeat for more
     --from <seq>     start at this entry
     --tail           skip the history, and show only what comes next
     --json           one log entry per line, as the daemon sent it
@@ -353,6 +361,8 @@ type followArgs struct {
 	out     io.Writer
 	create  bool   // start a native session rather than name one
 	model   string // what to start it with
+	attach  []string
+	files   []event.Part // attach, uploaded
 }
 
 // parseFollow reads the arguments of attach or chat. A nil result means it has
@@ -389,6 +399,14 @@ func parseFollow(verb, help string, args []string) (*followArgs, int) {
 			a.model = args[i]
 		case verb == "chat" && strings.HasPrefix(arg, "--model="):
 			a.model = strings.TrimPrefix(arg, "--model=")
+		case verb == "chat" && arg == "--attach":
+			i++
+			if i == len(args) {
+				return usage("flag --attach requires a file")
+			}
+			a.attach = append(a.attach, args[i])
+		case verb == "chat" && strings.HasPrefix(arg, "--attach="):
+			a.attach = append(a.attach, strings.TrimPrefix(arg, "--attach="))
 		case arg == "--tail":
 			tail = true
 		case arg == "--from":
@@ -452,11 +470,14 @@ func startFollowing(ctx context.Context, verb string, a *followArgs) (*daemonCon
 	if err != nil {
 		return nil, nil, err
 	}
+	// Files go first, so that one the daemon refuses leaves no session behind.
 	var id event.SessionID
 	if a.create {
-		id, err = newSession(ctx, d, a.model)
-	} else {
-		id, err = resolveSession(ctx, d, a.session)
+		if a.files, err = uploadFiles(ctx, d, "", a.model, a.attach); err == nil {
+			id, err = newSession(ctx, d, a.model)
+		}
+	} else if id, err = resolveSession(ctx, d, a.session); err == nil {
+		a.files, err = uploadFiles(ctx, d, id, "", a.attach)
 	}
 	if err != nil {
 		d.close()
@@ -538,6 +559,23 @@ func runChat(inv *Invocation) int {
 	exit := exitOK
 	last := f.head
 	sent := false
+	files := a.files
+	submit := func(content []event.Part) {
+		var r api.SubmitResult
+		err := d.call(ctx, "session.submit", api.SubmitParams{
+			SessionID:   f.id,
+			ClientMsgID: rand.Text(),
+			Input:       api.Input{Content: content},
+		}, &r)
+		switch {
+		case err == nil:
+			last = max(last, r.Seq)
+			sent = true
+			files = nil
+		case ctx.Err() == nil:
+			exit = report(err)
+		}
+	}
 	lines := readLines(os.Stdin)
 	for {
 		select {
@@ -545,23 +583,14 @@ func runChat(inv *Invocation) int {
 			return endChat(f, err, exit)
 		case line, ok := <-lines:
 			if !ok {
+				if len(files) > 0 {
+					submit(files)
+				}
 				lines = nil
 				f.leaveAfter(last, sent)
 				continue
 			}
-			var r api.SubmitResult
-			err := d.call(ctx, "session.submit", api.SubmitParams{
-				SessionID:   f.id,
-				ClientMsgID: rand.Text(),
-				Input:       api.Input{Content: []event.Part{{Type: event.PartText, Text: line}}},
-			}, &r)
-			switch {
-			case err == nil:
-				last = max(last, r.Seq)
-				sent = true
-			case ctx.Err() == nil:
-				exit = report(err)
-			}
+			submit(slices.Concat([]event.Part{{Type: event.PartText, Text: line}}, files))
 		}
 	}
 }

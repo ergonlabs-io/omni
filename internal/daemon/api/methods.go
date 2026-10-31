@@ -155,6 +155,12 @@ var methodTable = func() map[string]method {
 		def("session.delete", grantManage, (*call).sessionDelete),
 		def("session.resolve", grantObserve, (*call).sessionResolve),
 
+		def("artifact.check", grantObserve, (*call).artifactCheck),
+		def("artifact.begin", grantPrompt, (*call).artifactBegin),
+		def("artifact.write", grantPrompt, (*call).artifactWrite),
+		def("artifact.finish", grantPrompt, (*call).artifactFinish),
+		def("artifact.discard", grantPrompt, (*call).artifactDiscard),
+
 		def("project.list", grantObserve, (*call).projectList),
 		def("project.get", grantObserve, (*call).projectGet),
 		def("project.resolve", grantObserve, (*call).projectResolve),
@@ -218,7 +224,7 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	return HelloResult{
 		Protocol:     ProtocolVersion,
 		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.device()},
-		Capabilities: []string{"sessions", "approvals", "tasks", "roster"},
+		Capabilities: []string{"sessions", "approvals", "tasks", "roster", "attachments"},
 		Grants:       c.c.grants,
 	}, nil
 }
@@ -412,14 +418,25 @@ func checkInput(in Input) error {
 	if len(in.Content) == 0 {
 		return invalidParams("input has no content")
 	}
+	seen := map[event.ArtifactID]bool{}
 	for _, part := range in.Content {
-		// A request only carries text, so anything else would be accepted here and
-		// then silently never reach the model.
-		if part.Type != event.PartText {
-			return invalidParams("input part has type %q: only text is supported", part.Type)
-		}
-		if part.Text == "" {
-			return invalidParams("input has an empty text part")
+		switch part.Type {
+		case event.PartText:
+			if part.Text == "" {
+				return invalidParams("input has an empty text part")
+			}
+			// Only the daemon writes these: what one says decides what a sandbox opens.
+			if part.Artifact != nil {
+				return invalidParams("a text part can't name an artifact")
+			}
+		case event.PartArtifact:
+			if err := checkReference(part, seen); err != nil {
+				return err
+			}
+		default:
+			// A request only carries text, so anything else would be accepted here and
+			// then silently never reach the model.
+			return invalidParams("input part has type %q: only text and artifact are supported", part.Type)
 		}
 	}
 	// What counts is the size it goes out at, which can be three times what came
@@ -470,7 +487,11 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 		return SessionResult{}, err
 	}
 	if p.Input != nil {
-		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), *p.Input), guardNone); err != nil {
+		in, err := c.attach(l, id, key, *p.Input, guardNone)
+		if err != nil {
+			return SessionResult{}, err
+		}
+		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), in), guardNone); err != nil {
 			return SessionResult{}, err
 		}
 		c.s.drive(l)
@@ -710,7 +731,11 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 		return SubmitResult{}, err
 	}
 	defer c.s.hub.done(l)
-	seq, err := l.w.once(c.ctx, userMessage(itemIDFor(key), p.Input), guardOpen)
+	in, err := c.attach(l, p.SessionID, key, p.Input, guardOpen)
+	if err != nil {
+		return SubmitResult{}, err
+	}
+	seq, err := l.w.once(c.ctx, userMessage(itemIDFor(key), in), guardOpen)
 	if err != nil {
 		return SubmitResult{}, err
 	}

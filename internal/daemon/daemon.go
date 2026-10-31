@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -146,6 +147,10 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	names := NewNames(home, sessions)
+	attached, err := artifacts.New(root, filepath.Join(home, "uploads"), artifacts.DefaultLimits())
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
 		Sessions:    sessions,
@@ -157,6 +162,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			MCPAuth: signIns,
 			Policy:  PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},
+		Artifacts:  attached,
 		TreeLimits: models.TreeLimits,
 		Status:     readiness.Status,
 		Settings:   NewSettings(home, readiness),

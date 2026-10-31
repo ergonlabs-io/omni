@@ -205,12 +205,20 @@ func (f *fold) outcome(end event.Notice) string {
 	return TurnFailed
 }
 
+// promptExcerpt is what a person typed. A file's note is the daemon's words, so a
+// message of nothing but files goes by their names.
 func promptExcerpt(parts []event.Part) string {
-	var text []string
+	var text, names []string
 	for _, p := range parts {
-		if p.Type == event.PartText {
+		switch {
+		case p.Artifact != nil:
+			names = append(names, p.Artifact.Name)
+		case p.Type == event.PartText:
 			text = append(text, p.Text)
 		}
+	}
+	if len(text) == 0 {
+		text = names
 	}
 	return event.Excerpt(strings.Join(text, " "), titleLength)
 }

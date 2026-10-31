@@ -9,10 +9,15 @@ import (
 
 // allBodies has one value per registered kind, with every field set: see
 // TestSamplesSetEveryField.
+// sampleFile is a part that stands for an attached file.
+var sampleFile = Part{Type: PartText, Text: "a note", Artifact: &Artifact{
+	ID: "art_1", Session: "ses_1", Name: "notes.txt", Size: 2, MediaType: "text/plain", SHA256: "ab",
+}}
+
 func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
 	return []Body{
-		UserMessage{Content: []Part{{Type: PartText, Text: "hi"}}, Source: SourceHuman},
+		UserMessage{Content: []Part{sampleFile}, Source: SourceHuman},
 		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}},
 		ContextPrefix{
 			Family: "anthropic", Model: "m", System: "frozen",
@@ -20,7 +25,7 @@ func allBodies() []Body {
 			Params: json.RawMessage(`{"max_tokens":1}`), CacheKey: "ses_1", ProjectionVersion: 1, Reason: "model switch",
 		},
 		ModelOutput{Family: "anthropic", Items: []json.RawMessage{json.RawMessage(`{"type":"text","text":"ok"}`)}},
-		AssistantMessage{Content: []Part{{Type: PartText, Text: "ok"}}, Phase: PhaseFinalAnswer},
+		AssistantMessage{Content: []Part{sampleFile}, Phase: PhaseFinalAnswer},
 		Reasoning{Summary: "thinking"},
 		ToolCall{
 			ToolCallID: "tc_1", Tool: "edit", ToolKind: ToolKindEdit, Title: "Edit a.go",

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -78,7 +79,8 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 	if n.Confine != nil {
 		return n.Confine(s)
 	}
-	return sandbox.New(sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false)})
+	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
+	return sandbox.New(sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)})
 }
 
 var _ api.Native = (*Native)(nil)

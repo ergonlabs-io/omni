@@ -15,6 +15,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/address"
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -391,6 +392,9 @@ var errorCodes = []errorCode{
 	{sessionlog.ErrBeyondHead, rpcInvalidParams, CodeInvalidParams, fixed("cursor is past the end of the log")},
 	{errKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},
 	{project.ErrKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},
+	{artifacts.ErrKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},
+	{artifacts.ErrNotFound, rpcServerError, CodeNotFound, detail},
+	{artifacts.ErrInvalid, rpcInvalidParams, CodeInvalidParams, detail},
 	{project.ErrNotFound, rpcServerError, CodeNotFound, fixed("no such project")},
 	{project.ErrNameTaken, rpcServerError, CodeNameTaken, detail},
 	{project.ErrFolderTaken, rpcServerError, CodeFolderTaken, detail},

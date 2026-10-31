@@ -1,3 +1,4 @@
+export * from './artifacts.js'
 export * from './client.js'
 export * from './follow.js'
 export * from './roster.js'

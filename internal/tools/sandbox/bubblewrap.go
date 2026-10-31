@@ -367,7 +367,14 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		switch {
 		case missing && !ok:
 		case missing || info.IsDir():
-			args = append(args, "--tmpfs", path, "--remount-ro", path)
+			// What is attached has to go on while the mask can still take a mountpoint.
+			args = append(args, "--tmpfs", path)
+			for _, dir := range p.attached {
+				if within(path, dir) {
+					args = append(args, "--ro-bind-try", dir, dir)
+				}
+			}
+			args = append(args, "--remount-ro", path)
 		case info.Mode()&os.ModeSymlink != 0:
 			// bubblewrap won't mount on a link. Its target is hidden in its own right,
 			// as long as it's the one the floor saw, and linkDirs keeps the link there.
@@ -377,6 +384,10 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		default:
 			args = append(args, "--ro-bind", "/dev/null", path)
 		}
+	}
+	// With no mask in reach nothing above mounted these. Again is harmless.
+	for _, dir := range p.attached {
+		args = append(args, "--ro-bind-try", dir, dir)
 	}
 	return append(args, "--chdir", dir), held, nil
 }

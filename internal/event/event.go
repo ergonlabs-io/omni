@@ -23,6 +23,7 @@ type (
 	ToolCallID string
 	ApprovalID string
 	TaskID     string
+	ArtifactID string
 )
 
 // BlobRef names stored content: by digest, e.g. "sha256:ab12…", or by its place

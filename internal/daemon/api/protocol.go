@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
@@ -60,6 +61,9 @@ const (
 	CodeSignInFailed   = "sign_in_failed"
 	CodeSettingLocked  = "setting_locked"
 	CodeAgentNotReady  = "agent_not_ready"
+	// CodeAttachmentRefused is a file the daemon won't take. data.reasonCode says why,
+	// and the message is written to be shown.
+	CodeAttachmentRefused = "attachment_refused"
 )
 
 // Error is a failed call.
@@ -77,6 +81,7 @@ type ErrorData struct {
 	Decision     *event.ApprovalDecision `json:"decision,omitempty"`  // already_decided: the winner
 	Supported    []int                   `json:"supported,omitempty"` // version_mismatch
 	RetryAfterMs int64                   `json:"retryAfterMs,omitempty"`
+	ReasonCode   string                  `json:"reasonCode,omitempty"` // attachment_refused
 }
 
 func fail(rpc int, code, format string, args ...any) *Error {
@@ -658,6 +663,65 @@ type (
 	ReadOutputResult struct {
 		Data       string `json:"data"`
 		NextOffset int64  `json:"nextOffset"`
+	}
+)
+
+type (
+	// ArtifactCheckParams asks what a file could do, before sending any of it. A
+	// session says what it is for, or a model does for a session not started yet.
+	// With no name it only asks for the limits.
+	ArtifactCheckParams struct {
+		SessionID event.SessionID `json:"sessionId,omitempty"`
+		Model     string          `json:"model,omitempty"`
+		Name      string          `json:"name,omitempty"`
+		Size      int64           `json:"size,omitempty"`
+		MediaType string          `json:"mediaType,omitempty"`
+	}
+	// ArtifactCheckResult is what the daemon holds clients to, and its word on the file
+	// if one was named.
+	ArtifactCheckResult struct {
+		Limits  artifacts.Limits   `json:"limits"`
+		Verdict *artifacts.Verdict `json:"verdict,omitempty"`
+	}
+	// ArtifactBeginParams starts an upload, or finds the one this clientMsgId started,
+	// which is how a client carries on after a dropped connection. The file itself
+	// comes through artifact.write: a client never gives the daemon a path.
+	ArtifactBeginParams struct {
+		ClientMsgID string          `json:"clientMsgId"`
+		Name        string          `json:"name"`
+		Size        int64           `json:"size"`
+		MediaType   string          `json:"mediaType,omitempty"`
+		SessionID   event.SessionID `json:"sessionId,omitempty"`
+		Model       string          `json:"model,omitempty"`
+	}
+	// ArtifactBeginResult says where to write from, and how much at a time.
+	ArtifactBeginResult struct {
+		ID            event.ArtifactID `json:"id"`
+		Next          int64            `json:"next"`
+		MaxChunkBytes int              `json:"maxChunkBytes"`
+	}
+	// ArtifactWriteParams adds a chunk at offset, in base64.
+	ArtifactWriteParams struct {
+		ID     event.ArtifactID `json:"id"`
+		Offset int64            `json:"offset"`
+		Data   []byte           `json:"data"`
+	}
+	// ArtifactWriteResult says where the file has got to.
+	ArtifactWriteResult struct {
+		Next int64 `json:"next"`
+	}
+	// ArtifactFinishParams ends an upload. sha256 is optional, in hex.
+	ArtifactFinishParams struct {
+		ID     event.ArtifactID `json:"id"`
+		SHA256 string           `json:"sha256,omitempty"`
+	}
+	// ArtifactFinishResult is the file as the daemon sees it, ready to be referred to.
+	ArtifactFinishResult struct {
+		Artifact event.Artifact `json:"artifact"`
+	}
+	// ArtifactRef names an upload.
+	ArtifactRef struct {
+		ID event.ArtifactID `json:"id"`
 	}
 )
 

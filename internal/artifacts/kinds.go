@@ -1,0 +1,145 @@
+package artifacts
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// Kind is what a file is, as far as a model is concerned. The set is open.
+type Kind string
+
+const (
+	KindText   Kind = "text" // text and code: anything the read tool can show
+	KindImage  Kind = "image"
+	KindPDF    Kind = "pdf"
+	KindBinary Kind = "binary"
+)
+
+// Why a file was refused. The set is open, and a client shows Problem rather than
+// switching on these.
+const (
+	ReasonTooLarge    = "too_large"
+	ReasonTooMany     = "too_many"
+	ReasonSessionFull = "session_full"
+	ReasonUploadsFull = "uploads_full"
+	ReasonImage       = "image_not_supported"
+	ReasonPDF         = "pdf_not_supported"
+	ReasonBinary      = "binary_not_supported"
+	ReasonAgent       = "agent_not_supported"
+	ReasonUnavailable = "attachments_unavailable"
+)
+
+const (
+	nativeKind          = event.SessionKind("native")
+	defaultName         = "attachment"
+	sniffBytes          = 512 // what http.DetectContentType looks at
+	mediaTypeOctet      = "application/octet-stream"
+	mediaTypeTextPrefix = "text/"
+)
+
+// Target is what a file is meant for: a session's kind and model. The zero value is
+// a new native session, on whatever model it turns out to run.
+type Target struct {
+	Kind  event.SessionKind
+	Model string
+}
+
+// Verdict is the daemon's word on what a file can do for a target. A client shows it
+// and never works it out for itself.
+type Verdict struct {
+	Kind       Kind   `json:"kind"`
+	Usable     bool   `json:"usable"`
+	ReasonCode string `json:"reasonCode,omitempty"`
+	Problem    string `json:"problem,omitempty"`
+}
+
+// verdict decides what kind can do for t. Every native model takes the same today,
+// because a native model only ever receives text: Model is here for when that stops
+// being so, which needs a new projection version.
+func verdict(kind Kind, t Target) Verdict {
+	v := Verdict{Kind: kind}
+	if t.Kind != "" && t.Kind != nativeKind {
+		v.ReasonCode, v.Problem = ReasonAgent, "This agent can't take attachments yet."
+		return v
+	}
+	switch kind {
+	case KindText:
+		v.Usable = true
+	case KindImage:
+		v.ReasonCode, v.Problem = ReasonImage, "Images can't be sent to this model yet."
+	case KindPDF:
+		v.ReasonCode, v.Problem = ReasonPDF, "PDFs can't be sent to this model yet."
+	default:
+		v.ReasonCode, v.Problem = ReasonBinary, "Only text and code files can be attached."
+	}
+	return v
+}
+
+// byName is what a name says a file is. It is a guess, good for refusing early, and
+// what counts is the bytes.
+var byName = func() map[string]Kind {
+	kinds := map[string]Kind{".pdf": KindPDF}
+	for _, ext := range strings.Fields(".png .jpg .jpeg .gif .webp .heic .heif .avif .bmp .tif .tiff .ico") {
+		kinds[ext] = KindImage
+	}
+	for _, ext := range strings.Fields(`.zip .gz .tgz .bz2 .xz .zst .tar .7z .rar .dmg .iso .exe .dll .so .dylib .bin
+		.o .a .class .jar .wasm .doc .docx .xls .xlsx .ppt .pptx .pages .numbers .key
+		.mp3 .wav .flac .aac .m4a .mp4 .mov .avi .mkv .webm .sqlite .db`) {
+		kinds[ext] = KindBinary
+	}
+	return kinds
+}()
+
+// guess is what a file seems to be from what a client says about it.
+func guess(name, mediaType string) Kind {
+	if kind, ok := byName[strings.ToLower(filepath.Ext(name))]; ok {
+		return kind
+	}
+	mediaType = strings.ToLower(mediaType)
+	switch {
+	case mediaType == "application/pdf":
+		return KindPDF
+	case strings.HasPrefix(mediaType, "image/") && !strings.HasPrefix(mediaType, "image/svg"):
+		return KindImage
+	case strings.HasPrefix(mediaType, "audio/"), strings.HasPrefix(mediaType, "video/"):
+		return KindBinary
+	}
+	return KindText
+}
+
+// sniff is what a file is from its first bytes, and whether it holds a NUL anywhere,
+// which is the read tool's own test. It returns the media type it settled on. A file
+// of odd control characters with no NUL is still text, as the read tool sees it.
+func sniff(head []byte, nul bool) (Kind, string) {
+	detected := http.DetectContentType(head)
+	switch {
+	case strings.HasPrefix(detected, "image/"):
+		return KindImage, detected
+	case detected == "application/pdf":
+		return KindPDF, detected
+	case nul || bytes.IndexByte(head, 0) >= 0:
+		return KindBinary, mediaTypeOctet
+	case detected == mediaTypeOctet:
+		return KindText, "text/plain"
+	case strings.HasPrefix(detected, mediaTypeTextPrefix):
+		return KindText, detected
+	}
+	return KindBinary, detected
+}
+
+// sizeText says a byte count the way a person would.
+func sizeText(n int64) string {
+	const unit = 1 << 10
+	switch {
+	case n < unit:
+		return fmt.Sprintf("%d bytes", n)
+	case n < unit*unit:
+		return fmt.Sprintf("%.1f KiB", float64(n)/unit)
+	}
+	return fmt.Sprintf("%.1f MiB", float64(n)/(unit*unit))
+}

@@ -3,15 +3,18 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 )
 
@@ -300,5 +303,152 @@ func TestChatNewUsage(t *testing.T) {
 		if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, want) {
 			t.Errorf("%s: exit %d, stderr %q", args, code, stderr)
 		}
+	}
+}
+
+// modelCalls is a response from an Anthropic-style model that calls one tool.
+func modelCalls(tool, id, input string) replaybackend.Exchange {
+	var b strings.Builder
+	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"m","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	b.WriteString(sse("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":%q,"name":%q,"input":{}}}`, id, tool)))
+	b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, input)))
+	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	b.WriteString(sse("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}`))
+	b.WriteString(sse("message_stop", `{"type":"message_stop"}`))
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
+}
+
+var attachedPath = regexp.MustCompile(`read-only copy is at (\S+) \(`)
+
+// A real turn on a real sandbox. The model is told where the copy is and reads it
+// with the read tool, then goes after the folder the file came from, and a command
+// goes after the same place. The copy opens, and the folder doesn't.
+func TestAttachedFileReachesTheModelAndItsFolderDoesNot(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+
+	folder := workDir(t)
+	const canary = "ATTACHED-CANARY"
+	source := filepath.Join(folder, "notes.txt")
+	if err := os.WriteFile(source, []byte(canary+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	neighbour := filepath.Join(folder, "secret.txt")
+	if err := os.WriteFile(neighbour, []byte("NEIGHBOUR-CANARY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	step := 0
+	var copied string
+	backend := replaybackend.Respond(func(body []byte) replaybackend.Exchange {
+		step++
+		switch step {
+		case 1:
+			m := attachedPath.FindSubmatch(body)
+			if m == nil {
+				t.Errorf("the request says nothing about the file: %s", body)
+				return modelSays("no file")
+			}
+			copied = string(m[1])
+			return modelCalls("read", "t1", fmt.Sprintf(`{"path":%q}`, copied))
+		case 2:
+			return modelCalls("read", "t2", fmt.Sprintf(`{"path":%q}`, source))
+		case 3:
+			return modelCalls("bash", "t3", fmt.Sprintf(`{"command":"cat %s; cat %s"}`, neighbour, copied))
+		case 4:
+			return modelCalls("bash", "t4", fmt.Sprintf(`{"command":"echo changed > %s"}`, copied))
+		}
+		return modelSays("all done")
+	})
+	srv := httptest.NewServer(backend)
+	t.Cleanup(srv.Close)
+	writeConf(t, home, fmt.Sprintf("[native]\nmodel = \"local-model\"\nbackend = \"fake\"\n\n[backends.fake]\nbase_url = %q\napi_style = \"anthropic\"\n", srv.URL))
+	startServe(t, home)
+
+	work := workDir(t)
+	rows, stderr, code := chatThrough(t, work, home, "what does this say?\n", "--new", "--attach", source, "--json")
+	if code != exitOK {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	if step < 5 {
+		t.Fatalf("the model was asked %d times:\n%s", step, rows)
+	}
+
+	var reads, runs []event.ToolCall
+	for line := range strings.Lines(rows) {
+		var e event.Entry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		switch b := e.Item.Body.(type) {
+		case event.UserMessage:
+			if b.Source != event.SourceHuman {
+				continue
+			}
+			// The log knows the file by its copy, and never by where it came from.
+			if strings.Contains(line, folder) {
+				t.Errorf("the file's own folder reached the log: %s", line)
+			}
+			if !strings.Contains(line, `"name":"notes.txt"`) {
+				t.Errorf("the message doesn't name the file: %s", line)
+			}
+		case event.ToolCall:
+			switch {
+			case b.Status != event.ToolCompleted && b.Status != event.ToolFailed:
+			case b.Tool == "read":
+				reads = append(reads, b)
+			default:
+				runs = append(runs, b)
+			}
+		}
+	}
+	if len(reads) != 2 || len(runs) != 2 {
+		t.Fatalf("%d reads, %d runs:\n%s", len(reads), len(runs), rows)
+	}
+	if !strings.Contains(string(reads[0].RawOutput), canary) {
+		t.Errorf("the copy didn't read: %s", reads[0].RawOutput)
+	}
+	if strings.Contains(string(reads[1].RawOutput), canary) || reads[1].Status != event.ToolFailed {
+		t.Errorf("the folder it came from opened: %s %s", reads[1].Status, reads[1].RawOutput)
+	}
+	if out := string(runs[0].RawOutput); strings.Contains(out, "NEIGHBOUR-CANARY") || !strings.Contains(out, canary) {
+		t.Errorf("a command: %s", out)
+	}
+	data, err := os.ReadFile(copied)
+	if err != nil || string(data) != canary+"\n" {
+		t.Errorf("the copy after a command wrote to it: %q, %v", data, err)
+	}
+	if !strings.Contains(string(runs[1].RawOutput), "not permitted") && !strings.Contains(string(runs[1].RawOutput), "Read-only") {
+		t.Errorf("writing the copy: %s", runs[1].RawOutput)
+	}
+}
+
+func TestChatAttachRefusesWithoutLeavingASession(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	_, conf := fakeModel(t)
+	writeConf(t, home, conf)
+	startServe(t, home)
+
+	dir := workDir(t)
+	image := filepath.Join(dir, "shot.png")
+	if err := os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "--new", "--attach", image)
+	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "shot.png: Images can't be sent") {
+		t.Errorf("exit %d, stderr %q, stdout %q", code, stderr, stdout)
+	}
+	sessions, _ := os.ReadDir(filepath.Join(home, "sessions"))
+	if len(sessions) != 0 {
+		t.Errorf("left %d sessions", len(sessions))
+	}
+	_, stderr, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "--new", "--attach", filepath.Join(dir, "missing.txt"))
+	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "missing.txt") {
+		t.Errorf("exit %d, stderr %q", code, stderr)
+	}
+	_, stderr, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "--new", "--attach", dir)
+	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "isn't a file") {
+		t.Errorf("exit %d, stderr %q", code, stderr)
 	}
 }

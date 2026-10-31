@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -131,7 +132,9 @@ type Config struct {
 	Status func() StatusResult
 	// Settings answers for this machine's setup. Without it those methods fail.
 	Settings Settings
-	Writers  string // where launch processes put their sockets; empty for none
+	// Artifacts keeps attached files. Without it a file is refused.
+	Artifacts *artifacts.Store
+	Writers   string // where launch processes put their sockets; empty for none
 	// Roster is where the daemon keeps its place in each session's log, so that a
 	// restart doesn't read them all again. It is a cache, and anything in it can be
 	// deleted. Empty keeps none.

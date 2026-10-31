@@ -108,6 +108,10 @@ var ErrUnavailable = errors.New("sandbox unavailable")
 type Policy struct {
 	Folders []event.Folder
 	Network bool
+	// Attached lists directories holding files a person attached, which are the one
+	// thing a session can reach in omni's home: read-only, and only those. Each is
+	// named by a part of the session's own log that only the daemon can write.
+	Attached []string
 }
 
 // Options configure a Sandbox.

@@ -361,8 +361,8 @@ func TestInputTheModelCantBeSentIsRefused(t *testing.T) {
 	s := h.session(c, "s")
 	for name, parts := range map[string][]event.Part{
 		"empty text": {{Type: event.PartText}},
-		"not text":   {{Type: "artifact"}},
-		"mixed":      {{Type: event.PartText, Text: "see this"}, {Type: "artifact"}},
+		"not text":   {{Type: "image"}},
+		"mixed":      {{Type: event.PartText, Text: "see this"}, {Type: "image"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			refused(t, c, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: name, Input: Input{Content: parts}}, CodeInvalidParams)

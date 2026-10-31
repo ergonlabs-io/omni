@@ -1065,3 +1065,28 @@ func TestResultsSayHowACallEnded(t *testing.T) {
 		}
 	}
 }
+
+// An attached file's note reaches the model as any text part does, so attachments
+// need nothing from the projection, and bring no new bytes to old sessions.
+func TestAnAttachedFilesNoteProjectsAsText(t *testing.T) {
+	note := "A file was attached. A read-only copy is at /x/notes.txt (5 bytes)."
+	for _, family := range families {
+		render := func(parts ...event.Part) []byte {
+			t.Helper()
+			c := newConversation(t, family)
+			c.body("u", event.UserMessage{Content: parts, Source: event.SourceHuman})
+			return c.project().Body
+		}
+		look := event.Part{Type: event.PartText, Text: "look"}
+		plain := render(look, event.Part{Type: event.PartText, Text: note})
+		attached := render(look, event.Part{Type: event.PartText, Text: note, Artifact: &event.Artifact{
+			ID: "art_1", Session: "ses_1", Name: "a name a client chose", Size: 5, SHA256: "ab",
+		}})
+		if !bytes.Equal(plain, attached) {
+			t.Errorf("%s: an artifact changed the request:\n%s\n%s", family, plain, attached)
+		}
+		if bytes.Contains(attached, []byte("a name a client chose")) {
+			t.Errorf("%s: the client's name reached the model", family)
+		}
+	}
+}

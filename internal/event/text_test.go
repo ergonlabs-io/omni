@@ -35,8 +35,8 @@ func assertRow(t *testing.T, row string) {
 
 func TestTextOfEveryKind(t *testing.T) {
 	want := map[Kind]string{
-		KindUserMessage:      "you: hi",
-		KindAssistantMessage: "ok",
+		KindUserMessage:      "you: [attached notes.txt]",
+		KindAssistantMessage: "[attached notes.txt]",
 		KindReasoning:        "thinking: thinking",
 		KindToolCall:         "[completed] Edit a.go",
 		KindDiff:             "diff\n  modify a.go +1 -2",

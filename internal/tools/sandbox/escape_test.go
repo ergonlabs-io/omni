@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -765,7 +766,7 @@ func TestLoggedGrantAppliesWithoutARestart(t *testing.T) {
 	defer lease.Release()
 	defer log.Close()
 
-	source := FromLog(log, folders, false)
+	source := FromLog(log, folders, false, nil)
 	b.sb.policy = source
 
 	grant := func(id string, path string, access event.FolderAccess) {
@@ -1126,4 +1127,196 @@ func TestSearchToolIsConfined(t *testing.T) {
 	if out := run(b.outside); strings.Contains(out, "secret:1") {
 		t.Errorf("searched outside: %s", out)
 	}
+}
+
+// attachedBox is a session holding one attached copy, with what must stay shut around
+// it: the log beside it, another copy, a manifest, and another session's.
+type attachedBox struct {
+	*box
+	copied, dir, sibling, manifest, sessionLog, otherSession, original string
+}
+
+func newAttachedBox(t *testing.T) *attachedBox {
+	t.Helper()
+	b := newBox(t)
+	attachments := filepath.Join(b.omniHome, "sessions", "ses_a", "attachments")
+	a := &attachedBox{box: b}
+	a.dir = filepath.Join(attachments, "art_1")
+	a.copied = write(t, filepath.Join(a.dir, "notes.txt"), "attached\n")
+	a.sibling = write(t, filepath.Join(attachments, "art_2", "other.txt"), "not sent\n")
+	a.manifest = write(t, filepath.Join(attachments, "art_1.json"), "{}\n")
+	a.sessionLog = write(t, filepath.Join(b.omniHome, "sessions", "ses_a", "meta.json"), "{}\n")
+	a.otherSession = write(t, filepath.Join(b.omniHome, "sessions", "ses_b", "attachments", "art_3", "x"), "theirs\n")
+	// Where the person's file came from, which the session has no grant for.
+	a.original = write(t, filepath.Join(b.outside, "notes.txt"), "attached\n")
+	b.set(func(p *Policy) { p.Attached = []string{a.dir} })
+	return a
+}
+
+// An attachment opens its own copy, for reading, and nothing else: not the folder it
+// came from, not what is beside it in omni's home, and no way to change it.
+func TestAttachedCopyIsAllThatOpens(t *testing.T) {
+	a := newAttachedBox(t)
+
+	if out := a.mustPass(t, "cat "+a.copied); out != "attached\n" {
+		t.Errorf("read %q", out)
+	}
+	a.mustPass(t, "ls "+a.dir)
+	if err := a.sb.CheckRead(a.copied); err != nil {
+		t.Errorf("CheckRead: %v", err)
+	}
+
+	for name, path := range map[string]string{
+		"the folder it came from": a.original,
+		"the upload beside it":    a.sibling,
+		"its manifest":            a.manifest,
+		"the session's own files": a.sessionLog,
+		"another session":         a.otherSession,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a.mustFail(t, "cat "+path)
+			if err := a.sb.CheckRead(path); err == nil {
+				t.Error("CheckRead let it through")
+			}
+		})
+	}
+
+	// Bubblewrap has to make the directories leading to a mount, so Linux can show
+	// that path, which is in the model's note anyway. Nothing beside it shows.
+	listed, _ := a.sh(t, "ls -a "+a.omniHome+" "+filepath.Dir(a.dir)+" "+filepath.Dir(filepath.Dir(filepath.Dir(a.dir))))
+	for _, name := range []string{"art_2", "art_1.json", "meta.json", "ses_b"} {
+		if strings.Contains(listed, name) {
+			t.Errorf("%s shows:\n%s", name, listed)
+		}
+	}
+
+	for name, script := range map[string]string{
+		"overwrite": "echo changed > " + a.copied,
+		"append":    "echo changed >> " + a.copied,
+		"new file":  "echo new > " + filepath.Join(a.dir, "new"),
+		"delete":    "rm -f " + a.copied,
+		"rename":    "mv " + a.copied + " " + a.copied + ".moved",
+		"move dir":  "mv " + a.dir + " " + a.dir + ".moved",
+		"chmod":     "chmod 600 " + a.copied,
+	} {
+		t.Run(name, func(t *testing.T) { a.mustFail(t, script) })
+	}
+	if err := a.sb.CheckWrite(a.copied); !errors.Is(err, ErrProtected) {
+		t.Errorf("CheckWrite: %v", err)
+	}
+	if read(t, a.copied) != "attached\n" {
+		t.Error("the copy changed")
+	}
+}
+
+// A link in the session's own folder is no way round: it leads to the same rules.
+func TestALinkCantWidenAnAttachment(t *testing.T) {
+	a := newAttachedBox(t)
+	link := filepath.Join(a.rw, "link")
+	if err := os.Symlink(a.sibling, link); err != nil {
+		t.Fatal(err)
+	}
+	a.mustFail(t, "cat "+link)
+	if err := a.sb.CheckRead(link); err == nil {
+		t.Error("CheckRead followed a link out")
+	}
+	up := a.dir + "/../art_2/other.txt"
+	a.mustFail(t, "cat "+up)
+	if err := a.sb.CheckRead(up); err == nil {
+		t.Error("CheckRead went up and out")
+	}
+
+	// What counts is where a path leads, not how it's spelled, in both directions.
+	toCopy := filepath.Join(a.rw, "to-copy")
+	if err := os.Symlink(a.copied, toCopy); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.sb.CheckRead(toCopy); err != nil {
+		t.Errorf("a link to the copy: %v", err)
+	}
+	// Nothing can make this link, since commands can't write here. If one were there
+	// it would still go nowhere.
+	planted := filepath.Join(a.dir, "planted")
+	if err := os.Symlink(a.sessionLog, planted); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.sb.CheckRead(planted); err == nil {
+		t.Error("CheckRead followed a link out of the hole")
+	}
+}
+
+// Under a full escalation the floor stays, and so does the hole in it.
+func TestAttachedCopyUnderFullEscalation(t *testing.T) {
+	a := newAttachedBox(t)
+	if out, code := a.shEsc(t, tools.EscalateFull, "cat "+a.copied); code != 0 || out != "attached\n" {
+		t.Errorf("read: exit %d, %q", code, out)
+	}
+	if _, code := a.shEsc(t, tools.EscalateFull, "cat "+a.sibling); code == 0 {
+		t.Error("read a sibling")
+	}
+	if _, code := a.shEsc(t, tools.EscalateFull, "echo x >> "+a.copied); code == 0 {
+		t.Error("wrote the copy")
+	}
+}
+
+// The hole has to work where a folder around the omni home brings it into reach,
+// which is where the mask goes over it, and the mask has to stay shut around the hole.
+func TestAttachedCopyInsideAMaskedHome(t *testing.T) {
+	a := newAttachedBox(t)
+	a.grant(filepath.Dir(a.omniHome), event.AccessRO)
+	if out := a.mustPass(t, "cat "+a.copied); out != "attached\n" {
+		t.Errorf("read %q", out)
+	}
+	a.mustFail(t, "cat "+a.sibling)
+	a.mustFail(t, "cat "+a.sessionLog)
+	stray := filepath.Join(a.omniHome, "x")
+	a.mustFail(t, "touch "+stray)
+	if _, err := os.Stat(stray); err == nil {
+		t.Error("a command wrote to omni's home")
+	}
+}
+
+// What opens is what the log says, for a person's message only, and an entry the
+// daemon's function won't name opens nothing.
+func TestAttachmentsComeFromThePersonsMessages(t *testing.T) {
+	a := newAttachedBox(t)
+	ctx := context.Background()
+	store := sessionlog.NewStore(filepath.Join(a.root, "sessions"))
+	folders := []event.Folder{{Path: a.rw, Access: event.AccessRW}}
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: "ses_x", Kind: "native", Folders: folders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	reach := func(art event.Artifact) (string, bool) {
+		if art.ID == "art_1" {
+			return a.dir, true
+		}
+		return "", false
+	}
+	message := func(id string, source event.MessageSource, art event.ArtifactID) {
+		t.Helper()
+		parts := []event.Part{{Type: event.PartText, Text: "note", Artifact: &event.Artifact{ID: art, Session: "ses_a"}}}
+		if _, err := log.Append(ctx, lease.Epoch(), event.Item{ID: event.ItemID(id), Body: event.UserMessage{Content: parts, Source: source}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.sb.policy = FromLog(log, folders, false, reach)
+	a.mustFail(t, "cat "+a.copied)
+
+	// One the daemon won't name opens nothing, rather than wherever an empty path leads.
+	message("m1", event.SourceHuman, "art_9")
+	a.mustFail(t, "cat "+a.copied)
+	if p, err := a.sb.policy(); err != nil || len(p.Attached) != 0 {
+		t.Errorf("attached = %q, %v", p.Attached, err)
+	}
+	message("m2", event.SourcePeer, "art_1")
+	a.mustFail(t, "cat "+a.copied)
+	message("m3", event.SourceSystem, "art_1")
+	a.mustFail(t, "cat "+a.copied)
+
+	message("m4", event.SourceHuman, "art_1")
+	a.mustPass(t, "cat "+a.copied)
+	a.mustFail(t, "cat "+a.sibling)
 }

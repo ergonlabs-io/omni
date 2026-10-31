@@ -67,9 +67,12 @@ func Excerpt(text string, limit int) string {
 func partsText(parts []Part) string {
 	lines := make([]string, 0, len(parts))
 	for _, p := range parts {
-		if p.Type == PartText {
+		switch {
+		case p.Artifact != nil:
+			lines = append(lines, "[attached "+p.Artifact.Name+"]")
+		case p.Type == PartText:
 			lines = append(lines, p.Text)
-		} else {
+		default:
 			lines = append(lines, "["+p.Type+"]")
 		}
 	}

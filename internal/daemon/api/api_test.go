@@ -23,6 +23,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -99,6 +100,16 @@ type harness struct {
 	native   Native
 
 	summaryFile string
+
+	artifacts  *artifacts.Store
+	fileLimits *artifacts.Limits // what a test holds uploads to, instead of the defaults
+}
+
+func (h *harness) limits() artifacts.Limits {
+	if h.fileLimits != nil {
+		return *h.fileLimits
+	}
+	return artifacts.DefaultLimits()
 }
 
 func (h *harness) Write(p []byte) (int, error) {
@@ -125,7 +136,12 @@ func newNativeHarness(t *testing.T, native Native) *harness {
 func (h *harness) start() {
 	h.t.Helper()
 	fake := &fakeProjects{store: project.NewStore(h.home), sessions: h.store, planning: h.planning}
-	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Writers: filepath.Join(h.home, "w"), Roster: filepath.Join(h.home, "roster"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0), SummaryFile: h.summaryFile})
+	store, err := artifacts.New(filepath.Join(h.home, "sessions"), filepath.Join(h.home, "uploads"), h.limits())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.artifacts = store
+	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Artifacts: store, Writers: filepath.Join(h.home, "w"), Roster: filepath.Join(h.home, "roster"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0), SummaryFile: h.summaryFile})
 	fake.live = srv.Live
 	if h.tune != nil {
 		h.tune(srv)

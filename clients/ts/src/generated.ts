@@ -6,6 +6,16 @@ AgentStatus?: AgentStatus
 AgentStatusResult?: AgentStatusResult
 ApprovalDecision?: ApprovalDecision
 ApprovalRequest?: ApprovalRequest
+Artifact?: Artifact
+ArtifactBeginParams?: ArtifactBeginParams
+ArtifactBeginResult?: ArtifactBeginResult
+ArtifactCheckParams?: ArtifactCheckParams
+ArtifactCheckResult?: ArtifactCheckResult
+ArtifactFinishParams?: ArtifactFinishParams
+ArtifactFinishResult?: ArtifactFinishResult
+ArtifactRef?: ArtifactRef
+ArtifactWriteParams?: ArtifactWriteParams
+ArtifactWriteResult?: ArtifactWriteResult
 AssistantMessage?: AssistantMessage
 BoundServer?: BoundServer
 CancelParams?: CancelParams
@@ -42,6 +52,7 @@ InterruptParams?: InterruptParams
 KillWriterParams?: KillWriterParams
 KillWriterResult?: KillWriterResult
 LastTurn?: LastTurn
+Limits?: Limits
 ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
 ListProjectsParams?: ListProjectsParams
@@ -121,6 +132,7 @@ UnwatchParams?: UnwatchParams
 UpdateProjectParams?: UpdateProjectParams
 Usage?: Usage
 UserMessage?: UserMessage
+Verdict?: Verdict
 VersionResult?: VersionResult
 WatchRemovedParams?: WatchRemovedParams
 WatchResult?: WatchResult
@@ -173,11 +185,77 @@ source?: (string | null)
 tool?: (string | null)
 type: string
 }
+export interface Artifact {
+id: string
+mediaType?: (string | null)
+name?: (string | null)
+session?: (string | null)
+sha256?: (string | null)
+size?: (number | null)
+}
+export interface ArtifactBeginParams {
+clientMsgId: string
+mediaType?: (string | null)
+model?: (string | null)
+name: string
+sessionId?: (string | null)
+size: number
+}
+export interface ArtifactBeginResult {
+id: string
+maxChunkBytes: number
+next: number
+}
+export interface ArtifactCheckParams {
+mediaType?: (string | null)
+model?: (string | null)
+name?: (string | null)
+sessionId?: (string | null)
+size?: (number | null)
+}
+export interface ArtifactCheckResult {
+limits: Limits
+verdict?: (Verdict | null)
+}
+export interface Limits {
+maxChunkBytes: number
+maxFileBytes: number
+maxPerMessage: number
+maxPerSession: number
+maxSessionBytes: number
+maxStagedBytes: number
+maxStagedPerClient: number
+}
+export interface Verdict {
+kind: string
+problem?: (string | null)
+reasonCode?: (string | null)
+usable: boolean
+}
+export interface ArtifactFinishParams {
+id: string
+sha256?: (string | null)
+}
+export interface ArtifactFinishResult {
+artifact: Artifact
+}
+export interface ArtifactRef {
+id: string
+}
+export interface ArtifactWriteParams {
+data: (string | null)
+id: string
+offset: number
+}
+export interface ArtifactWriteResult {
+next: number
+}
 export interface AssistantMessage {
 content: (Part[] | null)
 phase?: (string | null)
 }
 export interface Part {
+artifact?: (Artifact | null)
 text?: (string | null)
 type: string
 }
@@ -332,6 +410,7 @@ subscriptionId: string
 export interface ErrorData {
 code: string
 decision?: (ApprovalDecision | null)
+reasonCode?: (string | null)
 retryAfterMs?: (number | null)
 supported?: (number[] | null)
 }
@@ -822,6 +901,11 @@ export interface Methods {
   'agent.status': { params: Empty; result: AgentStatusResult }
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
+  'artifact.begin': { params: ArtifactBeginParams; result: ArtifactBeginResult }
+  'artifact.check': { params: ArtifactCheckParams; result: ArtifactCheckResult }
+  'artifact.discard': { params: ArtifactRef; result: Empty }
+  'artifact.finish': { params: ArtifactFinishParams; result: ArtifactFinishResult }
+  'artifact.write': { params: ArtifactWriteParams; result: ArtifactWriteResult }
   'daemon.hello': { params: HelloParams; result: HelloResult }
   'daemon.setModel': { params: SetModelParams; result: StatusResult }
   'daemon.settings': { params: Empty; result: SettingsResult }
