@@ -204,3 +204,39 @@ describe('selectors', () => {
     expect(liveTool(s)).toBe('read b')
   })
 })
+
+describe('what a person reads', () => {
+  const entry = (seq: number, item: Item): Entry => ({ seq, sessionId: 's', epoch: 1, emittedAtMs: seq, item })
+  const note = (id: string, code: string): Item => ({ id, kind: 'notice', level: 'info', code, text: code })
+  const usage = (id: string): Item => ({ id, kind: 'usage', context: { used: 1 } }) as Item
+  const say = (id: string): Item => ({ id, kind: 'assistant_message', content: [{ type: 'text', text: 'x' }] }) as Item
+  const ids = (s: ReturnType<typeof replay>, view: 'normal' | 'verbose' = 'normal') =>
+    display(s, view).flatMap((d) => (d.type === 'row' ? [d.row.item.id] : []))
+
+  it('shows one usage row, at the end of a finished turn', () => {
+    const items = [note('a', 'turn_started'), usage('u1'), say('m1'), usage('u2'), say('m2'), note('b', 'turn_completed')]
+    const s = replay(initial({ state: 'idle' }), items.map((it, i) => entry(i + 1, it)))
+    expect(ids(s)).toEqual(['m1', 'm2', 'u2'])
+    expect(ids(s, 'verbose')).toContain('u1')
+  })
+
+  it('keeps a usage row ahead of the next message', () => {
+    const you = { id: 'y', kind: 'user_message', source: 'human', content: [] } as Item
+    const items = [note('a', 'turn_started'), usage('u1'), say('m1'), note('b', 'turn_completed'), you, note('c', 'turn_started')]
+    const s = replay(initial({ state: 'running' }), items.map((it, i) => entry(i + 1, it)))
+    expect(ids(s)).toEqual(['m1', 'u1', 'y'])
+  })
+
+  it('holds the usage row back while the turn is open', () => {
+    const items = [note('a', 'turn_started'), usage('u1'), say('m1')]
+    const s = replay(initial({ state: 'running' }), items.map((it, i) => entry(i + 1, it)))
+    expect(ids(s)).toEqual(['m1'])
+  })
+
+  it('keeps the context the loop adds out of the transcript', () => {
+    const context = { id: 'c', kind: 'user_message', source: 'system', content: [{ type: 'text', text: 'Date' }] } as Item
+    const s = replay(initial({ state: 'idle' }), [entry(1, context)])
+    expect(ids(s)).toEqual([])
+    expect(ids(s, 'verbose')).toEqual(['c'])
+  })
+})

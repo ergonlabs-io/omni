@@ -133,7 +133,30 @@ function visible(row: Row, view: TranscriptView): boolean {
   if (view === 'verbose') return true
   if (HIDDEN_KINDS.has(row.item.kind)) return false
   if (isKind(row.item, 'notice')) return !QUIET_NOTICES.has(row.item.code)
+  if (isKind(row.item, 'user_message')) return row.item.source !== 'system' // context the loop adds
   return true
+}
+
+// footers moves a turn's usage to its end. The log has one for each model call, and
+// the last one, once the turn is over, is the only one a person reads.
+function footers(s: LogState, rows: Row[]): Row[] {
+  const out: Row[] = []
+  let usage: Row | undefined
+  rows.forEach((row, i) => {
+    // A message comes before its turn's start, so it's the end of the last one.
+    if (usage && row.item.kind === 'user_message') {
+      out.push(usage)
+      usage = undefined
+    }
+    if (row.item.kind === 'usage') usage = row
+    else out.push(row)
+    const ended = rows[i + 1] ? rows[i + 1]?.turn !== row.turn : !s.turnOpen
+    if (ended && usage) {
+      out.push(usage)
+      usage = undefined
+    }
+  })
+  return out
 }
 
 export type Display =
@@ -168,8 +191,9 @@ function label(rows: Row[]): string {
 // display is the transcript in order. Runs of finished quiet tools collapse, and
 // nothing that changed anything can end up inside a group.
 export function display(s: LogState, view: TranscriptView = 'normal'): Display[] {
-  const rows = s.rows.filter((r) => visible(r, view))
-  if (view === 'verbose') return rows.map((row) => ({ type: 'row', row }))
+  const shown = s.rows.filter((r) => visible(r, view))
+  if (view === 'verbose') return shown.map((row) => ({ type: 'row', row }))
+  const rows = footers(s, shown)
   const out: Display[] = []
   let run: Row[] = []
   const flush = () => {
