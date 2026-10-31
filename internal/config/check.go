@@ -49,6 +49,25 @@ func runChecks(e *Effective) {
 	checkBackendCredentials(e)
 	checkBackendKeys(e)
 	checkChatGPTRouting(e)
+	checkNative(e)
+}
+
+// checkNative rejects a native.backend nothing declares, which would otherwise only
+// come to light in the log of a session that can't run.
+func checkNative(e *Effective) {
+	name := e.NativeBackend.V
+	if name == "" {
+		return
+	}
+	if _, ok := e.Backends.V[name]; ok {
+		return
+	}
+	e.checkIssues = append(e.checkIssues, Issue{
+		Path:    "native.backend",
+		Message: fmt.Sprintf("native.backend names %q, which no [backends] table declares%s", name, didYouMeanBackend(name, e.Backends.V)),
+		Source:  e.NativeBackend.Source,
+		Level:   LevelError,
+	})
 }
 
 // checkUpstream holds upstream to the rules of a backend's base_url. It

@@ -42,6 +42,12 @@ func (e *Effective) Rows() []Row {
 		b := e.Backends.V[name]
 		add("backends."+name, fmt.Sprintf("%s (%s, $%s)", b.BaseURL, b.APIStyle, b.APIKeyEnv), b.Source)
 	}
+	if e.NativeModel.V != "" {
+		add("native.model", fmt.Sprintf("%q", e.NativeModel.V), e.NativeModel.Source)
+	}
+	if e.NativeBackend.V != "" {
+		add("native.backend", fmt.Sprintf("%q", e.NativeBackend.V), e.NativeBackend.Source)
+	}
 	for i, r := range e.Routes.V {
 		add(fmt.Sprintf("route[%d]", i), formatRule(r), r.Source)
 	}

@@ -25,6 +25,9 @@ type Projects struct {
 	// live returns the writer of a running session. A running session's log
 	// belongs to its writer, so a nil result means nothing is running it.
 	live func(event.SessionID) sessionlog.Writer
+	// DefaultModel is the model of a new session that nothing else names one for.
+	// May be nil.
+	DefaultModel func() string
 }
 
 // NewProjects returns the operations for an omni home. live may be nil.
@@ -125,6 +128,9 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	meta.Folders = folders
 	if meta.Model == "" {
 		meta.Model = p.Defaults.Model
+	}
+	if meta.Model == "" && s.DefaultModel != nil {
+		meta.Model = s.DefaultModel()
 	}
 	return meta, ignored, nil
 }

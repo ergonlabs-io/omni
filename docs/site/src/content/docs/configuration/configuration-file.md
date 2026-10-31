@@ -93,6 +93,35 @@ failing that, in `~/.omni/credentials` — a `0600` file that is the one place
 a key may be written down. See
 [API keys and credentials](../credentials/).
 
+## Native sessions
+
+`omni serve` runs native sessions itself: `omni chat --new`, and any client's
+`session.create`. Two keys in `omni.conf` say what they run on:
+
+```toml
+[native]
+model   = "claude-sonnet-5"  # a session that names no model, and whose project doesn't
+backend = "local"            # optional: one of your [backends]
+```
+
+A session's model is the one it was created with, then its project's default, then
+`native.model`, then the `model` of the backend `native.backend` names.
+
+Without `native.backend`, the name picks the API: `claude*` is Anthropic's, and
+`gpt*`, `codex*`, `o1*`, `o3*` and `o4*` are OpenAI's. The key comes from
+`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or `OPENAI_API_KEY`, in the daemon's
+environment or in `~/.omni/credentials`. Any other model needs `native.backend`.
+
+With `native.backend`, every native session calls that backend, with its
+`api_key_env`, whatever the model is called.
+
+Both keys are global only: where a session's prompts go is not a repo's to decide.
+
+The daemon reads these on every run, so a change needs no restart. A session that
+can't run is still created, and says why in its log with a `session_cannot_run`
+notice, as soon as it exists and each time it is given input. What it was sent
+waits, and runs on `session.resume` or the next message once the problem is fixed.
+
 ## Per-agent config
 
 Per-agent settings go in an `[agents.<name>]` table:

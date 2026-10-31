@@ -26,6 +26,9 @@ const (
 	catchUpBatch = 1024
 )
 
+// NativeKind is the kind of a session the daemon runs itself.
+const NativeKind = nativeKind
+
 var _ sessionWriter = (*writer)(nil)
 
 // errKeyReused is a clientMsgId coming back with different content. It isn't a

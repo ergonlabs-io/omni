@@ -53,6 +53,16 @@ its own. Recording needs both: `mode` not `off`, and `record.enabled` true.
 recorded traffic. It does **not** sanitize bodies — see
 [Redaction](../../sessions/redaction/).
 
+## `[native]`
+
+Global only. A repo can't set these. See
+[Configuration file](../../configuration/configuration-file/#native-sessions).
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `native.model` | string | none | The model of a session that names none, and whose project doesn't |
+| `native.backend` | string | none | A `[backends]` name for native sessions to call. Without it, the model's name picks the API |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

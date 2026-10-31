@@ -28,6 +28,18 @@ record.enabled = false
 redact = true
 
 
+# --- native sessions -------------------------------------------------------
+#
+# What `omni chat --new` and a client's session.create run on. model is used when
+# the session and its project name none, and a name starting claude or gpt picks
+# that provider's API, with its key from the environment or ~/.omni/credentials.
+# For anything else, set backend to one of the [backends] below. Neither can be
+# set from a repo.
+#
+# [native]
+# model   = "claude-sonnet-5"
+# backend = "local"
+
 # --- backends --------------------------------------------------------------
 # Places a routing rule can send traffic instead of the agent's own provider.
 # Only needed if you write routing rules. Backends are global (an endpoint is an

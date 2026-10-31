@@ -20,6 +20,22 @@ const (
 	noticeForked    = loop.NoticeForked
 )
 
+// TurnOver reports whether a notice means a session is done with the input it had
+// for now, which is what a client waiting on a reply is waiting for. Most of the
+// time a turn ended. A run that couldn't start has no turn to end.
+func TurnOver(code string) bool {
+	switch code {
+	case loop.NoticeTurnCompleted, loop.NoticeTurnInterrupted, loop.NoticeTurnFailed:
+		return true
+	}
+	return CannotRun(code)
+}
+
+// CannotRun reports whether a notice says a session can't run, and why in its text.
+func CannotRun(code string) bool {
+	return code == loop.NoticeCannotRun || code == loop.NoticeSandbox
+}
+
 // childRef is a child session and where its parent announced it.
 type childRef struct {
 	id  event.SessionID

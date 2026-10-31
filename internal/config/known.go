@@ -34,6 +34,12 @@ var knownAgentPaths = map[string]bool{
 	"chatgpt_routing": true,
 }
 
+// knownNativePaths are the recognized keys of omni.conf's [native] table.
+var knownNativePaths = map[string]bool{
+	"model":   true,
+	"backend": true,
+}
+
 // knownAgentWildcards are the agent-shaped keys whose leaves are not
 // schema: a [[route]] element's keys are validated separately against
 // knownRoutePaths, and anything under env is a user-chosen variable name.

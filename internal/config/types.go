@@ -153,6 +153,13 @@ type Effective struct {
 	// Env is extra environment injected into the child process.
 	Env Value[map[string]string]
 
+	// NativeModel is the model of a native session that names none, and whose
+	// project doesn't either. Global config only.
+	NativeModel Value[string]
+	// NativeBackend names the backend native sessions call. Without one, the
+	// model's name picks its provider's own API. Global config only.
+	NativeBackend Value[string]
+
 	// Issues accumulates the problems found while *merging* layers: unknown
 	// keys, bad enums, unparsable durations. Each is discovered once, when
 	// the layer that caused it is read.

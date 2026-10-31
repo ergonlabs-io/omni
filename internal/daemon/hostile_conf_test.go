@@ -110,7 +110,8 @@ func testHostileConf(t *testing.T, entry func(int) string) {
 	if len(hostile.Session.Folders) > 1001 {
 		t.Errorf("the session keeps %d folders", len(hostile.Session.Folders))
 	}
-	if hostile.Session.LastSeq > 1 {
+	// One for the rules, and one saying this home has no model to run the session on.
+	if hostile.Session.LastSeq > 2 {
 		t.Errorf("the ignored rules took %d log entries", hostile.Session.LastSeq)
 	}
 }

@@ -22,6 +22,8 @@ type Native struct {
 	Root string
 	// Provider picks the model API for a session.
 	Provider func(event.SessionMeta) (provider.Provider, error)
+	// DefaultModel is what a session with no model runs as, if it is set.
+	DefaultModel func() string
 	// Confine makes a session's sandbox, for a run. Nil means the real one. It
 	// exists for tests: a host that can't sandbox has no way to run a session.
 	Confine func(api.NativeSession) (Confinement, error)
@@ -39,7 +41,7 @@ type Confinement interface {
 
 // noticeSandbox is what a session says when it has no sandbox to run in. Any other
 // reason a run can't start is loop.NoticeCannotRun.
-const noticeSandbox = "sandbox_unavailable"
+const noticeSandbox = loop.NoticeSandbox
 
 // confine makes a run's sandbox. Grants are read from the log, so one takes effect
 // on the next command with no restart. It never falls back to no sandbox.
@@ -52,12 +54,18 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 
 var _ api.Native = (*Native)(nil)
 
-// config is what one session runs with.
-func (n *Native) config(s api.NativeSession, sb tools.Sandbox, requests loop.RequestStore, outputDir string) (loop.Config, error) {
-	p, err := n.Provider(s.Meta)
-	if err != nil {
-		return loop.Config{}, err
+// resolve picks a session's model and API. It is asked again by every run, so
+// setting a model or adding a key is enough to mend a session that couldn't run.
+func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, error) {
+	if s.Meta.Model == "" && n.DefaultModel != nil {
+		s.Meta.Model = n.DefaultModel()
 	}
+	p, err := n.Provider(s.Meta)
+	return s, p, err
+}
+
+// config is what one session runs with.
+func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandbox, requests loop.RequestStore, outputDir string) loop.Config {
 	return loop.Config{
 		Meta:      s.Meta,
 		Log:       s.Log,
@@ -69,23 +77,24 @@ func (n *Native) config(s api.NativeSession, sb tools.Sandbox, requests loop.Req
 		Gate:      loop.Gate{Log: s.Log},
 		Deltas:    s.Delta,
 		Limits:    n.Limits,
-	}, nil
+	}
 }
 
 // Prepare implements api.Native. A session that can't be sandboxed is refused here,
-// where the client can be told. The sandbox lasts only as long as the instructions
-// take to read.
+// where the client can be told. One with no way to reach a model is still a session:
+// it may only need a key adding, so it is created, and its log says what's missing.
+// The sandbox lasts only as long as the instructions take to read.
 func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
+	s, p, err := n.resolve(s)
+	if err != nil {
+		return note(ctx, s, loop.NoticeCannotRun, err)
+	}
 	sb, err := n.confine(s)
 	if err != nil {
 		return err
 	}
 	defer sb.Close()
-	cfg, err := n.config(s, sb, nil, "")
-	if err != nil {
-		return err
-	}
-	session, err := loop.New(cfg)
+	session, err := loop.New(n.config(s, p, sb, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -100,6 +109,10 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
+	s, p, err := n.resolve(s)
+	if err != nil {
+		return refuse(ctx, s, loop.NoticeCannotRun, err)
+	}
 	sb, err := n.confine(s)
 	if err != nil {
 		return refuse(ctx, s, noticeSandbox, err)
@@ -107,11 +120,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
-	cfg, err := n.config(s, sb, requests, filepath.Join(sb.Scratch(), "output"))
-	if err != nil {
-		return refuse(ctx, s, loop.NoticeCannotRun, err)
-	}
-	session, err := loop.New(cfg)
+	session, err := loop.New(n.config(s, p, sb, requests, filepath.Join(sb.Scratch(), "output")))
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
@@ -126,8 +135,13 @@ func refuse(ctx context.Context, s api.NativeSession, code string, why error) er
 	if ctx.Err() != nil {
 		return why
 	}
+	return errors.Join(why, note(ctx, s, code, why))
+}
+
+// note logs why a session can't run.
+func note(ctx context.Context, s api.NativeSession, code string, why error) error {
 	item := event.Item{ID: event.ItemID("run:" + strconv.FormatInt(time.Now().UnixNano(), 36)), Version: event.Version,
 		Body: event.Notice{Level: "error", Code: code, Text: why.Error()}}
 	_, err := s.Log.Append(ctx, s.Lease.Epoch(), item)
-	return errors.Join(why, err)
+	return err
 }

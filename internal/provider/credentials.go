@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 )
@@ -13,6 +14,35 @@ const (
 	AnthropicTokenEnv = "ANTHROPIC_AUTH_TOKEN"
 	OpenAIKeyEnv      = "OPENAI_API_KEY"
 )
+
+// FamilyOf says whose API serves a model, going by its name.
+func FamilyOf(model string) (string, bool) {
+	switch {
+	case strings.HasPrefix(model, "claude"):
+		return FamilyAnthropic, true
+	case strings.HasPrefix(model, "gpt"), strings.HasPrefix(model, "codex"),
+		strings.HasPrefix(model, "o1"), strings.HasPrefix(model, "o3"), strings.HasPrefix(model, "o4"):
+		return FamilyOpenAI, true
+	}
+	return "", false
+}
+
+// ForModel builds the adapter a native session of this model calls: native.backend
+// if config names one, or else the provider its name belongs to.
+func ForModel(eff *config.Effective, model string) (Provider, error) {
+	if name := eff.NativeBackend.V; name != "" {
+		b, ok := eff.Backends.V[name]
+		if !ok {
+			return nil, fmt.Errorf("native.backend names %q, and there is no [backends.%s] in omni.conf", name, name)
+		}
+		return NewBackend(eff, b)
+	}
+	family, ok := FamilyOf(model)
+	if !ok {
+		return nil, fmt.Errorf("omni can't tell which API serves model %q: set native.backend in omni.conf to one of your [backends]", model)
+	}
+	return New(eff, family)
+}
 
 // New builds the adapter for a family's own API.
 func New(eff *config.Effective, family string) (Provider, error) {

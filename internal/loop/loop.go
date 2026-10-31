@@ -49,6 +49,7 @@ const (
 	NoticeStopped        = "response_stopped"     // it ended early, and the turn with it
 	NoticeInstructions   = "project_instructions" // something is wrong with them
 	NoticeCannotRun      = "session_cannot_run"   // a run couldn't start, and its input waits
+	NoticeSandbox        = "sandbox_unavailable"  // as NoticeCannotRun: there's no sandbox to run in
 )
 
 // Limits are a session's bounds. A zero field takes its default.

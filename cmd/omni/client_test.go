@@ -56,16 +56,33 @@ func createSession(t *testing.T, c *api.Client, name string) api.Session {
 	return got.Session
 }
 
-func submit(t *testing.T, c *api.Client, id event.SessionID, msgID, text string) {
+func submit(t *testing.T, c *api.Client, id event.SessionID, msgID, text string) uint64 {
 	t.Helper()
+	var r api.SubmitResult
 	err := c.Call(context.Background(), "session.submit", api.SubmitParams{
 		SessionID:   id,
 		ClientMsgID: msgID,
 		Input:       api.Input{Content: []event.Part{{Type: event.PartText, Text: text}}},
-	}, nil)
+	}, &r)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return r.Seq
+}
+
+// cannotRun marks the rows of a session saying it has no model. These tests' homes
+// have none, and they are about following a session, so they're left out here.
+// native_test.go is where a session says so.
+const cannotRun = "session_cannot_run"
+
+func withoutCannotRun(out string) string {
+	var kept strings.Builder
+	for line := range strings.Lines(out) {
+		if !strings.Contains(line, cannotRun) {
+			kept.WriteString(line)
+		}
+	}
+	return kept.String()
 }
 
 // running is a command left running, whose stdout a test reads a line at a time.
@@ -79,7 +96,14 @@ type running struct {
 
 func startOmni(t *testing.T, home string, stdin io.Reader, args ...string) *running {
 	t.Helper()
+	return startOmniIn(t, "", false, home, stdin, args...)
+}
+
+// startOmniIn is startOmni in a directory, and with every row if all is set.
+func startOmniIn(t *testing.T, dir string, all bool, home string, stdin io.Reader, args ...string) *running {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home)
 	cmd.Stdin = stdin
 	out, err := cmd.StdoutPipe()
@@ -95,7 +119,9 @@ func startOmni(t *testing.T, home string, stdin io.Reader, args ...string) *runn
 		defer close(r.lines)
 		s := bufio.NewScanner(out)
 		for s.Scan() {
-			r.lines <- s.Text()
+			if all || !strings.Contains(s.Text(), cannotRun) {
+				r.lines <- s.Text()
+			}
 		}
 	}()
 	t.Cleanup(func() {
@@ -203,7 +229,7 @@ func TestTwoAttachedTerminalsSeeTheSameEntries(t *testing.T) {
 	}
 
 	for i := range 20 {
-		submit(t, c, s.ID, fmt.Sprintf("m%d", i), fmt.Sprintf("line %d", i))
+		seq := submit(t, c, s.ID, fmt.Sprintf("m%d", i), fmt.Sprintf("line %d", i))
 		left, right := a.line(), b.line()
 		if left != right {
 			t.Fatalf("entry %d differs:\n%s\n%s", i, left, right)
@@ -212,7 +238,7 @@ func TestTwoAttachedTerminalsSeeTheSameEntries(t *testing.T) {
 		if err := json.Unmarshal([]byte(left), &e); err != nil {
 			t.Fatal(err)
 		}
-		if e.Seq != uint64(i)+2 || e.Item.Text() != fmt.Sprintf("you: line %d", i) {
+		if e.Seq != seq || e.Item.Text() != fmt.Sprintf("you: line %d", i) {
 			t.Fatalf("entry %d: %s", i, left)
 		}
 		if line := human.line(); line != e.Item.Text() {
@@ -226,11 +252,12 @@ func TestAttachStartsWhereItIsTold(t *testing.T) {
 	startServe(t, home)
 	c := dialDaemon(t, home)
 	s := createSession(t, c, "cursor")
-	for i := range 3 {
-		submit(t, c, s.ID, fmt.Sprintf("m%d", i), fmt.Sprintf("line %d", i))
+	var seqs [3]uint64
+	for i := range seqs {
+		seqs[i] = submit(t, c, s.ID, fmt.Sprintf("m%d", i), fmt.Sprintf("line %d", i))
 	}
 
-	from := startOmni(t, home, nil, "attach", "cursor", "--from", "2")
+	from := startOmni(t, home, nil, "attach", "cursor", "--from", fmt.Sprint(seqs[1]))
 	tail := startOmni(t, home, nil, "attach", "cursor", "--tail")
 	if line := from.line(); line != "you: line 1" {
 		t.Fatalf("--from: %q", line)
@@ -253,7 +280,7 @@ func TestAttachStartsWhereItIsTold(t *testing.T) {
 		break
 	}
 
-	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "cursor", "--from", "99")
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "cursor", "--from", "9999")
 	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "past the end") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -284,7 +311,7 @@ func TestAttachLeavesWhenTheSessionEnds(t *testing.T) {
 
 	// One that has already ended shows its history and goes.
 	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ending")
-	if err != nil || !strings.HasPrefix(stdout, "you: hello\n") {
+	if err != nil || !strings.HasPrefix(withoutCannotRun(stdout), "you: hello\n") {
 		t.Fatalf("%v %q", err, stdout)
 	}
 }
@@ -324,7 +351,7 @@ func TestSessionNames(t *testing.T) {
 	}
 
 	stdout, _, err := omni(t, env, "attach", string(s.ID)[:16])
-	if err != nil || !strings.HasPrefix(stdout, "you: hello\n") {
+	if err != nil || !strings.HasPrefix(withoutCannotRun(stdout), "you: hello\n") {
 		t.Fatalf("by the start of an ID: %v %q", err, stdout)
 	}
 
@@ -367,7 +394,7 @@ func TestChatSendsLinesAndShowsTheSession(t *testing.T) {
 	if line := chat.line(); line != "you: last line, no newline" {
 		t.Fatalf("chat: %q", line)
 	}
-	if code := chat.wait(); code != exitOK {
+	if code := chat.wait(); code != exitUnavailable {
 		t.Fatalf("exit %d, stderr %s", code, chat.errb)
 	}
 }
@@ -385,7 +412,7 @@ func TestChatPipedLeavesAfterItsLinesAreIn(t *testing.T) {
 		}
 		rows = append(rows, e.Item.Text())
 	}
-	if code := r.wait(); code != exitOK {
+	if code := r.wait(); code != exitUnavailable {
 		t.Fatalf("exit %d, stderr %s", code, r.errb)
 	}
 	if strings.Join(rows, "|") != "you: one|you: two" {
@@ -400,7 +427,7 @@ func TestChatWithNoInputLeavesAfterTheHistory(t *testing.T) {
 	s := createSession(t, c, "silent")
 	submit(t, c, s.ID, "m1", "hello")
 	stdout, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "silent")
-	if err != nil || stdout != "you: hello\n" {
+	if err != nil || withoutCannotRun(stdout) != "you: hello\n" {
 		t.Fatalf("%v %q", err, stdout)
 	}
 }

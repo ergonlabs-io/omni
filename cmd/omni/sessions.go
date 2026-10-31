@@ -50,18 +50,26 @@ const chatHelp = `omni chat — talk to a session, one line at a time
 
 USAGE
     omni chat <session> [--from <seq> | --tail] [--json]
+    omni chat --new [--model <model>] [--json]
 
 <session> is an ID, an unambiguous start of one, or a name. chat shows what
 attach shows, and sends each line of stdin to the session. Your own message
 comes back in the session like everything else.
 
-Leave with ctrl-D or ctrl-C, or when stdin ends. chat doesn't wait for a reply,
-and the session carries on.
+--new starts a native session in the current directory, which runs in the
+daemon. Its model comes from --model, then the project, then native.model in
+omni.conf. Without one, or a key for it, the session says what's missing.
+
+Leave with ctrl-C, and the session carries on. At the end of stdin, or ctrl-D,
+chat leaves once a native session has replied, or says it can't, and exits 69
+if so. A wrapped session is left at once.
 
 FLAGS
-    --from <seq>   start at this entry
-    --tail         skip the history, and show only what comes next
-    --json         one log entry per line, as the daemon sent it
+    --new            start a native session
+    --model <model>  the model to start it with
+    --from <seq>     start at this entry
+    --tail           skip the history, and show only what comes next
+    --json           one log entry per line, as the daemon sent it
 `
 
 func runSessions(inv *Invocation) int {
@@ -220,6 +228,8 @@ type followArgs struct {
 	from    *uint64 // nil skips history
 	json    bool
 	out     io.Writer
+	create  bool   // start a native session rather than name one
+	model   string // what to start it with
 }
 
 // parseFollow reads the arguments of attach or chat. A nil result means it has
@@ -246,6 +256,16 @@ func parseFollow(verb, help string, args []string) (*followArgs, int) {
 			return nil, exitOK
 		case arg == "--json":
 			a.json = true
+		case verb == "chat" && arg == "--new":
+			a.create = true
+		case verb == "chat" && arg == "--model":
+			i++
+			if i == len(args) {
+				return usage("flag --model requires a value")
+			}
+			a.model = args[i]
+		case verb == "chat" && strings.HasPrefix(arg, "--model="):
+			a.model = strings.TrimPrefix(arg, "--model=")
 		case arg == "--tail":
 			tail = true
 		case arg == "--from":
@@ -268,7 +288,18 @@ func parseFollow(verb, help string, args []string) (*followArgs, int) {
 			a.session = arg
 		}
 	}
-	if a.session == "" {
+	switch {
+	case a.create && a.session != "":
+		return usage("--new starts a session, and got %q too", a.session)
+	case a.create && (tail || from):
+		return usage("a new session has no history to start from")
+	case a.model != "" && !a.create:
+		return usage("--model goes with --new: an existing session keeps its model")
+	case a.create:
+		return a, exitOK
+	case a.session == "" && verb == "chat":
+		return usage("chat requires a session, or --new to start one")
+	case a.session == "":
 		return usage("%s requires a session", verb)
 	}
 	if tail && from {
@@ -298,12 +329,33 @@ func startFollowing(ctx context.Context, verb string, a *followArgs) (*daemonCon
 	if err != nil {
 		return nil, nil, err
 	}
-	id, err := resolveSession(ctx, d, a.session)
+	var id event.SessionID
+	if a.create {
+		id, err = newSession(ctx, d, a.model)
+	} else {
+		id, err = resolveSession(ctx, d, a.session)
+	}
 	if err != nil {
 		d.close()
 		return nil, nil, err
 	}
 	return d, newFollower(d, id, verb, *a), nil
+}
+
+// newSession starts a native session here. Its ID goes to stderr, as stdout is the
+// session, and it is how to get back to it.
+func newSession(ctx context.Context, d *daemonConn, model string) (event.SessionID, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", &failure{code: exitSoftware, msg: fmt.Sprintf("can't tell where this is: %v", err)}
+	}
+	var got api.SessionResult
+	err = d.call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: rand.Text(), Path: dir, Model: model}, &got)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(os.Stderr, "session %s, model %s\n", cell(string(got.Session.ID)), cell(got.Session.Model))
+	return got.Session.ID, nil
 }
 
 func runAttach(inv *Invocation) int {
@@ -362,6 +414,7 @@ func runChat(inv *Invocation) int {
 
 	exit := exitOK
 	last := f.head
+	sent := false
 	lines := readLines(os.Stdin)
 	for {
 		select {
@@ -370,7 +423,7 @@ func runChat(inv *Invocation) int {
 		case line, ok := <-lines:
 			if !ok {
 				lines = nil
-				f.finishAt(last)
+				f.leaveAfter(last, sent)
 				continue
 			}
 			var r api.SubmitResult
@@ -382,6 +435,7 @@ func runChat(inv *Invocation) int {
 			switch {
 			case err == nil:
 				last = max(last, r.Seq)
+				sent = true
 			case ctx.Err() == nil:
 				exit = report(err)
 			}
@@ -400,6 +454,12 @@ func endChat(f *follower, err error, exit int) int {
 		return report(&failure{code: exitUnavailable, msg: fmt.Sprintf("session %s has ended", f.id), hints: []string{
 			"an ended session can't take input",
 			fmt.Sprintf("its history is still there: omni attach %s", f.id),
+		}})
+	}
+	if f.refused.Load() {
+		return report(&failure{code: exitUnavailable, msg: fmt.Sprintf("session %s can't run", f.id), hints: []string{
+			"its last notice says why, and what you sent is still waiting",
+			fmt.Sprintf("once that's fixed: omni chat %s", f.id),
 		}})
 	}
 	return exit

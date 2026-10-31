@@ -133,10 +133,14 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// server holds the writers.
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
+	models := Models{Home: home}
+	projects.DefaultModel = models.Default
+	root := filepath.Join(home, "sessions")
 	srv = api.New(api.Config{
-		Sessions:    sessionlog.NewStoreWarningTo(filepath.Join(home, "sessions"), logger.Printf),
+		Sessions:    sessionlog.NewStoreWarningTo(root, logger.Printf),
 		SummaryFile: filepath.Join(p.Dir, summaryFile),
 		Projects:    projects,
+		Native:      &Native{Root: root, Provider: models.Provider, DefaultModel: models.Default},
 		Writers:     p.Writers,
 		Roster:      filepath.Join(home, "roster"),
 		Version:     Version,

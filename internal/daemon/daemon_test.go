@@ -313,7 +313,7 @@ func TestClientProtocolOverTheSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := created.Session
-	if s.ProjectID == "" || len(s.Folders) != 1 || s.Folders[0].Path != work || s.LastSeq != 1 {
+	if s.ProjectID == "" || len(s.Folders) != 1 || s.Folders[0].Path != work || s.LastSeq == 0 {
 		t.Fatalf("session = %+v", s)
 	}
 
@@ -326,7 +326,7 @@ func TestClientProtocolOverTheSocket(t *testing.T) {
 	if err := c.Call(ctx, "session.grantFolder", grant, &again); err != nil {
 		t.Fatal(err)
 	}
-	if first.Seq != 2 || again.Seq != 2 {
+	if first.Seq == 0 || again.Seq != first.Seq {
 		t.Errorf("grant at %d, retry at %d", first.Seq, again.Seq)
 	}
 
@@ -353,8 +353,8 @@ func TestClientProtocolOverTheSocket(t *testing.T) {
 	if err := c2.Call(context.Background(), "session.grantFolder", grant, &again); err != nil {
 		t.Fatal(err)
 	}
-	if again.Seq != 2 {
-		t.Errorf("retry after a restart landed at %d", again.Seq)
+	if again.Seq != first.Seq {
+		t.Errorf("retry after a restart landed at %d, not %d", again.Seq, first.Seq)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)

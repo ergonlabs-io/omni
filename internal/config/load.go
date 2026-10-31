@@ -80,6 +80,7 @@ func loadGlobalLayer(e *Effective, home, agent string) error {
 	// Backends are global-only: no agent, project, or env layer declares
 	// them. See Backend's doc comment for why a repo-local file must not.
 	applyBackends(e, g.Backends, fl.src, &e.Issues)
+	applyNative(e, g.Native, fl.src)
 	if av, ok := g.Agents[agent]; ok {
 		applyAgent(e, av, func(p string) string { return fl.src("agents." + agent + "." + p) }, &e.Issues)
 	}

@@ -61,6 +61,16 @@ func applyAgent(e *Effective, r rawAgent, loc locator, issues *[]Issue) {
 // applyMode validates and stores a mode. A bad value is a LevelError and
 // leaves the previously resolved mode in place: a typo in a high layer must
 // not silently zero out a good value from a lower one.
+// applyNative overlays omni.conf's [native] table onto e.
+func applyNative(e *Effective, r rawNative, loc locator) {
+	if r.Model != nil {
+		e.NativeModel = Value[string]{*r.Model, loc("native.model")}
+	}
+	if r.Backend != nil {
+		e.NativeBackend = Value[string]{*r.Backend, loc("native.backend")}
+	}
+}
+
 func applyMode(e *Effective, raw, source string, issues *[]Issue) {
 	m, err := convMode(raw)
 	if err != nil {

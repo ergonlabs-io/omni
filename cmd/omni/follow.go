@@ -36,9 +36,14 @@ type follower struct {
 	head  uint64 // the log's end at that point
 	state string // the session's state at that point
 
-	ended bool         // the session has ended; read once run has returned
-	stop  atomic.Int64 // leave after this seq; negative means don't
-	wake  chan struct{}
+	native bool // the daemon runs this session, so it says when a turn is over
+
+	ended    bool         // the session has ended; read once run has returned
+	stop     atomic.Int64 // leave after this seq; negative means don't
+	await    atomic.Bool  // and not before a turn has ended after it
+	answered atomic.Int64 // the last notice that a turn was over
+	refused  atomic.Bool  // the session said it can't run, and nothing since says otherwise
+	wake     chan struct{}
 }
 
 func newFollower(d *daemonConn, id event.SessionID, verb string, a followArgs) *follower {
@@ -60,9 +65,19 @@ func (f *follower) finishAt(seq uint64) {
 	}
 }
 
+// leaveAfter says to leave once seq has been shown and, for a native session that
+// was sent something, once it has answered: its reply is what chat is there for.
+func (f *follower) leaveAfter(seq uint64, sent bool) {
+	f.await.Store(sent && f.native)
+	f.finishAt(seq)
+}
+
 func (f *follower) finished() bool {
 	stop := f.stop.Load()
-	return stop >= 0 && f.last >= uint64(stop)
+	if stop < 0 || f.last < uint64(stop) {
+		return false
+	}
+	return !f.await.Load() || f.answered.Load() > stop
 }
 
 // run follows the session until there is nothing left to wait for. A refusal
@@ -117,10 +132,11 @@ func (f *follower) lost(ctx context.Context, err error) error {
 func (f *follower) settle(snap api.SubscribeResult) {
 	if snap.Session.State == api.StateEnded {
 		f.ended = true
+		f.await.Store(false)
 		f.finishAt(snap.HeadSeq)
 	}
 	f.once.Do(func() {
-		f.head, f.state = snap.HeadSeq, snap.Session.State
+		f.head, f.state, f.native = snap.HeadSeq, snap.Session.State, snap.Session.Kind == api.NativeKind
 		close(f.ready)
 	})
 }
@@ -161,6 +177,7 @@ func (f *follower) entry(ctx context.Context, c *api.Client, params json.RawMess
 		Seq  uint64 `json:"seq"`
 		Item struct {
 			Kind event.Kind `json:"kind"`
+			Code string     `json:"code"`
 		} `json:"item"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -186,6 +203,10 @@ func (f *follower) entry(ctx context.Context, c *api.Client, params json.RawMess
 	// The snapshot covers everything up to head, so only a later notice can be
 	// news. Which notices end a session is the daemon's to say, not the client's.
 	if seen.Item.Kind == event.KindNotice && seen.Seq > head {
+		if api.TurnOver(seen.Item.Code) {
+			f.refused.Store(api.CannotRun(seen.Item.Code))
+			f.answered.Store(int64(seen.Seq))
+		}
 		f.checkEnded(ctx, c)
 	}
 	return nil
@@ -204,6 +225,7 @@ func (f *follower) checkEnded(ctx context.Context, c *api.Client) {
 	var got api.SessionResult
 	if c.Call(ctx, "session.get", api.SessionRef{SessionID: f.id}, &got) == nil && got.Session.State == api.StateEnded {
 		f.ended = true
+		f.await.Store(false)
 		f.finishAt(got.Session.LastSeq)
 	}
 }

@@ -11,6 +11,14 @@ type rawGlobal struct {
 	Defaults rawDefaults           `toml:"defaults"`
 	Agents   map[string]rawAgent   `toml:"agents"`
 	Backends map[string]rawBackend `toml:"backends"`
+	Native   rawNative             `toml:"native"`
+}
+
+// rawNative mirrors omni.conf's [native] table. It is global only, for the same
+// reason a backend is: where a session's prompts go is not a repo's to decide.
+type rawNative struct {
+	Model   *string `toml:"model"`
+	Backend *string `toml:"backend"`
 }
 
 // rawDefaults mirrors omni.conf's [defaults] table.
