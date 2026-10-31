@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -143,15 +144,17 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	root := filepath.Join(home, "sessions")
 	signIns := NewMCPAuth(home, logger)
 	defer signIns.Close()
+	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
-		Sessions:    sessionlog.NewStoreWarningTo(root, logger.Printf),
+		Sessions:    sessions,
 		SummaryFile: filepath.Join(p.Dir, summaryFile),
 		Projects:    projects,
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
 			MCPAuth: signIns,
+			Policy:  PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},
 		TreeLimits: models.TreeLimits,
 		Status:     (&Readiness{Models: models, Sandbox: sandboxProbe(home)}).Status,

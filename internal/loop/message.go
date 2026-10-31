@@ -7,6 +7,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -100,6 +101,51 @@ type messageInput struct {
 	Urgent  bool       `json:"urgent"`
 }
 
+// peer is who a message is for, as policy knows them. Within a session's tree that's
+// a relation. An address that is neither gets the same refusal from Post regardless.
+func (t messageTool) peer(to string) string {
+	parent := t.s.cfg.Meta.Parent
+	if to == policy.PeerParent || (parent != nil && to == string(parent.Session)) {
+		return policy.PeerParent
+	}
+	return policy.PeerChild
+}
+
+// authorize puts a message to the same engine as a tool call (D9). An urgent one
+// asks for something more than being sent, so that gets a say of its own.
+func (t messageTool) authorize(ctx context.Context, call tools.Call, in messageInput, env tools.Env) error {
+	subject := event.Subject{Type: policy.SubjectMessage, Tool: "message", Command: string(call.Input)}
+	peer := t.peer(in.To)
+	scopes := []policy.Scope{policy.MessageScope(string(in.Type), in.Topic)}
+	if in.Urgent {
+		scopes = append(scopes, policy.Scope{Type: scopeUrgent})
+	}
+	verdicts := make([]policy.Verdict, 0, len(scopes))
+	for _, scope := range scopes {
+		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer, Scope: scope})
+		if err != nil {
+			return err
+		}
+		verdicts = append(verdicts, v)
+	}
+	verdict := policy.Strictest(verdicts...)
+	title := fmt.Sprintf("Local policy asks before this session sends a %s message to its %s (%s).", in.Type, peer, verdict.Source)
+	if in.Urgent {
+		title += " It would interrupt them."
+	}
+	req := event.ApprovalRequest{
+		ApprovalID:    event.ApprovalID("apr-" + call.ID + "-message"),
+		ToolCallID:    call.ID,
+		Subject:       subject,
+		Title:         title,
+		Justification: in.Text,
+	}
+	return permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-message"), req, "this message")
+}
+
+// scopeUrgent is the rule word for a message that may interrupt.
+const scopeUrgent = "urgent"
+
 func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	var in messageInput
 	err := json.Unmarshal(call.Input, &in)
@@ -120,6 +166,12 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 			return spawnFailed("message is not available here: nothing is running this session that can carry one")
 		}
 		if err := envelope.Validate(); err != nil {
+			return spawnFailed(err.Error())
+		}
+		if err := t.authorize(ctx, call, in, env); err != nil {
+			if ctx.Err() != nil {
+				return tools.Result{}, err
+			}
 			return spawnFailed(err.Error())
 		}
 		posted, err := t.s.cfg.Mail.Post(ctx, in.To, envelope)

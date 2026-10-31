@@ -299,7 +299,7 @@ func TestSchemaRoundTrips(t *testing.T) {
 // fails, read loadProjectConfig and internal-docs/08-configuration.md
 // §Security before changing the expectation.
 func TestProjectScopeIsMinimal(t *testing.T) {
-	for _, allowed := range []string{"mode", "route", "read_only"} {
+	for _, allowed := range []string{"mode", "route", "read_only", "policy"} {
 		if !projectAllowedPath(allowed) {
 			t.Errorf("%q should be settable from ./.omni.conf", allowed)
 		}
@@ -380,5 +380,34 @@ func TestProjectReadOnlyInConfigCheck(t *testing.T) {
 		if got := len(fl.issues) != 0; got != tc.bad {
 			t.Errorf("%q: issues = %+v", tc.content, fl.issues)
 		}
+	}
+}
+
+// Only the one list is ever looked at, however it is misused.
+func TestLoadProjectPolicy(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := LoadProjectPolicy(dir); got != nil || err != nil {
+		t.Fatalf("no file: %v, %v", got, err)
+	}
+	path := ProjectConfigPath(dir)
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("read_only = [\"tool bash * deny\"]\n")
+	if got, err := LoadProjectPolicy(dir); got != nil || err != nil {
+		t.Fatalf("only read_only: %v, %v", got, err)
+	}
+	write("policy = [\"tool bash * deny\", \"peer * * ask\"]\n")
+	got, err := LoadProjectPolicy(dir)
+	if err != nil || len(got) != 2 || got[1] != "peer * * ask" {
+		t.Fatalf("%v, %v", got, err)
+	}
+	write("policy = \"tool bash * deny\"\n")
+	if _, err := LoadProjectPolicy(dir); err == nil {
+		t.Fatal("no error for a policy that isn't a list, so the rules in it are lost")
 	}
 }

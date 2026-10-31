@@ -22,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -89,6 +90,19 @@ func nativeDaemonOn(t *testing.T, confine func(api.NativeSession) (Confinement, 
 // nativeDaemonSet also says what config gives a session.
 func nativeDaemonSet(t *testing.T, confine func(api.NativeSession) (Confinement, error), limiter *capacity.Limiter, front func(http.Handler) http.Handler, settings func(string) SessionSettings, script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
 	t.Helper()
+	return nativeDaemonFull(t, confine, limiter, front, settings, nil, script...)
+}
+
+// nativeDaemonPolicy is nativeDaemon with these rules.
+func nativeDaemonPolicy(t *testing.T, rules func(context.Context, api.NativeSession) (policy.Engine, error), script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
+	t.Helper()
+	confine := func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }
+	return nativeDaemonFull(t, confine, capacity.New(capacity.Options{}), nil, nil, rules, script...)
+}
+
+// nativeDaemonFull is what the others are made from.
+func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement, error), limiter *capacity.Limiter, front func(http.Handler) http.Handler, settings func(string) SessionSettings, rules func(context.Context, api.NativeSession) (policy.Engine, error), script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
+	t.Helper()
 	home, err := os.MkdirTemp("", "omni-native")
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +134,7 @@ func nativeDaemonSet(t *testing.T, confine func(api.NativeSession) (Confinement,
 			Confine:  confine,
 			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 			Settings: settings,
+			Policy:   rules,
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),

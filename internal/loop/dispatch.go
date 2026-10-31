@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
@@ -93,6 +95,9 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 	if err != nil {
 		_ = s.fail(fmt.Errorf("loop: read the log: %w", err))
 		return
+	}
+	if slices.ContainsFunc(entries, func(e event.Entry) bool { _, ok := e.Item.Body.(event.Taint); return ok }) {
+		s.tainted.Store(true)
 	}
 
 	queue := make([]*pending, 0, len(calls))
@@ -192,7 +197,16 @@ func (s *Session) runBatch(ctx context.Context, batch []*pending) {
 // model like any other result: it can often work around it, and a session that
 // stopped here would lose more than the one call.
 func (s *Session) run(ctx context.Context, p *pending) {
-	env := tools.Env{Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.cfg.Gate}
+	env := tools.Env{Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.cfg.Gate, Policy: s.check}
+	// What stops here never started, which an interrupt mustn't leave in doubt.
+	if err := s.authorize(ctx, p, env); err != nil {
+		status := event.ToolFailed
+		if ctx.Err() != nil {
+			status = event.ToolCancelled
+		}
+		p.finish(status, err.Error())
+		return
+	}
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -210,6 +224,59 @@ func (s *Session) run(ctx context.Context, p *pending) {
 		err = errors.New("the tool reported no outcome")
 	}
 	p.finish(event.ToolFailed, err.Error())
+}
+
+// check puts a query to policy as this session. The session and its taint are stated
+// here, so a tool can't say otherwise.
+func (s *Session) check(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+	q.Session, q.Tainted = s.cfg.Meta.ID, s.tainted.Load()
+	return s.cfg.Policy.Check(ctx, q)
+}
+
+// authorize settles whether a call may run. This is the one place every tool passes
+// through, so none has to remember to. A call that can't run has nothing to decide.
+func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) error {
+	if _, cannotRun := p.tool.(unavailable); cannotRun {
+		return nil
+	}
+	subject := event.Subject{Type: policy.SubjectTool, Tool: p.call.Name, Command: string(p.call.Input)}
+	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
+	if err != nil {
+		return err
+	}
+	req := event.ApprovalRequest{
+		ApprovalID: event.ApprovalID("apr-" + p.call.ID + "-policy"),
+		ToolCallID: p.call.ID,
+		Subject:    subject,
+		Title:      fmt.Sprintf("Local policy asks before this session uses %s (%s).", p.call.Name, verdict.Source),
+	}
+	return permit(ctx, env, verdict, event.ItemID(p.call.ID+"-approval-policy"), req, "the "+p.call.Name+" call")
+}
+
+// permit acts on a verdict. what names the action in the error that stops it, which
+// the model reads.
+func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event.ItemID, req event.ApprovalRequest, what string) error {
+	switch {
+	case verdict.Decision == policy.Allow && len(verdict.Budgets) == 0:
+		return nil
+	case verdict.Decision == policy.Allow, verdict.Decision == policy.Ask:
+		// An allow with a budget nothing counts would be an allow without one.
+	default:
+		return fmt.Errorf("local policy does not allow %s (%s)", what, verdict.Source)
+	}
+	if env.Gate == nil {
+		return fmt.Errorf("local policy asks about %s, and this session has nobody to ask, so it did not happen", what)
+	}
+	req.ReasonCode = event.ReasonPolicy
+	req.Options = []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
+	decision, err := tools.Ask(ctx, id, req, env)
+	if err != nil {
+		return err
+	}
+	if decision.Decision != event.AllowOnce {
+		return fmt.Errorf("%s was not approved, so it did not happen", what)
+	}
+	return nil
 }
 
 // finish writes a call's outcome on the tool's behalf.

@@ -27,6 +27,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -171,6 +172,9 @@ type Config struct {
 	// Gate answers a tool's approval requests. A session without one has nobody
 	// to ask, so anything that needs asking doesn't happen.
 	Gate tools.Gate
+	// Policy says what the session may do. Nil means omni's defaults, never nothing:
+	// no session runs without one.
+	Policy policy.Engine
 	// Nest is the daemon's side of the session's tree. A session without one can't
 	// start children, and has no limits but its own.
 	Nest Nest
@@ -212,6 +216,8 @@ type Session struct {
 	wake   chan struct{} // input may have arrived
 	over   atomic.Bool   // the session was cancelled
 
+	tainted atomic.Bool // the log says so, as of the latest dispatch; it never clears
+
 	mu     sync.Mutex
 	turn   *activeTurn
 	failed error // the log can't be written, so nothing else may happen
@@ -235,6 +241,9 @@ func New(cfg Config) (*Session, error) {
 	}
 	if cfg.Capacity == nil {
 		return nil, fmt.Errorf("loop: session %s has no model capacity", cfg.Meta.ID)
+	}
+	if cfg.Policy == nil {
+		cfg.Policy = policy.New(policy.Layers{})
 	}
 	if cfg.Tree == "" {
 		cfg.Tree = cfg.Meta.ID

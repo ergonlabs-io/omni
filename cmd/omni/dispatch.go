@@ -188,6 +188,8 @@ func runSubcommand(inv *Invocation) int {
 		return runChat(inv)
 	case "mcp":
 		return runMCP(inv)
+	case "approve":
+		return runApprove(inv)
 	case "ca", "completions":
 		errorf("not yet implemented: %s", inv.Subcommand)
 		return exitSoftware

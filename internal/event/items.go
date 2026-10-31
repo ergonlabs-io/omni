@@ -84,6 +84,7 @@ const (
 	ReasonMCPTool           ApprovalReason = "mcp_tool"        // calling one of its tools
 	ReasonMCPSampling       ApprovalReason = "mcp_sampling"    // it wants a model to answer it
 	ReasonMCPElicitation    ApprovalReason = "mcp_elicitation" // it wants a person to answer it
+	ReasonPolicy            ApprovalReason = "policy"          // a rule says to ask
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
 	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died

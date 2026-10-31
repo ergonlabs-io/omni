@@ -136,11 +136,20 @@ func (m *Servers) updatedResource(s *server, uri string) {
 	}
 }
 
+// What an approval is about, past the server's name, when that isn't a tool. A colon
+// can't be in a tool's name, so an answer about one of these can't reach a tool.
+const (
+	keyResources  = "/:resources"
+	keySubscribe  = "/:subscribe"
+	keyPrompts    = "/:prompts/"
+	keyCompletion = "/:completion"
+)
+
 // read gets a resource. All of it is the server's, however it is labelled.
 func (m *Servers) read(ctx context.Context, call tools.Call, s *server, conn *connection, in input, env tools.Env) (tools.Result, error) {
 	title := fmt.Sprintf("Let MCP server %s read a resource.", s.Name)
 	subject := s.Name + " read " + in.Resource
-	if err := m.approve(ctx, call, in, env, s.Name+"/resources", title, subject, "reading that resource"); err != nil {
+	if err := m.approve(ctx, call, s, in, env, s.Name+keyResources, title, subject, "reading that resource"); err != nil {
 		return tools.Result{}, err
 	}
 	callCtx, stop := m.current(s).timed(s.callLimit())
@@ -174,7 +183,7 @@ func (m *Servers) subscribe(ctx context.Context, call tools.Call, s *server, con
 		return tools.Result{}, refused("%s doesn't offer subscriptions", s.Name)
 	}
 	title := fmt.Sprintf("Let MCP server %s tell this session when a resource changes.", s.Name)
-	if err := m.approve(ctx, call, in, env, s.Name+"/resources", title, s.Name+" subscribe "+in.Resource, "following that resource"); err != nil {
+	if err := m.approve(ctx, call, s, in, env, s.Name+keySubscribe, title, s.Name+" subscribe "+in.Resource, "following that resource"); err != nil {
 		return tools.Result{}, err
 	}
 	callCtx, stop := m.current(s).timed(s.callLimit())
@@ -232,7 +241,7 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *
 	}
 	title := fmt.Sprintf("Let MCP server %s supply its prompt %s.", in.Server, in.Prompt)
 	subject := in.Server + " prompt " + in.Prompt + " " + string(in.Arguments)
-	if err := m.approve(ctx, call, in, env, in.Server+"/prompts/"+in.Prompt, title, subject, "that prompt"); err != nil {
+	if err := m.approve(ctx, call, s, in, env, in.Server+keyPrompts+in.Prompt, title, subject, "that prompt"); err != nil {
 		return tools.Result{}, err
 	}
 	callCtx, stop := m.current(s).timed(s.callLimit())
@@ -272,7 +281,7 @@ func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn
 	}
 	title := fmt.Sprintf("Let MCP server %s suggest values.", in.Server)
 	subject := strings.Join(strings.Fields(in.Server+" complete "+in.Prompt+" "+in.Resource+" "+in.Complete+" "+in.Value), " ")
-	if err := m.approve(ctx, call, in, env, in.Server+"/completion", title, subject, "that lookup"); err != nil {
+	if err := m.approve(ctx, call, s, in, env, in.Server+keyCompletion, title, subject, "that lookup"); err != nil {
 		return tools.Result{}, err
 	}
 	callCtx, stop := m.current(s).timed(s.callLimit())

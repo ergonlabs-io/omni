@@ -57,6 +57,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -673,6 +674,16 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate))
 		}
 	}
+	// Nothing a rule says can start one, but it can refuse what one is asking for.
+	if subject.Escalation != tools.EscalateNone {
+		verdict, err := env.Check(ctx, policy.Query{Subject: subject})
+		if err != nil {
+			return err
+		}
+		if verdict.Decision != policy.Ask {
+			return refused("local policy does not allow %s access (%s), so %s is not running", subject.Escalation, verdict.Source, s.Name)
+		}
+	}
 	req := event.ApprovalRequest{
 		ApprovalID:    event.ApprovalID("apr-" + call.ID + "-server"),
 		ToolCallID:    call.ID,
@@ -697,19 +708,7 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 	if env.Gate == nil {
 		return event.ApprovalDecision{}, refused("this session has nobody to approve that, so it did not happen")
 	}
-	// Nobody can answer a question that isn't on the log.
-	if err := env.Sink.Emit(event.Item{ID: id, Version: event.Version, Body: req}); err != nil {
-		return event.ApprovalDecision{}, err
-	}
-	decision, err := env.Gate.Wait(ctx, req)
-	if err != nil {
-		return event.ApprovalDecision{}, err
-	}
-	// An answer doesn't bring back a turn that has been stopped.
-	if err := ctx.Err(); err != nil {
-		return event.ApprovalDecision{}, err
-	}
-	return decision, nil
+	return tools.Ask(ctx, id, req, env)
 }
 
 // call runs a tool, once someone has said it may. The sandbox doesn't reach into a
@@ -717,7 +716,7 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
 	subject := in.Server + " " + def.Name + " " + string(in.Arguments)
 	title := fmt.Sprintf("Let MCP server %s run %s.", in.Server, def.Name)
-	if err := m.approve(ctx, call, in, env, in.Server+"/"+def.Name, title, subject, "the call to "+def.Name); err != nil {
+	if err := m.approve(ctx, call, s, in, env, in.Server+"/"+def.Name, title, subject, "the call to "+def.Name); err != nil {
 		return tools.Result{}, err
 	}
 
@@ -741,15 +740,38 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 	return m.output(res)
 }
 
-// approve asks about one use of a running server, unless someone has said to always
-// allow it. The sandbox doesn't reach into a server's protocol, so this is the only
-// check there is on what the model asks of one.
-func (m *Servers) approve(ctx context.Context, call tools.Call, in input, env tools.Env, key, title, subject, what string) error {
-	m.mu.Lock()
-	allowed := m.allowed[key]
-	m.mu.Unlock()
-	if allowed {
+// approve asks about one use of a running server, unless a rule settles it or someone
+// has said to always allow it. The sandbox doesn't reach into a server's protocol, so
+// this is the only check there is on what the model asks of one. Starting a server
+// isn't this: that runs what a repo says to, so a rule never answers for it. A name
+// is all a repo needs to stand in for someone's server, so the rules are told whose
+// this one is. "Always" only speaks for a question no rule raised: a rule that asks,
+// on taint say, has to be asked.
+func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in input, env tools.Env, key, title, subject, what string) error {
+	origin := policy.ServerProject
+	if s.User {
+		origin = policy.ServerUser
+	}
+	verdict, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: origin})
+	if err != nil {
+		return err
+	}
+	switch verdict.Decision {
+	case policy.Allow:
 		return nil
+	case policy.Ask:
+	default:
+		return refused("local policy does not allow %s (%s)", what, verdict.Source)
+	}
+	options := []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
+	if verdict.Rule == "" {
+		m.mu.Lock()
+		allowed := m.allowed[key]
+		m.mu.Unlock()
+		if allowed {
+			return nil
+		}
+		options = []event.ApprovalOption{event.AllowOnce, event.AllowAlways, event.RejectOnce}
 	}
 	req := event.ApprovalRequest{
 		ApprovalID:    event.ApprovalID("apr-" + call.ID),
@@ -758,7 +780,7 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, in input, env to
 		Title:         title + " Always allowing it lasts until this session next stops, or the server changes it.",
 		ReasonCode:    event.ReasonMCPTool,
 		Justification: in.Justification,
-		Options:       []event.ApprovalOption{event.AllowOnce, event.AllowAlways, event.RejectOnce},
+		Options:       options,
 	}
 	decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 	if err != nil {

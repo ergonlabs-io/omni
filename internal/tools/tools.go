@@ -3,11 +3,14 @@ package tools
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
 // Tool is one capability offered to the model.
@@ -59,6 +62,16 @@ type Env struct {
 	Sandbox   Sandbox
 	Sink      event.Sink
 	Gate      Gate
+	Policy    Policy
+}
+
+// Check puts a query to the session's policy. With none, nothing has been allowed,
+// so it comes down to asking.
+func (e Env) Check(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+	if e.Policy == nil {
+		return policy.Verdict{Decision: policy.Ask}, nil
+	}
+	return e.Policy(ctx, q)
 }
 
 // Sandbox confines what a tool can reach. Tools refuse to work without one, so
@@ -115,10 +128,40 @@ type Command struct {
 
 var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")
 
+// Policy says what local policy makes of something a call is about to do. Whoever
+// runs the tool says whose session it is and whether it is tainted, so a tool only
+// states what it is doing.
+type Policy func(ctx context.Context, q policy.Query) (policy.Verdict, error)
+
 // Gate blocks until an approval is decided. It is declared here so tools needn't
 // import a sibling service. A request goes on the log before Wait, and whoever
 // decides writes the decision there, so it is on the log by the time Wait returns
 // and a tool never writes one.
 type Gate interface {
 	Wait(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error)
+}
+
+// Ask puts a question on the log and waits for its answer. The caller has checked
+// there is a gate. A call's ID can be the model's choice, and the first answer to an
+// approval ID is the one that counts, so the ID ends in something nobody chose: no
+// two questions can share an answer, however their calls are named.
+func Ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env Env) (event.ApprovalDecision, error) {
+	var unique [8]byte
+	if _, err := rand.Read(unique[:]); err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	req.ApprovalID += event.ApprovalID("-" + hex.EncodeToString(unique[:]))
+	// Nobody can answer a question that isn't on the log.
+	if err := env.Sink.Emit(event.Item{ID: id, Version: event.Version, Body: req}); err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	decision, err := env.Gate.Wait(ctx, req)
+	if err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	// An answer doesn't bring back a turn that has been stopped.
+	if err := ctx.Err(); err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	return decision, nil
 }

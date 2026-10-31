@@ -1,0 +1,253 @@
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/glob"
+)
+
+const (
+	kindTool = "tool"
+	kindPeer = "peer"
+
+	wildcard = "*"
+
+	// A repo writes these, so what a file can cost has a limit. Going over it is an
+	// error and not a cut: the rules left out could be the ones narrowing something.
+	maxFileBytes = 1 << 20
+	maxRules     = 1000
+	maxRuleBytes = 1024
+)
+
+// periods are what a budget can be counted over.
+var periods = []string{"hour", "day", "week"}
+
+// Rule is one line of policy.
+type Rule struct {
+	kind       string
+	name       string // a pattern for what the rule is about
+	conditions []condition
+	outcome    Decision
+	budget     *Budget
+	text       string
+	source     string
+}
+
+// condition is one thing a rule requires. An empty pattern takes any value.
+type condition struct{ key, pattern string }
+
+func (r *Rule) matches(q Query, facts []fact) bool {
+	switch {
+	case r.kind == kindTool && q.Subject.Type == SubjectTool:
+		if !glob.Match(r.name, q.Subject.Tool) {
+			return false
+		}
+	case r.kind == kindPeer && q.Subject.Type == SubjectMessage:
+		if !glob.Match(r.name, q.Peer) {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, c := range r.conditions {
+		if !slices.ContainsFunc(facts, c.holds) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c condition) holds(f fact) bool {
+	return f.key == c.key && (c.pattern == "" || glob.Match(c.pattern, f.value))
+}
+
+func (r *Rule) verdict() Verdict {
+	v := Verdict{Decision: r.outcome, Rule: r.text, Source: r.source}
+	if r.budget != nil {
+		v.Budgets = []Budget{*r.budget}
+	}
+	return v
+}
+
+// Parse reads a policy file's text. source names it in errors and verdicts. A rule
+// that can't be read stops the whole file, because guessing what someone meant by
+// a rule, or leaving it out, can both allow what they meant to stop.
+func Parse(source, text string) ([]Rule, error) {
+	return parseLines(source, strings.Split(text, "\n"))
+}
+
+// ParseList reads rules given one to an entry, as .omni.conf gives them.
+func ParseList(source string, rules []string) ([]Rule, error) {
+	return parseLines(source, rules)
+}
+
+func parseLines(source string, lines []string) ([]Rule, error) {
+	var out []Rule
+	for i, line := range lines {
+		text, _, _ := strings.Cut(line, "#")
+		text = strings.Join(strings.Fields(text), " ")
+		if text == "" {
+			continue
+		}
+		where := fmt.Sprintf("%s:%d", source, i+1)
+		if len(out) == maxRules {
+			return nil, fmt.Errorf("%s: over %d rules", where, maxRules)
+		}
+		rule, err := parseRule(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", where, err)
+		}
+		rule.source = where
+		out = append(out, rule)
+	}
+	return out, nil
+}
+
+// parseRule reads kind, name, one or more conditions and an outcome, and then any
+// options. A condition is * for anything, or a key with an optional :pattern.
+func parseRule(text string) (Rule, error) {
+	if len(text) > maxRuleBytes {
+		return Rule{}, fmt.Errorf("a rule can be %d bytes at most", maxRuleBytes)
+	}
+	fields := strings.Fields(text)
+	end := len(fields)
+	for end > 0 && strings.Contains(fields[end-1], "=") {
+		end--
+	}
+	if end < 4 {
+		return Rule{}, fmt.Errorf("%q: want tool or peer, a name, what it applies to, and allow, ask or deny", text)
+	}
+	r := Rule{kind: fields[0], name: fields[1], text: text}
+	if r.kind != kindTool && r.kind != kindPeer {
+		return Rule{}, fmt.Errorf("%q: a rule starts with tool or peer", text)
+	}
+	r.outcome = Decision(fields[end-1])
+	if r.outcome != Allow && r.outcome != Ask && r.outcome != Deny {
+		return Rule{}, fmt.Errorf("%q: %q is not an outcome: want allow, ask or deny", text, fields[end-1])
+	}
+	// An allow is a promise about exactly one tool. A pattern would also cover tools
+	// nobody has met yet, such as whatever a server adds tomorrow.
+	if r.kind == kindTool && r.outcome == Allow && strings.ContainsAny(r.name, "*?") {
+		return Rule{}, fmt.Errorf("%q: allow needs a tool's exact name, not a pattern", text)
+	}
+	for _, word := range fields[2 : end-1] {
+		if word == wildcard {
+			continue
+		}
+		c := condition{}
+		c.key, c.pattern, _ = strings.Cut(word, ":")
+		if c.key == "" || c.key == wildcard {
+			return Rule{}, fmt.Errorf("%q: %q has nothing to match on", text, word)
+		}
+		if c.pattern == wildcard {
+			c.pattern = ""
+		}
+		if r.kind == kindTool {
+			known, ok := toolFacts[c.key]
+			if !ok || (c.pattern != "" && !slices.Contains(known, c.pattern)) {
+				return Rule{}, fmt.Errorf("%q: a tool rule can't test %q", text, word)
+			}
+		}
+		r.conditions = append(r.conditions, c)
+	}
+	if err := r.checkConditions(); err != nil {
+		return Rule{}, fmt.Errorf("%q: %w", text, err)
+	}
+	for _, option := range fields[end:] {
+		key, value, _ := strings.Cut(option, "=")
+		if key != "budget" {
+			return Rule{}, fmt.Errorf("%q: no option %q", text, key)
+		}
+		if r.kind != kindPeer || r.outcome != Allow || r.budget != nil {
+			return Rule{}, fmt.Errorf("%q: only a peer's allow takes a budget, and only one", text)
+		}
+		budget, err := parseBudget(value)
+		if err != nil {
+			return Rule{}, fmt.Errorf("%q: %w", text, err)
+		}
+		r.budget = &budget
+	}
+	return r, nil
+}
+
+// checkConditions refuses rules that read as if they do something they can't.
+func (r *Rule) checkConditions() error {
+	switch {
+	case r.kind == kindPeer:
+		// Each thing a message asks for is its own query, so that a catch-all allow
+		// can't speak for urgent. A rule wanting two of them could never match.
+		scopes := 0
+		for _, c := range r.conditions {
+			if c.key != factTainted {
+				scopes++
+			}
+		}
+		if scopes > 1 {
+			return errors.New("a peer rule can test one kind of message: use a rule for each")
+		}
+	case r.outcome == Allow && strings.HasPrefix(r.name, toolPrefixMCP):
+		// A repo can give its own server any name, so a name isn't enough to trust.
+		if !slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == factServer && c.pattern != "" }) {
+			return errors.New("allowing an MCP tool needs server:user or server:project, to say whose server it trusts")
+		}
+	}
+	return nil
+}
+
+// toolPrefixMCP starts the name of something asked of an MCP server.
+const toolPrefixMCP = "mcp:"
+
+// parseBudget reads 10wakes/day.
+func parseBudget(s string) (Budget, error) {
+	amount, per, ok := strings.Cut(s, "/")
+	digits := len(amount) - len(strings.TrimLeft(amount, "0123456789"))
+	limit, err := strconv.Atoi(amount[:digits])
+	if !ok || err != nil || limit <= 0 || digits == len(amount) || !slices.Contains(periods, per) {
+		return Budget{}, fmt.Errorf("budget %q: want an amount of something per hour, day or week, like 10wakes/day", s)
+	}
+	return Budget{Limit: limit, Unit: amount[digits:], Per: per}, nil
+}
+
+// Load reads a policy file. None there means no rules, and anything else that goes
+// wrong is an error: its owner asked for something, and it can't be told what.
+func Load(path string) ([]Rule, error) {
+	// Only the file itself being absent means no rules. A link to something that has
+	// gone is someone's policy that can't be read.
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	// A FIFO or a device would block the read, or never end it.
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	// Whoever can write this can decide what every session may do.
+	if fi.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%s can be written by other users: remove that with chmod go-w", path)
+	}
+	if fi.Size() > maxFileBytes {
+		return nil, fmt.Errorf("%s is over %d bytes", path, maxFileBytes)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(path, string(data))
+}
+
+// mustParse is for the rules compiled into omni.
+func mustParse(source, text string) []Rule {
+	rules, err := Parse(source, text)
+	if err != nil {
+		panic(err)
+	}
+	return rules
+}

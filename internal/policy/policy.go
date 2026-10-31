@@ -1,9 +1,24 @@
 // Package policy decides what a session may do. It is deterministic code, so
 // a model can't talk its way past it.
+//
+// One engine answers for tool calls and for messages (D9). A rule names what it
+// is about, what has to be true, and the outcome:
+//
+//	tool bash          tainted          ask
+//	tool mcp:docs/find *                allow
+//	peer priya-*       read:api/**      ask
+//	peer priya-*       wake             allow  budget=10wakes/day
+//
+// Authority only ever comes from these rules and from facts the daemon works out
+// for itself (D24). Nothing a message or a model says reaches a Query unchecked:
+// see Query for who has to fill in what.
 package policy
 
 import (
 	"context"
+	"path"
+	"slices"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -17,15 +32,160 @@ const (
 	Deny  Decision = "deny"
 )
 
-// Query is something a session wants to do.
+// strictness orders the outcomes. Everything that combines rules goes by this, so
+// an outcome added here is one every layer already knows how to treat.
+var strictness = []Decision{Allow, Ask, Deny}
+
+// rank places an outcome. One it doesn't know counts as the strictest there is.
+func rank(d Decision) int {
+	if i := slices.Index(strictness, d); i >= 0 {
+		return i
+	}
+	return len(strictness)
+}
+
+// Subject types an engine answers for. Any other is denied.
+const (
+	SubjectTool    = "tool"
+	SubjectMessage = "message"
+)
+
+// The peers a session has inside its own tree. They are names like any other, so
+// they can be ruled on, and pairing has to keep a real peer from taking either.
+const (
+	PeerParent = "parent"
+	PeerChild  = "child"
+)
+
+// Where an MCP server was configured, for a rule's server condition.
+const (
+	ServerUser    = "user"    // in the owner's own settings
+	ServerProject = "project" // in a file in a repo
+)
+
+// Query is something a session wants to do. Whoever builds one is vouching for it,
+// so each field has to come from the daemon's own knowledge: BR-08 adds origin,
+// tier, class and flow here, with a line each in facts.
 type Query struct {
 	Session event.SessionID
+	// Subject says what this is, in the shape an approval shows it, so what was
+	// decided and what a person is shown can't be two different things. Tool is the
+	// tool's name, or mcp:<server>/<what> for one thing asked of an MCP server.
 	Subject event.Subject
+	// Peer is the local name of who a message is for or from. It is the name the
+	// owner chose for a pinned key (D33), never one a peer gave itself.
+	Peer string
+	// Scope is what a message is about.
+	Scope Scope
+	// Server says where the MCP server a tool name points at was configured. A name
+	// alone proves nothing: any repo can call its own server the same.
+	Server string
+	// Tainted says the session has taken in untrusted content. It can only make an
+	// answer stricter: see Check.
+	Tainted bool
+}
+
+// Scope is what a message concerns, which a rule writes as type or type:value.
+// Value can come from a peer, so it is treated as hostile: see escapes.
+type Scope struct {
+	Type  string
+	Value string
+}
+
+// MessageScope is the scope of a message of this type. A dotted type reads as a
+// rule writes it, so review.comment is review:comment.
+func MessageScope(kind, topic string) Scope {
+	if base, rest, dotted := strings.Cut(kind, "."); dotted {
+		return Scope{Type: base, Value: rest}
+	}
+	return Scope{Type: kind, Value: topic}
+}
+
+// fact is one thing that is true of a query, for a rule's conditions to test.
+type fact struct{ key, value string }
+
+const (
+	factTainted  = "tainted"
+	factEscalate = "escalate"
+	factServer   = "server"
+)
+
+// facts lists what a query's conditions can see. Everything a rule can test goes
+// through here, and it has to be something the daemon knows for itself.
+func (q Query) facts() []fact {
+	var out []fact
+	if q.Tainted {
+		out = append(out, fact{key: factTainted})
+	}
+	switch q.Subject.Type {
+	case SubjectTool:
+		if q.Subject.Escalation != "" {
+			out = append(out, fact{factEscalate, string(q.Subject.Escalation)})
+		}
+		if q.Server != "" {
+			out = append(out, fact{factServer, q.Server})
+		}
+	case SubjectMessage:
+		if q.Scope.Type != "" {
+			out = append(out, fact{q.Scope.Type, cleanValue(q.Scope.Value)})
+		}
+	}
+	return out
+}
+
+// toolFacts are the conditions a tool rule can use and the values each can take. A
+// word that isn't here is a mistake in the file, and a mistake in a deny rule would
+// otherwise quietly never match. The vocabulary of a peer rule is open, as message
+// scopes are.
+var toolFacts = map[string][]string{
+	factTainted:  nil,
+	factEscalate: {string(event.EscalateNetwork), string(event.EscalateFull)},
+	factServer:   {ServerUser, ServerProject},
+}
+
+func cleanValue(v string) string {
+	if v == "" {
+		return ""
+	}
+	return path.Clean(v)
+}
+
+// escapes reports whether a scope's value leaves what it is relative to. Rules are
+// written against paths inside something, so no pattern can be trusted to have
+// meant one of these, whether it allows or denies.
+func escapes(v string) bool {
+	if v == "" {
+		return false
+	}
+	clean := path.Clean(v)
+	return path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../")
+}
+
+// Budget is a limit an allow comes with: budget=10wakes/day. The engine only reads
+// it, and whatever an allow lets happen has to count it. Nothing does yet, as wakes
+// don't exist, so a person is asked instead.
+type Budget struct {
+	Limit int
+	Unit  string // what is counted
+	Per   string // hour, day or week
+}
+
+// Verdict is a Decision and how it was reached.
+type Verdict struct {
+	Decision Decision
+	// Rule is the rule that decided, as written, and Source where it came from: a
+	// file and line, or omni's own. Rule can be from a repo, so it isn't omni's word:
+	// a prompt names Source and leaves Rule out.
+	Rule   string
+	Source string
+	// Budgets are every limit that applies to an Allow, and all of them count. An
+	// Allow with one that nothing is counting is no Allow: see permit in the loop.
+	Budgets []Budget
 }
 
 // Engine evaluates queries against policy.
 type Engine interface {
-	Check(ctx context.Context, q Query) (Decision, error)
+	Check(ctx context.Context, q Query) (Verdict, error)
 }
 
 // Gate resolves an Ask.
@@ -33,3 +193,128 @@ type Gate interface {
 	// Wait blocks until an ask is decided by any client, or ctx ends.
 	Wait(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error)
 }
+
+// Strictest combines verdicts on parts of one action: all of it happens, so the
+// part that allows least speaks for the whole.
+func Strictest(verdicts ...Verdict) Verdict {
+	var out Verdict
+	var budgets []Budget
+	for i, v := range verdicts {
+		budgets = append(budgets, v.Budgets...)
+		if i == 0 || rank(v.Decision) > rank(out.Decision) {
+			out = v
+		}
+	}
+	out.Budgets = budgets
+	return out
+}
+
+// Layers is every rule that applies to a session.
+type Layers struct {
+	// Org always beats User.
+	Org []Rule
+	// User is the owner's. Between the two they decide: the first layer with a
+	// matching rule does, and omni's defaults answer if neither has one.
+	User []Rule
+	// Repo has one list per repo. A repo is untrusted input, so these only ever take
+	// away from what the others decided (D36).
+	Repo [][]Rule
+}
+
+// Rules is an Engine over a fixed set of layers.
+type Rules struct {
+	deciding  [][]Rule // first layer with a match decides
+	narrowing [][]Rule // each can only make the answer stricter
+}
+
+var _ Engine = (*Rules)(nil)
+
+// New makes an engine. No layers at all still gives one: omni's defaults and floor.
+func New(l Layers) *Rules {
+	return &Rules{
+		deciding:  [][]Rule{l.Org, l.User, defaults},
+		narrowing: slices.Concat(l.Repo, [][]Rule{floor}),
+	}
+}
+
+// Check implements Engine. In a tainted session the answer is the stricter of the
+// answers with and without the taint. So a rule that fires on taint can raise an
+// outcome and never lower one, whatever a layer says, and BR-08's classes inherit
+// that: nothing that comes from content can open anything up.
+func (r *Rules) Check(_ context.Context, q Query) (Verdict, error) {
+	switch {
+	case q.Subject.Type == SubjectTool && q.Subject.Tool != "":
+	case q.Subject.Type == SubjectMessage && q.Peer != "" && q.Scope.Type != factTainted && !escapes(q.Scope.Value):
+	default:
+		return Verdict{Decision: Deny, Source: sourceOmni}, nil
+	}
+	if !q.Tainted {
+		return r.decide(q), nil
+	}
+	clean := q
+	clean.Tainted = false
+	return Strictest(r.decide(clean), r.decide(q)), nil
+}
+
+func (r *Rules) decide(q Query) Verdict {
+	facts := q.facts()
+	out := fallback(q)
+	for _, layer := range r.deciding {
+		if rule := firstMatch(layer, q, facts); rule != nil {
+			out = rule.verdict()
+			break
+		}
+	}
+	for _, layer := range r.narrowing {
+		if rule := firstMatch(layer, q, facts); rule != nil {
+			out = Strictest(out, rule.verdict())
+		}
+	}
+	return out
+}
+
+// firstMatch returns the rule that speaks for a layer: order in a file matters, so
+// the specific goes above the general.
+func firstMatch(rules []Rule, q Query, facts []fact) *Rule {
+	for i := range rules {
+		if rules[i].matches(q, facts) {
+			return &rules[i]
+		}
+	}
+	return nil
+}
+
+// fallback is the answer when no rule at all speaks. A tool nobody has heard of is
+// put to a person. A message is denied: a peer gets nothing it wasn't granted.
+func fallback(q Query) Verdict {
+	if q.Subject.Type == SubjectTool {
+		return Verdict{Decision: Ask, Source: sourceOmni}
+	}
+	return Verdict{Decision: Deny, Source: sourceOmni}
+}
+
+const sourceOmni = "omni"
+
+// defaults are what a session gets from a home with no policy in it. They keep to
+// exact names, as a user's rules have to. The sandbox bounds what these can reach,
+// and mcp answers for each thing asked of a server itself.
+var defaults = mustParse(sourceOmni, `
+tool read    * allow
+tool search  * allow
+tool edit    * allow
+tool bash    * allow
+tool todo    * allow
+tool spawn   * allow
+tool message * allow
+tool mcp     * allow
+peer parent  * allow
+peer child   * allow
+`)
+
+// floor is what no layer can lift, the organization's included. Widening a sandbox
+// is a person's answer to one command: the sandbox's guarantees rest on that, so a
+// rule can refuse an escalation and can't grant one. Taint's rules join this in
+// C2-07, and person-only classes in BR-08.
+var floor = mustParse(sourceOmni, `
+tool * escalate:* ask
+`)

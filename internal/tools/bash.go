@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
 const (
@@ -222,6 +223,16 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		res, err := failure("escalate needs a justification")
 		return res, false, err
 	}
+	subject := event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: in.Command, Escalation: in.Escalate}
+	// A rule can refuse this but never grant it, so past here somebody is asked.
+	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
+	if err != nil {
+		return Result{}, false, err
+	}
+	if verdict.Decision != policy.Ask {
+		res, err := failure("local policy does not allow %s access (%s), so the command did not run", in.Escalate, verdict.Source)
+		return res, false, err
+	}
 	if env.Gate == nil {
 		res, err := failure("this session has nobody to approve an escalation, so the command did not run")
 		return res, false, err
@@ -229,7 +240,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 	req := event.ApprovalRequest{
 		ApprovalID: event.ApprovalID("apr-" + call.ID),
 		ToolCallID: call.ID,
-		Subject:    event.Subject{Type: "tool", Tool: "bash", Command: in.Command, Escalation: in.Escalate},
+		Subject:    subject,
 		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, escalationReach(runtime.GOOS, in.Escalate)),
 		ReasonCode: event.ReasonSandboxEscalation,
 		// Only this field carries the model's words. The rest is checked above or
@@ -237,16 +248,8 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		Justification: in.Justification,
 		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}
-	// Nobody can answer a question that isn't on the log.
-	if err := env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-approval"), Version: event.Version, Body: req}); err != nil {
-		return Result{}, false, err
-	}
-	decision, err := env.Gate.Wait(ctx, req)
+	decision, err := Ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 	if err != nil {
-		return Result{}, false, err
-	}
-	// An answer doesn't bring back a turn that has been stopped.
-	if err := ctx.Err(); err != nil {
 		return Result{}, false, err
 	}
 	if decision.Decision != event.AllowOnce {

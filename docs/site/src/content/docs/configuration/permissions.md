@@ -1,0 +1,123 @@
+---
+title: Permissions
+summary: The rules that say what a native session may do, the layers they come
+  from, and how to answer what they ask.
+last_updated: 2026-10-31
+related:
+  - ../configuration/per-project-config/
+  - ../sessions/mcp-servers/
+  - ../reference/cli/
+---
+
+# Permissions
+
+One set of rules decides what a native session may do with its tools and who it
+may send messages to. Each rule ends in `allow`, `ask` or `deny`. An `ask` puts
+the question to every connected client, and the first answer counts.
+
+Rules only apply to native sessions. `omni claude` and `omni codex` keep their
+own permission systems.
+
+## Rules
+
+Put them in `~/.omni/policy`, one to a line:
+
+```
+# what a rule is about    what must be true    the outcome
+tool mcp:docs/lookup      server:user          allow
+tool mcp:docs/*           *                    ask
+tool bash                 tainted              ask
+tool bash                 escalate:full        deny
+peer parent               urgent               deny
+peer child                ask:orders           allow
+peer *                    *                    ask
+```
+
+A rule starts with `tool` or `peer`, then a name, then one or more conditions, and
+all of them have to hold. `*` means no condition. Names and condition values can
+use `*` and `?`, and a `*` crosses `/`.
+
+The first rule in a file that matches is the one that counts, so put the specific
+ones first.
+
+A `tool` rule's name is one of `read`, `edit`, `bash`, `search`, `spawn`, `todo`,
+`message` and `mcp`, or `mcp:<server>/<tool>` for one tool of an MCP server. What
+else a server does has names of its own: `mcp:<server>/:resources`,
+`mcp:<server>/:subscribe`, `mcp:<server>/:prompts/<prompt>` and
+`mcp:<server>/:completion`. A tool rule's conditions are:
+
+| Condition | Holds when |
+|---|---|
+| `tainted` | the session has taken in untrusted content, which today means a message from a session that had |
+| `escalate:network`, `escalate:full` | a command or an MCP server asks to leave its sandbox |
+| `server:user`, `server:project` | the MCP server comes from your own settings, or from a file in a repo |
+
+**`allow` needs a tool's exact name.** `tool mcp:docs/* * allow` is an error,
+because it would also cover whatever that server adds tomorrow. Allowing an MCP
+tool also has to say whose server you trust, because a repo can give its server
+any name it likes. `server:project` trusts a server of that name in any repo you
+open.
+
+A `peer` rule's name is the name you gave a peer. For now the only peers are
+`parent` and `child`, a session's own tree. A rule tests one kind of message, with
+a value after a colon if it has one: `chat`, `ask:orders`, `review:comment`, or
+`urgent` for a message that may interrupt, which is checked on its own as well as
+by its type.
+
+`budget=10wakes/day` can go after a peer's `allow`, as an amount per `hour`, `day`
+or `week`. Nothing counts budgets yet, so an `allow` with one asks you each time.
+
+## What happens with no rule
+
+| | |
+|---|---|
+| The built-in tools | Allowed: the sandbox is what bounds them |
+| Anything asked of an MCP server | Ask |
+| A session's parent and children | Allowed |
+| Any other peer | Deny |
+
+## Layers
+
+| Layer | Where | Effect |
+|---|---|---|
+| Organization | `/etc/omni/policy` | Beats yours, in both directions |
+| You | `~/.omni/policy` | Decides, where the organization doesn't |
+| Repository | `policy` in [`.omni.conf`](../per-project-config/) | Can only make an answer stricter |
+
+So a repository you cloned can stop something you allowed, and it can never allow
+something you didn't:
+
+```toml
+# ./.omni.conf
+policy = ["tool bash escalate:* deny", "tool mcp:docs/* * deny"]
+```
+
+Three things hold whatever any layer says:
+
+- **Leaving the sandbox is always a person's answer.** A rule can refuse an
+  `escalate`, and no rule can grant one.
+- **Starting an MCP server always asks**, along with what a server asks of you. A
+  rule only answers for the calls made to a server once it's running.
+- **`tainted` can only make things stricter.** `tool bash tainted allow` doesn't
+  lower anything.
+
+A file that can't be read stops a session's runs rather than being skipped, and
+the session says which line is wrong. Mend it, and the next run picks it up. The
+same goes for `~/.omni/policy` being writable by other users. Rules are read when
+a run starts, so a change applies from a session's next run.
+
+## Answering
+
+```bash
+omni approve
+```
+
+lists what sessions are waiting on, with omni's own account of each one. Anything
+after `the agent says` is the model's, and proves nothing. Then:
+
+```bash
+omni approve apr-c1-policy-3f9a1c0e
+```
+
+says yes, once. `--reject` says no. The desktop and phone use the same approvals,
+so whichever answers first is the one that counts.

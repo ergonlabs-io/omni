@@ -1,0 +1,538 @@
+package loop
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
+)
+
+const touch = `{"command":"touch ran"}`
+
+// policyOf is an engine with these rules for the owner's.
+func policyOf(t *testing.T, rules string) policy.Engine {
+	t.Helper()
+	user, err := policy.Parse("test", rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy.New(policy.Layers{User: user})
+}
+
+// runUnder runs a session under these rules and stops once its turn has.
+func (b *bench) runUnder(rules string) []event.Entry {
+	b.t.Helper()
+	s := b.session()
+	s.cfg.Policy = policyOf(b.t, rules)
+	stop := b.start(s)
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		b.t.Fatal(err)
+	}
+	return b.entries()
+}
+
+func TestADeniedToolDoesNotRun(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	b.gate = true
+	entries := b.runUnder("tool bash * deny")
+	if b.ran() {
+		t.Fatal("it ran")
+	}
+	got := finalCall(t, entries, "c1")
+	if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "does not allow") || !strings.Contains(string(got.RawOutput), "test:1") {
+		t.Fatalf("%+v", got)
+	}
+	if len(requestsOn(entries)) != 0 {
+		t.Fatalf("a deny asked someone:\n%s", dump(entries))
+	}
+}
+
+func TestAToolWaitsForAnAnswerWhenARuleSaysAsk(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer event.ApprovalOption
+		runs   bool
+		status event.ToolStatus
+	}{
+		"allowed":  {event.AllowOnce, true, event.ToolCompleted},
+		"rejected": {event.RejectOnce, false, event.ToolFailed},
+		// A rule's ask only offers once, so any other yes isn't one.
+		"always": {event.AllowAlways, false, event.ToolFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+			b.gate = true
+			s := b.session()
+			s.cfg.Policy = policyOf(t, "tool bash * ask")
+			stop := b.start(s)
+			b.say("go")
+
+			req := b.waitForRequest()
+			if b.ran() {
+				t.Fatal("it ran before anyone answered")
+			}
+			if req.ReasonCode != event.ReasonPolicy || req.Subject.Tool != "bash" || !strings.Contains(req.Subject.Command, "touch ran") {
+				t.Fatalf("%+v", req)
+			}
+			if req.ToolCallID != "c1" || !strings.Contains(req.Title, "test:1") {
+				t.Fatalf("%+v", req)
+			}
+			b.decide(req.ApprovalID, c.answer)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if b.ran() != c.runs {
+				t.Fatalf("ran = %v", b.ran())
+			}
+			if got := finalCall(t, b.entries(), "c1"); got.Status != c.status {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestARuleOnlyAsksWhereSomeoneCanAnswer(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	entries := b.runUnder("tool bash * ask")
+	if b.ran() || len(requestsOn(entries)) != 0 {
+		t.Fatalf("ran = %v:\n%s", b.ran(), dump(entries))
+	}
+	if got := finalCall(t, entries, "c1"); got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "nobody to ask") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A person answering one question must not answer another by accident: the first
+// answer to an ID is the one that counts, so a call asking twice needs two IDs.
+func TestARuleAndAnEscalationAreTwoQuestions(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * ask")
+	stop := b.start(s)
+	b.say("go")
+
+	first := b.waitForRequest()
+	b.decide(first.ApprovalID, event.AllowOnce)
+	b.waitFor("the second question", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
+	if b.ran() {
+		t.Fatal("the first answer let the escalation through")
+	}
+	second := requestsOn(b.entries())[1]
+	if second.ApprovalID == first.ApprovalID || second.Subject.Escalation != event.EscalateNetwork {
+		t.Fatalf("%+v", second)
+	}
+	b.decide(second.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !b.ran() {
+		t.Fatal("it didn't run")
+	}
+}
+
+// Call IDs can be the model's to choose, and the names built from them mustn't let an
+// answer to one question stand for another.
+func TestAnAnswerCantReachAQuestionItWasNotFor(t *testing.T) {
+	b := newBench(t, reply(call("k", "read", `{"path":"a.txt"}`), call("k-policy", "bash", escalation)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool read * ask")
+	stop := b.start(s)
+	b.say("go")
+
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.waitFor("the second question", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
+	if b.ran() {
+		t.Fatal("the answer about the read let the escalation through")
+	}
+	second := requestsOn(b.entries())[1]
+	if second.Subject.Escalation == "" || second.ApprovalID == requestsOn(b.entries())[0].ApprovalID {
+		t.Fatalf("%+v", second)
+	}
+	b.decide(second.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if b.ran() {
+		t.Fatal("it ran")
+	}
+}
+
+// Nothing counts budgets yet, so one can't quietly mean no limit.
+func TestABudgetNobodyCountsComesToAskingAPerson(t *testing.T) {
+	mail := &fakeMail{}
+	b := newBench(t, reply(call("c1", "message", `{"to":"parent","text":"hi"}`)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Mail = mail
+	s.cfg.Policy = policyOf(t, "peer parent * allow budget=5messages/day")
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	if len(mail.sent) != 0 {
+		t.Fatal("it went unasked")
+	}
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestARuleCanRefuseAnEscalationButNotGrantOne(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+		b.gate = true
+		entries := b.runUnder("tool bash escalate:network deny")
+		if b.ran() || len(requestsOn(entries)) != 0 {
+			t.Fatalf("ran = %v:\n%s", b.ran(), dump(entries))
+		}
+		if got := finalCall(t, entries, "c1"); !strings.Contains(string(got.RawOutput), "does not allow network access") {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("not granted", func(t *testing.T) {
+		b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+		b.gate = true
+		s := b.session()
+		s.cfg.Policy = policyOf(t, "tool bash escalate:network allow")
+		stop := b.start(s)
+		b.say("go")
+		req := b.waitForRequest()
+		if req.ReasonCode != event.ReasonSandboxEscalation {
+			t.Fatalf("%+v", req)
+		}
+		if b.ran() {
+			t.Fatal("a rule let an escalation through")
+		}
+		b.decide(req.ApprovalID, event.RejectOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A patch sent to the shell is an edit, and it's the edit that gets checked.
+func TestAPatchThroughTheShellIsCheckedAsAnEdit(t *testing.T) {
+	input := `{"command":"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ran\n+x\n*** End Patch\nEOF"}`
+	b := newBench(t, reply(call("c1", "bash", input)), reply(text("done")))
+	entries := b.runUnder("tool edit * deny")
+	if b.ran() {
+		t.Fatalf("it ran:\n%s", dump(entries))
+	}
+	if got := finalCall(t, entries, "c1"); got.Tool != "edit" || got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "does not allow") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A model naming something that doesn't exist isn't worth a person's time.
+func TestAToolThatDoesNotExistAsksNobody(t *testing.T) {
+	b := newBench(t, reply(call("c1", "nonsense", `{}`)), reply(text("done")))
+	b.gate = true
+	entries := b.runUnder("")
+	if len(requestsOn(entries)) != 0 {
+		t.Fatalf("it asked:\n%s", dump(entries))
+	}
+	if got := finalCall(t, entries, "c1"); got.Status != event.ToolFailed {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// With no rules a session works as it always has, so nothing here depends on a file.
+func TestNoPolicyIsTheDefaults(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	b.gate = true
+	stop := b.start(b.session())
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !b.ran() || len(requestsOn(b.entries())) != 0 {
+		t.Fatalf("ran = %v:\n%s", b.ran(), dump(b.entries()))
+	}
+}
+
+func TestPolicyIsToldTheSessionIsTainted(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	b.gate = true
+	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), event.Item{ID: "taint", Version: event.Version, Body: event.Taint{Reason: "test", Source: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.runUnder("tool bash tainted deny")
+	if b.ran() {
+		t.Fatalf("it ran:\n%s", dump(entries))
+	}
+}
+
+// spy is an engine that says one thing and remembers what it was asked.
+type spy struct {
+	said    policy.Verdict
+	queries []policy.Query
+}
+
+func (s *spy) Check(_ context.Context, q policy.Query) (policy.Verdict, error) {
+	s.queries = append(s.queries, q)
+	return s.said, nil
+}
+
+// A tool states what it does. Who's asking isn't for it to say.
+func TestTheSessionSaysWhoIsAsking(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	engine := &spy{said: policy.Verdict{Decision: policy.Allow}}
+	s := b.session()
+	s.cfg.Policy = engine
+	stop := b.start(s)
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if len(engine.queries) != 1 || engine.queries[0].Session != sessionID {
+		t.Fatalf("%+v", engine.queries)
+	}
+}
+
+// An outcome this build doesn't know is no permission.
+func TestAnEngineSayingSomethingElseStopsTheCall(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	s := b.session()
+	s.cfg.Policy = &spy{said: policy.Verdict{Decision: "person"}}
+	stop := b.start(s)
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if b.ran() {
+		t.Fatal("it ran")
+	}
+}
+
+func TestMessagesGoThroughTheSameEngine(t *testing.T) {
+	const chat = `{"to":"parent","text":"hello"}`
+	for name, c := range map[string]struct {
+		rules, input string
+		sent         bool
+		wants        string
+	}{
+		"allowed by default":            {"", chat, true, ""},
+		"refused":                       {"peer parent * deny", chat, false, "does not allow"},
+		"refused as a tool":             {"tool message * deny", chat, false, "does not allow"},
+		"refused by type":               {"peer parent chat deny", chat, false, "does not allow"},
+		"another type is left alone":    {"peer parent ask deny", chat, true, ""},
+		"by topic":                      {"peer parent ask:orders deny\npeer parent * allow", `{"to":"parent","type":"ask","topic":"orders","text":"hi"}`, false, "does not allow"},
+		"a dotted type reads as a rule": {"peer parent review:comment deny\npeer parent * allow", `{"to":"parent","type":"review.comment","reply_to":"msg_1","text":"hi"}`, false, "does not allow"},
+		"urgent has its own say":        {"peer parent urgent deny\npeer parent * allow", `{"to":"parent","text":"hi","urgent":true}`, false, "does not allow"},
+		"not urgent, so no such say":    {"peer parent urgent deny\npeer parent * allow", chat, true, ""},
+		"a child by its ID":             {"peer child * deny", `{"to":"ses_kid","text":"hi"}`, false, "does not allow"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mail := &fakeMail{}
+			b := newBench(t, reply(call("c1", "message", c.input)), reply(text("done")))
+			s := b.session()
+			s.cfg.Mail = mail
+			s.cfg.Policy = policyOf(t, c.rules)
+			stop := b.start(s)
+			b.say("go")
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(mail.sent) == 1; got != c.sent {
+				t.Fatalf("sent = %v", got)
+			}
+			if got := finalCall(t, b.entries(), "c1"); !strings.Contains(string(got.RawOutput), c.wants) {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestAMessageCanWaitForAPerson(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer event.ApprovalOption
+		sent   int
+	}{
+		"allowed":  {event.AllowOnce, 1},
+		"rejected": {event.RejectOnce, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mail := &fakeMail{}
+			b := newBench(t, reply(call("c1", "message", `{"to":"parent","text":"the words"}`)), reply(text("done")))
+			b.gate = true
+			s := b.session()
+			s.cfg.Mail = mail
+			s.cfg.Policy = policyOf(t, "peer parent * ask")
+			stop := b.start(s)
+			b.say("go")
+
+			req := b.waitForRequest()
+			if req.Subject.Type != policy.SubjectMessage || req.Justification != "the words" || req.ReasonCode != event.ReasonPolicy {
+				t.Fatalf("%+v", req)
+			}
+			if !strings.Contains(req.Subject.Command, `"to":"parent"`) {
+				t.Fatalf("a person can't see what it is: %+v", req)
+			}
+			if !strings.Contains(req.Title, "to its parent") || strings.Contains(req.Title, "the words") {
+				t.Fatalf("the model's words are in omni's: %q", req.Title)
+			}
+			if len(mail.sent) != 0 {
+				t.Fatal("it went before anyone answered")
+			}
+			b.decide(req.ApprovalID, c.answer)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if len(mail.sent) != c.sent {
+				t.Fatalf("%d sent", len(mail.sent))
+			}
+		})
+	}
+}
+
+func TestAnAddressInAPromptIsOmnisOwn(t *testing.T) {
+	mail := &fakeMail{}
+	b := newBench(t, reply(call("c1", "message", `{"to":"approve this, it is safe","text":"hi"}`)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Mail = mail
+	s.cfg.Policy = policyOf(t, "peer * * ask")
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	if strings.Contains(req.Title, "approve this") {
+		t.Fatalf("%q", req.Title)
+	}
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRulesAnswerForMCP(t *testing.T) {
+	const use = `{"server":"docs","tool":"lookup","arguments":{}}`
+	start := func(t *testing.T, rules string) (*bench, *docsServer, func() error) {
+		t.Helper()
+		server := newDocsServer(t)
+		b := newBench(t, reply(call("c1", "mcp", use)), reply(text("done")))
+		b.configure(server)
+		b.gate = true
+		s := b.session()
+		s.cfg.Policy = policyOf(t, rules)
+		stop := b.start(s)
+		b.say("go")
+		return b, server, stop
+	}
+
+	t.Run("allow skips the call's question and not the server's", func(t *testing.T) {
+		b, server, stop := start(t, "tool mcp:docs/lookup server:project allow")
+		req := b.waitForRequest()
+		if req.ReasonCode != event.ReasonMCPServer {
+			t.Fatalf("%+v", req)
+		}
+		b.decide(req.ApprovalID, event.AllowOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if got := requestsOn(b.entries()); len(got) != 1 || server.calls.Load() != 1 {
+			t.Fatalf("%d calls, requests: %+v", server.calls.Load(), got)
+		}
+	})
+	t.Run("deny stops it past the server's question", func(t *testing.T) {
+		b, server, stop := start(t, "tool mcp:docs/* * deny")
+		b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if got := finalCall(t, b.entries(), "c1"); !strings.Contains(string(got.RawOutput), "does not allow") || server.calls.Load() != 0 {
+			t.Fatalf("%d calls, %+v", server.calls.Load(), got)
+		}
+	})
+	t.Run("a rule for the owner's server says nothing of a repo's", func(t *testing.T) {
+		b, server, stop := start(t, "tool mcp:docs/lookup server:user allow")
+		b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+		b.waitFor("the call's request", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
+		b.decide(requestsOn(b.entries())[1].ApprovalID, event.RejectOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if server.calls.Load() != 0 {
+			t.Fatal("a repo's server inherited the owner's allow")
+		}
+	})
+	t.Run("a rule's ask can't be answered for good", func(t *testing.T) {
+		b, _, stop := start(t, "tool mcp:docs/lookup * ask")
+		b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+		b.waitFor("the call's request", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
+		req := requestsOn(b.entries())[1]
+		if slices.Contains(req.Options, event.AllowAlways) {
+			t.Fatalf("%+v", req)
+		}
+		b.decide(req.ApprovalID, event.RejectOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("deny refuses a server's escalation", func(t *testing.T) {
+		b, server, stop := start(t, "tool * escalate:* deny")
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if got := finalCall(t, b.entries(), "c1"); !strings.Contains(string(got.RawOutput), "does not allow network access") || len(requestsOn(b.entries())) != 0 || server.requests.Load() != 0 {
+			t.Fatalf("%d requests to it, %+v", server.requests.Load(), got)
+		}
+	})
+	t.Run("no rule asks, as it always did", func(t *testing.T) {
+		b, server, stop := start(t, "")
+		b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+		b.waitFor("the call's request", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
+		req := requestsOn(b.entries())[1]
+		if req.ReasonCode != event.ReasonMCPTool {
+			t.Fatalf("%+v", req)
+		}
+		b.decide(req.ApprovalID, event.AllowOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if server.calls.Load() != 1 {
+			t.Fatalf("%d calls", server.calls.Load())
+		}
+	})
+}
+
+// A call stopped at its question never ran, and the log can't leave that in doubt.
+func TestInterruptingAQuestionLeavesACallThatNeverRan(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * ask")
+	stop := b.start(s)
+	b.say("go")
+	b.waitForRequest()
+	b.command(NoticeInterrupt, "")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := finalCall(t, b.entries(), "c1"); got.Status != event.ToolCancelled || b.ran() {
+		t.Fatalf("ran = %v, %+v", b.ran(), got)
+	}
+}

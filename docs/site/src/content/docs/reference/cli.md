@@ -75,6 +75,7 @@ which of the two is stopping it.
 | `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
 | `sessions` | List and prune recorded sessions. Not yet implemented. |
 | `mcp` | Sign in to HTTP MCP servers: `login`, `token`, `list`, `logout`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
+| `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `completions` | Generate shell completions. Not yet implemented. |
 | `version`, `help` | Same as `--version` and `--help`. |
 

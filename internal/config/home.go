@@ -44,6 +44,15 @@ func GlobalConfigPath(home string) string {
 // directories. See internal-docs/08-configuration.md §Precedence.
 const ProjectConfigName = ".omni.conf"
 
+// OrgPolicyPath is where an organization's policy lives on a machine. It sits where
+// only root can write, so its owner can't take it back (C6-03 fills it).
+const OrgPolicyPath = "/etc/omni/policy"
+
+// UserPolicyPath returns the path to the owner's policy file.
+func UserPolicyPath(home string) string {
+	return filepath.Join(home, "policy")
+}
+
 // ProjectConfigPath returns the path to the project-local config in dir
 // (normally the current working directory).
 func ProjectConfigPath(dir string) string {

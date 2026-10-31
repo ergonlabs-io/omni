@@ -691,6 +691,11 @@ func (f fakeTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 func (b *bench) startWith(s *Session, extra ...tools.Tool) (stop func() error) {
 	b.t.Helper()
 	s.extra = extra
+	var rules strings.Builder
+	for _, tool := range extra {
+		fmt.Fprintf(&rules, "tool %s * allow\n", tool.Name())
+	}
+	s.cfg.Policy = policyOf(b.t, rules.String())
 	return b.start(s)
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -43,6 +44,9 @@ type Native struct {
 	// MCPAuth is the sign-ins people have made for HTTP MCP servers. Sessions use
 	// them through a transport, and never hold one.
 	MCPAuth mcp.Auth
+	// Policy makes the rules a session runs under. It is asked by every run, so an
+	// edited file applies from a session's next one. Nil means omni's defaults.
+	Policy func(context.Context, api.NativeSession) (policy.Engine, error)
 }
 
 // SessionSettings is what config gives one session.
@@ -90,7 +94,7 @@ func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provi
 }
 
 // config is what one session runs with.
-func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandbox, requests loop.RequestStore, outputDir string) loop.Config {
+func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandbox, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
 	account, limit := p.Family(), 0
 	if n.Account != nil {
 		account, limit = n.Account(p.Family())
@@ -115,6 +119,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		OutputDir:       outputDir,
 		Sandbox:         sb,
 		Gate:            loop.Gate{Log: s.Log},
+		Policy:          engine,
 		Nest:            s.Nest,
 		Mail:            s.Mail,
 		Deltas:          s.Delta,
@@ -139,7 +144,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, sb, nil, ""))
+	session, err := loop.New(n.config(s, p, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -158,7 +163,7 @@ func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, sb, nil, ""))
+	session, err := loop.New(n.config(s, p, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -177,6 +182,14 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
+	// Rules that can't be read can't be followed, and leaving them out could allow
+	// what they stop, so no run starts until they're mended.
+	var engine policy.Engine
+	if n.Policy != nil {
+		if engine, err = n.Policy(ctx, s); err != nil {
+			return refuse(ctx, s, loop.NoticeCannotRun, err)
+		}
+	}
 	sb, err := n.confine(s)
 	if err != nil {
 		return refuse(ctx, s, noticeSandbox, err)
@@ -184,7 +197,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
-	session, err := loop.New(n.config(s, p, sb, requests, filepath.Join(sb.Scratch(), "output")))
+	session, err := loop.New(n.config(s, p, sb, engine, requests, filepath.Join(sb.Scratch(), "output")))
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}

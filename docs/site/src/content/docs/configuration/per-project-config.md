@@ -29,13 +29,14 @@ CLI flags.
 
 ## The allowlist
 
-A project file may set exactly three things:
+A project file may set exactly four things:
 
 | Key | Effect |
 |---|---|
 | `mode` | `off` or `record` for work in this repo. |
 | `route` | Routing rules — but only ones that rename a model. |
 | `read_only` | Paths in this repo that sessions may read but not write. |
+| `policy` | [Permission rules](../permissions/) that can only narrow what you allow. |
 
 `read_only` can only take access away. Each entry is a path relative to the
 folder holding the file, and an entry that leads out of that folder, through
@@ -51,7 +52,7 @@ name, with the file and line that set it:
 
 ```
 omni: binary: "binary" is not permitted in project config
-  (./.omni.conf may only set mode, route and read_only) — ignored
+  (./.omni.conf may only set mode, route, read_only and policy) — ignored
   (./.omni.conf:4)
 ```
 

@@ -10,8 +10,8 @@ import (
 // repo-local config layer. This is the SECURITY-CRITICAL boundary in this
 // package: a repo you `cd` into and did not write is untrusted input, and
 // must not be able to change omni's binary, upstream, redaction, recording,
-// traffic scope, or proxy bind address. Only mode, route and read_only are
-// honored; every other key found in the file is dropped and reported as a
+// traffic scope, or proxy bind address. Only mode, route, read_only and policy
+// are honored; every other key found in the file is dropped and reported as a
 // LevelWarning Issue (not an error — a stray key here is a mistake, not a
 // reason to fail the launch).
 //
@@ -43,7 +43,7 @@ func loadProjectConfig(path string) (rawAgent, *fileLoad, error) {
 			fl.issues = append(fl.issues, Issue{
 				Path: p,
 				Message: fmt.Sprintf(
-					"%q is not permitted in project config (./.omni.conf may only set mode, route and read_only) — ignored",
+					"%q is not permitted in project config (./.omni.conf may only set mode, route, read_only and policy) — ignored",
 					p,
 				),
 				Source: fl.src(p),
@@ -76,9 +76,10 @@ func assignProjectLeaf(dst *rawAgent, path string, v interface{}, source string)
 	case "route":
 		return assignProjectRoutes(dst, path, v, source)
 
-	case "read_only":
-		// Nothing to merge: LoadProjectReadOnly reads it for the session that
-		// needs it. This only reports a bad value to `omni config check`.
+	case "read_only", "policy":
+		// Nothing to merge: LoadProjectReadOnly and LoadProjectPolicy read these for
+		// the session that needs them. This only reports a bad value to `omni config
+		// check`.
 		if _, ok := stringList(v); !ok {
 			iss := typeIssue(path, "array of strings", v, source)
 			return &iss
@@ -91,7 +92,7 @@ func assignProjectLeaf(dst *rawAgent, path string, v interface{}, source string)
 	}
 }
 
-// maxProjectFile bounds what LoadProjectReadOnly will read. The file is the
+// maxProjectFile bounds what a project list loader will read. The file is the
 // repo's to choose, and the reader is a daemon that everything else waits on.
 const maxProjectFile = 1 << 20
 
@@ -105,6 +106,19 @@ const maxProjectFile = 1 << 20
 // for. Only this one key is ever looked at, so the rest of the file, whatever
 // it holds, has no effect.
 func LoadProjectReadOnly(dir string) ([]string, error) {
+	return loadProjectList(dir, "read_only")
+}
+
+// LoadProjectPolicy returns the policy rules of the .omni.conf in dir, as written,
+// or nil if there are none. They can only narrow what other layers allow, which the
+// policy package guarantees, and failing to read them is an error for the reason it
+// is above.
+func LoadProjectPolicy(dir string) ([]string, error) {
+	return loadProjectList(dir, "policy")
+}
+
+// loadProjectList reads one list out of the .omni.conf in dir.
+func loadProjectList(dir, key string) ([]string, error) {
 	path := ProjectConfigPath(dir)
 	fi, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -132,13 +146,13 @@ func LoadProjectReadOnly(dir string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	v, present := generic["read_only"]
+	v, present := generic[key]
 	if !present {
 		return nil, nil
 	}
 	list, ok := stringList(v)
 	if !ok {
-		return nil, fmt.Errorf("%s: read_only must be an array of strings", path)
+		return nil, fmt.Errorf("%s: %s must be an array of strings", path, key)
 	}
 	return list, nil
 }
