@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
+.PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
 
 all: check build
 
@@ -70,14 +70,41 @@ test-sandbox:
 # The same on Linux with real bubblewrap, from any machine with Docker. The
 # container is thrown away, runs as an ordinary user, and gets a read-only copy
 # of the source and the module cache, no network and no credentials. bwrap needs
-# the three --security-opt flags to make its namespaces inside a container.
+# the three --security-opt flags to make its namespaces inside a container. --init
+# puts a real PID 1 under the tests, as a machine has: without one nothing reaps
+# what a killed command leaves behind, and a zombie looks like a survivor.
+LINUX_RUN = docker build -q -t omni-sandbox-test - < internal/tools/sandbox/testdata/linux.Dockerfile && \
+	docker run --rm --init --network none --cap-drop ALL \
+	--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+	-v "$$PWD":/src:ro -v "$$(go env GOMODCACHE)":/go/pkg/mod:ro -w /src \
+	-e GOFLAGS=-buildvcs=false -e GOPROXY=off -e GOTOOLCHAIN=local \
+	omni-sandbox-test
+
 test-sandbox-linux:
-	docker build -q -t omni-sandbox-test - < internal/tools/sandbox/testdata/linux.Dockerfile
-	docker run --rm --network none --cap-drop ALL \
-		--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
-		-v "$$PWD":/src:ro -v "$$(go env GOMODCACHE)":/go/pkg/mod:ro -w /src \
-		-e GOFLAGS=-buildvcs=false -e GOPROXY=off -e GOTOOLCHAIN=local \
-		omni-sandbox-test make test-sandbox
+	$(LINUX_RUN) make test-sandbox
+
+# The whole suite in that container, and the escape tests with no skips allowed.
+# It needs Docker and minutes, so it's a gate of its own rather than part of
+# `check`. test-linux-quick is the packages that most often differ on Linux.
+test-linux:
+	$(LINUX_RUN) make test-linux-pkgs test-sandbox
+
+test-linux-quick:
+	$(LINUX_RUN) make test-linux-pkgs LINUX_PKGS="./internal/daemon ./internal/daemon/api ./internal/loop ./internal/launcher"
+
+# What those run in the container. Outside the sandbox package a test skips when
+# there's no sandbox, and the variable that stops that can't go across packages
+# (see test-sandbox), so this looks for those skips in the log instead. Other
+# skips are fine: they're about things like case-insensitive disks.
+LINUX_PKGS ?= ./...
+test-linux-pkgs:
+	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	go test -v -count=1 -p 4 $$(go list $(LINUX_PKGS) | grep -v '/internal/tools/sandbox$$') >"$$log" 2>&1; code=$$?; \
+	grep -vE '^ *(=== [A-Z]+|--- (PASS|SKIP): |PASS$$)' "$$log"; \
+	ran=$$(grep -cE '^ *--- (PASS|FAIL): ' "$$log"); \
+	unsandboxed=$$(grep -cE 'sandbox unavailable|no sandbox here' "$$log"); \
+	echo "linux tests: $$ran ran, $$unsandboxed without a sandbox"; \
+	[ "$$code" = 0 ] && [ "$$ran" -gt 0 ] && [ "$$unsandboxed" = 0 ]
 
 # Doc 09 §3: `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
 # omni must never print a banner. Guard it in the build, not just in review.

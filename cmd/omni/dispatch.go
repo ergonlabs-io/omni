@@ -28,13 +28,6 @@ func runAgent(inv *Invocation) int {
 		return exitUsage
 	}
 
-	if _, err := p.Resolve(); err != nil {
-		errorf("%v\n", err)
-		fmt.Fprintf(os.Stderr, "  install %s, or set `binary` under [agents.%s] in ~/.omni/omni.conf\n",
-			p.Binary, p.Name)
-		return exitUnavailable
-	}
-
 	// --all-traffic must fail loudly where Tier 2 is unsupported rather than
 	// silently leaving traffic unintercepted (internal-docs/03).
 	if inv.Has("--all-traffic") && !p.SupportsTier2() {
@@ -53,8 +46,6 @@ func runAgent(inv *Invocation) int {
 				"  %s traffic passes through unchanged.\n", p.Name)
 		return exitUsage
 	}
-
-	binPath, _ := p.Resolve()
 
 	eff, err := config.Load(p.Name)
 	if err != nil {
@@ -108,8 +99,14 @@ func runAgent(inv *Invocation) int {
 		errorf("%v", err)
 		return exitUsage
 	}
-	if eff.Binary.V != "" {
-		binPath = eff.Binary.V
+	binPath := eff.Binary.V
+	if binPath == "" {
+		if binPath, err = p.Resolve(); err != nil {
+			errorf("%v\n", err)
+			fmt.Fprintf(os.Stderr, "  install %s, or set `binary` under [agents.%s] in ~/.omni/omni.conf\n",
+				p.Binary, p.Name)
+			return exitUnavailable
+		}
 	}
 
 	// Before the checks, so they judge the upstream this launch will use.

@@ -322,6 +322,13 @@ func TestWrappedSessionKeepsWhatItWasGiven(t *testing.T) {
 	}
 }
 
+// A configured binary is enough: the agent's usual name needn't be on PATH too.
+func TestWrappedSessionWithItsBinaryOnlyInTheConfig(t *testing.T) {
+	r := startWrapped(t, socketHome(t), t.TempDir(), []string{"PATH=/usr/bin:/bin"})
+	onlySession(t, r.home)
+	r.finish()
+}
+
 func TestWrappedSessionWithNoDaemonWarnsOnce(t *testing.T) {
 	// Too deep for a socket, so no daemon can run here and no writer can listen.
 	home := filepath.Join(serveHome(t), strings.Repeat("deep", 30))

@@ -1,4 +1,4 @@
-# What `make test-sandbox-linux` runs in. Tools only: the source comes in as a
+# What `make test-sandbox-linux` and `make test-linux` run in. Tools only: the source comes in as a
 # read-only mount when the container starts, and it has no network and no
 # credentials of any kind.
 FROM golang:1.26
