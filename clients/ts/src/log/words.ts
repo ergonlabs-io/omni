@@ -18,9 +18,11 @@ export function stateOf(s: Pick<Session, 'state' | 'stuckWriter'>): Glyph {
   return STATES[s.state] ?? { glyph: '·', word: s.state, tone: 'muted' }
 }
 
-export function sessionLabel(s: Pick<Session, 'name' | 'createdAtMs'>, now = Date.now()): string {
-  return s.name || `Session, ${relative(s.createdAtMs, now)}`
+export function sessionLabel(s: Pick<Session, 'title' | 'createdAtMs'>, now = Date.now()): string {
+  return s.title.text || `Session, ${relative(s.createdAtMs, now)}`
 }
+
+export const turnFailed = (s: Pick<Session, 'lastTurn'>): boolean => s.lastTurn?.outcome === 'failed'
 
 export function relative(ms: number, now = Date.now()): string {
   const min = Math.floor((now - ms) / 60000)
@@ -46,6 +48,19 @@ const DECIDED: Record<string, string> = {
   reject_always: 'Always rejected',
 }
 export const decisionLabel = (d: string): string => DECIDED[d] ?? d
+
+// What an approval grants, from subject.escalation: a daemon fact.
+const SCOPES: Record<string, string> = { network: 'Network access', full: 'Full access' }
+export const scopeLabel = (e: string): string => SCOPES[e] ?? e
+
+// Why the daemon ended a request itself, from an automatic decision's reasonCode.
+const ENDED: Record<string, string> = {
+  turn_interrupted: 'the turn was stopped',
+  turn_failed: 'the turn failed',
+  turn_completed: 'the turn ended',
+  session_stopped: 'the session stopped',
+}
+export const endedLabel = (code: string | null | undefined): string => ENDED[code ?? ''] ?? 'the turn ended'
 
 // deciderName reads ApprovalDecision.by, which is len:name:id for a client with an
 // ID (G9). The format is the daemon's, so it falls back to the raw value.

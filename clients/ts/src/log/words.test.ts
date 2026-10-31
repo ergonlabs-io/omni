@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deciderName, enforcementLabel, optionLabel, sessionLabel, stateOf } from './words.js'
+import { deciderName, endedLabel, enforcementLabel, optionLabel, scopeLabel, sessionLabel, stateOf } from './words.js'
 
 describe('words', () => {
   it('reads the daemon identity format', () => {
@@ -11,13 +11,16 @@ describe('words', () => {
   })
 
   it('never shows a blank session name', () => {
-    expect(sessionLabel({ name: '', createdAtMs: 0 }, 2 * 3600 * 1000)).toBe('Session, 2h ago')
-    expect(sessionLabel({ name: 'orders', createdAtMs: 0 })).toBe('orders')
+    const title = (text: string, source: string) => ({ title: { text, source }, createdAtMs: 0 })
+    expect(sessionLabel(title('', 'none'), 2 * 3600 * 1000)).toBe('Session, 2h ago')
+    expect(sessionLabel(title('orders', 'name'))).toBe('orders')
   })
 
   it('falls back to the raw value for what it does not know', () => {
     expect(optionLabel('vendor:defer')).toBe('vendor:defer')
     expect(enforcementLabel('vendor:vm')).toBe('vendor:vm')
+    expect(scopeLabel('vendor:vm')).toBe('vendor:vm')
+    expect(endedLabel('vendor:why')).toBe('the turn ended')
     expect(stateOf({ state: 'vendor:paused' }).word).toBe('vendor:paused')
   })
 
