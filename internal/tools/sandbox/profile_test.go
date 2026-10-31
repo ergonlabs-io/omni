@@ -130,7 +130,7 @@ func TestSeatbeltUsesAnAbsolutePath(t *testing.T) {
 }
 
 func TestBubblewrapBaseProfile(t *testing.T) {
-	args, _ := bubblewrapArgs(testPlan(), "/work", func(lockedName) bool { return false })
+	args, _, _ := bubblewrapArgs(testPlan(), "/work", holdNothing)
 	joined := " " + strings.Join(args, " ") + " "
 	for _, want := range []string{"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent", "--cap-drop ALL", "--chdir /work"} {
 		if !strings.Contains(joined, " "+want+" ") {
@@ -149,7 +149,7 @@ func TestBubblewrapBaseProfile(t *testing.T) {
 func TestBubblewrapNetworkFlag(t *testing.T) {
 	p := testPlan()
 	p.network = true
-	args, _ := bubblewrapArgs(p, "/work", func(lockedName) bool { return false })
+	args, _, _ := bubblewrapArgs(p, "/work", holdNothing)
 	if slices.Contains(args, "--unshare-net") {
 		t.Error("network granted but unshared")
 	}
@@ -168,7 +168,10 @@ func TestBubblewrapOrderIsThePolicy(t *testing.T) {
 		hidden:  []string{ssh, file, filepath.Join(root, "unrelated")},
 		locked:  []string{hook},
 	}
-	args, held := bubblewrapArgs(p, work, func(lockedName) bool { return true })
+	args, held, err := bubblewrapArgs(p, work, func(lockedName) (bool, error) { return true, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(held) != 0 {
 		t.Errorf("held %v", held)
 	}
@@ -200,8 +203,10 @@ func TestMissingLocksGetAPlaceholder(t *testing.T) {
 	dir := lockedName{filepath.Join(root, ".codex"), true}
 	file := lockedName{filepath.Join(root, ".mcp.json"), false}
 	for _, l := range []lockedName{dir, file} {
-		if !s.placeholder(l) || !s.placeholder(l) {
-			t.Fatalf("no placeholder for %s", l.name)
+		for range 2 {
+			if ok, err := s.placeholder(l); !ok || err != nil {
+				t.Fatalf("no placeholder for %s: %v", l.name, err)
+			}
 		}
 		s.release(l.name)
 		if !exists(l.name) {
@@ -212,8 +217,8 @@ func TestMissingLocksGetAPlaceholder(t *testing.T) {
 	}
 	// Someone else's file, or one with something in it, isn't ours to remove.
 	write(t, file.name, "{}")
-	if s.placeholder(file) {
-		t.Error("took over a real file")
+	if ok, err := s.placeholder(file); ok || err == nil {
+		t.Errorf("took over a real file: %v, %v", ok, err)
 	}
 	s2 := &Sandbox{placeholders: map[string]int{file.name: 1}}
 	s2.release(file.name)
@@ -228,7 +233,7 @@ func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
 	p := &plan{folders: []access{{root, true}}, scratch: root}
 	p.lockFolder(root)
 	var asked []string
-	bubblewrapArgs(p, root, func(l lockedName) bool { asked = append(asked, l.name); return false })
+	bubblewrapArgs(p, root, func(l lockedName) (bool, error) { asked = append(asked, l.name); return false, nil })
 	if slices.Contains(asked, filepath.Join(git, "commondir")) || slices.Contains(asked, filepath.Join(git, "config.worktree")) {
 		t.Errorf("git would read an empty file: %v", asked)
 	}

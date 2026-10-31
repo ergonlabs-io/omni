@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -204,14 +206,60 @@ func (s *Sandbox) CheckWrite(path string) error {
 	return p.checkWrite(path)
 }
 
-// placeholder holds a place for a lock on a path that doesn't exist, and
-// returns false if there is nothing to hold it with.
-func (s *Sandbox) placeholder(l lockedName) bool {
+// holdFunc puts something at a path that doesn't exist, so that a lock or mask
+// has something to mount over. It returns false with no error if there's no need
+// to. An error means the lock or mask can't be applied, so the command must stop.
+type holdFunc func(lockedName) (bool, error)
+
+// placeholder is the holdFunc for real commands.
+func (s *Sandbox) placeholder(l lockedName) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.hold(l); err != nil {
+		if outOfReach(l.name, err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// outOfReach says a path couldn't be made because nothing running as this user
+// could make it: the filesystem is read-only, or the directory is someone
+// else's. A directory of the user's own doesn't count, however shut, or a
+// command could shut it, have the lock skipped, and open it again.
+func outOfReach(path string, err error) bool {
+	if errors.Is(err, syscall.EROFS) {
+		return true
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return false
+	}
+	dir := filepath.Dir(path)
+	for !exists(dir) {
+		dir = filepath.Dir(dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	uid, known := ownerOf(info)
+	return known && int(uid) != os.Getuid()
+}
+
+// hold makes a placeholder, and the directories missing on the way to it, each
+// of which it counts as one more placeholder.
+func (s *Sandbox) hold(l lockedName) error {
 	if s.placeholders[l.name] > 0 {
 		s.placeholders[l.name]++
-		return true
+		return nil
+	}
+	parent := filepath.Dir(l.name)
+	madeParent := s.placeholders[parent] > 0 || !exists(parent)
+	if madeParent {
+		if err := s.hold(lockedName{parent, true}); err != nil {
+			return err
+		}
 	}
 	var err error
 	if l.dir {
@@ -223,17 +271,25 @@ func (s *Sandbox) placeholder(l lockedName) bool {
 		}
 	}
 	if err != nil {
-		return false
+		if madeParent {
+			s.drop(parent)
+		}
+		return err
 	}
 	s.placeholders[l.name] = 1
-	return true
+	return nil
 }
 
-// release gives a place back. The last user removes it, and Remove leaves a
-// directory that has come to hold something.
+// release gives a place back.
 func (s *Sandbox) release(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.drop(path)
+}
+
+// drop loses one user of a place. The last user removes it, and Remove leaves a
+// directory that has come to hold something.
+func (s *Sandbox) drop(path string) {
 	s.placeholders[path]--
 	if s.placeholders[path] > 0 {
 		return
@@ -241,5 +297,8 @@ func (s *Sandbox) release(path string) {
 	delete(s.placeholders, path)
 	if info, err := os.Lstat(path); err == nil && (info.IsDir() || info.Size() == 0) {
 		os.Remove(path)
+	}
+	if parent := filepath.Dir(path); s.placeholders[parent] > 0 {
+		s.drop(parent)
 	}
 }

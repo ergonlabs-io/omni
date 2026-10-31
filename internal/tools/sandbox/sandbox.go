@@ -8,6 +8,8 @@
 // mount over, so an empty placeholder sits there for as long as a command runs,
 // and for good if the daemon dies meanwhile; git's commondir and config.worktree
 // can't take one, since git would read it, so they are locked only if present.
+// If a placeholder can't be made a command doesn't run, unless nothing running
+// as the user could make that path either.
 // Repositories are looked for three levels down. A nested repository created
 // during a command is protected from the next command on.
 package sandbox
@@ -35,7 +37,11 @@ import (
 const envMarker = "OMNI_SANDBOX"
 
 const (
-	probeMarker  = "omni-sandbox-ok"
+	probeMarker = "omni-sandbox-ok"
+	probeBait   = "omni-sandbox-unconfined"
+	// probeScript tries to read a file the floor hides, then says it ran. The
+	// read is a builtin, so a missing program can't pass for a refusal.
+	probeScript  = `read -r line <"$1"; echo "$line"; echo ` + probeMarker
 	probeTimeout = 10 * time.Second
 )
 
@@ -70,6 +76,7 @@ type Sandbox struct {
 	backend   backend
 	policy    func() (Policy, error)
 	home      string
+	omniHome  string
 	hidden    []string
 	locked    []string
 	scratch   string
@@ -92,9 +99,10 @@ type backend interface {
 	systemRoots() []string
 }
 
-// New sets up a sandbox and proves it can run a command, so that a machine that
-// can't confine anything finds out now. It returns ErrUnavailable, with what to
-// do about it, rather than something weaker.
+// New sets up a sandbox and proves it can run a command and keep it from what
+// the floor hides, so that a machine that can't confine anything finds out now.
+// It returns ErrUnavailable, with what to do about it, rather than something
+// weaker.
 func New(opts Options) (*Sandbox, error) {
 	if opts.Policy == nil {
 		return nil, errors.New("sandbox: no policy")
@@ -154,6 +162,7 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		backend:      b,
 		policy:       opts.Policy,
 		home:         home,
+		omniHome:     omniHome,
 		hidden:       hidden,
 		locked:       locked,
 		scratch:      scratch,
@@ -227,11 +236,35 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	}, nil
 }
 
+// bait leaves a file for the probe to go after. omni's home is on the floor, so
+// no policy opens it, and a probe never comes near the user's real secrets.
+func (s *Sandbox) bait() (string, error) {
+	if err := os.MkdirAll(s.omniHome, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(s.omniHome, "sandbox-probe-")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := f.WriteString(probeBait + "\n"); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
 // probe runs a command the way a real one would run and looks for its output,
-// because a broken sandbox can exit 0 without having run anything.
+// because a broken sandbox can exit 0 without having run anything, and a wrapper
+// can run a command without confining it.
 func (s *Sandbox) probe() error {
+	bait, err := s.bait()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer os.Remove(bait)
 	cmd, err := s.Confine(tools.Command{
-		Argv: []string{"/bin/sh", "-c", "echo " + probeMarker},
+		Argv: []string{"/bin/sh", "-c", probeScript, "sh", bait},
 		Env:  os.Environ(),
 		Dir:  s.scratch,
 	})
@@ -252,6 +285,9 @@ func (s *Sandbox) probe() error {
 	err = c.Run()
 	for _, f := range cmd.ExtraFiles {
 		f.Close()
+	}
+	if bytes.Contains(out.Bytes(), []byte(probeBait)) {
+		return fmt.Errorf("%w: a test command read a file it must not reach, so %s confines nothing", ErrUnavailable, cmd.Argv[0])
 	}
 	if err == nil && bytes.Contains(out.Bytes(), []byte(probeMarker)) {
 		return nil

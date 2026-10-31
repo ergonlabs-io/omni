@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
+
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
 //go:embed profiles/bubblewrap.args
@@ -18,17 +21,53 @@ var bubblewrapBase string
 // seccompFD is where the filter lands: the first of Command.ExtraFiles.
 const seccompFD = 3
 
+// bwrapPaths is where bubblewrap can be installed, and bwrapRoots where those
+// may lead once links are followed. The wrapper runs outside the sandbox, so
+// PATH isn't asked: a copy in a folder a command can write would undo it.
+var (
+	bwrapPaths = []string{"/usr/bin/bwrap", "/bin/bwrap", "/run/current-system/sw/bin/bwrap"}
+	bwrapRoots = []string{"/usr", "/bin", "/nix/store"}
+)
+
 type bubblewrap struct {
 	path string
 	arch string
 }
 
 func newBubblewrap() (backend, error) {
-	path, err := exec.LookPath("bwrap")
+	path, err := findBwrap(bwrapPaths, bwrapRoots, 0)
 	if err != nil {
-		return nil, fmt.Errorf("%w: bubblewrap is not installed.\n%s", ErrUnavailable, remedy("linux"))
+		return nil, fmt.Errorf("%w: %v.\n%s", ErrUnavailable, err, remedy("linux"))
 	}
 	return bubblewrap{path: path, arch: runtime.GOARCH}, nil
+}
+
+// findBwrap returns the first of paths that exists, fully resolved, so that
+// swapping a link later changes nothing. The first one found decides: one that
+// fails a check is a reason to stop, not to look further.
+func findBwrap(paths, roots []string, owner uint32) (string, error) {
+	for _, path := range paths {
+		if !exists(path) {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", fmt.Errorf("can't resolve %s: %w", path, err)
+		}
+		if !withinAny(roots, real) {
+			return "", fmt.Errorf("%s leads to %s, outside the system's own directories", path, real)
+		}
+		info, err := os.Stat(real)
+		if err != nil {
+			return "", fmt.Errorf("can't check %s: %w", real, err)
+		}
+		uid, known := ownerOf(info)
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !known || uid != owner {
+			return "", fmt.Errorf("%s could be replaced: it has to be a file only root can write", real)
+		}
+		return real, nil
+	}
+	return "", fmt.Errorf("bubblewrap is not installed at %s", strings.Join(paths, ", "))
 }
 
 func (bubblewrap) systemRoots() []string {
@@ -36,11 +75,15 @@ func (bubblewrap) systemRoots() []string {
 }
 
 func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error) {
-	args, held := bubblewrapArgs(p, dir, s.placeholder)
+	args, held, err := bubblewrapArgs(p, dir, s.placeholder)
 	p.cleanup = func() {
 		for _, path := range held {
 			s.release(path)
 		}
+	}
+	if err != nil {
+		p.cleanup()
+		return nil, nil, err
 	}
 	filter, err := seccompFile(b.arch, p.network)
 	if err != nil {
@@ -68,8 +111,9 @@ type mount struct {
 // planMounts lists the mounts over the session's folders, deepest last, since
 // a mount covers what is under it. A directory that holds a mount can still be
 // renamed, which would carry a lock away from its path, while a mountpoint
-// itself can't be. So each anchor gets a bind of its own.
-func planMounts(p *plan, rw []string, hold func(lockedName) bool) (mounts []mount, held []string) {
+// itself can't be. So each anchor gets a bind of its own. It returns the paths
+// held so far even with an error, for the caller to give back.
+func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []string, err error) {
 	for _, f := range p.folders {
 		switch {
 		case f.path == "/" || !exists(f.path):
@@ -101,7 +145,14 @@ func planMounts(p *plan, rw []string, hold func(lockedName) bool) (mounts []moun
 		if !exists(path) {
 			dir, known := kinds[path]
 			// git would read an empty commondir, so those aren't invented.
-			if !known || (strings.Contains(path, "/.git/") && !dir) || !hold(lockedName{path, dir}) {
+			if !known || (strings.Contains(path, "/.git/") && !dir) {
+				continue
+			}
+			ok, err := hold(lockedName{path, dir})
+			if err != nil {
+				return nil, held, fmt.Errorf("sandbox: can't lock %s, so the command didn't run: %w", path, err)
+			}
+			if !ok {
 				continue
 			}
 			held = append(held, path)
@@ -118,14 +169,14 @@ func planMounts(p *plan, rw []string, hold func(lockedName) bool) (mounts []moun
 			kept = append(kept, m)
 		}
 	}
-	return kept, held
+	return kept, held, nil
 }
 
 // bubblewrapArgs builds the arguments. Order is the policy: a later mount covers
 // an earlier one, so the deepest folder comes last and the floor after that.
 // hold is asked to put something at a locked path that doesn't exist; the paths
-// it held are returned.
-func bubblewrapArgs(p *plan, dir string, hold func(lockedName) bool) ([]string, []string) {
+// it held are returned, even with an error, for the caller to give back.
+func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, error) {
 	var base []string
 	for _, line := range strings.Split(bubblewrapBase, "\n") {
 		if line != "" && !strings.HasPrefix(line, "#") {
@@ -159,7 +210,10 @@ func bubblewrapArgs(p *plan, dir string, hold func(lockedName) bool) ([]string, 
 			rw = append(rw, f.path)
 		}
 	}
-	mounts, held := planMounts(p, rw, hold)
+	mounts, held, err := planMounts(p, rw, hold)
+	if err != nil {
+		return nil, held, err
+	}
 	for _, m := range mounts {
 		args = append(args, m.flag, m.path, m.path)
 	}
@@ -169,19 +223,32 @@ func bubblewrapArgs(p *plan, dir string, hold func(lockedName) bool) ([]string, 
 		}
 		info, err := os.Lstat(path)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-			if !withinAny(rw, path) || !hold(lockedName{path, true}) {
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			if !withinAny(rw, path) {
+				continue
+			}
+			ok, err := hold(lockedName{path, true})
+			if err != nil {
+				return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
+			}
+			if !ok {
 				continue
 			}
 			held = append(held, path)
 			args = append(args, "--tmpfs", path, "--remount-ro", path)
 		case err != nil:
-			continue
+			return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
 		case info.IsDir():
 			args = append(args, "--tmpfs", path, "--remount-ro", path)
-		case info.Mode().IsRegular():
+		case info.Mode()&os.ModeSymlink != 0:
+			// A mount would land on the link's target, not the link. That target
+			// is hidden in its own right, as long as it's the one the floor saw.
+			if real, err := project.Canonical(path); err != nil || !p.isHidden(real) {
+				return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: it is a link to somewhere else", path)
+			}
+		default:
 			args = append(args, "--ro-bind", "/dev/null", path)
 		}
 	}
-	return append(args, "--chdir", dir), held
+	return append(args, "--chdir", dir), held, nil
 }
