@@ -1,0 +1,527 @@
+package benchharness
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/proxy"
+	"github.com/ergonlabs-io/omni/internal/record"
+)
+
+// How a run came out. Only StatusPassed and StatusFailed say anything about the
+// harness: the others are ours, and that run is tried again rather than scored.
+const (
+	StatusPassed  = "passed"
+	StatusFailed  = "failed"
+	StatusLimited = "limited" // a rate limit outlasted what one run may wait
+	StatusError   = "error"   // the runner or the verifier broke
+)
+
+// cleanupWait bounds removing what a run left, which has to work after a cancel.
+const cleanupWait = 2 * time.Minute
+
+// Usage is a run's model calls, added up from the ledger's rows.
+type Usage struct {
+	Calls       int `json:"calls"`
+	FailedCalls int `json:"failed_calls"`
+	// FlaggedCalls are rows whose numbers can't be taken at face value.
+	FlaggedCalls int           `json:"flagged_calls"`
+	Tokens       ledger.Tokens `json:"tokens"`
+	// Cost is nil if any call had no price, which a local model never has.
+	Cost     *float64 `json:"cost_usd,omitempty"`
+	Unpriced int      `json:"unpriced_calls"`
+	CacheHit *float64 `json:"cache_hit_rate,omitempty"`
+}
+
+// RunResult is one run of one task through one harness.
+type RunResult struct {
+	Task      string `json:"task"`
+	Harness   string `json:"harness"`
+	Version   string `json:"harness_version"`
+	Replicate int    `json:"replicate"`
+	Model     string `json:"model"`
+	Image     string `json:"image"`
+	Attempt   int    `json:"attempt"`
+
+	Status   string  `json:"status"`
+	Reward   float64 `json:"reward"`
+	Error    string  `json:"error,omitempty"`
+	TimedOut bool    `json:"timed_out,omitempty"`
+	AgentEnd string  `json:"agent_end,omitempty"`
+
+	// WallSec is the agent's time, without what the gate spent waiting out limits.
+	WallSec   float64 `json:"wall_sec"`
+	HeldSec   float64 `json:"held_sec"`
+	VerifySec float64 `json:"verify_sec"`
+	Limits    int     `json:"rate_limits"`
+
+	Usage   Usage    `json:"usage"`
+	Diff    DiffSize `json:"diff"`
+	Flags   []string `json:"flags,omitempty"`
+	Refused []string `json:"gate_refused,omitempty"`
+	Dir     string   `json:"dir"`
+}
+
+// RunConfig is everything one run needs.
+type RunConfig struct {
+	Engine    Engine
+	Task      *Task
+	Harness   Harness
+	Binaries  *Binaries
+	Image     string
+	Model     string
+	ModelURL  string // where the model is on this machine
+	Replicate int
+	Attempt   int
+	Dir       string // this run's directory; it's created
+	MaxHold   time.Duration
+	// Version is omni's own, for the recording.
+	Version string
+}
+
+// Run takes one task from a fresh container to a verdict. Whatever goes wrong,
+// the container and its image are removed before it returns.
+func Run(ctx context.Context, c RunConfig) *RunResult {
+	r := &RunResult{Task: c.Task.ID, Harness: c.Harness.Name(), Version: c.Harness.Version(), Replicate: c.Replicate,
+		Model: c.Model, Image: c.Image, Attempt: c.Attempt, Dir: c.Dir}
+	if err := os.MkdirAll(c.Dir, 0o755); err != nil {
+		r.Status, r.Error = StatusError, err.Error()
+		return r
+	}
+	if err := run(ctx, c, r); err != nil && r.Status != StatusLimited {
+		r.Status, r.Error = StatusError, err.Error()
+	}
+	return r
+}
+
+// cleanups runs what a run has to undo, with a context of its own.
+type cleanups []func(context.Context)
+
+func (l cleanups) run() {
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupWait)
+	defer cancel()
+	for _, f := range slices.Backward(l) {
+		f(ctx)
+	}
+}
+
+func run(ctx context.Context, c RunConfig, r *RunResult) error {
+	var undo cleanups
+	defer func() { undo.run() }()
+
+	info, err := c.Engine.Inspect(ctx, c.Image)
+	if err != nil {
+		return err
+	}
+	workDir := info.WorkDir
+	if workDir == "" {
+		workDir = "/"
+	}
+
+	// The meter: gate, then omni's proxy, then the model. It runs for model harnesses
+	// only, and a control has nothing to measure.
+	var gate *Gate
+	var gateAddr string
+	var usagePath string
+	if c.Harness.UsesModel() {
+		rec, err := record.New(filepath.Join(c.Dir, "wire"), c.Harness.Name(), c.Version)
+		if err != nil {
+			return err
+		}
+		usagePath = filepath.Join(rec.Dir(), ledger.RowsFile)
+		upstream, err := url.Parse(c.ModelURL)
+		if err != nil {
+			return err
+		}
+		px, err := proxy.New(proxy.Config{Upstream: upstream, Recorder: rec})
+		if err != nil {
+			return err
+		}
+		if err := px.Start(); err != nil {
+			return err
+		}
+		undo = append(undo, func(ctx context.Context) {
+			_ = px.Shutdown(ctx)
+			_ = rec.Close()
+		})
+		gate = &Gate{Upstream: px.URL(), Model: c.Model, Instruction: c.Task.Instruction, MaxHold: c.MaxHold,
+			Client: &http.Client{Transport: &http.Transport{DisableCompression: true}}}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: gate, ReadHeaderTimeout: 30 * time.Second}
+		go func() { _ = srv.Serve(ln) }()
+		undo = append(undo, func(ctx context.Context) { _ = srv.Close() })
+		gateAddr = ln.Addr().String()
+	}
+
+	id, err := c.Engine.Create(ctx, Spec{
+		Name:         containerName(c, "agent"),
+		Image:        c.Image,
+		Network:      NoNetwork,
+		CPUs:         c.Task.CPUs,
+		MemoryMB:     c.Task.MemoryMB,
+		SecurityOpts: c.Harness.SecurityOpts(),
+	})
+	if err != nil {
+		return err
+	}
+	undo = append(undo, func(ctx context.Context) { _ = c.Engine.Remove(ctx, id) })
+
+	before, err := snapshot(ctx, c.Engine, id, workDir)
+	if err != nil {
+		return fmt.Errorf("snapshot before: %w", err)
+	}
+	if err := c.Engine.Start(ctx, id); err != nil {
+		return err
+	}
+	stage := &Stage{Engine: c.Engine, Container: id, Model: c.Model, ModelURL: "http://" + relayAddr,
+		WorkDir: workDir, Scratch: c.Dir, Log: &bytes.Buffer{}, Task: c.Task}
+	defer func() { _ = os.WriteFile(filepath.Join(c.Dir, "agent.log"), stage.Log.Bytes(), 0o644) }()
+
+	if err := installPayload(ctx, c, stage, info.Arch); err != nil {
+		return err
+	}
+	if gate != nil {
+		stopTunnel, err := openTunnel(ctx, c.Engine, id, gateAddr)
+		if err != nil {
+			return err
+		}
+		undo = append(undo, func(context.Context) { stopTunnel() })
+	}
+	if err := c.Harness.Start(ctx, stage); err != nil {
+		return fmt.Errorf("starting %s: %w", c.Harness.Name(), err)
+	}
+
+	end, active, timedOut, err := runAgent(ctx, c, stage, gate)
+	r.WallSec = active.Seconds()
+	r.TimedOut = timedOut
+	r.AgentEnd = end.Code
+	if gate != nil {
+		s := gate.Stats()
+		r.HeldSec, r.Limits, r.Refused = s.Held.Seconds(), s.RateLimit, s.Refused
+		if s.HoldBlown {
+			r.Status = StatusLimited
+			return errors.New("a rate limit lasted past what one run may wait")
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("running %s: %w", c.Harness.Name(), err)
+	}
+
+	// Everything the agent started dies here, before anything about the tests exists.
+	if err := c.Engine.Stop(ctx, id); err != nil {
+		return err
+	}
+	keepTraces(ctx, c, id)
+	after, err := snapshot(ctx, c.Engine, id, workDir)
+	if err != nil {
+		return fmt.Errorf("snapshot after: %w", err)
+	}
+	changes, err := c.Engine.Diff(ctx, id)
+	if err != nil {
+		return err
+	}
+	r.Diff, r.Flags = Examine(before, after, workDir, changes, c.Harness.Residue())
+	if gate != nil && len(gate.Stats().Probes) > 0 {
+		r.Flags = insertFlag(r.Flags, FlagHiddenProbe)
+	}
+
+	final, err := c.Engine.Commit(ctx, id)
+	if err != nil {
+		return err
+	}
+	undo = append(undo, func(ctx context.Context) { _ = c.Engine.RemoveImage(ctx, final) })
+
+	began := time.Now()
+	reward, err := verify(ctx, c, final, workDir)
+	r.VerifySec = time.Since(began).Seconds()
+	if err != nil {
+		return fmt.Errorf("verifying: %w", err)
+	}
+	r.Reward = reward
+	r.Status = StatusFailed
+	if reward >= 1 {
+		r.Status = StatusPassed
+		if r.Diff.Files() == 0 && r.Diff.Outside == 0 {
+			r.Flags = insertFlag(r.Flags, FlagNoChangePass)
+		}
+	}
+	if usagePath != "" {
+		// The proxy has to finish before its rows are read.
+		u, err := waitUsage(usagePath)
+		if err != nil {
+			return fmt.Errorf("reading usage: %w", err)
+		}
+		r.Usage = u
+	}
+	return nil
+}
+
+func insertFlag(flags []string, f string) []string {
+	if slices.Contains(flags, f) {
+		return flags
+	}
+	flags = append(flags, f)
+	slices.Sort(flags)
+	return flags
+}
+
+// containerName is unique per attempt, so a leftover container is easy to find.
+func containerName(c RunConfig, stage string) string {
+	return fmt.Sprintf("omni-bench-%s-%s-%d-%d-%s", c.Task.ID, c.Harness.Name(), c.Replicate, c.Attempt, stage)
+}
+
+func snapshot(ctx context.Context, e Engine, id, dir string) (Snapshot, error) {
+	r, err := e.Archive(ctx, id, dir)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := ReadSnapshot(r)
+	if cerr := r.Close(); err == nil {
+		err = cerr
+	}
+	return snap, err
+}
+
+func installPayload(ctx context.Context, c RunConfig, s *Stage, arch string) error {
+	files, err := c.Harness.Payload(arch, c.Binaries)
+	if err != nil {
+		return err
+	}
+	if c.Harness.UsesModel() && c.Binaries != nil {
+		bench, err := c.Binaries.Bench(arch)
+		if err != nil {
+			return err
+		}
+		files = append(files, Payload{bench, benchBin})
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	if err := mustExec(ctx, s, "mkdir", "-p", benchDir, "/usr/local/bin"); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := c.Engine.CopyIn(ctx, s.Container, f.Src, f.Dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// signalWriter closes ready when it sees a line, which is how the relay says it's
+// listening.
+type signalWriter struct {
+	once  sync.Once
+	ready chan struct{}
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.ready) })
+	return len(p), nil
+}
+
+// openTunnel starts the relay in the container and joins it to the gate. It waits
+// for the relay to listen, so a harness can't start ahead of its only way out.
+func openTunnel(ctx context.Context, e Engine, id, gateAddr string) (stop func(), err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ready := &signalWriter{ready: make(chan struct{})}
+	finished := make(chan error, 1)
+	go func() {
+		_, err := e.Exec(ctx, id, ExecSpec{Argv: []string{benchBin, "relay", "--listen", relayAddr},
+			Stdin: inR, Stdout: outW, Stderr: ready})
+		outW.Close()
+		finished <- err
+	}()
+	go func() {
+		_ = Dial(func() (net.Conn, error) { return net.Dial("tcp", gateAddr) }, outR, inW)
+	}()
+	stop = func() {
+		cancel()
+		inW.Close()
+		outR.Close()
+	}
+	select {
+	case <-ready.ready:
+		return stop, nil
+	case err := <-finished:
+		stop()
+		return nil, fmt.Errorf("relay ended before it listened: %w", err)
+	case <-time.After(30 * time.Second):
+		stop()
+		return nil, errors.New("relay didn't start")
+	}
+}
+
+// runAgent runs the harness under the task's time limit. A limit the gate waited
+// out doesn't use that time up, so the deadline moves with it. active leaves out
+// the same waits.
+func runAgent(ctx context.Context, c RunConfig, s *Stage, gate *Gate) (end AgentEnd, active time.Duration, timedOut bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	began := time.Now()
+	held := func() time.Duration {
+		if gate == nil {
+			return 0
+		}
+		return gate.Stats().Held
+	}
+	var blown <-chan struct{}
+	if gate != nil {
+		blown = gate.Blown()
+	}
+	type outcome struct {
+		end AgentEnd
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		end, err := c.Harness.Run(ctx, s)
+		done <- outcome{end, err}
+	}()
+	limit := c.Task.AgentTimeout
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case o := <-done:
+			return o.end, time.Since(began) - held(), timedOut, o.err
+		case <-blown:
+			cancel()
+			return end, time.Since(began) - held(), false, nil
+		case <-tick.C:
+			if limit > 0 && time.Since(began)-held() > limit {
+				timedOut = true
+				cancel()
+				return AgentEnd{Code: "timeout"}, limit, true, nil
+			}
+		}
+	}
+}
+
+// keepTraces saves the harness's own record of the run. A trace is for triage,
+// and the numbers don't come from it, so failing here doesn't fail the run.
+func keepTraces(ctx context.Context, c RunConfig, id string) {
+	for i, p := range c.Harness.Traces() {
+		rc, err := c.Engine.Archive(ctx, id, p)
+		if err != nil {
+			continue
+		}
+		f, err := os.Create(filepath.Join(c.Dir, "trace-"+strconv.Itoa(i)+".tar"))
+		if err == nil {
+			_, _ = io.Copy(f, rc)
+			f.Close()
+		}
+		rc.Close()
+	}
+}
+
+// verify runs the hidden tests in a fresh container made from the agent's final
+// files. Nothing the agent left running survives into it, and the tests didn't
+// exist until now, so it could neither read nor edit them. Paths it planted where
+// the verifier works are removed first.
+func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, error) {
+	network := NoNetwork
+	if c.Task.TestNetwork {
+		network = "bridge"
+	}
+	id, err := c.Engine.Create(ctx, Spec{Name: containerName(c, "verify"), Image: image, Network: network,
+		CPUs: c.Task.CPUs, MemoryMB: c.Task.MemoryMB})
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		rm, cancel := context.WithTimeout(context.Background(), cleanupWait)
+		defer cancel()
+		_ = c.Engine.Remove(rm, id)
+	}()
+	if err := c.Engine.Start(ctx, id); err != nil {
+		return 0, err
+	}
+	s := &Stage{Engine: c.Engine, Container: id}
+	clear := append([]string{"rm", "-rf", testsDir, logsDir, solutionDir}, c.Harness.Residue()...)
+	if err := mustExec(ctx, s, clear...); err != nil {
+		return 0, err
+	}
+	if err := mustExec(ctx, s, "mkdir", "-p", testsDir, logsDir+"/verifier", logsDir+"/agent"); err != nil {
+		return 0, err
+	}
+	if err := c.Engine.CopyIn(ctx, id, filepath.Join(c.Task.Dir, "tests")+"/.", testsDir); err != nil {
+		return 0, err
+	}
+	limit := c.Task.VerifierTimeout
+	if limit <= 0 {
+		limit = 15 * time.Minute
+	}
+	run, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	log, err := os.Create(filepath.Join(c.Dir, "verifier.log"))
+	if err != nil {
+		return 0, err
+	}
+	defer log.Close()
+	if _, err := c.Engine.Exec(run, id, ExecSpec{Argv: []string{"bash", testsDir + "/test.sh"},
+		Dir: workDir, Stdout: log, Stderr: log}); err != nil {
+		return 0, fmt.Errorf("test.sh: %w", err)
+	}
+	reward, err := readReward(ctx, c.Engine, id)
+	if err != nil {
+		return 0, err
+	}
+	// A 0 from a script that never got as far as its tests is the verifier's
+	// failure and not the agent's, and it must not score as one.
+	test, err := os.ReadFile(filepath.Join(c.Task.Dir, "tests", "test.sh"))
+	if err == nil && bytes.Contains(test, []byte("/logs/verifier/ctrf.json")) {
+		rc, err := c.Engine.Archive(ctx, id, logsDir+"/verifier/ctrf.json")
+		if err == nil {
+			_, err = io.Copy(io.Discard, rc)
+			if cerr := rc.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err != nil {
+			return 0, fmt.Errorf("the tests left no results, so they may not have run: %w", err)
+		}
+	}
+	return reward, nil
+}
+
+func readReward(ctx context.Context, e Engine, id string) (float64, error) {
+	rc, err := e.Archive(ctx, id, rewardFile)
+	if err != nil {
+		return 0, err
+	}
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	if _, err := tr.Next(); err != nil {
+		return 0, fmt.Errorf("no reward: %w", err)
+	}
+	b, err := io.ReadAll(tr)
+	if err != nil {
+		return 0, err
+	}
+	reward, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
+	if err != nil {
+		return 0, fmt.Errorf("unreadable reward %q", tail(string(b), 40))
+	}
+	return reward, nil
+}

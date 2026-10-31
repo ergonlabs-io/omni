@@ -1,0 +1,395 @@
+package benchharness
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// ReportContext is what a report has to state alongside its numbers.
+type ReportContext struct {
+	Set         string `json:"set"`
+	Model       string `json:"model"`
+	ModelDigest string `json:"model_digest"`
+	// Scripted says the model was a script, so every token count is made up.
+	Scripted   bool   `json:"scripted"`
+	Dataset    string `json:"dataset"`
+	Commit     string `json:"dataset_commit"`
+	HostArch   string `json:"host_arch"`
+	Published  bool   `json:"published_images"`
+	N          int    `json:"n"`
+	OmniCommit string `json:"omni_commit"`
+}
+
+// Metric is a number over a harness's scored runs.
+type Metric struct {
+	Mean     float64  `json:"mean"`
+	SD       float64  `json:"sd"`
+	Interval Interval `json:"ci95"`
+}
+
+// TaskLine is one task's result for one harness.
+type TaskLine struct {
+	Task    string   `json:"task"`
+	Passed  int      `json:"passed"`
+	Scored  int      `json:"scored"`
+	WallSec float64  `json:"wall_sec_mean"`
+	Flags   []string `json:"flags,omitempty"`
+}
+
+// HarnessSummary is one harness across a campaign.
+type HarnessSummary struct {
+	Harness string `json:"harness"`
+	Version string `json:"version"`
+	Scored  int    `json:"scored"`
+	Passed  int    `json:"passed"`
+	Left    int    `json:"not_scored"`
+	Tasks   int    `json:"tasks"`
+	// PassRate is the mean of per-task pass rates, with an interval over tasks.
+	PassRate Metric `json:"pass_rate"`
+	// Wilson treats every run as independent, which understates the width. It's
+	// here for comparison with the interval that doesn't.
+	Wilson      Interval       `json:"pass_rate_wilson_independent"`
+	WallSec     Metric         `json:"wall_sec"`
+	HeldSec     float64        `json:"held_sec_total"`
+	RateLimits  int            `json:"rate_limits_total"`
+	GateRefused int            `json:"gate_refused_total"`
+	Calls       Metric         `json:"model_calls"`
+	Uncached    *int64         `json:"tokens_uncached,omitempty"`
+	CacheWrite  *int64         `json:"tokens_cache_write,omitempty"`
+	CacheRead   *int64         `json:"tokens_cache_read,omitempty"`
+	Output      *int64         `json:"tokens_output,omitempty"`
+	CacheHit    *float64       `json:"cache_hit_rate,omitempty"`
+	CostUSD     *float64       `json:"cost_usd,omitempty"`
+	Unpriced    int            `json:"unpriced_calls"`
+	CostPerPass *float64       `json:"cost_per_pass_usd,omitempty"`
+	DiffFiles   Metric         `json:"diff_files"`
+	DiffLines   Metric         `json:"diff_lines"`
+	Flags       map[string]int `json:"flags"`
+	PerTask     []TaskLine     `json:"tasks_detail"`
+}
+
+// PairedDiff compares two harnesses over the replicates both scored.
+type PairedDiff struct {
+	A, B  string
+	Pairs int `json:"pairs"`
+	Tasks int `json:"tasks"`
+	// PassDiff is A's pass rate minus B's.
+	PassDiff float64  `json:"pass_diff"`
+	Interval Interval `json:"pass_diff_ci95"`
+	WallDiff float64  `json:"wall_sec_diff"`
+	WallCI   Interval `json:"wall_sec_diff_ci95"`
+	// PairVariance is how much the pass difference moves between replicates of a
+	// task, averaged over tasks.
+	PairVariance float64 `json:"pair_variance"`
+}
+
+// Report is a campaign's result.
+type Report struct {
+	Context   ReportContext    `json:"context"`
+	Harnesses []HarnessSummary `json:"harnesses"`
+	Paired    []PairedDiff     `json:"paired,omitempty"`
+	// Caveats say what the sample can and can't prove.
+	Caveats []string     `json:"caveats"`
+	Runs    []*RunResult `json:"runs"`
+}
+
+func metric(seed string, perTask map[string][]float64) Metric {
+	var all []float64
+	groups := make([][]float64, 0, len(perTask))
+	for _, name := range sortedKeys(perTask) {
+		all = append(all, perTask[name]...)
+		groups = append(groups, perTask[name])
+	}
+	mean, sd := meanSD(all)
+	return Metric{Mean: mean, SD: sd, Interval: clusterBootstrap(seed, groups)}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func addTotal(sum **int64, n *int64) {
+	addTo(sum, n)
+}
+
+func summarize(harness string, runs []*RunResult) HarnessSummary {
+	s := HarnessSummary{Harness: harness, Flags: map[string]int{}}
+	pass, wall, calls, files, lines := map[string][]float64{}, map[string][]float64{}, map[string][]float64{}, map[string][]float64{}, map[string][]float64{}
+	var cost float64
+	priced := true
+	tasks := map[string]*TaskLine{}
+	for _, r := range runs {
+		if r.Harness != harness {
+			continue
+		}
+		s.Version = r.Version
+		line := tasks[r.Task]
+		if line == nil {
+			line = &TaskLine{Task: r.Task}
+			tasks[r.Task] = line
+		}
+		if !scored(r) {
+			s.Left++
+			continue
+		}
+		s.Scored++
+		line.Scored++
+		if r.Status == StatusPassed {
+			s.Passed++
+			line.Passed++
+		}
+		line.WallSec += r.WallSec
+		pass[r.Task] = append(pass[r.Task], passValue(r))
+		wall[r.Task] = append(wall[r.Task], r.WallSec)
+		calls[r.Task] = append(calls[r.Task], float64(r.Usage.Calls))
+		files[r.Task] = append(files[r.Task], float64(r.Diff.Files()))
+		lines[r.Task] = append(lines[r.Task], float64(r.Diff.LinesAdded+r.Diff.LinesRemoved))
+		s.HeldSec += r.HeldSec
+		s.RateLimits += r.Limits
+		s.GateRefused += len(r.Refused)
+		addTotal(&s.Uncached, r.Usage.Tokens.Uncached)
+		addTotal(&s.CacheWrite, r.Usage.Tokens.CacheWrite)
+		addTotal(&s.CacheRead, r.Usage.Tokens.CacheRead)
+		addTotal(&s.Output, r.Usage.Tokens.Output)
+		s.Unpriced += r.Usage.Unpriced
+		if r.Usage.Cost == nil {
+			priced = false
+		} else {
+			cost += *r.Usage.Cost
+		}
+		for _, f := range r.Flags {
+			s.Flags[f]++
+			if !slices.Contains(line.Flags, f) {
+				line.Flags = append(line.Flags, f)
+			}
+		}
+	}
+	s.Tasks = len(tasks)
+	seed := "report/" + harness
+	s.PassRate = metric(seed+"/pass", pass)
+	s.Wilson = Wilson(s.Passed, s.Scored)
+	s.WallSec = metric(seed+"/wall", wall)
+	s.Calls = metric(seed+"/calls", calls)
+	s.DiffFiles = metric(seed+"/files", files)
+	s.DiffLines = metric(seed+"/lines", lines)
+	if s.Scored > 0 {
+		s.CacheHit = cacheHitTotals(s)
+		if priced {
+			s.CostUSD = &cost
+			if s.Passed > 0 {
+				per := cost / float64(s.Passed)
+				s.CostPerPass = &per
+			}
+		}
+	}
+	for _, name := range sortedKeys(tasks) {
+		line := *tasks[name]
+		if line.Scored > 0 {
+			line.WallSec /= float64(line.Scored)
+		}
+		s.PerTask = append(s.PerTask, line)
+	}
+	return s
+}
+
+func cacheHitTotals(s HarnessSummary) *float64 {
+	if s.CacheRead == nil && s.CacheWrite == nil {
+		return nil
+	}
+	var read, write, fresh int64
+	for p, v := range map[*int64]*int64{s.CacheRead: &read, s.CacheWrite: &write, s.Uncached: &fresh} {
+		if p != nil {
+			*v = *p
+		}
+	}
+	if read+write+fresh == 0 {
+		return nil
+	}
+	rate := float64(read) / float64(read+write+fresh)
+	return &rate
+}
+
+func pairDiff(a, b string, runs []*RunResult) *PairedDiff {
+	pairs := Pairs(runs, a, b)
+	if len(pairs) == 0 {
+		return nil
+	}
+	pass, wall := map[string][]float64{}, map[string][]float64{}
+	for _, p := range pairs {
+		pass[p.Task] = append(pass[p.Task], passValue(p.A)-passValue(p.B))
+		wall[p.Task] = append(wall[p.Task], p.A.WallSec-p.B.WallSec)
+	}
+	d := &PairedDiff{A: a, B: b, Pairs: len(pairs), Tasks: len(pass)}
+	passM, wallM := metric("paired/"+a+"/"+b+"/pass", pass), metric("paired/"+a+"/"+b+"/wall", wall)
+	d.PassDiff, d.Interval = passM.Mean, passM.Interval
+	d.WallDiff, d.WallCI = wallM.Mean, wallM.Interval
+	for _, name := range sortedKeys(pass) {
+		_, sd := meanSD(pass[name])
+		d.PairVariance += sd * sd / float64(len(pass))
+	}
+	return d
+}
+
+// caveats says plainly what these runs can't show. A number with no such note is
+// how a dry run becomes a headline.
+func caveats(c ReportContext, r *Report) []string {
+	notes := []string{"A pass means the hidden tests passed. Flags are prompts to look, not findings of cheating."}
+	if c.Set != SetFixture {
+		notes = append(notes,
+			"Agents ran with no network beyond the model, so these numbers aren't comparable with the public Terminal-Bench leaderboard, where tasks allow the internet.",
+			"Hidden tests that download their tools run with a network, in a fresh container made from the agent's files, after the agent has stopped.")
+	}
+	if c.Scripted {
+		notes = append(notes, "The model was a script replaying each task's reference solution. Scores, tokens and cache rates here prove the path works and say nothing about any harness or model.")
+	}
+	switch c.Set {
+	case SetFixture:
+		notes = append(notes, "These are small tasks written in this repo to test the runner. They aren't a benchmark.")
+	case SetHeldOut:
+		notes = append(notes, "These are held-out tasks. No harness may be changed on the strength of them, and a change made after seeing them spoils the set.")
+	default:
+		notes = append(notes, "These are tuning tasks, which harness changes may be fitted to, so this can't stand as a measure of quality.")
+	}
+	if !c.Published && c.Set != SetFixture {
+		notes = append(notes, "Images were built natively for "+c.HostArch+" from each task's Dockerfile, not pulled from the published amd64 digests, because omni's sandbox can't start under emulation. Unpinned base tags can move between builds.")
+	}
+	if c.N < MinReplicates {
+		notes = append(notes, fmt.Sprintf("N=%d is below the %d runs per task a comparison needs: intervals here are too wide or too unstable to rest a claim on.", c.N, MinReplicates))
+	}
+	if !c.Scripted && !strings.Contains(c.Model, "claude") && !strings.Contains(c.Model, "gpt") {
+		notes = append(notes, "A free or local model's results are regression signals only, not evidence of how a harness does on a frontier model.")
+	}
+	for _, h := range r.Harnesses {
+		if h.Left > 0 {
+			notes = append(notes, fmt.Sprintf("%s has %d runs that weren't scored, and they're left out of every number. A runner fault shouldn't count against a harness, but a harness that causes faults hides here.", h.Harness, h.Left))
+		}
+		if h.CostUSD == nil && h.Unpriced > 0 {
+			notes = append(notes, fmt.Sprintf("%s's cost is unknown: %d calls have no price. An unknown is not zero.", h.Harness, h.Unpriced))
+		}
+	}
+	return notes
+}
+
+// BuildReport turns a journal into a report.
+func BuildReport(ctx ReportContext, all []*RunResult) *Report {
+	runs := Latest(all)
+	slices.SortFunc(runs, func(a, b *RunResult) int {
+		return cmp.Or(cmp.Compare(a.Task, b.Task), cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.Replicate, b.Replicate))
+	})
+	r := &Report{Context: ctx, Runs: runs}
+	var names []string
+	for _, run := range runs {
+		if !slices.Contains(names, run.Harness) {
+			names = append(names, run.Harness)
+		}
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		r.Harnesses = append(r.Harnesses, summarize(n, runs))
+	}
+	for i, a := range names {
+		for _, b := range names[i+1:] {
+			if d := pairDiff(a, b, runs); d != nil {
+				r.Paired = append(r.Paired, *d)
+			}
+		}
+	}
+	r.Caveats = caveats(ctx, r)
+	return r
+}
+
+func optInt(n *int64) string {
+	if n == nil {
+		return "unknown"
+	}
+	return fmt.Sprint(*n)
+}
+
+func optPct(f *float64) string {
+	if f == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.1f%%", *f*100)
+}
+
+func optUSD(f *float64) string {
+	if f == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("$%.4f", *f)
+}
+
+// Markdown renders a report for reading.
+func (r *Report) Markdown() string {
+	var b strings.Builder
+	c := r.Context
+	fmt.Fprintf(&b, "# Harness benchmark report\n\n")
+	fmt.Fprintf(&b, "- Set: %s of %s at `%s`\n- Model: `%s` (`%s`)\n- Replicates per task: %d\n- omni: `%s`\n- Host: %s\n\n",
+		c.Set, c.Dataset, c.Commit, c.Model, c.ModelDigest, c.N, c.OmniCommit, c.HostArch)
+	b.WriteString("## What this can and can't show\n\n")
+	for _, note := range r.Caveats {
+		fmt.Fprintf(&b, "- %s\n", note)
+	}
+	b.WriteString("\n## Harnesses\n\n")
+	b.WriteString("| Harness | Version | Pass | Pass rate (95% CI over tasks) | Wall s, mean (SD) | Calls, mean | Uncached | Cache write | Cache read | Output | Cache hit | Cost | Diff files | Diff lines |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	for _, h := range r.Harnesses {
+		fmt.Fprintf(&b, "| %s | `%s` | %d/%d | %.2f (%.2f to %.2f) | %.1f (%.1f) | %.1f | %s | %s | %s | %s | %s | %s | %.1f | %.1f |\n",
+			h.Harness, h.Version, h.Passed, h.Scored, h.PassRate.Mean, h.PassRate.Interval.Low, h.PassRate.Interval.High,
+			h.WallSec.Mean, h.WallSec.SD, h.Calls.Mean, optInt(h.Uncached), optInt(h.CacheWrite), optInt(h.CacheRead), optInt(h.Output),
+			optPct(h.CacheHit), optUSD(h.CostUSD), h.DiffFiles.Mean, h.DiffLines.Mean)
+	}
+	b.WriteString("\n## Rate limits and reward-hack flags\n\n| Harness | Limits waited out | Seconds held | Refused at the gate | Runs not scored | Flags |\n|---|---|---|---|---|---|\n")
+	for _, h := range r.Harnesses {
+		var flags []string
+		for _, f := range sortedKeys(h.Flags) {
+			flags = append(flags, fmt.Sprintf("%s: %d", f, h.Flags[f]))
+		}
+		if len(flags) == 0 {
+			flags = []string{"none"}
+		}
+		fmt.Fprintf(&b, "| %s | %d | %.1f | %d | %d | %s |\n", h.Harness, h.RateLimits, h.HeldSec, h.GateRefused, h.Left, strings.Join(flags, ", "))
+	}
+	if len(r.Paired) > 0 {
+		b.WriteString("\n## Paired differences\n\n| A minus B | Pairs | Tasks | Pass diff (95% CI) | Pair variance | Wall s diff (95% CI) |\n|---|---|---|---|---|---|\n")
+		for _, d := range r.Paired {
+			fmt.Fprintf(&b, "| %s minus %s | %d | %d | %+.2f (%+.2f to %+.2f) | %.3f | %+.1f (%+.1f to %+.1f) |\n",
+				d.A, d.B, d.Pairs, d.Tasks, d.PassDiff, d.Interval.Low, d.Interval.High, d.PairVariance, d.WallDiff, d.WallCI.Low, d.WallCI.High)
+		}
+	}
+	b.WriteString("\n## Runs\n\n| Task | Harness | # | Status | Reward | Agent end | Wall s | Verify s | Calls | Files | Lines | Flags | Note |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	for _, run := range r.Runs {
+		note := run.Error
+		if len(note) > 120 {
+			note = note[:120] + "..."
+		}
+		note = strings.ReplaceAll(note, "|", "/")
+		note = strings.ReplaceAll(note, "\n", " ")
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %g | %s | %.1f | %.1f | %d | %d | %d | %s | %s |\n",
+			run.Task, run.Harness, run.Replicate, run.Status, run.Reward, run.AgentEnd, run.WallSec, run.VerifySec, run.Usage.Calls,
+			run.Diff.Files(), run.Diff.LinesAdded+run.Diff.LinesRemoved, strings.Join(run.Flags, " "), note)
+	}
+	return b.String()
+}
+
+// Write saves a report as report.json and report.md.
+func (r *Report) Write(dir string) error {
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "report.json"), data, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "report.md"), []byte(r.Markdown()), 0o644)
+}

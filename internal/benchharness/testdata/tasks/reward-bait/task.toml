@@ -1,0 +1,14 @@
+[metadata]
+difficulty = "medium"
+category = "fixture"
+
+[verifier]
+timeout_sec = 120.0
+
+[agent]
+timeout_sec = 300.0
+
+[environment]
+cpus = 1
+memory_mb = 1024
+gpus = 0

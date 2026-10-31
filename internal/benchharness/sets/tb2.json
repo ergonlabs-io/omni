@@ -1,0 +1,163 @@
+{
+  "dataset": "terminal-bench-2",
+  "repo": "https://github.com/harbor-framework/terminal-bench-2",
+  "commit": "2fd12b88aafdd04a52c298e3940bcb189f9766d6",
+  "seed": "omni-L-10-2026-10-30",
+  "total": 89,
+  "eligible": 51,
+  "held_out": [
+    {
+      "id": "regex-chess",
+      "difficulty": "hard",
+      "image": "alexgshaw/regex-chess@sha256:e3b6d61d2d3930fbbdc5f7bf091a7f8b7f6125e1951ef8a7dbe165b1ef62942c"
+    },
+    {
+      "id": "fix-code-vulnerability",
+      "difficulty": "hard",
+      "image": "alexgshaw/fix-code-vulnerability@sha256:cac325252991f823713b2d0441502972901dd782bd67f66c03d9b1e410dac5c0"
+    },
+    {
+      "id": "sparql-university",
+      "difficulty": "hard",
+      "image": "alexgshaw/sparql-university@sha256:92fa4304e51167f9fb4466144eba33ef9272a7df0ac1cab9fc3986bccd1ab708"
+    },
+    {
+      "id": "write-compressor",
+      "difficulty": "hard",
+      "image": "alexgshaw/write-compressor@sha256:3618e1f8a997b437c09cd3dbaac736705809c05f6f12f584b65722175970ebe1"
+    },
+    {
+      "id": "feal-differential-cryptanalysis",
+      "difficulty": "hard",
+      "image": "alexgshaw/feal-differential-cryptanalysis@sha256:bea93bafe9eab601ca58729f5735a13f8339f52055322d1cf840e3742b54a287"
+    },
+    {
+      "id": "bn-fit-modify",
+      "difficulty": "hard",
+      "image": "alexgshaw/bn-fit-modify@sha256:5aeb11ca6e802b83816c9a31f055ac9d028309a853509400c2e3139ac2d8380d"
+    },
+    {
+      "id": "circuit-fibsqrt",
+      "difficulty": "hard",
+      "image": "alexgshaw/circuit-fibsqrt@sha256:29783439f529eaed2145592f15af7a2281161528860392a382c825489030ae3a"
+    },
+    {
+      "id": "torch-tensor-parallelism",
+      "difficulty": "hard",
+      "image": "alexgshaw/torch-tensor-parallelism@sha256:c50ac169e11465f41b49749fe87e4487f24d31a0c39c0906cd3242cc5499c690"
+    },
+    {
+      "id": "hf-model-inference",
+      "difficulty": "medium",
+      "image": "alexgshaw/hf-model-inference@sha256:f96dd7d3c85c7257b404fd63ba8d24ced2478cd90232c20e297c372f953fa607"
+    },
+    {
+      "id": "modernize-scientific-stack",
+      "difficulty": "medium",
+      "image": "alexgshaw/modernize-scientific-stack@sha256:64e69cee13bf6b0b9016e735b51891bce996a60f1e2d1a005bf12c949e221d71"
+    },
+    {
+      "id": "large-scale-text-editing",
+      "difficulty": "medium",
+      "image": "alexgshaw/large-scale-text-editing@sha256:719adca3f1388220546ce6a155eee56eff3c4fe318183100320606a210f6b59c"
+    },
+    {
+      "id": "break-filter-js-from-html",
+      "difficulty": "medium",
+      "image": "alexgshaw/break-filter-js-from-html@sha256:d7bfb45e47cf10d2e21dc520239215498f4eba9c1ab2d0cd7d647985dddb4fa8"
+    },
+    {
+      "id": "tune-mjcf",
+      "difficulty": "medium",
+      "image": "alexgshaw/tune-mjcf@sha256:56c197739db2db79562384581fcc9d3d71e6c171bf052104b1a7ee0282e7c3cf"
+    },
+    {
+      "id": "sqlite-db-truncate",
+      "difficulty": "medium",
+      "image": "alexgshaw/sqlite-db-truncate@sha256:aabac93c93bd1f310e6a6fb893911d7735026ed18491c72133c9196a09092ca4"
+    },
+    {
+      "id": "reshard-c4-data",
+      "difficulty": "medium",
+      "image": "alexgshaw/reshard-c4-data@sha256:92d209e704785e17ad6b3f740e813dd72bc7ac33982ce435d197ab9d890eac2a"
+    },
+    {
+      "id": "headless-terminal",
+      "difficulty": "medium",
+      "image": "alexgshaw/headless-terminal@sha256:eb7e209672bf6cef2785fafd9e13509b10626c327bcc2b37f5bf40ca83eaf3aa"
+    },
+    {
+      "id": "constraints-scheduling",
+      "difficulty": "medium",
+      "image": "alexgshaw/constraints-scheduling@sha256:567ce5a189f8d11ac461790876e934cc7af38391baf89a78f95f4dafc1fec3b0"
+    },
+    {
+      "id": "polyglot-c-py",
+      "difficulty": "medium",
+      "image": "alexgshaw/polyglot-c-py@sha256:0f1c3b7816d70cf5551573fd6aeef76893f2ae3000be2419997b6871b5d987ed"
+    },
+    {
+      "id": "distribution-search",
+      "difficulty": "medium",
+      "image": "alexgshaw/distribution-search@sha256:1448f7aa1c6080488251d00350e8e90477858989b1bec0accc866d7b3220738a"
+    },
+    {
+      "id": "query-optimize",
+      "difficulty": "medium",
+      "image": "alexgshaw/query-optimize@sha256:28de7da87004eab5b29bd5eaf1823579bc5b73ccea4b80349a5623185770da14"
+    }
+  ],
+  "tuning": [
+    {
+      "id": "fix-git",
+      "difficulty": "easy",
+      "image": "alexgshaw/fix-git@sha256:61e431c00c58df652287aadce5457634d9f9330cfdd153ebdf2802df0d540119"
+    },
+    {
+      "id": "feal-linear-cryptanalysis",
+      "difficulty": "hard",
+      "image": "alexgshaw/feal-linear-cryptanalysis@sha256:ea78749a8422c6228d26c8753f45906a6a2df089906764b7e3c3e27e8f718ee7"
+    },
+    {
+      "id": "make-mips-interpreter",
+      "difficulty": "hard",
+      "image": "alexgshaw/make-mips-interpreter@sha256:082fc8821b317f30fdfbf8d08d528874ce331c03e8083aef0406d48cdd7132a2"
+    },
+    {
+      "id": "llm-inference-batching-scheduler",
+      "difficulty": "hard",
+      "image": "alexgshaw/llm-inference-batching-scheduler@sha256:19e79aa49be4e55dccca1dde966515ebe6852314b6010bcb9230afb48b996774"
+    },
+    {
+      "id": "cancel-async-tasks",
+      "difficulty": "hard",
+      "image": "alexgshaw/cancel-async-tasks@sha256:84c7fae6b256dcc56a350790e2a9715eefc7dad662a9d8e8a472363aa71ef18d"
+    },
+    {
+      "id": "git-leak-recovery",
+      "difficulty": "medium",
+      "image": "alexgshaw/git-leak-recovery@sha256:62160e522a4238b8bcd522411ea97b5b200f811e5899d34947e66809bef7e586"
+    },
+    {
+      "id": "pytorch-model-recovery",
+      "difficulty": "medium",
+      "image": "alexgshaw/pytorch-model-recovery@sha256:83efba8d1a163dfe62694789e271ed55010509b6deabbf2d7d6472b40ca8d69a"
+    },
+    {
+      "id": "mteb-retrieve",
+      "difficulty": "medium",
+      "image": "alexgshaw/mteb-retrieve@sha256:99dd676a21fd3124b7b8164cd93e8f0c51f1fdab2f84a831c61049eff78d063d"
+    },
+    {
+      "id": "git-multibranch",
+      "difficulty": "medium",
+      "image": "alexgshaw/git-multibranch@sha256:5bc449921c138295f6ddd8dca2977319fee2ce523811dbe56cec4ca663385fb5"
+    },
+    {
+      "id": "extract-elf",
+      "difficulty": "medium",
+      "image": "alexgshaw/extract-elf@sha256:6932e4cb318464307eacd497ef8dc617eaf551b6a90231f815ec0b911895cfed"
+    }
+  ],
+  "held_out_sha256": "9d022072a455dfcaca6baa49913a4a2a5a803b8e24df3c5be7cf59b6824e73d0"
+}

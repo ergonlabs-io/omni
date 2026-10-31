@@ -73,10 +73,12 @@ var layers = map[string]layer{
 	"internal/proxy":    layerAgents,
 	"internal/skills":   layerAgents,
 
-	"internal/bridge": layerRuntime,
-	"internal/daemon": layerRuntime,
+	"internal/benchharness": layerRuntime,
+	"internal/bridge":       layerRuntime,
+	"internal/daemon":       layerRuntime,
 
 	"cmd/omni":       layerCommands,
+	"cmd/omni-bench": layerCommands,
 	"cmd/omni-relay": layerCommands,
 	"":               layerCommands, // the module root, which holds only this test
 }

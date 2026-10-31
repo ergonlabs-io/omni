@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all build test test-sandbox test-sandbox-linux vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
+.PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
 
 all: check build
 
@@ -108,6 +108,16 @@ bench-scale-linux:
 	docker run --rm -v "$$PWD":/src -w /src -e GOTOOLCHAIN=auto golang:1.26 \
 		sh -c 'go build -buildvcs=false -o /tmp/omni ./cmd/omni && go run -buildvcs=false ./internal/daemon/benchscale -omni /tmp/omni \
 		-baseline internal/daemon/benchscale/baseline/linux.json $(BENCH_SCALE_ARGS)'
+
+# Run the harness benchmark's whole path on the tasks in this repo: real
+# containers, the real daemon and sandbox, and a script standing in for a model.
+# Needs Docker but no model, and spends nothing. Not part of `check`.
+# See internal/benchharness/README.md for real runs.
+BENCH_OUT ?= $(shell mktemp -d -t omni-bench)
+BENCH_FIXTURE_ARGS ?= --harness omni-native,control-oracle --n 1
+bench-fixtures:
+	go run ./cmd/omni-bench run --tasks internal/benchharness/testdata/tasks --set fixture \
+		--scripted-oracle --model scripted-model --out $(BENCH_OUT) $(BENCH_FIXTURE_ARGS)
 
 install: build
 	install -d $(PREFIX)/bin
