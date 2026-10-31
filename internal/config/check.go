@@ -52,6 +52,7 @@ func runChecks(e *Effective) {
 	checkBackendKeys(e)
 	checkChatGPTRouting(e)
 	checkNative(e)
+	checkModels(e)
 }
 
 // checkNative rejects a native.backend nothing declares, which would otherwise only
@@ -160,6 +161,12 @@ func scanCredentials(e *Effective) {
 	}
 	check("binary", e.Binary.Source, e.Binary.V)
 	check("upstream", e.Upstream.Source, e.Upstream.V)
+	check("native.model", e.NativeModel.Source, e.NativeModel.V)
+	check("native.subagent_model", e.NativeSubagentModel.Source, e.NativeSubagentModel.V)
+	for pattern, r := range e.Models {
+		// The Path can't name the table: here the name is what mustn't be repeated.
+		check("models", r.source(), pattern)
+	}
 	for i, r := range e.Routes.V {
 		path := fmt.Sprintf("route[%d]", i)
 		check(path+".match", r.Source, r.Match)

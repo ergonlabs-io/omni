@@ -34,6 +34,10 @@ var ErrRunning = errors.New("daemon already running")
 // Version is the build the daemon reports to clients. main sets it.
 var Version = "dev"
 
+// Overrides are `omni -c` keys for this daemon's native sessions. cmd/omni sets them
+// before Run.
+var Overrides map[string]string
+
 const (
 	// sunPathMax is the smallest sun_path on the platforms omni ships for
 	// (104 bytes on macOS and the BSDs, 108 on Linux), less its trailing NUL.
@@ -134,7 +138,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// server holds the writers.
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
-	models := Models{Home: home}
+	models := Models{Home: home, Overrides: Overrides}
 	projects.DefaultModel = models.Default
 	root := filepath.Join(home, "sessions")
 	srv = api.New(api.Config{
@@ -143,7 +147,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Projects:    projects,
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
-			Capacity: capacity.New(capacity.Options{}), Account: models.Account,
+			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
 		},
 		TreeLimits: models.TreeLimits,
 		Status:     (&Readiness{Models: models, Sandbox: sandboxProbe(home)}).Status,

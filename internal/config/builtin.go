@@ -15,6 +15,15 @@ const (
 	defaultTreeMaxMinutes = 60
 )
 
+// What a native session runs with until config says otherwise. These restate the
+// loop's defaults, which a test in internal/daemon holds them to.
+const (
+	defaultMaxSteps         = 200
+	defaultCompactAtPercent = 90
+	// DefaultContextWindow is the window of a model no [models] table describes.
+	DefaultContextWindow = 200_000
+)
+
 // builtinDefaults returns layer 1: the compiled-in defaults. These must match
 // the values `omni init` writes into omni.conf — see
 // internal-docs/08-configuration.md §Global config.
@@ -46,6 +55,9 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeMaxDepth = Value[int]{defaultMaxDepth, builtinSource}
 	e.NativeTreeMaxTokens = Value[int64]{defaultTreeMaxTokens, builtinSource}
 	e.NativeTreeMaxMinutes = Value[int]{defaultTreeMaxMinutes, builtinSource}
+	e.NativeMaxSteps = Value[int]{defaultMaxSteps, builtinSource}
+	e.NativeCompactAtPercent = Value[int]{defaultCompactAtPercent, builtinSource}
+	e.Models = map[string]ModelRule{}
 
 	return e
 }

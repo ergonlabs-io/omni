@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+)
 
 // locator returns the provenance string for a dotted, layer-local path
 // (e.g. "mode", "record.enabled") — typically "file:line" via sourceAt, or a
@@ -78,7 +81,7 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 		}
 	}
 	if len(r.ProviderMaxInflight) > 0 {
-		kept := map[string]int{}
+		kept := maps.Clone(e.NativeProviderMaxInflight.V)
 		for name, n := range r.ProviderMaxInflight {
 			if inflightOK(n, "native.provider_max_inflight."+name, loc, issues) {
 				kept[name] = n
@@ -101,6 +104,33 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 			e.NativeTreeMaxMinutes = Value[int]{*r.TreeMaxMinutes, loc("native.tree_max_minutes")}
 		}
 	}
+	if r.MaxSteps != nil {
+		if atLeast(*r.MaxSteps, 1, "native.max_steps", loc, issues) {
+			e.NativeMaxSteps = Value[int]{*r.MaxSteps, loc("native.max_steps")}
+		}
+	}
+	if r.CompactAtPercent != nil {
+		if percentOK(*r.CompactAtPercent, "native.compact_at_percent", loc, issues) {
+			e.NativeCompactAtPercent = Value[int]{*r.CompactAtPercent, loc("native.compact_at_percent")}
+		}
+	}
+	if r.SubagentModel != nil {
+		e.NativeSubagentModel = Value[string]{*r.SubagentModel, loc("native.subagent_model")}
+	}
+}
+
+// percentOK refuses a share of something that isn't one.
+func percentOK(n int, path string, loc locator, issues *[]Issue) bool {
+	if n >= 1 && n <= 100 {
+		return true
+	}
+	*issues = append(*issues, Issue{
+		Path:    path,
+		Message: fmt.Sprintf("%d is out of range (want 1-100)", n),
+		Source:  loc(path),
+		Level:   LevelError,
+	})
+	return false
 }
 
 // inflightOK refuses a limit that would stop every request. A bad value leaves the

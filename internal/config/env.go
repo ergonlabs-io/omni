@@ -123,6 +123,81 @@ func setRawDefaultsField(d *rawDefaults, path, v string) (known bool, err error)
 	return true, nil
 }
 
+// realCredentialsKey is the one [native] key with no setter below: it is read from
+// omni.conf and nowhere else. See Effective.NativeRealCredentials.
+const realCredentialsKey = "native.allow_real_credentials"
+
+// setRawNativeField is setRawDefaultsField's counterpart for [native], for -c.
+// OMNI_* doesn't reach these: envLayers only looks for defaults and agent keys.
+func setRawNativeField(n *rawNative, path, v string) (known bool, err error) {
+	if name, ok := strings.CutPrefix(path, "provider_max_inflight."); ok && name != "" {
+		i, e := strconv.Atoi(v)
+		if e != nil {
+			return true, e
+		}
+		if n.ProviderMaxInflight == nil {
+			n.ProviderMaxInflight = map[string]int{}
+		}
+		n.ProviderMaxInflight[name] = i
+		return true, nil
+	}
+	ints := map[string]**int{
+		"max_inflight":       &n.MaxInflight,
+		"max_depth":          &n.MaxDepth,
+		"tree_max_minutes":   &n.TreeMaxMinutes,
+		"max_steps":          &n.MaxSteps,
+		"compact_at_percent": &n.CompactAtPercent,
+	}
+	if p, ok := ints[path]; ok {
+		i, e := strconv.Atoi(v)
+		if e != nil {
+			return true, e
+		}
+		*p = &i
+		return true, nil
+	}
+	switch path {
+	case "model":
+		n.Model = &v
+	case "backend":
+		n.Backend = &v
+	case "subagent_model":
+		n.SubagentModel = &v
+	case "tree_max_tokens":
+		i, e := strconv.ParseInt(v, 10, 64)
+		if e != nil {
+			return true, e
+		}
+		n.TreeMaxTokens = &i
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// setRawModelField is setRawDefaultsField's counterpart for a [models.<glob>] table.
+func setRawModelField(m *rawModel, path, v string) (known bool, err error) {
+	switch path {
+	case "context_window":
+		i, e := strconv.ParseInt(v, 10, 64)
+		if e != nil {
+			return true, e
+		}
+		m.ContextWindow = &i
+	case "max_output_tokens":
+		i, e := strconv.Atoi(v)
+		if e != nil {
+			return true, e
+		}
+		m.MaxOutputTokens = &i
+	case "reasoning_effort":
+		m.ReasoningEffort = &v
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
 // setRawAgentField is setRawDefaultsField's counterpart for agent-shaped
 // (per-agent) keys.
 func setRawAgentField(a *rawAgent, path, v string) (known bool, err error) {

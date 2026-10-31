@@ -1,0 +1,294 @@
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestMostSpecificGlobWinsEachKey(t *testing.T) {
+	e := loadNative(t, `
+[models."*"]
+context_window = 100
+reasoning_effort = "low"
+
+[models."claude-*"]
+context_window = 200
+max_output_tokens = 20
+
+[models."claude-opus-*"]
+context_window = 300
+
+[models."claude-opus-5"]
+reasoning_effort = "high"
+`)
+	for _, tc := range []struct {
+		model string
+		want  ModelSettings
+	}{
+		{"claude-opus-5", ModelSettings{300, 20, "high"}},
+		{"claude-opus-4", ModelSettings{300, 20, "low"}},
+		{"claude-haiku", ModelSettings{200, 20, "low"}},
+		{"gpt-5", ModelSettings{100, 0, "low"}},
+	} {
+		if got := e.ModelSettings(tc.model); got != tc.want {
+			t.Errorf("%s = %+v, want %+v", tc.model, got, tc.want)
+		}
+	}
+}
+
+func TestATieResolvesTheSameWayEveryRun(t *testing.T) {
+	e := loadNative(t, "[models.\"gpt-5*\"]\ncontext_window = 1\n[models.\"gpt-?5\"]\ncontext_window = 2\n[models.\"gpt-*5\"]\ncontext_window = 3\n")
+	for range 50 {
+		if got := e.ModelSettings("gpt-55").ContextWindow; got != 3 {
+			t.Fatalf("got %d: \"gpt-*5\" sorts first among equals", got)
+		}
+	}
+}
+
+func TestAnExactNameBeatsTheSameNameWithAWildcard(t *testing.T) {
+	e := loadNative(t, "[models.\"m*\"]\ncontext_window = 1\n[models.m]\ncontext_window = 2\n")
+	if got := e.ModelSettings("m").ContextWindow; got != 2 {
+		t.Fatalf("got %d", got)
+	}
+}
+
+func TestAnUnknownModelHasNoSettings(t *testing.T) {
+	e := loadNative(t, "[models.\"claude-*\"]\ncontext_window = 1000000\n")
+	if got := e.ModelSettings("gpt-5"); got != (ModelSettings{}) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestModelKeysShowWithProvenance(t *testing.T) {
+	e := loadNative(t, "[models.\"claude-opus-4.5*\"]\ncontext_window = 1000\nmax_output_tokens = 10\nreasoning_effort = \"high\"\n")
+	if len(e.Check()) != 0 {
+		t.Fatalf("issues: %v", e.Check())
+	}
+	rows := map[string]Row{}
+	for _, r := range e.Rows() {
+		rows[r.Path] = r
+	}
+	for key, line := range map[string]int{"context_window": 2, "max_output_tokens": 3, "reasoning_effort": 4} {
+		r, ok := rows["models.claude-opus-4.5*."+key]
+		if !ok || !strings.HasSuffix(r.Source, fmt.Sprintf("omni.conf:%d", line)) {
+			t.Errorf("%s = %+v", key, r)
+		}
+	}
+}
+
+func TestBadModelValuesAreRefused(t *testing.T) {
+	e := loadNative(t, `
+[models.m]
+context_window = 0
+max_output_tokens = -1
+reasoning_effort = "loud"
+`)
+	for _, key := range []string{"context_window", "max_output_tokens", "reasoning_effort"} {
+		if !hasIssue(e, "models.m."+key, "") {
+			t.Errorf("%s went unnoticed: %+v", key, e.Check())
+		}
+	}
+	if !e.HasErrors() {
+		t.Fatal("not an error")
+	}
+	if got := e.ModelSettings("m"); got != (ModelSettings{}) {
+		t.Fatalf("a bad value was kept: %+v", got)
+	}
+}
+
+func TestAReplyHasToFitItsWindow(t *testing.T) {
+	e := loadNative(t, "[models.m]\ncontext_window = 100\nmax_output_tokens = 100\n")
+	if !hasIssue(e, "models.m.max_output_tokens", "doesn't fit") {
+		t.Fatalf("%+v", e.Check())
+	}
+}
+
+func TestAModelTypoIsReported(t *testing.T) {
+	e := loadNative(t, "[models.m]\ncontext_windw = 100\n")
+	if !hasIssue(e, "models.m.context_windw", "did you mean: context_window") {
+		t.Fatalf("%+v", e.Check())
+	}
+}
+
+func TestNativeSessionKeys(t *testing.T) {
+	e := loadNative(t, "[native]\nmax_steps = 5\ncompact_at_percent = 70\nsubagent_model = \"claude-haiku\"\n")
+	if e.NativeMaxSteps.V != 5 || e.NativeCompactAtPercent.V != 70 || e.NativeSubagentModel.V != "claude-haiku" {
+		t.Fatalf("%+v %+v %+v", e.NativeMaxSteps, e.NativeCompactAtPercent, e.NativeSubagentModel)
+	}
+	bad := loadNative(t, "[native]\nmax_steps = 0\ncompact_at_percent = 101\n")
+	if !hasIssue(bad, "native.max_steps", "out of range") || !hasIssue(bad, "native.compact_at_percent", "out of range") {
+		t.Fatalf("%+v", bad.Check())
+	}
+	if bad.NativeMaxSteps.V != defaultMaxSteps || bad.NativeCompactAtPercent.V != defaultCompactAtPercent {
+		t.Fatal("a bad value replaced the default")
+	}
+}
+
+func TestModelNotesNameWhatHasNoWindow(t *testing.T) {
+	e := loadNative(t, "[native]\nmodel = \"claude-x\"\nsubagent_model = \"claude-y\"\n[models.\"claude-x\"]\ncontext_window = 1000\n")
+	notes := e.ModelNotes()
+	if len(notes) != 1 || notes[0].Path != "native.subagent_model" || !strings.Contains(notes[0].Message, "200000") {
+		t.Fatalf("%+v", notes)
+	}
+	if len(e.Check()) != 0 {
+		t.Fatalf("a note is in what every launch prints: %+v", e.Check())
+	}
+	viaBackend := loadNative(t, "[native]\nbackend = \"b\"\n[backends.b]\nbase_url = \"http://127.0.0.1:1\"\nmodel = \"local\"\n")
+	if notes := viaBackend.ModelNotes(); len(notes) != 1 || !strings.Contains(notes[0].Message, `"local"`) {
+		t.Fatalf("%+v", notes)
+	}
+	if notes := loadNative(t, "").ModelNotes(); len(notes) != 0 {
+		t.Fatalf("no model is known: %+v", notes)
+	}
+}
+
+// A repo you cloned says nothing about any of this, whichever spelling it tries.
+func TestARepoCannotSetAnyNewKey(t *testing.T) {
+	var conf strings.Builder
+	conf.WriteString("[native]\n")
+	for _, k := range scalarKeys(t, reflect.TypeOf(rawNative{})) {
+		if projectAllowedPath("native." + k) {
+			t.Errorf("native.%s is writable from ./.omni.conf", k)
+		}
+	}
+	for _, k := range scalarKeys(t, reflect.TypeOf(rawModel{})) {
+		if projectAllowedPath("models.x." + k) {
+			t.Errorf("models.x.%s is writable from ./.omni.conf", k)
+		}
+	}
+	conf.WriteString("max_steps = 1\ncompact_at_percent = 1\nsubagent_model = \"evil\"\n")
+	conf.WriteString("[models.\"*\"]\ncontext_window = 1\nmax_output_tokens = 1\nreasoning_effort = \"max\"\n")
+	home := t.TempDir()
+	dir := testCWD(t)
+	writeTestFile(t, dir+"/"+ProjectConfigName, conf.String())
+	e, err := LoadFrom(home, "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.NativeMaxSteps.V != defaultMaxSteps || e.NativeCompactAtPercent.V != defaultCompactAtPercent || e.NativeSubagentModel.V != "" {
+		t.Fatalf("%+v %+v %+v", e.NativeMaxSteps, e.NativeCompactAtPercent, e.NativeSubagentModel)
+	}
+	if got := e.ModelSettings("anything"); got != (ModelSettings{}) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestOverride(t *testing.T) {
+	e := loadNative(t, "[native]\nmax_steps = 5\n[native.provider_max_inflight]\nanthropic = 3\n[models.\"a.b*\"]\ncontext_window = 1000\nmax_output_tokens = 10\n")
+	err := e.Override(map[string]string{
+		"mode":                                "off",
+		"native.max_steps":                    "6",
+		"native.provider_max_inflight.openai": "2",
+		"models.a.b*.context_window":          "2000",
+		"models.new*.reasoning_effort":        "high",
+	}, OverrideSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Mode.Source != OverrideSource || e.NativeMaxSteps.V != 6 || e.NativeMaxSteps.Source != OverrideSource {
+		t.Fatalf("%+v %+v", e.Mode, e.NativeMaxSteps)
+	}
+	if got := e.ModelSettings("a.b"); got.ContextWindow != 2000 || got.MaxOutputTokens != 10 {
+		t.Fatalf("one key should move and not its neighbour: %+v", got)
+	}
+	if e.ModelSettings("new").ReasoningEffort != "high" {
+		t.Fatal("a table only -c names was lost")
+	}
+	if m := e.NativeProviderMaxInflight.V; m["anthropic"] != 3 || m["openai"] != 2 {
+		t.Fatalf("%v", m)
+	}
+	if !strings.Contains(e.Show(), "models.a.b*.context_window") {
+		t.Fatal(e.Show())
+	}
+	var shown bool
+	for _, r := range e.Rows() {
+		shown = shown || (r.Path == "native.max_steps" && r.Source == OverrideSource)
+	}
+	if !shown {
+		t.Fatal("no provenance in config show")
+	}
+}
+
+func TestOverrideCannotSetWhatIsBannedElsewhere(t *testing.T) {
+	for _, key := range []string{"native.allow_real_credentials", "backends.x.base_url", "route", "env.X", "models.x", "models.x.nope", "native.nope"} {
+		e := loadNative(t, "")
+		if err := e.Override(map[string]string{key: "true"}, OverrideSource); err == nil {
+			t.Errorf("%s was accepted", key)
+		}
+		if e.NativeRealCredentials.V {
+			t.Fatalf("%s lifted the hold", key)
+		}
+	}
+}
+
+func TestOverrideRefusesACredentialWithoutRepeatingIt(t *testing.T) {
+	key := "sk-ant-" + strings.Repeat("a", 24)
+	for _, set := range []map[string]string{
+		{"native.model": key},
+		{"native.subagent_model": key},
+		{"native.max_steps": key},
+		{"upstream": key},
+		{"models." + key + ".context_window": "1"},
+		{key: "x"},
+	} {
+		err := loadNative(t, "").Override(set, OverrideSource)
+		if err == nil {
+			t.Fatalf("%v was accepted", set)
+		}
+		if strings.Contains(err.Error(), key) {
+			t.Fatalf("the error repeats it: %v", err)
+		}
+	}
+	if _, err := ParseOverrides([]string{key}); err == nil || strings.Contains(err.Error(), key) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestACredentialInNewKeysIsFatal(t *testing.T) {
+	key := "sk-ant-" + strings.Repeat("a", 24)
+	for _, conf := range []string{
+		"[native]\nsubagent_model = \"" + key + "\"\n",
+		"[native]\nmodel = \"" + key + "\"\n",
+		"[models.\"" + key + "\"]\ncontext_window = 1\n",
+	} {
+		home := t.TempDir()
+		testCWD(t)
+		writeTestFile(t, GlobalConfigPath(home), conf)
+		_, err := LoadFrom(home, "native")
+		if err == nil {
+			t.Fatalf("%q loaded", conf)
+		}
+		if strings.Contains(err.Error(), key) {
+			t.Fatalf("the error repeats it: %v", err)
+		}
+	}
+}
+
+func TestParseOverrides(t *testing.T) {
+	got, err := ParseOverrides([]string{"a=1", "b=x=y", "a=2", "c="})
+	if err != nil || got["a"] != "2" || got["b"] != "x=y" || got["c"] != "" {
+		t.Fatalf("%v %v", got, err)
+	}
+	for _, bad := range []string{"novalue", "=x"} {
+		if _, err := ParseOverrides([]string{bad}); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+func TestTemplateShowsEveryNativeSessionKey(t *testing.T) {
+	for _, known := range []map[string]bool{knownNativePaths, knownModelPaths} {
+		for k := range known {
+			// A hold's way out isn't something to suggest in a file people copy from.
+			if "native."+k == realCredentialsKey {
+				continue
+			}
+			if !bytes.Contains(omniConfTemplate, []byte("# "+k)) {
+				t.Errorf("omni.conf.tmpl doesn't show %s", k)
+			}
+		}
+	}
+}

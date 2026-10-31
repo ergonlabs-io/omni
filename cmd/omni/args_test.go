@@ -169,3 +169,17 @@ func TestEmptyInvocation(t *testing.T) {
 		t.Errorf("empty argv should yield no agent or subcommand, got %+v", inv)
 	}
 }
+
+func TestConfigFlagTakesAValue(t *testing.T) {
+	inv, err := ParseArgs([]string{"-c", "mode=off", "-c=record.enabled=true", "claude", "-c", "theirs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := inv.All("-c")
+	if len(got) != 2 || got[0] != "mode=off" || got[1] != "record.enabled=true" {
+		t.Fatalf("got %q", got)
+	}
+	if inv.Agent != "claude" || len(inv.AgentArgs) != 2 {
+		t.Fatalf("the agent's own -c was taken: %+v", inv)
+	}
+}

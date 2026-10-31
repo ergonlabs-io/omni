@@ -83,6 +83,12 @@ func nativeDaemonWith(t *testing.T, confine func(api.NativeSession) (Confinement
 // the model, if anything.
 func nativeDaemonOn(t *testing.T, confine func(api.NativeSession) (Confinement, error), limiter *capacity.Limiter, front func(http.Handler) http.Handler, script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
 	t.Helper()
+	return nativeDaemonSet(t, confine, limiter, front, nil, script...)
+}
+
+// nativeDaemonSet also says what config gives a session.
+func nativeDaemonSet(t *testing.T, confine func(api.NativeSession) (Confinement, error), limiter *capacity.Limiter, front func(http.Handler) http.Handler, settings func(string) SessionSettings, script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
+	t.Helper()
 	home, err := os.MkdirTemp("", "omni-native")
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +119,7 @@ func nativeDaemonOn(t *testing.T, confine func(api.NativeSession) (Confinement, 
 			Capacity: limiter,
 			Confine:  confine,
 			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
+			Settings: settings,
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),

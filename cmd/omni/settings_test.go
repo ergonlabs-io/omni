@@ -1,0 +1,128 @@
+//go:build unix
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+)
+
+// settingsEnv is a home for one test, which is also where autostart would look.
+func settingsEnv(t *testing.T, conf string) []string {
+	t.Helper()
+	home := serveHome(t)
+	writeConf(t, home, conf)
+	return []string{config.HomeEnvVar + "=" + home}
+}
+
+func TestConfigShowReportsDashC(t *testing.T) {
+	env := settingsEnv(t, "[native]\nmax_steps = 5\n")
+	stdout, stderr, err := omni(t, env, "-c", "native.max_steps=6", "-c", "models.gpt-5*.context_window=1000", "config", "show")
+	if err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	for _, want := range []string{"native.max_steps", "models.gpt-5*.context_window"} {
+		i := strings.Index(stdout, want)
+		if i < 0 {
+			t.Fatalf("no %s in:\n%s", want, stdout)
+		}
+		line, _, _ := strings.Cut(stdout[i:], "\n")
+		if !strings.HasSuffix(line, " "+config.OverrideSource) {
+			t.Errorf("no provenance: %q", line)
+		}
+	}
+}
+
+func TestConfigCheckNamesAModelWithNoWindow(t *testing.T) {
+	env := settingsEnv(t, "[native]\nmodel = \"claude-x\"\n")
+	_, stderr, err := omni(t, env, "config", "check")
+	if err != nil {
+		t.Fatalf("a note isn't a failure: %v: %s", err, stderr)
+	}
+	if !strings.Contains(stderr, "claude-x") || !strings.Contains(stderr, "context_window") {
+		t.Fatalf("stderr: %s", stderr)
+	}
+}
+
+func TestDashCRefusals(t *testing.T) {
+	key := "sk-ant-" + strings.Repeat("a", 24)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"the hold is omni.conf's", []string{"-c", "native.allow_real_credentials=true", "config", "show"}, "omni.conf"},
+		{"unknown key", []string{"-c", "nope=1", "config", "show"}, "unknown"},
+		{"bad value", []string{"-c", "native.max_steps=0", "config", "show"}, "out of range"},
+		{"not key=value", []string{"-c", "mode", "config", "show"}, "key=value"},
+		{"a credential", []string{"-c", "native.model=" + key, "config", "show"}, "credential"},
+		{"a command that can't use it", []string{"-c", "mode=off", "sessions"}, "-c applies"},
+		{"chat can't reach the daemon", []string{"-c", "native.max_steps=1", "chat", "--new"}, "-c applies"},
+		{"a daemon has no agent keys", []string{"-c", "mode=off", "serve"}, "native.*"},
+		{"a daemon's bad value", []string{"-c", "native.max_steps=0", "serve"}, "out of range"},
+		{"a daemon's hold", []string{"-c", "native.allow_real_credentials=true", "serve"}, "omni.conf"},
+		{"a service outlives a run", []string{"-c", "native.max_steps=1", "serve", "--install"}, "installed service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := settingsEnv(t, "")
+			_, stderr, err := omni(t, env, tc.args...)
+			if exitCode(t, err) == exitOK {
+				t.Fatalf("it ran: %s", stderr)
+			}
+			if !strings.Contains(stderr, tc.want) {
+				t.Errorf("stderr: %s", stderr)
+			}
+			if strings.Contains(stderr, key) {
+				t.Errorf("stderr repeats the key: %s", stderr)
+			}
+		})
+	}
+}
+
+// stubClaude puts a claude on PATH, so a launch gets as far as config.
+func stubClaude(t *testing.T) []string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"PATH=" + dir + ":" + os.Getenv("PATH")}
+}
+
+func TestAnAgentRefusesWhatOnlyASessionReads(t *testing.T) {
+	env := append(settingsEnv(t, ""), stubClaude(t)...)
+	_, stderr, err := omni(t, env, "-c", "native.max_steps=1", "--dry-run", "claude")
+	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "native sessions") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestDashCBeatsAFlagOnALaunch(t *testing.T) {
+	env := append(settingsEnv(t, ""), stubClaude(t)...)
+	stdout, stderr, err := omni(t, env, "--mode", "record", "-c", "mode=off", "-c", "binary=/probe/claude", "--dry-run", "claude")
+	if err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	if !strings.Contains(stdout+stderr, "/probe/claude") || !strings.Contains(stdout+stderr, "off") {
+		t.Fatalf("stdout: %s\nstderr: %s", stdout, stderr)
+	}
+}
+
+// `-c` reaches a real session through the daemon: without them, this config has
+// no model and no backend to run one on.
+func TestDashCReachesNativeSessions(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	_, conf := fakeModel(t, modelSays("hello"))
+	backend := conf[strings.Index(conf, "[backends.fake]"):]
+	writeConf(t, home, backend)
+	startServe(t, home, "-c", "native.model=local-model", "-c", "native.backend=fake")
+	rows, stderr, code := chatThrough(t, workDir(t), home, "hi\n", "--new")
+	if code != exitOK || !strings.Contains(rows, "hello") {
+		t.Fatalf("code %d, rows %q, stderr %q", code, rows, stderr)
+	}
+}

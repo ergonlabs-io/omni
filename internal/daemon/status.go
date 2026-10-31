@@ -48,7 +48,7 @@ func sandboxProbe(home string) func() error {
 // just set a model should see it take effect.
 func (r *Readiness) Status() api.StatusResult {
 	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox()}
-	eff, err := config.LoadFrom(r.Models.Home, nativeAgent)
+	eff, err := config.LoadFrom(r.Models.Home, NativeAgent)
 	if err != nil {
 		got.Model = api.ModelStatus{ReasonCode: api.ReasonConfig, Problem: err.Error()}
 		return got

@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -45,9 +48,7 @@ func (s *Session) Prepare(ctx context.Context) error {
 		return fmt.Errorf("loop: session %s has no model", s.cfg.Meta.ID)
 	}
 	s.tools = s.build()
-	params, err := json.Marshal(struct {
-		MaxTokens int `json:"max_tokens,omitempty"`
-	}{s.maxTokens()})
+	params, err := s.params()
 	if err != nil {
 		return err
 	}
@@ -76,12 +77,45 @@ func (s *Session) freeze(ctx context.Context, system string, params []byte, reas
 	return err
 }
 
-// maxTokens is the response limit. Only Anthropic requires one in the request.
-func (s *Session) maxTokens() int {
-	if s.family == "anthropic" {
-		return s.lim.MaxTokens
+// reasoningEfforts are the values each family's API takes. A value its model doesn't
+// take would be frozen into the session and refused on every request, so this is said
+// before there's a prefix, while mending config is enough to mend the session.
+var reasoningEfforts = map[string][]string{
+	provider.FamilyAnthropic: {"low", "medium", "high", "xhigh", "max"},
+	provider.FamilyOpenAI:    {"none", "minimal", "low", "medium", "high", "xhigh"},
+}
+
+// effort is how both APIs spell a reasoning effort, under different names.
+type effort struct {
+	Effort string `json:"effort"`
+}
+
+// params are the request fields frozen with a new session. Only Anthropic requires a
+// response limit in the request, so OpenAI's is sent only if config set one.
+func (s *Session) params() ([]byte, error) {
+	var p struct {
+		MaxTokens       int     `json:"max_tokens,omitempty"`
+		MaxOutputTokens int     `json:"max_output_tokens,omitempty"`
+		OutputConfig    *effort `json:"output_config,omitempty"`
+		Reasoning       *effort `json:"reasoning,omitempty"`
 	}
-	return 0
+	want := s.cfg.ReasoningEffort
+	if want != "" && !slices.Contains(reasoningEfforts[s.family], want) {
+		return nil, fmt.Errorf("reasoning_effort %q isn't one the %s API takes (%s): change it under [models] in omni.conf",
+			want, s.family, strings.Join(reasoningEfforts[s.family], ", "))
+	}
+	if s.family == provider.FamilyAnthropic {
+		p.MaxTokens = s.lim.MaxTokens
+		if want != "" {
+			p.OutputConfig = &effort{want}
+		}
+	} else {
+		p.MaxOutputTokens = s.cfg.Limits.MaxTokens
+		if want != "" {
+			p.Reasoning = &effort{want}
+		}
+	}
+	return json.Marshal(p)
 }
 
 const (

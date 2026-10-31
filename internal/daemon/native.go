@@ -35,7 +35,17 @@ type Native struct {
 	// Confine makes a session's sandbox, for a run. Nil means the real one. It
 	// exists for tests: a host that can't sandbox has no way to run a session.
 	Confine func(api.NativeSession) (Confinement, error)
-	Limits  loop.Limits
+	// Settings says what config gives a session on a model. It is asked by every run,
+	// so a change applies from a session's next one. Nil means Limits and nothing else.
+	Settings func(model string) SessionSettings
+	Limits   loop.Limits
+}
+
+// SessionSettings is what config gives one session.
+type SessionSettings struct {
+	Limits          loop.Limits
+	ReasoningEffort string
+	SubagentModel   string
 }
 
 // Confinement is a session's sandbox for the length of a run.
@@ -85,21 +95,27 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 	if home, err := os.UserHomeDir(); err == nil {
 		settings = filepath.Join(home, ".claude.json")
 	}
+	tuned := SessionSettings{Limits: n.Limits}
+	if n.Settings != nil {
+		tuned = n.Settings(s.Meta.Model)
+	}
 	return loop.Config{
-		UserSettings: settings,
-		Meta:         s.Meta,
-		Tree:         s.Tree,
-		Log:          s.Log,
-		Lease:        s.Lease,
-		Provider:     p,
-		Capacity:     n.Capacity.Account(account, limit),
-		Requests:     requests,
-		OutputDir:    outputDir,
-		Sandbox:      sb,
-		Gate:         loop.Gate{Log: s.Log},
-		Nest:         s.Nest,
-		Deltas:       s.Delta,
-		Limits:       n.Limits,
+		UserSettings:    settings,
+		Meta:            s.Meta,
+		Tree:            s.Tree,
+		Log:             s.Log,
+		Lease:           s.Lease,
+		Provider:        p,
+		Capacity:        n.Capacity.Account(account, limit),
+		Requests:        requests,
+		OutputDir:       outputDir,
+		Sandbox:         sb,
+		Gate:            loop.Gate{Log: s.Log},
+		Nest:            s.Nest,
+		Deltas:          s.Delta,
+		Limits:          tuned.Limits,
+		ReasoningEffort: tuned.ReasoningEffort,
+		SubagentModel:   tuned.SubagentModel,
 	}
 }
 

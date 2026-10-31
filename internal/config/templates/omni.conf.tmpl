@@ -3,9 +3,10 @@
 # This is the only file omni needs: global defaults, the backends traffic can
 # be routed to, and per-agent overrides.
 #
-# A repo-local ./.omni.conf can override `mode` and `route` for one project,
-# and OMNI_* environment variables override both. `omni config show` reports
-# which file and line won for every value.
+# A repo-local ./.omni.conf can override `mode`, `route` and `read_only` for one
+# project, OMNI_* environment variables override [defaults] and [agents.*] keys,
+# and `omni -c key=value` overrides one key for one run. `omni config show`
+# reports which file and line won for every value.
 
 [defaults]
 # off | record
@@ -38,6 +39,46 @@ redact = true
 # [native]
 # model   = "claude-sonnet-5"
 # backend = "local"
+#
+# How many model requests one provider account takes at once, across every
+# native session, and the same for one account, by family or [backends] name.
+# max_inflight = 8
+#
+# How far a tree of nested sessions can go.
+# max_depth        = 2
+# tree_max_tokens  = 10000000
+# tree_max_minutes = 60
+#
+# Model calls in one turn.
+# max_steps = 200
+#
+# How full a model's context window can get, with room for a reply, before a
+# session has to compact. It may do so from 60% if that works out cheaper.
+# compact_at_percent = 90
+#
+# What a new child session runs on if the call that starts it names no model.
+# The default is its parent's model. A fork stays on its parent's model.
+# subagent_model = "claude-haiku-5"
+#
+# [native.provider_max_inflight]
+# anthropic = 4
+
+# --- models ----------------------------------------------------------------
+#
+# What native sessions need to know about a model. The name is a glob against the
+# model's name, with * and ?. A TOML table has no order, so the most specific glob
+# that sets a key wins that key: more literal characters, then fewer wildcards, then
+# byte order. A model nothing matches keeps the defaults shown here, and `omni config
+# check` says so for a model it knows you use. Too small a window only compacts early.
+#
+# max_output_tokens and reasoning_effort are fixed when a session starts, and
+# context_window applies from its next run. None of these can be set from a repo.
+#
+# [models."claude-opus-*"]
+# context_window    = 200000   # tokens of context the model takes
+# max_output_tokens = 16000    # a response's size; OpenAI models get no limit by default
+# reasoning_effort  = "high"   # the model's own default if unset. anthropic: low medium
+#                              # high xhigh max. openai: none minimal low medium high xhigh
 
 # --- backends --------------------------------------------------------------
 # Places a routing rule can send traffic instead of the agent's own provider.

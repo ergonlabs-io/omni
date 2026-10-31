@@ -73,7 +73,7 @@ func summaryRequests(bodies [][]byte) (asked, other [][]byte) {
 
 func TestDue(t *testing.T) {
 	const window = 200000
-	base := pressure{window: window, reply: 16000, write: cacheWrite, warm: true, after: 20000, ahead: 3}
+	base := pressure{window: window, hard: 0.9, reply: 16000, write: cacheWrite, warm: true, after: 20000, ahead: 3}
 	for _, c := range []struct {
 		name string
 		edit func(*pressure)
@@ -96,6 +96,26 @@ func TestDue(t *testing.T) {
 				t.Errorf("due = %v, want %v, for %+v", got, c.want, p)
 			}
 		})
+	}
+}
+
+func TestCompactAtPercentIsWhereItCantWait(t *testing.T) {
+	const window = 100000
+	p := pressure{window: window, used: 60000, reply: 0, hard: 0.5, after: 59000, write: cacheWrite, warm: true, ahead: 1}
+	if !p.due() {
+		t.Error("past the configured limit, and not due")
+	}
+	p.hard = 0.7
+	if p.due() {
+		t.Error("below the configured limit, with nothing to gain, and due")
+	}
+	s := &Session{lim: Limits{ContextWindow: window}.withDefaults()}
+	if got := s.pressure(nil, "", 0, 0, false).hard; got != 0.9 {
+		t.Errorf("default = %v", got)
+	}
+	s.lim.CompactAtPercent = 75
+	if got := s.pressure(nil, "", 0, 0, false).hard; got != 0.75 {
+		t.Errorf("configured = %v", got)
 	}
 }
 

@@ -23,7 +23,7 @@ import (
 // nonScalarKeys are carried by the raw structs but are not scalar settings:
 // their merge, validation, and display rules are per-key. See applyRoutes,
 // applyEnv, and backend.go.
-var nonScalarKeys = map[string]bool{"route": true, "env": true}
+var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true}
 
 // probes gives each scalar key a value that is valid and different from its
 // built-in default, so "it round-tripped" cannot be confused with "it was
@@ -36,6 +36,25 @@ var probes = map[string]string{
 	"upstream":        "https://probe.example",
 	"listen_port":     "8787",
 	"chatgpt_routing": "true",
+}
+
+// nativeProbes and modelProbes are probes for [native] and a [models.<glob>] table.
+var nativeProbes = map[string]string{
+	"model":              "probe-model",
+	"backend":            "probe-backend",
+	"max_inflight":       "3",
+	"max_depth":          "4",
+	"tree_max_tokens":    "5",
+	"tree_max_minutes":   "6",
+	"max_steps":          "7",
+	"compact_at_percent": "8",
+	"subagent_model":     "probe-child",
+}
+
+var modelProbes = map[string]string{
+	"context_window":    "1000",
+	"max_output_tokens": "10",
+	"reasoning_effort":  "high",
 }
 
 // tomlLeafPaths walks a raw config struct the way BurntSushi/toml decodes
@@ -115,6 +134,49 @@ func TestSchemaIsConsistent(t *testing.T) {
 		}
 	})
 
+	t.Run("native", func(t *testing.T) {
+		keys := scalarKeys(t, reflect.TypeOf(rawNative{}))
+		for _, k := range keys {
+			if !knownNativePaths[k] {
+				t.Errorf("rawNative carries %q but knownNativePaths omits it", k)
+			}
+			var n rawNative
+			known, err := setRawNativeField(&n, k, nativeProbes[k])
+			if "native."+k == realCredentialsKey {
+				if known {
+					t.Errorf("%s can be set from the command line", k)
+				}
+				continue
+			}
+			if !known || err != nil {
+				t.Errorf("setRawNativeField(%q) known=%v err=%v", k, known, err)
+			}
+		}
+		for k := range knownNativePaths {
+			if !contains(keys, k) {
+				t.Errorf("knownNativePaths names %q but rawNative has no such field", k)
+			}
+		}
+	})
+
+	t.Run("models", func(t *testing.T) {
+		keys := scalarKeys(t, reflect.TypeOf(rawModel{}))
+		for _, k := range keys {
+			if !knownModelPaths[k] {
+				t.Errorf("rawModel carries %q but knownModelPaths omits it", k)
+			}
+			var m rawModel
+			if known, err := setRawModelField(&m, k, modelProbes[k]); !known || err != nil {
+				t.Errorf("setRawModelField(%q) known=%v err=%v", k, known, err)
+			}
+		}
+		for k := range knownModelPaths {
+			if !contains(keys, k) {
+				t.Errorf("knownModelPaths names %q but rawModel has no such field", k)
+			}
+		}
+	})
+
 	t.Run("every key has a probe", func(t *testing.T) {
 		for _, typ := range []reflect.Type{reflect.TypeOf(rawDefaults{}), reflect.TypeOf(rawAgent{})} {
 			for _, k := range scalarKeys(t, typ) {
@@ -185,6 +247,48 @@ func TestSchemaRoundTrips(t *testing.T) {
 			var issues []Issue
 			applyAgent(e, a, loc, &issues)
 			check(t, "agent", k, e, issues)
+		})
+	}
+
+	// These go by a different path in Rows from the one a probe is under, so each
+	// checks by name.
+	moved := func(t *testing.T, e *Effective, issues []Issue, want, probe string) {
+		t.Helper()
+		var got []Row
+		for _, r := range e.Rows() {
+			if r.Source == "(probe)" {
+				got = append(got, r)
+			}
+		}
+		if len(issues) != 0 || len(got) != 1 || got[0].Path != want || !strings.Contains(got[0].Value, probe) {
+			t.Fatalf("setting %s moved %+v (issues %v)", want, got, issues)
+		}
+	}
+	for _, k := range scalarKeys(t, reflect.TypeOf(rawNative{})) {
+		if "native."+k == realCredentialsKey {
+			continue
+		}
+		t.Run("native/"+k, func(t *testing.T) {
+			var n rawNative
+			if _, err := setRawNativeField(&n, k, nativeProbes[k]); err != nil {
+				t.Fatal(err)
+			}
+			e := builtinDefaults("native")
+			var issues []Issue
+			applyNative(e, n, loc, &issues)
+			moved(t, e, issues, "native."+k, nativeProbes[k])
+		})
+	}
+	for _, k := range scalarKeys(t, reflect.TypeOf(rawModel{})) {
+		t.Run("models/"+k, func(t *testing.T) {
+			var m rawModel
+			if _, err := setRawModelField(&m, k, modelProbes[k]); err != nil {
+				t.Fatal(err)
+			}
+			e := builtinDefaults("native")
+			var issues []Issue
+			applyModels(e, map[string]rawModel{"g*": m}, loc, &issues)
+			moved(t, e, issues, "models.g*."+k, modelProbes[k])
 		})
 	}
 }

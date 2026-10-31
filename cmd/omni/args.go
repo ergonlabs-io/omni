@@ -28,6 +28,7 @@ import (
 var flagSpec = map[string]bool{ // name -> takes a value
 	"--mode":        true,
 	"--model-map":   true,
+	"-c":            true,
 	"--all-traffic": false,
 	"--dry-run":     false,
 	"--verbose":     false,

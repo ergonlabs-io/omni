@@ -60,6 +60,24 @@ func (e *Effective) Rows() []Row {
 	add("native.max_depth", fmt.Sprintf("%d", e.NativeMaxDepth.V), e.NativeMaxDepth.Source)
 	add("native.tree_max_tokens", fmt.Sprintf("%d", e.NativeTreeMaxTokens.V), e.NativeTreeMaxTokens.Source)
 	add("native.tree_max_minutes", fmt.Sprintf("%d", e.NativeTreeMaxMinutes.V), e.NativeTreeMaxMinutes.Source)
+	add("native.max_steps", fmt.Sprintf("%d", e.NativeMaxSteps.V), e.NativeMaxSteps.Source)
+	add("native.compact_at_percent", fmt.Sprintf("%d", e.NativeCompactAtPercent.V), e.NativeCompactAtPercent.Source)
+	if e.NativeSubagentModel.V != "" {
+		add("native.subagent_model", fmt.Sprintf("%q", e.NativeSubagentModel.V), e.NativeSubagentModel.Source)
+	}
+	for _, pattern := range slices.Sorted(maps.Keys(e.Models)) {
+		r := e.Models[pattern]
+		base := "models." + pattern + "."
+		if r.ContextWindow.Source != "" {
+			add(base+"context_window", fmt.Sprintf("%d", r.ContextWindow.V), r.ContextWindow.Source)
+		}
+		if r.MaxOutputTokens.Source != "" {
+			add(base+"max_output_tokens", fmt.Sprintf("%d", r.MaxOutputTokens.V), r.MaxOutputTokens.Source)
+		}
+		if r.ReasoningEffort.Source != "" {
+			add(base+"reasoning_effort", fmt.Sprintf("%q", r.ReasoningEffort.V), r.ReasoningEffort.Source)
+		}
+	}
 	for i, r := range e.Routes.V {
 		add(fmt.Sprintf("route[%d]", i), formatRule(r), r.Source)
 	}

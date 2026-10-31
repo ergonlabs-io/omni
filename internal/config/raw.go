@@ -12,6 +12,14 @@ type rawGlobal struct {
 	Agents   map[string]rawAgent   `toml:"agents"`
 	Backends map[string]rawBackend `toml:"backends"`
 	Native   rawNative             `toml:"native"`
+	Models   map[string]rawModel   `toml:"models"`
+}
+
+// rawModel mirrors one [models.<glob>] table. Like [native] it is global only.
+type rawModel struct {
+	ContextWindow   *int64  `toml:"context_window"`
+	MaxOutputTokens *int    `toml:"max_output_tokens"`
+	ReasoningEffort *string `toml:"reasoning_effort"`
 }
 
 // rawNative mirrors omni.conf's [native] table. It is global only, for the same
@@ -30,6 +38,11 @@ type rawNative struct {
 	MaxDepth       *int   `toml:"max_depth"`
 	TreeMaxTokens  *int64 `toml:"tree_max_tokens"`
 	TreeMaxMinutes *int   `toml:"tree_max_minutes"`
+	// MaxSteps limits model calls in a turn, CompactAtPercent is how full a session's
+	// context can get, and SubagentModel is what a child runs on if nothing names one.
+	MaxSteps         *int    `toml:"max_steps"`
+	CompactAtPercent *int    `toml:"compact_at_percent"`
+	SubagentModel    *string `toml:"subagent_model"`
 }
 
 // rawDefaults mirrors omni.conf's [defaults] table.

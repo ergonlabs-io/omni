@@ -73,10 +73,13 @@ type Limits struct {
 	RetryBudget time.Duration // all the waiting one model call may do
 	Grace       time.Duration // how long an interrupted tool has to stop
 	IdleTimeout time.Duration // how long a session with nothing to do stays open
-	// ContextWindow is how many tokens of context the model takes. Nothing says so
-	// per model yet, and too low only compacts early.
+	// ContextWindow is how many tokens of context the model takes. Too low only
+	// compacts early.
 	ContextWindow int64
-	CacheTTL      time.Duration // how long a provider's cache lasts unused
+	// CompactAtPercent is how much of the window a session can fill, with room for a
+	// reply, before it has to compact. It can choose to sooner: see pressure.due.
+	CompactAtPercent int
+	CacheTTL         time.Duration // how long a provider's cache lasts unused
 
 	// MaxResponseBytes bounds all a response's stream events together, as encoded.
 	MaxResponseBytes int
@@ -112,8 +115,14 @@ func (l Limits) withDefaults() Limits {
 	if l.ContextWindow == 0 {
 		l.ContextWindow = 200000
 	}
+	if l.CompactAtPercent == 0 {
+		l.CompactAtPercent = 90
+	}
 	return l
 }
+
+// DefaultLimits are what a session gets from a zero Limits.
+func DefaultLimits() Limits { return Limits{}.withDefaults() }
 
 const (
 	// followRetry and maxFollowRetry are how often a run reads the log for itself
@@ -168,6 +177,12 @@ type Config struct {
 	// Deltas receives previews of output still being produced. It must not block.
 	Deltas func(event.Delta)
 	Limits Limits
+	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
+	// model. Like the response limit it is frozen with the session's prefix.
+	ReasoningEffort string
+	// SubagentModel is what a new child runs on if the call that starts it names no
+	// model. Empty means the session's own.
+	SubagentModel string
 	// Now replaces the clock, for what reaches the model.
 	Now func() time.Time
 }

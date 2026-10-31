@@ -21,6 +21,8 @@ const serveHelp = `omni serve — run the omni daemon
 USAGE
     omni serve             run in the foreground until SIGTERM or ctrl-C
     omni serve --install   write a launchd agent or systemd user unit
+    omni -c native.max_steps=50 serve
+                           override a native.* or models.* key until it stops
 
 There is one daemon per machine. ` + "`omni init`, `omni config`, `omni claude` and\n`omni codex`" + ` start it in the background when it isn't running. Agents don't need
 it: they run the same without one, and their sessions just can't be seen.
@@ -47,11 +49,25 @@ func runServe(inv *Invocation) int {
 		errorf("%v", err)
 		return exitConfig
 	}
+	settings, err := config.ParseOverrides(inv.All("-c"))
+	if err != nil {
+		errorf("%v", err)
+		return exitUsage
+	}
+	if len(settings) > 0 && install {
+		errorf("-c lasts one run, so an installed service can't take it: set the key in omni.conf")
+		return exitUsage
+	}
 	if install {
 		return installService(home)
 	}
+	if err := checkServeSettings(home, settings); err != nil {
+		errorf("%v", err)
+		return exitUsage
+	}
 
 	daemon.Version = version
+	daemon.Overrides = settings
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
@@ -68,6 +84,25 @@ func runServe(inv *Invocation) int {
 		errorf("%v", err)
 		return exitUnavailable
 	}
+}
+
+// checkServeSettings refuses what a daemon wouldn't use, or would only find it can't
+// when a session tried. It reads config for that and no other reason: a file that's
+// wrong now is for a session's log to report, as it always is.
+func checkServeSettings(home string, settings map[string]string) error {
+	if len(settings) == 0 {
+		return nil
+	}
+	for key := range settings {
+		if !config.NativeKey(key) {
+			return fmt.Errorf("-c %s doesn't apply to the daemon, which only takes native.* and models.* keys", key)
+		}
+	}
+	eff, err := config.LoadFrom(home, daemon.NativeAgent)
+	if err != nil {
+		return err
+	}
+	return applySettings(eff, settings)
 }
 
 func installService(home string) int {

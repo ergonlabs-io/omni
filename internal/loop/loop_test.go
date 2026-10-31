@@ -114,6 +114,9 @@ type bench struct {
 	family    string
 	model     string
 	limits    Limits
+	effort    string
+	subagent  string
+	nest      Nest
 	onDelta   func(event.Delta)
 	wrapLog   func(Log) Log
 	gate      bool // its sessions have a gate, as the daemon's do
@@ -216,7 +219,11 @@ func (b *bench) session() *Session {
 		Gate:     gate,
 		Limits:   b.limits,
 		Deltas:   b.onDelta,
-		Now:      func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },
+
+		ReasoningEffort: b.effort,
+		SubagentModel:   b.subagent,
+		Nest:            b.nest,
+		Now:             func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {
 		b.t.Fatal(err)

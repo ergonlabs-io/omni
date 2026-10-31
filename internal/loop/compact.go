@@ -24,9 +24,8 @@ import (
 
 const (
 	// softContext is the share of the window below which compaction isn't worth
-	// thinking about, and hardContext, with room for a reply, is where it can't wait.
+	// thinking about. Limits.CompactAtPercent is where it can't wait.
 	softContext = 0.6
-	hardContext = 0.9
 
 	// bytesPerToken turns a request's size into tokens, for what no usage reports:
 	// the next request, or a backend that reports nothing.
@@ -63,6 +62,7 @@ const (
 // pressure is what deciding to compact takes, in tokens.
 type pressure struct {
 	used, after, reply, window int64
+	hard                       float64 // the share of the window where it can't wait
 	warm                       bool    // the cache still holds this context
 	write                      float64 // what a cache write costs here
 	ahead                      int64   // requests the session is likely to send yet
@@ -78,7 +78,7 @@ type pressure struct {
 func (p pressure) due() bool {
 	used, after, window := float64(p.used), float64(p.after), float64(p.window)
 	switch {
-	case used+float64(p.reply) >= hardContext*window:
+	case used+float64(p.reply) >= p.hard*window:
 		return true
 	case used < softContext*window || after >= used:
 		return false
@@ -189,6 +189,7 @@ func (s *Session) pressure(entries []event.Entry, turn event.TurnID, used, after
 		after:  after,
 		reply:  int64(s.lim.MaxTokens),
 		window: s.lim.ContextWindow,
+		hard:   float64(s.lim.CompactAtPercent) / 100,
 		warm:   warm,
 		write:  write,
 		ahead:  requestsAhead(entries, turn),

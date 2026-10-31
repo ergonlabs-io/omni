@@ -27,11 +27,12 @@ func loadGlobal(path string) (rawGlobal, *fileLoad, error) {
 }
 
 // checkGlobalKeys validates every key present in omni.conf: top level must
-// be "defaults", "agents", "backends", or "native"; under [defaults], keys must be in
+// be "defaults", "agents", "backends", "native", or "models"; under [defaults], keys must be in
 // knownDefaultsPaths; under [agents.<name>], keys must be in
 // knownAgentPaths (agent names themselves are user-chosen and unrestricted
 // here — profiles.d can register arbitrary agents); under
-// [backends.<name>], keys must be in knownBackendPaths.
+// [backends.<name>], keys must be in knownBackendPaths; under [models.<glob>],
+// keys must be in knownModelPaths.
 func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 	var issues []Issue
 	for _, topKey := range slices.Sorted(maps.Keys(generic)) {
@@ -108,9 +109,28 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownNativePaths))
 				}
 			}
+		case "models":
+			modelsMap, ok := topVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for _, pattern := range slices.Sorted(maps.Keys(modelsMap)) {
+				sub, ok := modelsMap[pattern].(map[string]interface{})
+				if !ok {
+					continue
+				}
+				full := "models." + pattern
+				leaves := map[string]interface{}{}
+				flattenLeaves("", sub, leaves)
+				for _, p := range sortedLeaves(leaves) {
+					if !knownModelPaths[p] {
+						issues = append(issues, unknownKeyIssue(full+"."+p, p, fl.src(full+"."+p), knownModelPaths))
+					}
+				}
+			}
 		default:
 			issues = append(issues, unknownKeyIssue(topKey, topKey, fl.src(topKey),
-				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true}))
+				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true}))
 		}
 	}
 	return issues

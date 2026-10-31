@@ -10,23 +10,35 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
-// nativeAgent is what config is loaded for: no agent, so nothing per-agent applies.
-const nativeAgent = "native"
+// NativeAgent is what config is loaded for: no agent, so nothing per-agent applies.
+const NativeAgent = "native"
 
 // Models picks native sessions' models and APIs from config. It reads config every
 // time, because the daemon outlives a change to it, and a person who has just added
 // a key expects that to be the end of the problem.
 type Models struct {
 	Home string
+	// Overrides are `omni -c` keys, which last as long as this daemon does.
+	Overrides map[string]string
+}
+
+// load reads config as it is now.
+func (m Models) load() (*config.Effective, error) {
+	eff, err := config.LoadFrom(m.Home, NativeAgent)
+	if err != nil {
+		return nil, err
+	}
+	return eff, eff.Override(m.Overrides, config.OverrideSource)
 }
 
 // Default is the model of a session that names none, or nothing if config has none.
 // A config that can't be read has none: Provider is what reports that.
 func (m Models) Default() string {
-	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	eff, err := m.load()
 	if err != nil {
 		return ""
 	}
@@ -40,7 +52,7 @@ func (m Models) Default() string {
 // native.allow_real_credentials. What it returns as an error is what the person
 // sees in the session's log, so it says what to do.
 func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error) {
-	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	eff, err := m.load()
 	if err != nil {
 		return nil, false, err
 	}
@@ -61,7 +73,7 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 // session's next run. A config that can't be read has no limit to give, and Provider
 // is what reports that.
 func (m Models) Account(family string) (string, int) {
-	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	eff, err := m.load()
 	if err != nil {
 		return family, 0
 	}
@@ -78,7 +90,7 @@ func (m Models) Account(family string) (string, int) {
 // TreeLimits says how far a tree of nested sessions can go. A config that can't be
 // read has nothing to say, and the defaults hold.
 func (m Models) TreeLimits() api.TreeLimits {
-	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	eff, err := m.load()
 	if err != nil {
 		return api.DefaultTreeLimits()
 	}
@@ -86,6 +98,26 @@ func (m Models) TreeLimits() api.TreeLimits {
 		MaxDepth:  eff.NativeMaxDepth.V,
 		MaxTokens: eff.NativeTreeMaxTokens.V,
 		MaxWall:   time.Duration(eff.NativeTreeMaxMinutes.V) * time.Minute,
+	}
+}
+
+// Settings says what a session on a model runs with. A config that can't be read has
+// nothing to say, and a session's defaults hold.
+func (m Models) Settings(model string) SessionSettings {
+	eff, err := m.load()
+	if err != nil {
+		return SessionSettings{}
+	}
+	set := eff.ModelSettings(model)
+	return SessionSettings{
+		Limits: loop.Limits{
+			MaxSteps:         eff.NativeMaxSteps.V,
+			MaxTokens:        set.MaxOutputTokens,
+			ContextWindow:    set.ContextWindow,
+			CompactAtPercent: eff.NativeCompactAtPercent.V,
+		},
+		ReasoningEffort: set.ReasoningEffort,
+		SubagentModel:   eff.NativeSubagentModel.V,
 	}
 }
 

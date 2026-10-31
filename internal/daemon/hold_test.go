@@ -203,7 +203,7 @@ func TestABrokenConfigIsNoOverride(t *testing.T) {
 
 func TestShowSaysTheOverrideIsOn(t *testing.T) {
 	m := modelsIn(t, "[native]\n"+allowReal)
-	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	eff, err := config.LoadFrom(m.Home, NativeAgent)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,8 +61,18 @@ func runAgent(inv *Invocation) int {
 		errorf("%v", err)
 		return exitConfig
 	}
-	if eff.Binary.V != "" {
-		binPath = eff.Binary.V
+
+	settings, err := config.ParseOverrides(inv.All("-c"))
+	if err != nil {
+		errorf("%v", err)
+		return exitUsage
+	}
+	for key := range settings {
+		// It would do nothing here, and look as though it had.
+		if config.NativeKey(key) {
+			errorf("%s applies to native sessions, not to %s: give it to `omni serve`", key, p.Name)
+			return exitUsage
+		}
 	}
 
 	// Apply CLI flags as the highest precedence layer.
@@ -94,6 +104,13 @@ func runAgent(inv *Invocation) int {
 			return exitUsage
 		}
 	}
+	if err := applySettings(eff, settings); err != nil {
+		errorf("%v", err)
+		return exitUsage
+	}
+	if eff.Binary.V != "" {
+		binPath = eff.Binary.V
+	}
 
 	// Before the checks, so they judge the upstream this launch will use.
 	routing := planCodexRouting(p, eff)
@@ -122,7 +139,26 @@ func runAgent(inv *Invocation) int {
 	return launch(inv, p, eff, binPath, routing)
 }
 
+// applySettings applies -c, the highest layer. A bad value is an error here, as the
+// person typing it is who needs to hear, and not something to report and carry on from.
+func applySettings(eff *config.Effective, settings map[string]string) error {
+	if err := eff.Override(settings, config.OverrideSource); err != nil {
+		return err
+	}
+	for _, is := range eff.Check() {
+		if is.Source == config.OverrideSource && is.Level >= config.LevelError {
+			return fmt.Errorf("-c %s: %s", is.Path, is.Message)
+		}
+	}
+	return nil
+}
+
 func runSubcommand(inv *Invocation) int {
+	if len(inv.All("-c")) > 0 && inv.Subcommand != "config" && inv.Subcommand != "serve" {
+		errorf("-c applies to `omni <agent>`, `omni serve` and `omni config`, not to %s\n", inv.Subcommand)
+		fmt.Fprintf(os.Stderr, "  a running daemon keeps the settings it started with\n")
+		return exitUsage
+	}
 	switch inv.Subcommand {
 	case "help":
 		fmt.Fprint(os.Stdout, helpText())
@@ -205,6 +241,12 @@ func runConfig(inv *Invocation) int {
 		}
 	}
 
+	settings, err := config.ParseOverrides(inv.All("-c"))
+	if err != nil {
+		errorf("%v", err)
+		return exitUsage
+	}
+
 	switch args[0] {
 	case "path":
 		home, err := config.Home()
@@ -221,6 +263,10 @@ func runConfig(inv *Invocation) int {
 			errorf("%v", err)
 			return exitConfig
 		}
+		if err := applySettings(eff, settings); err != nil {
+			errorf("%v", err)
+			return exitUsage
+		}
 		fmt.Fprint(os.Stdout, eff.Show())
 		return exitOK
 
@@ -230,10 +276,14 @@ func runConfig(inv *Invocation) int {
 			errorf("%v", err)
 			return exitConfig
 		}
+		if err := applySettings(eff, settings); err != nil {
+			errorf("%v", err)
+			return exitUsage
+		}
 		if home, herr := config.Home(); herr == nil {
 			warnPermissions(home)
 		}
-		issues := eff.Check()
+		issues := append(eff.Check(), eff.ModelNotes()...)
 		if len(issues) == 0 {
 			fmt.Fprintln(os.Stdout, "config ok")
 			return exitOK

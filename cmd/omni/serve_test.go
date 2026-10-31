@@ -96,9 +96,9 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func startServe(t *testing.T, home string) *exec.Cmd {
+func startServe(t *testing.T, home string, flags ...string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "serve")
+	cmd := exec.Command(os.Args[0], append(flags, "serve")...)
 	cmd.Env = append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+home)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

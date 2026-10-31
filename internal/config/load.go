@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 )
 
 // Load resolves the effective configuration for agent by applying layers
@@ -81,6 +83,7 @@ func loadGlobalLayer(e *Effective, home, agent string) error {
 	// them. See Backend's doc comment for why a repo-local file must not.
 	applyBackends(e, g.Backends, fl.src, &e.Issues)
 	applyNative(e, g.Native, fl.src, &e.Issues)
+	applyModels(e, g.Models, fl.src, &e.Issues)
 	if av, ok := g.Agents[agent]; ok {
 		applyAgent(e, av, func(p string) string { return fl.src("agents." + agent + "." + p) }, &e.Issues)
 	}
@@ -128,22 +131,56 @@ func firstFatal(issues []Issue) Issue {
 	return Issue{}
 }
 
+// OverrideSource is what `omni -c` calls itself in provenance.
+const OverrideSource = "-c"
+
+// ParseOverrides turns -c's key=value arguments into what Override takes. A key
+// given twice takes its last value. It doesn't repeat what it can't parse: an
+// argument with no = could be a key pasted in the wrong place.
+func ParseOverrides(pairs []string) (map[string]string, error) {
+	out := make(map[string]string, len(pairs))
+	for _, pair := range pairs {
+		key, value, ok := strings.Cut(pair, "=")
+		if !ok || key == "" {
+			return nil, errors.New("config: -c takes key=value, as in -c mode=off")
+		}
+		out[key] = value
+	}
+	return out, nil
+}
+
+// NativeKey reports whether an override key is one only native sessions read. A
+// launched agent never looks at these, and the daemon looks at nothing else.
+func NativeKey(path string) bool {
+	return strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.")
+}
+
 // Override applies layer 6 (CLI flags) on top of an already-loaded
 // Effective. keys are dotted config paths in the same namespace as the file
-// layers (e.g. "mode", "redact"); source labels
-// every value it sets, e.g. "(cli flag)".
+// layers (e.g. "mode", "native.max_steps", "models.gpt-5*.context_window");
+// source labels every value it sets, e.g. OverrideSource.
 //
 // This is the hook cmd/omni uses: parse its own flags, translate them to
 // this map, and call Override once after Load.
+//
+// What a file layer can't set, this can't either. A credential-shaped key or value
+// is refused without being repeated, native.allow_real_credentials is omni.conf's
+// alone, and anything with no scalar key here (route, env, backends) is unknown.
 func (e *Effective) Override(overrides map[string]string, source string) error {
 	if len(overrides) == 0 {
 		return nil
 	}
-	var d rawDefaults
+	var patch overridePatch
 	var unknown []string
 	for path, v := range overrides {
-		val := v
-		known, err := setRawDefaultsField(&d, path, val)
+		if looksLikeCredential(path) || looksLikeCredential(v) {
+			return errors.New("config: refusing override: it looks like a credential (API key or bearer token), " +
+				"and those never go in config")
+		}
+		if path == realCredentialsKey {
+			return fmt.Errorf("config: %s can only be set in omni.conf", path)
+		}
+		known, err := patch.set(path, v)
 		if err != nil {
 			return fmt.Errorf("config: override %s=%q: %w", path, v, err)
 		}
@@ -152,14 +189,53 @@ func (e *Effective) Override(overrides map[string]string, source string) error {
 		}
 	}
 	if len(unknown) > 0 {
+		slices.Sort(unknown)
 		return fmt.Errorf("config: unknown override key(s): %v", unknown)
 	}
-	applyDefaults(e, d, func(string) string { return source }, &e.Issues)
+	loc := func(string) string { return source }
+	applyDefaults(e, patch.defaults, loc, &e.Issues)
+	applyAgent(e, patch.agent, loc, &e.Issues)
+	applyNative(e, patch.native, loc, &e.Issues)
+	applyModels(e, patch.models, loc, &e.Issues)
 	runChecks(e)
 	if e.HasFatal() {
 		return fmt.Errorf("config: refusing override: %s", firstFatal(e.allIssues()))
 	}
 	return nil
+}
+
+// overridePatch is one Override's keys, sorted into the layers that apply them.
+type overridePatch struct {
+	defaults rawDefaults
+	agent    rawAgent
+	native   rawNative
+	models   map[string]rawModel
+}
+
+func (p *overridePatch) set(path, v string) (bool, error) {
+	if rest, ok := strings.CutPrefix(path, "native."); ok {
+		return setRawNativeField(&p.native, rest, v)
+	}
+	if rest, ok := strings.CutPrefix(path, "models."); ok {
+		// The key is what's after the last dot, as a glob can hold dots of its own.
+		i := strings.LastIndexByte(rest, '.')
+		if i <= 0 {
+			return false, nil
+		}
+		if p.models == nil {
+			p.models = map[string]rawModel{}
+		}
+		r := p.models[rest[:i]]
+		known, err := setRawModelField(&r, rest[i+1:], v)
+		if known && err == nil {
+			p.models[rest[:i]] = r
+		}
+		return known, err
+	}
+	if known, err := setRawDefaultsField(&p.defaults, path, v); known {
+		return known, err
+	}
+	return setRawAgentField(&p.agent, path, v)
 }
 
 // DeriveUpstream sets the upstream a launch decision implies, unless the user

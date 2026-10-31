@@ -65,6 +65,8 @@ FLAGS
     --no-record                 force recording off for this run
     --record-only               shorthand for --mode record --record
     --model-map <from=to>       one-off model rewrite; repeatable
+    -c <key=value>              override one config key for this run;
+                                repeatable, and it beats everything else
     --dry-run                   print what would happen; launch nothing
     -v, --verbose               diagnostics to stderr; repeatable
     --version                   version, commit, build date

@@ -43,6 +43,16 @@ var knownNativePaths = map[string]bool{
 	"max_depth":              true,
 	"tree_max_tokens":        true,
 	"tree_max_minutes":       true,
+	"max_steps":              true,
+	"compact_at_percent":     true,
+	"subagent_model":         true,
+}
+
+// knownModelPaths are the recognized keys of a [models.<glob>] table.
+var knownModelPaths = map[string]bool{
+	"context_window":    true,
+	"max_output_tokens": true,
+	"reasoning_effort":  true,
 }
 
 // knownNativeWildcards are the [native] keys whose leaves are names, which

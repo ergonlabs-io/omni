@@ -176,6 +176,17 @@ type Effective struct {
 	NativeMaxDepth       Value[int]
 	NativeTreeMaxTokens  Value[int64]
 	NativeTreeMaxMinutes Value[int]
+	// NativeMaxSteps is how many model calls a turn can make. NativeCompactAtPercent
+	// is how full of a model's context window a session can get before it has to
+	// compact, and NativeSubagentModel what a new child runs on if the call that
+	// starts it names no model. Global config only.
+	NativeMaxSteps         Value[int]
+	NativeCompactAtPercent Value[int]
+	NativeSubagentModel    Value[string]
+
+	// Models are the [models.<glob>] tables, keyed by glob. Read them through
+	// ModelSettings. Global config only.
+	Models map[string]ModelRule
 
 	// Issues accumulates the problems found while *merging* layers: unknown
 	// keys, bad enums, unparsable durations. Each is discovered once, when

@@ -19,7 +19,7 @@ const maxResultBytes = 32 << 10
 type Spawn struct {
 	Call     event.ToolCallID // the call asking, which the child is linked to
 	Task     string
-	Model    string // the session's own if empty
+	Model    string // config's subagent model, or the session's own, if empty
 	Fork     bool   // start from the parent's context, not from nothing
 	Worktree bool   // work in its own git worktree, or not at all
 }
@@ -216,6 +216,11 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 			return spawnFailed("spawn is not available here: nothing is running this session that can start a child")
 		}
 		model := in.Model
+		// A fork takes its parent's context with it, so it stays on its parent's model
+		// unless asked: another may not fit that context, or be able to read it.
+		if model == "" && !in.Fork {
+			model = t.s.cfg.SubagentModel
+		}
 		if model == "" {
 			model = t.s.model
 		}
