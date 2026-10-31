@@ -302,7 +302,7 @@ func (f fileServer) server(name string) Server {
 func noSecrets(kind string, values map[string]string) string {
 	for k := range values {
 		if holdsSecret.MatchString(k) {
-			return fmt.Sprintf("it sets a %s called %s, and native sessions don't give servers credentials yet", kind, k)
+			return fmt.Sprintf("it sets a %s called %s, and credentials can't come from a settings file", kind, k)
 		}
 	}
 	return ""

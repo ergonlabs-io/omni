@@ -135,6 +135,36 @@ func TestAToolCallThatWantsMoreScopeIsARefusalNotAnUnknown(t *testing.T) {
 	}
 }
 
+// A resource or a prompt goes through a different call from a tool, and a server
+// wanting a person looks the same on all of them.
+func TestReadsAndPromptsThatWantMoreScopeAreRefusalsToo(t *testing.T) {
+	for name, input := range map[string]string{
+		"resource": `{"server":"docs","resource":"file:///a"}`,
+		"prompt":   `{"server":"docs","prompt":"summary"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := authtest.NewWorld(t)
+			world.ToolScope = "files:write"
+			world.ChallengeScope = "files:read"
+			b, m := signInBench(t, world, []part{call("c1", "mcp", input)}, []part{text("done")})
+			authtest.SignIn(t, m, world.URL())
+			stop := b.start(b.session())
+			b.say("go")
+			b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+			b.decide(b.waitForApproval(2).ApprovalID, event.AllowOnce)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			got := finalCall(t, b.entries(), "c1")
+			out := string(got.RawOutput)
+			if got.Status != event.ToolFailed || !strings.Contains(out, "more access") || strings.Contains(out, "did not answer") {
+				t.Fatalf("a refusal before anything ran must say so, not that the server went quiet: %+v", got)
+			}
+		})
+	}
+}
+
 func TestChangedURLGetsNothingThroughASession(t *testing.T) {
 	world := authtest.NewWorld(t)
 	b, m := signInBench(t, world,

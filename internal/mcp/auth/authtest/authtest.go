@@ -312,7 +312,7 @@ func (w *World) mcp(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if req.Method == "tools/call" && w.ToolScope != "" && !strings.Contains(scopes, w.ToolScope) {
+	if (req.Method == "tools/call" || req.Method == "resources/read" || req.Method == "prompts/get") && w.ToolScope != "" && !strings.Contains(scopes, w.ToolScope) {
 		rw.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_scope", scope=%q`, w.ToolScope))
 		rw.WriteHeader(http.StatusForbidden)
 		return
