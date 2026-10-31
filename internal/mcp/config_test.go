@@ -57,7 +57,10 @@ func TestLoadReadsClaudeCodeConfig(t *testing.T) {
 	if s := got["bare"]; s.URL == "" || s.Problem != "" {
 		t.Errorf("bare = %+v", s)
 	}
-	for _, name := range []string{"old", "odd", "empty", "broken"} {
+	if s := got["old"]; !s.Legacy || s.URL == "" || s.Problem != "" {
+		t.Errorf("old = %+v", s)
+	}
+	for _, name := range []string{"odd", "empty", "broken"} {
 		if got[name].Problem == "" {
 			t.Errorf("%s has no problem: %+v", name, got[name])
 		}

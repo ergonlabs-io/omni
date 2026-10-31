@@ -70,6 +70,12 @@ func (s *Service) Write(b []byte) (int, error) { return s.stdin.Write(b) }
 // Read takes from its stdout, and returns io.EOF once it has gone.
 func (s *Service) Read(b []byte) (int, error) { return s.stdout.Read(b) }
 
+// CloseStdin closes its stdin, which is how a service is asked to go.
+func (s *Service) CloseStdin() error { return s.stdin.Close() }
+
+// Ended reports whether it has gone.
+func (s *Service) Ended() bool { return s.p.ended() }
+
 // Stderr is the end of what it said on stderr. It is the service's own text, so
 // it's only fit for showing.
 func (s *Service) Stderr() string { return s.stderr.String() }

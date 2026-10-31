@@ -1,5 +1,6 @@
-// Package mcp is a client for Model Context Protocol servers, over stdio and
-// Streamable HTTP, and the fixed mcp tool that a native session reaches them by.
+// Package mcp is a client for Model Context Protocol servers, in every revision of
+// the protocol, and the fixed mcp tool that a native session reaches them by. The
+// wire is the official SDK's. What's here is what makes it safe to use.
 //
 // The tool list and the system prompt are frozen when a session starts, and servers
 // come and go, so nothing about a server goes in the prefix. Everything goes through
@@ -44,6 +45,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
@@ -94,12 +97,11 @@ type server struct {
 
 // connection is a running server and what it offered when it started.
 type connection struct {
-	client    *client
-	transport transport
-	access    tools.Escalation
-	catalog   catalog
-	usageID   event.ItemID
-	usage     event.SchemaUsage
+	client  *client
+	access  tools.Escalation
+	catalog catalog
+	usageID event.ItemID
+	usage   event.SchemaUsage
 }
 
 // New returns a session's servers. Nothing is read or started yet.
@@ -178,17 +180,17 @@ func (c *connection) toolNames(limit int) string {
 func (m *Servers) Close() {
 	m.mu.Lock()
 	m.closed = true
-	var running []transport
+	var running []*client
 	for _, s := range m.all {
 		if s.conn != nil {
-			running = append(running, s.conn.transport)
+			running = append(running, s.conn.client)
 			s.conn = nil
 		}
 	}
 	m.mu.Unlock()
 	var stopping sync.WaitGroup
-	for _, t := range running {
-		stopping.Go(t.close)
+	for _, c := range running {
+		stopping.Go(c.close)
 	}
 	stopping.Wait()
 }
@@ -328,10 +330,12 @@ func (m *Servers) definition(conn *connection, def toolDef, name string, env too
 // listing is every server as this run knows it. It starts nothing.
 func (m *Servers) listing() any {
 	type entry struct {
-		Name    string   `json:"name"`
-		State   string   `json:"state"`
-		Problem string   `json:"problem,omitempty"`
-		Tools   []string `json:"tools,omitempty"`
+		Name    string `json:"name"`
+		State   string `json:"state"`
+		Problem string `json:"problem,omitempty"`
+		// Protocol is the MCP revision a running server is speaking.
+		Protocol string   `json:"protocol,omitempty"`
+		Tools    []string `json:"tools,omitempty"`
 	}
 	out := struct {
 		Servers []entry `json:"servers"`
@@ -345,7 +349,7 @@ func (m *Servers) listing() any {
 		case s.Problem != "":
 			e.State = "unusable"
 		case s.running():
-			e.State = "running"
+			e.State, e.Protocol = "running", s.conn.client.protocol()
 			for _, t := range s.conn.catalog.tools {
 				e.Tools = append(e.Tools, t.Name)
 			}
@@ -397,7 +401,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 		}
 		s.conn = nil
 		m.mu.Unlock()
-		conn.transport.close()
+		conn.client.close()
 		conn = nil
 		m.mu.Lock()
 	}
@@ -428,7 +432,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	}
 	m.mu.Unlock()
 	if closed {
-		conn.transport.close()
+		conn.client.close()
 		return nil, context.Canceled
 	}
 	if err := conn.report(env); err != nil {
@@ -442,31 +446,24 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env) (*connection, error) {
 	ctx, stop := context.WithTimeout(ctx, startTimeout)
 	defer stop()
-	c := newClient()
-	conn := &connection{client: c, access: access, usageID: event.ItemID("usage:mcp:" + s.Name + ":" + randomID())}
-	version := func(string) {}
+	var c *client
+	var err error
 	if s.URL != "" {
-		t := newHTTP(s, c)
-		c.t, conn.transport, version = t, t, t.setVersion
+		c, err = connectHTTP(ctx, s)
 	} else {
-		t, err := startStdio(env, s, access)
-		if err != nil {
-			return nil, err
-		}
-		c.t, conn.transport = t, t
-		go t.read(c)
-	}
-	err := c.handshake(ctx, version)
-	if err == nil {
-		conn.catalog, err = c.list(ctx)
+		c, err = connectStdio(ctx, env, s, access)
 	}
 	if err != nil {
-		conn.transport.close()
+		return nil, err
+	}
+	conn := &connection{client: c, access: access, usageID: event.ItemID("usage:mcp:" + s.Name + ":" + randomID())}
+	if conn.catalog, err = c.list(ctx); err != nil {
+		c.close()
 		// A server that exited has more to say than the timeout it caused.
 		if failure := c.failure(); failure != nil {
 			return nil, failure
 		}
-		return nil, err
+		return nil, explain(err)
 	}
 	conn.usage = event.SchemaUsage{Source: "mcp:" + s.Name, Tools: len(conn.catalog.tools), CatalogBytes: conn.catalog.bytes}
 	for _, t := range conn.catalog.tools {
@@ -575,11 +572,10 @@ func (m *Servers) call(ctx context.Context, call tools.Call, conn *connection, d
 	callCtx, stop := context.WithTimeout(ctx, callTimeout)
 	defer stop()
 	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments)
-	var answered *rpcError
-	switch {
-	case errors.As(err, &answered):
-		return tools.Result{}, refused("%s refused the call: %s", in.Server, cut(answered.Message, 500))
-	case err != nil:
+	if text, ok := answered(err); ok {
+		return tools.Result{}, refused("%s refused the call: %s", in.Server, cut(text, 500))
+	}
+	if err != nil {
 		// The request went, so anything could have come of it, and there's no way
 		// to ask. This is an outcome, not a breakdown, so it comes back as a result.
 		result, encodeErr := failure(fmt.Sprintf("%s may have taken effect, but no answer came: %v. Check before running it again.", def.Name, err))
@@ -594,14 +590,18 @@ func (m *Servers) call(ctx context.Context, call tools.Call, conn *connection, d
 func (m *Servers) output(res toolResult) (tools.Result, error) {
 	var parts []string
 	for _, c := range res.Content {
-		if c.Type == "text" {
-			parts = append(parts, c.Text)
+		if t, ok := c.(*sdk.TextContent); ok {
+			parts = append(parts, t.Text)
 		} else {
-			parts = append(parts, "["+cut(c.Type, 40)+" content left out]")
+			parts = append(parts, "["+describe(c)+" content left out]")
 		}
 	}
-	if len(parts) == 0 && len(res.Structured) > 0 {
-		parts = append(parts, string(res.Structured))
+	if len(parts) == 0 && res.Structured != nil {
+		data, err := json.Marshal(res.Structured)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		parts = append(parts, string(data))
 	}
 	text, total, file := tools.Clip(strings.Join(parts, "\n"), m.opts.OutputDir)
 	out, err := success(struct {

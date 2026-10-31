@@ -547,7 +547,7 @@ func TestHostileServers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(reply), `"id":"s1"`) || !strings.Contains(string(reply), "-32601") {
+		if !strings.Contains(string(reply), `"id":"s1"`) || !strings.Contains(string(reply), `"error"`) {
 			t.Fatalf("reply: %s", reply)
 		}
 	})
@@ -555,8 +555,15 @@ func TestHostileServers(t *testing.T) {
 		b := newBench(t, fake(t, "a", "huge-line"))
 		b.ok(`{"server":"a"}`)
 		res := b.run(`{"server":"a","tool":"echo","arguments":{}}`)
-		if !res.Unknown || !strings.Contains(string(res.Output), "size limit") {
+		if !res.Unknown {
 			t.Fatalf("result: %+v, %s", res, res.Output)
+		}
+		if conn := b.servers.all["a"].conn; conn != nil {
+			select {
+			case <-conn.client.gone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the connection outlived the line")
+			}
 		}
 	})
 }
@@ -654,11 +661,14 @@ func TestStreamableHTTP(t *testing.T) {
 			if len(seen) < 4 {
 				t.Fatalf("%d requests", len(seen))
 			}
-			if seen[0].Header.Get("Mcp-Session-Id") != "" {
-				t.Fatal("a session ID before there was one")
+			// The probe for a newer revision and the handshake come before there's a
+			// session. Everything after them has it.
+			opening := slices.IndexFunc(seen, func(r *http.Request) bool { return r.Header.Get("Mcp-Session-Id") != "" })
+			if opening < 1 {
+				t.Fatalf("session never used: %d requests", len(seen))
 			}
-			for _, r := range seen[1:] {
-				if r.Header.Get("Mcp-Session-Id") != "session-1" || r.Header.Get("MCP-Protocol-Version") != protocolVersion {
+			for _, r := range seen[opening:] {
+				if r.Header.Get("Mcp-Session-Id") != "session-1" || r.Header.Get("MCP-Protocol-Version") != testVersion {
 					t.Errorf("%s: headers %v", r.Method, r.Header)
 				}
 			}
@@ -691,7 +701,7 @@ func TestHTTPRedirectsAreNotFollowed(t *testing.T) {
 	redirect := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusTemporaryRedirect))
 	defer redirect.Close()
 	b := newBench(t, Server{Name: "w", URL: redirect.URL})
-	b.refused(`{"server":"w"}`, "redirected")
+	b.refused(`{"server":"w"}`, "Redirect")
 	hit.Lock()
 	defer hit.Unlock()
 	if reached {
@@ -705,7 +715,7 @@ func TestHTTPFailuresSayWhy(t *testing.T) {
 		want   string
 	}{
 		{http.StatusUnauthorized, "credentials"},
-		{http.StatusInternalServerError, "500"},
+		{http.StatusInternalServerError, "Internal Server Error"},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(c.status)
@@ -719,7 +729,7 @@ func TestHTTPFailuresSayWhy(t *testing.T) {
 	}))
 	defer silent.Close()
 	b := newBench(t, Server{Name: "w", URL: silent.URL})
-	b.refused(`{"server":"w"}`, "without answering")
+	b.refused(`{"server":"w"}`, "did not start")
 }
 
 func TestServersThatCannotBeUsed(t *testing.T) {
@@ -734,15 +744,9 @@ func TestServersThatCannotBeUsed(t *testing.T) {
 	}
 }
 
-// idle is a connection nothing happens on.
-type idle struct{}
-
-func (idle) send(context.Context, []byte) (bool, error) { return true, nil }
-func (idle) close()                                     {}
-
 func TestSummaryStaysSmall(t *testing.T) {
 	b := newBench(t)
-	s := &server{Server: Server{Name: "wide"}, conn: &connection{client: newClient(), transport: idle{}}}
+	s := &server{Server: Server{Name: "wide"}, conn: &connection{client: &client{gone: make(chan struct{}), closer: func() {}}}}
 	for i := range maxTools {
 		s.conn.catalog.tools = append(s.conn.catalog.tools, toolDef{Name: fmt.Sprintf("tool_with_a_long_name_%d", i)})
 	}

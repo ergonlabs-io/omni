@@ -36,6 +36,7 @@ type Server struct {
 
 	URL     string
 	Headers map[string]string
+	Legacy  bool // it asked for the older HTTP+SSE transport by name
 
 	Problem string
 }
@@ -157,13 +158,12 @@ func (f fileServer) server(name string) Server {
 	switch f.Type {
 	case "", "stdio", "http", "streamable-http":
 	case "sse":
-		s.Problem = "it uses the older SSE transport, and omni speaks stdio and Streamable HTTP"
-		return s
+		s.Legacy = true
 	default:
-		s.Problem = fmt.Sprintf("it has type %q, and omni speaks stdio and Streamable HTTP", f.Type)
+		s.Problem = fmt.Sprintf("it has type %q, and omni speaks stdio, Streamable HTTP and SSE", f.Type)
 		return s
 	}
-	http := f.Type == "http" || f.Type == "streamable-http" || (f.Type == "" && f.URL != "" && f.Command == "")
+	http := f.Type == "http" || f.Type == "streamable-http" || f.Type == "sse" || (f.Type == "" && f.URL != "" && f.Command == "")
 	switch {
 	case http && f.URL == "":
 		s.Problem = "it has no url"

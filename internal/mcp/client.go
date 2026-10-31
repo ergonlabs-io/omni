@@ -1,84 +1,74 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"sync"
-	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
-	// protocolVersion is what omni asks for. A server can answer with any of
-	// knownVersions, which differ only in what omni doesn't use.
-	protocolVersion = "2025-06-18"
-
-	// maxMessage bounds one message from a server, and maxCatalogPages and
-	// maxTools what a server can make omni keep.
+	// maxMessage bounds one message from a server, and maxCatalogPages and maxTools
+	// what a server can make omni keep.
 	maxMessage      = 16 << 20
 	maxCatalogPages = 50
 	maxTools        = 2000
 	// maxToolBytes is the largest definition kept. One too big to read back in a
 	// result is no use to a model.
 	maxToolBytes = 64 << 10
-
-	cancelWait = 2 * time.Second
 )
 
-var knownVersions = []string{"2024-11-05", "2025-03-26", protocolVersion, "2025-11-25"}
-
-const (
-	codeMethodNotFound = -32601
-)
-
-// transport carries JSON-RPC messages. It hands what arrives to the client's
-// deliver, and says so through its fail if the connection is lost.
-type transport interface {
-	// send sends one message. over says nothing more can come in answer to it, so a
-	// request with no reply by then isn't going to get one.
-	send(ctx context.Context, body []byte) (over bool, err error)
-	close()
-}
-
-// client is an MCP connection. A server is an untrusted party to it: it can answer
-// what it was asked, and nothing it volunteers is acted on.
+// client is an MCP connection. The protocol is the SDK's, in every revision, and it
+// picks one with each server. What surrounds it here is what makes a server safe to
+// talk to, which is to say a server is an untrusted party to it: it can answer what
+// it was asked, and nothing it volunteers is acted on. A Client is built for one
+// connection, because what it offers a server depends on who's listening.
 type client struct {
-	t transport
+	session *sdk.ClientSession
+	closer  func()
 
-	mu      sync.Mutex
-	nextID  int64
-	waiting map[int64]chan message
-	failed  error
-	gone    chan struct{}
+	mu     sync.Mutex
+	failed error
+	gone   chan struct{}
 }
 
-// message is any JSON-RPC message, which fields tell apart.
-type message struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Params  any             `json:"params,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+// connect opens a connection over a transport that is ready to use, and takes over
+// closer. A server's instructions, in whatever form it sends them, go unread: they
+// are text that a server wants put in front of a model.
+func connect(ctx context.Context, t sdk.Transport, closer func(), why func() error) (*client, error) {
+	c := &client{closer: closer, gone: make(chan struct{})}
+	omni := sdk.NewClient(&sdk.Implementation{Name: "omni", Version: "1"}, &sdk.ClientOptions{
+		Capabilities: &sdk.ClientCapabilities{},
+	})
+	session, err := omni.Connect(ctx, t, nil)
+	if err != nil {
+		closer()
+		if failure := why(); failure != nil {
+			return nil, failure
+		}
+		return nil, err
+	}
+	c.session = session
+	go func() {
+		err := session.Wait()
+		if failure := why(); failure != nil {
+			err = failure
+		}
+		if err == nil {
+			err = errors.New("the connection closed")
+		}
+		c.fail(err)
+	}()
+	return c, nil
 }
 
-// rpcError is a server's refusal. Having one means the server read the request and
-// answered it.
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *rpcError) Error() string { return e.Message }
-
-func newClient() *client {
-	return &client{waiting: map[int64]chan message{}, gone: make(chan struct{})}
-}
-
-// fail ends the connection for everyone waiting on it. The first reason stands.
+// fail records why the connection is over. The first reason stands.
 func (c *client) fail(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -104,147 +94,29 @@ func (c *client) failure() error {
 	return c.failed
 }
 
-// deliver takes one message from the server. Requests get what the protocol
-// requires of a client that offers nothing: a ping is answered and the rest
-// refused, so a server can't ask for a model's time or the user's. Notifications go
-// unread, as the tools a session sees are fixed once it has them.
-func (c *client) deliver(ctx context.Context, raw []byte) {
-	var m struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Result json.RawMessage `json:"result"`
-		Error  *rpcError       `json:"error"`
+// close ends the connection. The transport's own close stops the server, however
+// little it cooperates.
+func (c *client) close() {
+	if c.session != nil {
+		_ = c.session.Close()
 	}
-	if json.Unmarshal(raw, &m) != nil {
-		return
-	}
-	if m.Method != "" {
-		if len(m.ID) > 0 && string(m.ID) != "null" {
-			c.answer(ctx, m.ID, m.Method)
-		}
-		return
-	}
-	id, err := strconv.ParseInt(string(m.ID), 10, 64)
-	if err != nil {
-		return
-	}
-	c.mu.Lock()
-	reply, ok := c.waiting[id]
-	delete(c.waiting, id)
-	c.mu.Unlock()
-	if ok {
-		reply <- message{Result: m.Result, Error: m.Error}
-	}
+	c.closer()
 }
 
-func (c *client) answer(ctx context.Context, id json.RawMessage, method string) {
-	out := message{JSONRPC: "2.0", ID: id, Result: json.RawMessage(`{}`)}
-	if method != "ping" {
-		out.Result = nil
-		out.Error = &rpcError{Code: codeMethodNotFound, Message: "omni does not offer " + cut(method, 80)}
+// protocol is the revision this connection settled on.
+func (c *client) protocol() string {
+	if c.session == nil || c.session.InitializeResult() == nil {
+		return ""
 	}
-	if body, err := json.Marshal(out); err == nil {
-		_, _ = c.t.send(ctx, body)
-	}
+	return c.session.InitializeResult().ProtocolVersion
 }
 
-// call sends a request and decodes its answer into out. The error is an *rpcError
-// if the server answered with one.
-func (c *client) call(ctx context.Context, method string, params, out any) error {
-	reply := make(chan message, 1)
-	c.mu.Lock()
-	if c.failed != nil {
-		defer c.mu.Unlock()
-		return c.failed
-	}
-	c.nextID++
-	id := c.nextID
-	c.waiting[id] = reply
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.waiting, id)
-		c.mu.Unlock()
-	}()
-
-	body, err := json.Marshal(message{JSONRPC: "2.0", ID: json.RawMessage(strconv.FormatInt(id, 10)), Method: method, Params: params})
-	if err != nil {
-		return err
-	}
-	type sent struct {
-		over bool
-		err  error
-	}
-	// A server that has stopped reading can't be allowed to hold this up.
-	result := make(chan sent, 1)
-	go func() {
-		over, err := c.t.send(ctx, body)
-		result <- sent{over, err}
-	}()
-
-	var answer message
-	for done := false; !done; {
-		select {
-		case answer = <-reply:
-			done = true
-		case s := <-result:
-			if s.err != nil {
-				return s.err
-			}
-			if s.over {
-				select {
-				case answer = <-reply:
-					done = true
-				default:
-					return errors.New("the server ended the response without answering")
-				}
-			}
-		case <-c.gone:
-			return c.failure()
-		case <-ctx.Done():
-			if method != "initialize" {
-				c.cancel(id)
-			}
-			return ctx.Err()
-		}
-	}
-	if answer.Error != nil {
-		return answer.Error
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.Unmarshal(answer.Result, out); err != nil {
-		return fmt.Errorf("the server's answer can't be read: %w", err)
-	}
-	return nil
-}
-
-// cancel tells the server a request isn't wanted. It may have been done already.
-func (c *client) cancel(id int64) {
-	go func() {
-		ctx, stop := context.WithTimeout(context.Background(), cancelWait)
-		defer stop()
-		_ = c.notify(ctx, "notifications/cancelled", map[string]any{"requestId": id, "reason": "interrupted"})
-	}()
-}
-
-func (c *client) notify(ctx context.Context, method string, params any) error {
-	body, err := json.Marshal(message{JSONRPC: "2.0", Method: method, Params: params})
-	if err != nil {
-		return err
-	}
-	_, err = c.t.send(ctx, body)
-	return err
-}
-
-// toolDef is one tool a server offers. raw is its whole definition, and what its
-// size is measured from.
+// toolDef is one tool a server offers. bytes is the size of its whole definition.
 type toolDef struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-	Annotations json.RawMessage `json:"annotations,omitempty"`
+	Name        string
+	Description string
+	InputSchema json.RawMessage
+	Annotations json.RawMessage
 	bytes       int
 }
 
@@ -256,84 +128,94 @@ type catalog struct {
 	skipped int
 }
 
-// handshake starts the session. The server's instructions field is left unread: it
-// is text that a server wants put in front of a model.
-func (c *client) handshake(ctx context.Context, version func(string)) error {
-	params := map[string]any{
-		"protocolVersion": protocolVersion,
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "omni", "version": "1"},
-	}
-	var result struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if err := c.call(ctx, "initialize", params, &result); err != nil {
-		return err
-	}
-	if !slices.Contains(knownVersions, result.ProtocolVersion) {
-		return fmt.Errorf("the server speaks MCP version %q, which omni doesn't know", cut(result.ProtocolVersion, 40))
-	}
-	version(result.ProtocolVersion)
-	return c.notify(ctx, "notifications/initialized", nil)
-}
-
 // list fetches the server's tools, sorted by name.
 func (c *client) list(ctx context.Context) (catalog, error) {
 	var out catalog
 	seen := map[string]bool{}
-	cursor := ""
+	params := &sdk.ListToolsParams{}
 	for range maxCatalogPages {
-		params := map[string]any{}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		var page struct {
-			Tools      []json.RawMessage `json:"tools"`
-			NextCursor string            `json:"nextCursor"`
-		}
-		if err := c.call(ctx, "tools/list", params, &page); err != nil {
+		page, err := c.session.ListTools(ctx, params)
+		if err != nil {
 			return catalog{}, err
 		}
-		for _, raw := range page.Tools {
-			var def toolDef
-			err := json.Unmarshal(raw, &def)
+		for _, tool := range page.Tools {
+			def, size, err := definition(tool)
 			switch {
-			case err != nil, !validName.MatchString(def.Name), len(raw) > maxToolBytes, seen[def.Name], len(out.tools) >= maxTools:
+			case err != nil, !validName.MatchString(tool.Name), size > maxToolBytes, seen[tool.Name], len(out.tools) >= maxTools:
 				out.skipped++
 				continue
 			}
-			seen[def.Name] = true
-			def.bytes = len(raw)
-			out.bytes += int64(len(raw))
+			seen[tool.Name] = true
+			out.bytes += int64(size)
 			out.tools = append(out.tools, def)
 		}
-		if cursor = page.NextCursor; cursor == "" {
+		if params.Cursor = page.NextCursor; params.Cursor == "" {
 			break
 		}
 	}
-	slices.SortFunc(out.tools, func(a, b toolDef) int {
-		if a.Name < b.Name {
-			return -1
-		}
-		return 1
-	})
+	slices.SortFunc(out.tools, func(a, b toolDef) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
-// toolResult is the answer to a call. Text is all a model can use of it.
+func definition(tool *sdk.Tool) (toolDef, int, error) {
+	if tool == nil {
+		return toolDef{}, 0, errors.New("no tool")
+	}
+	whole, err := json.Marshal(tool)
+	if err != nil {
+		return toolDef{}, 0, err
+	}
+	schema, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		return toolDef{}, 0, err
+	}
+	def := toolDef{Name: tool.Name, Description: tool.Description, InputSchema: schema, bytes: len(whole)}
+	if tool.Annotations != nil {
+		if def.Annotations, err = json.Marshal(tool.Annotations); err != nil {
+			return toolDef{}, 0, err
+		}
+	}
+	return def, len(whole), nil
+}
+
+// toolResult is the answer to a call.
 type toolResult struct {
-	Content []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
-	Structured json.RawMessage `json:"structuredContent"`
-	IsError    bool            `json:"isError"`
+	Content    []sdk.Content
+	Structured any
+	IsError    bool
 }
 
 func (c *client) callTool(ctx context.Context, name string, arguments json.RawMessage) (toolResult, error) {
-	var out toolResult
-	err := c.call(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments}, &out)
-	return out, err
+	res, err := c.session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
+	if err != nil {
+		return toolResult{}, err
+	}
+	return toolResult{Content: res.Content, Structured: res.StructuredContent, IsError: res.IsError}, nil
+}
+
+// answered reports whether an error is the server's own, which means it read the
+// request and said so. Anything else leaves open what became of it.
+func answered(err error) (message string, ok bool) {
+	var wire *jsonrpc.Error
+	if errors.As(err, &wire) {
+		return wire.Message, true
+	}
+	return "", false
+}
+
+// describe says what a content block is, for one that doesn't reach the model.
+func describe(content sdk.Content) string {
+	switch content.(type) {
+	case *sdk.ImageContent:
+		return "image"
+	case *sdk.AudioContent:
+		return "audio"
+	case *sdk.ResourceLink:
+		return "resource link"
+	case *sdk.EmbeddedResource:
+		return "resource"
+	}
+	return fmt.Sprintf("%T", content)
 }
 
 // cut shortens a server's text for an error message.
