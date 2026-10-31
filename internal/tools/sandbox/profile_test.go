@@ -438,6 +438,48 @@ func TestConfineOnEveryEscalation(t *testing.T) {
 	}
 }
 
+// An approval states these, so a person reads the same thing the plan does.
+func TestEscalationPlansWhatAnApprovalStates(t *testing.T) {
+	s, err := build(Options{
+		Policy:   func() (Policy, error) { return Policy{}, nil },
+		Home:     t.TempDir(),
+		OmniHome: t.TempDir(),
+		Scratch:  t.TempDir(),
+	}, seatbelt{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootWrite := func(p *plan) bool {
+		return slices.ContainsFunc(p.folders, func(a access) bool { return a.path == "/" && a.write })
+	}
+	for _, c := range []struct {
+		level         event.Escalation
+		network, full bool
+	}{
+		{"", false, false},
+		{event.EscalateNetwork, true, false},
+		{event.EscalateFull, true, true},
+	} {
+		p, err := s.plan(c.level)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.network != c.network || rootWrite(p) != c.full {
+			t.Errorf("%q: network %v, writes everywhere %v", c.level, p.network, rootWrite(p))
+		}
+		cmd, err := s.Confine(tools.Command{Argv: []string{"x"}, Dir: s.Scratch(), Escalation: c.level})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Escalation != c.level {
+			t.Errorf("confined to %q, asked for %q", cmd.Escalation, c.level)
+		}
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+	}
+}
+
 func TestProfilesNameNoHomeDirectory(t *testing.T) {
 	re := regexp.MustCompile(`/(Users|home)/`)
 	for name, text := range map[string]string{"base": seatbeltBase, "network": seatbeltNetwork, "floor": seatbeltFloor, "bwrap": bubblewrapBase} {

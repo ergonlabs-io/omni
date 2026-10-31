@@ -22,6 +22,9 @@ type (
 	// ApprovalReason is the daemon's own account of an approval. It never holds
 	// text from a model.
 	ApprovalReason string
+	// Escalation is what allowing a request widens a sandbox to, for one command.
+	// It says what will be enforced, so only a tool that enforces it sets it.
+	Escalation string
 	// ThreadKind says what a model call was for.
 	ThreadKind string
 	// LinkMethod says what evidence a ThreadLink rests on.
@@ -71,6 +74,12 @@ const (
 	AllowAlways  ApprovalOption = "allow_always"
 	RejectOnce   ApprovalOption = "reject_once"
 	RejectAlways ApprovalOption = "reject_always"
+
+	EscalateNetwork Escalation = "network" // the session's folders, plus network
+	EscalateFull    Escalation = "full"    // the whole filesystem, plus network
+
+	// Why a request was raised.
+	ReasonSandboxEscalation ApprovalReason = "sandbox_escalation"
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
 	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died
@@ -174,22 +183,29 @@ type TodoStep struct {
 // do. ApprovalID is separate from ToolCallID because not every subject is a
 // tool call.
 type ApprovalRequest struct {
-	ApprovalID  ApprovalID       `json:"approvalId"`
-	ToolCallID  ToolCallID       `json:"toolCallId,omitempty"`
-	TaskID      TaskID           `json:"taskId,omitempty"`
-	Subject     Subject          `json:"subject"`
-	Title       string           `json:"title"`
-	Reason      string           `json:"reason,omitempty"`
-	Options     []ApprovalOption `json:"options"`
-	ExpiresAtMs *int64           `json:"expiresAtMs,omitempty"`
+	ApprovalID ApprovalID `json:"approvalId"`
+	ToolCallID ToolCallID `json:"toolCallId,omitempty"`
+	TaskID     TaskID     `json:"taskId,omitempty"`
+	Subject    Subject    `json:"subject"`
+	Title      string     `json:"title"`
+	// ReasonCode is why the daemon asked, in its own words.
+	ReasonCode ApprovalReason `json:"reasonCode,omitempty"`
+	// Justification is why the agent says it needs this. It is a model's text, so
+	// it proves nothing, whatever it looks like.
+	Justification string           `json:"justification,omitempty"`
+	Options       []ApprovalOption `json:"options"`
+	ExpiresAtMs   *int64           `json:"expiresAtMs,omitempty"`
 }
 
 // Subject is what an approval is about. Type is open: "tool", "message" and
 // "ask" exist today, and an "ask" carries a ResponseSchema.
 type Subject struct {
-	Type           string          `json:"type"`
-	Tool           string          `json:"tool,omitempty"`
-	Command        string          `json:"command,omitempty"`
+	Type    string `json:"type"`
+	Tool    string `json:"tool,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Escalation is what allowing this grants. It is a daemon fact: a client can
+	// show it in its own voice, unlike anything in Title or Justification.
+	Escalation     Escalation      `json:"escalation,omitempty"`
 	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
 }
 

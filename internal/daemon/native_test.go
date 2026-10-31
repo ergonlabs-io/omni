@@ -222,7 +222,12 @@ func waitingSession(t *testing.T, c *api.Client, workspace string) (api.Session,
 	if _, err := os.Stat(filepath.Join(workspace, "ran")); err == nil {
 		t.Fatal("it ran before anyone answered")
 	}
-	return s, list.Approvals[0].Request
+	req := list.Approvals[0].Request
+	// What a client is told is the daemon's, and what the agent said is apart from it.
+	if req.Subject.Escalation != event.EscalateNetwork || req.ReasonCode != event.ReasonSandboxEscalation || req.Justification != "it needs the registry" {
+		t.Fatalf("%+v", req)
+	}
+	return s, req
 }
 
 func decisionsIn(t *testing.T, store sessionlog.Store, id event.SessionID) []event.ApprovalDecision {

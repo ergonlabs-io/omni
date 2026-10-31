@@ -24,6 +24,7 @@
           "anyOf": [
             {
               "examples": [
+                "sandbox_escalation",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -60,6 +61,16 @@
             }
           ]
         },
+        "justification": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "options": {
           "anyOf": [
             {
@@ -79,9 +90,16 @@
             }
           ]
         },
-        "reason": {
+        "reasonCode": {
           "anyOf": [
             {
+              "examples": [
+                "sandbox_escalation",
+                "session_stopped",
+                "turn_completed",
+                "turn_interrupted",
+                "turn_failed"
+              ],
               "type": "string"
             },
             {
@@ -2521,6 +2539,20 @@
         "command": {
           "anyOf": [
             {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "escalation": {
+          "anyOf": [
+            {
+              "examples": [
+                "network",
+                "full"
+              ],
               "type": "string"
             },
             {

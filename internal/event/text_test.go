@@ -41,7 +41,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindToolCall:         "[completed] Edit a.go",
 		KindDiff:             "diff\n  modify a.go +1 -2",
 		KindTodo:             "todo\n  [~] step",
-		KindApprovalRequest:  "approval needed: Run go test (session_tainted)",
+		KindApprovalRequest:  "approval needed: grants network: Run go test (sandbox_escalation)\n  the agent says: \"the tests need it\"",
 		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",
 		KindPeerMessage:      "peer peer (chat, read): hello",
 		KindTask:             "task tsk_1 (bash): running",
@@ -78,11 +78,12 @@ func TestTextVariants(t *testing.T) {
 		"todo marks": {Todo{Steps: []TodoStep{
 			{Text: "a", Status: StepPending}, {Text: "b", Status: StepCompleted}, {Text: "c", Status: "later"},
 		}}, "todo\n  [ ] a\n  [x] b\n  [?] c"},
-		"manual decision":     {ApprovalDecision{ApprovalID: "a", Decision: RejectOnce, By: "me"}, "approval a: reject_once by me"},
-		"approval, no reason": {ApprovalRequest{Title: "t"}, "approval needed: t"},
-		"structured peer":     {PeerMessage{From: "p", Type: "t", Authority: "a", Body: json.RawMessage(`{"x":1}`)}, `peer p (t, a): {"x":1}`},
-		"unknown is not zero": {Usage{Scope: "turn", Models: []ModelUsage{{Model: "m"}}, Context: &ContextUsage{}}, "usage (turn): m ? in ? out, context ?/?"},
-		"unknown kind":        {Unknown{Type: "acme:thing", Raw: json.RawMessage(`{}`)}, "[acme:thing]"},
+		"manual decision":                 {ApprovalDecision{ApprovalID: "a", Decision: RejectOnce, By: "me"}, "approval a: reject_once by me"},
+		"approval, no reason":             {ApprovalRequest{Title: "t"}, "approval needed: t"},
+		"a scope this build doesn't know": {ApprovalRequest{Title: "t", Subject: Subject{Escalation: "root"}}, "approval needed: grants root: t"},
+		"structured peer":                 {PeerMessage{From: "p", Type: "t", Authority: "a", Body: json.RawMessage(`{"x":1}`)}, `peer p (t, a): {"x":1}`},
+		"unknown is not zero":             {Usage{Scope: "turn", Models: []ModelUsage{{Model: "m"}}, Context: &ContextUsage{}}, "usage (turn): m ? in ? out, context ?/?"},
+		"unknown kind":                    {Unknown{Type: "acme:thing", Raw: json.RawMessage(`{}`)}, "[acme:thing]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := Item{Body: tc.body}.Text()
@@ -143,7 +144,7 @@ func TestTextCannotDriveTheTerminal(t *testing.T) {
 		ToolCall{Title: hostile, Status: ToolStatus(hostile)},
 		Diff{Changes: []FileChange{{Path: hostile}}},
 		Todo{Steps: []TodoStep{{Text: hostile}}},
-		ApprovalRequest{Title: hostile, Reason: hostile},
+		ApprovalRequest{Title: hostile, ReasonCode: ApprovalReason(hostile), Justification: hostile, Subject: Subject{Escalation: Escalation(hostile)}},
 		ApprovalDecision{By: hostile},
 		PeerMessage{From: hostile, Body: json.RawMessage(`"\u001b[2J"`)},
 		Notice{Text: hostile},

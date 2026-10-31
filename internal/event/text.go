@@ -127,9 +127,17 @@ func (t Todo) text() string {
 }
 
 func (a ApprovalRequest) text() string {
-	row := "approval needed: " + a.Title
-	if a.Reason != "" {
-		row += " (" + a.Reason + ")"
+	row := "approval needed: "
+	if a.Subject.Escalation != "" {
+		row += "grants " + string(a.Subject.Escalation) + ": "
+	}
+	row += a.Title
+	if a.ReasonCode != "" {
+		row += " (" + string(a.ReasonCode) + ")"
+	}
+	// Quoted, so it stays on its line and in the agent's mouth.
+	if a.Justification != "" {
+		row += "\nthe agent says: " + strconv.Quote(a.Justification)
 	}
 	return row
 }

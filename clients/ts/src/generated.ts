@@ -105,8 +105,9 @@ reasonCode?: (string | null)
 export interface ApprovalRequest {
 approvalId: string
 expiresAtMs?: (number | null)
+justification?: (string | null)
 options: (string[] | null)
-reason?: (string | null)
+reasonCode?: (string | null)
 subject: Subject
 taskId?: (string | null)
 title: string
@@ -114,6 +115,7 @@ toolCallId?: (string | null)
 }
 export interface Subject {
 command?: (string | null)
+escalation?: (string | null)
 responseSchema?: unknown
 tool?: (string | null)
 type: string

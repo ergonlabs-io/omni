@@ -86,13 +86,14 @@ func (Unconfined) CheckWrite(string) error              { return nil }
 func (Unconfined) Explain(string) string                { return "" }
 
 // Escalation widens what a single command may reach. It never opens the
-// sandbox's floor.
-type Escalation string
+// sandbox's floor. It is the type an approval states it in, so what a person is
+// told and what a sandbox is given can't be two different things.
+type Escalation = event.Escalation
 
 const (
 	EscalateNone    Escalation = ""
-	EscalateNetwork Escalation = "network" // the session's folders, plus network
-	EscalateFull    Escalation = "full"    // the whole filesystem, plus network
+	EscalateNetwork            = event.EscalateNetwork
+	EscalateFull               = event.EscalateFull
 )
 
 // Command is a process about to start. Env is the whole environment.
@@ -100,7 +101,8 @@ type Command struct {
 	Argv []string
 	Env  []string
 	Dir  string
-	// Escalation has been approved by the time a Sandbox sees it.
+	// Escalation has been approved by the time a Sandbox sees it, and the command
+	// it returns must carry the same value.
 	Escalation Escalation
 	// ExtraFiles are inherited from descriptor 3 up, and closed once it starts.
 	ExtraFiles []*os.File

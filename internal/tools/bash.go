@@ -130,6 +130,13 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 	if err != nil {
 		return failure("sandbox refused the command: %v", err)
 	}
+	// What was approved is what runs, or nothing does.
+	if cmd.Escalation != in.Escalate {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return failure("sandbox would run this with %q access, not the %q that was approved, so the command did not run", cmd.Escalation, in.Escalate)
+	}
 	out := newCapture(maxBashOutput, b.OutputDir)
 	started := time.Now()
 	p, err := startProcess(spawn{Command: cmd, TTY: in.TTY, Stdout: out})
@@ -190,10 +197,13 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 	req := event.ApprovalRequest{
 		ApprovalID: event.ApprovalID("apr-" + call.ID),
 		ToolCallID: call.ID,
-		Subject:    event.Subject{Type: "tool", Tool: "bash", Command: in.Command},
+		Subject:    event.Subject{Type: "tool", Tool: "bash", Command: in.Command, Escalation: in.Escalate},
 		Title:      fmt.Sprintf("Run with %s access", in.Escalate),
-		Reason:     in.Justification,
-		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+		ReasonCode: event.ReasonSandboxEscalation,
+		// Only this field carries the model's words. The rest is checked above or
+		// fixed here, and in.Escalate is the value run hands the sandbox.
+		Justification: in.Justification,
+		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}
 	// Nobody can answer a question that isn't on the log.
 	if err := env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-approval"), Version: event.Version, Body: req}); err != nil {

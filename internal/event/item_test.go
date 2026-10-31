@@ -36,10 +36,11 @@ func allBodies() []Body {
 		ApprovalRequest{
 			ApprovalID: "apr_1", ToolCallID: "tc_1", TaskID: "tsk_1", Title: "Run go test",
 			Subject: Subject{
-				Type: "tool", Tool: "bash", Command: "go test ./...",
+				Type: "tool", Tool: "bash", Command: "go test ./...", Escalation: EscalateNetwork,
 				ResponseSchema: json.RawMessage(`{"type":"object"}`),
 			},
-			Reason: "session_tainted", Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,
+			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
+			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,
 		},
 		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true, ReasonCode: ReasonSessionStopped},
 		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read"},
@@ -469,4 +470,31 @@ func FuzzItem(f *testing.F) {
 			t.Errorf("kind %s became %s", it.Kind(), back.Kind())
 		}
 	})
+}
+
+func TestUnknownEscalationKeepsTheRestOfTheRequest(t *testing.T) {
+	data := []byte(`{"id":"i","v":1,"kind":"approval_request","approvalId":"a","title":"t","options":["allow_once"],` +
+		`"subject":{"type":"tool","tool":"bash","command":"ls","escalation":"everything","next":1},"reasonCode":"new_code"}`)
+	var got Item
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	req, ok := got.Body.(ApprovalRequest)
+	if !ok {
+		t.Fatalf("%T", got.Body)
+	}
+	if req.Subject.Escalation != "everything" || req.Subject.Command != "ls" || req.ReasonCode != "new_code" || req.Title != "t" {
+		t.Fatalf("%+v", req)
+	}
+}
+
+func TestOldRequestsReasonIsNotADaemonCode(t *testing.T) {
+	data := []byte(`{"id":"i","v":1,"kind":"approval_request","approvalId":"a","title":"t","options":[],"subject":{"type":"tool"},"reason":"session_tainted"}`)
+	var got Item
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if req := got.Body.(ApprovalRequest); req.ReasonCode != "" {
+		t.Fatalf("%+v", req)
+	}
 }
