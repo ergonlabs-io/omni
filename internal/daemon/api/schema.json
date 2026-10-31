@@ -2062,6 +2062,47 @@
       ],
       "type": "object"
     },
+    "ModelStatus": {
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ready"
+      ],
+      "type": "object"
+    },
     "ModelUsage": {
       "properties": {
         "cacheReadTokens": {
@@ -2414,6 +2455,39 @@
       ],
       "type": "object"
     },
+    "ProviderStatus": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "active",
+        "state"
+      ],
+      "type": "object"
+    },
     "ReadOutputParams": {
       "properties": {
         "limit": {
@@ -2531,11 +2605,31 @@
             }
           ]
         },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "type": "string"
         },
         "summary": {
           "type": "string"
+        },
+        "toolCallId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2556,6 +2650,27 @@
       "required": [
         "sessionId",
         "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "SandboxStatus": {
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
       ],
       "type": "object"
     },
@@ -2911,6 +3026,39 @@
       "required": [
         "offered",
         "revoked"
+      ],
+      "type": "object"
+    },
+    "StatusResult": {
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/ModelStatus"
+        },
+        "providers": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProviderStatus"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxStatus"
+        }
+      },
+      "required": [
+        "ready",
+        "model",
+        "providers",
+        "sandbox"
       ],
       "type": "object"
     },
@@ -3826,6 +3974,15 @@
       "result": {
         "$ref": "#/$defs/HelloResult"
       }
+    },
+    "daemon.status": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/StatusResult"
+      },
+      "x-grant": "session.observe"
     },
     "daemon.unwatch": {
       "params": {

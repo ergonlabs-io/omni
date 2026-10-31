@@ -54,6 +54,7 @@ MCPSignInRef?: MCPSignInRef
 MCPTokenParams?: MCPTokenParams
 ModelCall?: ModelCall
 ModelOutput?: ModelOutput
+ModelStatus?: ModelStatus
 ModelUsage?: ModelUsage
 Notice?: Notice
 ParentRef?: ParentRef
@@ -65,6 +66,7 @@ ProcessRef?: ProcessRef
 Project?: Project
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
+ProviderStatus?: ProviderStatus
 ReadOutputParams?: ReadOutputParams
 ReadOutputResult?: ReadOutputResult
 Reasoning?: Reasoning
@@ -73,6 +75,7 @@ ResolveParams?: ResolveParams
 ResolveResult?: ResolveResult
 Result?: Result
 ResumeParams?: ResumeParams
+SandboxStatus?: SandboxStatus
 SchemaUsage?: SchemaUsage
 SeqRange?: SeqRange
 SeqResult?: SeqResult
@@ -84,6 +87,7 @@ SignInOpened?: SignInOpened
 SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
 SignOutResult?: SignOutResult
+StatusResult?: StatusResult
 StuckWriter?: StuckWriter
 Subject?: Subject
 SubmitParams?: SubmitParams
@@ -486,6 +490,12 @@ export interface ModelOutput {
 family: string
 items: (unknown[] | null)
 }
+export interface ModelStatus {
+default?: (string | null)
+problem?: (string | null)
+ready: boolean
+reasonCode?: (string | null)
+}
 export interface ModelUsage {
 cacheReadTokens?: (number | null)
 cacheWrite12hTokens?: (number | null)
@@ -525,6 +535,13 @@ projectId: string
 export interface ProjectResult {
 project: Project
 }
+export interface ProviderStatus {
+active: boolean
+detail?: (string | null)
+kind: string
+name: string
+state: string
+}
 export interface ReadOutputParams {
 limit?: (number | null)
 offset?: (number | null)
@@ -545,12 +562,18 @@ project: (Project | null)
 }
 export interface Result {
 artifacts?: (string[] | null)
+sessionId?: (string | null)
 status: string
 summary: string
+toolCallId?: (string | null)
 }
 export interface ResumeParams {
 clientMsgId: string
 sessionId: string
+}
+export interface SandboxStatus {
+detail?: (string | null)
+state: string
 }
 export interface SchemaUsage {
 catalogBytes: number
@@ -602,6 +625,12 @@ signIn: string
 export interface SignOutResult {
 offered: boolean
 revoked: boolean
+}
+export interface StatusResult {
+model: ModelStatus
+providers: (ProviderStatus[] | null)
+ready: boolean
+sandbox: SandboxStatus
 }
 export interface SubmitParams {
 clientMsgId: string
@@ -718,6 +747,7 @@ export interface Methods {
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
   'daemon.hello': { params: HelloParams; result: HelloResult }
+  'daemon.status': { params: Empty; result: StatusResult }
   'daemon.unwatch': { params: UnwatchParams; result: Empty }
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
