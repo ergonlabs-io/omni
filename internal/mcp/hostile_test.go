@@ -117,6 +117,8 @@ func hostile(t *testing.T, method, answer string, modern, split bool) *httptest.
 // All a hostile answer can do is fail its own request. It's a test of whether anything
 // on the way trusts one: a panic on any goroutine here would be the daemon's.
 func TestHostileAnswersOnlyFailTheirOwnRequest(t *testing.T) {
+	defer func(wait time.Duration) { settleWait = wait }(settleWait)
+	settleWait = time.Millisecond
 	var cases atomic.Int32
 	for _, shape := range []struct{ modern, split bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		modern := shape.modern
@@ -366,5 +368,18 @@ func TestElicitationNeedsACallAndAPerson(t *testing.T) {
 	}
 	if reqs := b.log.requests(); len(reqs) != 0 {
 		t.Fatalf("a person was asked: %+v", reqs)
+	}
+}
+
+// A server's log goes on the session's, so it can't be allowed to fill it.
+func TestALoudServerStopsBeingHeard(t *testing.T) {
+	b := newBench(t)
+	s := &server{Server: Server{Name: "s"}, conn: &connection{client: &client{gone: make(chan struct{}), closer: func() {}}}}
+	s.recent = &inCall{ctx: t.Context(), call: tools.Call{ID: "c"}, env: b.env}
+	for range maxLogNotices + 50 {
+		b.servers.logged(s, &sdk.LoggingMessageParams{Level: "info", Data: "again"})
+	}
+	if got := strings.Count(b.log.notices(NoticeLog), "\n") + 1; got != maxLogNotices {
+		t.Fatalf("%d notices", got)
 	}
 }

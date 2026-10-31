@@ -189,8 +189,9 @@ const (
 	codeServerClosing = -32004
 )
 
-// settleWait is how long a connection gets to show whether it survived a failure.
-const settleWait = time.Second
+// settleWait is how long a connection gets to show whether it survived a failure. A
+// variable for the suite that fails thousands of requests on purpose.
+var settleWait = time.Second
 
 // cut shortens a server's text for an error message.
 func cut(s string, limit int) string {
