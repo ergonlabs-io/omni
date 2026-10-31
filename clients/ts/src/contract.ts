@@ -3,6 +3,7 @@
 import { OmniClient, RpcError, newMsgId } from './client.js'
 import { follow } from './follow.js'
 import { PROTOCOL_VERSION } from './generated.js'
+import { followRoster, type Roster } from './roster.js'
 import { isKind } from './items.js'
 import type { LogState } from './log/reducer.js'
 import type { Transport } from './transport.js'
@@ -27,6 +28,10 @@ export async function runContract(transport: Transport, path: string): Promise<v
     const listed = await client.call('session.list', { limit: 10 })
     if (!listed.sessions?.some((s) => s.id === session.id)) fail('session.list left out the new session')
 
+    let roster: Roster | undefined
+    const watching = await followRoster(client, (r) => (roster = r))
+    if (!roster?.sessions.has(session.id)) fail('the roster left out the new session')
+
     let state: LogState | undefined
     let arrived: () => void
     const sent = new Promise<void>((resolve) => (arrived = resolve))
@@ -41,6 +46,11 @@ export async function runContract(transport: Transport, path: string): Promise<v
     await client.call('session.submit', { sessionId: session.id, clientMsgId: newMsgId(), input })
     await Promise.race([sent, new Promise((_, no) => setTimeout(() => no(new Error('contract: no entry came')), 10_000))])
     feed.stop()
+    for (let i = 0; i < 100 && !roster?.sessions.get(session.id)?.lastSeq; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    if (roster?.sessions.get(session.id)?.lastSeq === 0) fail('the roster never saw the prompt')
+    watching.stop()
 
     // A fresh replay from the start sees the same log, the first entry included.
     let replayed: LogState | undefined

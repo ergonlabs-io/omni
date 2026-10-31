@@ -9,6 +9,9 @@ import {
   PROTOCOL_VERSION,
   type SubscribeParams,
   type SubscribeResult,
+  type WatchRemovedParams,
+  type WatchResult,
+  type WatchSessionParams,
 } from './generated.js'
 import type { Transport } from './transport.js'
 
@@ -52,6 +55,18 @@ export type SubscriptionHandlers = {
   onGap?: (gap: GapParams) => void
 }
 
+export type WatchHandlers = {
+  onSession?: (change: WatchSessionParams) => void
+  onRemoved?: (change: WatchRemovedParams) => void
+  // The daemon closed this watch. Watch again for a full snapshot.
+  onResync?: () => void
+}
+
+export type Watch = {
+  result: WatchResult
+  unwatch: () => Promise<void>
+}
+
 export type Subscription = {
   result: SubscribeResult
   unsubscribe: () => Promise<void>
@@ -68,6 +83,7 @@ export class OmniClient {
   private nextId = 1
   private readonly pending = new Map<number, Pending>()
   private readonly subscriptions = new Map<string, SubscriptionHandlers>()
+  private readonly watches = new Map<string, WatchHandlers>()
   private closedWith: ClosedError | undefined
   private readonly closeListeners = new Set<(error: ClosedError) => void>()
   hello!: HelloResult
@@ -112,6 +128,20 @@ export class OmniClient {
       unsubscribe: async () => {
         if (!this.subscriptions.delete(result.subscriptionId)) return
         await this.call('session.unsubscribe', { subscriptionId: result.subscriptionId })
+      },
+    }
+  }
+
+  // watch follows every session on the daemon, and takes no session's lease.
+  async watch(handlers: WatchHandlers): Promise<Watch> {
+    const result = await this.request('daemon.watch', {}, undefined, (r: WatchResult) => {
+      this.watches.set(r.subscriptionId, handlers)
+    })
+    return {
+      result,
+      unwatch: async () => {
+        if (!this.watches.delete(result.subscriptionId)) return
+        await this.call('daemon.unwatch', { subscriptionId: result.subscriptionId })
       },
     }
   }
@@ -175,6 +205,16 @@ export class OmniClient {
 
   // A notification method this build doesn't know is skipped, like an unknown item.
   private notification(method: string, params: { subscriptionId: string }): void {
+    const watch = this.watches.get(params.subscriptionId)
+    if (watch) {
+      if (method === 'daemon.session') watch.onSession?.(params as WatchSessionParams)
+      else if (method === 'daemon.sessionRemoved') watch.onRemoved?.(params as WatchRemovedParams)
+      else if (method === 'daemon.resync') {
+        this.watches.delete(params.subscriptionId)
+        watch.onResync?.()
+      }
+      return
+    }
     const sub = this.subscriptions.get(params.subscriptionId)
     if (!sub) return // it was unsubscribed while this was on its way
     if (method === 'session.entry') sub.onEntry?.((params as EntryParams).entry)
@@ -194,6 +234,7 @@ export class OmniClient {
     }
     this.pending.clear()
     this.subscriptions.clear()
+    this.watches.clear()
     for (const listener of this.closeListeners) listener(error)
     this.closeListeners.clear()
   }

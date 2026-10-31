@@ -1,0 +1,66 @@
+import type { OmniClient } from './client.js'
+import type { ApprovalRequest, PendingApproval, Session, WatchResult } from './generated.js'
+
+export type Roster = {
+  sessions: Map<string, Session>
+  approvals: Map<string, ApprovalRequest[]> // by session; a session with none has no key
+}
+
+const group = (pending: PendingApproval[]): Map<string, ApprovalRequest[]> => {
+  const by = new Map<string, ApprovalRequest[]>()
+  for (const { sessionId, request } of pending) by.set(sessionId, [...(by.get(sessionId) ?? []), request])
+  return by
+}
+
+const fromSnapshot = (r: WatchResult): Roster => ({
+  sessions: new Map((r.sessions ?? []).map((s) => [s.id, s])),
+  approvals: group(r.approvals ?? []),
+})
+
+// followRoster keeps every session's row current, and watches again after a resync.
+// A closed connection ends it: call it again on a new client.
+export async function followRoster(
+  client: OmniClient,
+  onChange: (roster: Roster) => void,
+): Promise<{ stop: () => void }> {
+  let roster: Roster
+  let stopped = false
+  let unwatch: (() => Promise<void>) | undefined
+  const update = (next: Roster) => {
+    roster = next
+    if (!stopped) onChange(roster)
+  }
+
+  const open = async (): Promise<void> => {
+    const watch = await client.watch({
+      // A change replaces what's held for that session, approvals included.
+      onSession: ({ session, approvals }) => {
+        const sessions = new Map(roster.sessions).set(session.id, session)
+        const pending = new Map(roster.approvals)
+        if (approvals?.length) pending.set(session.id, approvals.map((a) => a.request))
+        else pending.delete(session.id)
+        update({ sessions, approvals: pending })
+      },
+      onRemoved: ({ sessionId }) => {
+        const sessions = new Map(roster.sessions)
+        const pending = new Map(roster.approvals)
+        sessions.delete(sessionId)
+        pending.delete(sessionId)
+        update({ sessions, approvals: pending })
+      },
+      onResync: () => {
+        if (!stopped) void open().catch(() => {}) // only a closed connection fails this
+      },
+    })
+    unwatch = watch.unwatch
+    update(fromSnapshot(watch.result))
+  }
+
+  await open()
+  return {
+    stop: () => {
+      stopped = true
+      void unwatch?.().catch(() => {}) // the connection may already be gone
+    },
+  }
+}

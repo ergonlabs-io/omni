@@ -1,5 +1,6 @@
 export * from './client.js'
 export * from './follow.js'
+export * from './roster.js'
 export * from './generated.js'
 export { type Delta, type Entry, type Item, type KnownItem, type UnknownItem, isKind } from './items.js'
 export * from './log/command.js'

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ClosedError, OmniClient, RpcError } from '../src/client.js'
 import { follow } from '../src/follow.js'
+import { followRoster, type Roster } from '../src/roster.js'
 import type { Transport } from '../src/transport.js'
 
 type Sent = { id: number; method: string; params: Record<string, unknown> }
@@ -121,5 +122,39 @@ describe('follow', () => {
     t.answer({})
     t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(1) } })
     expect(changes).toBe(before)
+  })
+})
+
+describe('followRoster', () => {
+  const row = (id: string, lastSeq: number) => ({ id, lastSeq })
+  const request = { approvalId: 'a', title: 't', options: [], subject: { type: 'tool' } }
+
+  it('replaces a session on change, and clears an approval no longer listed', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let roster: Roster | undefined
+    const opening = followRoster(c, (r) => (roster = r))
+    t.answer({ subscriptionId: 'w', sessions: [row('s', 1)], approvals: [{ sessionId: 's', request }] })
+    await opening
+    expect(roster?.approvals.get('s')).toHaveLength(1)
+    t.push({ method: 'daemon.session', params: { subscriptionId: 'w', session: row('s', 2), approvals: [] } })
+    expect(roster?.sessions.get('s')?.lastSeq).toBe(2)
+    expect(roster?.approvals.has('s')).toBe(false)
+    t.push({ method: 'daemon.sessionRemoved', params: { subscriptionId: 'w', sessionId: 's' } })
+    expect(roster?.sessions.size).toBe(0)
+  })
+
+  it('watches again after a resync, and takes the new snapshot whole', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let roster: Roster | undefined
+    const opening = followRoster(c, (r) => (roster = r))
+    t.answer({ subscriptionId: 'w', sessions: [row('old', 1)], approvals: null })
+    await opening
+    t.push({ method: 'daemon.resync', params: { subscriptionId: 'w' } })
+    expect(t.sent.at(-1)?.method).toBe('daemon.watch')
+    t.answer({ subscriptionId: 'x', sessions: [row('new', 1)], approvals: null })
+    await tick()
+    expect([...(roster?.sessions.keys() ?? [])]).toEqual(['new'])
   })
 })
