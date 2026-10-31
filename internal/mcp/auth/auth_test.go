@@ -310,7 +310,7 @@ func TestCallbackChecksHost(t *testing.T) {
 	w := authtest.NewWorld(t)
 	m, _ := manager(t)
 	_, _, q := openSignIn(t, w, m)
-	req, _ := http.NewRequest(http.MethodGet, q.Get("redirect_uri")+"?"+url.Values{"code": {"c"}, "state": {q.Get("state")}}.Encode(), nil)
+	req, _ := http.NewRequest(http.MethodGet, q.Get("redirect_uri")+"?"+url.Values{"code": {"c"}, "state": {q.Get("state")}, "iss": {w.Issuer()}}.Encode(), nil)
 	req.Host = "evil.example"
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -1196,6 +1196,52 @@ type fixedResponse struct{ resp *http.Response }
 
 func (f fixedResponse) RoundTrip(*http.Request) (*http.Response, error) { return f.resp, nil }
 
+// A token cut in two by the network is still a token.
+func TestScrubbingATokenSplitAcrossPackets(t *testing.T) {
+	const token = "a-static-token"
+	for cut := 1; cut < len(token); cut++ {
+		m, _ := manager(t)
+		if err := m.SetToken("https://mcp.example.com/mcp", token); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		close(done)
+		body := &slowBody{parts: [][]byte{[]byte("before " + token[:cut]), []byte(token[cut:] + " after")}, done: done}
+		rt := m.Wrap("https://mcp.example.com/mcp", fixedResponse{&http.Response{StatusCode: 200, Header: http.Header{}, Body: body}})
+		req, _ := http.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", nil)
+		resp, err := rt.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "before [token removed] after" {
+			t.Fatalf("cut at %d: %q", cut, got)
+		}
+	}
+}
+
+func TestSigningInAgainKeepsWhatWasAskedFor(t *testing.T) {
+	w := authtest.NewWorld(t)
+	m, _ := manager(t)
+	first, err := m.Begin(t.Context(), auth.BeginRequest{URL: w.URL(), Scopes: []string{"custom:one"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := m.Open(t.Context(), first.SignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authtest.Browser(opened.AuthorizeURL)
+	authtest.WaitSignIn(t, m, first.SignIn)
+	second := authtest.SignIn(t, m, w.URL())
+	if !slices.Contains(second.Scopes, "custom:one") {
+		t.Fatalf("%v", second.Scopes)
+	}
+}
+
 func TestScrubbingDoesNotHoldAMessageOnALiveStream(t *testing.T) {
 	m, _ := manager(t)
 	if err := m.SetToken("https://mcp.example.com/mcp", "a-static-token"); err != nil {
@@ -1290,6 +1336,29 @@ func TestDamagedVaultIsAnError(t *testing.T) {
 	// And nothing can be written over it.
 	if err := again.SetToken("https://other.example/mcp", "a-static-token"); err == nil {
 		t.Fatal("a save went over a keychain that couldn't be read")
+	}
+}
+
+// A mix of two saves can be good JSON and still be wrong, so the sum is what counts.
+func TestVaultChecksItsSum(t *testing.T) {
+	m, k := manager(t)
+	if err := m.SetToken("https://mcp.example.com/mcp", "a-static-token"); err != nil {
+		t.Fatal(err)
+	}
+	var h struct {
+		Slot, Count int
+		Sum         string
+	}
+	if err := json.Unmarshal([]byte(k.Items["head"]), &h); err != nil {
+		t.Fatal(err)
+	}
+	h.Sum = strings.Repeat("0", len(h.Sum))
+	data, _ := json.Marshal(h)
+	k.Items["head"] = string(data)
+	again := auth.New(auth.Options{Keychain: k})
+	defer again.Close()
+	if _, err := again.List(); err == nil {
+		t.Fatal("a wrong sum was accepted")
 	}
 }
 

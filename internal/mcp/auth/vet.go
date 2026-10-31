@@ -197,12 +197,10 @@ func (f *fetcher) post(ctx context.Context, req *http.Request, out any) (int, er
 }
 
 func readJSON(body io.Reader, out any) error {
-	data, err := io.ReadAll(io.LimitReader(body, maxDocument+1))
+	// Cut off, a document stops being JSON, which is the refusal for one too long.
+	data, err := io.ReadAll(io.LimitReader(body, maxDocument))
 	if err != nil {
 		return plain(err)
-	}
-	if len(data) > maxDocument {
-		return errors.New("the document is over the size limit")
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return errors.New("the document isn't the JSON it should be")
