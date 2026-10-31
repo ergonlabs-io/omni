@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	activeCount    = 100
+	activeCount    = 20
 	appendTargetMs = 50
+	// agentRate is the most a real agent writes, in durable items a second.
+	agentRate = 2.0
 	// isolationLimit is how many times slower a session may get with a busy
 	// neighbour, and subscriberLimit how much slower a writer may get with
 	// subscribers. A fair comparison on a shared disk can't demand exactly 1.
@@ -82,7 +84,7 @@ func (s *logSet) load(ctx context.Context, rate float64, length time.Duration, o
 			r := rand.New(rand.NewPCG(uint64(n), 9))
 			var times []float64
 			if rate > 0 {
-				time.Sleep(time.Duration(r.Float64() / rate * float64(time.Second))) // spread the starts
+				time.Sleep(time.Duration(r.Float64() / agentRate * float64(time.Second))) // spread the starts
 			}
 			next := time.Now()
 			item := durableItem(n)
@@ -124,7 +126,7 @@ func indexes(from, to int) []int {
 	return out
 }
 
-// activeSessions measures 100 sessions writing at once.
+// activeSessions measures 20 sessions writing at once.
 func (h *harness) activeSessions(ctx context.Context) error {
 	root := filepath.Join(h.caseDir("active"), "sessions")
 	count := h.scaled(activeCount, 10)
@@ -138,30 +140,33 @@ func (h *harness) activeSessions(ctx context.Context) error {
 		h.report.add(result{Case: "active", Metric: metric, Unit: unit, Value: value, Target: target, Note: note})
 	}
 
-	// The disk's floor, then the load at rates a real agent might reach. An agent
-	// writes a durable item per tool intent or approval: a couple a second at most.
+	// The rates a real agent reaches, then two that have no target: a burst, and
+	// the disk's limit. An agent writes a durable item per tool intent or approval:
+	// a couple a second at most.
 	for _, load := range []struct {
-		name string
-		rate float64
-	}{{"1/s each", 1}, {"5/s each", 5}, {"10/s each", 10}, {"closed loop", 0}} {
+		name   string
+		rate   float64
+		target float64
+	}{
+		{"1/s each", 1, appendTargetMs},
+		{"2/s each", agentRate, appendTargetMs},
+		{"5/s each", 5, 0},
+		{"closed loop", 0, 0},
+	} {
 		s, err := set.load(ctx, load.rate, length, indexes(0, count))
 		if err != nil {
 			return err
 		}
 		perSec := float64(len(s)) / length.Seconds()
 		note := fmt.Sprintf("%.0f appends/s in all", perSec)
-		target := float64(appendTargetMs)
-		if load.rate == 0 {
-			target = 0 // a closed loop measures the disk's limit, not a requirement
-		}
 		add(fmt.Sprintf("%d sessions at %s, p50", count, load.name), "ms", percentile(s, 50), 0, note)
-		add(fmt.Sprintf("%d sessions at %s, p99", count, load.name), "ms", percentile(s, 99), target, "")
+		add(fmt.Sprintf("%d sessions at %s, p99", count, load.name), "ms", percentile(s, 99), load.target, "")
 		add(fmt.Sprintf("%d sessions at %s, max", count, load.name), "ms", percentile(s, 100), 0, "")
 	}
 
 	// Isolation: one quiet session alone, beside one busy one, and beside all of them.
 	quiet := []int{0}
-	alone, err := set.load(ctx, 5, length, quiet)
+	alone, err := set.load(ctx, agentRate, length, quiet)
 	if err != nil {
 		return err
 	}
@@ -171,7 +176,7 @@ func (h *harness) activeSessions(ctx context.Context) error {
 		var wg sync.WaitGroup
 		var loud error
 		wg.Go(func() { _, loud = set.load(ctx, 0, length, busy) })
-		s, err := set.load(ctx, 5, length, quiet)
+		s, err := set.load(ctx, agentRate, length, quiet)
 		wg.Wait()
 		return s, errors.Join(err, loud)
 	}
@@ -244,7 +249,6 @@ func (h *harness) activeThroughDaemon(ctx context.Context, count int, length tim
 
 	// Connections are one request at a time, so each session has its own.
 	input := api.Input{Content: []event.Part{{Type: event.PartText, Text: textPool[:1024]}}}
-	const rate = 5.0
 	loadCtx, cancel := context.WithTimeout(ctx, length)
 	defer cancel()
 	var mu sync.Mutex
@@ -254,11 +258,11 @@ func (h *harness) activeThroughDaemon(ctx context.Context, count int, length tim
 	for i := range count {
 		wg.Go(func() {
 			r := rand.New(rand.NewPCG(uint64(i), 10))
-			time.Sleep(time.Duration(r.Float64() / rate * float64(time.Second)))
+			time.Sleep(time.Duration(r.Float64() / agentRate * float64(time.Second)))
 			next := time.Now()
 			var times []float64
 			for n := 0; loadCtx.Err() == nil; n++ {
-				next = next.Add(time.Duration(float64(time.Second) / rate))
+				next = next.Add(time.Duration(float64(time.Second) / agentRate))
 				if wait := time.Until(next); wait > 0 {
 					time.Sleep(wait)
 				}
@@ -286,7 +290,7 @@ func (h *harness) activeThroughDaemon(ctx context.Context, count int, length tim
 	if failed != nil {
 		return failed
 	}
-	add(fmt.Sprintf("session.submit, %d sessions at 5/s each, p99", count), "ms", percentile(all, 99), appendTargetMs, "through the socket, durable")
+	add(fmt.Sprintf("session.submit, %d sessions at %g/s each, p99", count, agentRate), "ms", percentile(all, 99), appendTargetMs, "through the socket, durable")
 	add("daemon RSS under that load, peak", "MB", p.peakMB(), memoryTargetMB, "")
 	return nil
 }

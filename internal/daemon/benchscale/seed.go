@@ -15,8 +15,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// The on-disk format, spelled out here so that seeding a 10 GB log doesn't take
-// the hours one fsync per durable entry would. If the format moves, these go
+// The on-disk format, spelled out here so that seeding a big log doesn't take
+// one fsync per durable entry. If the format moves, these go
 // stale and the first Open of a seeded log says so.
 const (
 	seedSegmentBytes = 64 << 20

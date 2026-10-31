@@ -63,9 +63,10 @@ smoke: build
 
 # Measure the session log against its scale targets, on this machine's disk, and
 # flag anything over 20% worse than the checked-in baseline for this platform. Not
-# part of `check`: it writes over 10 GB and takes the better part of an hour.
+# part of `check`: it writes gigabytes and takes many minutes.
 # Everything it writes is under a temporary directory it removes afterwards.
-# Pass more with BENCH_SCALE_ARGS, such as `-scale 0.01` for a quick pass.
+# Pass more with BENCH_SCALE_ARGS, such as `-scale 0.01` for a quick pass, or
+# `-scale 10` to look for limits well past the targets.
 BENCH_SCALE_ARGS ?=
 bench-scale: build
 	go run ./internal/daemon/benchscale -omni bin/$(BIN) \

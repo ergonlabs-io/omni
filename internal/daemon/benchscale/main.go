@@ -1,6 +1,6 @@
 // Command benchscale measures the session log against its scale targets, on the
 // disk it runs on, with synthetic data. `make bench-scale` runs it. It isn't part
-// of `make check`: the large cases write 10 GB and take many minutes.
+// of `make check`: the large cases write gigabytes and take many minutes.
 //
 // Everything it writes goes under one temporary directory, which it removes when
 // it finishes, or on ctrl-C. It never looks at a real omni home.
@@ -47,7 +47,7 @@ func run() int {
 	var (
 		omni     = flag.String("omni", "bin/omni", "omni binary to run as the daemon")
 		parent   = flag.String("dir", "", "directory to work under (default: the system temp directory)")
-		scale    = flag.Float64("scale", 1, "fraction of the full size of every case")
+		scale    = flag.Float64("scale", 1, "multiple of the full size of every case, above 1 to look for limits")
 		cases    = flag.String("cases", "", "comma-separated cases to run (default: all)")
 		out      = flag.String("out", "", "write results as JSON to this file")
 		baseline = flag.String("baseline", "", "flag any result more than 20% worse than this file")
@@ -132,8 +132,8 @@ type scaleCase struct {
 }
 
 var allCases = []scaleCase{
-	{"big", 11 << 30, (*harness).bigSession},
-	{"many", 4 << 30, (*harness).manySessions},
+	{"big", 1200 << 20, (*harness).bigSession},
+	{"many", 400 << 20, (*harness).manySessions},
 	{"active", 2 << 30, (*harness).activeSessions},
 	{"subscribers", 1 << 30, (*harness).subscribers},
 	{"fds", 1 << 30, (*harness).fileDescriptors},

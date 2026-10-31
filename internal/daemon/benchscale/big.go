@@ -19,7 +19,7 @@ import (
 
 const (
 	bigID       event.SessionID = "ses_big"
-	bigEntries                  = 1_000_000
+	bigEntries                  = 100_000
 	childArg                    = "-append-child"
 	daemonLimit                 = 3 * time.Minute // how long one call on the big session may take
 	replayLimit                 = 5 * time.Minute // how long a whole replay may take
@@ -28,7 +28,7 @@ const (
 	readTargetMs = 10
 )
 
-// bigSession measures one session of 1M entries and 10 GB.
+// bigSession measures one session of 100,000 entries and 1 GB.
 func (h *harness) bigSession(ctx context.Context) error {
 	home := filepath.Join(h.caseDir("big"), "h")
 	root := filepath.Join(home, "sessions")

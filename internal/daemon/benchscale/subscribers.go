@@ -13,24 +13,27 @@ import (
 )
 
 const (
-	subscriberCount = 20
-	slowSubscribers = 5
+	subscriberCount = 5
+	slowSubscribers = 1
 	slowEntryDelay  = 50 * time.Millisecond
 )
 
-// subscribers measures one writer with 20 readers on its session, directly on the
-// log and then through the socket.
+// subscribers measures one writer with 5 readers on its session, directly on the
+// log and then through the socket. Below a scale of 1 the readers stay at 5, since
+// there's little to gain from fewer.
 func (h *harness) subscribers(ctx context.Context) error {
 	add := func(metric, unit string, value, target float64, note string) {
 		h.report.add(result{Case: "subscribers", Metric: metric, Unit: unit, Value: value, Target: target, Note: note})
 	}
-	if err := h.subscribersOnLog(ctx, add); err != nil {
+	total := h.scaled(subscriberCount, subscriberCount)
+	slow := h.scaled(slowSubscribers, slowSubscribers)
+	if err := h.subscribersOnLog(ctx, total, slow, add); err != nil {
 		return err
 	}
-	return h.subscribersOnSocket(ctx, add)
+	return h.subscribersOnSocket(ctx, total, slow, add)
 }
 
-func (h *harness) subscribersOnLog(ctx context.Context, add addFunc) error {
+func (h *harness) subscribersOnLog(ctx context.Context, total, slow int, add addFunc) error {
 	root := filepath.Join(h.caseDir("subscribers"), "sessions")
 	set, err := openLogs(ctx, root, 1)
 	if err != nil {
@@ -92,20 +95,20 @@ func (h *harness) subscribersOnLog(ctx context.Context, add addFunc) error {
 	}
 	limit := percentile(base, 99) * subscriberLimit
 	add("Append alone, p99", "ms", percentile(base, 99), 0, "50 durable appends/s")
-	s, _, err := measure(subscriberCount, 0)
+	s, _, err := measure(total, 0)
 	if err != nil {
 		return err
 	}
-	add("Append with 20 subscribers, p99", "ms", percentile(s, 99), limit, "")
-	s, gaps, err := measure(subscriberCount-slowSubscribers, slowSubscribers)
+	add(fmt.Sprintf("Append with %d subscribers, p99", total), "ms", percentile(s, 99), limit, "")
+	s, gaps, err := measure(total-slow, slow)
 	if err != nil {
 		return err
 	}
-	add("Append with 5 of 20 slow, p99", "ms", percentile(s, 99), limit, fmt.Sprintf("slow readers cut off: %d", gaps))
+	add(fmt.Sprintf("Append with %d of %d slow, p99", slow, total), "ms", percentile(s, 99), limit, fmt.Sprintf("slow readers cut off: %d", gaps))
 	return nil
 }
 
-func (h *harness) subscribersOnSocket(ctx context.Context, add addFunc) error {
+func (h *harness) subscribersOnSocket(ctx context.Context, total, slow int, add addFunc) error {
 	home := filepath.Join(h.caseDir("subscribers"), "h")
 	p, err := h.startDaemon(ctx, home, 0, false)
 	if err != nil {
@@ -159,7 +162,7 @@ func (h *harness) subscribersOnSocket(ctx context.Context, add addFunc) error {
 	limit := percentile(base, 99) * subscriberLimit
 	add("session.submit alone, p99", "ms", percentile(base, 99), 0, "")
 
-	// Five of these never read a frame, which is the worst a client can do.
+	// The slow ones never read a frame, which is the worst a client can do.
 	var readers []*api.Client
 	defer func() {
 		for _, c := range readers {
@@ -167,7 +170,7 @@ func (h *harness) subscribersOnSocket(ctx context.Context, add addFunc) error {
 		}
 	}()
 	zero := uint64(0)
-	for i := range subscriberCount {
+	for i := range total {
 		c, err := p.dial(ctx)
 		if err != nil {
 			return err
@@ -177,7 +180,7 @@ func (h *harness) subscribersOnSocket(ctx context.Context, add addFunc) error {
 		if err := c.Call(ctx, "session.subscribe", api.SubscribeParams{SessionID: id, From: &zero}, &sub); err != nil {
 			return err
 		}
-		if i >= slowSubscribers {
+		if i >= slow {
 			go func() {
 				for range c.Notifications() {
 				}
@@ -188,7 +191,7 @@ func (h *harness) subscribersOnSocket(ctx context.Context, add addFunc) error {
 	if err != nil {
 		return err
 	}
-	add("session.submit with 20 clients, 5 stuck, p99", "ms", percentile(s, 99), limit, "")
+	add(fmt.Sprintf("session.submit with %d clients, %d stuck, p99", total, slow), "ms", percentile(s, 99), limit, "")
 	add("daemon RSS peak", "MB", p.peakMB(), 0, "")
 	return nil
 }

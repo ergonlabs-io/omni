@@ -20,7 +20,7 @@ const rssEvery = 100 * time.Millisecond
 
 // proc is a daemon this run started. It is always stopped by its own PID. A watcher
 // samples its memory, and kills it if it passes the cap, because a daemon reading a
-// 10 GB log into memory must not take the machine down with it.
+// big log into memory must not take the machine down with it.
 type proc struct {
 	cmd     *exec.Cmd
 	home    string

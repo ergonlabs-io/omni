@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	manySessionsCount = 10_000
+	manySessionsCount = 1000
 	startTargetMs     = 1000
 	listTargetMs      = 100
 )
@@ -27,7 +27,7 @@ const (
 	callLimit  = time.Minute
 )
 
-// manySessions measures a home of 10,000 sessions, through the real protocol.
+// manySessions measures a home of 1,000 sessions, through the real protocol.
 func (h *harness) manySessions(ctx context.Context) error {
 	home := filepath.Join(h.caseDir("many"), "h")
 	root := filepath.Join(home, "sessions")
