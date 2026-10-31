@@ -15,6 +15,7 @@ const (
 	dataNr   = 0
 	dataArch = 4
 	dataArg0 = 16
+	dataArg1 = 24
 
 	x32Bit = 0x40000000
 
@@ -25,24 +26,30 @@ const (
 	bpfJeqK   = 0x15
 	bpfJgeK   = 0x35
 	bpfRetK   = 0x06
+	bpfAndK   = 0x54
 
+	afUnix   = 1
 	afInet   = 2
 	afInet6  = 10
 	afPacket = 17
 	afVsock  = 40
+
+	sockDgram    = 2
+	sockTypeMask = 0xF // the rest of the argument is flags
 )
 
 // seccompArch holds the numbers that differ by architecture. io_uring's are
 // the same on both.
 type seccompArch struct {
-	audit  uint32
-	socket uint32
-	x32    bool
+	audit      uint32
+	socket     uint32
+	socketpair uint32
+	x32        bool
 }
 
 var seccompArches = map[string]seccompArch{
-	"amd64": {auditArchAMD64, 41, true},
-	"arm64": {auditArchARM64, 198, false},
+	"amd64": {auditArchAMD64, 41, 53, true},
+	"arm64": {auditArchARM64, 198, 199, false},
 }
 
 var ioUringCalls = []uint32{425, 426, 427}
@@ -59,7 +66,13 @@ type bpfInsn struct {
 // namespace, and io_uring can open a socket without calling socket. A process
 // of any other architecture is refused outright, since it would get different
 // numbers, and on x86 a different way of making the call.
-func seccompProgram(arch string, network bool) ([]bpfInsn, error) {
+//
+// shutUnix is for a command that keeps the host's network namespace, which holds
+// abstract Unix sockets. They have no path for a mount to hide, and a filter can't
+// read an address, so the only way to keep a command from them is to deny it the
+// socket. A datagram socket from socketpair can be pointed elsewhere as well; the
+// other kinds of pair can't, and programs do use those to talk to their children.
+func seccompProgram(arch string, network, shutUnix bool) ([]bpfInsn, error) {
 	a, ok := seccompArches[arch]
 	if !ok {
 		return nil, fmt.Errorf("%w: no seccomp filter for %s", ErrUnavailable, arch)
@@ -67,6 +80,9 @@ func seccompProgram(arch string, network bool) ([]bpfInsn, error) {
 	deny := []uint32{afVsock}
 	if !network {
 		deny = append(deny, afInet, afInet6, afPacket)
+	}
+	if shutUnix {
+		deny = append(deny, afUnix)
 	}
 
 	const refuse = -1 // a jump target, resolved below
@@ -89,6 +105,13 @@ func seccompProgram(arch string, network bool) ([]bpfInsn, error) {
 	}
 	for _, nr := range ioUringCalls {
 		add(bpfJeqK, nr, refuse)
+	}
+	if shutUnix {
+		prog = append(prog, step{bpfInsn{code: bpfJeqK, jf: 4, k: a.socketpair}, 0})
+		add(bpfLdAbsW, dataArg1, 0)
+		add(bpfAndK, sockTypeMask, 0)
+		add(bpfJeqK, sockDgram, refuse)
+		add(bpfRetK, retAllow, 0)
 	}
 	prog = append(prog, step{bpfInsn{code: bpfJeqK, jt: 1, k: a.socket}, 0})
 	add(bpfRetK, retAllow, 0)
@@ -113,8 +136,8 @@ func seccompProgram(arch string, network bool) ([]bpfInsn, error) {
 // seccompFile returns the compiled filter as a file with no name, positioned at
 // its start. No name means a command can't reach it to rewrite the filter for
 // the commands after it.
-func seccompFile(arch string, network bool) (*os.File, error) {
-	prog, err := seccompProgram(arch, network)
+func seccompFile(arch string, network, shutUnix bool) (*os.File, error) {
+	prog, err := seccompProgram(arch, network, shutUnix)
 	if err != nil {
 		return nil, err
 	}

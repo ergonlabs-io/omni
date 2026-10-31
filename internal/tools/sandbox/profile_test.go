@@ -334,6 +334,8 @@ func runFilter(t *testing.T, prog []bpfInsn, data [32]byte) uint32 {
 			} else {
 				pc += int(in.jf)
 			}
+		case bpfAndK:
+			acc &= in.k
 		case bpfRetK:
 			return in.k
 		default:
@@ -352,17 +354,28 @@ func call(audit, nr, arg0 uint32) [32]byte {
 	return d
 }
 
+func pairCall(audit, nr, kind uint32) [32]byte {
+	d := call(audit, nr, afUnix)
+	binary.LittleEndian.PutUint32(d[dataArg1:], kind)
+	return d
+}
+
 func TestSeccompFilter(t *testing.T) {
 	const refused = retErrno | uint32(syscall.EPERM)
 	for arch, a := range seccompArches {
-		off, err := seccompProgram(arch, false)
+		off, err := seccompProgram(arch, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		on, err := seccompProgram(arch, true)
+		on, err := seccompProgram(arch, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
+		full, err := seccompProgram(arch, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const cloexec = 0o2000000
 		cases := []struct {
 			name string
 			prog []bpfInsn
@@ -370,13 +383,22 @@ func TestSeccompFilter(t *testing.T) {
 			want uint32
 		}{
 			{"read", off, call(a.audit, 0, 0), retAllow},
-			{"unix socket", off, call(a.audit, a.socket, 1), retAllow},
+			{"unix socket", off, call(a.audit, a.socket, afUnix), retAllow},
+			{"unix socket with network", on, call(a.audit, a.socket, afUnix), refused},
+			{"unix socket with the whole machine", full, call(a.audit, a.socket, afUnix), retAllow},
+			{"datagram pair", off, pairCall(a.audit, a.socketpair, sockDgram), retAllow},
+			{"datagram pair with network", on, pairCall(a.audit, a.socketpair, sockDgram), refused},
+			{"datagram pair with a flag", on, pairCall(a.audit, a.socketpair, sockDgram|cloexec), refused},
+			{"datagram pair with the whole machine", full, pairCall(a.audit, a.socketpair, sockDgram), retAllow},
+			{"stream pair with network", on, pairCall(a.audit, a.socketpair, syscall.SOCK_STREAM), retAllow},
+			{"read with network", on, call(a.audit, 0, 0), retAllow},
 			{"inet off", off, call(a.audit, a.socket, afInet), refused},
 			{"inet6 off", off, call(a.audit, a.socket, afInet6), refused},
 			{"packet off", off, call(a.audit, a.socket, afPacket), refused},
 			{"vsock off", off, call(a.audit, a.socket, afVsock), refused},
 			{"inet on", on, call(a.audit, a.socket, afInet), retAllow},
 			{"vsock on", on, call(a.audit, a.socket, afVsock), refused},
+			{"vsock with the whole machine", full, call(a.audit, a.socket, afVsock), refused},
 			{"io_uring_setup", on, call(a.audit, 425, 0), refused},
 			{"io_uring_enter", on, call(a.audit, 426, 0), refused},
 			{"io_uring_register", on, call(a.audit, 427, 0), refused},
@@ -393,13 +415,13 @@ func TestSeccompFilter(t *testing.T) {
 			}
 		}
 	}
-	if _, err := seccompProgram("riscv64", false); !errors.Is(err, ErrUnavailable) {
+	if _, err := seccompProgram("riscv64", false, false); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("unknown arch: %v", err)
 	}
 }
 
 func TestSeccompFileHasNoName(t *testing.T) {
-	f, err := seccompFile("arm64", false)
+	f, err := seccompFile("arm64", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

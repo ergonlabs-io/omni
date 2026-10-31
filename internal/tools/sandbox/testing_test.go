@@ -40,12 +40,23 @@ func TestMain(m *testing.M) {
 
 func helper(op, arg string) error {
 	switch op {
-	case "tcp", "unix":
+	case "tcp", "unix", "unixgram":
 		c, err := net.Dial(op, arg)
 		if err != nil {
 			return err
 		}
 		return c.Close()
+	case "pair-stream", "pair-dgram", "pair-seqpacket":
+		// A socket from a pair never went through socket, so its filter doesn't
+		// see it. This tries pointing one at somewhere else.
+		kinds := map[string]int{"pair-stream": syscall.SOCK_STREAM, "pair-dgram": syscall.SOCK_DGRAM, "pair-seqpacket": syscall.SOCK_SEQPACKET}
+		fds, err := syscall.Socketpair(syscall.AF_UNIX, kinds[op], 0)
+		if err != nil {
+			return err
+		}
+		defer syscall.Close(fds[0])
+		defer syscall.Close(fds[1])
+		return syscall.Connect(fds[0], &syscall.SockaddrUnix{Name: arg})
 	case "socket":
 		var family int
 		fmt.Sscan(arg, &family)

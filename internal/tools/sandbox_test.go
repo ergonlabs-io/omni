@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -277,10 +278,36 @@ func TestJustificationCantPassForADaemonFact(t *testing.T) {
 				t.Errorf("title %q", asked.Title)
 			}
 			lines := strings.Split(event.Item{Body: asked}.Text(), "\n")
-			if len(lines) != 2 || lines[0] != "approval needed: grants full: Run with full access (sandbox_escalation)" || !strings.HasPrefix(lines[1], "  the agent says: ") {
+			if len(lines) != 2 || lines[0] != "approval needed: grants full: Run with full access: "+escalationReach(runtime.GOOS, EscalateFull)+" (sandbox_escalation)" || !strings.HasPrefix(lines[1], "  the agent says: ") {
 				t.Errorf("row %q", lines)
 			}
 		})
+	}
+}
+
+func TestEscalationReachOnEachPlatform(t *testing.T) {
+	for _, c := range []struct {
+		goos string
+		esc  Escalation
+		want []string
+		not  []string
+	}{
+		{"linux", EscalateNetwork, []string{"network", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
+		{"darwin", EscalateNetwork, []string{"network", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
+		{"linux", EscalateFull, []string{"network", "whole machine", "every Unix socket", "docker.sock", "root", "Protected paths"}, []string{"Unix sockets stay closed"}},
+		{"darwin", EscalateFull, []string{"network", "whole machine", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
+	} {
+		got := escalationReach(c.goos, c.esc)
+		for _, want := range c.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s %s: %q lacks %q", c.goos, c.esc, got, want)
+			}
+		}
+		for _, not := range c.not {
+			if strings.Contains(got, not) {
+				t.Errorf("%s %s: %q has %q", c.goos, c.esc, got, not)
+			}
+		}
 	}
 }
 

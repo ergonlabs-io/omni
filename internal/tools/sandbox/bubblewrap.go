@@ -85,7 +85,9 @@ func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]stri
 		p.cleanup()
 		return nil, nil, err
 	}
-	filter, err := seccompFile(b.arch, p.network)
+	// Only the host's namespace holds abstract sockets, so with no network this has
+	// nothing to do. Under full the machine is in reach anyway, as the approval says.
+	filter, err := seccompFile(b.arch, p.network, p.network && !wholeMachine(p))
 	if err != nil {
 		p.cleanup()
 		return nil, nil, err
@@ -93,6 +95,11 @@ func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]stri
 	out := append([]string{b.path}, args...)
 	out = append(out, "--seccomp", fmt.Sprint(seccompFD), "--")
 	return append(out, argv...), []*os.File{filter}, nil
+}
+
+// wholeMachine reports whether the plan opens / rather than a list of folders.
+func wholeMachine(p *plan) bool {
+	return slices.ContainsFunc(p.folders, func(a access) bool { return a.path == "/" })
 }
 
 // A mount at a path, and which of several at the same path wins: the highest.
@@ -189,7 +196,7 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 			base = append(base, strings.Fields(line)...)
 		}
 	}
-	full := slices.ContainsFunc(p.folders, func(a access) bool { return a.path == "/" })
+	full := wholeMachine(p)
 	if full {
 		// The whole machine replaces the short list of the system's own trees.
 		i := slices.Index(base, "--ro-bind")

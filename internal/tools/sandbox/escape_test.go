@@ -535,12 +535,98 @@ func TestSocketFamiliesLinux(t *testing.T) {
 	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "2"); code != 0 {
 		t.Errorf("AF_INET with network: %s", out)
 	}
+	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "1"); code == 0 {
+		t.Errorf("AF_UNIX with network: %s", out)
+	}
 	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "40"); code == 0 {
 		t.Errorf("AF_VSOCK with network: %s", out)
 	}
 	if out, code := b.helper(t, tools.EscalateFull, "io_uring", "x"); code == 0 {
 		t.Errorf("io_uring opened: %s", out)
 	}
+}
+
+// Each level reaches the Unix sockets the approval text says it does. A link on
+// PATH, as /bin is, stops full from starting on Linux (C1-42), so PATH is cut down.
+func TestUnixSocketsAtEachLevel(t *testing.T) {
+	linux := runtime.GOOS == "linux"
+	if linux {
+		t.Setenv("PATH", "/usr/bin")
+	}
+	b := newBox(t)
+	dir, err := os.MkdirTemp("/tmp", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir = canonical(t, dir)
+	b.grant(dir, event.AccessRW)
+	sock := filepath.Join(dir, "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	check := func(name string, esc tools.Escalation, want bool) {
+		t.Helper()
+		out, code := b.helper(t, esc, "unix", sock)
+		if got := code == 0; got != want {
+			t.Errorf("%s: reached %v, want %v: %s", name, got, want, out)
+		}
+	}
+	// With no network, Linux leaves a socket in one of the session's folders open.
+	check("no grant", tools.EscalateNone, linux)
+	check("network escalation", tools.EscalateNetwork, false)
+	check("full escalation", tools.EscalateFull, linux)
+	b.set(func(p *Policy) { p.Network = true })
+	check("network grant", tools.EscalateNone, false)
+}
+
+// An abstract socket has a name and no path, so no mount can hide it. It belongs
+// to a network namespace, and a network grant keeps the host's.
+func TestAbstractSocketsLinux(t *testing.T) {
+	linuxOnly(t)
+	t.Setenv("PATH", "/usr/bin")
+	b := newBox(t)
+	stream := "@" + filepath.Base(b.omniHome) + "-stream"
+	gram := "@" + filepath.Base(b.omniHome) + "-gram"
+	seq := "@" + filepath.Base(b.omniHome) + "-seq"
+
+	l, err := net.Listen("unix", stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	g, err := net.ListenPacket("unixgram", gram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	s, err := net.Listen("unixpacket", seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	shut := func(name string, esc tools.Escalation) {
+		t.Helper()
+		for _, c := range [][2]string{
+			{"unix", stream}, {"unixgram", gram},
+			{"pair-stream", stream}, {"pair-dgram", gram}, {"pair-seqpacket", seq},
+		} {
+			if out, code := b.helper(t, esc, c[0], c[1]); code == 0 {
+				t.Errorf("%s: %s reached %s: %s", name, c[0], c[1], out)
+			}
+		}
+	}
+	shut("no grant", tools.EscalateNone)
+	shut("network escalation", tools.EscalateNetwork)
+	if out, code := b.helper(t, tools.EscalateFull, "unix", stream); code != 0 {
+		t.Errorf("full escalation is said to reach these: %s", out)
+	}
+	b.set(func(p *Policy) { p.Network = true })
+	shut("network grant", tools.EscalateNone)
 }
 
 func TestDaemonSocketIsOutOfReach(t *testing.T) {

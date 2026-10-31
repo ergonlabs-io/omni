@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,7 +72,9 @@ func (*Bash) Render(string) ToolSpec {
 			`"command":{"type":"string"},` +
 			`"timeout_ms":{"type":"integer","description":"Wait this long before moving to the background. Default 120000, max 600000"},` +
 			`"tty":{"type":"boolean","description":"Run in a terminal, for programs that need one"},` +
-			`"escalate":{"type":"string","enum":["network","full"],"description":"Ask to run this one command with network, or with network and write access everywhere. Protected paths stay closed either way"},` +
+			`"escalate":{"type":"string","enum":["network","full"],"description":` + strconv.Quote("Ask to run this one command with more access. "+
+			"network: "+escalationReach(runtime.GOOS, EscalateNetwork)+" "+
+			"full: "+escalationReach(runtime.GOOS, EscalateFull)) + `},` +
 			`"justification":{"type":"string","description":"Why the command needs it. Required with escalate"}` +
 			`},"required":["command"],"additionalProperties":false}`),
 	}
@@ -187,6 +191,23 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	return finished(p, out, started, env)
 }
 
+// escalationReach says what a level opens on goos. It is what an approver reads,
+// so it has to be what the sandbox does there. Linux binds / under full, which
+// brings every Unix socket on the machine with it. macOS keeps them shut.
+func escalationReach(goos string, esc Escalation) string {
+	const floor = "Protected paths stay closed."
+	switch {
+	case esc == EscalateNetwork:
+		return "network for this command, with the same folders. Unix sockets stay closed. " + floor
+	case esc == EscalateFull && goos == "linux":
+		return "network, write access to the whole machine, and every Unix socket on it, " +
+			"such as docker.sock, which can mean root on this machine. " + floor
+	case esc == EscalateFull:
+		return "network and write access to the whole machine. Unix sockets stay closed. " + floor
+	}
+	return ""
+}
+
 // approveEscalation asks the session's gate to let one command out of its usual
 // bounds, with the question on the log. It reports whether the command may go
 // ahead; if not, the result says why.
@@ -207,7 +228,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		ApprovalID: event.ApprovalID("apr-" + call.ID),
 		ToolCallID: call.ID,
 		Subject:    event.Subject{Type: "tool", Tool: "bash", Command: in.Command, Escalation: in.Escalate},
-		Title:      fmt.Sprintf("Run with %s access", in.Escalate),
+		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, escalationReach(runtime.GOOS, in.Escalate)),
 		ReasonCode: event.ReasonSandboxEscalation,
 		// Only this field carries the model's words. The rest is checked above or
 		// fixed here, and in.Escalate is the value run hands the sandbox.
