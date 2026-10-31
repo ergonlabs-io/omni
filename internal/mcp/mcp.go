@@ -21,15 +21,20 @@
 //     refused, and anything but loopback has to be https.
 //   - Neither gets a credential. A server's environment is a short list of names
 //     that hold none, placeholders in the file aren't filled from the daemon's
-//     environment, and the only headers sent are the file's own text.
+//     environment, the only headers sent are the file's own text, and a setting that
+//     looks like a credential makes a server unusable.
 //   - Every tool call is approved, and a server's hints about a tool count for
 //     nothing: read-only is a claim, by the party it would benefit. A call may
 //     always have had an effect, so one interrupted partway is reported as unknown.
 //   - Names are the one thing of a server's in the session's own context, so they
 //     are held to a short run of letters, digits and a little punctuation, and
 //     introduced as names. Descriptions and results reach the model only as tool
-//     results, which it is told are data. A server's instructions field isn't read,
-//     and what it asks of a client is refused.
+//     results, which it is told are data. A server's instructions field isn't read.
+//   - What a server asks of a client goes to a person, during a call, and is said to
+//     come from that server. Sampling is approved request by request, with nothing
+//     of the session in it and nothing of it left in the session. Forms that want a
+//     secret are refused unseen, and roots are the session's folders.
+//   - Everything from a server passes a filter before the SDK decodes it. See filter.go.
 package mcp
 
 import (

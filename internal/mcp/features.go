@@ -73,7 +73,7 @@ func (m *Servers) capabilities() *sdk.ClientCapabilities {
 
 // startLogging asks a server for its logs, which only some revisions need asking.
 func (c *client) startLogging(ctx context.Context) {
-	if caps := c.capabilities(); caps == nil || caps.Logging == nil || c.protocol() >= "2026-07-28" {
+	if caps := c.capabilities(); caps == nil || caps.Logging == nil || c.protocol() >= modernRevision {
 		return
 	}
 	_ = c.session.SetLoggingLevel(ctx, &sdk.SetLoggingLevelParams{Level: "info"})

@@ -72,6 +72,12 @@ func conformanceServer(revision string) *sdk.Server {
 		_ = req.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{ProgressToken: req.Params.GetProgressToken(), Progress: 1, Total: 2, Message: "halfway"})
 		return reply(&sdk.TextContent{Text: "done"})
 	})
+	server.AddTool(&sdk.Tool{Name: "ping_client", InputSchema: object}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		if err := req.Session.Ping(ctx, nil); err != nil {
+			return reply(&sdk.TextContent{Text: "no answer: " + err.Error()})
+		}
+		return reply(&sdk.TextContent{Text: "pong"})
+	})
 	server.AddTool(&sdk.Tool{Name: "grow", InputSchema: object}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		server.AddTool(&sdk.Tool{Name: "grown", InputSchema: object}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			return reply(&sdk.TextContent{Text: "grown"})
@@ -152,6 +158,18 @@ func conformanceServer(revision string) *sdk.Server {
 			return &sdk.ReadResourceResult{Contents: []*sdk.ResourceContents{{URI: req.Params.URI, Text: "templated words"}}}, nil
 		})
 	return server
+}
+
+// callID is the ID of the call a resumed stream has to answer.
+var callID atomicString
+
+type atomicString struct{ atomic.Pointer[string] }
+
+func (a *atomicString) Load() string {
+	if p := a.Pointer.Load(); p != nil {
+		return *p
+	}
+	return "0"
 }
 
 // cancelled says the hang tool's context ended, when the server is in this process.
@@ -411,14 +429,12 @@ func TestEveryRevisionFollowsAResource(t *testing.T) {
 // A server's log is for a person. Stderr aside, it's the last thing a model should
 // be shown, and progress is a preview that goes nowhere.
 func TestEveryRevisionLogsAndReportsProgress(t *testing.T) {
-	conform(t, func(t *testing.T, b *bench, revision string) {
+	conform(t, func(t *testing.T, b *bench, _ string) {
 		out := b.ok(`{"server":"s","tool":"noisy","arguments":{}}`)
 		if strings.Contains(out, "NOISE-FROM-SERVER") {
 			t.Fatalf("a log line reached the model: %s", out)
 		}
-		if revision < "2026-07-28" {
-			waitFor(t, "the log line", func() bool { return strings.Contains(b.log.notices(NoticeLog), "NOISE-FROM-SERVER") })
-		}
+		waitFor(t, "the log line", func() bool { return strings.Contains(b.log.notices(NoticeLog), "NOISE-FROM-SERVER") })
 		waitFor(t, "progress", func() bool { return b.log.delta("progress") != "" })
 		if got := b.log.delta("progress"); got != "halfway" {
 			t.Fatalf("progress: %q", got)
@@ -428,6 +444,90 @@ func TestEveryRevisionLogsAndReportsProgress(t *testing.T) {
 
 // A client cancels by closing the request's stream on Streamable HTTP, from
 // 2026-07-28 on, and by a notification everywhere else.
+// Ping went with the handshake, so it stops at the last revision that had one.
+func TestEveryHandshakeRevisionAnswersPing(t *testing.T) {
+	conform(t, func(t *testing.T, b *bench, revision string) {
+		if revision >= modernRevision {
+			t.Skip("no ping in this revision")
+		}
+		if got := text(t, b.ok(`{"server":"s","tool":"ping_client","arguments":{}}`)); got != "pong" {
+			t.Fatalf("output: %q", got)
+		}
+	})
+}
+
+// A stream that breaks partway picks up where it stopped, on the revisions that can,
+// and the tool isn't run again to get there.
+func TestStreamableHTTPResumes(t *testing.T) {
+	var calls, resumed atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Mcp-Session-Id", "s1")
+		if r.Method == http.MethodGet {
+			if r.Header.Get("Last-Event-ID") == "" {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			resumed.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "id: 2\ndata: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"resumed\"}]}}\n\n", callID.Load())
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var req testRequest
+		if json.Unmarshal(body, &req) != nil || req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if req.Method == "tools/call" {
+			calls.Add(1)
+			id := string(req.ID)
+			callID.Store(&id)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "id: 1\nretry: 1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"x\",\"progress\":1}}\n\n")
+			return // the stream breaks here, with the response still to come
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(answer(req))
+	}))
+	defer server.Close()
+	b := newBench(t, Server{Name: "s", URL: server.URL})
+	defer b.servers.Close()
+	b.ok(`{"server":"s"}`)
+	if got := text(t, b.ok(`{"server":"s","tool":"echo","arguments":{}}`)); got != "resumed" {
+		t.Fatalf("output: %q", got)
+	}
+	if calls.Load() != 1 || resumed.Load() != 1 {
+		t.Fatalf("%d calls, %d resumes", calls.Load(), resumed.Load())
+	}
+}
+
+// A stream that breaks on a modern server loses its request, and the spec's answer is
+// to send it again. That's safe for a list and not for a tool, so a tool's outcome is
+// reported as unknown and the model decides.
+func TestABrokenModernCallIsNotSentAgain(t *testing.T) {
+	var calls atomic.Int32
+	one := conformanceServer(modernRevision)
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return one }, &sdk.StreamableHTTPOptions{Stateless: true})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Mcp-Method") == "tools/call" {
+			calls.Add(1)
+			panic(http.ErrAbortHandler)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	b := newBench(t, Server{Name: "s", URL: server.URL})
+	defer b.servers.Close()
+	b.ok(`{"server":"s"}`)
+	res := b.run(`{"server":"s","tool":"echo","arguments":{}}`)
+	if !res.Unknown {
+		t.Fatalf("result: %+v, %s", res, res.Output)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("sent %d times", got)
+	}
+}
+
 func TestEveryRevisionHonoursCancellation(t *testing.T) {
 	for _, revision := range revisions {
 		for _, tr := range transports[:2] {

@@ -135,6 +135,11 @@ type toolResult struct {
 func (c *client) callTool(ctx context.Context, name string, arguments json.RawMessage, token string) (toolResult, error) {
 	params := &sdk.CallToolParams{Name: name, Arguments: arguments}
 	params.SetProgressToken(token)
+	// From this revision a log level belongs to the request, and a server that
+	// isn't given one mustn't log.
+	if c.protocol() >= modernRevision {
+		params.Meta[sdk.MetaKeyLogLevel] = "info"
+	}
 	res, err := c.session.CallTool(ctx, params)
 	if err != nil {
 		return toolResult{}, err
@@ -143,14 +148,29 @@ func (c *client) callTool(ctx context.Context, name string, arguments json.RawMe
 }
 
 // answered reports whether an error is the server's own, which means it read the
-// request and said so. Anything else leaves open what became of it.
+// request and said so. Anything else leaves open what became of it. That includes the
+// SDK's own failures that it dresses as JSON-RPC errors, such as a stream that broke
+// with the request on it: treating one as a refusal would tell a model a call that
+// may have run didn't. A server sending these codes itself only makes its call unknown.
 func answered(err error) (message string, ok bool) {
 	var wire *jsonrpc.Error
-	if errors.As(err, &wire) {
-		return wire.Message, true
+	if !errors.As(err, &wire) {
+		return "", false
 	}
-	return "", false
+	switch wire.Code {
+	case codeRejected, codeClientClosing, codeServerClosing:
+		return "", false
+	}
+	return wire.Message, true
 }
+
+// The codes the SDK's transport layer uses for what went wrong on this side of a
+// server.
+const (
+	codeRejected      = -32005
+	codeClientClosing = -32003
+	codeServerClosing = -32004
+)
 
 // cut shortens a server's text for an error message.
 func cut(s string, limit int) string {
