@@ -20,6 +20,10 @@ const (
 	noticeForked    = loop.NoticeForked
 )
 
+// NoticeEntryTooBig is a notice going out in place of an entry too big for a frame.
+// It is only ever on the wire: the log keeps the entry.
+const NoticeEntryTooBig = "entry_too_big"
+
 // TurnOver reports whether a notice means a session is done with the input it had
 // for now, which is what a client waiting on a reply is waiting for. Most of the
 // time a turn ended. A run that couldn't start has no turn to end.

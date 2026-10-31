@@ -3220,6 +3220,29 @@
       ],
       "type": "object"
     },
+    "UnfollowedParams": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "sessionId",
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
     "UnsubscribeParams": {
       "properties": {
         "subscriptionId": {
@@ -3790,6 +3813,11 @@
     "session.gap": {
       "params": {
         "$ref": "#/$defs/GapParams"
+      }
+    },
+    "session.unfollowed": {
+      "params": {
+        "$ref": "#/$defs/UnfollowedParams"
       }
     }
   },

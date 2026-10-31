@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,10 +34,35 @@ const (
 
 // call is one request being handled.
 type call struct {
-	ctx   context.Context
-	s     *Server
-	c     *conn
-	after []func() // run once the reply is on its way
+	ctx    context.Context
+	s      *Server
+	c      *conn
+	method string
+	after  []func() // run once the reply is on its way
+}
+
+// key is the dedup key of a clientMsgId from this client, for this method. Every ID
+// a method derives comes from this, so one method's key can only ever find what
+// that method made.
+func (c *call) key(clientMsgID string) (string, error) {
+	if clientMsgID == "" {
+		return "", invalidParams("clientMsgId is required")
+	}
+	if len(clientMsgID) > maxClientMsgID {
+		return "", invalidParams("clientMsgId is over %d bytes", maxClientMsgID)
+	}
+	return methodKey(c.c.identity, c.method, clientMsgID), nil
+}
+
+// fingerprint is what a request asked for, which is how a retry is told from a key
+// used for something else. The caller leaves the key itself out of p.
+func fingerprint(p any) (string, error) {
+	data, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16]), nil
 }
 
 // method is one entry of the protocol. params and result are what the schema is
@@ -160,13 +187,11 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	if p.Client.Name == "" {
 		return HelloResult{}, invalidParams("client.name is required")
 	}
-	c.c.identity = p.Client.Name
-	if p.Client.ID != "" {
-		// Two different fields, so an ID can't pass for a name.
-		c.c.identity = clientKey(p.Client.Name, p.Client.ID)
-	}
+	// Always both fields, so nothing in a name can pass for an ID.
+	c.c.identity = clientKey(p.Client.Name, p.Client.ID)
 	c.c.grants = c.s.grantsFor(p.Client)
 	c.c.ready = true
+	c.c.helloDue.Stop()
 	return HelloResult{
 		Protocol:     ProtocolVersion,
 		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.cfg.Device},
@@ -314,6 +339,15 @@ func checkInput(in Input) error {
 			return invalidParams("input has an empty text part")
 		}
 	}
+	// What counts is the size it goes out at, which can be three times what came
+	// in, because it has to fit in a frame every time a client replays the log.
+	data, err := event.Marshal(in.Content)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxInput {
+		return invalidParams("input is %d bytes encoded, over the %d that fit in a frame", len(data), maxInput)
+	}
 	return nil
 }
 
@@ -322,9 +356,12 @@ func userMessage(id event.ItemID, in Input) event.Item {
 }
 
 // sessionCreate takes the new session's ID from the key, so a retry lands on the
-// first attempt, even if that attempt died before it could add the input.
+// first attempt, even if that attempt died before it could add the input. The
+// session keeps a fingerprint of what made it, so that the same key asking for
+// anything else is refused, which the input's own item can't do for a first attempt
+// that died before adding it.
 func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -360,12 +397,17 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 }
 
 func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, error) {
-	if l, err := c.find(id); l != nil || err != nil {
+	p.ClientMsgID = ""
+	request, err := fingerprint(p)
+	if err != nil {
+		return nil, err
+	}
+	if l, err := c.find(id, request); l != nil || err != nil {
 		return l, err
 	}
 	// The plan reads the repo, which is the repo's to make slow. It can run twice
 	// for a retry overlapping the first attempt; only one gets to start.
-	meta := event.SessionMeta{ID: id, Kind: nativeKind, ProjectID: p.ProjectID, Model: p.Model, Name: p.Name}
+	meta := event.SessionMeta{ID: id, Kind: nativeKind, ProjectID: p.ProjectID, Model: p.Model, Name: p.Name, Request: request}
 	meta, ignored, err := c.s.cfg.Projects.PlanSession(meta, p.Path)
 	if err != nil {
 		return nil, err
@@ -373,7 +415,7 @@ func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, er
 
 	c.s.createMu.Lock()
 	defer c.s.createMu.Unlock()
-	if l, err := c.findLocked(id); l != nil || err != nil {
+	if l, err := c.findLocked(id, request, ""); l != nil || err != nil {
 		return l, err
 	}
 	log, lease, err := c.s.cfg.Projects.StartSession(c.ctx, meta, ignored)
@@ -384,19 +426,28 @@ func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, er
 }
 
 // find returns the session if it exists, or nil if it doesn't.
-func (c *call) find(id event.SessionID) (*live, error) {
+func (c *call) find(id event.SessionID, request string) (*live, error) {
 	c.s.createMu.Lock()
 	defer c.s.createMu.Unlock()
-	return c.findLocked(id)
+	return c.findLocked(id, request, "")
 }
 
-func (c *call) findLocked(id event.SessionID) (*live, error) {
-	if _, err := c.s.cfg.Sessions.Get(c.ctx, id); err == nil {
-		return c.s.hub.use(c.ctx, id)
-	} else if !errors.Is(err, sessionlog.ErrNotFound) {
+// findLocked returns the session a key already made, if that is what this request
+// would have made. Anything else there means the key was used for something else,
+// and writing to that session would mix up two sessions for good. forkOf is empty
+// for a session that isn't a fork.
+func (c *call) findLocked(id event.SessionID, request string, forkOf event.SessionID) (*live, error) {
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	return nil, nil
+	if meta.Request != request || meta.ForkOf != forkOf {
+		return nil, errKeyReused
+	}
+	return c.s.hub.use(c.ctx, id)
 }
 
 func noticeItem(id event.ItemID, code, text string) event.Item {
@@ -404,7 +455,7 @@ func noticeItem(id event.ItemID, code, text string) event.Item {
 }
 
 func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -428,14 +479,11 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 
 // sessionFork copies the log to a new session whose ID comes from the key. It
 // doesn't go through PlanSession because a fork's project and folders are the
-// source's, not whatever the project says now.
-//
-// The copy is resumable. The last thing written is the notice that says the fork
-// is done, and a retry carries on from wherever the fork's log got to. Item IDs
-// and seqs stay as they were. Request bodies stay with the source, so a copied
-// model call's bodyRef only means something in the session the notice names.
+// source's, not whatever the project says now. Item IDs and seqs stay as they
+// were. Request bodies stay with the source, so a copied model call's bodyRef only
+// means something in the session the notice names.
 func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return ForkResult{}, err
 	}
@@ -455,7 +503,7 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	}
 
 	id := sessionIDFor(key)
-	l, err := c.forkTarget(id, source, p.Model)
+	l, err := c.forkTarget(id, source, p)
 	if err != nil {
 		return ForkResult{}, err
 	}
@@ -466,23 +514,9 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		return ForkResult{}, err
 	}
 
-	done := itemIDFor(key)
-	if !w.has(done) {
-		// A retry naming an earlier fromSeq can find more here than it asked for.
-		copied := min(w.view().lastSeq, uint64(len(entries)))
-		for _, e := range entries[copied:] {
-			item := e.Item
-			item.TurnID = e.TurnID
-			if err := w.copied(c.ctx, item); err != nil {
-				return ForkResult{}, err
-			}
-		}
-	}
 	text := fmt.Sprintf("forked from %s at seq %d", p.SessionID, len(entries))
-	if !w.has(done) {
-		if _, err := w.once(c.ctx, noticeItem(done, noticeForked, text), guardNone); err != nil {
-			return ForkResult{}, err
-		}
+	if err := w.copyIn(c.ctx, entries, noticeItem(itemIDFor(key), noticeForked, text)); err != nil {
+		return ForkResult{}, err
 	}
 	s, err := c.sessionByID(id)
 	if err != nil {
@@ -491,14 +525,18 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	return ForkResult{Session: s, Rebuild: RebuildEstimate{ContextTokens: foldOf(entries).context}}, nil
 }
 
-func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, model string) (*live, error) {
-	c.s.createMu.Lock()
-	defer c.s.createMu.Unlock()
-	if _, err := c.s.cfg.Sessions.Get(c.ctx, id); err == nil {
-		return c.s.hub.use(c.ctx, id)
-	} else if !errors.Is(err, sessionlog.ErrNotFound) {
+func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkParams) (*live, error) {
+	p.ClientMsgID = ""
+	request, err := fingerprint(p)
+	if err != nil {
 		return nil, err
 	}
+	c.s.createMu.Lock()
+	defer c.s.createMu.Unlock()
+	if l, err := c.findLocked(id, request, source.ID); l != nil || err != nil {
+		return l, err
+	}
+	model := p.Model
 	if model == "" {
 		model = source.Model
 	}
@@ -509,6 +547,8 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, model st
 		Folders:   source.Folders,
 		Name:      source.Name,
 		Model:     model,
+		ForkOf:    source.ID,
+		Request:   request,
 	}
 	log, lease, err := c.s.cfg.Sessions.Create(c.ctx, meta)
 	if err != nil {
@@ -518,6 +558,9 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, model st
 }
 
 func (c *call) sessionSubscribe(p SubscribeParams) (SubscribeResult, error) {
+	if err := c.c.roomToFollow(); err != nil {
+		return SubscribeResult{}, err
+	}
 	ctx, cancel := context.WithCancel(c.c.ctx)
 	sub := &subscription{
 		id:        c.c.newSubID(),
@@ -554,7 +597,7 @@ func (c *call) sessionUnsubscribe(p UnsubscribeParams) (Empty, error) {
 }
 
 func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SubmitResult{}, err
 	}
@@ -580,7 +623,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 	var id event.ItemID
 	if p.ClientMsgID != "" {
-		key, err := c.c.key(p.ClientMsgID)
+		key, err := c.key(p.ClientMsgID)
 		if err != nil {
 			return Empty{}, err
 		}
@@ -610,7 +653,7 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 // child it can't reach, so one stuck child doesn't leave its siblings running, and
 // then reports the failure. A retry with the same key finishes the job.
 func (c *call) sessionCancel(p CancelParams) (CancelResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return CancelResult{}, err
 	}
@@ -662,7 +705,7 @@ func (c *call) cancelOne(id event.SessionID, key string) ([]event.SessionID, err
 }
 
 func (c *call) sessionGrantFolder(p GrantFolderParams) (SeqResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SeqResult{}, err
 	}
@@ -702,7 +745,7 @@ func (c *call) projectResolve(p ResolveParams) (ResolveResult, error) {
 }
 
 func (c *call) projectCreate(p CreateProjectParams) (ProjectResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return ProjectResult{}, err
 	}
@@ -769,9 +812,12 @@ func (c *call) approvalList(p ListApprovalsParams) (ListApprovalsResult, error) 
 }
 
 // approvalDecide lets the writer settle it: the check and the append are one step,
-// so of any number of clients answering at once exactly one gets a seq.
+// so of any number of clients answering at once exactly one gets a seq. Nothing makes
+// an approval ID unique across sessions, and a fork copies them, so without a
+// sessionId it has to be the only session that knows the ID: a guess could answer a
+// question another session asked.
 func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
-	key, err := c.c.key(p.ClientMsgID)
+	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SeqResult{}, err
 	}
@@ -779,16 +825,24 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		return SeqResult{}, invalidParams("decision is required")
 	}
 	var session event.SessionID
+	ambiguous := false
 	err = c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		_, decided := f.decided[p.ApprovalID]
-		if decided || slices.ContainsFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == p.ApprovalID }) {
-			session = meta.ID
+		if !decided && !slices.ContainsFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == p.ApprovalID }) {
+			return false
+		}
+		if session != "" {
+			ambiguous = true
 			return true
 		}
+		session = meta.ID
 		return false
 	})
 	if err != nil {
 		return SeqResult{}, err
+	}
+	if ambiguous {
+		return SeqResult{}, invalidParams("more than one session has approval %q: name a sessionId", p.ApprovalID)
 	}
 	if session == "" {
 		return SeqResult{}, fail(rpcServerError, CodeNotFound, "no approval %q", p.ApprovalID)
@@ -862,7 +916,7 @@ func (c *call) taskCancel(p TaskRef) (Empty, error) {
 }
 
 func (c *call) taskWriteStdin(p WriteStdinParams) (Empty, error) {
-	if _, err := c.c.key(p.ClientMsgID); err != nil {
+	if _, err := c.key(p.ClientMsgID); err != nil {
 		return Empty{}, err
 	}
 	return Empty{}, c.noProcess(p.TaskID)

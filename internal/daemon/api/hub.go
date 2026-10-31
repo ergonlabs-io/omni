@@ -58,6 +58,10 @@ type hub struct {
 	writers string // the directory of writer sockets; empty if there are none
 	logf    func(string, ...any)
 
+	// runs is what opening a session is under. Whoever gets there first does the
+	// opening for everyone waiting on it, so it can't be under that caller's context.
+	runs context.Context
+
 	probeTimeout time.Duration
 	stuckProbes  int
 
@@ -75,6 +79,7 @@ func newHub(store sessionlog.Store, sums *summaries, writers string, logf func(s
 		sums:         sums,
 		writers:      writers,
 		logf:         logf,
+		runs:         context.Background(),
 		probeTimeout: probeTimeout,
 		stuckProbes:  stuckProbes,
 		changed:      func(event.SessionID) {},
@@ -103,7 +108,7 @@ func (h *hub) reach(ctx context.Context, id event.SessionID) (*live, error) {
 			l = newLive(id)
 			h.sessions[id] = l
 			h.mu.Unlock()
-			l.w, l.err = h.open(ctx, id)
+			l.w, l.err = h.open(id)
 			if r, ok := l.w.(*remote); ok {
 				h.keep(l, r)
 			}
@@ -162,17 +167,19 @@ func (h *hub) finishOpen(l *live) (*live, error) {
 // open takes the lock on the lease, or, if a launch process has it, connects to
 // that process.
 // The lease decides, not the socket: holding it proves any socket is a dead
-// process's, and one that is held can't be taken by accident.
-func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, error) {
-	hold, err := h.store.Hold(ctx, id)
+// process's, and one that is held can't be taken by accident. A socket left behind
+// stays: this can be someone reading, and reading changes nothing. The sweep
+// clears it.
+func (h *hub) open(id event.SessionID) (sessionWriter, error) {
+	hold, err := h.store.Hold(h.runs, id)
 	if errors.Is(err, sessionlog.ErrLeaseHeld) && h.registered(id) {
-		return h.dial(ctx, id)
+		return h.dial(h.runs, id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	h.forget(id)
-	w, err := newIdle(ctx, h.store, h.sums, id, hold, h.changed)
+	h.mark(id, true)
+	w, err := newIdle(h.runs, h.store, h.sums, id, hold, h.changed)
 	if err != nil {
 		return nil, errors.Join(err, hold.Release())
 	}
@@ -263,7 +270,10 @@ func (h *hub) done(l *live) {
 		l.w.close()
 	}
 	h.mu.Lock()
-	delete(h.sessions, l.id)
+	// A session made while this was failing to open has taken its place.
+	if h.sessions[l.id] == l {
+		delete(h.sessions, l.id)
+	}
 	h.mu.Unlock()
 	close(l.closed)
 }

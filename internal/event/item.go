@@ -125,6 +125,19 @@ type itemHead struct {
 	Version int    `json:"v"`
 }
 
+// Marshal is json.Marshal without its HTML escaping, which is for pages and turns
+// each <, > and & into six bytes. Nothing here goes into a page, and text full of
+// them, which is any HTML or source file, would come out at six times its size.
+func Marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 // MarshalJSON writes the flat wire form. An Unknown body is written back
 // exactly as it was read. An item with no version gets this build's.
 func (it Item) MarshalJSON() ([]byte, error) {
@@ -145,7 +158,7 @@ func (it Item) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(it.Body)
+	body, err := Marshal(it.Body)
 	if err != nil {
 		return nil, err
 	}

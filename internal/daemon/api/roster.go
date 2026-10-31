@@ -557,6 +557,9 @@ func (w *watcher) stop() {
 }
 
 func (c *call) daemonWatch(Empty) (WatchResult, error) {
+	if err := c.c.roomToFollow(); err != nil {
+		return WatchResult{}, err
+	}
 	w := newWatcher(c.c, c.c.may(grantApproval))
 	out, err := c.s.roster.join(w)
 	if err != nil {

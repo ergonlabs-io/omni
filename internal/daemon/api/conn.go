@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -27,7 +28,17 @@ const (
 	deltaFrames = 64
 
 	maxClientMsgID = 256
+
+	// maxSubscriptions is how many subscriptions and watches a connection can have.
+	// Each holds a reader with its own buffer, so a client that never lets go of them
+	// would otherwise grow the daemon without end. A client shows a handful of
+	// sessions at a time, and a tree of them is one subscription.
+	maxSubscriptions = 256
 )
+
+// errFrameTooBig is a frame over what a client can be sent. Going over wouldn't fail
+// here: it would disconnect the client, which would reach the same entry on replay.
+var errFrameTooBig = errors.New("api: frame too big to send")
 
 // conn is one client. Requests are handled one at a time, in order, so a client
 // sees its replies in the order it asked. Entries from its subscriptions go out
@@ -45,6 +56,8 @@ type conn struct {
 	identity string
 	grants   []string
 	ready    bool
+
+	helloDue *time.Timer // hangs up on a client that never says hello
 
 	mu      sync.Mutex
 	subs    map[string]*subscription
@@ -71,6 +84,8 @@ func (c *conn) run() {
 	// Closing the socket is what stops a read in progress.
 	stop := context.AfterFunc(c.ctx, func() { c.ws.Close() })
 	defer stop()
+	c.helloDue = time.AfterFunc(c.s.helloTimeout, c.cancel)
+	defer c.helloDue.Stop()
 
 	var pump sync.WaitGroup
 	pump.Add(1)
@@ -147,7 +162,7 @@ func (c *conn) handle(data []byte) {
 		return
 	}
 
-	call := &call{ctx: c.ctx, s: c.s, c: c}
+	call := &call{ctx: c.ctx, s: c.s, c: c, method: req.Method}
 	result, err := c.dispatch(call, req)
 	if req.ID == nil {
 		return // a notification gets no answer, even a failed one
@@ -183,22 +198,34 @@ func (c *conn) reply(id json.RawMessage, result any, err error) {
 		id = json.RawMessage("null")
 	}
 	r := response{JSONRPC: "2.0", ID: id}
+	if err == nil {
+		r.Result, err = event.Marshal(result)
+	}
 	if err != nil {
 		r.Error = c.toWire(err)
-	} else {
-		data, merr := json.Marshal(result)
-		if merr != nil {
-			r.Error = c.toWire(merr)
-		} else {
-			r.Result = data
-		}
 	}
-	data, merr := json.Marshal(r)
+	data, merr := encodeFrame(r)
+	if errors.Is(merr, errFrameTooBig) {
+		r.Result, r.Error = nil, c.toWire(fmt.Errorf("%s reply: %w", id, merr))
+		data, merr = encodeFrame(r)
+	}
 	if merr != nil {
 		c.s.logf("api: encode reply: %v", merr)
 		return
 	}
 	c.send(data)
+}
+
+// encodeFrame is one frame for a client.
+func encodeFrame(v any) ([]byte, error) {
+	data, err := event.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFrame {
+		return nil, fmt.Errorf("%w: %d bytes", errFrameTooBig, len(data))
+	}
+	return data, nil
 }
 
 func (c *conn) toWire(err error) *wireError {
@@ -223,7 +250,7 @@ func (c *conn) send(frame []byte) bool {
 }
 
 func (c *conn) notify(method string, params any) bool {
-	data, err := json.Marshal(notification{JSONRPC: "2.0", Method: method, Params: params})
+	data, err := encodeFrame(notification{JSONRPC: "2.0", Method: method, Params: params})
 	if err != nil {
 		c.s.logf("api: encode %s: %v", method, err)
 		return false
@@ -231,9 +258,27 @@ func (c *conn) notify(method string, params any) bool {
 	return c.send(data)
 }
 
+// notifyEntry queues an entry. One too big for a frame goes out as a notice in its
+// place, with its seq, because a client that can't be sent it has to get past it: a
+// cursor stopping there would come back to it on every reconnect.
+func (c *conn) notifyEntry(sub string, e event.Entry) bool {
+	data, err := encodeFrame(notification{JSONRPC: "2.0", Method: NotifyEntry, Params: EntryParams{SubscriptionID: sub, Entry: e}})
+	if errors.Is(err, errFrameTooBig) {
+		c.s.logf("api: entry %d of %s: %v", e.Seq, e.SessionID, err)
+		text := fmt.Sprintf("entry %d is too big to send", e.Seq)
+		e.Item = event.Item{ID: e.Item.ID, Body: event.Notice{Level: "warn", Code: NoticeEntryTooBig, Text: text}}
+		data, err = encodeFrame(notification{JSONRPC: "2.0", Method: NotifyEntry, Params: EntryParams{SubscriptionID: sub, Entry: e}})
+	}
+	if err != nil {
+		c.s.logf("api: encode %s: %v", NotifyEntry, err)
+		return false
+	}
+	return c.send(data)
+}
+
 // sendDelta queues a preview unless the queue is full.
 func (c *conn) sendDelta(p DeltaParams) {
-	data, err := json.Marshal(notification{JSONRPC: "2.0", Method: NotifyDelta, Params: p})
+	data, err := encodeFrame(notification{JSONRPC: "2.0", Method: NotifyDelta, Params: p})
 	if err != nil {
 		return
 	}
@@ -300,15 +345,14 @@ func (c *conn) takeSub(id string) *subscription {
 	return sub
 }
 
-// key is the dedup key of a clientMsgId from this client.
-func (c *conn) key(clientMsgID string) (string, error) {
-	if clientMsgID == "" {
-		return "", invalidParams("clientMsgId is required")
+// roomToFollow says whether this connection can take another subscription or watch.
+func (c *conn) roomToFollow() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.subs)+len(c.watches) >= maxSubscriptions {
+		return fail(rpcServerError, CodeTooManySubs, "this connection already has %d subscriptions; unsubscribe from one first", maxSubscriptions)
 	}
-	if len(clientMsgID) > maxClientMsgID {
-		return "", invalidParams("clientMsgId is over %d bytes", maxClientMsgID)
-	}
-	return clientKey(c.identity, clientMsgID), nil
+	return nil
 }
 
 // errorOf turns anything a handler returns into a protocol error.
@@ -345,6 +389,7 @@ var errorCodes = []errorCode{
 	{sessionlog.ErrStaleEpoch, rpcServerError, CodeStaleEpoch, fixed("this daemon no longer holds the session")},
 	{sessionlog.ErrBeyondHead, rpcInvalidParams, CodeInvalidParams, fixed("cursor is past the end of the log")},
 	{errKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},
+	{project.ErrKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},
 	{project.ErrNotFound, rpcServerError, CodeNotFound, fixed("no such project")},
 	{project.ErrNameTaken, rpcServerError, CodeNameTaken, detail},
 	{project.ErrFolderTaken, rpcServerError, CodeFolderTaken, detail},

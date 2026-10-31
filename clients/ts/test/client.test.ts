@@ -89,6 +89,23 @@ describe('OmniClient', () => {
 })
 
 describe('follow', () => {
+  it('tells a subscriber about a child that cannot be followed, and stays subscribed', async () => {
+    const t = fake()
+    const c = await connect(t)
+    const lost: string[] = []
+    const entries: number[] = []
+    const subscribing = c.subscribe(
+      { sessionId: 's', tree: true },
+      { onEntry: (e) => entries.push(e.seq), onUnfollowed: (child) => lost.push(`${child.sessionId} ${child.code}`) },
+    )
+    t.answer(snapshot('a', 0))
+    await subscribing
+    t.push({ method: 'session.unfollowed', params: { subscriptionId: 'a', sessionId: 'c', code: 'not_found', message: 'gone' } })
+    t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(1) } })
+    expect(lost).toEqual(['c not_found'])
+    expect(entries).toEqual([1])
+  })
+
   it('resubscribes from its cursor after a gap, and applies nothing twice', async () => {
     const t = fake()
     const c = await connect(t)

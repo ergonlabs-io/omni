@@ -44,14 +44,15 @@ type subscription struct {
 	nodes   map[event.SessionID]*node // sessions followed
 	armed   bool                      // the snapshot has gone out, so entries may follow
 	queued  []*node                   // waiting for that
+	lost    []UnfollowedParams        // children to report, waiting for that too
 	wg      sync.WaitGroup
 	once    sync.Once
 }
 
 // add follows a session and whatever is below it, without delivering anything
 // yet. states receives each session's snapshot, parents first. A child that can't
-// be followed is left out: the parent's entries still say it exists. late says the
-// client can't have seen any of this session, so nor can it have seen what's below.
+// be followed is left out and reported. late says the client can't have seen any of
+// this session, so nor can it have seen what's below.
 func (sub *subscription) add(id event.SessionID, from *uint64, states *[]SessionState, late bool) (*node, error) {
 	sub.mu.Lock()
 	seen := sub.claimed[id]
@@ -147,7 +148,7 @@ func (sub *subscription) addChildren(parent *node, view *fold, states *[]Session
 	for _, child := range view.children {
 		n, err := sub.add(child.id, sub.childFrom(child.id, late), states, late)
 		if err != nil {
-			sub.s.logf("api: follow child %s of %s: %v", child.id, parent.id, err)
+			sub.unfollowed(child.id, err)
 			continue
 		}
 		if n != nil && child.seq < parent.start {
@@ -167,13 +168,33 @@ func (sub *subscription) childFrom(id event.SessionID, late bool) *uint64 {
 	return nil
 }
 
+// unfollowed tells the client about a child it won't get entries from. Without this
+// a client whose cursor has gone stale would just stop hearing from the child.
+func (sub *subscription) unfollowed(id event.SessionID, err error) {
+	sub.s.logf("api: follow child %s: %v", id, err)
+	wire := sub.c.toWire(err)
+	p := UnfollowedParams{SubscriptionID: sub.id, SessionID: id, Code: wire.Data.Code, Message: wire.Message}
+	sub.mu.Lock()
+	armed := sub.armed
+	if !armed {
+		sub.lost = append(sub.lost, p)
+	}
+	sub.mu.Unlock()
+	if armed {
+		sub.c.notify(NotifyUnfollowed, p)
+	}
+}
+
 // arm lets entries flow. It runs once the snapshot is on its way, because a client
 // has to get that first.
 func (sub *subscription) arm() {
 	sub.mu.Lock()
-	queued := sub.queued
-	sub.armed, sub.queued = true, nil
+	queued, lost := sub.queued, sub.lost
+	sub.armed, sub.queued, sub.lost = true, nil, nil
 	sub.mu.Unlock()
+	for _, p := range lost {
+		sub.c.notify(NotifyUnfollowed, p)
+	}
 	for _, n := range queued {
 		sub.start(n)
 	}
@@ -203,7 +224,7 @@ func (sub *subscription) start(n *node) {
 func (sub *subscription) forward(n *node) {
 	defer sub.wg.Done()
 	for e := range n.sub.Entries() {
-		if !sub.c.notify(NotifyEntry, EntryParams{SubscriptionID: sub.id, Entry: e}) {
+		if !sub.c.notifyEntry(sub.id, e) {
 			return
 		}
 		n.last.Store(e.Seq)
@@ -243,7 +264,7 @@ func (sub *subscription) announce(id event.SessionID) {
 	}
 	n, err := sub.addLate(id)
 	if err != nil {
-		sub.s.logf("api: follow child %s: %v", id, err)
+		sub.unfollowed(id, err)
 		return
 	}
 	if n != nil {

@@ -23,11 +23,17 @@ const (
 	// maxFrame bounds one message from a client. Input is text and references,
 	// so this is far more than a real one needs.
 	maxFrame = 16 << 20
+	// maxInput bounds a client's input, encoded. It leaves room in a frame for
+	// the entry around it.
+	maxInput = maxFrame - 64<<10
 	// writeTimeout is how long a client may refuse a frame before it is dropped.
 	// Reconnecting is lossless, so dropping one costs it nothing it can't recover.
 	writeTimeout = 30 * time.Second
 	// headerTimeout bounds the upgrade, for a connection that says nothing.
 	headerTimeout = 5 * time.Second
+	// helloTimeout is how long a connection has to say hello. Nothing past the
+	// upgrade bounds a connection, so without this one that stays quiet is kept.
+	helloTimeout = 10 * time.Second
 
 	// localOrigin is what this package's own client sends, because the WebSocket
 	// library it uses can't send none.
@@ -96,6 +102,7 @@ type Server struct {
 	sums         *summaries
 	http         *http.Server
 	writeTimeout time.Duration
+	helloTimeout time.Duration
 	watchBacklog int
 	// settleAtStart clears up what the last daemon left, as Serve starts.
 	settleAtStart bool
@@ -138,6 +145,7 @@ func New(cfg Config) *Server {
 		running:       map[event.SessionID]bool{},
 		cfg:           cfg,
 		writeTimeout:  writeTimeout,
+		helloTimeout:  helloTimeout,
 		settleAtStart: true,
 		settling:      map[event.SessionID]bool{},
 		watchBacklog:  watchBacklog,
@@ -149,6 +157,7 @@ func New(cfg Config) *Server {
 	}
 	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
+	s.hub.runs = runs
 	s.roster = newRoster(s)
 	s.hub.changed = s.roster.touch
 	s.http = &http.Server{

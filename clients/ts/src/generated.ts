@@ -90,6 +90,7 @@ Todo?: Todo
 TodoStep?: TodoStep
 ToolCall?: ToolCall
 ToolDefinition?: ToolDefinition
+UnfollowedParams?: UnfollowedParams
 UnsubscribeParams?: UnsubscribeParams
 UnwatchParams?: UnwatchParams
 UpdateProjectParams?: UpdateProjectParams
@@ -594,6 +595,12 @@ tool: string
 toolCallId: string
 toolKind: string
 }
+export interface UnfollowedParams {
+code: string
+message: string
+sessionId: string
+subscriptionId: string
+}
 export interface UnsubscribeParams {
 subscriptionId: string
 }
@@ -685,4 +692,5 @@ export interface Notifications {
   'session.delta': DeltaParams
   'session.entry': EntryParams
   'session.gap': GapParams
+  'session.unfollowed': UnfollowedParams
 }

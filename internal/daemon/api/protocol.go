@@ -53,6 +53,7 @@ const (
 	CodeInvalidRequest = "invalid_request"
 	CodeInternal       = "internal"
 	CodeClientMsgReuse = "client_msg_id_reused"
+	CodeTooManySubs    = "too_many_subscriptions"
 	CodeNameTaken      = "name_taken"
 	CodeFolderTaken    = "folder_taken"
 	CodeTooBroad       = "folder_too_broad"
@@ -111,8 +112,8 @@ type notification struct {
 
 // ClientInfo says who is connecting. ID is what tells two copies of one client
 // apart, so a client that may run more than once at a time sets it and keeps it
-// across reconnects. Without it the name is the identity, and a clientMsgId is
-// only unique among everything using that name.
+// across reconnects. Without it a clientMsgId is only unique among everything
+// using that name.
 type ClientInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
@@ -544,11 +545,23 @@ type GapParams struct {
 	LastSeq        uint64          `json:"lastSeq"`
 }
 
+// UnfollowedParams is session.unfollowed: the subscription goes on, without this
+// child. Code and Message say why, as they would for a failed call. A client can
+// subscribe to the child by itself, or with another cursor.
+type UnfollowedParams struct {
+	SubscriptionID string          `json:"subscriptionId"`
+	SessionID      event.SessionID `json:"sessionId"`
+	Code           string          `json:"code"`
+	Message        string          `json:"message"`
+}
+
 // Notification names, and the parameter type of each, for the schema.
 const (
 	NotifyEntry = "session.entry"
 	NotifyDelta = "session.delta"
 	NotifyGap   = "session.gap"
+
+	NotifyUnfollowed = "session.unfollowed"
 
 	NotifyRosterSession = "daemon.session"
 	NotifyRosterRemoved = "daemon.sessionRemoved"

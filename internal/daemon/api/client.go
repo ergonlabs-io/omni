@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 // notificationBuffer is how many notifications a Client holds for a slow reader.
@@ -91,11 +93,11 @@ func (c *Client) Notifications() <-chan Notification { return c.notes }
 // refusal from the daemon is an *Error.
 func (c *Client) Call(ctx context.Context, method string, params, out any) error {
 	id := strconv.FormatInt(c.nextID.Add(1), 10)
-	raw, err := json.Marshal(params)
+	raw, err := event.Marshal(params)
 	if err != nil {
 		return err
 	}
-	frame, err := json.Marshal(request{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
+	frame, err := event.Marshal(request{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
 	if err != nil {
 		return err
 	}

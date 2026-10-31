@@ -76,6 +76,8 @@ type SessionMeta struct {
 	Address     string      `json:"address,omitempty"`
 	Model       string      `json:"model,omitempty"`
 	CreatedAtMs int64       `json:"createdAtMs"`
+	ForkOf      SessionID   `json:"forkOf,omitempty"`  // the session this was forked from
+	Request     string      `json:"request,omitempty"` // a hash of what a client asked for, to know its retry
 }
 
 // Holder is the process that took a session's lease. It is a claim made when the

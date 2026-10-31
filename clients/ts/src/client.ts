@@ -9,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   type SubscribeParams,
   type SubscribeResult,
+  type UnfollowedParams,
   type WatchRemovedParams,
   type WatchResult,
   type WatchSessionParams,
@@ -53,6 +54,8 @@ export type SubscriptionHandlers = {
   onDelta?: (delta: DeltaParams) => void
   // The daemon closed this subscription. Subscribe again from the last seq seen.
   onGap?: (gap: GapParams) => void
+  // A child of a tree that can't be followed. The subscription goes on without it.
+  onUnfollowed?: (child: UnfollowedParams) => void
 }
 
 export type WatchHandlers = {
@@ -219,6 +222,7 @@ export class OmniClient {
     if (!sub) return // it was unsubscribed while this was on its way
     if (method === 'session.entry') sub.onEntry?.((params as EntryParams).entry)
     else if (method === 'session.delta') sub.onDelta?.(params as DeltaParams)
+    else if (method === 'session.unfollowed') sub.onUnfollowed?.(params as UnfollowedParams)
     else if (method === 'session.gap') {
       this.subscriptions.delete(params.subscriptionId)
       sub.onGap?.(params as GapParams)

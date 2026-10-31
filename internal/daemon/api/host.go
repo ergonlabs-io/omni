@@ -266,7 +266,7 @@ func (c *hostConn) reply(id json.RawMessage, result any, err error) bool {
 	}
 	r := response{JSONRPC: "2.0", ID: id}
 	if err == nil {
-		r.Result, err = json.Marshal(result)
+		r.Result, err = event.Marshal(result)
 	}
 	if err != nil {
 		e := errorOf(err)
@@ -282,7 +282,7 @@ func (c *hostConn) notify(method string, params any) bool {
 // send writes one frame. A daemon that stops reading is dropped at the deadline,
 // and reconnecting costs it nothing, because it resumes from its cursor.
 func (c *hostConn) send(v any) bool {
-	data, err := json.Marshal(v)
+	data, err := event.Marshal(v)
 	if err != nil {
 		return false
 	}

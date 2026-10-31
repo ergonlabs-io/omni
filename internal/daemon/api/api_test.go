@@ -1460,7 +1460,7 @@ func TestSecondAnswerIsToldWhoWon(t *testing.T) {
 		t.Errorf("seq = %d", seq)
 	}
 	e := refused(t, b, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d2", Decision: event.RejectOnce}, CodeAlreadyDecided)
-	if e.Data.Decision.Decision != event.AllowOnce || e.Data.Decision.By != "alice" {
+	if e.Data.Decision.Decision != event.AllowOnce || e.Data.Decision.By != clientKey("alice", "") {
 		t.Errorf("winner = %+v", e.Data.Decision)
 	}
 	// The winner's own retry is the first result again, not a refusal.
@@ -1493,7 +1493,7 @@ func TestDecisionReachesSubscribers(t *testing.T) {
 	}
 	rpc[SeqResult](t, a, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d", Decision: event.AllowOnce})
 	e := nextEntry(t, b)
-	if d, ok := e.Item.Body.(event.ApprovalDecision); !ok || d.By != "a" {
+	if d, ok := e.Item.Body.(event.ApprovalDecision); !ok || d.By != clientKey("a", "") {
 		t.Errorf("entry = %+v", e)
 	}
 }
@@ -1745,9 +1745,12 @@ func TestForkLeftHalfDoneIsFinishedByARetry(t *testing.T) {
 	s := h.session(c, "a")
 	say(t, c, s.ID, "m1", "one")
 	say(t, c, s.ID, "m2", "two")
-	key := clientKey("a", "f")
-	id := sessionIDFor(key)
-	l, lease, err := h.store.Create(context.Background(), event.SessionMeta{ID: id, Kind: nativeKind})
+	id := sessionIDFor(methodKey(clientKey("a", ""), "session.fork", "f"))
+	request, err := fingerprint(ForkParams{SessionID: s.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, lease, err := h.store.Create(context.Background(), event.SessionMeta{ID: id, Kind: nativeKind, ForkOf: s.ID, Request: request})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1774,7 +1777,7 @@ func TestCreateFinishesASessionACrashLeftHalfMade(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	id := sessionIDFor(clientKey("a", "c1"))
+	id := sessionIDFor(methodKey(clientKey("a", ""), "session.create", "c1"))
 	if err := os.MkdirAll(filepath.Join(h.home, "sessions", string(id), "log"), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -138,7 +138,8 @@ func (h *hub) mark(id event.SessionID, answered bool) {
 }
 
 // probe asks a session's writer to show it is alive, connecting to it if need be.
-// A session nobody holds comes open and is closed again, which clears its socket.
+// A session nobody holds comes open, which is the lease that lets its socket be
+// cleared, and is closed again.
 func (h *hub) probe(ctx context.Context, id event.SessionID) bool {
 	ctx, cancel := context.WithTimeout(ctx, adoptTimeout)
 	defer cancel()
@@ -153,6 +154,7 @@ func (h *hub) probe(ctx context.Context, id event.SessionID) bool {
 	defer h.done(l)
 	r, ok := l.w.(*remote)
 	if !ok {
+		h.forget(id)
 		return true
 	}
 	return r.ping(ctx, h.probeTimeout) == nil

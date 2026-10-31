@@ -52,6 +52,10 @@ type writer struct {
 	fold *fold
 	seen map[event.ItemID]uint64 // first seq of each item that can be retried
 
+	// copying is held for the whole of a fork's copy. It is apart from mu so that
+	// looking at a session doesn't wait for a long copy to finish.
+	copying sync.Mutex
+
 	changed func(event.SessionID) // told after each entry; nil for nobody
 
 	// driven says something here is running the session. A log that stops inside
@@ -309,10 +313,17 @@ func (w *writer) Read(ctx context.Context, from uint64, limit int) ([]event.Entr
 	return w.log.Read(ctx, from, limit)
 }
 
-// clientKey joins a client's identity and a clientMsgId. The length keeps it
+// clientKey joins two strings, which are a client's name and ID to make its
+// identity, or that identity and a clientMsgId to make a key. The length keeps it
 // unambiguous, so no two pairs can come out the same.
 func clientKey(identity, clientMsgID string) string {
 	return strconv.Itoa(len(identity)) + ":" + identity + ":" + clientMsgID
+}
+
+// methodKey is the key one client's clientMsgId makes on one method. A method's name
+// has no colon in it, so this stays unambiguous too.
+func methodKey(identity, method, clientMsgID string) string {
+	return clientKey(identity, method+":"+clientMsgID)
 }
 
 func itemIDFor(clientKey string) event.ItemID {
@@ -336,11 +347,38 @@ func randomItemID() (event.ItemID, error) {
 	return event.ItemID("itm_" + hex.EncodeToString(b[:])), nil
 }
 
+// copyIn writes a fork's history, and then done, the notice that says it is all
+// there. A retry carries on from wherever the log got to, and one overlapping
+// the first attempt waits for it, since both would otherwise copy the same entries.
+func (w *writer) copyIn(ctx context.Context, entries []event.Entry, done event.Item) error {
+	w.copying.Lock()
+	defer w.copying.Unlock()
+	if w.has(done.ID) {
+		return nil
+	}
+	// A retry can have read the source before the attempt it follows did.
+	have := min(w.view().lastSeq, uint64(len(entries)))
+	for _, e := range entries[have:] {
+		if err := w.copied(ctx, e); err != nil {
+			return err
+		}
+	}
+	_, err := w.once(ctx, done, guardNone)
+	return err
+}
+
 // copied adds an entry of a fork's history. Its item ID is the source's, which
-// can repeat in a log, as an update does, so it skips the check once makes.
-func (w *writer) copied(ctx context.Context, item event.Item) error {
+// can repeat in a log, as an update does, so it skips the check once makes. Its seq
+// has to come out the same, because everything in the history that names a seq means
+// that one.
+func (w *writer) copied(ctx context.Context, e event.Entry) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if e.Seq != w.fold.lastSeq+1 {
+		return fmt.Errorf("api: %s: copying seq %d onto a log at seq %d", w.id, e.Seq, w.fold.lastSeq)
+	}
+	item := e.Item
+	item.TurnID = e.TurnID
 	_, err := w.add(ctx, item)
 	return err
 }

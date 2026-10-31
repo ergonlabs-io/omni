@@ -2,7 +2,6 @@ package sessionlog
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -363,7 +362,7 @@ func (l *fileLog) Append(ctx context.Context, epoch uint64, item event.Item) (ev
 		EmittedAtMs: l.opts.now().UnixMilli(),
 		Item:        item,
 	}
-	line, err := json.Marshal(entry)
+	line, err := event.Marshal(entry)
 	if err != nil {
 		return event.Entry{}, fmt.Errorf("sessionlog: encoding item: %w", err)
 	}

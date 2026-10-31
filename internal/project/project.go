@@ -9,7 +9,9 @@ package project
 import (
 	"cmp"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,9 @@ import (
 var (
 	// ErrNotFound is returned for a project that doesn't exist.
 	ErrNotFound = errors.New("project: not found")
+	// ErrKeyReused is a client key coming back with a different name or folders.
+	// It isn't a retry, so answering with the first project would lose what was sent.
+	ErrKeyReused = errors.New("clientMsgId already used for something else")
 	// ErrNameTaken means another project has the name, now or as an alias. An
 	// alias stays reserved so an old name can't come to mean a different project.
 	ErrNameTaken = errors.New("project: name taken")
@@ -74,6 +79,7 @@ type Update struct {
 type record struct {
 	Project
 	ClientKey string `json:"clientKey,omitempty"`
+	Request   string `json:"request,omitempty"` // a hash of the name and folders first asked for
 }
 
 // Store is the daemon's projects, one file each. Files are read on every call,
@@ -186,7 +192,7 @@ func (s *Store) ResolveOrCreate(path string) (Project, error) {
 	if s.tooBroad(folder) {
 		return Project{}, fmt.Errorf("%w: %s", ErrTooBroad, folder)
 	}
-	return s.create("", freeName(records, filepath.Base(folder)), []event.Folder{{Path: folder, Access: event.AccessRW}})
+	return s.create("", "", freeName(records, filepath.Base(folder)), []event.Folder{{Path: folder, Access: event.AccessRW}})
 }
 
 // tooBroad reports whether dir is the filesystem root, or holds the home directory.
@@ -201,7 +207,8 @@ func (s *Store) tooBroad(dir string) bool {
 // Create makes a project. Folders are made canonical first, so the list that
 // comes back may not read as it was passed. A repeat of the same non-empty
 // clientKey returns the project the first call made, so a retry after a dropped
-// connection doesn't fail on its own name.
+// connection doesn't fail on its own name. The same key with another name or other
+// folders is ErrKeyReused, whatever the project has been renamed to since.
 func (s *Store) Create(clientKey, name string, folders []event.Folder) (Project, error) {
 	folders, err := cleanFolders(folders)
 	if err != nil {
@@ -213,11 +220,19 @@ func (s *Store) Create(clientKey, name string, folders []event.Folder) (Project,
 	if err != nil {
 		return Project{}, err
 	}
+	request, err := requestOf(name, folders)
+	if err != nil {
+		return Project{}, err
+	}
 	if clientKey != "" {
 		for _, r := range records {
-			if r.ClientKey == clientKey {
-				return r.Project, nil
+			if r.ClientKey != clientKey {
+				continue
 			}
+			if r.Request != request {
+				return Project{}, ErrKeyReused
+			}
+			return r.Project, nil
 		}
 	}
 	if err := checkName(name); err != nil {
@@ -226,15 +241,29 @@ func (s *Store) Create(clientKey, name string, folders []event.Folder) (Project,
 	if err := checkFree(records, "", name, folders); err != nil {
 		return Project{}, err
 	}
-	return s.create(clientKey, name, folders)
+	return s.create(clientKey, request, name, folders)
 }
 
-func (s *Store) create(clientKey, name string, folders []event.Folder) (Project, error) {
+// requestOf is what a key is checked against when it comes back. It has to be kept
+// apart from the project, which can change after the call that made it.
+func requestOf(name string, folders []event.Folder) (string, error) {
+	data, err := json.Marshal(struct {
+		Name    string         `json:"name"`
+		Folders []event.Folder `json:"folders"`
+	}{name, folders})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16]), nil
+}
+
+func (s *Store) create(clientKey, request, name string, folders []event.Folder) (Project, error) {
 	id, err := newID()
 	if err != nil {
 		return Project{}, err
 	}
-	r := record{ClientKey: clientKey, Project: Project{
+	r := record{ClientKey: clientKey, Request: request, Project: Project{
 		ID:          id,
 		Name:        name,
 		Aliases:     []string{},
