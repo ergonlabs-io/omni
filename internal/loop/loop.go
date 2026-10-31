@@ -37,7 +37,7 @@ const (
 	NoticeInterrupt = "session_interrupt"
 	NoticeCancelled = "session_cancelled"
 	NoticeResumed   = "session_resumed"
-	NoticeForked    = "session_forked"
+	NoticeForked    = "session_forked" // a fork starts live, whatever it copied
 
 	NoticeTurnStarted     = "turn_started"
 	NoticeTurnCompleted   = "turn_completed"
@@ -48,6 +48,7 @@ const (
 	NoticeOutcomeUnknown = "tool_outcome_unknown"
 	NoticeStopped        = "response_stopped"     // it ended early, and the turn with it
 	NoticeInstructions   = "project_instructions" // something is wrong with them
+	NoticeCannotRun      = "session_cannot_run"   // a run couldn't start, and its input waits
 )
 
 // Limits are a session's bounds. A zero field takes its default.
@@ -86,6 +87,13 @@ func (l Limits) withDefaults() Limits {
 	set(&l.IdleTimeout, 10*time.Minute)
 	return l
 }
+
+const (
+	// followRetry and maxFollowRetry are how often a run reads the log for itself
+	// while it can't subscribe, which is how long an interrupt can take then.
+	followRetry    = 50 * time.Millisecond
+	maxFollowRetry = time.Second
+)
 
 // Log is what a session needs of its log. Whatever owns the log serves it, so the
 // session's items pass through the same writer as everyone else's.
@@ -139,14 +147,14 @@ type Session struct {
 	counts    map[event.ToolCallID]int // how often each call ID has been used
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
+	outer  context.Context // what Run was given: its end is the daemon stopping
 	stop   context.CancelFunc
 	wake   chan struct{} // input may have arrived
 	over   atomic.Bool   // the session was cancelled
 
-	mu          sync.Mutex
-	turn        *activeTurn
-	interrupted uint64 // seq of the latest interrupt
-	failed      error  // the log can't be written, so nothing else may happen
+	mu     sync.Mutex
+	turn   *activeTurn
+	failed error // the log can't be written, so nothing else may happen
 }
 
 // activeTurn is the turn in progress.
@@ -177,6 +185,7 @@ func New(cfg Config) (*Session, error) {
 		ledger:    edit.NewLedger(),
 		procs:     &tools.Processes{},
 		logCtx:    context.Background(),
+		outer:     context.Background(),
 		stop:      func() {},
 		wake:      make(chan struct{}, 1),
 	}, nil
@@ -194,12 +203,23 @@ func Workspace(meta event.SessionMeta) (string, error) {
 }
 
 // HasWork reports whether a log has something a session should run for: input
-// no model has seen, or a turn that died partway through a task.
+// no model has seen, a turn that died partway through a task, or a call or task
+// that nothing is left to finish.
 func HasWork(entries []event.Entry) bool {
 	if ended(entries) {
 		return false
 	}
-	return unseenInput(entries) || abandoned(entries)
+	return unseenInput(entries) || abandoned(entries) || dangling(entries)
+}
+
+// NeedsRecovery reports whether a log stops in the middle of something, which is
+// what a process that died leaves. Input that was only waiting isn't enough: that
+// can be old, and the person who sent it may not want it answered now.
+func NeedsRecovery(entries []event.Entry) bool {
+	if ended(entries) {
+		return false
+	}
+	return turnOpen(entries) || dangling(entries)
 }
 
 // Run drives the session until it is cancelled, ctx ends or it has been idle for
@@ -208,15 +228,16 @@ func HasWork(entries []event.Entry) bool {
 // session had to stop: the log couldn't be written, or the lease was lost.
 func (s *Session) Run(ctx context.Context) (err error) {
 	if err := s.Prepare(ctx); err != nil {
-		return err
+		return s.ending(ctx, err)
 	}
 	s.logCtx = context.WithoutCancel(ctx)
+	s.outer = ctx
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
 
 	entries, err := s.cfg.Log.Read(ctx, 0, 0)
 	if err != nil {
-		return err
+		return s.ending(ctx, err)
 	}
 	if ended(entries) {
 		return nil
@@ -234,25 +255,32 @@ func (s *Session) Run(ctx context.Context) (err error) {
 		err = errors.Join(err, s.shutdown())
 	}()
 
-	resume := abandoned(entries)
-	if err := s.recover(entries, resume); err != nil {
+	var resume *startedTurn
+	if abandoned(entries) {
+		resume = openTurn(entries)
+	}
+	if err := s.recover(entries, resume != nil); err != nil {
 		return err
 	}
 	return s.drive(ctx, resume)
 }
 
-// drive runs turns as there is input for them.
-func (s *Session) drive(ctx context.Context, resume bool) error {
+// drive runs turns as there is input for them, after finishing the one in resume.
+func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 	idle := time.NewTimer(s.lim.IdleTimeout)
 	defer idle.Stop()
 	for {
+		if ctx.Err() != nil {
+			return s.ending(ctx, nil)
+		}
 		entries, err := s.cfg.Log.Read(ctx, 0, 0)
 		if err != nil {
 			return s.ending(ctx, err)
 		}
-		if resume || unseenInput(entries) {
-			resume = false
-			if err := s.runTurn(ctx); err != nil {
+		if resume != nil || unseenInput(entries) {
+			turn := resume
+			resume = nil
+			if err := s.runTurn(ctx, turn); err != nil {
 				return err
 			}
 			if !idle.Stop() {
@@ -297,22 +325,35 @@ func (s *Session) shutdown() error {
 }
 
 // follow watches the log for what concerns a running session. Everything comes
-// through here, so a command takes effect whoever submitted it.
+// through here, so a command takes effect whoever submitted it. It lasts as long as
+// the run: a session that stopped hearing the log couldn't be stopped, so when a
+// subscription fails it reads the log itself until one works.
 func (s *Session) follow(ctx context.Context, from uint64) {
-	for {
+	wait := followRetry
+	for ctx.Err() == nil {
 		sub, err := s.cfg.Log.Subscribe(ctx, from)
-		if err != nil {
-			return
+		if err == nil {
+			for e := range sub.Entries() {
+				from = e.Seq + 1
+				s.observe(e)
+				wait = followRetry
+			}
+			// A reader that falls behind starts again from where it was.
+			if errors.Is(sub.Err(), sessionlog.ErrGap) {
+				continue
+			}
 		}
-		for e := range sub.Entries() {
-			from = e.Seq + 1
-			s.observe(e)
+		if entries, err := s.cfg.Log.Read(ctx, from, 0); err == nil {
+			for _, e := range entries {
+				from = e.Seq + 1
+				s.observe(e)
+			}
 		}
-		// A reader that falls behind starts again from where it was. Anything
-		// else means the log, or the session, is finished with.
-		if !errors.Is(sub.Err(), sessionlog.ErrGap) {
-			return
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
 		}
+		wait = min(wait*2, maxFollowRetry)
 	}
 }
 
@@ -337,11 +378,11 @@ func (s *Session) observe(e event.Entry) {
 }
 
 // interrupt ends the running turn. A turn ID names the one that was meant, so an
-// interrupt that arrives after its turn is over doesn't stop the next one.
+// interrupt that arrives after its turn is over doesn't stop the next one. One from
+// before the turn began is runTurn's to find, on the log.
 func (s *Session) interrupt(e event.Entry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.interrupted = e.Seq
 	if t := s.turn; t != nil && e.Seq > t.seq && (e.TurnID == "" || e.TurnID == t.id) {
 		t.cancel()
 	}
@@ -404,7 +445,8 @@ func lastSeq(entries []event.Entry) uint64 {
 	return entries[len(entries)-1].Seq
 }
 
-// ended reports whether the session has been cancelled and not resumed.
+// ended reports whether the session has been cancelled and not resumed. A fork
+// brings its source's cancel with it, and is live all the same.
 func ended(entries []event.Entry) bool {
 	over := false
 	for _, e := range entries {
@@ -412,7 +454,7 @@ func ended(entries []event.Entry) bool {
 			switch n.Code {
 			case NoticeCancelled:
 				over = true
-			case NoticeResumed:
+			case NoticeResumed, NoticeForked:
 				over = false
 			}
 		}
@@ -423,8 +465,11 @@ func ended(entries []event.Entry) bool {
 // unseenInput reports whether input arrived after the last request was fixed. A
 // response's slot is where its request stopped reading, so everything past the
 // last slot is news to the model, whatever became of that response. Input from
-// the session itself never starts anything.
+// the session itself never starts anything. Nor does input an interrupt was
+// honoured against: a turn stopped before its first slot leaves none, and starting
+// another for the same input would undo the interrupt.
 func unseenInput(entries []event.Entry) bool {
+	stopped := false
 	for i := len(entries) - 1; i >= 0; i-- {
 		switch b := entries[i].Item.Body.(type) {
 		case event.ModelOutput:
@@ -434,6 +479,46 @@ func unseenInput(entries []event.Entry) bool {
 		case event.UserMessage:
 			if b.Source != event.SourceSystem {
 				return true
+			}
+		case event.Notice:
+			switch b.Code {
+			case NoticeTurnInterrupted:
+				stopped = true
+			case NoticeInterrupt:
+				if stopped {
+					return false
+				}
+			}
+		}
+	}
+	return false
+}
+
+// interruptWaiting reports whether the log holds an interrupt for a turn that came
+// too early for follow to deliver it: before the turn started, or before it was
+// registered. Before the turn, newer input outranks it, as that is what the turn is
+// for. Inside the turn nothing does, and a turn that ended has answered any older.
+func interruptWaiting(entries []event.Entry, turn event.TurnID) bool {
+	inside := true
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		switch b := e.Item.Body.(type) {
+		case event.UserMessage:
+			if !inside && b.Source != event.SourceSystem {
+				return false
+			}
+		case event.Notice:
+			switch b.Code {
+			case NoticeInterrupt:
+				if e.TurnID == "" || e.TurnID == turn {
+					return true
+				}
+			case NoticeTurnStarted:
+				if e.TurnID == turn {
+					inside = false
+				}
+			case NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnFailed:
+				return false
 			}
 		}
 	}
@@ -458,4 +543,30 @@ func abandoned(entries []event.Entry) bool {
 	}
 	input, err := project.EndsInInput(entries)
 	return err == nil && input
+}
+
+// dangling reports whether the log says a call or a background task is still going.
+// A run that ends settles its own, so these were left by one that died.
+func dangling(entries []event.Entry) bool {
+	calls := map[event.ToolCallID]event.ToolStatus{}
+	tasks := map[event.TaskID]string{}
+	for _, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.ToolCall:
+			calls[b.ToolCallID] = b.Status
+		case event.Task:
+			tasks[b.TaskID] = b.State
+		}
+	}
+	for _, status := range calls {
+		if open(status) {
+			return true
+		}
+	}
+	for _, state := range tasks {
+		if !event.TaskFinished(state) {
+			return true
+		}
+	}
+	return false
 }

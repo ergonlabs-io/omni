@@ -31,6 +31,13 @@ func CallItemID(id event.ToolCallID) event.ItemID {
 // bad input is on the log too. With no Sink, or one that refuses the call,
 // nothing runs, because an unrecorded call must not happen.
 func Report(call Call, env Env, info CallInfo, fn func() (Result, error)) (Result, error) {
+	return reportProcess(call, env, info, func(func(event.ProcessRef) error) (Result, error) { return fn() })
+}
+
+// reportProcess is Report for a tool that starts a process. fn calls started with
+// what it started, which is on the log when that returns. An error means the
+// process must not be left running.
+func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event.ProcessRef) error) (Result, error)) (Result, error) {
 	if env.Sink == nil {
 		return Result{}, fmt.Errorf("tools: %s: no sink to report to", call.Name)
 	}
@@ -51,7 +58,10 @@ func Report(call Call, env Env, info CallInfo, fn func() (Result, error)) (Resul
 		return Result{}, fmt.Errorf("tools: %s: the call could not be logged, so it did not run: %w", call.Name, err)
 	}
 
-	res, err := fn()
+	res, err := fn(func(ref event.ProcessRef) error {
+		item.Process = &ref
+		return emit()
+	})
 
 	done := time.Now().UnixMilli()
 	item.CompletedAtMs = &done

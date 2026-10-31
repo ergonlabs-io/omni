@@ -1209,6 +1209,21 @@
       ],
       "type": "object"
     },
+    "ProcessRef": {
+      "properties": {
+        "pgid": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pgid",
+        "start"
+      ],
+      "type": "object"
+    },
     "Reasoning": {
       "properties": {
         "summary": {
@@ -1514,6 +1529,16 @@
                 "$ref": "#/$defs/Location"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessRef"
             },
             {
               "type": "null"

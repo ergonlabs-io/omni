@@ -97,11 +97,8 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 	if err != nil {
 		return err
 	}
-	// A turn is unique, and a session's first refresh has none.
-	suffix := string(turn)
-	if suffix == "" {
-		suffix = strconv.FormatUint(lastSeq(entries), 10)
-	}
+	// A turn can't name these: one that is resumed refreshes twice.
+	suffix := strconv.FormatUint(lastSeq(entries), 10)
 	date := s.cfg.Now().UTC().Format(time.DateOnly)
 	if err := s.block(turn, entries, environmentItem, suffix, environment(s.workspace, date)); err != nil {
 		return err
@@ -159,11 +156,14 @@ func prior(entries []event.Entry, prefix string) string {
 }
 
 // recover closes what a dead writer left open. A call with no outcome may have
-// run, so nothing here runs it again. One that could have changed anything is
-// unknown, and the model is told to check before repeating it; the rest are
-// cancelled. A call still waiting on an approval is the exception: it can't have
-// run, and its request ends here, because nothing is waiting for the answer. If
-// the session won't carry on by itself, the turn is closed too.
+// run, so nothing here runs it again, and anything it started that is still going
+// is stopped, so that the model doesn't check on a command that is still changing
+// things. One that could have changed anything is unknown, and the model is told to
+// check before repeating it; the rest are cancelled. A call still waiting on an
+// approval is the exception: it can't have run, and its request ends here, because
+// nothing is waiting for the answer. Background tasks are lost, since nothing
+// recorded how they ended. If the session won't carry on by itself, the turn is
+// closed too.
 func (s *Session) recover(entries []event.Entry, resume bool) error {
 	waiting := map[event.ToolCallID]bool{}
 	for _, r := range Unanswered(entries) {
@@ -173,14 +173,38 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 		waiting[r.ToolCallID] = true
 	}
 
+	// What a fork copied is running in its source, if anywhere, and isn't this
+	// session's to stop.
+	forked := -1
+	for i, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeForked {
+			forked = i
+		}
+	}
+
 	latest := map[event.ToolCallID]event.ToolCall{}
+	turns := map[event.ToolCallID]event.TurnID{}
+	tasks := map[event.TaskID]event.Task{}
+	taskTurns := map[event.TaskID]event.TurnID{}
 	var order []event.ToolCallID
-	for _, e := range entries {
-		if c, ok := e.Item.Body.(event.ToolCall); ok {
-			if _, seen := latest[c.ToolCallID]; !seen {
-				order = append(order, c.ToolCallID)
+	var taskOrder []event.TaskID
+	for i, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.ToolCall:
+			if _, seen := latest[b.ToolCallID]; !seen {
+				order = append(order, b.ToolCallID)
 			}
-			latest[c.ToolCallID] = c
+			if i < forked {
+				b.Process = nil
+			}
+			latest[b.ToolCallID] = b
+			turns[b.ToolCallID] = e.TurnID
+		case event.Task:
+			if _, seen := tasks[b.TaskID]; !seen {
+				taskOrder = append(taskOrder, b.TaskID)
+			}
+			tasks[b.TaskID] = b
+			taskTurns[b.TaskID] = e.TurnID
 		}
 	}
 
@@ -189,40 +213,82 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 		if !open(c.Status) {
 			continue
 		}
+		state := s.orphan(c)
+		if state != "" {
+			c.RawOutput, _ = json.Marshal(struct {
+				Note string `json:"note"`
+			}{state})
+		}
 		done := time.Now().UnixMilli()
 		c.CompletedAtMs = &done
+		turn := turns[id]
 		if waiting[id] {
 			c.Status = event.ToolCancelled
 			c.RawOutput, _ = json.Marshal(struct {
 				Error string `json:"error"`
 			}{"not run: the session stopped while this waited for approval"})
-			if _, err := s.add("", tools.CallItemID(id), c); err != nil {
+			if _, err := s.add(turn, tools.CallItemID(id), c); err != nil {
 				return err
 			}
 			continue
 		}
 		if s.effectOf(c) == tools.ReadOnly {
 			c.Status = event.ToolCancelled
-			if _, err := s.add("", tools.CallItemID(id), c); err != nil {
+			if _, err := s.add(turn, tools.CallItemID(id), c); err != nil {
 				return err
 			}
 			continue
 		}
 		c.Status = event.ToolUnknown
-		if _, err := s.add("", tools.CallItemID(id), c); err != nil {
+		if _, err := s.add(turn, tools.CallItemID(id), c); err != nil {
 			return err
 		}
 		text := fmt.Sprintf("%s (%s) was running when the session stopped, and may have taken effect. It will not be run again.", c.Tool, c.Title)
-		if _, err := s.notify("", "warn", NoticeOutcomeUnknown, text); err != nil {
+		if state != "" {
+			text += " " + state
+		}
+		if _, err := s.notify(turn, "warn", NoticeOutcomeUnknown, text); err != nil {
 			return err
 		}
 	}
 
-	if !resume && turnOpen(entries) {
-		_, err := s.notify("", "warn", NoticeTurnFailed, "the session stopped during this turn")
+	for _, id := range taskOrder {
+		task := tasks[id]
+		if event.TaskFinished(task.State) {
+			continue
+		}
+		if c := latest[tools.TaskCall(id)]; c.Process != nil {
+			tools.StopOrphan(*c.Process, s.lim.Grace)
+		}
+		task.State = event.TaskLost
+		if _, err := s.add(taskTurns[id], tools.TaskItemID(id), task); err != nil {
+			return err
+		}
+	}
+
+	if t := openTurn(entries); t != nil && !resume {
+		_, err := s.notify(t.id, "warn", NoticeTurnFailed, "the session stopped during this turn")
 		return err
 	}
 	return nil
+}
+
+// orphan stops whatever a call left running and says what became of it, which is
+// what the model and the user are told. It says nothing of a call that started no
+// process it can tell about.
+func (s *Session) orphan(c event.ToolCall) string {
+	if c.Process == nil {
+		return ""
+	}
+	switch tools.StopOrphan(*c.Process, s.lim.Grace) {
+	case tools.OrphanStopped:
+		return "It was still running after the session stopped, and has now been stopped."
+	case tools.OrphanStuck:
+		return fmt.Sprintf("It is still running as process group %d, and could not be stopped.", c.Process.PGID)
+	case tools.OrphanUnproven:
+		return fmt.Sprintf("Its main process has gone, but something in process group %d is still running. It was left alone, as it can't be shown to be this command.", c.Process.PGID)
+	}
+	return "It is no longer running."
 }
 
 func (s *Session) effectOf(c event.ToolCall) tools.Effect {
@@ -233,18 +299,27 @@ func (s *Session) effectOf(c event.ToolCall) tools.Effect {
 	return tool.Classify(c.RawInput)
 }
 
-// turnOpen reports whether the log stops inside a turn.
-func turnOpen(entries []event.Entry) bool {
-	inside := false
+// startedTurn is a turn and where it started.
+type startedTurn struct {
+	id  event.TurnID
+	seq uint64
+}
+
+// openTurn is the turn the log stops inside, if any.
+func openTurn(entries []event.Entry) *startedTurn {
+	var open *startedTurn
 	for _, e := range entries {
 		if n, ok := e.Item.Body.(event.Notice); ok {
 			switch n.Code {
 			case NoticeTurnStarted:
-				inside = true
+				open = &startedTurn{id: e.TurnID, seq: e.Seq}
 			case NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnFailed:
-				inside = false
+				open = nil
 			}
 		}
 	}
-	return inside
+	return open
 }
+
+// turnOpen reports whether the log stops inside a turn.
+func turnOpen(entries []event.Entry) bool { return openTurn(entries) != nil }

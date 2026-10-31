@@ -2065,6 +2065,21 @@
       ],
       "type": "object"
     },
+    "ProcessRef": {
+      "properties": {
+        "pgid": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pgid",
+        "start"
+      ],
+      "type": "object"
+    },
     "Project": {
       "properties": {
         "aliases": {
@@ -2998,6 +3013,16 @@
                 "$ref": "#/$defs/Location"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessRef"
             },
             {
               "type": "null"

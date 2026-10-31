@@ -55,6 +55,7 @@ Part?: Part
 PeerMessage?: PeerMessage
 PendingApproval?: PendingApproval
 PrefixPart?: PrefixPart
+ProcessRef?: ProcessRef
 Project?: Project
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
@@ -463,6 +464,10 @@ body: unknown
 from: string
 type: string
 }
+export interface ProcessRef {
+pgid: number
+start: string
+}
 export interface ProjectRef {
 projectId: string
 }
@@ -563,6 +568,7 @@ task: Task
 export interface ToolCall {
 completedAtMs?: (number | null)
 locations?: (Location[] | null)
+process?: (ProcessRef | null)
 rawInput?: unknown
 rawOutput?: unknown
 startedAtMs?: (number | null)

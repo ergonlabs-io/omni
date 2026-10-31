@@ -93,15 +93,15 @@ func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 	var in bashInput
 	err := decode(call.Input, &in)
 	info := CallInfo{Kind: event.ToolKindExecute, Title: title(in.Command)}
-	return Report(call, env, info, func() (Result, error) {
+	return reportProcess(call, env, info, func(started func(event.ProcessRef) error) (Result, error) {
 		if err != nil {
 			return failure("%v", err)
 		}
-		return b.run(ctx, call, in, env)
+		return b.run(ctx, call, in, env, started)
 	})
 }
 
-func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Result, error) {
+func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report func(event.ProcessRef) error) (Result, error) {
 	switch {
 	case b.Processes == nil:
 		return Result{}, errors.New("tools: bash: no process table")
@@ -144,6 +144,15 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 		out.close()
 		return failure("start command: %v", err)
 	}
+	// A leader that can't be read has already gone, or this platform can't say, and
+	// either way there is nothing a later process could safely signal.
+	if ref, err := Identify(p.pgid); err == nil {
+		if err := report(ref); err != nil {
+			p.stop(b.Processes.grace())
+			out.close()
+			return Result{}, err
+		}
+	}
 
 	deadline := time.NewTimer(foregroundTimeout(in.TimeoutMs))
 	defer deadline.Stop()
@@ -161,7 +170,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env) (Resul
 		if p.ended() {
 			break
 		}
-		id := event.TaskID("bash-" + call.ID)
+		id := event.TaskID(taskPrefix + call.ID)
 		adoptErr := b.Processes.adopt(id, p, out, env.Sink)
 		if adoptErr == nil {
 			return moved(id, out, started)

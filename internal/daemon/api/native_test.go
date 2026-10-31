@@ -17,6 +17,7 @@ type fakeNative struct {
 	mu       sync.Mutex
 	prepared int
 	runs     int
+	hold     chan struct{} // if set, a run waits here before it writes anything
 	started  chan NativeSession
 	finish   chan error
 }
@@ -35,7 +36,15 @@ func (f *fakeNative) Prepare(context.Context, NativeSession) error {
 func (f *fakeNative) Run(ctx context.Context, s NativeSession) error {
 	f.mu.Lock()
 	f.runs++
+	hold := f.hold
 	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return nil
+		}
+	}
 	note := func(code string) error {
 		id, err := randomItemID()
 		if err != nil {
@@ -204,10 +213,34 @@ func TestCloseStopsRuns(t *testing.T) {
 	if err := h.srv.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// The turn it stopped is still open, so the next daemon takes it up by itself.
 	h.start()
+	started(t, f)
+	if got := f.runCount(); got != 2 {
+		t.Fatalf("%d runs", got)
+	}
+	f.finish <- nil
 	c = h.client("b")
-	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID}).Session.State; got != StateIdle {
-		t.Fatalf("state %q", got)
+	waitState(t, c, s.ID, StateIdle)
+}
+
+// Waiting input isn't a turn in progress, so a new daemon leaves it for a client.
+func TestRestartDoesNotRunWaitingInput(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	c := h.client("a")
+	s, f := h.nativeSession(c)
+	say(t, c, s.ID, "m1", "go")
+	started(t, f)
+	f.finish <- nil
+	waitState(t, c, s.ID, StateIdle)
+	before := f.runCount()
+	if err := h.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	time.Sleep(50 * time.Millisecond)
+	if got := f.runCount(); got != before {
+		t.Fatalf("%d runs, want %d", got, before)
 	}
 }
 
@@ -292,6 +325,15 @@ func TestTheLoopCantDecideAfterAClient(t *testing.T) {
 // abandonedRequest leaves a log as a run dying in a turn, mid-question.
 func abandonedRequest(t *testing.T, h *harness, f *fakeNative) (event.SessionID, *Client) {
 	t.Helper()
+	id := stopWithARequest(t, h, f)
+	// This is what a client sees before anything has picked the session up.
+	h.tune = func(s *Server) { s.resumeAtStart = false }
+	h.start()
+	return id, h.client("b")
+}
+
+func stopWithARequest(t *testing.T, h *harness, f *fakeNative) event.SessionID {
+	t.Helper()
 	c := h.client("a")
 	s, _ := h.nativeSession(c)
 	say(t, c, s.ID, "m1", "go")
@@ -306,8 +348,33 @@ func abandonedRequest(t *testing.T, h *harness, f *fakeNative) (event.SessionID,
 	if err := h.srv.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return s.ID
+}
+
+// A run that has started and written nothing yet is no reason to think the last
+// run's request can still be answered.
+func TestARunStartingDoesNotBringARequestBack(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	f := h.native.(*fakeNative)
+	id := stopWithARequest(t, h, f)
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.hold = release
+	f.mu.Unlock()
+
 	h.start()
-	return s.ID, h.client("b")
+	c := h.client("b")
+	deadline := time.Now().Add(testTimeout)
+	for f.runCount() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("nothing resumed the session")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	waitState(t, c, id, StateRunning)
+	refused(t, c, "approval.decide", DecideParams{SessionID: id, ApprovalID: "a1", ClientMsgID: "d", Decision: event.AllowOnce}, CodeAlreadyDecided)
+	close(release)
+	started(t, f)
 }
 
 func TestRequestOfADeadRunCantBeAnswered(t *testing.T) {

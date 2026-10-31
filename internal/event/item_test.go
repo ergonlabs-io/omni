@@ -27,6 +27,7 @@ func allBodies() []Body {
 			Locations: []Location{{Path: "a.go", Line: 42}}, Status: ToolCompleted,
 			RawInput: json.RawMessage(`{"a":1}`), RawOutput: json.RawMessage(`"done"`),
 			StartedAtMs: 1793335128412, CompletedAtMs: &done,
+			Process: &ProcessRef{PGID: 4242, Start: "1793335128.000412"},
 		},
 		Diff{ToolCallID: "tc_1", Changes: []FileChange{{
 			Path: "a.go", Change: ChangeModify, OldHash: "sha256:aa", NewHash: "sha256:bb",

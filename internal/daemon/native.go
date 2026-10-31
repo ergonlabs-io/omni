@@ -37,8 +37,8 @@ type Confinement interface {
 	Close() error
 }
 
-// noticeSandbox is what a session says when it can't run. Input is accepted before
-// a run starts, so the log is the only place left to say so.
+// noticeSandbox is what a session says when it has no sandbox to run in. Any other
+// reason a run can't start is loop.NoticeCannotRun.
 const noticeSandbox = "sandbox_unavailable"
 
 // confine makes a run's sandbox. Grants are read from the log, so one takes effect
@@ -92,33 +92,42 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 	return session.Prepare(ctx)
 }
 
-// Run implements api.Native.
+// Run implements api.Native. Everything that can stop a run from starting ends up
+// on the log: input is accepted before a run starts, so that is the only place left
+// to say so. The input stays where it is, and the next run picks it up.
 func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	dir, err := sessionlog.Dir(n.Root, s.Meta.ID)
 	if err != nil {
-		return err
+		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
 	sb, err := n.confine(s)
 	if err != nil {
-		item := event.Item{ID: event.ItemID("sandbox:" + strconv.FormatInt(time.Now().UnixNano(), 36)), Version: event.Version,
-			Body: event.Notice{Level: "error", Code: noticeSandbox, Text: err.Error()}}
-		return errors.Join(err, appendOnly(ctx, s, item))
+		return refuse(ctx, s, noticeSandbox, err)
 	}
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
 	cfg, err := n.config(s, sb, requests, filepath.Join(sb.Scratch(), "output"))
 	if err != nil {
-		return err
+		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
 	session, err := loop.New(cfg)
 	if err != nil {
-		return err
+		return refuse(ctx, s, loop.NoticeCannotRun, err)
+	}
+	if err := session.Prepare(ctx); err != nil {
+		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
 	return session.Run(ctx)
 }
 
-func appendOnly(ctx context.Context, s api.NativeSession, item event.Item) error {
+// refuse logs why a run can't start. A daemon on its way down isn't a reason.
+func refuse(ctx context.Context, s api.NativeSession, code string, why error) error {
+	if ctx.Err() != nil {
+		return why
+	}
+	item := event.Item{ID: event.ItemID("run:" + strconv.FormatInt(time.Now().UnixNano(), 36)), Version: event.Version,
+		Body: event.Notice{Level: "error", Code: code, Text: why.Error()}}
 	_, err := s.Log.Append(ctx, s.Lease.Epoch(), item)
-	return err
+	return errors.Join(why, err)
 }

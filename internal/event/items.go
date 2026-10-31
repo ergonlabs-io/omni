@@ -142,6 +142,17 @@ type ToolCall struct {
 	RawOutput     json.RawMessage `json:"rawOutput,omitempty"`
 	StartedAtMs   int64           `json:"startedAtMs,omitempty"`
 	CompletedAtMs *int64          `json:"completedAtMs,omitempty"`
+	// Process is what the call started, for whoever has to find it after the
+	// process that ran the call has died.
+	Process *ProcessRef `json:"process,omitempty"`
+}
+
+// ProcessRef identifies a process group across a crash. A pid can be reused, so
+// Start, which is opaque and only compared, says whether the leader now holding
+// that pid is the one that was started.
+type ProcessRef struct {
+	PGID  int    `json:"pgid"`
+	Start string `json:"start"`
 }
 
 // Location is a place in the workspace that a tool call touches.

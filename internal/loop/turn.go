@@ -15,22 +15,27 @@ import (
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
-// runTurn starts a turn and sees it to its notice. Only a failure of the log comes
-// back as an error: anything else is how the turn ended, and the session lives on.
-func (s *Session) runTurn(ctx context.Context) error {
-	id := event.TurnID("turn_" + randomID())
-	started, err := s.notify(id, "info", NoticeTurnStarted, "turn started")
-	if err != nil {
-		return err
+// runTurn sees a turn to its notice: a new one, or the one in resumed, which a
+// process that died never finished. That turn carries on under its own ID, so it has
+// one end on the log and a crash during the resume changes nothing. Only a failure
+// of the log comes back as an error: anything else is how the turn ended, and the
+// session lives on.
+func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
+	turn := resumed
+	if turn == nil {
+		id := event.TurnID("turn_" + randomID())
+		started, err := s.notify(id, "info", NoticeTurnStarted, "turn started")
+		if err != nil {
+			return err
+		}
+		turn = &startedTurn{id: id, seq: started.Seq}
 	}
+	id := turn.id
 	turnCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	s.mu.Lock()
-	s.turn = &activeTurn{id: id, seq: started.Seq, cancel: cancel}
-	if s.interrupted > started.Seq {
-		cancel() // it arrived while this was being set up
-	}
+	s.turn = &activeTurn{id: id, seq: turn.seq, cancel: cancel}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -38,11 +43,26 @@ func (s *Session) runTurn(ctx context.Context) error {
 		s.mu.Unlock()
 	}()
 
-	end := s.steps(turnCtx, id)
+	// From here follow delivers anything new, so whatever this read misses is
+	// follow's, and an interrupt can't fall between the two.
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return err
+	}
+	if interruptWaiting(entries, id) {
+		cancel()
+	}
+
+	end := s.steps(turnCtx, id, stepsTaken(entries, id)+1)
 	if err := s.failure(); err != nil {
 		return err
 	}
-	// Nothing is left to act on an answer, so nothing is left to ask.
+	// Nobody asked this turn to stop: the daemon is going. Its end is left unwritten
+	// so that it is resumed, the same as if the daemon had crashed here. What it asked
+	// ends now all the same, because nothing is left to act on an answer.
+	if end.code == NoticeTurnInterrupted && s.stopping() {
+		return s.endRequests(id, event.ReasonSessionStopped)
+	}
 	if err := s.endRequests(id, event.ApprovalReason(end.code)); err != nil {
 		return err
 	}
@@ -67,6 +87,24 @@ func (s *Session) endRequests(turn event.TurnID, why event.ApprovalReason) error
 	return nil
 }
 
+// stopping reports whether the run is ending from outside, not because the session
+// was cancelled.
+func (s *Session) stopping() bool {
+	return s.outer.Err() != nil && !s.over.Load()
+}
+
+// stepsTaken counts a turn's model calls so far. Each step takes one slot, and the
+// IDs of a step are built from its number, so a resumed turn has to count on.
+func stepsTaken(entries []event.Entry, turn event.TurnID) int {
+	slots := map[event.ItemID]bool{}
+	for _, e := range entries {
+		if _, ok := e.Item.Body.(event.ModelOutput); ok && e.TurnID == turn {
+			slots[e.Item.ID] = true
+		}
+	}
+	return len(slots)
+}
+
 // ending is how a turn finished.
 type ending struct {
 	level, code, text string
@@ -81,12 +119,13 @@ func failedTurn(format string, args ...any) ending {
 	return ending{"error", NoticeTurnFailed, fmt.Sprintf(format, args...)}
 }
 
-// steps runs model calls and their tools until the model has nothing to add.
-func (s *Session) steps(ctx context.Context, turn event.TurnID) ending {
+// steps runs model calls and their tools, numbered from first, until the model has
+// nothing to add.
+func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) ending {
 	if err := s.refresh(s.logCtx, turn); err != nil {
 		return failedTurn("%v", err)
 	}
-	for n := 1; ; n++ {
+	for n := first; ; n++ {
 		if ctx.Err() != nil {
 			return interrupted
 		}

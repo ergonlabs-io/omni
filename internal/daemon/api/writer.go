@@ -246,6 +246,16 @@ func (w *writer) view() *fold {
 	return w.viewLocked()
 }
 
+// takeOver is a run starting. Whatever the last run asked has nothing left to act on
+// an answer, and that has to be so before the session reads as driven: nothing
+// says otherwise until the new run writes it down, and a client could answer then.
+func (w *writer) takeOver() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fold.endTurn(event.ReasonSessionStopped)
+	w.driven.Store(true)
+}
+
 func (w *writer) viewLocked() *fold {
 	v := w.fold.view()
 	if !w.driven.Load() {

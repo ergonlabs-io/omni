@@ -90,6 +90,8 @@ type Server struct {
 	http         *http.Server
 	writeTimeout time.Duration
 	watchBacklog int
+	// resumeAtStart picks up what the last daemon left unfinished, as Serve starts.
+	resumeAtStart bool
 	// grantsFor says what a client may do. Everyone reaching the Unix socket is
 	// the local owner, so that is everything, until there are remote clients.
 	grantsFor func(ClientInfo) []string
@@ -121,17 +123,18 @@ type Server struct {
 func New(cfg Config) *Server {
 	runs, stop := context.WithCancel(context.Background())
 	s := &Server{
-		runs:         runs,
-		stop:         stop,
-		running:      map[event.SessionID]bool{},
-		cfg:          cfg,
-		writeTimeout: writeTimeout,
-		watchBacklog: watchBacklog,
-		sweepEvery:   sweepEvery,
-		killGrace:    killGrace,
-		killWait:     killWait,
-		grantsFor:    func(ClientInfo) []string { return []string{grantAll} },
-		conns:        map[*conn]struct{}{},
+		runs:          runs,
+		stop:          stop,
+		running:       map[event.SessionID]bool{},
+		cfg:           cfg,
+		writeTimeout:  writeTimeout,
+		resumeAtStart: true,
+		watchBacklog:  watchBacklog,
+		sweepEvery:    sweepEvery,
+		killGrace:     killGrace,
+		killWait:      killWait,
+		grantsFor:     func(ClientInfo) []string { return []string{grantAll} },
+		conns:         map[*conn]struct{}{},
 	}
 	s.hub = newHub(cfg.Sessions, cfg.Writers, s.logf)
 	s.roster = newRoster(s)
@@ -162,6 +165,7 @@ func checkOrigin(cfg *websocket.Config, r *http.Request) error {
 // then. A client that connects and hangs up, as daemon.Ready does, costs nothing.
 func (s *Server) Serve(ln net.Listener) error {
 	s.startSweep()
+	s.resumeSessions()
 	err := s.http.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
@@ -266,7 +270,7 @@ func (s *Server) drive(l *live) {
 		return
 	}
 	s.running[l.id] = true
-	w.driven.Store(true)
+	w.takeOver()
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -285,6 +289,50 @@ func (s *Server) drive(l *live) {
 			s.drive(run)
 		}
 	}()
+}
+
+// resumeSessions picks up the native sessions the last daemon left in the middle of
+// something, however it ended. It leaves alone input that was only waiting.
+func (s *Server) resumeSessions() {
+	if s.cfg.Native == nil || !s.resumeAtStart {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		metas, err := s.cfg.Sessions.List(s.runs, event.SessionFilter{})
+		if err != nil {
+			s.logf("resume sessions: %v", err)
+			return
+		}
+		for _, meta := range metas {
+			if meta.Kind != nativeKind {
+				continue
+			}
+			if err := s.resumeSession(meta.ID); err != nil && s.runs.Err() == nil {
+				s.logf("resume session %s: %v", meta.ID, err)
+			}
+		}
+	}()
+}
+
+func (s *Server) resumeSession(id event.SessionID) error {
+	entries, err := s.cfg.Sessions.Peek(s.runs, id, 0)
+	if err != nil || !loop.NeedsRecovery(entries) {
+		return err
+	}
+	l, err := s.hub.use(s.runs, id)
+	if err != nil {
+		return err
+	}
+	defer s.hub.done(l)
+	s.drive(l)
+	return nil
 }
 
 func (s *Server) hasWork(l *live) bool {

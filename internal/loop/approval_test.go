@@ -312,7 +312,22 @@ func TestStoppingARunEndsWhatItAsked(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	expectEnded(t, b.entries(), event.ReasonTurnInterrupted)
+	// Nobody stopped the turn, so it stays open to be resumed. Its question doesn't:
+	// the process that would have acted on the answer has gone.
+	entries := b.entries()
+	got := decisionsOn(entries)
+	if len(got) != 1 || !got[0].IsAutomatic || got[0].Decision != event.RejectOnce || got[0].ReasonCode != event.ReasonSessionStopped {
+		t.Fatalf("%+v", got)
+	}
+	if len(Unanswered(entries)) != 0 {
+		t.Fatalf("still waiting:\n%s", dump(entries))
+	}
+	if !turnOpen(entries) || !HasWork(entries) {
+		t.Fatalf("the turn isn't left to resume:\n%s", dump(entries))
+	}
+	if b.ran() {
+		t.Fatal("it ran")
+	}
 }
 
 // askingTool asks and leaves without an answer, which nothing built in does: the

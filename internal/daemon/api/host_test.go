@@ -569,7 +569,7 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 				return got.StuckWriter == nil
 			})
 			seq := say(t, c, "held", "m3", "after")
-			if seq < 2 {
+			if seq != 2 {
 				t.Fatalf("seq %d", seq)
 			}
 		})

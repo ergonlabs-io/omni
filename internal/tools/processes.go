@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ const (
 	defaultGrace       = 5 * time.Second
 	defaultMaxRunning  = 8
 	defaultMaxLifetime = 10 * time.Hour
+
+	taskPrefix = "bash-"
 )
 
 // Processes owns commands running in the background. It keeps their output
@@ -100,12 +103,20 @@ func taskState(end exit, outOfTime bool) string {
 	return event.TaskCompleted
 }
 
+// TaskItemID is the log item that holds a task.
+func TaskItemID(id event.TaskID) event.ItemID { return event.ItemID("task:" + id) }
+
+// TaskCall is the call a background command was started by.
+func TaskCall(id event.TaskID) event.ToolCallID {
+	return event.ToolCallID(strings.TrimPrefix(string(id), taskPrefix))
+}
+
 // report logs a task's state. It has nobody to tell of a failure: the command is
 // running or ended either way, and a log that won't take this has stopped the
 // session, whose shutdown ends the rest.
 func report(sink event.Sink, id event.TaskID, state string) {
 	_ = sink.Emit(event.Item{
-		ID:      event.ItemID("task:" + id),
+		ID:      TaskItemID(id),
 		Version: event.Version,
 		Body:    event.Task{TaskID: id, TaskKind: "bash", State: state},
 	})
