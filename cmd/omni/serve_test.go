@@ -299,16 +299,13 @@ func fakeAgent(t *testing.T, status int) string {
 	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
-func TestAgentsIgnoreTheDaemon(t *testing.T) {
-	t.Run("no autostart", func(t *testing.T) {
+func TestAgentsDontNeedTheDaemon(t *testing.T) {
+	t.Run("the agent's status", func(t *testing.T) {
 		home := serveHome(t)
 		env := []string{config.HomeEnvVar + "=" + home, "PATH=" + fakeAgent(t, 7)}
 		_, stderr, err := omni(t, env, "claude")
 		if got := exitCode(t, err); got != 7 {
 			t.Fatalf("exit %d, want the agent's 7; stderr %q", got, stderr)
-		}
-		if _, err := os.Stat(daemon.PathsFor(home).Dir); !os.IsNotExist(err) {
-			t.Errorf("run directory appeared: %v", err)
 		}
 	})
 
@@ -319,8 +316,12 @@ func TestAgentsIgnoreTheDaemon(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := []string{config.HomeEnvVar + "=" + home, "PATH=" + fakeAgent(t, 0)}
-		if _, stderr, err := omni(t, env, "claude"); err != nil {
+		_, stderr, err := omni(t, env, "claude")
+		if err != nil {
 			t.Fatalf("%v: %q", err, stderr)
+		}
+		if got := warnings(stderr); len(got) != 1 {
+			t.Errorf("warnings: %q", got)
 		}
 	})
 }

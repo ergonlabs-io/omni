@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
@@ -20,9 +22,8 @@ USAGE
     omni serve             run in the foreground until SIGTERM or ctrl-C
     omni serve --install   write a launchd agent or systemd user unit
 
-There is one daemon per machine. ` + "`omni init` and `omni config`" + ` start it in
-the background when it isn't running. Agents don't need it:
-` + "`omni claude` and `omni codex`" + ` run the same with or without one.
+There is one daemon per machine. ` + "`omni init`, `omni config`, `omni claude` and\n`omni codex`" + ` start it in the background when it isn't running. Agents don't need
+it: they run the same without one, and their sessions just can't be seen.
 `
 
 func runServe(inv *Invocation) int {
@@ -93,8 +94,7 @@ func installService(home string) int {
 // failure is only worth a mention under --verbose: no command calling this
 // needs the daemon, so its absence must not change what they do or print.
 //
-// `omni <agent>` deliberately doesn't call this. Agents run with no daemon, and
-// launching one must stay exactly as cheap and as quiet as it was.
+// `omni <agent>` uses startDaemonFor instead.
 func autostartDaemon(inv *Invocation) {
 	err := func() error {
 		home, err := config.Home()
@@ -110,4 +110,53 @@ func autostartDaemon(inv *Invocation) {
 	if err != nil && (inv.Has("--verbose") || inv.Has("-v")) {
 		errorf("warning: daemon not started: %v", err)
 	}
+}
+
+// daemonWait is how long an agent's launch gives the daemon to come up before
+// counting it as unavailable.
+const daemonWait = 3 * time.Second
+
+// startDaemonFor brings the daemon up behind an agent. An agent runs with no daemon,
+// so none of this holds up the launch: it all happens to one side, and what it
+// returns reports how that went, once, as the agent exits. Any sooner would write
+// over the agent's screen. A session too short to have found out says nothing.
+func startDaemonFor(home string) (report func()) {
+	result := make(chan error, 1)
+	go func() { result <- reachDaemon(home) }()
+	return func() {
+		select {
+		case err := <-result:
+			if err != nil {
+				warnNoDaemon(err)
+			}
+		default:
+		}
+	}
+}
+
+// noDaemon holds one warning per run: there can be several ways to find out, and
+// they all mean the same thing to the person at the terminal.
+var noDaemon sync.Once
+
+// warnNoDaemon says this session is out of the daemon's reach.
+func warnNoDaemon(err error) {
+	noDaemon.Do(func() { errorf("warning: clients can't see this session: %v", err) })
+}
+
+func reachDaemon(home string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := daemon.Autostart(home, exe); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(daemonWait)
+	for !daemon.Ready(home) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("it didn't answer within %s; see %s", daemonWait, daemon.PathsFor(home).Log)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
 }

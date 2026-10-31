@@ -32,12 +32,9 @@ const syncEvery = 100 * time.Millisecond
 // now: the item gets the model that answered when the response ends.
 const modelPeek = 4 << 10
 
-// createSession makes the session's directory through the session log, so the
-// recording and the log are one session. name is suffixed on a collision.
-//
-// Losing the log must not lose the recording: if the log can't be created the
-// directory is made without one, and calls is nil.
-func createSession(baseDir, name, agent string, host LogHost) (dir string, requests *sessionlog.Requests, calls *callLog, err error) {
+// openSession makes a session through the session log, with the host in front of
+// it if there is one. name is suffixed on a collision.
+func openSession(baseDir, name, agent string, fill func(*event.SessionMeta), host LogHost) (event.SessionID, sessionlog.Log, sessionlog.Lease, error) {
 	ctx := context.Background()
 	store := sessionlog.NewStore(baseDir)
 	meta := event.SessionMeta{Kind: event.SessionKind("wrapped:" + agent)}
@@ -46,25 +43,41 @@ func createSession(baseDir, name, agent string, host LogHost) (dir string, reque
 		if i > 1 {
 			meta.ID = event.SessionID(fmt.Sprintf("%s-%d", name, i))
 		}
+		if fill != nil {
+			fill(&meta)
+		}
 		log, lease, err := store.Create(ctx, meta)
 		if errors.Is(err, sessionlog.ErrExists) {
 			continue
 		}
 		if err != nil {
-			warnf("record: failed creating session log, model calls will not be logged: %v", err)
-			break
+			return "", nil, nil, err
 		}
 		if host != nil {
 			if hosted := host(meta.ID, log, lease); hosted != nil {
 				log = hosted
 			}
 		}
-		dir = filepath.Join(baseDir, string(meta.ID))
-		requests = sessionlog.OpenRequests(dir)
-		return dir, requests, newCallLog(log, lease, requests.Sync), nil
+		return meta.ID, log, lease, nil
 	}
-	dir, err = makeSessionDir(baseDir, name)
-	return dir, sessionlog.OpenRequests(dir), nil, err
+	return "", nil, nil, fmt.Errorf("no free session ID for %s", name)
+}
+
+// createSession makes the session's directory through the session log, so the
+// recording and the log are one session.
+//
+// Losing the log must not lose the recording: if the log can't be created the
+// directory is made without one, and calls is nil.
+func createSession(baseDir, name, agent string, fill func(*event.SessionMeta), host LogHost) (dir string, requests *sessionlog.Requests, calls *callLog, err error) {
+	id, log, lease, err := openSession(baseDir, name, agent, fill, host)
+	if err != nil {
+		warnf("record: failed creating session log, model calls will not be logged: %v", err)
+		dir, err = makeSessionDir(baseDir, name)
+		return dir, sessionlog.OpenRequests(dir), nil, err
+	}
+	dir = filepath.Join(baseDir, string(id))
+	requests = sessionlog.OpenRequests(dir)
+	return dir, requests, newCallLog(log, lease, requests.Sync), nil
 }
 
 // callLog appends model_call items to the session log on its own goroutine, so

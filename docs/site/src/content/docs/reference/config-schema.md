@@ -42,9 +42,9 @@ There is no `route` mode. Routing is on whenever you have written rules —
 a rule you wrote is a rule you meant. `mode = "route"` is still accepted and
 treated as `record`, so an existing config keeps working.
 
-`record.enabled` is what actually writes a session to `~/.omni/sessions`, and
+`record.enabled` is what actually writes a recording to `~/.omni/sessions`, and
 it is **off by default**. It is deliberately separate from `mode`: routing
-leaves no trace, but a recording holds the prompts your agent sent — source
+leaves no trace of your traffic, but a recording holds the prompts your agent sent — source
 code and secrets from your working directory included — so it is opt-in on
 its own. Recording needs both: `mode` not `off`, and `record.enabled` true.
 `omni --record <agent>` sets it for one run.

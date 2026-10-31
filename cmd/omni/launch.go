@@ -39,48 +39,6 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitConfig
 	}
 
-	// Recorder. Recording is opt-in (`--record`, or record.enabled in
-	// config) and additionally requires a mode that tees traffic at all.
-	//
-	// Failing to record must never become the user's outage
-	// (internal-docs/05-constraints.md §5), so a recorder that cannot be
-	// created downgrades to no recording rather than aborting the session.
-	var rec *record.Recorder
-	if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
-		home, herr := config.Home()
-		if herr != nil {
-			errorf("warning: cannot resolve omni home, recording disabled: %v", herr)
-		} else {
-			rec, err = record.New(
-				filepath.Join(home, "sessions"), p.Name, version,
-				record.WithRedaction(eff.Redact.V),
-				record.WithLogHost(hostWriter(home)),
-			)
-			if err != nil {
-				errorf("warning: recording disabled: %v", err)
-				rec = nil
-			}
-		}
-	}
-	if rec != nil {
-		defer func() {
-			if cerr := rec.Close(); cerr != nil {
-				errorf("warning: closing session record: %v", cerr)
-			}
-			// A session that captured nothing is indistinguishable from a
-			// good one from the outside: a directory, a meta.json, and a
-			// zero exit status. Saying so is the difference between finding
-			// out now and finding out when you go looking for the recording
-			// you thought you had.
-			if rec.Exchanges() == 0 {
-				errorf("warning: recorded 0 exchanges — no traffic reached omni, so %s is empty", rec.Dir())
-				for _, hint := range emptyRecordingHints(p, routing) {
-					errorf("  %s", hint)
-				}
-			}
-		}()
-	}
-
 	// Routing is resolved before the proxy binds, so a bad backend or a
 	// missing credential fails in milliseconds rather than after the child
 	// is on screen (internal-docs/09-cli-design.md §9).
@@ -116,6 +74,64 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 			}
 			errorf("%s", msg)
 		}
+	}
+
+	// Every session is on the daemon's list and reachable through its socket, and
+	// neither is worth the agent. Recording is the part that's opt-in (`--record`, or
+	// record.enabled in config), and it additionally requires a mode that tees
+	// traffic at all. With it off the session is a log holding nothing of the
+	// traffic.
+	//
+	// Failing to record must never become the user's outage
+	// (internal-docs/05-constraints.md §5), so a recorder that cannot be
+	// created downgrades to no recording rather than aborting the session.
+	var rec *record.Recorder
+	home, err := config.Home()
+	if err != nil {
+		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
+	} else {
+		plan := planSession(home)
+		sessions := filepath.Join(home, "sessions")
+		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices))}
+		if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
+			rec, err = record.New(sessions, p.Name, version, append(opts, record.WithRedaction(eff.Redact.V))...)
+			if err != nil {
+				errorf("warning: recording disabled: %v", err)
+				rec = nil
+			}
+		}
+		if rec == nil {
+			presence, err := record.NewPresence(sessions, p.Name, opts...)
+			if err != nil {
+				warnNoDaemon(err)
+			} else {
+				defer func() {
+					if cerr := presence.Close(); cerr != nil {
+						errorf("warning: closing session: %v", cerr)
+					}
+				}()
+			}
+		}
+		// After the session, which is what makes the home exist on a first run.
+		defer startDaemonFor(home)()
+	}
+	if rec != nil {
+		defer func() {
+			if cerr := rec.Close(); cerr != nil {
+				errorf("warning: closing session record: %v", cerr)
+			}
+			// A session that captured nothing is indistinguishable from a
+			// good one from the outside: a directory, a meta.json, and a
+			// zero exit status. Saying so is the difference between finding
+			// out now and finding out when you go looking for the recording
+			// you thought you had.
+			if rec.Exchanges() == 0 {
+				errorf("warning: recorded 0 exchanges — no traffic reached omni, so %s is empty", rec.Dir())
+				for _, hint := range emptyRecordingHints(p, routing) {
+					errorf("  %s", hint)
+				}
+			}
+		}()
 	}
 
 	var extra []proxy.RawMiddleware
@@ -191,22 +207,43 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	return res.ExitCode
 }
 
-// hostWriter makes this process the session's writer, for the daemon to reach.
+// planSession places the session running here among the projects. What it warns
+// about comes before the agent has the terminal.
+func planSession(home string) daemon.WrappedPlan {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
+	plan := daemon.PlanWrapped(home, cwd)
+	if plan.Warning != "" {
+		errorf("warning: %s", plan.Warning)
+	}
+	return plan
+}
+
+// hostWriter makes this process the session's writer, for the daemon to reach, and
+// starts the log off with notices.
 //
 // A session stays worth having without any of that, so what can't be set up costs
 // a warning: with no socket the daemon just can't see the session, and with no host
 // the recorder writes to the log itself. The daemon needn't be running, and isn't
 // told: the socket is the registration, and it finds it whenever it next looks.
-func hostWriter(home string) record.LogHost {
+func hostWriter(home string, notices []event.Item) record.LogHost {
 	return func(id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) sessionlog.Log {
 		host, err := api.NewHost(context.Background(), id, log, lease)
 		if err != nil {
-			errorf("warning: daemon can't reach this session: %v", err)
+			warnNoDaemon(err)
 			return nil
+		}
+		for _, item := range notices {
+			if _, err := host.Append(context.Background(), lease.Epoch(), item); err != nil {
+				errorf("warning: session log: %v", err)
+				break
+			}
 		}
 		ln, err := daemon.ListenWriter(home, id)
 		if err != nil {
-			errorf("warning: daemon can't reach this session: %v", err)
+			warnNoDaemon(err)
 			return host
 		}
 		host.Serve(ln)

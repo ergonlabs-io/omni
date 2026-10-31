@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -628,5 +629,48 @@ func TestInvalidInput(t *testing.T) {
 	}
 	if _, err := s.Update("prj_missing", Update{Name: &taken}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update: %v", err)
+	}
+}
+
+// A launch process and the daemon are two stores on one directory. Starting
+// together in a new folder, they still get one project.
+func TestResolveOrCreateAcrossStores(t *testing.T) {
+	first := newStore(t)
+	dir := tempDir(t)
+	const stores = 8
+	got := make([]Project, stores)
+	errs := make([]error, stores)
+	var wg sync.WaitGroup
+	for i := range stores {
+		s := NewStore(filepath.Dir(first.dir))
+		s.home = first.home
+		wg.Go(func() { got[i], errs[i] = s.ResolveOrCreate(dir) })
+	}
+	wg.Wait()
+	for i := range stores {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if got[i].ID != got[0].ID {
+			t.Fatalf("two projects for one folder: %s and %s", got[0].ID, got[i].ID)
+		}
+	}
+}
+
+// A writer stopped halfway doesn't hold up a launch for long.
+func TestStoppedWriterIsWaitedOutThenRefused(t *testing.T) {
+	s := newStore(t)
+	other := NewStore(filepath.Dir(s.dir))
+	release, err := other.exclusive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	start := time.Now()
+	if _, err := s.ResolveOrCreate(tempDir(t)); err == nil {
+		t.Fatal("got past a held lock")
+	}
+	if waited := time.Since(start); waited > 3*lockWait {
+		t.Errorf("waited %v", waited)
 	}
 }

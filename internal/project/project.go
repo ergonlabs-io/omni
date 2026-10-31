@@ -21,10 +21,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+const (
+	// lockWait and lockRetry are how long a writer waits for another, and how often
+	// it looks.
+	lockWait  = time.Second
+	lockRetry = 5 * time.Millisecond
 )
 
 var (
@@ -82,10 +90,11 @@ type record struct {
 	Request   string `json:"request,omitempty"` // a hash of the name and folders first asked for
 }
 
-// Store is the daemon's projects, one file each. Files are read on every call,
-// and the daemon is the only writer. The mutex is what makes finding a project
-// and creating one a single step, so two sessions starting in a new folder get
-// one project.
+// Store is the projects under an omni home, one file each. Files are read on every
+// call. The daemon writes them, and so does a launch process, which can't count on
+// there being a daemon. The mutex and the lock file between them make finding a
+// project and creating one a single step, so two sessions starting in a new folder
+// get one project, in one process or two.
 type Store struct {
 	dir  string
 	home string // the user's home, which is never created silently
@@ -105,8 +114,11 @@ func (s *Store) Get(id event.ProjectID) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.exclusive()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	r, err := readRecord(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Project{}, fmt.Errorf("%w: %s", ErrNotFound, id)
@@ -174,8 +186,11 @@ func (s *Store) ResolveOrCreate(path string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.exclusive()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	records, err := s.records()
 	if err != nil {
 		return Project{}, err
@@ -214,8 +229,11 @@ func (s *Store) Create(clientKey, name string, folders []event.Folder) (Project,
 	if err != nil {
 		return Project{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.exclusive()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	records, err := s.records()
 	if err != nil {
 		return Project{}, err
@@ -290,8 +308,11 @@ func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
 			return Project{}, err
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.exclusive()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	r, err := readRecord(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Project{}, fmt.Errorf("%w: %s", ErrNotFound, id)
@@ -329,6 +350,46 @@ func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
 		return Project{}, err
 	}
 	return r.Project, nil
+}
+
+// exclusive keeps every other writer out until the function it returns is called.
+// Writers only hold it for a few reads and a rename, and the kernel drops it if one
+// dies, so this only waits out one that was stopped halfway, and gives up on that:
+// a launch process would otherwise hold up the agent behind it.
+func (s *Store) exclusive() (func(), error) {
+	s.mu.Lock()
+	fd, err := s.lockFile()
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		syscall.Close(fd)
+		s.mu.Unlock()
+	}, nil
+}
+
+func (s *Store) lockFile() (int, error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return -1, err
+	}
+	path := s.dir + ".lock"
+	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return -1, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	deadline := time.Now().Add(lockWait)
+	for {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return fd, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			syscall.Close(fd)
+			return -1, fmt.Errorf("project: lock %s: %w", path, err)
+		}
+		time.Sleep(lockRetry)
+	}
 }
 
 // file maps an ID to its file. IDs reach here from clients, so one that could

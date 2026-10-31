@@ -79,6 +79,7 @@ type Recorder struct {
 	calls    *callLog // nil if the session log could not be opened
 	requests *sessionlog.Requests
 	host     LogHost
+	fill     func(*event.SessionMeta)
 
 	startTime time.Time
 
@@ -114,6 +115,13 @@ type LogHost func(event.SessionID, sessionlog.Log, sessionlog.Lease) sessionlog.
 // a launch process makes itself the session's writer for anyone else who needs one.
 func WithLogHost(host LogHost) Option {
 	return func(r *Recorder) { r.host = host }
+}
+
+// WithSessionMeta fills in what a recorder can't know about its session. fill gets
+// the meta with its ID and kind set, and may run more than once, because the ID can
+// be taken.
+func WithSessionMeta(fill func(*event.SessionMeta)) Option {
+	return func(r *Recorder) { r.fill = fill }
 }
 
 // withClock overrides the time source, for tests.
@@ -157,7 +165,7 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		return nil, fmt.Errorf("record: creating session base directory: %w", err)
 	}
 
-	dir, requests, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName, r.host)
+	dir, requests, calls, err := createSession(baseDir, sessionDirName(r.startTime, agentName), agentName, r.fill, r.host)
 	if err != nil {
 		return nil, fmt.Errorf("record: creating session directory: %w", err)
 	}

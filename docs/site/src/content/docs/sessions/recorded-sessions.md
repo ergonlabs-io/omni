@@ -25,8 +25,14 @@ record.enabled = true
 
 It is off by default because a recording holds the prompts your agent sent,
 and those routinely carry source code and secrets out of your working
-directory. Interception and routing leave no trace; recording is the part
-that writes your work to disk, so it is the part you opt into.
+directory. Interception and routing leave no trace of your traffic; recording
+is the part that writes your work to disk, so it is the part you opt into.
+
+With recording off, a running session still has a small directory here, so that
+the daemon can list and reach it. It says which agent is running and in which
+folders, and nothing about what the agent sends or receives. It is removed when
+the agent exits, unless something was added to it from outside, such as a folder
+granted through a client. A session that was killed leaves its directory behind.
 
 Every recorded session writes one directory under `~/.omni/sessions`, named
 for when it started and which agent ran:
