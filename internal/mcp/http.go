@@ -75,7 +75,7 @@ func newHTTPClient(s Server) (*http.Client, error) {
 // connectHTTP reaches a server by the file's word for its transport. A server that
 // has only the older SSE transport can be behind "http", and the way to find out is
 // to try: the spec's fallback, on the origin that was approved either way.
-func connectHTTP(ctx context.Context, s Server) (*client, error) {
+func connectHTTP(ctx context.Context, s Server, opts *sdk.ClientOptions) (*client, error) {
 	httpClient, err := newHTTPClient(s)
 	if err != nil {
 		return nil, err
@@ -83,18 +83,18 @@ func connectHTTP(ctx context.Context, s Server) (*client, error) {
 	closer := func() { httpClient.CloseIdleConnections() }
 	none := func() error { return nil }
 	if s.Legacy {
-		c, err := connectSSE(ctx, s, httpClient)
+		c, err := connectSSE(ctx, s, httpClient, opts)
 		return c, explain(err)
 	}
 	streamable := &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
-	c, err := connect(ctx, streamable, closer, none)
+	c, err := connect(ctx, streamable, opts, closer, none)
 	if err == nil {
 		return c, nil
 	}
 	if !noStreamableHTTP(err) {
 		return nil, explain(err)
 	}
-	c, sseErr := connectSSE(ctx, s, httpClient)
+	c, sseErr := connectSSE(ctx, s, httpClient, opts)
 	if sseErr != nil {
 		return nil, explain(err)
 	}
@@ -104,11 +104,11 @@ func connectHTTP(ctx context.Context, s Server) (*client, error) {
 // connectSSE opens the older transport, whose one GET lasts as long as the
 // connection does and takes its context from the call that opens it. So that context
 // has to outlast the call, and the call's limit only applies until it is open.
-func connectSSE(ctx context.Context, s Server, httpClient *http.Client) (*client, error) {
+func connectSSE(ctx context.Context, s Server, httpClient *http.Client, opts *sdk.ClientOptions) (*client, error) {
 	stream, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stopWatching := context.AfterFunc(ctx, cancel)
 	transport := &sdk.SSEClientTransport{Endpoint: s.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
-	c, err := connect(stream, transport, func() {
+	c, err := connect(stream, transport, opts, func() {
 		cancel()
 		httpClient.CloseIdleConnections()
 	}, func() error { return nil })

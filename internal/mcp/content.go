@@ -1,0 +1,135 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// fileTypes are the extensions a saved file can get. A server's word for a type
+// only ever picks from this list, so it can't name a file.
+var fileTypes = map[string]string{
+	"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+	"audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/ogg": ".ogg",
+	"application/pdf": ".pdf", "application/json": ".json", "text/plain": ".txt",
+}
+
+// render turns content into what a model can use. A session's model reads text, so
+// text is kept as it is, a link becomes a description of one, and anything else goes
+// to a file, with a line saying what it is and where. Every block is the server's,
+// and ends up as a tool result.
+func (m *Servers) render(blocks []sdk.Content) []string {
+	var out []string
+	for _, block := range blocks {
+		switch b := block.(type) {
+		case *sdk.TextContent:
+			out = append(out, b.Text)
+		case *sdk.ImageContent:
+			out = append(out, m.keep("image", b.MIMEType, b.Data))
+		case *sdk.AudioContent:
+			out = append(out, m.keep("audio", b.MIMEType, b.Data))
+		case *sdk.ResourceLink:
+			out = append(out, fmt.Sprintf("[resource link: %s %s %s]", b.URI, b.Name, cut(b.Description, maxDescription)))
+		case *sdk.EmbeddedResource:
+			if b.Resource != nil {
+				out = append(out, m.resource(b.Resource))
+			}
+		default:
+			out = append(out, fmt.Sprintf("[%T left out]", block))
+		}
+	}
+	return out
+}
+
+func (m *Servers) resource(r *sdk.ResourceContents) string {
+	if r.Blob != nil {
+		return m.keep("resource "+r.URI, r.MIMEType, r.Blob)
+	}
+	return fmt.Sprintf("[resource %s]\n%s", r.URI, r.Text)
+}
+
+// keep saves what a model can't read. There's no way to show one an image yet, so
+// this says that rather than pretending, and leaves it where a person or a command
+// can get at it.
+func (m *Servers) keep(what, mime string, data []byte) string {
+	kind := cut(strings.ToValidUTF8(mime, ""), 60)
+	if m.opts.OutputDir == "" {
+		return fmt.Sprintf("[%s, %s, %d bytes: not kept, as this session has nowhere to put it]", what, kind, len(data))
+	}
+	path, err := save(m.opts.OutputDir, mime, data)
+	if err != nil {
+		return fmt.Sprintf("[%s, %s, %d bytes: could not be saved: %v]", what, kind, len(data), err)
+	}
+	return fmt.Sprintf("[%s, %s, %d bytes, saved to %s. Models in this session read text only, so its contents aren't here.]", what, kind, len(data), path)
+}
+
+func save(dir, mime string, data []byte) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	// CreateTemp makes it 0600, and the name is omni's own.
+	f, err := os.CreateTemp(dir, "mcp-*"+fileTypes[strings.ToLower(mime)])
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return filepath.Clean(f.Name()), nil
+}
+
+// reply is parts of a server's answer as a result, cut to size the way a command's
+// output is.
+func (m *Servers) reply(parts []string, isError bool) (tools.Result, error) {
+	text, total, file := tools.Clip(strings.Join(parts, "\n"), m.opts.OutputDir)
+	out, err := success(struct {
+		Output      string `json:"output"`
+		OutputBytes int64  `json:"outputBytes"`
+		OutputFile  string `json:"outputFile,omitempty"`
+	}{text, total, file})
+	out.IsError = isError
+	return out, err
+}
+
+// output is a tool call's result. A server is expected to repeat structured content
+// as text for clients that want it, and may not, so it is shown as well unless it
+// has been.
+func (m *Servers) output(res toolResult) (tools.Result, error) {
+	parts := m.render(res.Content)
+	if res.Structured != nil {
+		data, err := json.Marshal(res.Structured)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		if text := string(data); !strings.Contains(strings.Join(parts, "\n"), text) {
+			parts = append(parts, "structured content: "+text)
+		}
+	}
+	return m.reply(parts, res.IsError)
+}
+
+// promptText is a prompt as it was asked for. Roles stay on it, because a prompt can
+// be written as a conversation, but it's no one's message: it is a server's text.
+func (m *Servers) promptText(res *sdk.GetPromptResult) []string {
+	var out []string
+	if res.Description != "" {
+		out = append(out, res.Description)
+	}
+	for _, message := range res.Messages {
+		if message == nil {
+			continue
+		}
+		for _, part := range m.render([]sdk.Content{message.Content}) {
+			out = append(out, fmt.Sprintf("[%s]\n%s", message.Role, part))
+		}
+	}
+	return out
+}

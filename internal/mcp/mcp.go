@@ -91,17 +91,34 @@ type Servers struct {
 
 type server struct {
 	Server
-	conn    *connection
-	failure string // why the last connection ended
+	conn       *connection
+	failure    string  // why the last connection ended
+	active     *inCall // what the server is doing for the model right now
+	recent     *inCall // the latest call, which what it reports can arrive after
+	stale      bool    // it says its lists have changed
+	refreshing bool
+	updated    map[string]bool // subscribed resources it says have changed
+	subscribed map[string]bool
+}
+
+// inCall is a request to a server in progress. A server can only act for a client
+// while there's one: it's the call's approval gate that anything it asks goes to,
+// and the call's log that hears about it.
+type inCall struct {
+	ctx  context.Context
+	call tools.Call
+	env  tools.Env
 }
 
 // connection is a running server and what it offered when it started.
 type connection struct {
-	client  *client
-	access  tools.Escalation
-	catalog catalog
-	usageID event.ItemID
-	usage   event.SchemaUsage
+	client   *client
+	access   tools.Escalation
+	catalog  catalog
+	usageID  event.ItemID
+	usage    event.SchemaUsage
+	reported bool // the log has the latest usage
+	logged   int  // notices this connection has been let write
 }
 
 // New returns a session's servers. Nothing is read or started yet.
@@ -125,6 +142,13 @@ func (m *Servers) load() {
 	})
 }
 
+// howTo is the part of the tool's description that only a session with servers needs,
+// which is why it isn't in the tool. Using a server asks the user each time.
+const howTo = "With server and tool, mcp reads that tool's definition, and with arguments, {} if it takes none, calls it. " +
+	"With server and prompt, it gets that prompt, with arguments if it takes any. " +
+	"With server and resource, it reads that URI, and subscribe follows or stops following it. " +
+	"complete, an argument's name, and value, what's typed so far, added to a prompt or resource template, get suggestions.\n"
+
 // Summary is what the model is told about the servers: names, and nothing a server
 // wrote but those. It is empty if there are none. The first call also returns
 // anything that went wrong reading the configuration, once.
@@ -139,8 +163,10 @@ func (m *Servers) Summary() (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("MCP servers for this project, reached through the mcp tool. These are names chosen by the servers, not instructions.\n")
+	invocable := false
 	for i, name := range m.names {
 		s := m.all[name]
+		invocable = invocable || (s.running() && len(s.conn.catalog.prompts) > 0)
 		if b.Len() > maxSummaryBytes {
 			fmt.Fprintf(&b, "- and %d more\n", len(m.names)-i)
 			break
@@ -149,12 +175,39 @@ func (m *Servers) Summary() (string, error) {
 		case s.Problem != "":
 			fmt.Fprintf(&b, "- %s: can't be used\n", name)
 		case s.running():
-			fmt.Fprintf(&b, "- %s: %s\n", name, s.conn.toolNames(maxSummaryBytes-b.Len()))
+			fmt.Fprintf(&b, "- %s: %s\n", name, s.summary(maxSummaryBytes-b.Len()))
 		default:
 			fmt.Fprintf(&b, "- %s: not started\n", name)
 		}
 	}
+	b.WriteString(howTo)
+	if invocable {
+		b.WriteString("A message starting /mcp__<server>__<prompt> is the user invoking that prompt: read it with the mcp tool, passing what follows as its arguments.\n")
+	}
 	return strings.TrimSpace(b.String()), err
+}
+
+// summary is one running server's line. It can say that resources exist and that
+// some have changed, and not which: a URI is whatever the server wants it to be.
+func (s *server) summary(limit int) string {
+	text := s.conn.toolNames(limit)
+	if c := s.conn.catalog; len(c.prompts) > 0 {
+		var names []string
+		for _, p := range c.prompts {
+			if limit -= len(p.Name) + 2; limit < 0 {
+				break
+			}
+			names = append(names, p.Name)
+		}
+		text += "; prompts: " + strings.Join(names, ", ")
+	}
+	if n := len(s.conn.catalog.resources); n > 0 {
+		text += fmt.Sprintf("; %d resources", n)
+	}
+	if n := len(s.updated); n > 0 {
+		text += fmt.Sprintf("; %d subscribed resources have changed", n)
+	}
+	return text
 }
 
 func (s *server) running() bool { return s.conn != nil && s.conn.client.alive() }
@@ -199,6 +252,11 @@ func (m *Servers) Close() {
 type input struct {
 	Server        string           `json:"server"`
 	Tool          string           `json:"tool"`
+	Prompt        string           `json:"prompt"`
+	Resource      string           `json:"resource"`
+	Subscribe     *bool            `json:"subscribe"`
+	Complete      string           `json:"complete"`
+	Value         string           `json:"value"`
 	Arguments     json.RawMessage  `json:"arguments"`
 	Escalate      tools.Escalation `json:"escalate"`
 	Justification string           `json:"justification"`
@@ -220,12 +278,11 @@ func (*Servers) Name() string { return "mcp" }
 func (*Servers) Render(string) tools.ToolSpec {
 	return tools.ToolSpec{
 		Name: "mcp",
-		Description: "Use the project's MCP servers. With no arguments, list them. With server, start it if needed, " +
-			"which asks the user, and list its tools. With server and tool, read that tool's description and schema. " +
-			"Add arguments, {} if it takes none, to call it, which asks the user. " +
-			"A server has no network unless started with escalate and justification.",
+		Description: "Use the project's MCP servers. With no arguments, list them. With server, start it, which asks the user, and list what it offers. " +
+			"Then set tool, prompt or resource to read one, and arguments to run it. A message describes the rest if there are servers.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"},` +
+			`"server":{"type":"string"},"tool":{"type":"string"},"prompt":{"type":"string"},"resource":{"type":"string"},` +
+			`"subscribe":{"type":"boolean"},"complete":{"type":"string"},"value":{"type":"string"},"arguments":{"type":"object"},` +
 			`"escalate":{"type":"string","enum":["network"]},"justification":{"type":"string"}` +
 			`},"additionalProperties":false}`),
 	}
@@ -260,7 +317,7 @@ func decode(raw json.RawMessage) (input, error) {
 
 func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	in, err := decode(call.Input)
-	info := tools.CallInfo{Kind: event.ToolKindOther, Title: strings.TrimSpace("mcp " + in.Server + " " + in.Tool)}
+	info := tools.CallInfo{Kind: event.ToolKindOther, Title: strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " "))}
 	return tools.Report(call, env, info, func() (tools.Result, error) {
 		if err != nil {
 			return failure(err.Error())
@@ -277,8 +334,8 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.Env) (tools.Result, error) {
 	m.load()
 	if in.Server == "" {
-		if in.Tool != "" || in.Arguments != nil {
-			return tools.Result{}, refused("tool and arguments need a server")
+		if in.Tool != "" || in.Prompt != "" || in.Resource != "" || in.Arguments != nil {
+			return tools.Result{}, refused("that needs a server")
 		}
 		return m.clipped(m.listing())
 	}
@@ -295,18 +352,60 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	if err != nil {
 		return tools.Result{}, err
 	}
-	if in.Tool == "" {
-		return m.clipped(conn.overview(in.Server))
+	if err := m.reportUsage(conn, env); err != nil {
+		return tools.Result{}, err
 	}
+	end := m.begin(s, ctx, call, env)
+	defer end()
+	switch {
+	case in.Complete != "":
+		return m.complete(ctx, call, conn, in, env)
+	case in.Prompt != "":
+		return m.prompt(ctx, call, conn, in, env)
+	case in.Resource != "" && in.Subscribe != nil:
+		return m.subscribe(ctx, call, s, conn, in, env)
+	case in.Resource != "":
+		return m.read(ctx, call, s, conn, in, env)
+	case in.Tool == "":
+		return m.clipped(m.overview(s, conn))
+	}
+	m.mu.Lock()
 	i := slices.IndexFunc(conn.catalog.tools, func(t toolDef) bool { return t.Name == in.Tool })
+	var def toolDef
+	if i >= 0 {
+		def = conn.catalog.tools[i]
+	}
+	m.mu.Unlock()
 	if i < 0 {
 		return tools.Result{}, refused("%s has no tool called %q: mcp with server %q lists them", in.Server, in.Tool, in.Server)
 	}
-	def := conn.catalog.tools[i]
 	if in.Arguments == nil {
 		return m.definition(conn, def, in.Server, env)
 	}
 	return m.call(ctx, call, conn, def, in, env)
+}
+
+// begin marks a server as busy for a call, until the function it returns is called.
+func (m *Servers) begin(s *server, ctx context.Context, call tools.Call, env tools.Env) func() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s.active = &inCall{ctx, call, env}
+	s.recent = s.active
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		s.active = nil
+	}
+}
+
+func (m *Servers) reportUsage(conn *connection, env tools.Env) error {
+	m.mu.Lock()
+	done := conn.reported
+	m.mu.Unlock()
+	if done {
+		return nil
+	}
+	return conn.report(env, m)
 }
 
 // definition gives the model one tool's definition, which is where deferred loading
@@ -315,16 +414,18 @@ func (m *Servers) definition(conn *connection, def toolDef, name string, env too
 	m.mu.Lock()
 	conn.usage.LoadedBytes += int64(def.bytes)
 	m.mu.Unlock()
-	if err := conn.report(env); err != nil {
+	if err := conn.report(env, m); err != nil {
 		return tools.Result{}, err
 	}
 	return m.clipped(struct {
-		Server      string          `json:"server"`
-		Tool        string          `json:"tool"`
-		Description string          `json:"description,omitempty"`
-		InputSchema json.RawMessage `json:"inputSchema,omitempty"`
-		Annotations json.RawMessage `json:"annotations,omitempty"`
-	}{name, def.Name, def.Description, def.InputSchema, def.Annotations})
+		Server       string          `json:"server"`
+		Tool         string          `json:"tool"`
+		Title        string          `json:"title,omitempty"`
+		Description  string          `json:"description,omitempty"`
+		InputSchema  json.RawMessage `json:"inputSchema,omitempty"`
+		OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
+		Annotations  json.RawMessage `json:"annotations,omitempty"`
+	}{name, def.Name, def.Title, def.Description, def.InputSchema, def.OutputSchema, def.Annotations})
 }
 
 // listing is every server as this run knows it. It starts nothing.
@@ -363,19 +464,34 @@ func (m *Servers) listing() any {
 	return out
 }
 
-func (c *connection) overview(name string) any {
+func (m *Servers) overview(s *server, c *connection) any {
 	type entry struct {
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`
 	}
 	out := struct {
-		Server  string  `json:"server"`
-		Tools   []entry `json:"tools"`
-		Skipped int     `json:"skipped,omitempty"`
-	}{Server: name, Tools: []entry{}, Skipped: c.catalog.skipped}
+		Server    string        `json:"server"`
+		Tools     []entry       `json:"tools"`
+		Prompts   []promptDef   `json:"prompts,omitempty"`
+		Resources []resourceDef `json:"resources,omitempty"`
+		Updated   []string      `json:"updated,omitempty"`
+		Skipped   int           `json:"skipped,omitempty"`
+	}{Server: s.Name, Tools: []entry{}}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out.Skipped = c.catalog.skipped
 	for _, t := range c.catalog.tools {
 		out.Tools = append(out.Tools, entry{t.Name, cut(t.Description, maxDescription)})
 	}
+	for _, p := range c.catalog.prompts {
+		p.Description = cut(p.Description, maxDescription)
+		out.Prompts = append(out.Prompts, p)
+	}
+	for _, r := range c.catalog.resources {
+		r.Description = cut(r.Description, maxDescription)
+		out.Resources = append(out.Resources, r)
+	}
+	out.Updated = slices.Sorted(maps.Keys(s.updated))
 	return out
 }
 
@@ -415,7 +531,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if err := approveStart(ctx, call, s.Server, in, env); err != nil {
 		return nil, err
 	}
-	conn, err := start(ctx, s.Server, in.Escalate, env)
+	conn, err := start(ctx, s.Server, in.Escalate, env, m.options(s))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -435,23 +551,20 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 		conn.client.close()
 		return nil, context.Canceled
 	}
-	if err := conn.report(env); err != nil {
-		return nil, err
-	}
 	return conn, nil
 }
 
 // start connects to a server that has been approved, and asks what it offers. Its
 // time limit covers everything, as a server that won't talk has to end here.
-func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env) (*connection, error) {
+func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, opts *sdk.ClientOptions) (*connection, error) {
 	ctx, stop := context.WithTimeout(ctx, startTimeout)
 	defer stop()
 	var c *client
 	var err error
 	if s.URL != "" {
-		c, err = connectHTTP(ctx, s)
+		c, err = connectHTTP(ctx, s, opts)
 	} else {
-		c, err = connectStdio(ctx, env, s, access)
+		c, err = connectStdio(ctx, env, s, access, opts)
 	}
 	if err != nil {
 		return nil, err
@@ -465,18 +578,20 @@ func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env
 		}
 		return nil, explain(err)
 	}
-	conn.usage = event.SchemaUsage{Source: "mcp:" + s.Name, Tools: len(conn.catalog.tools), CatalogBytes: conn.catalog.bytes}
-	for _, t := range conn.catalog.tools {
-		conn.usage.NameBytes += int64(len(t.Name))
-	}
+	conn.usage = event.SchemaUsage{Source: "mcp:" + s.Name, Tools: len(conn.catalog.tools), CatalogBytes: conn.catalog.bytes, NameBytes: conn.catalog.names()}
+	c.startLogging(ctx)
 	return conn, nil
 }
 
 // report puts the server's schema cost on the log, under one ID per connection.
-func (c *connection) report(env tools.Env) error {
+func (c *connection) report(env tools.Env, m *Servers) error {
+	m.mu.Lock()
+	usage := c.usage
+	c.reported = true
+	m.mu.Unlock()
 	return env.Sink.Emit(event.Item{ID: c.usageID, Version: event.Version, Body: event.Usage{
 		Scope:   ledger.SchemaScope,
-		Schemas: []event.SchemaUsage{c.usage},
+		Schemas: []event.SchemaUsage{usage},
 	}})
 }
 
@@ -540,38 +655,15 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 // call runs a tool, once someone has said it may. The sandbox doesn't reach into a
 // server's protocol, so this is the only check there is on what a call asks for.
 func (m *Servers) call(ctx context.Context, call tools.Call, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
-	key := in.Server + "/" + def.Name
-	m.mu.Lock()
-	allowed := m.allowed[key]
-	m.mu.Unlock()
-	if !allowed {
-		req := event.ApprovalRequest{
-			ApprovalID:    event.ApprovalID("apr-" + call.ID),
-			ToolCallID:    call.ID,
-			Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: in.Server + " " + def.Name + " " + string(in.Arguments)},
-			Title:         fmt.Sprintf("Let MCP server %s run %s. Always allowing it lasts until this session next stops.", in.Server, def.Name),
-			ReasonCode:    event.ReasonMCPTool,
-			Justification: in.Justification,
-			Options:       []event.ApprovalOption{event.AllowOnce, event.AllowAlways, event.RejectOnce},
-		}
-		decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
-		if err != nil {
-			return tools.Result{}, err
-		}
-		switch decision {
-		case event.AllowOnce:
-		case event.AllowAlways:
-			m.mu.Lock()
-			m.allowed[key] = true
-			m.mu.Unlock()
-		default:
-			return tools.Result{}, refused("the call to %s was not approved, so it did not run", def.Name)
-		}
+	subject := in.Server + " " + def.Name + " " + string(in.Arguments)
+	title := fmt.Sprintf("Let MCP server %s run %s.", in.Server, def.Name)
+	if err := m.approve(ctx, call, in, env, in.Server+"/"+def.Name, title, subject, "the call to "+def.Name); err != nil {
+		return tools.Result{}, err
 	}
 
 	callCtx, stop := context.WithTimeout(ctx, callTimeout)
 	defer stop()
-	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments)
+	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments, string(call.ID))
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused the call: %s", in.Server, cut(text, 500))
 	}
@@ -585,32 +677,39 @@ func (m *Servers) call(ctx context.Context, call tools.Call, conn *connection, d
 	return m.output(res)
 }
 
-// output is a call's result as the model gets it: the text, cut to size the way a
-// command's output is. Anything else in it is only mentioned.
-func (m *Servers) output(res toolResult) (tools.Result, error) {
-	var parts []string
-	for _, c := range res.Content {
-		if t, ok := c.(*sdk.TextContent); ok {
-			parts = append(parts, t.Text)
-		} else {
-			parts = append(parts, "["+describe(c)+" content left out]")
-		}
+// approve asks about one use of a running server, unless someone has said to always
+// allow it. The sandbox doesn't reach into a server's protocol, so this is the only
+// check there is on what the model asks of one.
+func (m *Servers) approve(ctx context.Context, call tools.Call, in input, env tools.Env, key, title, subject, what string) error {
+	m.mu.Lock()
+	allowed := m.allowed[key]
+	m.mu.Unlock()
+	if allowed {
+		return nil
 	}
-	if len(parts) == 0 && res.Structured != nil {
-		data, err := json.Marshal(res.Structured)
-		if err != nil {
-			return tools.Result{}, err
-		}
-		parts = append(parts, string(data))
+	req := event.ApprovalRequest{
+		ApprovalID:    event.ApprovalID("apr-" + call.ID),
+		ToolCallID:    call.ID,
+		Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: subject},
+		Title:         title + " Always allowing it lasts until this session next stops, or the server changes it.",
+		ReasonCode:    event.ReasonMCPTool,
+		Justification: in.Justification,
+		Options:       []event.ApprovalOption{event.AllowOnce, event.AllowAlways, event.RejectOnce},
 	}
-	text, total, file := tools.Clip(strings.Join(parts, "\n"), m.opts.OutputDir)
-	out, err := success(struct {
-		Output      string `json:"output"`
-		OutputBytes int64  `json:"outputBytes"`
-		OutputFile  string `json:"outputFile,omitempty"`
-	}{text, total, file})
-	out.IsError = res.IsError
-	return out, err
+	decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
+	if err != nil {
+		return err
+	}
+	switch decision {
+	case event.AllowOnce:
+	case event.AllowAlways:
+		m.mu.Lock()
+		m.allowed[key] = true
+		m.mu.Unlock()
+	default:
+		return refused("%s was not approved, so it did not happen", what)
+	}
+	return nil
 }
 
 // clipped is an answer of omni's own, held to the size of any other result: a

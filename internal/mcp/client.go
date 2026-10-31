@@ -1,12 +1,9 @@
 package mcp
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -32,6 +29,8 @@ const (
 type client struct {
 	session *sdk.ClientSession
 	closer  func()
+	ctx     context.Context // ends with the connection
+	cancel  context.CancelFunc
 
 	mu     sync.Mutex
 	failed error
@@ -41,13 +40,13 @@ type client struct {
 // connect opens a connection over a transport that is ready to use, and takes over
 // closer. A server's instructions, in whatever form it sends them, go unread: they
 // are text that a server wants put in front of a model.
-func connect(ctx context.Context, t sdk.Transport, closer func(), why func() error) (*client, error) {
+func connect(ctx context.Context, t sdk.Transport, opts *sdk.ClientOptions, closer func(), why func() error) (*client, error) {
 	c := &client{closer: closer, gone: make(chan struct{})}
-	omni := sdk.NewClient(&sdk.Implementation{Name: "omni", Version: "1"}, &sdk.ClientOptions{
-		Capabilities: &sdk.ClientCapabilities{},
-	})
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	omni := sdk.NewClient(&sdk.Implementation{Name: "omni", Version: "1"}, opts)
 	session, err := omni.Connect(ctx, t, nil)
 	if err != nil {
+		c.cancel()
 		closer()
 		if failure := why(); failure != nil {
 			return nil, failure
@@ -64,6 +63,7 @@ func connect(ctx context.Context, t sdk.Transport, closer func(), why func() err
 			err = errors.New("the connection closed")
 		}
 		c.fail(err)
+		c.cancel()
 	}()
 	return c, nil
 }
@@ -97,6 +97,9 @@ func (c *client) failure() error {
 // close ends the connection. The transport's own close stops the server, however
 // little it cooperates.
 func (c *client) close() {
+	if c.cancel != nil {
+		c.cancel()
+	}
 	if c.session != nil {
 		_ = c.session.Close()
 	}
@@ -111,72 +114,7 @@ func (c *client) protocol() string {
 	return c.session.InitializeResult().ProtocolVersion
 }
 
-// toolDef is one tool a server offers. bytes is the size of its whole definition.
-type toolDef struct {
-	Name        string
-	Description string
-	InputSchema json.RawMessage
-	Annotations json.RawMessage
-	bytes       int
-}
-
-// catalog is what a server offers once it has been asked. skipped counts the tools
-// left out for a name that can't be shown or a definition too big to use.
-type catalog struct {
-	tools   []toolDef
-	bytes   int64
-	skipped int
-}
-
-// list fetches the server's tools, sorted by name.
-func (c *client) list(ctx context.Context) (catalog, error) {
-	var out catalog
-	seen := map[string]bool{}
-	params := &sdk.ListToolsParams{}
-	for range maxCatalogPages {
-		page, err := c.session.ListTools(ctx, params)
-		if err != nil {
-			return catalog{}, err
-		}
-		for _, tool := range page.Tools {
-			def, size, err := definition(tool)
-			switch {
-			case err != nil, !validName.MatchString(tool.Name), size > maxToolBytes, seen[tool.Name], len(out.tools) >= maxTools:
-				out.skipped++
-				continue
-			}
-			seen[tool.Name] = true
-			out.bytes += int64(size)
-			out.tools = append(out.tools, def)
-		}
-		if params.Cursor = page.NextCursor; params.Cursor == "" {
-			break
-		}
-	}
-	slices.SortFunc(out.tools, func(a, b toolDef) int { return cmp.Compare(a.Name, b.Name) })
-	return out, nil
-}
-
-func definition(tool *sdk.Tool) (toolDef, int, error) {
-	if tool == nil {
-		return toolDef{}, 0, errors.New("no tool")
-	}
-	whole, err := json.Marshal(tool)
-	if err != nil {
-		return toolDef{}, 0, err
-	}
-	schema, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		return toolDef{}, 0, err
-	}
-	def := toolDef{Name: tool.Name, Description: tool.Description, InputSchema: schema, bytes: len(whole)}
-	if tool.Annotations != nil {
-		if def.Annotations, err = json.Marshal(tool.Annotations); err != nil {
-			return toolDef{}, 0, err
-		}
-	}
-	return def, len(whole), nil
-}
+var errNoDefinition = errors.New("no definition")
 
 // toolResult is the answer to a call.
 type toolResult struct {
@@ -185,8 +123,11 @@ type toolResult struct {
 	IsError    bool
 }
 
-func (c *client) callTool(ctx context.Context, name string, arguments json.RawMessage) (toolResult, error) {
-	res, err := c.session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
+// callTool makes a call that reports its progress under token.
+func (c *client) callTool(ctx context.Context, name string, arguments json.RawMessage, token string) (toolResult, error) {
+	params := &sdk.CallToolParams{Name: name, Arguments: arguments}
+	params.SetProgressToken(token)
+	res, err := c.session.CallTool(ctx, params)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -201,21 +142,6 @@ func answered(err error) (message string, ok bool) {
 		return wire.Message, true
 	}
 	return "", false
-}
-
-// describe says what a content block is, for one that doesn't reach the model.
-func describe(content sdk.Content) string {
-	switch content.(type) {
-	case *sdk.ImageContent:
-		return "image"
-	case *sdk.AudioContent:
-		return "audio"
-	case *sdk.ResourceLink:
-		return "resource link"
-	case *sdk.EmbeddedResource:
-		return "resource"
-	}
-	return fmt.Sprintf("%T", content)
 }
 
 // cut shortens a server's text for an error message.

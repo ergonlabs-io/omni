@@ -24,8 +24,9 @@ import (
 
 // log is a sink that keeps what it's told.
 type log struct {
-	mu    sync.Mutex
-	items []event.Item
+	mu     sync.Mutex
+	items  []event.Item
+	deltas []event.Delta
 }
 
 func (l *log) Emit(item event.Item) error {
@@ -35,7 +36,34 @@ func (l *log) Emit(item event.Item) error {
 	return nil
 }
 
-func (l *log) EmitDelta(event.Delta) {}
+func (l *log) EmitDelta(d event.Delta) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.deltas = append(l.deltas, d)
+}
+
+func (l *log) delta(field string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, d := range l.deltas {
+		if d.Field == field {
+			return d.Text
+		}
+	}
+	return ""
+}
+
+func (l *log) notices(code string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, item := range l.items {
+		if n, ok := item.Body.(event.Notice); ok && n.Code == code {
+			out = append(out, n.Text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
 
 func (l *log) requests() []event.ApprovalRequest {
 	l.mu.Lock()
@@ -261,7 +289,7 @@ func TestToolsLoadOnDemand(t *testing.T) {
 	}
 	b.refused(`{"server":"a","tool":"nothing"}`, "no tool called")
 	b.refused(`{"server":"nowhere"}`, "no MCP server")
-	b.refused(`{"tool":"echo"}`, "need a server")
+	b.refused(`{"tool":"echo"}`, "needs a server")
 	b.refused(`{"server":"a","tool":"echo","arguments":3}`, "must be an object")
 	b.refused(`{"server":"a","bogus":1}`, "invalid arguments")
 }
@@ -317,7 +345,7 @@ func TestResults(t *testing.T) {
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
 	got := text(t, b.ok(`{"server":"a","tool":"echo","arguments":{"text":"hi"}}`))
-	if got != "hi\n[image content left out]" {
+	if !strings.HasPrefix(got, "hi\n[image, image/png, 2 bytes, saved to ") {
 		t.Fatalf("output: %q", got)
 	}
 
