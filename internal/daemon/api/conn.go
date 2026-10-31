@@ -48,6 +48,7 @@ type conn struct {
 
 	mu      sync.Mutex
 	subs    map[string]*subscription
+	watches map[string]*watcher
 	nextSub int
 }
 
@@ -61,6 +62,8 @@ func newConn(s *Server, ws *websocket.Conn, ctx context.Context, cancel context.
 		out:    make(chan []byte, outboundFrames),
 		deltas: make(chan []byte, deltaFrames),
 		subs:   map[string]*subscription{},
+
+		watches: map[string]*watcher{},
 	}
 }
 
@@ -81,6 +84,9 @@ func (c *conn) run() {
 	for _, sub := range c.takeSubs() {
 		sub.stop()
 	}
+	for _, w := range c.takeWatches() {
+		w.stop()
+	}
 	pump.Wait()
 }
 
@@ -93,6 +99,17 @@ func (c *conn) takeSubs() []*subscription {
 		delete(c.subs, id)
 	}
 	return subs
+}
+
+func (c *conn) takeWatches() []*watcher {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	watches := make([]*watcher, 0, len(c.watches))
+	for id, w := range c.watches {
+		watches = append(watches, w)
+		delete(c.watches, id)
+	}
+	return watches
 }
 
 func (c *conn) readLoop() {
@@ -252,6 +269,20 @@ func (c *conn) addSub(sub *subscription) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.subs[sub.id] = sub
+}
+
+func (c *conn) addWatch(w *watcher) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.watches[w.id] = w
+}
+
+func (c *conn) takeWatch(id string) *watcher {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	w := c.watches[id]
+	delete(c.watches, id)
+	return w
 }
 
 func (c *conn) newSubID() string {

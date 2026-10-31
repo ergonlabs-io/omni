@@ -29,6 +29,9 @@ type childRef struct {
 // fold is what a session's log adds up to: everything a client can be told
 // without reading the log itself. It is a pure function of the entries, so a
 // writer keeps one up to date and anyone else can build one from the files.
+//
+// The roster keeps these on disk. A new field goes in foldFile too, and any change
+// to what a log adds up to changes checkpointVersion.
 type fold struct {
 	lastSeq  uint64
 	tainted  bool
@@ -181,6 +184,66 @@ func (f *fold) abandon() {
 		f.endTurn(event.ReasonSessionStopped)
 		f.running = false
 	}
+}
+
+// foldFile is a fold as it is kept on disk.
+type foldFile struct {
+	LastSeq    uint64                                      `json:"lastSeq"`
+	Tainted    bool                                        `json:"tainted,omitempty"`
+	Ended      bool                                        `json:"ended,omitempty"`
+	Running    bool                                        `json:"running,omitempty"`
+	Pending    []event.ApprovalRequest                     `json:"pending,omitempty"`
+	Decided    map[event.ApprovalID]event.ApprovalDecision `json:"decided,omitempty"`
+	InTurn     map[event.ApprovalID]bool                   `json:"inTurn,omitempty"`
+	Todo       *event.Todo                                 `json:"todo,omitempty"`
+	Tasks      []event.Task                                `json:"tasks,omitempty"`
+	Children   []childFile                                 `json:"children,omitempty"`
+	Grants     []event.Entry                               `json:"grants,omitempty"`
+	Context    *int64                                      `json:"context,omitempty"`
+	ActivityMs int64                                       `json:"activityMs,omitempty"`
+	Prompt     string                                      `json:"prompt,omitempty"`
+	LastTurn   *LastTurn                                   `json:"lastTurn,omitempty"`
+	TurnOpen   bool                                        `json:"turnOpen,omitempty"`
+	CutShort   bool                                        `json:"cutShort,omitempty"`
+}
+
+type childFile struct {
+	ID  event.SessionID `json:"id"`
+	Seq uint64          `json:"seq"`
+}
+
+func (f *fold) file() foldFile {
+	children := make([]childFile, len(f.children))
+	for i, c := range f.children {
+		children[i] = childFile{c.id, c.seq}
+	}
+	return foldFile{
+		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running,
+		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Tasks: f.tasks,
+		Children: children, Grants: f.grants, Context: f.context,
+		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
+		TurnOpen: f.turnOpen, CutShort: f.cutShort,
+	}
+}
+
+func (s foldFile) fold() *fold {
+	f := &fold{
+		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running,
+		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, tasks: s.Tasks,
+		grants: s.Grants, context: s.Context,
+		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
+		turnOpen: s.TurnOpen, cutShort: s.CutShort,
+	}
+	for _, c := range s.Children {
+		f.children = append(f.children, childRef{c.ID, c.Seq})
+	}
+	if f.decided == nil {
+		f.decided = map[event.ApprovalID]event.ApprovalDecision{}
+	}
+	if f.inTurn == nil {
+		f.inTurn = map[event.ApprovalID]bool{}
+	}
+	return f
 }
 
 // view is a copy of a fold that outlives the writer's lock.

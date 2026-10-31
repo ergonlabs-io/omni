@@ -24,13 +24,15 @@ type idle struct {
 	meta  event.SessionMeta
 	fold  *fold
 
+	changed func(event.SessionID)
+
 	mu    sync.Mutex
 	lease sessionlog.Lease
 	w     *writer       // set by the first write, and then everything goes to it
 	woke  chan struct{} // closed when w is set
 }
 
-func newIdle(ctx context.Context, store sessionlog.Store, id event.SessionID, hold sessionlog.Hold) (*idle, error) {
+func newIdle(ctx context.Context, store sessionlog.Store, id event.SessionID, hold sessionlog.Hold, changed func(event.SessionID)) (*idle, error) {
 	meta, err := store.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -41,7 +43,7 @@ func newIdle(ctx context.Context, store sessionlog.Store, id event.SessionID, ho
 	}
 	f := foldOf(entries)
 	f.abandon() // as for a writer not being driven
-	return &idle{id: id, store: store, hold: hold, meta: meta, fold: f, woke: make(chan struct{})}, nil
+	return &idle{id: id, store: store, hold: hold, meta: meta, fold: f, changed: changed, woke: make(chan struct{})}, nil
 }
 
 // writer takes up the lease and opens the log, once. If the log won't open the
@@ -68,6 +70,7 @@ func (i *idle) writer(ctx context.Context) (*writer, error) {
 		_ = log.Close()
 		return nil, err
 	}
+	w.changed = i.changed
 	i.w = w
 	close(i.woke)
 	return w, nil

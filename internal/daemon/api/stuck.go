@@ -77,7 +77,7 @@ func (h *hub) registered(id event.SessionID) bool {
 }
 
 func (h *hub) dial(ctx context.Context, id event.SessionID) (sessionWriter, error) {
-	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout)
+	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout, h.changed)
 	if err != nil {
 		if !h.failing(id) {
 			h.logf("api: writer of %s: %v", id, err)

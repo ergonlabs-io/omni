@@ -486,6 +486,40 @@ type (
 	}
 )
 
+type (
+	// WatchResult is every session on the daemon and every pending approval, which
+	// is the state a client starts from. Changes follow it. approvals stays empty for
+	// a client without approval.decide.
+	WatchResult struct {
+		SubscriptionID string            `json:"subscriptionId"`
+		Sessions       []Session         `json:"sessions"`
+		Approvals      []PendingApproval `json:"approvals"`
+	}
+	// UnwatchParams ends a daemon.watch.
+	UnwatchParams struct {
+		SubscriptionID string `json:"subscriptionId"`
+	}
+	// WatchSessionParams is daemon.session: a session changed, or is new. It replaces
+	// everything the client holds for session.id, its approvals included, so an
+	// approval that has cleared is one that is no longer listed.
+	WatchSessionParams struct {
+		SubscriptionID string            `json:"subscriptionId"`
+		Session        Session           `json:"session"`
+		Approvals      []PendingApproval `json:"approvals"`
+	}
+	// WatchRemovedParams is daemon.sessionRemoved: a session has gone from disk.
+	WatchRemovedParams struct {
+		SubscriptionID string          `json:"subscriptionId"`
+		SessionID      event.SessionID `json:"sessionId"`
+	}
+	// WatchResyncParams is daemon.resync: the client fell behind and the watch is
+	// closed. daemon.watch gives it the whole state again, so it loses nothing the
+	// log holds, only the steps in between.
+	WatchResyncParams struct {
+		SubscriptionID string `json:"subscriptionId"`
+	}
+)
+
 // EntryParams is session.entry: a durable entry, ordered and replayable.
 type EntryParams struct {
 	SubscriptionID string      `json:"subscriptionId"`
@@ -512,4 +546,8 @@ const (
 	NotifyEntry = "session.entry"
 	NotifyDelta = "session.delta"
 	NotifyGap   = "session.gap"
+
+	NotifyRosterSession = "daemon.session"
+	NotifyRosterRemoved = "daemon.sessionRemoved"
+	NotifyRosterResync  = "daemon.resync"
 )

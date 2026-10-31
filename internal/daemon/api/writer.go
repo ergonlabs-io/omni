@@ -44,6 +44,8 @@ type writer struct {
 	fold *fold
 	seen map[event.ItemID]uint64 // first seq of each item ID
 
+	changed func(event.SessionID) // told after each entry; nil for nobody
+
 	// driven says something here is running the session. A log that stops inside
 	// a turn is only running if so: otherwise whatever ran it has died.
 	driven atomic.Bool
@@ -75,6 +77,9 @@ func (w *writer) add(ctx context.Context, item event.Item) (event.Entry, error) 
 	}
 	w.fold.apply(e)
 	w.remember(e)
+	if w.changed != nil {
+		w.changed(w.id)
+	}
 	return e, nil
 }
 

@@ -97,6 +97,8 @@ var methodTable = func() map[string]method {
 	all := []method{
 		hello(),
 		version(),
+		def("daemon.watch", grantObserve, (*call).daemonWatch),
+		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 
 		def("session.list", grantObserve, (*call).sessionList),
 		def("session.get", grantObserve, (*call).sessionGet),
@@ -168,7 +170,7 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	return HelloResult{
 		Protocol:     ProtocolVersion,
 		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.cfg.Device},
-		Capabilities: []string{"sessions", "approvals", "tasks"},
+		Capabilities: []string{"sessions", "approvals", "tasks", "roster"},
 		Grants:       c.c.grants,
 	}, nil
 }

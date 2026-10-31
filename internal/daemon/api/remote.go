@@ -39,6 +39,8 @@ type remote struct {
 	calls  *Client
 	mirror *Client
 
+	changed func(event.SessionID)
+
 	mu      sync.Mutex
 	fold    *fold
 	moved   chan struct{} // closed and replaced whenever fold changes
@@ -50,7 +52,7 @@ type remote struct {
 
 // dialWriter connects to a launch process and reads its log up to where it was on
 // connecting. The caller owns the result, which ends with close.
-func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout time.Duration) (*remote, error) {
+func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout time.Duration, changed func(event.SessionID)) (*remote, error) {
 	hello, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	calls, err := connect(hello, socket)
@@ -60,6 +62,7 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 	r := &remote{
 		id:      id,
 		socket:  socket,
+		changed: changed,
 		calls:   calls,
 		fold:    foldOf(nil),
 		moved:   make(chan struct{}),
@@ -115,6 +118,7 @@ func (r *remote) follow() {
 		close(r.moved)
 		r.moved = make(chan struct{})
 		r.mu.Unlock()
+		r.changed(r.id)
 	}
 }
 

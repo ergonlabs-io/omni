@@ -3088,6 +3088,17 @@
       ],
       "type": "object"
     },
+    "UnwatchParams": {
+      "properties": {
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
     "UpdateProjectParams": {
       "properties": {
         "defaults": {
@@ -3222,6 +3233,100 @@
       ],
       "type": "object"
     },
+    "WatchRemovedParams": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "WatchResult": {
+      "properties": {
+        "approvals": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PendingApproval"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Session"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "sessions",
+        "approvals"
+      ],
+      "type": "object"
+    },
+    "WatchResyncParams": {
+      "properties": {
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "WatchSessionParams": {
+      "properties": {
+        "approvals": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PendingApproval"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/Session"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "session",
+        "approvals"
+      ],
+      "type": "object"
+    },
     "WriteStdinParams": {
       "properties": {
         "clientMsgId": {
@@ -3275,6 +3380,15 @@
         "$ref": "#/$defs/HelloResult"
       }
     },
+    "daemon.unwatch": {
+      "params": {
+        "$ref": "#/$defs/UnwatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.observe"
+    },
     "daemon.version": {
       "params": {
         "$ref": "#/$defs/Empty"
@@ -3282,6 +3396,15 @@
       "result": {
         "$ref": "#/$defs/VersionResult"
       }
+    },
+    "daemon.watch": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/WatchResult"
+      },
+      "x-grant": "session.observe"
     },
     "project.create": {
       "params": {
@@ -3483,6 +3606,21 @@
     }
   },
   "x-notifications": {
+    "daemon.resync": {
+      "params": {
+        "$ref": "#/$defs/WatchResyncParams"
+      }
+    },
+    "daemon.session": {
+      "params": {
+        "$ref": "#/$defs/WatchSessionParams"
+      }
+    },
+    "daemon.sessionRemoved": {
+      "params": {
+        "$ref": "#/$defs/WatchRemovedParams"
+      }
+    },
     "session.delta": {
       "params": {
         "$ref": "#/$defs/DeltaParams"

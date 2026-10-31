@@ -89,10 +89,15 @@ TodoStep?: TodoStep
 ToolCall?: ToolCall
 ToolDefinition?: ToolDefinition
 UnsubscribeParams?: UnsubscribeParams
+UnwatchParams?: UnwatchParams
 UpdateProjectParams?: UpdateProjectParams
 Usage?: Usage
 UserMessage?: UserMessage
 VersionResult?: VersionResult
+WatchRemovedParams?: WatchRemovedParams
+WatchResult?: WatchResult
+WatchResyncParams?: WatchResyncParams
+WatchSessionParams?: WatchSessionParams
 WriteStdinParams?: WriteStdinParams
 }
 export interface ApprovalDecision {
@@ -570,6 +575,9 @@ toolKind: string
 export interface UnsubscribeParams {
 subscriptionId: string
 }
+export interface UnwatchParams {
+subscriptionId: string
+}
 export interface UpdateProjectParams {
 defaults?: (Defaults | null)
 folders?: (Folder[] | null)
@@ -590,6 +598,23 @@ export interface VersionResult {
 protocol: number
 version: string
 }
+export interface WatchRemovedParams {
+sessionId: string
+subscriptionId: string
+}
+export interface WatchResult {
+approvals: (PendingApproval[] | null)
+sessions: (Session[] | null)
+subscriptionId: string
+}
+export interface WatchResyncParams {
+subscriptionId: string
+}
+export interface WatchSessionParams {
+approvals: (PendingApproval[] | null)
+session: Session
+subscriptionId: string
+}
 export interface WriteStdinParams {
 clientMsgId: string
 data: string
@@ -603,7 +628,9 @@ export interface Methods {
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
   'daemon.hello': { params: HelloParams; result: HelloResult }
+  'daemon.unwatch': { params: UnwatchParams; result: Empty }
   'daemon.version': { params: Empty; result: VersionResult }
+  'daemon.watch': { params: Empty; result: WatchResult }
   'project.create': { params: CreateProjectParams; result: ProjectResult }
   'project.get': { params: ProjectRef; result: ProjectResult }
   'project.list': { params: ListProjectsParams; result: ListProjectsResult }
@@ -629,6 +656,9 @@ export interface Methods {
 }
 
 export interface Notifications {
+  'daemon.resync': WatchResyncParams
+  'daemon.session': WatchSessionParams
+  'daemon.sessionRemoved': WatchRemovedParams
   'session.delta': DeltaParams
   'session.entry': EntryParams
   'session.gap': GapParams

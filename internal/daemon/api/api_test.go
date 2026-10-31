@@ -121,7 +121,7 @@ func newNativeHarness(t *testing.T, native Native) *harness {
 func (h *harness) start() {
 	h.t.Helper()
 	fake := &fakeProjects{store: project.NewStore(h.home), sessions: h.store, planning: h.planning}
-	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Writers: filepath.Join(h.home, "w"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
+	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Writers: filepath.Join(h.home, "w"), Roster: filepath.Join(h.home, "roster"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0)})
 	fake.live = srv.Live
 	if h.tune != nil {
 		h.tune(srv)

@@ -132,6 +132,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Sessions: sessionlog.NewStoreWarningTo(filepath.Join(home, "sessions"), logger.Printf),
 		Projects: projects,
 		Writers:  p.Writers,
+		Roster:   filepath.Join(home, "roster"),
 		Version:  Version,
 		Device:   deviceName(),
 		Logger:   logger,

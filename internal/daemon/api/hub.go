@@ -58,6 +58,9 @@ type hub struct {
 	probeTimeout time.Duration
 	stuckProbes  int
 
+	// changed hears that a session's log has grown, from whichever writer grew it.
+	changed func(event.SessionID)
+
 	mu       sync.Mutex
 	sessions map[event.SessionID]*live
 	misses   map[event.SessionID]int // probes in a row its writer failed
@@ -70,6 +73,7 @@ func newHub(store sessionlog.Store, writers string, logf func(string, ...any)) *
 		logf:         logf,
 		probeTimeout: probeTimeout,
 		stuckProbes:  stuckProbes,
+		changed:      func(event.SessionID) {},
 		sessions:     map[event.SessionID]*live{},
 		misses:       map[event.SessionID]int{},
 	}
@@ -154,7 +158,7 @@ func (h *hub) open(ctx context.Context, id event.SessionID) (sessionWriter, erro
 		return nil, err
 	}
 	h.forget(id)
-	w, err := newIdle(ctx, h.store, id, hold)
+	w, err := newIdle(ctx, h.store, id, hold, h.changed)
 	if err != nil {
 		return nil, errors.Join(err, hold.Release())
 	}
@@ -168,11 +172,13 @@ func (h *hub) adopt(ctx context.Context, id event.SessionID, log sessionlog.Log,
 	if err != nil {
 		l.err = errors.Join(err, log.Close(), lease.Release())
 	} else {
+		w.changed = h.changed
 		l.w = w
 	}
 	h.mu.Lock()
 	h.sessions[id] = l
 	h.mu.Unlock()
+	h.changed(id)
 	return h.finishOpen(l)
 }
 
@@ -215,6 +221,18 @@ func (l *live) usable() bool {
 	default:
 		return false
 	}
+}
+
+// opened returns the writer of a session that is open here, or nil, with no use of
+// it, so it's good for a look and nothing more.
+func (h *hub) opened(id event.SessionID) sessionWriter {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.sessions[id]
+	if l == nil || !l.usable() {
+		return nil
+	}
+	return l.w
 }
 
 // writerOf returns the writer of a session that is open here, or nil. The answer

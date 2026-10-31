@@ -46,6 +46,9 @@ var (
 	errHoldEnded = errors.New("sessionlog: hold ended")
 	// ErrNoHolder is returned when nothing has the session's lease.
 	ErrNoHolder = errors.New("sessionlog: lease not held")
+	// ErrStaleCursor is returned for a Cursor the log no longer has a place for,
+	// because the bytes it pointed past were cut.
+	ErrStaleCursor = errors.New("sessionlog: cursor no longer fits the log")
 	// ErrStaleEpoch matches every StaleEpochError, for callers that don't need
 	// the numbers.
 	ErrStaleEpoch = errors.New("sessionlog: stale epoch")
@@ -102,6 +105,10 @@ type Store interface {
 	// Peek reads a session's entries with seq >= from without opening its log,
 	// so it works while another process is writing.
 	Peek(ctx context.Context, id event.SessionID, from uint64) ([]event.Entry, error)
+	// Tail does the same from a Cursor, so a caller who keeps one pays for what
+	// is new and not for the whole log. fn gets each entry. Tail returns how far it
+	// got, even with an error, and whether that far is known to be fsynced.
+	Tail(ctx context.Context, id event.SessionID, at Cursor, fn func(event.Entry)) (Cursor, bool, error)
 	// Acquire takes the lease at a new, higher epoch, or returns ErrLeaseHeld
 	// at once if someone else has it.
 	Acquire(ctx context.Context, id event.SessionID) (Lease, error)
@@ -113,6 +120,14 @@ type Store interface {
 	// such as an older build, or that has only just taken it.
 	Holder(ctx context.Context, id event.SessionID) (event.Holder, error)
 	List(ctx context.Context, f event.SessionFilter) ([]event.SessionMeta, error)
+}
+
+// Cursor is a place in a session's files, just past the entry with seq Seq. The zero
+// Cursor is the beginning. It only means something to the log that issued it.
+type Cursor struct {
+	Segment int    `json:"segment"`
+	Offset  int64  `json:"offset"`
+	Seq     uint64 `json:"seq"`
 }
 
 // Hold is a lease not yet taken up: nobody else can have the session, and its

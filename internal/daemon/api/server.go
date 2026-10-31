@@ -73,6 +73,10 @@ type Config struct {
 	// it.
 	Native  Native
 	Writers string // where launch processes put their sockets; empty for none
+	// Roster is where the daemon keeps its place in each session's log, so that a
+	// restart doesn't read them all again. It is a cache, and anything in it can be
+	// deleted. Empty keeps none.
+	Roster  string
 	Version string // the daemon's build
 	Device  string // this machine's name
 	Logger  *log.Logger
@@ -82,8 +86,10 @@ type Config struct {
 type Server struct {
 	cfg          Config
 	hub          *hub
+	roster       *roster
 	http         *http.Server
 	writeTimeout time.Duration
+	watchBacklog int
 	// grantsFor says what a client may do. Everyone reaching the Unix socket is
 	// the local owner, so that is everything, until there are remote clients.
 	grantsFor func(ClientInfo) []string
@@ -120,6 +126,7 @@ func New(cfg Config) *Server {
 		running:      map[event.SessionID]bool{},
 		cfg:          cfg,
 		writeTimeout: writeTimeout,
+		watchBacklog: watchBacklog,
 		sweepEvery:   sweepEvery,
 		killGrace:    killGrace,
 		killWait:     killWait,
@@ -127,6 +134,8 @@ func New(cfg Config) *Server {
 		conns:        map[*conn]struct{}{},
 	}
 	s.hub = newHub(cfg.Sessions, cfg.Writers, s.logf)
+	s.roster = newRoster(s)
+	s.hub.changed = s.roster.touch
 	s.http = &http.Server{
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: s.serveConn},
 		ReadHeaderTimeout: headerTimeout,

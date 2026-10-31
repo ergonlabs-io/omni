@@ -18,6 +18,10 @@ var notificationTypes = map[string]reflect.Type{
 	NotifyEntry: reflect.TypeFor[EntryParams](),
 	NotifyDelta: reflect.TypeFor[DeltaParams](),
 	NotifyGap:   reflect.TypeFor[GapParams](),
+
+	NotifyRosterSession: reflect.TypeFor[WatchSessionParams](),
+	NotifyRosterRemoved: reflect.TypeFor[WatchRemovedParams](),
+	NotifyRosterResync:  reflect.TypeFor[WatchResyncParams](),
 }
 
 // Schema returns the JSON Schema of the protocol, for clients that generate
