@@ -227,6 +227,7 @@ type KillWriterResult struct {
 const (
 	StateIdle           = "idle"
 	StateRunning        = "running"
+	StateWaiting        = "waiting_for_capacity" // running, with a model request queued
 	StateRequiresAction = "requires_action"
 	StateEnded          = "ended"
 	StateUnknown        = "unknown" // no process is writing it, or the one that was has stopped answering

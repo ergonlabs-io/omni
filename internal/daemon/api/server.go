@@ -51,6 +51,7 @@ type Projects interface {
 // writer, which is the only way into a log the daemon holds.
 type NativeSession struct {
 	Meta  event.SessionMeta
+	Tree  event.SessionID // the top of the session's tree
 	Log   loop.Log
 	Lease sessionlog.Lease
 	Delta func(event.Delta)
@@ -252,11 +253,26 @@ func (s *Server) prepare(ctx context.Context, l *live) error {
 	if w == nil {
 		return nil
 	}
-	return s.cfg.Native.Prepare(ctx, s.nativeSession(meta, w))
+	return s.cfg.Native.Prepare(ctx, s.nativeSession(ctx, meta, w))
 }
 
-func (s *Server) nativeSession(meta event.SessionMeta, w *writer) NativeSession {
-	return NativeSession{Meta: meta, Log: w, Lease: w.lease, Delta: s.Delta}
+func (s *Server) nativeSession(ctx context.Context, meta event.SessionMeta, w *writer) NativeSession {
+	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta}
+}
+
+// treeOf finds the top of a session's tree. A parent that can't be read, or a chain
+// that loops, ends the climb where it is: this only decides who shares slots fairly.
+func (s *Server) treeOf(ctx context.Context, meta event.SessionMeta) event.SessionID {
+	seen := map[event.SessionID]bool{meta.ID: true}
+	for meta.Parent != nil && !seen[meta.Parent.Session] {
+		parent, err := s.cfg.Sessions.Get(ctx, meta.Parent.Session)
+		if err != nil {
+			break
+		}
+		seen[parent.ID] = true
+		meta = parent
+	}
+	return meta.ID
 }
 
 // drive makes sure something is running a session the caller has a use of. The
@@ -282,7 +298,7 @@ func (s *Server) drive(l *live) {
 	go func() {
 		defer s.wg.Done()
 		defer s.hub.done(run)
-		err := s.cfg.Native.Run(s.runs, s.nativeSession(meta, w))
+		err := s.cfg.Native.Run(s.runs, s.nativeSession(s.runs, meta, w))
 		if err != nil {
 			s.logf("session %s stopped: %v", l.id, err)
 		}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -52,6 +53,7 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	if interruptWaiting(entries, id) {
 		cancel()
 	}
+	s.priority = s.priorityOf(entries)
 
 	end := s.steps(turnCtx, id, stepsTaken(entries, id)+1)
 	if err := s.failure(); err != nil {
@@ -91,6 +93,23 @@ func (s *Session) endRequests(turn event.TurnID, why event.ApprovalReason) error
 // was cancelled.
 func (s *Session) stopping() bool {
 	return s.outer.Err() != nil && !s.over.Load()
+}
+
+// priorityOf says how soon a turn's requests go. A person is waiting on a turn their
+// own message started, in a session nothing else started.
+func (s *Session) priorityOf(entries []event.Entry) capacity.Priority {
+	if s.cfg.Meta.Parent != nil {
+		return capacity.Subagent
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if m, ok := entries[i].Item.Body.(event.UserMessage); ok && m.Source != event.SourceSystem {
+			if m.Source == event.SourceHuman {
+				return capacity.Active
+			}
+			break
+		}
+	}
+	return capacity.Background
 }
 
 // stepsTaken counts a turn's model calls so far. Each step takes one slot, and the
@@ -256,13 +275,21 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 	}
 	began := time.Now()
 	for attempt := 1; ; attempt++ {
+		// A request that never gets a slot was never sent, so it has no model_call.
+		slot, err := s.take(ctx, turn)
+		if err != nil {
+			return nil, interrupted, false
+		}
+		began = began.Add(slot.Queued()) // the retry budget is for retries
 		id := event.ItemID(fmt.Sprintf("call:%s:%d:%d", turn, n, attempt))
 		record := req.ModelCall(ref)
+		record.QueueMs = slot.Queued().Milliseconds()
 		if _, err := s.add(turn, id, record); err != nil {
+			slot.Release()
 			return nil, failedTurn("%v", err), false
 		}
 
-		res, err := s.attempt(ctx, turn, n, attempt, req)
+		res, err := s.attempt(ctx, turn, n, attempt, req, slot)
 		if logErr := s.settle(ctx, turn, id, record, res, err); logErr != nil {
 			return nil, failedTurn("%v", logErr), false
 		}
@@ -279,6 +306,7 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 		var failure *provider.Error
 		errors.As(err, &failure)
 		wait, retry := s.retryWait(failure, attempt, began)
+		s.limited(failure, wait)
 		if !retry {
 			if err := s.written(turn, n, res); err != nil {
 				return nil, failedTurn("%v", err), false
@@ -356,17 +384,57 @@ func (s *Session) retryWait(failure *provider.Error, attempt int, began time.Tim
 	return wait, time.Since(began)+wait <= s.lim.RetryBudget
 }
 
-// send is the only place a model request leaves the session. Anything that has to
-// stand between a session and its provider account goes here.
-func (s *Session) send(ctx context.Context, req project.Request) (provider.Stream, error) {
-	return s.cfg.Provider.Stream(ctx, req.Request)
+// limited pauses the account after a 429, for every session on it. A provider that
+// names no time gets the wait this attempt would have had anyway.
+func (s *Session) limited(failure *provider.Error, wait time.Duration) {
+	if failure == nil || failure.Kind != provider.KindRateLimited {
+		return
+	}
+	until := time.Now().Add(max(wait, s.lim.Backoff))
+	if failure.RetryAt.After(until) {
+		until = failure.RetryAt
+	}
+	s.cfg.Capacity.Pause(until)
+}
+
+// take waits for a slot. Nothing is held while it does, so nothing else has to wait
+// for this session, and it ends with ctx. If the notice can't be written the session
+// is stopping, which ends the wait too.
+func (s *Session) take(ctx context.Context, turn event.TurnID) (*capacity.Slot, error) {
+	ticket := capacity.Ticket{Tree: string(s.cfg.Tree), Priority: s.priority}
+	return s.cfg.Capacity.Acquire(ctx, ticket, func() {
+		_, _ = s.notify(turn, "info", NoticeWaiting, "waiting for model capacity")
+	})
+}
+
+// send is the only place a model request leaves the session, and it takes a slot to
+// do it. The stream owns the slot from here, so the slot goes back when the request
+// is over and not a step later. Nothing a session waits on after that can hold one.
+func (s *Session) send(ctx context.Context, req project.Request, slot *capacity.Slot) (provider.Stream, error) {
+	stream, err := s.cfg.Provider.Stream(ctx, req.Request)
+	if err != nil {
+		slot.Release()
+		return nil, err
+	}
+	return slotStream{stream, slot}, nil
+}
+
+// slotStream is a response that gives its slot back when it is closed.
+type slotStream struct {
+	provider.Stream
+	slot *capacity.Slot
+}
+
+func (s slotStream) Close() error {
+	defer s.slot.Release()
+	return s.Stream.Close()
 }
 
 // attempt reads one response. Tool calls are for display until Done lists them.
 // max_tokens is only a request to the model, so what a backend sends is bounded here.
-func (s *Session) attempt(ctx context.Context, turn event.TurnID, n, attempt int, req project.Request) (*response, error) {
+func (s *Session) attempt(ctx context.Context, turn event.TurnID, n, attempt int, req project.Request, slot *capacity.Slot) (*response, error) {
 	res := &response{}
-	stream, err := s.send(ctx, req)
+	stream, err := s.send(ctx, req, slot)
 	if err != nil {
 		return res, err
 	}

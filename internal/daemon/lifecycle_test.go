@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -88,8 +89,9 @@ func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, st
 				p, err := pick(m, url)
 				return p, false, err
 			},
-			Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
-			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
+			Capacity: capacity.New(capacity.Options{}),
+			Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
+			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),

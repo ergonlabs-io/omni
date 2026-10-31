@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -306,7 +307,7 @@ func TestOrphanDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{Meta: meta, Log: log, Lease: lease, Provider: p, Requests: sessionlog.OpenRequests(dir), Sandbox: tools.Unconfined{}})
+	s, err := New(Config{Meta: meta, Log: log, Lease: lease, Provider: p, Capacity: capacity.New(capacity.Options{}).Account("test", 1), Requests: sessionlog.OpenRequests(dir), Sandbox: tools.Unconfined{}})
 	if err != nil {
 		t.Fatal(err)
 	}

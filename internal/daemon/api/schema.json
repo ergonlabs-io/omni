@@ -1771,6 +1771,16 @@
             }
           ]
         },
+        "queueMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "responseRef": {
           "anyOf": [
             {

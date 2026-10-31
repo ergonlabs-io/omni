@@ -62,7 +62,7 @@ func applyAgent(e *Effective, r rawAgent, loc locator, issues *[]Issue) {
 // leaves the previously resolved mode in place: a typo in a high layer must
 // not silently zero out a good value from a lower one.
 // applyNative overlays omni.conf's [native] table onto e.
-func applyNative(e *Effective, r rawNative, loc locator) {
+func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 	if r.Model != nil {
 		e.NativeModel = Value[string]{*r.Model, loc("native.model")}
 	}
@@ -72,6 +72,35 @@ func applyNative(e *Effective, r rawNative, loc locator) {
 	if r.AllowRealCredentials != nil {
 		e.NativeRealCredentials = Value[bool]{*r.AllowRealCredentials, loc("native.allow_real_credentials")}
 	}
+	if r.MaxInflight != nil {
+		if inflightOK(*r.MaxInflight, "native.max_inflight", loc, issues) {
+			e.NativeMaxInflight = Value[int]{*r.MaxInflight, loc("native.max_inflight")}
+		}
+	}
+	if len(r.ProviderMaxInflight) > 0 {
+		kept := map[string]int{}
+		for name, n := range r.ProviderMaxInflight {
+			if inflightOK(n, "native.provider_max_inflight."+name, loc, issues) {
+				kept[name] = n
+			}
+		}
+		e.NativeProviderMaxInflight = Value[map[string]int]{kept, loc("native.provider_max_inflight")}
+	}
+}
+
+// inflightOK refuses a limit that would stop every request. A bad value leaves the
+// default in place.
+func inflightOK(n int, path string, loc locator, issues *[]Issue) bool {
+	if n >= 1 {
+		return true
+	}
+	*issues = append(*issues, Issue{
+		Path:    path,
+		Message: fmt.Sprintf("%d is out of range (want 1 or more)", n),
+		Source:  loc(path),
+		Level:   LevelError,
+	})
+	return false
 }
 
 func applyMode(e *Effective, raw, source string, issues *[]Issue) {

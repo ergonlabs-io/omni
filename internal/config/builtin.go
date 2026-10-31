@@ -3,6 +3,10 @@ package config
 // builtinSource labels layer 1 (compiled-in defaults) in provenance output.
 const builtinSource = "(built-in default)"
 
+// defaultMaxInflight is how many model requests a provider account takes at once,
+// until the benchmarks say otherwise.
+const defaultMaxInflight = 8
+
 // builtinDefaults returns layer 1: the compiled-in defaults. These must match
 // the values `omni init` writes into omni.conf — see
 // internal-docs/08-configuration.md §Global config.
@@ -28,6 +32,9 @@ func builtinDefaults(agent string) *Effective {
 	e.Routes = Value[[]Rule]{nil, builtinSource}
 	e.Backends = Value[map[string]Backend]{map[string]Backend{}, builtinSource}
 	e.Env = Value[map[string]string]{map[string]string{}, builtinSource}
+
+	e.NativeMaxInflight = Value[int]{defaultMaxInflight, builtinSource}
+	e.NativeProviderMaxInflight = Value[map[string]int]{map[string]int{}, builtinSource}
 
 	return e
 }

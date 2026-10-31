@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -25,6 +26,11 @@ type Native struct {
 	Provider func(event.SessionMeta) (p provider.Provider, overridden bool, err error)
 	// DefaultModel is what a session with no model runs as, if it is set.
 	DefaultModel func() string
+	// Capacity limits model requests across every session this daemon runs.
+	Capacity *capacity.Limiter
+	// Account names the provider account a family's requests count against, and its
+	// limit. Nil means one account per family, at the default limit.
+	Account func(family string) (name string, maxInflight int)
 	// Confine makes a session's sandbox, for a run. Nil means the real one. It
 	// exists for tests: a host that can't sandbox has no way to run a session.
 	Confine func(api.NativeSession) (Confinement, error)
@@ -70,11 +76,17 @@ func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provi
 
 // config is what one session runs with.
 func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandbox, requests loop.RequestStore, outputDir string) loop.Config {
+	account, limit := p.Family(), 0
+	if n.Account != nil {
+		account, limit = n.Account(p.Family())
+	}
 	return loop.Config{
 		Meta:      s.Meta,
+		Tree:      s.Tree,
 		Log:       s.Log,
 		Lease:     s.Lease,
 		Provider:  p,
+		Capacity:  n.Capacity.Account(account, limit),
 		Requests:  requests,
 		OutputDir: outputDir,
 		Sandbox:   sb,

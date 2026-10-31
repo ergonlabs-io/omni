@@ -91,3 +91,65 @@ func TestARepoCannotSetNativeKeys(t *testing.T) {
 		t.Fatalf("%q %q %v", e.NativeBackend.V, e.NativeModel.V, e.NativeRealCredentials.V)
 	}
 }
+
+func TestMaxInflight(t *testing.T) {
+	if e := loadNative(t, ""); e.NativeMaxInflight.V != 8 || e.NativeMaxInflight.Source != builtinSource {
+		t.Fatalf("default %+v", e.NativeMaxInflight)
+	}
+	e := loadNative(t, `
+[native]
+max_inflight = 3
+
+[native.provider_max_inflight]
+anthropic = 5
+local = 2
+
+[backends.local]
+base_url = "http://127.0.0.1:11434"
+`)
+	if e.NativeMaxInflight.V != 3 || e.NativeProviderMaxInflight.V["anthropic"] != 5 || e.NativeProviderMaxInflight.V["local"] != 2 {
+		t.Fatalf("%+v %+v", e.NativeMaxInflight, e.NativeProviderMaxInflight)
+	}
+	if e.HasErrors() || len(e.Check()) != 0 {
+		t.Fatalf("issues: %v", e.Check())
+	}
+	show := e.Show()
+	for _, want := range []string{"native.max_inflight", "native.provider_max_inflight.anthropic", "native.provider_max_inflight.local"} {
+		if !strings.Contains(show, want) {
+			t.Errorf("no %s in:\n%s", want, show)
+		}
+	}
+}
+
+func TestMaxInflightBelowOneIsRefused(t *testing.T) {
+	e := loadNative(t, "[native]\nmax_inflight = 0\n[native.provider_max_inflight]\nanthropic = -1\n")
+	if !hasIssue(e, "native.max_inflight", "out of range") || !hasIssue(e, "native.provider_max_inflight.anthropic", "out of range") {
+		t.Fatalf("issues: %v", e.Check())
+	}
+	if !e.HasErrors() {
+		t.Fatal("not an error")
+	}
+	if e.NativeMaxInflight.V != 8 {
+		t.Fatalf("a bad value replaced the default: %d", e.NativeMaxInflight.V)
+	}
+	if _, ok := e.NativeProviderMaxInflight.V["anthropic"]; ok {
+		t.Fatal("a bad override was kept")
+	}
+}
+
+func TestAnOverrideForNoSuchAccountIsWarnedOf(t *testing.T) {
+	e := loadNative(t, "[native.provider_max_inflight]\nanthropc = 5\n")
+	if !hasIssue(e, "native.provider_max_inflight.anthropc", "neither") {
+		t.Fatalf("issues: %v", e.Check())
+	}
+	if e.HasErrors() {
+		t.Fatal("a warning stopped the config")
+	}
+}
+
+func TestAnUnknownNativeKeyIsStillCaught(t *testing.T) {
+	e := loadNative(t, "[native]\nmax_inflite = 3\n")
+	if !hasIssue(e, "native.max_inflite", "") {
+		t.Fatalf("issues: %v", e.Check())
+	}
+}

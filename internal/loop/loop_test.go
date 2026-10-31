@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -116,6 +117,9 @@ type bench struct {
 	onDelta   func(event.Delta)
 	wrapLog   func(Log) Log
 	gate      bool // its sessions have a gate, as the daemon's do
+	account   *capacity.Account
+	limit     int  // the account's
+	parent    bool // its session has a parent
 }
 
 func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
@@ -133,7 +137,9 @@ func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
 		family:    provider.FamilyAnthropic,
 		model:     testModel,
 		limits:    Limits{Backoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, Grace: 2 * time.Second, IdleTimeout: time.Hour},
+		limit:     capacity.DefaultMaxInflight,
 	}
+	b.account = capacity.New(capacity.Options{Spread: time.Millisecond}).Account("test", b.limit)
 	b.store = sessionlog.NewStore(b.root)
 	srv := httptest.NewServer(b.backend)
 	t.Cleanup(srv.Close)
@@ -150,13 +156,17 @@ func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
 }
 
 func (b *bench) meta() event.SessionMeta {
-	return event.SessionMeta{
+	m := event.SessionMeta{
 		ID:          sessionID,
 		Kind:        "native",
 		Model:       b.model,
 		Folders:     []event.Folder{{Path: b.workspace, Access: event.AccessRW}},
 		CreatedAtMs: 1,
 	}
+	if b.parent {
+		m.Parent = &event.ParentRef{Session: "ses_parent"}
+	}
+	return m
 }
 
 func (b *bench) provider() provider.Provider {
@@ -195,6 +205,7 @@ func (b *bench) session() *Session {
 		Log:      log,
 		Lease:    b.lease,
 		Provider: b.provider(),
+		Capacity: b.account,
 		Requests: requests,
 		Sandbox:  tools.Unconfined{},
 		Gate:     gate,

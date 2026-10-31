@@ -39,7 +39,12 @@ var knownNativePaths = map[string]bool{
 	"model":                  true,
 	"backend":                true,
 	"allow_real_credentials": true,
+	"max_inflight":           true,
 }
+
+// knownNativeWildcards are the [native] keys whose leaves are names, which
+// checkNative validates once backends are known.
+var knownNativeWildcards = []string{"provider_max_inflight"}
 
 // knownAgentWildcards are the agent-shaped keys whose leaves are not
 // schema: a [[route]] element's keys are validated separately against

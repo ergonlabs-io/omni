@@ -13,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -74,6 +76,13 @@ func nativeDaemon(t *testing.T, script ...replaybackend.Exchange) (*api.Client, 
 
 func nativeDaemonWith(t *testing.T, confine func(api.NativeSession) (Confinement, error), script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
 	t.Helper()
+	return nativeDaemonOn(t, confine, capacity.New(capacity.Options{}), nil, script...)
+}
+
+// nativeDaemonOn also says which limiter the daemon uses and what stands in front of
+// the model, if anything.
+func nativeDaemonOn(t *testing.T, confine func(api.NativeSession) (Confinement, error), limiter *capacity.Limiter, front func(http.Handler) http.Handler, script ...replaybackend.Exchange) (*api.Client, sessionlog.Store, *replaybackend.Backend) {
+	t.Helper()
 	home, err := os.MkdirTemp("", "omni-native")
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +90,11 @@ func nativeDaemonWith(t *testing.T, confine func(api.NativeSession) (Confinement
 	t.Cleanup(func() { os.RemoveAll(home) })
 
 	backend := replaybackend.Script(script...)
-	upstream := httptest.NewServer(backend)
+	var handler http.Handler = backend
+	if front != nil {
+		handler = front(handler)
+	}
+	upstream := httptest.NewServer(handler)
 	t.Cleanup(upstream.Close)
 
 	root := filepath.Join(home, "sessions")
@@ -97,8 +110,9 @@ func nativeDaemonWith(t *testing.T, confine func(api.NativeSession) (Confinement
 				p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
 				return p, false, err
 			},
-			Confine: confine,
-			Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
+			Capacity: limiter,
+			Confine:  confine,
+			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),
@@ -410,5 +424,49 @@ func TestNativeSessionUnderTheRealSandbox(t *testing.T) {
 	}
 	if _, err := os.Stat("/tmp/omni-native-test-outside"); err == nil {
 		t.Fatal("a command wrote outside the session's folders")
+	}
+}
+
+// A client going away doesn't end a run, so its request finishes and the slot goes
+// back with it. A queued session reads as waiting_for_capacity meanwhile.
+func TestAClientLeavingLeavesNoSlotHeld(t *testing.T) {
+	limiter := capacity.New(capacity.Options{})
+	account := limiter.Account(provider.FamilyAnthropic, 1)
+	gate := make(chan struct{})
+	open := sync.OnceFunc(func() { close(gate) })
+	front := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-gate
+			next.ServeHTTP(w, r)
+		})
+	}
+	confine := func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }
+	c, _, backend := nativeDaemonOn(t, confine, limiter, front, anthropicReply("one", ""), anthropicReply("two", ""))
+	t.Cleanup(open) // a failure mustn't leave the server waiting at the gate
+
+	start := func(name string) event.SessionID {
+		return nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{
+			ClientMsgID: name,
+			Path:        folder(t),
+			Model:       "claude-test",
+			Input:       &api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
+		}).Session.ID
+	}
+	start("first")
+	for account.Running() != 1 {
+		time.Sleep(time.Millisecond)
+	}
+	second := start("second")
+	waitForState(t, c, second, func(s api.Session) bool { return s.State == api.StateWaiting })
+
+	c.Close()
+	open()
+
+	deadline := time.Now().Add(nativeTimeout)
+	for len(backend.Requests()) < 2 || account.Running() != 0 || account.Waiting() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d request(s), %d running, %d waiting", len(backend.Requests()), account.Running(), account.Waiting())
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

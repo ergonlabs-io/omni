@@ -103,7 +103,7 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 			leaves := map[string]interface{}{}
 			flattenLeaves("", sub, leaves)
 			for _, p := range sortedLeaves(leaves) {
-				if !knownPath(p, knownNativePaths, nil) {
+				if !knownPath(p, knownNativePaths, knownNativeWildcards) {
 					full := "native." + p
 					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownNativePaths))
 				}

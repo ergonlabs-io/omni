@@ -63,6 +63,8 @@ Global only. A repo can't set these. See
 | `native.model` | string | none | The model of a session that names none, and whose project doesn't |
 | `native.backend` | string | none | A `[backends]` name for native sessions to call. It must be at a loopback address, with no `api_key_env`, unless `native.allow_real_credentials` is on |
 | `native.allow_real_credentials` | bool | `false` | Lets native sessions use real provider credentials, and logs each run that does. Without it they're refused, because the sandbox hasn't had an independent review. See [Native sessions](../../configuration/configuration-file/#native-sessions) |
+| `native.max_inflight` | integer | `8` | How many model requests one provider account takes at once, across every native session. See [Model capacity](../../configuration/configuration-file/#model-capacity) |
+| `native.provider_max_inflight.<name>` | integer | none | The same for one account, named `anthropic`, `openai` or a `[backends]` name |
 
 ## `[backends.<name>]`
 

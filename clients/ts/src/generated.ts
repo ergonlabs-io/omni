@@ -413,6 +413,7 @@ model: string
 prefixHash?: (string | null)
 prefixParts?: (PrefixPart[] | null)
 projectionVersion?: (number | null)
+queueMs?: (number | null)
 responseRef?: (string | null)
 status?: (number | null)
 threadId: string

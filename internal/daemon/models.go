@@ -53,6 +53,26 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 	return p, hold != nil, err
 }
 
+// Account names the provider account a family's requests count against, and gives
+// its limit. A backend is an account of its own, and otherwise the family is: there is
+// one key per family. It reads config every time, so a new limit applies from a
+// session's next run. A config that can't be read has no limit to give, and Provider
+// is what reports that.
+func (m Models) Account(family string) (string, int) {
+	eff, err := config.LoadFrom(m.Home, nativeAgent)
+	if err != nil {
+		return family, 0
+	}
+	name := family
+	if eff.NativeBackend.V != "" {
+		name = eff.NativeBackend.V
+	}
+	if n, ok := eff.NativeProviderMaxInflight.V[name]; ok {
+		return name, n
+	}
+	return name, eff.NativeMaxInflight.V
+}
+
 // holdFix is how to run a native session while the hold is on.
 const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
 	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env"

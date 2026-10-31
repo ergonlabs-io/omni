@@ -488,3 +488,75 @@ func TestFoldAndLoopAgreeOnWhatIsWaiting(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitingForCapacityIsAFoldOfTheLog(t *testing.T) {
+	notice := func(code string) event.Entry { return event.Entry{Item: event.Item{Body: event.Notice{Code: code}}} }
+	started, waiting := notice(loop.NoticeTurnStarted), notice(loop.NoticeWaiting)
+	sent := event.Entry{Item: event.Item{Body: event.ModelCall{}}}
+	meta := event.SessionMeta{Kind: nativeKind}
+	for name, c := range map[string]struct {
+		entries []event.Entry
+		live    bool
+		want    string
+	}{
+		"queued":             {[]event.Entry{started, waiting}, true, StateWaiting},
+		"sent":               {[]event.Entry{started, waiting, sent}, true, StateRunning},
+		"gave up":            {[]event.Entry{started, waiting, notice(loop.NoticeTurnInterrupted)}, true, StateIdle},
+		"queued, not driven": {[]event.Entry{started, waiting}, false, StateIdle},
+		"next turn":          {[]event.Entry{started, waiting, notice(loop.NoticeTurnFailed), started}, true, StateRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := foldOf(nil)
+			for _, e := range c.entries {
+				// A reader skips what wants turns down, and has to land in the same place.
+				if f.wants(e.Item.Kind()) {
+					f.apply(e)
+				}
+			}
+			if got := f.session(meta, c.live).State; got != c.want {
+				t.Fatalf("state %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestTreeOfASession(t *testing.T) {
+	h := newHarness(t)
+	srv := New(Config{Sessions: h.store})
+	create := func(id, parent event.SessionID) event.SessionMeta {
+		meta := event.SessionMeta{ID: id, Kind: nativeKind, CreatedAtMs: 1}
+		if parent != "" {
+			meta.Parent = &event.ParentRef{Session: parent}
+		}
+		log, lease, err := h.store.Create(context.Background(), meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log.Close()
+		lease.Release()
+		return meta
+	}
+	create("ses_top", "")
+	create("ses_mid", "ses_top")
+	leaf := create("ses_leaf", "ses_mid")
+	create("ses_loop_a", "ses_loop_b")
+	looped := create("ses_loop_b", "ses_loop_a")
+	lost := create("ses_lost", "ses_gone")
+
+	for _, c := range []struct {
+		meta event.SessionMeta
+		want event.SessionID
+	}{
+		{event.SessionMeta{ID: "ses_top"}, "ses_top"},
+		{leaf, "ses_top"},
+		{lost, "ses_lost"},
+	} {
+		if got := srv.treeOf(context.Background(), c.meta); got != c.want {
+			t.Errorf("%s: tree %s, want %s", c.meta.ID, got, c.want)
+		}
+	}
+	// It only has to end. Either session is as good a top as the other.
+	if got := srv.treeOf(context.Background(), looped); got == "" {
+		t.Error("no tree for a loop")
+	}
+}

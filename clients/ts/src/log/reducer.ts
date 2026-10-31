@@ -41,7 +41,7 @@ export function initial(session: Pick<Session, 'state'>, windowStart = 0): LogSt
     index: new Map(),
     provisional: [],
     deadDeltas: new Set(),
-    turnOpen: session.state === 'running' || session.state === 'requires_action',
+    turnOpen: ['running', 'waiting_for_capacity', 'requires_action'].includes(session.state),
     turn: 0,
     decisions: new Map(),
   }

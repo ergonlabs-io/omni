@@ -107,6 +107,29 @@ backend = "local"            # one of your [backends], on this machine
 A session's model is the one it was created with, then its project's default, then
 `native.model`, then the `model` of the backend `native.backend` names.
 
+### Model capacity
+
+Separate sessions can share one key, so omni limits how many model requests each
+provider account takes at once, across every native session on the machine:
+
+```toml
+[native]
+max_inflight = 8      # any account, and the default
+
+[native.provider_max_inflight]
+anthropic = 4         # one account: anthropic, openai, or a [backends] name
+```
+
+A request holds a slot only while it runs, so a session waiting on a tool or a person
+holds none. When an account is full, the session a person is waiting on goes first,
+then sessions working by themselves, then subagents, with slots shared fairly across
+session trees. A queued session shows as `waiting_for_capacity`, and can still be
+interrupted.
+
+A 429 pauses that account for every session, for as long as `Retry-After` says, and
+the requests waiting afterwards go a few at a time. A new limit applies from a
+session's next run.
+
 ### Native sessions don't use real provider credentials
 
 The sandbox native sessions run in hasn't had an independent review yet, so until it

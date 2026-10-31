@@ -325,6 +325,7 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 		event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "t"},
 		pendingApproval("apr_3"),
 		event.Notice{Level: "warn", Code: loop.NoticeStopped, Text: "t"},
+		event.Notice{Level: "info", Code: loop.NoticeWaiting, Text: "t"},
 	)
 	entries, err := h.store.Peek(context.Background(), "ses_a", 0)
 	if err != nil {

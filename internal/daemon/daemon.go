@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -140,12 +141,15 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Sessions:    sessionlog.NewStoreWarningTo(root, logger.Printf),
 		SummaryFile: filepath.Join(p.Dir, summaryFile),
 		Projects:    projects,
-		Native:      &Native{Root: root, Provider: models.Provider, DefaultModel: models.Default},
-		Writers:     p.Writers,
-		Roster:      filepath.Join(home, "roster"),
-		Version:     Version,
-		Device:      deviceName(),
-		Logger:      logger,
+		Native: &Native{
+			Root: root, Provider: models.Provider, DefaultModel: models.Default,
+			Capacity: capacity.New(capacity.Options{}), Account: models.Account,
+		},
+		Writers: p.Writers,
+		Roster:  filepath.Join(home, "roster"),
+		Version: Version,
+		Device:  deviceName(),
+		Logger:  logger,
 	})
 	defer srv.Close()
 

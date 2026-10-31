@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -46,6 +47,7 @@ const (
 
 	NoticeRetry           = "model_retry"
 	NoticeOutcomeUnknown  = "tool_outcome_unknown"
+	NoticeWaiting         = "waiting_for_capacity"     // a request is queued; its model_call ends the wait
 	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
@@ -125,6 +127,12 @@ type Config struct {
 	Log      Log
 	Lease    sessionlog.Lease
 	Provider provider.Provider
+	// Capacity is the provider account the session's requests count against, and is
+	// required: without it there is nothing to send them through.
+	Capacity *capacity.Account
+	// Tree is the top of the session's tree, which capacity shares out by. Empty
+	// means the session is its own.
+	Tree     event.SessionID
 	Requests RequestStore
 	// OutputDir keeps the full output of commands too long for their result. It
 	// has to be somewhere the sandbox lets read reach.
@@ -154,6 +162,7 @@ type Session struct {
 	ledger    *edit.Ledger
 	procs     *tools.Processes
 	callNames map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
+	priority  capacity.Priority                     // the running turn's
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping
@@ -181,6 +190,12 @@ func New(cfg Config) (*Session, error) {
 	}
 	if cfg.Sandbox == nil {
 		return nil, fmt.Errorf("loop: session %s has no sandbox", cfg.Meta.ID)
+	}
+	if cfg.Capacity == nil {
+		return nil, fmt.Errorf("loop: session %s has no model capacity", cfg.Meta.ID)
+	}
+	if cfg.Tree == "" {
+		cfg.Tree = cfg.Meta.ID
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

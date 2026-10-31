@@ -318,6 +318,8 @@ type ModelCall struct {
 	// ledger's: "dropped_frames" means response bytes were lost, and
 	// "body_not_durable" that BodyRef may not have survived a power loss.
 	Flags []string `json:"flags,omitempty"`
+	// QueueMs is how long the request waited for model capacity before it was sent.
+	QueueMs int64 `json:"queueMs,omitempty"`
 
 	// PrefixParts and ProjectionVersion say what PrefixHash was made from, so a
 	// later request whose hash differs can name what changed. Only a native

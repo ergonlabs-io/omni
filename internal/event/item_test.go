@@ -60,6 +60,7 @@ func allBodies() []Body {
 			},
 			PrefixParts:       []PrefixPart{{Name: "system", Hash: "sha256:ab"}},
 			ProjectionVersion: 1,
+			QueueMs:           5,
 		},
 		Usage{
 			Scope: "turn",

@@ -163,6 +163,12 @@ type Effective struct {
 	// credentials, which they are otherwise refused. It is read from omni.conf
 	// and nowhere else: no repo, environment variable or client can set it.
 	NativeRealCredentials Value[bool]
+	// NativeMaxInflight limits a provider account's model requests at once, across
+	// every native session. NativeProviderMaxInflight overrides it for one account,
+	// named by family or backend. Global config only: a repo has no say in how an
+	// account is shared.
+	NativeMaxInflight         Value[int]
+	NativeProviderMaxInflight Value[map[string]int]
 
 	// Issues accumulates the problems found while *merging* layers: unknown
 	// keys, bad enums, unparsable durations. Each is discovered once, when

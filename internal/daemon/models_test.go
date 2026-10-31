@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -28,6 +29,28 @@ base_url = "http://127.0.0.1:1"
 api_style = "openai"
 model = "from-backend"
 `
+
+func TestAccount(t *testing.T) {
+	for name, c := range map[string]struct {
+		conf string
+		name string
+		max  int
+	}{
+		"nothing set":     {"", provider.FamilyAnthropic, capacity.DefaultMaxInflight},
+		"a default":       {"[native]\nmax_inflight = 3\n", provider.FamilyAnthropic, 3},
+		"an override":     {"[native]\nmax_inflight = 3\n[native.provider_max_inflight]\nanthropic = 5\n", provider.FamilyAnthropic, 5},
+		"another's":       {"[native]\nmax_inflight = 3\n[native.provider_max_inflight]\nopenai = 5\n", provider.FamilyAnthropic, 3},
+		"a backend":       {"[native]\nbackend = \"local\"\nmax_inflight = 3\n" + localBackend, "local", 3},
+		"a backend's own": {"[native]\nbackend = \"local\"\n[native.provider_max_inflight]\nlocal = 2\n" + localBackend, "local", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, limit := modelsIn(t, c.conf).Account(provider.FamilyAnthropic)
+			if got != c.name || limit != c.max {
+				t.Fatalf("got %s at %d, want %s at %d", got, limit, c.name, c.max)
+			}
+		})
+	}
+}
 
 func TestDefaultModel(t *testing.T) {
 	for name, c := range map[string]struct{ conf, want string }{

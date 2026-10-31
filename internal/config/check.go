@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/profile"
@@ -55,6 +57,7 @@ func runChecks(e *Effective) {
 // checkNative rejects a native.backend nothing declares, which would otherwise only
 // come to light in the log of a session that can't run.
 func checkNative(e *Effective) {
+	checkInflightNames(e)
 	name := e.NativeBackend.V
 	if name == "" {
 		return
@@ -68,6 +71,22 @@ func checkNative(e *Effective) {
 		Source:  e.NativeBackend.Source,
 		Level:   LevelError,
 	})
+}
+
+// checkInflightNames warns of a limit for an account nothing is called, which would
+// otherwise just never apply.
+func checkInflightNames(e *Effective) {
+	for _, name := range slices.Sorted(maps.Keys(e.NativeProviderMaxInflight.V)) {
+		if _, ok := e.Backends.V[name]; ok || validAPIStyle(name) {
+			continue
+		}
+		e.checkIssues = append(e.checkIssues, Issue{
+			Path:    "native.provider_max_inflight." + name,
+			Message: fmt.Sprintf("%q is neither a provider (\"anthropic\" or \"openai\") nor a [backends] name%s", name, didYouMeanBackend(name, e.Backends.V)),
+			Source:  e.NativeProviderMaxInflight.Source,
+			Level:   LevelWarning,
+		})
+	}
 }
 
 // checkUpstream holds upstream to the rules of a backend's base_url. It

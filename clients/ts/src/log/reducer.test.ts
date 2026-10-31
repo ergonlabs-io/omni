@@ -246,3 +246,9 @@ describe('what a person reads', () => {
     expect(ids(s, 'verbose')).toEqual(['c'])
   })
 })
+
+describe('initial', () => {
+  it('treats a session queued for capacity as inside a turn', () => {
+    expect(initial({ ...idle, state: 'waiting_for_capacity' }).turnOpen).toBe(true)
+  })
+})

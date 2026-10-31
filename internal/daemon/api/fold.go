@@ -53,6 +53,7 @@ type fold struct {
 	tainted  bool
 	ended    bool
 	running  bool // the log is inside a turn, which needs a process to mean anything
+	waiting  bool // a request is queued for capacity, until its model_call
 	pending  []event.ApprovalRequest
 	decided  map[event.ApprovalID]event.ApprovalDecision
 	inTurn   map[event.ApprovalID]bool // pending requests a turn raised
@@ -90,6 +91,8 @@ func (f *fold) wants(k event.Kind) bool {
 		return true
 	case event.KindUserMessage:
 		return f.prompt == ""
+	case event.KindModelCall:
+		return f.waiting
 	}
 	return false
 }
@@ -139,8 +142,12 @@ func (f *fold) apply(e event.Entry) {
 		if b.Context != nil && b.Context.Used != nil {
 			f.context = b.Context.Used
 		}
+	case event.ModelCall:
+		f.waiting = false
 	case event.Notice:
 		switch b.Code {
+		case loop.NoticeWaiting:
+			f.waiting = true
 		case noticeCancelled:
 			f.ended = true
 		case noticeResumed:
@@ -151,18 +158,18 @@ func (f *fold) apply(e event.Entry) {
 			// The children in that history are the source's.
 			f.ended = false
 			f.pending = nil
-			f.turnOpen = false
+			f.turnOpen, f.waiting = false, false
 			f.children = nil
 			f.forkedAt = e.Seq
 		case loop.NoticeStopped:
 			f.cutShort = true
 		case loop.NoticeTurnStarted:
 			f.endTurn(event.ReasonSessionStopped) // the last one didn't say how it ended
-			f.running, f.turnOpen, f.cutShort = true, true, false
+			f.running, f.turnOpen, f.cutShort, f.waiting = true, true, false, false
 		case loop.NoticeTurnCompleted, loop.NoticeTurnInterrupted, loop.NoticeTurnFailed:
 			f.endTurn(event.ApprovalReason(b.Code))
 			f.lastTurn = &LastTurn{Outcome: f.outcome(b), AtMs: e.EmittedAtMs}
-			f.running, f.turnOpen = false, false
+			f.running, f.turnOpen, f.waiting = false, false, false
 		}
 	}
 }
@@ -215,7 +222,7 @@ func (f *fold) endTurn(why event.ApprovalReason) {
 func (f *fold) abandon() {
 	if f.running {
 		f.endTurn(event.ReasonSessionStopped)
-		f.running = false
+		f.running, f.waiting = false, false
 	}
 }
 
@@ -225,6 +232,7 @@ type foldFile struct {
 	Tainted    bool                                        `json:"tainted,omitempty"`
 	Ended      bool                                        `json:"ended,omitempty"`
 	Running    bool                                        `json:"running,omitempty"`
+	Waiting    bool                                        `json:"waiting,omitempty"`
 	Pending    []event.ApprovalRequest                     `json:"pending,omitempty"`
 	Decided    map[event.ApprovalID]event.ApprovalDecision `json:"decided,omitempty"`
 	InTurn     map[event.ApprovalID]bool                   `json:"inTurn,omitempty"`
@@ -252,7 +260,7 @@ func (f *fold) file() foldFile {
 		children[i] = childFile{c.id, c.seq}
 	}
 	return foldFile{
-		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running,
+		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Context: f.context,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
@@ -262,7 +270,7 @@ func (f *fold) file() foldFile {
 
 func (s foldFile) fold() *fold {
 	f := &fold{
-		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running,
+		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, context: s.Context,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
@@ -301,6 +309,8 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		state = StateEnded
 	case len(f.pending) > 0:
 		state = StateRequiresAction
+	case f.running && live && f.waiting:
+		state = StateWaiting
 	case f.running && live:
 		state = StateRunning
 	case meta.Kind != nativeKind && !live:
