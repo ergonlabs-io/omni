@@ -1,0 +1,301 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+)
+
+const statusHelp = `omni status — say whether a session would run, and what omni keeps
+
+USAGE
+    omni status [--json]
+
+FLAGS
+    --json    the daemon's daemon.status and daemon.settings, as one object
+
+Not being ready isn't a failure of this command, which exits 0 once it has an
+answer. The answer comes from the daemon, which is started if it isn't running.
+`
+
+const agentsHelp = `omni agents — show Claude Code and Codex, and link them to omni
+
+USAGE
+    omni agents [--json]
+    omni agents link <agent>
+    omni agents unlink <agent>
+
+Each agent reports for itself whether it's installed and signed in. omni never
+signs in for you: run the command shown in your own terminal, and check again.
+
+Linking says you want the agent used in omni. It runs on your account, under the
+agent's own permission rules and not omni's sandbox. Linking starts nothing.
+
+FLAGS
+    --json    the daemon's answer, on one line
+`
+
+const modelsHelp = `omni models — list models, and set the default
+
+USAGE
+    omni models [--json]
+    omni models set <model> [--backend <name>]
+
+A session that names no model gets the default. Running sessions keep theirs.
+<name> is a backend declared in omni.conf. What omni.conf sets wins, so a default
+set there has to be changed there.
+
+FLAGS
+    --backend <name>  what the model runs on
+    --json            the daemon's answer, on one line
+`
+
+// setupCall connects, makes one call and hangs up.
+func setupCall(method string, params, out any) error {
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	return d.call(ctx, method, params, out)
+}
+
+// setupArgs splits a command's arguments, and handles what they all share. done is
+// true if there's nothing left to do, and code is then what to exit with.
+func setupArgs(verb, help string, args []string) (words []string, asJSON, done bool, code int) {
+	for _, arg := range args {
+		switch {
+		case arg == "--json":
+			asJSON = true
+		case arg == "--help" || arg == "-h":
+			fmt.Fprint(os.Stdout, help)
+			return nil, false, true, exitOK
+		case strings.HasPrefix(arg, "-"):
+			errorf("unknown %s argument %q\n", verb, arg)
+			fmt.Fprint(os.Stderr, help)
+			return nil, false, true, exitUsage
+		default:
+			words = append(words, arg)
+		}
+	}
+	return words, asJSON, false, exitOK
+}
+
+func usageError(help, format string, args ...any) int {
+	errorf(format+"\n", args...)
+	fmt.Fprint(os.Stderr, help)
+	return exitUsage
+}
+
+func printJSON(v any) int {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return report(err)
+	}
+	fmt.Fprintf(os.Stdout, "%s\n", data)
+	return exitOK
+}
+
+func runStatus(inv *Invocation) int {
+	words, asJSON, done, code := setupArgs("status", statusHelp, inv.SubcommandArgs)
+	if done {
+		return code
+	}
+	if len(words) > 0 {
+		return usageError(statusHelp, "unknown status argument %q", words[0])
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	var status api.StatusResult
+	if err := d.call(ctx, "daemon.status", api.Empty{}, &status); err != nil {
+		return report(err)
+	}
+	var settings api.SettingsResult
+	if err := d.call(ctx, "daemon.settings", api.Empty{}, &settings); err != nil {
+		return report(err)
+	}
+	if asJSON {
+		return printJSON(struct {
+			Status   api.StatusResult   `json:"status"`
+			Settings api.SettingsResult `json:"settings"`
+		}{status, settings})
+	}
+	printStatus(status, settings)
+	return exitOK
+}
+
+func printStatus(st api.StatusResult, set api.SettingsResult) {
+	if st.Ready {
+		fmt.Fprintln(os.Stdout, "ready: a session would run")
+	} else {
+		fmt.Fprintln(os.Stdout, "not ready")
+	}
+	fmt.Fprintf(os.Stdout, "\nmodel     %s\n", cell(st.Model.Default))
+	if st.Model.Problem != "" {
+		fmt.Fprintf(os.Stdout, "          %s\n", cell(st.Model.Problem))
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "\nPROVIDER\tKIND\tSTATE\tACTIVE")
+	for _, p := range st.Providers {
+		active := ""
+		if p.Active {
+			active = "yes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", cell(p.Name), cell(p.Kind), cell(p.State), active)
+	}
+	w.Flush()
+	fmt.Fprintf(os.Stdout, "\nsandbox   %s (%s)\n", cell(set.Sandbox.State), cell(set.Sandbox.Kind))
+	if set.Sandbox.Detail != "" {
+		fmt.Fprintf(os.Stdout, "          %s\n", cell(set.Sandbox.Detail))
+	}
+	for _, rule := range set.Sandbox.Rules {
+		fmt.Fprintf(os.Stdout, "          %s\n", rule)
+	}
+	size := fmt.Sprintf("%d bytes", set.Data.Bytes)
+	if set.Data.Partial {
+		size = "at least " + size
+	}
+	fmt.Fprintf(os.Stdout, "\ndata      %s: %d sessions, %s\n", set.Data.Home, set.Data.Sessions, size)
+	fmt.Fprintf(os.Stdout, "recording %s\n", onOff(set.Data.Recording))
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+func runAgents(inv *Invocation) int {
+	words, asJSON, done, code := setupArgs("agents", agentsHelp, inv.SubcommandArgs)
+	if done {
+		return code
+	}
+	switch {
+	case len(words) == 0:
+	case words[0] != "link" && words[0] != "unlink":
+		return usageError(agentsHelp, "unknown agents command %q", words[0])
+	case len(words) != 2:
+		return usageError(agentsHelp, "agents %s takes one agent", words[0])
+	default:
+		var got api.AgentStatus
+		linked := words[0] == "link"
+		err := setupCall("agent.link", api.AgentLinkParams{Agent: words[1], Linked: linked}, &got)
+		if err != nil {
+			return report(err)
+		}
+		if asJSON {
+			return printJSON(got)
+		}
+		if linked {
+			fmt.Fprintf(os.Stdout, "%s is linked. It runs on your account, under its own permission rules, not omni's sandbox.\n", cell(got.Label))
+		} else {
+			fmt.Fprintf(os.Stdout, "%s is no longer linked.\n", cell(got.Label))
+		}
+		return exitOK
+	}
+
+	var got api.AgentStatusResult
+	if err := setupCall("agent.status", api.Empty{}, &got); err != nil {
+		return report(err)
+	}
+	if asJSON {
+		return printJSON(got)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "AGENT\tSTATE\tVERSION\tHOW\tLINKED\tTO SIGN IN")
+	for _, a := range got.Agents {
+		login := "-"
+		if a.State != api.AgentSignedIn && a.State != api.AgentNotInstalled {
+			login = a.Login
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\n", cell(a.Name), cell(a.State), cell(a.Version), cell(a.Method), a.Linked, cell(login))
+	}
+	w.Flush()
+	return exitOK
+}
+
+func runModels(inv *Invocation) int {
+	var args []string
+	backend := ""
+	raw := inv.SubcommandArgs
+	for i := 0; i < len(raw); i++ {
+		switch {
+		case raw[i] == "--backend" && i+1 < len(raw):
+			i++
+			backend = raw[i]
+		case raw[i] == "--backend":
+			return usageError(modelsHelp, "--backend takes a name")
+		case strings.HasPrefix(raw[i], "--backend="):
+			backend = strings.TrimPrefix(raw[i], "--backend=")
+		default:
+			args = append(args, raw[i])
+		}
+	}
+	words, asJSON, done, code := setupArgs("models", modelsHelp, args)
+	if done {
+		return code
+	}
+	switch {
+	case len(words) == 0:
+		if backend != "" {
+			return usageError(modelsHelp, "--backend goes with models set")
+		}
+		return listModels(asJSON)
+	case words[0] != "set":
+		return usageError(modelsHelp, "unknown models command %q", words[0])
+	case len(words) != 2:
+		return usageError(modelsHelp, "models set takes one model")
+	}
+	var status api.StatusResult
+	if err := setupCall("daemon.setModel", api.SetModelParams{Model: words[1], Backend: backend}, &status); err != nil {
+		return report(err)
+	}
+	if asJSON {
+		return printJSON(status)
+	}
+	fmt.Fprintf(os.Stdout, "new sessions use %s\n", cell(status.Model.Default))
+	if status.Model.Problem != "" {
+		fmt.Fprintf(os.Stderr, "omni: it can't run yet: %s\n", cell(status.Model.Problem))
+	}
+	return exitOK
+}
+
+func listModels(asJSON bool) int {
+	var got api.ModelListResult
+	if err := setupCall("model.list", api.Empty{}, &got); err != nil {
+		return report(err)
+	}
+	if asJSON {
+		return printJSON(got)
+	}
+	if len(got.Models) == 0 {
+		fmt.Fprintln(os.Stderr, "no models: declare a backend, or set native.model, in omni.conf")
+		return exitOK
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "MODEL\tBACKEND\tPROVIDER\tSTATE\tDEFAULT")
+	for _, m := range got.Models {
+		def := ""
+		if m.Default {
+			def = "yes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", cell(m.Model), cell(m.Backend), cell(m.Provider), cell(m.State), def)
+	}
+	w.Flush()
+	if got.Locked {
+		fmt.Fprintln(os.Stderr, "omni.conf sets the default, so change it there")
+	}
+	return exitOK
+}

@@ -13,6 +13,9 @@ func init() {
 		Aliases:    []string{"claude-code", "cc"},
 		Binary:     "claude",
 		Desc:       "Claude Code",
+		Login:      "claude auth login",
+		Status:     parseClaudeStatus,
+		StatusArgs: []string{"auth", "status", "--json"},
 		BaseURLEnv: "ANTHROPIC_BASE_URL",
 		Upstream:   "https://api.anthropic.com",
 		APIStyle:   StyleAnthropic,
@@ -21,9 +24,12 @@ func init() {
 	})
 
 	register(&Profile{
-		Name:   "codex",
-		Binary: "codex",
-		Desc:   "Codex",
+		Name:       "codex",
+		Binary:     "codex",
+		Desc:       "Codex",
+		Login:      "codex login",
+		Status:     parseCodexStatus,
+		StatusArgs: []string{"login", "status"},
 		// OPENAI_BASE_URL is observed, not assumed — and it is not enough.
 		// Codex reads it, but under ChatGPT auth it redirects only the
 		// ancillary endpoints (plugins, analytics, MCP, settings). The model

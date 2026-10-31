@@ -444,6 +444,89 @@ func TestGrantsAreChecked(t *testing.T) {
 	refused(t, phone, "project.create", CreateProjectParams{ClientMsgID: "x", Name: "p", Folders: []event.Folder{}}, CodeNotPermitted)
 }
 
+// A paired phone can see models and sessions. This machine's setup is its owner's.
+func TestSetupNeedsTheConfigureGrant(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grantsFor = func(ClientInfo) []string {
+		return []string{grantObserve, grantPrompt, grantManage, grantApproval, grantTask}
+	}
+	phone := h.client("phone")
+	refused(t, phone, "agent.status", Empty{}, CodeNotPermitted)
+	refused(t, phone, "agent.link", AgentLinkParams{Agent: "claude", Linked: true}, CodeNotPermitted)
+	refused(t, phone, "daemon.setModel", SetModelParams{Model: "m"}, CodeNotPermitted)
+	refused(t, phone, "daemon.settings", Empty{}, CodeNotPermitted)
+}
+
+type fakeSettings struct {
+	err error
+}
+
+func (f fakeSettings) Settings() SettingsResult {
+	return SettingsResult{Data: DataSettings{Home: "/h"}}
+}
+func (f fakeSettings) SetModel(SetModelParams) (StatusResult, error) {
+	return StatusResult{Ready: true}, f.err
+}
+func (f fakeSettings) Models() ModelListResult { return ModelListResult{Default: "m"} }
+func (f fakeSettings) Agents() AgentStatusResult {
+	return AgentStatusResult{Agents: []AgentStatus{{Name: "claude"}}}
+}
+func (f fakeSettings) LinkAgent(p AgentLinkParams) (AgentStatus, error) {
+	return AgentStatus{Name: p.Agent, Linked: p.Linked}, f.err
+}
+
+func TestSetupMethodsReachTheDaemon(t *testing.T) {
+	h := newHarness(t)
+	h.srv.cfg.Settings = fakeSettings{}
+	c := h.client("owner")
+	if got := rpc[SettingsResult](t, c, "daemon.settings", Empty{}); got.Data.Home != "/h" {
+		t.Fatalf("%+v", got)
+	}
+	if got := rpc[ModelListResult](t, c, "model.list", Empty{}); got.Default != "m" {
+		t.Fatalf("%+v", got)
+	}
+	if got := rpc[AgentStatusResult](t, c, "agent.status", Empty{}); len(got.Agents) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if got := rpc[AgentStatus](t, c, "agent.link", AgentLinkParams{Agent: "codex", Linked: true}); !got.Linked {
+		t.Fatalf("%+v", got)
+	}
+	if got := rpc[StatusResult](t, c, "daemon.setModel", SetModelParams{Model: "m"}); !got.Ready {
+		t.Fatalf("%+v", got)
+	}
+	refused(t, c, "agent.link", struct {
+		Agent string `json:"agent"`
+	}{"claude"}, CodeInvalidParams)
+}
+
+func TestSetupErrorsHaveCodes(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	for err, code := range map[error]string{
+		ErrBadSetting:    CodeInvalidParams,
+		ErrSettingLocked: CodeSettingLocked,
+		ErrAgentNotReady: CodeAgentNotReady,
+	} {
+		h.srv.cfg.Settings = fakeSettings{err: fmt.Errorf("%w: a reason", err)}
+		got := refused(t, c, "daemon.setModel", SetModelParams{Model: "m"}, code)
+		if !strings.Contains(got.Message, "a reason") {
+			t.Fatalf("%q", got.Message)
+		}
+		refused(t, c, "agent.link", AgentLinkParams{Agent: "a"}, code)
+	}
+}
+
+func TestSetupWithoutSettingsFails(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	for method, params := range map[string]any{
+		"daemon.settings": Empty{}, "model.list": Empty{}, "agent.status": Empty{},
+		"agent.link": AgentLinkParams{Agent: "a"}, "daemon.setModel": SetModelParams{Model: "m"},
+	} {
+		refused(t, c, method, params, CodeInternal)
+	}
+}
+
 func TestEveryMethodHasAGrantOrIsTheHandshake(t *testing.T) {
 	for name, m := range methodTable {
 		if (m.grant == "") != m.beforeHello {

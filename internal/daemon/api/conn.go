@@ -395,5 +395,8 @@ var errorCodes = []errorCode{
 	{project.ErrFolderTaken, rpcServerError, CodeFolderTaken, detail},
 	{project.ErrTooBroad, rpcServerError, CodeTooBroad, detail},
 	{project.ErrInvalid, rpcInvalidParams, CodeInvalidParams, detail},
+	{ErrBadSetting, rpcInvalidParams, CodeInvalidParams, detail},
+	{ErrSettingLocked, rpcServerError, CodeSettingLocked, detail},
+	{ErrAgentNotReady, rpcServerError, CodeAgentNotReady, detail},
 	{os.ErrNotExist, rpcInvalidParams, CodeInvalidParams, fixed("no such file or directory")},
 }

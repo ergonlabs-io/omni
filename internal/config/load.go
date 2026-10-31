@@ -11,7 +11,7 @@ import (
 // Load resolves the effective configuration for agent by applying layers
 // 1-5 from internal-docs/08-configuration.md §Precedence, in order:
 //
-//  1. built-in defaults
+//  1. built-in defaults, then what clients set, in settings.d/app.toml
 //  2. ~/.omni/omni.conf [defaults]
 //  3. ~/.omni/omni.conf [agents.<agent>]
 //  4. ./.omni.conf (current working directory only — never an ancestor)
@@ -53,6 +53,7 @@ func LoadFrom(home, agent string) (*Effective, error) {
 	e.creds = creds
 	e.Issues = append(e.Issues, credIssues...)
 
+	loadAppLayer(e, home)
 	if err := loadGlobalLayer(e, home, agent); err != nil {
 		return nil, err
 	}

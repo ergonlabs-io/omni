@@ -66,6 +66,15 @@ type Profile struct {
 	// unintercepted.
 	TrustEnv []string
 
+	// Login is the command a person runs in their own terminal to sign in. omni
+	// shows it and never runs it. Empty for an agent with no sign-in to report.
+	Login string
+	// StatusArgs read the agent's sign-in state, changing nothing and calling no
+	// model, and Status makes sense of what they print. Fixed here: nothing a
+	// client sends reaches them.
+	StatusArgs []string
+	Status     func(output string) SignIn
+
 	// Shim optionally writes a temporary config file for agents that cannot be
 	// steered by environment alone, returning extra env and a cleanup func.
 	// Nil for env-steerable agents.
@@ -113,10 +122,24 @@ func (p *Profile) Resolve() (string, error) {
 	return path, nil
 }
 
+// Locate finds the binary a launch would run, for reporting on it: the one config
+// names if it names one, and otherwise the one on PATH.
+func (p *Profile) Locate(configured string) (string, error) {
+	if configured == "" {
+		return p.Resolve()
+	}
+	path, err := exec.LookPath(configured)
+	if err != nil {
+		return "", fmt.Errorf("agent %q: binary %q not found", p.Name, configured)
+	}
+	return path, nil
+}
+
 // Reserved names can never be agent names; they always resolve as subcommands.
 // See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
 	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "approve", "run", "serve", "mcp",
+	"status", "agents", "models",
 }
 
 // IsReserved reports whether name collides with the subcommand namespace.

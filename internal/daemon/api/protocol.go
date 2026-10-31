@@ -58,6 +58,8 @@ const (
 	CodeFolderTaken    = "folder_taken"
 	CodeTooBroad       = "folder_too_broad"
 	CodeSignInFailed   = "sign_in_failed"
+	CodeSettingLocked  = "setting_locked"
+	CodeAgentNotReady  = "agent_not_ready"
 )
 
 // Error is a failed call.
@@ -200,6 +202,104 @@ type ProviderStatus struct {
 type SandboxStatus struct {
 	State  string `json:"state"`
 	Detail string `json:"detail,omitempty"`
+}
+
+// What AgentStatus.State can be. A client that doesn't know one treats it as
+// AgentUnknown.
+const (
+	AgentNotInstalled = "not_installed"
+	AgentSignedOut    = "signed_out"
+	AgentSignedIn     = "signed_in"
+	AgentUnknown      = "unknown" // it ran, and gave no answer omni could read
+)
+
+// AgentStatusResult answers agent.status.
+type AgentStatusResult struct {
+	Agents []AgentStatus `json:"agents"`
+}
+
+// AgentStatus is one coding agent on this machine, as the agent itself reports. It
+// has no field for an account's email, organisation or key.
+type AgentStatus struct {
+	Name    string `json:"name"`
+	Label   string `json:"label"`
+	State   string `json:"state"`
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Method  string `json:"method,omitempty"` // how it's signed in: "claude.ai", "chatgpt", "api_key"
+	Plan    string `json:"plan,omitempty"`
+	// Login is what a person runs in their own terminal to sign in. omni never
+	// runs it.
+	Login string `json:"login"`
+	// Linked says a person chose to use this agent in omni, which stays true if it
+	// signs out, so that signing back in needs nothing else.
+	Linked bool `json:"linked"`
+}
+
+// AgentLinkParams is agent.link's. Linked false takes the link away.
+type AgentLinkParams struct {
+	Agent  string `json:"agent"`
+	Linked bool   `json:"linked"`
+}
+
+// ModelListResult answers model.list: what config offers, and what new sessions get.
+type ModelListResult struct {
+	Default string `json:"default,omitempty"`
+	Backend string `json:"backend,omitempty"` // what the default runs on, if not its provider's API
+	// Source says where the default was set: "config" for omni.conf or the
+	// environment, "app" for a client, and nothing if it isn't set.
+	Source string `json:"source,omitempty"`
+	// Locked says omni.conf sets the default, so daemon.setModel is refused.
+	Locked bool        `json:"locked"`
+	Models []ModelInfo `json:"models"`
+}
+
+// ModelInfo is one model a session can be given. Its state is the provider's, from
+// daemon.status.
+type ModelInfo struct {
+	Model    string `json:"model"`
+	Backend  string `json:"backend,omitempty"` // to pass to daemon.setModel
+	Provider string `json:"provider"`
+	Default  bool   `json:"default"`
+	State    string `json:"state"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+// SetModelParams is daemon.setModel's. Backend must be one omni.conf declares, and no
+// URL or key can come this way.
+type SetModelParams struct {
+	Model   string `json:"model"`
+	Backend string `json:"backend,omitempty"`
+}
+
+// SettingsResult answers daemon.settings: what this daemon does with a session's
+// work. All of it is read-only.
+type SettingsResult struct {
+	Sandbox SandboxSettings `json:"sandbox"`
+	Data    DataSettings    `json:"data"`
+}
+
+// SandboxSettings says how native sessions are confined.
+type SandboxSettings struct {
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+	Kind   string `json:"kind,omitempty"` // "seatbelt" or "bubblewrap"
+	// RealCredentials says native sessions may use real provider keys, which only
+	// omni.conf can allow.
+	RealCredentials bool `json:"realCredentials"`
+	// Rules are what always holds, in sentences for a person.
+	Rules []string `json:"rules"`
+}
+
+// DataSettings says what omni keeps on this machine.
+type DataSettings struct {
+	Home     string `json:"home"`
+	Sessions int    `json:"sessions"`
+	Bytes    int64  `json:"bytes"`
+	// Partial says Bytes stopped short because counting took too long, so it's a floor.
+	Partial   bool `json:"partial"`
+	Recording bool `json:"recording"` // agents' model traffic is recorded
+	Redact    bool `json:"redact"`    // credential headers are stripped from recordings
 }
 
 type VersionResult struct {

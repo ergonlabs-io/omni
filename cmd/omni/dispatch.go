@@ -179,6 +179,12 @@ func runSubcommand(inv *Invocation) int {
 		return runServe(inv)
 	case "sessions":
 		return runSessions(inv)
+	case "status":
+		return runStatus(inv)
+	case "agents":
+		return runAgents(inv)
+	case "models":
+		return runModels(inv)
 	case "attach":
 		return runAttach(inv)
 	case "chat":

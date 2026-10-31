@@ -28,6 +28,9 @@ const (
 	// grantMCPAuth is a person's own sign-ins, so nothing but the local owner holds
 	// it. A paired phone doesn't get to bind a token to a URL.
 	grantMCPAuth = "mcp.auth"
+	// grantConfigure is this machine's own setup, so it's for the local owner: a
+	// paired phone doesn't get it.
+	grantConfigure = "daemon.configure"
 )
 
 const (
@@ -128,6 +131,11 @@ var methodTable = func() map[string]method {
 		hello(),
 		version(),
 		def("daemon.status", grantObserve, (*call).daemonStatus),
+		def("daemon.settings", grantConfigure, (*call).daemonSettings),
+		def("daemon.setModel", grantConfigure, (*call).daemonSetModel),
+		def("agent.status", grantConfigure, (*call).agentStatus),
+		def("agent.link", grantConfigure, (*call).agentLink),
+		def("model.list", grantObserve, (*call).modelList),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 
@@ -226,6 +234,54 @@ func (c *call) daemonStatus(Empty) (StatusResult, error) {
 		Providers: []ProviderStatus{},
 		Sandbox:   SandboxStatus{State: SandboxUnavailable, Detail: problem},
 	}, nil
+}
+
+// settings is what answers for this machine's setup, or an error if nothing does.
+func (c *call) settings() (Settings, error) {
+	if c.s.cfg.Settings == nil {
+		return nil, fail(rpcServerError, CodeInternal, "this daemon keeps no settings")
+	}
+	return c.s.cfg.Settings, nil
+}
+
+func (c *call) daemonSettings(Empty) (SettingsResult, error) {
+	s, err := c.settings()
+	if err != nil {
+		return SettingsResult{}, err
+	}
+	return s.Settings(), nil
+}
+
+func (c *call) daemonSetModel(p SetModelParams) (StatusResult, error) {
+	s, err := c.settings()
+	if err != nil {
+		return StatusResult{}, err
+	}
+	return s.SetModel(p)
+}
+
+func (c *call) agentStatus(Empty) (AgentStatusResult, error) {
+	s, err := c.settings()
+	if err != nil {
+		return AgentStatusResult{}, err
+	}
+	return s.Agents(), nil
+}
+
+func (c *call) agentLink(p AgentLinkParams) (AgentStatus, error) {
+	s, err := c.settings()
+	if err != nil {
+		return AgentStatus{}, err
+	}
+	return s.LinkAgent(p)
+}
+
+func (c *call) modelList(Empty) (ModelListResult, error) {
+	s, err := c.settings()
+	if err != nil {
+		return ModelListResult{}, err
+	}
+	return s.Models(), nil
 }
 
 // look returns what a session adds up to now, from its writer if it has one here

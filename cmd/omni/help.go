@@ -54,6 +54,9 @@ SUBCOMMANDS
     chat         talk to a session, one line at a time
     mcp          sign in to HTTP MCP servers
     approve      list what sessions are waiting on, and answer it
+    status       say whether a session would run, and what omni keeps
+    agents       show Claude Code and Codex, and link them to omni
+    models       list models, and set the default
 
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority

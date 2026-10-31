@@ -1,5 +1,108 @@
 {
   "$defs": {
+    "AgentLinkParams": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "linked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent",
+        "linked"
+      ],
+      "type": "object"
+    },
+    "AgentStatus": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "linked": {
+          "type": "boolean"
+        },
+        "login": {
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "state",
+        "login",
+        "linked"
+      ],
+      "type": "object"
+    },
+    "AgentStatusResult": {
+      "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentStatus"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "type": "object"
+    },
     "ApprovalDecision": {
       "properties": {
         "approvalId": {
@@ -610,6 +713,37 @@
       "required": [
         "version",
         "device"
+      ],
+      "type": "object"
+    },
+    "DataSettings": {
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "home": {
+          "type": "string"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "recording": {
+          "type": "boolean"
+        },
+        "redact": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "home",
+        "sessions",
+        "bytes",
+        "partial",
+        "recording",
+        "redact"
       ],
       "type": "object"
     },
@@ -2041,6 +2175,104 @@
       ],
       "type": "object"
     },
+    "ModelInfo": {
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "provider",
+        "default",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ModelListResult": {
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelInfo"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "locked",
+        "models"
+      ],
+      "type": "object"
+    },
     "ModelOutput": {
       "properties": {
         "family": {
@@ -2655,6 +2887,55 @@
       ],
       "type": "object"
     },
+    "SandboxSettings": {
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "realCredentials": {
+          "type": "boolean"
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "realCredentials",
+        "rules"
+      ],
+      "type": "object"
+    },
     "SandboxStatus": {
       "properties": {
         "detail": {
@@ -2940,6 +3221,42 @@
         "tasks",
         "headSeq",
         "writerEpoch"
+      ],
+      "type": "object"
+    },
+    "SetModelParams": {
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "SettingsResult": {
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/DataSettings"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxSettings"
+        }
+      },
+      "required": [
+        "sandbox",
+        "data"
       ],
       "type": "object"
     },
@@ -3951,6 +4268,24 @@
   },
   "x-item-version": 1,
   "x-methods": {
+    "agent.link": {
+      "params": {
+        "$ref": "#/$defs/AgentLinkParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentStatus"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "agent.status": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentStatusResult"
+      },
+      "x-grant": "daemon.configure"
+    },
     "approval.decide": {
       "params": {
         "$ref": "#/$defs/DecideParams"
@@ -3976,6 +4311,24 @@
       "result": {
         "$ref": "#/$defs/HelloResult"
       }
+    },
+    "daemon.setModel": {
+      "params": {
+        "$ref": "#/$defs/SetModelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StatusResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "daemon.settings": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/SettingsResult"
+      },
+      "x-grant": "daemon.configure"
     },
     "daemon.status": {
       "params": {
@@ -4074,6 +4427,15 @@
         "$ref": "#/$defs/SignInProgress"
       },
       "x-grant": "mcp.auth"
+    },
+    "model.list": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelListResult"
+      },
+      "x-grant": "session.observe"
     },
     "project.create": {
       "params": {

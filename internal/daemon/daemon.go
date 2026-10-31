@@ -145,6 +145,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	signIns := NewMCPAuth(home, logger)
 	defer signIns.Close()
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
+	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
 		Sessions:    sessions,
@@ -157,7 +158,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			Policy:  PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},
 		TreeLimits: models.TreeLimits,
-		Status:     (&Readiness{Models: models, Sandbox: sandboxProbe(home)}).Status,
+		Status:     readiness.Status,
+		Settings:   NewSettings(home, readiness),
 		Writers:    p.Writers,
 		Roster:     filepath.Join(home, "roster"),
 		Version:    Version,

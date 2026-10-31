@@ -79,6 +79,23 @@ type Native interface {
 	Worktree(ctx context.Context, s NativeSession, child event.SessionID) (Worktree, error)
 }
 
+// Sentinel errors a Settings returns, which the protocol turns into codes.
+var (
+	ErrBadSetting    = errors.New("bad setting")     // what was asked for can't be set
+	ErrSettingLocked = errors.New("setting locked")  // omni.conf sets it, and that wins
+	ErrAgentNotReady = errors.New("agent not ready") // not installed, or not signed in
+)
+
+// Settings is this machine's setup. It is an interface because the daemon owns
+// config and runs the agents' binaries, and imports this package.
+type Settings interface {
+	Settings() SettingsResult
+	SetModel(SetModelParams) (StatusResult, error)
+	Models() ModelListResult
+	Agents() AgentStatusResult
+	LinkAgent(AgentLinkParams) (AgentStatus, error)
+}
+
 // Config is what a Server is built from.
 type Config struct {
 	Sessions sessionlog.Store
@@ -91,8 +108,10 @@ type Config struct {
 	TreeLimits func() TreeLimits
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
-	Status  func() StatusResult
-	Writers string // where launch processes put their sockets; empty for none
+	Status func() StatusResult
+	// Settings answers for this machine's setup. Without it those methods fail.
+	Settings Settings
+	Writers  string // where launch processes put their sockets; empty for none
 	// Roster is where the daemon keeps its place in each session's log, so that a
 	// restart doesn't read them all again. It is a cache, and anything in it can be
 	// deleted. Empty keeps none.

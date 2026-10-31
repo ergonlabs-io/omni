@@ -23,6 +23,13 @@ export async function runContract(transport: Transport, path: string): Promise<v
     if (typeof status.ready !== 'boolean' || !status.sandbox.state) fail('daemon.status said nothing')
     if (!status.model.ready && !status.model.problem) fail('daemon.status gave no reason')
 
+    const settings = await client.call('daemon.settings', {})
+    if (!settings.data.home || !settings.sandbox.rules?.length) fail('daemon.settings said nothing')
+    const models = await client.call('model.list', {})
+    if (!Array.isArray(models.models)) fail('model.list gave no list')
+    const agents = await client.call('agent.status', {})
+    if (!agents.agents?.every((a) => a.name && a.state && a.login)) fail('agent.status left something out')
+
     const { session } = await client.call('session.create', { clientMsgId: newMsgId(), path, name: 'contract' })
     if (!session.id) fail('session.create gave no id')
 
