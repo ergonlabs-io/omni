@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -41,6 +40,7 @@ type plan struct {
 	lockNames []lockedName // locked paths and what kind each is
 	unlocked  []string
 	anchors   []string // must not be renamed
+	repoRoots []string // folders to look for repositories in, if the backend must
 	cleanup   func()
 }
 
@@ -106,14 +106,28 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 }
 
 func (p *plan) lockFolder(folder string) {
-	locks, anchors := folderLocks(folder)
+	p.addLocks(folderLocks(folder))
+	p.repoRoots = append(p.repoRoots, folder)
+	for _, name := range unlockedInFolder {
+		p.unlocked = append(p.unlocked, filepath.Join(folder, name))
+	}
+}
+
+// lockRepos adds the locks of the repositories that can be found. Only a backend
+// with no rule for gitPattern needs them, and it is the slow part of a plan, so
+// nothing else pays for it: CheckWrite has isGitLocked.
+func (p *plan) lockRepos() {
+	for _, folder := range p.repoRoots {
+		locks, anchors := repoLocks(folder)
+		p.addLocks(locks)
+		p.anchors = append(p.anchors, anchors...)
+	}
+}
+
+func (p *plan) addLocks(locks []lockedName) {
 	for _, l := range locks {
 		p.lockNames = append(p.lockNames, l)
 		p.locked = appendBoth(p.locked, l.name)
-	}
-	p.anchors = append(p.anchors, anchors...)
-	for _, name := range unlockedInFolder {
-		p.unlocked = append(p.unlocked, filepath.Join(folder, name))
 	}
 }
 
@@ -178,15 +192,8 @@ func (p *plan) checkWrite(path string) error {
 	return nil
 }
 
-// isGitLocked catches what the walk for repositories can miss.
-func isGitLocked(path string) bool {
-	_, rest, ok := strings.Cut(path, "/.git/")
-	if !ok {
-		return strings.HasSuffix(path, "/.git")
-	}
-	first, _, _ := strings.Cut(rest, "/")
-	return slices.Contains(gitLocked, first)
-}
+// isGitLocked applies gitPattern, so it needs no repository to have been found.
+func isGitLocked(path string) bool { return gitLockedPath.MatchString(path) }
 
 // CheckRead implements tools.Sandbox.
 func (s *Sandbox) CheckRead(path string) error {

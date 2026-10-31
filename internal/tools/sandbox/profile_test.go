@@ -77,6 +77,7 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 		`(deny mach-lookup (xpc-service-name-prefix ""))`,
 		`(deny file-write* (literal (param "LOCK_0")) (subpath (param "LOCK_0")))`,
 		`(deny file-write* (literal (param "LOCK_1")) (require-all (subpath (param "LOCK_1")) (require-not (subpath (param "UNLOCK_0")))))`,
+		`(deny file-write* (regex #"`,
 		`(deny file-write-unlink (literal (param "ANCHOR_0")))`,
 		`(deny file-read* file-write* file-map-executable process-exec (literal (param "HIDE_0")) (subpath (param "HIDE_0")))`,
 	}
@@ -243,8 +244,74 @@ func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
 	if slices.Contains(asked, filepath.Join(git, "commondir")) || slices.Contains(asked, filepath.Join(git, "config.worktree")) {
 		t.Errorf("git would read an empty file: %v", asked)
 	}
-	if !slices.Contains(asked, filepath.Join(git, "hooks")) || !slices.Contains(asked, filepath.Join(root, ".mcp.json")) {
-		t.Errorf("asked %v", asked)
+	for _, want := range []string{filepath.Join(git, "hooks"), filepath.Join(git, "config"), filepath.Join(root, ".mcp.json")} {
+		if !slices.Contains(asked, want) {
+			t.Errorf("no %s in %v", want, asked)
+		}
+	}
+}
+
+func TestGitPatternIsWhatBothRulesApply(t *testing.T) {
+	seatbelt := regexp.MustCompile(foldCase(gitPattern))
+	for path, locked := range map[string]bool{
+		"/w/.git":                             true,
+		"/w/.git/config":                      true,
+		"/w/.git/config.worktree":             true,
+		"/w/.git/commondir":                   true,
+		"/w/.git/hooks":                       true,
+		"/w/.git/hooks/pre-commit":            true,
+		"/w/.GIT/Config":                      true,
+		"/w/vendor/a/b/c/.git/config":         true,
+		"/w/.git/worktrees/x/gitdir":          true,
+		"/w/.git/worktrees/x/hooks/h":         true,
+		"/w/.git/modules/libs/foo/config":     true,
+		"/w/.git/modules/a/modules/b/hooks/h": true,
+		"/w/.git/config.lock":                 false,
+		"/w/.git/index":                       false,
+		"/w/.git/HEAD":                        false,
+		"/w/.git/refs/heads/config":           false,
+		"/w/.git/worktrees/x/index":           false,
+		"/w/.git/gitdir":                      false,
+		"/w/.gitignore":                       false,
+		"/w/.github/hooks/x":                  false,
+		"/w/.gitmodules":                      false,
+		"/w/x.git/config":                     false,
+		"/w/hooks/config":                     false,
+	} {
+		if isGitLocked(path) != locked {
+			t.Errorf("isGitLocked(%s) = %v", path, !locked)
+		}
+		if seatbelt.MatchString(path) != locked {
+			t.Errorf("Seatbelt's rule on %s: %v", path, !locked)
+		}
+	}
+}
+
+func TestFindReposLooksEverywhere(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	var want []string
+	for _, repo := range []string{"", "vendor/a", "node_modules/b", ".hidden/c", "1/2/3/4/5/6"} {
+		dir := filepath.Join(root, repo)
+		mkdir(t, filepath.Join(dir, ".git"))
+		want = append(want, dir)
+	}
+	// Not a repository: what a git directory happens to hold.
+	mkdir(t, filepath.Join(root, ".git", "modules", "m", ".git"))
+	got := findRepos(root, repoScanDirs)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestFindReposSpendsItsBudgetOnTheShallowest(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	mkdir(t, filepath.Join(root, "a", "b", "c", "d", ".git"))
+	shallow := filepath.Join(root, "z")
+	mkdir(t, filepath.Join(shallow, ".git"))
+	if got := findRepos(root, 3); !slices.Equal(got, []string{shallow}) {
+		t.Errorf("got %v", got)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -71,6 +72,14 @@ func lockScope(lock, param string, unlocked, unlockParams []string) string {
 	return "(require-all " + scope + holes.String() + ")"
 }
 
+// foldCase spells a lowercase pattern for a file system that ignores case, since
+// a Seatbelt regex can't: .GIT/config is .git/config there.
+func foldCase(pattern string) string {
+	return regexp.MustCompile(`[a-z]`).ReplaceAllStringFunc(pattern, func(c string) string {
+		return "[" + c + strings.ToUpper(c) + "]"
+	})
+}
+
 // renderSeatbelt builds the profile and its parameters. The order is the policy:
 // the last rule to match wins, so reading comes first, then writing with the
 // deepest folder last, and the floor after everything.
@@ -104,6 +113,8 @@ func renderSeatbelt(p *plan) (string, []string) {
 		lock := b.param("LOCK", i, path)
 		fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) %s)\n", lock, lockScope(path, lock, p.unlocked, unlocks))
 	}
+	// Whatever the unlocks say: a repository in a worktree folder stays locked.
+	fmt.Fprintf(&b.rules, "(deny file-write* (regex #\"%s\"))\n", foldCase(gitPattern))
 	// A rename moves a tree out from under the rules on its paths.
 	b.each("ANCHOR", `(deny file-write-unlink (literal %s))`, p.anchors)
 	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, p.hidden)

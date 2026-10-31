@@ -125,7 +125,10 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		}
 	}
 	for _, path := range p.anchors {
-		if info, err := os.Lstat(path); err == nil && info.IsDir() && withinAny(rw, path) {
+		// A bind is writable, so one under a lock or a read-only folder would
+		// open what that shut. Nothing there can be renamed anyway.
+		writable, _ := p.writable(path)
+		if info, err := os.Lstat(path); err == nil && info.IsDir() && withinAny(rw, path) && writable && !p.isLocked(path) {
 			mounts = append(mounts, mount{"--bind", path, rankAnchor})
 		}
 	}
@@ -144,8 +147,10 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		}
 		if !exists(path) {
 			dir, known := kinds[path]
-			// git would read an empty commondir, so those aren't invented.
-			if !known || (strings.Contains(path, "/.git/") && !dir) {
+			// git would read an empty commondir, so those aren't invented. An
+			// empty config is one it takes for what it is.
+			gitFile := strings.Contains(path, "/.git/") && !dir && filepath.Base(path) != "config"
+			if !known || gitFile {
 				continue
 			}
 			ok, err := hold(lockedName{path, dir})
@@ -177,6 +182,7 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 // hold is asked to put something at a locked path that doesn't exist; the paths
 // it held are returned, even with an error, for the caller to give back.
 func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, error) {
+	p.lockRepos()
 	var base []string
 	for _, line := range strings.Split(bubblewrapBase, "\n") {
 		if line != "" && !strings.HasPrefix(line, "#") {

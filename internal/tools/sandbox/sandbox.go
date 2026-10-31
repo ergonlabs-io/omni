@@ -10,8 +10,30 @@
 // can't take one, since git would read it, so they are locked only if present.
 // If a placeholder can't be made a command doesn't run, unless nothing running
 // as the user could make that path either.
-// Repositories are looked for three levels down. A nested repository created
-// during a command is protected from the next command on.
+//
+// Git. What git runs or obeys later, outside any sandbox, is locked in every
+// .git: hooks, config, config.worktree, commondir, the same in its linked
+// worktrees and submodules, and .git itself. CheckWrite refuses those by path, on
+// both platforms, whether or not the repository has been seen. Commands differ:
+//
+// On macOS a Seatbelt rule does the same, in any spelling of the name, so no
+// repository can go unprotected, under any folder and at any depth. The price is
+// that nothing called .git can be made either, even in scratch, because a
+// repository built elsewhere could otherwise be moved into place: git init, git
+// clone and git worktree add fail in a command, and a tree holding a repository
+// can't be deleted.
+//
+// Linux has no rule on a name, only mounts, and a mount needs a path. So before
+// each command omni looks through the read-write folders, shallowest first, and
+// locks what it finds, including under dot-directories, vendor and node_modules.
+// A repository is missed if the walk runs out first, after repoScanDirs
+// directories in a folder. One created during a command is unprotected until the
+// next command starts, so that command can write its hooks and config, and scratch
+// isn't looked through at all.
+//
+// Neither platform covers a repository that isn't in a directory called .git.
+// git obeys a bare repository's config from inside it, and one can be made
+// anywhere that can be written.
 package sandbox
 
 import (

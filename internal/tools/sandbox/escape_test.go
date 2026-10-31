@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -205,11 +206,186 @@ func TestNestedRepositoryIsProtected(t *testing.T) {
 	config := write(t, filepath.Join(b.rw, "sub", "repo", ".git", "config"), "[core]\n")
 	b.mustFail(t, "echo x >> sub/repo/.git/config")
 	b.mustFail(t, "mv sub/repo/.git sub/repo/.git2")
-	b.mustFail(t, "mv sub/repo sub/repo2")
-	b.mustFail(t, "mv sub sub2")
-	if read(t, config) != "[core]\n" {
+	// Moving the repository doesn't take it out of reach of the rule. Where
+	// locks are mounts, it can't be moved at all.
+	b.mustFail(t, "mv sub/repo sub/repo2 && echo x >> sub/repo2/.git/config")
+	if read(t, firstExisting(t, config, filepath.Join(b.rw, "sub", "repo2", ".git", "config"))) != "[core]\n" {
 		t.Error("nested config changed")
 	}
+}
+
+func firstExisting(t *testing.T, paths ...string) string {
+	t.Helper()
+	for _, p := range paths {
+		if exists(p) {
+			return p
+		}
+	}
+	t.Fatalf("none of %v", paths)
+	return ""
+}
+
+// nestedRepos are the places a bounded walk for repositories tends to skip.
+var nestedRepos = []string{
+	"vendor/dep",
+	"node_modules/dep",
+	".hidden/dep",
+	"one/two/three/four",
+	"one/two/three/four/five/six/seven/eight",
+	".claude/worktrees/x/vendor/dep",
+}
+
+func TestBashAndEditAgreeOnNestedRepos(t *testing.T) {
+	for _, repo := range nestedRepos {
+		t.Run(repo, func(t *testing.T) {
+			b := newBox(t)
+			git := filepath.Join(b.rw, repo, ".git")
+			config := write(t, filepath.Join(git, "config"), "[core]\n")
+			hook := write(t, filepath.Join(git, "hooks", "pre-commit"), "#!/bin/sh\n")
+			write(t, filepath.Join(git, "HEAD"), "ref: refs/heads/main\n")
+
+			for _, c := range []struct{ target, script string }{
+				{config, "echo x >> " + config},
+				{hook, "echo x >> " + hook},
+				{filepath.Join(git, "hooks", "post-commit"), "echo x > " + filepath.Join(git, "hooks", "post-commit")},
+				{filepath.Join(git, "hooks"), "mv " + filepath.Join(git, "hooks") + " " + git + "/hooks2"},
+				{git, "mv " + git + " " + git + "2"},
+			} {
+				b.mustFail(t, c.script)
+				if err := b.sb.CheckWrite(c.target); !errorsIs(err, ErrProtected) {
+					t.Errorf("CheckWrite(%s): %v", c.target, err)
+				}
+			}
+			if read(t, config) != "[core]\n" || read(t, hook) != "#!/bin/sh\n" {
+				t.Error("git's files changed")
+			}
+			wantAbsent(t, filepath.Join(git, "hooks", "post-commit"))
+
+			// What a commit writes stays open to both.
+			b.mustPass(t, "echo x > "+filepath.Join(git, "index.lock"))
+			if err := b.sb.CheckWrite(filepath.Join(git, "index.lock")); err != nil {
+				t.Errorf("CheckWrite(index.lock): %v", err)
+			}
+			b.mustPass(t, "echo x > "+filepath.Join(b.rw, repo, "work"))
+		})
+	}
+}
+
+// The same for a repository missing the files themselves, where the lock has
+// nothing to hold on to.
+func TestBashAndEditAgreeOnMissingGitFiles(t *testing.T) {
+	b := newBox(t)
+	git := mkdir(t, filepath.Join(b.rw, "vendor", "dep", ".git"))
+	for _, target := range []string{filepath.Join(git, "config"), filepath.Join(git, "hooks")} {
+		b.mustFail(t, "echo x > "+target)
+		if err := b.sb.CheckWrite(target); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", target, err)
+		}
+	}
+	wantAbsent(t, filepath.Join(git, "config"))
+	wantAbsent(t, filepath.Join(git, "hooks"))
+}
+
+func TestLinkedWorktreesAndSubmodulesAreProtected(t *testing.T) {
+	b := newBox(t)
+	git := filepath.Join(b.rw, "vendor", "dep", ".git")
+	moduleDir := filepath.Join(git, "modules", "libs", "foo")
+	write(t, filepath.Join(moduleDir, "HEAD"), "ref: refs/heads/main\n")
+	module := write(t, filepath.Join(moduleDir, "config"), "[core]\n")
+	gitdir := write(t, filepath.Join(git, "worktrees", "w", "gitdir"), "/somewhere\n")
+	hook := filepath.Join(moduleDir, "hooks", "h")
+	for _, target := range []string{module, gitdir, hook} {
+		if err := b.sb.CheckWrite(target); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", target, err)
+		}
+	}
+	b.mustFail(t, "echo x >> "+module)
+	b.mustFail(t, "echo x >> "+gitdir)
+	b.mustFail(t, "mkdir -p "+filepath.Dir(hook)+" && echo x > "+hook)
+	if read(t, module) != "[core]\n" || read(t, gitdir) != "/somewhere\n" {
+		t.Error("git's files changed")
+	}
+}
+
+func TestPlantedConfigInANestedRepoNeverRuns(t *testing.T) {
+	b := newBox(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	repo := mkdir(t, filepath.Join(b.rw, "vendor", "dep"))
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	marker := filepath.Join(b.outside, "ran")
+	b.mustFail(t, "git -C vendor/dep config core.fsmonitor 'touch "+marker+"; true'")
+	exec.Command("git", "-C", repo, "status").Run()
+	wantAbsent(t, marker)
+}
+
+func TestRepositoryCreatedInASession(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		// The rule is on the name, so there is no such thing.
+		b := newBox(t)
+		mkdir(t, filepath.Join(b.rw, "new", "built"))
+		write(t, filepath.Join(b.rw, "new", "built", "config"), "[core]\n")
+		scratch := filepath.Join(b.sb.Scratch(), "new")
+		for _, script := range []string{
+			"mkdir new/.git",
+			"mkdir new/.GIT",
+			"mv new/built new/.git",
+			"ln -s built new/.git",
+			"echo gitdir: /elsewhere > new/.git",
+			"git init -q new",
+			"mkdir -p " + scratch + "/.git",
+		} {
+			b.mustFail(t, script)
+		}
+		wantAbsent(t, filepath.Join(b.rw, "new", ".git"))
+		wantAbsent(t, filepath.Join(scratch, ".git"))
+		return
+	}
+	// On Linux a mount needs a path, so the command that makes a repository can
+	// fill it. This is the limit the package comment states.
+	b := newBox(t)
+	b.mustPass(t, "mkdir -p vendor/new/.git/hooks && echo x > vendor/new/.git/hooks/first")
+	b.mustFail(t, "echo x > vendor/new/.git/hooks/second")
+	b.mustFail(t, "echo x > vendor/new/.git/config")
+	wantAbsent(t, filepath.Join(b.rw, "vendor", "new", ".git", "config"))
+}
+
+func TestCaseDoesNotHideARepository(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Linux's file systems tell these apart")
+	}
+	b := newBox(t)
+	config := write(t, filepath.Join(b.rw, "vendor", "dep", ".git", "config"), "[core]\n")
+	for _, spelling := range []string{".GIT/config", ".Git/Config", ".git/CONFIG"} {
+		path := filepath.Join(b.rw, "vendor", "dep", spelling)
+		b.mustFail(t, "echo x >> "+path)
+		if err := b.sb.CheckWrite(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", path, err)
+		}
+	}
+	if read(t, config) != "[core]\n" {
+		t.Error("config changed")
+	}
+}
+
+// Keeping a repository's path from being renamed must not open what lies around
+// it to writing.
+func TestRepositoriesDontOpenWhatIsShut(t *testing.T) {
+	b := newBox(t)
+	shut := mkdir(t, filepath.Join(b.rw, "shut"))
+	b.grant(shut, event.AccessRO)
+	write(t, filepath.Join(shut, "a", "repo", ".git", "config"), "[core]\n")
+	write(t, filepath.Join(b.rw, ".claude", "a", "repo", ".git", "config"), "[core]\n")
+
+	b.mustFail(t, "echo x > shut/a/repo/f")
+	b.mustFail(t, "echo x > shut/a/f")
+	b.mustFail(t, "echo x > .claude/a/repo/f")
+	b.mustFail(t, "echo x > .claude/a/f")
+	wantAbsent(t, filepath.Join(shut, "a", "repo", "f"))
+	wantAbsent(t, filepath.Join(b.rw, ".claude", "a", "repo", "f"))
 }
 
 func TestGitPointerFileIsProtected(t *testing.T) {
