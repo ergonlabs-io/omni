@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -302,6 +303,43 @@ func TestAnEpochBumpKeepsWhatItDoesNotKnow(t *testing.T) {
 	}
 	if holder, err := s.Holder(ctx, "ses_1"); err != nil || holder != self() {
 		t.Errorf("Holder = %+v, %v", holder, err)
+	}
+}
+
+// Two writes can land in the same tick of the disk's clock, with nothing in the file
+// size to tell them apart either.
+func TestMetaStampChangesWithinOneClockTick(t *testing.T) {
+	s, _ := newStore(t)
+	l, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	lease.Release()
+
+	path := filepath.Join(s.root, "ses_1", metaFile)
+	tick := time.Unix(1_700_000_000, 0)
+	if err := os.Chtimes(path, tick, tick); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.MetaStamp("ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Acquire(ctx, "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Release()
+	if err := os.Chtimes(path, tick, tick); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.MetaStamp("ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == before {
+		t.Errorf("the stamp stayed %d across a write", after)
 	}
 }
 

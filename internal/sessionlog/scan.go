@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -78,7 +79,13 @@ func (s *fileStore) MetaStamp(id event.SessionID) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return info.ModTime().UnixNano(), nil
+	stamp := info.ModTime().UnixNano()
+	// A write replaces the file, and two can land in one tick of the file system's
+	// clock, which on Linux can last milliseconds. They can't share an inode.
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		stamp ^= int64(stat.Ino)
+	}
+	return stamp, nil
 }
 
 // Scan calls fn on each entry after at, oldest first, and returns how far it got
