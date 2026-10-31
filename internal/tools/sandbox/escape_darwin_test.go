@@ -3,6 +3,7 @@ package sandbox
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,33 @@ func TestSystemResolverIsOffWithoutAGrant(t *testing.T) {
 	c.Close()
 	if out, code := b.helper(t, tools.EscalateNone, "unix", resolver); code == 0 {
 		t.Errorf("reached the resolver with no grant: %s", out)
+	}
+}
+
+// MCP sign-ins are in the keychain, and macOS's tool hands a value to whoever runs
+// it. What keeps them from a session is that the tool can't open the keychain from
+// here. This uses a keychain made for the test, where a real one would be.
+func TestKeychainIsOutOfReach(t *testing.T) {
+	const tool, value = "/usr/bin/security", "planted-keychain-value"
+	var path string
+	b := newBoxOver(t, func(b *box) {
+		path = filepath.Join(mkdir(t, filepath.Join(b.home, "Library", "Keychains")), "s.keychain-db")
+		if out, err := exec.Command(tool, "create-keychain", "-p", "scratch", path).CombinedOutput(); err != nil {
+			unmet(t, "no scratch keychain here: %v %s", err, out)
+		}
+		t.Cleanup(func() { _ = exec.Command(tool, "delete-keychain", path).Run() })
+		if out, err := exec.Command(tool, "add-generic-password", "-s", "omni-test", "-a", "a", "-w", value, path).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	})
+	if out, err := exec.Command(tool, "find-generic-password", "-s", "omni-test", "-a", "a", "-w", path).Output(); err != nil || !strings.Contains(string(out), value) {
+		t.Fatalf("outside the sandbox the item should read back: %v %s", err, out)
+	}
+	script := tool + " find-generic-password -s omni-test -a a -w " + path
+	for _, esc := range []tools.Escalation{tools.EscalateNone, tools.EscalateNetwork, tools.EscalateFull} {
+		if out, code := b.shEsc(t, esc, script); code == 0 || strings.Contains(out, value) {
+			t.Errorf("%q: read the keychain: exit %d: %s", esc, code, out)
+		}
 	}
 }
 

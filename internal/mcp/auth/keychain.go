@@ -102,7 +102,8 @@ func run(tool string, stdin string, args ...string) (stdout []byte, code int, er
 // item's access list names only the tool, so no other app reads it silently through
 // the keychain API. The tool itself is on the list, which is the limit of this
 // approach: a program running as the same user, outside the sandbox, could ask the
-// tool for it. Sessions are inside the sandbox, where keychain files are shut.
+// tool for it. A session can't: the sandbox shuts the keychain's files at every
+// level of access, and a test holds it to that.
 type macKeychain struct {
 	tool string
 	path string // a particular keychain file; empty for the default
@@ -157,7 +158,7 @@ func (k *macKeychain) Delete(name string) error {
 
 // secretService uses libsecret's tool, on Linux. There's no access list per app: the
 // Secret Service unlocks a whole collection for a user's session, so this is as much
-// as the system allows. Sessions can't reach the session bus from the sandbox.
+// as the system allows.
 type secretService struct{ tool string }
 
 func (k *secretService) Get(name string) (string, error) {

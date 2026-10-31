@@ -74,6 +74,7 @@ which of the two is stopping it.
 | `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
 | `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
 | `sessions` | List and prune recorded sessions. Not yet implemented. |
+| `mcp` | Sign in to HTTP MCP servers: `login`, `token`, `list`, `logout`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
 | `completions` | Generate shell completions. Not yet implemented. |
 | `version`, `help` | Same as `--version` and `--help`. |
 

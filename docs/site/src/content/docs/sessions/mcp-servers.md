@@ -97,7 +97,7 @@ have just cloned. Opening a session runs nothing.
 
 | What | Approval |
 |---|---|
-| Starting a server | Every time, showing the exact command or URL |
+| Starting a server | Every time, showing the exact command or URL, and whether your sign-in will be used |
 | Network for a stdio server | Asked for in the start, with a reason |
 | Calling a tool | Every call, showing the arguments |
 | Reading or following a resource, getting a prompt, completion | Each use |
@@ -123,7 +123,8 @@ stay shut. It stops when the session does.
 An **HTTP server** is reached by omni itself, outside the sandbox, so connecting is
 approved as network access to that URL. Anything the model sends it leaves this
 machine. Redirects aren't followed, nothing goes to any other origin even if the server
-says to, and a URL has to be `https` unless the server is on this machine.
+says to, and a URL has to be `https` unless the server is on this machine. It gets a
+credential only if [you bound one](#credentials) to that URL.
 
 Whatever a server sends is checked before it's read, so a malformed message costs that
 server its request and nothing else.
@@ -133,21 +134,109 @@ read-write folder.
 
 ## Credentials
 
-A server gets no credentials from omni:
+Nothing in `.mcp.json` can give a server a credential:
 
-- Its environment holds only ordinary settings, such as `PATH` and the language,
-  plus whatever `env` in the file sets. Nothing else in omni's environment reaches it.
+- A stdio server's environment holds only ordinary settings, such as `PATH` and the
+  language, plus whatever `env` in the file sets. Nothing else in omni's environment
+  reaches it.
 - A placeholder in the file, such as `${GITHUB_TOKEN}`, isn't filled in, and a server
   that needs one can't be used. `${VAR:-default}` takes its default.
 - A setting that looks like a credential, such as an `Authorization` header or a
   `GITHUB_TOKEN` variable, makes a server unusable, even written out in the file.
-- An HTTP server gets the `headers` in the file, as written, and no others.
-- There's no OAuth sign-in, so a server that answers 401 reports that it wants
-  credentials.
+- An HTTP server gets the `headers` in the file, as written.
 
-So a server that needs a token doesn't work in a native session yet. This follows
+That's because a file in a repository must not be able to pick a secret and send it
+to a URL of its choosing. Instead, you bind a credential to one server's URL
+yourself, outside the repository.
+
+A stdio server that needs a secret still can't be used. The secret would have to
+enter the sandbox, and that waits for the sandbox's
+[independent review](../configuration/configuration-file/#native-sessions-dont-use-real-provider-credentials).
+
+### Signing in to an HTTP server
+
+```sh
+omni mcp login https://docs.example.com/mcp
+```
+
+omni asks the server how to sign in, then shows you the host your browser will go
+to and the access it will ask for. Nothing opens until you say yes. You sign in in
+your browser, and omni keeps the tokens in the system keychain, renewing them as
+they run out. This is OAuth 2.1 with PKCE, as the MCP specification sets out.
+
+For a server without OAuth, give a token. It's read from stdin, or from a prompt that
+doesn't echo, never from the command line:
+
+```sh
+omni mcp token https://internal.example.com/mcp
+```
+
+```sh
+omni mcp list                  # what's bound, and its state
+omni mcp logout <url>          # forget it, and revoke it where that's offered
+```
+
+If an authorization server can't register omni by itself, register a client there
+and pass `--client-id`.
+
+### How a credential is used
+
+- **One URL.** A credential goes only to the URL it was bound to, compared after
+  normalising, so `HTTPS://Docs.Example.com:443/mcp` is the same URL as
+  `https://docs.example.com/mcp`. A different path, query, host or port is a
+  different URL and gets nothing. So a repository that changes a server's URL loses
+  the sign-in, and it can't redirect one anywhere: redirects aren't followed.
+- **You approve it.** The approval to connect says your sign-in will be used for that
+  server. Anything the session does there, it does as you.
+- **A session never sees it.** Tokens stay in omni's daemon, outside the sandbox.
+  They're kept out of the session's log, its recordings, approvals, errors, the
+  model's context and omni's own logs. If a server quotes a token back, it's taken
+  out of the reply.
+
+Everything a server says during sign-in is treated as untrusted. Addresses have to be
+`https` unless both ends are on this machine. Metadata has to come from the server's
+own site, and has to be about that server. A server on the internet can't send omni's
+requests to a private address or to this machine, and nothing can send them to a
+link-local address, where cloud metadata services live. A token that says it's for
+another audience isn't kept.
+
+Tokens are renewed at the address checked when you signed in, never at one a server
+names later.
+
+Provider credentials can't be bound. A provider's URL, a provider's sign-in page or a
+provider's key is refused, so this is no way around
 [the same rule](../configuration/configuration-file/#native-sessions-dont-use-real-provider-credentials)
-as provider keys, until the sandbox has had an independent review.
+for native sessions. The check knows the common shapes of keys, and the keys this
+machine holds.
+
+### When a server needs you
+
+A server that wants a sign-in doesn't hang a session or make it retry. The session
+sees the server as `needs sign-in`, with the command to run, and further attempts stop
+there without asking you anything or reaching the server. Once you've signed in, the
+next attempt works, in the same session.
+
+If a tool needs more access than your sign-in gave, the call is refused with a message
+saying so. Run `omni mcp login` again, and omni asks for what you already had plus what
+that tool wanted. If a server keeps asking after several sign-ins, omni tells the session
+that signing in again won't help.
+
+### Where tokens are kept
+
+| System | Keychain |
+|---|---|
+| macOS | The login keychain, through the `security` tool |
+| Linux | The Secret Service, through `secret-tool` from libsecret |
+
+There's no fallback to a file. On a machine with no keychain, `omni mcp login` fails and
+says so.
+
+On macOS, an item is readable only through Apple's `security` tool, so no other app
+gets at it silently through the keychain API, and a session in the sandbox can't use
+the tool to open the keychain. A program of yours running outside the sandbox could
+ask `security` for it, as it could for anything that tool stored. On Linux the Secret
+Service has no per-app rule: an unlocked collection is open to programs in your
+desktop session, and that includes a command approved for full access.
 
 ## Limits
 
@@ -159,3 +248,5 @@ as provider keys, until the sandbox has had an independent review.
 - Tool results longer than a command's output limit keep their start and end, and the
   whole of them goes to a file the session can read.
 - A task doesn't survive a restart of omni.
+- A sign-in is bound to one URL, so a server on the older SSE transport, which posts to
+  a second address, can't use one.
