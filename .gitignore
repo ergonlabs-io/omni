@@ -20,6 +20,8 @@ dist/
 internal-docs/
 
 # The docs site's dependencies (238 MB) and any binary built into the repo
-# root by `go build .` rather than into bin/.
+# root by `go build .` rather than into bin/, under any target's name.
 node_modules/
 /omni
+/omni-*
+/*.exe
