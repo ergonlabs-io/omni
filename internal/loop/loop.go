@@ -26,6 +26,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -50,6 +51,7 @@ const (
 	NoticeWaiting         = "waiting_for_capacity"     // a request is queued; its model_call ends the wait
 	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
+	NoticeMCPConfig       = "mcp_config"               // something is wrong with the project's MCP servers
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
@@ -173,6 +175,7 @@ type Session struct {
 	extra     []tools.Tool // added to the set, for tests
 	ledger    *edit.Ledger
 	procs     *tools.Processes
+	mcp       *mcp.Servers
 	callNames map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
 	priority  capacity.Priority                     // the running turn's
 
@@ -220,10 +223,20 @@ func New(cfg Config) (*Session, error) {
 		family:    cfg.Provider.Family(),
 		ledger:    edit.NewLedger(),
 		procs:     &tools.Processes{},
-		logCtx:    context.Background(),
-		outer:     context.Background(),
-		stop:      func() {},
-		wake:      make(chan struct{}, 1),
+		mcp: mcp.New(mcp.Options{
+			OutputDir: cfg.OutputDir,
+			Load: func() ([]mcp.Server, error) {
+				dirs, root, err := projectDirs(workspace)
+				if err != nil {
+					return nil, err
+				}
+				return mcp.Load(dirs, root, cfg.Sandbox.CheckRead)
+			},
+		}),
+		logCtx: context.Background(),
+		outer:  context.Background(),
+		stop:   func() {},
+		wake:   make(chan struct{}, 1),
 	}, nil
 }
 
@@ -407,10 +420,12 @@ func (s *Session) ending(ctx context.Context, err error) error {
 }
 
 // shutdown ends what the session owns. Background commands die here, which is why
-// an idle session stays open while it has any.
+// an idle session stays open while it has any. MCP servers are started again when
+// they are next wanted.
 func (s *Session) shutdown() error {
 	ctx, cancel := context.WithTimeout(s.logCtx, s.lim.Grace)
 	defer cancel()
+	s.mcp.Close()
 	return s.procs.Shutdown(ctx)
 }
 

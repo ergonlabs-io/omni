@@ -47,6 +47,9 @@ type Call struct {
 type Result struct {
 	Output  json.RawMessage
 	IsError bool
+	// Unknown says the call may have taken effect and nothing will say whether it
+	// did, as with a request sent to a server that never answered.
+	Unknown bool
 }
 
 // Env is what a tool runs against. Tools report through Sink and never touch

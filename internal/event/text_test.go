@@ -48,7 +48,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindChildSession:     "child ses_2: running",
 		KindResult:           "result (completed): done",
 		KindModelCall:        "model m (subagent thread a1)",
-		KindUsage:            "usage (turn): m 1200 in 1200 out, context 1200/1793335128999, 0.04 USD (list)",
+		KindUsage:            "usage (turn): m 1200 in 1200 out, context 1200/1793335128999, 0.04 USD (list), mcp:docs 3 tools 900 bytes, 200 loaded",
 		KindCompaction:       "compacted 1-9: short",
 		KindTaint:            "tainted: peer (itm_1)",
 		KindNotice:           "warn drift: drift detected",
@@ -83,6 +83,7 @@ func TestTextVariants(t *testing.T) {
 		"a scope this build doesn't know": {ApprovalRequest{Title: "t", Subject: Subject{Escalation: "root"}}, "approval needed: grants root: t"},
 		"structured peer":                 {PeerMessage{From: "p", Type: "t", Authority: "a", Body: json.RawMessage(`{"x":1}`)}, `peer p (t, a): {"x":1}`},
 		"unknown is not zero":             {Usage{Scope: "turn", Models: []ModelUsage{{Model: "m"}}, Context: &ContextUsage{}}, "usage (turn): m ? in ? out, context ?/?"},
+		"tool definitions":                {Usage{Scope: "tool_schema", Schemas: []SchemaUsage{{Source: "mcp:docs", Tools: 3, CatalogBytes: 900, LoadedBytes: 200}}}, "usage (tool_schema): mcp:docs 3 tools 900 bytes, 200 loaded"},
 		"unknown kind":                    {Unknown{Type: "acme:thing", Raw: json.RawMessage(`{}`)}, "[acme:thing]"},
 	} {
 		t.Run(name, func(t *testing.T) {

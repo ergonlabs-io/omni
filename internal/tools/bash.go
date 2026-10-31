@@ -191,6 +191,9 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	return finished(p, out, started, env)
 }
 
+// EscalationReach says what a level opens on this machine.
+func EscalationReach(esc Escalation) string { return escalationReach(runtime.GOOS, esc) }
+
 // escalationReach says what a level opens on goos. It is what an approver reads,
 // so it has to be what the sandbox does there. Linux binds / under full, which
 // brings every Unix socket on the machine with it. macOS keeps them shut.

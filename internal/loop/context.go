@@ -41,21 +41,9 @@ type instructions struct {
 // allowed is the sandbox's read check, since this reads from the daemon, where no
 // sandbox reaches.
 func loadInstructions(workspace string, allowed func(path string) error) (instructions, error) {
-	root, err := filepath.EvalSymlinks(workspace)
+	dirs, root, err := projectDirs(workspace)
 	if err != nil {
 		return instructions{}, err
-	}
-	dirs := []string{root}
-	if top, ok := repositoryRoot(root); ok {
-		dirs = nil
-		for dir := root; ; dir = filepath.Dir(dir) {
-			dirs = append(dirs, dir)
-			if dir == top {
-				break
-			}
-		}
-		root = top
-		slices.Reverse(dirs)
 	}
 
 	var out instructions
@@ -82,6 +70,29 @@ func loadInstructions(workspace string, allowed func(path string) error) (instru
 	}
 	out.text = strings.TrimSpace(out.text)
 	return out, nil
+}
+
+// projectDirs is the directories a project's own files are read from, from the top
+// of the repository down to the workspace, and that top. Outside a repository that
+// is just the workspace.
+func projectDirs(workspace string) ([]string, string, error) {
+	root, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return nil, "", err
+	}
+	dirs := []string{root}
+	if top, ok := repositoryRoot(root); ok {
+		dirs = nil
+		for dir := root; ; dir = filepath.Dir(dir) {
+			dirs = append(dirs, dir)
+			if dir == top {
+				break
+			}
+		}
+		root = top
+		slices.Reverse(dirs)
+	}
+	return dirs, root, nil
 }
 
 // repositoryRoot walks up from dir to the nearest .git.

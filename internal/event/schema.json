@@ -25,6 +25,8 @@
             {
               "examples": [
                 "sandbox_escalation",
+                "mcp_server",
+                "mcp_tool",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -95,6 +97,8 @@
             {
               "examples": [
                 "sandbox_escalation",
+                "mcp_server",
+                "mcp_tool",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -1337,6 +1341,33 @@
       ],
       "type": "object"
     },
+    "SchemaUsage": {
+      "properties": {
+        "catalogBytes": {
+          "type": "integer"
+        },
+        "loadedBytes": {
+          "type": "integer"
+        },
+        "nameBytes": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source",
+        "tools",
+        "catalogBytes",
+        "nameBytes",
+        "loadedBytes"
+      ],
+      "type": "object"
+    },
     "SeqRange": {
       "properties": {
         "from": {
@@ -1719,6 +1750,19 @@
             {
               "items": {
                 "$ref": "#/$defs/ModelUsage"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schemas": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SchemaUsage"
               },
               "type": "array"
             },

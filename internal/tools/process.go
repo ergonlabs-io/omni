@@ -28,10 +28,12 @@ const (
 )
 
 // spawn says how to start a process. Stdout gets stdout and stderr merged,
-// unless Stderr is set. A TTY merges them regardless.
+// unless Stderr is set. A TTY merges them regardless. Stdin is what it reads, and
+// without one it reads nothing.
 type spawn struct {
 	Command
 	TTY    bool
+	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
 }
@@ -73,6 +75,7 @@ func startProcess(s spawn) (*process, error) {
 	if s.TTY {
 		stream, err = startTTY(cmd)
 	} else {
+		cmd.Stdin = s.Stdin
 		stream, err = startPiped(cmd, s.Stderr)
 	}
 	if err != nil {
@@ -94,9 +97,9 @@ func startProcess(s spawn) (*process, error) {
 	return p, nil
 }
 
-// startPiped starts cmd with the read end of its output pipe returned. Stdin
-// stays nil, which os/exec opens as /dev/null: a command that reads it gets
-// EOF rather than hanging.
+// startPiped starts cmd with the read end of its output pipe returned. A nil
+// Stdin is opened by os/exec as /dev/null: a command that reads it gets EOF
+// rather than hanging.
 func startPiped(cmd *exec.Cmd, stderr io.Writer) (*os.File, error) {
 	r, w, err := os.Pipe()
 	if err != nil {

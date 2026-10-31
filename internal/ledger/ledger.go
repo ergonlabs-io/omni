@@ -51,6 +51,9 @@ const (
 	// FlagNoUsage: the response had no token counts at all. Failed calls
 	// always have this one, and Status tells them apart.
 	FlagNoUsage = "no_usage"
+	// FlagEstimated: the row's token count comes from a size, not from a
+	// provider, so it is there for comparing, not for billing.
+	FlagEstimated = "estimated"
 	// FlagBodyNotDurable: the request's body could not be fsynced, so a power
 	// loss may have taken it even though the call is in the log. It is set on
 	// the call's item and never on a row, whose numbers it doesn't touch.

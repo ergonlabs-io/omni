@@ -72,6 +72,8 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 
 func callStatus(res Result, err error) event.ToolStatus {
 	switch {
+	case res.Unknown:
+		return event.ToolUnknown
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return event.ToolCancelled
 	case err != nil, res.IsError:

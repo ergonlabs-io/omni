@@ -191,6 +191,9 @@ func (u Usage) text() string {
 	if u.Cost != nil {
 		fields = append(fields, fmt.Sprintf("%g %s (%s)", u.Cost.Amount, u.Cost.Currency, u.Cost.Basis))
 	}
+	for _, schema := range u.Schemas {
+		fields = append(fields, fmt.Sprintf("%s %d tools %d bytes, %d loaded", schema.Source, schema.Tools, schema.CatalogBytes, schema.LoadedBytes))
+	}
 	return "usage (" + u.Scope + "): " + strings.Join(fields, ", ")
 }
 

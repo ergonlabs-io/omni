@@ -80,6 +80,8 @@ const (
 
 	// Why a request was raised.
 	ReasonSandboxEscalation ApprovalReason = "sandbox_escalation"
+	ReasonMCPServer         ApprovalReason = "mcp_server" // starting one, which runs what the project says to
+	ReasonMCPTool           ApprovalReason = "mcp_tool"   // calling one of its tools
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
 	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died
@@ -388,6 +390,22 @@ type Usage struct {
 	Models  []ModelUsage  `json:"models,omitempty"`
 	Context *ContextUsage `json:"context,omitempty"`
 	Cost    *Cost         `json:"cost,omitempty"`
+	// Schemas is what tool definitions cost, by where they came from.
+	Schemas []SchemaUsage `json:"schemas,omitempty"`
+}
+
+// SchemaUsage is what one source of tool definitions adds to a session. Sizes are
+// measured in bytes as sent, because a token count for text no model has been
+// charged for could only be a guess. Each is a known zero when it says zero.
+type SchemaUsage struct {
+	Source string `json:"source"` // such as mcp:github
+	Tools  int    `json:"tools"`
+	// CatalogBytes is all its definitions: what loading them up front would cost.
+	CatalogBytes int64 `json:"catalogBytes"`
+	// NameBytes is its tool names, which go in the context while it runs.
+	NameBytes int64 `json:"nameBytes"`
+	// LoadedBytes is the definitions the model asked for and got.
+	LoadedBytes int64 `json:"loadedBytes"`
 }
 
 // ModelUsage is one model's share of a Usage.

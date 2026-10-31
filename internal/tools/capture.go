@@ -147,6 +147,17 @@ func (c *capture) marker(omitted int64) string {
 	return fmt.Sprintf("\n[... %s omitted, %s ...]\n", plural(omitted, "byte"), where)
 }
 
+// Clip fits a tool's text to a result as a command's output is: the start and end
+// stay, and the whole of it goes to a file in dir, if there is a dir. total is its
+// length, and file is where it went.
+func Clip(text, dir string) (kept string, total int64, file string) {
+	c := newCapture(maxBashOutput, dir)
+	_, _ = c.Write([]byte(text))
+	c.close()
+	snap := c.snapshot()
+	return snap.text, snap.total, snap.file
+}
+
 // cutRune drops a rune split by a cut at the end of s.
 func cutRune(s string) string {
 	for i := len(s) - 1; i >= 0 && i >= len(s)-utf8.UTFMax; i-- {

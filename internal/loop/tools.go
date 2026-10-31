@@ -38,7 +38,7 @@ func (s *Session) build() map[string]tools.Tool {
 		unavailable{name: "spawn", description: spawnDescription, schema: spawnSchema},
 		unavailable{name: "todo", description: todoDescription, schema: todoSchema},
 		unavailable{name: "message", description: messageDescription, schema: messageSchema},
-		unavailable{name: "mcp", description: mcpDescription, schema: mcpSchema},
+		s.mcp,
 	}
 	out := make(map[string]tools.Tool, len(set))
 	for _, t := range append(set, s.extra...) {
@@ -70,8 +70,6 @@ const (
 	todoSchema         = `{"type":"object","properties":{"steps":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"status":{"type":"string"}},"required":["text","status"]}}},"required":["steps"],"additionalProperties":false}`
 	messageDescription = "Send a message to another session."
 	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false}`
-	mcpDescription     = "Call a tool on a connected MCP server, or list them with no arguments."
-	mcpSchema          = `{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"additionalProperties":false}`
 )
 
 // unavailable is a tool a model can see and can't use yet, or one it made up. A

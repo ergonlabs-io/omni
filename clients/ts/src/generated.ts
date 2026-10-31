@@ -67,6 +67,7 @@ ResolveParams?: ResolveParams
 ResolveResult?: ResolveResult
 Result?: Result
 ResumeParams?: ResumeParams
+SchemaUsage?: SchemaUsage
 SeqRange?: SeqRange
 SeqResult?: SeqResult
 Session?: Session
@@ -508,6 +509,13 @@ export interface ResumeParams {
 clientMsgId: string
 sessionId: string
 }
+export interface SchemaUsage {
+catalogBytes: number
+loadedBytes: number
+nameBytes: number
+source: string
+tools: number
+}
 export interface SeqResult {
 seq: number
 }
@@ -601,6 +609,7 @@ export interface Usage {
 context?: (ContextUsage | null)
 cost?: (Cost | null)
 models?: (ModelUsage[] | null)
+schemas?: (SchemaUsage[] | null)
 scope: string
 }
 export interface UserMessage {

@@ -88,7 +88,11 @@ const (
 	environmentItem  = "context:environment:"
 	instructionsItem = "context:instructions:"
 	originalsItem    = "context:originals:"
+	mcpItem          = "context:mcp:"
 )
+
+// noMCP is what the model is told when servers it was told about have gone.
+const noMCP = "This project has no MCP servers any more."
 
 // refresh logs what has changed about the world the model is working in. All of
 // it goes in the tail as system input: the prefix never changes, so this can't
@@ -102,6 +106,10 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 	suffix := strconv.FormatUint(lastSeq(entries), 10)
 	date := s.cfg.Now().UTC().Format(time.DateOnly)
 	if err := s.block(turn, entries, environmentItem, suffix, environment(s.workspace, date)); err != nil {
+		return err
+	}
+
+	if err := s.refreshMCP(turn, entries, suffix); err != nil {
 		return err
 	}
 
@@ -124,6 +132,25 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 		return s.warn(turn, fmt.Sprintf("project instructions were cut at %d bytes", maxInstructionBytes))
 	}
 	return nil
+}
+
+// refreshMCP tells the model what servers there are, and the names of the tools of
+// those that have started. A project's servers are advice as well: a file that
+// can't be read leaves the session without them.
+func (s *Session) refreshMCP(turn event.TurnID, entries []event.Entry, suffix string) error {
+	text, err := s.mcp.Summary()
+	if err != nil {
+		if _, err := s.notify(turn, "warn", NoticeMCPConfig, "could not read the project's MCP servers: "+err.Error()); err != nil {
+			return err
+		}
+	}
+	if text == "" {
+		if prior(entries, mcpItem) == "" {
+			return nil
+		}
+		text = noMCP
+	}
+	return s.block(turn, entries, mcpItem, suffix, text)
 }
 
 func (s *Session) warn(turn event.TurnID, text string) error {
