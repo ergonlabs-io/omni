@@ -150,6 +150,7 @@ func (m *Servers) read(ctx context.Context, call tools.Call, s *server, conn *co
 		return tools.Result{}, refused("%s refused: %s", s.Name, cut(text, 500))
 	}
 	if err != nil {
+		conn.client.settle(callCtx)
 		return tools.Result{}, refused("%s did not answer: %v", s.Name, err)
 	}
 	m.mu.Lock()
@@ -201,6 +202,7 @@ func (m *Servers) subscribe(ctx context.Context, call tools.Call, s *server, con
 		return tools.Result{}, refused("%s refused: %s", s.Name, cut(text, 500))
 	}
 	if err != nil {
+		conn.client.settle(callCtx)
 		return tools.Result{}, refused("%s did not answer: %v", s.Name, err)
 	}
 	return success(struct {
@@ -234,6 +236,7 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *
 		return tools.Result{}, refused("%s refused: %s", in.Server, cut(text, 500))
 	}
 	if err != nil {
+		conn.client.settle(callCtx)
 		return tools.Result{}, refused("%s did not answer: %v", in.Server, err)
 	}
 	return m.reply(m.promptText(res), false)
@@ -274,6 +277,7 @@ func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn
 		return tools.Result{}, refused("%s refused: %s", in.Server, cut(text, 500))
 	}
 	if err != nil {
+		conn.client.settle(callCtx)
 		return tools.Result{}, refused("%s did not answer: %v", in.Server, err)
 	}
 	return m.clipped(struct {

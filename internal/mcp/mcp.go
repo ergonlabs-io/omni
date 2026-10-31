@@ -594,7 +594,9 @@ func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env
 	defer stop()
 	var c *client
 	var err error
-	if s.URL != "" {
+	if s.dial != nil {
+		c, err = connect(ctx, s.dial(), offer, func() {}, func() error { return nil })
+	} else if s.URL != "" {
 		c, err = connectHTTP(ctx, s, offer)
 	} else {
 		c, err = connectStdio(ctx, env, s, access, offer)
@@ -701,6 +703,7 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 		return tools.Result{}, refused("%s refused the call: %s", in.Server, cut(text, 500))
 	}
 	if err != nil {
+		conn.client.settle(callCtx)
 		// The request went, so anything could have come of it, and there's no way
 		// to ask. This is an outcome, not a breakdown, so it comes back as a result.
 		result, encodeErr := failure(fmt.Sprintf("%s may have taken effect, but no answer came: %v. Check before running it again.", def.Name, err))

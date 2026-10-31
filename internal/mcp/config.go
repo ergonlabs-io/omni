@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -48,6 +50,8 @@ type Server struct {
 	Required bool
 	// User says it comes from the user's own settings, not from a project.
 	User bool
+	// dial replaces how a server is reached, for tests.
+	dial func() sdk.Transport
 
 	Problem string
 }

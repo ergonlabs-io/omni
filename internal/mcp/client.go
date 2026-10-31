@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -74,6 +75,22 @@ func connect(ctx context.Context, t sdk.Transport, offer offer, closer func(), w
 		c.cancel()
 	}()
 	return c, nil
+}
+
+// settle waits to see whether a request that got no answer took the connection with
+// it. The SDK fails what's in flight before it finishes closing, so a call can return
+// while the connection still looks alive, and whatever came next would be served from
+// a dead server's catalog. It costs a failed request a moment on a connection that
+// turns out to be fine. A request that ran out of time says nothing either way.
+func (c *client) settle(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-c.gone:
+	case <-ctx.Done():
+	case <-time.After(settleWait):
+	}
 }
 
 // fail records why the connection is over. The first reason stands.
@@ -171,6 +188,9 @@ const (
 	codeClientClosing = -32003
 	codeServerClosing = -32004
 )
+
+// settleWait is how long a connection gets to show whether it survived a failure.
+const settleWait = time.Second
 
 // cut shortens a server's text for an error message.
 func cut(s string, limit int) string {

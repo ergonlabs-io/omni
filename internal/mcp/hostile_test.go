@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // answers are what a server can send where a result should be. Nothing here is
@@ -268,5 +270,101 @@ func TestTheFilterLooksAtWholeMessages(t *testing.T) {
 	deep := strings.Repeat(`{"a":`, 20000) + "1" + strings.Repeat("}", 20000)
 	if !hasNull([]byte(deep)) {
 		t.Fatal("JSON too deep to read should count")
+	}
+}
+
+// slowClose is a transport that takes its time closing, which holds open the moment
+// between a call failing and the connection being over.
+type slowClose struct {
+	sdk.Transport
+	wait time.Duration
+}
+
+func (s slowClose) Connect(ctx context.Context) (sdk.Connection, error) {
+	c, err := s.Transport.Connect(ctx)
+	return slowConn{c, s.wait}, err
+}
+
+type slowConn struct {
+	sdk.Connection
+	wait time.Duration
+}
+
+func (c slowConn) Close() error {
+	time.Sleep(c.wait)
+	return c.Connection.Close()
+}
+
+// A connection that dies with a call on it has to be known to be dead by the time the
+// call returns. Otherwise the next use is answered from a catalog of a server that's
+// gone, the model hears it's running, and coming back skips the approval that
+// starting again takes.
+func TestAConnectionThatDiedIsKnownToHaveByTheNextUse(t *testing.T) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "dying", Version: "1"}, nil)
+	serverSide := make(chan *sdk.ServerSession, 1)
+	server.AddTool(&sdk.Tool{Name: "die", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			go (<-serverSide).Close() // closing waits for this handler
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	s := Server{Name: "s", Command: "unused", dial: func() sdk.Transport {
+		client, far := sdk.NewInMemoryTransports()
+		go func() {
+			if session, err := server.Connect(context.Background(), far, nil); err == nil {
+				serverSide <- session
+			}
+		}()
+		return slowClose{client, 300 * time.Millisecond}
+	}}
+	b := newBench(t, s)
+	b.ok(`{"server":"s"}`)
+	if res := b.run(`{"server":"s","tool":"die","arguments":{}}`); !res.Unknown {
+		t.Fatalf("result: %+v, %s", res, res.Output)
+	}
+	if listing := b.ok(`{}`); strings.Contains(listing, `"running"`) {
+		t.Fatalf("a dead server is listed as running: %s", listing)
+	}
+	asked := len(b.log.requests())
+	b.ok(`{"server":"s"}`)
+	if len(b.log.requests()) != asked+1 {
+		t.Fatal("came back without asking")
+	}
+}
+
+// A panic that gets as far as a goroutine of omni's stops there.
+func TestSafelyCatchesAPanic(t *testing.T) {
+	_, err := safely(func() (int, error) { panic("a decoder fell over") })
+	var c crashed
+	if !errors.As(err, &c) || !strings.Contains(err.Error(), "a decoder fell over") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A server can only ask while it's being used, and only in a form a person can answer.
+func TestElicitationNeedsACallAndAPerson(t *testing.T) {
+	form := func() *sdk.ElicitRequest {
+		return &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "Which one?", RequestedSchema: map[string]any{"type": "object"}}}
+	}
+	b := newBench(t)
+	s := &server{Server: Server{Name: "s"}}
+	if got, err := b.servers.elicit(s, form()); err != nil || got.Action != "decline" {
+		t.Fatalf("with no call: %+v, %v", got, err)
+	}
+
+	b.env.Gate = nil
+	s.active = &inCall{ctx: t.Context(), call: tools.Call{ID: "c"}, env: b.env}
+	if got, err := b.servers.elicit(s, form()); err != nil || got.Action != "decline" {
+		t.Fatalf("with nobody to ask: %+v, %v", got, err)
+	}
+
+	b.env.Gate = gate{answer: event.AllowOnce}
+	s.active = &inCall{ctx: t.Context(), call: tools.Call{ID: "c"}, env: b.env}
+	url := &sdk.ElicitRequest{Params: &sdk.ElicitParams{Mode: "url", Message: "Go here", URL: "https://example.com"}}
+	if got, err := b.servers.elicit(s, url); err != nil || got.Action != "decline" {
+		t.Fatalf("a form that sends a person elsewhere: %+v, %v", got, err)
+	}
+	if reqs := b.log.requests(); len(reqs) != 0 {
+		t.Fatalf("a person was asked: %+v", reqs)
 	}
 }
