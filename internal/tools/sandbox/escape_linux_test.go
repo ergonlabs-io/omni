@@ -167,3 +167,45 @@ func TestDirectoryHoldingAHiddenLinkIsFrozen(t *testing.T) {
 		t.Error("note changed")
 	}
 }
+
+// git has to keep working in a repository with a link at its top, which is what a
+// .cursorrules link makes of it. A new file at the top can't be added.
+func TestRepositoryWithALockedLinkStillCommits(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	gitIn(t, b.rw, "init", "-q")
+	work := write(t, filepath.Join(b.rw, "work"), "one\n")
+	write(t, filepath.Join(b.rw, "src", "f"), "one\n")
+	write(t, filepath.Join(b.rw, "AGENTS.md"), "rules\n")
+	if err := os.Symlink("AGENTS.md", filepath.Join(b.rw, ".cursorrules")); err != nil {
+		t.Fatal(err)
+	}
+	b.mustPass(t, "echo two >> work && echo two >> src/f && echo new > src/new && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm first")
+	b.mustFail(t, "echo y > new")
+	wantAbsent(t, filepath.Join(b.rw, "new"))
+	if read(t, work) != "one\ntwo\n" {
+		t.Error("work changed")
+	}
+}
+
+// The price of a link in .git, which is rare: commands run, the link stays, and
+// git can't commit, because the names in .git are frozen too.
+func TestLinkedHooksFreezeTheGitDirectory(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	gitIn(t, b.rw, "init", "-q")
+	mine := mkdir(t, filepath.Join(b.rw, "githooks"))
+	hooks := filepath.Join(b.rw, ".git", "hooks")
+	if err := os.RemoveAll(hooks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mine, hooks); err != nil {
+		t.Fatal(err)
+	}
+	b.mustPass(t, "git status --short")
+	b.mustFail(t, "rm "+hooks)
+	b.mustFail(t, "echo y > f && git add f")
+	if got, err := os.Readlink(hooks); err != nil || got != mine {
+		t.Errorf("the link changed: %q, %v", got, err)
+	}
+}

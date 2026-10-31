@@ -374,3 +374,56 @@ func TestLinkLeadingToTheFloorCantBeReplaced(t *testing.T) {
 		t.Errorf("the link changed: %q, %v", got, err)
 	}
 }
+
+// Dotfile managers link what is locked too, and a repository can have .cursorrules
+// lead to the file every other agent reads. Commands have to run there, and the
+// link and what it leads to both stay as they are.
+func TestLockedLinks(t *testing.T) {
+	var rc, gone string
+	b := newBoxOver(t, func(b *box) {
+		rc = write(t, filepath.Join(b.home, "dotfiles", "bashrc"), "# rc\n")
+		gone = filepath.Join(b.home, "dotfiles", "profile")
+		for name, target := range map[string]string{".bashrc": rc, ".profile": gone} {
+			if err := os.Symlink(target, filepath.Join(b.home, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	b.grant(b.home, event.AccessRW)
+	agents := write(t, filepath.Join(b.rw, "AGENTS.md"), "rules\n")
+	mkdir(t, filepath.Join(b.rw, "src"))
+	links := []string{filepath.Join(b.home, ".bashrc"), filepath.Join(b.home, ".profile")}
+	for _, name := range []string{".cursorrules", ".mcp.json"} {
+		link := filepath.Join(b.rw, name)
+		if err := os.Symlink(agents, link); err != nil {
+			t.Fatal(err)
+		}
+		links = append(links, link)
+	}
+	for _, link := range links {
+		want, err := os.Readlink(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.mustFail(t, "echo x >> "+link)
+		b.mustFail(t, "rm "+link)
+		b.mustFail(t, "rm "+link+" ; echo x > "+link)
+		b.mustFail(t, "ln -sfn "+filepath.Join(b.rw, "mine")+" "+link)
+		if got, err := os.Readlink(link); err != nil || got != want {
+			t.Errorf("%s changed: %q, %v", link, got, err)
+		}
+	}
+	if read(t, rc) != "# rc\n" {
+		t.Error("the file behind the link changed")
+	}
+	if read(t, agents) != "rules\n" {
+		t.Error("the file behind the link changed")
+	}
+	wantAbsent(t, gone)
+
+	// Everything else in the folder can still be worked on.
+	b.mustPass(t, "mkdir src/deep && echo y > src/deep/f")
+	if err := b.sb.CheckWrite(agents); !errorsIs(err, ErrProtected) {
+		t.Errorf("CheckWrite: %v", err)
+	}
+}

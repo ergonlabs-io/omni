@@ -160,10 +160,13 @@ func (p *plan) anchorFloor() {
 	}
 }
 
+// addLocks takes both spellings, since a link's target can need a place too.
 func (p *plan) addLocks(locks []lockedName) {
 	for _, l := range locks {
-		p.lockNames = append(p.lockNames, l)
-		p.locked = appendBoth(p.locked, l.name)
+		for _, path := range appendBoth(nil, l.name) {
+			p.lockNames = append(p.lockNames, lockedName{path, l.dir})
+			p.locked = appendBoth(p.locked, path)
+		}
 	}
 }
 
