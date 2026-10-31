@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -80,19 +81,35 @@ func foldCase(pattern string) string {
 	})
 }
 
-// denyAll writes one rule covering every path. Seatbelt's compile time grows with
-// about the square of what it is given, and far faster with rules than with the
-// paths in one: a rule to a path costs a second a command at a hundred
-// repositories, and one rule costs well under a tenth of that.
+// denyAll writes one rule covering every path, with each path's parameter as %s
+// in filter. Seatbelt's compile time grows with about the square of what it is
+// given, and far faster with rules than with the paths in one: a rule to a path
+// costs a second a command at a hundred repositories, and one rule costs well
+// under a tenth of that.
 func (b *sbpl) denyAll(name, head, tail string, paths []string, filter string) {
 	if len(paths) == 0 {
 		return
 	}
 	b.rules.WriteString(head)
 	for i, path := range paths {
-		fmt.Fprintf(&b.rules, " (%s %s)", filter, b.param(name, i, path))
+		b.rules.WriteByte(' ')
+		b.rules.WriteString(strings.ReplaceAll(filter, "%s", b.param(name, i, path)))
 	}
 	b.rules.WriteString(tail + "\n")
+}
+
+// inReach keeps the paths that some root gets to, whichever holds the other. The
+// profile denies by default, so a rule on anything else would say what is already
+// so, and every command would pay to compile it. The floor is long, and most
+// sessions reach none of the home.
+func inReach(paths, roots []string) []string {
+	var kept []string
+	for _, path := range paths {
+		if withinAny(roots, path) || slices.ContainsFunc(roots, func(root string) bool { return within(path, root) }) {
+			kept = append(kept, path)
+		}
+	}
+	return kept
 }
 
 // renderSeatbelt builds the profile and its parameters. The order is the policy:
@@ -123,16 +140,19 @@ func renderSeatbelt(p *plan) (string, []string) {
 	for i, path := range p.unlocked {
 		unlocks[i] = b.param("UNLOCK", i, path)
 	}
+	roots := p.reachable()
 	// literal as well as subpath: subpath alone leaves mkdir of the path open.
-	for i, path := range p.locked {
+	for i, path := range inReach(p.locked, roots) {
 		lock := b.param("LOCK", i, path)
 		fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) %s)\n", lock, lockScope(path, lock, p.unlocked, unlocks))
 	}
 	// The pattern only inside repositories found: one made later stays writable.
-	b.denyAll("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDirPattern)), ")))", p.gitDirs, "subpath")
-	b.denyAll("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitChildPattern)), ")))", p.gitKids, "subpath")
+	b.denyAll("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDirPattern)), ")))", p.gitDirs, "(subpath %s)")
+	b.denyAll("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitChildPattern)), ")))", p.gitKids, "(subpath %s)")
+	b.denyAll("REPO", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(repoPattern)), ")))", reposOf(p.gitDirs), "(subpath %s)")
+	b.denyAll("HOOKS", "(deny file-write*", ")", p.hooks, "(literal %s) (subpath %s)")
 	// A rename moves a tree out from under the rules on its paths.
-	b.denyAll("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "literal")
-	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, p.hidden)
+	b.denyAll("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "(literal %s)")
+	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, inReach(p.hidden, roots))
 	return b.rules.String(), b.params
 }

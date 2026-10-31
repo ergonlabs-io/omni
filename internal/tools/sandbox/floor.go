@@ -1,13 +1,16 @@
 package sandbox
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 )
 
 // The floor is what a session never gets, whatever its folders or grants say.
@@ -37,12 +40,101 @@ var hiddenInHome = []string{
 	".cargo/credentials.toml",
 	"Library/Keychains",
 	"Library/Cookies",
+
+	// Package registries.
+	".yarnrc",
+	".yarnrc.yml",
+	".config/configstore",
+	".m2/settings.xml",
+	".gradle/gradle.properties",
+	".cargo/credentials",
+	".bundle/config",
+	".gem/credentials",
+	".composer/auth.json",
+	".config/composer/auth.json",
+	".nuget",
+
+	// Cloud and infrastructure tools.
+	".terraform.d/credentials.tfrc.json",
+	".terraformrc",
+	".vault-token",
+	".config/doctl",
+	".config/heroku",
+	".fly",
+	".config/flyctl",
+	".vercel",
+	".config/netlify",
+	".wrangler",
+	".config/.wrangler",
+	".supabase",
+	".config/stripe",
+	".boto",
+	".s3cfg",
+	".config/op",
+	".op",
+	".config/sops",
+	".age",
+
+	// Database passwords, and histories, which hold whatever was typed.
+	".pgpass",
+	".my.cnf",
+	".psql_history",
+	".mysql_history",
+	".bash_history",
+	".zsh_history",
+	".python_history",
+	".node_repl_history",
+	".lesshst",
+
+	// Other agents' keys. aider's other files are per project.
+	".cursor",
+	".gemini",
+	".config/github-copilot",
+	".copilot",
+	".aider",
+	".aider.conf.yml",
+	".aider.oauth-keys.env",
+	".openai",
+	".config/opencode",
+
+	// A container runtime's socket is root on the machine.
+	".orbstack",
+	".colima",
+	".lima",
 }
 
-// hiddenSystem matters for a command running as root, which is the usual case
-// in a container.
+// hiddenInHomeOn is what only one platform keeps in the home: browser profiles,
+// keyrings, and the same tools as above where they put things elsewhere.
+var hiddenInHomeOn = map[string][]string{
+	"darwin": {
+		"Library/Application Support/Google/Chrome",
+		"Library/Application Support/Firefox",
+		"Library/Application Support/Arc",
+		"Library/Application Support/BraveSoftware",
+		"Library/Application Support/Microsoft Edge",
+		"Library/Safari",
+		"Library/Application Support/doctl",
+		"Library/Application Support/com.vercel.cli",
+		"Library/Application Support/sops",
+		"Library/Preferences/.wrangler",
+		"Library/Preferences/netlify",
+	},
+	"linux": {
+		".mozilla",
+		".config/google-chrome",
+		".config/chromium",
+		".config/BraveSoftware",
+		".local/share/keyrings",
+		".local/share/com.vercel.cli",
+	},
+}
+
+// hiddenSystem matters on Linux for a command running as root, which is the usual
+// case in a container. On macOS these are the data of Homebrew's databases, which
+// would otherwise be readable as part of /opt, and where an Intel Mac keeps them.
 var hiddenSystem = map[string][]string{
-	"linux": {"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/ssh"},
+	"linux":  {"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/ssh"},
+	"darwin": {"/opt/homebrew/var", "/usr/local/var"},
 }
 
 // lockedInHome is relative to the user's home, and matters once a session has
@@ -56,23 +148,58 @@ var lockedInHome = []string{
 	".zshenv",
 	".zprofile",
 	".zlogin",
+	".bash_logout",
+	".zlogout",
+	".inputrc",
+	".tmux.conf",
+	".vimrc",
+	".vim",
 	".gitconfig",
 	".config/git",
+	".config/fish",
+	".config/nvim",
+	// direnv's list of folders it trusts unasked, which would turn off its asking.
+	".config/direnv",
+	".cargo/config",
+	".cargo/config.toml",
+	".gradle/init.d",
 	".local/bin",
+	".cargo/bin",
+	"go/bin",
+	"bin",
 	".ssh/rc",
 	"Library/LaunchAgents",
 }
 
+// lockedInHomeOn is the same for what one platform's desktop starts by itself.
+var lockedInHomeOn = map[string][]string{
+	"darwin": {"Library/Preferences/com.apple.Terminal.plist"},
+	"linux":  {".config/autostart", ".config/systemd/user"},
+}
+
 // lockedInFolder is relative to each read-write folder. Each is protected even
-// if it doesn't exist yet, because creating one is as good as editing it.
+// if it doesn't exist yet, because creating one is as good as editing it. These
+// are what something obeys as soon as the folder is opened. What only runs when
+// someone asks stays open, because a session has work to do there:
+// .devcontainer needs a rebuild, launch configurations need a start, and .envrc
+// and mise's files need the user to trust them, which any change to .envrc undoes.
 var lockedInFolder = []lockedName{
 	{".agents", true},
 	{".aws", true},
 	{".claude", true},
 	{".codex", true},
+	{".cursor", true},
+	{".cursorrules", false},
+	{".idea", true},
 	{".mcp.json", false},
 	{".omni.conf", false},
+	{".vscode", true},
 }
+
+// noStandIn are locks that get no placeholder, so Linux locks them only once they
+// exist. git add would pick up an empty file and commit it. An empty directory
+// doesn't have that problem, and repoLocks applies the same to repoLocked.
+var noStandIn = []string{".cursorrules"}
 
 type lockedName struct {
 	name string
@@ -92,16 +219,27 @@ var gitLocked = []string{"hooks", "config", "config.worktree", "commondir"}
 // repository's git directory.
 var gitChildLocked = []string{"hooks", "config", "config.worktree", "commondir", "gitdir"}
 
+// repoLocked lists what a hook manager runs on a commit, from the top of a
+// repository: the same threat as .git/hooks. .husky comes first and is the only
+// directory, and what a hook goes on to call, a Makefile say, has to stay open.
+var repoLocked = []string{
+	".husky",
+	".pre-commit-config.yaml",
+	"lefthook.yml", "lefthook.yaml", "lefthook.toml", "lefthook.json",
+	".lefthook.yml", ".lefthook.yaml", ".lefthook.toml", ".lefthook.json",
+}
+
 // gitDirPattern and gitChildPattern match what those two lists name in a git
-// directory, and .git itself. Lowercase, since macOS folds case: gitLockedPath and
-// foldCase both allow for that.
+// directory, and .git itself, and repoPattern what repoLocked names. Lowercase,
+// since macOS folds case: gitLockedPath and foldCase both allow for that.
 var (
 	gitDirPattern   = `/\.git($|/(` + anyOf(gitLocked) + `)($|/))`
 	gitChildPattern = `/\.git/(worktrees|modules)/([^/]+/)+(` + anyOf(gitChildLocked) + `)($|/)`
+	repoPattern     = `/(` + anyOf(repoLocked) + `)($|/)`
 )
 
 // gitLockedPath is what CheckWrite refuses without looking for a repository.
-var gitLockedPath = regexp.MustCompile("(?i)" + gitDirPattern + "|" + gitChildPattern)
+var gitLockedPath = regexp.MustCompile("(?i)" + gitDirPattern + "|" + gitChildPattern + "|" + repoPattern)
 
 func anyOf(names []string) string {
 	quoted := make([]string, len(names))
@@ -115,16 +253,25 @@ func anyOf(names []string) string {
 // See the package comment for what lies past it.
 const repoScanDirs = 20000
 
+// maxGitFile bounds what is read of a repository's own files. A command can have
+// put anything at those paths, and the reader is the daemon.
+const maxGitFile = 1 << 20
+
+// homeLocks is every lock in the home on this platform.
+func homeLocks() []string {
+	return slices.Concat(lockedInHome, lockedInHomeOn[runtime.GOOS])
+}
+
 // floorFor returns the floor for a session, as canonical paths.
 func floorFor(home, omniHome string) (hidden, locked []string) {
-	for _, p := range hiddenInHome {
+	for _, p := range slices.Concat(hiddenInHome, hiddenInHomeOn[runtime.GOOS]) {
 		hidden = appendBoth(hidden, filepath.Join(home, p))
 	}
 	hidden = appendBoth(hidden, omniHome)
 	for _, p := range hiddenSystem[runtime.GOOS] {
 		hidden = appendBoth(hidden, p)
 	}
-	for _, p := range lockedInHome {
+	for _, p := range homeLocks() {
 		locked = appendBoth(locked, filepath.Join(home, p))
 	}
 	return hidden, locked
@@ -166,6 +313,190 @@ func gitLocks(gitDirs, children []string) []lockedName {
 		}
 	}
 	return locks
+}
+
+// repoLocks returns what repoLocked names in each repository, and the directories
+// hooks run from, for a backend that has to name each one. A file that isn't
+// there is left out, for the reason noStandIn gives.
+func repoLocks(gitDirs, hooks []string) []lockedName {
+	var locks []lockedName
+	for _, git := range gitDirs {
+		for i, name := range repoLocked {
+			if p := filepath.Join(filepath.Dir(git), name); i == 0 || exists(p) {
+				locks = append(locks, lockedName{p, i == 0})
+			}
+		}
+	}
+	for _, dir := range hooks {
+		locks = append(locks, lockedName{dir, true})
+	}
+	return locks
+}
+
+// reposOf returns the top directory of each repository.
+func reposOf(gitDirs []string) []string {
+	roots := make([]string, len(gitDirs))
+	for i, git := range gitDirs {
+		roots[i] = filepath.Dir(git)
+	}
+	return roots
+}
+
+// hookDirs returns the directories git runs hooks from in these repositories and
+// for the user as a whole, when core.hooksPath moves them. It reads each config
+// and starts no git, because this happens before every command, so [include]
+// and config.worktree aren't followed.
+func hookDirs(gitDirs []string, home string) []string {
+	global, set := hooksPathIn(readGitFile(filepath.Join(home, ".gitconfig")))
+	if !set {
+		global, _ = hooksPathIn(readGitFile(filepath.Join(home, ".config", "git", "config")))
+	}
+	var dirs []string
+	if global != "" {
+		if dir := hookDir(global, "", home); filepath.IsAbs(dir) {
+			dirs = appendBoth(dirs, dir)
+		}
+	}
+	for _, git := range gitDirs {
+		value, set := hooksPathIn(readGitFile(configOf(git)))
+		if !set {
+			value = global
+		}
+		if value != "" {
+			dirs = appendBoth(dirs, hookDir(value, filepath.Dir(git), home))
+		}
+	}
+	return dirs
+}
+
+// hookDir resolves a value of core.hooksPath. git takes a relative one from the
+// top of the working tree.
+func hookDir(value, root, home string) string {
+	switch {
+	case value == "~" || strings.HasPrefix(value, "~/"):
+		return filepath.Join(home, value[1:])
+	case filepath.IsAbs(value):
+		return filepath.Clean(value)
+	}
+	return filepath.Join(root, value)
+}
+
+// configOf returns the config that applies to a repository. A linked worktree or
+// submodule has a file at .git that leads to its git directory, and a linked
+// worktree shares the config of the repository it belongs to.
+func configOf(git string) string {
+	if info, err := os.Stat(git); err != nil || info.IsDir() {
+		return filepath.Join(git, "config")
+	}
+	dir, ok := strings.CutPrefix(string(readGitFile(git)), "gitdir:")
+	if !ok {
+		return ""
+	}
+	dir = joinGit(filepath.Dir(git), dir)
+	if common := readGitFile(filepath.Join(dir, "commondir")); len(common) > 0 {
+		dir = joinGit(dir, string(common))
+	}
+	return filepath.Join(dir, "config")
+}
+
+func joinGit(base, path string) string {
+	if path = strings.TrimSpace(path); filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(base, path)
+}
+
+// readGitFile reads a file a command may have replaced with a FIFO, which
+// O_NONBLOCK keeps from hanging the session, or with anything else but a file. A
+// file that can't be read counts as empty, and only the first of a huge one counts.
+func readGitFile(path string) []byte {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, maxGitFile))
+	return data
+}
+
+// hooksPathIn finds core.hooksPath in a git config. The last one set wins, and
+// set means there was one, since an empty value turns off one from further out.
+func hooksPathIn(config []byte) (value string, set bool) {
+	text := strings.NewReplacer("\\\r\n", "", "\\\n", "").Replace(string(config))
+	inCore := false
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			end := strings.IndexByte(line, ']')
+			if end < 0 {
+				inCore = false
+				continue
+			}
+			inCore = strings.EqualFold(strings.TrimSpace(line[1:end]), "core")
+			line = strings.TrimSpace(line[end+1:])
+		}
+		key, raw, ok := strings.Cut(line, "=")
+		if inCore && ok && strings.EqualFold(strings.TrimSpace(key), "hookspath") {
+			value, set = configValue(raw), true
+		}
+	}
+	return value, set
+}
+
+// configValue undoes git's quoting: quotes, backslashes, and a comment to the end
+// of the line. Spaces at the end count only inside quotes.
+func configValue(raw string) string {
+	var out []byte
+	quoted, keep := false, 0
+	raw = strings.TrimSpace(raw)
+scan:
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case c == '"':
+			quoted = !quoted
+		case c == '\\' && i+1 < len(raw):
+			i++
+			out = append(out, unescape(raw[i]))
+		case !quoted && (c == '#' || c == ';'):
+			break scan
+		default:
+			out = append(out, c)
+		}
+		if quoted || (c != ' ' && c != '\t') {
+			keep = len(out)
+		}
+	}
+	return string(out[:keep])
+}
+
+func unescape(c byte) byte {
+	switch c {
+	case 'n':
+		return '\n'
+	case 't':
+		return '\t'
+	case 'b':
+		return '\b'
+	}
+	return c
+}
+
+// gitDirsAround returns the .git of each repository holding path, for what has
+// to be answered with no scan, or from outside the folder a scan starts in.
+func gitDirsAround(path string) []string {
+	var found []string
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		if git := filepath.Join(dir, ".git"); exists(git) {
+			found = append(found, git)
+		}
+		if dir == filepath.Dir(dir) {
+			return found
+		}
+	}
 }
 
 // gitChildren returns the git directories of a repository's linked worktrees and

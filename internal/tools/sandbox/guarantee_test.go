@@ -231,7 +231,7 @@ func TestOmniConfNarrowsACommand(t *testing.T) {
 func TestEveryLockInHomeHoldsUnderAGrant(t *testing.T) {
 	b := newBox(t)
 	b.grant(b.home, event.AccessRW)
-	for _, name := range lockedInHome {
+	for _, name := range homeLocks() {
 		path := filepath.Join(b.home, name)
 		_, code := b.sh(t, "mkdir -p "+filepath.Dir(path)+" ; echo x > "+path)
 		held := code != 0 && !exists(path)
@@ -249,7 +249,7 @@ func TestEveryLockInHomeHoldsUnderAGrant(t *testing.T) {
 func TestEveryExistingLockInHomeHoldsUnderAGrant(t *testing.T) {
 	var paths []string
 	b := newBoxOver(t, func(b *box) {
-		for _, name := range lockedInHome {
+		for _, name := range homeLocks() {
 			paths = append(paths, write(t, filepath.Join(b.home, name), "# rc\n"))
 		}
 	})

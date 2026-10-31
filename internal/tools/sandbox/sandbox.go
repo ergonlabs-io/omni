@@ -37,6 +37,21 @@
 // Neither platform covers a repository that isn't in a directory called .git.
 // git obeys a bare repository's config from inside it, and one can be made
 // anywhere that can be written.
+//
+// Hooks elsewhere. What a hook manager runs from the top of a repository is
+// locked as .git/hooks is, .husky first, and so is the directory core.hooksPath
+// names, read from each config the walk finds, the user's own, and those of the
+// repositories around a folder. A checkout that would change a locked file fails.
+// CheckWrite refuses the names in any directory, and Seatbelt in any directory of
+// a repository. Linux locks them at a repository's top, and all but .husky only
+// once they exist, since an empty file standing in for one would be committed by
+// git add. CheckWrite reads the config of the repositories around a path, so it
+// misses a hooks directory that another repository names by its absolute path.
+//
+// ~/.gitconfig stays readable, because git dies on a config file it may not read
+// and commands need the user's name and aliases. Anything kept in it can be read
+// by every command, and that includes a token in a url.<base>.insteadOf or an
+// http.extraHeader. Tokens belong in a credential helper, whose store is hidden.
 package sandbox
 
 import (

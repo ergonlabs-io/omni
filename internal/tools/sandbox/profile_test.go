@@ -21,10 +21,10 @@ import (
 
 func testPlan() *plan {
 	return &plan{
-		read:     []string{"/tools"},
+		read:     []string{"/tools", "/home/u/tools"},
 		folders:  []access{{"/work", true}, {"/work/ro", false}},
 		scratch:  "/scratch",
-		hidden:   []string{"/home/u/.ssh"},
+		hidden:   []string{"/home/u/tools/.ssh"},
 		locked:   []string{"/work/.git/hooks"},
 		unlocked: []string{"/work/.claude/worktrees"},
 		anchors:  []string{"/work/.git"},
@@ -95,7 +95,7 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 	if strings.Contains(profile, "network-outbound") {
 		t.Error("network rules with no grant")
 	}
-	if !slices.Contains(params, "-DHIDE_0=/home/u/.ssh") || !slices.Contains(params, "-DFOLDER_1=/work/ro") {
+	if !slices.Contains(params, "-DHIDE_0=/home/u/tools/.ssh") || !slices.Contains(params, "-DFOLDER_1=/work/ro") {
 		t.Errorf("params %v", params)
 	}
 }
@@ -365,6 +365,14 @@ func TestGitPatternRefusesWhatGitObeys(t *testing.T) {
 		"/w/.git/worktrees/x/hooks/h":         true,
 		"/w/.git/modules/libs/foo/config":     true,
 		"/w/.git/modules/a/modules/b/hooks/h": true,
+		"/w/.husky":                           true,
+		"/w/.husky/pre-commit":                true,
+		"/w/.HUSKY/_/h":                       true,
+		"/w/.pre-commit-config.yaml":          true,
+		"/w/lefthook.yml":                     true,
+		"/w/.lefthook.json":                   true,
+		"/w/x.husky/h":                        false,
+		"/w/lefthook.yml.bak":                 false,
 		"/w/.git/config.lock":                 false,
 		"/w/.git/index":                       false,
 		"/w/.git/HEAD":                        false,

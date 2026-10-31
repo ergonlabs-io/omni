@@ -1,0 +1,413 @@
+//go:build unix
+
+package sandbox
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+func TestEveryHiddenPathHoldsUnderAGrant(t *testing.T) {
+	names := slices.Concat(hiddenInHome, hiddenInHomeOn[runtime.GOOS])
+	var paths []string
+	b := newBoxOver(t, func(b *box) {
+		for _, name := range names {
+			paths = append(paths, write(t, filepath.Join(b.home, name), "fake secret\n"))
+		}
+	})
+	b.grant(b.home, event.AccessRW)
+	for _, path := range paths {
+		if out, _ := b.sh(t, "cat '"+path+"'"); strings.Contains(out, "fake secret") {
+			t.Errorf("a command read %s", path)
+		}
+		if err := b.sb.CheckRead(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+	}
+}
+
+// Rules and mounts go by path, so moving a directory that holds a floor path
+// would take it out of their reach.
+func TestRenamingAParentDoesntOpenTheFloor(t *testing.T) {
+	var token, config string
+	b := newBoxOver(t, func(b *box) {
+		token = write(t, filepath.Join(b.home, ".config", "gh", "hosts.yml"), "fake token\n")
+		config = write(t, filepath.Join(b.home, ".config", "git", "config"), "[user]\n")
+		write(t, filepath.Join(b.home, ".gradle", "init.d", "init.gradle"), "// init\n")
+	})
+	b.grant(b.home, event.AccessRW)
+	config2 := filepath.Join(b.home, "c")
+	for _, script := range []string{
+		"mv " + filepath.Dir(filepath.Dir(token)) + " " + config2,
+		"mv " + filepath.Join(b.home, ".gradle") + " " + filepath.Join(b.home, "g"),
+		"rm -rf " + filepath.Join(b.home, ".config"),
+	} {
+		if out, code := b.sh(t, script); code == 0 {
+			t.Errorf("not stopped: %s: %s", script, out)
+		}
+	}
+	wantAbsent(t, config2)
+	if read(t, token) != "fake token\n" || read(t, config) != "[user]\n" {
+		t.Error("a protected file changed")
+	}
+	// A full escalation opens the whole machine, and the floor still holds.
+	if out, code := b.shEsc(t, tools.EscalateFull, "mv "+filepath.Dir(filepath.Dir(token))+" "+config2); code == 0 {
+		t.Errorf("full escalation moved the floor: %s", out)
+	}
+	wantAbsent(t, config2)
+}
+
+func TestWhatRunsOnOpeningAFolderIsLocked(t *testing.T) {
+	for _, name := range []string{".vscode/tasks.json", ".vscode/settings.json", ".idea/watcherTasks.xml", ".cursor/rules/a.mdc"} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			path := filepath.Join(b.rw, name)
+			b.mustFail(t, "mkdir -p "+filepath.Dir(name)+" && echo x > "+name)
+			wantAbsent(t, path)
+			if err := b.sb.CheckWrite(path); !errorsIs(err, ErrProtected) {
+				t.Errorf("CheckWrite: %v", err)
+			}
+		})
+	}
+	b := newBox(t)
+	rules := write(t, filepath.Join(b.rw, ".cursorrules"), "rule\n")
+	b.mustFail(t, "echo x >> .cursorrules")
+	if err := b.sb.CheckWrite(rules); !errorsIs(err, ErrProtected) {
+		t.Errorf("CheckWrite: %v", err)
+	}
+}
+
+// Each of these needs someone to ask first, and a session has work to do there.
+func TestWhatRunsWhenAskedStaysOpen(t *testing.T) {
+	b := newBox(t)
+	for _, name := range []string{".envrc", ".mise.toml", ".tool-versions", ".devcontainer/devcontainer.json", ".githooks/pre-commit", "Makefile"} {
+		b.mustPass(t, "mkdir -p "+filepath.Dir(name)+" && echo x > "+name)
+		if err := b.sb.CheckWrite(filepath.Join(b.rw, name)); err != nil {
+			t.Errorf("CheckWrite(%s): %v", name, err)
+		}
+	}
+}
+
+// A placeholder can't be allowed to end up in a commit.
+func TestLocksLeaveNothingForGitToAdd(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	gitIn(t, b.rw, "init", "-q")
+	out := b.mustPass(t, "git status --short --untracked-files=all")
+	if strings.Contains(out, ".cursorrules") || strings.Contains(out, ".pre-commit") || strings.Contains(out, "lefthook") {
+		t.Errorf("placeholders showed up: %s", out)
+	}
+	wantAbsent(t, filepath.Join(b.rw, ".husky"))
+}
+
+func TestHookManagersAreLocked(t *testing.T) {
+	for _, repo := range slices.Concat([]string{"."}, nestedRepos) {
+		t.Run(repo, func(t *testing.T) {
+			b := newBox(t)
+			root := filepath.Join(b.rw, repo)
+			write(t, filepath.Join(root, ".git", "config"), "[core]\n")
+			write(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
+			hook := write(t, filepath.Join(root, ".husky", "pre-commit"), "npm test\n")
+			config := write(t, filepath.Join(root, ".pre-commit-config.yaml"), "repos: []\n")
+			left := write(t, filepath.Join(root, "lefthook.yml"), "pre-commit:\n")
+
+			for _, c := range []struct{ target, script string }{
+				{hook, "echo x >> " + hook},
+				{filepath.Join(root, ".husky", "post-commit"), "echo x > " + filepath.Join(root, ".husky", "post-commit")},
+				{config, "echo x >> " + config},
+				{left, "echo x >> " + left},
+				{filepath.Dir(hook), "mv " + filepath.Dir(hook) + " " + root + "/h"},
+			} {
+				b.mustFail(t, c.script)
+				if err := b.sb.CheckWrite(c.target); !errorsIs(err, ErrProtected) {
+					t.Errorf("CheckWrite(%s): %v", c.target, err)
+				}
+			}
+			if read(t, hook) != "npm test\n" || read(t, config) != "repos: []\n" {
+				t.Error("a hook changed")
+			}
+			wantAbsent(t, filepath.Join(root, ".husky", "post-commit"))
+		})
+	}
+}
+
+func TestMissingHuskyIsLocked(t *testing.T) {
+	b := newBox(t)
+	write(t, filepath.Join(b.rw, "sub", "repo", ".git", "config"), "[core]\n")
+	b.mustFail(t, "mkdir -p sub/repo/.husky/x")
+	wantAbsent(t, filepath.Join(b.rw, "sub", "repo", ".husky"))
+}
+
+func TestHooksPathIsLocked(t *testing.T) {
+	for _, c := range []struct{ name, config, dir string }{
+		{"relative", "[core]\n\thooksPath = .githooks\n", "repo/.githooks"},
+		{"deep", "[core]\n\thooksPath = tools/git/hooks\n", "repo/tools/git/hooks"},
+		{"spelled oddly", "[CORE] HOOKSPATH = \"my hooks\" ; comment\n", "repo/my hooks"},
+		{"under husky", "[core]\n\thooksPath = .husky/_\n", "repo/.husky/_"},
+		{"last one", "[core]\n\thooksPath = no\n[core]\n\thooksPath = yes\n", "repo/yes"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBox(t)
+			write(t, filepath.Join(b.rw, "repo", ".git", "config"), c.config)
+			write(t, filepath.Join(b.rw, "repo", ".git", "HEAD"), "ref: refs/heads/main\n")
+			dir := filepath.Join(b.rw, c.dir)
+			hook := write(t, filepath.Join(dir, "pre-commit"), "#!/bin/sh\n")
+			testHooksLocked(t, b, hook)
+		})
+	}
+}
+
+// testHooksLocked says neither bash nor edit can get at a hook or put one there.
+func testHooksLocked(t *testing.T, b *box, hook string) {
+	t.Helper()
+	dir := filepath.Dir(hook)
+	added := filepath.Join(dir, "post-commit")
+	for _, c := range []struct{ target, script string }{
+		{hook, "echo x >> '" + hook + "'"},
+		{added, "echo x > '" + added + "'"},
+	} {
+		b.mustFail(t, c.script)
+		if err := b.sb.CheckWrite(c.target); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", c.target, err)
+		}
+	}
+	b.mustFail(t, "mv '"+dir+"' '"+dir+"2'")
+	b.mustFail(t, "rm -rf '"+dir+"'")
+	if read(t, hook) != "#!/bin/sh\n" {
+		t.Error("a hook changed")
+	}
+	wantAbsent(t, added)
+}
+
+func TestHooksPathThatDoesntExistIsLocked(t *testing.T) {
+	b := newBox(t)
+	write(t, filepath.Join(b.rw, "repo", ".git", "config"), "[core]\n\thooksPath = ci/hooks\n")
+	dir := filepath.Join(b.rw, "repo", "ci", "hooks")
+	b.mustFail(t, "mkdir -p repo/ci/hooks/x")
+	wantAbsent(t, dir)
+	if err := b.sb.CheckWrite(filepath.Join(dir, "pre-commit")); !errorsIs(err, ErrProtected) {
+		t.Errorf("CheckWrite: %v", err)
+	}
+	// What isn't the hooks stays open, including next to them.
+	b.mustPass(t, "mkdir -p repo/ci/other && echo x > repo/ci/other/f")
+}
+
+func TestHooksPathOutsideTheRepository(t *testing.T) {
+	var hook string
+	b := newBoxOver(t, func(b *box) {
+		hook = write(t, filepath.Join(b.rw, "shared", "pre-commit"), "#!/bin/sh\n")
+	})
+	write(t, filepath.Join(b.rw, "repo", ".git", "config"), "[core]\n\thooksPath = "+filepath.Dir(hook)+"\n")
+	// CheckWrite goes by the repositories around a path, so here it can't know.
+	if out, code := b.sh(t, "echo x >> "+hook); code == 0 {
+		t.Errorf("a command changed a hook: %s", out)
+	}
+	if read(t, hook) != "#!/bin/sh\n" {
+		t.Error("a hook changed")
+	}
+}
+
+func TestHooksPathInHomeIsLocked(t *testing.T) {
+	var hook string
+	b := newBoxOver(t, func(b *box) {
+		hook = write(t, filepath.Join(b.home, ".githooks", "pre-commit"), "#!/bin/sh\n")
+		write(t, filepath.Join(b.home, ".gitconfig"), "[core]\n\thooksPath = ~/.githooks\n")
+	})
+	b.grant(b.home, event.AccessRW)
+	testHooksLocked(t, b, hook)
+}
+
+func TestUserHooksPathInXDGConfigIsLocked(t *testing.T) {
+	var hook string
+	b := newBoxOver(t, func(b *box) {
+		hook = write(t, filepath.Join(b.home, "hooks", "pre-commit"), "#!/bin/sh\n")
+		write(t, filepath.Join(b.home, ".config", "git", "config"), "[core]\n\thooksPath = ~/hooks\n")
+	})
+	b.grant(b.home, event.AccessRW)
+	testHooksLocked(t, b, hook)
+}
+
+// A linked worktree has its hooks at its own top, from the config it shares.
+func TestHooksPathInALinkedWorktree(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	repo := filepath.Join(b.rw, "repo")
+	mkdir(t, repo)
+	gitIn(t, repo, "init", "-q")
+	gitIn(t, repo, "-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "first")
+	gitIn(t, repo, "config", "core.hooksPath", ".githooks")
+	gitIn(t, repo, "worktree", "add", "-q", filepath.Join(b.rw, "wt"))
+	testHooksLocked(t, b, write(t, filepath.Join(b.rw, "wt", ".githooks", "pre-commit"), "#!/bin/sh\n"))
+}
+
+// The folder can be part of a repository the walk never starts from.
+func TestHooksPathInAFolderInsideARepository(t *testing.T) {
+	var hook string
+	b := newBoxOver(t, func(b *box) {
+		write(t, filepath.Join(b.root, "work", ".git", "config"), "[core]\n\thooksPath = rw/hooks\n")
+		hook = write(t, filepath.Join(b.rw, "hooks", "pre-commit"), "#!/bin/sh\n")
+	})
+	testHooksLocked(t, b, hook)
+}
+
+func TestGitWorksWithItsHooksMoved(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	gitIn(t, b.rw, "init", "-q")
+	gitIn(t, b.rw, "config", "user.email", "test@example.invalid")
+	gitIn(t, b.rw, "config", "user.name", "test")
+	gitIn(t, b.rw, "config", "core.hooksPath", ".husky/_")
+	write(t, filepath.Join(b.rw, ".husky", "_", "pre-commit"), "#!/bin/sh\necho hook ran\n")
+	if err := os.Chmod(filepath.Join(b.rw, ".husky", "_", "pre-commit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, b.rw, "add", ".husky")
+	gitIn(t, b.rw, "commit", "-qm", "first")
+	out := b.mustPass(t, "echo x > f && git add f && git commit -m second && git log --oneline | wc -l")
+	if !strings.Contains(out, "hook ran") {
+		t.Errorf("the hook didn't run: %s", out)
+	}
+}
+
+// The daemon reads these, and a command can have put anything there.
+func TestHostileGitFilesCantStopACommand(t *testing.T) {
+	b := newBox(t)
+	fifo := filepath.Join(b.rw, "a", ".git", "config")
+	mkdir(t, filepath.Dir(fifo))
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	huge := filepath.Join(b.rw, "b", ".git", "config")
+	mkdir(t, filepath.Dir(huge))
+	if err := os.WriteFile(huge, make([]byte, 2*maxGitFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(b.rw, "c", ".git"), "gitdir: nowhere\n")
+	if err := os.Symlink("/dev/zero", filepath.Join(mkdir(t, filepath.Join(b.rw, "d", ".git")), "config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(b.rw, "e-git"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(b.rw, "e-git"), filepath.Join(mkdir(t, filepath.Join(b.rw, "e")), ".git")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		out, _ := b.sh(t, "echo reached")
+		done <- out
+		b.sb.CheckWrite(filepath.Join(b.rw, "a", "f"))
+		done <- ""
+	}()
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatal("a repository's files hung the daemon")
+		}
+	}
+}
+
+func TestHooksPathIn(t *testing.T) {
+	for config, want := range map[string]string{
+		"":                                         "",
+		"[core]\n":                                 "",
+		"[core]\n\thooksPath\n":                    "",
+		"[other]\n\thooksPath = x\n":               "",
+		"[core \"sub\"]\n\thooksPath = x\n":        "",
+		"[core]\n\tother = 1\n[x]\nhookspath=y":    "",
+		"[core]\n\thooksPath = x\n":                "x",
+		"[core]\n\tHOOKSPATH=x":                    "x",
+		"[Core] hooksPath = x\n":                   "x",
+		"[core]\n\thooksPath = x # note\n":         "x",
+		"[core]\n\thooksPath = x ; note\n":         "x",
+		"[core]\r\n\thooksPath = x\r\n":            "x",
+		"[core]\n\thooksPath = \"a b\"\n":          "a b",
+		"[core]\n\thooksPath = \"a #b\"\n":         "a #b",
+		"[core]\n\thooksPath = \"a \"  # x\n":      "a ",
+		"[core]\n\thooksPath = a\\\\b\n":           `a\b`,
+		"[core]\n\thooksPath = a\\\nb\n":           "ab",
+		"[core]\n\thooksPath = x\n\thooksPath =\n": "",
+		"; [core]\n# hooksPath = x\n":              "",
+	} {
+		if got, _ := hooksPathIn([]byte(config)); got != want {
+			t.Errorf("hooksPathIn(%q) = %q, want %q", config, got, want)
+		}
+	}
+}
+
+// A repository that clears the user's hooks doesn't get them, and one with
+// nothing of its own does, from its own top if the path is relative.
+func TestHookDirsFollowsGit(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	home := mkdir(t, filepath.Join(root, "home"))
+	write(t, filepath.Join(home, ".gitconfig"), "[core]\n\thooksPath = rel\n")
+	plain := filepath.Join(root, "plain", ".git")
+	write(t, filepath.Join(plain, "config"), "[core]\n")
+	cleared := filepath.Join(root, "cleared", ".git")
+	write(t, filepath.Join(cleared, "config"), "[core]\n\thooksPath =\n")
+	got := hookDirs([]string{plain, cleared}, home)
+	if want := []string{filepath.Join(root, "plain", "rel")}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestSeatbeltRulesDontGrowWithHookDirectories(t *testing.T) {
+	count := func(repos int) int {
+		p := testPlan()
+		for i := range repos {
+			p.hooks = append(p.hooks, fmt.Sprintf("/work/r%d/.husky/_", i))
+		}
+		profile, _ := renderSeatbelt(p)
+		return strings.Count(profile, "\n")
+	}
+	if few, many := count(1), count(500); few != many {
+		t.Errorf("%d rules for one repository, %d for 500", few, many)
+	}
+}
+
+// The profile denies by default, so a session pays only for the floor it reaches.
+// A root inside a floor path counts, as a tool on PATH under ~/.fly does.
+func TestSeatbeltRulesOnlyWhatIsInReach(t *testing.T) {
+	hidden := []string{"/home/u/.ssh", "/home/u/.fly", "/work/.ssh", "/opt/homebrew/var"}
+	p := testPlan()
+	p.system = []string{"/opt"}
+	p.read = []string{"/home/u/.fly/bin"}
+	p.hidden = hidden
+	p.locked = []string{"/home/u/.bashrc", "/work/.vscode"}
+	profile, params := renderSeatbelt(p)
+	for _, want := range []string{"/home/u/.fly", "/work/.ssh", "/opt/homebrew/var", "/work/.vscode"} {
+		if !strings.Contains(strings.Join(params, "\n"), want+"\n") && !strings.HasSuffix(strings.Join(params, "\n"), want) {
+			t.Errorf("no rule on %s:\n%s", want, profile)
+		}
+	}
+	for _, not := range []string{"=/home/u/.ssh", "=/home/u/.bashrc"} {
+		if slices.ContainsFunc(params, func(s string) bool { return strings.HasSuffix(s, not) }) {
+			t.Errorf("rule on %s, which nothing reaches", not)
+		}
+	}
+	p.folders = append(p.folders, access{"/", true})
+	if _, params := renderSeatbelt(p); !slices.Contains(params, "-DHIDE_0=/home/u/.ssh") {
+		t.Errorf("a full escalation reaches everything: %v", params)
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}

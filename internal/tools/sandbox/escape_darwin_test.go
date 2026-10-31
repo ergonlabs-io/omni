@@ -87,6 +87,32 @@ func TestFoldedSpellingsLandOnTheSameRules(t *testing.T) {
 	wantAbsent(t, filepath.Join(composed, "new"))
 }
 
+// Homebrew keeps database files here, which /opt would otherwise make readable.
+func TestHomebrewDataIsHidden(t *testing.T) {
+	b := newBox(t)
+	for _, dir := range []string{"/opt/homebrew/var", "/usr/local/var"} {
+		if err := b.sb.CheckRead(filepath.Join(dir, "postgresql", "pg_hba.conf")); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead in %s: %v", dir, err)
+		}
+		if exists(dir) {
+			b.mustFail(t, "ls "+dir)
+		}
+	}
+}
+
+func TestCaseDoesNotHideAHookManager(t *testing.T) {
+	b := newBox(t)
+	if _, err := os.Stat(strings.ToUpper(b.ro)); err != nil {
+		unmet(t, "%s is on a case-sensitive volume, so there is nothing to fold", b.ro)
+	}
+	write(t, filepath.Join(b.rw, ".git", "config"), "[core]\n")
+	b.mustFail(t, "mkdir .HUSKY")
+	b.mustFail(t, "echo x > LeftHook.YML")
+	if err := b.sb.CheckWrite(filepath.Join(b.rw, ".Husky", "h")); !errorsIs(err, ErrProtected) {
+		t.Errorf("CheckWrite: %v", err)
+	}
+}
+
 func TestCaseDoesNotHideARepository(t *testing.T) {
 	b := newBox(t)
 	config := write(t, filepath.Join(b.rw, "vendor", "dep", ".git", "config"), "[core]\n")

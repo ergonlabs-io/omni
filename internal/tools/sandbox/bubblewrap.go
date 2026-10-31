@@ -131,14 +131,6 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 			mounts = append(mounts, mount{"--ro-bind", f.path, rankFolder})
 		}
 	}
-	for _, path := range p.anchors {
-		// A bind is writable, so one under a lock or a read-only folder would
-		// open what that shut. Nothing there can be renamed anyway.
-		writable, _ := p.writable(path)
-		if info, err := os.Lstat(path); err == nil && info.IsDir() && withinAny(rw, path) && writable && !p.isLocked(path) {
-			mounts = append(mounts, mount{"--bind", path, rankAnchor})
-		}
-	}
 	for _, path := range p.unlocked {
 		// An unlock lifts a lock, so like an anchor it can't open a read-only folder.
 		writable, _ := p.writable(path)
@@ -159,7 +151,7 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 			// git would read an empty commondir, so those aren't invented. An
 			// empty config is one it takes for what it is.
 			gitFile := strings.Contains(path, "/.git/") && !dir && filepath.Base(path) != "config"
-			if !known || gitFile {
+			if !known || gitFile || slices.Contains(noStandIn, filepath.Base(path)) {
 				continue
 			}
 			ok, err := hold(lockedName{path, dir})
@@ -172,6 +164,15 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 			held = append(held, path)
 		}
 		mounts = append(mounts, mount{"--ro-bind", path, rankLock})
+	}
+	// After the locks, since a placeholder's parent can be an anchor.
+	for _, path := range p.anchors {
+		// A bind is writable, so one under a lock or a read-only folder would
+		// open what that shut. Nothing there can be renamed anyway.
+		writable, _ := p.writable(path)
+		if info, err := os.Lstat(path); err == nil && info.IsDir() && withinAny(rw, path) && writable && !p.isLocked(path) {
+			mounts = append(mounts, mount{"--bind", path, rankAnchor})
+		}
 	}
 	slices.SortStableFunc(mounts, func(a, b mount) int {
 		return cmp.Or(cmp.Compare(len(a.path), len(b.path)), cmp.Compare(a.rank, b.rank))
@@ -192,6 +193,7 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 // it held are returned, even with an error, for the caller to give back.
 func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, error) {
 	p.addLocks(gitLocks(p.gitDirs, p.gitKids))
+	p.addLocks(repoLocks(p.gitDirs, p.hooks))
 	p.anchors = append(p.anchors, p.gitDirs...)
 	var base []string
 	for _, line := range strings.Split(bubblewrapBase, "\n") {

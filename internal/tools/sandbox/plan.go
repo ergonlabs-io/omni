@@ -43,6 +43,8 @@ type plan struct {
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
 	gitKids   []string // the git directories of their worktrees and submodules
+	hooks     []string // the directories core.hooksPath names
+	home      string
 	cleanup   func()
 }
 
@@ -60,6 +62,7 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		network: policy.Network,
 		hidden:  slices.Clone(s.hidden),
 		locked:  slices.Clone(s.locked),
+		home:    s.home,
 	}
 	for _, f := range policy.Folders {
 		path, err := project.Canonical(f.Path)
@@ -118,17 +121,39 @@ func (p *plan) lockFolder(folder string) {
 // lockRepos finds the repositories in the read-write folders and keeps their
 // paths from being renamed. Each backend locks gitDirs and gitKids in its own way.
 // It is the slow part of a plan, so only a command pays for it: CheckWrite has
-// isGitLocked.
+// isGitLocked and isHookDir.
 func (p *plan) lockRepos() {
+	var configs []string
 	for _, folder := range p.repoRoots {
 		for _, git := range findGitDirs(folder, repoScanDirs) {
 			p.gitDirs = append(p.gitDirs, git)
 			p.gitKids = append(p.gitKids, gitChildren(git)...)
 			p.anchors = append(p.anchors, parents(folder, git)...)
 		}
+		// A repository around the folder can keep its hooks in it.
+		configs = append(configs, gitDirsAround(folder)...)
 	}
+	p.hooks = hookDirs(slices.Concat(p.gitDirs, configs), p.home)
+	p.anchorFloor()
 	slices.Sort(p.anchors)
 	p.anchors = slices.Compact(p.anchors)
+}
+
+// anchorFloor keeps what leads to a floor path from being renamed. Rules and
+// mounts go by path, so a directory moved away would take a hidden file out of
+// their reach, and leave a place to make a locked one again.
+func (p *plan) anchorFloor() {
+	floor := slices.Concat(p.hidden, p.locked, p.hooks)
+	for _, f := range p.folders {
+		if !f.write {
+			continue
+		}
+		for _, path := range floor {
+			if within(f.path, path) {
+				p.anchors = append(p.anchors, parents(f.path, path)...)
+			}
+		}
+	}
 }
 
 func (p *plan) addLocks(locks []lockedName) {
@@ -187,7 +212,7 @@ func (p *plan) checkWrite(path string) error {
 	if err != nil {
 		return err
 	}
-	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || isGitLocked(real) {
+	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || isGitLocked(real) || p.isHookDir(real) {
 		return fmt.Errorf("%s is %w", path, ErrProtected)
 	}
 	switch writable, found := p.writable(real); {
@@ -201,6 +226,13 @@ func (p *plan) checkWrite(path string) error {
 
 // isGitLocked applies gitPattern, so it needs no repository to have been found.
 func isGitLocked(path string) bool { return gitLockedPath.MatchString(path) }
+
+// isHookDir reads the config of each repository around path, so it needs no scan
+// either. It doesn't see a directory that a repository elsewhere names, unless
+// that repository holds it too: see the package comment.
+func (p *plan) isHookDir(path string) bool {
+	return withinAny(hookDirs(gitDirsAround(path), p.home), path)
+}
 
 // CheckRead implements tools.Sandbox.
 func (s *Sandbox) CheckRead(path string) error {
