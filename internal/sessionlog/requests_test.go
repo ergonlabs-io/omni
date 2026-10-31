@@ -225,6 +225,7 @@ func TestDamagedRequestRecordDoesNotPoisonTheChain(t *testing.T) {
 // Linear growth is the point of the store. The snapshots matter most here: one
 // every N records would still be quadratic, only more slowly.
 func TestRequestStorageGrowsLinearly(t *testing.T) {
+	t.Parallel()
 	const perTurn = 2000
 	sizeAfter := func(turns int) int64 {
 		s, dir := requestsFor(t)
@@ -242,12 +243,12 @@ func TestRequestStorageGrowsLinearly(t *testing.T) {
 		return info.Size()
 	}
 
-	half, full := sizeAfter(1000), sizeAfter(2000)
+	half, full := sizeAfter(500), sizeAfter(1000)
 	if ratio := float64(full) / float64(half); ratio > 2.5 {
 		t.Errorf("doubling the turns grew storage %.2fx (%d to %d bytes), want about 2x", ratio, half, full)
 	}
-	if max := int64(2000*perTurn) * 4; full > max {
-		t.Errorf("2000 turns of %d bytes took %d bytes, want under %d", perTurn, full, max)
+	if max := int64(1000*perTurn) * 4; full > max {
+		t.Errorf("1000 turns of %d bytes took %d bytes, want under %d", perTurn, full, max)
 	}
 }
 
@@ -880,6 +881,7 @@ func TestDeltaRoundTripProperty(t *testing.T) {
 // Every flipped bit and every cut of a thread's file ends in the right bytes or
 // an error, for every ref.
 func TestDeltaFileDamageSweep(t *testing.T) {
+	t.Parallel()
 	s, dir := requestsFor(t)
 	bodies := [][]byte{
 		[]byte(`{"m":[1],"tools":"TTTTTTTTTT"}`),

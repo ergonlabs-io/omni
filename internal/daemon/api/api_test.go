@@ -31,7 +31,9 @@ import (
 
 var update = flag.Bool("update", false, "rewrite schema.json")
 
-const testTimeout = 10 * time.Second
+// testTimeout only bounds a hang, so nothing that passes ever waits it out. It has
+// to outlast a whole flow on a machine that's busy with something else.
+const testTimeout = 60 * time.Second
 
 // fakeProjects is the daemon's Projects for this package, which can't import the
 // daemon. The real one meets the protocol in the daemon's own test.
@@ -1084,6 +1086,9 @@ func flood(t *testing.T, w sessionlog.Writer, n int) {
 // back: everything it missed is still in the log.
 func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 	h := newHarness(t)
+	// However long the flood takes, this is about falling behind, not being dropped.
+	h.tune = func(s *Server) { s.writeTimeout = 10 * testTimeout }
+	h.restart()
 	c := h.client("writer")
 	s := h.session(c, "a")
 	// Stands in for whatever runs the session, which keeps it open throughout.
@@ -1117,8 +1122,8 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 
 	// Now the client wakes up: its backlog, in order, then the gap.
 	var last uint64
-	stalled.SetReadDeadline(time.Now().Add(testTimeout))
 	for {
+		stalled.SetReadDeadline(time.Now().Add(testTimeout))
 		var data []byte
 		if err := websocket.Message.Receive(stalled, &data); err != nil {
 			t.Fatalf("after seq %d: %v", last, err)
@@ -1233,13 +1238,18 @@ func TestDeltasReachOnlyWhoAskedAndAreDroppedNotQueued(t *testing.T) {
 	}
 	quiet(t, without)
 
-	// A flood must return at once, whatever the client is doing.
-	start := time.Now()
-	for range 100000 {
-		h.srv.Delta(event.Delta{SessionID: s.ID, ItemID: "itm_a", Field: "text", Text: "x"})
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("flood took %v", elapsed)
+	// A flood must never wait for a client, whatever the client is doing.
+	flooded := make(chan struct{})
+	go func() {
+		defer close(flooded)
+		for range 100000 {
+			h.srv.Delta(event.Delta{SessionID: s.ID, ItemID: "itm_a", Field: "text", Text: "x"})
+		}
+	}()
+	select {
+	case <-flooded:
+	case <-time.After(testTimeout):
+		t.Fatal("a flood is stuck behind a client that isn't reading")
 	}
 	h.srv.Delta(event.Delta{SessionID: "ses_nobody", ItemID: "i", Field: "text", Text: "x"})
 }

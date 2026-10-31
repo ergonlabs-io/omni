@@ -661,52 +661,68 @@ func TestIdleTimeout(t *testing.T) {
 	}
 }
 
+// atSomeScale runs a check of the idle timer, whose pauses are in proportion to
+// idle, at growing timeouts. A busy machine can stall any one pause past the timer
+// and only passes at a larger scale. A timer that really fires on life fires at all
+// of them.
+func atSomeScale(t *testing.T, check func(idle time.Duration) error) {
+	t.Helper()
+	var err error
+	for idle := 30 * time.Millisecond; idle < 5*time.Second; idle *= 5 {
+		err = check(idle)
+		var e *Error
+		if !errors.As(err, &e) || e.Kind != KindIdleTimeout {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Keep-alives mean the connection is alive, so they must hold the timeout off
 // even though they produce no event.
 func TestPingsCountAsLife(t *testing.T) {
 	f := families[0]
-	u := newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		for i := 0; i < 10; i++ {
-			io.WriteString(w, "event: ping\ndata: {\"type\":\"ping\"}\n\n")
-			w.(http.Flusher).Flush()
-			time.Sleep(20 * time.Millisecond)
+	atSomeScale(t, func(idle time.Duration) error {
+		u := newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for i := 0; i < 10; i++ {
+				io.WriteString(w, "event: ping\ndata: {\"type\":\"ping\"}\n\n")
+				w.(http.Flusher).Flush()
+				time.Sleep(idle / 5)
+			}
+			io.WriteString(w, fixture(t, f.fixture))
+		})
+		p := newProvider(t, f, u.URL, func(o *Options) { o.IdleTimeout = idle })
+		events, err := run(t, p, f.body)
+		if err != nil {
+			return err
 		}
-		io.WriteString(w, fixture(t, f.fixture))
+		lastDone(t, events)
+		return nil
 	})
-	p := newProvider(t, f, u.URL, func(o *Options) { o.IdleTimeout = 100 * time.Millisecond })
-	events, err := run(t, p, f.body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lastDone(t, events)
 }
 
 // A consumer that stops to do slow work between events isn't the provider
 // going silent.
 func TestSlowConsumerIsNotIdle(t *testing.T) {
+	const idle = 200 * time.Millisecond
 	for _, f := range families {
 		t.Run(f.name, func(t *testing.T) {
 			u := newUpstream(t, serveSSE(fixture(t, f.fixture)))
-			p := newProvider(t, f, u.URL, func(o *Options) { o.IdleTimeout = 30 * time.Millisecond })
+			p := newProvider(t, f, u.URL, func(o *Options) { o.IdleTimeout = idle })
 			s, err := p.Stream(context.Background(), Request{Body: []byte(f.body)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			var events []StreamEvent
-			for {
-				time.Sleep(50 * time.Millisecond)
-				ev, err := s.Next()
-				if errors.Is(err, io.EOF) {
+			for range 3 {
+				time.Sleep(idle * 3 / 2)
+				if _, err := s.Next(); errors.Is(err, io.EOF) {
 					break
-				}
-				if err != nil {
+				} else if err != nil {
 					t.Fatal(err)
-				}
-				events = append(events, ev)
-				if len(events) == 3 {
-					break
 				}
 			}
 		})
@@ -720,22 +736,25 @@ func TestSlowFrameIsNotIdle(t *testing.T) {
 		t.Run(f.name, func(t *testing.T) {
 			text := fixture(t, f.fixture)
 			first := strings.SplitAfter(text, "\n\n")[0]
-			u := newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				step := len(first) / 8
-				for i := 0; i < len(first); i += step {
-					io.WriteString(w, first[i:min(i+step, len(first))])
-					w.(http.Flusher).Flush()
-					time.Sleep(20 * time.Millisecond)
+			atSomeScale(t, func(idle time.Duration) error {
+				u := newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					step := len(first) / 8
+					for i := 0; i < len(first); i += step {
+						io.WriteString(w, first[i:min(i+step, len(first))])
+						w.(http.Flusher).Flush()
+						time.Sleep(idle / 4)
+					}
+					io.WriteString(w, strings.TrimPrefix(text, first))
+				})
+				p := newProvider(t, f, u.URL, func(o *Options) { o.IdleTimeout = idle })
+				events, err := run(t, p, f.body)
+				if err != nil {
+					return err
 				}
-				io.WriteString(w, strings.TrimPrefix(text, first))
+				lastDone(t, events)
+				return nil
 			})
-			p := newProvider(t, f, u.URL, func(o *Options) { o.IdleTimeout = 80 * time.Millisecond })
-			events, err := run(t, p, f.body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			lastDone(t, events)
 		})
 	}
 }

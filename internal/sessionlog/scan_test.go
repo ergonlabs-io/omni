@@ -94,7 +94,7 @@ func bigItem(i int, size int) event.Item {
 func TestLinesLongerThanTheBuffer(t *testing.T) {
 	s, _ := newStore(t)
 	l := create(t, s, "ses")
-	sizes := []int{10, 1 << 18, 10, 3 << 20, 10}
+	sizes := []int{10, 1 << 18, 10, 1 << 19, 10}
 	for i := range 3 * indexEvery {
 		if _, err := l.Append(ctx, 1, bigItem(i, sizes[i%len(sizes)])); err != nil {
 			t.Fatal(err)

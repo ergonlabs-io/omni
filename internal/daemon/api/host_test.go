@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -505,6 +506,29 @@ func tuneForStuck(s *Server) {
 	s.hub.stuckProbes = 3
 }
 
+// sayWhenFree submits past a missed probe, which tuneForStuck makes easy to get
+// and which refuses a submit until the next one answers.
+func sayWhenFree(t *testing.T, c *Client, id event.SessionID, msgID, text string) uint64 {
+	t.Helper()
+	var seq uint64
+	waitUntil(t, "submit lands", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		var r SubmitResult
+		err := c.Call(ctx, "session.submit", SubmitParams{SessionID: id, ClientMsgID: msgID, Input: Input{Content: textParts(text)}}, &r)
+		var e *Error
+		if errors.As(err, &e) && e.Data.Code == CodeSessionBusy {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq = r.Seq
+		return true
+	})
+	return seq
+}
+
 func (h *harness) stuckPID(c *Client, id event.SessionID) int {
 	h.t.Helper()
 	var pid int
@@ -523,17 +547,25 @@ func (h *harness) stuckPID(c *Client, id event.SessionID) int {
 }
 
 func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
-	for _, tc := range []struct{ name, mode, signal string }{
-		{"stopped", "stop", "SIGKILL"}, // SIGSTOP: a SIGTERM just waits
-		{"wedged", "wedge", "SIGTERM"}, // its writer holds, as on a hung fsync
+	for _, tc := range []struct {
+		name, mode, signal string
+		grace              time.Duration
+	}{
+		// SIGSTOP: a SIGTERM just waits, so the grace always runs out.
+		{"stopped", "stop", "SIGKILL", 200 * time.Millisecond},
+		// Its writer holds, as on a hung fsync, and it exits when told to.
+		{"wedged", "wedge", "SIGTERM", testTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.tune = tuneForStuck
+			h.tune = func(s *Server) {
+				tuneForStuck(s)
+				s.killGrace = tc.grace
+			}
 			h.restart()
 			child := startWriterChild(t, h, "held", tc.mode)
 			c := h.client("owner")
-			say(t, c, "held", "m1", "before")
+			sayWhenFree(t, c, "held", "m1", "before")
 			child.misbehave(t)
 
 			pid := h.stuckPID(c, "held")
@@ -568,7 +600,7 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 				got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session
 				return got.StuckWriter == nil
 			})
-			seq := say(t, c, "held", "m3", "after")
+			seq := sayWhenFree(t, c, "held", "m3", "after")
 			if seq != 2 {
 				t.Fatalf("seq %d", seq)
 			}
@@ -582,7 +614,7 @@ func TestAWriterThatRecoversIsNoLongerStuck(t *testing.T) {
 	h.restart()
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
-	say(t, c, "held", "m1", "before")
+	sayWhenFree(t, c, "held", "m1", "before")
 	child.misbehave(t)
 	pid := h.stuckPID(c, "held")
 
@@ -592,11 +624,16 @@ func TestAWriterThatRecoversIsNoLongerStuck(t *testing.T) {
 	waitUntil(t, "recovered", func() bool {
 		return rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session.StuckWriter == nil
 	})
+	// The probes are tuned to fail fast, so a busy machine could call it stuck
+	// again, which would make this kill legitimate.
+	h.srv.hub.mu.Lock()
+	h.srv.hub.stuckProbes = math.MaxInt
+	h.srv.hub.mu.Unlock()
 	refused(t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: pid}, CodeWriterNotStuck)
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatal(err)
 	}
-	if seq := say(t, c, "held", "m2", "after"); seq != 2 {
+	if seq := sayWhenFree(t, c, "held", "m2", "after"); seq != 2 {
 		t.Fatalf("seq %d", seq)
 	}
 }

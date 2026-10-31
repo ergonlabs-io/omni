@@ -447,6 +447,7 @@ func TestOversizedItem(t *testing.T) {
 }
 
 func TestIndexIsSparseAndRebuilt(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t, func(o *options) { o.segmentBytes = 128 << 10 })
 	l := create(t, s, "ses_1")
 	appendN(t, l, 2000)
@@ -482,6 +483,7 @@ func TestIndexIsSparseAndRebuilt(t *testing.T) {
 // A stale index passes loadIndex and is only found out on use. It must cost
 // time, not the read.
 func TestBadIndexFallsBackToTheSegment(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t, func(o *options) { o.segmentBytes = 256 << 10 })
 	l := create(t, s, "ses_1")
 	appendN(t, l, 2000)

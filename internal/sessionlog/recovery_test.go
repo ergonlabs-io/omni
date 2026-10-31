@@ -693,6 +693,7 @@ func filesIn(t *testing.T, dir string) map[string]string {
 // Cut the newest segment at every byte. Past the watermark each cut is a tear
 // that recovers to a log that keeps working. Under it each one is refused.
 func TestCutAtEveryByteAcrossRotation(t *testing.T) {
+	t.Parallel()
 	s, _ := newStore(t, func(o *options) { o.segmentBytes = 1 << 10 })
 	l := create(t, s, crashID)
 	// Two lines in the newest segment reach every kind of cut, and each byte

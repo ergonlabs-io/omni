@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	testTimeout = 10 * time.Second
+	testTimeout = 60 * time.Second // only bounds a hang
 	testModel   = "claude-test"
 	sessionID   = event.SessionID("ses_test")
 )
