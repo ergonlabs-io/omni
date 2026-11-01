@@ -19,6 +19,8 @@ const grantReadBatch = 1024
 
 // attachedDirs is what a message opens. Only a person's own message does: a client
 // can't write one of these parts, and nothing else in a log should be able to either.
+// A fork opens what its copied history names, in a worktree too: the message says where
+// the file is, and a worktree isolates a checkout, not the conversation it came from.
 func attachedDirs(m event.UserMessage, reach func(event.Artifact) (string, bool)) []string {
 	if reach == nil || m.Source != event.SourceHuman {
 		return nil

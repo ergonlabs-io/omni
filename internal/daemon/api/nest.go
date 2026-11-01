@@ -423,7 +423,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	if req.Fork {
 		kept := history[:loop.ForkPoint(history, req.Call)]
 		text := fmt.Sprintf("forked from %s at seq %d", parent.id, len(kept))
-		if err := w.copyIn(ctx, withoutGrants(kept), noticeItem("forked", noticeForked, text)); err != nil {
+		if err := w.copyIn(ctx, withoutGrants(kept), nil, noticeItem("forked", noticeForked, text)); err != nil {
 			return err
 		}
 		if end, open := loop.CloseForkedTurn(kept); open {

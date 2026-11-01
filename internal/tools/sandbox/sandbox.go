@@ -178,6 +178,8 @@ type backend interface {
 	wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error)
 	// systemRoots lists what any command can read.
 	systemRoots() []string
+	// argSpace is how many bytes of arguments and environment a command can have.
+	argSpace() int
 }
 
 // New sets up a sandbox and proves it can run a command and keep it from what
@@ -308,14 +310,42 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	if err != nil {
 		return tools.Command{}, err
 	}
+	env := s.stripEnv(cmd.Env)
+	if err := fits(argv, env, s.backend.argSpace()); err != nil {
+		for _, f := range files {
+			f.Close()
+		}
+		if p.cleanup != nil {
+			p.cleanup()
+		}
+		return tools.Command{}, err
+	}
 	return tools.Command{
 		Argv:       argv,
-		Env:        s.stripEnv(cmd.Env),
+		Env:        env,
 		Dir:        cmd.Dir,
 		Escalation: cmd.Escalation,
 		ExtraFiles: files,
 		Cleanup:    p.cleanup,
 	}, nil
+}
+
+// argSlack is what fits keeps back of a system's limit, for what a system counts on
+// top of the strings themselves.
+const argSlack = 1 << 16
+
+// fits says whether a command line can be run at all. Every folder and rule is on a
+// sandbox's own command line, and past the system's limit a command fails to start
+// with an error that says nothing about why.
+func fits(argv, env []string, space int) error {
+	need := 0
+	for _, s := range slices.Concat(argv, env) {
+		need += len(s) + 1 + 8 // and a pointer to it
+	}
+	if room := space - argSlack; need > room {
+		return fmt.Errorf("sandbox: with this session's folders and rules the command comes to %d KiB, and a command can be %d KiB, so it didn't run: shorten it, or cut down the read_only rules in .omni.conf", need>>10, room>>10)
+	}
+	return nil
 }
 
 // bait leaves a file for the probe to go after. omni's home is on the floor, so

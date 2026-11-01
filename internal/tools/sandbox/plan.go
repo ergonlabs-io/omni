@@ -25,10 +25,13 @@ var (
 )
 
 // holdName follows at most maxNameLinks links in a name, more than any system does,
-// and walks at most maxNameSteps names for all of a plan's.
+// and walks at most maxNameSteps names for all of a plan's. A plan goes through at
+// most maxNameLooks names in directory listings, where only a listing can say how a
+// name is spelled. A repo chooses these costs, and every command and file check pays.
 const (
 	maxNameLinks = 40
 	maxNameSteps = 1 << 14
+	maxNameLooks = 1 << 20
 )
 
 // access is a folder ready for use: canonical, and either writable or not.
@@ -79,14 +82,15 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		p.locked = append(p.locked, l.name)
 	}
 	var names []string
+	h := nameHolder{steps: maxNameSteps, names: project.NewLookup(maxNameLooks)}
 	for _, f := range policy.Folders {
 		if f.Access == event.AccessName {
 			names = append(names, f.Path)
 			continue
 		}
-		path, moved, err := project.Moved(f.Path)
+		path, moved, err := h.names.Moved(f.Path)
 		if err != nil {
-			return nil, fmt.Errorf("sandbox: folder %s: %w", f.Path, err)
+			return nil, fmt.Errorf("sandbox: folder %s: %w", f.Path, tooDear(err))
 		}
 		// A record says what a place may do, not whatever has come to stand there. A
 		// link can be put in by anyone who can write there, such as a parent, in its
@@ -110,10 +114,9 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	for _, dir := range policy.Attached {
 		p.attached = appendBoth(p.attached, dir)
 	}
-	h := nameHolder{steps: maxNameSteps, spell: project.Spelling()}
 	for _, name := range names {
 		if err := p.holdName(&h, name); err != nil {
-			return nil, fmt.Errorf("sandbox: held name %s: %w", name, err)
+			return nil, fmt.Errorf("sandbox: held name %s: %w", name, tooDear(err))
 		}
 	}
 	// A grant can't reach into the floor. Left in, a folder would also be mounted
@@ -152,11 +155,18 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	return p, nil
 }
 
-// nameHolder is what holding a plan's names has left to spend. A repo chooses how
-// many links its rules go through, and every command and file check pays for them.
+// nameHolder is what holding a plan's names has left to spend.
 type nameHolder struct {
 	steps int
-	spell func(dir, name string) string
+	names project.Lookup
+}
+
+// tooDear says what to do about a plan that ran out of names to look through.
+func tooDear(err error) error {
+	if errors.Is(err, project.ErrTooManyNames) {
+		return fmt.Errorf("%w: read_only rules cost too much to check for every command, so nothing ran: cut them down in .omni.conf", err)
+	}
+	return err
 }
 
 // holdName keeps a path a read-only rule named through a link what it is. It walks
@@ -181,7 +191,11 @@ func (p *plan) holdName(h *nameHolder, name string) error {
 		if h.steps--; h.steps < 0 {
 			return errors.New("read_only rules go through too many links to follow")
 		}
-		path := filepath.Join(dir, h.spell(dir, part))
+		spelled, err := h.names.Spelled(dir, part)
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, spelled)
 		if writable, _ := p.writable(dir); writable {
 			p.anchors = append(p.anchors, path)
 		}

@@ -27,6 +27,9 @@ func (seatbelt) systemRoots() []string {
 		"/etc", "/private/etc", "/var/db/timezone", "/private/var/db/timezone", "/dev/null"}
 }
 
+// argSpace is ARG_MAX, which macOS has at this for every process.
+func (seatbelt) argSpace() int { return 1 << 20 }
+
 func (seatbelt) wrap(_ *Sandbox, p *plan, argv []string, _ string) ([]string, []*os.File, error) {
 	profile, params := renderSeatbelt(p)
 	out := []string{seatbeltExec, "-p", profile}

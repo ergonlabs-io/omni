@@ -623,7 +623,10 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 // doesn't go through PlanSession because a fork's project and folders are the
 // source's, not whatever the project says now. Item IDs and seqs stay as they
 // were. Request bodies stay with the source, so a copied model call's bodyRef only
-// means something in the session the notice names.
+// means something in the session the notice names. A fork from before a grant goes
+// without it, but going back in a conversation gives back no access the source has
+// since lost, so what was taken away is granted at the end of the copy, where the
+// model hears of it.
 func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {
@@ -638,11 +641,16 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		return ForkResult{}, err
 	}
 	source.Inherited = project.Inherit(source, entries)
+	now := project.WithGrants(source.Folders, entries)
 	if p.FromSeq != nil {
 		if *p.FromSeq > uint64(len(entries)) {
 			return ForkResult{}, invalidParams("fromSeq %d is past the end of the log", *p.FromSeq)
 		}
 		entries = entries[:*p.FromSeq]
+	}
+	var taken []event.Item
+	for i, g := range project.Taken(project.WithGrants(source.Folders, entries), now) {
+		taken = append(taken, event.Item{ID: itemIDFor(fmt.Sprintf("%s\x00taken\x00%d", key, i)), Body: g})
 	}
 
 	id := sessionIDFor(key)
@@ -658,7 +666,7 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	}
 
 	text := fmt.Sprintf("forked from %s at seq %d", p.SessionID, len(entries))
-	if err := w.copyIn(c.ctx, entries, noticeItem(itemIDFor(key), noticeForked, text)); err != nil {
+	if err := w.copyIn(c.ctx, entries, taken, noticeItem(itemIDFor(key), noticeForked, text)); err != nil {
 		return ForkResult{}, err
 	}
 	s, err := c.sessionByID(id)

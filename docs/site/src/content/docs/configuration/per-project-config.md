@@ -74,6 +74,11 @@ read-write folder, commands stop until it's gone.
   parent's other routes to the same files. That can't give the child anything
   outside its folders, since a link there leads nowhere for it.
 
+Every command pays for a session's rules. If they cost too much to check, say
+by leading through directories holding over a million names, or if they make the
+sandbox's command line longer than the system takes, commands stop with an error
+saying so until the rules are cut down.
+
 `omni claude` and `omni codex` show these rules on the session, and a client sees
 them there, but the agent itself isn't held to them: only native sessions run
 inside a sandbox.

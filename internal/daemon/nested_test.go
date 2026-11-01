@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -38,6 +41,7 @@ type tree struct {
 	c       *api.Client
 	store   sessionlog.Store
 	backend *replaybackend.Backend
+	home    string
 }
 
 func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), respond func(string) replaybackend.Exchange) *tree {
@@ -62,12 +66,17 @@ func ruledDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSes
 
 	root := filepath.Join(home, "sessions")
 	store := sessionlog.NewStore(root)
+	attached, err := artifacts.New(root, filepath.Join(home, "staging"), artifacts.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	srv = api.New(api.Config{
-		Sessions: store,
-		Projects: projects,
-		Names:    NewNames(home, store),
+		Sessions:  store,
+		Projects:  projects,
+		Names:     NewNames(home, store),
+		Artifacts: attached,
 		Native: &Native{
 			Root: root,
 			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
@@ -101,7 +110,7 @@ func ruledDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	return &tree{c: client, store: store, backend: backend}
+	return &tree{c: client, store: store, backend: backend, home: home}
 }
 
 func (tr *tree) start(t *testing.T, workspace, prompt string) event.SessionID {
@@ -1031,6 +1040,99 @@ func TestAForkedWorktreeChildDoesntGetItsParentsGrants(t *testing.T) {
 	confined(context.Background(), sb, meta.Folders[0].Path, "sh", "-c", "echo x > "+target)
 	if data, _ := os.ReadFile(target); string(data) != "from the parent\n" {
 		t.Errorf("a command wrote the parent's checkout: %q", data)
+	}
+}
+
+// attach uploads a file and gives it to a session, as a person's message, and returns
+// where the session's copy is.
+func (tr *tree) attach(t *testing.T, id event.SessionID, key, name, content string) string {
+	t.Helper()
+	data := []byte(content)
+	begun := nativeCall[api.ArtifactBeginResult](t, tr.c, "artifact.begin", api.ArtifactBeginParams{ClientMsgID: key, Name: name, Size: int64(len(data))})
+	nativeCall[api.ArtifactWriteResult](t, tr.c, "artifact.write", api.ArtifactWriteParams{ID: begun.ID, Offset: 0, Data: data})
+	sum := sha256.Sum256(data)
+	finished := nativeCall[api.ArtifactFinishResult](t, tr.c, "artifact.finish", api.ArtifactFinishParams{ID: begun.ID, SHA256: hex.EncodeToString(sum[:])})
+	input := api.Input{Content: []event.Part{{Type: event.PartArtifact, Artifact: &event.Artifact{ID: finished.Artifact.ID}}}}
+	nativeCall[api.SubmitResult](t, tr.c, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: key, Input: input})
+	dir, ok := artifacts.Reach(filepath.Join(tr.home, "sessions"), event.Artifact{ID: finished.Artifact.ID, Session: id})
+	if !ok {
+		t.Fatalf("no place for %+v", finished.Artifact)
+	}
+	return filepath.Join(dir, name)
+}
+
+// A fork carries the conversation, and what a person showed it is part of that: the
+// message says where the file is, and a worktree isolates a checkout, not what was
+// said. So a forked child in a worktree reads a file its copied history names, read
+// only, and nothing else of its parent's files: not one attached after the fork.
+func TestAForkedWorktreeChildReadsTheFilesInItsHistory(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "isolated task"):
+			return text("done")
+		case answered(body):
+			return text("parent done")
+		case strings.Contains(body, "go on"):
+			return spawnCall(map[string]any{"task": "isolated task", "worktree": true, "fork": true})
+		}
+		return text("ready")
+	})
+	repo := gitRepo(t)
+	id := tr.start(t, repo, "get ready")
+	tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	before := tr.attach(t, id, "before", "before.txt", "shown to the child\n")
+	tr.waitFor(t, id, func(entries []event.Entry) bool {
+		done := 0
+		for _, e := range entries {
+			if n, ok := e.Item.Body.(event.Notice); ok && n.Code == loop.NoticeTurnCompleted {
+				done++
+			}
+		}
+		return done == 2
+	})
+	nativeCall[api.SubmitResult](t, tr.c, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: "m", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "go on"}}}})
+	res := resultOf(tr.waitFor(t, id, hasResult))
+	if res.Status != event.ResultCompleted {
+		t.Fatalf("result = %+v", res)
+	}
+	after := tr.attach(t, id, "after", "after.txt", "not for the child\n")
+	meta, err := tr.store.Get(context.Background(), res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.ForkOf != id {
+		t.Fatalf("meta = %+v", meta)
+	}
+
+	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(filepath.Join(tr.home, "sessions"), a) }
+	home := folder(t)
+	sb, err := sandbox.New(sandbox.Options{Home: home, OmniHome: tr.home, Policy: sandbox.FromLog(entryLog(tr.entries(t, res.SessionID)), meta.Folders, false, reach)})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sb.Close()
+	if err := sb.CheckRead(before); err != nil {
+		t.Errorf("the child can't read a file its history names: %v", err)
+	}
+	if err := sb.CheckWrite(before); err == nil {
+		t.Error("the child could write its parent's attached file")
+	}
+	if err := sb.CheckRead(after); err == nil {
+		t.Error("the child could read a file attached after the fork")
+	}
+	dir := meta.Folders[0].Path
+	if out, err := confined(context.Background(), sb, dir, "cat", before); err != nil || out != "shown to the child" {
+		t.Errorf("a command couldn't read it: %q, %v", out, err)
+	}
+	if out, err := confined(context.Background(), sb, dir, "cat", after); err == nil {
+		t.Errorf("a command read a file attached after the fork: %q", out)
+	}
+	confined(context.Background(), sb, dir, "sh", "-c", "echo x >> "+before)
+	if data, _ := os.ReadFile(before); string(data) != "shown to the child\n" {
+		t.Errorf("a command wrote the attached file: %q", data)
 	}
 }
 

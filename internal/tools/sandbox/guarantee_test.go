@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -665,6 +666,53 @@ func TestALinkTooFarIsARefusal(t *testing.T) {
 	b.set(func(p *Policy) { p.Folders = folders })
 	if err := b.sb.CheckWrite(filepath.Join(b.rw, "f")); err == nil || !strings.Contains(err.Error(), "too many links") {
 		t.Errorf("CheckWrite: %v", err)
+	}
+}
+
+// What a repo can make a plan look through is bounded too, and says what to do.
+func TestHoldingNamesStopsAtWhatAPlanCanLookThrough(t *testing.T) {
+	b := newBox(t)
+	dir := mkdir(t, filepath.Join(b.rw, "many"))
+	for i := range 64 {
+		write(t, filepath.Join(dir, strconv.Itoa(i)), "")
+	}
+	p := &plan{}
+	err := p.holdName(&nameHolder{steps: maxNameSteps, names: project.NewLookup(8)}, filepath.Join(dir, "1"))
+	if !errors.Is(err, project.ErrTooManyNames) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := tooDear(err).Error(); !strings.Contains(got, "read_only") || !strings.Contains(got, ".omni.conf") {
+		t.Errorf("error = %q", got)
+	}
+}
+
+// Enough long rules make a command line no system would start. It has to say so,
+// rather than fail in the exec with nothing about why, and leave nothing behind.
+func TestRulesPastWhatACommandCanHoldAreRefusedWithAReason(t *testing.T) {
+	b := newBox(t)
+	long := filepath.Join(b.rw, strings.Repeat("a", 200), strings.Repeat("b", 200), strings.Repeat("c", 200))
+	mkdir(t, long)
+	current, _ := b.current()
+	folders := slices.Clone(current.Folders)
+	for i := range 2500 {
+		folders = append(folders, event.Folder{Path: mkdir(t, filepath.Join(long, strconv.Itoa(i))), Access: event.AccessRO})
+	}
+	b.set(func(p *Policy) { p.Folders = folders })
+	_, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/true"}, Dir: b.rw})
+	if err == nil || !strings.Contains(err.Error(), "read_only") || !strings.Contains(err.Error(), "didn't run") {
+		t.Fatalf("Confine: %v", err)
+	}
+	if err := b.sb.CheckRead(filepath.Join(b.rw, "f")); errors.Is(err, ErrOutside) {
+		t.Errorf("the tools stopped working too: %v", err)
+	}
+}
+
+func TestACommandThatFitsIsLeftAlone(t *testing.T) {
+	if err := fits([]string{"a"}, []string{"b=c"}, argSlack+64); err != nil {
+		t.Error(err)
+	}
+	if err := fits([]string{"a"}, []string{"b=c"}, argSlack+8); err == nil {
+		t.Error("no room, and no error")
 	}
 }
 

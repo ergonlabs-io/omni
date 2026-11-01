@@ -97,6 +97,7 @@ func TestFindBwrap(t *testing.T) {
 type passthrough struct{}
 
 func (passthrough) systemRoots() []string { return nil }
+func (passthrough) argSpace() int         { return 1 << 20 }
 func (passthrough) wrap(_ *Sandbox, _ *plan, argv []string, _ string) ([]string, []*os.File, error) {
 	return argv, nil, nil
 }
@@ -141,6 +142,7 @@ func TestProbeRefusesAWrapperScript(t *testing.T) {
 type wrapping struct{ path string }
 
 func (wrapping) systemRoots() []string { return nil }
+func (wrapping) argSpace() int         { return 1 << 20 }
 func (w wrapping) wrap(_ *Sandbox, _ *plan, argv []string, _ string) ([]string, []*os.File, error) {
 	return append([]string{w.path}, argv...), nil, nil
 }

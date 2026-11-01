@@ -1862,6 +1862,67 @@ func TestForkCopiesUpToASeqAndIsIdempotent(t *testing.T) {
 	refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "g", FromSeq: &far}, CodeInvalidParams)
 }
 
+// Going back in a conversation doesn't give back access: a fork from before a grant
+// that took it away still has it taken, however a client asked, and hears why. What
+// came after only that way: a fork gets nothing from a grant past its point.
+func TestAForkFromBeforeAGrantKeepsWhatItTookAway(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "a")
+	work := s.Folders[0].Path
+	for _, dir := range []string{"open", "shut", "later"} {
+		if err := os.MkdirAll(filepath.Join(work, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	granted := filepath.Join(h.home, "granted")
+	h.seed(s.ID,
+		event.FolderGrant{Path: granted, Access: event.AccessRW},
+		note("the point to fork from"),
+		event.FolderGrant{Path: granted, Access: event.AccessRO},
+		event.FolderGrant{Path: filepath.Join(h.home, "later"), Access: event.AccessRW},
+		event.FolderGrant{Path: work, Access: event.AccessRW, ReadOnly: []string{filepath.Join(work, "shut")}},
+	)
+
+	at := uint64(len(logged(t, h, s.ID)) - 3)
+	params := ForkParams{SessionID: s.ID, ClientMsgID: "f", FromSeq: &at}
+	fork := rpc[ForkResult](t, c, "session.fork", params).Session
+	copied := logged(t, h, fork.ID)
+	meta, err := h.store.Get(context.Background(), fork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders := project.WithGrants(meta.Folders, copied)
+	for path, want := range map[string]event.FolderAccess{
+		granted:                     event.AccessRO,
+		filepath.Join(work, "shut"): event.AccessRO,
+		filepath.Join(work, "open"): event.AccessRW,
+	} {
+		if got, ok := project.Access(folders, path); !ok || got != want {
+			t.Errorf("%s: %q, %v, want %q: %+v", path, got, ok, want, folders)
+		}
+	}
+	if _, ok := project.Access(folders, filepath.Join(h.home, "later")); ok {
+		t.Errorf("the fork got a folder from past its point: %+v", folders)
+	}
+	if last := copied[len(copied)-1].Item.Body; last.ItemKind() != event.KindNotice {
+		t.Errorf("the log doesn't end on what says the copy is whole: %+v", last)
+	}
+	if again := rpc[ForkResult](t, c, "session.fork", params).Session; again.LastSeq != fork.LastSeq {
+		t.Errorf("retry = %+v, was %+v", again, fork)
+	}
+
+	whole := rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "w"}).Session
+	if got, want := whole.LastSeq, logLen(t, h, s.ID)+1; got != want {
+		t.Errorf("a fork of all of it has %d entries, want %d", got, want)
+	}
+}
+
+func logLen(t *testing.T, h *harness, id event.SessionID) uint64 {
+	t.Helper()
+	return uint64(len(logged(t, h, id)))
+}
+
 func TestForkLeftHalfDoneIsFinishedByARetry(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("a")

@@ -492,6 +492,7 @@ type (
 		ClientMsgID string          `json:"clientMsgId"`
 	}
 	// ForkParams copies a session's log, up to fromSeq if given, to a new session.
+	// Access the source has lost since fromSeq is granted away at the end of the copy.
 	ForkParams struct {
 		SessionID   event.SessionID `json:"sessionId"`
 		ClientMsgID string          `json:"clientMsgId"`

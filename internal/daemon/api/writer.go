@@ -358,7 +358,7 @@ func randomItemID() (event.ItemID, error) {
 // copyIn writes a fork's history, and then done, the notice that says it is all
 // there. A retry carries on from wherever the log got to, and one overlapping
 // the first attempt waits for it, since both would otherwise copy the same entries.
-func (w *writer) copyIn(ctx context.Context, entries []event.Entry, done event.Item) error {
+func (w *writer) copyIn(ctx context.Context, entries []event.Entry, then []event.Item, done event.Item) error {
 	w.copying.Lock()
 	defer w.copying.Unlock()
 	if w.has(done.ID) {
@@ -368,6 +368,11 @@ func (w *writer) copyIn(ctx context.Context, entries []event.Entry, done event.I
 	have := min(w.view().lastSeq, uint64(len(entries)))
 	for _, e := range entries[have:] {
 		if err := w.copied(ctx, e); err != nil {
+			return err
+		}
+	}
+	for _, item := range then {
+		if _, err := w.once(ctx, item, guardNone); err != nil {
 			return err
 		}
 	}

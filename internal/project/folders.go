@@ -69,7 +69,7 @@ const (
 func Narrow(folders []event.Folder) ([]event.Folder, string, error) {
 	out := slices.Clone(folders)
 	at := placesIn(out)
-	sp := make(speller)
+	sp := newSpeller()
 	var ignored ignoredRules
 	for _, f := range folders {
 		if f.Access != event.AccessRW {
@@ -114,7 +114,7 @@ func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant
 		}
 	}
 	slices.Sort(from)
-	sp := make(speller)
+	sp := newSpeller()
 	var ignored ignoredRules
 	apply := func(target rulePlace) {
 		switch {
@@ -164,7 +164,7 @@ func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant
 
 // asOnDisk joins a relative path to a folder with each name as the disk spells it,
 // and any links left as they are, as far as the path exists.
-func (sp speller) asOnDisk(folder, rel string) string {
+func (sp *speller) asOnDisk(folder, rel string) string {
 	out := folder
 	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
 	for _, part := range parts {
@@ -199,7 +199,7 @@ func (r rulePlace) under(from, to string) (rulePlace, error) {
 // readOnlyTargets returns the places folder's .omni.conf makes read-only and adds
 // what it ignores to ignored. The folder's own path comes from a record that can be
 // out of date, and a rule must still count if the disk spells it differently by now.
-func readOnlyTargets(sp speller, folder string, ignored *ignoredRules) ([]rulePlace, error) {
+func readOnlyTargets(sp *speller, folder string, ignored *ignoredRules) ([]rulePlace, error) {
 	rules, err := config.LoadProjectReadOnly(folder)
 	if err != nil {
 		return nil, fmt.Errorf("project: read %s: %w", folder, err)
@@ -258,7 +258,7 @@ func clip(rule string) string {
 
 // ruleTarget returns the place a rule in folder's file names. The check is on the
 // canonical path, so a symlink in the repo can't lead out.
-func ruleTarget(sp speller, folder, rule string) (rulePlace, error) {
+func ruleTarget(sp *speller, folder, rule string) (rulePlace, error) {
 	if rule == "" || filepath.IsAbs(rule) || !filepath.IsLocal(rule) {
 		return rulePlace{}, errors.New("must be a path inside the folder")
 	}
@@ -324,7 +324,7 @@ func placesIn(folders []event.Folder) map[string]int {
 func KeepReadOnly(folders, held []event.Folder, from, to string) ([]event.Folder, error) {
 	out := slices.Clone(folders)
 	at := placesIn(out)
-	sp := make(speller)
+	sp := newSpeller()
 	for _, f := range held {
 		if f.Access == event.AccessName {
 			if contains(from, f.Path) && !contains(to, f.Path) {
@@ -408,6 +408,44 @@ func WithGrants(folders []event.Folder, entries []event.Entry) []event.Folder {
 		}
 		for _, name := range g.Names {
 			out = holdName(out, name)
+		}
+	}
+	return out
+}
+
+// Taken returns the grants that bring a session holding have down to what now allows,
+// and nothing else: a place now keeps read-only, or a name it holds, counts only where
+// have could write, so these give no access to anything. A fork cut off before a grant
+// that took access away needs them, because a grant in its history would outrank
+// anything in its folders. Each grant is on a folder have could write, in have's order.
+func Taken(have, now []event.Folder) []event.FolderGrant {
+	grants := map[string]*event.FolderGrant{}
+	on := func(f event.Folder) *event.FolderGrant {
+		if grants[f.Path] == nil {
+			grants[f.Path] = &event.FolderGrant{Path: f.Path, Access: f.Access}
+		}
+		return grants[f.Path]
+	}
+	for _, f := range now {
+		held, ok := longest(have, f.Path)
+		switch {
+		case !ok || f.Access == event.AccessRW || held.Access != event.AccessRW:
+		case f.Access == event.AccessName:
+			if !slices.Contains(have, f) {
+				g := on(held)
+				g.Names = append(g.Names, f.Path)
+			}
+		case f.Path == held.Path:
+			on(held).Access = f.Access
+		default:
+			g := on(held)
+			g.ReadOnly = append(g.ReadOnly, f.Path)
+		}
+	}
+	var out []event.FolderGrant
+	for _, f := range have {
+		if g, ok := grants[f.Path]; ok && f.Access != event.AccessName {
+			out = append(out, *g)
 		}
 	}
 	return out

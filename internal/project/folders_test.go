@@ -1,10 +1,12 @@
 package project
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -571,11 +573,11 @@ func TestSpellingFromListings(t *testing.T) {
 	root := tempDir(t)
 	volumeFoldsCase(t, root)
 	dir := mkdir(t, filepath.Join(root, "Foo", "cafe\u0301"))
-	got, err := make(speller).walk(filepath.Join(root, "FOO", "CAF\u00c9"))
+	got, err := newSpeller().walk(filepath.Join(root, "FOO", "CAF\u00c9"))
 	if err != nil || got != dir {
 		t.Errorf("walk = %q, %v, want %q", got, err, dir)
 	}
-	if got, err := make(speller).walk("/"); err != nil || got != "/" {
+	if got, err := newSpeller().walk("/"); err != nil || got != "/" {
 		t.Errorf("walk of the root = %q, %v", got, err)
 	}
 }
@@ -901,7 +903,90 @@ func TestARuleOnAMissingNameKeepsItsCase(t *testing.T) {
 	if want := []event.Folder{rw(repo), ro(filepath.Join(repo, "secrets"))}; !slices.Equal(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if spell := Spelling(); spell(repo, "secrets") != "secrets" {
-		t.Fatal("the walk landed on the neighbour")
+	if got, err := NewLookup(100).Spelled(repo, "secrets"); err != nil || got != "secrets" {
+		t.Fatalf("the walk landed on the neighbour: %q, %v", got, err)
+	}
+}
+
+func TestTakenBringsAccessDownAndGivesNothing(t *testing.T) {
+	name := func(p string) event.Folder { return event.Folder{Path: p, Access: event.AccessName} }
+	for _, tt := range []struct {
+		name      string
+		have, now []event.Folder
+		want      []event.FolderGrant
+	}{
+		{name: "the same", have: []event.Folder{rw("/a")}, now: []event.Folder{rw("/a")}},
+		{name: "a folder taken down", have: []event.Folder{rw("/a")}, now: []event.Folder{ro("/a")},
+			want: []event.FolderGrant{{Path: "/a", Access: event.AccessRO}}},
+		{name: "a folder it never had", have: []event.Folder{rw("/a")}, now: []event.Folder{rw("/a"), ro("/b")}},
+		{name: "already read-only", have: []event.Folder{ro("/a")}, now: []event.Folder{ro("/a"), ro("/a/b")}},
+		{name: "given back since", have: []event.Folder{ro("/a")}, now: []event.Folder{rw("/a")}},
+		{name: "a place inside", have: []event.Folder{rw("/a")}, now: []event.Folder{rw("/a"), ro("/a/b"), name("/a/c")},
+			want: []event.FolderGrant{{Path: "/a", Access: event.AccessRW, ReadOnly: []string{"/a/b"}, Names: []string{"/a/c"}}}},
+		{name: "the deepest holder", have: []event.Folder{rw("/a"), rw("/a/b")}, now: []event.Folder{rw("/a"), rw("/a/b"), ro("/a/b/c")},
+			want: []event.FolderGrant{{Path: "/a/b", Access: event.AccessRW, ReadOnly: []string{"/a/b/c"}}}},
+		{name: "inside a read-only place", have: []event.Folder{rw("/a"), ro("/a/b")}, now: []event.Folder{rw("/a"), ro("/a/b"), ro("/a/b/c")}},
+		{name: "a name already held", have: []event.Folder{rw("/a"), name("/a/c")}, now: []event.Folder{rw("/a"), name("/a/c")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Taken(tt.have, tt.now)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func manyFiles(t *testing.T, dir string, n int) {
+	t.Helper()
+	for i := range n {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A repo chooses what a lookup costs, and each directory costs what it holds, once.
+func TestALookupPaysForADirectoryOnceAndStops(t *testing.T) {
+	a, err := Canonical(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Canonical(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manyFiles(t, a, 100)
+	manyFiles(t, b, 100)
+	l := NewLookup(1 << 20)
+	if _, _, err := l.Moved(filepath.Join(a, "f0")); err != nil {
+		t.Fatal(err)
+	}
+	left := l.sp.left
+	if left > 1<<20-100 {
+		t.Fatalf("listing a directory of 100 cost %d", 1<<20-left)
+	}
+	for i := range 50 {
+		name := fmt.Sprintf("f%d", i)
+		if got, err := l.Spelled(a, name); err != nil || got != name {
+			t.Fatalf("%q, %v", got, err)
+		}
+		if _, moved, err := l.Moved(filepath.Join(a, name)); moved || err != nil {
+			t.Fatalf("moved = %v, %v", moved, err)
+		}
+	}
+	if l.sp.left != left {
+		t.Fatalf("a directory it has listed cost %d more", left-l.sp.left)
+	}
+
+	l.sp.left = 50
+	if got, err := l.Spelled(b, "missing"); err != nil || got != "missing" {
+		t.Fatalf("a name that isn't there lists nothing: %q, %v", got, err)
+	}
+	if _, err := l.Spelled(b, "f0"); !errors.Is(err, ErrTooManyNames) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := l.Moved(filepath.Join(b, "f1")); !errors.Is(err, ErrTooManyNames) {
+		t.Fatalf("a spent Lookup answered: %v", err)
 	}
 }

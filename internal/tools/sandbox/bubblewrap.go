@@ -74,6 +74,10 @@ func (bubblewrap) systemRoots() []string {
 	return []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/proc", "/dev"}
 }
 
+// argSpace is a quarter of the default stack limit, which is what Linux allows. A
+// process given a smaller stack can still fail to start a command.
+func (bubblewrap) argSpace() int { return 2 << 20 }
+
 func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error) {
 	args, held, err := bubblewrapArgs(p, dir, s.placeholder)
 	p.cleanup = func() {

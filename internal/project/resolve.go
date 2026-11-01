@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,14 +20,16 @@ import (
 // that ignores case too. A path that doesn't exist yet, such as a folder a project
 // is moving to, keeps its missing tail, which has no spelling to find.
 func Canonical(path string) (string, error) {
-	return make(speller).canonical(path)
+	return newSpeller().canonical(path)
 }
 
 // Moved returns where a recorded path is now, canonical, and whether that is
 // another place: every path on a record was canonical when it was written, so a link
 // has come to stand on the way. Only spelling can differ in the same place.
-func Moved(path string) (string, bool, error) {
-	real, err := Canonical(path)
+func Moved(path string) (string, bool, error) { return newSpeller().moved(path) }
+
+func (sp *speller) moved(path string) (string, bool, error) {
+	real, err := sp.canonical(path)
 	if err != nil {
 		return "", false, err
 	}
@@ -40,10 +43,16 @@ func Moved(path string) (string, bool, error) {
 
 // speller finds how paths are spelled on disk. Where the kernel can't say, only a
 // directory's listing can, so it keeps each listing, sorted, and one that checks
-// many paths lists each directory once.
-type speller map[string][]string
+// many paths lists each directory once. left is how many names it may still go
+// through, listing or comparing them.
+type speller struct {
+	listed map[string][]string
+	left   int
+}
 
-func (sp speller) canonical(path string) (string, error) {
+func newSpeller() *speller { return &speller{listed: map[string][]string{}, left: math.MaxInt} }
+
+func (sp *speller) canonical(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", fmt.Errorf("project: %w", err)
@@ -69,7 +78,7 @@ func (sp speller) canonical(path string) (string, error) {
 //
 // The kernel is asked about directories only. A file can have several names, and
 // which one it gives needn't be the one in this path, or even in this directory.
-func (sp speller) spell(path string) (string, error) {
+func (sp *speller) spell(path string) (string, error) {
 	dir, leaf := path, ""
 	if fi, err := os.Lstat(path); err == nil && !fi.IsDir() {
 		dir, leaf = filepath.Dir(path), filepath.Base(path)
@@ -89,7 +98,7 @@ func (sp speller) spell(path string) (string, error) {
 }
 
 // walk spells path one directory at a time.
-func (sp speller) walk(path string) (string, error) {
+func (sp *speller) walk(path string) (string, error) {
 	out := filepath.VolumeName(path) + string(filepath.Separator)
 	if path == out {
 		return path, nil
@@ -110,18 +119,27 @@ func (sp speller) walk(path string) (string, error) {
 //
 // A directory that can be entered but not listed keeps the name as given. Nothing
 // here can do better, and refusing would break every path through such a folder.
-func (sp speller) entry(dir, name string) (string, error) {
-	names, ok := sp[dir]
+func (sp *speller) entry(dir, name string) (string, error) {
+	if sp.left < 0 {
+		return "", ErrTooManyNames
+	}
+	names, ok := sp.listed[dir]
 	if !ok {
 		var err error
 		names, err = listNames(dir)
 		if err != nil && !errors.Is(err, fs.ErrPermission) {
 			return "", err
 		}
-		sp[dir] = names
+		sp.listed[dir] = names
+		if err := sp.spend(len(names)); err != nil {
+			return "", err
+		}
 	}
 	if _, ok := slices.BinarySearch(names, name); ok {
 		return name, nil
+	}
+	if err := sp.spend(len(names)); err != nil {
+		return "", err
 	}
 	for _, n := range names {
 		if sameName(n, name) {
@@ -131,17 +149,45 @@ func (sp speller) entry(dir, name string) (string, error) {
 	return name, nil
 }
 
-// Spelling returns a way to ask how the disk spells a name in a directory, which
-// lists each directory once however many it is asked about.
-func Spelling() func(dir, name string) string {
-	sp := make(speller)
-	return sp.existing
+func (sp *speller) spend(names int) error {
+	if sp.left -= names; sp.left < 0 {
+		return ErrTooManyNames
+	}
+	return nil
+}
+
+// ErrTooManyNames means a Lookup used up what it was given.
+var ErrTooManyNames = errors.New("too many file names to go through")
+
+// Lookup answers for one piece of work that a repo can make expensive: it lists each
+// directory once, and stops with ErrTooManyNames past the names it was given. Listing
+// a name and comparing one both count.
+type Lookup struct{ sp *speller }
+
+// NewLookup returns a Lookup that goes through at most limit names.
+func NewLookup(limit int) Lookup {
+	sp := newSpeller()
+	sp.left = limit
+	return Lookup{sp}
+}
+
+// Moved is the package's Moved, at the Lookup's cost.
+func (l Lookup) Moved(path string) (string, bool, error) { return l.sp.moved(path) }
+
+// Spelled returns how the disk spells a name in dir, if it is there. The one error
+// is ErrTooManyNames.
+func (l Lookup) Spelled(dir, name string) (string, error) {
+	spelled := l.sp.existing(dir, name)
+	if l.sp.left < 0 {
+		return "", ErrTooManyNames
+	}
+	return spelled, nil
 }
 
 // existing returns how the disk spells a name, if it is there. entry takes a name to
 // exist, and on a volume that tells case apart a missing one would land on another
 // that differs only in case. A missing name has no spelling.
-func (sp speller) existing(dir, name string) string {
+func (sp *speller) existing(dir, name string) string {
 	if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
 		return name
 	}
