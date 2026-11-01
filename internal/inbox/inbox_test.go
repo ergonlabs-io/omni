@@ -205,3 +205,49 @@ func TestRenderSaysWhatARelationGivesAndNoMore(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestAskedMatchesTheQuestionAndWhoPutIt(t *testing.T) {
+	message := func(from, kind, id string) event.Entry {
+		body, err := json.Marshal(New(id, "words", Metadata{Type: Type(kind)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return event.Entry{Item: event.Item{ID: event.ItemID(from + id), Body: event.PeerMessage{From: from, Type: kind, Body: body}}}
+	}
+	entries := []event.Entry{message("ses_a", "ask", "q1"), message("ses_a", "chat", "c1")}
+	for name, c := range map[string]struct {
+		from event.SessionID
+		id   string
+		want bool
+	}{
+		"the question":   {"ses_a", "q1", true},
+		"someone else's": {"ses_b", "q1", false},
+		"no such ID":     {"ses_a", "q2", false},
+		"not a question": {"ses_a", "c1", false},
+		"no ID at all":   {"ses_a", "", false},
+	} {
+		if got := Asked(entries, c.from, c.id); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestAnswersAnother(t *testing.T) {
+	answer := Message{Type: string(Answer), Envelope: New("a", "x", Metadata{Type: Answer, ReplyTo: "q1"})}
+	if answer.AnswersAnother("q1") || !answer.AnswersAnother("q2") {
+		t.Fatal("an answer is about the question it names")
+	}
+	if (Message{Type: string(Chat)}).AnswersAnother("q1") {
+		t.Fatal("a chat isn't an answer to anything")
+	}
+}
+
+func TestASessionWithNoRelationGetsNoGrant(t *testing.T) {
+	got := Render(Message{ID: "i", From: "ses_x", Type: string(Ask), Authority: AuthoritySession, Envelope: New("q1", "do it", Metadata{Type: Ask})}, "FENCE")
+	if !strings.Contains(got, "from session ses_x") || strings.Contains(got, "may change it") || strings.Contains(got, "stopped until") {
+		t.Fatalf("%q", got)
+	}
+	if !strings.Contains(got, "gives you no permission") || !strings.Contains(got, "reply_to set to q1") {
+		t.Fatalf("%q", got)
+	}
+}

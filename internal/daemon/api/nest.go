@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -63,9 +64,10 @@ type childRun struct {
 
 	// All guarded by Server.mu.
 	detached bool
-	waiting  bool // a call of the parent's is in await
-	released bool // the parent has heard a question, so its turn goes on without this
-	asking   bool // a question is waiting on a reply
+	waiting  bool   // a call of the parent's is in await
+	released bool   // the parent has heard a question, so its turn goes on without this
+	asking   bool   // a question is waiting on a reply
+	question string // the ID of the latest one
 }
 
 // runStop is how to end a run the hard way, and how to know it has ended.
@@ -317,11 +319,11 @@ func (n *nest) Await(ctx context.Context, call event.ToolCallID) (event.Result, 
 
 // childAsked notes a question on its way to the parent, and wakes a call waiting for
 // that child. One signal is enough: the question itself is on the log.
-func (s *Server) childAsked(id event.SessionID) {
+func (s *Server) childAsked(id event.SessionID, question string) {
 	s.mu.Lock()
 	c := s.children[id]
 	if c != nil {
-		c.asking = true
+		c.asking, c.question = true, question
 	}
 	s.mu.Unlock()
 	if c != nil {
@@ -334,12 +336,13 @@ func (s *Server) childAsked(id event.SessionID) {
 
 // childAnswered notes a reply to a child, and says which spawn call it picks up from,
 // if its parent's turn had gone on without it. A child whose parent's run ended
-// isn't waited for by anything.
-func (s *Server) childAnswered(id event.SessionID) event.ToolCallID {
+// isn't waited for by anything, and an answer to some earlier question leaves it
+// waiting on the one it is stopped at.
+func (s *Server) childAnswered(id event.SessionID, reply inbox.Metadata) event.ToolCallID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.children[id]
-	if c == nil || !c.asking {
+	if c == nil || !c.asking || (reply.Type == inbox.Answer && reply.ReplyTo != c.question) {
 		return ""
 	}
 	c.asking = false

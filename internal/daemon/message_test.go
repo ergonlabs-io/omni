@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -8,7 +10,9 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 )
 
@@ -210,5 +214,206 @@ func TestStoppingAParentThatLeftAQuestionCancelsTheChild(t *testing.T) {
 	tr.waitFor(t, child, logHasNotice(loop.NoticeCancelled))
 	if res := resultOf(tr.waitFor(t, child, hasResult)); res.Status != event.ResultCancelled {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// rulesOf is a daemon whose sessions are all under these rules, as ~/.omni/policy.
+func rulesOf(t *testing.T, text string) func(context.Context, api.NativeSession) (policy.Engine, error) {
+	t.Helper()
+	user, err := policy.Parse("test", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(context.Context, api.NativeSession) (policy.Engine, error) {
+		return policy.New(policy.Layers{User: user}), nil
+	}
+}
+
+// named starts a session by name, with nothing to do unless a prompt is given.
+func (tr *tree) named(t *testing.T, name, prompt string) event.SessionID {
+	t.Helper()
+	params := api.CreateSessionParams{ClientMsgID: "make-" + name, Path: folder(t), Model: "claude-test", Name: name}
+	if prompt != "" {
+		params.Input = &api.Input{Content: []event.Part{{Type: event.PartText, Text: prompt}}}
+	}
+	return nativeCall[api.SessionResult](t, tr.c, "session.create", params).Session.ID
+}
+
+func peerMessagesOn(entries []event.Entry) []event.PeerMessage {
+	var out []event.PeerMessage
+	for _, e := range entries {
+		if m, ok := e.Item.Body.(event.PeerMessage); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+var fromSession = regexp.MustCompile(`Message (msg_[0-9a-f]+) has arrived from session (\S+?)\.`)
+
+// The acceptance row, on real sessions: two sessions in no relation, one asks the
+// other by name, and the answer comes back to the question it was for.
+func TestSessionsAskAndAnswerByAddress(t *testing.T) {
+	tr := ruledDaemon(t, api.DefaultTreeLimits(), nil, rulesOf(t, "peer * * allow"), func(body string) replaybackend.Exchange {
+		found := fromSession.FindAllStringSubmatch(body, -1)
+		switch {
+		case strings.Contains(body, "the backend's work"):
+			if len(found) == 0 {
+				return text("backend idle")
+			}
+			if answered(body) {
+				return text("answer sent")
+			}
+			return toolCall("message", map[string]any{"to": found[0][2], "type": "answer", "reply_to": found[0][1], "text": "port 8080"})
+		case strings.Contains(body, "port 8080"):
+			return text("frontend heard")
+		case answered(body):
+			return text("frontend waits")
+		}
+		return toolCall("message", map[string]any{"to": "backend", "type": "ask", "text": "which port?"})
+	})
+	backend := tr.named(t, "backend", "the backend's work")
+	tr.waitFor(t, backend, logHasNotice("turn_completed"))
+	frontend := tr.named(t, "frontend", "the frontend's work")
+
+	entries := tr.waitFor(t, frontend, func(entries []event.Entry) bool {
+		return slices.ContainsFunc(peerMessagesOn(entries), func(m event.PeerMessage) bool { return m.Type == "answer" })
+	})
+	got := peerMessagesOn(entries)[0]
+	if got.From != string(backend) || got.Authority != inbox.AuthoritySession || got.Urgent {
+		t.Fatalf("%+v", got)
+	}
+	asked := peerMessagesOn(tr.entries(t, backend))
+	if len(asked) != 1 || asked[0].From != string(frontend) || asked[0].Authority != inbox.AuthoritySession {
+		t.Fatalf("%+v", asked)
+	}
+	var question, reply inbox.Envelope
+	if err := json.Unmarshal(asked[0].Body, &question); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(got.Body, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Metadata.ReplyTo != question.MessageID {
+		t.Fatalf("%q answers %q", reply.Metadata.ReplyTo, question.MessageID)
+	}
+	tr.waitFor(t, frontend, func([]event.Entry) bool {
+		return slices.ContainsFunc(tr.backend.Requests(), func(body []byte) bool {
+			return strings.Contains(string(body), "the frontend's work") && strings.Contains(string(body), "port 8080")
+		})
+	})
+}
+
+// sender is a daemon with a session that sends one message and reports what became
+// of it, and whatever else a test needs set up first.
+func sender(t *testing.T, rules string, input map[string]any) *tree {
+	t.Helper()
+	return ruledDaemon(t, api.DefaultTreeLimits(), nil, rulesOf(t, rules), func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "send it"):
+			return text("nothing to do")
+		case answered(body):
+			return text("sent or not")
+		}
+		return toolCall("message", input)
+	})
+}
+
+// Nothing is allowed until a person says so, and what they are told to allow is what
+// a rule has to match. The refusal comes from the sender's side: nothing lands.
+func TestAMessageToAnotherSessionIsRefusedUnlessAllowed(t *testing.T) {
+	tr := sender(t, "", map[string]any{"to": "backend", "text": "hello"})
+	backend := tr.named(t, "backend", "")
+	id := tr.named(t, "frontend", "send it")
+	out := toolOutput(tr.waitFor(t, id, logHasNotice("turn_completed")), "message")
+	if !strings.Contains(string(out.RawOutput), "does not allow a message to") || !strings.Contains(string(out.RawOutput), "/backend") {
+		t.Fatalf("%s", out.RawOutput)
+	}
+	if got := peerMessagesOn(tr.entries(t, backend)); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A rule is on the address as it reads now, so an old name reaches a session and
+// doesn't carry its old rule along. Reaching it takes a rule on the new one.
+func TestAnAliasReachesASessionUnderItsCurrentAddress(t *testing.T) {
+	for name, c := range map[string]struct {
+		rules string
+		lands bool
+	}{
+		"a rule on the old name": {"peer */old-name * allow", false},
+		"a rule on the new name": {"peer */new-name * allow", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := sender(t, c.rules, map[string]any{"to": "old-name", "text": "hello"})
+			backend := tr.named(t, "old-name", "")
+			nativeCall[api.SessionResult](t, tr.c, "session.rename", api.RenameSessionParams{SessionID: backend, Name: "new-name"})
+			id := tr.named(t, "frontend", "send it")
+			tr.waitFor(t, id, logHasNotice("turn_completed"))
+			if got := len(peerMessagesOn(tr.entries(t, backend))) == 1; got != c.lands {
+				t.Fatalf("landed = %v:\n%s", got, toolOutput(tr.entries(t, id), "message").RawOutput)
+			}
+		})
+	}
+}
+
+func TestAMessageToADeletedSessionHearsItIsGone(t *testing.T) {
+	tr := sender(t, "peer * * allow", map[string]any{"to": "backend", "text": "hello"})
+	backend := tr.named(t, "backend", "")
+	nativeCall[api.Empty](t, tr.c, "session.delete", api.SessionRef{SessionID: backend})
+	id := tr.named(t, "frontend", "send it")
+	out := toolOutput(tr.waitFor(t, id, logHasNotice("turn_completed")), "message")
+	if !strings.Contains(string(out.RawOutput), "is gone") {
+		t.Fatalf("%s", out.RawOutput)
+	}
+}
+
+// A message to a session with no run stays on its log, starts nothing, and the sender
+// is told. It goes in when a person gives that session something to do.
+func TestAMessageWaitsForASessionNothingIsRunning(t *testing.T) {
+	tr := sender(t, "peer * * allow", map[string]any{"to": "backend", "text": "the words"})
+	backend := tr.named(t, "backend", "")
+	id := tr.named(t, "frontend", "send it")
+	out := toolOutput(tr.waitFor(t, id, logHasNotice("turn_completed")), "message")
+	if !strings.Contains(string(out.RawOutput), `"waiting":true`) {
+		t.Fatalf("%s", out.RawOutput)
+	}
+	waiting := tr.entries(t, backend)
+	if len(peerMessagesOn(waiting)) != 1 || findNotice(waiting, "turn_completed") != nil {
+		t.Fatalf("%s", describe(waiting))
+	}
+	nativeCall[api.SubmitResult](t, tr.c, "session.submit", api.SubmitParams{
+		SessionID: backend, ClientMsgID: "c2", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "go on"}}},
+	})
+	tr.waitFor(t, backend, func(entries []event.Entry) bool {
+		return slices.ContainsFunc(entries, func(e event.Entry) bool {
+			m, ok := e.Item.Body.(event.UserMessage)
+			return ok && m.Source == event.SourcePeer && strings.Contains(m.Content[0].Text, "the words")
+		})
+	})
+}
+
+// A child is a session like any other to one outside its tree, and is known to it by
+// nothing but its address: being someone's child gives it nothing there.
+func TestAChildReachesAcrossTrees(t *testing.T) {
+	tr := ruledDaemon(t, api.DefaultTreeLimits(), nil, rulesOf(t, "peer * * allow"), func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "the child's task") && !answered(body):
+			return toolCall("message", map[string]any{"to": "backend", "text": "from another tree"})
+		case strings.Contains(body, "the child's task"):
+			return text("child done")
+		case strings.Contains(body, "start a child") && answered(body):
+			return text("parent done")
+		case strings.Contains(body, "start a child"):
+			return spawnCall(map[string]any{"task": "the child's task"})
+		}
+		return text("backend idle")
+	})
+	backend := tr.named(t, "backend", "")
+	id := tr.named(t, "parent-session", "start a child")
+	child := childrenOf(tr.waitFor(t, id, logHasNotice("turn_completed")))[0]
+	got := peerMessagesOn(tr.entries(t, backend))
+	if len(got) != 1 || got[0].From != string(child) || got[0].Authority != inbox.AuthoritySession {
+		t.Fatalf("%+v", got)
 	}
 }

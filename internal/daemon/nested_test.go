@@ -23,6 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
@@ -40,6 +41,12 @@ type tree struct {
 }
 
 func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), respond func(string) replaybackend.Exchange) *tree {
+	t.Helper()
+	return ruledDaemon(t, limits, confine, nil, respond)
+}
+
+// ruledDaemon is treeDaemon with sessions running under rules of their own.
+func ruledDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), rules func(context.Context, api.NativeSession) (policy.Engine, error), respond func(string) replaybackend.Exchange) *tree {
 	t.Helper()
 	home, err := os.MkdirTemp("", "omni-tree")
 	if err != nil {
@@ -69,6 +76,7 @@ func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSess
 			},
 			Capacity: capacity.New(capacity.Options{}),
 			Confine:  confine,
+			Policy:   rules,
 			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 		},
 		TreeLimits: func() api.TreeLimits { return limits },

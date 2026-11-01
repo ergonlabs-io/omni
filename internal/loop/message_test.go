@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -21,8 +23,27 @@ type fakeMail struct {
 	to   []string
 	err  error
 
-	spawn  event.ToolCallID // what a Post picks up
-	posted chan struct{}    // told of each Post, if set
+	parent  string           // a parent's ID, which Find knows it by
+	address string           // what the daemon calls anyone outside the tree, whatever was written
+	spawn   event.ToolCallID // what a Post picks up
+	posted  chan struct{}    // told of each Post, if set
+}
+
+// Find is what the daemon would say of a tree's addresses. Anything else is its own
+// address here, for a test to rule on.
+func (m *fakeMail) Find(_ context.Context, to string) (Peer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return Peer{}, m.err
+	}
+	switch {
+	case to == policy.PeerParent, to == m.parent:
+		return Peer{ID: event.SessionID(to), Name: policy.PeerParent}, nil
+	case strings.HasPrefix(to, "ses_"):
+		return Peer{ID: event.SessionID(to), Name: policy.PeerChild}, nil
+	}
+	return Peer{ID: "ses_found", Name: cmp.Or(m.address, to)}, nil
 }
 
 func (m *fakeMail) Post(_ context.Context, to string, env inbox.Envelope) (Posted, error) {

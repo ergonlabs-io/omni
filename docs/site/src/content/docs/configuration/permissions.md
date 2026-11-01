@@ -58,11 +58,28 @@ tool also has to say whose server you trust, because a repo can give its server
 any name it likes. `server:project` trusts a server of that name in any repo you
 open.
 
-A `peer` rule's name is the name you gave a peer. For now the only peers are
-`parent` and `child`, a session's own tree. A rule tests one kind of message, with
-a value after a colon if it has one: `chat`, `ask:orders`, `review:comment`, or
-`urgent` for a message that may interrupt, which is checked on its own as well as
-by its type.
+A `peer` rule's name is who a session is sending to. A session's own `parent` and
+`child` go by those words, however the message addresses them. Any other session on
+this daemon goes by its address as it reads now, `device/project/session`, or
+`device/session` if it has no project, and `*` crosses the slashes:
+
+```
+peer vignesh-mac/shop/backend    *        allow
+peer vignesh-mac/shop/*          ask      ask
+peer *                           urgent   deny
+```
+
+The rule is on the sender's side, so for two sessions to talk both directions need
+allowing, answers included. An address changes when a session or its project is
+renamed: an old name still reaches the session, but a rule on the old address stops
+matching and the message is refused until you update it. Where a name has a space in
+it, write `?` for the space.
+
+A rule tests one kind of message, with a value after a colon if it has one: `chat`,
+`ask:orders`, `review:comment`, or `urgent` for a message that may interrupt, which
+is checked on its own as well as by its type. Only a parent's message can interrupt
+so far. A message from any other session is delivered when the recipient's turn
+ends, and carries no permission with it.
 
 `budget=10wakes/day` can go after a peer's `allow`, as an amount per `hour`, `day`
 or `week`. Nothing counts budgets yet, so an `allow` with one asks you each time.
@@ -74,7 +91,7 @@ or `week`. Nothing counts budgets yet, so an `allow` with one asks you each time
 | The built-in tools | Allowed: the sandbox is what bounds them |
 | Anything asked of an MCP server | Ask |
 | A session's parent and children | Allowed |
-| Any other peer | Deny |
+| Any other session, or any other peer | Deny |
 
 ## Layers
 

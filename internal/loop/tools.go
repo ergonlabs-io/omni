@@ -68,7 +68,7 @@ const (
 	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"}},"required":["task"],"additionalProperties":false}`
 	todoDescription    = "Replace the session's todo list. Each step has text and a status: pending, in_progress or completed."
 	todoSchema         = `{"type":"object","properties":{"steps":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"status":{"type":"string"}},"required":["text","status"]}}},"required":["steps"],"additionalProperties":false}`
-	messageDescription = "Message parent or a child session. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result."
+	messageDescription = "Message parent, child or address. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result."
 	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"type":{"type":"string"},"text":{"type":"string"},"reply_to":{"type":"string"},"topic":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"urgent":{"type":"boolean"}},"required":["to"]}`
 )
 

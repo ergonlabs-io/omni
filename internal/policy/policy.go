@@ -72,8 +72,9 @@ type Query struct {
 	// decided and what a person is shown can't be two different things. Tool is the
 	// tool's name, or mcp:<server>/<what> for one thing asked of an MCP server.
 	Subject event.Subject
-	// Peer is the local name of who a message is for or from. It is the name the
-	// owner chose for a pinned key (D33), never one a peer gave itself.
+	// Peer is the local name of who a message is for or from: the name the owner chose
+	// for a pinned key (D33), or for a session on this daemon its relation, or else its
+	// address as it reads now. It is never one a peer gave itself.
 	Peer string
 	// Scope is what a message is about.
 	Scope Scope

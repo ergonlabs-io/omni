@@ -11,6 +11,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -22,36 +23,84 @@ const (
 
 var _ loop.Mail = (*nest)(nil)
 
-// route finds who an address means, and by what right the sender reaches them. A
-// session can reach its parent and its children, which needs no grant. Anyone else
-// gets the same answer whether they exist or not.
-func route(meta event.SessionMeta, children []childRef, to string) (event.SessionID, string, error) {
-	id := event.SessionID(to)
-	switch {
-	case to == parentAddress && meta.Parent == nil:
-		return "", "", errors.New("this session has no parent")
-	case to == parentAddress:
-		return meta.Parent.Session, inbox.AuthorityChild, nil
-	case id == meta.ID:
-		return "", "", errors.New("a session can't send a message to itself")
-	case meta.Parent != nil && id == meta.Parent.Session:
-		return id, inbox.AuthorityChild, nil
-	case slices.ContainsFunc(children, func(c childRef) bool { return c.id == id }):
-		return id, inbox.AuthorityParent, nil
-	}
-	return "", "", fmt.Errorf("no session %q that this one can reach: only its parent and its children", to)
+// reached is who an address turned out to mean.
+type reached struct {
+	id        event.SessionID
+	authority string
+	peer      string // what policy knows them as
 }
 
-// goneOr is err, or that an address is gone if it is. Who may reach whom has already
-// been decided: all this adds is that an address that had a session says so.
-func (s *Server) goneOr(ctx context.Context, to string, err error) error {
+// route finds who an address means, and by what right the sender reaches them. A
+// session's parent and children need no grant, however they are addressed, and go by
+// that relation in policy. Anyone else is the session at an address on this daemon,
+// which carries no authority, and goes by that address as it reads now. That is how
+// a rule comes to stop matching a session that is renamed, which fails closed.
+func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []childRef, to string) (reached, error) {
+	if to == parentAddress {
+		if meta.Parent == nil {
+			return reached{}, errors.New("this session has no parent")
+		}
+		return reached{meta.Parent.Session, inbox.AuthorityChild, policy.PeerParent}, nil
+	}
+	id, err := s.resolve(ctx, to)
+	switch {
+	case err != nil:
+		return reached{}, err
+	case id == meta.ID:
+		return reached{}, errors.New("a session can't send a message to itself")
+	case meta.Parent != nil && id == meta.Parent.Session:
+		return reached{id, inbox.AuthorityChild, policy.PeerParent}, nil
+	case slices.ContainsFunc(children, func(c childRef) bool { return c.id == id }):
+		return reached{id, inbox.AuthorityParent, policy.PeerChild}, nil
+	case s.cfg.Names == nil:
+		return reached{}, fmt.Errorf("no session %q that this one can reach: only its parent and its children", to)
+	}
+	target, err := s.cfg.Sessions.Get(ctx, id)
+	if err != nil {
+		return reached{}, err
+	}
+	if target.Kind != nativeKind {
+		return reached{}, fmt.Errorf("%s is a wrapped agent, which can't take messages yet", to)
+	}
+	_, peer := s.cfg.Names.Of(id, target.ProjectID)
+	return reached{id, inbox.AuthoritySession, peer}, nil
+}
+
+// resolve turns what a sender wrote into a session, with the reason it can't be read
+// by the model that wrote it. With no names, an ID is all that can be written.
+func (s *Server) resolve(ctx context.Context, to string) (event.SessionID, error) {
 	if s.cfg.Names == nil {
-		return err
+		return event.SessionID(to), nil
 	}
-	if _, why := s.cfg.Names.Resolve(ctx, to); errors.Is(why, address.ErrGone) {
-		return fmt.Errorf("%s is gone: the session was deleted", to)
+	id, err := s.cfg.Names.Resolve(ctx, to)
+	switch {
+	case errors.Is(err, address.ErrGone):
+		return "", fmt.Errorf("%s is gone: the session was deleted", to)
+	case errors.Is(err, address.ErrElsewhere):
+		return "", fmt.Errorf("%s is on another device, which this session can't reach", to)
+	case errors.Is(err, sessionlog.ErrNotFound), errors.Is(err, address.ErrInvalid):
+		return "", fmt.Errorf("no session %q: give its name, its address or its ID", to)
 	}
-	return err
+	return id, err
+}
+
+// Find implements loop.Mail.
+func (n *nest) Find(ctx context.Context, to string) (loop.Peer, error) {
+	s := n.s
+	meta, err := s.cfg.Sessions.Get(ctx, n.id)
+	if err != nil {
+		return loop.Peer{}, err
+	}
+	from, err := s.hub.use(ctx, n.id)
+	if err != nil {
+		return loop.Peer{}, err
+	}
+	defer s.hub.done(from)
+	r, err := s.route(ctx, meta, from.w.view().children, to)
+	if err != nil {
+		return loop.Peer{}, err
+	}
+	return loop.Peer{ID: r.id, Name: r.peer}, nil
 }
 
 // Post implements loop.Mail. The daemon says who sent a message and what it may do,
@@ -59,6 +108,11 @@ func (s *Server) goneOr(ctx context.Context, to string, err error) error {
 // recipient before the message is there to be read, or a session could launder what
 // it took in by passing it on. A session that has ended takes nothing: its sender
 // has to hear that, as nobody would ever read it.
+//
+// This is the one handler for messages between sessions, whatever front a sender is
+// using, and the one place taint crosses from one to another. Policy is the front's
+// to ask first, through Find, as only it has someone to ask: this answers to nothing
+// but who can be reached at all.
 func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Posted, error) {
 	s := n.s
 	if err := env.Validate(); err != nil {
@@ -74,12 +128,23 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	defer s.hub.done(from)
 	sender := from.w.view()
-	target, authority, err := route(meta, sender.children, to)
+	r, err := s.route(ctx, meta, sender.children, to)
 	if err != nil {
-		return loop.Posted{}, s.goneOr(ctx, to, err)
+		return loop.Posted{}, err
 	}
+	target, authority := r.id, r.authority
 	if env.Metadata.Type == inbox.Result && authority != inbox.AuthorityChild {
 		return loop.Posted{}, errors.New("a result goes to the parent of the session sending it")
+	}
+	if env.Metadata.Type == inbox.Answer {
+		// The question is on the log of whoever it was put to, which is the sender here.
+		entries, err := s.cfg.Sessions.Peek(ctx, n.id, 0)
+		if err != nil {
+			return loop.Posted{}, err
+		}
+		if !inbox.Asked(entries, target, env.Metadata.ReplyTo) {
+			return loop.Posted{}, fmt.Errorf("%s asked this session no question %q", to, env.Metadata.ReplyTo)
+		}
 	}
 
 	l, err := s.hub.use(ctx, target)
@@ -118,12 +183,25 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	posted := loop.Posted{To: target, Urgent: urgent}
 	switch {
 	case authority == inbox.AuthorityChild && env.Metadata.Type == inbox.Ask:
-		s.childAsked(n.id)
+		s.childAsked(n.id, env.MessageID)
 	case authority == inbox.AuthorityParent:
-		posted.Spawn = s.childAnswered(target)
+		posted.Spawn = s.childAnswered(target, env.Metadata)
+	}
+	// A run is a parent's to start for its child. A session nothing is running stays
+	// that way for anyone else, as starting one has rules of its own: the message
+	// waits on its log for the next time it runs.
+	if authority == inbox.AuthoritySession && !s.isRunning(target) {
+		posted.Waiting = true
+		return posted, nil
 	}
 	s.drive(l)
 	return posted, nil
+}
+
+func (s *Server) isRunning(id event.SessionID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running[id]
 }
 
 // postResult puts what became of a child in its parent's inbox, for a parent that

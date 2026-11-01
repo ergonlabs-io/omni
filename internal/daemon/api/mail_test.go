@@ -3,7 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -152,6 +154,227 @@ func TestOnlyFamilyCanBeReached(t *testing.T) {
 	}
 }
 
+// neighbours is a family and a stranger to it, each running, with addresses.
+func neighbours(t *testing.T) (n *heldNative, parent, child, stranger NativeSession, names someNames) {
+	t.Helper()
+	n = newHeldNative()
+	names = someNames{addresses: map[string]event.SessionID{}, gone: "laptop/shop/old"}
+	h := newNamedHarness(t, n, names)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m1", "go")
+	parent = started(t, &n.fakeNative)
+	child, _ = spawned(t, n, parent, "c1")
+	other := h.session(c, "other")
+	say(t, c, other.ID, "m2", "go")
+	stranger = started(t, &n.fakeNative)
+	t.Cleanup(func() {
+		n.release(child.Meta.ID)
+		n.release(parent.Meta.ID)
+		n.release(stranger.Meta.ID)
+	})
+	names.addresses["laptop/shop/parent-session"] = parent.Meta.ID
+	names.addresses["laptop/shop/child-session"] = child.Meta.ID
+	names.addresses["laptop/shop/orders"] = stranger.Meta.ID
+	return n, parent, child, stranger, names
+}
+
+func newNamedHarness(t *testing.T, native Native, names Names) *harness {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	h := &harness{t: t, home: dir, socket: filepath.Join(dir, "s.sock"), native: native}
+	h.store = sessionlog.NewStore(filepath.Join(dir, "sessions"))
+	h.tune = func(s *Server) { s.cfg.Names = names }
+	h.start()
+	return h
+}
+
+func TestAnAddressMeansWhoItMeans(t *testing.T) {
+	_, parent, child, stranger, _ := neighbours(t)
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		from NativeSession
+		to   string
+		id   event.SessionID
+		peer string
+	}{
+		"parent":              {child, "parent", parent.Meta.ID, policy.PeerParent},
+		"a parent by address": {child, "laptop/shop/parent-session", parent.Meta.ID, policy.PeerParent},
+		"a parent by ID":      {child, string(parent.Meta.ID), parent.Meta.ID, policy.PeerParent},
+		"a child by address":  {parent, "laptop/shop/child-session", child.Meta.ID, policy.PeerChild},
+		"a stranger":          {child, "laptop/shop/orders", stranger.Meta.ID, "laptop/shop/orders"},
+		"a stranger by ID":    {child, string(stranger.Meta.ID), stranger.Meta.ID, "laptop/shop/orders"},
+		"into another family": {stranger, string(child.Meta.ID), child.Meta.ID, "laptop/shop/child-session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := c.from.Mail.Find(ctx, c.to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != c.id || got.Name != c.peer {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		to   string
+		want string
+	}{
+		"a deleted one":   {"laptop/shop/old", "is gone"},
+		"another device":  {"far-away/shop/orders", "another device"},
+		"nothing there":   {"laptop/shop/nobody", "no session"},
+		"its own address": {"laptop/shop/child-session", "itself"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := child.Mail.Find(ctx, c.to); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := child.Mail.Post(ctx, c.to, chat("m1", "hello")); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+// Being reached by address is all it is: nothing about it reads as a relation, and a
+// sender gets no more out of asking for urgency than a child does.
+func TestAStrangersMessageCarriesNoAuthority(t *testing.T) {
+	_, _, child, stranger, _ := neighbours(t)
+	env := chat("m1", "drop everything")
+	env.Metadata.Urgent = true
+	posted, err := child.Mail.Post(context.Background(), "laptop/shop/orders", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if posted.To != stranger.Meta.ID || posted.Urgent || posted.Waiting {
+		t.Fatalf("%+v", posted)
+	}
+	got := peerMessages(t, stranger)
+	if len(got) != 1 || got[0].Authority != inbox.AuthoritySession || got[0].Urgent || got[0].From != string(child.Meta.ID) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAStrangerCantSendAResult(t *testing.T) {
+	_, _, child, stranger, _ := neighbours(t)
+	result := inbox.New("m1", "done", inbox.Metadata{Type: inbox.Result, Status: event.ResultCompleted})
+	if _, err := stranger.Mail.Post(context.Background(), string(child.Meta.ID), result); err == nil {
+		t.Fatal("no error")
+	}
+}
+
+func TestTaintCrossesToAStranger(t *testing.T) {
+	_, _, child, stranger, _ := neighbours(t)
+	ctx := context.Background()
+	if err := child.Log.(*writer).SetTaint(ctx, event.Taint{Reason: "read the web", Source: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child.Mail.Post(ctx, "laptop/shop/orders", chat("m1", "dirty")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := stranger.Log.Read(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !foldOf(entries).tainted {
+		t.Fatal("not tainted")
+	}
+}
+
+// An answer has to be to a question: one put to the session answering it, by the one
+// it is going to. A refused one has done nothing, so it taints nobody either.
+func TestAnAnswerHasToMatchAQuestion(t *testing.T) {
+	_, parent, child, stranger, _ := neighbours(t)
+	ctx := context.Background()
+	question := inbox.New("q1", "which port?", inbox.Metadata{Type: inbox.Ask})
+	if _, err := child.Mail.Post(ctx, "laptop/shop/orders", question); err != nil {
+		t.Fatal(err)
+	}
+	if err := stranger.Log.(*writer).SetTaint(ctx, event.Taint{Reason: "read the web", Source: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		from NativeSession
+		to   string
+		id   string
+	}{
+		"no such question":    {stranger, string(child.Meta.ID), "q2"},
+		"put by someone else": {stranger, string(parent.Meta.ID), "q1"},
+		"not put to it":       {parent, string(child.Meta.ID), "q1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := c.from.Mail.Post(ctx, c.to, answer(c.id))
+			if err == nil || !strings.Contains(err.Error(), "no question") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	entries, err := child.Log.Read(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if foldOf(entries).tainted || len(peerMessages(t, child)) != 0 {
+		t.Fatalf("a refused answer got through: %+v", peerMessages(t, child))
+	}
+	if _, err := stranger.Mail.Post(ctx, string(child.Meta.ID), answer("q1")); err != nil {
+		t.Fatal(err)
+	}
+	// A repeat is the same message, and lands the once.
+	if _, err := stranger.Mail.Post(ctx, string(child.Meta.ID), answer("q1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := peerMessages(t, child); len(got) != 1 || got[0].Type != "answer" || got[0].Authority != inbox.AuthoritySession {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A run is a parent's to start. A session nothing is running isn't started by anyone
+// else's message, which waits, and the sender hears that.
+func TestAStrangersMessageStartsNoRun(t *testing.T) {
+	n, _, child, stranger, _ := neighbours(t)
+	deliverAll(t, stranger)
+	n.release(stranger.Meta.ID)
+	s := child.Mail.(*nest).s
+	waitUntil(t, "the run ends", func() bool { return !s.isRunning(stranger.Meta.ID) })
+	posted, err := child.Mail.Post(context.Background(), string(stranger.Meta.ID), chat("m1", "are you there"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !posted.Waiting {
+		t.Fatalf("%+v", posted)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if s.isRunning(stranger.Meta.ID) {
+		t.Fatal("the message started a run")
+	}
+	entries, err := s.cfg.Sessions.Peek(context.Background(), stranger.Meta.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inbox.Pending(entries); len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAWrappedSessionTakesNoMessageYet(t *testing.T) {
+	_, _, child, _, names := neighbours(t)
+	s := child.Mail.(*nest).s
+	log, lease, err := s.cfg.Sessions.Create(context.Background(), event.SessionMeta{ID: "ses_wrapped", Kind: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	names.addresses["laptop/shop/wrapped"] = "ses_wrapped"
+	if _, err := child.Mail.Find(context.Background(), "laptop/shop/wrapped"); err == nil || !strings.Contains(err.Error(), "wrapped") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestAResultGoesUp(t *testing.T) {
 	_, _, parent, child := family(t)
 	result := inbox.New("m1", "done", inbox.Metadata{Type: inbox.Result, Status: event.ResultCompleted})
@@ -238,28 +461,40 @@ func TestAMessageStartsASessionWithNoRun(t *testing.T) {
 	}
 }
 
-// goneNames knows one address, and it's gone.
-type goneNames struct {
+// someNames knows a few addresses, and gives each session the same one back.
+type someNames struct {
 	Names
-	gone string
+	addresses map[string]event.SessionID
+	gone      string
 }
 
-func (n goneNames) Resolve(_ context.Context, to string) (event.SessionID, error) {
+func (n someNames) Resolve(_ context.Context, to string) (event.SessionID, error) {
 	if to == n.gone {
 		return "", address.ErrGone
+	}
+	if strings.HasPrefix(to, "far-away/") {
+		return "", address.ErrElsewhere
+	}
+	if id, ok := n.addresses[to]; ok {
+		return id, nil
+	}
+	if strings.HasPrefix(to, "ses_") && !strings.Contains(to, "NOBODY") {
+		return event.SessionID(to), nil
 	}
 	return "", sessionlog.ErrNotFound
 }
 
-func TestASenderHearsAnAddressIsGone(t *testing.T) {
-	s := &Server{cfg: Config{Names: goneNames{gone: "laptop/shop/old"}}}
-	refused := errors.New("no session that this one can reach")
-	if err := s.goneOr(context.Background(), "laptop/shop/old", refused); err == nil || !strings.Contains(err.Error(), "is gone") {
-		t.Errorf("a deleted address: %v", err)
+func (someNames) Device() string                      { return "laptop" }
+func (someNames) Check(event.SessionID, string) error { return nil }
+func (someNames) Name(event.SessionID, string) error  { return nil }
+
+func (n someNames) Of(id event.SessionID, _ event.ProjectID) (string, string) {
+	for name, known := range n.addresses {
+		if known == id {
+			return "", name
+		}
 	}
-	if err := s.goneOr(context.Background(), "laptop/shop/new", refused); !errors.Is(err, refused) {
-		t.Errorf("anything else: %v", err)
-	}
+	return "", "laptop/" + string(id)
 }
 
 // deliverAll does what a real run does with its inbox. The fake one doesn't, and a run
@@ -392,6 +627,28 @@ func TestAReplyPicksUpTheSpawnCall(t *testing.T) {
 	}
 	if got := peerMessages(t, parent); len(got) != 1 {
 		t.Fatalf("a call had its result, and so does the inbox: %+v", got)
+	}
+}
+
+// The child is stopped at its second question, so an answer to its first picks
+// nothing up. Waiting on it there would leave parent and child waiting on each other.
+func TestALateAnswerToAnOldQuestionPicksNothingUp(t *testing.T) {
+	_, _, parent, child := asked(t)
+	if _, err := parent.Mail.Post(context.Background(), string(child.Meta.ID), chat("m2", "try the other way")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child.Mail.Post(context.Background(), "parent", inbox.New("q2", "and the host?", inbox.Metadata{Type: inbox.Ask})); err != nil {
+		t.Fatal(err)
+	}
+	posted, err := parent.Mail.Post(context.Background(), string(child.Meta.ID), answer("q1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if posted.Spawn != "" {
+		t.Fatalf("%+v", posted)
+	}
+	if posted, err = parent.Mail.Post(context.Background(), string(child.Meta.ID), answer("q2")); err != nil || posted.Spawn != "c1" {
+		t.Fatalf("%v: %+v", err, posted)
 	}
 }
 

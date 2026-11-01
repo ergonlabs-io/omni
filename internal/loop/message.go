@@ -18,6 +18,8 @@ import (
 type Posted struct {
 	To     event.SessionID
 	Urgent bool // it will interrupt: asking isn't enough
+	// Waiting says nothing is running the recipient, and the message didn't start it.
+	Waiting bool
 	// Spawn is set when this was the reply a child was waiting for, and the sender's
 	// turn had gone on without it. It is the call that started the child, for Await.
 	Spawn event.ToolCallID
@@ -26,8 +28,19 @@ type Posted struct {
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
 // it may do to them, is nothing a session can decide for itself.
 type Mail interface {
-	// Post puts a message on another session's log. to is a session ID, or "parent".
+	// Find says who an address means, or why it means nobody this session can reach.
+	Find(ctx context.Context, to string) (Peer, error)
+	// Post puts a message on another session's log. to is as for Find, and a caller
+	// that has found someone passes Peer.ID, so that what policy decided about and
+	// who gets the message can't differ.
 	Post(ctx context.Context, to string, env inbox.Envelope) (Posted, error)
+}
+
+// Peer is who a message is for, by the daemon's word.
+type Peer struct {
+	ID event.SessionID
+	// Name is what policy knows them as: parent, child, or their current address.
+	Name string
 }
 
 // deliverable is what the inbox can hand over now. Nothing goes in after a person
@@ -137,42 +150,39 @@ type messageInput struct {
 	Urgent  bool       `json:"urgent"`
 }
 
-// peer is who a message is for, as policy knows them. Within a session's tree that's
-// a relation. An address that is neither gets the same refusal from Post regardless.
-func (t messageTool) peer(to string) string {
-	parent := t.s.cfg.Meta.Parent
-	if to == policy.PeerParent || (parent != nil && to == string(parent.Session)) {
-		return policy.PeerParent
-	}
-	return policy.PeerChild
-}
-
 // asksParent reports whether a call is a question this session has to wait on. A
 // child's task is all it has, so it stops until it hears. Anything else, a parent's
 // question included, is answered when its recipient gets to it.
-func (t messageTool) asksParent(in messageInput) bool {
-	return in.Type == inbox.Ask && t.s.cfg.Meta.Parent != nil && t.peer(in.To) == policy.PeerParent
+func (t messageTool) asksParent(in messageInput, peer Peer) bool {
+	return in.Type == inbox.Ask && t.s.cfg.Meta.Parent != nil && peer.Name == policy.PeerParent
+}
+
+// who is a peer as a sentence about this session reads it.
+func who(peer Peer) string {
+	if peer.Name == policy.PeerParent || peer.Name == policy.PeerChild {
+		return "its " + peer.Name
+	}
+	return "session " + peer.Name
 }
 
 // authorize puts a message to the same engine as a tool call (D9). An urgent one
 // asks for something more than being sent, so that gets a say of its own.
-func (t messageTool) authorize(ctx context.Context, call tools.Call, in messageInput, env tools.Env) error {
+func (t messageTool) authorize(ctx context.Context, call tools.Call, in messageInput, peer Peer, env tools.Env) error {
 	subject := event.Subject{Type: policy.SubjectMessage, Tool: "message", Command: string(call.Input)}
-	peer := t.peer(in.To)
 	scopes := []policy.Scope{policy.MessageScope(string(in.Type), in.Topic)}
 	if in.Urgent {
 		scopes = append(scopes, policy.Scope{Type: scopeUrgent})
 	}
 	verdicts := make([]policy.Verdict, 0, len(scopes))
 	for _, scope := range scopes {
-		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer, Scope: scope})
+		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer.Name, Scope: scope})
 		if err != nil {
 			return err
 		}
 		verdicts = append(verdicts, v)
 	}
 	verdict := policy.Strictest(verdicts...)
-	title := fmt.Sprintf("Local policy asks before this session sends a %s message to its %s (%s).", in.Type, peer, verdict.Source)
+	title := fmt.Sprintf("Local policy asks before this session sends a %s message to %s (%s).", in.Type, who(peer), verdict.Source)
 	if in.Urgent {
 		title += " It would interrupt them."
 	}
@@ -183,7 +193,7 @@ func (t messageTool) authorize(ctx context.Context, call tools.Call, in messageI
 		Title:         title,
 		Justification: in.Text,
 	}
-	return permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-message"), req, "this message")
+	return permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-message"), req, "a message to "+peer.Name)
 }
 
 // scopeUrgent is the rule word for a message that may interrupt.
@@ -211,13 +221,20 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 		if err := envelope.Validate(); err != nil {
 			return spawnFailed(err.Error())
 		}
-		if err := t.authorize(ctx, call, in, env); err != nil {
+		peer, err := t.s.cfg.Mail.Find(ctx, in.To)
+		if err != nil {
 			if ctx.Err() != nil {
 				return tools.Result{}, err
 			}
 			return spawnFailed(err.Error())
 		}
-		asking := t.asksParent(in)
+		if err := t.authorize(ctx, call, in, peer, env); err != nil {
+			if ctx.Err() != nil {
+				return tools.Result{}, err
+			}
+			return spawnFailed(err.Error())
+		}
+		asking := t.asksParent(in, peer)
 		var mark uint64
 		if asking {
 			entries, err := t.s.cfg.Log.Read(t.s.logCtx, 0, 0)
@@ -226,7 +243,7 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 			}
 			mark = lastSeq(entries)
 		}
-		posted, err := t.s.cfg.Mail.Post(ctx, in.To, envelope)
+		posted, err := t.s.cfg.Mail.Post(ctx, string(peer.ID), envelope)
 		if err != nil {
 			return spawnFailed(err.Error())
 		}
@@ -239,7 +256,7 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 		if !asking {
 			return sent(envelope.MessageID, posted, false)
 		}
-		if err := t.awaitReply(ctx, mark, env); err != nil {
+		if err := t.awaitReply(ctx, envelope.MessageID, mark, env); err != nil {
 			if ctx.Err() != nil {
 				return tools.Result{}, err
 			}
@@ -254,20 +271,22 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 		ID      string          `json:"id"`
 		To      event.SessionID `json:"to"`
 		Urgent  bool            `json:"urgent"`
+		Waiting bool            `json:"waiting,omitempty"`
 		Replied bool            `json:"replied,omitempty"`
-	}{id, posted.To, posted.Urgent, replied})
+	}{id, posted.To, posted.Urgent, posted.Waiting, replied})
 	return tools.Result{Output: out}, err
 }
 
 // awaitReply holds a child's question until its parent says something, which goes in
 // behind the call's result, fenced like any other message. Whatever the parent sends
-// counts, as steering a child that is stopped and listening is what asking is for.
-// It looks only past mark: what the parent sent before the question can't answer it.
+// counts, as steering a child that is stopped and listening is what asking is for,
+// but for an answer to some other question, which waits for the turn to end like any
+// message. It looks only past mark: what the parent sent before can't answer this.
 //
 // Nothing stops a parent never replying, so this ends other ways too: the turn being
 // stopped, the parent's run ending without a reply, or the tree running out of what
 // it has. The last is what bounds it, however the rest go.
-func (t messageTool) awaitReply(ctx context.Context, mark uint64, env tools.Env) error {
+func (t messageTool) awaitReply(ctx context.Context, question string, mark uint64, env tools.Env) error {
 	s := t.s
 	parent := string(s.cfg.Meta.Parent.Session)
 	var limits <-chan time.Time
@@ -282,7 +301,9 @@ func (t messageTool) awaitReply(ctx context.Context, mark uint64, env tools.Env)
 		if err != nil {
 			return err
 		}
-		replies := slices.DeleteFunc(inbox.Pending(entries), func(m inbox.Message) bool { return m.From != parent })
+		replies := slices.DeleteFunc(inbox.Pending(entries), func(m inbox.Message) bool {
+			return m.From != parent || m.AnswersAnother(question)
+		})
 		if len(replies) > 0 {
 			return deliverNow(replies, env)
 		}

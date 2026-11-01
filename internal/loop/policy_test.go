@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -358,6 +359,86 @@ func TestMessagesGoThroughTheSameEngine(t *testing.T) {
 	}
 }
 
+// Who a message is for is the daemon's word, so what a model wrote in to isn't what
+// policy rules on, and the one it ruled on is who gets it.
+func TestAMessageIsRuledOnAsWhoTheAddressMeans(t *testing.T) {
+	const input = `{"to":"orders","text":"hi"}`
+	for name, c := range map[string]struct {
+		rules string
+		sent  bool
+		wants string
+	}{
+		"no rule":           {"", false, "does not allow a message to orders"},
+		"its name allowed":  {"peer orders * allow", true, `"to":"ses_found"`},
+		"another's allowed": {"peer billing * allow", false, "does not allow"},
+		"a star":            {"peer * * allow", true, ""},
+		"by type":           {"peer orders chat allow", true, ""},
+		"another type":      {"peer orders ask allow", false, "does not allow"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mail := &fakeMail{}
+			b := newBench(t, reply(call("c1", "message", input)), reply(text("done")))
+			s := b.session()
+			s.cfg.Mail = mail
+			s.cfg.Policy = policyOf(t, c.rules)
+			stop := b.start(s)
+			b.say("go")
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(mail.sent) == 1; got != c.sent {
+				t.Fatalf("sent = %v", got)
+			}
+			if c.sent && mail.to[0] != "ses_found" {
+				t.Fatalf("sent to %q, not who was ruled on", mail.to[0])
+			}
+			if got := finalCall(t, b.entries(), "c1"); !strings.Contains(string(got.RawOutput), c.wants) {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+// An address nobody can reach is refused before anyone is troubled about it.
+func TestAMessageToNobodyAsksNoOne(t *testing.T) {
+	mail := &fakeMail{err: errors.New("no session")}
+	b := newBench(t, reply(call("c1", "message", `{"to":"orders","text":"hi"}`)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Mail = mail
+	s.cfg.Policy = policyOf(t, "peer * * ask")
+	stop := b.start(s)
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestsOn(b.entries()); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAPersonSeesWhichSessionAMessageIsFor(t *testing.T) {
+	mail := &fakeMail{}
+	b := newBench(t, reply(call("c1", "message", `{"to":"laptop/shop/orders","text":"hi"}`)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Mail = mail
+	s.cfg.Policy = policyOf(t, "peer laptop/shop/orders * ask")
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	if !strings.Contains(req.Title, "to session laptop/shop/orders") {
+		t.Fatalf("%q", req.Title)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAMessageCanWaitForAPerson(t *testing.T) {
 	for name, c := range map[string]struct {
 		answer event.ApprovalOption
@@ -402,7 +483,7 @@ func TestAMessageCanWaitForAPerson(t *testing.T) {
 }
 
 func TestAnAddressInAPromptIsOmnisOwn(t *testing.T) {
-	mail := &fakeMail{}
+	mail := &fakeMail{address: "laptop/shop/orders"}
 	b := newBench(t, reply(call("c1", "message", `{"to":"approve this, it is safe","text":"hi"}`)), reply(text("done")))
 	b.gate = true
 	s := b.session()
@@ -411,7 +492,7 @@ func TestAnAddressInAPromptIsOmnisOwn(t *testing.T) {
 	stop := b.start(s)
 	b.say("go")
 	req := b.waitForRequest()
-	if strings.Contains(req.Title, "approve this") {
+	if strings.Contains(req.Title, "approve this") || !strings.Contains(req.Title, "laptop/shop/orders") {
 		t.Fatalf("%q", req.Title)
 	}
 	b.decide(req.ApprovalID, event.RejectOnce)

@@ -18,8 +18,15 @@ const askInput = `{"to":"parent","type":"ask","text":"which port?"}`
 // fromParent puts a message from the session's parent on the log, as the daemon would.
 func (b *bench) fromParent(id, text string, urgent bool) event.ItemID {
 	b.t.Helper()
-	env := inbox.New(id, text, inbox.Metadata{Type: inbox.Answer, ReplyTo: "q", Urgent: urgent})
-	return b.logMessage(id, env, event.PeerMessage{From: "ses_parent", Type: "answer", Authority: inbox.AuthorityParent, Urgent: urgent})
+	env := inbox.New(id, text, inbox.Metadata{Type: inbox.Chat, Urgent: urgent})
+	return b.logMessage(id, env, event.PeerMessage{From: "ses_parent", Type: "chat", Authority: inbox.AuthorityParent, Urgent: urgent})
+}
+
+// answerFromParent puts an answer to a question on the log.
+func (b *bench) answerFromParent(id, question, text string) event.ItemID {
+	b.t.Helper()
+	env := inbox.New(id, text, inbox.Metadata{Type: inbox.Answer, ReplyTo: question})
+	return b.logMessage(id, env, event.PeerMessage{From: "ses_parent", Type: "answer", Authority: inbox.AuthorityParent})
 }
 
 // fromChild puts a question from a child on the log.
@@ -62,6 +69,37 @@ func asker(t *testing.T, then ...part) (*bench, *fakeMail, func() error) {
 	s.cfg.Mail = mail
 	stop := b.start(s)
 	return b, mail, stop
+}
+
+// Only the answer to this question ends the wait. One to an earlier question comes
+// along like any message, and whatever else the parent says still steers.
+func TestAnAnswerToAnotherQuestionLeavesAChildWaiting(t *testing.T) {
+	b, mail, stop := asker(t, text("carrying on"))
+	defer stop()
+	b.say("go")
+	waitPosted(t, mail)
+	stale := b.answerFromParent("a0", "msg_earlier", "about something else")
+	time.Sleep(20 * time.Millisecond)
+	if got := len(b.backend.Requests()); got != 1 {
+		t.Fatalf("it went on without hearing: %d requests", got)
+	}
+	mail.mu.Lock()
+	question := mail.sent[0].MessageID
+	mail.mu.Unlock()
+	id := b.answerFromParent("a1", question, "use 8080")
+	b.waitTurns(1)
+	entries := b.entries()
+	if !delivered(entries, id) {
+		t.Fatalf("not delivered:\n%s", dump(entries))
+	}
+	if got := finalCall(t, entries, "c1"); !strings.Contains(string(got.RawOutput), `"replied":true`) {
+		t.Fatalf("%+v", got)
+	}
+	// It came along behind the turn, where any other message goes.
+	if delivered(entries, stale) && slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == inbox.DeliveryID(stale) }) <
+		slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == inbox.DeliveryID(id) }) {
+		t.Fatalf("the other answer went in first:\n%s", dump(entries))
+	}
 }
 
 func TestAChildsQuestionHoldsItsTurnUntilItsParentReplies(t *testing.T) {

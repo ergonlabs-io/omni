@@ -51,6 +51,9 @@ const RoleAgent = "ROLE_AGENT"
 const (
 	AuthorityParent = "parent" // the sender is the recipient's parent
 	AuthorityChild  = "child"  // the sender is the recipient's child
+	// AuthoritySession is any other session on this daemon. Being related is all that
+	// gives a sender a right to anything, so this one has none (D24).
+	AuthoritySession = "session"
 )
 
 const (
@@ -188,6 +191,25 @@ func read(id event.ItemID, p event.PeerMessage) Message {
 		m.Envelope = Envelope{Parts: []Part{{Text: string(p.Body)}}}
 	}
 	return m
+}
+
+// AnswersAnother reports whether a message is the answer to some question other than
+// this one. Anything else a sender says after a question can be a reply to it.
+func (m Message) AnswersAnother(question string) bool {
+	return Type(m.Type) == Answer && m.Envelope.Metadata.ReplyTo != question
+}
+
+// Asked reports whether a log holds a question with this ID from this sender. The ID
+// is only unique per sender, which is also what stops a session answering something
+// that was put to it by anyone else.
+func Asked(entries []event.Entry, from event.SessionID, id string) bool {
+	return slices.ContainsFunc(entries, func(e event.Entry) bool {
+		p, ok := e.Item.Body.(event.PeerMessage)
+		if !ok || p.From != string(from) || Type(p.Type) != Ask {
+			return false
+		}
+		return read(e.Item.ID, p).Envelope.MessageID == id
+	})
 }
 
 // DeliveryID is the item that delivers a message.
