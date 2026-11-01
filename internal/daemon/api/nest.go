@@ -70,6 +70,9 @@ type childRun struct {
 
 // runStop is how to end a run the hard way, and how to know it has ended.
 type runStop struct {
+	// asked says someone wanted this session driven while the run was going, which
+	// the run may have been too far gone to see. The server's mu guards it.
+	asked  bool
 	cancel context.CancelFunc
 	done   chan struct{}
 }

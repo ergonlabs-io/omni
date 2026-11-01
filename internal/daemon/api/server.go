@@ -368,6 +368,9 @@ func (s *Server) drive(l *live) {
 	if asked, ok := s.settling[l.id]; ok && !asked {
 		s.settling[l.id] = true
 	}
+	if stop := s.stops[l.id]; stop != nil {
+		stop.asked = true
+	}
 	if s.closed || s.running[l.id] {
 		return
 	}
@@ -392,12 +395,15 @@ func (s *Server) drive(l *live) {
 		s.mu.Lock()
 		delete(s.running, l.id)
 		delete(s.stops, l.id)
+		asked := stop.asked
 		w.driven.Store(false)
 		s.mu.Unlock()
 		close(stop.done)
 		// Input that arrived as the run was deciding to stop found it still here,
-		// and so started nothing. Everything after this point starts its own.
-		if err == nil && s.hasWork(run) {
+		// and so started nothing. Everything after this point starts its own. A run
+		// that failed goes again only if someone asked since, or it would never stop
+		// failing, and a resume that lands as it fails is someone asking.
+		if (err == nil || asked && s.runs.Err() == nil) && s.hasWork(run) {
 			s.drive(run)
 			return
 		}

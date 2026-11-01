@@ -642,3 +642,50 @@ func TestTreeOfASession(t *testing.T) {
 		t.Error("no tree for a loop")
 	}
 }
+
+// refusingNative is a run that can't start, which fails having written nothing, so
+// its input is still waiting. Each run says so, and waits to be told to fail.
+type refusingNative struct {
+	*fakeNative
+	entered chan struct{}
+	fail    chan struct{}
+}
+
+func (n *refusingNative) Run(context.Context, NativeSession) error {
+	n.mu.Lock()
+	n.runs++
+	n.mu.Unlock()
+	n.entered <- struct{}{}
+	<-n.fail
+	return errors.New("no credential")
+}
+
+// A resume can land while a run is failing, when the run is too far gone to see it and
+// the session still reads as running. It mustn't be lost: the input would sit there
+// until someone happened to ask again.
+func TestAskingAsARunFailsStartsAnother(t *testing.T) {
+	n := &refusingNative{fakeNative: newFakeNative(), entered: make(chan struct{}, 4), fail: make(chan struct{}, 4)}
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m", "go")
+	waitOn(t, n.entered)
+	rpc[SessionResult](t, c, "session.resume", ResumeParams{SessionID: s.ID, ClientMsgID: "r"})
+	n.fail <- struct{}{}
+	waitOn(t, n.entered)
+	n.fail <- struct{}{}
+	// Nobody asked again, so that's the end of it: a run that fails doesn't loop.
+	time.Sleep(100 * time.Millisecond)
+	if got := n.runCount(); got != 2 {
+		t.Errorf("%d runs, want 2", got)
+	}
+}
+
+func waitOn(t *testing.T, ch chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(testTimeout):
+		t.Fatal("no run started")
+	}
+}
