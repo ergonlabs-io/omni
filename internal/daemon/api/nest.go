@@ -23,6 +23,8 @@ const (
 
 	noticeCancelForced = "cancel_forced"  // a cancelled session used up its grace
 	noticeDetached     = "child_detached" // the session ended, and left a child running
+	noticeRuleIgnored  = "repo_rule_ignored"
+	noticeGrantLeft    = "grant_left_behind" // stands where a fork's source had a grant
 	resultItem         = event.ItemID("result")
 )
 
@@ -39,11 +41,13 @@ func DefaultTreeLimits() TreeLimits {
 }
 
 // Worktree is a child's own checkout: the folders it runs in instead of its
-// parent's, and what to tell whoever merges it back.
+// parent's, what to tell whoever merges it back, and what its checkout's rules
+// ignored, if anything, for the child's log.
 type Worktree struct {
 	Folders []event.Folder
 	Path    string
 	Branch  string
+	Ignored string
 }
 
 // nest is a session's way to its tree, as the loop sees it.
@@ -224,12 +228,14 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 		Parent:    &event.ParentRef{Session: n.id, ToolCallID: req.Call},
 		ProjectID: parent.ProjectID,
 		Folders:   project.WithGrants(parent.Folders, history),
+		Inherited: project.Inherit(parent, history),
 		Name:      event.Excerpt(req.Task, titleLength),
 		Model:     req.Model,
 	}
 	if req.Fork {
 		meta.ForkOf = n.id
 	}
+	ignored := ""
 	if req.Worktree {
 		// Never the shared workspace instead: a caller that asked for isolation has
 		// to be able to rely on having it, or know that it doesn't.
@@ -237,7 +243,7 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 		if err != nil {
 			return event.Result{}, fmt.Errorf("the child was not started: its worktree could not be made: %w", err)
 		}
-		meta.Folders = wt.Folders
+		meta.Folders, ignored = wt.Folders, wt.Ignored
 		c.artifacts = []string{"worktree:" + wt.Path, "branch:" + wt.Branch}
 	}
 
@@ -262,7 +268,7 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 		_, _ = l.w.once(s.runs, noticeItem("unlinked", noticeCancelled, "its parent ended before it could start"), guardNone)
 		return event.Result{}, err
 	}
-	if err := s.startChild(ctx, l, pw, meta, req, history); err != nil {
+	if err := s.startChild(ctx, l, pw, meta, req, history, ignored); err != nil {
 		s.childEnded(l, meta, err)
 		return event.Result{}, err
 	}
@@ -373,7 +379,7 @@ func (n *nest) TurnStopped(ctx context.Context) error {
 }
 
 // startChild gives a linked child its context and its task.
-func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta event.SessionMeta, req loop.Spawn, history []event.Entry) error {
+func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta event.SessionMeta, req loop.Spawn, history []event.Entry, ignored string) error {
 	w, err := localWriter(ctx, l.w)
 	if err != nil {
 		return err
@@ -382,7 +388,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	if req.Fork {
 		kept := history[:loop.ForkPoint(history, req.Call)]
 		text := fmt.Sprintf("forked from %s at seq %d", parent.id, len(kept))
-		if err := w.copyIn(ctx, kept, noticeItem("forked", noticeForked, text)); err != nil {
+		if err := w.copyIn(ctx, withoutGrants(kept), noticeItem("forked", noticeForked, text)); err != nil {
 			return err
 		}
 		if end, open := loop.CloseForkedTurn(kept); open {
@@ -391,6 +397,13 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 			}
 		}
 		task = loop.ForkedTask(task)
+	}
+	// After the copy, whose seqs have to come out the same.
+	if ignored != "" {
+		notice := event.Item{ID: "ignored-rules", Body: event.Notice{Level: "warn", Code: noticeRuleIgnored, Text: ignored}}
+		if _, err := l.w.once(ctx, notice, guardNone); err != nil {
+			return err
+		}
 	}
 	// Whatever tainted the parent can be what's asking for this child, so a fresh one
 	// doesn't get to start clean. A fork has the entry already, by copying it.
@@ -409,6 +422,20 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	}}
 	_, err = l.w.once(ctx, input, guardOpen)
 	return err
+}
+
+// withoutGrants is what a child forked from a call copies. Its folders are settled
+// when it starts, and a sandbox goes by the grants on a session's own log, so a copied
+// one would give back what a worktree took away, or what the parent gave up after the
+// call's turn began. Each leaves a notice in its place, as seqs have to stay as they were.
+func withoutGrants(entries []event.Entry) []event.Entry {
+	out := slices.Clone(entries)
+	for i, e := range out {
+		if _, ok := e.Item.Body.(event.FolderGrant); ok {
+			out[i].Item.Body = event.Notice{Level: "info", Code: noticeGrantLeft, Text: "a grant made to the session this was forked from"}
+		}
+	}
+	return out
 }
 
 // Abandon implements loop.Nest.

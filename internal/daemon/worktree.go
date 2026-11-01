@@ -89,7 +89,9 @@ func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.
 	}
 	folders = append(folders, event.Folder{Path: common, Access: event.AccessRW})
 	for _, f := range held {
-		if f.Access == event.AccessRW && overlaps(f.Path, top) {
+		// Nothing of the checkout it came from, read-only or not, and nothing around
+		// it, which would hold it.
+		if overlaps(f.Path, top) {
 			continue
 		}
 		folders = append(folders, f)
@@ -98,10 +100,11 @@ func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.
 		return api.Worktree{}, err
 	}
 	// The checkout has its own file too, which holds what was committed.
-	if folders, _, err = project.Narrow(folders); err != nil {
+	folders, ignored, err := project.Narrow(folders)
+	if err != nil {
 		return api.Worktree{}, err
 	}
-	return api.Worktree{Folders: folders, Path: target, Branch: branch}, nil
+	return api.Worktree{Folders: folders, Path: target, Branch: branch, Ignored: ignored}, nil
 }
 
 // heldFolders is what a session has now, in canonical paths: its grants, and what
@@ -116,9 +119,18 @@ func heldFolders(ctx context.Context, s api.NativeSession) ([]event.Folder, erro
 		return nil, err
 	}
 	for i := range held {
-		if held[i].Path, err = project.Canonical(held[i].Path); err != nil {
+		if held[i].Access == event.AccessName {
+			continue // resolving it would lose the name
+		}
+		real, moved, err := project.Moved(held[i].Path)
+		if err != nil {
 			return nil, err
 		}
+		if moved {
+			held[i].Access = event.AccessName // as the sandbox has it
+			continue
+		}
+		held[i].Path = real
 	}
 	return held, nil
 }

@@ -68,12 +68,7 @@ const (
 // other work waits on while it runs.
 func Narrow(folders []event.Folder) ([]event.Folder, string, error) {
 	out := slices.Clone(folders)
-	at := make(map[string]int, len(out))
-	for i, f := range out {
-		if _, ok := at[f.Path]; !ok {
-			at[f.Path] = i
-		}
-	}
+	at := placesIn(out)
 	sp := make(speller)
 	var ignored ignoredRules
 	for _, f := range folders {
@@ -85,7 +80,8 @@ func Narrow(folders []event.Folder) ([]event.Folder, string, error) {
 			return nil, "", err
 		}
 		for _, target := range targets {
-			out = setReadOnly(out, at, target)
+			out = setReadOnly(out, at, target.path)
+			out = holdName(out, target.name)
 		}
 	}
 	return out, ignored.notice(), nil
@@ -102,6 +98,7 @@ func Narrow(folders []event.Folder) ([]event.Folder, string, error) {
 // one inside it goes in ReadOnly. Like Narrow, this only takes access away, and
 // reads repos. A read-only grant is left as it is. In a linked worktree the main
 // checkout's rules count at the same place, as they do for a session starting there.
+// A rule that went through a link adds the link's name to Names.
 func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant, string, error) {
 	if g.Access != event.AccessRW {
 		return g, "", nil
@@ -119,12 +116,15 @@ func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant
 	slices.Sort(from)
 	sp := make(speller)
 	var ignored ignoredRules
-	apply := func(target string) {
+	apply := func(target rulePlace) {
 		switch {
-		case contains(target, g.Path):
+		case contains(target.path, g.Path):
 			g.Access = event.AccessRO
-		case contains(g.Path, target):
-			g.ReadOnly = append(g.ReadOnly, target)
+		case contains(g.Path, target.path):
+			g.ReadOnly = append(g.ReadOnly, target.path)
+		}
+		if target.name != "" && contains(g.Path, target.name) {
+			g.Names = append(g.Names, target.name)
 		}
 	}
 	for _, folder := range slices.Compact(from) {
@@ -145,26 +145,61 @@ func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant
 			return event.FolderGrant{}, "", err
 		}
 		for _, target := range targets {
-			rel, err := filepath.Rel(repo.main, target)
+			moved, err := target.under(repo.main, repo.root)
 			if err != nil {
-				return event.FolderGrant{}, "", fmt.Errorf("project: %w", err)
+				return event.FolderGrant{}, "", err
 			}
-			apply(filepath.Join(repo.root, rel))
+			apply(moved)
 		}
 	}
 	if g.Access == event.AccessRO {
-		g.ReadOnly = nil
+		g.ReadOnly, g.Names = nil, nil
 	}
 	slices.Sort(g.ReadOnly)
 	g.ReadOnly = slices.Compact(g.ReadOnly)
+	slices.Sort(g.Names)
+	g.Names = slices.Compact(g.Names)
 	return g, ignored.notice(), nil
 }
 
-// readOnlyTargets returns the canonical paths folder's .omni.conf makes read-only
-// and adds what it ignores to ignored. The folder's own path comes from a record
-// that can be out of date, and a rule must still count if the disk spells it
-// differently by now.
-func readOnlyTargets(sp speller, folder string, ignored *ignoredRules) ([]string, error) {
+// asOnDisk joins a relative path to a folder with each name as the disk spells it,
+// and any links left as they are, as far as the path exists.
+func (sp speller) asOnDisk(folder, rel string) string {
+	out := folder
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	for _, part := range parts {
+		out = filepath.Join(out, sp.existing(out, part))
+	}
+	return out
+}
+
+// rulePlace is where a rule lands: the canonical path it makes read-only, and the
+// name it gave for that, if a link on the way makes the two different places.
+type rulePlace struct {
+	path, name string
+}
+
+// under is the same place in another checkout.
+func (r rulePlace) under(from, to string) (rulePlace, error) {
+	path, err := filepath.Rel(from, r.path)
+	if err != nil {
+		return rulePlace{}, fmt.Errorf("project: %w", err)
+	}
+	out := rulePlace{path: filepath.Join(to, path)}
+	if r.name != "" {
+		name, err := filepath.Rel(from, r.name)
+		if err != nil {
+			return rulePlace{}, fmt.Errorf("project: %w", err)
+		}
+		out.name = filepath.Join(to, name)
+	}
+	return out, nil
+}
+
+// readOnlyTargets returns the places folder's .omni.conf makes read-only and adds
+// what it ignores to ignored. The folder's own path comes from a record that can be
+// out of date, and a rule must still count if the disk spells it differently by now.
+func readOnlyTargets(sp speller, folder string, ignored *ignoredRules) ([]rulePlace, error) {
 	rules, err := config.LoadProjectReadOnly(folder)
 	if err != nil {
 		return nil, fmt.Errorf("project: read %s: %w", folder, err)
@@ -181,7 +216,7 @@ func readOnlyTargets(sp speller, folder string, ignored *ignoredRules) ([]string
 	if err != nil {
 		return nil, err
 	}
-	targets := make([]string, 0, len(rules))
+	targets := make([]rulePlace, 0, len(rules))
 	for _, rule := range rules {
 		target, err := ruleTarget(sp, folder, rule)
 		if err != nil {
@@ -221,26 +256,31 @@ func clip(rule string) string {
 	return rule
 }
 
-// ruleTarget returns the canonical path a rule in folder's file names. The
-// check is on the canonical path, so a symlink in the repo can't lead out.
-func ruleTarget(sp speller, folder, rule string) (string, error) {
+// ruleTarget returns the place a rule in folder's file names. The check is on the
+// canonical path, so a symlink in the repo can't lead out.
+func ruleTarget(sp speller, folder, rule string) (rulePlace, error) {
 	if rule == "" || filepath.IsAbs(rule) || !filepath.IsLocal(rule) {
-		return "", errors.New("must be a path inside the folder")
+		return rulePlace{}, errors.New("must be a path inside the folder")
 	}
 	if len(rule) > maxRuleLen {
-		return "", fmt.Errorf("is over %d bytes", maxRuleLen)
+		return rulePlace{}, fmt.Errorf("is over %d bytes", maxRuleLen)
 	}
 	if strings.Count(filepath.Clean(rule), string(filepath.Separator)) >= maxRuleDeep {
-		return "", fmt.Errorf("is over %d folders deep", maxRuleDeep)
+		return rulePlace{}, fmt.Errorf("is over %d folders deep", maxRuleDeep)
 	}
-	target, err := sp.canonical(filepath.Join(folder, rule))
+	named := sp.asOnDisk(folder, rule)
+	target, err := sp.canonical(named)
 	if err != nil {
-		return "", err
+		return rulePlace{}, err
 	}
 	if !contains(folder, target) {
-		return "", errors.New("leads outside the folder")
+		return rulePlace{}, errors.New("leads outside the folder")
 	}
-	return target, nil
+	place := rulePlace{path: target}
+	if _, ok := linkOn(folder, named); ok {
+		place.name = named
+	}
+	return place, nil
 }
 
 // setReadOnly makes path read-only in folders, where at says which entry holds
@@ -254,22 +294,48 @@ func setReadOnly(folders []event.Folder, at map[string]int, path string) []event
 	return append(folders, event.Folder{Path: path, Access: event.AccessRO})
 }
 
+// holdName adds a name for the sandbox to hold, which reaches nothing. Empty adds
+// nothing.
+func holdName(folders []event.Folder, name string) []event.Folder {
+	held := event.Folder{Path: name, Access: event.AccessName}
+	if name == "" || slices.Contains(folders, held) {
+		return folders
+	}
+	return append(folders, held)
+}
+
+// placesIn says which entry holds which path. A held name holds none.
+func placesIn(folders []event.Folder) map[string]int {
+	at := make(map[string]int, len(folders))
+	for i, f := range folders {
+		if _, ok := at[f.Path]; !ok && f.Access != event.AccessName {
+			at[f.Path] = i
+		}
+	}
+	return at
+}
+
 // KeepReadOnly adds to folders a read-only entry at the same place under to for
 // everything held read-only under from, where to is another checkout of from. read_only
 // is about a place in a repo, and a checkout holds only what was committed, so its
 // own file can't be what keeps these. A link at or on the way to such a place in to
-// is an error, as the rule would reach what it leads to, and leave the name free for
-// a folder to take its place.
+// is an error, as the rule would reach what it leads to. A name held under from is
+// held under to, where it reaches nothing whatever stands there.
 func KeepReadOnly(folders, held []event.Folder, from, to string) ([]event.Folder, error) {
 	out := slices.Clone(folders)
-	at := make(map[string]int, len(out))
-	for i, f := range out {
-		if _, ok := at[f.Path]; !ok {
-			at[f.Path] = i
-		}
-	}
+	at := placesIn(out)
 	sp := make(speller)
 	for _, f := range held {
+		if f.Access == event.AccessName {
+			if contains(from, f.Path) && !contains(to, f.Path) {
+				rel, err := filepath.Rel(from, f.Path)
+				if err != nil {
+					return nil, fmt.Errorf("project: %w", err)
+				}
+				out = holdName(out, filepath.Join(to, rel))
+			}
+			continue
+		}
 		path, err := sp.canonical(f.Path)
 		if err != nil {
 			return nil, err
@@ -322,15 +388,10 @@ func NarrowLinked(folders []event.Folder, path string) ([]event.Folder, error) {
 
 // WithGrants returns a session's folders given what it started with and its log:
 // the latest grant for a path replaces any earlier access to it, and each grant
-// also makes its ReadOnly paths read-only.
+// also makes its ReadOnly paths read-only and holds its Names.
 func WithGrants(folders []event.Folder, entries []event.Entry) []event.Folder {
 	out := slices.Clone(folders)
-	at := make(map[string]int, len(out))
-	for i, f := range out {
-		if _, ok := at[f.Path]; !ok {
-			at[f.Path] = i
-		}
-	}
+	at := placesIn(out)
 	for _, e := range entries {
 		g, ok := e.Item.Body.(event.FolderGrant)
 		if !ok {
@@ -344,6 +405,22 @@ func WithGrants(folders []event.Folder, entries []event.Entry) []event.Folder {
 		}
 		for _, path := range g.ReadOnly {
 			out = setReadOnly(out, at, path)
+		}
+		for _, name := range g.Names {
+			out = holdName(out, name)
+		}
+	}
+	return out
+}
+
+// Inherit is what a session made from source records of where it came from: every
+// folder source could write, grants included, and what it had recorded itself. A
+// repo's rules follow a session from these, and a source can be deleted later.
+func Inherit(source event.SessionMeta, entries []event.Entry) []event.Folder {
+	var out []event.Folder
+	for _, f := range slices.Concat(source.Inherited, WithGrants(source.Folders, entries)) {
+		if f.Access == event.AccessRW && !slices.Contains(out, f) {
+			out = append(out, f)
 		}
 	}
 	return out

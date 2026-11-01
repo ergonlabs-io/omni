@@ -129,6 +129,8 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 			if exists(f.path) {
 				mounts = append(mounts, mount{"--bind", f.path, rankFolder})
 			}
+		case isLink(f.path):
+			// A link to nothing, which bubblewrap can't mount on. linkDirs holds it.
 		default:
 			missing := !exists(f.path)
 			// One that isn't there can be made under a writable folder, so it needs
@@ -219,6 +221,15 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		return nil, held, err
 	}
 	for _, dir := range dirs {
+		// A child's checkout goes in .omni, which nothing could make here. Failing to
+		// hold one only leaves that child unable to start, and it says so.
+		// Another command's place counts as missing: hold takes a share in it.
+		place := filepath.Join(dir, ".omni")
+		if exists(filepath.Join(dir, ".git")) {
+			if ok, err := hold(lockedName{place, true}); ok && err == nil {
+				held = append(held, place)
+			}
+		}
 		frozen, err := p.freeze(dir)
 		if err != nil {
 			return nil, held, err

@@ -567,13 +567,15 @@ type Notice struct {
 // the session's meta so that it reaches the model in the tail, and the frozen
 // prefix, and with it the prompt cache, stays as it was.
 //
-// ReadOnly holds the paths inside Path that the repo's own rules keep read-only.
+// ReadOnly holds the paths inside Path that the repo's own rules keep read-only,
+// and Names the links those rules went through to reach them, as AccessName has it.
 // They are in this item, and not in items of their own, so that no log can hold
 // the grant without them.
 type FolderGrant struct {
 	Path     string       `json:"path"`
 	Access   FolderAccess `json:"access"`
 	ReadOnly []string     `json:"readOnly,omitempty"`
+	Names    []string     `json:"names,omitempty"`
 }
 
 func (UserMessage) ItemKind() Kind      { return KindUserMessage }

@@ -27,7 +27,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[ThreadKind]():     values(ThreadMain, ThreadSubagent, ThreadSide),
 	reflect.TypeFor[LinkMethod]():     values(LinkHeader, LinkToolResult, LinkNotification, LinkTaskName, LinkPromptMatch),
 	reflect.TypeFor[LinkConfidence](): values(ConfidenceExact, ConfidenceAmbiguous),
-	reflect.TypeFor[FolderAccess]():   values(AccessRW, AccessRO),
+	reflect.TypeFor[FolderAccess]():   values(AccessRW, AccessRO, AccessName),
 }
 
 func values[T ~string](known ...T) []string {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -21,6 +22,13 @@ var (
 	ErrOutside   = errors.New("outside this session's folders")
 	ErrReadOnly  = errors.New("read-only in this session")
 	ErrProtected = errors.New("protected, and no grant can open it")
+)
+
+// holdName follows at most maxNameLinks links in a name, more than any system does,
+// and walks at most maxNameSteps names for all of a plan's.
+const (
+	maxNameLinks = 40
+	maxNameSteps = 1 << 14
 )
 
 // access is a folder ready for use: canonical, and either writable or not.
@@ -70,10 +78,25 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		p.lockNames = append(p.lockNames, l)
 		p.locked = append(p.locked, l.name)
 	}
+	var names []string
 	for _, f := range policy.Folders {
-		path, err := project.Canonical(f.Path)
+		if f.Access == event.AccessName {
+			names = append(names, f.Path)
+			continue
+		}
+		path, moved, err := project.Moved(f.Path)
 		if err != nil {
 			return nil, fmt.Errorf("sandbox: folder %s: %w", f.Path, err)
+		}
+		// A record says what a place may do, not whatever has come to stand there. A
+		// link can be put in by anyone who can write there, such as a parent, in its
+		// child's checkout, and what it leads to is nothing this session was given.
+		if moved {
+			if f.Access == event.AccessRW {
+				return nil, fmt.Errorf("sandbox: folder %s now leads to %s, so the command didn't run", f.Path, path)
+			}
+			names = append(names, f.Path)
+			continue
 		}
 		// Anything but rw is read-only at most: the set of levels is open.
 		write := f.Access == event.AccessRW
@@ -86,6 +109,12 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	}
 	for _, dir := range policy.Attached {
 		p.attached = appendBoth(p.attached, dir)
+	}
+	h := nameHolder{steps: maxNameSteps, spell: project.Spelling()}
+	for _, name := range names {
+		if err := p.holdName(&h, name); err != nil {
+			return nil, fmt.Errorf("sandbox: held name %s: %w", name, err)
+		}
 	}
 	// A grant can't reach into the floor. Left in, a folder would also be mounted
 	// where the floor's own mount can't see it.
@@ -121,6 +150,64 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	}
 	slices.SortStableFunc(p.folders, func(a, b access) int { return cmp.Compare(len(a.path), len(b.path)) })
 	return p, nil
+}
+
+// nameHolder is what holding a plan's names has left to spend. A repo chooses how
+// many links its rules go through, and every command and file check pays for them.
+type nameHolder struct {
+	steps int
+	spell func(dir, name string) string
+}
+
+// holdName keeps a path a read-only rule named through a link what it is. It walks
+// the path the way the kernel does, a name at a time from the root, so every link on
+// the way is found however it is spelled. Each name in a directory the session can
+// write can't be removed, renamed or replaced, so no folder can come to stand there,
+// and what the path leads to can't change. A name opens nothing: where the walk ends
+// is read-only if the session could write it, and otherwise stays out of reach.
+func (p *plan) holdName(h *nameHolder, name string) error {
+	dir, links := "/", 0
+	queue := strings.Split(name, string(filepath.Separator))
+	for len(queue) > 0 && links <= maxNameLinks {
+		part := queue[0]
+		queue = queue[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+		if h.steps--; h.steps < 0 {
+			return errors.New("read_only rules go through too many links to follow")
+		}
+		path := filepath.Join(dir, h.spell(dir, part))
+		if writable, _ := p.writable(dir); writable {
+			p.anchors = append(p.anchors, path)
+		}
+		if !isLink(path) {
+			dir = path
+			continue
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		links++
+		if filepath.IsAbs(target) {
+			dir = "/"
+		}
+		queue = slices.Concat(strings.Split(target, string(filepath.Separator)), queue)
+	}
+	if writable, _ := p.writable(dir); writable {
+		// Under a write the session already has, so this can't be a way in.
+		if i := slices.IndexFunc(p.folders, func(a access) bool { return a.path == dir }); i >= 0 {
+			p.folders[i].write = false
+		} else {
+			p.folders = append(p.folders, access{dir, false})
+		}
+	}
+	return nil
 }
 
 func (p *plan) lockFolder(folder string) {

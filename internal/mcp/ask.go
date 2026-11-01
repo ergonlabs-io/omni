@@ -211,6 +211,9 @@ func (m *Servers) roots() []*sdk.Root {
 	}
 	var out []*sdk.Root
 	for _, f := range m.opts.Folders() {
+		if f.Access == event.AccessName {
+			continue
+		}
 		u := url.URL{Scheme: "file", Path: f.Path}
 		out = append(out, &sdk.Root{URI: u.String()})
 	}

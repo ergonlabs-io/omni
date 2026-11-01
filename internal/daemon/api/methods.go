@@ -614,6 +614,7 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	if err != nil {
 		return ForkResult{}, err
 	}
+	source.Inherited = project.Inherit(source, entries)
 	if p.FromSeq != nil {
 		if *p.FromSeq > uint64(len(entries)) {
 			return ForkResult{}, invalidParams("fromSeq %d is past the end of the log", *p.FromSeq)
@@ -667,6 +668,7 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkPa
 		Kind:      nativeKind,
 		ProjectID: source.ProjectID,
 		Folders:   source.Folders,
+		Inherited: source.Inherited,
 		Name:      source.Name,
 		Model:     model,
 		ForkOf:    source.ID,

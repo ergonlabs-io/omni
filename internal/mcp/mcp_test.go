@@ -434,6 +434,17 @@ func TestAlwaysCoversOneResource(t *testing.T) {
 	})
 }
 
+// A prompt's "always" goes by the prompt, under the key that loses it when the prompt
+// changes, whatever else a model puts in the call.
+func TestAPromptsAlwaysIgnoresAResource(t *testing.T) {
+	conform(t, func(t *testing.T, b *bench, _ string) {
+		b.env.Gate = gate{answer: event.AllowAlways}
+		b.ok(`{"server":"s","prompt":"review","arguments":{"topic":"x"},"resource":"file:///a.txt"}`)
+		b.env.Gate = gate{answer: event.RejectOnce}
+		b.ok(`{"server":"s","prompt":"review","arguments":{"topic":"x"}}`)
+	})
+}
+
 // A new connection is another server, as far as anyone can tell.
 func TestAlwaysEndsWithTheConnection(t *testing.T) {
 	b := newBench(t, fake(t, "a"))

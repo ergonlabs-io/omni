@@ -45,13 +45,38 @@ deep, and every entry after the first 1,000. A session started there gets one
 notice saying what was ignored. A folder granted to a running session is held to
 the same rules, so a grant can't undo them. They go by the place in the repo, so
 a linked worktree or a nested session's own checkout keeps what's read-only in
-the main checkout, committed or not. That covers the files, not what's committed
-to a branch: a session that can write the repo's git directory can still build a
-commit changing them. An entry can name a path that doesn't exist yet. On macOS,
-a command then can't make the folders leading to it, as a folder renamed into
-place would bring the path with it. `omni claude` and `omni codex` show
-these rules on the session, and a client sees them there, but the agent itself
-isn't held to them: only native sessions run inside a sandbox.
+the main checkout, committed or not. An entry can name a path that doesn't exist
+yet. On macOS, a command then can't make the folders leading to it, as a folder
+renamed into place would bring the path with it.
+
+An entry that goes through a symlink holds the link as well as what it leads to.
+With `vendor -> public` in the repo and `read_only = ["vendor"]`, nothing can write
+`public`, and `vendor` can't be removed, renamed or replaced, so no folder can come
+to stand in its place. That goes for a child's checkout and a linked worktree too.
+On Linux a sandbox can only hold a link by the directory it is in, so while a
+command runs nothing can be added to, removed from or renamed in that directory,
+though what's in it can still be written: with `vendor` at the top of the repo, a
+command can't make a new file at the top. macOS has no such cost.
+
+A session's folders are places, not whatever stands there later. If anything
+puts a link at a read-only place, such as another branch being checked out, the
+link gives no access to what it leads to, and if it comes to stand at a
+read-write folder, commands stop until it's gone.
+
+`read_only` guards paths, not what's in a repo, and these aren't kept out:
+
+- A session that can write the repo's git directory can build a commit that
+  changes a read-only path, and it reaches the path when someone checks it out.
+- That session can also run `git worktree add` for a copy of its own, somewhere
+  it can write, and change the copy. Nothing there is read-only.
+- A parent session can write its child's checkout under `.omni/worktrees`,
+  including what's read-only in the child. The rule holds the child, and not the
+  parent's other routes to the same files. That can't give the child anything
+  outside its folders, since a link there leads nowhere for it.
+
+`omni claude` and `omni codex` show these rules on the session, and a client sees
+them there, but the agent itself isn't held to them: only native sessions run
+inside a sandbox.
 
 Everything else in the file is **ignored and reported as a warning**, by
 name, with the file and line that set it:

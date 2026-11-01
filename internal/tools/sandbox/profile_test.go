@@ -753,3 +753,28 @@ func TestProfilesNameNoHomeDirectory(t *testing.T) {
 		}
 	}
 }
+
+// A place another command holds looks like any folder, and it goes when the last
+// user gives it back, so each command has to take a share of it.
+func TestAFrozenRepositoryTakesAShareInItsPlace(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	mkdir(t, filepath.Join(root, ".git"))
+	mkdir(t, filepath.Join(root, ".omni"))
+	link := filepath.Join(root, "vendor")
+	if err := os.Symlink(".git", link); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	p := &plan{folders: []access{{root, true}}, anchors: []string{link}}
+	_, held, err := planMounts(p, []string{root}, func(l lockedName) (bool, error) {
+		asked = append(asked, l.name)
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := filepath.Join(root, ".omni")
+	if !slices.Contains(asked, place) || !slices.Contains(held, place) {
+		t.Fatalf("asked %v, held %v", asked, held)
+	}
+}

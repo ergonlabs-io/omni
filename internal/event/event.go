@@ -72,7 +72,8 @@ type SessionMeta struct {
 	Holder      *Holder     `json:"holder,omitempty"` // who took this epoch; nil once released
 	Parent      *ParentRef  `json:"parent,omitempty"`
 	ProjectID   ProjectID   `json:"projectId,omitempty"`
-	Folders     []Folder    `json:"folders,omitempty"` // copied at start; later grants are log items
+	Folders     []Folder    `json:"folders,omitempty"`   // copied at start; later grants are log items
+	Inherited   []Folder    `json:"inherited,omitempty"` // what the sessions this came from could write, when it started
 	Name        string      `json:"name,omitempty"`
 	Model       string      `json:"model,omitempty"`
 	CreatedAtMs int64       `json:"createdAtMs"`
@@ -96,6 +97,10 @@ type FolderAccess string
 const (
 	AccessRW FolderAccess = "rw"
 	AccessRO FolderAccess = "ro"
+	// AccessName reaches nothing. It holds a path through a link that a repo's rule
+	// named, so that what stands at the name can't change while what the link leads
+	// to is read-only. It goes on a session's folders, and no one can ask for it.
+	AccessName FolderAccess = "name"
 )
 
 // Folder is a directory a project covers or a session may reach.

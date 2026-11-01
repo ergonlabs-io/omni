@@ -18,7 +18,7 @@ func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
 	return []Body{
 		UserMessage{Content: []Part{sampleFile}, Source: SourceHuman},
-		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}},
+		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}, Names: []string{"/r/vendor"}},
 		ContextPrefix{
 			Family: "anthropic", Model: "m", System: "frozen",
 			Tools:  []ToolDefinition{{Name: "read", Description: "Read a file", InputSchema: json.RawMessage(`{"type":"object"}`)}},

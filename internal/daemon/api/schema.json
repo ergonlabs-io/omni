@@ -1365,7 +1365,8 @@
         "access": {
           "examples": [
             "rw",
-            "ro"
+            "ro",
+            "name"
           ],
           "type": "string"
         },
@@ -1384,9 +1385,23 @@
         "access": {
           "examples": [
             "rw",
-            "ro"
+            "ro",
+            "name"
           ],
           "type": "string"
+        },
+        "names": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "path": {
           "type": "string"
@@ -1487,7 +1502,8 @@
         "access": {
           "examples": [
             "rw",
-            "ro"
+            "ro",
+            "name"
           ],
           "type": "string"
         },

@@ -958,3 +958,394 @@ func TestAWorktreeRefusesALinkAtAReadOnlyPlace(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// entryLog is a finished log, for a sandbox to read its grants from.
+type entryLog []event.Entry
+
+func (l entryLog) Read(_ context.Context, from uint64, _ int) ([]event.Entry, error) {
+	var out []event.Entry
+	for _, e := range l {
+		if e.Seq >= from {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// A forked child gets a copy of its parent's history, and a sandbox goes by the
+// grants on a session's log. The parent's checkout, granted, has to stay out of the
+// reach of a child that was given a worktree to keep it out.
+func TestAForkedWorktreeChildDoesntGetItsParentsGrants(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "isolated task"):
+			return text("done")
+		case answered(body):
+			return text("parent done")
+		case strings.Contains(body, "go on"):
+			return spawnCall(map[string]any{"task": "isolated task", "worktree": true, "fork": true})
+		}
+		return text("ready")
+	})
+	repo := gitRepo(t)
+	id := tr.start(t, repo, "get ready")
+	tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	nativeCall[api.SeqResult](t, tr.c, "session.grantFolder", api.GrantFolderParams{SessionID: id, ClientMsgID: "g", Path: repo, Access: event.AccessRW})
+	nativeCall[api.SeqResult](t, tr.c, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: "m", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "go on"}}}})
+	entries := tr.waitFor(t, id, hasResult)
+	res := resultOf(entries)
+	if res.Status != event.ResultCompleted {
+		t.Fatalf("result = %+v: %s", res, describe(entries))
+	}
+	meta, err := tr.store.Get(context.Background(), res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := tr.entries(t, res.SessionID)
+
+	if access, ok := project.Access(project.WithGrants(meta.Folders, child), filepath.Join(repo, "file")); ok && access == event.AccessRW {
+		t.Errorf("the child can write its parent's checkout: %+v", project.WithGrants(meta.Folders, child))
+	}
+	if findNotice(child, loop.NoticeForked) == nil {
+		t.Fatalf("no fork notice: %s", describe(child))
+	}
+	for i, e := range child {
+		if e.Seq != uint64(i+1) {
+			t.Fatalf("seq %d at %d: everything in the history that names a seq would be wrong", e.Seq, i)
+		}
+	}
+
+	home := folder(t)
+	sb, err := sandbox.New(sandbox.Options{Home: home, OmniHome: filepath.Join(home, ".omni"), Policy: sandbox.FromLog(entryLog(child), meta.Folders, false, nil)})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sb.Close()
+	if err := sb.CheckWrite(filepath.Join(repo, "file")); err == nil {
+		t.Error("the tools could write the parent's checkout")
+	}
+	target := filepath.Join(repo, "file")
+	confined(context.Background(), sb, meta.Folders[0].Path, "sh", "-c", "echo x > "+target)
+	if data, _ := os.ReadFile(target); string(data) != "from the parent\n" {
+		t.Errorf("a command wrote the parent's checkout: %q", data)
+	}
+}
+
+// A fork's source can be deleted, and it takes nothing with it: rules in a checkout
+// only the sessions above held still count, here from a fork of a child in a worktree
+// of its own, whose checkout has none of them.
+func TestRepoRulesOutliveAForksSource(t *testing.T) {
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "isolated task"):
+			return text("done")
+		case answered(body):
+			return text("parent done")
+		}
+		return spawnCall(map[string]any{"task": "isolated task", "worktree": true})
+	})
+	repo := gitRepo(t)
+	writePolicyFile(t, config.ProjectConfigPath(repo), "policy = [\"tool bash * deny\"]\n")
+	id := tr.start(t, repo, "go")
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	child := resultOf(entries).SessionID
+
+	fork := nativeCall[api.ForkResult](t, tr.c, "session.fork", api.ForkParams{SessionID: child, ClientMsgID: "f"}).Session
+	// A child goes with its tree, and then nothing but the record can say.
+	nativeCall[api.CancelResult](t, tr.c, "session.cancel", api.CancelParams{SessionID: id, ClientMsgID: "stop"})
+	deadline := time.Now().Add(nativeTimeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+		err := tr.c.Call(ctx, "session.delete", api.SessionRef{SessionID: id}, &api.Empty{})
+		cancel()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := tr.store.Get(context.Background(), child); !errors.Is(err, sessionlog.ErrNotFound) {
+		t.Fatalf("still there: %v", err)
+	}
+
+	meta, err := tr.store.Get(context.Background(), fork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := PolicyFiles{Session: tr.store.Get}
+	engine, err := f.For(context.Background(), api.NativeSession{Meta: meta, Log: entryLogFor(tr.entries(t, fork.ID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decideBash(t, engine); got != policy.Deny {
+		t.Fatalf("got %s, with %+v", got, meta)
+	}
+}
+
+// entryLogFor is a finished log as a session's.
+func entryLogFor(entries []event.Entry) loop.Log { return readOnlyLog{noLog{}, entryLog(entries)} }
+
+type readOnlyLog struct {
+	noLog
+	entries entryLog
+}
+
+func (l readOnlyLog) Read(ctx context.Context, from uint64, limit int) ([]event.Entry, error) {
+	return l.entries.Read(ctx, from, limit)
+}
+
+// A rule a child's checkout ignores has to reach someone, whichever way it started.
+func TestAWorktreeChildHearsOfRulesItsCheckoutIgnored(t *testing.T) {
+	for name, fork := range map[string]bool{"fresh": false, "forked": true} {
+		t.Run(name, func(t *testing.T) {
+			tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+				switch {
+				case strings.Contains(body, "isolated task"):
+					return text("done")
+				case answered(body):
+					return text("parent done")
+				}
+				return spawnCall(map[string]any{"task": "isolated task", "worktree": true, "fork": fork})
+			})
+			repo := gitRepo(t)
+			committed(t, repo, `read_only = ["../out"]`)
+			id := tr.start(t, repo, "go")
+			entries := tr.waitFor(t, id, hasResult)
+			res := resultOf(entries)
+			if res.Status != event.ResultCompleted {
+				t.Fatalf("result = %+v: %s", res, describe(entries))
+			}
+			child := tr.entries(t, res.SessionID)
+			n := findNotice(child, "repo_rule_ignored")
+			if n == nil || n.Level != "warn" || !strings.Contains(n.Text, "../out") {
+				t.Fatalf("no notice: %+v: %s", n, describe(child))
+			}
+		})
+	}
+}
+
+// A link in a repo, under a rule that names it, stays a link in a child's checkout
+// too, whether the rule was committed or the parent's checkout alone has it.
+func TestAWorktreeHoldsALinkARuleNames(t *testing.T) {
+	probe, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{}, nil }})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+
+	const rule = `read_only = ["vendor"]`
+	for name, commit := range map[string]bool{"committed": true, "in the parent's checkout alone": false} {
+		t.Run(name, func(t *testing.T) {
+			repo := gitRepo(t)
+			if err := os.MkdirAll(filepath.Join(repo, "public"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writePolicyFile(t, filepath.Join(repo, "public", "lib"), "kept\n")
+			if err := os.Symlink("public", filepath.Join(repo, "vendor")); err != nil {
+				t.Fatal(err)
+			}
+			if commit {
+				writePolicyFile(t, config.ProjectConfigPath(repo), rule)
+			}
+			git(t, repo, "add", "-A")
+			git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a link")
+			writePolicyFile(t, config.ProjectConfigPath(repo), rule)
+			folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wt, err := (&Native{}).Worktree(context.Background(), api.NativeSession{
+				Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: folders},
+				Log:  noLog{},
+			}, "ses_TEST")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{Folders: wt.Folders}, nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sb.Close()
+			vendor := filepath.Join(wt.Path, "vendor")
+			for _, script := range []string{"rm vendor", "rm vendor ; mkdir vendor && echo x > vendor/lib", "mv vendor moved", "echo x > public/lib"} {
+				if _, err := confined(context.Background(), sb, wt.Path, "sh", "-c", script); err == nil {
+					t.Errorf("not stopped: %s", script)
+				}
+			}
+			if got, err := os.Readlink(vendor); err != nil || got != "public" {
+				t.Errorf("the link is %q, %v", got, err)
+			}
+			if data, _ := os.ReadFile(filepath.Join(wt.Path, "public", "lib")); string(data) != "kept\n" {
+				t.Errorf("lib is %q", data)
+			}
+			if _, err := confined(context.Background(), sb, wt.Path, "sh", "-c", "echo x > file"); err != nil {
+				t.Errorf("the rest of the checkout can't be written: %v", err)
+			}
+		})
+	}
+}
+
+// fakeHomeBox is a real sandbox over folders, with a fake home.
+func fakeHomeBox(t *testing.T, folders []event.Folder) Confinement {
+	t.Helper()
+	home := folder(t)
+	sb, err := sandbox.New(sandbox.Options{Home: home, OmniHome: filepath.Join(home, ".omni"), Policy: func() (sandbox.Policy, error) { return sandbox.Policy{Folders: folders}, nil }})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sb.Close() })
+	return sb
+}
+
+// worktreeBoxes is a parent's sandbox and its child's.
+func worktreeBoxes(t *testing.T, folders []event.Folder) (parent, child Confinement, wt api.Worktree) {
+	t.Helper()
+	parent = fakeHomeBox(t, folders)
+	n := &Native{Confine: func(api.NativeSession) (Confinement, error) { return fakeHomeBox(t, folders), nil }}
+	wt, err := n.Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: folders},
+		Log:  noLog{},
+	}, "ses_TEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parent, fakeHomeBox(t, wt.Folders), wt
+}
+
+// A parent can write its child's checkout, but that can't be a way to give the child
+// anything: a link at a read-only place leads nowhere, whoever put it there.
+func TestAParentCantOpenAnythingToItsChild(t *testing.T) {
+	repo := gitRepo(t)
+	committed(t, repo, readOnlyVendor)
+	outside := folder(t)
+	secret := filepath.Join(outside, "secret")
+	writePolicyFile(t, secret, "outside\n")
+	folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, child, wt := worktreeBoxes(t, folders)
+	if _, err := confined(context.Background(), parent, repo, "sh", "-c", `rm -rf "$1/sub/vendor" && ln -s "$2" "$1/sub/vendor"`, "sh", wt.Path, outside); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := confined(context.Background(), child, wt.Path, "cat", secret); err == nil {
+		t.Errorf("the child read %q", out)
+	}
+	if out, err := confined(context.Background(), child, wt.Path, "cat", filepath.Join("sub", "vendor", "secret")); err == nil {
+		t.Errorf("the child read %q through the link", out)
+	}
+}
+
+func TestAParentCantRedirectItsChildsWorkspace(t *testing.T) {
+	repo := gitRepo(t)
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePolicyFile(t, filepath.Join(sub, "f"), "x\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "sub")
+	outside := folder(t)
+	parent, child, wt := worktreeBoxes(t, []event.Folder{rw(sub), rw(repo)})
+	if _, err := confined(context.Background(), parent, repo, "sh", "-c", `rm -rf "$1/sub" && ln -s "$2" "$1/sub"`, "sh", wt.Path, outside); err != nil {
+		t.Fatal(err)
+	}
+	confined(context.Background(), child, wt.Path, "sh", "-c", `echo x > "$1/written"`, "sh", outside)
+	if data, err := os.ReadFile(filepath.Join(outside, "written")); err == nil {
+		t.Fatalf("the child wrote outside: %q", data)
+	}
+}
+
+// The child's copy is all of its parent's checkout it gets, even to read.
+func TestAWorktreeChildCantReadItsParentsReadOnlyPlaces(t *testing.T) {
+	repo := gitRepo(t)
+	committed(t, repo, readOnlyVendor)
+	writePolicyFile(t, filepath.Join(repo, "sub", "vendor", "uncommitted"), "parent only\n")
+	folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, child, wt := worktreeBoxes(t, folders)
+	if out, err := confined(context.Background(), child, wt.Path, "cat", filepath.Join(repo, "sub", "vendor", "uncommitted")); err == nil {
+		t.Fatalf("the child read %q", out)
+	}
+	// Its own copy is still read-only: that entry went over, and this one is what's left.
+	if _, err := confined(context.Background(), child, wt.Path, "sh", "-c", "echo x > sub/vendor/lib"); err == nil {
+		t.Fatal("the child wrote its read-only copy")
+	}
+}
+
+// A read-only folder around the repository would hold the checkout all the same.
+func TestAWorktreeChildGetsNothingThatHoldsItsParentsCheckout(t *testing.T) {
+	repo := gitRepo(t)
+	_, child, wt := worktreeBoxes(t, []event.Folder{rw(repo), ro(filepath.Dir(repo))})
+	if out, err := confined(context.Background(), child, wt.Path, "cat", filepath.Join(repo, "file")); err == nil {
+		t.Fatalf("the child read %q", out)
+	}
+}
+
+// A branch can have a link where the main checkout has a folder under a rule. The
+// rule counts at that place in a worktree, and reaches nothing through the link.
+func TestAGrantInAWorktreeIsntLedOutByALink(t *testing.T) {
+	repo := gitRepo(t)
+	outside := folder(t)
+	secret := filepath.Join(outside, "secret")
+	writePolicyFile(t, secret, "outside\n")
+	for _, dir := range []string{"docs", "inner", "other"} {
+		if err := os.Mkdir(filepath.Join(repo, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writePolicyFile(t, filepath.Join(repo, dir, "a"), "a\n")
+	}
+	writePolicyFile(t, config.ProjectConfigPath(repo), `read_only = ["docs", "inner"]`)
+	commit := func(message string) {
+		git(t, repo, "add", ".")
+		git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", message)
+	}
+	commit("docs")
+	git(t, repo, "checkout", "-q", "-b", "hostile")
+	git(t, repo, "rm", "-rq", "docs", "inner")
+	if err := os.Symlink(outside, filepath.Join(repo, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", filepath.Join(repo, "inner")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(config.ProjectConfigPath(repo)); err != nil {
+		t.Fatal(err)
+	}
+	commit("links")
+	git(t, repo, "checkout", "-q", "main")
+	wt := filepath.Join(folder(t), "wt")
+	git(t, repo, "worktree", "add", "-q", wt, "hostile")
+	folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _, err := project.NarrowGrant(folders, event.FolderGrant{Path: wt, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := project.WithGrants(folders, []event.Entry{{Item: event.Item{Body: grant}}})
+	sb := fakeHomeBox(t, all)
+	if out, err := confined(context.Background(), sb, wt, "cat", secret); err == nil {
+		t.Errorf("read %q", out)
+	}
+	if out, err := confined(context.Background(), sb, wt, "cat", filepath.Join("docs", "secret")); err == nil {
+		t.Errorf("read %q through the link", out)
+	}
+	if _, err := confined(context.Background(), sb, wt, "sh", "-c", "rm inner && mkdir inner && echo x > inner/a"); err == nil {
+		t.Error("the name at a read-only place was free")
+	}
+}

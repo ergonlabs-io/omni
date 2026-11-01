@@ -22,6 +22,22 @@ func Canonical(path string) (string, error) {
 	return make(speller).canonical(path)
 }
 
+// Moved returns where a recorded path is now, canonical, and whether that is
+// another place: every path on a record was canonical when it was written, so a link
+// has come to stand on the way. Only spelling can differ in the same place.
+func Moved(path string) (string, bool, error) {
+	real, err := Canonical(path)
+	if err != nil {
+		return "", false, err
+	}
+	if real == path {
+		return real, false, nil
+	}
+	// Spelling alone can differ, on a volume that folds names, but so can a link.
+	_, link := linkOn(string(filepath.Separator), path)
+	return real, link || !sameName(real, path), nil
+}
+
 // speller finds how paths are spelled on disk. Where the kernel can't say, only a
 // directory's listing can, so it keeps each listing, sorted, and one that checks
 // many paths lists each directory once.
@@ -115,6 +131,26 @@ func (sp speller) entry(dir, name string) (string, error) {
 	return name, nil
 }
 
+// Spelling returns a way to ask how the disk spells a name in a directory, which
+// lists each directory once however many it is asked about.
+func Spelling() func(dir, name string) string {
+	sp := make(speller)
+	return sp.existing
+}
+
+// existing returns how the disk spells a name, if it is there. entry takes a name to
+// exist, and on a volume that tells case apart a missing one would land on another
+// that differs only in case. A missing name has no spelling.
+func (sp speller) existing(dir, name string) string {
+	if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+		return name
+	}
+	if spelled, err := sp.entry(dir, name); err == nil {
+		return spelled
+	}
+	return name
+}
+
 // sameName reports whether a volume that folds names could take a and b for one.
 func sameName(a, b string) bool {
 	return strings.EqualFold(norm.NFC.String(a), norm.NFC.String(b))
@@ -151,7 +187,7 @@ func longest(folders []event.Folder, path string) (event.Folder, bool) {
 	var best event.Folder
 	found := false
 	for _, f := range folders {
-		if contains(f.Path, path) && (!found || len(f.Path) > len(best.Path)) {
+		if f.Access != event.AccessName && contains(f.Path, path) && (!found || len(f.Path) > len(best.Path)) {
 			best, found = f, true
 		}
 	}

@@ -741,7 +741,7 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
 	subject := in.Server + " " + def.Name + " " + string(in.Arguments)
 	title := fmt.Sprintf("Let MCP server %s run %s.", in.Server, def.Name)
-	if err := m.approve(ctx, call, s, in, env, in.Server+"/"+def.Name, title, subject, "the call to "+def.Name); err != nil {
+	if err := m.approve(ctx, call, s, in, env, in.Server+"/"+def.Name, "", title, subject, "the call to "+def.Name); err != nil {
 		return tools.Result{}, err
 	}
 
@@ -772,7 +772,7 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 // is all a repo needs to stand in for someone's server, so the rules are told whose
 // this one is. "Always" only speaks for a question no rule raised: a rule that asks,
 // on taint say, has to be asked.
-func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in input, env tools.Env, key, title, subject, what string) error {
+func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in input, env tools.Env, key, resource, title, subject, what string) error {
 	verdict, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: s.policyOrigin()})
 	if err != nil {
 		return err
@@ -786,8 +786,8 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 	}
 	// A rule is about the server, but a person was shown one resource.
 	answered := key
-	if in.Resource != "" {
-		answered += "/" + in.Resource
+	if resource != "" {
+		answered += "/" + resource
 	}
 	options := []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
 	if verdict.Rule == "" {

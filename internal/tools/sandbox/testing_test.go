@@ -99,6 +99,9 @@ func helper(op, arg string) error {
 		return c.Close()
 	case "dns":
 		return lookup(arg)
+	case "rename":
+		from, to, _ := strings.Cut(arg, "\n")
+		return os.Rename(from, to)
 	}
 	return errors.New("unknown op")
 }

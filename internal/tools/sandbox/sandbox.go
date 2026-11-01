@@ -22,7 +22,14 @@
 // the home, and with .cursorrules a link, none at the top of the repository. With
 // .git/hooks a link, git can't commit in a command, since it renames files in .git.
 // CheckWrite doesn't know this, so edit can. macOS denies by path and needs none
-// of it.
+// of it. A link a repo's read_only rule goes through is held the same way, with the
+// same cost on Linux: see holdName.
+//
+// How far read_only goes. It guards paths, as the session's own rules see them. A
+// session that can write a repository's git directory can build a commit changing a
+// read-only path, or run git worktree add for a copy of its own, and a parent can
+// write its child's checkout under .omni/worktrees. Nothing here looks at what
+// git's objects hold, or at a second checkout the rules never named.
 //
 // Git. What git runs or obeys later, outside any sandbox, is locked in every
 // .git: hooks, config, config.worktree, commondir, the same in its linked

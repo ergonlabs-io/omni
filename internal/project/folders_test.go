@@ -736,3 +736,172 @@ func TestNarrowGrantInAWorktree(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+func held(path string) event.Folder { return event.Folder{Path: path, Access: event.AccessName} }
+
+func link(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A rule through a link pins what it leads to and holds the name, and with no link
+// the two are one place and there is no name to hold.
+func TestARuleThroughALinkHoldsItsName(t *testing.T) {
+	repo := tempDir(t)
+	mkdir(t, filepath.Join(repo, "public", "x"))
+	mkdir(t, filepath.Join(repo, "plain"))
+	link(t, "public", filepath.Join(repo, "vendor"))
+	link(t, "public", filepath.Join(repo, "way"))
+	writeConf(t, repo, `read_only = ["vendor", "way/x", "plain"]`)
+	got, notice, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil || notice != "" {
+		t.Fatalf("%v, %q", err, notice)
+	}
+	want := []event.Folder{rw(repo),
+		ro(filepath.Join(repo, "public")), held(filepath.Join(repo, "vendor")),
+		ro(filepath.Join(repo, "public", "x")), held(filepath.Join(repo, "way", "x")),
+		ro(filepath.Join(repo, "plain"))}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	// Nothing that goes by what a path gives it hears of a name.
+	if access, _ := Access(got, filepath.Join(repo, "vendor")); access != event.AccessRW {
+		t.Fatalf("a name decided access: %s", access)
+	}
+	// And one that leads out is still ignored, with nothing held.
+	writeConf(t, repo, `read_only = ["out"]`)
+	link(t, tempDir(t), filepath.Join(repo, "out"))
+	got, notice, err = Narrow([]event.Folder{rw(repo)})
+	if err != nil || notice == "" || len(got) != 1 {
+		t.Fatalf("%+v, %q, %v", got, notice, err)
+	}
+}
+
+func TestNarrowGrantHoldsTheName(t *testing.T) {
+	repo := tempDir(t)
+	mkdir(t, filepath.Join(repo, "public"))
+	link(t, "public", filepath.Join(repo, "vendor"))
+	writeConf(t, repo, `read_only = ["vendor"]`)
+	got, _, err := NarrowGrant(nil, event.FolderGrant{Path: repo, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.ReadOnly, []string{filepath.Join(repo, "public")}) || !slices.Equal(got.Names, []string{filepath.Join(repo, "vendor")}) {
+		t.Fatalf("%+v", got)
+	}
+	folders := WithGrants([]event.Folder{ro(repo)}, []event.Entry{{Item: event.Item{Body: got}}})
+	if !slices.Contains(folders, held(filepath.Join(repo, "vendor"))) {
+		t.Fatalf("%+v", folders)
+	}
+}
+
+// In a linked worktree the main checkout's rule counts at the same place, and that
+// has a name as well as a target.
+func TestNarrowGrantInAWorktreeHoldsTheName(t *testing.T) {
+	repo := newRepo(t)
+	mkdir(t, filepath.Join(repo, "public"))
+	writeFile(t, filepath.Join(repo, "public", "x"))
+	link(t, "public", filepath.Join(repo, "vendor"))
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "a link")
+	wt := filepath.Join(tempDir(t), "wt")
+	git(t, repo, "worktree", "add", "-q", "-b", "a", wt)
+	writeConf(t, repo, `read_only = ["vendor"]`)
+
+	got, _, err := NarrowGrant(nil, event.FolderGrant{Path: wt, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.ReadOnly, []string{filepath.Join(wt, "public")}) || !slices.Equal(got.Names, []string{filepath.Join(wt, "vendor")}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestKeepReadOnlyCarriesANameOver(t *testing.T) {
+	from, to, other := tempDir(t), tempDir(t), tempDir(t)
+	mkdir(t, filepath.Join(from, "public"))
+	mkdir(t, filepath.Join(to, "public"))
+	got, err := KeepReadOnly([]event.Folder{rw(to)}, []event.Folder{
+		rw(from), ro(filepath.Join(from, "public")), held(filepath.Join(from, "vendor")), held(filepath.Join(other, "vendor")),
+	}, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []event.Folder{rw(to), ro(filepath.Join(to, "public")), held(filepath.Join(to, "vendor"))}; !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A name is no folder, so a grant at the same path can't turn it into one.
+func TestAGrantDoesntTurnANameIntoAFolder(t *testing.T) {
+	name := held("/repo/vendor")
+	got := WithGrants([]event.Folder{name}, []event.Entry{{Item: event.Item{Body: event.FolderGrant{Path: name.Path, Access: event.AccessRW}}}})
+	if !slices.Contains(got, name) || !slices.Contains(got, rw(name.Path)) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestInherit(t *testing.T) {
+	source := event.SessionMeta{
+		Folders:   []event.Folder{rw("/a"), ro("/b"), ro("/c"), held("/a/name")},
+		Inherited: []event.Folder{rw("/above"), rw("/a")},
+	}
+	granted := []event.Entry{
+		{Item: event.Item{Body: event.FolderGrant{Path: "/b", Access: event.AccessRW}}},
+		{Item: event.Item{Body: event.FolderGrant{Path: "/d", Access: event.AccessRW}}},
+	}
+	want := []event.Folder{rw("/above"), rw("/a"), rw("/b"), rw("/d")}
+	if got := Inherit(source, granted); !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestMoved(t *testing.T) {
+	dir := tempDir(t)
+	real := mkdir(t, filepath.Join(dir, "real"))
+	if _, moved, err := Moved(real); moved || err != nil {
+		t.Fatalf("%v, %v", moved, err)
+	}
+	if _, moved, err := Moved(filepath.Join(real, "not", "there")); moved || err != nil {
+		t.Fatalf("a missing path: %v, %v", moved, err)
+	}
+	via := filepath.Join(dir, "via")
+	link(t, real, via)
+	if got, moved, err := Moved(via); !moved || got != real || err != nil {
+		t.Fatalf("%q, %v, %v", got, moved, err)
+	}
+	// One name in two cases is one place or two links' worth of trouble, by volume.
+	upper := filepath.Join(dir, "REAL")
+	if _, err := os.Lstat(upper); err == nil {
+		if _, moved, err := Moved(upper); moved || err != nil {
+			t.Fatalf("spelling alone: %v, %v", moved, err)
+		}
+		return
+	}
+	link(t, real, upper)
+	if _, moved, err := Moved(upper); !moved || err != nil {
+		t.Fatalf("a link differing only in case: %v, %v", moved, err)
+	}
+}
+
+// Where a volume tells case apart, a missing name isn't its neighbour in another case.
+func TestARuleOnAMissingNameKeepsItsCase(t *testing.T) {
+	repo := tempDir(t)
+	mkdir(t, filepath.Join(repo, "SECRETS"))
+	if _, err := os.Lstat(filepath.Join(repo, "secrets")); err == nil {
+		return // this one folds case, and they are one place
+	}
+	writeConf(t, repo, `read_only = ["secrets"]`)
+	got, _, err := Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []event.Folder{rw(repo), ro(filepath.Join(repo, "secrets"))}; !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if spell := Spelling(); spell(repo, "secrets") != "secrets" {
+		t.Fatal("the walk landed on the neighbour")
+	}
+}

@@ -25,8 +25,7 @@ type PolicyFiles struct {
 // has a repo's say, grants included, the same folders whose read_only rules count,
 // and so does every read-write folder of the sessions above it and of those it was
 // forked from. A worktree of its own holds only what was committed, which mustn't be
-// a way out of a repo's rules. A
-// repo can only narrow, so a folder too many costs nothing but a stricter answer.
+// a way out of a repo's rules. A repo can only narrow, so a folder too many costs nothing but a stricter answer.
 // This reads repos, so don't hold anything other work waits on while it runs.
 func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engine, error) {
 	var l policy.Layers
@@ -41,7 +40,7 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 	if err != nil {
 		return nil, err
 	}
-	folders := project.WithGrants(s.Meta.Folders, entries)
+	folders := append(project.WithGrants(s.Meta.Folders, entries), s.Meta.Inherited...)
 	if f.Session != nil {
 		above, err := f.above(ctx, s.Meta)
 		if err != nil {
@@ -68,9 +67,9 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 	return policy.New(l), nil
 }
 
-// above lists the folders of every session a session came from. A parent has to be
-// there. A session it was forked from can have been deleted since, and nothing about
-// a fork needs it to outlive the copy.
+// above lists the folders of every session a session came from, for a session too
+// old to have Inherited. A parent has to be there. A session it was forked from can
+// have been deleted since, and nothing about a fork needs it to outlive the copy.
 func (f PolicyFiles) above(ctx context.Context, from event.SessionMeta) ([]event.Folder, error) {
 	var folders []event.Folder
 	seen := map[event.SessionID]bool{}
