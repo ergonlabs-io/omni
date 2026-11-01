@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strconv"
@@ -141,7 +142,7 @@ func runApprove(inv *Invocation) int {
 		return report(err)
 	}
 	if a.id == "" {
-		return listApprovals(pending.Approvals, a.json)
+		return listApprovals(os.Stdout, pending.Approvals, a.json)
 	}
 	if err := decide(ctx, d, a, session, pending.Approvals); err != nil {
 		return report(err)
@@ -151,7 +152,7 @@ func runApprove(inv *Invocation) int {
 
 // listApprovals shows what's waiting. Item.Text keeps omni's statements apart from
 // the model's words, which is the difference this list exists to show.
-func listApprovals(pending []api.PendingApproval, asJSON bool) int {
+func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int {
 	if len(pending) == 0 && !asJSON {
 		fmt.Fprintln(os.Stderr, "nothing is waiting")
 		return exitOK
@@ -162,19 +163,19 @@ func listApprovals(pending []api.PendingApproval, asJSON bool) int {
 			if err != nil {
 				return report(err)
 			}
-			fmt.Fprintf(os.Stdout, "%s\n", line)
+			fmt.Fprintf(w, "%s\n", line)
 			continue
 		}
-		fmt.Fprintf(os.Stdout, "%s  session %s\n", cell(string(p.Request.ApprovalID)), cell(string(p.SessionID)))
-		fmt.Fprintf(os.Stdout, "  %s\n", strings.ReplaceAll(event.Item{Body: p.Request}.Text(), "\n", "\n  "))
+		fmt.Fprintf(w, "%s  session %s\n", cell(string(p.Request.ApprovalID)), cell(string(p.SessionID)))
+		fmt.Fprintf(w, "  %s\n", strings.ReplaceAll(event.Item{Body: p.Request}.Text(), "\n", "\n  "))
 		s := p.Request.Subject
 		if s.Command != "" {
-			fmt.Fprintf(os.Stdout, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
+			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
 		}
 		if len(s.ResponseSchema) > 0 {
-			fmt.Fprintf(os.Stdout, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
+			fmt.Fprintf(w, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
 		}
-		fmt.Fprintf(os.Stdout, "  answers: %s\n", joinOptions(p.Request.Options))
+		fmt.Fprintf(w, "  answers: %s\n", joinOptions(p.Request.Options))
 	}
 	return exitOK
 }

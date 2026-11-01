@@ -639,7 +639,7 @@ func TestChatRetriesASubmitWithTheSameKey(t *testing.T) {
 }
 
 func TestReservedWords(t *testing.T) {
-	for _, name := range []string{"sessions", "attach", "chat", "approve"} {
+	for _, name := range []string{"sessions", "attach", "chat", "approve", "ask", "inbox"} {
 		inv, err := ParseArgs([]string{name, "x", "--json"})
 		if err != nil || inv.Subcommand != name || len(inv.SubcommandArgs) != 2 {
 			t.Errorf("%s: %+v %v", name, inv, err)

@@ -713,3 +713,52 @@ func TestStoppingATurnLeavesTheChildItIsNotWaitingFor(t *testing.T) {
 		t.Fatal("spawnTool.abandon decides for a child a call is waiting on")
 	}
 }
+
+func TestInboxListsWhatHasntBeenRead(t *testing.T) {
+	n := newHeldNative()
+	names := someNames{addresses: map[string]event.SessionID{}}
+	h := newNamedHarness(t, n, names)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m1", "go")
+	parent := started(t, &n.fakeNative)
+	child, _ := spawned(t, n, parent, "c1")
+	other := h.session(c, "other")
+	say(t, c, other.ID, "m2", "go")
+	stranger := started(t, &n.fakeNative)
+	t.Cleanup(func() {
+		n.release(child.Meta.ID)
+		n.release(parent.Meta.ID)
+		n.release(stranger.Meta.ID)
+	})
+	names.addresses["laptop/shop/orders"] = stranger.Meta.ID
+	ctx := context.Background()
+	if got := rpc[ListInboxResult](t, c, "inbox.list", ListInboxParams{}).Messages; got == nil || len(got) != 0 {
+		t.Fatalf("%#v", got)
+	}
+
+	if err := child.Log.(*writer).SetTaint(ctx, event.Taint{Reason: "read the web", Source: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child.Mail.Post(ctx, "laptop/shop/orders", chat("m1", "are you there")); err != nil {
+		t.Fatal(err)
+	}
+	want := PendingMessage{
+		SessionID: stranger.Meta.ID, From: string(child.Meta.ID), Type: string(inbox.Chat),
+		Authority: inbox.AuthoritySession, Tainted: true, Text: "are you there",
+	}
+	got := rpc[ListInboxResult](t, c, "inbox.list", ListInboxParams{}).Messages
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v", got)
+	}
+	scoped := rpc[ListInboxResult](t, c, "inbox.list", ListInboxParams{SessionID: parent.Meta.ID}).Messages
+	if len(scoped) != 0 {
+		t.Fatalf("%+v", scoped)
+	}
+
+	// Once it has gone in, it's in the conversation and not in the inbox.
+	deliverAll(t, stranger)
+	if got := rpc[ListInboxResult](t, c, "inbox.list", ListInboxParams{}).Messages; len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

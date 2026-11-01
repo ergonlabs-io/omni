@@ -56,6 +56,8 @@ SUBCOMMANDS
     todo         show a session's todo list
     mcp          sign in to HTTP MCP servers
     approve      list what sessions are waiting on, and answer it
+    ask          put a question to a session, and print its answer
+    inbox        list the messages sessions haven't read yet
     status       say whether a session would run, and what omni keeps
     agents       show Claude Code and Codex, and link them to omni
     models       list models, and set the default

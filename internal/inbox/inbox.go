@@ -181,11 +181,12 @@ type Message struct {
 	Type      string
 	Authority string
 	Urgent    bool // the daemon allowed it to interrupt
+	Tainted   bool // the daemon's word on the sender
 	Envelope  Envelope
 }
 
 func read(id event.ItemID, p event.PeerMessage) Message {
-	m := Message{ID: id, From: p.From, Type: p.Type, Authority: p.Authority, Urgent: p.Urgent}
+	m := Message{ID: id, From: p.From, Type: p.Type, Authority: p.Authority, Urgent: p.Urgent, Tainted: p.SenderTainted}
 	// One that can't be read still has to reach someone: it is only text, either way.
 	if err := json.Unmarshal(p.Body, &m.Envelope); err != nil || len(m.Envelope.Parts) == 0 {
 		m.Envelope = Envelope{Parts: []Part{{Text: string(p.Body)}}}

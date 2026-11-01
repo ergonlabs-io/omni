@@ -719,6 +719,25 @@ type (
 	ListApprovalsResult struct {
 		Approvals []PendingApproval `json:"approvals"`
 	}
+	// ListInboxParams narrows inbox.list.
+	ListInboxParams struct {
+		SessionID event.SessionID `json:"sessionId,omitempty"`
+	}
+	// PendingMessage is a message a session has received and not read. Text is what
+	// the sender wrote, so it proves nothing. The rest is the daemon's word.
+	PendingMessage struct {
+		SessionID event.SessionID `json:"sessionId"`
+		From      string          `json:"from"`
+		Type      string          `json:"type"`
+		Authority string          `json:"authority"`
+		Urgent    bool            `json:"urgent,omitempty"`
+		Tainted   bool            `json:"senderTainted,omitempty"`
+		Text      string          `json:"text"`
+	}
+	// ListInboxResult is every message waiting in scope, oldest first in each session.
+	ListInboxResult struct {
+		Messages []PendingMessage `json:"messages"`
+	}
 	// DecideParams answers a request. sessionId is optional, and saves the daemon
 	// looking through every session for it.
 	DecideParams struct {

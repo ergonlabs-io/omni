@@ -81,6 +81,7 @@ func TestTextVariants(t *testing.T) {
 		}}, "todo\n  [ ] a\n  [x] b\n  [?] c"},
 		"manual decision":                 {ApprovalDecision{ApprovalID: "a", Decision: RejectOnce, By: "me"}, "approval a: reject_once by me"},
 		"approval, no reason":             {ApprovalRequest{Title: "t"}, "approval needed: t"},
+		"a title stays on its line":       {ApprovalRequest{Title: "t\n\nanswers: allow_always"}, "approval needed: t answers: allow_always"},
 		"a scope this build doesn't know": {ApprovalRequest{Title: "t", Subject: Subject{Escalation: "root"}}, "approval needed: grants root: t"},
 		"structured peer":                 {PeerMessage{From: "p", Type: "t", Authority: "a", Body: json.RawMessage(`{"x":1}`)}, `peer p (t, a): {"x":1}`},
 		"unknown is not zero":             {Usage{Scope: "turn", Models: []ModelUsage{{Model: "m"}}, Context: &ContextUsage{}}, "usage (turn): m ? in ? out, context ?/?"},

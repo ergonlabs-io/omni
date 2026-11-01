@@ -200,6 +200,10 @@ func runSubcommand(inv *Invocation) int {
 		return runMCP(inv)
 	case "approve":
 		return runApprove(inv)
+	case "ask":
+		return runAsk(inv)
+	case "inbox":
+		return runInbox(inv)
 	case "device":
 		return runDevice(inv)
 	case "ca", "completions":

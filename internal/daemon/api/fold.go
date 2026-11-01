@@ -25,6 +25,15 @@ const (
 // It is only ever on the wire: the log keeps the entry.
 const NoticeEntryTooBig = "entry_too_big"
 
+// The notices a client waiting on a reply tells apart. TurnOver and CannotRun cover
+// the rest.
+const (
+	NoticeTurnStarted     = loop.NoticeTurnStarted
+	NoticeTurnCompleted   = loop.NoticeTurnCompleted
+	NoticeTurnInterrupted = loop.NoticeTurnInterrupted
+	NoticeResponseStopped = loop.NoticeStopped
+)
+
 // TurnOver reports whether a notice means a session is done with the input it had
 // for now, which is what a client waiting on a reply is waiting for. Most of the
 // time a turn ended. A run that couldn't start has no turn to end.

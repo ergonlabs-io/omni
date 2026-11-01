@@ -203,6 +203,38 @@ func receive(ctx context.Context, l *live, id event.ItemID, m event.PeerMessage)
 	return err
 }
 
+// inboxList says what sessions have received and not read. Nothing keeps a count of
+// that, so with no sessionId it reads the log of every session still open. An ended
+// session is left out: nothing it holds will be read.
+func (c *call) inboxList(p ListInboxParams) (ListInboxResult, error) {
+	out := ListInboxResult{Messages: []PendingMessage{}}
+	var failed error
+	err := c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
+		if f.ended {
+			return false
+		}
+		entries, err := c.history(meta)
+		if errors.Is(err, sessionlog.ErrNotFound) {
+			return false // deleted since the list was made
+		}
+		if err != nil {
+			failed = err
+			return true
+		}
+		for _, m := range inbox.Pending(entries) {
+			out.Messages = append(out.Messages, PendingMessage{
+				SessionID: meta.ID, From: m.From, Type: m.Type, Authority: m.Authority,
+				Urgent: m.Urgent, Tainted: m.Tainted, Text: m.Envelope.Text(),
+			})
+		}
+		return false
+	})
+	if err == nil {
+		err = failed
+	}
+	return out, err
+}
+
 func (s *Server) isRunning(id event.SessionID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

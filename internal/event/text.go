@@ -137,7 +137,8 @@ func (a ApprovalRequest) text() string {
 	if a.Subject.Escalation != "" {
 		row += "grants " + string(a.Subject.Escalation) + ": "
 	}
-	row += a.Title
+	// One line, so that anything a title quotes can't start a line of omni's own.
+	row += strings.Join(strings.Fields(a.Title), " ")
 	if a.ReasonCode != "" {
 		row += " (" + string(a.ReasonCode) + ")"
 	}

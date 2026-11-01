@@ -2396,6 +2396,43 @@
       ],
       "type": "object"
     },
+    "ListInboxParams": {
+      "properties": {
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListInboxResult": {
+      "properties": {
+        "messages": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PendingMessage"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "type": "object"
+    },
     "ListProjectsParams": {
       "properties": {
         "cursor": {
@@ -3389,6 +3426,53 @@
       "required": [
         "sessionId",
         "request"
+      ],
+      "type": "object"
+    },
+    "PendingMessage": {
+      "properties": {
+        "authority": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "senderTainted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "urgent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "from",
+        "type",
+        "authority",
+        "text"
       ],
       "type": "object"
     },
@@ -5516,6 +5600,15 @@
       },
       "result": {
         "$ref": "#/$defs/WatchResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "inbox.list": {
+      "params": {
+        "$ref": "#/$defs/ListInboxParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListInboxResult"
       },
       "x-grant": "session.observe"
     },

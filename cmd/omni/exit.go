@@ -20,6 +20,8 @@ const (
 	// exitUnavailable: agent binary not on PATH, proxy could not bind, daemon
 	// could not start.
 	exitUnavailable = 69 // EX_UNAVAILABLE
+	// exitTimeout: nothing went wrong that omni knows of, and waiting longer may do.
+	exitTimeout = 75 // EX_TEMPFAIL
 	// exitSoftware: internal error. A bug in omni.
 	exitSoftware = 70 // EX_SOFTWARE
 	// exitConfig: configuration invalid, syntactically or semantically.

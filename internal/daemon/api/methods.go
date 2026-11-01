@@ -181,6 +181,8 @@ var methodTable = func() map[string]method {
 		def("approval.decide", grantApproval, (*call).approvalDecide),
 		def("approval.authenticate", grantApproval, (*call).approvalAuthenticate),
 
+		def("inbox.list", grantObserve, (*call).inboxList),
+
 		def("task.list", grantObserve, (*call).taskList),
 		def("task.get", grantObserve, (*call).taskGet),
 		def("task.cancel", grantTask, (*call).taskCancel),

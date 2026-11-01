@@ -29,6 +29,8 @@ type follower struct {
 	json bool
 	verb string // the command that is following, for the way back in
 
+	watch func(event.Entry) // sees each entry first, for a command after one thing in it
+
 	from *uint64 // where the next subscription starts; nil skips history
 	last uint64  // the last entry shown, or what came before the first
 
@@ -234,6 +236,9 @@ func (f *follower) entry(ctx context.Context, c *api.Client, params json.RawMess
 		var e event.Entry
 		if err := json.Unmarshal(p.Entry, &e); err != nil {
 			return f.malformed(err)
+		}
+		if f.watch != nil {
+			f.watch(e)
 		}
 		switch b := e.Item.Body.(type) {
 		case event.Todo:

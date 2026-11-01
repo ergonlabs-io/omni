@@ -80,6 +80,8 @@ which of the two is stopping it.
 | `mcp` | Sign in to HTTP MCP servers: `login`, `token`, `list`, `logout`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
+| `ask <session> "<question>"` | Put a question to a native session on this device, and print its answer and nothing else. `--timeout` says how long to wait, 10 minutes unless you say. Exits 75 if no answer comes in time. The question stays with the session, and `omni attach` shows what it says later. |
+| `inbox` | List the messages sessions have received and not read yet, and say how many approvals are waiting. Omni vouches for who sent each one and how they stand to the session, and anything after `they say` is the sender's. `--session` narrows it to one session, and `--json` prints what the daemon sent. |
 | `completions` | Generate shell completions. Not yet implemented. |
 | `version`, `help` | Same as `--version` and `--help`. |
 
@@ -97,6 +99,7 @@ codes, which are unlikely to collide with an agent's own:
 | `66` | `EX_NOINPUT` | A referenced config file is unreadable. |
 | `69` | `EX_UNAVAILABLE` | Agent binary not on `PATH`, the proxy could not bind, or a daemon is already running. |
 | `70` | `EX_SOFTWARE` | Internal error — a bug in omni. |
+| `75` | `EX_TEMPFAIL` | `omni ask` didn't get an answer in time. |
 | `78` | `EX_CONFIG` | Configuration invalid, syntactically or semantically. |
 
 Collisions are still possible in principle. The disambiguator is that every
