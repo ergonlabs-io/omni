@@ -65,6 +65,8 @@ func (e *Effective) Rows() []Row {
 	add("native.tree_max_minutes", fmt.Sprintf("%d", e.NativeTreeMaxMinutes.V), e.NativeTreeMaxMinutes.Source)
 	add("native.max_steps", fmt.Sprintf("%d", e.NativeMaxSteps.V), e.NativeMaxSteps.Source)
 	add("native.compact_at_percent", fmt.Sprintf("%d", e.NativeCompactAtPercent.V), e.NativeCompactAtPercent.Source)
+	add("native.max_skills", fmt.Sprintf("%d", e.NativeMaxSkills.V), e.NativeMaxSkills.Source)
+	add("native.max_skill_bytes", fmt.Sprintf("%d", e.NativeMaxSkillBytes.V), e.NativeMaxSkillBytes.Source)
 	if e.NativeSubagentModel.V != "" {
 		add("native.subagent_model", fmt.Sprintf("%q", e.NativeSubagentModel.V), e.NativeSubagentModel.Source)
 	}

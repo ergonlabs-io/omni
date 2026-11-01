@@ -187,6 +187,11 @@ type Effective struct {
 	NativeMaxSteps         Value[int]
 	NativeCompactAtPercent Value[int]
 	NativeSubagentModel    Value[string]
+	// NativeMaxSkills and NativeMaxSkillBytes bound the skills a session is told
+	// about, which go with every request. Global config only: what a repository may
+	// add to the prompt isn't the repository's to say.
+	NativeMaxSkills     Value[int]
+	NativeMaxSkillBytes Value[int]
 
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.

@@ -48,6 +48,8 @@ var nativeProbes = map[string]string{
 	"tree_max_minutes":   "6",
 	"max_steps":          "7",
 	"compact_at_percent": "8",
+	"max_skills":         "9",
+	"max_skill_bytes":    "10",
 	"subagent_model":     "probe-child",
 }
 

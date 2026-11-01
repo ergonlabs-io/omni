@@ -147,6 +147,10 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 		return err
 	}
 
+	if err := s.refreshSkills(turn, entries, suffix); err != nil {
+		return err
+	}
+
 	found, err := loadInstructions(s.workspace, s.cfg.Sandbox.CheckRead)
 	if err != nil {
 		// Instructions are advice. Losing them is worth saying, not stopping for.

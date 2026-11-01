@@ -94,6 +94,9 @@ func TestConfigDefaultsMatchTheLoop(t *testing.T) {
 	if set.MaxSteps != want.MaxSteps || set.CompactAtPercent != want.CompactAtPercent {
 		t.Fatalf("config %+v, loop %+v", set, want)
 	}
+	if set.MaxSkills != want.MaxSkills || set.MaxSkillBytes != want.MaxSkillBytes {
+		t.Fatalf("config %+v, loop %+v", set, want)
+	}
 	if config.DefaultContextWindow != want.ContextWindow {
 		t.Fatalf("config says %d, the loop %d", config.DefaultContextWindow, want.ContextWindow)
 	}

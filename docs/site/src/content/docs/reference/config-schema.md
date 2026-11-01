@@ -69,6 +69,8 @@ Global only. A repo can't set these. See
 | `native.max_depth` | integer | `2` | How many levels of child sessions can be below a session. `0` turns `spawn` off |
 | `native.tree_max_tokens` | integer | `10000000` | What a tree of sessions can spend, in tokens, with a cached read counted as a tenth. A session's own spending counts from its first child |
 | `native.tree_max_minutes` | integer | `60` | How long child sessions can go on running without a break |
+| `native.max_skills` | integer | `100` | How many of a project's skills a session is told about. See [Skills](../../sessions/skills/#limits) |
+| `native.max_skill_bytes` | integer | `8192` | How many bytes the list of skills can take. It goes with every request |
 
 ## `[backends.<name>]`
 

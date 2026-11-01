@@ -32,6 +32,7 @@ import (
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/skills"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
 )
@@ -55,6 +56,8 @@ const (
 	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
 	NoticeMCPConfig       = "mcp_config"               // something is wrong with the project's MCP servers
+	NoticeSkills          = "skills"                   // something is wrong with the project's skills
+	NoticeSkillLoaded     = "skill_loaded"             // the model read a skill's body
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
@@ -88,6 +91,10 @@ type Limits struct {
 
 	// MaxResponseBytes bounds all a response's stream events together, as encoded.
 	MaxResponseBytes int
+
+	// MaxSkills and MaxSkillBytes bound the block of skills sent with every request.
+	MaxSkills     int
+	MaxSkillBytes int
 }
 
 func (l Limits) withDefaults() Limits {
@@ -108,6 +115,12 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxAttempts == 0 {
 		l.MaxAttempts = 5
+	}
+	if l.MaxSkills == 0 {
+		l.MaxSkills = 100
+	}
+	if l.MaxSkillBytes == 0 {
+		l.MaxSkillBytes = 8 << 10
 	}
 	set(&l.Backoff, 500*time.Millisecond)
 	set(&l.MaxBackoff, 30*time.Second)
@@ -217,6 +230,7 @@ type Session struct {
 	ledger     *edit.Ledger
 	procs      *tools.Processes
 	mcp        *mcp.Servers
+	skills     atomic.Pointer[skills.Catalog]        // as of the latest refresh
 	callNames  map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
 	showImages bool                                  // this batch's tools can show the model images
 	priority   capacity.Priority                     // the running turn's

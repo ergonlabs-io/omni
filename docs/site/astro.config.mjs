@@ -76,6 +76,7 @@ export default defineConfig({
 						{ label: 'Recorded sessions', slug: 'sessions/recorded-sessions' },
 						{ label: 'Redaction', slug: 'sessions/redaction' },
 						{ label: 'MCP servers', slug: 'sessions/mcp-servers' },
+						{ label: 'Skills', slug: 'sessions/skills' },
 					],
 				},
 				{

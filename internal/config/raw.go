@@ -45,6 +45,9 @@ type rawNative struct {
 	MaxSteps         *int    `toml:"max_steps"`
 	CompactAtPercent *int    `toml:"compact_at_percent"`
 	SubagentModel    *string `toml:"subagent_model"`
+	// MaxSkills and MaxSkillBytes bound the skills a session is told about.
+	MaxSkills     *int `toml:"max_skills"`
+	MaxSkillBytes *int `toml:"max_skill_bytes"`
 }
 
 // rawDefaults mirrors omni.conf's [defaults] table.

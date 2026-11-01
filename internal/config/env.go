@@ -153,6 +153,8 @@ func setRawNativeField(n *rawNative, path, v string) (known bool, err error) {
 		"tree_max_minutes":   &n.TreeMaxMinutes,
 		"max_steps":          &n.MaxSteps,
 		"compact_at_percent": &n.CompactAtPercent,
+		"max_skills":         &n.MaxSkills,
+		"max_skill_bytes":    &n.MaxSkillBytes,
 	}
 	if p, ok := ints[path]; ok {
 		i, e := strconv.Atoi(v)

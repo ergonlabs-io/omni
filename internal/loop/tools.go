@@ -26,7 +26,7 @@ const systemPrompt = "You are omni, a coding agent working in the user's project
 // part of the frozen prefix and can't change while a session runs. The ones not
 // built yet are declared anyway, so that a session started today can use them.
 func (s *Session) build() map[string]tools.Tool {
-	read := tools.Read{Observer: s.ledger}
+	read := tools.Read{Observer: skillReads{s}}
 	if edit.FormatFor(s.model) == edit.FormatHashline {
 		read.Label = edit.Label
 	}

@@ -20,6 +20,8 @@ const (
 const (
 	defaultMaxSteps         = 200
 	defaultCompactAtPercent = 90
+	defaultMaxSkills        = 100
+	defaultMaxSkillBytes    = 8 << 10
 	// DefaultContextWindow is the window of a model no [models] table describes.
 	DefaultContextWindow = 200_000
 )
@@ -57,6 +59,8 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeTreeMaxMinutes = Value[int]{defaultTreeMaxMinutes, builtinSource}
 	e.NativeMaxSteps = Value[int]{defaultMaxSteps, builtinSource}
 	e.NativeCompactAtPercent = Value[int]{defaultCompactAtPercent, builtinSource}
+	e.NativeMaxSkills = Value[int]{defaultMaxSkills, builtinSource}
+	e.NativeMaxSkillBytes = Value[int]{defaultMaxSkillBytes, builtinSource}
 	e.Models = map[string]ModelRule{}
 
 	return e

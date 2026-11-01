@@ -60,6 +60,11 @@ redact = true
 # The default is its parent's model. A fork stays on its parent's model.
 # subagent_model = "claude-haiku-5"
 #
+# How many of a project's skills a session is told about, and how many bytes
+# that can take. It goes with every request. A skill past either isn't listed.
+# max_skills = 100
+# max_skill_bytes = 8192
+#
 # [native.provider_max_inflight]
 # anthropic = 4
 

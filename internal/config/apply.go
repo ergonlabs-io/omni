@@ -117,6 +117,16 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 			e.NativeCompactAtPercent = Value[int]{*r.CompactAtPercent, loc("native.compact_at_percent")}
 		}
 	}
+	if r.MaxSkills != nil {
+		if atLeast(*r.MaxSkills, 1, "native.max_skills", loc, issues) {
+			e.NativeMaxSkills = Value[int]{*r.MaxSkills, loc("native.max_skills")}
+		}
+	}
+	if r.MaxSkillBytes != nil {
+		if atLeast(*r.MaxSkillBytes, 1, "native.max_skill_bytes", loc, issues) {
+			e.NativeMaxSkillBytes = Value[int]{*r.MaxSkillBytes, loc("native.max_skill_bytes")}
+		}
+	}
 	if r.SubagentModel != nil {
 		e.NativeSubagentModel = Value[string]{*r.SubagentModel, loc("native.subagent_model")}
 	}

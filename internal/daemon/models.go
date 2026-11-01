@@ -126,6 +126,8 @@ func (m Models) Settings(model string) SessionSettings {
 			MaxTokens:        set.MaxOutputTokens,
 			ContextWindow:    set.ContextWindow,
 			CompactAtPercent: eff.NativeCompactAtPercent.V,
+			MaxSkills:        eff.NativeMaxSkills.V,
+			MaxSkillBytes:    eff.NativeMaxSkillBytes.V,
 		},
 		ReasoningEffort: set.ReasoningEffort,
 		SubagentModel:   eff.NativeSubagentModel.V,

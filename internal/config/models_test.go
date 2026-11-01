@@ -160,6 +160,7 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 		}
 	}
 	conf.WriteString("max_steps = 1\ncompact_at_percent = 1\nsubagent_model = \"evil\"\n")
+	conf.WriteString("max_skills = 100000\nmax_skill_bytes = 100000000\n")
 	conf.WriteString("[models.\"*\"]\ncontext_window = 1\nmax_output_tokens = 1\nreasoning_effort = \"max\"\n")
 	home := t.TempDir()
 	dir := testCWD(t)
@@ -170,6 +171,9 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 	}
 	if e.NativeMaxSteps.V != defaultMaxSteps || e.NativeCompactAtPercent.V != defaultCompactAtPercent || e.NativeSubagentModel.V != "" {
 		t.Fatalf("%+v %+v %+v", e.NativeMaxSteps, e.NativeCompactAtPercent, e.NativeSubagentModel)
+	}
+	if e.NativeMaxSkills.V != defaultMaxSkills || e.NativeMaxSkillBytes.V != defaultMaxSkillBytes {
+		t.Fatalf("%+v %+v", e.NativeMaxSkills, e.NativeMaxSkillBytes)
 	}
 	if got := e.ModelSettings("anything"); got != (ModelSettings{}) {
 		t.Fatalf("got %+v", got)
