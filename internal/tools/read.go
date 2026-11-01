@@ -66,7 +66,7 @@ func (Read) Name() string { return "read" }
 func (Read) Render(string) ToolSpec {
 	return ToolSpec{
 		Name:        "read",
-		Description: "Read a text file as numbered lines. Long files come in pages; a note says where to continue. Images show where the model can see them.",
+		Description: "Read a text file as numbered lines. Long files come in pages; a note says where next. Images show if supported.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"path":{"type":"string","description":"Absolute, or relative to the workspace"},` +
 			`"offset":{"type":"integer","description":"First line, from 1"},` +
