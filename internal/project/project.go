@@ -214,15 +214,34 @@ func (s *Store) ResolveOrCreate(path string) (Project, error) {
 	if r, ok := match(records, repo, path); ok {
 		return r.Project, nil
 	}
+	folder, err := s.newFolder(repo, path)
+	if err != nil {
+		return Project{}, err
+	}
+	return s.create("", "", freeName(records, filepath.Base(folder)), []event.Folder{{Path: folder, Access: event.AccessRW}})
+}
 
+// CheckNew says whether ResolveOrCreate could make a project for path, without
+// making one.
+func (s *Store) CheckNew(path string) error {
+	path, err := Canonical(path)
+	if err != nil {
+		return err
+	}
+	_, err = s.newFolder(findRepo(path), path)
+	return err
+}
+
+// newFolder returns the folder a new project for path covers.
+func (s *Store) newFolder(repo repoInfo, path string) (string, error) {
 	folder := path
 	if !repo.none() && !s.tooBroad(repo.main) {
 		folder = repo.main
 	}
 	if s.tooBroad(folder) {
-		return Project{}, fmt.Errorf("%w: %s", ErrTooBroad, folder)
+		return "", fmt.Errorf("%w: %s", ErrTooBroad, folder)
 	}
-	return s.create("", "", freeName(records, filepath.Base(folder)), []event.Folder{{Path: folder, Access: event.AccessRW}})
+	return folder, nil
 }
 
 // tooBroad reports whether dir is the filesystem root, or holds the home directory.

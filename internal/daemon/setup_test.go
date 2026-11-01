@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
 // fakeAgents puts a fake claude and codex first on PATH and nothing else, so no test
@@ -274,6 +277,204 @@ func TestLinking(t *testing.T) {
 	_, err = s.LinkAgent(api.AgentLinkParams{Agent: "codex", Linked: true})
 	if !errors.Is(err, api.ErrAgentNotReady) || !strings.Contains(err.Error(), "installed") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func linkedClaude(t *testing.T) (*fakeAgents, *Settings) {
+	t.Helper()
+	f := newFakeAgents(t)
+	s := settingsIn(t, "")
+	f.install(t, "claude", "1.0", claudeIn)
+	f.install(t, "codex", "1.0", codexIn)
+	if _, err := s.LinkAgent(api.AgentLinkParams{Agent: "claude", Linked: true}); err != nil {
+		t.Fatal(err)
+	}
+	return f, s
+}
+
+// folderIn makes a folder and returns it as the daemon spells it.
+func folderIn(t *testing.T, parts ...string) string {
+	t.Helper()
+	dir := filepath.Join(append([]string{t.TempDir()}, parts...)...)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := project.Canonical(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestAgentCommandSaysHowToReachThisDaemon(t *testing.T) {
+	f, s := linkedClaude(t)
+	s.Self = filepath.Join(f.dir, "bundled", "omni")
+	folder := folderIn(t, "shop")
+
+	before := time.Now().UnixMilli()
+	got, err := s.AgentCommand(api.AgentCommandParams{Agent: "cc", Path: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "cd " + folder + " && OMNI_HOME=" + s.Home + " " + s.Self + " claude"
+	if got.Command != want {
+		t.Fatalf("got  %s\nwant %s", got.Command, want)
+	}
+	if got.Path != folder || got.Kind != "wrapped:claude" || got.ProjectID != "" || got.AtMs < before {
+		t.Fatalf("%+v", got)
+	}
+
+	// The omni a terminal finds is this one, in the home it finds by itself.
+	self := filepath.Join(f.dir, "omni")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.Self = self
+	t.Setenv("HOME", filepath.Dir(s.Home))
+	s.Home = filepath.Join(filepath.Dir(s.Home), ".omni")
+	if _, err = s.LinkAgent(api.AgentLinkParams{Agent: "claude", Linked: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.AgentCommand(api.AgentCommandParams{Agent: "claude", Path: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Command != "cd "+folder+" && omni claude" {
+		t.Fatal(got.Command)
+	}
+
+	// Another omni on PATH would put the session somewhere this daemon isn't.
+	s.Self = filepath.Join(f.dir, "bundled", "omni")
+	if got, _ = s.AgentCommand(api.AgentCommandParams{Agent: "claude", Path: folder}); got.Command != "cd "+folder+" && "+s.Self+" claude" {
+		t.Fatal(got.Command)
+	}
+}
+
+// The line is pasted into a shell, and a folder's name is anyone's to choose.
+func TestAgentCommandSurvivesTheShell(t *testing.T) {
+	f, s := linkedClaude(t)
+	dir := folderIn(t, "it's $(touch pwned); `touch pwned`\nnext & \"line\"")
+	s.Self = filepath.Join(f.dir, "a fake's omni")
+	seen := filepath.Join(f.dir, "seen")
+	script := fmt.Sprintf("#!/bin/sh\n/bin/pwd -P > %q\n/bin/echo \"$OMNI_HOME\" >> %q\n/bin/echo \"$@\" >> %q\n", seen, seen, seen)
+	if err := os.WriteFile(s.Self, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.Home = filepath.Join(folderIn(t, "a home's"), "omni")
+	if _, err := s.LinkAgent(api.AgentLinkParams{Agent: "claude", Linked: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.AgentCommand(api.AgentCommandParams{Agent: "claude", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := exec.Command("/bin/sh", "-c", got.Command)
+	sh.Dir = f.dir
+	if out, err := sh.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", got.Command, err, out)
+	}
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := dir + "\n" + s.Home + "\nclaude\n"; string(data) != want {
+		t.Fatalf("got  %q\nwant %q", data, want)
+	}
+	for _, where := range []string{f.dir, dir} {
+		if _, err := os.Stat(filepath.Join(where, "pwned")); err == nil {
+			t.Fatal("a folder's name ran as a command")
+		}
+	}
+}
+
+func TestAgentCommandUsesTheProjectsFolder(t *testing.T) {
+	_, s := linkedClaude(t)
+	store := project.NewStore(s.Home)
+	docs, code := folderIn(t, "docs"), folderIn(t, "code")
+	p, err := store.Create("", "shop", []event.Folder{{Path: docs, Access: event.AccessRO}, {Path: code, Access: event.AccessRW}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AgentCommand(api.AgentCommandParams{Agent: "claude", ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != code || got.ProjectID != p.ID || !strings.Contains(got.Command, "cd "+code+" ") {
+		t.Fatalf("%+v", got)
+	}
+	// A folder inside it lands in it, and the result says so.
+	inner := filepath.Join(code, "api")
+	if err := os.Mkdir(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.AgentCommand(api.AgentCommandParams{Agent: "claude", Path: inner}); err != nil || got.ProjectID != p.ID || got.Path != inner {
+		t.Fatalf("%+v %v", got, err)
+	}
+
+	if _, err = s.AgentCommand(api.AgentCommandParams{Agent: "claude", ProjectID: "nosuch"}); !errors.Is(err, project.ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAgentCommandRefuses(t *testing.T) {
+	f, s := linkedClaude(t)
+	folder := folderIn(t, "shop")
+	ask := func(agent, path string) error {
+		_, err := s.AgentCommand(api.AgentCommandParams{Agent: agent, Path: path})
+		return err
+	}
+
+	if err := ask("nosuch", folder); !errors.Is(err, api.ErrBadSetting) {
+		t.Fatalf("%v", err)
+	}
+	// Installed and signed in, and nobody chose to use it here.
+	if err := ask("codex", folder); !errors.Is(err, api.ErrAgentNotReady) || !strings.Contains(err.Error(), "linked") {
+		t.Fatalf("%v", err)
+	}
+	if err := ask("claude", filepath.Join(folder, "gone")); !errors.Is(err, api.ErrBadSetting) {
+		t.Fatalf("%v", err)
+	}
+	file := filepath.Join(folder, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask("claude", file); !errors.Is(err, api.ErrBadSetting) {
+		t.Fatalf("%v", err)
+	}
+	// A session here would have no project and no folders, so nothing could find it.
+	home := folderIn(t, "person")
+	t.Setenv("HOME", home)
+	if err := ask("claude", home); !errors.Is(err, project.ErrTooBroad) {
+		t.Fatalf("%v", err)
+	}
+
+	f.install(t, "claude", "1.0", claudeOut)
+	if err := ask("claude", folder); !errors.Is(err, api.ErrAgentNotReady) || !strings.Contains(err.Error(), "claude auth login") {
+		t.Fatalf("%v", err)
+	}
+	os.Remove(filepath.Join(f.dir, "claude"))
+	if err := ask("claude", folder); !errors.Is(err, api.ErrAgentNotReady) || !strings.Contains(err.Error(), "installed") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// Asking starts nothing and makes nothing: the only thing an agent ever ran for is
+// the two read-only status commands.
+func TestAgentCommandStartsNothing(t *testing.T) {
+	f, s := linkedClaude(t)
+	if _, err := s.AgentCommand(api.AgentCommandParams{Agent: "claude", Path: folderIn(t, "shop")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range f.ran(t) {
+		switch line {
+		case "claude --version", "claude auth status --json", "codex --version", "codex login status":
+		default:
+			t.Fatalf("ran %q", line)
+		}
+	}
+	if projects, err := project.NewStore(s.Home).List(); err != nil || len(projects) != 0 {
+		t.Fatalf("%+v %v", projects, err)
 	}
 }
 

@@ -135,6 +135,7 @@ var methodTable = func() map[string]method {
 		def("daemon.setModel", grantConfigure, (*call).daemonSetModel),
 		def("agent.status", grantConfigure, (*call).agentStatus),
 		def("agent.link", grantConfigure, (*call).agentLink),
+		def("agent.command", grantConfigure, (*call).agentCommand),
 		def("model.list", grantObserve, (*call).modelList),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
@@ -283,6 +284,20 @@ func (c *call) agentLink(p AgentLinkParams) (AgentStatus, error) {
 		return AgentStatus{}, err
 	}
 	return s.LinkAgent(p)
+}
+
+func (c *call) agentCommand(p AgentCommandParams) (AgentCommandResult, error) {
+	s, err := c.settings()
+	if err != nil {
+		return AgentCommandResult{}, err
+	}
+	if (p.Path == "") == (p.ProjectID == "") {
+		return AgentCommandResult{}, invalidParams("agent.command takes one of path and projectId")
+	}
+	if p.Path != "" && !filepath.IsAbs(p.Path) {
+		return AgentCommandResult{}, invalidParams("path %q is not absolute", p.Path)
+	}
+	return s.AgentCommand(p)
 }
 
 func (c *call) modelList(Empty) (ModelListResult, error) {

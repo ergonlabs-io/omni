@@ -470,6 +470,7 @@ func TestSetupNeedsTheConfigureGrant(t *testing.T) {
 	phone := h.client("phone")
 	refused(t, phone, "agent.status", Empty{}, CodeNotPermitted)
 	refused(t, phone, "agent.link", AgentLinkParams{Agent: "claude", Linked: true}, CodeNotPermitted)
+	refused(t, phone, "agent.command", AgentCommandParams{Agent: "claude", Path: "/p"}, CodeNotPermitted)
 	refused(t, phone, "daemon.setModel", SetModelParams{Model: "m"}, CodeNotPermitted)
 	refused(t, phone, "daemon.settings", Empty{}, CodeNotPermitted)
 }
@@ -492,6 +493,10 @@ func (f fakeSettings) LinkAgent(p AgentLinkParams) (AgentStatus, error) {
 	return AgentStatus{Name: p.Agent, Linked: p.Linked}, f.err
 }
 
+func (f fakeSettings) AgentCommand(p AgentCommandParams) (AgentCommandResult, error) {
+	return AgentCommandResult{Command: "omni " + p.Agent}, f.err
+}
+
 func TestSetupMethodsReachTheDaemon(t *testing.T) {
 	h := newHarness(t)
 	h.srv.cfg.Settings = fakeSettings{}
@@ -508,9 +513,15 @@ func TestSetupMethodsReachTheDaemon(t *testing.T) {
 	if got := rpc[AgentStatus](t, c, "agent.link", AgentLinkParams{Agent: "codex", Linked: true}); !got.Linked {
 		t.Fatalf("%+v", got)
 	}
+	if got := rpc[AgentCommandResult](t, c, "agent.command", AgentCommandParams{Agent: "codex", Path: "/p"}); got.Command != "omni codex" {
+		t.Fatalf("%+v", got)
+	}
 	if got := rpc[StatusResult](t, c, "daemon.setModel", SetModelParams{Model: "m"}); !got.Ready {
 		t.Fatalf("%+v", got)
 	}
+	refused(t, c, "agent.command", AgentCommandParams{Agent: "codex"}, CodeInvalidParams)
+	refused(t, c, "agent.command", AgentCommandParams{Agent: "codex", Path: "/p", ProjectID: "p"}, CodeInvalidParams)
+	refused(t, c, "agent.command", AgentCommandParams{Agent: "codex", Path: "relative"}, CodeInvalidParams)
 	refused(t, c, "agent.link", struct {
 		Agent string `json:"agent"`
 	}{"claude"}, CodeInvalidParams)
@@ -530,6 +541,7 @@ func TestSetupErrorsHaveCodes(t *testing.T) {
 			t.Fatalf("%q", got.Message)
 		}
 		refused(t, c, "agent.link", AgentLinkParams{Agent: "a"}, code)
+		refused(t, c, "agent.command", AgentCommandParams{Agent: "a", Path: "/p"}, code)
 	}
 }
 
@@ -538,7 +550,8 @@ func TestSetupWithoutSettingsFails(t *testing.T) {
 	c := h.client("owner")
 	for method, params := range map[string]any{
 		"daemon.settings": Empty{}, "model.list": Empty{}, "agent.status": Empty{},
-		"agent.link": AgentLinkParams{Agent: "a"}, "daemon.setModel": SetModelParams{Model: "m"},
+		"agent.link": AgentLinkParams{Agent: "a"}, "agent.command": AgentCommandParams{Agent: "a", Path: "/p"},
+		"daemon.setModel": SetModelParams{Model: "m"},
 	} {
 		refused(t, c, method, params, CodeInternal)
 	}

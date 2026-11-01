@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -42,6 +43,9 @@ type Settings struct {
 	Home      string
 	Readiness *Readiness
 	Probe     *AgentProbe
+	// Self is this binary, which is what a person's terminal has to run for a session
+	// to land on this daemon.
+	Self string
 
 	// mu makes reading the app layer, changing it and writing it back one step.
 	mu sync.Mutex
@@ -56,8 +60,9 @@ var _ api.Settings = (*Settings)(nil)
 
 // NewSettings returns the settings of an omni home.
 func NewSettings(home string, r *Readiness) *Settings {
+	self, _ := os.Executable()
 	return &Settings{
-		Home: home, Readiness: r, budget: dataCountBudget,
+		Home: home, Readiness: r, budget: dataCountBudget, Self: self,
 		Probe: &AgentProbe{Home: home, Timeout: agentProbeTimeout, Fresh: agentFreshFor},
 	}
 }
@@ -81,11 +86,10 @@ func (s *Settings) LinkAgent(p api.AgentLinkParams) (api.AgentStatus, error) {
 		return api.AgentStatus{}, fmt.Errorf("%w: no agent %q", api.ErrBadSetting, p.Agent)
 	}
 	now := s.find(agent.Name)
-	if p.Linked && now.State != api.AgentSignedIn {
-		if now.State == api.AgentNotInstalled {
-			return now, fmt.Errorf("%w: %s isn't installed", api.ErrAgentNotReady, now.Label)
+	if p.Linked {
+		if err := signedIn(now); err != nil {
+			return now, err
 		}
-		return now, fmt.Errorf("%w: %s isn't signed in: run %s in a terminal", api.ErrAgentNotReady, now.Label, now.Login)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,6 +104,17 @@ func (s *Settings) LinkAgent(p api.AgentLinkParams) (api.AgentStatus, error) {
 	}
 	now.Linked = p.Linked
 	return now, nil
+}
+
+// signedIn says why an agent can't be used on a person's account yet, if it can't.
+func signedIn(a api.AgentStatus) error {
+	switch a.State {
+	case api.AgentSignedIn:
+		return nil
+	case api.AgentNotInstalled:
+		return fmt.Errorf("%w: %s isn't installed", api.ErrAgentNotReady, a.Label)
+	}
+	return fmt.Errorf("%w: %s isn't signed in: run %s in a terminal", api.ErrAgentNotReady, a.Label, a.Login)
 }
 
 func (s *Settings) find(name string) api.AgentStatus {

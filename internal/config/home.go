@@ -27,6 +27,11 @@ func Home() (string, error) {
 	if h := os.Getenv(HomeEnvVar); h != "" {
 		return h, nil
 	}
+	return DefaultHome()
+}
+
+// DefaultHome returns where omni's root is when HomeEnvVar doesn't move it.
+func DefaultHome() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("config: resolve home directory: %w", err)

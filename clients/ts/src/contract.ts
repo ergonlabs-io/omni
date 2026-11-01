@@ -30,6 +30,8 @@ export async function runContract(transport: Transport, path: string): Promise<v
     if (!Array.isArray(models.models)) fail('model.list gave no list')
     const agents = await client.call('agent.status', {})
     if (!agents.agents?.every((a) => a.name && a.state && a.login)) fail('agent.status left something out')
+    const noAgent = await client.call('agent.command', { agent: 'nosuch', path }).then(() => undefined, (e: RpcError) => e)
+    if (noAgent?.code !== 'invalid_params') fail(`agent.command took an agent that isn't one: ${noAgent?.code}`)
 
     const { session } = await client.call('session.create', { clientMsgId: newMsgId(), path, name: 'contract' })
     if (!session.id) fail('session.create gave no id')

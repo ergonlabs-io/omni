@@ -3,14 +3,19 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/profile"
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
 const (
@@ -115,6 +120,115 @@ func (a *AgentProbe) run(ctx context.Context, path string, args ...string) (stri
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	_ = cmd.Run()
 	return out.b.String(), errOut.b.String()
+}
+
+// AgentCommand says what a person runs in their own terminal to use a linked agent
+// in a folder. It only writes the line: nothing here starts an agent, and it makes no
+// project, because the session does that when it starts.
+func (s *Settings) AgentCommand(p api.AgentCommandParams) (api.AgentCommandResult, error) {
+	agent := profile.Lookup(p.Agent)
+	if agent == nil || agent.Status == nil {
+		return api.AgentCommandResult{}, fmt.Errorf("%w: no agent %q", api.ErrBadSetting, p.Agent)
+	}
+	now := s.find(agent.Name)
+	if !now.Linked {
+		return api.AgentCommandResult{}, fmt.Errorf("%w: %s isn't linked to omni", api.ErrAgentNotReady, now.Label)
+	}
+	if err := signedIn(now); err != nil {
+		return api.AgentCommandResult{}, err
+	}
+	folder, projectID, err := s.agentFolder(p)
+	if err != nil {
+		return api.AgentCommandResult{}, err
+	}
+	return api.AgentCommandResult{
+		Command:   "cd " + shellWord(folder) + " && " + s.omniWords() + " " + agent.Name,
+		Path:      folder,
+		Kind:      event.SessionKind("wrapped:" + agent.Name),
+		ProjectID: projectID,
+		AtMs:      time.Now().UnixMilli(),
+	}, nil
+}
+
+// agentFolder returns where the command runs and the project a session there lands
+// in. A session in a folder too broad to be a project has no project and no folders,
+// so nothing could ever find it, and that's refused here as it is for a native one.
+func (s *Settings) agentFolder(p api.AgentCommandParams) (string, event.ProjectID, error) {
+	store := project.NewStore(s.Home)
+	path := p.Path
+	if p.ProjectID != "" {
+		found, err := store.Get(p.ProjectID)
+		if err != nil {
+			return "", "", err
+		}
+		if path = writableFolder(found); path == "" {
+			return "", "", fmt.Errorf("%w: project %s has no folders", api.ErrBadSetting, found.Name)
+		}
+	}
+	path, err := project.Canonical(path)
+	if err != nil {
+		return "", "", err
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return "", "", fmt.Errorf("%w: %s isn't a folder on this machine", api.ErrBadSetting, path)
+	}
+	found, ok, err := store.Resolve(path)
+	if err != nil {
+		return "", "", err
+	}
+	if ok {
+		return path, found.ID, nil
+	}
+	return path, "", store.CheckNew(path)
+}
+
+// writableFolder returns the folder of a project to work in: the first that can be
+// written, or else the first.
+func writableFolder(p project.Project) string {
+	for _, f := range p.Folders {
+		if f.Access == event.AccessRW {
+			return f.Path
+		}
+	}
+	if len(p.Folders) > 0 {
+		return p.Folders[0].Path
+	}
+	return ""
+}
+
+// omniWords is how a terminal reaches this daemon: by this binary, and with this
+// daemon's home if that isn't the one a terminal finds by itself. A client can bundle
+// a daemon that isn't on anyone's PATH, or that an older omni on it would miss.
+func (s *Settings) omniWords() string {
+	omni := "omni"
+	if found, err := exec.LookPath(omni); err != nil || !sameFile(found, s.Self) {
+		omni = shellWord(s.Self)
+	}
+	if home, err := config.DefaultHome(); err != nil || home != s.Home {
+		return config.HomeEnvVar + "=" + shellWord(s.Home) + " " + omni
+	}
+	return omni
+}
+
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
+// shellWord writes s as one word for a POSIX shell. A folder's name is anyone's to
+// choose, and the line it goes in is one a person pastes and runs.
+func shellWord(s string) string {
+	plain := s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+,:@%", r))
+	}) < 0
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // capped keeps the start of what's written, and takes the rest without complaint.

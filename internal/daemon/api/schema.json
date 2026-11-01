@@ -1,5 +1,69 @@
 {
   "$defs": {
+    "AgentCommandParams": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "AgentCommandResult": {
+      "properties": {
+        "atMs": {
+          "type": "integer"
+        },
+        "command": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "path",
+        "kind",
+        "atMs"
+      ],
+      "type": "object"
+    },
     "AgentLinkParams": {
       "properties": {
         "agent": {
@@ -4749,6 +4813,15 @@
   },
   "x-item-version": 1,
   "x-methods": {
+    "agent.command": {
+      "params": {
+        "$ref": "#/$defs/AgentCommandParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentCommandResult"
+      },
+      "x-grant": "daemon.configure"
+    },
     "agent.link": {
       "params": {
         "$ref": "#/$defs/AgentLinkParams"

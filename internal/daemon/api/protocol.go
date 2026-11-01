@@ -247,6 +247,27 @@ type AgentLinkParams struct {
 	Linked bool   `json:"linked"`
 }
 
+// AgentCommandParams is agent.command's. It takes one of Path and ProjectID.
+type AgentCommandParams struct {
+	Agent     string          `json:"agent"`
+	Path      string          `json:"path,omitempty"`
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
+}
+
+// AgentCommandResult answers agent.command with what a person runs in their own
+// terminal. Nothing has started. A client that wants to know when it has looks for a
+// session of this Kind, in this project or covering this Path, with a CreatedAtMs of
+// AtMs or later.
+type AgentCommandResult struct {
+	Command string            `json:"command"` // one line for a POSIX shell
+	Path    string            `json:"path"`    // the folder it runs in, canonical
+	Kind    event.SessionKind `json:"kind"`
+	// ProjectID is the project the session lands in. It's empty when the folder has
+	// none yet, and the session then makes one.
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
+	AtMs      int64           `json:"atMs"`
+}
+
 // ModelListResult answers model.list: what config offers, and what new sessions get.
 type ModelListResult struct {
 	Default string `json:"default,omitempty"`

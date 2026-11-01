@@ -112,6 +112,7 @@ type Settings interface {
 	Models() ModelListResult
 	Agents() AgentStatusResult
 	LinkAgent(AgentLinkParams) (AgentStatus, error)
+	AgentCommand(AgentCommandParams) (AgentCommandResult, error)
 }
 
 // Config is what a Server is built from.

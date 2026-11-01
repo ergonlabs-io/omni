@@ -28,6 +28,10 @@ import (
 // file appears, so a test can have it call at a moment of its choosing, and it
 // leaves when told to. Nothing here is ever a real agent or a real login.
 const scriptedAgent = `#!/bin/sh
+case "$1" in
+--version) echo 1.0; exit ;;
+auth) echo '{"loggedIn":true}'; exit ;;
+esac
 n=0
 while [ ! -e "$WRAPPED_DIR/stop" ]; do
 	if [ -e "$WRAPPED_DIR/call$n" ]; then
@@ -263,6 +267,69 @@ func TestWrappedSessionUnderTheDaemon(t *testing.T) {
 
 // With recording off there is still a session to reach, and it holds nothing of what
 // the agent did: that's what off promises. It leaves nothing behind either.
+// A client is given a command and then watches for what it starts. This runs that
+// line as a person's shell would, and looks for the session the way a client does.
+func TestAgentCommandLeadsToItsSession(t *testing.T) {
+	home := socketHome(t)
+	dir, _ := wrappedHome(t, home)
+	settings := daemon.NewSettings(home, nil)
+	settings.Self = os.Args[0]
+	if _, err := settings.LinkAgent(api.AgentLinkParams{Agent: "claude", Linked: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A folder with no project yet: the session makes one, and it covers the folder.
+	work := filepath.Join(t.TempDir(), "a shop's api")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := settings.AgentCommand(api.AgentCommandParams{Agent: "claude", Path: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ProjectID != "" {
+		t.Fatalf("%+v", got)
+	}
+	cmd := exec.Command("/bin/sh", "-c", got.Command)
+	cmd.Env = append(os.Environ(), leashEnv(t), "WRAPPED_DIR="+dir)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	defer func() {
+		os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600)
+		select {
+		case err := <-exited:
+			if err != nil {
+				t.Errorf("%s: %v: %s", got.Command, err, stderr.String())
+			}
+		case <-time.After(30 * time.Second):
+			cmd.Process.Kill()
+			t.Error("the agent didn't stop")
+		}
+	}()
+
+	s := onlySession(t, home)
+	if s.Kind != got.Kind || s.CreatedAtMs < got.AtMs || s.ProjectID == "" {
+		t.Fatalf("%+v against %+v", s, got)
+	}
+	if len(s.Folders) != 1 || s.Folders[0].Path != got.Path {
+		t.Fatalf("%+v against %+v", s.Folders, got)
+	}
+
+	// Now it has a project, and the next command says so.
+	again, err := settings.AgentCommand(api.AgentCommandParams{Agent: "claude", ProjectID: s.ProjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ProjectID != s.ProjectID || again.Path != got.Path || again.AtMs < got.AtMs {
+		t.Fatalf("%+v against %+v", again, got)
+	}
+}
+
 func TestWrappedSessionWithRecordingOff(t *testing.T) {
 	home := socketHome(t)
 	r := startWrapped(t, home, t.TempDir(), nil)
