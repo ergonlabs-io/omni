@@ -405,7 +405,8 @@ func TestAProjectThatDidntTurnItOnHasNoBridge(t *testing.T) {
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "hi")
-	if got := r.args(); len(got) != 1 || got[0] != "hi" {
+	// What's left is what keeps the agent's tools out of the run directory.
+	if got := r.args(); len(got) != 2 || !strings.HasPrefix(got[0], "--settings=") || strings.Contains(got[0], "bridge.sock") || got[1] != "hi" {
 		t.Fatalf("%q", got)
 	}
 	r.stop()

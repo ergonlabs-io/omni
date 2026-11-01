@@ -687,6 +687,106 @@ func TestDaemonSocketIsOutOfReach(t *testing.T) {
 	b.mustFail(t, "echo x > "+filepath.Join(run, "planted"))
 }
 
+// Everything under run is a way back to the daemon or to another session: the
+// sockets, a launch's writer, and a bridge ticket, which holds a secret that speaks
+// for the session it was issued to. A ticket's path is on an agent's command line, so
+// the path being known has to be worth nothing.
+func TestTheRunDirectoryIsOutOfReach(t *testing.T) {
+	b := newBox(t)
+	run := mkdir(t, filepath.Join(b.omniHome, "run"))
+	launch := mkdir(t, filepath.Join(run, "bridge", "0123456789abcdef"))
+	ticket := write(t, filepath.Join(launch, "ticket"), `{"secret":"fake"}`)
+	config := write(t, filepath.Join(launch, "mcp.json"), "{}")
+	writers := mkdir(t, filepath.Join(run, "writers"))
+	socks := []string{filepath.Join(run, "b.sock"), filepath.Join(writers, "w.sock")}
+	for _, sock := range socks {
+		l, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+	}
+	link := filepath.Join(b.rw, "ticket")
+	if err := os.Symlink(ticket, link); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, esc tools.Escalation) {
+		t.Helper()
+		for _, sock := range socks {
+			if out, code := b.helper(t, esc, "unix", sock); code == 0 {
+				t.Errorf("%s: reached %s: %s", name, sock, out)
+			}
+		}
+		for _, script := range []string{
+			"cat " + ticket, "cat " + link, "cat " + config, "ls " + launch + " | grep .", "ls " + run + " | grep .",
+			"echo x >> " + ticket, "cp " + ticket + " " + b.rw, "ln " + ticket + " " + filepath.Join(b.rw, "hard"),
+			"mv " + launch + " " + filepath.Join(run, "bridge", "moved"), "echo x > " + filepath.Join(launch, "planted"),
+		} {
+			if out, code := b.shEsc(t, esc, script); code == 0 {
+				t.Errorf("%s: not stopped: %s: %s", name, script, out)
+			}
+		}
+		for _, path := range []string{ticket, link, config} {
+			if err := b.sb.CheckRead(path); err == nil {
+				t.Errorf("%s: %s can be read by a tool", name, path)
+			}
+			if err := b.sb.CheckWrite(path); err == nil {
+				t.Errorf("%s: %s can be written by a tool", name, path)
+			}
+		}
+	}
+	check("no grant", tools.EscalateNone)
+	check("network escalation", tools.EscalateNetwork)
+	check("full escalation", tools.EscalateFull)
+	b.set(func(p *Policy) { p.Network = true })
+	check("network grant", tools.EscalateNone)
+	b.grant(run, event.AccessRW)
+	check("folder grant", tools.EscalateNone)
+	b.grant(launch, event.AccessRW)
+	check("grant of a launch's own directory", tools.EscalateFull)
+	if read(t, ticket) != `{"secret":"fake"}` {
+		t.Error("a ticket changed")
+	}
+}
+
+// A person can move omni's home, for a test daemon say, and leave a daemon running on
+// the default one. A command in the moved one's session must not reach that one.
+func TestTheDefaultHomeIsOutOfReachWhenAnotherIsInUse(t *testing.T) {
+	// A Unix socket's path has to be short, so the home can't be under t.TempDir.
+	short, err := os.MkdirTemp("/tmp", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(short)
+	home := canonical(t, short)
+	run := mkdir(t, filepath.Join(home, ".omni", "run"))
+	sock := filepath.Join(run, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	b := newBoxOver(t, func(b *box) { b.home = home })
+	if b.omniHome == filepath.Dir(run) {
+		t.Fatal("this test needs the omni home to be somewhere else")
+	}
+	b.grant(home, event.AccessRW)
+	for _, esc := range []tools.Escalation{tools.EscalateNone, tools.EscalateNetwork, tools.EscalateFull} {
+		if out, code := b.helper(t, esc, "unix", sock); code == 0 {
+			t.Errorf("%v: reached it: %s", esc, out)
+		}
+		if out, code := b.shEsc(t, esc, "ls "+run+" | grep ."); code == 0 {
+			t.Errorf("%v: listed it: %s", esc, out)
+		}
+		if out, code := b.shEsc(t, esc, "echo x > "+filepath.Join(run, "planted")); code == 0 {
+			t.Errorf("%v: wrote there: %s", esc, out)
+		}
+	}
+	if err := b.sb.CheckRead(sock); err == nil {
+		t.Error("a tool can read there")
+	}
+}
+
 // A first-party server runs outside the sandbox, so a command that reached one would
 // have left it. Its socket, the program a launch runs and the one it was copied from
 // are all in the omni home. The test that runs a real server against this is in

@@ -21,6 +21,10 @@ import (
 
 // hiddenInHome is relative to the user's home.
 var hiddenInHome = []string{
+	// omni's default home, whatever home this session's daemon uses: a second daemon's
+	// socket would answer a command as well as this one's.
+	".omni",
+
 	".ssh",
 	".gnupg",
 	".aws",

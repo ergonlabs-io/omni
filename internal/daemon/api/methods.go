@@ -179,6 +179,7 @@ var methodTable = func() map[string]method {
 
 		def("approval.list", grantApproval, (*call).approvalList),
 		def("approval.decide", grantApproval, (*call).approvalDecide),
+		def("approval.authenticate", grantApproval, (*call).approvalAuthenticate),
 
 		def("task.list", grantObserve, (*call).taskList),
 		def("task.get", grantObserve, (*call).taskGet),
@@ -1229,7 +1230,8 @@ const maxResponseBytes = 64 << 10
 // so of any number of clients answering at once exactly one gets a seq. Nothing makes
 // an approval ID unique across sessions, and a fork copies them, so without a
 // sessionId it has to be the only session that knows the ID: a guess could answer a
-// question another session asked.
+// question another session asked. A tainted session's needs a token, checked in that
+// same step, so a mark landing just now counts.
 func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {
@@ -1242,6 +1244,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		return SeqResult{}, invalidParams("response is over %d bytes", maxResponseBytes)
 	}
 	var session event.SessionID
+	var found event.SessionMeta
 	ambiguous := false
 	err = c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		_, decided := f.decided[p.ApprovalID]
@@ -1252,7 +1255,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 			ambiguous = true
 			return true
 		}
-		session = meta.ID
+		session, found = meta.ID, meta
 		return false
 	})
 	if err != nil {
@@ -1263,6 +1266,14 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	}
 	if session == "" {
 		return SeqResult{}, fail(rpcServerError, CodeNotFound, "no approval %q", p.ApprovalID)
+	}
+	g := guardDecision
+	if p.Token == "" || !c.holdsToken(p.Token) {
+		g = guardCleanDecision
+		// A child only hears of a parent's taint when it looks, so look.
+		if err := c.s.inherit(c.ctx, found); err != nil {
+			return SeqResult{}, err
+		}
 	}
 	l, err := c.s.hub.use(c.ctx, session)
 	if err != nil {
@@ -1275,7 +1286,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		By:         c.c.identity,
 		Response:   p.Response,
 	}}
-	seq, err := l.w.once(c.ctx, item, guardDecision)
+	seq, err := l.w.once(c.ctx, item, g)
 	if err != nil {
 		return SeqResult{}, err
 	}

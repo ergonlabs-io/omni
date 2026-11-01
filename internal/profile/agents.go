@@ -22,6 +22,7 @@ func init() {
 		// Node reads NODE_EXTRA_CA_CERTS. Reliable.
 		TrustEnv:  []string{"NODE_EXTRA_CA_CERTS"},
 		AddServer: claudeAddServer,
+		Deny:      claudeDeny,
 	})
 
 	register(&Profile{

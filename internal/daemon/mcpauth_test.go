@@ -23,6 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth/authtest"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -56,6 +57,18 @@ type signInDaemon struct {
 	logged   *lockedBuffer
 	manager  *auth.Manager
 	keychain *authtest.Keychain
+}
+
+// lookupAllowed lets a server's result-taking call through unasked. The answer to it
+// would need a client at a terminal, because the listing before it taints the session,
+// and a client in a test's own process, which is also the daemon, can't be one.
+type lookupAllowed struct{}
+
+func (lookupAllowed) Check(_ context.Context, q policy.Query) (policy.Verdict, error) {
+	if q.Subject.Tool == "mcp" || q.Subject.Tool == "mcp:docs/lookup" {
+		return policy.Verdict{Decision: policy.Allow, Source: "test"}, nil
+	}
+	return policy.Verdict{Decision: policy.Ask, Source: "test"}, nil
 }
 
 func newSignInDaemon(t *testing.T, script ...replaybackend.Exchange) *signInDaemon {
@@ -92,6 +105,9 @@ func newSignInDaemon(t *testing.T, script ...replaybackend.Exchange) *signInDaem
 			Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
 			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 			MCPAuth:  m,
+			Policy: func(context.Context, api.NativeSession) (policy.Engine, error) {
+				return lookupAllowed{}, nil
+			},
 		},
 		Version:     "test",
 		Logger:      logger,
@@ -192,7 +208,7 @@ func TestPlantedTokenGoesNowhere(t *testing.T) {
 		Input:       &api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
 	}).Session
 	sawTitle := false
-	for answered := 0; answered < 2; {
+	for answered := 0; answered < 1; {
 		list := nativeCall[api.ListApprovalsResult](t, d.client, "approval.list", api.ListApprovalsParams{SessionID: s.ID})
 		record(list)
 		if len(list.Approvals) == 0 {

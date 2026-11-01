@@ -117,7 +117,10 @@ const (
 	guardNone     guard = ""
 	guardOpen     guard = "open"     // the session hasn't ended
 	guardDecision guard = "decision" // the item answers an approval still waiting
-	guardUpdate   guard = "update"   // the item repeats its ID, as a tool call moving along
+	// guardCleanDecision is that from a client with no approval token, so the session
+	// can't be tainted.
+	guardCleanDecision guard = "clean-decision"
+	guardUpdate        guard = "update" // the item repeats its ID, as a tool call moving along
 )
 
 func (g guard) check(f *fold, item event.Item) error {
@@ -129,7 +132,7 @@ func (g guard) check(f *fold, item event.Item) error {
 			return fail(rpcServerError, CodeSessionBusy, "the session has ended; session.resume reopens it")
 		}
 		return nil
-	case guardDecision:
+	case guardDecision, guardCleanDecision:
 		d, ok := item.Body.(event.ApprovalDecision)
 		if !ok {
 			return invalidParams("only a decision can answer an approval")
@@ -148,6 +151,10 @@ func (g guard) check(f *fold, item event.Item) error {
 		}
 		if len(d.Response) > 0 && f.pending[i].Subject.Type != "ask" {
 			return invalidParams("only a question takes a response")
+		}
+		if g == guardCleanDecision && f.tainted {
+			return fail(rpcServerError, CodeNotPermitted,
+				"this session is tainted, so only someone at a terminal of their own can answer it: run omni approve there, outside any session")
 		}
 		return nil
 	}
@@ -171,7 +178,7 @@ func (w *writer) once(ctx context.Context, item event.Item, g guard) (uint64, er
 	// A decision has to hear what a client would: a request whose run has died can't
 	// be answered, even if nothing has written that down yet.
 	f := w.fold
-	if g == guardDecision {
+	if g == guardDecision || g == guardCleanDecision {
 		f = w.viewLocked()
 	}
 	if err := g.check(f, item); err != nil {

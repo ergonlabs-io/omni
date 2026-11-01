@@ -27,7 +27,7 @@ var (
 	secretDirs = []string{
 		".agents", ".aws", ".azure", ".bundle", ".claude", ".codex", ".colima", ".composer",
 		".config", ".copilot", ".cursor", ".docker", ".fly", ".gcloud", ".gem", ".gemini",
-		".gnupg", ".husky", ".idea", ".kube", ".lima", ".m2", ".mcp.json", ".nuget", ".omni.conf",
+		".gnupg", ".husky", ".idea", ".kube", ".lima", ".m2", ".mcp.json", ".nuget", ".omni", ".omni.conf",
 		".op", ".openai", ".orbstack", ".password-store", ".secrets", ".ssh", ".supabase",
 		".terraform.d", ".vercel", ".vscode", ".wrangler", "secrets",
 	}

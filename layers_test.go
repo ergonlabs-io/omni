@@ -50,6 +50,7 @@ var layers = map[string]layer{
 	"internal/suggest":    layerCore,
 
 	"internal/identity":  layerProtocol,
+	"internal/peer":      layerProtocol,
 	"internal/peerproto": layerProtocol,
 	"internal/relay":     layerProtocol,
 

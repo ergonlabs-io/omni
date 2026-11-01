@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -180,6 +182,14 @@ type Server struct {
 	// the local owner, so that is everything, until there are remote clients.
 	grantsFor func(ClientInfo) []string
 
+	// peers, peerOf, self, tokenKey and now are what a tainted session's approvals
+	// are checked with: see approvaltoken.go.
+	peers    peers
+	peerOf   func(net.Conn) int
+	self     int
+	tokenKey []byte
+	now      func() time.Time
+
 	// createMu makes "find it or make it" one step, so that a retry overlapping
 	// the first attempt finds a whole session. Every session.create and
 	// session.fork on the daemon waits for it, so nothing that reads a repo runs
@@ -238,6 +248,11 @@ func New(cfg Config) *Server {
 		grantsFor:     func(ClientInfo) []string { return []string{grantAll} },
 		conns:         map[*conn]struct{}{},
 		bridgeGate:    bridge.Gate,
+		peers:         kernelPeers{},
+		peerOf:        peer.Of,
+		self:          os.Getpid(),
+		tokenKey:      newTokenKey(),
+		now:           time.Now,
 	}
 	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
@@ -248,6 +263,7 @@ func New(cfg Config) *Server {
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: s.serveConn},
 		ReadHeaderTimeout: headerTimeout,
 		ErrorLog:          cfg.Logger,
+		ConnContext:       s.connContext,
 	}
 	return s
 }
@@ -317,6 +333,7 @@ func (s *Server) serveConn(ws *websocket.Conn) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := newConn(s, ws, ctx, cancel)
+	c.peer, _ = ws.Request().Context().Value(connPeerKey{}).(connPeer)
 	s.conns[c] = struct{}{}
 	s.wg.Add(1)
 	s.mu.Unlock()

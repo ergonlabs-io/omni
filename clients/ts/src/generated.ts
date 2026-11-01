@@ -19,6 +19,7 @@ ArtifactRef?: ArtifactRef
 ArtifactWriteParams?: ArtifactWriteParams
 ArtifactWriteResult?: ArtifactWriteResult
 AssistantMessage?: AssistantMessage
+AuthenticateResult?: AuthenticateResult
 BoundServer?: BoundServer
 CancelParams?: CancelParams
 CancelResult?: CancelResult
@@ -292,6 +293,9 @@ session?: (string | null)
 sha256: string
 size: number
 }
+export interface AuthenticateResult {
+token: string
+}
 export interface BoundServer {
 authorizationHost?: (string | null)
 expires?: (string | null)
@@ -421,6 +425,7 @@ clientMsgId: string
 decision: string
 response?: unknown
 sessionId?: (string | null)
+token?: (string | null)
 }
 export interface Defaults {
 bridge: boolean
@@ -1011,6 +1016,7 @@ export interface Methods {
   'agent.command': { params: AgentCommandParams; result: AgentCommandResult }
   'agent.link': { params: AgentLinkParams; result: AgentStatus }
   'agent.status': { params: Empty; result: AgentStatusResult }
+  'approval.authenticate': { params: Empty; result: AuthenticateResult }
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
   'artifact.begin': { params: ArtifactBeginParams; result: ArtifactBeginResult }

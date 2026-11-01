@@ -729,6 +729,15 @@ type (
 		AmendPolicy json.RawMessage      `json:"amendPolicy,omitempty"`
 		// Response answers an "ask". Anything else takes none.
 		Response json.RawMessage `json:"response,omitempty"`
+		// Token is what approval.authenticate gave. A tainted session's approval
+		// needs one.
+		Token string `json:"token,omitempty"`
+	}
+	// AuthenticateResult is a token for answering a tainted session's approvals. It
+	// works only from the terminal it was given to, and only for a few minutes, so
+	// keep it in memory and ask again.
+	AuthenticateResult struct {
+		Token string `json:"token"`
 	}
 
 	// ListTasksParams narrows task.list. With no state it returns the tasks that

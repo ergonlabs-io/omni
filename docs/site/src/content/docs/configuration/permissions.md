@@ -138,3 +138,43 @@ omni approve apr-c1-policy-3f9a1c0e
 
 says yes, once. `--reject` says no. The desktop and phone use the same approvals,
 so whichever answers first is the one that counts.
+
+### Tainted sessions
+
+Once a session has taken in something it can't vouch for, such as an attached file, a
+message from a tainted session or an MCP result, its approvals need more than access
+to the daemon. A client needs a token, which the daemon gives only to a process that
+the kernel says is:
+
+- the one that connected,
+- in the foreground of a terminal,
+- not started by a session or by the daemon, and
+- not on a terminal a session is using.
+
+So run `omni approve` in a terminal of your own, not inside the session it's for. From
+anywhere else the daemon refuses, and says why. The token lasts ten minutes, works
+only from the terminal it was given to, ends when the daemon restarts, and is kept
+only in the memory of the client that asked for it. Scripts, the desktop and the phone
+can't answer a tainted session's approvals yet.
+
+This makes it harder for a session to approve itself. It doesn't make that impossible.
+`omni` runs as you, and so does an agent, so a process that isn't in a sandbox can
+still:
+
+- leave its session's process tree, make a terminal of its own, and ask from there
+- read another process's memory, where the system allows that
+- change `~/.omni` directly, the policy file and session logs included
+- put something on your `PATH` or in your shell's startup files, and wait for you
+
+### How far sessions can reach omni's own files
+
+| Session | `~/.omni/run` |
+|---|---|
+| Native | Hidden, with any grant or escalation. This holds for all of `~/.omni` and for omni's home if `OMNI_HOME` moves it, on macOS and Linux. |
+| Claude Code | Its file tools are refused `~/.omni/run`, and so are the file commands it recognizes in Bash. If you have turned on its sandbox, Bash is refused too. Without that sandbox, any other program Bash runs can reach it. If you pass your own `--settings` to `omni claude`, it replaces omni's, and omni warns you. |
+| Codex | omni leaves Codex's sandbox as you set it, because the way Codex denies a path replaces your sandbox settings. With its network off, its sandbox stops a command connecting to the daemon's socket. Commands can still read files there, and with its network on they can connect too. `danger-full-access` stops nothing. |
+| Other agents | Whatever their own sandbox does. |
+
+The bridge's relay isn't affected. The agent starts it as an MCP server, outside these
+limits, and the secret it uses is in a file under `~/.omni/run` that only your user can
+read.

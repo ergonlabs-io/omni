@@ -1,0 +1,505 @@
+package api
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/peer"
+)
+
+// fakePeers is a process table. A process that isn't in it doesn't exist, and the
+// next connection is from whoever connecting names.
+type fakePeers struct {
+	mu         sync.Mutex
+	table      map[int]peer.Process
+	sessions   map[int]int
+	connecting int
+	broken     error
+	ahead      time.Duration
+}
+
+// The cast. The person's shell owns their terminal, and they run a client from it.
+const (
+	theirShell  = 50
+	theirClient = 100
+	theirTTY    = 7
+	otherTTY    = 8
+	sessionTTY  = 9
+	theDaemon   = 9000
+)
+
+func terminalHarness(t *testing.T) (*harness, *fakePeers) {
+	t.Helper()
+	return nativeTerminalHarness(t, nil)
+}
+
+// nativeTerminalHarness has the fakes in before the server starts, and again after
+// any restart.
+func nativeTerminalHarness(t *testing.T, native Native) (*harness, *fakePeers) {
+	t.Helper()
+	f := &fakePeers{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
+		1:           {PID: 1},
+		theDaemon:   {PID: theDaemon, PPID: 1, PGID: theDaemon, TPGID: -1, Start: "d"},
+		theirShell:  {PID: theirShell, PPID: 1, PGID: theirShell, TPGID: theirClient, TTY: theirTTY, Start: "s"},
+		theirClient: {PID: theirClient, PPID: theirShell, PGID: theirClient, TPGID: theirClient, TTY: theirTTY, Start: "c"},
+	}}
+	h := unstartedHarness(t, native)
+	h.tune = func(s *Server) {
+		s.peers, s.peerOf, s.self = f, f.connected, theDaemon
+		s.now = f.now
+	}
+	h.start()
+	return h, f
+}
+
+func (f *fakePeers) now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return time.Now().Add(f.ahead)
+}
+
+func (f *fakePeers) advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ahead = d
+}
+
+func (f *fakePeers) breakTable(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = err
+}
+
+func (f *fakePeers) connectAs(pid int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.connecting = pid
+}
+
+func (f *fakePeers) connected(net.Conn) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connecting
+}
+
+func (f *fakePeers) Get(pid int) (peer.Process, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.table[pid]
+	if !ok {
+		return peer.Process{}, errors.New("no such process")
+	}
+	return p, nil
+}
+
+func (f *fakePeers) Snapshot() (map[int]peer.Process, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.broken != nil {
+		return nil, f.broken
+	}
+	table := make(map[int]peer.Process, len(f.table))
+	for pid, p := range f.table {
+		table[pid] = p
+	}
+	return table, nil
+}
+
+func (f *fakePeers) Session(pid int) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sid, ok := f.sessions[pid]
+	if !ok {
+		return 0, errors.New("no such process")
+	}
+	return sid, nil
+}
+
+// put adds or replaces a process.
+func (f *fakePeers) put(p peer.Process, session int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p.Start == "" {
+		p.Start = "x" + strconv.Itoa(p.PID)
+	}
+	f.table[p.PID] = p
+	f.sessions[p.PID] = session
+}
+
+// client connects as pid.
+func (h *harness) clientAs(f *fakePeers, pid int, name string) *Client {
+	h.t.Helper()
+	f.connectAs(pid)
+	return h.client(name)
+}
+
+// tokenOf is what a client gets for asking.
+func tokenOf(t *testing.T, c *Client) string {
+	t.Helper()
+	token := rpc[AuthenticateResult](t, c, "approval.authenticate", Empty{}).Token
+	if token == "" {
+		t.Fatal("no token")
+	}
+	return token
+}
+
+func decideParams(id event.SessionID, msg, token string) DecideParams {
+	return DecideParams{SessionID: id, ApprovalID: "apr_1", ClientMsgID: msg, Decision: event.AllowOnce, Token: token}
+}
+
+// waiting is a tainted wrapped session with an approval up.
+func waiting(t *testing.T, h *harness, tainted bool) event.SessionID {
+	t.Helper()
+	w := h.wrap("wrapped")
+	if tainted {
+		w.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	}
+	w.append(t, approval("apr_1"))
+	return w.id
+}
+
+func stillWaiting(t *testing.T, c *Client, id event.SessionID) {
+	t.Helper()
+	if got := rpc[ListApprovalsResult](t, c, "approval.list", ListApprovalsParams{SessionID: id}).Approvals; len(got) != 1 {
+		t.Fatalf("the approval was answered: %+v", got)
+	}
+}
+
+func TestATaintedApprovalNeedsAToken(t *testing.T) {
+	h, _ := terminalHarness(t)
+	id := waiting(t, h, true)
+	c := h.client("anyone")
+
+	for _, decision := range []event.ApprovalOption{event.AllowOnce, event.RejectOnce} {
+		p := decideParams(id, "d"+string(decision), "")
+		p.Decision = decision
+		refused(t, c, "approval.decide", p, CodeNotPermitted)
+	}
+	stillWaiting(t, c, id)
+	if entries := logged(t, h, id); slicesHasDecision(entries) {
+		t.Fatalf("a decision reached the log: %+v", entries)
+	}
+
+	decided := rpc[SeqResult](t, c, "approval.decide", decideParams(id, "yes", tokenOf(t, c)))
+	if decided.Seq == 0 {
+		t.Fatal("no seq")
+	}
+	// A retry is the same answer, and needs nothing it didn't the first time.
+	again := rpc[SeqResult](t, c, "approval.decide", decideParams(id, "yes", ""))
+	if again.Seq != decided.Seq {
+		t.Fatalf("retry: seq %d, then %d", decided.Seq, again.Seq)
+	}
+}
+
+func slicesHasDecision(entries []event.Entry) bool {
+	for _, e := range entries {
+		if _, ok := e.Item.Body.(event.ApprovalDecision); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// The same for a session this daemon writes itself.
+func TestATaintedApprovalNeedsATokenOnANativeSession(t *testing.T) {
+	h, _ := terminalHarness(t)
+	c := h.client("anyone")
+	s := h.session(c, "s")
+	l, err := h.srv.hub.use(t.Context(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.srv.hub.done(l)
+	id, err := randomItemID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.w.once(t.Context(), event.Item{ID: id, Body: approval("apr_1")}, guardNone); err != nil {
+		t.Fatal(err)
+	}
+	taint(t, h, s.ID)
+	refused(t, c, "approval.decide", decideParams(s.ID, "no", ""), CodeNotPermitted)
+	rpc[SeqResult](t, c, "approval.decide", decideParams(s.ID, "yes", tokenOf(t, c)))
+}
+
+func TestACleanApprovalNeedsNoToken(t *testing.T) {
+	h, f := terminalHarness(t)
+	id := waiting(t, h, false)
+	// Not at a terminal at all, and carrying a token that means nothing.
+	f.put(peer.Process{PID: 300, PPID: 1, PGID: 300}, 300)
+	c := h.clientAs(f, 300, "script")
+	refused(t, c, "approval.authenticate", Empty{}, CodeNotPermitted)
+	rpc[SeqResult](t, c, "approval.decide", decideParams(id, "yes", "nonsense"))
+}
+
+// Who doesn't get a token: each of these is something a process in a session can
+// arrange, or something the daemon can't be sure of.
+func TestOnlyAClientAtATerminalOfItsOwnGetsAToken(t *testing.T) {
+	holder := os.Getpid() // the harness's wrapped sessions are held by this process
+	tests := []struct {
+		name string
+		set  func(*fakePeers)
+		pid  int
+		want string
+	}{
+		{"no terminal", func(f *fakePeers) {
+			f.put(peer.Process{PID: 300, PPID: theirShell, PGID: 300}, 300)
+		}, 300, "no terminal"},
+		{"in the background of a person's terminal", func(f *fakePeers) {
+			f.put(peer.Process{PID: 300, PPID: theirShell, PGID: 300, TPGID: theirShell, TTY: theirTTY}, theirShell)
+		}, 300, "foreground"},
+		{"unknown to the kernel", func(*fakePeers) {}, 300, "can't tell"},
+		{"started by a launch, on the terminal it made", func(f *fakePeers) {
+			f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
+			f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+			f.put(peer.Process{PID: 300, PPID: 200, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+		}, 300, "started by a session"},
+		{"under a launch, on a terminal it made for itself", func(f *fakePeers) {
+			f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
+			f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+			f.put(peer.Process{PID: 300, PPID: 200, PGID: 300, TPGID: 300, TTY: 77}, 300)
+		}, 300, "started by a session"},
+		{"left the launch, and stayed on its terminal", func(f *fakePeers) {
+			f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
+			f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+			f.put(peer.Process{PID: 300, PPID: 1, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+		}, 300, "a session is running"},
+		{"started by the daemon", func(f *fakePeers) {
+			f.put(peer.Process{PID: 300, PPID: theDaemon, PGID: 300, TPGID: 300, TTY: 77}, 300)
+		}, 300, "started by a session"},
+		{"far under the daemon", func(f *fakePeers) {
+			f.put(peer.Process{PID: 200, PPID: theDaemon, PGID: 200}, 200)
+			f.put(peer.Process{PID: 300, PPID: 200, PGID: 300, TPGID: 300, TTY: 77}, 300)
+		}, 300, "started by a session"},
+		{"process table unreadable", func(f *fakePeers) { f.breakTable(errors.New("no")) }, theirClient, "process table"},
+		{"session unreadable", func(f *fakePeers) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			delete(f.sessions, theirClient)
+		}, theirClient, "session"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, f := terminalHarness(t)
+			id := waiting(t, h, true)
+			if tt.pid != theirClient {
+				f.connectAs(tt.pid)
+			}
+			tt.set(f)
+			c := h.client("x")
+			e := refused(t, c, "approval.authenticate", Empty{}, CodeNotPermitted)
+			if !strings.Contains(e.Message, tt.want) {
+				t.Errorf("message %q, want %q", e.Message, tt.want)
+			}
+			refused(t, c, "approval.decide", decideParams(id, "d", ""), CodeNotPermitted)
+			stillWaiting(t, c, id)
+		})
+	}
+}
+
+func TestAProcessGivenADeadClientsNumberGetsNothing(t *testing.T) {
+	h, f := terminalHarness(t)
+	c := h.client("x")
+	f.put(peer.Process{PID: theirClient, PPID: theirShell, PGID: theirClient, TPGID: theirClient, TTY: theirTTY, Start: "later"}, theirShell)
+	e := refused(t, c, "approval.authenticate", Empty{}, CodeNotPermitted)
+	if !strings.Contains(e.Message, "gone") {
+		t.Fatal(e.Message)
+	}
+	f.mu.Lock()
+	delete(f.table, theirClient)
+	f.mu.Unlock()
+	refused(t, c, "approval.authenticate", Empty{}, CodeNotPermitted)
+}
+
+func TestASessionsLaunchOnAPersonsTerminalLeavesItUsable(t *testing.T) {
+	h, f := terminalHarness(t)
+	holder := os.Getpid()
+	waiting(t, h, true)
+	// The launch itself is on the person's terminal, and the agent on its own. A person
+	// who has put that in the background can still be asked: only what's under it counts.
+	f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: theirClient, TTY: theirTTY}, theirShell)
+	f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+	tokenOf(t, h.client("x"))
+}
+
+// A token that isn't this client's, however it came by it, is no token.
+func TestATokenOnlyWorksWhereItWasGiven(t *testing.T) {
+	h, f := terminalHarness(t)
+	id := waiting(t, h, true)
+	mine := h.client("mine")
+	token := tokenOf(t, mine)
+	expires, sum, _ := strings.Cut(token, ".")
+
+	f.put(peer.Process{PID: 300, PPID: 1, PGID: 300}, 300)
+	f.put(peer.Process{PID: 301, PPID: 1, PGID: 301, TPGID: 301, TTY: otherTTY}, 301)
+	f.put(peer.Process{PID: 302, PPID: 1, PGID: 302, TPGID: 302, TTY: theirTTY}, 302)
+	f.put(peer.Process{PID: 303, PPID: 1, PGID: 303, TPGID: 303, TTY: otherTTY}, theirShell)
+	for pid, who := range map[int]string{300: "no terminal", 301: "another terminal", 302: "a later session on that terminal", 303: "another terminal, same session"} {
+		c := h.clientAs(f, pid, who)
+		refused(t, c, "approval.decide", decideParams(id, "stolen", token), CodeNotPermitted)
+	}
+	c := h.clientAs(f, theirClient, "forger")
+	forged := map[string]string{
+		"nothing":      ".",
+		"no sum":       expires + ".",
+		"no expiry":    "." + sum,
+		"no dot":       expires + sum,
+		"a later date": strconv.FormatInt(h.srv.now().Add(time.Hour).Unix(), 10) + "." + sum,
+		"flipped sum":  expires + "." + flip(sum),
+		"short sum":    expires + "." + sum[:8],
+		"not base64":   expires + ".!!!",
+		"not a number": "soon." + sum,
+		"huge":         "99999999999999999999." + sum,
+	}
+	for name, bad := range forged {
+		refused(t, c, "approval.decide", decideParams(id, name, bad), CodeNotPermitted)
+	}
+	wrongKey := &Server{tokenKey: newTokenKey()}
+	refused(t, c, "approval.decide", decideParams(id, "key", wrongKey.tokenFor(terminal{theirTTY, theirShell}, h.srv.now().Add(time.Minute).Unix())), CodeNotPermitted)
+	stillWaiting(t, c, id)
+
+	// All of that left the real one working.
+	rpc[SeqResult](t, c, "approval.decide", decideParams(id, "real", token))
+}
+
+func flip(s string) string {
+	b := []byte(s)
+	if b[0] == 'A' {
+		b[0] = 'B'
+	} else {
+		b[0] = 'A'
+	}
+	return string(b)
+}
+
+func TestATokenRunsOut(t *testing.T) {
+	h, f := terminalHarness(t)
+	id := waiting(t, h, true)
+	c := h.client("x")
+	token := tokenOf(t, c)
+	f.advance(approvalTokenLife + time.Second)
+	refused(t, c, "approval.decide", decideParams(id, "late", token), CodeNotPermitted)
+	rpc[SeqResult](t, c, "approval.decide", decideParams(id, "new", tokenOf(t, c)))
+}
+
+func TestARestartEndsATokensLife(t *testing.T) {
+	h, _ := terminalHarness(t)
+	id := waiting(t, h, true)
+	token := tokenOf(t, h.client("x"))
+	h.restart()
+	c := h.client("x")
+	refused(t, c, "approval.decide", decideParams(id, "old", token), CodeNotPermitted)
+}
+
+// Becoming unqualified counts at once: a client that goes to the background, or a
+// session that starts on the client's terminal, doesn't get to use what it was given.
+func TestAClientThatStopsQualifyingCantUseItsToken(t *testing.T) {
+	h, f := terminalHarness(t)
+	id := waiting(t, h, true)
+	c := h.client("x")
+	token := tokenOf(t, c)
+	f.put(peer.Process{PID: theirClient, PPID: theirShell, PGID: theirClient, TPGID: theirShell, TTY: theirTTY, Start: "c"}, theirShell)
+	refused(t, c, "approval.decide", decideParams(id, "bg", token), CodeNotPermitted)
+	stillWaiting(t, c, id)
+}
+
+// A session whose holder can't be read could be running anything, so a client can't be
+// told it's clear of it.
+func TestASessionThatCantBeReadCountsAgainstAToken(t *testing.T) {
+	h, _ := terminalHarness(t)
+	id := waiting(t, h, true)
+	lease := filepath.Join(h.home, "sessions", string(id), "lease")
+	if err := os.Remove(lease); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lease, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := h.client("x")
+	if e := refused(t, c, "approval.authenticate", Empty{}, CodeNotPermitted); !strings.Contains(e.Message, "which sessions") {
+		t.Fatal(e.Message)
+	}
+	refused(t, c, "approval.decide", decideParams(id, "d", ""), CodeNotPermitted)
+}
+
+func TestAuthenticatingNeedsTheGrant(t *testing.T) {
+	h, _ := terminalHarness(t)
+	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve} }
+	refused(t, h.client("watcher"), "approval.authenticate", Empty{}, CodeNotPermitted)
+}
+
+// A child hears of a parent's taint only when it looks. A question it asked before
+// that can't be answered as if the session were clean.
+func TestAChildsApprovalCountsItsParentsTaint(t *testing.T) {
+	n := newHeldNative()
+	h, _ := nativeTerminalHarness(t, n)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m", "go")
+	root := started(t, &n.fakeNative)
+	child, _ := spawned(t, n, root, "c1")
+	defer func() {
+		n.release(child.Meta.ID)
+		n.release(root.Meta.ID)
+	}()
+	l, err := h.srv.hub.use(t.Context(), child.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.srv.hub.done(l)
+	id, err := randomItemID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.w.once(t.Context(), event.Item{ID: id, Body: approval("apr_1")}, guardNone); err != nil {
+		t.Fatal(err)
+	}
+	taint(t, h, root.Meta.ID)
+	refused(t, c, "approval.decide", decideParams(child.Meta.ID, "d", ""), CodeNotPermitted)
+	if !isTainted(t, h, child.Meta.ID) {
+		t.Fatal("the child wasn't marked")
+	}
+}
+
+func TestATokenReachesNoLogOrFile(t *testing.T) {
+	h, _ := terminalHarness(t)
+	id := waiting(t, h, true)
+	c := h.client("x")
+	token := tokenOf(t, c)
+	_, sum, _ := strings.Cut(token, ".")
+	rpc[SeqResult](t, c, "approval.decide", decideParams(id, "yes", token))
+	if bytes.Contains(logBytes(t, h, id), []byte(sum)) {
+		t.Error("the token is on the session's log")
+	}
+	h.srv.Close()
+	if err := walkFiles(h.home, func(path string, data []byte) {
+		if bytes.Contains(data, []byte(sum)) {
+			t.Errorf("the token is in %s", path)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func walkFiles(root string, fn func(path string, data []byte)) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err == nil {
+			fn(path, data)
+		}
+		return err
+	})
+}

@@ -123,6 +123,13 @@ func newHarness(t *testing.T) *harness { return newNativeHarness(t, nil) }
 
 func newNativeHarness(t *testing.T, native Native) *harness {
 	t.Helper()
+	h := unstartedHarness(t, native)
+	h.start()
+	return h
+}
+
+func unstartedHarness(t *testing.T, native Native) *harness {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "api")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +137,6 @@ func newNativeHarness(t *testing.T, native Native) *harness {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	h := &harness{t: t, home: dir, socket: filepath.Join(dir, "s.sock"), native: native}
 	h.store = sessionlog.NewStore(filepath.Join(dir, "sessions"))
-	h.start()
 	return h
 }
 

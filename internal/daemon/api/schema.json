@@ -642,6 +642,17 @@
       ],
       "type": "object"
     },
+    "AuthenticateResult": {
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
     "BoundServer": {
       "properties": {
         "authorizationHost": {
@@ -1273,6 +1284,16 @@
         },
         "response": {},
         "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
           "anyOf": [
             {
               "type": "string"
@@ -5364,6 +5385,15 @@
         "$ref": "#/$defs/AgentStatusResult"
       },
       "x-grant": "daemon.configure"
+    },
+    "approval.authenticate": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/AuthenticateResult"
+      },
+      "x-grant": "approval.decide"
     },
     "approval.decide": {
       "params": {

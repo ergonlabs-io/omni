@@ -61,6 +61,8 @@ type conn struct {
 	grants   []string
 	ready    bool
 
+	peer connPeer // who opened this connection, which never changes
+
 	helloDue *time.Timer // hangs up on a client that never says hello
 
 	later sync.WaitGroup // the calls answering late

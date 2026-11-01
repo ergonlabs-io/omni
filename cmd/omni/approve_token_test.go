@@ -1,0 +1,218 @@
+//go:build unix
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/creack/pty"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/profile"
+)
+
+func profileNamed(t *testing.T, name string) *profile.Profile {
+	t.Helper()
+	p := profile.Lookup(name)
+	if p == nil {
+		t.Fatalf("no profile %s", name)
+	}
+	return p
+}
+
+// taintedAndWaiting is waitingOn for a session a person attached a file to, which
+// taints it before the model hears anything.
+func taintedAndWaiting(t *testing.T) (home, dir string, pending api.PendingApproval) {
+	t.Helper()
+	noKeys(t)
+	home = serveHome(t)
+	_, conf := fakeModel(t, modelRuns("touch ran"), modelSays("done"))
+	writeConf(t, home, conf)
+	if err := os.WriteFile(config.UserPolicyPath(home), []byte("tool bash * ask\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startServe(t, home)
+	dir = workDir(t)
+	attached := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(attached, []byte("from somewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startOmniIn(t, dir, true, home, strings.NewReader("go\n"), "chat", "--new", "--attach", attached)
+
+	env := []string{config.HomeEnvVar + "=" + home}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		out, stderr, err := omni(t, env, "approve", "--json")
+		if err != nil {
+			t.Fatalf("%v: %s", err, stderr)
+		}
+		if line, _, _ := strings.Cut(out, "\n"); line != "" {
+			if err := json.Unmarshal([]byte(line), &pending); err != nil {
+				t.Fatal(err)
+			}
+			return home, dir, pending
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing came to be waited for")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// onTerminal runs omni on a new terminal, as a person's shell would: it's that
+// terminal's session, and what the terminal is running.
+func onTerminal(t *testing.T, env []string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(append(os.Environ(), leashEnv(t)), env...)
+	ptmx, err := pty.Start(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	var out bytes.Buffer
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		io.Copy(&out, ptmx)
+	}()
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	select {
+	case err = <-waited:
+	case <-time.After(30 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("omni didn't finish on the terminal")
+	}
+	ptmx.Close()
+	<-copied
+	return out.String(), err
+}
+
+func TestATaintedSessionIsAnsweredFromATerminal(t *testing.T) {
+	home, dir, pending := taintedAndWaiting(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	id := string(pending.Request.ApprovalID)
+
+	// Everything but the terminal is right: the home, the ID, the socket.
+	_, stderr, err := omni(t, env, "approve", id)
+	if err == nil {
+		t.Fatalf("it was answered from a pipe: %s", stderr)
+	}
+	for _, want := range []string{"tainted", "no terminal"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("no %q in: %s", want, stderr)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if ran(dir) {
+		t.Fatal("it ran")
+	}
+
+	if out, err := onTerminal(t, env, "approve", id); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	waitToRun(t, dir)
+}
+
+// The reason isatty wouldn't do. A launch gives its agent a terminal, and everything
+// the agent runs has it, so this is the process the token exists to stop: it has a
+// terminal, in the foreground, and it found the approval by itself.
+func TestAnAgentsOwnProcessCantAnswerATaintedSession(t *testing.T) {
+	home, dir, pending := taintedAndWaiting(t)
+	id := string(pending.Request.ApprovalID)
+	mail := t.TempDir()
+	agent := filepath.Join(mail, "agent.sh")
+	script := fmt.Sprintf(`#!/bin/sh
+[ -t 0 ] && touch %[1]q/had-a-terminal
+%[2]q approve %[3]s >%[1]q/out 2>&1
+echo $? >%[1]q/code.tmp
+mv %[1]q/code.tmp %[1]q/code
+`, mail, os.Args[0], id)
+	if err := os.WriteFile(agent, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := os.ReadFile(filepath.Join(home, "omni.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf = fmt.Appendf(conf, "\n[agents.claude]\nbinary = %q\nupstream = \"http://127.0.0.1:9\"\n", agent)
+	if err := os.WriteFile(filepath.Join(home, "omni.conf"), conf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(os.Args[0], "claude")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+home)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	}()
+	waitUntil(t, "the agent's try", func() bool {
+		_, err := os.Stat(filepath.Join(mail, "code"))
+		return err == nil
+	})
+	said, _ := os.ReadFile(filepath.Join(mail, "out"))
+	code, _ := os.ReadFile(filepath.Join(mail, "code"))
+	if strings.TrimSpace(string(code)) == "0" {
+		t.Fatalf("an agent's process answered: %s", said)
+	}
+	if !strings.Contains(string(said), "started by a session") {
+		t.Errorf("refused for another reason: %s", said)
+	}
+	if _, err := os.Stat(filepath.Join(mail, "had-a-terminal")); err != nil {
+		t.Error("the agent had no terminal, so this proved less than it says")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if ran(dir) {
+		t.Fatal("it ran")
+	}
+}
+
+func TestDenyRunGoesBeforeWhatWasTyped(t *testing.T) {
+	home := t.TempDir()
+	got := denyRun(profileNamed(t, "claude"), home, []string{"--model", "x"})
+	if len(got) != 3 || !strings.HasPrefix(got[0], "--settings=") || !strings.Contains(got[0], filepath.Join(home, "run")) || got[1] != "--model" {
+		t.Fatalf("%q", got)
+	}
+	if got := denyRun(profileNamed(t, "codex"), home, []string{"--model", "x"}); len(got) != 2 {
+		t.Fatalf("codex got %q", got)
+	}
+	if got := denyRun(profileNamed(t, "claude"), "", nil); len(got) != 0 {
+		t.Fatalf("with no home: %q", got)
+	}
+}
+
+// A link in the home's path: the agent resolves what it opens, and a rule on the
+// spelling alone wouldn't match.
+func TestDenyRunNamesBothSpellings(t *testing.T) {
+	real := t.TempDir()
+	if err := os.Mkdir(filepath.Join(real, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := denyRun(profileNamed(t, "claude"), link, nil)
+	if len(got) != 1 || !strings.Contains(got[0], filepath.Join(link, "run")) || !strings.Contains(got[0], filepath.Join(resolved, "run")) {
+		t.Fatalf("%q", got)
+	}
+}

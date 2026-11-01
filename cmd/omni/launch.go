@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -199,7 +201,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 
 	res, err := launcher.Run(ctx, launcher.Spec{
 		Path:        binPath,
-		Args:        reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs)), // user's args stay verbatim
+		Args:        denyRun(p, home, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))), // user's args stay verbatim
 		Env:         env,
 		Diagnostics: diag,
 	})
@@ -208,6 +210,32 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitSoftware
 	}
 	return res.ExitCode
+}
+
+// denyRun keeps the agent's tools out of the daemon's run directory, as far as that
+// agent can be told to. Its flags go first, so what the user typed still comes last.
+func denyRun(p *profile.Profile, home string, agentArgs []string) []string {
+	if p.Deny == nil || home == "" {
+		return agentArgs
+	}
+	run := daemon.PathsFor(home).Dir
+	paths := []string{run}
+	if real, err := filepath.EvalSymlinks(run); err == nil && real != run {
+		paths = append(paths, real)
+	}
+	if slices.ContainsFunc(agentArgs, typedSettings) {
+		errorf("warning: your --settings replaces the ones keeping %s out of this agent's tools", p.Name)
+	}
+	denied, err := p.Deny(paths)
+	if err != nil {
+		errorf("warning: %s's tools can reach omni's run directory: %v", p.Name, err)
+		return agentArgs
+	}
+	return append(denied, agentArgs...)
+}
+
+func typedSettings(arg string) bool {
+	return arg == "--settings" || strings.HasPrefix(arg, "--settings=")
 }
 
 // planSession places the session running here among the projects. What it warns

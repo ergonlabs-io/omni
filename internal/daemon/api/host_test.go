@@ -154,7 +154,7 @@ func TestWrappedSessionIsReachedThroughItsWriter(t *testing.T) {
 }
 
 func TestEverythingTheDaemonOriginatesLandsInAWrappedLog(t *testing.T) {
-	h := newHarness(t)
+	h, _ := terminalHarness(t)
 	w := h.wrap("wrapped")
 	w.append(t, approval("apr_1"))
 	c := h.client("a")
@@ -178,7 +178,8 @@ func TestEverythingTheDaemonOriginatesLandsInAWrappedLog(t *testing.T) {
 	if err != nil || again != first {
 		t.Fatalf("retry: %d %v, first %d", again, err, first)
 	}
-	decided := rpc[SeqResult](t, c, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d", Decision: event.AllowOnce})
+	token := tokenOf(t, c)
+	decided := rpc[SeqResult](t, c, "approval.decide", DecideParams{ApprovalID: "apr_1", ClientMsgID: "d", Decision: event.AllowOnce, Token: token})
 	if decided.Seq != first+1 {
 		t.Fatalf("decision seq %d, submit %d", decided.Seq, first)
 	}

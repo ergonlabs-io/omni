@@ -1,0 +1,206 @@
+package api
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/peer"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// A session that has taken in something it can't vouch for can have a process try to
+// answer its own approvals. Anything running as this user can open the socket, so
+// the socket can't tell them from a person, and a tainted session's approvals need a
+// token. Only a client at a terminal gets one. This narrows self-approval and doesn't
+// end it: see the limits in the permissions docs.
+//
+// isatty would prove nothing, because a wrapped agent runs on a terminal the launch
+// made for it, and everything it starts inherits that. So the daemon asks the kernel
+// about the process that connected, whatever the client says of itself. The token is
+// an HMAC of the terminal under a key that lives in this process, so it's kept nowhere
+// and a restart ends it, and it only works from the terminal it was given to. The
+// client holds it in memory: it's never in a file, on a command line or in an
+// environment, so no session starts with it.
+
+// approvalTokenLife is how long a token lasts. A client asks for one when it needs
+// one, so this only bounds a token that got out.
+const approvalTokenLife = 10 * time.Minute
+
+// peers is what the daemon asks about the processes around it.
+type peers interface {
+	Get(pid int) (peer.Process, error)
+	Snapshot() (map[int]peer.Process, error)
+	Session(pid int) (int, error)
+}
+
+type kernelPeers struct{}
+
+func (kernelPeers) Get(pid int) (peer.Process, error)       { return peer.Get(pid) }
+func (kernelPeers) Snapshot() (map[int]peer.Process, error) { return peer.Snapshot() }
+func (kernelPeers) Session(pid int) (int, error)            { return peer.Session(pid) }
+
+// connPeer is the process that opened a connection, as it was then.
+type connPeer struct {
+	pid   int
+	start string
+}
+
+type connPeerKey struct{}
+
+// connContext notes who connected as the connection arrives, which is the only time
+// that can be read: macOS changes its answer as a socket gets used.
+func (s *Server) connContext(ctx context.Context, nc net.Conn) context.Context {
+	var who connPeer
+	if pid := s.peerOf(nc); pid > 0 {
+		if p, err := s.peers.Get(pid); err == nil {
+			who = connPeer{pid, p.Start}
+		}
+	}
+	return context.WithValue(ctx, connPeerKey{}, who)
+}
+
+// terminal is what a token is bound to.
+type terminal struct {
+	device  uint64
+	session int
+}
+
+func notAtATerminal(format string, a ...any) (terminal, error) {
+	return terminal{}, fail(rpcServerError, CodeNotPermitted, format, a...)
+}
+
+// terminal says which terminal this client is at, or why it doesn't count as being
+// at one. It has to be the same process that connected, in the foreground of a
+// terminal, and it can't have come from a session, or be on a terminal one is using.
+func (c *call) terminal() (terminal, error) {
+	s, who := c.s, c.c.peer
+	if who.pid <= 0 {
+		return notAtATerminal("the daemon can't tell which process this client is")
+	}
+	table, err := s.peers.Snapshot()
+	if err != nil {
+		return notAtATerminal("the daemon can't read the process table: %v", err)
+	}
+	me, ok := table[who.pid]
+	switch {
+	case !ok || me.Start != who.start:
+		return notAtATerminal("the process that opened this connection has gone")
+	case me.TTY == 0:
+		return notAtATerminal("this client has no terminal")
+	case !me.Foreground():
+		return notAtATerminal("this client isn't in the foreground of its terminal")
+	}
+	holders, err := s.launches(c.ctx)
+	if err != nil {
+		return notAtATerminal("the daemon can't read which sessions are running: %v", err)
+	}
+	inside := make(map[int]bool, len(holders)+1)
+	inside[s.self] = true
+	for pid := range holders {
+		inside[pid] = true
+	}
+	if descends(table, me.PID, inside) {
+		return notAtATerminal("this client was started by a session")
+	}
+	// A process can leave the launch's tree and stay on its terminal, so the
+	// terminals count as well as the tree.
+	for _, p := range table {
+		if p.TTY == me.TTY && descends(table, p.PID, holders) {
+			return notAtATerminal("a session is running on this client's terminal")
+		}
+	}
+	sid, err := s.peers.Session(me.PID)
+	if err != nil {
+		return notAtATerminal("the daemon can't read this client's session: %v", err)
+	}
+	return terminal{me.TTY, sid}, nil
+}
+
+// descends reports whether anything above pid is in roots.
+func descends(table map[int]peer.Process, pid int, roots map[int]bool) bool {
+	for range len(table) {
+		p, ok := table[pid]
+		if !ok {
+			return false
+		}
+		if roots[p.PPID] {
+			return true
+		}
+		pid = p.PPID
+	}
+	return false
+}
+
+// launches returns the launch processes holding sessions, not counting this daemon.
+func (s *Server) launches(ctx context.Context) (map[int]bool, error) {
+	ids, err := s.cfg.Sessions.IDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	holders := map[int]bool{}
+	for _, id := range ids {
+		holder, err := s.cfg.Sessions.Holder(ctx, id)
+		switch {
+		case errors.Is(err, sessionlog.ErrNoHolder), errors.Is(err, sessionlog.ErrNotFound):
+		case err != nil:
+			return nil, err
+		case holder.PID > 0 && holder.PID != s.self:
+			holders[holder.PID] = true
+		}
+	}
+	return holders, nil
+}
+
+func (s *Server) tokenMAC(t terminal, expires int64) []byte {
+	mac := hmac.New(sha256.New, s.tokenKey)
+	fmt.Fprintf(mac, "%d\x00%d\x00%d", expires, t.device, t.session)
+	return mac.Sum(nil)
+}
+
+func (s *Server) tokenFor(t terminal, expires int64) string {
+	return strconv.FormatInt(expires, 10) + "." + base64.RawURLEncoding.EncodeToString(s.tokenMAC(t, expires))
+}
+
+// approvalAuthenticate gives a client at a terminal its token.
+func (c *call) approvalAuthenticate(Empty) (AuthenticateResult, error) {
+	t, err := c.terminal()
+	if err != nil {
+		return AuthenticateResult{}, err
+	}
+	return AuthenticateResult{Token: c.s.tokenFor(t, c.s.now().Add(approvalTokenLife).Unix())}, nil
+}
+
+// holdsToken reports whether token is good for this client, now, on the terminal
+// it's at. Each use looks at the terminal again, so a token that got out is no use
+// from anywhere else, and neither is one whose client has stopped qualifying.
+func (c *call) holdsToken(token string) bool {
+	when, sum, ok := strings.Cut(token, ".")
+	if !ok {
+		return false
+	}
+	expires, err := strconv.ParseInt(when, 10, 64)
+	if err != nil || c.s.now().Unix() >= expires {
+		return false
+	}
+	mac, err := base64.RawURLEncoding.DecodeString(sum)
+	if err != nil {
+		return false
+	}
+	t, err := c.terminal()
+	return err == nil && hmac.Equal(mac, c.s.tokenMAC(t, expires))
+}
+
+func newTokenKey() []byte {
+	key := make([]byte, sha256.Size)
+	rand.Read(key)
+	return key
+}

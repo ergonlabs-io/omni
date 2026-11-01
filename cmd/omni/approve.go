@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -25,6 +26,9 @@ that approval: yes, once, unless a flag says otherwise. Any client can answer, a
 the first answer counts, so one that comes second fails and changes nothing.
 
 Words after "the agent says" are the model's. They prove nothing.
+
+A tainted session's approvals can only be answered from a terminal of your own, in
+the foreground, and not from inside a session.
 
 FLAGS
     --reject             say no
@@ -190,6 +194,14 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 				hints: []string{"omni approve shows what it takes"}}
 		}
 	}
+	// A session that isn't tainted needs no token, so one that can't be had isn't a
+	// failure yet. It's why, if the daemon goes on to want one.
+	var auth api.AuthenticateResult
+	authErr := d.call(ctx, "approval.authenticate", api.Empty{}, &auth)
+	var refused *api.Error
+	if authErr != nil && !errors.As(authErr, &refused) {
+		return authErr
+	}
 	var result api.SeqResult
 	err := d.call(ctx, "approval.decide", api.DecideParams{
 		ApprovalID:  a.id,
@@ -197,8 +209,13 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 		Decision:    a.decision,
 		SessionID:   session,
 		Response:    a.response,
+		Token:       auth.Token,
 	}, &result)
 	if err != nil {
+		var denied *api.Error
+		if authErr != nil && errors.As(err, &denied) && denied.Data.Code == api.CodeNotPermitted {
+			return &failure{code: exitUnavailable, msg: denied.Message, hints: []string{refused.Message}}
+		}
 		return err
 	}
 	fmt.Fprintf(os.Stdout, "%s: %s\n", a.id, a.decision)
