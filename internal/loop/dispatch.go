@@ -91,6 +91,7 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 		if names, err = project.CallNames(entries); err == nil {
 			s.callNames = names
 		}
+		s.showImages = s.cfg.ImageRoot != "" && project.ShowsImages(entries)
 	}
 	if err != nil {
 		_ = s.fail(fmt.Errorf("loop: read the log: %w", err))
@@ -198,6 +199,9 @@ func (s *Session) runBatch(ctx context.Context, batch []*pending) {
 // stopped here would lose more than the one call.
 func (s *Session) run(ctx context.Context, p *pending) {
 	env := tools.Env{Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.cfg.Gate, Policy: s.check}
+	if s.showImages {
+		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
+	}
 	// What stops here never started, which an interrupt mustn't leave in doubt.
 	if err := s.authorize(ctx, p, env); err != nil {
 		status := event.ToolFailed

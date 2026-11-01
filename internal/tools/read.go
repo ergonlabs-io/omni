@@ -66,7 +66,7 @@ func (Read) Name() string { return "read" }
 func (Read) Render(string) ToolSpec {
 	return ToolSpec{
 		Name:        "read",
-		Description: "Read a text file as numbered lines. Long files come in pages; a note says where to continue.",
+		Description: "Read a text file as numbered lines. Long files come in pages; a note says where to continue. Images show where the model can see them.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"path":{"type":"string","description":"Absolute, or relative to the workspace"},` +
 			`"offset":{"type":"integer","description":"First line, from 1"},` +
@@ -143,6 +143,9 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return failure("read %s: %v", in.Path, err)
 	}
+	if _, ok := imageType(sniff); ok && env.Images != nil {
+		return readImage(br, in.Path, env.Images)
+	}
 	if bytes.IndexByte(sniff, 0) >= 0 {
 		return failure("%s is a binary file (%s)", in.Path, plural(size, "byte"))
 	}
@@ -213,6 +216,21 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 		r.Observer.Observe(path, whole)
 	}
 	return success(out)
+}
+
+// readImage shows the model a picture, which has no lines to number.
+func readImage(src io.Reader, path string, store *ImageStore) (Result, error) {
+	data, err := io.ReadAll(io.LimitReader(src, MaxImageBytes+1))
+	if err != nil {
+		return failure("read %s: %v", path, err)
+	}
+	img, err := store.Keep(data)
+	if err != nil {
+		return failure("%s is an image that can't be shown: %v", path, err)
+	}
+	res, err := success(readOutput{Path: path, Note: fmt.Sprintf("an image, %s, shown below", plural(img.Size, "byte"))})
+	res.Images = []event.Image{img}
+	return res, err
 }
 
 func writeLine(w *strings.Builder, n int, line []byte, cut int64) {

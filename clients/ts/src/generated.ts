@@ -47,6 +47,7 @@ GapParams?: GapParams
 GrantFolderParams?: GrantFolderParams
 HelloParams?: HelloParams
 HelloResult?: HelloResult
+Image?: Image
 Input?: Input
 InterruptParams?: InterruptParams
 KillWriterParams?: KillWriterParams
@@ -488,6 +489,12 @@ daemon: DaemonInfo
 grants: (string[] | null)
 protocol: number
 }
+export interface Image {
+mediaType: string
+session?: (string | null)
+sha256: string
+size: number
+}
 export interface InterruptParams {
 clientMsgId?: (string | null)
 sessionId: string
@@ -826,6 +833,7 @@ task: Task
 }
 export interface ToolCall {
 completedAtMs?: (number | null)
+images?: (Image[] | null)
 locations?: (Location[] | null)
 process?: (ProcessRef | null)
 rawInput?: unknown

@@ -53,6 +53,8 @@ type Result struct {
 	// Unknown says the call may have taken effect and nothing will say whether it
 	// did, as with a request sent to a server that never answered.
 	Unknown bool
+	// Images are shown to the model with the output, as a tool's Env lets it.
+	Images []event.Image
 }
 
 // Env is what a tool runs against. Tools report through Sink and never touch
@@ -63,6 +65,9 @@ type Env struct {
 	Sink      event.Sink
 	Gate      Gate
 	Policy    Policy
+	// Images is where a tool puts what it shows the model. Nil means this session's
+	// model can't be shown any, so a tool answers as it would have without them.
+	Images *ImageStore
 }
 
 // Check puts a query to the session's policy. With none, nothing has been allowed,

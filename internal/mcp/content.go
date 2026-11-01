@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -20,17 +21,28 @@ var fileTypes = map[string]string{
 	"application/pdf": ".pdf", "application/json": ".json", "text/plain": ".txt",
 }
 
-// render turns content into what a model can use. A session's model reads text, so
-// text is kept as it is, a link becomes a description of one, and anything else goes
-// to a file, with a line saying what it is and where. Every block is the server's,
-// and ends up as a tool result.
-func (m *Servers) render(blocks []sdk.Content) []string {
+// maxCallImages is how many images one call can show.
+const maxCallImages = 8
+
+// render turns content into what a model can use. Text is kept as it is, a link
+// becomes a description of one, an image goes to the model if store is there and
+// it can be shown, and anything else goes to a file, with a line saying what it is
+// and where. Every block is the server's, and ends up as a tool result.
+func (m *Servers) render(blocks []sdk.Content, store *tools.ImageStore) ([]string, []event.Image) {
 	var out []string
+	var images []event.Image
 	for _, block := range blocks {
 		switch b := block.(type) {
 		case *sdk.TextContent:
 			out = append(out, b.Text)
 		case *sdk.ImageContent:
+			if store != nil && len(images) < maxCallImages {
+				if img, err := store.Keep(b.Data); err == nil {
+					images = append(images, img)
+					out = append(out, fmt.Sprintf("[image, %s, %d bytes, shown below]", img.MediaType, img.Size))
+					continue
+				}
+			}
 			out = append(out, m.keep("image", b.MIMEType, b.Data))
 		case *sdk.AudioContent:
 			out = append(out, m.keep("audio", b.MIMEType, b.Data))
@@ -44,7 +56,7 @@ func (m *Servers) render(blocks []sdk.Content) []string {
 			out = append(out, fmt.Sprintf("[%T left out]", block))
 		}
 	}
-	return out
+	return out, images
 }
 
 func (m *Servers) resource(r *sdk.ResourceContents) string {
@@ -54,9 +66,8 @@ func (m *Servers) resource(r *sdk.ResourceContents) string {
 	return fmt.Sprintf("[resource %s]\n%s", r.URI, r.Text)
 }
 
-// keep saves what a model can't read. There's no way to show one an image yet, so
-// this says that rather than pretending, and leaves it where a person or a command
-// can get at it.
+// keep saves what a model can't be shown. This says that rather than pretending, and
+// leaves it where a person or a command can get at it.
 func (m *Servers) keep(what, mime string, data []byte) string {
 	kind := cut(strings.ToValidUTF8(mime, ""), 60)
 	if m.opts.OutputDir == "" {
@@ -66,7 +77,7 @@ func (m *Servers) keep(what, mime string, data []byte) string {
 	if err != nil {
 		return fmt.Sprintf("[%s, %s, %d bytes: could not be saved: %v]", what, kind, len(data), err)
 	}
-	return fmt.Sprintf("[%s, %s, %d bytes, saved to %s. Models in this session read text only, so its contents aren't here.]", what, kind, len(data), path)
+	return fmt.Sprintf("[%s, %s, %d bytes, saved to %s. It can't be shown here, so its contents aren't here.]", what, kind, len(data), path)
 }
 
 func save(dir, mime string, data []byte) (string, error) {
@@ -102,8 +113,8 @@ func (m *Servers) reply(parts []string, isError bool) (tools.Result, error) {
 // output is a tool call's result. A server is expected to repeat structured content
 // as text for clients that want it, and may not, so it is shown as well unless it
 // has been.
-func (m *Servers) output(res toolResult) (tools.Result, error) {
-	parts := m.render(res.Content)
+func (m *Servers) output(res toolResult, store *tools.ImageStore) (tools.Result, error) {
+	parts, images := m.render(res.Content, store)
 	if res.Structured != nil {
 		data, err := json.Marshal(res.Structured)
 		if err != nil {
@@ -113,7 +124,9 @@ func (m *Servers) output(res toolResult) (tools.Result, error) {
 			parts = append(parts, "structured content: "+text)
 		}
 	}
-	return m.reply(parts, res.IsError)
+	out, err := m.reply(parts, res.IsError)
+	out.Images = images
+	return out, err
 }
 
 // promptText is a prompt as it was asked for. Roles stay on it, because a prompt can
@@ -127,7 +140,8 @@ func (m *Servers) promptText(res *sdk.GetPromptResult) []string {
 		if message == nil {
 			continue
 		}
-		for _, part := range m.render([]sdk.Content{message.Content}) {
+		parts, _ := m.render([]sdk.Content{message.Content}, nil)
+		for _, part := range parts {
 			out = append(out, fmt.Sprintf("[%s]\n%s", message.Role, part))
 		}
 	}

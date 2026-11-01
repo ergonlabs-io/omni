@@ -750,7 +750,7 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 		result.Unknown = true
 		return result, encodeErr
 	}
-	return m.output(res)
+	return m.output(res, env.Images)
 }
 
 // approve asks about one use of a running server, unless a rule settles it or someone

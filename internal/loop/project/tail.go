@@ -3,8 +3,10 @@ package project
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
 // state is a log read once. Items are updated by new entries with the same
@@ -18,6 +20,74 @@ type state struct {
 	// compaction is the latest one that can be used, and keep is its Keep.
 	compaction *event.Compaction
 	keep       map[uint64]bool
+	// pictures are the images going into this request, by call and place.
+	pictures map[pictureKey]picture
+}
+
+type pictureKey struct {
+	call event.ToolCallID
+	n    int
+}
+
+// A request can hold this much, and no more: below the count at which Anthropic
+// tightens its limit on every image, and well inside any request size.
+const (
+	maxRequestImages     = 20
+	maxRequestImageBytes = 20 << 20
+)
+
+// pickImages chooses what a request shows, newest first, as what the model saw last
+// matters most. An image that falls out reads as text from then on.
+func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.Image) ([]byte, bool)) {
+	if r.unseen == "" || load == nil || !provider.TakesImages(frozen.Family, frozen.Model) {
+		return
+	}
+	s.pictures = map[pictureKey]picture{}
+	seen := map[event.ToolCallID]bool{}
+	var total int64
+	for _, e := range slices.Backward(s.entries) {
+		body, ok := e.Item.Body.(event.ToolCall)
+		if !ok || seen[body.ToolCallID] || s.hidden(r, e) {
+			continue
+		}
+		seen[body.ToolCallID] = true
+		images := s.calls[body.ToolCallID].Images
+		for n, img := range slices.Backward(images) {
+			if len(s.pictures) == maxRequestImages || total+img.Size > maxRequestImageBytes {
+				return
+			}
+			if data, ok := load(img); ok {
+				s.pictures[pictureKey{body.ToolCallID, n}] = picture{img.MediaType, data}
+				total += int64(len(data))
+			}
+		}
+	}
+}
+
+// result is a call's result, with what it showed if that's going in this request.
+func (s *state) result(f dialect, r rules, c call, name event.ToolCallID, text string, isError bool) json.RawMessage {
+	images := s.calls[name].Images
+	if r.unseen == "" || isError || len(images) == 0 {
+		return f.result(c, text, isError)
+	}
+	var shown []picture
+	for n := range images {
+		if p, ok := s.pictures[pictureKey{name, n}]; ok {
+			shown = append(shown, p)
+		}
+	}
+	if len(shown) < len(images) {
+		text += "\n" + r.unseen
+	}
+	if len(shown) > 0 {
+		if block, ok := f.shown(c, text, shown); ok {
+			return block
+		}
+		if len(shown) == len(images) {
+			text += "\n" + r.unseen
+		}
+	}
+	return f.result(c, text, false)
 }
 
 func scan(entries []event.Entry) *state {
@@ -179,7 +249,7 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 				if repaired {
 					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: name})
 				}
-				results = append(results, f.result(sent[i], text, isError))
+				results = append(results, s.result(f, r, sent[i], name, text, isError))
 			}
 			turns = append(turns, f.results(results))
 		}

@@ -169,9 +169,21 @@ type ToolCall struct {
 	RawOutput     json.RawMessage `json:"rawOutput,omitempty"`
 	StartedAtMs   int64           `json:"startedAtMs,omitempty"`
 	CompletedAtMs *int64          `json:"completedAtMs,omitempty"`
+	// Images are what a finished call showed the model. RawOutput says so in words too.
+	Images []Image `json:"images,omitempty"`
 	// Process is what the call started, for whoever has to find it after the
 	// process that ran the call has died.
 	Process *ProcessRef `json:"process,omitempty"`
+}
+
+// Image is a picture a tool call showed the model, as the log knows it. The bytes are
+// kept beside the log, by digest, in the store of Session: a fork's copied entries
+// keep that, so they still find them.
+type Image struct {
+	MediaType string    `json:"mediaType"`
+	SHA256    string    `json:"sha256"`
+	Size      int64     `json:"size"`
+	Session   SessionID `json:"session,omitempty"`
 }
 
 // ProcessRef identifies a process group across a crash. A pid can be reused, so

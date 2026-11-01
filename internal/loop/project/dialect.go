@@ -3,6 +3,7 @@ package project
 import (
 	"bytes"
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,14 @@ type call struct {
 	freeform bool
 }
 
+// picture is an image going into a request.
+type picture struct {
+	mediaType string
+	data      []byte
+}
+
+func (p picture) base64() string { return base64.StdEncoding.EncodeToString(p.data) }
+
 // dialect is how one provider family spells a request.
 type dialect interface {
 	family() string
@@ -37,6 +46,9 @@ type dialect interface {
 	// whose it is: as a user turn it would read as something the user said.
 	summary(text string) turn
 	result(c call, text string, isError bool) json.RawMessage
+	// shown is a result with images after its text. ok is false if this kind of call
+	// can't carry them.
+	shown(c call, text string, images []picture) (block json.RawMessage, ok bool)
 	// calls finds the tool calls in a response. visible is false when it holds
 	// nothing a provider accepts on its own, which is to say only reasoning.
 	calls(items []json.RawMessage) (calls []call, visible bool, err error)
@@ -250,6 +262,14 @@ func (anthropic) result(c call, text string, isError bool) json.RawMessage {
 	return append(block, '}')
 }
 
+func (anthropic) shown(c call, text string, images []picture) (json.RawMessage, bool) {
+	content := []json.RawMessage{fmt.Appendf(nil, `{"type":"text","text":%s}`, str(text))}
+	for _, p := range images {
+		content = append(content, fmt.Appendf(nil, `{"type":"image","source":{"type":"base64","media_type":%s,"data":%q}}`, str(p.mediaType), p.base64()))
+	}
+	return fmt.Appendf(nil, `{"type":"tool_result","tool_use_id":%s,"content":[%s]}`, str(string(c.id)), joined(content)), true
+}
+
 func (anthropic) calls(items []json.RawMessage) ([]call, bool, error) {
 	var calls []call
 	visible := false
@@ -431,6 +451,19 @@ func (openai) results(blocks []json.RawMessage) turn { return turn{blocks: block
 func (openai) summary(text string) turn {
 	item := fmt.Appendf(nil, `{"type":"message","role":"assistant","content":[{"type":"output_text","text":%s}]}`, str(text))
 	return turn{assistant: true, blocks: []json.RawMessage{item}}
+}
+
+// shown has no way to reach a freeform tool, whose output is only ever text.
+func (openai) shown(c call, text string, images []picture) (json.RawMessage, bool) {
+	if c.freeform {
+		return nil, false
+	}
+	content := []json.RawMessage{fmt.Appendf(nil, `{"type":"input_text","text":%s}`, str(text))}
+	for _, p := range images {
+		url := "data:" + p.mediaType + ";base64," + p.base64()
+		content = append(content, fmt.Appendf(nil, `{"type":"input_image","image_url":%s}`, str(url)))
+	}
+	return fmt.Appendf(nil, `{"type":"function_call_output","call_id":%s,"output":[%s]}`, str(string(c.id)), joined(content)), true
 }
 
 // result has no error flag to set: the Responses API takes only text.

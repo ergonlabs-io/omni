@@ -167,6 +167,9 @@ type Config struct {
 	// OutputDir keeps the full output of commands too long for their result. It
 	// has to be somewhere the sandbox lets read reach.
 	OutputDir string
+	// ImageRoot is the sessions directory, where the images tools show a model are
+	// kept. Empty means a session's tools show none.
+	ImageRoot string
 	// Sandbox confines the session's tools, and is required: without one they
 	// refuse to run.
 	Sandbox tools.Sandbox
@@ -201,18 +204,19 @@ type Config struct {
 
 // Session runs one session. It is good for one Run.
 type Session struct {
-	cfg       Config
-	lim       Limits
-	workspace string
-	model     string
-	family    string
-	tools     map[string]tools.Tool
-	extra     []tools.Tool // added to the set, for tests
-	ledger    *edit.Ledger
-	procs     *tools.Processes
-	mcp       *mcp.Servers
-	callNames map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
-	priority  capacity.Priority                     // the running turn's
+	cfg        Config
+	lim        Limits
+	workspace  string
+	model      string
+	family     string
+	tools      map[string]tools.Tool
+	extra      []tools.Tool // added to the set, for tests
+	ledger     *edit.Ledger
+	procs      *tools.Processes
+	mcp        *mcp.Servers
+	callNames  map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
+	showImages bool                                  // this batch's tools can show the model images
+	priority   capacity.Priority                     // the running turn's
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping
@@ -789,4 +793,12 @@ func dangling(entries []event.Entry) bool {
 		}
 	}
 	return false
+}
+
+// loadImage reads an image the log names, for a request.
+func (s *Session) loadImage(img event.Image) ([]byte, bool) {
+	if s.cfg.ImageRoot == "" {
+		return nil, false
+	}
+	return tools.LoadImage(s.cfg.ImageRoot, img)
 }

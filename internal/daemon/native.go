@@ -119,6 +119,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		Capacity:        n.Capacity.Account(account, limit),
 		Requests:        requests,
 		OutputDir:       outputDir,
+		ImageRoot:       n.Root,
 		Sandbox:         sb,
 		Gate:            loop.Gate{Log: s.Log},
 		Policy:          engine,

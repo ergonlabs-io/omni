@@ -67,8 +67,10 @@ definitions, and what the model really received.
 - **Logs and progress.** A server's log goes to the session's log for you to read, and
   never to the model. Progress shows while a call runs.
 
-Models in native sessions read text. Images, audio and binary resources are saved to
-a file in the session, and the result says what they are and where.
+A model that takes images sees a server's PNG, JPEG or still GIF images, up to 3.75 MB
+each and eight a call. A request holds the newest 20, and the model is told about any
+it can't see. Other images, audio and binary resources are saved to a file in the
+session, and the result says what they are and where.
 
 ## What a server can ask for
 

@@ -642,6 +642,35 @@
       ],
       "type": "object"
     },
+    "Image": {
+      "properties": {
+        "mediaType": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mediaType",
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
     "Item": {
       "allOf": [
         {
@@ -1752,6 +1781,19 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "images": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Image"
+              },
+              "type": "array"
             },
             {
               "type": "null"

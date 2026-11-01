@@ -117,6 +117,7 @@ type bench struct {
 	limits    Limits
 	effort    string
 	subagent  string
+	imageRoot string
 	nest      Nest
 	onDelta   func(event.Delta)
 	wrapLog   func(Log) Log
@@ -211,17 +212,18 @@ func (b *bench) session() *Session {
 		gate = Gate{Log: log}
 	}
 	s, err := New(Config{
-		Meta:     b.meta(),
-		Log:      log,
-		Lease:    b.lease,
-		Provider: b.provider(),
-		Capacity: b.account,
-		Requests: requests,
-		Sandbox:  tools.Unconfined{},
-		Gate:     gate,
-		Limits:   b.limits,
-		Deltas:   b.onDelta,
-		MCPAuth:  b.mcpAuth,
+		Meta:      b.meta(),
+		Log:       log,
+		Lease:     b.lease,
+		Provider:  b.provider(),
+		Capacity:  b.account,
+		Requests:  requests,
+		Sandbox:   tools.Unconfined{},
+		ImageRoot: b.imageRoot,
+		Gate:      gate,
+		Limits:    b.limits,
+		Deltas:    b.onDelta,
+		MCPAuth:   b.mcpAuth,
 
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,

@@ -67,6 +67,9 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 	item.CompletedAtMs = &done
 	item.RawOutput = res.Output
 	item.Status = callStatus(res, err)
+	if item.Status == event.ToolCompleted {
+		item.Images = res.Images
+	}
 	return res, errors.Join(err, emit())
 }
 

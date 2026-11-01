@@ -1,7 +1,9 @@
 // Package project turns a session's log into the next model request.
 //
 // Project is a pure function of the log and a projection version: it reads no
-// clock, environment or file, so the same log gives the same bytes. Anything
+// clock, environment or file, so the same log gives the same bytes. An image is the
+// one thing the log only names, by digest, so what Policy.Images hands back is what
+// the log already says. Anything
 // volatile reaches the model only because something logged it, and it lands in
 // the tail as a user item. The frozen prefix comes from a ContextPrefix item
 // and sits first in the body, so its hash covers what is actually sent.
@@ -22,7 +24,7 @@ import (
 )
 
 // Version is the projection version new sessions are frozen at.
-const Version = 3
+const Version = 4
 
 // MainThread is the thread a native session's own requests belong to.
 const MainThread event.ThreadID = "main"
@@ -46,6 +48,9 @@ type rules struct {
 	opener    string // leads into a summary; %d is the last entry it covers
 	closing   string // follows a summary
 	todo      string // heads the todo list a compaction carried forward
+	// unseen follows the output of a call whose image isn't in the request, and a
+	// version without it sends text alone.
+	unseen string
 }
 
 // versions must keep every released version, unchanged: TestGoldenRequests pins
@@ -94,6 +99,12 @@ Quote file paths, commands and error messages exactly. Report what the user said
 	},
 }
 
+func init() {
+	v4 := versions[3]
+	v4.unseen = "This tool call produced an image that isn't shown here. Ask for it again if you need to see it."
+	versions[4] = v4
+}
+
 // Policy is the part of a projection that isn't in the log. A zero Policy
 // projects the main thread at the version the session was frozen at.
 type Policy struct {
@@ -104,6 +115,10 @@ type Policy struct {
 	// Through stops the projection at this seq, so what lands after it waits for
 	// the next request. Zero means the whole log.
 	Through uint64
+	// Images reads an image the log names, and false means it can't be had. Nil
+	// leaves every image out, which is right for a request that's only being measured
+	// or summarised.
+	Images func(event.Image) ([]byte, bool)
 }
 
 // Request is a projected request and what is known about it.
@@ -189,6 +204,13 @@ func EndsInInput(entries []event.Entry) (bool, error) {
 	return len(turns) > 0 && !turns[len(turns)-1].assistant, nil
 }
 
+// ShowsImages reports whether a session's tools should show its model images.
+func ShowsImages(entries []event.Entry) bool {
+	state := scan(entries)
+	return state.prefix != nil && versions[state.prefix.ProjectionVersion].unseen != "" &&
+		provider.TakesImages(state.prefix.Family, state.prefix.Model)
+}
+
 // Project builds the request for the log's next model call.
 func Project(entries []event.Entry, p Policy) (Request, error) {
 	return render(entries, p, false, false)
@@ -238,6 +260,7 @@ func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, err
 	if err != nil {
 		return Request{}, err
 	}
+	state.pickImages(r, frozen, p.Images)
 	turns, repairs, err := state.tail(f, r)
 	if err != nil {
 		return Request{}, err
