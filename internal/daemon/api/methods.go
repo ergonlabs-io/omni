@@ -801,6 +801,13 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 			return Empty{}, err
 		}
 	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
+		return Empty{}, err
+	}
+	if meta.Kind != nativeKind {
+		return Empty{}, fail(rpcServerError, CodeNotNative, "%s", stopRefused(c.s.alive(meta, nil)))
+	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
 	if err != nil {
 		return Empty{}, err
@@ -934,14 +941,19 @@ func resultOf(answer loop.CompactionAnswer) (CompactResult, error) {
 	return CompactResult{}, nil
 }
 
-// sessionCancel ends a session and everything below it: see Server.cancelTree.
+// sessionCancel ends a session and everything below it: see Server.cancelTree. A
+// wrapped session can't be one's child, so only the one named needs checking.
 func (c *call) sessionCancel(p CancelParams) (CancelResult, error) {
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return CancelResult{}, err
 	}
-	if _, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID); err != nil {
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
 		return CancelResult{}, err
+	}
+	if meta.Kind != nativeKind && c.s.alive(meta, nil) {
+		return CancelResult{}, fail(rpcServerError, CodeNotNative, "%s", stopRefused(true))
 	}
 	cancelled, err := c.s.cancelTree(c.ctx, p.SessionID, key)
 	if err != nil {

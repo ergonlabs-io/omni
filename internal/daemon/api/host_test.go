@@ -243,6 +243,54 @@ func TestAWrappedSessionRefusesAMessageItCouldNeverRead(t *testing.T) {
 	lease.Release()
 }
 
+// Nothing tells a wrapped agent to stop, so neither call may look as if it did. A
+// cancel would also say the session has ended while its agent runs on. With no launch
+// process left that's true, so a cancel still closes the session.
+func TestAWrappedSessionRefusesAStopThatCouldNeverReachIt(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, event.ModelCall{Model: "m"})
+	c := h.client("a")
+	lastSeq := func() uint64 {
+		t.Helper()
+		entries, err := h.store.Peek(context.Background(), w.id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries[len(entries)-1].Seq
+	}
+	interrupt := InterruptParams{SessionID: w.id, ClientMsgID: "i"}
+	cancel := CancelParams{SessionID: w.id, ClientMsgID: "c"}
+
+	for name, e := range map[string]*Error{
+		"interrupt": refused(t, c, "session.interrupt", interrupt, CodeNotNative),
+		"cancel":    refused(t, c, "session.cancel", cancel, CodeNotNative),
+	} {
+		if e.Message != stopRefused(true) {
+			t.Fatalf("%s refused with %q", name, e.Message)
+		}
+	}
+	if seq := lastSeq(); seq != 1 {
+		t.Fatalf("a refused stop moved the log to %d", seq)
+	}
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session; got.State == StateEnded {
+		t.Fatalf("session = %+v", got)
+	}
+
+	w.exit()
+	waitUntil(t, "writer dropped", func() bool { return h.srv.Live(w.id) == nil })
+	if e := refused(t, c, "session.interrupt", interrupt, CodeNotNative); e.Message != stopRefused(false) {
+		t.Fatalf("refused with %q", e.Message)
+	}
+	if seq := lastSeq(); seq != 1 {
+		t.Fatalf("a refused interrupt moved the log to %d", seq)
+	}
+	rpc[CancelResult](t, c, "session.cancel", cancel)
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session; got.State != StateEnded {
+		t.Fatalf("session = %+v", got)
+	}
+}
+
 func TestRefusalsFromTheWriterKeepTheirCodes(t *testing.T) {
 	h := newHarness(t)
 	w := h.wrap("wrapped")
@@ -255,7 +303,6 @@ func TestRefusalsFromTheWriterKeepTheirCodes(t *testing.T) {
 	refused(t, c, "session.grantFolder", reused, CodeClientMsgReuse)
 	refused(t, c, "session.subscribe", SubscribeParams{SessionID: w.id, From: new(uint64(99))}, CodeInvalidParams)
 
-	rpc[CancelResult](t, c, "session.cancel", CancelParams{SessionID: w.id, ClientMsgID: "x"})
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	l, err := h.srv.hub.use(ctx, w.id)
@@ -263,6 +310,9 @@ func TestRefusalsFromTheWriterKeepTheirCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.srv.hub.done(l)
+	if _, err := l.w.once(ctx, noticeItem("end", noticeCancelled, "session cancelled"), guardNone); err != nil {
+		t.Fatal(err)
+	}
 	_, err = l.w.once(ctx, noticeItem("late", "c", "t"), guardOpen)
 	var e *Error
 	if !errors.As(err, &e) || e.Data.Code != CodeSessionBusy {

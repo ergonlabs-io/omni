@@ -386,6 +386,16 @@ func inputRefused(kind event.SessionKind, live bool) string {
 	return "No process is answering for this session, so it can't take messages."
 }
 
+// stopRefused is why a wrapped session can't be interrupted, or cancelled while its
+// agent runs: nothing on the log reaches the agent, so saying so would look like
+// stopping it. live is as for session.
+func stopRefused(live bool) string {
+	if live {
+		return "This session runs in a terminal, and omni can't stop it. Stop it there instead."
+	}
+	return "No process is answering for this session, so there's nothing to interrupt."
+}
+
 func (f *fold) title(meta event.SessionMeta) Title {
 	switch {
 	case meta.Name != "":
