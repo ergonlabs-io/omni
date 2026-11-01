@@ -40,6 +40,10 @@
 //     secret are refused unseen, and roots are the session's folders.
 //   - Everything from a server passes a filter before the SDK decodes it. See filter.go.
 //
+// A person can narrow any of this for themselves in omni.conf: turn a server off, or
+// limit its tools. That is applied by Limited and in the catalog, so a tool that's
+// off isn't listed, however often the server lists it, and can't be called.
+//
 // Omni's own servers are the one exception to whose code it is, and all of the above
 // that doesn't depend on that still holds of them: see shipped.go and package
 // firstparty.
@@ -398,6 +402,10 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	if in.Arguments != nil && !strings.HasPrefix(strings.TrimSpace(string(in.Arguments)), "{") {
 		return tools.Result{}, refused("arguments must be an object")
 	}
+	// Before anything starts: there's nothing to approve for a tool that can't run.
+	if in.Tool != "" && !s.offers(in.Tool) {
+		return tools.Result{}, refused("the user has turned off %s's tool %q", in.Server, in.Tool)
+	}
 	conn, err := m.connection(ctx, call, s, in, env)
 	if err != nil {
 		return tools.Result{}, err
@@ -671,7 +679,7 @@ func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env
 		return nil, err
 	}
 	conn := &connection{client: c, access: access, usageID: event.ItemID("usage:mcp:" + s.Name + ":" + randomID())}
-	if conn.catalog, err = c.list(ctx); err != nil {
+	if conn.catalog, err = c.list(ctx, s.offers); err != nil {
 		c.close()
 		// A server that exited has more to say than the timeout it caused.
 		if failure := c.failure(); failure != nil {

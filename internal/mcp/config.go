@@ -18,6 +18,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
@@ -59,7 +60,21 @@ type Server struct {
 	// file has a way to, which is what keeps a repository out of that class.
 	launcher *firstparty.Launcher
 
+	// enabledTools and disabledTools are what a person's omni.conf says of its tools,
+	// which only Limited sets. See offers.
+	enabledTools  []string
+	disabledTools []string
+
 	Problem string
+}
+
+// offers says whether a tool can be offered at all. Names are exact, and it is the
+// person's say, so nothing a server sends or a rule allows gets past it.
+func (s Server) offers(tool string) bool {
+	if s.enabledTools != nil && !slices.Contains(s.enabledTools, tool) {
+		return false
+	}
+	return !slices.Contains(s.disabledTools, tool)
 }
 
 // callLimit is how long one request gets.
@@ -108,9 +123,7 @@ type fileServer struct {
 }
 
 var (
-	// validName is what a server or tool may be called. Names reach the model as
-	// part of the session's own context, so they can't be allowed to say anything.
-	validName    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	validName    = config.MCPName
 	validEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	placeholder  = regexp.MustCompile(`\$\{([^{}:]*)(:-[^{}]*)?\}`)
 	// holdsSecret is a setting that looks like it's carrying a credential. A literal
@@ -205,6 +218,27 @@ func Merge(layers ...[]Server) []Server {
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Server) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// Limited applies what a person's omni.conf says to the servers a session would have.
+// It goes after every Merge, so what's named applies wherever a server came from, and
+// it can only take away: a server that isn't in servers stays out, whatever limits
+// says, and one with a Problem keeps it. Every server still needs its approval. A
+// timeout can go past omni's default, but never past one the server's own entry sets.
+func Limited(servers []Server, limits map[string]config.MCPLimit) []Server {
+	out := make([]Server, 0, len(servers))
+	for _, s := range servers {
+		limit := limits[s.Name]
+		if limit.Off {
+			continue
+		}
+		s.enabledTools, s.disabledTools = limit.EnabledTools, limit.DisabledTools
+		if limit.ToolTimeout > 0 && (s.CallTimeout == 0 || limit.ToolTimeout < s.CallTimeout) {
+			s.CallTimeout = limit.ToolTimeout
+		}
+		out = append(out, s)
+	}
 	return out
 }
 

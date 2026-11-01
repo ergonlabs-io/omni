@@ -200,6 +200,10 @@ type Effective struct {
 	SandboxExclude Value[[]string]
 	SandboxSet     map[string]Value[string]
 
+	// MCP are the [mcp.<id>] tables, keyed by server name. Read them through MCPLimits.
+	// Global config only.
+	MCP map[string]MCPRule
+
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.
 	Models map[string]ModelRule

@@ -152,6 +152,16 @@ func (m Models) SandboxEnv() config.SandboxEnv {
 	return eff.SandboxEnv()
 }
 
+// MCPLimits is [mcp]. Unlike the rest of this, a config that can't be read is an error:
+// no limits would be every server someone turned off, back on.
+func (m Models) MCPLimits() (map[string]config.MCPLimit, error) {
+	eff, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	return eff.MCPLimits(), nil
+}
+
 // holdFix is how to run a native session while the hold is on.
 const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
 	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env or api_key_helper"

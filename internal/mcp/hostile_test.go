@@ -248,7 +248,7 @@ func FuzzWire(f *testing.F) {
 			return
 		}
 		defer c.close()
-		_, _ = safely(func() (catalog, error) { return c.list(ctx) })
+		_, _ = safely(func() (catalog, error) { return c.list(ctx, func(string) bool { return true }) })
 		_, _ = safely(func() (toolResult, error) { return c.callTool(ctx, "t", json.RawMessage(`{}`), "x") })
 	})
 }

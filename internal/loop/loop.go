@@ -25,6 +25,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -218,7 +219,11 @@ type Config struct {
 	MCPAuth mcp.Auth
 	// FirstParty launches omni's own MCP servers. Nil means a session has none.
 	FirstParty *firstparty.Launcher
-	Limits     Limits
+	// MCPLimits is what config says about those servers, by name. It is asked when a
+	// run first reads them, and if it can't answer the run has none, since a server
+	// someone turned off can't be told from the rest. Nil means nobody has said anything.
+	MCPLimits func() (map[string]config.MCPLimit, error)
+	Limits    Limits
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
@@ -331,7 +336,15 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 	if s.cfg.UserSettings != "" {
 		user, err = mcp.LoadUser(s.cfg.UserSettings, s.workspace)
 	}
-	return mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty)), err
+	servers := mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty))
+	if s.cfg.MCPLimits == nil {
+		return servers, err
+	}
+	limits, limitErr := s.cfg.MCPLimits()
+	if limitErr != nil {
+		return nil, errors.Join(err, limitErr)
+	}
+	return mcp.Limited(servers, limits), err
 }
 
 // folders is what the session can reach right now, grants included.

@@ -14,6 +14,17 @@ type rawGlobal struct {
 	Native   rawNative             `toml:"native"`
 	Models   map[string]rawModel   `toml:"models"`
 	Sandbox  rawSandbox            `toml:"sandbox"`
+	MCP      map[string]rawMCP     `toml:"mcp"`
+}
+
+// rawMCP mirrors one [mcp.<id>] table. Like [native] it is global only: this is a
+// person limiting a server, and a repo has nothing to say about that. The lists are
+// nil unless a layer set them, and an empty one means something.
+type rawMCP struct {
+	Enabled       *bool    `toml:"enabled"`
+	EnabledTools  []string `toml:"enabled_tools"`
+	DisabledTools []string `toml:"disabled_tools"`
+	ToolTimeout   *string  `toml:"tool_timeout"`
 }
 
 // rawSandbox mirrors omni.conf's [sandbox] table, which holds the one [sandbox.env]

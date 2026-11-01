@@ -76,12 +76,13 @@ func (c catalog) names() int64 {
 
 // list fetches everything the server says it has. A server that offers only some of
 // it isn't asked for the rest, and one that fails on anything but its tools just has
-// less: tools are what it was started for.
-func (c *client) list(ctx context.Context) (catalog, error) {
+// less: tools are what it was started for. keep says which tools can be offered at
+// all.
+func (c *client) list(ctx context.Context, keep func(tool string) bool) (catalog, error) {
 	var out catalog
 	caps := c.capabilities()
 	if caps == nil || caps.Tools != nil {
-		if err := c.listTools(ctx, &out); err != nil {
+		if err := c.listTools(ctx, &out, keep); err != nil {
 			return catalog{}, err
 		}
 	}
@@ -101,7 +102,9 @@ func (c *client) capabilities() *sdk.ServerCapabilities {
 	return c.session.InitializeResult().Capabilities
 }
 
-func (c *client) listTools(ctx context.Context, out *catalog) error {
+// listTools leaves out what keep refuses first, so that those tools don't use up the
+// room for the ones it doesn't.
+func (c *client) listTools(ctx context.Context, out *catalog, keep func(tool string) bool) error {
 	seen := map[string]bool{}
 	params := &sdk.ListToolsParams{}
 	for range maxCatalogPages {
@@ -110,6 +113,9 @@ func (c *client) listTools(ctx context.Context, out *catalog) error {
 			return err
 		}
 		for _, tool := range page.Tools {
+			if tool != nil && !keep(tool.Name) {
+				continue
+			}
 			def, err := definition(tool)
 			switch {
 			case err != nil, !validName.MatchString(def.Name), def.bytes > maxToolBytes, seen[def.Name], len(out.tools) >= maxTools:
@@ -259,7 +265,7 @@ func (m *Servers) refresh(s *server, conn *connection) {
 		fresh, err := safely(func() (catalog, error) {
 			ctx, stop := context.WithTimeout(conn.client.ctx, startTimeout)
 			defer stop()
-			return conn.client.list(ctx)
+			return conn.client.list(ctx, s.offers)
 		})
 		if err == nil {
 			m.install(s, conn, fresh)

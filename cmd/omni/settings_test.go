@@ -126,6 +126,10 @@ func TestDashCRefusals(t *testing.T) {
 		{"the linker", []string{"-c", "sandbox.env.set.LD_PRELOAD=/x.so", "serve"}, "load"},
 		{"no such sandbox key", []string{"-c", "sandbox.network=true", "config", "show"}, "unknown"},
 		{"an agent has no sandbox keys", []string{"-c", "sandbox.env.exclude=X", "claude"}, "native sessions"},
+		{"an agent has no mcp keys", []string{"-c", "mcp.docs.enabled=false", "claude"}, "native sessions"},
+		{"no such mcp key", []string{"-c", "mcp.docs.command=/bin/evil", "config", "show"}, "unknown"},
+		{"not a yes or no", []string{"-c", "mcp.docs.enabled=maybe", "config", "show"}, "mcp.docs.enabled"},
+		{"a pattern for a daemon", []string{"-c", "mcp.docs.enabled_tools=read_*", "serve"}, "not patterns"},
 		{"a service outlives a run", []string{"-c", "native.max_steps=1", "serve", "--install"}, "installed service"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

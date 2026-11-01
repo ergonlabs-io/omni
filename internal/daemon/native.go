@@ -52,6 +52,9 @@ type Native struct {
 	MCPAuth mcp.Auth
 	// FirstParty launches omni's own MCP servers. Nil means sessions have none.
 	FirstParty *firstparty.Launcher
+	// MCPLimits is [mcp]. It is asked by every run, so a change applies from a
+	// session's next one. Nil means nobody has said anything.
+	MCPLimits func() (map[string]config.MCPLimit, error)
 	// Policy makes the rules a session runs under. It is asked by every run, so an
 	// edited file applies from a session's next one. Nil means omni's defaults.
 	Policy func(context.Context, api.NativeSession) (policy.Engine, error)
@@ -142,6 +145,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		SubagentModel:   tuned.SubagentModel,
 		MCPAuth:         n.MCPAuth,
 		FirstParty:      n.FirstParty,
+		MCPLimits:       n.MCPLimits,
 	}
 }
 

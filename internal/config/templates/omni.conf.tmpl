@@ -86,6 +86,24 @@ redact = true
 # reasoning_effort  = "high"   # the model's own default if unset. anthropic: low medium
 #                              # high xhigh max. openai: none minimal low medium high xhigh
 
+# --- MCP servers -----------------------------------------------------------
+#
+# Limits on the MCP servers a native session gets from .mcp.json, your Claude Code
+# settings or native.first_party_servers. A table goes by the server's name. It can
+# only take away: it can't add a server, start one or skip an approval, and naming a
+# server nobody configured does nothing. None of this can be set from a repo, and a
+# wrapped claude or codex session reads its own settings, not these.
+#
+# [mcp.github]
+# enabled = false                     # take the server away from every session
+# enabled_tools = ["search", "read"]  # the only tools it can offer. [] is none
+# disabled_tools = ["delete_repo"]    # taken away after that. Both are exact names,
+#                                     # not patterns. A pattern here is an error, and
+#                                     # in disabled_tools it turns the server off
+# tool_timeout = "2m"                 # how long one request gets, 1s to 1h. The default
+#                                     # is 5m. It can't go past a timeout the server's
+#                                     # own entry sets
+
 # --- sandbox ---------------------------------------------------------------
 #
 # What reaches a command a native session runs. A command gets a short list from

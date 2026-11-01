@@ -67,6 +67,14 @@ var backendProbes = map[string]string{
 	"stream_idle_timeout": "8m0s",
 }
 
+// mcpProbes are probes for a [mcp.<id>] table. The value is what -c takes.
+var mcpProbes = map[string]string{
+	"enabled":        "false",
+	"enabled_tools":  "probe_one,probe_two",
+	"disabled_tools": "probe_three",
+	"tool_timeout":   "7m0s",
+}
+
 // sandboxProbes are probes for [sandbox]. The value is what -c takes.
 var sandboxProbes = map[string]string{
 	"env.inherit": "PROBE_ONE,PROBE_TWO",
@@ -245,6 +253,27 @@ func TestSchemaIsConsistent(t *testing.T) {
 		}
 	})
 
+	t.Run("mcp", func(t *testing.T) {
+		keys := scalarKeys(t, reflect.TypeOf(rawMCP{}))
+		for _, k := range keys {
+			if !knownMCPPaths[k] {
+				t.Errorf("rawMCP carries %q but knownMCPPaths omits it", k)
+			}
+			var m rawMCP
+			if known, err := setRawMCPField(&m, k, mcpProbes[k]); !known || err != nil {
+				t.Errorf("setRawMCPField(%q) known=%v err=%v", k, known, err)
+			}
+			if !NativeKey("mcp.x." + k) {
+				t.Errorf("mcp.x.%s isn't a key the daemon takes", k)
+			}
+		}
+		for k := range knownMCPPaths {
+			if !contains(keys, k) {
+				t.Errorf("knownMCPPaths names %q but rawMCP has no such field", k)
+			}
+		}
+	})
+
 	t.Run("every key has a probe", func(t *testing.T) {
 		for _, typ := range []reflect.Type{reflect.TypeOf(rawDefaults{}), reflect.TypeOf(rawAgent{})} {
 			for _, k := range scalarKeys(t, typ) {
@@ -360,6 +389,18 @@ func TestSchemaRoundTrips(t *testing.T) {
 				t.Fatal(err)
 			}
 			moved(t, e, issues, "backends.b."+k, probe)
+		})
+	}
+	for k, probe := range mcpProbes {
+		t.Run("mcp/"+k, func(t *testing.T) {
+			var m rawMCP
+			if _, err := setRawMCPField(&m, k, probe); err != nil {
+				t.Fatal(err)
+			}
+			e := builtinDefaults("native")
+			var issues []Issue
+			applyMCP(e, map[string]rawMCP{"s": m}, loc, &issues)
+			moved(t, e, issues, "mcp.s."+k, strings.ReplaceAll(probe, ",", ", "))
 		})
 	}
 	for k, probe := range sandboxProbes {

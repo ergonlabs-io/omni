@@ -85,6 +85,19 @@ variable.
 | `sandbox.env.exclude` | list of strings | none | Names or globs to drop. It beats `inherit` and omni's list |
 | `sandbox.env.set.<NAME>` | string | none | A variable to give every command. It beats `exclude` |
 
+## `[mcp.<id>]`
+
+Limits on an MCP server in native sessions, by the server's name. See
+[MCP server limits](../../configuration/configuration-file/#mcp-server-limits). Set in
+`omni.conf` or with `omni serve -c`, and never from a repo or an `OMNI_*` variable.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `mcp.<id>.enabled` | bool | `true` | `false` takes the server away from every session |
+| `mcp.<id>.enabled_tools` | list of strings | every tool | The only tools the server can offer. Exact names, not patterns. `[]` is none |
+| `mcp.<id>.disabled_tools` | list of strings | none | Tools taken away after that. Exact names, not patterns |
+| `mcp.<id>.tool_timeout` | duration | `5m` | How long one request gets, from `1s` to `1h`. It can't go past a timeout the server's own entry sets |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

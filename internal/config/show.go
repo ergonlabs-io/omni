@@ -95,6 +95,26 @@ func (e *Effective) Rows() []Row {
 			add(base+"reasoning_effort", fmt.Sprintf("%q", r.ReasoningEffort.V), r.ReasoningEffort.Source)
 		}
 	}
+	for _, id := range slices.Sorted(maps.Keys(e.MCP)) {
+		r := e.MCP[id]
+		base := "mcp." + id + "."
+		if r.Enabled.Source != "" {
+			add(base+"enabled", fmt.Sprintf("%v", r.Enabled.V), r.Enabled.Source)
+		}
+		if r.EnabledTools.Source != "" {
+			add(base+"enabled_tools", strings.Join(r.EnabledTools.V, ", "), r.EnabledTools.Source)
+		}
+		if r.DisabledTools.Source != "" {
+			shown := strings.Join(r.DisabledTools.V, ", ")
+			if r.unreadable {
+				shown = "can't be read, so this server is off"
+			}
+			add(base+"disabled_tools", shown, r.DisabledTools.Source)
+		}
+		if r.ToolTimeout.Source != "" {
+			add(base+"tool_timeout", r.ToolTimeout.V.String(), r.ToolTimeout.Source)
+		}
+	}
 	if e.SandboxInherit.Source != builtinSource {
 		add("sandbox.env.inherit", strings.Join(e.SandboxInherit.V, ", "), e.SandboxInherit.Source)
 	}

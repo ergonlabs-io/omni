@@ -208,6 +208,29 @@ func setRawSandboxField(s *rawSandbox, path, v string) (known bool, err error) {
 	return true, nil
 }
 
+// setRawMCPField is setRawDefaultsField's counterpart for a [mcp.<id>] table, for -c.
+// A list is comma-separated, and replaces what lower layers said. OMNI_* doesn't reach
+// these.
+func setRawMCPField(m *rawMCP, path, v string) (known bool, err error) {
+	switch path {
+	case "enabled":
+		b, e := strconv.ParseBool(v)
+		if e != nil {
+			return true, e
+		}
+		m.Enabled = &b
+	case "enabled_tools":
+		m.EnabledTools = splitList(v)
+	case "disabled_tools":
+		m.DisabledTools = splitList(v)
+	case "tool_timeout":
+		m.ToolTimeout = &v
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
 // splitList reads a comma-separated list. It is never nil, as an empty list is a setting.
 func splitList(v string) []string {
 	out := []string{}

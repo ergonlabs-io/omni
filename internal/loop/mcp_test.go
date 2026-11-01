@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -523,5 +525,100 @@ func TestShippedServersComeFromTheDaemon(t *testing.T) {
 	first, second := prefixOf(t, plain.entries()), prefixOf(t, on.entries())
 	if first.System != second.System {
 		t.Fatal("it changed the prefix")
+	}
+}
+
+// The whole path of a turned off tool in a session: what the model hears, and what
+// happens when it names the tool anyway. It reaches no approval and no server.
+func TestATurnedOffToolNeverReachesTheServer(t *testing.T) {
+	server := newDocsServer(t)
+	b := newBench(t,
+		reply(call("c1", "mcp", `{"server":"docs"}`)),
+		reply(call("c2", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)),
+		reply(text("done")),
+		reply(text("and again")),
+	)
+	b.configure(server)
+	b.gate = true
+	b.mcpLimits = func() (map[string]config.MCPLimit, error) {
+		return map[string]config.MCPLimit{"docs": {DisabledTools: []string{"lookup"}}}, nil
+	}
+	s := b.session()
+	stop := b.start(s)
+	b.say("go")
+	request := b.waitForRequest()
+	b.decide(request.ApprovalID, event.AllowOnce)
+	b.complete(1)
+	b.say("more")
+	b.complete(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := b.entries()
+	if got := finalCall(t, entries, "c1"); strings.Contains(string(got.RawOutput), "lookup") {
+		t.Fatalf("the server's overview offered it: %+v", got)
+	}
+	got := finalCall(t, entries, "c2")
+	if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "turned off") {
+		t.Fatalf("%+v", got)
+	}
+	if server.calls.Load() != 0 {
+		t.Fatalf("%d calls", server.calls.Load())
+	}
+	if n := len(requestsOn(entries)); n != 1 {
+		t.Fatalf("%d approvals, want the one to start the server", n)
+	}
+	blocks := mcpBlocks(entries)
+	if len(blocks) == 0 || slices.ContainsFunc(blocks, func(s string) bool { return strings.Contains(s, "lookup") }) {
+		t.Fatalf("blocks: %q", blocks)
+	}
+}
+
+func TestATurnedOffServerIsNotInASession(t *testing.T) {
+	server := newDocsServer(t)
+	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs"}`)), reply(text("done")))
+	b.configure(server)
+	b.mcpLimits = func() (map[string]config.MCPLimit, error) {
+		return map[string]config.MCPLimit{"docs": {Off: true}}, nil
+	}
+	b.say("go")
+	b.complete(1)
+	got := finalCall(t, b.entries(), "c1")
+	if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "no MCP server called") {
+		t.Fatalf("%+v", got)
+	}
+	if blocks := mcpBlocks(b.entries()); len(blocks) != 0 {
+		t.Fatalf("blocks: %q", blocks)
+	}
+	if server.requests.Load() != 0 {
+		t.Fatal("it was reached")
+	}
+}
+
+// Not knowing what a person turned off isn't the same as nothing being off. The run
+// goes on without servers, and says why.
+func TestLimitsThatCantBeReadCostTheServers(t *testing.T) {
+	server := newDocsServer(t)
+	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs"}`)), reply(text("done")))
+	b.configure(server)
+	b.mcpLimits = func() (map[string]config.MCPLimit, error) { return nil, errors.New("omni.conf can't be read") }
+	b.say("go")
+	b.complete(1)
+	entries := b.entries()
+	if got := finalCall(t, entries, "c1"); got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "no MCP server called") {
+		t.Fatalf("%+v", got)
+	}
+	if server.requests.Load() != 0 {
+		t.Fatal("it was reached")
+	}
+	found := false
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeMCPConfig && strings.Contains(n.Text, "omni.conf can't be read") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("nothing says why:\n%s", dump(entries))
 	}
 }

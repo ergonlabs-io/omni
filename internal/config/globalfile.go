@@ -27,12 +27,12 @@ func loadGlobal(path string) (rawGlobal, *fileLoad, error) {
 }
 
 // checkGlobalKeys validates every key present in omni.conf: top level must
-// be "defaults", "agents", "backends", "native", "models", or "sandbox"; under [defaults], keys must be in
+// be "defaults", "agents", "backends", "native", "models", "sandbox", or "mcp"; under [defaults], keys must be in
 // knownDefaultsPaths; under [agents.<name>], keys must be in
 // knownAgentPaths (agent names themselves are user-chosen and unrestricted
 // here — profiles.d can register arbitrary agents); under
 // [backends.<name>], keys must be in knownBackendPaths; under [models.<glob>],
-// keys must be in knownModelPaths.
+// keys must be in knownModelPaths; under [mcp.<id>], keys must be in knownMCPPaths.
 func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 	var issues []Issue
 	for _, topKey := range slices.Sorted(maps.Keys(generic)) {
@@ -141,9 +141,29 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownSandboxPaths))
 				}
 			}
+		case "mcp":
+			servers, ok := topVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for _, id := range slices.Sorted(maps.Keys(servers)) {
+				sub, ok := servers[id].(map[string]interface{})
+				// applyMCP refuses a table named like a credential, without repeating it.
+				if !ok || looksLikeCredential(id) {
+					continue
+				}
+				full := "mcp." + id
+				leaves := map[string]interface{}{}
+				flattenLeaves("", sub, leaves)
+				for _, p := range sortedLeaves(leaves) {
+					if !knownMCPPaths[p] {
+						issues = append(issues, unknownKeyIssue(full+"."+p, p, fl.src(full+"."+p), knownMCPPaths))
+					}
+				}
+			}
 		default:
 			issues = append(issues, unknownKeyIssue(topKey, topKey, fl.src(topKey),
-				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true}))
+				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true, "mcp": true}))
 		}
 	}
 	return issues

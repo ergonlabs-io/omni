@@ -18,6 +18,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -127,6 +128,7 @@ type bench struct {
 	limit     int  // the account's
 	parent    bool // its session has a parent
 	mcpAuth   mcp.Auth
+	mcpLimits func() (map[string]config.MCPLimit, error)
 
 	checkpoints *checkpoint.Store
 }
@@ -227,6 +229,7 @@ func (b *bench) session() *Session {
 		Limits:    b.limits,
 		Deltas:    b.onDelta,
 		MCPAuth:   b.mcpAuth,
+		MCPLimits: b.mcpLimits,
 
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,

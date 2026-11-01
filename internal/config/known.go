@@ -58,6 +58,14 @@ var knownModelPaths = map[string]bool{
 	"reasoning_effort":  true,
 }
 
+// knownMCPPaths are the recognized keys of a [mcp.<id>] table.
+var knownMCPPaths = map[string]bool{
+	"enabled":        true,
+	"enabled_tools":  true,
+	"disabled_tools": true,
+	"tool_timeout":   true,
+}
+
 // knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and
 // knownSandboxWildcards the ones whose leaves are variables' names, which
 // applySandbox validates.

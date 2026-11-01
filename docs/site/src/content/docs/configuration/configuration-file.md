@@ -284,6 +284,50 @@ run, so a change applies from a session's next run. `omni serve -c` takes them t
 with commas between a list's items: `-c sandbox.env.inherit=JAVA_HOME,GOPATH`, or
 `-c sandbox.env.set.NAME=value`.
 
+## MCP server limits
+
+Native sessions get their MCP servers from `.mcp.json`, your Claude Code settings and
+`native.first_party_servers`. A `[mcp.<id>]` table limits one of them, for you, by name:
+
+```toml
+[mcp.github]
+enabled_tools = ["search", "read"]   # the only tools it can offer
+disabled_tools = ["read"]            # taken away after that
+tool_timeout = "2m"                  # how long one request gets
+
+[mcp.docs]
+enabled = false                      # gone from every session
+```
+
+A tool that's off isn't offered to the model, and is refused if the model names it, with
+nothing sent to the server and nobody asked. That holds if the server changes its list
+later. A server that's off isn't in a session at all, even if its entry says `required`.
+
+`enabled_tools` and `disabled_tools` are exact names, because a pattern can't say what a
+server will offer next week. `[]` in `enabled_tools` is no tools. They cover tools only,
+so a server's prompts and resources stay available until the server is off. A pattern is
+an error in `omni config check`: left out of `enabled_tools`, which leaves that list
+narrower, and in `disabled_tools` it turns the server off until it's fixed, since what
+it was meant to stop can't be told.
+
+`tool_timeout` runs from `1s` to `1h`. It can go past the default of `5m`, but not past
+a timeout the server's own entry sets. Once a server turns a call into a task, the task
+has its own limit of an hour.
+
+A table can only take away. It can't add a server, start one, skip an approval or make
+usable a server that isn't, and naming a server nobody has configured does nothing, so
+`omni config check` can't tell you about a misspelled name. A table goes by the name, so
+it applies wherever that name comes from, and a server under a different name is a
+different server.
+
+`omni config show` lists these keys with where each came from. They're global: a repo
+can't set them, and neither can an `OMNI_*` variable. If `omni.conf` can't be read, a
+session has no servers, rather than every one you turned off. The daemon reads these
+when a run first needs its servers, so a change applies from a session's next run.
+`omni serve -c` takes them too, with commas between a list's items:
+`-c mcp.github.enabled_tools=search,read`. Wrapped `claude` and `codex` sessions keep to
+their own settings.
+
 ## Per-agent config
 
 Per-agent settings go in an `[agents.<name>]` table:

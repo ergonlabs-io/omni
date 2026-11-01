@@ -62,6 +62,7 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeMaxSkills = Value[int]{defaultMaxSkills, builtinSource}
 	e.NativeMaxSkillBytes = Value[int]{defaultMaxSkillBytes, builtinSource}
 	e.Models = map[string]ModelRule{}
+	e.MCP = map[string]MCPRule{}
 	e.SandboxInherit = Value[[]string]{nil, builtinSource}
 	e.SandboxExclude = Value[[]string]{nil, builtinSource}
 	e.SandboxSet = map[string]Value[string]{}
