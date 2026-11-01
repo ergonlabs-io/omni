@@ -740,6 +740,80 @@
       ],
       "type": "object"
     },
+    "CheckpointInfo": {
+      "properties": {
+        "atMs": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "atMs"
+      ],
+      "type": "object"
+    },
+    "CheckpointsResult": {
+      "properties": {
+        "checkpoints": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/CheckpointInfo"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turns": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "checkpoints",
+        "turns"
+      ],
+      "type": "object"
+    },
     "ChildSession": {
       "properties": {
         "sessionId": {
@@ -912,6 +986,31 @@
       "required": [
         "summarises",
         "summary"
+      ],
+      "type": "object"
+    },
+    "Conflict": {
+      "properties": {
+        "fixed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "why"
       ],
       "type": "object"
     },
@@ -1285,11 +1384,17 @@
           ]
         },
         "toolCallId": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "toolCallId",
         "changes"
       ],
       "type": "object"
@@ -3050,6 +3155,110 @@
       ],
       "type": "object"
     },
+    "Outcome": {
+      "properties": {
+        "conflicts": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "kept": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notKept": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repeat": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restored": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reverted": {
+          "type": "boolean"
+        },
+        "to": {
+          "type": "string"
+        },
+        "undo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "reverted",
+        "to",
+        "exact"
+      ],
+      "type": "object"
+    },
     "ParentRef": {
       "properties": {
         "session": {
@@ -3486,6 +3695,77 @@
       "required": [
         "sessionId",
         "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "RevertParams": {
+      "properties": {
+        "afterTurn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clientMsgId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dryRun": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "force": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
       ],
       "type": "object"
     },
@@ -5195,6 +5475,15 @@
       },
       "x-grant": "session.manage"
     },
+    "session.checkpoints": {
+      "params": {
+        "$ref": "#/$defs/SessionRef"
+      },
+      "result": {
+        "$ref": "#/$defs/CheckpointsResult"
+      },
+      "x-grant": "session.observe"
+    },
     "session.compact": {
       "params": {
         "$ref": "#/$defs/CompactParams"
@@ -5300,6 +5589,15 @@
       },
       "result": {
         "$ref": "#/$defs/SessionResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.revert": {
+      "params": {
+        "$ref": "#/$defs/RevertParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Outcome"
       },
       "x-grant": "session.manage"
     },

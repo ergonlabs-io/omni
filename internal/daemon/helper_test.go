@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -271,6 +272,10 @@ func sessionText(t *testing.T, home string) string {
 	t.Helper()
 	var all bytes.Buffer
 	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		// A running session renames temporary files into place.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -278,6 +283,9 @@ func sessionText(t *testing.T, home string) string {
 			return nil
 		}
 		b, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

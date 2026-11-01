@@ -80,6 +80,9 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 			}
 		}
 	}
+	if err := s.turnDiff(id); err != nil {
+		return err
+	}
 	// Everything the turn did is on the log by now, and each write was fsynced, so
 	// a client told it's over can rely on what it reads.
 	_, err = s.notify(id, end.level, end.code, end.text)

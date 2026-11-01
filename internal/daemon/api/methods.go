@@ -158,6 +158,8 @@ var methodTable = func() map[string]method {
 		def("session.cancel", grantManage, (*call).sessionCancel),
 		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
 		def("session.killWriter", grantManage, (*call).sessionKillWriter),
+		def("session.checkpoints", grantObserve, (*call).sessionCheckpoints),
+		def("session.revert", grantManage, (*call).sessionRevert),
 		def("session.rename", grantManage, (*call).sessionRename),
 		def("session.delete", grantManage, (*call).sessionDelete),
 		def("session.resolve", grantObserve, (*call).sessionResolve),

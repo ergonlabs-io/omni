@@ -204,7 +204,14 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
-	session, err := loop.New(n.config(s, p, sb, engine, requests, filepath.Join(sb.Scratch(), "output")))
+	cfg := n.config(s, p, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
+	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.
+	if cfg.Checkpoints, err = n.keepCheckpoints(ctx, s, sb); err != nil {
+		if err := appendNotice(ctx, s, "warn", loop.NoticeNoCheckpoint, "this run keeps no checkpoints: "+err.Error()); err != nil {
+			return err
+		}
+	}
+	session, err := loop.New(cfg)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}

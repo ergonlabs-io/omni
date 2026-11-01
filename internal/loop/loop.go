@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -70,6 +71,9 @@ const (
 	NoticeCompactionFailed    = "compaction_failed"       // this try came to nothing, and the session goes on
 	NoticeCompactionStopped   = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
 	NoticeNoOriginals         = "compaction_no_originals" // the model can't be given what was compacted
+
+	NoticeNoCheckpoint = "checkpoint_failed"   // a snapshot didn't happen, so a revert can't go through it
+	NoticeReverted     = "checkpoint_reverted" // someone took the working tree back
 )
 
 // Limits are a session's bounds. A zero field takes its default.
@@ -205,6 +209,9 @@ type Config struct {
 	Mail Mail
 	// Deltas receives previews of output still being produced. It must not block.
 	Deltas func(event.Delta)
+	// Checkpoints keeps the working tree so that a turn can be shown and undone. Nil
+	// means nothing is kept.
+	Checkpoints *checkpoint.Store
 	// MCPAuth is the daemon's sign-ins for HTTP MCP servers, if it has any.
 	MCPAuth mcp.Auth
 	// FirstParty launches omni's own MCP servers. Nil means a session has none.
@@ -244,6 +251,9 @@ type Session struct {
 	over   atomic.Bool   // the session was cancelled
 
 	tainted atomic.Bool // the log says so, as of the latest dispatch; it never clears
+
+	noCheckpoints atomic.Bool // this folder can't be kept, so this run stops trying
+	warnedOnce    atomic.Bool // a failed snapshot has been reported
 
 	mu     sync.Mutex
 	turn   *activeTurn

@@ -488,6 +488,17 @@ func TestLedgerSurvivesRestartThroughTheLog(t *testing.T) {
 	wantCode(t, b.run(input), CodeNotRead)
 }
 
+// A turn's diff says what happened to a file, not that the model has seen it. If it
+// counted, a file a command rewrote could be edited blind after a restart.
+func TestATurnsDiffIsNotARead(t *testing.T) {
+	b := newBench(t)
+	b.file("f", "a\nb\n")
+	fresh := NewLedger()
+	fresh.Restore(b.dir, []event.Item{{ID: "diff:t", Body: event.Diff{Changes: []event.FileChange{{Path: "f", Change: event.ChangeModify, NewHash: Hash([]byte("a\nb\n"))}}}}})
+	b.ledger, b.tool = fresh, New(fresh)
+	wantCode(t, b.replace("f", "a", "A"), CodeNotRead)
+}
+
 func TestLedgerBoundsWhatItRemembers(t *testing.T) {
 	l := NewLedger()
 	for i := range maxApplied + 10 {

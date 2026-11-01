@@ -123,6 +123,7 @@ const (
 	instructionsItem = "context:instructions:"
 	originalsItem    = "context:originals:"
 	mcpItem          = "context:mcp:"
+	revertItem       = "context:revert:"
 )
 
 // noMCP is what the model is told when servers it was told about have gone.
@@ -148,6 +149,10 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 	}
 
 	if err := s.refreshSkills(turn, entries, suffix); err != nil {
+		return err
+	}
+
+	if err := s.tellReverts(turn, entries, suffix); err != nil {
 		return err
 	}
 

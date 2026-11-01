@@ -1,0 +1,301 @@
+package checkpoint
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/project"
+)
+
+// Limits on one snapshot. A file past maxFileBytes is left out and named. A folder
+// past the others isn't something a session can undo at this price, such as a
+// person's whole home, so checkpoints stop for the run rather than take seconds
+// before every call.
+const (
+	maxFileBytes  = 16 << 20
+	maxTreeBytes  = 8 << 30
+	maxSkipListed = 256
+	// racyWindow is how long a file has to have sat still when it was read for its
+	// size and times to stand for its content. Less than this and a write could land
+	// in the same tick of the clock and look like nothing happened.
+	racyWindow = 2 * time.Second
+)
+
+// maxEntries is a variable so that a test needn't make 200,000 files.
+var maxEntries = 200_000
+
+// ErrTooBig means a folder is past what a snapshot can take.
+var ErrTooBig = errors.New("this folder is too big to keep checkpoints of")
+
+// Skipped is a file that was seen and left out, so that a revert can say it wasn't
+// put back. Only its name and stat go in the store.
+type Skipped struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	MtimeNs int64  `json:"mtimeNs"`
+}
+
+// statKey is what makes a file the same as last time without reading it.
+type statKey struct {
+	size, mtime, ctime int64
+	ino                uint64
+	perm               uint32
+}
+
+// cached is what a file held when it was last read.
+type cached struct {
+	key statKey
+	oid oid
+	at  time.Time
+}
+
+func (c cached) settled() bool {
+	return max(c.key.mtime, c.key.ctime) < c.at.Add(-racyWindow).UnixNano()
+}
+
+// snapshot is one walk of the working tree.
+type snapshot struct {
+	tree    oid
+	skipped []Skipped
+}
+
+// walker holds what one walk needs.
+type walker struct {
+	s       *Store
+	ctx     context.Context
+	base    string
+	held    map[string]bool
+	entries int
+	bytes   int64
+	skipped []Skipped
+	next    map[string]cached
+}
+
+// holdKey spells a path the way held does, which on macOS has to fold case.
+func holdKey(p string) string {
+	if runtime.GOOS == "darwin" {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+// walk stores the working tree as it is now. It never leaves the root and follows
+// no link: each directory is entered through its parent's descriptor, and each file
+// is checked to be what was looked at, so a command that swaps something under it
+// can't send the daemon, which no sandbox holds, somewhere it shouldn't go.
+func (s *Store) walk(ctx context.Context) (snapshot, error) {
+	real, moved, err := project.Moved(s.root)
+	if err != nil {
+		return snapshot{}, fmt.Errorf("checkpoint: %w", err)
+	}
+	// A link put where the folder was is refused by the sandbox as well: see plan.
+	if moved {
+		return snapshot{}, fmt.Errorf("checkpoint: %s now leads to %s", s.root, real)
+	}
+	w := &walker{s: s, ctx: ctx, base: real, held: map[string]bool{}, next: map[string]cached{}}
+	if s.opts.Held != nil {
+		paths, err := s.opts.Held()
+		if err != nil {
+			return snapshot{}, fmt.Errorf("checkpoint: %w", err)
+		}
+		for _, p := range paths {
+			w.held[holdKey(p)] = true
+		}
+	}
+	root, err := os.OpenRoot(real)
+	if err != nil {
+		return snapshot{}, fmt.Errorf("checkpoint: %w", err)
+	}
+	defer root.Close()
+	s.startBatch()
+	defer s.dropBatch()
+	tree, err := w.dir(root, "", nil)
+	if err != nil {
+		return snapshot{}, err
+	}
+	if err := s.finishBatch(); err != nil {
+		return snapshot{}, fmt.Errorf("checkpoint: %w", err)
+	}
+	s.stats = w.next
+	return snapshot{tree: tree, skipped: w.skipped}, nil
+}
+
+// enter opens a directory through its parent, and makes sure of what it opened: the
+// name can have become a link since it was looked at, and OpenRoot follows one.
+func enter(parent *os.Root, name string, seen os.FileInfo) (*os.Root, bool) {
+	sub, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, false
+	}
+	opened, err := sub.Stat(".")
+	if err != nil || !os.SameFile(opened, seen) {
+		sub.Close()
+		return nil, false
+	}
+	return sub, true
+}
+
+// dir stores one directory and returns its tree. What a person made unreadable
+// isn't an error: nothing in it can be stored, so it is skipped like a socket.
+func (w *walker) dir(d *os.Root, rel string, ignores []*ignoreFile) (oid, error) {
+	if err := w.ctx.Err(); err != nil {
+		return oid{}, err
+	}
+	handle, err := d.Open(".")
+	if err != nil {
+		return w.s.put(typeTree, nil)
+	}
+	entries, err := handle.ReadDir(-1)
+	handle.Close()
+	if err != nil && len(entries) == 0 {
+		return w.s.put(typeTree, nil)
+	}
+	for _, e := range entries {
+		if e.Name() == ".gitignore" && e.Type().IsRegular() {
+			if data, _, err := readNoFollow(d, ".gitignore", maxIgnoreBytes); err == nil {
+				ignores = append(ignores[:len(ignores):len(ignores)], parseIgnore(rel, data))
+			}
+		}
+	}
+	var tree []named
+	for _, e := range entries {
+		name := e.Name()
+		child := path.Join(rel, name)
+		if w.entries++; w.entries > maxEntries {
+			return oid{}, ErrTooBig
+		}
+		if w.held[holdKey(path.Join(w.base, child))] {
+			continue
+		}
+		kind := e.Type()
+		if kind.IsDir() {
+			if keptOut(name) || IsSecret(name, true) || ignored(ignores, child, true) {
+				continue
+			}
+			seen, err := d.Lstat(name)
+			if err != nil || !seen.IsDir() {
+				continue
+			}
+			sub, ok := enter(d, name, seen)
+			if !ok {
+				continue
+			}
+			o, err := w.dir(sub, child, ignores)
+			sub.Close()
+			if err != nil {
+				return oid{}, err
+			}
+			tree = append(tree, named{name, entry{mode: modeDir, oid: o}})
+			continue
+		}
+		// A linked worktree's .git is a file, and is no more a working file than the
+		// directory is.
+		if keptOut(name) || (!kind.IsRegular() && kind&os.ModeSymlink == 0) {
+			continue
+		}
+		secret := IsSecret(name, false)
+		if !secret && ignored(ignores, child, false) {
+			continue
+		}
+		info, err := d.Lstat(name)
+		if err != nil {
+			continue
+		}
+		if secret || (info.Mode().IsRegular() && info.Size() > maxFileBytes) {
+			w.skip(child, info)
+			continue
+		}
+		e, ok, err := w.file(d, name, child, info)
+		if err != nil {
+			return oid{}, err
+		}
+		if ok {
+			tree = append(tree, named{name, e})
+		}
+	}
+	return w.s.put(typeTree, encodeTree(tree))
+}
+
+func (w *walker) skip(rel string, info os.FileInfo) {
+	if len(w.skipped) < maxSkipListed {
+		w.skipped = append(w.skipped, Skipped{Path: rel, Size: info.Size(), MtimeNs: info.ModTime().UnixNano()})
+	}
+}
+
+// file stores one file or link. ok is false if it went away or can't be read.
+func (w *walker) file(d *os.Root, name, rel string, info os.FileInfo) (e entry, ok bool, err error) {
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := d.Readlink(name)
+		if err != nil {
+			return entry{}, false, nil
+		}
+		o, err := w.s.put(typeBlob, []byte(target))
+		return entry{mode: modeLink, oid: o}, err == nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return entry{}, false, nil
+	}
+	mode := modeFile | uint32(info.Mode().Perm())
+	key := keyOf(info)
+	if old, found := w.s.stats[rel]; found && old.key == key && old.settled() {
+		w.next[rel] = old
+		return entry{mode: mode, oid: old.oid}, true, nil
+	}
+	at := time.Now()
+	data, opened, err := readNoFollow(d, name, maxFileBytes)
+	if err != nil {
+		return entry{}, false, nil
+	}
+	if w.bytes += int64(len(data)); w.bytes > maxTreeBytes {
+		return entry{}, false, ErrTooBig
+	}
+	o, err := w.s.put(typeBlob, data)
+	if err != nil {
+		return entry{}, false, err
+	}
+	w.next[rel] = cached{key: keyOf(opened), oid: o, at: at}
+	return entry{mode: modeFile | uint32(opened.Mode().Perm()), oid: o}, true, nil
+}
+
+// readNoFollow reads a regular file by name in d, up to limit. It takes nothing else
+// that a name might have come to be: not a pipe, which would hang the daemon, and not
+// a link. os.Root follows a link that stays inside it whatever the flags say, so a
+// link is told by looking at the name first and at what was opened after: anything
+// swapped in between isn't the same file. It returns the stat of what it read.
+func readNoFollow(d *os.Root, name string, limit int64) ([]byte, os.FileInfo, error) {
+	seen, err := d.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !seen.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("checkpoint: %s is not a file to read", name)
+	}
+	f, err := d.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(seen, info) || info.Size() > limit {
+		return nil, nil, fmt.Errorf("checkpoint: %s is not a file to read", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, nil, fmt.Errorf("checkpoint: %s grew past the limit", name)
+	}
+	return data, info, nil
+}

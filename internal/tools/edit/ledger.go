@@ -128,6 +128,11 @@ func (l *Ledger) Restore(workspace string, items []event.Item) {
 				inputs[b.ToolCallID] = req.fingerprint
 			}
 		case event.Diff:
+			// A turn's diff is what happened to the files, which says nothing about
+			// what the model has seen of them.
+			if b.ToolCallID == "" {
+				continue
+			}
 			var posts []postImage
 			for _, c := range b.Changes {
 				key := canonical(filepath.Join(root, c.Path))

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -126,6 +127,8 @@ type bench struct {
 	limit     int  // the account's
 	parent    bool // its session has a parent
 	mcpAuth   mcp.Auth
+
+	checkpoints *checkpoint.Store
 }
 
 func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
@@ -228,6 +231,7 @@ func (b *bench) session() *Session {
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,
 		Nest:            b.nest,
+		Checkpoints:     b.checkpoints,
 		Now:             func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {

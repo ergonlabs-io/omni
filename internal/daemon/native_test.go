@@ -136,6 +136,7 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 func serveNative(t *testing.T, home string, logs io.Writer, native *Native) (*api.Client, sessionlog.Store) {
 	t.Helper()
 	native.Root = filepath.Join(home, "sessions")
+	nativeRoots.Store(t, native.Root)
 	store := sessionlog.NewStore(native.Root)
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })

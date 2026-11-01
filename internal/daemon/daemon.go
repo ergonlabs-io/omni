@@ -171,6 +171,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
+	go func() {
+		if err := sweepCheckpoints(root); err != nil {
+			logger.Printf("removing old checkpoints: %v", err)
+		}
+	}()
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
 		Sessions:    sessions,

@@ -396,6 +396,24 @@ func (s *Sandbox) CheckWrite(path string) error {
 	return p.checkWrite(path)
 }
 
+// Held lists the paths this session can't change or mustn't reach, as of now: the
+// floor, what's locked in its folders, and its read-only folders. It opens nothing.
+// It is for what works in the daemon on the session's behalf, so that what the rules
+// keep from a session isn't copied somewhere by the daemon instead.
+func (s *Sandbox) Held() ([]string, error) {
+	p, err := s.plan(tools.EscalateNone)
+	if err != nil {
+		return nil, err
+	}
+	held := slices.Concat(p.hidden, p.locked)
+	for _, f := range p.folders {
+		if !f.write {
+			held = append(held, f.path)
+		}
+	}
+	return held, nil
+}
+
 // holdFunc keeps a place at a path for as long as a command runs, so that a lock
 // or mask has something to mount over. It returns true if it did, and the caller
 // has to give the place back. It returns false with no error if there's no need:

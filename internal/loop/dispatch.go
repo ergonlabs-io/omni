@@ -211,6 +211,7 @@ func (s *Session) run(ctx context.Context, p *pending) {
 		p.finish(status, err.Error())
 		return
 	}
+	defer s.checkpoint(p)()
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {

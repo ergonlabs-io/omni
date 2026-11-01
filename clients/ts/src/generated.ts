@@ -22,11 +22,14 @@ AssistantMessage?: AssistantMessage
 BoundServer?: BoundServer
 CancelParams?: CancelParams
 CancelResult?: CancelResult
+CheckpointInfo?: CheckpointInfo
+CheckpointsResult?: CheckpointsResult
 ChildSession?: ChildSession
 ClientInfo?: ClientInfo
 CompactParams?: CompactParams
 CompactResult?: CompactResult
 Compaction?: Compaction
+Conflict?: Conflict
 ContextPrefix?: ContextPrefix
 ContextUsage?: ContextUsage
 Cost?: Cost
@@ -80,6 +83,7 @@ ModelOutput?: ModelOutput
 ModelStatus?: ModelStatus
 ModelUsage?: ModelUsage
 Notice?: Notice
+Outcome?: Outcome
 ParentRef?: ParentRef
 Part?: Part
 PeerMessage?: PeerMessage
@@ -100,6 +104,7 @@ ResolveParams?: ResolveParams
 ResolveResult?: ResolveResult
 Result?: Result
 ResumeParams?: ResumeParams
+RevertParams?: RevertParams
 SandboxSettings?: SandboxSettings
 SandboxStatus?: SandboxStatus
 SchemaUsage?: SchemaUsage
@@ -300,6 +305,18 @@ sessionId: string
 export interface CancelResult {
 cancelled: (string[] | null)
 }
+export interface CheckpointInfo {
+atMs: number
+id: string
+kind: string
+toolCallId?: (string | null)
+turn?: (number | null)
+turnId?: (string | null)
+}
+export interface CheckpointsResult {
+checkpoints: (CheckpointInfo[] | null)
+turns: number
+}
 export interface ChildSession {
 sessionId: string
 state: string
@@ -332,6 +349,11 @@ tokensBefore?: (number | null)
 export interface SeqRange {
 from: number
 to: number
+}
+export interface Conflict {
+fixed?: (boolean | null)
+path: string
+why: string
 }
 export interface ContextPrefix {
 cacheKey?: (string | null)
@@ -413,7 +435,7 @@ text: string
 }
 export interface Diff {
 changes: (FileChange[] | null)
-toolCallId: string
+toolCallId?: (string | null)
 }
 export interface FileChange {
 added?: (number | null)
@@ -692,6 +714,18 @@ code: string
 level: string
 text: string
 }
+export interface Outcome {
+conflicts?: (Conflict[] | null)
+exact: boolean
+kept?: (string[] | null)
+notKept?: (string[] | null)
+removed?: (string[] | null)
+repeat?: (boolean | null)
+restored?: (string[] | null)
+reverted: boolean
+to: string
+undo?: (string | null)
+}
 export interface PeerMessage {
 authority: string
 body: unknown
@@ -752,6 +786,15 @@ toolCallId?: (string | null)
 export interface ResumeParams {
 clientMsgId: string
 sessionId: string
+}
+export interface RevertParams {
+afterTurn?: (number | null)
+checkpoint?: (string | null)
+clientMsgId?: (string | null)
+dryRun?: (boolean | null)
+force?: (boolean | null)
+sessionId: string
+turnId?: (string | null)
 }
 export interface SandboxSettings {
 detail?: (string | null)
@@ -973,6 +1016,7 @@ export interface Methods {
   'project.resolve': { params: ResolveParams; result: ResolveResult }
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
   'session.cancel': { params: CancelParams; result: CancelResult }
+  'session.checkpoints': { params: SessionRef; result: CheckpointsResult }
   'session.compact': { params: CompactParams; result: CompactResult }
   'session.create': { params: CreateSessionParams; result: SessionResult }
   'session.delete': { params: SessionRef; result: Empty }
@@ -985,6 +1029,7 @@ export interface Methods {
   'session.rename': { params: RenameSessionParams; result: SessionResult }
   'session.resolve': { params: ResolveAddressParams; result: SessionResult }
   'session.resume': { params: ResumeParams; result: SessionResult }
+  'session.revert': { params: RevertParams; result: Outcome }
   'session.submit': { params: SubmitParams; result: SubmitResult }
   'session.subscribe': { params: SubscribeParams; result: SubscribeResult }
   'session.unsubscribe': { params: UnsubscribeParams; result: Empty }

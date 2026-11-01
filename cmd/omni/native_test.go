@@ -487,3 +487,92 @@ func TestChatAttachRefusesWithoutLeavingASession(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, stderr)
 	}
 }
+
+func TestRevertUndoesASession(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	_, conf := fakeModel(t, modelRuns("echo agent > a.txt"), modelSays("done"))
+	writeConf(t, home, conf)
+	startServe(t, home)
+	dir := workDir(t)
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{config.HomeEnvVar + "=" + home}
+
+	rows, stderr, code := chatThrough(t, dir, home, "hello\n", "--new")
+	if code != exitOK {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	id := regexp.MustCompile(`ses_[0-9a-zA-Z]+`).FindString(stderr + rows)
+	if id == "" {
+		t.Fatalf("no session in %s\n%s", stderr, rows)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "agent\n" {
+		t.Fatalf("the model didn't run: %q\n%s", data, rows)
+	}
+
+	list, listErr, err := omni(t, env, "revert", id, "--list")
+	if err != nil || !strings.Contains(list, "where the session started") || !strings.Contains(list, "a tool call") {
+		t.Fatalf("--list: %v %s\n%s", err, listErr, list)
+	}
+	dry, _, err := omni(t, env, "revert", id, "--dry-run")
+	if err != nil || !strings.Contains(dry, "This would go back") || !strings.Contains(dry, "a.txt") {
+		t.Fatalf("--dry-run: %v\n%s", err, dry)
+	}
+
+	// A person's edit stops it, with an exit status a script can see.
+	if err := os.WriteFile(file, []byte("edited after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := omni(t, env, "revert", id)
+	if err == nil || !strings.Contains(out, "Nothing was changed") || !strings.Contains(out, "--force") {
+		t.Fatalf("a conflict: %v\n%s", err, out)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "edited after\n" {
+		t.Fatalf("a refused revert wrote: %q", data)
+	}
+
+	out, _, err = omni(t, env, "revert", id, "--force")
+	if err != nil || !strings.Contains(out, "Went back to") {
+		t.Fatalf("--force: %v\n%s", err, out)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "mine\n" {
+		t.Fatalf("a.txt is %q", data)
+	}
+	undo := regexp.MustCompile(`--to (cp\d+)`).FindStringSubmatch(out)
+	if undo == nil {
+		t.Fatalf("no way back in:\n%s", out)
+	}
+	if out, _, err = omni(t, env, "revert", id, "--to", undo[1]); err != nil {
+		t.Fatalf("undo: %v\n%s", err, out)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "edited after\n" {
+		t.Fatalf("the person's edit didn't come back: %q", data)
+	}
+
+	var parsed struct {
+		Reverted bool   `json:"reverted"`
+		To       string `json:"to"`
+	}
+	raw, _, err := omni(t, env, "revert", id, "--to", "0", "--dry-run", "--force", "--json")
+	if err != nil {
+		t.Fatalf("--json: %v\n%s", err, raw)
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.To != "cp1" {
+		t.Fatalf("--json: %v %+v\n%s", err, parsed, raw)
+	}
+}
+
+func TestRevertUsage(t *testing.T) {
+	cases := [][]string{{"revert"}, {"revert", "a", "b"}, {"revert", "a", "--to"}, {"revert", "a", "--nope"}, {"revert", "a", "--list", "--force"}}
+	for _, args := range cases {
+		if _, stderr, err := omni(t, nil, args...); err == nil || stderr == "" {
+			t.Errorf("%v: %v, stderr %q", args, err, stderr)
+		}
+	}
+	if out, _, err := omni(t, nil, "revert", "--help"); err != nil || !strings.Contains(out, "USAGE") {
+		t.Errorf("--help: %v\n%s", err, out)
+	}
+}

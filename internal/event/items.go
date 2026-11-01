@@ -202,9 +202,10 @@ type Location struct {
 	Line int    `json:"line,omitempty"`
 }
 
-// Diff is the set of file changes made by a tool call.
+// Diff is the set of file changes made by a tool call, or with no ToolCallID, by
+// all of a turn's calls together.
 type Diff struct {
-	ToolCallID ToolCallID   `json:"toolCallId"`
+	ToolCallID ToolCallID   `json:"toolCallId,omitempty"`
 	Changes    []FileChange `json:"changes"`
 }
 

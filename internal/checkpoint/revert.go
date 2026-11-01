@@ -1,0 +1,673 @@
+package checkpoint
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// Target says where a revert goes. The zero Target undoes the latest turn that
+// hasn't been undone, so a second revert goes back one more.
+type Target struct {
+	// AfterTurn is the state after that turn, where 1 is the session's first and 0
+	// is the state before it changed anything.
+	AfterTurn *int
+	// Turn is the same by ID.
+	Turn event.TurnID
+	// Checkpoint is a state's ID, which is how a revert itself is undone.
+	Checkpoint string
+}
+
+// RevertOptions is a request to revert.
+type RevertOptions struct {
+	Target Target
+	// Turns are the session's turns in order, from its log.
+	Turns []event.TurnID
+	// Force overwrites what Revert would otherwise refuse to. What that overwrites
+	// goes in the store first, so it can be had back from Undo. Places Revert can't
+	// write stay refused.
+	Force bool
+	// DryRun works everything out and writes nothing.
+	DryRun bool
+	// Key makes a retry of the same request do nothing.
+	Key string
+	// Check says whether the session may write a path. It is asked for each path
+	// before anything changes.
+	Check func(path string) error
+}
+
+// Conflict is a path a revert won't touch.
+type Conflict struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+	// Fixed means Force doesn't change the answer.
+	Fixed bool `json:"fixed,omitempty"`
+}
+
+// Outcome is what a revert did, or with DryRun would do.
+type Outcome struct {
+	// Reverted says it went ahead. It doesn't with conflicts, unless forced.
+	Reverted bool `json:"reverted"`
+	// To is the state it went to.
+	To string `json:"to"`
+	// Undo is the state to revert to, to have back what was there before.
+	Undo string `json:"undo,omitempty"`
+	// Restored and Removed are what it changed.
+	Restored []string `json:"restored,omitempty"`
+	Removed  []string `json:"removed,omitempty"`
+	// Kept is what differs from the state and was left alone: something other than
+	// the session changed it, and the session didn't.
+	Kept []string `json:"kept,omitempty"`
+	// Conflicts is what would have been overwritten.
+	Conflicts []Conflict `json:"conflicts,omitempty"`
+	// NotKept is what changed and was never in the store, so it wasn't put back:
+	// secrets by name and files too big to keep.
+	NotKept []string `json:"notKept,omitempty"`
+	// Exact says the working tree now is the state, to the byte. Anything in Kept,
+	// or a conflict that was skipped, makes this false, and says so.
+	Exact bool `json:"exact"`
+	// Repeat says this request was already carried out, and nothing happened now.
+	Repeat bool `json:"repeat,omitempty"`
+}
+
+// Errors a revert can give, which a client can act on.
+var (
+	ErrNothingToRevert = errors.New("this session hasn't changed anything to revert")
+	ErrNoSuchTarget    = errors.New("no such checkpoint")
+)
+
+// Revert takes the working tree back to a state, and only as far as the session
+// took it. Between that state and now, each path is one of three things:
+//
+//   - The session changed it, and nothing else did: it goes back.
+//   - Something else changed it, and the session didn't: it stays, and is named.
+//   - Both: that's a conflict. Going back would lose what someone else did, so
+//     nothing at all changes, and the conflicts are named, unless Force says to go
+//     ahead. Going ahead keeps a copy first, in a state Undo names.
+//
+// "Something else" is anything that happened outside the session's tool calls: see
+// the package comment. A file is also a conflict if it isn't what the last state
+// says, which is how a file the store has no say over is kept from being overwritten.
+//
+// Conflicts are all decided before the first write, and every object needed is read
+// and checked first too, so a refused revert or a damaged store changes nothing. If a
+// write then fails, what's been done stays done, the state after it is recorded, and
+// Undo still works.
+func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	defer unlock()
+	if err := s.load(); err != nil {
+		return Outcome{}, err
+	}
+	if o.Key != "" {
+		i := slices.IndexFunc(s.records, func(r Record) bool { return r.Kind == KindRevert && r.Key == o.Key })
+		if i >= 0 {
+			return Outcome{Reverted: true, To: s.records[i].Target, Repeat: true}, nil
+		}
+	}
+	if len(s.records) == 0 {
+		return Outcome{}, ErrNothingToRevert
+	}
+	now, err := s.walk(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	chain := s.records
+	if head, _ := s.head(); head.tree != now.tree {
+		// What's here now goes in as what it is, so a forced revert can be undone. A
+		// dry run writes no state, and works from the same list.
+		if o.DryRun {
+			chain = append(slices.Clone(chain), Record{Kind: KindOutside, ID: "cp" + strconv.Itoa(head.n+1), n: head.n + 1, tree: now.tree})
+		} else {
+			if _, err := s.add(Record{Kind: KindOutside}, now); err != nil {
+				return Outcome{}, err
+			}
+			chain = s.records
+		}
+	}
+	at, err := findTarget(chain, o.Target, o.Turns)
+	if err != nil {
+		return Outcome{}, err
+	}
+	head, target := chain[len(chain)-1], chain[at]
+	if head.n == target.n {
+		return Outcome{To: target.ID, Exact: true}, nil
+	}
+	out := Outcome{To: target.ID, Undo: head.ID, NotKept: notKept(target.Skips, now.skipped)}
+
+	root, err := os.OpenRoot(s.root)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("checkpoint: %w", err)
+	}
+	defer root.Close()
+	p, err := s.plan(root, chain, at, o)
+	if err != nil {
+		return Outcome{}, err
+	}
+	out.Conflicts, out.Kept = p.conflicts, p.kept
+	refused := slices.ContainsFunc(p.conflicts, func(c Conflict) bool { return c.Fixed || !o.Force })
+	if refused {
+		return out, nil
+	}
+	for _, w := range p.writes {
+		if w.want.exists() {
+			out.Restored = append(out.Restored, w.path)
+		} else {
+			out.Removed = append(out.Removed, w.path)
+		}
+	}
+	if o.DryRun {
+		out.Exact = len(p.kept) == 0
+		return out, nil
+	}
+	// Everything has to be readable before anything is written.
+	for _, w := range p.writes {
+		if w.want.exists() && !w.want.isDir() {
+			if _, err := s.get(w.want.oid, typeBlob); err != nil {
+				return out, err
+			}
+		}
+	}
+	applied := s.apply(root, p, o.Force, &out)
+	after, err := s.walk(ctx)
+	if err != nil {
+		return out, errors.Join(applied, err)
+	}
+	if _, err := s.add(Record{Kind: KindRevert, Target: target.ID, Key: o.Key}, after); err != nil {
+		return out, errors.Join(applied, err)
+	}
+	out.Reverted = true
+	out.Exact = after.tree == target.tree
+	// A directory that couldn't go, say for the .git left in it, is named too.
+	err = s.diffTrees(target.tree, after.tree, "", func(c change) {
+		if !slices.Contains(out.Kept, c.path) && !slices.ContainsFunc(out.Conflicts, func(k Conflict) bool { return k.Path == c.path }) {
+			out.Kept = append(out.Kept, c.path)
+		}
+	})
+	return out, errors.Join(applied, err)
+}
+
+// notKept lists what isn't as the target saw it, of what no state holds.
+func notKept(then, now []Skipped) []string {
+	was := map[string]Skipped{}
+	for _, s := range then {
+		was[s.Path] = s
+	}
+	var out []string
+	for _, s := range now {
+		if old, ok := was[s.Path]; !ok || old != s {
+			out = append(out, s.Path)
+		}
+		delete(was, s.Path)
+	}
+	for p := range was {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// findTarget says which state of chain a target means.
+func findTarget(chain []Record, t Target, turns []event.TurnID) (int, error) {
+	if t.Checkpoint != "" {
+		i := slices.IndexFunc(chain, func(r Record) bool { return r.ID == t.Checkpoint })
+		if i < 0 {
+			return 0, fmt.Errorf("%w: %s", ErrNoSuchTarget, t.Checkpoint)
+		}
+		return i, nil
+	}
+	if t.Turn != "" {
+		i := slices.Index(turns, t.Turn)
+		if i < 0 {
+			return 0, fmt.Errorf("%w: turn %s", ErrNoSuchTarget, t.Turn)
+		}
+		return afterTurn(chain, i+1, turns)
+	}
+	if t.AfterTurn != nil {
+		if *t.AfterTurn < 0 || *t.AfterTurn > len(turns) {
+			return 0, fmt.Errorf("%w: this session has %d turns", ErrNoSuchTarget, len(turns))
+		}
+		return afterTurn(chain, *t.AfterTurn, turns)
+	}
+	return lastTurn(chain)
+}
+
+// afterTurn is the state just before the first thing a later turn changed. That's
+// the state after turn n, along with what happened outside the session between them,
+// which a revert leaves alone anyway.
+func afterTurn(chain []Record, n int, turns []event.TurnID) (int, error) {
+	// The oldest state is as far as anything goes: a fork's copied turns, or ones
+	// retention has let go, can't be gone back to, and mustn't quietly land there.
+	if first := slices.Index(turns, chain[0].Turn); first > n {
+		return 0, fmt.Errorf("%w: this session's checkpoints start after turn %d", ErrNoSuchTarget, first)
+	}
+	later := map[event.TurnID]bool{}
+	for _, t := range turns[n:] {
+		later[t] = true
+	}
+	for i, r := range chain {
+		if r.Kind == KindCall && later[r.Turn] {
+			return i - 1, nil
+		}
+	}
+	// No later turn changed anything, so that turn's end is the end of the list,
+	// unless a revert has since taken the tree away from there.
+	end := len(chain) - 1
+	reverted := false
+	for i := end; i >= 0; i-- {
+		switch chain[i].Kind {
+		case KindRevert:
+			reverted = true
+		case KindCall, KindBase:
+			if reverted {
+				return i, nil
+			}
+			return end, nil
+		}
+	}
+	return end, nil
+}
+
+// lastTurn is the state before the latest turn still in effect. A revert takes the
+// session to its target, so the search carries on from there.
+func lastTurn(chain []Record) (int, error) {
+	i := len(chain) - 1
+	for i > 0 && chain[i].Kind != KindCall {
+		if chain[i].Kind != KindRevert {
+			i--
+			continue
+		}
+		next := slices.IndexFunc(chain[:i], func(r Record) bool { return r.ID == chain[i].Target })
+		if next < 0 {
+			return 0, ErrNothingToRevert
+		}
+		i = next
+	}
+	if chain[i].Kind != KindCall {
+		return 0, ErrNothingToRevert
+	}
+	turn, start := chain[i].Turn, i
+	for j := i - 1; j > 0; j-- {
+		if chain[j].Kind == KindCall && chain[j].Turn == turn {
+			start = j
+		} else if chain[j].Kind != KindOutside {
+			break
+		}
+	}
+	return start - 1, nil
+}
+
+// write is one path to change.
+type write struct {
+	path string
+	want entry // nothing means remove
+	was  entry // what was there when this was decided
+}
+
+type revertPlan struct {
+	writes    []write
+	held      []write // already right, as long as a write doesn't take them away
+	kept      []string
+	conflicts []Conflict
+	target    map[string]entry
+}
+
+// plan decides what happens to each path, and writes nothing.
+func (s *Store) plan(root *os.Root, chain []Record, at int, o RevertOptions) (*revertPlan, error) {
+	session, others := map[string]bool{}, map[string]bool{}
+	for i := at + 1; i < len(chain); i++ {
+		into := session
+		if chain[i].Kind == KindOutside {
+			into = others
+		}
+		if err := s.diffTrees(chain[i-1].tree, chain[i].tree, "", func(c change) { into[c.path] = true }); err != nil {
+			return nil, err
+		}
+	}
+	target, err := s.flatten(chain[at].tree)
+	if err != nil {
+		return nil, err
+	}
+	last, err := s.flatten(chain[len(chain)-1].tree)
+	if err != nil {
+		return nil, err
+	}
+	p := &revertPlan{target: target}
+	for _, rel := range sortedKeys(others) {
+		if session[rel] {
+			continue
+		}
+		if cur, err := s.current(root, rel); err == nil && !same(cur, target[rel]) {
+			p.kept = append(p.kept, rel)
+		}
+	}
+	for _, rel := range sortedKeys(session) {
+		want := target[rel]
+		cur, err := s.current(root, rel)
+		if err != nil {
+			return nil, err
+		}
+		if same(cur, want) {
+			if want.exists() {
+				p.held = append(p.held, write{path: rel, want: want, was: cur})
+			}
+			continue
+		}
+		switch {
+		case others[rel]:
+			p.conflicts = append(p.conflicts, Conflict{Path: rel, Why: "it was also changed outside this session's tool calls"})
+		case !same(cur, last[rel]):
+			p.conflicts = append(p.conflicts, Conflict{Path: rel, Why: "it isn't what this session last left there"})
+		}
+		if o.Check != nil {
+			if err := o.Check(path.Join(s.root, rel)); err != nil {
+				p.conflicts = append(p.conflicts, Conflict{Path: rel, Why: err.Error(), Fixed: true})
+				continue
+			}
+		}
+		p.writes = append(p.writes, write{path: rel, want: want, was: cur})
+	}
+	p.checkShape(root)
+	return p, nil
+}
+
+// checkShape finds writes that would have to go through or remove something the
+// plan doesn't cover: a link or a file where a folder has to be, or a folder holding
+// things a revert doesn't touch. No force gets past these.
+func (p *revertPlan) checkShape(root *os.Root) {
+	planned := map[string]bool{}
+	for _, w := range p.writes {
+		planned[w.path] = true
+	}
+	for _, w := range p.writes {
+		for dir := path.Dir(w.path); w.want.exists() && dir != "."; dir = path.Dir(dir) {
+			info, err := root.Lstat(dir)
+			if err == nil && !info.IsDir() && !planned[dir] {
+				p.conflicts = append(p.conflicts, Conflict{Path: w.path, Why: dir + " isn't a folder any more", Fixed: true})
+				break
+			}
+		}
+		if w.want.exists() && !w.want.isDir() && w.was.isDir() {
+			if name, full := fullOfOthers(root, w.path, planned); full {
+				p.conflicts = append(p.conflicts, Conflict{Path: w.path, Why: name + " is in the way, and isn't this session's", Fixed: true})
+			}
+		}
+	}
+}
+
+// fullOfOthers looks for something in a directory that won't be gone by the time the
+// directory has to be.
+func fullOfOthers(root *os.Root, dir string, planned map[string]bool) (string, bool) {
+	f, err := root.Open(dir)
+	if err != nil {
+		return dir, true
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return dir, true
+	}
+	for _, name := range names {
+		child := path.Join(dir, name)
+		if planned[child] {
+			continue
+		}
+		if info, err := root.Lstat(child); err == nil && info.IsDir() {
+			if found, full := fullOfOthers(root, child, planned); full {
+				return found, true
+			}
+			continue
+		}
+		return child, true
+	}
+	return "", false
+}
+
+func sortedKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// flatten lists everything in a tree, directories as well.
+func (s *Store) flatten(tree oid) (map[string]entry, error) {
+	out := map[string]entry{}
+	var visit func(o oid, prefix string) error
+	visit = func(o oid, prefix string) error {
+		entries, err := s.readTree(o)
+		if err != nil {
+			return err
+		}
+		for _, n := range entries {
+			out[prefix+n.name] = n.entry
+			if n.isDir() {
+				if err := visit(n.oid, prefix+n.name+"/"); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return out, visit(tree, "")
+}
+
+// same says two entries hold the same thing. Any two directories do: what's in them
+// are paths of their own.
+func same(a, b entry) bool {
+	if a.isDir() && b.isDir() {
+		return true
+	}
+	return a == b
+}
+
+// current says what a path holds on disk now, however a walk treats it. It goes one
+// name at a time, because a link on the way means the path isn't there: the link
+// is, and that isn't the same thing.
+func (s *Store) current(root *os.Root, rel string) (entry, error) {
+	walked := ""
+	for name := range strings.SplitSeq(rel, "/") {
+		walked = path.Join(walked, name)
+		info, err := root.Lstat(walked)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return entry{}, nil
+		}
+		if err != nil {
+			return entry{}, fmt.Errorf("checkpoint: %w", err)
+		}
+		switch {
+		case walked == rel:
+			return describe(root, rel, info)
+		case !info.IsDir():
+			return entry{}, nil
+		}
+	}
+	return entry{}, nil
+}
+
+// describe gives an entry for what's at a path, as a walk would.
+func describe(root *os.Root, rel string, info os.FileInfo) (entry, error) {
+	mode := info.Mode()
+	switch {
+	case mode.IsDir():
+		return entry{mode: modeDir, oid: emptyTree}, nil
+	case mode&os.ModeSymlink != 0:
+		target, err := root.Readlink(rel)
+		if err != nil {
+			return entry{}, fmt.Errorf("checkpoint: %w", err)
+		}
+		return entry{mode: modeLink, oid: hashObject(typeBlob, []byte(target))}, nil
+	case mode.IsRegular() && info.Size() <= maxFileBytes:
+		data, opened, err := readNoFollow(root, rel, maxFileBytes)
+		if err != nil {
+			return entry{}, fmt.Errorf("checkpoint: %w", err)
+		}
+		return entry{mode: modeFile | uint32(opened.Mode().Perm()), oid: hashObject(typeBlob, data)}, nil
+	}
+	// A pipe, or something too big: it matches nothing a store holds.
+	return entry{mode: modeFile}, nil
+}
+
+// apply carries out a plan: everything that goes first, deepest first, and then
+// what comes back, shallowest first. What goes wrong doesn't stop the rest, since a
+// tree half way back is worse than one with a named hole. A path that changed since
+// the plan is a conflict the plan couldn't see, and is left alone.
+func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) error {
+	var failed []error
+	drop := func(w write, why string) {
+		out.Conflicts = append(out.Conflicts, Conflict{Path: w.path, Why: why})
+		out.Restored = slices.DeleteFunc(out.Restored, func(r string) bool { return r == w.path })
+		out.Removed = slices.DeleteFunc(out.Removed, func(r string) bool { return r == w.path })
+	}
+	// settled says there's nothing to do at a path, or nothing that may be done. An
+	// empty directory can have gone already, with the last thing in it.
+	settled := func(w write) bool {
+		cur, err := s.current(root, w.path)
+		if err == nil && same(cur, w.want) {
+			return true
+		}
+		if force || (err == nil && same(cur, w.was)) {
+			return false
+		}
+		drop(w, "it changed while the revert ran")
+		return true
+	}
+	backward := slices.Clone(p.writes)
+	slices.Reverse(backward)
+	for _, w := range backward {
+		// Whatever comes back as a file or a folder has to find the place empty.
+		if !w.was.exists() || (w.want.exists() && (same(w.was, w.want) || (!w.want.isDir() && !w.was.isDir()))) {
+			continue
+		}
+		if settled(w) {
+			continue
+		}
+		if err := root.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if w.was.isDir() && !w.want.exists() {
+				continue // something the store doesn't hold is in it, and it stays
+			}
+			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
+			continue
+		}
+		if !w.want.exists() {
+			s.tidy(root, path.Dir(w.path), p.target)
+		}
+	}
+	for _, w := range p.writes {
+		if !w.want.exists() {
+			continue
+		}
+		if err := s.restore(root, w); err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
+		}
+	}
+	// On a disk that folds case, or Unicode, a rename of A to a looks like A being
+	// fine and a having to go, and they're one file. So what was right is looked at
+	// again now, and put back if a removal took it with it.
+	for _, w := range p.held {
+		if cur, err := s.current(root, w.path); err == nil && !cur.exists() {
+			if err := s.restore(root, w); err != nil {
+				failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
+			}
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// tidy removes the directories a path left empty, up to one the target has. Remove
+// doesn't take a directory with anything in it, so nothing else can go with them.
+func (s *Store) tidy(root *os.Root, dir string, target map[string]entry) {
+	for dir != "." && !target[dir].exists() {
+		if root.Remove(dir) != nil {
+			return
+		}
+		dir = path.Dir(dir)
+	}
+}
+
+// makeParents makes the directories a path needs. A link in their place stops it.
+func makeParents(root *os.Root, rel string) error {
+	walked := ""
+	for name := range strings.SplitSeq(path.Dir(rel), "/") {
+		if name == "." {
+			return nil
+		}
+		walked = path.Join(walked, name)
+		info, err := root.Lstat(walked)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			if err := root.Mkdir(walked, 0o777); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+		case err != nil:
+			return err
+		case !info.IsDir():
+			return fmt.Errorf("%s isn't a folder", walked)
+		}
+	}
+	return nil
+}
+
+// restore puts one path back. A file arrives whole, under a name of its own first,
+// so that nothing sees half of it and a failure leaves what was there.
+func (s *Store) restore(root *os.Root, w write) error {
+	if err := makeParents(root, w.path); err != nil {
+		return err
+	}
+	if w.want.isDir() {
+		if err := root.Mkdir(w.path, 0o777); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := s.get(w.want.oid, typeBlob)
+	if err != nil {
+		return err
+	}
+	var unique [8]byte
+	if _, err := rand.Read(unique[:]); err != nil {
+		return err
+	}
+	tmp := path.Join(path.Dir(w.path), ".omni-revert-"+hex.EncodeToString(unique[:]))
+	if w.want.isLink() {
+		if err := root.Symlink(string(data), tmp); err != nil {
+			return err
+		}
+	} else {
+		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(data)
+		if err == nil {
+			err = f.Chmod(os.FileMode(w.want.mode & modePerm))
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			root.Remove(tmp)
+			return err
+		}
+	}
+	if err := root.Rename(tmp, w.path); err != nil {
+		root.Remove(tmp)
+		return err
+	}
+	return nil
+}

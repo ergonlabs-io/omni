@@ -1,0 +1,221 @@
+package checkpoint
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// Bounds on a turn's diff, which goes on the log. Past them a file is counted and
+// not shown. A person can get the whole thing from the working tree.
+const (
+	maxDiffFiles   = 2000
+	maxPatchBytes  = 256 << 10
+	maxDiffBytes   = 1 << 20
+	maxLCSCells    = 1 << 20
+	binarySniffLen = 8000
+)
+
+// TurnDiff is what a turn's tool calls changed, from before the first to after the
+// last. What something else changed between them isn't the turn's, and isn't in it.
+func (s *Store) TurnDiff(ctx context.Context, turn event.TurnID) ([]event.FileChange, error) {
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	first, last, paths := -1, -1, map[string]bool{}
+	for i, r := range s.records {
+		if r.Kind != KindCall || r.Turn != turn {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+		if err := s.diffTrees(s.records[i-1].tree, r.tree, "", func(c change) { paths[c.path] = true }); err != nil {
+			return nil, err
+		}
+	}
+	if first < 0 {
+		return nil, nil
+	}
+	before, err := s.flatten(s.records[first-1].tree)
+	if err != nil {
+		return nil, err
+	}
+	after, err := s.flatten(s.records[last].tree)
+	if err != nil {
+		return nil, err
+	}
+	var changes []event.FileChange
+	budget := maxDiffBytes
+	for _, rel := range sortedKeys(paths) {
+		if len(changes) == maxDiffFiles {
+			break
+		}
+		old, new := fileAt(before, rel), fileAt(after, rel)
+		if old == new {
+			continue
+		}
+		c, err := s.fileChange(rel, old, new, &budget)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
+// fileAt is what a tree holds at a path, if that's a file or a link.
+func fileAt(tree map[string]entry, rel string) entry {
+	if e := tree[rel]; !e.isDir() {
+		return e
+	}
+	return entry{}
+}
+
+func (s *Store) fileChange(rel string, old, new entry, budget *int) (event.FileChange, error) {
+	c := event.FileChange{Path: rel, Change: event.ChangeModify}
+	var before, after []byte
+	var err error
+	switch {
+	case !old.exists():
+		c.Change = event.ChangeAdd
+	case !new.exists():
+		c.Change = event.ChangeDelete
+	}
+	if old.exists() {
+		if before, err = s.get(old.oid, typeBlob); err != nil {
+			return c, err
+		}
+		c.OldHash = contentHash(before)
+	}
+	if new.exists() {
+		if after, err = s.get(new.oid, typeBlob); err != nil {
+			return c, err
+		}
+		c.NewHash = contentHash(after)
+	}
+	if old.isLink() || new.isLink() {
+		return c, nil
+	}
+	if isBinary(before) || isBinary(after) {
+		c.Change = event.ChangeBinary
+		return c, nil
+	}
+	patch, added, removed := linePatch(before, after)
+	c.Added, c.Removed = added, removed
+	if len(patch) <= min(maxPatchBytes, *budget) {
+		c.Patch = patch
+		*budget -= len(patch)
+	}
+	return c, nil
+}
+
+// contentHash is the hash a file goes by in a diff, which is of its bytes and not
+// git's name for them.
+func contentHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func isBinary(data []byte) bool {
+	head := data[:min(len(data), binarySniffLen)]
+	return bytes.IndexByte(head, 0) >= 0 || !utf8.Valid(data)
+}
+
+func splitLines(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// linePatch renders the difference as zero-context hunks, as edit does.
+func linePatch(before, after []byte) (string, int, int) {
+	a, b := splitLines(before), splitLines(after)
+	var out strings.Builder
+	added, removed := 0, 0
+	for _, h := range lineHunks(a, b) {
+		fmt.Fprintf(&out, "@@ -%d,%d +%d,%d @@\n", h.aStart+1, h.aEnd-h.aStart, h.bStart+1, h.bEnd-h.bStart)
+		for _, l := range a[h.aStart:h.aEnd] {
+			out.WriteString("-" + strings.TrimSuffix(l, "\n") + "\n")
+		}
+		for _, l := range b[h.bStart:h.bEnd] {
+			out.WriteString("+" + strings.TrimSuffix(l, "\n") + "\n")
+		}
+		removed += h.aEnd - h.aStart
+		added += h.bEnd - h.bStart
+	}
+	return out.String(), added, removed
+}
+
+type hunk struct{ aStart, aEnd, bStart, bEnd int }
+
+// lineHunks finds what differs. The lines both ends share are cut first, which leaves
+// little for most edits, and what's left is a longest common subsequence, or one
+// big replacement if that would cost too much.
+func lineHunks(a, b []string) []hunk {
+	lead := 0
+	for lead < len(a) && lead < len(b) && a[lead] == b[lead] {
+		lead++
+	}
+	trail := 0
+	for trail < len(a)-lead && trail < len(b)-lead && a[len(a)-1-trail] == b[len(b)-1-trail] {
+		trail++
+	}
+	midA, midB := a[lead:len(a)-trail], b[lead:len(b)-trail]
+	if len(midA) == 0 && len(midB) == 0 {
+		return nil
+	}
+	whole := []hunk{{lead, lead + len(midA), lead, lead + len(midB)}}
+	if len(midA) == 0 || len(midB) == 0 || len(midA)*len(midB) > maxLCSCells {
+		return whole
+	}
+	width := len(midB) + 1
+	table := make([]int32, (len(midA)+1)*width)
+	for i := len(midA) - 1; i >= 0; i-- {
+		for j := len(midB) - 1; j >= 0; j-- {
+			if midA[i] == midB[j] {
+				table[i*width+j] = table[(i+1)*width+j+1] + 1
+			} else {
+				table[i*width+j] = max(table[(i+1)*width+j], table[i*width+j+1])
+			}
+		}
+	}
+	var hunks []hunk
+	i, j := 0, 0
+	for i < len(midA) || j < len(midB) {
+		if i < len(midA) && j < len(midB) && midA[i] == midB[j] {
+			i++
+			j++
+			continue
+		}
+		h := hunk{lead + i, lead + i, lead + j, lead + j}
+		for (i < len(midA) || j < len(midB)) && !(i < len(midA) && j < len(midB) && midA[i] == midB[j]) {
+			if j == len(midB) || (i < len(midA) && table[(i+1)*width+j] >= table[i*width+j+1]) {
+				i++
+			} else {
+				j++
+			}
+		}
+		h.aEnd, h.bEnd = lead+i, lead+j
+		hunks = append(hunks, h)
+	}
+	return slices.Clip(hunks)
+}

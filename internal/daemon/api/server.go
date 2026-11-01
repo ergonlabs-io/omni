@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/bridge"
+	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
@@ -97,6 +98,13 @@ type Native interface {
 	// Worktree makes a git worktree for a child of s. It fails rather than give
 	// back anything less than a checkout of its own.
 	Worktree(ctx context.Context, s NativeSession, child event.SessionID) (Worktree, error)
+}
+
+// Reverter undoes what native sessions did to their working trees. A Native that
+// isn't one keeps no checkpoints.
+type Reverter interface {
+	Checkpoints(ctx context.Context, meta event.SessionMeta) ([]ckpt.Record, error)
+	Revert(ctx context.Context, s NativeSession, o ckpt.RevertOptions) (ckpt.Outcome, error)
 }
 
 // Sentinel errors a Settings returns, which the protocol turns into codes.

@@ -16,6 +16,7 @@ import (
 	"fmt"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
+	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
@@ -582,6 +583,36 @@ type (
 	// UnsubscribeParams ends a subscription.
 	UnsubscribeParams struct {
 		SubscriptionID string `json:"subscriptionId"`
+	}
+
+	// CheckpointInfo is one state of a session's working tree. Turn is the turn's
+	// number, from 1, and absent for a state no turn made.
+	CheckpointInfo struct {
+		ID         string           `json:"id"`
+		Kind       ckpt.Kind        `json:"kind"`
+		Turn       int              `json:"turn,omitempty"`
+		TurnID     event.TurnID     `json:"turnId,omitempty"`
+		ToolCallID event.ToolCallID `json:"toolCallId,omitempty"`
+		AtMs       int64            `json:"atMs"`
+	}
+
+	// CheckpointsResult lists a session's states, oldest first, and says how many
+	// turns it has had.
+	CheckpointsResult struct {
+		Checkpoints []CheckpointInfo `json:"checkpoints"`
+		Turns       int              `json:"turns"`
+	}
+
+	// RevertParams says where to take a session's working tree. Naming nothing undoes
+	// the latest turn still in effect. Only dryRun can leave clientMsgId out.
+	RevertParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId,omitempty"`
+		AfterTurn   *int            `json:"afterTurn,omitempty"`
+		TurnID      event.TurnID    `json:"turnId,omitempty"`
+		Checkpoint  string          `json:"checkpoint,omitempty"`
+		Force       bool            `json:"force,omitempty"`
+		DryRun      bool            `json:"dryRun,omitempty"`
 	}
 
 	// RenameSessionParams gives a session a name. The one it had stays as an alias,
