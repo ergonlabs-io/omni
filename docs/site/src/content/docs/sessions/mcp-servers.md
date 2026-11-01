@@ -218,6 +218,10 @@ sees the server as `needs sign-in`, with the command to run, and further attempt
 there without asking you anything or reaching the server. Once you've signed in, the
 next attempt works, in the same session.
 
+The desktop app shows the same thing in the session, with a **Sign in** button. It goes
+through the same steps as `omni mcp login`: you see where the sign-in goes before a
+browser opens, and nothing a model does can start one.
+
 If a tool needs more access than your sign-in gave, the call is refused with a message
 saying so. Run `omni mcp login` again, and omni asks for what you already had plus what
 that tool wanted. If a server keeps asking after several sign-ins, omni tells the session

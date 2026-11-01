@@ -7,6 +7,7 @@ import type {
   Compaction,
   Diff,
   FolderGrant,
+  MCPSignIn,
   Notice,
   PeerMessage,
   Reasoning,
@@ -39,6 +40,7 @@ export type KnownItem =
   | Tagged<'taint', Taint>
   | Tagged<'notice', Notice>
   | Tagged<'folder_grant', FolderGrant>
+  | Tagged<'mcp_sign_in', MCPSignIn>
 
 // Any kind this build doesn't know, which the protocol says is never fatal.
 export type UnknownItem = { kind: string; id: string; [field: string]: unknown }

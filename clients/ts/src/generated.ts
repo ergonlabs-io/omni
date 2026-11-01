@@ -68,6 +68,7 @@ Location?: Location
 MCPBeginParams?: MCPBeginParams
 MCPListResult?: MCPListResult
 MCPServerRef?: MCPServerRef
+MCPSignIn?: MCPSignIn
 MCPSignInRef?: MCPSignInRef
 MCPTokenParams?: MCPTokenParams
 ModelCall?: ModelCall
@@ -586,6 +587,13 @@ export interface MCPListResult {
 bindings: (BoundServer[] | null)
 }
 export interface MCPServerRef {
+url: string
+}
+export interface MCPSignIn {
+remedy: string
+server: string
+stepUp?: (boolean | null)
+text: string
 url: string
 }
 export interface MCPSignInRef {

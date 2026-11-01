@@ -581,6 +581,29 @@ type FolderGrant struct {
 	Names    []string     `json:"names,omitempty"`
 }
 
+// What an MCPSignIn says a person can do about it.
+const (
+	RemedySignIn = "sign-in" // a sign-in through the client
+	RemedyToken  = "token"   // a new static token, which only goes in at a terminal
+	RemedyNone   = "none"    // nothing: the server still refuses after signing in
+)
+
+// MCPSignIn says a server this session uses is waiting for a person, for a client to
+// offer what would fix it. Only the daemon writes one, and none of it is a server's
+// or a model's: Server and URL are what the configuration says, and Text is the
+// daemon's own sentence, with Server as its subject. It never reaches a model, whose
+// answer is the tool result. It starts nothing: a sign-in begins with a person acting
+// on this, through mcpAuth.begin.
+type MCPSignIn struct {
+	Server string `json:"server"`
+	URL    string `json:"url"`
+	Remedy string `json:"remedy"`
+	// StepUp says the sign-in works but gave too little, so the server's other tools
+	// still do.
+	StepUp bool   `json:"stepUp,omitempty"`
+	Text   string `json:"text"`
+}
+
 func (UserMessage) ItemKind() Kind      { return KindUserMessage }
 func (AssistantMessage) ItemKind() Kind { return KindAssistantMessage }
 func (Reasoning) ItemKind() Kind        { return KindReasoning }
@@ -599,5 +622,6 @@ func (Compaction) ItemKind() Kind       { return KindCompaction }
 func (Taint) ItemKind() Kind            { return KindTaint }
 func (Notice) ItemKind() Kind           { return KindNotice }
 func (FolderGrant) ItemKind() Kind      { return KindFolderGrant }
+func (MCPSignIn) ItemKind() Kind        { return KindMCPSignIn }
 func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
 func (ModelOutput) ItemKind() Kind      { return KindModelOutput }

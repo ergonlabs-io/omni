@@ -69,7 +69,7 @@ const (
 	reasonRefused   = "refused the sign-in omni holds for it"
 	reasonToken     = "refused the token given for it"
 	reasonScope     = "needs more access than the sign-in gave"
-	reasonScopeLast = "still wants more access after several sign-ins, so signing in again won't help. Treat this as a permanent refusal"
+	reasonScopeLast = "still wants more access after several sign-ins, so signing in again won't help"
 	reasonKeychain  = "needs a sign-in, and the keychain holding them can't be read"
 )
 
@@ -86,8 +86,8 @@ type NeedsSignIn struct {
 }
 
 func (e *NeedsSignIn) Error() string {
-	if e.Reason == reasonScopeLast {
-		return fmt.Sprintf("%s %s", e.URL, e.Reason)
+	if e.Futile() {
+		return fmt.Sprintf("%s %s. Treat this as a permanent refusal", e.URL, e.Reason)
 	}
 	command := "omni mcp login"
 	if e.Static {
@@ -95,6 +95,9 @@ func (e *NeedsSignIn) Error() string {
 	}
 	return fmt.Sprintf("%s %s. A person has to run `%s %s`. Trying again before then won't help.", e.URL, e.Reason, command, e.URL)
 }
+
+// Futile says nothing a person does here would change the answer.
+func (e *NeedsSignIn) Futile() bool { return e.Reason == reasonScopeLast }
 
 // Options configure a Manager.
 type Options struct {

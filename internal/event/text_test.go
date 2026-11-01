@@ -53,6 +53,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindTaint:            "tainted: peer (itm_1)",
 		KindNotice:           "warn drift: drift detected",
 		KindFolderGrant:      "granted ro: /src/shop-api",
+		KindMCPSignIn:        "mcp docs needs more access than the sign-in gave (https://mcp.example.com/): omni mcp login",
 		KindContextPrefix:    "context prefix: m, 1 tools (model switch)",
 		KindModelOutput:      "model output: anthropic, 1 items",
 	}

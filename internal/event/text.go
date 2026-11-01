@@ -217,6 +217,17 @@ func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code,
 
 func (g FolderGrant) text() string { return fmt.Sprintf("granted %s: %s", g.Access, g.Path) }
 
+func (s MCPSignIn) text() string {
+	row := fmt.Sprintf("mcp %s %s (%s)", s.Server, s.Text, s.URL)
+	switch s.Remedy {
+	case RemedySignIn:
+		row += ": omni mcp login"
+	case RemedyToken:
+		row += ": omni mcp token"
+	}
+	return row
+}
+
 func (p ContextPrefix) text() string {
 	row := fmt.Sprintf("context prefix: %s, %d tools", p.Model, len(p.Tools))
 	if p.Reason != "" {

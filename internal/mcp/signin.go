@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // Auth is what a session can ask of the sign-ins the daemon holds. None of it hands
@@ -87,25 +89,44 @@ func (m *Servers) awaitsSignIn(s *server) error {
 	return nil
 }
 
-// signInNeeded records a server's need for a person, and is the model's answer. A
-// server refused before it did anything, so this is a definite no, not an unknown.
-func (m *Servers) signInNeeded(s *server, needs *auth.NeedsSignIn) error {
+// signInNeeded records a server's need for a person, tells the log, and is the model's
+// answer. A server refused before it did anything, so this is a definite no, not an
+// unknown. A held server isn't asked again, so the log hears of a hold once, where a
+// step-up can come after a person has signed in, and each one is news.
+func (m *Servers) signInNeeded(s *server, needs *auth.NeedsSignIn, env tools.Env) error {
 	if needs.Hold {
 		m.mu.Lock()
 		s.signIn = needs.Error()
 		m.mu.Unlock()
 	}
+	_ = env.Sink.Emit(signInItem(s.Name, needs))
 	return refusal(needs.Error())
+}
+
+// signInItem is the fact a client offers a sign-in from. The URL in it is the one the
+// daemon bound the transport to, so no response can change where an offer points, and
+// the sentence is the daemon's.
+func signInItem(name string, needs *auth.NeedsSignIn) event.Item {
+	remedy := event.RemedySignIn
+	switch {
+	case needs.Futile():
+		remedy = event.RemedyNone
+	case needs.Static:
+		remedy = event.RemedyToken
+	}
+	return event.Item{ID: event.ItemID("signin:mcp:" + randomID()), Version: event.Version, Body: event.MCPSignIn{
+		Server: name, URL: needs.URL, Remedy: remedy, StepUp: !needs.Hold, Text: needs.Reason,
+	}}
 }
 
 // signInFor is the answer for a request that failed because a server wants a
 // person. It's nil for any other outcome, which the caller goes on to deal with.
-func (m *Servers) signInFor(s *server, conn *connection, err error) error {
+func (m *Servers) signInFor(s *server, conn *connection, err error, env tools.Env) error {
 	if err == nil {
 		return nil
 	}
 	if needs := conn.trap.take(); needs != nil {
-		return m.signInNeeded(s, needs)
+		return m.signInNeeded(s, needs, env)
 	}
 	return nil
 }

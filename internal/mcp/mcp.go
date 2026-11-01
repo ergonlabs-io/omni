@@ -626,7 +626,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	wrap, trap := m.authTransport(s.Server)
 	conn, err := start(ctx, s.Server, in.Escalate, env, m.offerTo(s), wrap)
 	if needs := trap.take(); needs != nil && err != nil {
-		return nil, m.signInNeeded(s, needs)
+		return nil, m.signInNeeded(s, needs, env)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -777,7 +777,7 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments, string(call.ID))
-	if err := m.signInFor(s, conn, err); err != nil {
+	if err := m.signInFor(s, conn, err, env); err != nil {
 		return tools.Result{}, err
 	}
 	if err := m.heard(s, env); err != nil {

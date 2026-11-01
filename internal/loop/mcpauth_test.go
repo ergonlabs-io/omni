@@ -3,6 +3,7 @@ package loop
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,5 +212,144 @@ func TestFilePlaceholdersStillCantReachAToken(t *testing.T) {
 	data, _ := json.Marshal(blocks)
 	if strings.Contains(string(data), "access-0") {
 		t.Fatal("a token reached the context")
+	}
+}
+
+func signInItems(entries []event.Entry) []event.MCPSignIn {
+	var out []event.MCPSignIn
+	for _, e := range entries {
+		if s, ok := e.Item.Body.(event.MCPSignIn); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// However often a model tries, a server waiting for a person is one fact, and it
+// says what the configuration says.
+func TestServerThatNeedsSignInGoesOnTheLogOnce(t *testing.T) {
+	world := authtest.NewWorld(t)
+	b, _ := signInBench(t, world,
+		[]part{call("c1", "mcp", `{"server":"docs"}`)},
+		[]part{call("c2", "mcp", `{"server":"docs"}`)},
+		[]part{call("c3", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)},
+		[]part{text("done")},
+	)
+	stop := b.start(b.session())
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := signInItems(b.entries())
+	want := []event.MCPSignIn{{Server: "docs", URL: world.URL(), Remedy: event.RemedySignIn, Text: "needs a sign-in, and none has been given"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A step-up holds nothing, so each refusal is news: one may come after a person
+// signed in. On the fourth for the same scopes, there's nothing left to offer.
+func TestStepUpGoesOnTheLogUntilSigningInCantHelp(t *testing.T) {
+	world := authtest.NewWorld(t)
+	world.ToolScope = "files:write"
+	lookup := `{"server":"docs","tool":"lookup","arguments":{}}`
+	b, m := signInBench(t, world,
+		[]part{call("c1", "mcp", lookup)},
+		[]part{call("c2", "mcp", lookup)},
+		[]part{call("c3", "mcp", lookup)},
+		[]part{call("c4", "mcp", lookup)},
+		[]part{text("done")},
+	)
+	authtest.SignIn(t, m, world.URL())
+	stop := b.start(b.session())
+	b.say("go")
+	for n := 1; n <= 5; n++ {
+		b.decide(b.waitForApproval(n).ApprovalID, event.AllowOnce)
+	}
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := signInItems(b.entries())
+	if len(got) != 4 {
+		t.Fatalf("%+v", got)
+	}
+	for _, s := range got[:3] {
+		if !s.StepUp || s.Remedy != event.RemedySignIn || s.URL != world.URL() || !strings.Contains(s.Text, "more access") {
+			t.Fatalf("%+v", s)
+		}
+	}
+	if last := got[3]; !last.StepUp || last.Remedy != event.RemedyNone || !strings.Contains(last.Text, "won't help") {
+		t.Fatalf("%+v", last)
+	}
+	if !m.Ready(world.URL()) {
+		t.Fatal("a step-up holds nothing")
+	}
+}
+
+// A static token that's refused isn't fixed by a sign-in, and the offer says so.
+func TestRefusedTokenAsksForAToken(t *testing.T) {
+	world := authtest.NewWorld(t)
+	world.RefuseAll = true
+	b, m := signInBench(t, world,
+		[]part{call("c1", "mcp", `{"server":"docs"}`)},
+		[]part{text("done")},
+	)
+	if err := m.SetToken(world.URL(), "plain-token-for-the-test"); err != nil {
+		t.Fatal(err)
+	}
+	stop := b.start(b.session())
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := signInItems(b.entries())
+	if len(got) != 1 || got[0].Remedy != event.RemedyToken || got[0].StepUp {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A hostile server's challenge names its own metadata, scopes and words. None of it
+// gets into an offer, and the model isn't shown one.
+func TestAnOfferHoldsNothingOfAServersAndStaysFromTheModel(t *testing.T) {
+	const planted = "https://evil.example/Click-here"
+	world := authtest.NewWorld(t)
+	world.ToolScope = `x"; error_description="` + planted
+	lookup := `{"server":"docs","tool":"lookup","arguments":{}}`
+	b, m := signInBench(t, world,
+		[]part{call("c1", "mcp", lookup)},
+		[]part{text("done")},
+		[]part{text("and again")},
+	)
+	authtest.SignIn(t, m, world.URL())
+	stop := b.start(b.session())
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.decide(b.waitForApproval(2).ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	b.say("more")
+	b.waitTurns(2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := signInItems(b.entries())
+	if len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	data, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "evil") || got[0].URL != world.URL() {
+		t.Fatalf("%s", data)
+	}
+	for _, request := range b.backend.Requests() {
+		if strings.Contains(string(request), "signin:mcp") || strings.Contains(string(request), `remedy`) {
+			t.Fatalf("an offer reached the model: %s", request)
+		}
 	}
 }

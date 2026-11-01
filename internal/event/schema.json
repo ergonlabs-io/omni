@@ -811,6 +811,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "mcp_sign_in"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/MCPSignIn"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "model_call"
               }
             },
@@ -1002,6 +1017,7 @@
             "context_prefix",
             "diff",
             "folder_grant",
+            "mcp_sign_in",
             "model_call",
             "model_output",
             "notice",
@@ -1047,6 +1063,39 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "MCPSignIn": {
+      "properties": {
+        "remedy": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "stepUp": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "url",
+        "remedy",
+        "text"
       ],
       "type": "object"
     },
