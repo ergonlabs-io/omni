@@ -274,7 +274,7 @@ func TestAStoppedWritersSessionCanStillBeRead(t *testing.T) {
 	h.restart()
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
-	say(t, c, "held", "m1", "before")
+	sayWhenFree(t, c, "held", "m1", "before")
 	child.misbehave(t)
 	h.stuckPID(c, "held")
 
