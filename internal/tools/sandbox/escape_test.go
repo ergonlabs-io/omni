@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1060,6 +1062,118 @@ func newBashTool(t *testing.T) *tools.Bash {
 	p := &tools.Processes{Grace: 200 * time.Millisecond}
 	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 	return &tools.Bash{Processes: p}
+}
+
+// taskCall makes one call of the bash tool and returns what it said.
+func taskCall(t *testing.T, bt *tools.Bash, env tools.Env, id string, input map[string]any) map[string]any {
+	t.Helper()
+	data, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := bt.Run(context.Background(), tools.Call{ID: event.ToolCallID(id), Name: "bash", Input: data}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("call failed: %s", res.Output)
+	}
+	return out
+}
+
+func waitOutput(t *testing.T, bt *tools.Bash, id event.TaskID, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		chunk, err := bt.Processes.Read(id, 0, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(chunk.Text, want) {
+			return chunk.Text
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %q in %q", want, chunk.Text)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A background command has the sandbox of the session that started it, for as long as
+// it lasts, and everything that reaches it has to get through the sandbox's wrapper.
+func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
+	b := newBox(t)
+	bt := newBashTool(t)
+	env := b.env()
+	script := fmt.Sprintf(`trap 'echo got usr1' USR1
+		echo x > %s/from-a-task || echo refused
+		sleep 300 & echo $! > child
+		echo ready
+		while :; do if read -t 0.05 part; then echo "got $line$part"; line=; else line=$line$part; fi; done`, b.outside)
+	out := taskCall(t, bt, env, "c1", map[string]any{"command": script, "background": true})
+	id := event.TaskID(out["taskId"].(string))
+	if text := waitOutput(t, bt, id, "ready\n"); !strings.Contains(text, "refused") {
+		t.Errorf("no refusal in %q", text)
+	}
+	if _, err := os.Stat(filepath.Join(b.outside, "from-a-task")); err == nil {
+		t.Error("a background command wrote outside the session's folders")
+	}
+
+	taskCall(t, bt, env, "c2", map[string]any{"task": id, "stdin": "hello\n"})
+	waitOutput(t, bt, id, "got hello\n")
+	taskCall(t, bt, env, "c3", map[string]any{"task": id, "signal": "USR1"})
+	waitOutput(t, bt, id, "got usr1\n")
+	// A signal the command handled is no reason for the sandbox around it to go.
+	time.Sleep(200 * time.Millisecond)
+	taskCall(t, bt, env, "c5", map[string]any{"task": id, "stdin": "still here\n"})
+	waitOutput(t, bt, id, "got still here\n")
+
+	data, err := os.ReadFile(filepath.Join(b.rw, "child"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed := taskCall(t, bt, env, "c4", map[string]any{"task": id, "signal": "kill"})
+	if killed["state"] != event.TaskKilled {
+		t.Errorf("state %v", killed["state"])
+	}
+	if bt.Processes.Running() != 0 {
+		t.Error("still in the table")
+	}
+	// Under bubblewrap the number is only good inside its namespace, and the
+	// namespace went with the command. A number that means anything out here has to
+	// be gone, as nothing was left behind.
+	if runtime.GOOS == "darwin" {
+		if err := syscall.Kill(child, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("a child outlived its task: %v", err)
+		}
+	}
+}
+
+// Nothing a command can reach holds a task's output: read would get round the redaction.
+func TestATasksLogIsOutOfReach(t *testing.T) {
+	b := newBox(t)
+	dir := filepath.Join(b.omniHome, "sessions", "ses_x", "tasks")
+	p := &tools.Processes{Dir: dir, Grace: 200 * time.Millisecond}
+	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
+	bt := &tools.Bash{Processes: p}
+	env := b.env()
+	out := taskCall(t, bt, env, "c1", map[string]any{"command": "echo sk-ant-FAKEFAKEFAKE; echo done", "background": true})
+	waitOutput(t, bt, event.TaskID(out["taskId"].(string)), "done\n")
+	got, code := b.sh(t, "cat "+dir+"/* 2>&1")
+	if code == 0 || strings.Contains(got, "done") {
+		t.Errorf("a command read a task's log: %q", got)
+	}
+	if err := b.sb.CheckRead(dir); err == nil {
+		t.Error("read could reach a task's log")
+	}
 }
 
 func TestBashToolExplainsARefusal(t *testing.T) {

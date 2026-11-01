@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 
 	"github.com/creack/pty"
@@ -52,6 +53,29 @@ func signalGroup(pgid int, sig syscall.Signal) error {
 }
 
 func signalProcess(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) }
+
+// parseSignal reads a signal's name, with or without its SIG.
+func parseSignal(name string) (syscall.Signal, bool) {
+	switch strings.TrimPrefix(strings.ToUpper(name), "SIG") {
+	case "INT":
+		return syscall.SIGINT, true
+	case "TERM":
+		return syscall.SIGTERM, true
+	case "HUP":
+		return syscall.SIGHUP, true
+	case "QUIT":
+		return syscall.SIGQUIT, true
+	case "USR1":
+		return syscall.SIGUSR1, true
+	case "USR2":
+		return syscall.SIGUSR2, true
+	case "STOP":
+		return syscall.SIGSTOP, true
+	case "CONT":
+		return syscall.SIGCONT, true
+	}
+	return 0, false
+}
 
 // groupAlive reports whether the group has a process that hasn't exited.
 func groupAlive(pgid int) bool {

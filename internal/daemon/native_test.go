@@ -513,3 +513,121 @@ func TestASessionGetsTheDaemonsLauncher(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// backgroundCall is a response that starts one command in the background.
+func backgroundCall(command string) replaybackend.Exchange {
+	data, _ := json.Marshal(map[string]any{"command": command, "background": true})
+	var b strings.Builder
+	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	b.WriteString(sse("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"bash","input":{}}}`))
+	b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, data)))
+	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	b.WriteString(sse("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}`))
+	b.WriteString(sse("message_stop", `{"type":"message_stop"}`))
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
+}
+
+const backgroundTask = event.TaskID("bash-c1")
+
+// waitTask waits for the session's task to reach a state.
+func waitTask(t *testing.T, c *api.Client, state string) {
+	t.Helper()
+	deadline := time.Now().Add(nativeTimeout)
+	for {
+		var res api.TaskResult
+		err := c.Call(context.Background(), "task.get", api.TaskRef{TaskID: backgroundTask}, &res)
+		if err == nil && res.Task.State == state {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("task is %q, want %q: %v", res.Task.State, state, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// taskDaemon runs a session whose model starts one background command, and returns
+// once it is running.
+func taskDaemon(t *testing.T, command string) *api.Client {
+	t.Helper()
+	c, _, _ := nativeDaemon(t, backgroundCall(command), anthropicReply("started", ""), anthropicReply("heard", ""), anthropicReply("heard", ""))
+	input := say("go")
+	nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: folder(t), Model: "claude-test", Input: &input})
+	waitTask(t, c, event.TaskRunning)
+	return c
+}
+
+func readTask(t *testing.T, c *api.Client, offset int64) api.ReadOutputResult {
+	t.Helper()
+	return nativeCall[api.ReadOutputResult](t, c, "task.read_output", api.ReadOutputParams{TaskID: backgroundTask, Offset: offset})
+}
+
+func taskRefused(t *testing.T, err error, code string) {
+	t.Helper()
+	var refused *api.Error
+	if !errors.As(err, &refused) || refused.Data.Code != code {
+		t.Fatalf("err %v, want %s", err, code)
+	}
+}
+
+func TestClientsCanTalkToATask(t *testing.T) {
+	c := taskDaemon(t, `while read line; do echo "got $line"; done`)
+	write := api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w1", Data: "hello\n"}
+	for range 2 { // the same write twice is a retry
+		if err := c.Call(context.Background(), "task.write_stdin", write, nil); err != nil {
+			t.Fatalf("write_stdin: %v", err)
+		}
+	}
+	deadline := time.Now().Add(nativeTimeout)
+	res := readTask(t, c, 0)
+	for !strings.Contains(res.Data, "\n") {
+		if time.Now().After(deadline) {
+			t.Fatal("no answer")
+		}
+		time.Sleep(5 * time.Millisecond)
+		res = readTask(t, c, 0)
+	}
+	if res.Data != "got hello\n" || res.NextOffset != int64(len(res.Data)) {
+		t.Fatalf("%+v", res)
+	}
+	if rest := readTask(t, c, 4); rest.Data != "hello\n" {
+		t.Fatalf("%+v", rest)
+	}
+
+	if err := c.Call(context.Background(), "task.cancel", api.TaskRef{TaskID: backgroundTask}, nil); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	waitTask(t, c, event.TaskKilled)
+	// It's gone, and what it said isn't.
+	if rest := readTask(t, c, 0); rest.Data != "got hello\n" {
+		t.Fatalf("%+v", rest)
+	}
+	err := c.Call(context.Background(), "task.write_stdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w2", Data: "x"}, nil)
+	taskRefused(t, err, api.CodeNotFound)
+	taskRefused(t, c.Call(context.Background(), "task.cancel", api.TaskRef{TaskID: backgroundTask}, nil), api.CodeNotFound)
+}
+
+func TestAClientReusingAWriteKeyIsTold(t *testing.T) {
+	c := taskDaemon(t, "cat")
+	if err := c.Call(context.Background(), "task.write_stdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w", Data: "a\n"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	err := c.Call(context.Background(), "task.write_stdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w", Data: "b\n"}, nil)
+	taskRefused(t, err, api.CodeClientMsgReuse)
+}
+
+func TestATasksFilesAreOutOfTheSessionsReach(t *testing.T) {
+	c, store, _ := nativeDaemon(t, backgroundCall("echo hi; sleep 300"), anthropicReply("started", ""))
+	input := say("go")
+	created := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: folder(t), Model: "claude-test", Input: &input}).Session
+	waitTask(t, c, event.TaskRunning)
+	entries, err := store.Peek(context.Background(), created.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if call, ok := e.Item.Body.(event.ToolCall); ok && strings.Contains(string(call.RawOutput), "outputFile") {
+			t.Fatalf("a path to the output reached the model: %s", call.RawOutput)
+		}
+	}
+}

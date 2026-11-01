@@ -467,7 +467,7 @@ func TestBashRefusesBadInput(t *testing.T) {
 		want  string
 	}{
 		{"not json", `{"command":"ech`, "invalid arguments"},
-		{"unknown field", `{"command":"echo","background":true}`, "background"},
+		{"unknown field", `{"command":"echo","detach":true}`, "detach"},
 		{"no command", `{}`, "command is required"},
 		{"negative timeout", `{"command":"echo","timeout_ms":-1}`, "negative"},
 	}
@@ -590,7 +590,11 @@ func TestProcessesShutdownHonoursContext(t *testing.T) {
 	}
 	defer p.stop(0)
 	eventually(t, "the trap to be set", func() bool { return out.snapshot().total > 0 })
-	if err := procs.adopt("t", p, out, sink); err != nil {
+	tk, err := procs.open("t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := procs.adopt(tk, p, out, nil, sink); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)

@@ -54,12 +54,12 @@ func (Search) Render(string) ToolSpec {
 		Name:        "search",
 		Description: "Search files with ripgrep: path:line:text, sorted by path. Skips hidden and ignored files. At most 200 lines.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"pattern":{"type":"string","description":"Regular expression"},` +
-			`"path":{"type":"string","description":"File or directory. Default: the workspace"},` +
-			`"glob":{"type":"string","description":"Only files matching this, e.g. *.go"},` +
-			`"literal":{"type":"boolean","description":"Treat pattern as plain text"},` +
+			`"pattern":{"type":"string","description":"Regex"},` +
+			`"path":{"type":"string","description":"Default: the workspace"},` +
+			`"glob":{"type":"string","description":"e.g. *.go"},` +
+			`"literal":{"type":"boolean","description":"Plain text"},` +
 			`"ignore_case":{"type":"boolean"},` +
-			`"context":{"type":"integer","description":"Lines shown around each match"}` +
+			`"context":{"type":"integer","description":"Lines around each match"}` +
 			`},"required":["pattern"],"additionalProperties":false}`),
 	}
 }

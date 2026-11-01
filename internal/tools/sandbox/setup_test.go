@@ -98,6 +98,7 @@ type passthrough struct{}
 
 func (passthrough) systemRoots() []string { return nil }
 func (passthrough) argSpace() int         { return 1 << 20 }
+func (passthrough) wrapper() bool         { return false }
 func (passthrough) wrap(_ *Sandbox, _ *plan, argv []string, _ string) ([]string, []*os.File, error) {
 	return argv, nil, nil
 }
@@ -143,6 +144,7 @@ type wrapping struct{ path string }
 
 func (wrapping) systemRoots() []string { return nil }
 func (wrapping) argSpace() int         { return 1 << 20 }
+func (wrapping) wrapper() bool         { return false }
 func (w wrapping) wrap(_ *Sandbox, _ *plan, argv []string, _ string) ([]string, []*os.File, error) {
 	return append([]string{w.path}, argv...), nil, nil
 }

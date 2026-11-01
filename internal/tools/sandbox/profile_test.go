@@ -606,6 +606,7 @@ type fakeBackend struct{ argv []string }
 
 func (fakeBackend) systemRoots() []string { return nil }
 func (fakeBackend) argSpace() int         { return 1 << 20 }
+func (fakeBackend) wrapper() bool         { return false }
 func (f fakeBackend) wrap(*Sandbox, *plan, []string, string) ([]string, []*os.File, error) {
 	return f.argv, nil, nil
 }

@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -10,7 +11,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -192,6 +196,51 @@ func TestRestartWaitsForAPersonToCarryOn(t *testing.T) {
 	}
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("%d model requests", got)
+	}
+}
+
+// A process lasts no longer than its daemon. The next one says so, can still read what
+// it printed, and asks no model about it until someone is there.
+func TestARestartLosesATaskAndKeepsItsOutput(t *testing.T) {
+	home := tempHome(t)
+	backend := replaybackend.Script(backgroundCall("echo before the restart; echo $$ > leader; sleep 300"), anthropicReply("started", ""), anthropicReply("it was lost", ""))
+	upstream := httptest.NewServer(backend)
+	t.Cleanup(upstream.Close)
+
+	first := startServer(t, home, upstream.URL, anthropicOnly)
+	input := say("go")
+	workspace := folder(t)
+	created := nativeCall[api.SessionResult](t, first.client, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: workspace, Model: "claude-test", Input: &input}).Session
+	waitTask(t, first.client, event.TaskRunning)
+	waitForState(t, first.client, created.ID, func(s api.Session) bool { return s.State == api.StateIdle && s.LastSeq > 5 })
+	deadline := time.Now().Add(nativeTimeout)
+	var leader []byte
+	for len(leader) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the command never ran")
+		}
+		time.Sleep(5 * time.Millisecond)
+		leader, _ = os.ReadFile(filepath.Join(workspace, "leader"))
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(leader)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.client.Close()
+	first.stop()
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("the process outlived its daemon: %v", err)
+	}
+
+	next := startServer(t, home, upstream.URL, anthropicOnly)
+	waitTask(t, next.client, event.TaskLost)
+	output := nativeCall[api.ReadOutputResult](t, next.client, "task.read_output", api.ReadOutputParams{TaskID: backgroundTask})
+	if output.Data != "before the restart\n" {
+		t.Fatalf("%+v", output)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := len(backend.Requests()); got != 2 {
+		t.Fatalf("a restart asked the model: %d requests", got)
 	}
 }
 

@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,13 +21,16 @@ const (
 	defaultBashTimeout = 2 * time.Minute
 	maxBashTimeout     = 10 * time.Minute
 	maxBashOutput      = 20_000
+	maxWatch           = 1 << 10
 )
 
 // Bash is the bash tool. A command runs on pipes with stdin closed, because
 // anything that asks a question has nobody to answer it, unless the call asks
 // for a terminal. Its process group ends with it. A command that outlasts its
 // deadline moves to Processes rather than being killed: the time already
-// spent on it isn't thrown away.
+// spent on it isn't thrown away. One that's meant to go on from the start asks to
+// run in the background, and has a stdin to write to, and a call with task talks to
+// it from then on: the tool list is fixed, so all of this has to live in here.
 type Bash struct {
 	// Processes owns commands that move to the background. Required.
 	Processes *Processes
@@ -45,6 +49,17 @@ type bashInput struct {
 	// approval. Justification is what the approver reads.
 	Escalate      Escalation `json:"escalate,omitempty"`
 	Justification string     `json:"justification,omitempty"`
+	// Background starts the command as a task and returns its handle. Watch is a
+	// pattern for its output, and a match is an event.
+	Background bool   `json:"background,omitempty"`
+	Watch      string `json:"watch,omitempty"`
+	// Task talks to a running task, in place of a command: Watch replaces its
+	// pattern, Stdin writes to it and Signal is a signal's name, kill or eof. Offset
+	// reads its output, and is where reading starts: a negative one counts from the end.
+	Task   event.TaskID `json:"task,omitempty"`
+	Stdin  string       `json:"stdin,omitempty"`
+	Signal string       `json:"signal,omitempty"`
+	Offset *int64       `json:"offset,omitempty"`
 }
 
 // bashOutput is what the model gets. A command that is still running has a
@@ -60,23 +75,40 @@ type bashOutput struct {
 	Note        string       `json:"note,omitempty"`
 }
 
+// taskOutput is what the model gets for a call with task.
+type taskOutput struct {
+	TaskID      event.TaskID `json:"taskId"`
+	State       string       `json:"state,omitempty"`
+	ExitCode    *int         `json:"exitCode,omitempty"`
+	Signal      string       `json:"signal,omitempty"`
+	Output      *string      `json:"output,omitempty"`
+	Offset      int64        `json:"offset,omitempty"`
+	NextOffset  int64        `json:"nextOffset,omitempty"`
+	OutputBytes int64        `json:"outputBytes,omitempty"`
+}
+
 func (*Bash) Name() string { return "bash" }
 
 func (*Bash) Render(string) ToolSpec {
 	return ToolSpec{
 		Name: "bash",
-		Description: "Run a command in bash, from the workspace, with stdin closed. Long output keeps its start and end. " +
-			"One still running at the timeout moves to the background. " +
-			"It can write only the session's read-write folders, and has no network: for more, set escalate and justification, which ask for approval.",
+		Description: "Run a command in bash, from the workspace, stdin closed. Long output keeps its start and end. " +
+			"Past its timeout it goes to the background. " +
+			"background returns a taskId; its exit or a watch match arrives as a message. task in place of command acts on one. " +
+			"Writes only the session's read-write folders, no network: for more, set escalate and justification, which need approval.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"command":{"type":"string"},` +
 			`"timeout_ms":{"type":"integer","description":"Default 120000, max 600000"},` +
-			`"tty":{"type":"boolean","description":"Run in a terminal"},` +
-			`"escalate":{"type":"string","enum":["network","full"],"description":` + strconv.Quote("Ask for more access for this command. "+
-			"network: "+escalationReach(runtime.GOOS, EscalateNetwork)+" "+
-			"full: "+escalationReach(runtime.GOOS, EscalateFull)) + `},` +
-			`"justification":{"type":"string","description":"Required with escalate"}` +
-			`},"required":["command"],"additionalProperties":false}`),
+			`"tty":{"type":"boolean","description":"A terminal"},` +
+			`"background":{"type":"boolean"},` +
+			`"watch":{"type":"string","description":"Regex for output lines"},` +
+			`"task":{"type":"string"},` +
+			`"stdin":{"type":"string"},` +
+			`"signal":{"type":"string","description":"TERM, INT..., kill, or eof to close stdin"},` +
+			`"offset":{"type":"integer","description":"Read output from here; negative is from the end"},` +
+			`"escalate":{"type":"string","enum":["network","full"],"description":"For this command. full adds writes anywhere"},` +
+			`"justification":{"type":"string"}` +
+			`},"additionalProperties":false}`),
 	}
 }
 
@@ -87,8 +119,14 @@ func (*Bash) Classify(input json.RawMessage) Effect {
 	if err := decode(input, &in); err != nil {
 		return External
 	}
-	if in.Escalate != EscalateNone {
+	switch {
+	case in.Task != "" && in.Stdin == "" && in.Signal == "":
+		return ReadOnly
+	case in.Task != "", in.Escalate != EscalateNone:
 		return External
+	case in.Background:
+		// What it does from here on isn't in any call, whatever its text says.
+		return max(classifyCommand(in.Command), Mutating)
 	}
 	return classifyCommand(in.Command)
 }
@@ -96,6 +134,10 @@ func (*Bash) Classify(input json.RawMessage) Effect {
 func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 	var in bashInput
 	err := decode(call.Input, &in)
+	if err == nil && in.Task != "" {
+		info := CallInfo{Kind: event.ToolKindExecute, Title: title("task " + string(in.Task))}
+		return Report(call, env, info, func() (Result, error) { return b.talk(ctx, in) })
+	}
 	info := CallInfo{Kind: event.ToolKindExecute, Title: title(in.Command)}
 	return reportProcess(call, env, info, func(started func(event.ProcessRef) error) (Result, error) {
 		if err != nil {
@@ -115,9 +157,19 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		return failure("command is required")
 	case in.TimeoutMs < 0:
 		return failure("timeout_ms can't be negative")
+	case in.Stdin != "" || in.Signal != "" || in.Offset != nil:
+		return failure("stdin, signal and offset need task")
+	case in.Background && in.TimeoutMs != 0:
+		return failure("a background command has no timeout")
+	case in.Watch != "" && !in.Background:
+		return failure("watch needs background or task")
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	watch, err := compileWatch(in.Watch)
+	if err != nil {
+		return failure("%v", err)
 	}
 
 	if in.Escalate != EscalateNone {
@@ -140,6 +192,9 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 			cmd.Cleanup()
 		}
 		return failure("sandbox would run this with %q access, not the %q that was approved, so the command did not run", cmd.Escalation, in.Escalate)
+	}
+	if in.Background {
+		return b.background(call, in, cmd, watch, env, report)
 	}
 	out := newCapture(maxBashOutput, b.OutputDir)
 	started := time.Now()
@@ -175,9 +230,13 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 			break
 		}
 		id := event.TaskID(taskPrefix + call.ID)
-		adoptErr := b.Processes.adopt(id, p, out, env.Sink)
+		tk, adoptErr := b.Processes.open(id, nil)
 		if adoptErr == nil {
-			return moved(id, out, started)
+			// Read after a command moves, it has no stdin: it ran with none.
+			if adoptErr = b.Processes.adopt(tk, p, out, nil, env.Sink); adoptErr == nil {
+				return b.moved(id, started)
+			}
+			tk.log.discard()
 		}
 		p.stop(b.Processes.grace())
 		out.close()
@@ -189,6 +248,172 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	}
 	out.close()
 	return finished(p, out, started, env)
+}
+
+// background starts a command that's meant to go on after the call. Its log is ready
+// before it starts, so nothing it says is missed, and there's no capture: output
+// reaches the model from the log or not at all.
+func (b *Bash) background(call Call, in bashInput, cmd Command, watch *regexp.Regexp, env Env, report func(event.ProcessRef) error) (Result, error) {
+	id := event.TaskID(taskPrefix + call.ID)
+	fail := func(format string, args ...any) (Result, error) {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return failure(format, args...)
+	}
+	tk, err := b.Processes.open(id, watch)
+	if err != nil {
+		return fail("start command: %v", err)
+	}
+	s := spawn{Command: cmd, TTY: in.TTY, Stdout: tk.log}
+	var stdin io.WriteCloser
+	// An approval covers the command it was shown. Whatever could be typed into an
+	// escalated shell afterwards is something nobody approved, so one gets no stdin.
+	if in.Escalate == EscalateNone && !in.TTY {
+		r, w, err := os.Pipe()
+		if err != nil {
+			tk.log.discard()
+			return fail("start command: %v", err)
+		}
+		defer r.Close()
+		s.Stdin, stdin = r, w
+	}
+	p, err := startProcess(s)
+	if err != nil {
+		if stdin != nil {
+			stdin.Close()
+		}
+		tk.log.discard()
+		return failure("start command: %v", err)
+	}
+	if in.Escalate == EscalateNone && in.TTY {
+		stdin = terminalInput{p.stream}
+	}
+	stop := func() {
+		p.stop(b.Processes.grace())
+		if stdin != nil {
+			stdin.Close()
+		}
+		tk.log.discard()
+	}
+	if ref, err := Identify(p.pgid); err == nil {
+		if err := report(ref); err != nil {
+			stop()
+			return Result{}, err
+		}
+	}
+	if err := b.Processes.adopt(tk, p, nil, stdin, env.Sink); err != nil {
+		stop()
+		return failure("start command: %v", err)
+	}
+	note := "started in the background as task " + string(id) + "."
+	if stdin == nil {
+		note += " It has no stdin, because it runs with escalated access."
+	}
+	return success(bashOutput{TaskID: id, Note: note})
+}
+
+// terminalInput is what a program in a terminal reads, where the end of input is a
+// character, because the terminal itself goes on.
+type terminalInput struct{ *os.File }
+
+func (t terminalInput) Close() error {
+	_, err := t.File.Write([]byte{4})
+	return err
+}
+
+// talk acts on a running task, and reads its output if the call asks or that's all
+// the call does.
+func (b *Bash) talk(ctx context.Context, in bashInput) (Result, error) {
+	switch {
+	case b.Processes == nil:
+		return Result{}, errors.New("tools: bash: no process table")
+	case in.Command != "" || in.Background || in.TTY || in.TimeoutMs != 0 || in.Escalate != EscalateNone:
+		return failure("task goes without command, background, tty, timeout_ms and escalate")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	out := taskOutput{TaskID: in.Task}
+	if in.Watch != "" {
+		watch, err := compileWatch(in.Watch)
+		if err != nil {
+			return failure("%v", err)
+		}
+		if err := b.Processes.Watch(in.Task, watch); err != nil {
+			return taskFailure(in.Task, err)
+		}
+	}
+	if in.Stdin != "" {
+		if err := b.Processes.Write(in.Task, "", in.Stdin); err != nil {
+			return taskFailure(in.Task, err)
+		}
+	}
+	var killed *TaskStatus
+	switch signal := strings.ToLower(in.Signal); signal {
+	case "":
+	case "kill", "sigkill":
+		status, err := b.Processes.Kill(in.Task, true)
+		if err != nil {
+			return taskFailure(in.Task, err)
+		}
+		killed = &status
+	case "eof":
+		if err := b.Processes.CloseStdin(in.Task); err != nil {
+			return taskFailure(in.Task, err)
+		}
+	default:
+		if err := b.Processes.Signal(in.Task, signal); err != nil {
+			return taskFailure(in.Task, err)
+		}
+	}
+	if in.Offset != nil || (in.Stdin == "" && in.Signal == "" && in.Watch == "") {
+		var offset int64
+		if in.Offset != nil {
+			offset = *in.Offset
+		}
+		chunk, err := b.Processes.Read(in.Task, offset, maxBashOutput)
+		if err != nil {
+			return taskFailure(in.Task, err)
+		}
+		out.Output, out.Offset, out.NextOffset, out.OutputBytes = &chunk.Text, chunk.Offset, chunk.Next, chunk.End
+	}
+	status, ok := b.Processes.Status(in.Task)
+	if killed != nil {
+		status, ok = *killed, true
+	}
+	if ok {
+		out.State, out.ExitCode, out.Signal = status.State, status.ExitCode, status.Signal
+	}
+	return success(out)
+}
+
+func taskFailure(id event.TaskID, err error) (Result, error) {
+	switch {
+	case errors.Is(err, ErrNoTask):
+		return failure("there is no task %s", id)
+	case errors.Is(err, ErrTaskEnded):
+		return failure("task %s has ended", id)
+	case errors.Is(err, ErrNoStdin):
+		return failure("task %s has no stdin", id)
+	case errors.Is(err, ErrStdinStuck):
+		return failure("task %s isn't reading its stdin", id)
+	}
+	return failure("task %s: %v", id, err)
+}
+
+func compileWatch(pattern string) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, nil
+	}
+	if len(pattern) > maxWatch {
+		return nil, fmt.Errorf("watch is over %d bytes", maxWatch)
+	}
+	watch, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("watch: %v", err)
+	}
+	return watch, nil
 }
 
 // EscalationReach says what a level opens on this machine.
@@ -310,21 +535,23 @@ func gitLeftFiles(output string) bool {
 	return strings.Contains(output, "unable to unlink old") || strings.Contains(output, "unable to create file")
 }
 
-// moved reports a command that outlived its deadline and keeps running.
-func moved(id event.TaskID, out *capture, started time.Time) (Result, error) {
-	snap := out.snapshot()
+// moved reports a command that outlived its deadline and keeps running. Its output
+// is the task's now, so this is the log's copy, with whatever that redacted.
+func (b *Bash) moved(id event.TaskID, started time.Time) (Result, error) {
 	wall := time.Since(started)
+	chunk, err := b.Processes.Read(id, -maxBashOutput, maxBashOutput)
+	if err != nil {
+		return Result{}, err
+	}
 	return success(bashOutput{
-		Output:      snap.text,
+		Output:      chunk.Text,
 		TaskID:      id,
 		WallMs:      wall.Milliseconds(),
-		OutputBytes: snap.total,
-		OutputFile:  snap.file,
+		OutputBytes: chunk.End,
 		Note: fmt.Sprintf("still running after %s: moved to the background as task %s, and not killed. "+
-			"This is its output so far.", wall.Round(time.Millisecond), id),
+			"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id),
 	})
 }
-
 func annotate(res Result, note string) (Result, error) {
 	var out bashOutput
 	if err := json.Unmarshal(res.Output, &out); err != nil {

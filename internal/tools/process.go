@@ -44,6 +44,7 @@ type spawn struct {
 type process struct {
 	cmd     *exec.Cmd
 	pgid    int
+	wrapped bool
 	stream  *os.File
 	cleanup func()
 	drained chan struct{}
@@ -87,6 +88,7 @@ func startProcess(s spawn) (*process, error) {
 	p := &process{
 		cmd:     cmd,
 		pgid:    cmd.Process.Pid,
+		wrapped: s.Wrapped,
 		stream:  stream,
 		cleanup: s.Cleanup,
 		drained: make(chan struct{}),
@@ -164,6 +166,25 @@ func (p *process) groupGone(wait time.Duration) bool {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return true
+}
+
+// signal sends sig to everything in the group but a sandbox's wrapper, which would
+// die of a signal it doesn't handle and take the sandbox with it, whatever the command
+// meant to do about the signal.
+func (p *process) signal(sig syscall.Signal) error {
+	if !p.wrapped {
+		return signalGroup(p.pgid, sig)
+	}
+	table, err := processTable()
+	if err != nil {
+		return err
+	}
+	for _, m := range table {
+		if m.group == p.pgid && m.pid != p.pgid {
+			_ = signalProcess(m.pid, sig)
+		}
+	}
+	return nil
 }
 
 // stop ends the whole group: SIGTERM, then SIGKILL once grace has passed. It

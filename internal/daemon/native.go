@@ -76,6 +76,11 @@ type Confinement interface {
 	Close() error
 }
 
+// tasksDir is where a session's background tasks keep their output, under its
+// directory in omni's home. That's on the sandbox's floor: a copy in reach of the
+// session's own tools would get round the redaction the output has been through.
+const tasksDir = "tasks"
+
 // noticeSandbox is what a session says when it has no sandbox to run in. Any other
 // reason a run can't start is loop.NoticeCannotRun.
 const noticeSandbox = loop.NoticeSandbox
@@ -149,6 +154,17 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 	}
 }
 
+var _ api.TaskOutputs = (*Native)(nil)
+
+// TaskOutput implements api.TaskOutputs.
+func (n *Native) TaskOutput(id event.SessionID, task event.TaskID, offset int64, limit int) (tools.TaskOutput, error) {
+	dir, err := sessionlog.Dir(n.Root, id)
+	if err != nil {
+		return tools.TaskOutput{}, err
+	}
+	return tools.ReadTaskOutput(filepath.Join(dir, tasksDir), task, offset, limit)
+}
+
 // Prepare implements api.Native. A session that can't be sandboxed is refused here,
 // where the client can be told. One with no way to reach a model is still a session:
 // it may only need a key adding, so it is created, and its log says what's missing.
@@ -217,6 +233,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
 	cfg := n.config(s, p, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
+	cfg.Processes, cfg.TaskDir = s.Tasks, filepath.Join(dir, tasksDir)
 	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.
 	if cfg.Checkpoints, err = n.keepCheckpoints(ctx, s, sb); err != nil {
 		if err := appendNotice(ctx, s, "warn", loop.NoticeNoCheckpoint, "this run keeps no checkpoints: "+err.Error()); err != nil {

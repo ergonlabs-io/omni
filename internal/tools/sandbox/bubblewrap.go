@@ -78,6 +78,8 @@ func (bubblewrap) systemRoots() []string {
 // process given a smaller stack can still fail to start a command.
 func (bubblewrap) argSpace() int { return 2 << 20 }
 
+func (bubblewrap) wrapper() bool { return true }
+
 func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error) {
 	args, held, err := bubblewrapArgs(p, dir, s.placeholder)
 	p.cleanup = func() {

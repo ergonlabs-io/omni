@@ -328,6 +328,9 @@ type Task struct {
 	TaskKind  string    `json:"taskKind"`
 	State     string    `json:"state"`
 	SessionID SessionID `json:"sessionId,omitempty"`
+	// ExitCode and Signal say how a process ended, once it has.
+	ExitCode *int   `json:"exitCode,omitempty"`
+	Signal   string `json:"signal,omitempty"`
 }
 
 // ChildSession links to a nested session.

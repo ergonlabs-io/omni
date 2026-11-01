@@ -179,6 +179,8 @@ type backend interface {
 	// wrap returns the command line that runs argv under p. It may also return
 	// files for the process to inherit, from descriptor 3 up.
 	wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error)
+	// wrapper says the sandbox's own process stays around above the command.
+	wrapper() bool
 	// systemRoots lists what any command can read.
 	systemRoots() []string
 	// argSpace is how many bytes of arguments and environment a command can have.
@@ -331,6 +333,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		Escalation: cmd.Escalation,
 		ExtraFiles: files,
 		Cleanup:    p.cleanup,
+		Wrapped:    s.backend.wrapper(),
 	}, nil
 }
 

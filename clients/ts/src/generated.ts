@@ -612,7 +612,9 @@ export interface ListTasksResult {
 tasks: (Task[] | null)
 }
 export interface Task {
+exitCode?: (number | null)
 sessionId?: (string | null)
+signal?: (string | null)
 state: string
 taskId: string
 taskKind: string

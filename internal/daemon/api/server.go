@@ -23,6 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 const (
@@ -86,6 +87,9 @@ type NativeSession struct {
 	Delta func(event.Delta)
 	Nest  loop.Nest
 	Mail  loop.Mail
+	// Tasks is the table of a run's background commands, which is what lets a client
+	// reach them. Only a run has one.
+	Tasks *tools.Processes
 }
 
 // Native runs native sessions. It is an interface because it needs a provider and
@@ -100,6 +104,12 @@ type Native interface {
 	// Worktree makes a git worktree for a child of s. It fails rather than give
 	// back anything less than a checkout of its own.
 	Worktree(ctx context.Context, s NativeSession, child event.SessionID) (Worktree, error)
+}
+
+// TaskOutputs reads what a native session's background tasks wrote, whether or not
+// they are still running. A Native that keeps no such thing needn't implement it.
+type TaskOutputs interface {
+	TaskOutput(id event.SessionID, task event.TaskID, offset int64, limit int) (tools.TaskOutput, error)
 }
 
 // Reverter undoes what native sessions did to their working trees. A Native that
@@ -210,8 +220,9 @@ type Server struct {
 
 	mu      sync.Mutex
 	conns   map[*conn]struct{}
-	bridges []*http.Server           // guarded by mu
-	running map[event.SessionID]bool // sessions Native is running
+	bridges []*http.Server                       // guarded by mu
+	running map[event.SessionID]bool             // sessions Native is running
+	tasks   map[event.SessionID]*tools.Processes // the background commands of those
 	stops   map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.
 	children map[event.SessionID]*childRun
@@ -233,6 +244,7 @@ func New(cfg Config) *Server {
 		runs:          runs,
 		stop:          stop,
 		running:       map[event.SessionID]bool{},
+		tasks:         map[event.SessionID]*tools.Processes{},
 		stops:         map[event.SessionID]*runStop{},
 		children:      map[event.SessionID]*childRun{},
 		cancelGrace:   cancelGrace,
@@ -429,11 +441,17 @@ func (s *Server) drive(l *live) {
 		defer s.wg.Done()
 		defer s.hub.done(run)
 		defer cancel()
-		err := s.cfg.Native.Run(ctx, s.nativeSession(s.runs, meta, w))
+		session := s.nativeSession(s.runs, meta, w)
+		session.Tasks = &tools.Processes{}
+		s.mu.Lock()
+		s.tasks[l.id] = session.Tasks
+		s.mu.Unlock()
+		err := s.cfg.Native.Run(ctx, session)
 		if err != nil {
 			s.logf("session %s stopped: %v", l.id, err)
 		}
 		s.mu.Lock()
+		delete(s.tasks, l.id)
 		delete(s.running, l.id)
 		delete(s.stops, l.id)
 		asked := stop.asked

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -337,4 +338,64 @@ func (t messageTool) awaitReply(ctx context.Context, question string, mark uint6
 			}
 		}
 	}
+}
+
+// postTaskEvents puts what the session's background commands have done in its inbox.
+// They wait in the table until here, between turns, so that however much happened
+// during a turn comes in as one message each.
+func (s *Session) postTaskEvents() (bool, error) {
+	events := s.procs.TakeEvents()
+	for _, ev := range events {
+		if err := s.postTaskEvent(ev); err != nil {
+			return false, err
+		}
+	}
+	return len(events) > 0, nil
+}
+
+func (s *Session) postTaskEvent(ev tools.TaskEvent) error {
+	name := fmt.Sprintf("%s:%d", ev.Task, ev.Seq)
+	if ev.State == event.TaskLost {
+		name = string(ev.Task) + ":lost" // one way to lose a task, however it comes up
+	}
+	id := inbox.NewID(s.cfg.Meta.ID, event.ToolCallID("task:"+name))
+	body, err := json.Marshal(inbox.New(id, taskEventText(ev), inbox.Metadata{Type: inbox.Notify, Topic: taskEventTopic(ev), Status: ev.State}))
+	if err != nil {
+		return err
+	}
+	_, err = s.add("", event.ItemID("task-event:"+name), event.PeerMessage{
+		From:      string(ev.Task),
+		Type:      string(inbox.Notify),
+		Body:      body,
+		Authority: inbox.AuthorityTask,
+	})
+	return err
+}
+
+func taskEventTopic(ev tools.TaskEvent) string {
+	if ev.State != "" {
+		return "exit"
+	}
+	return "match"
+}
+
+// taskEventText is what a task has to say. Only Line comes from the process, and it
+// has been through the redactor: everything here goes inside the delivery's fence.
+func taskEventText(ev tools.TaskEvent) string {
+	var text []string
+	if ev.Matches > 0 {
+		text = append(text, fmt.Sprintf("watch matched %d time(s), latest at output offset %d: %s", ev.Matches, ev.End, ev.Line))
+	}
+	switch {
+	case ev.State == event.TaskLost:
+		text = append(text, "the task was lost: the daemon stopped, and its process with it. Its output so far can still be read.")
+	case ev.State == "":
+	case ev.Signal != "":
+		text = append(text, fmt.Sprintf("the task is %s, by signal %s, after %d bytes of output", ev.State, ev.Signal, ev.End))
+	case ev.ExitCode != nil:
+		text = append(text, fmt.Sprintf("the task is %s, exit code %d, after %d bytes of output", ev.State, *ev.ExitCode, ev.End))
+	default:
+		text = append(text, "the task is "+ev.State)
+	}
+	return strings.Join(text, "\n")
 }

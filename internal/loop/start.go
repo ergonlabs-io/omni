@@ -257,6 +257,7 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 	turns := map[event.ToolCallID]event.TurnID{}
 	tasks := map[event.TaskID]event.Task{}
 	taskTurns := map[event.TaskID]event.TurnID{}
+	forkedTasks := map[event.TaskID]bool{}
 	var order []event.ToolCallID
 	var taskOrder []event.TaskID
 	for i, e := range entries {
@@ -276,6 +277,7 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 			}
 			tasks[b.TaskID] = b
 			taskTurns[b.TaskID] = e.TurnID
+			forkedTasks[b.TaskID] = i < forked
 		}
 	}
 
@@ -334,6 +336,12 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 		task.State = event.TaskLost
 		if _, err := s.add(taskTurns[id], tools.TaskItemID(id), task); err != nil {
 			return err
+		}
+		// A fork never had these to lose: it only has them in the history it copied.
+		if !forkedTasks[id] {
+			if err := s.postTaskEvent(tools.TaskEvent{Task: id, Seq: 1, TaskStatus: tools.TaskStatus{State: event.TaskLost}}); err != nil {
+				return err
+			}
 		}
 	}
 

@@ -232,6 +232,11 @@ type Config struct {
 	SubagentModel string
 	// Now replaces the clock, for what reaches the model.
 	Now func() time.Time
+	// Processes is the table of this run's background commands, for whoever wants to
+	// reach them from outside. Nil makes one.
+	Processes *tools.Processes
+	// TaskDir holds what they print, out of the reach of the session's tools.
+	TaskDir string
 }
 
 // Session runs one session. It is good for one Run.
@@ -304,13 +309,17 @@ func New(cfg Config) (*Session, error) {
 		model:     cfg.Meta.Model,
 		family:    cfg.Provider.Family(),
 		ledger:    edit.NewLedger(),
-		procs:     &tools.Processes{},
+		procs:     cfg.Processes,
 		logCtx:    context.Background(),
 		outer:     context.Background(),
 		stop:      func() {},
 		wake:      make(chan struct{}, 1),
 		arrived:   make(chan struct{}),
 	}
+	if s.procs == nil {
+		s.procs = &tools.Processes{}
+	}
+	s.procs.Dir, s.procs.Wake = cfg.TaskDir, s.nudge
 	s.mcp = mcp.New(mcp.Options{
 		OutputDir: cfg.OutputDir,
 		Auth:      cfg.MCPAuth,
@@ -546,6 +555,13 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 				}
 				continue
 			}
+			posted, err := s.postTaskEvents()
+			if err != nil {
+				return err
+			}
+			if posted {
+				continue
+			}
 			delivered, err := s.deliver(entries)
 			if err != nil {
 				return err
@@ -577,7 +593,7 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			return s.ending(ctx, nil)
 		case <-s.wake:
 		case <-idle.C:
-			if s.procs.Running() == 0 {
+			if s.procs.Running() == 0 && !s.procs.EventsWaiting() {
 				return nil
 			}
 			idle.Reset(s.lim.IdleTimeout)
@@ -598,12 +614,18 @@ func (s *Session) ending(ctx context.Context, err error) error {
 
 // shutdown ends what the session owns. Background commands die here, which is why
 // an idle session stays open while it has any. MCP servers are started again when
-// they are next wanted.
+// they are next wanted. A daemon going down loses them, and the model hears at the
+// next turn, since a handle it still holds has stopped meaning anything.
 func (s *Session) shutdown() error {
 	ctx, cancel := context.WithTimeout(s.logCtx, s.lim.Grace)
 	defer cancel()
 	s.mcp.Close()
-	return s.procs.Shutdown(ctx)
+	if !s.stopping() {
+		return s.procs.Shutdown(ctx)
+	}
+	err := s.procs.Abandon(ctx)
+	_, posted := s.postTaskEvents()
+	return errors.Join(err, posted)
 }
 
 // follow watches the log for what concerns a running session. Everything comes

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type capture struct {
 	spillPath string
 	spilled   int64
 	closed    bool
+	to        io.Writer // where output goes from now on, once handed over
 }
 
 func newCapture(limit int, dir string) *capture {
@@ -38,6 +40,9 @@ func newCapture(limit int, dir string) *capture {
 func (c *capture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.to != nil {
+		return c.to.Write(p)
+	}
 	c.total += int64(len(p))
 
 	half := c.limit / 2
@@ -108,6 +113,33 @@ func (c *capture) close() {
 		c.spill.Close()
 		c.spill = nil
 	}
+}
+
+// handOver gives everything so far to w, which gets the rest as it comes. The spill
+// file goes: it would keep raw output in reach of the session, and w holds it now.
+func (c *capture) handOver(w io.Writer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	path := c.spillPath
+	if c.spill != nil {
+		c.spill.Close()
+		c.spill = nil
+	}
+	c.spillPath = ""
+	if f, err := os.Open(path); err == nil {
+		_, _ = io.Copy(w, f)
+		f.Close()
+	} else {
+		_, _ = w.Write(c.head)
+		if c.total > int64(c.limit) {
+			_, _ = io.WriteString(w, c.marker(c.total-int64(len(c.head))-int64(len(c.tail))))
+		}
+		_, _ = w.Write(c.tail)
+	}
+	if path != "" {
+		_ = os.Remove(path)
+	}
+	c.head, c.tail, c.to = nil, nil, w
 }
 
 // outputSnapshot is the output so far, as the model sees it.

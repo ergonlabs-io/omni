@@ -129,6 +129,9 @@ type Command struct {
 	ExtraFiles []*os.File
 	// Cleanup, if set, runs once when the process has ended or failed to start.
 	Cleanup func()
+	// Wrapped says Argv[0] stays around as the sandbox's own process, and that the
+	// command goes down with it. It has no use for a signal meant for the command.
+	Wrapped bool
 }
 
 var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")

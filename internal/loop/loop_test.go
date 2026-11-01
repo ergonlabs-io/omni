@@ -1196,7 +1196,7 @@ func TestCancelEndsTheSession(t *testing.T) {
 	}
 }
 
-func TestSessionEndKillsBackgroundCommands(t *testing.T) {
+func TestDaemonStoppingLosesBackgroundCommands(t *testing.T) {
 	b := newBench(t, reply(call("c1", "bash", `{"command":"sleep 60","timeout_ms":20}`)), reply(text("moved")))
 	b.say("go")
 	stop := b.start(b.session())
@@ -1217,8 +1217,8 @@ func TestSessionEndKillsBackgroundCommands(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if got := task(b.entries()); got != "killed" {
-		t.Fatalf("task is %q after the session ended", got)
+	if got := task(b.entries()); got != event.TaskLost {
+		t.Fatalf("task is %q after the daemon stopped", got)
 	}
 }
 

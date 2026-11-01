@@ -23,6 +23,8 @@ func signalGroup(int, syscall.Signal) error { return errNoSessions }
 
 func signalProcess(int, syscall.Signal) error { return errNoSessions }
 
+func parseSignal(string) (syscall.Signal, bool) { return 0, false }
+
 func groupAlive(int) bool { return false }
 
 func processStart(int) (string, error) { return "", errNoSessions }

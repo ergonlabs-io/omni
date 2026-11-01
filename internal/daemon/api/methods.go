@@ -17,6 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // Grants, as a client holds them.
@@ -51,6 +52,9 @@ type call struct {
 	// own result is dropped, and the connection goes on to its next request.
 	later func() (any, error)
 }
+
+// maxTaskRead is the most of a task's output one read returns.
+const maxTaskRead = 1 << 20
 
 // key is the dedup key of a clientMsgId from this client, for this method. Every ID
 // a method derives comes from this, so one method's key can only ever find what
@@ -1308,51 +1312,113 @@ func (c *call) taskList(p ListTasksParams) (ListTasksResult, error) {
 	return out, err
 }
 
-func (c *call) findTask(id event.TaskID) (event.Task, error) {
+// findTask finds a task and the session it belongs to. An ID is only unique within a
+// session, and a fork copies a task's history without the task, so one still going
+// comes first.
+func (c *call) findTask(id event.TaskID) (event.Task, event.SessionID, error) {
 	var found *event.Task
-	err := c.eachSession("", func(_ event.SessionMeta, f *fold) bool {
+	var owner event.SessionID
+	err := c.eachSession("", func(meta event.SessionMeta, f *fold) bool {
 		i := slices.IndexFunc(f.tasks, func(t event.Task) bool { return t.TaskID == id })
 		if i < 0 {
 			return false
 		}
-		found = &f.tasks[i]
-		return true
+		found, owner = &f.tasks[i], meta.ID
+		return !event.TaskFinished(found.State)
 	})
 	if err != nil {
-		return event.Task{}, err
+		return event.Task{}, "", err
 	}
 	if found == nil {
-		return event.Task{}, fail(rpcServerError, CodeNotFound, "no task %q", id)
+		return event.Task{}, "", fail(rpcServerError, CodeNotFound, "no task %q", id)
 	}
-	return *found, nil
+	return *found, owner, nil
 }
 
 func (c *call) taskGet(p TaskRef) (TaskResult, error) {
-	t, err := c.findTask(p.TaskID)
+	t, _, err := c.findTask(p.TaskID)
 	return TaskResult{t}, err
 }
 
-// noProcess is every task command's answer for now: background tasks are known
-// only from the log, and nothing in the daemon runs one, so there is no process
-// to cancel, write to or read from.
-func (c *call) noProcess(id event.TaskID) error {
-	if _, err := c.findTask(id); err != nil {
-		return err
+// processOf finds the table a task's process is in. A task can only be acted on while
+// a run has it: nothing outlives that but its output.
+func (c *call) processOf(id event.TaskID) (*tools.Processes, error) {
+	_, owner, err := c.findTask(id)
+	if err != nil {
+		return nil, err
 	}
+	c.s.mu.Lock()
+	table := c.s.tasks[owner]
+	c.s.mu.Unlock()
+	if table == nil {
+		return nil, noProcess(id)
+	}
+	return table, nil
+}
+
+func noProcess(id event.TaskID) error {
 	return fail(rpcServerError, CodeNotFound, "task %q has no process on this daemon", id)
 }
 
-func (c *call) taskCancel(p TaskRef) (Empty, error) {
-	return Empty{}, c.noProcess(p.TaskID)
+// taskError says why a process couldn't be reached. ErrNoStdin and the like are about
+// the task, which a client can't fix by asking again.
+func taskError(id event.TaskID, err error) error {
+	switch {
+	case errors.Is(err, tools.ErrNoTask), errors.Is(err, tools.ErrTaskEnded):
+		return noProcess(id)
+	case errors.Is(err, tools.ErrStdinReused):
+		return fail(rpcServerError, CodeClientMsgReuse, "%v", err)
+	case errors.Is(err, tools.ErrNoStdin), errors.Is(err, tools.ErrStdinStuck):
+		return fail(rpcServerError, CodeNotPermitted, "task %q: %v", id, err)
+	}
+	return err
 }
 
-func (c *call) taskWriteStdin(p WriteStdinParams) (Empty, error) {
-	if _, err := c.key(p.ClientMsgID); err != nil {
+// taskCancel kills a task's process, which can take its grace period, so it answers
+// when it's done without holding the connection.
+func (c *call) taskCancel(p TaskRef) (Empty, error) {
+	table, err := c.processOf(p.TaskID)
+	if err != nil {
 		return Empty{}, err
 	}
-	return Empty{}, c.noProcess(p.TaskID)
+	c.later = func() (any, error) {
+		_, err := table.Kill(p.TaskID, false)
+		return Empty{}, taskError(p.TaskID, err)
+	}
+	return Empty{}, nil
 }
 
+// taskWriteStdin writes to a task's process. A retry is told by its key, and this table
+// is the only place that needs to know: a write can't outlive the process it went to.
+func (c *call) taskWriteStdin(p WriteStdinParams) (Empty, error) {
+	key, err := c.key(p.ClientMsgID)
+	if err != nil {
+		return Empty{}, err
+	}
+	table, err := c.processOf(p.TaskID)
+	if err != nil {
+		return Empty{}, err
+	}
+	return Empty{}, taskError(p.TaskID, table.Write(p.TaskID, key, p.Data))
+}
+
+// taskReadOutput reads a task's output, which stays readable once the process has gone.
 func (c *call) taskReadOutput(p ReadOutputParams) (ReadOutputResult, error) {
-	return ReadOutputResult{}, c.noProcess(p.TaskID)
+	_, owner, err := c.findTask(p.TaskID)
+	if err != nil {
+		return ReadOutputResult{}, err
+	}
+	outputs, ok := c.s.cfg.Native.(TaskOutputs)
+	if !ok {
+		return ReadOutputResult{}, noProcess(p.TaskID)
+	}
+	limit := p.Limit
+	if limit <= 0 || limit > maxTaskRead {
+		limit = maxTaskRead
+	}
+	out, err := outputs.TaskOutput(owner, p.TaskID, p.Offset, limit)
+	if err != nil {
+		return ReadOutputResult{}, taskError(p.TaskID, err)
+	}
+	return ReadOutputResult{Data: out.Text, NextOffset: out.Next}, nil
 }

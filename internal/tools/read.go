@@ -70,7 +70,7 @@ func (Read) Render(string) ToolSpec {
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"path":{"type":"string","description":"Absolute, or relative to the workspace"},` +
 			`"offset":{"type":"integer","description":"First line, from 1"},` +
-			`"limit":{"type":"integer","description":"Lines to read. Default 1000"}` +
+			`"limit":{"type":"integer","description":"Default 1000"}` +
 			`},"required":["path"],"additionalProperties":false}`),
 	}
 }
