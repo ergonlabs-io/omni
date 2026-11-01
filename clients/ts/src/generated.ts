@@ -496,6 +496,7 @@ createdAtMs: number
 folderEnforcement: string
 folders: (Folder[] | null)
 id: string
+inputRefused?: (string | null)
 kind: string
 lastActivityAtMs: number
 lastSeq: number

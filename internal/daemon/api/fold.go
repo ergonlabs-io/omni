@@ -365,7 +365,21 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		Title:            f.title(meta),
 		LastActivityAtMs: max(meta.CreatedAtMs, f.activityMs),
 		LastTurn:         f.finishedTurn(meta, live),
+		InputRefused:     inputRefused(meta.Kind, live),
 	}
+}
+
+// inputRefused is why a session can't take a message. Only a wrapped one can't: its
+// agent reads the terminal it runs in, and what's on the log never reaches that, so
+// taking the message would look like sending it. live is as for session.
+func inputRefused(kind event.SessionKind, live bool) string {
+	switch {
+	case kind == nativeKind:
+		return ""
+	case live:
+		return "This session runs in a terminal, and omni can't pass it a message. Type it there instead."
+	}
+	return "No process is answering for this session, so it can't take messages."
 }
 
 func (f *fold) title(meta event.SessionMeta) Title {

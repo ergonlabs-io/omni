@@ -288,7 +288,7 @@ func TestAStuckWriterShowsInTheRoster(t *testing.T) {
 	h.restart()
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
-	say(t, c, "held", "m1", "before")
+	granted(t, c, "held", "m1")
 	watch(t, c)
 	child.misbehave(t)
 	p := nextRow(t, c, rowOf("held", func(p WatchSessionParams) bool { return p.Session.StuckWriter != nil }))

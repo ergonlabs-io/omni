@@ -63,6 +63,7 @@ const (
 	CodeSettingLocked  = "setting_locked"
 	CodeAgentNotReady  = "agent_not_ready"
 	// CodeNotNative is something only a native session can do, asked of a wrapped one.
+	// session.submit is one, as nothing carries a person's message to a wrapped agent.
 	CodeNotNative = "not_native"
 	// CodeCompactionFailed is a compaction that didn't happen. The session goes on as
 	// it was, and the message says why.
@@ -364,6 +365,9 @@ type Session struct {
 	// StuckWriter is set while the process writing this session has stopped
 	// answering. It is what session.killWriter needs.
 	StuckWriter *StuckWriter `json:"stuckWriter,omitempty"`
+	// InputRefused is why session.submit refuses this session, in words a client
+	// shows a person. It is absent on a session that can read a message.
+	InputRefused string `json:"inputRefused,omitempty"`
 }
 
 // Title is a session's label. Source says where Text came from, which is what lets

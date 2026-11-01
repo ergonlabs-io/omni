@@ -594,10 +594,6 @@ func runChat(inv *Invocation) int {
 		return endChat(f, err, exitOK)
 	case <-f.ready:
 	}
-	if f.state == api.StateUnknown {
-		fmt.Fprintf(os.Stderr, "omni: warning: omni has lost sight of session %s, so nothing may read what you send\n", f.id)
-	}
-
 	exit := exitOK
 	last := f.head
 	sent := false

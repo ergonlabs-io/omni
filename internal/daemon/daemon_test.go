@@ -513,7 +513,8 @@ func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
 		t.Errorf("socket mode %v", fi.Mode().Perm())
 	}
 
-	submit := func(msgID string) uint64 {
+	folder := t.TempDir()
+	grant := func(msgID string) uint64 {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -522,16 +523,16 @@ func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		var r api.SubmitResult
-		params := api.SubmitParams{SessionID: "w1", ClientMsgID: msgID, Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "hi"}}}}
-		if err := c.Call(ctx, "session.submit", params, &r); err != nil {
+		var r api.SeqResult
+		params := api.GrantFolderParams{SessionID: "w1", ClientMsgID: msgID, Path: folder, Access: event.AccessRO}
+		if err := c.Call(ctx, "session.grantFolder", params, &r); err != nil {
 			t.Fatal(err)
 		}
 		return r.Seq
 	}
 
 	stop := start(t, home)
-	first := submit("m1")
+	first := grant("m1")
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -540,10 +541,10 @@ func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
 	}
 	stop = start(t, home)
 	defer stop()
-	if again := submit("m1"); again != first {
+	if again := grant("m1"); again != first {
 		t.Fatalf("retry got seq %d, first %d", again, first)
 	}
-	if next := submit("m2"); next != first+1 {
+	if next := grant("m2"); next != first+1 {
 		t.Fatalf("seq %d after %d", next, first)
 	}
 }

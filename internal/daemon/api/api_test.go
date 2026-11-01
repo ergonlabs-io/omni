@@ -649,7 +649,7 @@ func TestSessionListAndGet(t *testing.T) {
 	refused(t, c, "session.list", ListSessionsParams{Cursor: "nope"}, CodeInvalidParams)
 
 	s := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: a.ID}).Session
-	if s.LastSeq != 1 || s.State != StateIdle || s.Kind != nativeKind || s.ProjectID == "" || s.FolderEnforcement != EnforcedBySandbox {
+	if s.LastSeq != 1 || s.State != StateIdle || s.Kind != nativeKind || s.ProjectID == "" || s.FolderEnforcement != EnforcedBySandbox || s.InputRefused != "" {
 		t.Errorf("session = %+v", s)
 	}
 }
@@ -945,7 +945,6 @@ func TestListDoesNotDisturbASessionAnotherProcessIsWriting(t *testing.T) {
 	if err := lease.Renew(); err != nil {
 		t.Errorf("looking moved the lease: %v", err)
 	}
-	refused(t, c, "session.submit", SubmitParams{SessionID: "ses_wrapped", ClientMsgID: "m", Input: Input{Content: textParts("x")}}, CodeSessionBusy)
 	refused(t, c, "session.grantFolder", GrantFolderParams{SessionID: "ses_wrapped", ClientMsgID: "m", Path: "/tmp", Access: event.AccessRO}, CodeSessionBusy)
 }
 

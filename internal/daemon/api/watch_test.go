@@ -221,7 +221,7 @@ func TestAWrappedSessionWhoseWriterCrashedIsUnknown(t *testing.T) {
 	h := newHarness(t)
 	child := startWriterChild(t, h, "crashed", "stop")
 	c := h.client("a")
-	say(t, c, "crashed", "m1", "before")
+	granted(t, c, "crashed", "m1")
 	if err := child.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestAViewSeesWhatTheDaemonPutsInAParkedSession(t *testing.T) {
 	h.parked("wrapped", 1)
 	c := h.client("a")
 	rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: "wrapped"})
-	seq := say(t, h.client("b"), "wrapped", "m", "hi")
+	seq := granted(t, h.client("b"), "wrapped", "m")
 	if e := nextEntry(t, c); e.Seq != seq {
 		t.Fatalf("seq %d, want %d", e.Seq, seq)
 	}
@@ -274,7 +274,7 @@ func TestAStoppedWritersSessionCanStillBeRead(t *testing.T) {
 	h.restart()
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
-	sayWhenFree(t, c, "held", "m1", "before")
+	grantedWhenFree(t, c, "held", "m1")
 	child.misbehave(t)
 	h.stuckPID(c, "held")
 

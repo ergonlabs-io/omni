@@ -34,7 +34,6 @@ type follower struct {
 	ready chan struct{} // closed once the first subscription has answered
 	once  sync.Once
 	head  uint64 // the log's end at that point
-	state string // the session's state at that point
 
 	native bool // the daemon runs this session, so it says when a turn is over
 
@@ -136,7 +135,7 @@ func (f *follower) settle(snap api.SubscribeResult) {
 		f.finishAt(snap.HeadSeq)
 	}
 	f.once.Do(func() {
-		f.head, f.state, f.native = snap.HeadSeq, snap.Session.State, snap.Session.Kind == api.NativeKind
+		f.head, f.native = snap.HeadSeq, snap.Session.Kind == api.NativeKind
 		close(f.ready)
 	})
 }

@@ -759,6 +759,13 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err := checkInput(p.Input); err != nil {
 		return SubmitResult{}, err
 	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
+		return SubmitResult{}, err
+	}
+	if why := inputRefused(meta.Kind, c.s.alive(meta, nil)); why != "" {
+		return SubmitResult{}, fail(rpcServerError, CodeNotNative, "%s", why)
+	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
 	if err != nil {
 		return SubmitResult{}, err

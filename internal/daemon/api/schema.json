@@ -3929,6 +3929,16 @@
         "id": {
           "type": "string"
         },
+        "inputRefused": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "type": "string"
         },

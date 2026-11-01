@@ -130,7 +130,7 @@ func TestWrappedSessionIsReachedThroughItsWriter(t *testing.T) {
 
 	// The seq comes back from the launch process, in order with what it wrote
 	// itself, and is durable by the time the daemon replies.
-	if seq := say(t, c, w.id, "m1", "hello"); seq != 2 {
+	if seq := granted(t, c, w.id, "m1"); seq != 2 {
 		t.Fatalf("seq %d", seq)
 	}
 	if e := w.append(t, event.ModelCall{Model: "m"}); e.Seq != 3 {
@@ -140,7 +140,7 @@ func TestWrappedSessionIsReachedThroughItsWriter(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("%v %v", entries, err)
 	}
-	if _, ok := entries[0].Item.Body.(event.UserMessage); !ok {
+	if _, ok := entries[0].Item.Body.(event.FolderGrant); !ok {
 		t.Fatalf("got %T", entries[0].Item.Body)
 	}
 	// It reads its own writes.
@@ -194,18 +194,80 @@ func TestEverythingTheDaemonOriginatesLandsInAWrappedLog(t *testing.T) {
 	}
 }
 
+// Nothing carries a person's message to a wrapped agent, so it's refused, with the
+// words the session itself says. It starts nothing, and it writes nothing that would
+// look sent, whether or not the launch process is still there.
+func TestAWrappedSessionRefusesAMessageItCouldNeverRead(t *testing.T) {
+	f := newFakeNative()
+	h := newNativeHarness(t, f)
+	w := h.wrap("wrapped")
+	w.append(t, event.ModelCall{Model: "m"})
+	c := h.client("a")
+	message := SubmitParams{SessionID: w.id, ClientMsgID: "m", Input: Input{Content: textParts("hello")}}
+	lastSeq := func() uint64 {
+		t.Helper()
+		entries, err := h.store.Peek(context.Background(), w.id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries[len(entries)-1].Seq
+	}
+	check := func(want string) {
+		t.Helper()
+		got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session
+		if got.InputRefused == "" || got.InputRefused != want {
+			t.Fatalf("session = %+v", got)
+		}
+		e := refused(t, c, "session.submit", message, CodeNotNative)
+		if e.Message != want {
+			t.Fatalf("refused with %q, session says %q", e.Message, want)
+		}
+		if seq := lastSeq(); seq != 1 {
+			t.Fatalf("a refused message moved the log to %d", seq)
+		}
+		select {
+		case <-f.started:
+			t.Fatal("a run started")
+		default:
+		}
+	}
+	check(inputRefused("wrapped:claude", true))
+
+	w.exit()
+	waitUntil(t, "writer dropped", func() bool { return h.srv.Live(w.id) == nil })
+	check(inputRefused("wrapped:claude", false))
+	lease, err := h.store.Acquire(context.Background(), w.id)
+	if err != nil {
+		t.Fatalf("the refusal took the lease: %v", err)
+	}
+	lease.Release()
+}
+
 func TestRefusalsFromTheWriterKeepTheirCodes(t *testing.T) {
 	h := newHarness(t)
 	w := h.wrap("wrapped")
 	w.append(t, approval("apr_1"))
 	c := h.client("a")
 	refused(t, c, "approval.decide", DecideParams{SessionID: w.id, ApprovalID: "apr_1", ClientMsgID: "d", Decision: "nonsense"}, CodeInvalidParams)
-	say(t, c, w.id, "m", "one")
-	refused(t, c, "session.submit", SubmitParams{SessionID: w.id, ClientMsgID: "m", Input: Input{Content: textParts("two")}}, CodeClientMsgReuse)
+	granted(t, c, w.id, "m")
+	reused := grantParams(w.id, "m")
+	reused.Access = event.AccessRW
+	refused(t, c, "session.grantFolder", reused, CodeClientMsgReuse)
 	refused(t, c, "session.subscribe", SubscribeParams{SessionID: w.id, From: new(uint64(99))}, CodeInvalidParams)
 
 	rpc[CancelResult](t, c, "session.cancel", CancelParams{SessionID: w.id, ClientMsgID: "x"})
-	refused(t, c, "session.submit", SubmitParams{SessionID: w.id, ClientMsgID: "m2", Input: Input{Content: textParts("three")}}, CodeSessionBusy)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	l, err := h.srv.hub.use(ctx, w.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.srv.hub.done(l)
+	_, err = l.w.once(ctx, noticeItem("late", "c", "t"), guardOpen)
+	var e *Error
+	if !errors.As(err, &e) || e.Data.Code != CodeSessionBusy {
+		t.Fatalf("after the end: %v", err)
+	}
 	got := rpc[SessionResult](t, c, "session.resume", ResumeParams{SessionID: w.id, ClientMsgID: "r"}).Session
 	if got.State != StateRequiresAction {
 		t.Fatalf("session = %+v", got)
@@ -299,7 +361,7 @@ func TestSubscribeOnAWrappedSessionReplaysThenTails(t *testing.T) {
 		t.Fatalf("seq %d", e.Seq)
 	}
 	other := h.client("b")
-	say(t, other, w.id, "m", "hi")
+	granted(t, other, w.id, "m")
 	if e := nextEntry(t, c); e.Seq != 3 {
 		t.Fatalf("seq %d", e.Seq)
 	}
@@ -355,7 +417,7 @@ func TestDaemonRestartReadoptsRunningSessions(t *testing.T) {
 	w := h.wrap("wrapped")
 	w.append(t, approval("apr_1"))
 	c := h.client("a")
-	first := say(t, c, w.id, "m1", "hello")
+	first := granted(t, c, w.id, "m1")
 	waitUntil(t, "adopted", func() bool { return h.srv.Live(w.id) != nil })
 	c.Close()
 
@@ -369,7 +431,7 @@ func TestDaemonRestartReadoptsRunningSessions(t *testing.T) {
 		t.Fatalf("the launch process lost its lease over a daemon restart: %v", err)
 	}
 	// The same key from the same client is the same message, across the restart.
-	if again := say(t, c, w.id, "m1", "hello"); again != first {
+	if again := granted(t, c, w.id, "m1"); again != first {
 		t.Fatalf("retry got seq %d, first %d", again, first)
 	}
 	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: w.id}).Session
@@ -434,8 +496,8 @@ func TestWhenAWriterExitsItsSubscribersAreToldAndTheDaemonCanTakeOver(t *testing
 	waitUntil(t, "daemon takes the session", func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
-		var r SubmitResult
-		err := c.Call(ctx, "session.submit", SubmitParams{SessionID: w.id, ClientMsgID: "m", Input: Input{Content: textParts("hi")}}, &r)
+		var r SeqResult
+		err := c.Call(ctx, "session.grantFolder", grantParams(w.id, "m"), &r)
 		seq = r.Seq
 		return err == nil
 	})
@@ -506,16 +568,27 @@ func tuneForStuck(s *Server) {
 	s.hub.stuckProbes = 3
 }
 
-// sayWhenFree submits past a missed probe, which tuneForStuck makes easy to get
-// and which refuses a submit until the next one answers.
-func sayWhenFree(t *testing.T, c *Client, id event.SessionID, msgID, text string) uint64 {
+// granted writes to a wrapped session through its writer, which is what a folder grant
+// does. A person's message can't stand in, as a wrapped session refuses those.
+func granted(t *testing.T, c *Client, id event.SessionID, msgID string) uint64 {
+	t.Helper()
+	return rpc[SeqResult](t, c, "session.grantFolder", grantParams(id, msgID)).Seq
+}
+
+func grantParams(id event.SessionID, msgID string) GrantFolderParams {
+	return GrantFolderParams{SessionID: id, ClientMsgID: msgID, Path: "/tmp/" + msgID, Access: event.AccessRO}
+}
+
+// grantedWhenFree writes past a missed probe, which tuneForStuck makes easy to get and
+// which refuses a write until the next one answers.
+func grantedWhenFree(t *testing.T, c *Client, id event.SessionID, msgID string) uint64 {
 	t.Helper()
 	var seq uint64
-	waitUntil(t, "submit lands", func() bool {
+	waitUntil(t, "write lands", func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
-		var r SubmitResult
-		err := c.Call(ctx, "session.submit", SubmitParams{SessionID: id, ClientMsgID: msgID, Input: Input{Content: textParts(text)}}, &r)
+		var r SeqResult
+		err := c.Call(ctx, "session.grantFolder", grantParams(id, msgID), &r)
 		var e *Error
 		if errors.As(err, &e) && e.Data.Code == CodeSessionBusy {
 			return false
@@ -565,7 +638,7 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 			h.restart()
 			child := startWriterChild(t, h, "held", tc.mode)
 			c := h.client("owner")
-			sayWhenFree(t, c, "held", "m1", "before")
+			grantedWhenFree(t, c, "held", "m1")
 			child.misbehave(t)
 
 			pid := h.stuckPID(c, "held")
@@ -574,7 +647,7 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 			}
 			// Everything the writer would do is refused quickly, and nothing took
 			// the lease in the meantime.
-			refused(t, c, "session.submit", SubmitParams{SessionID: "held", ClientMsgID: "m2", Input: Input{Content: textParts("during")}}, CodeSessionBusy)
+			refused(t, c, "session.grantFolder", grantParams("held", "m2"), CodeSessionBusy)
 			if _, err := h.store.Acquire(context.Background(), "held"); !errors.Is(err, sessionlog.ErrLeaseHeld) {
 				t.Fatalf("acquire: %v", err)
 			}
@@ -600,7 +673,7 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 				got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session
 				return got.StuckWriter == nil
 			})
-			seq := sayWhenFree(t, c, "held", "m3", "after")
+			seq := grantedWhenFree(t, c, "held", "m3")
 			if seq != 2 {
 				t.Fatalf("seq %d", seq)
 			}
@@ -614,7 +687,7 @@ func TestAWriterThatRecoversIsNoLongerStuck(t *testing.T) {
 	h.restart()
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
-	sayWhenFree(t, c, "held", "m1", "before")
+	grantedWhenFree(t, c, "held", "m1")
 	child.misbehave(t)
 	pid := h.stuckPID(c, "held")
 
@@ -633,7 +706,7 @@ func TestAWriterThatRecoversIsNoLongerStuck(t *testing.T) {
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatal(err)
 	}
-	if seq := sayWhenFree(t, c, "held", "m2", "after"); seq != 2 {
+	if seq := grantedWhenFree(t, c, "held", "m2"); seq != 2 {
 		t.Fatalf("seq %d", seq)
 	}
 }
@@ -642,7 +715,7 @@ func TestAHealthyWriterCantBeKilled(t *testing.T) {
 	h := newHarness(t)
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
-	say(t, c, "held", "m1", "hi")
+	granted(t, c, "held", "m1")
 	refused(t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: child.cmd.Process.Pid}, CodeWriterNotStuck)
 	if err := syscall.Kill(child.cmd.Process.Pid, 0); err != nil {
 		t.Fatal(err)

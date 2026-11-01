@@ -356,10 +356,7 @@ func TestAWrappedSessionRefusesAFile(t *testing.T) {
 	c := h.client("a")
 	h.wrap("ses_w")
 	a := upload(t, c, "a.txt", []byte("hello"))
-	e := refused(t, c, "session.submit", SubmitParams{SessionID: "ses_w", ClientMsgID: "m", Input: Input{Content: reference(a.ID)}}, CodeAttachmentRefused)
-	if e.Data.ReasonCode != artifacts.ReasonAgent {
-		t.Errorf("reason = %q", e.Data.ReasonCode)
-	}
+	refused(t, c, "session.submit", SubmitParams{SessionID: "ses_w", ClientMsgID: "m", Input: Input{Content: reference(a.ID)}}, CodeNotNative)
 }
 
 func TestAnEndedSessionKeepsTheFileUntilItResumes(t *testing.T) {
