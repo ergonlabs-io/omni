@@ -57,6 +57,9 @@ func (l *fileLog) Subscribe(ctx context.Context, from uint64) (Subscription, err
 		stop: make(chan struct{}),
 	}
 	s.next.Store(from)
+	// One that starts at the head has nothing to replay, whether or not its pump has
+	// got that far yet, so the limit on lagging holds from its first entry.
+	s.caughtUp.Store(from > l.head)
 	l.subs[s] = struct{}{}
 	s.unhook = context.AfterFunc(ctx, func() {
 		l.mu.Lock()
