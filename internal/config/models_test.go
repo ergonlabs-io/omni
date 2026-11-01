@@ -213,7 +213,7 @@ func TestOverride(t *testing.T) {
 }
 
 func TestOverrideCannotSetWhatIsBannedElsewhere(t *testing.T) {
-	for _, key := range []string{"native.allow_real_credentials", "backends.x.base_url", "route", "env.X", "models.x", "models.x.nope", "native.nope"} {
+	for _, key := range []string{"native.allow_real_credentials", "native.first_party_servers", "backends.x.base_url", "route", "env.X", "models.x", "models.x.nope", "native.nope"} {
 		e := loadNative(t, "")
 		if err := e.Override(map[string]string{key: "true"}, OverrideSource); err == nil {
 			t.Errorf("%s was accepted", key)
@@ -283,7 +283,7 @@ func TestTemplateShowsEveryNativeSessionKey(t *testing.T) {
 	for _, known := range []map[string]bool{knownNativePaths, knownModelPaths} {
 		for k := range known {
 			// A hold's way out isn't something to suggest in a file people copy from.
-			if "native."+k == realCredentialsKey {
+			if omniConfOnly("native." + k) {
 				continue
 			}
 			if !bytes.Contains(omniConfTemplate, []byte("# "+k)) {

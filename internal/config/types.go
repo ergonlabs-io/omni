@@ -163,6 +163,10 @@ type Effective struct {
 	// credentials, which they are otherwise refused. It is read from omni.conf
 	// and nowhere else: no repo, environment variable or client can set it.
 	NativeRealCredentials Value[bool]
+	// NativeFirstParty names the servers omni ships that a person has turned on. Like
+	// NativeRealCredentials it is read from omni.conf and nowhere else, as these run
+	// outside the sandbox: a repo can narrow what one does, and never turn one on.
+	NativeFirstParty Value[[]string]
 	// NativeMaxInflight limits a provider account's model requests at once, across
 	// every native session. NativeProviderMaxInflight overrides it for one account,
 	// named by family or backend. Global config only: a repo has no say in how an

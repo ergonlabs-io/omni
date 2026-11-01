@@ -142,7 +142,7 @@ func TestSchemaIsConsistent(t *testing.T) {
 			}
 			var n rawNative
 			known, err := setRawNativeField(&n, k, nativeProbes[k])
-			if "native."+k == realCredentialsKey {
+			if omniConfOnly("native." + k) {
 				if known {
 					t.Errorf("%s can be set from the command line", k)
 				}
@@ -265,7 +265,7 @@ func TestSchemaRoundTrips(t *testing.T) {
 		}
 	}
 	for _, k := range scalarKeys(t, reflect.TypeOf(rawNative{})) {
-		if "native."+k == realCredentialsKey {
+		if omniConfOnly("native." + k) {
 			continue
 		}
 		t.Run("native/"+k, func(t *testing.T) {

@@ -1,0 +1,90 @@
+// Package firstparty is the servers omni ships as its own, and the launch that
+// makes them a class apart from what a repository can name.
+//
+// A configured MCP server is someone else's code, run in the session's sandbox or
+// reached over the network, and it gets no credential. A first-party server is the
+// other way about: it runs outside the sandbox, so it can hold what a command never
+// should, and that makes reaching one worth something. Five things keep it apart:
+//
+//   - Omni's build names it. The catalog is compiled in, and a name starting omni. is
+//     reserved, in any case, so nothing in a file can name one or stand in for one.
+//     A person turns one on in omni.conf, which no repository can write.
+//   - What runs is what shipped. Its file is copied into a directory of the launch's
+//     own and hashed as it is copied, against a hash compiled in, and the copy is what
+//     runs. So nothing is remembered between launches, and there is no moment between
+//     checking a file and running it for the file to change in.
+//   - It is reached over a Unix socket in the omni home, which is on the sandbox's
+//     floor: no command gets to it, at any grant. A loopback port would be open to any
+//     command with a network grant, and to the page of any browser on the machine.
+//   - The socket is the first wall, and a secret is the second. It is made for one
+//     launch, and it goes down a pipe, because the environment and the command line
+//     can be read by others and are inherited by whatever a server starts. It never
+//     reaches a log, a session or a sandbox.
+//   - It stops when omni does. A server holds its end of that pipe, and when the far
+//     end closes, however that came about, it exits.
+//
+// None of this stops a process of the same user outside any sandbox, which can read
+// the daemon's memory. Nothing short of a separate user would.
+//
+// A launch, as a server sees it: the listening socket is file descriptor 4, already
+// bound. Descriptor 3 is a pipe with one line on it, the secret, and when it reaches
+// end of file the server must exit. The protocol is Streamable HTTP. A request counts
+// only if its Host is [Host], it has no Origin, and its Authorization is "Bearer" and
+// the secret. Everything else gets a 401, before any of it is looked at. [Serve] is
+// all of that for a server in Go, and package firstpartytest tests it of any server.
+package firstparty
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	// Prefix starts the name of every first-party server. Reserving the prefix means
+	// a file can't take the name of a server that hasn't shipped yet either.
+	Prefix = "omni."
+
+	// Host is the host name a server is asked for. It never leaves the process: the
+	// transport has one address. .invalid doesn't resolve anywhere, and it isn't an
+	// address a server from a file could be given.
+	Host = "omni.invalid"
+	// URL is where a server is, as far as the protocol is concerned.
+	URL = "http://" + Host + "/mcp"
+
+	// The descriptors a server inherits.
+	secretFD = 3
+	listenFD = 4
+)
+
+// Definition is one server, as omni's build has it. Only code makes one.
+type Definition struct {
+	// Name is what the server is called. It has to start with Prefix.
+	Name string
+	// Program is its executable, relative to the directory shipped servers are kept in.
+	Program string
+	// SHA256 is what that file hashes to, in hex.
+	SHA256 string
+	// Args are its arguments, as fixed as the rest of this.
+	Args []string
+}
+
+var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// valid reports whether a definition says everything a launch relies on.
+func (d Definition) valid() bool {
+	return Reserved(d.Name) && d.Program != "" && validHash.MatchString(d.SHA256)
+}
+
+// catalog is every server omni ships. There are none yet: an entry here is what makes
+// one exist, and the controls it relies on have to be in place first.
+var catalog []Definition
+
+// Catalog is every server this build ships.
+func Catalog() []Definition { return slices.Clone(catalog) }
+
+// Reserved reports whether a name is omni's alone. A server's name is compared by
+// byte, but a person reads it by eye, so case makes no difference here.
+func Reserved(name string) bool {
+	return strings.HasPrefix(strings.ToLower(name), Prefix)
+}

@@ -38,6 +38,10 @@
 //     of the session in it and nothing of it left in the session. Forms that want a
 //     secret are refused unseen, and roots are the session's folders.
 //   - Everything from a server passes a filter before the SDK decodes it. See filter.go.
+//
+// Omni's own servers are the one exception to whose code it is, and all of the above
+// that doesn't depend on that still holds of them: see shipped.go and package
+// firstparty.
 package mcp
 
 import (
@@ -554,6 +558,9 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if in.Escalate != tools.EscalateNone && strings.TrimSpace(in.Justification) == "" {
 		return nil, refused("escalate needs a justification")
 	}
+	if in.Escalate != tools.EscalateNone && s.launcher != nil {
+		return nil, refused("%s isn't in the sandbox, so there is nothing to escalate", s.Name)
+	}
 	if err := m.awaitsSignIn(s); err != nil {
 		return nil, err
 	}
@@ -624,6 +631,8 @@ func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env
 	var err error
 	if s.dial != nil {
 		c, err = connect(ctx, s.dial(), offer, func() {}, func() error { return nil })
+	} else if s.launcher != nil {
+		c, err = connectShipped(ctx, s, offer)
 	} else if s.URL != "" {
 		c, err = connectHTTP(ctx, s, offer, wrap)
 	} else {
@@ -661,6 +670,9 @@ func (c *connection) report(env tools.Env, m *Servers) error {
 // approveStart asks to run a server. Everything shown is checked or fixed here, so
 // an approver sees what will happen, and only Justification is the model's.
 func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth) error {
+	if s.launcher != nil {
+		return approveShipped(ctx, call, s, in, env)
+	}
 	subject := event.Subject{Type: "tool", Tool: "mcp", Escalation: in.Escalate}
 	var title string
 	if s.URL != "" {

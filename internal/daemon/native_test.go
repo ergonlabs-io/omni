@@ -22,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
@@ -491,5 +492,17 @@ func TestAClientLeavingLeavesNoSlotHeld(t *testing.T) {
 			t.Fatalf("%d request(s), %d running, %d waiting", len(backend.Requests()), account.Running(), account.Waiting())
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+type familyOnly struct{ provider.Provider }
+
+func (familyOnly) Family() string { return "fake" }
+
+func TestASessionGetsTheDaemonsLauncher(t *testing.T) {
+	launcher := firstparty.New(firstparty.Options{})
+	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
+	if got := n.config(api.NativeSession{}, familyOnly{}, nil, nil, nil, "").FirstParty; got != launcher {
+		t.Fatalf("got %v", got)
 	}
 }

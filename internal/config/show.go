@@ -53,6 +53,9 @@ func (e *Effective) Rows() []Row {
 	if e.NativeRealCredentials.V {
 		add("native.allow_real_credentials", "true", e.NativeRealCredentials.Source)
 	}
+	if len(e.NativeFirstParty.V) > 0 {
+		add("native.first_party_servers", strings.Join(e.NativeFirstParty.V, ", "), e.NativeFirstParty.Source)
+	}
 	add("native.max_inflight", fmt.Sprintf("%d", e.NativeMaxInflight.V), e.NativeMaxInflight.Source)
 	for _, name := range slices.Sorted(maps.Keys(e.NativeProviderMaxInflight.V)) {
 		add("native.provider_max_inflight."+name, fmt.Sprintf("%d", e.NativeProviderMaxInflight.V[name]), e.NativeProviderMaxInflight.Source)

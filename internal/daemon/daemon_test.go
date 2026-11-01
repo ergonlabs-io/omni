@@ -261,6 +261,58 @@ func TestRunDirSymlinkIsRefused(t *testing.T) {
 	}
 }
 
+// A dead daemon's launches go: nothing knows their secrets any more, and what looks
+// like a server can't be left where a new one is about to look.
+func TestRunClearsWhatADeadDaemonLaunched(t *testing.T) {
+	home := testHome(t)
+	p := PathsFor(home)
+	stale := filepath.Join(p.Servers, "stale")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "server"), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p.Servers, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stop := start(t, home)
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Errorf("still there: %v", err)
+	}
+	fi, err := os.Stat(p.Servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode %o", fi.Mode().Perm())
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServersDirSymlinkIsRefused(t *testing.T) {
+	home, elsewhere := testHome(t), testHome(t)
+	p := PathsFor(home)
+	kept := filepath.Join(elsewhere, "kept")
+	if err := os.WriteFile(kept, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, p.Servers); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), home, quiet); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("Run returned %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("cleared through the symlink: %v", err)
+	}
+}
+
 func TestLongSocketPathGetsAClearError(t *testing.T) {
 	home := filepath.Join(testHome(t), strings.Repeat("x", 120))
 	err := Run(context.Background(), home, quiet)

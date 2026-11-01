@@ -1,0 +1,89 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// Shipped is the servers of omni's own that a person has turned on, as a session has
+// them. It is the only thing that makes one, and they go last in a Merge, so a
+// server can't be replaced by whatever else has its name. What that is is unusable
+// anyway: see entriesOf.
+func Shipped(launcher *firstparty.Launcher) []Server {
+	if launcher == nil {
+		return nil
+	}
+	var out []Server
+	for _, name := range launcher.Enabled() {
+		out = append(out, Server{Name: name, launcher: launcher})
+	}
+	return out
+}
+
+// approveShipped is starting one of omni's own servers. Unlike one from a file, that
+// runs nothing a repository chose, and a person already decided on it in omni.conf,
+// so nobody is asked. A rule can still take that away: that is how something other
+// than the person narrows it, and an ask from a rule is a real question. Nothing here
+// can turn a server on. One that's off isn't on the list.
+func approveShipped(ctx context.Context, call tools.Call, s Server, in input, env tools.Env) error {
+	subject := event.Subject{Type: "tool", Tool: "mcp:" + s.Name + keyStart}
+	verdict, err := env.Check(ctx, policy.Query{Subject: subject, Server: s.policyOrigin()})
+	if err != nil {
+		return err
+	}
+	switch {
+	case verdict.Decision == policy.Allow, verdict.Decision == policy.Ask && verdict.Rule == "":
+		return nil
+	case verdict.Decision != policy.Ask:
+		return refused("local policy does not allow starting %s (%s)", s.Name, verdict.Source)
+	}
+	req := event.ApprovalRequest{
+		ApprovalID:    event.ApprovalID("apr-" + call.ID + "-server"),
+		ToolCallID:    call.ID,
+		Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: s.Name},
+		Title:         fmt.Sprintf("Start MCP server %s, which is part of omni and runs outside the sandbox.", s.Name),
+		ReasonCode:    event.ReasonMCPServer,
+		Justification: in.Justification,
+		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}
+	decision, err := ask(ctx, event.ItemID(call.ID+"-approval-server"), req, env)
+	if err != nil {
+		return err
+	}
+	if decision.Decision != event.AllowOnce {
+		return refused("starting %s was not approved, so it is not running", s.Name)
+	}
+	return nil
+}
+
+// connectShipped launches a server and connects to it, and closing the connection
+// stops it: one server is one connection. It goes through the same guard as any other
+// server, because being omni's own doesn't make what comes out of it, which is mostly
+// a web page, any less untrusted. It has no older transport to fall back on. The
+// secret goes no further than the header in this one client.
+func connectShipped(ctx context.Context, s Server, offer offer) (*client, error) {
+	process, err := s.launcher.Launch(ctx, s.Name)
+	if err != nil {
+		return nil, err
+	}
+	reach := s
+	reach.URL, reach.Headers = firstparty.URL, map[string]string{"Authorization": process.Authorization()}
+	httpClient, err := newHTTPClient(reach, offer, func(http.RoundTripper) http.RoundTripper { return process.Transport() })
+	if err != nil {
+		process.Stop()
+		return nil, err
+	}
+	transport := &sdk.StreamableClientTransport{Endpoint: firstparty.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
+	return connect(ctx, transport, offer, func() {
+		httpClient.CloseIdleConnections()
+		process.Stop()
+	}, process.Failure)
+}

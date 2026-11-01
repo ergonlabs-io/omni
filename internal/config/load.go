@@ -165,7 +165,7 @@ func NativeKey(path string) bool {
 // this map, and call Override once after Load.
 //
 // What a file layer can't set, this can't either. A credential-shaped key or value
-// is refused without being repeated, native.allow_real_credentials is omni.conf's
+// is refused without being repeated, what only a person may turn on is omni.conf's
 // alone, and anything with no scalar key here (route, env, backends) is unknown.
 func (e *Effective) Override(overrides map[string]string, source string) error {
 	if len(overrides) == 0 {
@@ -178,7 +178,7 @@ func (e *Effective) Override(overrides map[string]string, source string) error {
 			return errors.New("config: refusing override: it looks like a credential (API key or bearer token), " +
 				"and those never go in config")
 		}
-		if path == realCredentialsKey {
+		if omniConfOnly(path) {
 			return fmt.Errorf("config: %s can only be set in omni.conf", path)
 		}
 		known, err := patch.set(path, v)

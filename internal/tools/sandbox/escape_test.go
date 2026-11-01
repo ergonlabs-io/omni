@@ -687,6 +687,51 @@ func TestDaemonSocketIsOutOfReach(t *testing.T) {
 	b.mustFail(t, "echo x > "+filepath.Join(run, "planted"))
 }
 
+// A first-party server runs outside the sandbox, so a command that reached one would
+// have left it. Its socket, the program a launch runs and the one it was copied from
+// are all in the omni home. The test that runs a real server against this is in
+// package firstparty, which can't be imported here.
+func TestFirstPartyServersAreOutOfReach(t *testing.T) {
+	b := newBox(t)
+	launch := mkdir(t, filepath.Join(b.omniHome, "run", "mcp", "launch"))
+	sock := filepath.Join(launch, "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	running := write(t, filepath.Join(launch, "server"), "running\n")
+	shipped := write(t, filepath.Join(b.omniHome, "servers", "fake"), "shipped\n")
+	link := filepath.Join(b.rw, "link")
+	if err := os.Symlink(sock, link); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, esc tools.Escalation) {
+		t.Helper()
+		for _, path := range []string{sock, link} {
+			if out, code := b.helper(t, esc, "unix", path); code == 0 {
+				t.Errorf("%s: reached %s: %s", name, path, out)
+			}
+		}
+		for _, script := range []string{"cat " + running, "cat " + shipped, "echo x >> " + running, "echo x >> " + shipped, "ls " + launch + " | grep ."} {
+			if out, code := b.shEsc(t, esc, script); code == 0 {
+				t.Errorf("%s: not stopped: %s: %s", name, script, out)
+			}
+		}
+	}
+	check("no grant", tools.EscalateNone)
+	check("network escalation", tools.EscalateNetwork)
+	check("full escalation", tools.EscalateFull)
+	b.set(func(p *Policy) { p.Network = true })
+	check("network grant", tools.EscalateNone)
+	b.grant(b.omniHome, event.AccessRW)
+	check("folder grant", tools.EscalateNone)
+	check("folder grant and full escalation", tools.EscalateFull)
+	if read(t, shipped) != "shipped\n" || read(t, running) != "running\n" {
+		t.Error("a server changed")
+	}
+}
+
 func TestFullEscalationKeepsTheFloor(t *testing.T) {
 	b := newBox(t)
 	secret := write(t, filepath.Join(b.home, ".ssh", "id"), "private key\n")

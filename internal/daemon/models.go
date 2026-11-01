@@ -87,6 +87,17 @@ func (m Models) Account(family string) (string, int) {
 	return name, eff.NativeMaxInflight.V
 }
 
+// FirstParty names the first-party MCP servers a person has turned on. It reads config
+// every time, so a change applies from a session's next run. A config that can't be
+// read turns on nothing.
+func (m Models) FirstParty() []string {
+	eff, err := m.load()
+	if err != nil {
+		return nil
+	}
+	return eff.NativeFirstParty.V
+}
+
 // TreeLimits says how far a tree of nested sessions can go. A config that can't be
 // read has nothing to say, and the defaults hold.
 func (m Models) TreeLimits() api.TreeLimits {

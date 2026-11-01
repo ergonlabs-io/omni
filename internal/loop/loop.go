@@ -27,6 +27,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -191,7 +192,9 @@ type Config struct {
 	Deltas func(event.Delta)
 	// MCPAuth is the daemon's sign-ins for HTTP MCP servers, if it has any.
 	MCPAuth mcp.Auth
-	Limits  Limits
+	// FirstParty launches omni's own MCP servers. Nil means a session has none.
+	FirstParty *firstparty.Launcher
+	Limits     Limits
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
@@ -285,7 +288,8 @@ func New(cfg Config) (*Session, error) {
 	return s, nil
 }
 
-// loadServers is the MCP servers a session has: the user's own, then the project's.
+// loadServers is the MCP servers a session has: the user's own, then the project's,
+// then omni's, which nothing below them can take the place of.
 func (s *Session) loadServers() ([]mcp.Server, error) {
 	dirs, root, err := projectDirs(s.workspace)
 	if err != nil {
@@ -299,7 +303,7 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 	if s.cfg.UserSettings != "" {
 		user, err = mcp.LoadUser(s.cfg.UserSettings, s.workspace)
 	}
-	return mcp.Merge(user, inProject), err
+	return mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty)), err
 }
 
 // folders is what the session can reach right now, grants included.

@@ -26,6 +26,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -60,6 +61,9 @@ const (
 	// summaryFile is what the daemon knows about sessions between runs. It can
 	// always be rebuilt from the logs, so it sits with the other run state.
 	summaryFile = "summaries.json"
+
+	// shippedServers is where first-party MCP servers are kept, under the home.
+	shippedServers = "servers"
 )
 
 // Paths locates the daemon's files under an omni home.
@@ -70,6 +74,7 @@ type Paths struct {
 	Log    string // an autostarted daemon's stdout and stderr
 
 	Writers string // the launch processes' sockets, one per running session, 0700
+	Servers string // first-party MCP server launches, each in a directory of its own, 0700
 }
 
 // PathsFor returns the daemon's paths under home.
@@ -82,6 +87,7 @@ func PathsFor(home string) Paths {
 		Log:    filepath.Join(dir, "daemon.log"),
 
 		Writers: filepath.Join(dir, "writers"),
+		Servers: filepath.Join(dir, "mcp"),
 	}
 }
 
@@ -127,6 +133,9 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	defer lock.Close()
 	raiseFileLimit(logger)
+	if err := prepareServers(p); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 
 	ln, sock, err := listen(p.Socket)
 	if err != nil {
@@ -144,6 +153,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	root := filepath.Join(home, "sessions")
 	signIns := NewMCPAuth(home, logger)
 	defer signIns.Close()
+	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty})
+	defer shipped.Close()
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	names := NewNames(home, sessions)
@@ -159,8 +170,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
-			MCPAuth: signIns,
-			Policy:  PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
+			MCPAuth: signIns, FirstParty: shipped,
+			Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},
 		Artifacts:  attached,
 		TreeLimits: models.TreeLimits,
@@ -273,6 +284,25 @@ func prepareWriters(p Paths) error {
 		return err
 	}
 	return prepareDir(p.Writers)
+}
+
+// prepareServers makes the directory first-party servers launch in, and clears out
+// what a dead daemon left. The caller must hold the lock. A server of that daemon's
+// that hasn't noticed yet is stopping, and it can't be reached with its socket gone.
+func prepareServers(p Paths) error {
+	if err := prepareDir(p.Servers); err != nil {
+		return err
+	}
+	stale, err := os.ReadDir(p.Servers)
+	if err != nil {
+		return err
+	}
+	for _, entry := range stale {
+		if err := os.RemoveAll(filepath.Join(p.Servers, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListenWriter binds the socket a launch process serves a session on. Whoever can

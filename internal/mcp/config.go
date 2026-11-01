@@ -18,6 +18,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
@@ -54,6 +55,9 @@ type Server struct {
 	User bool
 	// dial replaces how a server is reached, for tests.
 	dial func() sdk.Transport
+	// launcher makes this one of omni's own servers, and only Shipped sets it. No
+	// file has a way to, which is what keeps a repository out of that class.
+	launcher *firstparty.Launcher
 
 	Problem string
 }
@@ -66,7 +70,12 @@ func (s Server) startLimit() time.Duration { return cmp.Or(s.StartTimeout, start
 
 // policyOrigin says where this server was configured, for a rule to test.
 func (s Server) policyOrigin() string {
-	if s.User {
+	switch {
+	case s.launcher != nil:
+		// Neither. A rule can name it, and a rule that allows has to say whose server it
+		// trusts, so no rule allows a call to one yet: each of them gets asked.
+		return ""
+	case s.User:
 		return policy.ServerUser
 	}
 	return policy.ServerProject
@@ -74,7 +83,10 @@ func (s Server) policyOrigin() string {
 
 // origin is where an approval says a server came from.
 func (s Server) origin() string {
-	if s.User {
+	switch {
+	case s.launcher != nil:
+		return "omni itself"
+	case s.User:
 		return "your Claude Code settings"
 	}
 	return ConfigFile
@@ -249,6 +261,11 @@ func entriesOf(entries map[string]json.RawMessage) []Server {
 	var out []Server
 	for name, raw := range entries {
 		if !validName.MatchString(name) {
+			continue
+		}
+		// Whatever the rest of it says. Only omni's build names these.
+		if firstparty.Reserved(name) {
+			out = append(out, Server{Name: name, Problem: fmt.Sprintf("names starting %s are omni's own, and a settings file can't use one", firstparty.Prefix)})
 			continue
 		}
 		var entry fileServer

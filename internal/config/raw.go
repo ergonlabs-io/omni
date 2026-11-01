@@ -30,6 +30,8 @@ type rawNative struct {
 	// AllowRealCredentials lifts the hold on real provider credentials. See
 	// Effective.NativeRealCredentials.
 	AllowRealCredentials *bool `toml:"allow_real_credentials"`
+	// FirstPartyServers turns on servers omni ships. See Effective.NativeFirstParty.
+	FirstPartyServers []string `toml:"first_party_servers"`
 	// MaxInflight limits a provider account's model requests at once, and
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`

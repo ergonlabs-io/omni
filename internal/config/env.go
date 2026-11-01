@@ -123,9 +123,15 @@ func setRawDefaultsField(d *rawDefaults, path, v string) (known bool, err error)
 	return true, nil
 }
 
-// realCredentialsKey is the one [native] key with no setter below: it is read from
-// omni.conf and nowhere else. See Effective.NativeRealCredentials.
-const realCredentialsKey = "native.allow_real_credentials"
+// These are the [native] keys with no setter below: they are read from omni.conf and
+// nowhere else. See Effective.NativeRealCredentials and Effective.NativeFirstParty.
+const (
+	realCredentialsKey = "native.allow_real_credentials"
+	firstPartyKey      = "native.first_party_servers"
+)
+
+// omniConfOnly reports whether a key can only be set in omni.conf.
+func omniConfOnly(path string) bool { return path == realCredentialsKey || path == firstPartyKey }
 
 // setRawNativeField is setRawDefaultsField's counterpart for [native], for -c.
 // OMNI_* doesn't reach these: envLayers only looks for defaults and agent keys.

@@ -18,6 +18,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -446,5 +447,45 @@ func TestUserServersComeFromTheirSettings(t *testing.T) {
 	}
 	if got := mcpBlocks(b.entries()); len(got) != 1 || !strings.Contains(got[0], "mine") {
 		t.Fatalf("blocks: %q", got)
+	}
+}
+
+// Omni's own servers reach a session the way anyone's do, in the tail, and a file that
+// claims one's name gets nowhere with it.
+func TestShippedServersComeFromTheDaemon(t *testing.T) {
+	const name = "omni.fake"
+	claim := fmt.Sprintf(`{"mcpServers":{%q:{"command":"true"}}}`, name)
+	launcher := firstparty.New(firstparty.Options{
+		Catalog: []firstparty.Definition{{Name: name, Program: "fake", SHA256: strings.Repeat("0", 64)}},
+		Enabled: func() []string { return []string{name} },
+	})
+
+	on := newBench(t)
+	on.file(mcp.ConfigFile, claim)
+	s := on.session()
+	s.cfg.FirstParty = launcher
+	if err := s.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mcpBlocks(on.entries()); len(got) != 1 || !strings.Contains(got[0], "- "+name+": not started") {
+		t.Fatalf("with it on: %q", got)
+	}
+
+	off := newBench(t)
+	off.file(mcp.ConfigFile, claim)
+	if err := off.session().Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mcpBlocks(off.entries()); len(got) != 1 || !strings.Contains(got[0], "- "+name+": can't be used") {
+		t.Fatalf("with it off: %q", got)
+	}
+
+	plain := newBench(t)
+	if err := plain.session().Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first, second := prefixOf(t, plain.entries()), prefixOf(t, on.entries())
+	if first.System != second.System {
+		t.Fatal("it changed the prefix")
 	}
 }

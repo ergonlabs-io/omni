@@ -2,7 +2,7 @@
 title: MCP servers
 summary: How native sessions use the servers in a project's .mcp.json, what has to
   be approved, and what a server can and can't reach.
-last_updated: 2026-10-31
+last_updated: 2026-11-01
 related:
   - ../configuration/configuration-file/
   - ../configuration/credentials/
@@ -239,6 +239,47 @@ the tool to open the keychain. A program of yours running outside the sandbox co
 ask `security` for it, as it could for anything that tool stored. On Linux the Secret
 Service has no per-app rule: an unlocked collection is open to programs in your
 desktop session, and that includes a command approved for full access.
+
+## Servers omni ships
+
+Everything above is about servers someone else wrote. omni's own are a separate
+kind, and none ship yet. When one does, this is how it differs:
+
+| | A server from a file | A server omni ships |
+|---|---|---|
+| Named by | `.mcp.json` or `~/.claude.json` | omni's build |
+| Runs | In the sandbox, or elsewhere | Outside the sandbox, started by the daemon |
+| Starting one | Approved each time | Turned on by you, in `~/.omni/omni.conf` |
+| Reached over | Pipes, or HTTP | A Unix socket under `~/.omni/run` |
+| A call | Approved | Approved |
+
+```toml
+[native]
+first_party_servers = ["omni.example"]  # off by default
+```
+
+That setting can only go in `~/.omni/omni.conf`. A repo's `.omni.conf`, an environment
+variable, `-c` and a client can't set it. A policy rule can still stop one starting,
+by denying `mcp:<name>/:start`, but no rule can turn one on. Names starting `omni.`
+are reserved, so an entry in a file with one of those names can't be used, whether
+or not the real server is turned on.
+
+Each start is its own launch:
+
+- **The file is checked.** omni's build has a hash for it. The file is hashed as it's
+  copied to a private directory, the copy is what runs, and a file that doesn't match
+  doesn't run.
+- **The socket is out of reach of commands.** It's in the omni home, which no command
+  can reach at any grant, with `escalate: full` or a folder grant over the home
+  included.
+- **It has a secret of its own.** The daemon makes one for each launch and passes it
+  down a pipe. It isn't in an environment variable, a command line or the session's
+  log, and it stops working when the server stops.
+- **It stops with the session's run, and with the daemon.** That holds if the daemon
+  is killed.
+
+None of this stops another process of yours running outside any sandbox, which can
+read the daemon's memory.
 
 ## Limits
 

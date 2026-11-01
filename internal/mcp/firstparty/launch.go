@@ -1,0 +1,366 @@
+package firstparty
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	// maxSocketPath is the smallest sun_path on the platforms omni ships for, less its
+	// trailing NUL.
+	maxSocketPath = 103
+	// maxProgram bounds what a launch copies, as a hash check has to read all of it.
+	maxProgram = 1 << 30
+	// stopGrace is how long a server gets to stop once its pipe has closed.
+	stopGrace = 2 * time.Second
+	// maxStderr is how much of what a server said is kept, for saying why it stopped.
+	maxStderr = 2 << 10
+	// busyTries and busyWait outlast a text file busy error, which a fork elsewhere in
+	// the daemon can cause by holding the copy's write end for a moment.
+	busyTries = 20
+	busyWait  = 25 * time.Millisecond
+)
+
+// serverEnv is all of the daemon's environment a server gets. There are credentials
+// in the rest, and what a server starts inherits what it has.
+var serverEnv = []string{"PATH", "TZ", "LANG", "LC_ALL"}
+
+// Options configure a Launcher.
+type Options struct {
+	// Dir is a private directory for launches, which the caller has made and cleared.
+	Dir string
+	// Root is the directory shipped servers are kept in.
+	Root string
+	// Catalog is what can be launched. The daemon passes Catalog().
+	Catalog []Definition
+	// Enabled names the servers a person has turned on. It is asked every time, and
+	// nil turns them all off.
+	Enabled func() []string
+}
+
+// Launcher starts first-party servers. One launch is one server, with its own socket
+// and secret, for as long as whoever launched it wants it.
+type Launcher struct {
+	opts Options
+
+	mu      sync.Mutex
+	running map[*Process]bool
+	closed  bool
+}
+
+// New returns a Launcher. Nothing is started yet.
+func New(opts Options) *Launcher {
+	return &Launcher{opts: opts, running: map[*Process]bool{}}
+}
+
+// Enabled names the servers that can be launched now, in catalog order. A definition
+// that doesn't say all a launch relies on isn't one of them.
+func (l *Launcher) Enabled() []string {
+	if l.opts.Enabled == nil {
+		return nil
+	}
+	on := l.opts.Enabled()
+	var out []string
+	for _, d := range l.opts.Catalog {
+		if slices.Contains(on, d.Name) && d.valid() {
+			out = append(out, d.Name)
+		}
+	}
+	return out
+}
+
+// Launch starts a server. It is ready when this returns, in that a request sent to its
+// socket waits for it. A file that isn't what this build shipped never runs.
+func (l *Launcher) Launch(ctx context.Context, name string) (*Process, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !slices.Contains(l.Enabled(), name) {
+		return nil, fmt.Errorf("%s isn't turned on in omni.conf", name)
+	}
+	def := l.opts.Catalog[slices.IndexFunc(l.opts.Catalog, func(d Definition) bool { return d.Name == name })]
+
+	id, err := random(8)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(l.opts.Dir, id)
+	socket := filepath.Join(dir, "s")
+	if len(socket) > maxSocketPath {
+		return nil, fmt.Errorf("socket path %s is %d bytes, over the %d a Unix socket allows; set OMNI_HOME to a shorter path", socket, len(socket), maxSocketPath)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, err
+	}
+	p, err := l.start(def, dir, socket)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	l.mu.Lock()
+	closed := l.closed
+	if !closed {
+		l.running[p] = true
+	}
+	l.mu.Unlock()
+	if closed {
+		p.Stop()
+		return nil, errors.New("omni is stopping")
+	}
+	return p, nil
+}
+
+func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
+	program := filepath.Join(dir, "server")
+	if err := copyVerified(filepath.Join(l.opts.Root, def.Program), program, def.SHA256); err != nil {
+		return nil, fmt.Errorf("%s: %w", def.Name, err)
+	}
+	secret, err := random(32)
+	if err != nil {
+		return nil, err
+	}
+	// Binding here means a server can't lose the path to anyone, and connecting works
+	// from now on: a request queues until it accepts.
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	// The socket's file belongs to the launch. Its directory goes when the launch does.
+	ln.SetUnlinkOnClose(false)
+	defer ln.Close()
+	if err := os.Chmod(socket, 0o600); err != nil {
+		return nil, err
+	}
+	listener, err := ln.File()
+	if err != nil {
+		return nil, err
+	}
+	defer listener.Close()
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer read.Close()
+
+	p := &Process{name: def.Name, dir: dir, socket: socket, secret: secret, pipe: write, done: make(chan struct{}), release: l.forget}
+	p.cmd, err = startProgram(program, def.Args, []*os.File{read, listener}, &p.stderr)
+	if err != nil {
+		write.Close()
+		return nil, err
+	}
+	go p.wait()
+	// The pipe has room for a line, so this can't wait on the server.
+	if _, err := io.WriteString(write, secret+"\n"); err != nil {
+		p.Stop()
+		return nil, fmt.Errorf("%s: %w", def.Name, err)
+	}
+	return p, nil
+}
+
+// copyVerified puts the file at from into the launch's directory, if it is what it
+// should be. It reads the file once, so what was hashed is what was written. Reading
+// follows no link at the last step and doesn't wait on a pipe.
+func copyVerified(from, to, want string) error {
+	in, err := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("its program can't be read: %w", err)
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s isn't a file, so it isn't what this build shipped, and it did not run", from)
+	}
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, maxProgram)); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); got != want {
+		return fmt.Errorf("%s isn't what this build shipped, so it did not run: its hash is %s", from, got)
+	}
+	return out.Close()
+}
+
+// startProgram runs a verified program, in a process group of its own so that what it
+// starts can be stopped with it. Its working directory is nowhere in particular: a
+// directory under the omni home would be a way to it, through /proc.
+func startProgram(program string, args []string, files []*os.File, stderr io.Writer) (*exec.Cmd, error) {
+	// Not nil, which would mean all of it.
+	env := []string{}
+	for _, name := range serverEnv {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	for try := 1; ; try++ {
+		cmd := exec.Command(program, args...)
+		cmd.Dir = "/"
+		cmd.Env = env
+		cmd.ExtraFiles = files
+		cmd.Stderr = stderr
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.WaitDelay = stopGrace
+		err := cmd.Start()
+		if !errors.Is(err, syscall.ETXTBSY) || try == busyTries {
+			return cmd, err
+		}
+		time.Sleep(busyWait)
+	}
+}
+
+func random(size int) (string, error) {
+	b := make([]byte, size)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (l *Launcher) forget(p *Process) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.running, p)
+}
+
+// Close stops every server, and no more start.
+func (l *Launcher) Close() {
+	l.mu.Lock()
+	l.closed = true
+	var running []*Process
+	for p := range l.running {
+		running = append(running, p)
+	}
+	l.mu.Unlock()
+	var stopping sync.WaitGroup
+	for _, p := range running {
+		stopping.Go(p.Stop)
+	}
+	stopping.Wait()
+}
+
+// Process is one launched server. Its secret stays in this struct and in the
+// connection that holds it. Nothing here prints it.
+type Process struct {
+	name    string
+	dir     string
+	socket  string
+	secret  string
+	pipe    *os.File
+	cmd     *exec.Cmd
+	stderr  tail
+	done    chan struct{}
+	release func(*Process)
+
+	stopping sync.Once
+	mu       sync.Mutex
+	stopped  bool
+}
+
+func (p *Process) wait() {
+	_ = p.cmd.Wait()
+	close(p.done)
+}
+
+// Socket is where the server is. Knowing that is no use without the secret, and no
+// command in a sandbox can get there.
+func (p *Process) Socket() string { return p.socket }
+
+// Authorization is the header that gets a request through this launch's server.
+func (p *Process) Authorization() string { return "Bearer " + p.secret }
+
+// Transport reaches this server and nothing else: every request goes to its socket,
+// whatever it says, and no setting or proxy in the environment comes into it.
+func (p *Process) Transport() *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", p.socket)
+		},
+	}
+}
+
+// Failure says why a server stopped by itself, and is nil while it's running or if it
+// went when it was told to. A server that exited with an error did so by itself either
+// way: a connection is closed, which stops it, before anyone asks why it wouldn't open.
+func (p *Process) Failure() error {
+	select {
+	case <-p.done:
+	default:
+		return nil
+	}
+	p.mu.Lock()
+	stopped := p.stopped
+	p.mu.Unlock()
+	if state := p.cmd.ProcessState; stopped && (state.Success() || !state.Exited()) {
+		return nil
+	}
+	if text := strings.TrimSpace(p.stderr.String()); text != "" {
+		return fmt.Errorf("the server exited, and its last output was: %s", text)
+	}
+	return errors.New("the server exited")
+}
+
+// Stop ends the server and everything it started, however little it cooperates, and
+// removes all trace of the launch. It can be called any number of times.
+func (p *Process) Stop() {
+	p.stopping.Do(func() {
+		p.mu.Lock()
+		p.stopped = true
+		p.mu.Unlock()
+		p.pipe.Close()
+		select {
+		case <-p.done:
+		case <-time.After(stopGrace):
+		}
+		// The group first, whether or not its leader went quietly: what it started may
+		// not have noticed.
+		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+		<-p.done
+		os.RemoveAll(p.dir)
+		p.release(p)
+	})
+}
+
+// tail is the end of what a process wrote.
+type tail struct {
+	mu   sync.Mutex
+	kept []byte
+}
+
+func (t *tail) Write(b []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.kept = append(t.kept, b...)
+	if extra := len(t.kept) - maxStderr; extra > 0 {
+		t.kept = t.kept[extra:]
+	}
+	return len(b), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.kept)
+}

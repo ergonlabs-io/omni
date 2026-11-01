@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,5 +116,35 @@ func TestConfigIsReadEachTime(t *testing.T) {
 	}
 	if got := m.Default(); got != "later" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestFirstPartyServersAreReadFromConfigEveryTime(t *testing.T) {
+	home := t.TempDir()
+	m := Models{Home: home}
+	conf := config.GlobalConfigPath(home)
+	if err := os.WriteFile(conf, []byte("[native]\nfirst_party_servers = [\"omni.fake\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.FirstParty(); !slices.Equal(got, []string{"omni.fake"}) {
+		t.Fatalf("got %v", got)
+	}
+	if err := os.WriteFile(conf, []byte("[native]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.FirstParty(); len(got) != 0 {
+		t.Fatalf("after turning it off: %v", got)
+	}
+}
+
+// A setting can't be honoured from a file that can't be read, and off is the safe way
+// to be wrong about one.
+func TestABrokenConfigTurnsOnNoFirstPartyServer(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(config.GlobalConfigPath(home), []byte("[native\nfirst_party_servers = [\"omni.fake\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Models{Home: home}).FirstParty(); len(got) != 0 {
+		t.Fatalf("got %v", got)
 	}
 }

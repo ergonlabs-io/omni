@@ -14,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -45,6 +46,8 @@ type Native struct {
 	// MCPAuth is the sign-ins people have made for HTTP MCP servers. Sessions use
 	// them through a transport, and never hold one.
 	MCPAuth mcp.Auth
+	// FirstParty launches omni's own MCP servers. Nil means sessions have none.
+	FirstParty *firstparty.Launcher
 	// Policy makes the rules a session runs under. It is asked by every run, so an
 	// edited file applies from a session's next one. Nil means omni's defaults.
 	Policy func(context.Context, api.NativeSession) (policy.Engine, error)
@@ -130,6 +133,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		ReasoningEffort: tuned.ReasoningEffort,
 		SubagentModel:   tuned.SubagentModel,
 		MCPAuth:         n.MCPAuth,
+		FirstParty:      n.FirstParty,
 	}
 }
 

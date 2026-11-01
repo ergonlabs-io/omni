@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
 )
 
 // testVersion is the revision the hand-written fake speaks: the last with a handshake.
@@ -31,6 +33,10 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) > 2 && os.Args[1] == conformanceFlag {
 		serveConformance(os.Args[2])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == firstpartytest.FakeFlag {
+		firstpartytest.ServeFake(os.Args[2:])
 		return
 	}
 	os.Exit(m.Run())

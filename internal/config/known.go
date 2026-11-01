@@ -39,6 +39,7 @@ var knownNativePaths = map[string]bool{
 	"model":                  true,
 	"backend":                true,
 	"allow_real_credentials": true,
+	"first_party_servers":    true,
 	"max_inflight":           true,
 	"max_depth":              true,
 	"tree_max_tokens":        true,
