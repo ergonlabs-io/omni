@@ -17,6 +17,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
 const (
@@ -61,6 +63,14 @@ func (s Server) callLimit() time.Duration { return cmp.Or(s.CallTimeout, callTim
 
 // startLimit is how long a server gets to start.
 func (s Server) startLimit() time.Duration { return cmp.Or(s.StartTimeout, startTimeout) }
+
+// policyOrigin says where this server was configured, for a rule to test.
+func (s Server) policyOrigin() string {
+	if s.User {
+		return policy.ServerUser
+	}
+	return policy.ServerProject
+}
 
 // origin is where an approval says a server came from.
 func (s Server) origin() string {

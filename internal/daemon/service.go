@@ -123,6 +123,9 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	if err != nil {
 		return event.SessionMeta{}, "", err
 	}
+	if folders, err = project.NarrowLinked(folders, path); err != nil {
+		return event.SessionMeta{}, "", err
+	}
 
 	meta.ProjectID = p.ID
 	meta.Folders = folders

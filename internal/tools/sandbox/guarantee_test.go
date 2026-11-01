@@ -233,6 +233,16 @@ func TestOmniConfNarrowsACommand(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		wantAbsent(t, filepath.Join(b.rw, "not")) // only a placeholder, gone with the command
 	}
+	// Nor by bringing what leads to it from somewhere else, whole. On Linux the place
+	// is held by a folder, so a move lands inside it and goes no further.
+	bring := "mkdir -p brought/there && echo y > brought/there/yet && mv brought not"
+	if runtime.GOOS == "linux" {
+		b.mustPass(t, bring)
+		b.mustFail(t, "mv -T not/brought/there not/there")
+	} else {
+		b.mustFail(t, bring)
+	}
+	wantAbsent(t, missing)
 
 	// The same for one that was there and has gone since.
 	os.RemoveAll(filepath.Join(b.rw, "not"))

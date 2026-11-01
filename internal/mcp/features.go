@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,6 +140,7 @@ func (m *Servers) updatedResource(s *server, uri string) {
 // What an approval is about, past the server's name, when that isn't a tool. A colon
 // can't be in a tool's name, so an answer about one of these can't reach a tool.
 const (
+	keyStart      = "/:start"
 	keyResources  = "/:resources"
 	keySubscribe  = "/:subscribe"
 	keyPrompts    = "/:prompts/"
@@ -233,6 +235,9 @@ const maxSubscriptions = 32
 // prompt gets a prompt. A person may have asked for it, but what comes back is what
 // a server wrote, so it goes to the model as a tool result like anything else.
 func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *connection, in input, env tools.Env) (tools.Result, error) {
+	if err := m.offered(conn, in); err != nil {
+		return tools.Result{}, err
+	}
 	args := map[string]string{}
 	if in.Arguments != nil {
 		if err := json.Unmarshal(in.Arguments, &args); err != nil {
@@ -260,6 +265,17 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *
 	return m.reply(m.promptText(res), false)
 }
 
+// offered refuses a prompt its server didn't list. The name is the model's until it
+// matches one that was, and only then is it fit to put in front of a person.
+func (m *Servers) offered(conn *connection, in input) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.ContainsFunc(conn.catalog.prompts, func(p promptDef) bool { return p.Name == in.Prompt }) {
+		return refused("%s has no prompt called %q: mcp with server %q lists them", in.Server, in.Prompt, in.Server)
+	}
+	return nil
+}
+
 // complete asks for suggestions. It's a lookup, but what's typed so far still goes
 // to the server, so it counts as using it.
 func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn *connection, in input, env tools.Env) (tools.Result, error) {
@@ -272,6 +288,8 @@ func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn
 			return tools.Result{}, refused("complete needs a prompt or a resource template")
 		}
 		ref = &sdk.CompleteReference{Type: "ref/resource", URI: in.Resource}
+	} else if err := m.offered(conn, in); err != nil {
+		return tools.Result{}, err
 	}
 	var known map[string]string
 	if in.Arguments != nil {

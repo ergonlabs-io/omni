@@ -42,6 +42,7 @@ type plan struct {
 	unlocked  []string
 	attached  []string // holes in the floor, for reading only
 	anchors   []string // must not be renamed or removed
+	unmade    []string // must not come to exist: they lead to a read-only path
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
 	gitKids   []string // the git directories of their worktrees and submodules
@@ -97,7 +98,11 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		}
 		for _, other := range p.folders {
 			if !f.write && other.write && f.path != other.path && within(other.path, f.path) {
-				p.anchors = append(p.anchors, parents(other.path, f.path)...)
+				above := parents(other.path, f.path)
+				p.anchors = append(p.anchors, above...)
+				// Rules go by path, so one that was brought here whole, by a rename,
+				// would arrive with the read-only path already in it.
+				p.unmade = append(p.unmade, slices.DeleteFunc(above, exists)...)
 			}
 		}
 		if f.path != "/" {

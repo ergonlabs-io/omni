@@ -43,7 +43,13 @@ folder holding the file, and an entry that leads out of that folder, through
 `..` or a symlink, is ignored. So is an entry over 1,024 bytes or 32 folders
 deep, and every entry after the first 1,000. A session started there gets one
 notice saying what was ignored. A folder granted to a running session is held to
-the same rules, so a grant can't undo them. `omni claude` and `omni codex` show
+the same rules, so a grant can't undo them. They go by the place in the repo, so
+a linked worktree or a nested session's own checkout keeps what's read-only in
+the main checkout, committed or not. That covers the files, not what's committed
+to a branch: a session that can write the repo's git directory can still build a
+commit changing them. An entry can name a path that doesn't exist yet. On macOS,
+a command then can't make the folders leading to it, as a folder renamed into
+place would bring the path with it. `omni claude` and `omni codex` show
 these rules on the session, and a client sees them there, but the agent itself
 isn't held to them: only native sessions run inside a sandbox.
 
@@ -98,7 +104,7 @@ all. That is the intended trade.
 ## Seeing what it did
 
 ```sh
-omni config check          # every warning, including ignored project keys
+omni config check          # every warning, ignored project keys and bad policy rules
 omni config show           # each effective value, and the layer that set it
 ```
 

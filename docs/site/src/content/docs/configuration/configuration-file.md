@@ -293,6 +293,9 @@ agent has started is much worse than failing in five milliseconds.
   naming the limitation, not a silent no-op.
 - Durations and enum values are parsed and reported by key, with the file and
   line that set them.
+- [Permission rules](../permissions/) are read from `/etc/omni/policy`,
+  `~/.omni/policy` and `.omni.conf` in the current folder. A bad one is an error
+  naming its file and line, instead of a session that won't start.
 
 Two problems are fatal — omni refuses to load at all, rather than warning:
 any value anywhere in config that looks like an API key or bearer token, and

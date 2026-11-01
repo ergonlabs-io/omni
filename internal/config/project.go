@@ -120,10 +120,12 @@ func LoadProjectPolicy(dir string) ([]string, error) {
 // loadProjectList reads one list out of the .omni.conf in dir.
 func loadProjectList(dir, key string) ([]string, error) {
 	path := ProjectConfigPath(dir)
-	fi, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
+	// Only the file being absent means no list. A link to nothing is one that can't
+	// be read, and a checkout can hold a link that only resolves in another.
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}

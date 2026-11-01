@@ -19,6 +19,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -377,6 +378,72 @@ func TestAlwaysAllowingCoversOneTool(t *testing.T) {
 		t.Fatal("asked again about a tool that was always allowed")
 	}
 	b.refused(`{"server":"a","tool":"fail","arguments":{}}`, "not approved")
+}
+
+// An "always" is for what no rule asked about. A rule that starts asking later is
+// heard, the first answer or not.
+func TestARulesAskIsntAnsweredByAlways(t *testing.T) {
+	b := newBench(t, fake(t, "a"))
+	tainted := false
+	engine := policy.New(policy.Layers{User: mustRules(t, "tool mcp:a/echo tainted ask\n")})
+	b.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+		q.Tainted = tainted
+		return engine.Check(ctx, q)
+	}
+	b.ok(`{"server":"a"}`)
+	b.env.Gate = gate{answer: event.AllowAlways}
+	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
+	tainted = true
+	b.env.Gate = gate{answer: event.RejectOnce}
+	b.refused(`{"server":"a","tool":"echo","arguments":{}}`, "not approved")
+}
+
+func mustRules(t *testing.T, text string) []policy.Rule {
+	t.Helper()
+	rules, err := policy.Parse("test", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules
+}
+
+// A rule can refuse what starting a server asks for, by any name it has.
+func TestARuleRefusesEscalationForAServer(t *testing.T) {
+	for _, rule := range []string{
+		"tool mcp escalate:network server:project deny",
+		"tool mcp:* escalate:network deny",
+		"tool mcp:a/* escalate:* deny",
+	} {
+		t.Run(rule, func(t *testing.T) {
+			b := newBench(t, fake(t, "a"))
+			engine := policy.New(policy.Layers{User: mustRules(t, rule+"\n")})
+			b.env.Policy = engine.Check
+			b.refused(`{"server":"a","escalate":"network","justification":"it fetches"}`, "does not allow")
+		})
+	}
+}
+
+// An "always" covers what a person was shown, which is one resource.
+func TestAlwaysCoversOneResource(t *testing.T) {
+	conform(t, func(t *testing.T, b *bench, _ string) {
+		b.env.Gate = gate{answer: event.AllowAlways}
+		b.ok(`{"server":"s","resource":"file:///a.txt"}`)
+		b.env.Gate = gate{answer: event.RejectOnce}
+		b.ok(`{"server":"s","resource":"file:///a.txt"}`)
+		b.refused(`{"server":"s","resource":"file:///b.txt"}`, "not approved")
+	})
+}
+
+// A new connection is another server, as far as anyone can tell.
+func TestAlwaysEndsWithTheConnection(t *testing.T) {
+	b := newBench(t, fake(t, "a"))
+	b.ok(`{"server":"a"}`)
+	b.env.Gate = gate{answer: event.AllowAlways}
+	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
+	b.env.Gate = gate{answer: event.AllowOnce}
+	b.ok(`{"server":"a","escalate":"network","justification":"to test"}`)
+	b.env.Gate = gate{answer: event.RejectOnce}
+	b.refused(`{"server":"a","tool":"echo","arguments":{}}`, "not approved")
 }
 
 func TestResults(t *testing.T) {

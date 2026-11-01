@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -217,8 +218,8 @@ func parseBudget(s string) (Budget, error) {
 // wrong is an error: its owner asked for something, and it can't be told what.
 func Load(path string) ([]Rule, error) {
 	// Only the file itself being absent means no rules. A link to something that has
-	// gone is someone's policy that can't be read.
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	// gone, this one or one on the way to it, is someone's policy that can't be read.
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) && !brokenLink(filepath.Dir(path)) {
 		return nil, nil
 	}
 	fi, err := os.Stat(path)
@@ -241,6 +242,18 @@ func Load(path string) ([]Rule, error) {
 		return nil, err
 	}
 	return Parse(path, string(data))
+}
+
+// brokenLink reports whether the nearest thing that exists at or above path is a
+// link that leads nowhere.
+func brokenLink(path string) bool {
+	for ; path != filepath.Dir(path); path = filepath.Dir(path) {
+		if _, err := os.Lstat(path); err == nil {
+			_, err = os.Stat(path)
+			return errors.Is(err, os.ErrNotExist)
+		}
+	}
+	return false
 }
 
 // mustParse is for the rules compiled into omni.

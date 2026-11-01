@@ -320,9 +320,11 @@ func (w *World) mcp(rw http.ResponseWriter, r *http.Request) {
 	result := `{}`
 	switch req.Method {
 	case "initialize":
-		result = `{"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}`
+		result = `{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"prompts":{}}}`
 	case "tools/list":
 		result = `{"tools":[{"name":"lookup","description":"Looks things up","inputSchema":{"type":"object"}}]}`
+	case "prompts/list":
+		result = `{"prompts":[{"name":"summary"}]}`
 	case "tools/call":
 		text := "the answer"
 		if w.Echo {

@@ -3,6 +3,7 @@ package project
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,10 +13,10 @@ import (
 )
 
 // SessionFolders returns the folders a session starting at path gets: its own
-// copy of the project's, so later edits to the project can't reach it. A linked
-// worktree is added if the project doesn't already cover it, with the access its
-// place in the main checkout has, or the session couldn't work where it runs.
-// An empty path adds nothing.
+// copy of the project's, so later edits to the project can't reach it. The folder of
+// the project path is in is added at its place in a linked worktree, if the project
+// doesn't already cover that, or the session couldn't work where it runs. An empty
+// path adds nothing.
 func SessionFolders(p Project, path string) ([]event.Folder, error) {
 	folders := slices.Clone(p.Folders)
 	if path == "" {
@@ -32,8 +33,12 @@ func SessionFolders(p Project, path string) ([]event.Folder, error) {
 	if _, ok := longest(folders, repo.root); ok {
 		return folders, nil
 	}
-	if access, ok := Access(folders, repo.inMain(path)); ok {
-		folders = append(folders, event.Folder{Path: repo.root, Access: access})
+	if f, ok := longest(folders, repo.inMain(path)); ok {
+		place := repo.root
+		if rel, err := filepath.Rel(repo.main, f.Path); err == nil && contains(repo.main, f.Path) {
+			place = filepath.Join(repo.root, rel)
+		}
+		folders = append(folders, event.Folder{Path: place, Access: f.Access})
 	}
 	return folders, nil
 }
@@ -95,13 +100,15 @@ func Narrow(folders []event.Folder) ([]event.Folder, string, error) {
 // folder the session has around it, so granting a read-only folder by its own
 // path changes nothing. A rule covering the whole grant makes it read-only, and
 // one inside it goes in ReadOnly. Like Narrow, this only takes access away, and
-// reads repos. A read-only grant is left as it is.
+// reads repos. A read-only grant is left as it is. In a linked worktree the main
+// checkout's rules count at the same place, as they do for a session starting there.
 func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant, string, error) {
 	if g.Access != event.AccessRW {
 		return g, "", nil
 	}
 	from := []string{g.Path}
-	if repo := findRepo(g.Path); !repo.none() {
+	repo := findRepo(g.Path)
+	if !repo.none() {
 		from = append(from, repo.root)
 	}
 	for _, f := range folders {
@@ -112,18 +119,37 @@ func NarrowGrant(folders []event.Folder, g event.FolderGrant) (event.FolderGrant
 	slices.Sort(from)
 	sp := make(speller)
 	var ignored ignoredRules
+	apply := func(target string) {
+		switch {
+		case contains(target, g.Path):
+			g.Access = event.AccessRO
+		case contains(g.Path, target):
+			g.ReadOnly = append(g.ReadOnly, target)
+		}
+	}
 	for _, folder := range slices.Compact(from) {
 		targets, err := readOnlyTargets(sp, folder, &ignored)
 		if err != nil {
 			return event.FolderGrant{}, "", err
 		}
 		for _, target := range targets {
-			switch {
-			case contains(target, g.Path):
-				g.Access = event.AccessRO
-			case contains(g.Path, target):
-				g.ReadOnly = append(g.ReadOnly, target)
+			apply(target)
+		}
+	}
+	for _, folder := range slices.Compact(from) {
+		if !repo.linked || !contains(repo.root, folder) {
+			continue
+		}
+		targets, err := readOnlyTargets(sp, repo.inMain(folder), &ignored)
+		if err != nil {
+			return event.FolderGrant{}, "", err
+		}
+		for _, target := range targets {
+			rel, err := filepath.Rel(repo.main, target)
+			if err != nil {
+				return event.FolderGrant{}, "", fmt.Errorf("project: %w", err)
 			}
+			apply(filepath.Join(repo.root, rel))
 		}
 	}
 	if g.Access == event.AccessRO {
@@ -226,6 +252,72 @@ func setReadOnly(folders []event.Folder, at map[string]int, path string) []event
 	}
 	at[path] = len(folders)
 	return append(folders, event.Folder{Path: path, Access: event.AccessRO})
+}
+
+// KeepReadOnly adds to folders a read-only entry at the same place under to for
+// everything held read-only under from, where to is another checkout of from. read_only
+// is about a place in a repo, and a checkout holds only what was committed, so its
+// own file can't be what keeps these. A link at or on the way to such a place in to
+// is an error, as the rule would reach what it leads to, and leave the name free for
+// a folder to take its place.
+func KeepReadOnly(folders, held []event.Folder, from, to string) ([]event.Folder, error) {
+	out := slices.Clone(folders)
+	at := make(map[string]int, len(out))
+	for i, f := range out {
+		if _, ok := at[f.Path]; !ok {
+			at[f.Path] = i
+		}
+	}
+	sp := make(speller)
+	for _, f := range held {
+		path, err := sp.canonical(f.Path)
+		if err != nil {
+			return nil, err
+		}
+		if f.Access == event.AccessRW || !contains(from, path) || contains(to, path) {
+			continue
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return nil, fmt.Errorf("project: %w", err)
+		}
+		copied := filepath.Join(to, rel)
+		if link, ok := linkOn(to, copied); ok {
+			return nil, fmt.Errorf("project: %s is read-only in %s, and %s is a link here", rel, from, link)
+		}
+		if copied, err = sp.canonical(copied); err != nil {
+			return nil, err
+		}
+		out = setReadOnly(out, at, copied)
+	}
+	return out, nil
+}
+
+// linkOn finds a link at path or between it and root, which is held to be real.
+func linkOn(root, path string) (string, bool) {
+	for ; path != root && contains(root, path); path = filepath.Dir(path) {
+		if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// NarrowLinked keeps what folders hold read-only in a repo's main checkout read-only
+// in the linked worktree path is in, if it is in one. An empty path changes nothing.
+func NarrowLinked(folders []event.Folder, path string) ([]event.Folder, error) {
+	if path == "" {
+		return folders, nil
+	}
+	path, err := Canonical(path)
+	if err != nil {
+		return nil, err
+	}
+	repo := findRepo(path)
+	if !repo.linked {
+		return folders, nil
+	}
+	return KeepReadOnly(folders, folders, repo.main, repo.root)
 }
 
 // WithGrants returns a session's folders given what it started with and its log:

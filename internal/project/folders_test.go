@@ -60,7 +60,7 @@ func TestSessionFoldersAddTheWorktree(t *testing.T) {
 	if want := append(slices.Clone(p.Folders), rw(wt)); !slices.Equal(got, want) {
 		t.Errorf("outside the repo: %v, want %v", got, want)
 	}
-	if got, err := SessionFolders(p, filepath.Join(wt, "vendor")); err != nil || got[len(got)-1] != ro(wt) {
+	if got, err := SessionFolders(p, filepath.Join(wt, "vendor")); err != nil || got[len(got)-1] != ro(filepath.Join(wt, "vendor")) {
 		t.Errorf("from a read-only place: %v, %v", got, err)
 	}
 	if got, err := SessionFolders(p, inRepo); err != nil || !slices.Equal(got, p.Folders) {
@@ -635,5 +635,104 @@ func TestRuleInAFolderSpelledDifferentlyByTheRecord(t *testing.T) {
 	}
 	if a, _ := Access(folders, filepath.Join(repo, "secrets", "key")); a != event.AccessRO {
 		t.Errorf("%q in %v", a, folders)
+	}
+}
+
+func TestKeepReadOnly(t *testing.T) {
+	from, to := tempDir(t), tempDir(t)
+	for _, dir := range []string{"sub/vendor", "open"} {
+		if err := os.MkdirAll(filepath.Join(from, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere := tempDir(t)
+	held := []event.Folder{rw(from), ro(filepath.Join(from, "sub", "vendor")), ro(filepath.Join(from, "gone")), rw(filepath.Join(from, "open")), ro(elsewhere), ro(filepath.Join(to, "already"))}
+	got, err := KeepReadOnly([]event.Folder{rw(to), rw(filepath.Join(to, "sub", "vendor"))}, held, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []event.Folder{rw(to), ro(filepath.Join(to, "sub", "vendor")), ro(filepath.Join(to, "gone"))}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A link can be swapped for a folder, which nothing would then hold read-only.
+func TestKeepReadOnlyRefusesALink(t *testing.T) {
+	from, to, out := tempDir(t), tempDir(t), tempDir(t)
+	if err := os.Symlink(out, filepath.Join(to, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := KeepReadOnly([]event.Folder{rw(to)}, []event.Folder{ro(filepath.Join(from, "sub", "vendor"))}, from, to); err == nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A worktree gets what the project has there, and no more of it.
+func TestSessionFoldersAddOnlyWhatTheProjectCovers(t *testing.T) {
+	repo := newRepo(t)
+	sub := mkdir(t, filepath.Join(repo, "sub"))
+	mkdir(t, filepath.Join(repo, "other"))
+	writeFile(t, filepath.Join(sub, "x"))
+	writeFile(t, filepath.Join(repo, "other", "x"))
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "two folders")
+	wt := filepath.Join(tempDir(t), "wt")
+	git(t, repo, "worktree", "add", "-q", "-b", "a", wt)
+
+	got, err := SessionFolders(Project{Folders: []event.Folder{rw(sub)}}, filepath.Join(wt, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []event.Folder{rw(sub), rw(filepath.Join(wt, "sub"))}; !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A rule in the main checkout counts for a grant in a worktree of it, as it does for
+// a session starting there.
+func TestNarrowGrantInAWorktree(t *testing.T) {
+	repo := newRepo(t)
+	vendor := mkdir(t, filepath.Join(repo, "vendor"))
+	writeFile(t, filepath.Join(vendor, "x"))
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "vendor")
+	wt := filepath.Join(tempDir(t), "wt")
+	git(t, repo, "worktree", "add", "-q", "-b", "a", wt)
+	writeConf(t, repo, "read_only = [\"vendor\"]\n")
+
+	copied := filepath.Join(wt, "vendor")
+	g, _, err := NarrowGrant(nil, event.FolderGrant{Path: copied, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Access != event.AccessRO {
+		t.Fatalf("%+v", g)
+	}
+	g, _, err = NarrowGrant(nil, event.FolderGrant{Path: wt, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.ReadOnly, []string{copied}) {
+		t.Fatalf("%+v", g)
+	}
+
+	// The file can be in a folder of the repo, and only in the main checkout.
+	writeFile(t, filepath.Join(vendor, "kept"))
+	writeConf(t, vendor, "read_only = [\"kept\"]\n")
+	g, _, err = NarrowGrant(nil, event.FolderGrant{Path: copied, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Access != event.AccessRO {
+		t.Fatalf("%+v", g)
+	}
+	writeConf(t, repo, "")
+	g, _, err = NarrowGrant(nil, event.FolderGrant{Path: copied, Access: event.AccessRW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.ReadOnly, []string{filepath.Join(copied, "kept")}) {
+		t.Fatalf("%+v", g)
 	}
 }

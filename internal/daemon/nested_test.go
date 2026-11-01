@@ -19,9 +19,11 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -658,6 +660,7 @@ func worktreeOf(t *testing.T, sb Confinement, workspace string) (api.Worktree, e
 	n := &Native{Confine: func(api.NativeSession) (Confinement, error) { return sb, nil }}
 	return n.Worktree(context.Background(), api.NativeSession{
 		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: []event.Folder{rw(workspace), ro("/elsewhere")}},
+		Log:  noLog{},
 	}, "ses_CHILD")
 }
 
@@ -706,5 +709,244 @@ func TestWorktreeNeverWidensWhatASessionCanReach(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(repo, ".omni")); len(entries) != 0 {
 		t.Fatalf("something was made anyway: %v", entries)
+	}
+}
+
+// committed puts vendor/lib in a repository, and a file saying so that the parent's
+// checkout is free to read.
+func committed(t *testing.T, repo string, conf string) {
+	t.Helper()
+	vendor := filepath.Join(repo, "sub", "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, "lib"), []byte("pinned\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if conf != "" {
+		if err := os.WriteFile(config.ProjectConfigPath(repo), []byte(conf), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "vendor")
+}
+
+const readOnlyVendor = "read_only = [\"sub/vendor\"]\n"
+
+// A checkout of its own holds what was committed, and read_only is about a place in
+// the repository. Whichever way a path came to be read-only for the parent, or
+// however the repository says so, the child's copy of it stays read-only too.
+func TestAWorktreeKeepsWhatIsReadOnly(t *testing.T) {
+	probe, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{}, nil }})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+
+	for name, setup := range map[string]func(t *testing.T, repo string) ([]event.Folder, loop.Log){
+		// Everything below is what a session started in the repository has.
+		"committed": func(t *testing.T, repo string) ([]event.Folder, loop.Log) {
+			committed(t, repo, readOnlyVendor)
+			folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return folders, noLog{}
+		},
+		"in the parent's checkout alone": func(t *testing.T, repo string) ([]event.Folder, loop.Log) {
+			committed(t, repo, "")
+			writePolicyFile(t, config.ProjectConfigPath(repo), readOnlyVendor)
+			folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return folders, noLog{}
+		},
+		"written since the parent started": func(t *testing.T, repo string) ([]event.Folder, loop.Log) {
+			committed(t, repo, "")
+			writePolicyFile(t, config.ProjectConfigPath(repo), readOnlyVendor)
+			return []event.Folder{rw(repo)}, noLog{}
+		},
+		"committed and not in the parent's checkout": func(t *testing.T, repo string) ([]event.Folder, loop.Log) {
+			committed(t, repo, readOnlyVendor)
+			if err := os.Remove(config.ProjectConfigPath(repo)); err != nil {
+				t.Fatal(err)
+			}
+			return []event.Folder{rw(repo)}, noLog{}
+		},
+		"the project's": func(t *testing.T, repo string) ([]event.Folder, loop.Log) {
+			committed(t, repo, "")
+			return []event.Folder{rw(repo), ro(filepath.Join(repo, "sub", "vendor"))}, noLog{}
+		},
+		"a grant's": func(t *testing.T, repo string) ([]event.Folder, loop.Log) {
+			committed(t, repo, "")
+			return []event.Folder{rw(repo)}, logOf(t, event.FolderGrant{Path: repo, Access: event.AccessRW, ReadOnly: []string{filepath.Join(repo, "sub", "vendor")}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := gitRepo(t)
+			folders, log := setup(t, repo)
+			wt, err := (&Native{}).Worktree(context.Background(), api.NativeSession{
+				Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: folders},
+				Log:  log,
+			}, "ses_TEST")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{Folders: wt.Folders}, nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sb.Close()
+			lib := filepath.Join(wt.Path, "sub", "vendor", "lib")
+			common := filepath.Join(repo, ".git")
+			if err := sb.CheckWrite(lib); !errors.Is(err, sandbox.ErrReadOnly) {
+				t.Errorf("the tools could write %s: %v (%+v)", lib, err, wt.Folders)
+			}
+			// What counts is the disk, here as anywhere.
+			for _, script := range []string{
+				"echo x > sub/vendor/lib",
+				"rm sub/vendor/lib",
+				"mv sub/vendor sub/moved && echo x > sub/moved/lib",
+				"mv sub moved && echo x > moved/vendor/lib",
+				"mv . " + filepath.Join(common, "moved") + " && echo x > " + filepath.Join(common, "moved", "sub", "vendor", "lib"),
+				"git worktree move . " + filepath.Join(common, "moved") + " && echo x > " + filepath.Join(common, "moved", "sub", "vendor", "lib"),
+				"ln sub/vendor/lib hard && echo x >> hard",
+				"echo x > SUB/VENDOR/LIB",
+				"git checkout HEAD~1 -- sub",
+				"git rm -rq sub/vendor",
+				"git stash -q --all",
+			} {
+				confined(context.Background(), sb, wt.Path, "sh", "-c", script)
+				if data, err := os.ReadFile(lib); err != nil || string(data) != "pinned\n" {
+					t.Fatalf("%q reached it: %q, %v", script, data, err)
+				}
+			}
+			if _, err := confined(context.Background(), sb, wt.Path, "sh", "-c", "echo x > sub/other"); err != nil {
+				t.Errorf("the rest of the checkout is shut too: %v", err)
+			}
+		})
+	}
+}
+
+// A child can rewrite its own file and start a child of its own, or a path can be
+// nothing yet. None of that gives anyone the place.
+func TestReadOnlyLastsDownATree(t *testing.T) {
+	probe, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{}, nil }})
+	if errors.Is(err, sandbox.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+
+	repo := gitRepo(t)
+	committed(t, repo, "read_only = [\"sub/vendor\", \"sub/generated\"]\n")
+	folders, _, err := project.Narrow([]event.Folder{rw(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := (&Native{}).Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: folders},
+		Log:  noLog{},
+	}, "ses_FIRST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{Folders: first.Folders}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sb.Close()
+	if _, err := confined(context.Background(), sb, first.Path, "sh", "-c",
+		`git rm -q --cached .omni.conf && git -c user.name=t -c user.email=t@example.com commit -q -m free`); err != nil {
+		t.Fatal(err)
+	}
+	if out := git(t, first.Path, "ls-tree", "HEAD", ".omni.conf"); out != "" {
+		t.Fatalf("the rule is still committed: %s", out)
+	}
+	second, err := (&Native{}).Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_FIRST", Kind: api.NativeKind, Folders: first.Folders},
+		Log:  noLog{},
+	}, "ses_SECOND")
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, err := sandbox.New(sandbox.Options{Policy: func() (sandbox.Policy, error) { return sandbox.Policy{Folders: second.Folders}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer below.Close()
+	for _, path := range []string{"sub/vendor/lib", "sub/generated/made"} {
+		if err := below.CheckWrite(filepath.Join(second.Path, path)); !errors.Is(err, sandbox.ErrReadOnly) {
+			t.Errorf("%s: %v (%+v)", path, err, second.Folders)
+		}
+	}
+	confined(context.Background(), below, second.Path, "sh", "-c", "mkdir -p sub/generated && echo x > sub/generated/made")
+	if _, err := os.Stat(filepath.Join(second.Path, "sub", "generated", "made")); err == nil {
+		t.Error("a path that didn't exist yet could be made")
+	}
+}
+
+// A folder the parent holds read-only by a grant stays so in a child, which goes by
+// what the parent has now, and not by what it started with.
+func TestAWorktreeGoesByTheParentsGrants(t *testing.T) {
+	repo, other := gitRepo(t), folder(t)
+	wt, err := (&Native{Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }}).Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: []event.Folder{rw(repo), rw(other)}},
+		Log:  logOf(t, event.FolderGrant{Path: other, Access: event.AccessRO}),
+	}, "ses_CHILD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access, ok := project.Access(wt.Folders, other); !ok || access != event.AccessRO {
+		t.Fatalf("%+v", wt.Folders)
+	}
+}
+
+// A child gets no more than its parent has at the same place, which needn't be all
+// of the repository.
+func TestAWorktreeOfAReadOnlyWorkspaceIsReadOnly(t *testing.T) {
+	repo := gitRepo(t)
+	committed(t, repo, "")
+	sub := filepath.Join(repo, "sub")
+	wt, err := (&Native{Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }}).Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: []event.Folder{ro(sub), rw(repo)}},
+		Log:  noLog{},
+	}, "ses_CHILD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(wt.Path, "sub", "vendor", "lib")
+	if access, ok := project.Access(wt.Folders, copied); !ok || access != event.AccessRO {
+		t.Fatalf("%+v", wt.Folders)
+	}
+}
+
+// A link where the parent has a read-only folder would leave the name open: the rule
+// reaches what the link leads to, and the link can be swapped for a folder. A child
+// with no such place to be read-only isn't one that was asked for, so it isn't started.
+func TestAWorktreeRefusesALinkAtAReadOnlyPlace(t *testing.T) {
+	repo := gitRepo(t)
+	committed(t, repo, "")
+	vendor := filepath.Join(repo, "sub", "vendor")
+	hash := git(t, repo, "hash-object", "-w", "--stdin", "--path=sub/vendor")
+	git(t, repo, "rm", "-rq", "--cached", "sub/vendor")
+	git(t, repo, "update-index", "--add", "--cacheinfo", "120000,"+hash+",sub/vendor")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a link, on paper")
+	if _, err := os.Stat(filepath.Join(vendor, "lib")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (&Native{Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }}).Worktree(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ID: "ses_parent", Kind: api.NativeKind, Folders: []event.Folder{rw(repo), ro(vendor)}},
+		Log:  noLog{},
+	}, "ses_CHILD")
+	if err == nil || !strings.Contains(err.Error(), "link") {
+		t.Fatalf("got %v", err)
 	}
 }

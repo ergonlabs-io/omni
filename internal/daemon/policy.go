@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -9,6 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // PolicyFiles says where the layers of policy above a repo live.
@@ -21,8 +23,9 @@ type PolicyFiles struct {
 
 // For makes the rules a session runs under. Every read-write folder it can reach
 // has a repo's say, grants included, the same folders whose read_only rules count,
-// and so does every read-write folder of the sessions above it. A worktree of its
-// own holds only what was committed, which mustn't be a way out of a repo's rules. A
+// and so does every read-write folder of the sessions above it and of those it was
+// forked from. A worktree of its own holds only what was committed, which mustn't be
+// a way out of a repo's rules. A
 // repo can only narrow, so a folder too many costs nothing but a stricter answer.
 // This reads repos, so don't hold anything other work waits on while it runs.
 func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engine, error) {
@@ -39,13 +42,12 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 		return nil, err
 	}
 	folders := project.WithGrants(s.Meta.Folders, entries)
-	for parent := s.Meta.Parent; parent != nil && f.Session != nil; {
-		meta, err := f.Session(ctx, parent.Session)
+	if f.Session != nil {
+		above, err := f.above(ctx, s.Meta)
 		if err != nil {
 			return nil, fmt.Errorf("project policy: %w", err)
 		}
-		folders = append(folders, meta.Folders...)
-		parent = meta.Parent
+		folders = append(folders, above...)
 	}
 	seen := map[string]bool{}
 	for _, folder := range folders {
@@ -64,4 +66,40 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 		l.Repo = append(l.Repo, parsed)
 	}
 	return policy.New(l), nil
+}
+
+// above lists the folders of every session a session came from. A parent has to be
+// there. A session it was forked from can have been deleted since, and nothing about
+// a fork needs it to outlive the copy.
+func (f PolicyFiles) above(ctx context.Context, from event.SessionMeta) ([]event.Folder, error) {
+	var folders []event.Folder
+	seen := map[event.SessionID]bool{}
+	queue := []event.SessionMeta{from}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		var sources []event.SessionID
+		if s.Parent != nil {
+			sources = append(sources, s.Parent.Session)
+		}
+		if s.ForkOf != "" {
+			sources = append(sources, s.ForkOf)
+		}
+		for _, id := range sources {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			meta, err := f.Session(ctx, id)
+			if errors.Is(err, sessionlog.ErrNotFound) && (s.Parent == nil || id != s.Parent.Session) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			folders = append(folders, meta.Folders...)
+			queue = append(queue, meta)
+		}
+	}
+	return folders, nil
 }

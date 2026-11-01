@@ -195,13 +195,14 @@ type Gate interface {
 }
 
 // Strictest combines verdicts on parts of one action: all of it happens, so the
-// part that allows least speaks for the whole.
+// part that allows least speaks for the whole. Between equals a rule speaks before
+// a default does, as whoever acts on the answer has to know a rule raised it.
 func Strictest(verdicts ...Verdict) Verdict {
 	var out Verdict
 	var budgets []Budget
 	for i, v := range verdicts {
 		budgets = append(budgets, v.Budgets...)
-		if i == 0 || rank(v.Decision) > rank(out.Decision) {
+		if i == 0 || rank(v.Decision) > rank(out.Decision) || (rank(v.Decision) == rank(out.Decision) && out.Rule == "" && v.Rule != "") {
 			out = v
 		}
 	}

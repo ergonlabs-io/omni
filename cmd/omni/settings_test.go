@@ -48,6 +48,57 @@ func TestConfigCheckNamesAModelWithNoWindow(t *testing.T) {
 	}
 }
 
+// A bad rule is found before a run is refused, wherever it was written.
+func TestConfigCheckReadsPolicy(t *testing.T) {
+	good, bad := "tool bash * ask\n", "tool bash * perhaps\n"
+	for _, tc := range []struct {
+		name          string
+		user, project string
+		want          string
+	}{
+		{name: "good", user: good, project: "policy = [\"tool bash * deny\"]\n"},
+		{name: "a bad rule of the owner's", user: bad, want: "policy:1"},
+		{name: "a repo's bad rule", project: "policy = [\"tool bash * perhaps\"]\n", want: ".omni.conf policy:1"},
+		{name: "an allow by pattern", user: "tool mc* * allow\n", want: "exact name"},
+		{name: "an open file", user: good, want: "chmod go-w"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := settingsEnv(t, "")
+			_, home, _ := strings.Cut(env[0], "=")
+			perm := os.FileMode(0o600)
+			if tc.name == "an open file" {
+				perm = 0o666
+			}
+			if tc.user != "" {
+				path := config.UserPolicyPath(home)
+				if err := os.WriteFile(path, []byte(tc.user), perm); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, perm); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := t.TempDir()
+			if tc.project != "" {
+				if err := os.WriteFile(config.ProjectConfigPath(dir), []byte(tc.project), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Chdir(dir)
+			_, stderr, err := omni(t, env, "config", "check")
+			if tc.want == "" {
+				if err != nil || strings.Contains(stderr, "policy") {
+					t.Fatalf("%v: %s", err, stderr)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("%v: %s", err, stderr)
+			}
+		})
+	}
+}
+
 func TestDashCRefusals(t *testing.T) {
 	key := "sk-ant-" + strings.Repeat("a", 24)
 	for _, tc := range []struct {

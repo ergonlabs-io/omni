@@ -451,9 +451,9 @@ func TestRulesAnswerForMCP(t *testing.T) {
 			t.Fatalf("%d calls, requests: %+v", server.calls.Load(), got)
 		}
 	})
-	t.Run("deny stops it past the server's question", func(t *testing.T) {
+	// This server needs the network to start, and that is the first thing refused.
+	t.Run("deny stops it at the server's question", func(t *testing.T) {
 		b, server, stop := start(t, "tool mcp:docs/* * deny")
-		b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
 		b.waitTurns(1)
 		if err := stop(); err != nil {
 			t.Fatal(err)

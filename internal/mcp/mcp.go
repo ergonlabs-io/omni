@@ -565,6 +565,13 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 			s.failure = err.Error()
 		}
 		s.conn = nil
+		// An "always" was said to that connection. Nothing says the next will be the
+		// same server, or that what it offers is what was approved.
+		for key := range m.allowed {
+			if strings.HasPrefix(key, s.Name+"/") {
+				delete(m.allowed, key)
+			}
+		}
 		m.mu.Unlock()
 		conn.client.close()
 		conn = nil
@@ -676,11 +683,17 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 	}
 	// Nothing a rule says can start one, but it can refuse what one is asking for.
 	if subject.Escalation != tools.EscalateNone {
-		verdict, err := env.Check(ctx, policy.Query{Subject: subject})
+		named := subject
+		named.Tool = "mcp:" + s.Name + keyStart
+		verdict, err := env.Check(ctx, policy.Query{Subject: subject, Server: s.policyOrigin()})
 		if err != nil {
 			return err
 		}
-		if verdict.Decision != policy.Ask {
+		other, err := env.Check(ctx, policy.Query{Subject: named, Server: s.policyOrigin()})
+		if err != nil {
+			return err
+		}
+		if verdict = policy.Strictest(verdict, other); verdict.Decision != policy.Ask {
 			return refused("local policy does not allow %s access (%s), so %s is not running", subject.Escalation, verdict.Source, s.Name)
 		}
 	}
@@ -748,11 +761,7 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 // this one is. "Always" only speaks for a question no rule raised: a rule that asks,
 // on taint say, has to be asked.
 func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in input, env tools.Env, key, title, subject, what string) error {
-	origin := policy.ServerProject
-	if s.User {
-		origin = policy.ServerUser
-	}
-	verdict, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: origin})
+	verdict, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: s.policyOrigin()})
 	if err != nil {
 		return err
 	}
@@ -763,10 +772,15 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 	default:
 		return refused("local policy does not allow %s (%s)", what, verdict.Source)
 	}
+	// A rule is about the server, but a person was shown one resource.
+	answered := key
+	if in.Resource != "" {
+		answered += "/" + in.Resource
+	}
 	options := []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
 	if verdict.Rule == "" {
 		m.mu.Lock()
-		allowed := m.allowed[key]
+		allowed := m.allowed[answered]
 		m.mu.Unlock()
 		if allowed {
 			return nil
@@ -790,7 +804,7 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 	case event.AllowOnce:
 	case event.AllowAlways:
 		m.mu.Lock()
-		m.allowed[key] = true
+		m.allowed[answered] = true
 		m.mu.Unlock()
 	default:
 		return refused("%s was not approved, so it did not happen", what)

@@ -342,3 +342,41 @@ func TestLoad(t *testing.T) {
 		}
 	}
 }
+
+// An ask a rule raised is a rule's, whatever else asks too. Who answers depends on
+// it: a person's "always" is about an ask no rule raised.
+func TestARulesAskSpeaksForATie(t *testing.T) {
+	q := Query{Subject: event.Subject{Type: SubjectTool, Tool: "mcp:a/echo"}, Server: ServerUser}
+	for name, l := range map[string]Layers{
+		"on taint": {User: rules(t, "tool mcp:a/echo tainted ask\n")},
+		"a repo's": {Repo: [][]Rule{rules(t, "tool mcp:a/echo * ask\n")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tainted := q
+			tainted.Tainted = true
+			v, err := New(l).Check(context.Background(), tainted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Decision != Ask || v.Rule == "" {
+				t.Fatalf("%+v", v)
+			}
+		})
+	}
+}
+
+// Only the file itself being absent means no rules. A link on the way to it that
+// leads nowhere is someone's policy that can't be read.
+func TestLoadThroughALinkToNothing(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "omni")
+	if err := os.Symlink(filepath.Join(dir, "gone"), link); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(filepath.Join(link, "policy")); err == nil {
+		t.Fatalf("no error, %d rules", len(got))
+	}
+	if got, err := Load(filepath.Join(dir, "absent", "policy")); got != nil || err != nil {
+		t.Fatalf("a folder that was never there: %v, %v", got, err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -528,5 +529,37 @@ func TestCreateProjectNeedsAClientKey(t *testing.T) {
 	s, _ := newProjects(t)
 	if _, err := s.CreateProject("", "shop", nil); err == nil {
 		t.Error("no client key")
+	}
+}
+
+// A session in a linked worktree gets the same place as read-only as one in the main
+// checkout, whatever that checkout's branch has committed.
+func TestALinkedWorktreeKeepsWhatIsReadOnly(t *testing.T) {
+	for name, place := range map[string]func(t *testing.T, repo string) string{
+		"beside it": func(t *testing.T, repo string) string { return filepath.Join(folder(t), "linked") },
+		"inside it": func(t *testing.T, repo string) string { return filepath.Join(repo, ".claude", "worktrees", "linked") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := gitRepo(t)
+			committed(t, repo, "")
+			linked := place(t, repo)
+			git(t, repo, "worktree", "add", "-q", "-b", "side", linked)
+			writePolicyFile(t, config.ProjectConfigPath(repo), readOnlyVendor)
+
+			s, _ := newProjects(t)
+			if _, err := s.projects.ResolveOrCreate(repo); err != nil {
+				t.Fatal(err)
+			}
+			meta, _, err := s.PlanSession(event.SessionMeta{ID: "ses_1"}, linked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if access, ok := project.Access(meta.Folders, filepath.Join(linked, "sub", "vendor", "lib")); !ok || access != event.AccessRO {
+				t.Fatalf("%+v", meta.Folders)
+			}
+			if access, ok := project.Access(meta.Folders, filepath.Join(linked, "sub", "other")); !ok || access != event.AccessRW {
+				t.Fatalf("%+v", meta.Folders)
+			}
+		})
 	}
 }

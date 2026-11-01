@@ -156,3 +156,18 @@ func TestDirectoryAtProjectConfigIsNoFile(t *testing.T) {
 		t.Errorf("read_only: %v, %v", got, err)
 	}
 }
+
+// A link to nothing is rules that can't be read, and a checkout can hold one that
+// another checkout resolves.
+func TestProjectListsThroughALinkToNothing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "gone"), ProjectConfigPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadProjectPolicy(dir); err == nil {
+		t.Error("policy: no error")
+	}
+	if _, err := LoadProjectReadOnly(dir); err == nil {
+		t.Error("read_only: no error")
+	}
+}

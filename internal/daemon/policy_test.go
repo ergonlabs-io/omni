@@ -199,3 +199,24 @@ func TestAPolicyFileReachesARun(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A fork of a session in a worktree of its own stands where that session stands.
+func TestAForkKeepsTheRulesAboveIt(t *testing.T) {
+	top, own := t.TempDir(), t.TempDir()
+	writePolicyFile(t, config.ProjectConfigPath(top), "policy = [\"tool bash * deny\"]\n")
+	metas := map[event.SessionID]event.SessionMeta{
+		"ses_top":   {ID: "ses_top", Folders: []event.Folder{{Path: top, Access: event.AccessRW}}},
+		"ses_child": {ID: "ses_child", Parent: &event.ParentRef{Session: "ses_top"}, Folders: []event.Folder{{Path: own, Access: event.AccessRW}}},
+	}
+	f := PolicyFiles{Session: func(_ context.Context, id event.SessionID) (event.SessionMeta, error) { return metas[id], nil }}
+	engine, err := f.For(context.Background(), api.NativeSession{
+		Meta: event.SessionMeta{ForkOf: "ses_child", Folders: []event.Folder{{Path: own, Access: event.AccessRW}}},
+		Log:  logOf(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decideBash(t, engine); got != policy.Deny {
+		t.Fatalf("got %s", got)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
@@ -289,10 +290,14 @@ func runConfig(inv *Invocation) int {
 			errorf("%v", err)
 			return exitUsage
 		}
+		var homes []string
 		if home, herr := config.Home(); herr == nil {
 			warnPermissions(home)
+			homes = append(homes, home)
 		}
 		issues := append(eff.Check(), eff.ModelNotes()...)
+		badPolicy := policyIssues(homes)
+		issues = append(issues, badPolicy...)
 		if len(issues) == 0 {
 			fmt.Fprintln(os.Stdout, "config ok")
 			return exitOK
@@ -300,7 +305,7 @@ func runConfig(inv *Invocation) int {
 		for _, is := range issues {
 			fmt.Fprintf(os.Stderr, "omni: %s: %s (%s)\n", is.Path, is.Message, is.Source)
 		}
-		if eff.HasErrors() {
+		if eff.HasErrors() || len(badPolicy) > 0 {
 			return exitConfig
 		}
 		return exitOK
@@ -309,4 +314,35 @@ func runConfig(inv *Invocation) int {
 		errorf("unknown config subcommand %q (want: show, check, path)", args[0])
 		return exitUsage
 	}
+}
+
+// policyIssues reads the policy a session started here would run under, the way
+// the daemon does, so a bad rule shows up now and not as a run that won't start. This
+// is here because config can't import policy.
+func policyIssues(homes []string) []config.Issue {
+	var out []config.Issue
+	bad := func(source string, err error) {
+		if err != nil {
+			out = append(out, config.Issue{Path: "policy", Message: err.Error(), Source: source, Level: config.LevelError})
+		}
+	}
+	files := []string{config.OrgPolicyPath}
+	for _, home := range homes {
+		files = append(files, config.UserPolicyPath(home))
+	}
+	for _, path := range files {
+		_, err := policy.Load(path)
+		bad(path, err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return out
+	}
+	path := config.ProjectConfigPath(cwd)
+	rules, err := config.LoadProjectPolicy(cwd)
+	if err == nil {
+		_, err = policy.ParseList(path+" policy", rules)
+	}
+	bad(path, err)
+	return out
 }

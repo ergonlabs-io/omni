@@ -97,7 +97,9 @@ func hostile(t *testing.T, method, answer string, modern, split bool) *httptest.
 			result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":%s,"serverInfo":{"name":"h","version":"1"}}`, version, capabilities)
 		case req.Method == "tools/list":
 			result = `{"resultType":"complete","ttlMs":0,"cacheScope":"private","tools":[{"name":"t","inputSchema":{"type":"object"}}]}`
-		case req.Method == "prompts/list", req.Method == "resources/list", req.Method == "resources/templates/list":
+		case req.Method == "prompts/list":
+			result = `{"resultType":"complete","ttlMs":0,"cacheScope":"private","prompts":[{"name":"p"}]}`
+		case req.Method == "resources/list", req.Method == "resources/templates/list":
 			result = `{"resultType":"complete","ttlMs":0,"cacheScope":"private"}`
 		case req.Method == "tasks/get":
 			result = `{"resultType":"complete","taskId":"t","status":"failed"}`

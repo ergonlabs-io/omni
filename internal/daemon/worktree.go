@@ -28,7 +28,8 @@ const worktreesDir = ".omni/worktrees"
 // repository's git directory, and none of the folder it came from, so its isolation
 // is the sandbox's and not a matter of where it chooses to write. Its rights are a
 // subset of its parent's, which is checked, because what git says about a repository
-// comes from files the session can change.
+// comes from files the session can change. That holds path by path: what the parent
+// can't write in its checkout, the child can't write in its own.
 func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.SessionID) (api.Worktree, error) {
 	workspace, err := loop.Workspace(s.Meta)
 	if err != nil {
@@ -43,6 +44,10 @@ func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.
 		return api.Worktree{}, err
 	}
 	defer sb.Close()
+	held, err := heldFolders(ctx, s)
+	if err != nil {
+		return api.Worktree{}, err
+	}
 	run := func(argv ...string) (string, error) { return confined(ctx, sb, workspace, argv...) }
 
 	top, err := run("git", "rev-parse", "--show-toplevel")
@@ -78,18 +83,52 @@ func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.
 		return api.Worktree{}, err
 	}
 
-	folders := []event.Folder{{Path: target, Access: event.AccessRW}}
+	folders := []event.Folder{{Path: target, Access: sameAs(held, top)}}
 	if rel != "." {
-		folders = []event.Folder{{Path: filepath.Join(target, rel), Access: event.AccessRW}, folders[0]}
+		folders = []event.Folder{{Path: filepath.Join(target, rel), Access: sameAs(held, workspace)}, folders[0]}
 	}
 	folders = append(folders, event.Folder{Path: common, Access: event.AccessRW})
-	for _, f := range s.Meta.Folders {
-		if path, err := project.Canonical(f.Path); err == nil && f.Access == event.AccessRW && overlaps(path, top) {
+	for _, f := range held {
+		if f.Access == event.AccessRW && overlaps(f.Path, top) {
 			continue
 		}
 		folders = append(folders, f)
 	}
+	if folders, err = project.KeepReadOnly(folders, held, top, target); err != nil {
+		return api.Worktree{}, err
+	}
+	// The checkout has its own file too, which holds what was committed.
+	if folders, _, err = project.Narrow(folders); err != nil {
+		return api.Worktree{}, err
+	}
 	return api.Worktree{Folders: folders, Path: target, Branch: branch}, nil
+}
+
+// heldFolders is what a session has now, in canonical paths: its grants, and what
+// the repos say today, which is what a session starting now would go by.
+func heldFolders(ctx context.Context, s api.NativeSession) ([]event.Folder, error) {
+	entries, err := s.Log.Read(ctx, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	held, _, err := project.Narrow(project.WithGrants(s.Meta.Folders, entries))
+	if err != nil {
+		return nil, err
+	}
+	for i := range held {
+		if held[i].Path, err = project.Canonical(held[i].Path); err != nil {
+			return nil, err
+		}
+	}
+	return held, nil
+}
+
+// sameAs gives a place in a child's checkout the access its parent has at that place.
+func sameAs(held []event.Folder, path string) event.FolderAccess {
+	if access, ok := project.Access(held, path); ok && access == event.AccessRW {
+		return event.AccessRW
+	}
+	return event.AccessRO
 }
 
 // overlaps reports whether either path holds the other.

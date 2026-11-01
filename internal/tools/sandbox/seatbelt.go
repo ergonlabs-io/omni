@@ -157,6 +157,7 @@ func renderSeatbelt(p *plan) (string, []string) {
 	// A rename moves a tree out from under the rules on its paths, and this also
 	// stops a directory being removed: Seatbelt has one operation for the two.
 	b.oneRule("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "(literal %s)")
+	b.oneRule("UNMADE", "(deny file-write*", ")", p.unmade, "(literal %s)")
 	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, inReach(p.hidden, roots))
 	// After the floor, because these are holes in it, and reading is all they give
 	// back: the writes and the running that HIDE refuses stay refused.

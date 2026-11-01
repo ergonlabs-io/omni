@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"time"
 
@@ -280,6 +281,12 @@ func (m *Servers) install(s *server, conn *connection, fresh catalog) {
 		i := slices.IndexFunc(fresh.tools, func(t toolDef) bool { return t.Name == old.Name })
 		if i < 0 || fresh.tools[i].hash != old.hash {
 			delete(m.allowed, s.Name+"/"+old.Name)
+		}
+	}
+	for _, old := range conn.catalog.prompts {
+		i := slices.IndexFunc(fresh.prompts, func(p promptDef) bool { return p.Name == old.Name })
+		if i < 0 || !reflect.DeepEqual(fresh.prompts[i], old) {
+			delete(m.allowed, s.Name+keyPrompts+old.Name)
 		}
 	}
 	conn.catalog = fresh
