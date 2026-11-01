@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -112,11 +113,19 @@ func requestsAhead(entries []event.Entry, turn event.TurnID) int64 {
 	return max(1, responses/max(1, turns), here)
 }
 
-// compact replaces the log up to now with a summary, if that is worth doing or, with
-// overflow set, because the model has refused what the session has. It reports
+// compactWhy is what brought on a compaction, which is what decides if it goes ahead.
+type compactWhy int
+
+const (
+	compactIfDue     compactWhy = iota // only if it is worth what it costs
+	compactOverflow                    // the model has refused what the session has
+	compactRequested                   // someone asked: see answerRequest
+)
+
+// compact replaces the log up to now with a summary, if why calls for it. It reports
 // whether it did. Failing is never the end of a turn: the session goes on as it was
 // and the provider says if it can't.
-func (s *Session) compact(ctx context.Context, turn event.TurnID, overflow bool) bool {
+func (s *Session) compact(ctx context.Context, turn event.TurnID, why compactWhy) bool {
 	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
 	if err != nil {
 		_ = s.fail(fmt.Errorf("loop: read the log: %w", err))
@@ -124,7 +133,11 @@ func (s *Session) compact(ctx context.Context, turn event.TurnID, overflow bool)
 	}
 	tries, stopped := compactionStreak(entries, turn)
 	through := lastWork(entries)
-	if stopped || through == 0 {
+	requested := why == compactRequested
+	if through == 0 && requested {
+		_, _ = s.notify(turn, "info", NoticeCompactionSkipped, "nothing to compact")
+	}
+	if (stopped && !requested) || through == 0 {
 		return false
 	}
 	used := contextUsed(entries)
@@ -134,10 +147,11 @@ func (s *Session) compact(ctx context.Context, turn event.TurnID, overflow bool)
 		PrefixEpoch:  epochOf(entries) + 1,
 		Model:        s.model,
 		TokensBefore: used,
+		Requested:    requested,
 		Summary:      strings.Repeat("x", expectedSummary*bytesPerToken),
 	}
 	warm := s.warm(entries)
-	if !overflow {
+	if why == compactIfDue {
 		after, err := sizeAfter(entries, c)
 		if err != nil {
 			return false // the step will say what is wrong with this log
@@ -146,37 +160,132 @@ func (s *Session) compact(ctx context.Context, turn event.TurnID, overflow bool)
 			return false
 		}
 	}
-	if tries >= stallRun {
+	// The breaker is for a loop nobody asked for. A request still counts as a try, as
+	// it leaves a compaction or a notice like any other.
+	if tries >= stallRun && !requested {
 		text := fmt.Sprintf("stopped compacting for this turn: %d tries in a row gained nothing", tries)
 		_, _ = s.notify(turn, "error", NoticeCompactionStopped, text)
 		return false
 	}
 
-	var why error
+	var failed error
 	for _, cut := range cuts(entries, through) {
 		c.Summarises.To = cut
 		c.Keep = keepers(entries, cut)
 		var summary string
-		summary, why = s.summaryOf(ctx, turn, entries, cut, !warm)
+		summary, failed = s.summaryOf(ctx, turn, entries, cut, !warm)
 		if ctx.Err() != nil || s.failure() != nil {
 			return false
 		}
 		var failure *provider.Error
-		if errors.As(why, &failure) && failure.Kind == provider.KindContextOverflow {
+		if errors.As(failed, &failure) && failure.Kind == provider.KindContextOverflow {
 			continue // a shorter stretch is a request that has fitted before
 		}
-		if why == nil {
+		if failed == nil {
 			c.Summary = summary
-			if why = s.install(turn, entries, c); why == nil {
+			if failed = s.install(turn, entries, c); failed == nil {
 				return true
 			}
 		}
 		break
 	}
 	if s.failure() == nil {
-		_, _ = s.notify(turn, "warn", NoticeCompactionFailed, fmt.Sprintf("could not compact: %v", why))
+		_, _ = s.notify(turn, "warn", NoticeCompactionFailed, fmt.Sprintf("could not compact: %v", failed))
 	}
 	return false
+}
+
+// CompactionAnswer is what became of a request to compact. With Failed and Compaction
+// both empty there was nothing to do.
+type CompactionAnswer struct {
+	Compaction *event.Compaction
+	Failed     string
+}
+
+// AnswerToCompaction reports whether an entry settles the requests before it. Any
+// outcome does, whichever path reached it: a compaction the session had to do anyway
+// has done what was asked, and one that has just failed isn't tried again straight
+// away. So two requests at once, or one landing during a compaction, get one answer.
+func AnswerToCompaction(e event.Entry) (CompactionAnswer, bool) {
+	switch b := e.Item.Body.(type) {
+	case event.Compaction:
+		return CompactionAnswer{Compaction: &b}, true
+	case event.Notice:
+		switch b.Code {
+		case NoticeCompactionSkipped:
+			return CompactionAnswer{}, true
+		case NoticeCompactionFailed:
+			return CompactionAnswer{Failed: b.Text}, true
+		case NoticeCancelled:
+			return CompactionAnswer{Failed: "the session ended before it could compact"}, true
+		}
+	}
+	return CompactionAnswer{}, false
+}
+
+// CompactionWanted reports whether the log holds a request nothing has answered. A
+// fork doesn't inherit one: it was asked of the session it came from.
+func CompactionWanted(entries []event.Entry) bool {
+	for _, e := range slices.Backward(entries) {
+		if _, answered := AnswerToCompaction(e); answered {
+			return false
+		}
+		if n, ok := e.Item.Body.(event.Notice); ok {
+			switch n.Code {
+			case NoticeCompactionRequested:
+				return true
+			case NoticeForked:
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// answerRequest compacts if someone has asked, and reports whether they had. It is
+// called where nothing is in flight, so a request waits for a step to end and stops
+// nothing. It takes the place of the check that would have run here.
+func (s *Session) answerRequest(ctx context.Context, turn event.TurnID) bool {
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		_ = s.fail(fmt.Errorf("loop: read the log: %w", err))
+		return false
+	}
+	if !CompactionWanted(entries) {
+		return false
+	}
+	// A person is waiting on this, whatever the turn around it is for.
+	defer func(p capacity.Priority) { s.priority = p }(s.priority)
+	s.priority = capacity.Active
+	if s.cfg.Nest != nil {
+		if err := s.cfg.Nest.Admit(ctx); err != nil && ctx.Err() == nil {
+			_, _ = s.notify(turn, "warn", NoticeCompactionFailed, fmt.Sprintf("could not compact: %v", err))
+			return true
+		}
+	}
+	s.compact(ctx, turn, compactRequested)
+	// A daemon going down leaves the request for the next one to answer.
+	if ctx.Err() != nil && s.failure() == nil && !s.stopping() {
+		_, _ = s.notify(turn, "warn", NoticeCompactionFailed, "could not compact: interrupted")
+	}
+	return true
+}
+
+// compactIdle answers a request between turns. It starts no turn and sends no user
+// message, but it can be interrupted like one. seq is the end of the log as read.
+func (s *Session) compactIdle(ctx context.Context, seq uint64) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mu.Lock()
+	s.turn = &activeTurn{seq: seq, cancel: cancel}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.turn = nil
+		s.mu.Unlock()
+	}()
+	s.answerRequest(ctx, "")
+	return s.failure()
 }
 
 func (s *Session) pressure(entries []event.Entry, turn event.TurnID, used, after int64, warm bool) pressure {
@@ -347,6 +456,12 @@ scan:
 		}
 	}
 	req, err := project.Project(entries, project.Policy{})
+	if errors.Is(err, project.ErrInvalid) {
+		// Between turns a log ends in an answer, and no request does.
+		next := event.Item{ID: "input:next", Version: event.Version, Body: event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: "next"}}, Source: event.SourceHuman}}
+		last := event.Entry{Seq: lastSeq(entries) + 1, Item: next}
+		req, err = project.Project(append(slices.Clip(entries), last), project.Policy{})
+	}
 	if err != nil {
 		return reported
 	}

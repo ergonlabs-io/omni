@@ -426,6 +426,7 @@ func (s *Server) drive(l *live) {
 		// A daemon going down ends every run, and that says nothing about any of
 		// them. They are for the next daemon to settle.
 		if s.runs.Err() == nil {
+			s.unanswered(run, err)
 			s.runEnded(run, meta, err)
 		}
 	}()
@@ -519,6 +520,40 @@ func (s *Server) hasWork(l *live) bool {
 	}
 	entries, err := w.Read(s.runs, 0, 0)
 	return err == nil && loop.HasWork(entries)
+}
+
+// runningNow reports whether a run has the session, or is about to have it back. A
+// session being settled has none yet.
+func (s *Server) runningNow(id event.SessionID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, settling := s.settling[id]
+	return s.running[id] && !settling
+}
+
+// unanswered fails a request to compact that a run has ended without answering.
+// Whoever asked is waiting on the log, and no run is coming to tell them.
+func (s *Server) unanswered(l *live, why error) {
+	_, w := s.nativeWriter(s.runs, l)
+	if w == nil {
+		return
+	}
+	entries, err := w.Read(s.runs, 0, 0)
+	if err != nil || !loop.CompactionWanted(entries) {
+		return
+	}
+	text := "could not compact: the session stopped first"
+	if why != nil {
+		text = "could not compact: " + why.Error()
+	}
+	id, err := randomItemID()
+	if err == nil {
+		item := event.Item{ID: id, Body: event.Notice{Level: "warn", Code: loop.NoticeCompactionFailed, Text: text}}
+		_, err = w.once(s.runs, item, guardNone)
+	}
+	if err != nil {
+		s.logf("session %s: answer a request to compact: %v", l.id, err)
+	}
 }
 
 // canCarryOn is hasWork, and a stopped turn too. Someone has asked, so a run can take

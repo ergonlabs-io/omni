@@ -790,6 +790,52 @@
       ],
       "type": "object"
     },
+    "CompactParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "CompactResult": {
+      "properties": {
+        "compacted": {
+          "type": "boolean"
+        },
+        "tokensAfter": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokensBefore": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "compacted"
+      ],
+      "type": "object"
+    },
     "Compaction": {
       "properties": {
         "keep": {
@@ -820,6 +866,16 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"
@@ -5138,6 +5194,15 @@
         "$ref": "#/$defs/CancelResult"
       },
       "x-grant": "session.manage"
+    },
+    "session.compact": {
+      "params": {
+        "$ref": "#/$defs/CompactParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CompactResult"
+      },
+      "x-grant": "session.prompt"
     },
     "session.create": {
       "params": {

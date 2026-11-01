@@ -28,6 +28,7 @@ const sessionsHelp = `omni sessions — list the daemon's sessions
 USAGE
     omni sessions [--json]
     omni sessions rename <session> <name>
+    omni sessions compact <session>
     omni sessions delete <session> --yes
 
 FLAGS
@@ -39,6 +40,12 @@ recording from before the session log isn't a session and doesn't show.
 
 A session's name is unique on this device. After a rename the old name and the
 old address still reach it, and neither can go to another session.
+
+compact asks a native session to replace what it has so far with a summary, for
+example before a new piece of work. A session in the middle of something does it
+at its next step, and this waits for that. It costs a model call, unless there is
+nothing to compact. ctrl-C leaves, and the session still does it. A wrapped agent
+compacts for itself, so compact refuses those.
 
 delete stops a native session, then removes its log and those of the sessions
 below it, for good. It refuses while a wrapped agent is running one or a client
@@ -99,6 +106,8 @@ func runSessions(inv *Invocation) int {
 		switch inv.SubcommandArgs[0] {
 		case "rename":
 			return runRename(inv.SubcommandArgs[1:])
+		case "compact":
+			return runCompact(inv.SubcommandArgs[1:])
 		case "delete":
 			return runDelete(inv.SubcommandArgs[1:])
 		}
@@ -221,6 +230,35 @@ func runRename(args []string) int {
 		return report(err)
 	}
 	fmt.Fprintln(os.Stdout, cell(got.Session.Address))
+	return exitOK
+}
+
+func runCompact(args []string) int {
+	if len(args) != 1 {
+		errorf("compact takes one session\n")
+		fmt.Fprint(os.Stderr, sessionsHelp)
+		return exitUsage
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	id, err := resolveSession(ctx, d, args[0])
+	if err != nil {
+		return report(err)
+	}
+	var got api.CompactResult
+	if err := d.call(ctx, "session.compact", api.CompactParams{SessionID: id, ClientMsgID: rand.Text()}, &got); err != nil {
+		return report(err)
+	}
+	if !got.Compacted {
+		fmt.Fprintln(os.Stdout, "nothing to compact")
+		return exitOK
+	}
+	fmt.Fprintf(os.Stdout, "compacted from %d to about %d tokens\n", got.TokensBefore, got.TokensAfter)
 	return exitOK
 }
 

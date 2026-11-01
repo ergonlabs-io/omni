@@ -81,7 +81,7 @@ func allBodies() []Body {
 			Schemas: []SchemaUsage{{Source: "mcp:docs", Tools: 3, CatalogBytes: 900, NameBytes: 30, LoadedBytes: 200}},
 			Cost:    &Cost{Amount: 0.04, Currency: "USD", Basis: "list"},
 		},
-		Compaction{Summarises: SeqRange{From: 1, To: 9}, Summary: "short", PrefixEpoch: 1, Keep: []uint64{3}, Model: "m", TokensBefore: 90, TokensAfter: 9},
+		Compaction{Summarises: SeqRange{From: 1, To: 9}, Summary: "short", PrefixEpoch: 1, Keep: []uint64{3}, Model: "m", TokensBefore: 90, TokensAfter: 9, Requested: true},
 		Taint{Reason: "peer", Source: "itm_1"},
 		Notice{Level: "warn", Code: "drift", Text: "drift detected"},
 	}

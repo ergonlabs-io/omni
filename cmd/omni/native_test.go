@@ -107,6 +107,41 @@ func TestChatNewRunsANativeSession(t *testing.T) {
 	}
 }
 
+func TestSessionsCompact(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	_, conf := fakeModel(t, modelSays(strings.Repeat("a long answer ", 2000)), modelSays(strings.Repeat("a summary of it. ", 40)))
+	writeConf(t, home, conf)
+	startServe(t, home)
+	rows, stderr, code := chatThrough(t, workDir(t), home, "hello\n", "--new")
+	if code != exitOK {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	var id string
+	for field := range strings.FieldsSeq(stderr) {
+		if strings.HasPrefix(field, "ses_") {
+			id = strings.TrimRight(field, ".,:")
+			break
+		}
+	}
+	if id == "" {
+		t.Fatalf("no session in %q", stderr)
+	}
+
+	env := []string{config.HomeEnvVar + "=" + home}
+	stdout, stderr, err := omni(t, env, "sessions", "compact", id)
+	if err != nil || !strings.HasPrefix(stdout, "compacted from ") {
+		t.Fatalf("%v: stdout %q, stderr %q", err, stdout, stderr)
+	}
+	stdout, stderr, err = omni(t, env, "sessions", "compact", id)
+	if err != nil || strings.TrimSpace(stdout) != "nothing to compact" {
+		t.Fatalf("%v: stdout %q, stderr %q", err, stdout, stderr)
+	}
+	if _, stderr, err := omni(t, env, "sessions", "compact"); exitCode(t, err) != exitUsage || !strings.Contains(stderr, "compact takes one session") {
+		t.Errorf("no session: %v, %q", err, stderr)
+	}
+}
+
 func TestChatNewTakesAModel(t *testing.T) {
 	noKeys(t)
 	home := serveHome(t)

@@ -24,6 +24,8 @@ CancelParams?: CancelParams
 CancelResult?: CancelResult
 ChildSession?: ChildSession
 ClientInfo?: ClientInfo
+CompactParams?: CompactParams
+CompactResult?: CompactResult
 Compaction?: Compaction
 ContextPrefix?: ContextPrefix
 ContextUsage?: ContextUsage
@@ -308,10 +310,20 @@ id?: (string | null)
 name: string
 version?: (string | null)
 }
+export interface CompactParams {
+clientMsgId: string
+sessionId: string
+}
+export interface CompactResult {
+compacted: boolean
+tokensAfter?: (number | null)
+tokensBefore?: (number | null)
+}
 export interface Compaction {
 keep?: (number[] | null)
 model?: (string | null)
 prefixEpoch?: (number | null)
+requested?: (boolean | null)
 summarises: SeqRange
 summary: string
 tokensAfter?: (number | null)
@@ -961,6 +973,7 @@ export interface Methods {
   'project.resolve': { params: ResolveParams; result: ResolveResult }
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
   'session.cancel': { params: CancelParams; result: CancelResult }
+  'session.compact': { params: CompactParams; result: CompactResult }
   'session.create': { params: CreateSessionParams; result: SessionResult }
   'session.delete': { params: SessionRef; result: Empty }
   'session.fork': { params: ForkParams; result: ForkResult }

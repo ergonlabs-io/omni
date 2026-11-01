@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -45,6 +47,9 @@ type call struct {
 	c      *conn
 	method string
 	after  []func() // run once the reply is on its way
+	// later, if set, is the answer, for a call that has to wait for one. The call's
+	// own result is dropped, and the connection goes on to its next request.
+	later func() (any, error)
 }
 
 // key is the dedup key of a clientMsgId from this client, for this method. Every ID
@@ -149,6 +154,7 @@ var methodTable = func() map[string]method {
 		def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe),
 		def("session.submit", grantPrompt, (*call).sessionSubmit),
 		def("session.interrupt", grantPrompt, (*call).sessionInterrupt),
+		def("session.compact", grantPrompt, (*call).sessionCompact),
 		def("session.cancel", grantManage, (*call).sessionCancel),
 		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
 		def("session.killWriter", grantManage, (*call).sessionKillWriter),
@@ -790,6 +796,124 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 	item.TurnID = p.TurnID
 	_, err = l.w.once(c.ctx, item, guardNone)
 	return Empty{}, err
+}
+
+// sessionCompact puts the request in the log and waits for the session's runner to
+// answer it there, which on a busy session is at its next step. The grant is prompt
+// and not observe because this spends, and changes what the model is sent next. A
+// run goes on to whatever else a log has waiting, so one isn't started just for this
+// on a session where that would start a turn nobody asked for. The session is held
+// until the answer, and it can take a while, so the connection isn't: see call.later.
+func (c *call) sessionCompact(p CompactParams) (CompactResult, error) {
+	key, err := c.key(p.ClientMsgID)
+	if err != nil {
+		return CompactResult{}, err
+	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
+		return CompactResult{}, err
+	}
+	if meta.Kind != nativeKind {
+		return CompactResult{}, fail(rpcServerError, CodeNotNative, "Claude Code and Codex compact for themselves: omni can't do it for a wrapped session")
+	}
+	if c.s.cfg.Native == nil {
+		return CompactResult{}, fail(rpcServerError, CodeCompactionFailed, "this daemon doesn't run native sessions")
+	}
+	l, err := c.s.hub.use(c.ctx, p.SessionID)
+	if err != nil {
+		return CompactResult{}, err
+	}
+	if err := c.c.roomToWait(); err != nil {
+		c.s.hub.done(l)
+		return CompactResult{}, err
+	}
+	release := func() {
+		c.c.doneWaiting()
+		c.s.hub.done(l)
+	}
+	w, seq, answered, err := c.askToCompact(l, itemIDFor(key))
+	if err != nil {
+		release()
+		return CompactResult{}, err
+	}
+	if !answered {
+		c.s.drive(l)
+	}
+	c.later = func() (any, error) {
+		defer release()
+		return compactionResult(c.ctx, w, seq)
+	}
+	return CompactResult{}, nil
+}
+
+// askToCompact logs a request, or finds the one a retry is for, and says whether it
+// has been answered already. Only a new request can be refused.
+func (c *call) askToCompact(l *live, id event.ItemID) (*writer, uint64, bool, error) {
+	w, err := localWriter(c.ctx, l.w)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if !w.has(id) && !c.s.runningNow(l.id) {
+		entries, err := w.Read(c.ctx, 0, 0)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if loop.WouldTurn(entries) {
+			return nil, 0, false, fail(rpcServerError, CodeSessionBusy, "the session has work waiting: session.resume carries it on, and it can compact after that")
+		}
+	}
+	seq, err := w.once(c.ctx, noticeItem(id, noticeCompact, "compaction requested"), guardOpen)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	since, err := w.Read(c.ctx, seq+1, 0)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	answered := slices.ContainsFunc(since, func(e event.Entry) bool {
+		_, ok := loop.AnswerToCompaction(e)
+		return ok
+	})
+	return w, seq, answered, nil
+}
+
+// compactionResult follows the log past a request until something answers it. Every
+// way a run can end leaves an answer, so this ends with that or with the client.
+func compactionResult(ctx context.Context, w *writer, seq uint64) (CompactResult, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	from := seq + 1
+	for {
+		sub, err := w.Subscribe(ctx, from)
+		if err != nil {
+			return CompactResult{}, err
+		}
+		for e := range sub.Entries() {
+			from = e.Seq + 1
+			if answer, ok := loop.AnswerToCompaction(e); ok {
+				return resultOf(answer)
+			}
+		}
+		// A reader that falls behind starts again from where it was.
+		err = sub.Err()
+		if errors.Is(err, sessionlog.ErrGap) {
+			continue
+		}
+		if err == nil {
+			err = cmp.Or(ctx.Err(), errors.New("the session's log closed"))
+		}
+		return CompactResult{}, err
+	}
+}
+
+func resultOf(answer loop.CompactionAnswer) (CompactResult, error) {
+	if answer.Failed != "" {
+		return CompactResult{}, fail(rpcServerError, CodeCompactionFailed, "%s", answer.Failed)
+	}
+	if c := answer.Compaction; c != nil {
+		return CompactResult{Compacted: true, TokensBefore: c.TokensBefore, TokensAfter: c.TokensAfter}, nil
+	}
+	return CompactResult{}, nil
 }
 
 // sessionCancel ends a session and everything below it: see Server.cancelTree.

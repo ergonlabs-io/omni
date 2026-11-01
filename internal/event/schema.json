@@ -304,6 +304,16 @@
             }
           ]
         },
+        "requested": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "summarises": {
           "$ref": "#/$defs/SeqRange"
         },

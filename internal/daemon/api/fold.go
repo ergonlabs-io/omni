@@ -18,6 +18,7 @@ const (
 	noticeCancelled = loop.NoticeCancelled
 	noticeResumed   = loop.NoticeResumed
 	noticeForked    = loop.NoticeForked
+	noticeCompact   = loop.NoticeCompactionRequested
 )
 
 // NoticeEntryTooBig is a notice going out in place of an entry too big for a frame.

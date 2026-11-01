@@ -128,6 +128,7 @@ const QUIET_NOTICES = new Set([
   'session_interrupt',
   'session_cancelled',
   'session_resumed',
+  'compaction_requested',
   'model_retry', // the live strip shows it
 ])
 

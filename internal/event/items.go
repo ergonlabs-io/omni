@@ -538,6 +538,7 @@ type Compaction struct {
 	Model        string   `json:"model,omitempty"`        // who wrote the summary
 	TokensBefore int64    `json:"tokensBefore,omitempty"` // the context it replaced
 	TokensAfter  int64    `json:"tokensAfter,omitempty"`  // an estimate, from bytes
+	Requested    bool     `json:"requested,omitempty"`    // someone asked for it, and the loop didn't decide to
 }
 
 // SeqRange is an inclusive span of log entries.

@@ -61,6 +61,11 @@ const (
 	CodeSignInFailed   = "sign_in_failed"
 	CodeSettingLocked  = "setting_locked"
 	CodeAgentNotReady  = "agent_not_ready"
+	// CodeNotNative is something only a native session can do, asked of a wrapped one.
+	CodeNotNative = "not_native"
+	// CodeCompactionFailed is a compaction that didn't happen. The session goes on as
+	// it was, and the message says why.
+	CodeCompactionFailed = "compaction_failed"
 	// CodeAttachmentRefused is a file the daemon won't take. data.reasonCode says why,
 	// and the message is written to be shown.
 	CodeAttachmentRefused = "attachment_refused"
@@ -519,6 +524,19 @@ type (
 		SessionID   event.SessionID `json:"sessionId"`
 		TurnID      event.TurnID    `json:"turnId,omitempty"`
 		ClientMsgID string          `json:"clientMsgId,omitempty"`
+	}
+	// CompactParams asks a native session to compact. See call.sessionCompact.
+	CompactParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+	}
+	// CompactResult says what was done. With compacted false there was nothing to
+	// compact, and nothing was spent. The tokens are of the context, and the second is
+	// an estimate. Failing to compact is an error.
+	CompactResult struct {
+		Compacted    bool  `json:"compacted"`
+		TokensBefore int64 `json:"tokensBefore,omitempty"`
+		TokensAfter  int64 `json:"tokensAfter,omitempty"`
 	}
 	// CancelParams ends a session and every session below it.
 	CancelParams struct {

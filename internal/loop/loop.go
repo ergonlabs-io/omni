@@ -65,9 +65,11 @@ const (
 	NoticeAskUnanswered   = "ask_unanswered"           // the parent's run ended, and left a question
 	NoticeChildLeft       = "child_not_cancelled"      // a stopped turn couldn't cancel a child waiting on it
 
-	NoticeCompactionFailed  = "compaction_failed"       // this try came to nothing, and the session goes on
-	NoticeCompactionStopped = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
-	NoticeNoOriginals       = "compaction_no_originals" // the model can't be given what was compacted
+	NoticeCompactionRequested = "compaction_requested"    // a command: compact at the next chance
+	NoticeCompactionSkipped   = "compaction_skipped"      // a request found nothing to compact
+	NoticeCompactionFailed    = "compaction_failed"       // this try came to nothing, and the session goes on
+	NoticeCompactionStopped   = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
+	NoticeNoOriginals         = "compaction_no_originals" // the model can't be given what was compacted
 )
 
 // Limits are a session's bounds. A zero field takes its default.
@@ -340,10 +342,16 @@ func Workspace(meta event.SessionMeta) (string, error) {
 	return "", fmt.Errorf("loop: session %s has no read-write folder", meta.ID)
 }
 
-// HasWork reports whether a log has something a session should run for: input
-// no model has seen, a message waiting to be delivered, a turn that died partway
-// through a task, or a call or task that nothing is left to finish.
+// HasWork reports whether a log has something a session should run for: what
+// WouldTurn says, or a request to compact.
 func HasWork(entries []event.Entry) bool {
+	return !ended(entries) && (WouldTurn(entries) || CompactionWanted(entries))
+}
+
+// WouldTurn reports whether a run would go on to spend on more than it was started
+// for: input no model has seen, a message waiting to be delivered, a turn that died
+// partway through a task, or a call or task that nothing is left to finish.
+func WouldTurn(entries []event.Entry) bool {
 	if ended(entries) {
 		return false
 	}
@@ -364,25 +372,32 @@ func NeedsRecovery(entries []event.Entry) bool {
 // Recovery is NeedsRecovery for a log too long to hold: it takes entries one at a
 // time and keeps only what is still open.
 type Recovery struct {
-	over, inTurn bool
-	calls        map[event.ToolCallID]bool
-	tasks        map[event.TaskID]bool
+	over, inTurn, compact bool
+	calls                 map[event.ToolCallID]bool
+	tasks                 map[event.TaskID]bool
 }
 
 // RecoveryReads reports whether Add does anything with a kind.
 func RecoveryReads(k event.Kind) bool {
-	return k == event.KindNotice || k == event.KindToolCall || k == event.KindTask
+	return k == event.KindNotice || k == event.KindToolCall || k == event.KindTask || k == event.KindCompaction
 }
 
 // Add takes the next entry of the log.
 func (r *Recovery) Add(e event.Entry) {
+	if _, answered := AnswerToCompaction(e); answered {
+		r.compact = false
+	}
 	switch b := e.Item.Body.(type) {
 	case event.Notice:
 		switch b.Code {
 		case NoticeCancelled:
 			r.over = true
-		case NoticeResumed, NoticeForked:
+		case NoticeForked:
+			r.over, r.compact = false, false
+		case NoticeResumed:
 			r.over = false
+		case NoticeCompactionRequested:
+			r.compact = true
 		case NoticeTurnStarted:
 			r.inTurn = true
 		case NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnFailed:
@@ -411,7 +426,7 @@ func (r *Recovery) Add(e event.Entry) {
 
 // Needed reports whether the log so far stops in the middle of something.
 func (r *Recovery) Needed() bool {
-	return !r.over && (r.inTurn || len(r.calls) > 0 || len(r.tasks) > 0)
+	return !r.over && (r.inTurn || r.compact || len(r.calls) > 0 || len(r.tasks) > 0)
 }
 
 // Settle does the part of a run that costs nothing and needs nobody: it stops what
@@ -431,7 +446,14 @@ func (s *Session) Settle(ctx context.Context) error {
 	if ended(entries) {
 		return nil
 	}
-	return s.recover(entries, abandoned(entries))
+	if err := s.recover(entries, abandoned(entries)); err != nil {
+		return err
+	}
+	// Whoever asked has gone with the daemon they asked, and nobody is here to spend for.
+	if CompactionWanted(entries) {
+		_, err = s.notify("", "warn", NoticeCompactionFailed, "could not compact: the daemon stopped first")
+	}
+	return err
 }
 
 // Run drives the session until it is cancelled, ctx ends or it has been idle for
@@ -493,6 +515,12 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 		// Nothing is running here, or the one in resume is yet to, and that is the only
 		// time a message goes in. A resumed turn ends first, as any other would.
 		if resume == nil {
+			if CompactionWanted(entries) {
+				if err := s.compactIdle(ctx, lastSeq(entries)); err != nil {
+					return err
+				}
+				continue
+			}
 			delivered, err := s.deliver(entries)
 			if err != nil {
 				return err
@@ -602,6 +630,8 @@ func (s *Session) observe(e event.Entry) {
 		switch b.Code {
 		case NoticeAskUnanswered:
 			s.announce()
+		case NoticeCompactionRequested:
+			s.nudge()
 		case NoticeInterrupt:
 			s.interrupt(e)
 		case NoticeCancelled:

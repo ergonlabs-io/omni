@@ -43,9 +43,11 @@ const (
 var errFrameTooBig = errors.New("api: frame too big to send")
 
 // conn is one client. Requests are handled one at a time, in order, so a client
-// sees its replies in the order it asked. Entries from its subscriptions go out
-// alongside them, through one writer, because a WebSocket takes one frame at a
-// time.
+// sees its replies in the order it asked. The exception is a call that has to wait
+// for a session (see call.later), whose reply comes when it comes, so that the
+// connection can still be used to stop that session. Entries from its subscriptions
+// go out alongside them, through one writer, because a WebSocket takes one frame at
+// a time.
 type conn struct {
 	s      *Server
 	ws     *websocket.Conn
@@ -61,10 +63,13 @@ type conn struct {
 
 	helloDue *time.Timer // hangs up on a client that never says hello
 
+	later sync.WaitGroup // the calls answering late
+
 	mu      sync.Mutex
 	subs    map[string]*subscription
 	watches map[string]*watcher
 	nextSub int
+	waiting int // calls answering late, which count towards maxSubscriptions
 }
 
 func newConn(s *Server, ws *websocket.Conn, ctx context.Context, cancel context.CancelFunc) *conn {
@@ -98,6 +103,7 @@ func (c *conn) run() {
 
 	c.readLoop()
 	c.cancel()
+	c.later.Wait()
 	for _, sub := range c.takeSubs() {
 		sub.stop()
 	}
@@ -166,6 +172,15 @@ func (c *conn) handle(data []byte) {
 
 	call := &call{ctx: c.ctx, s: c.s, c: c, method: req.Method}
 	result, err := c.dispatch(call, req)
+	if err == nil && call.later != nil {
+		c.later.Go(func() {
+			result, err := call.later()
+			if req.ID != nil {
+				c.reply(req.ID, result, err)
+			}
+		})
+		return
+	}
 	if req.ID == nil {
 		return // a notification gets no answer, even a failed one
 	}
@@ -351,10 +366,28 @@ func (c *conn) takeSub(id string) *subscription {
 func (c *conn) roomToFollow() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.subs)+len(c.watches) >= maxSubscriptions {
+	if len(c.subs)+len(c.watches)+c.waiting >= maxSubscriptions {
 		return fail(rpcServerError, CodeTooManySubs, "this connection already has %d subscriptions; unsubscribe from one first", maxSubscriptions)
 	}
 	return nil
+}
+
+// roomToWait says whether this connection can take another call answering late, and
+// counts it if so, for doneWaiting to take off. Each holds a session and a reader.
+func (c *conn) roomToWait() error {
+	if err := c.roomToFollow(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting++
+	return nil
+}
+
+func (c *conn) doneWaiting() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting--
 }
 
 // errorOf turns anything a handler returns into a protocol error.

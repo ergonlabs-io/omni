@@ -180,7 +180,9 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 		}
 		// Before the slot, so that a failure here costs nothing: the step goes ahead
 		// as if nothing had been tried, and a turn only ends by reaching a model.
-		s.compact(ctx, turn, false)
+		if !s.answerRequest(ctx, turn) {
+			s.compact(ctx, turn, compactIfDue)
+		}
 		if ctx.Err() != nil {
 			return interrupted
 		}
@@ -217,7 +219,7 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	res, end, ok := s.call(ctx, turn, n, req)
 	if !ok {
 		// Send it again if that made room. This step's slot stays empty.
-		if end.overflow && s.compact(ctx, turn, true) {
+		if end.overflow && s.compact(ctx, turn, compactOverflow) {
 			return ending{}, true
 		}
 		if end.overflow && ctx.Err() != nil {
