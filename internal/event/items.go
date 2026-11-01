@@ -295,6 +295,9 @@ type PeerMessage struct {
 	Body      json.RawMessage `json:"body"`
 	Authority string          `json:"authority"`
 	Urgent    bool            `json:"urgent,omitempty"`
+	// SenderTainted is the daemon's to say, from the sender's log. The session it
+	// lands on is tainted before it is there to be read.
+	SenderTainted bool `json:"senderTainted,omitempty"`
 }
 
 // Task states. States are open, so a client must treat one it doesn't know as

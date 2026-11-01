@@ -180,7 +180,42 @@ func (n *nest) Admit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := n.s.inherit(ctx, meta); err != nil {
+		return err
+	}
 	return n.s.admit(ctx, meta, false)
+}
+
+// inherit taints a session if anything above it has become tainted since it started.
+// A child hears nothing of that by itself, so it looks, every time it is about to ask
+// a model for something to do. It goes by the logs, so a crash or a restart can't lose
+// the mark, and a parent that has ended passes it on all the same. Fails closed, as
+// admit does: nothing should run on a tree that can't be read.
+func (s *Server) inherit(ctx context.Context, meta event.SessionMeta) error {
+	if meta.Parent == nil {
+		return nil
+	}
+	l, err := s.hub.use(ctx, meta.ID)
+	if err != nil {
+		return err
+	}
+	defer s.hub.done(l)
+	if l.w.view().tainted {
+		return nil
+	}
+	seen := map[event.SessionID]bool{meta.ID: true}
+	for at := meta.Parent; at != nil && !seen[at.Session]; {
+		seen[at.Session] = true
+		sum, err := s.sums.latest(ctx, at.Session)
+		if err != nil {
+			return fmt.Errorf("api: read session %s's tree: %w", meta.ID, err)
+		}
+		if sum.fold.tainted {
+			return taintFrom(ctx, l, taintInheritedReason, taintInheritedSource)
+		}
+		at = sum.meta.Parent
+	}
+	return nil
 }
 
 // childID is the session a call starts. A call runs once, so this only matters to
@@ -408,8 +443,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	// Whatever tainted the parent can be what's asking for this child, so a fresh one
 	// doesn't get to start clean. A fork has the entry already, by copying it.
 	if parent.view().tainted && !w.view().tainted {
-		taint := event.Item{ID: "inherited-taint", Body: event.Taint{Reason: taintInheritedReason, Source: taintInheritedSource}}
-		if _, err := l.w.once(ctx, taint, guardNone); err != nil {
+		if err := taintFrom(ctx, l, taintInheritedReason, taintInheritedSource); err != nil {
 			return err
 		}
 	}
@@ -592,8 +626,14 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 	if _, err := w.once(s.runs, event.Item{ID: resultItem, Body: res}, guardNone); err != nil {
 		s.logf("session %s: write its result: %v", l.id, err)
 	}
-	if err := s.deliver(meta, res); err != nil {
+	tainted := w.view().tainted
+	if err := s.deliver(meta, res, tainted); err != nil {
 		s.logf("session %s: deliver its result to %s: %v", l.id, meta.Parent.Session, err)
+		if tainted {
+			// A parent can't be marked for this, so a call waiting on it can't have it.
+			res = event.Result{SessionID: res.SessionID, ToolCallID: res.ToolCallID, Status: event.ResultFailed,
+				Summary: "the child session finished, but its result could not be passed on safely"}
+		}
 	}
 	if unheard {
 		if err := s.postResult(l.id, res); err != nil {
@@ -607,7 +647,9 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 
 // deliver puts a result on the parent's log, as a typed item, whatever became of the
 // parent. One that has ended gets it all the same: its log is where its owner will look.
-func (s *Server) deliver(meta event.SessionMeta, res event.Result) error {
+// A tainted child's result taints the parent first, like anything else it sends, and
+// this is on the way to the spawn call as well as to the inbox.
+func (s *Server) deliver(meta event.SessionMeta, res event.Result, tainted bool) error {
 	l, err := s.hub.use(s.runs, meta.Parent.Session)
 	if err != nil {
 		return err
@@ -616,6 +658,11 @@ func (s *Server) deliver(meta event.SessionMeta, res event.Result) error {
 	w, err := localWriter(s.runs, l.w)
 	if err != nil {
 		return err
+	}
+	if tainted {
+		if err := taintFrom(s.runs, l, taintResultReason, string(meta.ID)); err != nil {
+			return err
+		}
 	}
 	item := event.Item{ID: event.ItemID("result:" + string(meta.ID)), Body: res}
 	if _, err := w.once(s.runs, item, guardNone); err != nil {

@@ -103,16 +103,14 @@ func (n *nest) Find(ctx context.Context, to string) (loop.Peer, error) {
 	return loop.Peer{ID: r.id, Name: r.peer}, nil
 }
 
-// Post implements loop.Mail. The daemon says who sent a message and what it may do,
-// so nothing the sender wrote has any say in either. A tainted sender taints the
-// recipient before the message is there to be read, or a session could launder what
-// it took in by passing it on. A session that has ended takes nothing: its sender
-// has to hear that, as nobody would ever read it.
+// Post implements loop.Mail. The daemon says who sent a message, what it may do and
+// whether the sender is tainted, so nothing the sender wrote has any say in those. A
+// session that has ended takes nothing: its sender has to hear that, as nobody would
+// ever read it.
 //
 // This is the one handler for messages between sessions, whatever front a sender is
-// using, and the one place taint crosses from one to another. Policy is the front's
-// to ask first, through Find, as only it has someone to ask: this answers to nothing
-// but who can be reached at all.
+// using. Policy is the front's to ask first, through Find, as only it has someone to
+// ask: this answers to nothing but who can be reached at all.
 func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Posted, error) {
 	s := n.s
 	if err := env.Validate(); err != nil {
@@ -159,25 +157,18 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if view.ended {
 		return loop.Posted{}, fmt.Errorf("session %s has ended", target)
 	}
-	if sender.tainted && !view.tainted {
-		t := event.Taint{Reason: "a message from a tainted session", Source: string(n.id)}
-		if err := l.w.SetTaint(ctx, t); err != nil {
-			return loop.Posted{}, err
-		}
-	}
 
 	body, err := json.Marshal(env)
 	if err != nil {
 		return loop.Posted{}, err
 	}
 	urgent := env.Metadata.Urgent && inbox.MayInterrupt(authority)
-	item := event.Item{
-		ID: itemIDFor("message\x00" + string(n.id) + "\x00" + env.MessageID),
-		Body: event.PeerMessage{
-			From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent,
-		},
+	// As late as it can be read, for a sender that took something in along the way.
+	message := event.PeerMessage{
+		From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent,
+		SenderTainted: from.w.view().tainted,
 	}
-	if _, err := l.w.once(ctx, item, guardOpen); err != nil {
+	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
 		return loop.Posted{}, err
 	}
 	posted := loop.Posted{To: target, Urgent: urgent}
@@ -196,6 +187,20 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	s.drive(l)
 	return posted, nil
+}
+
+// receive puts a message on its recipient's log. A tainted sender taints the
+// recipient first, so no log has the words without the mark, or a session could
+// launder what it took in by passing it on. Nothing else about the two sessions
+// matters here, so a message from anywhere comes in the same way.
+func receive(ctx context.Context, l *live, id event.ItemID, m event.PeerMessage) error {
+	if m.SenderTainted {
+		if err := taintFrom(ctx, l, taintMessageReason, m.From); err != nil {
+			return err
+		}
+	}
+	_, err := l.w.once(ctx, event.Item{ID: id, Body: m}, guardOpen)
+	return err
 }
 
 func (s *Server) isRunning(id event.SessionID) bool {

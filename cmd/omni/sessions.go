@@ -145,11 +145,15 @@ func runSessions(inv *Invocation) int {
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS")
+	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS\tTAINTED")
 	for _, s := range sessions {
 		created := time.UnixMilli(s.CreatedAtMs).Format("2006-01-02 15:04")
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
-			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address))
+		tainted := ""
+		if s.Tainted {
+			tainted = "yes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
+			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address), tainted)
 	}
 	w.Flush()
 	return exitOK

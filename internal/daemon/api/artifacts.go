@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
@@ -9,15 +10,28 @@ import (
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
-// What an attachment does to a session. Neither holds a path or a name: the message
-// beside it says what was attached, and this only says that it happened.
+// Why a session is tainted. None holds a path or a name: what came in is beside the
+// mark on the log, and this only says that it happened.
 const (
 	taintAttachedReason = "a person attached a file"
 	taintAttachedSource = "attachment"
 
 	taintInheritedReason = "the session that started this one is tainted"
 	taintInheritedSource = "parent"
+
+	taintMessageReason = "a message from a tainted session"
+	taintResultReason  = "the result of a tainted child session"
 )
+
+// taintFrom marks a session for what is about to come in. It says why and where from,
+// once each, so a log shows every way in for as long as it lasts, however many
+// messages take the same one. A crash after this leaves a mark for something that
+// never arrived, which is the safe way round.
+func taintFrom(ctx context.Context, l *live, reason, source string) error {
+	item := event.Item{ID: itemIDFor("taint\x00" + reason + "\x00" + source), Body: event.Taint{Reason: reason, Source: source}}
+	_, err := l.w.once(ctx, item, guardNone)
+	return err
+}
 
 // artifactRefused turns a store's refusal into the error a client can show.
 func artifactRefused(err error) error {

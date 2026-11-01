@@ -424,6 +424,7 @@ supported?: (number[] | null)
 }
 export interface FolderGrant {
 access: string
+names?: (string[] | null)
 path: string
 readOnly?: (string[] | null)
 }
@@ -661,6 +662,7 @@ export interface PeerMessage {
 authority: string
 body: unknown
 from: string
+senderTainted?: (boolean | null)
 type: string
 urgent?: (boolean | null)
 }

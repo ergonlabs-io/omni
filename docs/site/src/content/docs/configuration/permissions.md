@@ -48,7 +48,7 @@ else a server does has names of its own: `mcp:<server>/:resources`,
 
 | Condition | Holds when |
 |---|---|
-| `tainted` | the session has taken in untrusted content, which today means a message from a session that had |
+| `tainted` | the session has taken in untrusted content: an answer from an MCP server, a file you attached, or anything from a session that had. A session a tainted one started is tainted too. It never clears, and a fork keeps it. Reading a file with `read`, and what a command prints, don't count |
 | `escalate:network`, `escalate:full` | a command or an MCP server asks to leave its sandbox |
 | `server:user`, `server:project` | the MCP server comes from your own settings, or from a file in a repo |
 

@@ -21,6 +21,24 @@ func onePixel(t *testing.T) string {
 	return b.String()
 }
 
+// A file is a file, whatever is in it: reading one takes in nothing from outside that
+// reading its text wouldn't, and neither marks the session.
+func TestReadingAnImageLeavesTheSessionClean(t *testing.T) {
+	b := newBench(t, serve(anthropicStream(call("c1", "read", `{"path":"a.png"}`))), serve(anthropicStream(text("A black dot."))))
+	b.family, b.model, b.imageRoot = provider.FamilyAnthropic, "claude-test", t.TempDir()
+	b.file("a.png", onePixel(t))
+	b.say("what is this?")
+	b.complete(1)
+	if done := finalCall(t, b.entries(), "c1"); len(done.Images) != 1 {
+		t.Fatalf("%+v", done)
+	}
+	for _, e := range b.entries() {
+		if e.Item.Kind() == event.KindTaint {
+			t.Fatalf("%+v", e)
+		}
+	}
+}
+
 // The whole way: a read of a picture, its place on the log, and the next request.
 func TestAReadImageReachesTheNextRequest(t *testing.T) {
 	cases := []struct {

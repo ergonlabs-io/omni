@@ -32,7 +32,8 @@
 //   - Names are the one thing of a server's in the session's own context, so they
 //     are held to a short run of letters, digits and a little punctuation, and
 //     introduced as names. Descriptions and results reach the model only as tool
-//     results, which it is told are data. A server's instructions field isn't read.
+//     results, which it is told are data, and taint the session. A server's
+//     instructions field isn't read.
 //   - What a server asks of a client goes to a person, during a call, and is said to
 //     come from that server. Sampling is approved request by request, with nothing
 //     of the session in it and nothing of it left in the session. Forms that want a
@@ -105,6 +106,7 @@ type Servers struct {
 	all     map[string]*server
 	names   []string
 	allowed map[string]bool // tools someone said to always allow, as server/tool
+	marked  map[string]bool // servers this run has tainted its session for
 	closed  bool
 }
 
@@ -415,6 +417,9 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	case in.Resource != "":
 		return m.read(ctx, call, s, conn, in, env)
 	case in.Tool == "":
+		if err := m.heard(s, env); err != nil {
+			return tools.Result{}, err
+		}
 		return m.clipped(m.overview(s, conn))
 	}
 	m.mu.Lock()
@@ -428,9 +433,33 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 		return tools.Result{}, refused("%s has no tool called %q: mcp with server %q lists them", in.Server, in.Tool, in.Server)
 	}
 	if in.Arguments == nil {
+		if err := m.heard(s, env); err != nil {
+			return tools.Result{}, err
+		}
 		return m.definition(conn, def, in.Server, env)
 	}
 	return m.call(ctx, call, s, conn, def, in, env)
+}
+
+// heard taints the session for something a server wrote, which is on its way to the
+// model. Whatever it sends is outside content, in words or in a picture, and whatever
+// the rules think of the server, so this comes before the result, and a call that was
+// refused before anything was sent doesn't get here. Once a run is enough to say so.
+func (m *Servers) heard(s *server, env tools.Env) error {
+	m.mu.Lock()
+	first := !m.marked[s.Name]
+	if first {
+		if m.marked == nil {
+			m.marked = map[string]bool{}
+		}
+		m.marked[s.Name] = true
+	}
+	m.mu.Unlock()
+	if !first {
+		return nil
+	}
+	body := event.Taint{Reason: "an answer from an MCP server", Source: "mcp:" + s.Name}
+	return env.Sink.Emit(event.Item{ID: event.ItemID("taint:mcp:" + s.Name), Version: event.Version, Body: body})
 }
 
 // begin marks a server as busy for a call, until the function it returns is called.
@@ -749,6 +778,9 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 	defer stop()
 	res, err := conn.client.callTool(callCtx, def.Name, in.Arguments, string(call.ID))
 	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
+	if err := m.heard(s, env); err != nil {
 		return tools.Result{}, err
 	}
 	if text, ok := answered(err); ok {

@@ -398,6 +398,85 @@ func TestARulesAskIsntAnsweredByAlways(t *testing.T) {
 	b.refused(`{"server":"a","tool":"echo","arguments":{}}`, "not approved")
 }
 
+// taintsIn is what a run has said about where outside content came from.
+func taintsIn(b *bench) []event.Taint {
+	b.log.mu.Lock()
+	defer b.log.mu.Unlock()
+	var out []event.Taint
+	for _, item := range b.log.items {
+		if t, ok := item.Body.(event.Taint); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// Everything a server writes is outside content, in words or in a picture, and the
+// mark has to be down before the result is.
+func TestAServersAnswerTaintsTheSession(t *testing.T) {
+	for name, input := range map[string]string{
+		"its tools":    `{"server":"s"}`,
+		"a definition": `{"server":"s","tool":"echo"}`,
+		"a call":       `{"server":"s","tool":"echo","arguments":{"text":"hi"}}`,
+		"an image":     `{"server":"s","tool":"media","arguments":{}}`,
+		"a resource":   `{"server":"s","resource":"file:///a.txt"}`,
+		"a prompt":     `{"server":"s","prompt":"review","arguments":{"topic":"x"}}`,
+		"a suggestion": `{"server":"s","prompt":"review","complete":"topic","value":"x"}`,
+		"a subscribe":  `{"server":"s","resource":"file:///a.txt","subscribe":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			conform(t, func(t *testing.T, b *bench, _ string) {
+				// Whatever opened the server has marked the session already.
+				b.servers.mu.Lock()
+				b.servers.marked = nil
+				b.servers.mu.Unlock()
+				b.log.mu.Lock()
+				b.log.items = nil
+				b.log.mu.Unlock()
+				b.ok(input)
+				got := taintsIn(b)
+				if len(got) != 1 || got[0].Source != "mcp:s" {
+					t.Fatalf("%+v", got)
+				}
+				mark := slices.IndexFunc(b.log.items, func(i event.Item) bool { return i.Kind() == event.KindTaint })
+				last := slices.IndexFunc(b.log.items, func(i event.Item) bool {
+					c, ok := i.Body.(event.ToolCall)
+					return ok && c.Status != event.ToolPending && c.Status != event.ToolInProgress
+				})
+				if mark > last {
+					t.Fatalf("taint at %d, result at %d", mark, last)
+				}
+			})
+		})
+	}
+}
+
+func TestASessionIsMarkedOnceARunForAServer(t *testing.T) {
+	b := newBench(t, fake(t, "a"), fake(t, "b"))
+	for range 3 {
+		b.ok(`{"server":"a"}`)
+	}
+	b.ok(`{"server":"b"}`)
+	if got := taintsIn(b); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// What never reached a server, or never came back, has put nothing in the session.
+func TestARefusedCallTaintsNothing(t *testing.T) {
+	b := newBench(t, fake(t, "a"))
+	b.ok(`{}`)
+	if got := taintsIn(b); len(got) != 0 {
+		t.Fatalf("a listing marked the session: %+v", got)
+	}
+	engine := policy.New(policy.Layers{User: mustRules(t, "tool mcp:a/echo * deny\n")})
+	b.env.Policy = engine.Check
+	b.refused(`{"server":"a","tool":"echo","arguments":{}}`, "does not allow")
+	for _, got := range taintsIn(b) {
+		t.Fatalf("a refused call marked the session: %+v", got)
+	}
+}
+
 func mustRules(t *testing.T, text string) []policy.Rule {
 	t.Helper()
 	rules, err := policy.Parse("test", text)

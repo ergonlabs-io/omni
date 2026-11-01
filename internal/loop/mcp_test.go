@@ -128,6 +128,42 @@ func TestServersLeaveThePrefixAlone(t *testing.T) {
 	}
 }
 
+// The mark is on the log by the next dispatch, so a rule on taint holds for what the
+// model does after reading a server's answer.
+func TestAServersAnswerReachesPolicy(t *testing.T) {
+	b := newBench(t,
+		reply(call("c1", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)),
+		reply(call("c2", "bash", touch)),
+		reply(text("done")),
+	)
+	b.configure(newDocsServer(t))
+	b.gate = true
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash tainted deny")
+	stop := b.start(s)
+	b.say("go")
+	for n := 1; n <= 2; n++ {
+		b.waitFor("a question", func(entries []event.Entry) bool { return len(requestsOn(entries)) >= n })
+		b.decide(requestsOn(b.entries())[n-1].ApprovalID, event.AllowOnce)
+	}
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if b.ran() {
+		t.Fatalf("it ran:\n%s", dump(entries))
+	}
+	mark := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.Kind() == event.KindTaint })
+	done := slices.IndexFunc(entries, func(e event.Entry) bool {
+		c, ok := e.Item.Body.(event.ToolCall)
+		return ok && c.ToolCallID == "c1" && c.Status == event.ToolCompleted
+	})
+	if mark < 0 || mark > done {
+		t.Fatalf("taint at %d, result at %d:\n%s", mark, done, dump(entries))
+	}
+}
+
 func TestServerThroughASession(t *testing.T) {
 	server := newDocsServer(t)
 	b := newBench(t,

@@ -160,6 +160,9 @@ func (m *Servers) read(ctx context.Context, call tools.Call, s *server, conn *co
 	if err := m.signInFor(s, conn, err); err != nil {
 		return tools.Result{}, err
 	}
+	if err := m.heard(s, env); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused: %s", s.Name, cut(text, 500))
 	}
@@ -215,6 +218,9 @@ func (m *Servers) subscribe(ctx context.Context, call tools.Call, s *server, con
 	if err := m.signInFor(s, conn, err); err != nil {
 		return tools.Result{}, err
 	}
+	if err := m.heard(s, env); err != nil {
+		return tools.Result{}, err
+	}
 	if text, ok := answered(err); ok {
 		return tools.Result{}, refused("%s refused: %s", s.Name, cut(text, 500))
 	}
@@ -253,6 +259,9 @@ func (m *Servers) prompt(ctx context.Context, call tools.Call, s *server, conn *
 	defer stop()
 	res, err := conn.client.session.GetPrompt(callCtx, &sdk.GetPromptParams{Name: in.Prompt, Arguments: args})
 	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
+	if err := m.heard(s, env); err != nil {
 		return tools.Result{}, err
 	}
 	if text, ok := answered(err); ok {
@@ -310,6 +319,9 @@ func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn
 	}
 	res, err := conn.client.session.Complete(callCtx, params)
 	if err := m.signInFor(s, conn, err); err != nil {
+		return tools.Result{}, err
+	}
+	if err := m.heard(s, env); err != nil {
 		return tools.Result{}, err
 	}
 	if text, ok := answered(err); ok {
