@@ -12,6 +12,9 @@ import (
 const (
 	taintAttachedReason = "a person attached a file"
 	taintAttachedSource = "attachment"
+
+	taintInheritedReason = "the session that started this one is tainted"
+	taintInheritedSource = "parent"
 )
 
 // artifactRefused turns a store's refusal into the error a client can show.

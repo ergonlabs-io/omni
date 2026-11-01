@@ -59,6 +59,16 @@ func userMessages(entries []event.Entry) []event.UserMessage {
 	return out
 }
 
+func filesOf(m event.UserMessage) []event.Part {
+	var out []event.Part
+	for _, p := range m.Content {
+		if p.Artifact != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func logBytes(t *testing.T, h *harness, id event.SessionID) []byte {
 	t.Helper()
 	var all bytes.Buffer

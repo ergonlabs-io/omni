@@ -389,6 +389,14 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 		}
 		task = loop.ForkedTask(task)
 	}
+	// Whatever tainted the parent can be what's asking for this child, so a fresh one
+	// doesn't get to start clean. A fork has the entry already, by copying it.
+	if parent.view().tainted && !w.view().tainted {
+		taint := event.Item{ID: "inherited-taint", Body: event.Taint{Reason: taintInheritedReason, Source: taintInheritedSource}}
+		if _, err := l.w.once(ctx, taint, guardNone); err != nil {
+			return err
+		}
+	}
 	if err := s.prepare(ctx, l); err != nil {
 		return err
 	}

@@ -266,3 +266,49 @@ func TestTreeTimeGoesByTheOldestRunningChild(t *testing.T) {
 		return h.srv.admit(context.Background(), root.Meta, true) == nil
 	})
 }
+
+// Whatever tainted a parent can be what asked for the child, so a fresh child starts
+// tainted, and it gets none of the parent's files: those stay with the session whose
+// log names them.
+func TestAFreshChildOfATaintedParentIsTainted(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	parent := h.session(c, "s")
+	a := upload(t, c, "a.txt", []byte("hello"))
+	rpc[SubmitResult](t, c, "session.submit", SubmitParams{SessionID: parent.ID, ClientMsgID: "m", Input: Input{Content: reference(a.ID)}})
+	run := started(t, &n.fakeNative)
+	child, got := spawned(t, n, run, "call")
+	defer func() {
+		n.release(child.Meta.ID)
+		<-got
+		n.release(parent.ID)
+	}()
+
+	if s := rpc[SessionResult](t, c, "session.get", SessionRef{child.Meta.ID}).Session; !s.Tainted {
+		t.Error("the child isn't tainted")
+	}
+	for _, m := range userMessages(logged(t, h, child.Meta.ID)) {
+		if len(filesOf(m)) != 0 {
+			t.Errorf("the child got a file: %+v", m)
+		}
+	}
+}
+
+func TestAFreshChildOfACleanParentIsClean(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	parent := h.session(c, "s")
+	say(t, c, parent.ID, "m", "go")
+	run := started(t, &n.fakeNative)
+	child, got := spawned(t, n, run, "call")
+	defer func() {
+		n.release(child.Meta.ID)
+		<-got
+		n.release(parent.ID)
+	}()
+	if s := rpc[SessionResult](t, c, "session.get", SessionRef{child.Meta.ID}).Session; s.Tainted {
+		t.Error("the child is tainted")
+	}
+}
