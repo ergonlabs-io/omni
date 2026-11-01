@@ -40,6 +40,8 @@ type dialect interface {
 	// parts of it that a mismatch can name.
 	head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error)
 	user(text []string) turn
+	// userShown is a user turn with images after its text.
+	userShown(text []string, images []picture) turn
 	assistant(items []json.RawMessage) turn
 	results(blocks []json.RawMessage) turn
 	// summary is a compaction's summary, in the assistant's voice because that is
@@ -244,6 +246,18 @@ func (anthropic) user(text []string) turn {
 	return turn{blocks: blocks}
 }
 
+func (a anthropic) userShown(text []string, images []picture) turn {
+	t := a.user(text)
+	for _, p := range images {
+		t.blocks = append(t.blocks, anthropicImage(p))
+	}
+	return t
+}
+
+func anthropicImage(p picture) json.RawMessage {
+	return fmt.Appendf(nil, `{"type":"image","source":{"type":"base64","media_type":%s,"data":%q}}`, str(p.mediaType), p.base64())
+}
+
 func (anthropic) assistant(items []json.RawMessage) turn {
 	return turn{assistant: true, blocks: items}
 }
@@ -265,7 +279,7 @@ func (anthropic) result(c call, text string, isError bool) json.RawMessage {
 func (anthropic) shown(c call, text string, images []picture) (json.RawMessage, bool) {
 	content := []json.RawMessage{fmt.Appendf(nil, `{"type":"text","text":%s}`, str(text))}
 	for _, p := range images {
-		content = append(content, fmt.Appendf(nil, `{"type":"image","source":{"type":"base64","media_type":%s,"data":%q}}`, str(p.mediaType), p.base64()))
+		content = append(content, anthropicImage(p))
 	}
 	return fmt.Appendf(nil, `{"type":"tool_result","tool_use_id":%s,"content":[%s]}`, str(string(c.id)), joined(content)), true
 }
@@ -442,6 +456,21 @@ func (openai) user(text []string) turn {
 	return turn{blocks: []json.RawMessage{fmt.Appendf(nil, `{"role":"user","content":[%s]}`, joined(parts))}}
 }
 
+func (openai) userShown(text []string, images []picture) turn {
+	var parts []json.RawMessage
+	for _, t := range text {
+		parts = append(parts, fmt.Appendf(nil, `{"type":"input_text","text":%s}`, str(t)))
+	}
+	for _, p := range images {
+		parts = append(parts, openaiImage(p))
+	}
+	return turn{blocks: []json.RawMessage{fmt.Appendf(nil, `{"role":"user","content":[%s]}`, joined(parts))}}
+}
+
+func openaiImage(p picture) json.RawMessage {
+	return fmt.Appendf(nil, `{"type":"input_image","image_url":%s}`, str("data:"+p.mediaType+";base64,"+p.base64()))
+}
+
 func (openai) assistant(items []json.RawMessage) turn {
 	return turn{assistant: true, blocks: items}
 }
@@ -460,8 +489,7 @@ func (openai) shown(c call, text string, images []picture) (json.RawMessage, boo
 	}
 	content := []json.RawMessage{fmt.Appendf(nil, `{"type":"input_text","text":%s}`, str(text))}
 	for _, p := range images {
-		url := "data:" + p.mediaType + ";base64," + p.base64()
-		content = append(content, fmt.Appendf(nil, `{"type":"input_image","image_url":%s}`, str(url)))
+		content = append(content, openaiImage(p))
 	}
 	return fmt.Appendf(nil, `{"type":"function_call_output","call_id":%s,"output":[%s]}`, str(string(c.id)), joined(content)), true
 }

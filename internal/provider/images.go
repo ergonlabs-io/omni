@@ -10,6 +10,12 @@ var imageModels = map[string]struct{ takes, refuses []string }{
 	FamilyOpenAI:    {takes: []string{"gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4"}, refuses: []string{"o1-mini", "o1-preview", "o3-mini"}},
 }
 
+// ModelTakesImages is TakesImages for a model whose family isn't to hand. No name
+// is in both lists.
+func ModelTakesImages(model string) bool {
+	return TakesImages(FamilyAnthropic, model) || TakesImages(FamilyOpenAI, model)
+}
+
 // TakesImages reports whether a model is known to take images.
 func TakesImages(family, model string) bool {
 	known := imageModels[family]

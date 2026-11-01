@@ -121,6 +121,8 @@ type Part struct {
 	Type     string    `json:"type"`
 	Text     string    `json:"text,omitempty"`
 	Artifact *Artifact `json:"artifact,omitempty"`
+	// Image is set on an attached picture, which goes to the model with the note.
+	Image *Image `json:"image,omitempty"`
 }
 
 // Artifact is a file attached to a session, as the log knows it. Name is what the

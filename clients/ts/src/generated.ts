@@ -257,8 +257,15 @@ phase?: (string | null)
 }
 export interface Part {
 artifact?: (Artifact | null)
+image?: (Image | null)
 text?: (string | null)
 type: string
+}
+export interface Image {
+mediaType: string
+session?: (string | null)
+sha256: string
+size: number
 }
 export interface BoundServer {
 authorizationHost?: (string | null)
@@ -488,12 +495,6 @@ capabilities: (string[] | null)
 daemon: DaemonInfo
 grants: (string[] | null)
 protocol: number
-}
-export interface Image {
-mediaType: string
-session?: (string | null)
-sha256: string
-size: number
 }
 export interface InterruptParams {
 clientMsgId?: (string | null)

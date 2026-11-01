@@ -5,6 +5,8 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
 // What an attachment does to a session. Neither holds a path or a name: the message
@@ -36,13 +38,30 @@ func noArtifacts() error {
 // before anything a client says about a model.
 func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.Target, error) {
 	if session == "" {
-		return artifacts.Target{Model: model}, nil
+		return artifacts.Target{Model: model, Images: c.takesImages(model)}, nil
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, session)
 	if err != nil {
 		return artifacts.Target{}, err
 	}
-	return artifacts.Target{Kind: meta.Kind, Model: meta.Model}, nil
+	target := artifacts.Target{Kind: meta.Kind, Model: meta.Model}
+	entries, err := c.history(meta)
+	if err != nil {
+		return artifacts.Target{}, err
+	}
+	// A session that hasn't started has no prefix yet, and will be frozen at this
+	// build's version.
+	target.Images = project.ShowsImages(entries) || (!project.Frozen(entries) && c.takesImages(meta.Model))
+	return target, nil
+}
+
+// takesImages says whether a session that isn't frozen yet could show a model
+// images. No model means whatever the daemon's default is by then.
+func (c *call) takesImages(model string) bool {
+	if model == "" && c.s.cfg.Status != nil {
+		model = c.s.cfg.Status().Model.Default
+	}
+	return provider.ModelTakesImages(model)
 }
 
 func (c *call) artifactCheck(p ArtifactCheckParams) (ArtifactCheckResult, error) {
@@ -164,7 +183,7 @@ func (c *call) attach(l *live, id event.SessionID, key string, in Input, g guard
 		if part.Type == event.PartArtifact {
 			next := attached[0]
 			attached = attached[1:]
-			part = event.Part{Type: event.PartText, Text: next.Note(), Artifact: &next.Artifact}
+			part = event.Part{Type: event.PartText, Text: next.Note(), Artifact: &next.Artifact, Image: next.Image}
 		}
 		out.Content = append(out.Content, part)
 	}

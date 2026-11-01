@@ -224,3 +224,93 @@ func TestShowsImages(t *testing.T) {
 		t.Error("a session frozen at version 3 can't")
 	}
 }
+
+func attachedMessage(c *conversation, id string, img event.Image) {
+	c.body(id, event.UserMessage{Source: event.SourceHuman, Content: []event.Part{
+		{Type: event.PartText, Text: "what is this?"},
+		{Type: event.PartText, Text: "An image was attached.", Artifact: &event.Artifact{ID: "art_1"}, Image: &img},
+	}})
+}
+
+func TestAnAttachedImageReachesTheModelInBothDialects(t *testing.T) {
+	wants := map[string]string{
+		provider.FamilyAnthropic: `{"type":"text","text":"An image was attached."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}`,
+		provider.FamilyOpenAI:    `{"type":"input_text","text":"An image was attached."},{"type":"input_image","image_url":"data:image/png;base64,cG5n"}]}`,
+	}
+	for _, family := range bothFamilies {
+		t.Run(family, func(t *testing.T) {
+			c := seeing(t, family)
+			attachedMessage(c, "u1", picturesOf(1)[0])
+			req, err := Project(roundTrip(t, c.entries), Policy{Images: anyImage})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(req.Body), wants[family]) {
+				t.Errorf("no image in %s", req.Body)
+			}
+			if !json.Valid(req.Body) {
+				t.Errorf("not JSON: %s", req.Body)
+			}
+		})
+	}
+}
+
+func TestAnAttachedImageThatCantGoSaysSo(t *testing.T) {
+	for _, family := range bothFamilies {
+		c := seeing(t, family)
+		attachedMessage(c, "u1", picturesOf(1)[0])
+		req, err := Project(c.entries, Policy{}) // nothing to load with
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body := string(req.Body); !strings.Contains(body, versions[Version].unattached) || strings.Contains(body, "base64") {
+			t.Errorf("%s", body)
+		}
+	}
+}
+
+func TestAnOldVersionSendsAnAttachedImageAsItsNote(t *testing.T) {
+	c := seeing(t, provider.FamilyAnthropic)
+	attachedMessage(c, "u1", picturesOf(1)[0])
+	req, err := Project(c.entries, Policy{Version: 3, Images: anyImage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := string(req.Body); strings.Contains(body, `"type":"image"`) || strings.Contains(body, "isn't shown") {
+		t.Errorf("version 3 changed: %s", body)
+	}
+}
+
+func TestMessagesAndCallsShareTheBudget(t *testing.T) {
+	c := seeing(t, provider.FamilyAnthropic)
+	attachedMessage(c, "u1", picturesOf(1)[0])
+	for i := range maxRequestImages {
+		imageCall(c, fmt.Sprintf("c%d", i), picturesOf(1))
+	}
+	req, err := Project(c.entries, Policy{Images: anyImage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(req.Body), `"type":"image"`); got != maxRequestImages {
+		t.Errorf("%d images", got)
+	}
+	if !strings.Contains(string(req.Body), versions[Version].unattached) {
+		t.Error("the oldest image, the message's, should be the one left out")
+	}
+}
+
+// A failed call shows nothing, so it can't use up what a request can hold.
+func TestAFailedCallTakesNoRoom(t *testing.T) {
+	c := seeing(t, provider.FamilyAnthropic)
+	c.user("u1", "look")
+	imageCall(c, "c0", picturesOf(1))
+	c.respond("o", "", "bad")
+	c.body("tool:bad", event.ToolCall{ToolCallID: "bad", Tool: "read", Status: event.ToolFailed, RawOutput: json.RawMessage(`"no"`), Images: picturesOf(maxRequestImages)})
+	req, err := Project(c.entries, Policy{Images: anyImage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(req.Body), `"type":"image"`); got != 1 {
+		t.Errorf("%d images", got)
+	}
+}

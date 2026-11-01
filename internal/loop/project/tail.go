@@ -43,25 +43,71 @@ func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.
 		return
 	}
 	s.pictures = map[pictureKey]picture{}
-	seen := map[event.ToolCallID]bool{}
+	seen := map[event.ItemID]bool{}
 	var total int64
 	for _, e := range slices.Backward(s.entries) {
-		body, ok := e.Item.Body.(event.ToolCall)
-		if !ok || seen[body.ToolCallID] || s.hidden(r, e) {
+		id := e.Item.ID
+		if seen[id] || s.hidden(r, e) {
 			continue
 		}
-		seen[body.ToolCallID] = true
-		images := s.calls[body.ToolCallID].Images
+		seen[id] = true
+		key, images := imagesOf(id, s.final[id].Body)
 		for n, img := range slices.Backward(images) {
+			if img == (event.Image{}) {
+				continue
+			}
 			if len(s.pictures) == maxRequestImages || total+img.Size > maxRequestImageBytes {
 				return
 			}
 			if data, ok := load(img); ok {
-				s.pictures[pictureKey{body.ToolCallID, n}] = picture{img.MediaType, data}
+				s.pictures[pictureKey{key, n}] = picture{img.MediaType, data}
 				total += int64(len(data))
 			}
 		}
 	}
+}
+
+// imagesOf is what an item shows, by place: a message's are at the place of their
+// part, with nothing at the others.
+func imagesOf(id event.ItemID, body event.Body) (event.ToolCallID, []event.Image) {
+	switch b := body.(type) {
+	case event.ToolCall:
+		if b.Status == event.ToolCompleted {
+			return b.ToolCallID, b.Images
+		}
+	case event.UserMessage:
+		images := make([]event.Image, len(b.Content))
+		for i, part := range b.Content {
+			if part.Image != nil {
+				images[i] = *part.Image
+			}
+		}
+		return event.ToolCallID(id), images
+	}
+	return "", nil
+}
+
+// userTurn is a message, with what it attached if that's going in this request.
+func (s *state) userTurn(f dialect, r rules, id event.ItemID, content []event.Part, text []string) turn {
+	var shown []picture
+	missing := false
+	for i, part := range content {
+		if part.Image == nil || r.unattached == "" {
+			continue
+		}
+		if p, ok := s.pictures[pictureKey{event.ToolCallID(id), i}]; ok {
+			shown = append(shown, p)
+		} else {
+			missing = true
+		}
+	}
+	if missing {
+		text = append(text, r.unattached)
+	}
+	if len(shown) == 0 {
+		return f.user(text)
+	}
+	return f.userShown(text, shown)
 }
 
 // result is a call's result, with what it showed if that's going in this request.
@@ -200,7 +246,7 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 				repairs = append(repairs, Repair{Kind: RepairEmptyMessage, ItemID: id})
 				continue
 			}
-			turns = append(turns, f.user(text))
+			turns = append(turns, s.userTurn(f, r, id, body.Content, text))
 
 		case event.FolderGrant:
 			turns = append(turns, f.user([]string{grantText(body)}))

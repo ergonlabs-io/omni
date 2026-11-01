@@ -436,7 +436,7 @@ func TestChatAttachRefusesWithoutLeavingASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "chat", "--new", "--attach", image)
-	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "shot.png: Images can't be sent") {
+	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "shot.png: This session's model can't be shown images") {
 		t.Errorf("exit %d, stderr %q, stdout %q", code, stderr, stdout)
 	}
 	sessions, _ := os.ReadDir(filepath.Join(home, "sessions"))

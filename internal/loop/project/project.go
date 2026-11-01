@@ -51,6 +51,8 @@ type rules struct {
 	// unseen follows the output of a call whose image isn't in the request, and a
 	// version without it sends text alone.
 	unseen string
+	// unattached says the same of a message whose picture isn't in the request.
+	unattached string
 }
 
 // versions must keep every released version, unchanged: TestGoldenRequests pins
@@ -102,6 +104,7 @@ Quote file paths, commands and error messages exactly. Report what the user said
 func init() {
 	v4 := versions[3]
 	v4.unseen = "This tool call produced an image that isn't shown here. Ask for it again if you need to see it."
+	v4.unattached = "An image attached to this message isn't shown here. Read its copy if you need to see it."
 	versions[4] = v4
 }
 
@@ -203,6 +206,9 @@ func EndsInInput(entries []event.Entry) (bool, error) {
 	}
 	return len(turns) > 0 && !turns[len(turns)-1].assistant, nil
 }
+
+// Frozen reports whether a session has been frozen at a version yet.
+func Frozen(entries []event.Entry) bool { return scan(entries).prefix != nil }
 
 // ShowsImages reports whether a session's tools should show its model images.
 func ShowsImages(entries []event.Entry) bool {

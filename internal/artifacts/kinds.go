@@ -47,6 +47,9 @@ const (
 type Target struct {
 	Kind  event.SessionKind
 	Model string
+	// Images says this session's model can be shown a picture. The daemon works it
+	// out, as an old session can't, whatever its model.
+	Images bool
 }
 
 // Verdict is the daemon's word on what a file can do for a target. A client shows it
@@ -58,9 +61,9 @@ type Verdict struct {
 	Problem    string `json:"problem,omitempty"`
 }
 
-// verdict decides what kind can do for t. Every native model takes the same today,
-// because a native model only ever receives text: Model is here for when that stops
-// being so, which needs a new projection version.
+// verdict decides what kind can do for t. A native model reads text, and a picture if
+// t says it can. A PDF stays refused: a provider refuses one it can't take, over pages
+// or damage that can't be seen from here, and that would fail every later request.
 func verdict(kind Kind, t Target) Verdict {
 	v := Verdict{Kind: kind}
 	if t.Kind != "" && t.Kind != nativeKind {
@@ -71,7 +74,10 @@ func verdict(kind Kind, t Target) Verdict {
 	case KindText:
 		v.Usable = true
 	case KindImage:
-		v.ReasonCode, v.Problem = ReasonImage, "Images can't be sent to this model yet."
+		v.Usable = t.Images
+		if !v.Usable {
+			v.ReasonCode, v.Problem = ReasonImage, "This session's model can't be shown images."
+		}
 	case KindPDF:
 		v.ReasonCode, v.Problem = ReasonPDF, "PDFs can't be sent to this model yet."
 	default:

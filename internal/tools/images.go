@@ -77,13 +77,19 @@ func checkImage(data []byte, kind string) error {
 	return nil
 }
 
-// Keep checks an image and stores it. An error says why it can't be shown.
-func (s *ImageStore) Keep(data []byte) (event.Image, error) {
+// CheckImage says what type an image is, or why it can't be shown to a model.
+func CheckImage(data []byte) (string, error) {
 	kind, ok := imageType(data)
 	if !ok {
-		return event.Image{}, errors.New("it isn't a PNG, JPEG or GIF")
+		return "", errors.New("it isn't a PNG, JPEG or GIF")
 	}
-	if err := checkImage(data, kind); err != nil {
+	return kind, checkImage(data, kind)
+}
+
+// Keep checks an image and stores it. An error says why it can't be shown.
+func (s *ImageStore) Keep(data []byte) (event.Image, error) {
+	kind, err := CheckImage(data)
+	if err != nil {
 		return event.Image{}, err
 	}
 	session, err := sessionlog.Dir(s.Root, s.Session)

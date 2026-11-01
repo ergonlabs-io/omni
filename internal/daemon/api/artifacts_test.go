@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,8 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 var uploadSeq sync.Map
@@ -323,9 +328,9 @@ func TestARefusedFileIsSaidToBeBeforeItIsSent(t *testing.T) {
 	if e.Data.ReasonCode != artifacts.ReasonImage || e.Message == "" {
 		t.Errorf("begin: %+v", e)
 	}
-	png := []byte("\x89PNG\r\n\x1a\n")
-	begun := rpc[ArtifactBeginResult](t, c, "artifact.begin", ArtifactBeginParams{ClientMsgID: "k", Name: "a.txt", Size: int64(len(png))})
-	rpc[ArtifactWriteResult](t, c, "artifact.write", ArtifactWriteParams{ID: begun.ID, Data: png})
+	header := []byte("\x89PNG\r\n\x1a\n")
+	begun := rpc[ArtifactBeginResult](t, c, "artifact.begin", ArtifactBeginParams{ClientMsgID: "k", Name: "a.txt", Size: int64(len(header))})
+	rpc[ArtifactWriteResult](t, c, "artifact.write", ArtifactWriteParams{ID: begun.ID, Data: header})
 	e = refused(t, c, "artifact.finish", ArtifactFinishParams{ID: begun.ID}, CodeAttachmentRefused)
 	if e.Data.ReasonCode != artifacts.ReasonImage {
 		t.Errorf("finish: %+v", e)
@@ -422,4 +427,92 @@ func TestARestartLosesWhatWasNotSent(t *testing.T) {
 	h.restart()
 	c = h.client("a")
 	refused(t, c, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "m", Input: Input{Content: reference(a.ID)}}, CodeNotFound)
+}
+
+func tinyPNG(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// The whole way: a picture goes up, reaches the session's log by digest, and the
+// bytes are kept where a request can find them.
+func TestAnAttachedImageIsKeptForTheModel(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	data := tinyPNG(t)
+	begun := rpc[ArtifactBeginResult](t, c, "artifact.begin", ArtifactBeginParams{ClientMsgID: "k", Name: "shot.png", Size: int64(len(data)), Model: "claude-opus-5-5"})
+	rpc[ArtifactWriteResult](t, c, "artifact.write", ArtifactWriteParams{ID: begun.ID, Data: data})
+	a := rpc[ArtifactFinishResult](t, c, "artifact.finish", ArtifactFinishParams{ID: begun.ID}).Artifact
+	s := rpc[SessionResult](t, c, "session.create", CreateSessionParams{
+		ClientMsgID: "c", Path: filepath.Join(h.home, "proj"), Model: "claude-opus-5-5", Input: &Input{Content: reference(a.ID)},
+	}).Session
+	part := userMessages(logged(t, h, s.ID))[0].Content[0]
+	if part.Image == nil || part.Image.MediaType != "image/png" || part.Image.Session != s.ID || part.Artifact == nil {
+		t.Fatalf("part = %+v", part)
+	}
+	got, ok := tools.LoadImage(filepath.Join(h.home, "sessions"), *part.Image)
+	if !ok || !bytes.Equal(got, data) {
+		t.Fatal("the bytes aren't where a request looks")
+	}
+	if bytes.Contains(logBytes(t, h, s.ID), []byte(base64.StdEncoding.EncodeToString(data))) {
+		t.Error("the picture is on the log")
+	}
+	if !s.Tainted {
+		t.Error("an attached image didn't taint the session")
+	}
+}
+
+func TestABrokenImageIsRefusedWhenItArrives(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	data := tinyPNG(t)
+	data = data[:len(data)-8]
+	begun := rpc[ArtifactBeginResult](t, c, "artifact.begin", ArtifactBeginParams{ClientMsgID: "k", Name: "shot.png", Size: int64(len(data)), Model: "claude-opus-5-5"})
+	rpc[ArtifactWriteResult](t, c, "artifact.write", ArtifactWriteParams{ID: begun.ID, Data: data})
+	e := refused(t, c, "artifact.finish", ArtifactFinishParams{ID: begun.ID}, CodeAttachmentRefused)
+	if e.Data.ReasonCode != artifacts.ReasonImage || e.Message == "" {
+		t.Errorf("%+v", e)
+	}
+}
+
+// A session keeps the version it started at, and an old one can't send a picture.
+func TestAnOldSessionRefusesAnImage(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := rpc[SessionResult](t, c, "session.create", CreateSessionParams{ClientMsgID: "c", Path: filepath.Join(h.home, "proj"), Model: "claude-opus-5-5"}).Session
+	check := func() artifacts.Verdict {
+		return *rpc[ArtifactCheckResult](t, c, "artifact.check", ArtifactCheckParams{Name: "a.png", Size: 10, SessionID: s.ID}).Verdict
+	}
+	if v := check(); !v.Usable {
+		t.Fatalf("a new session: %+v", v)
+	}
+	h.seed(s.ID, event.ContextPrefix{Model: "claude-opus-5-5", Family: provider.FamilyAnthropic, ProjectionVersion: 3})
+	if v := check(); v.Usable || v.ReasonCode != artifacts.ReasonImage {
+		t.Errorf("an old session: %+v", v)
+	}
+}
+
+func TestAPDFStaysRefusedForEveryModel(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	v := rpc[ArtifactCheckResult](t, c, "artifact.check", ArtifactCheckParams{Name: "a.pdf", Size: 10, Model: "claude-opus-5-5"}).Verdict
+	if v == nil || v.Usable || v.ReasonCode != artifacts.ReasonPDF {
+		t.Errorf("%+v", v)
+	}
+}
+
+// No model named means the daemon's default, which is what will answer.
+func TestAnImageIsCheckedAgainstTheDefaultModel(t *testing.T) {
+	h := newHarness(t)
+	h.status = func() StatusResult { return StatusResult{Model: ModelStatus{Default: "claude-opus-5-5"}} }
+	h.restart()
+	c := h.client("a")
+	v := rpc[ArtifactCheckResult](t, c, "artifact.check", ArtifactCheckParams{Name: "a.png", Size: 10}).Verdict
+	if v == nil || !v.Usable {
+		t.Errorf("%+v", v)
+	}
 }

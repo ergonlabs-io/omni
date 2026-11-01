@@ -10,7 +10,7 @@ import (
 // allBodies has one value per registered kind, with every field set: see
 // TestSamplesSetEveryField.
 // sampleFile is a part that stands for an attached file.
-var sampleFile = Part{Type: PartText, Text: "a note", Artifact: &Artifact{
+var sampleFile = Part{Type: PartText, Text: "a note", Image: &Image{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1"}, Artifact: &Artifact{
 	ID: "art_1", Session: "ses_1", Name: "notes.txt", Size: 2, MediaType: "text/plain", SHA256: "ab",
 }}
 
