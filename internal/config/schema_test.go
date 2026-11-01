@@ -23,7 +23,7 @@ import (
 // nonScalarKeys are carried by the raw structs but are not scalar settings:
 // their merge, validation, and display rules are per-key. See applyRoutes,
 // applyEnv, and backend.go.
-var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true}
+var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true, "headers": true}
 
 // probes gives each scalar key a value that is valid and different from its
 // built-in default, so "it round-tripped" cannot be confused with "it was
@@ -57,6 +57,14 @@ var modelProbes = map[string]string{
 	"context_window":    "1000",
 	"max_output_tokens": "10",
 	"reasoning_effort":  "high",
+}
+
+// backendProbes are probes for what -c can set of a [backends.<name>] table. Every
+// other key of one says where prompts go, or what with, so nothing but a file sets it.
+var backendProbes = map[string]string{
+	"max_attempts":        "9",
+	"retry_budget":        "7m0s",
+	"stream_idle_timeout": "8m0s",
 }
 
 // tomlLeafPaths walks a raw config struct the way BurntSushi/toml decodes
@@ -179,6 +187,32 @@ func TestSchemaIsConsistent(t *testing.T) {
 		}
 	})
 
+	t.Run("backends", func(t *testing.T) {
+		keys := scalarKeys(t, reflect.TypeOf(rawBackend{}))
+		for _, k := range keys {
+			if !knownBackendPaths[k] {
+				t.Errorf("rawBackend carries %q but knownBackendPaths omits it", k)
+			}
+			var b rawBackend
+			known, err := setRawBackendField(&b, k, backendProbes[k])
+			probe, settable := backendProbes[k]
+			if !settable {
+				if known {
+					t.Errorf("%s can be set from the command line", k)
+				}
+				continue
+			}
+			if !known || err != nil {
+				t.Errorf("setRawBackendField(%q, %q) known=%v err=%v", k, probe, known, err)
+			}
+		}
+		for k := range knownBackendPaths {
+			if !contains(keys, k) {
+				t.Errorf("knownBackendPaths names %q but rawBackend has no such field", k)
+			}
+		}
+	})
+
 	t.Run("every key has a probe", func(t *testing.T) {
 		for _, typ := range []reflect.Type{reflect.TypeOf(rawDefaults{}), reflect.TypeOf(rawAgent{})} {
 			for _, k := range scalarKeys(t, typ) {
@@ -279,6 +313,21 @@ func TestSchemaRoundTrips(t *testing.T) {
 			var issues []Issue
 			applyNative(e, n, loc, &issues)
 			moved(t, e, issues, "native."+k, nativeProbes[k])
+		})
+	}
+	for k, probe := range backendProbes {
+		t.Run("backends/"+k, func(t *testing.T) {
+			var b rawBackend
+			if _, err := setRawBackendField(&b, k, probe); err != nil {
+				t.Fatal(err)
+			}
+			e := builtinDefaults("native")
+			e.Backends.V = map[string]Backend{"b": {Name: "b", BaseURL: "http://127.0.0.1:1", Source: "(file)"}}
+			var issues []Issue
+			if err := applyBackendOverrides(e, map[string]rawBackend{"b": b}, loc); err != nil {
+				t.Fatal(err)
+			}
+			moved(t, e, issues, "backends.b."+k, probe)
 		})
 	}
 	for _, k := range scalarKeys(t, reflect.TypeOf(rawModel{})) {

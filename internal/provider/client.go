@@ -38,6 +38,9 @@ type Options struct {
 	APIKey string
 	// BearerToken is an Anthropic OAuth token, used instead of APIKey.
 	BearerToken string
+	// Keys is where each request gets its key, for a key that changes. It is used
+	// instead of APIKey.
+	Keys KeySource
 	// Headers are set on every request, after the adapter's own, so they can
 	// override anything but the credential.
 	Headers map[string]string
@@ -46,6 +49,15 @@ type Options struct {
 	HTTPClient *http.Client
 	// IdleTimeout replaces DefaultIdleTimeout.
 	IdleTimeout time.Duration
+}
+
+// KeySource gives keys that change. internal/keyhelper is the real one.
+type KeySource interface {
+	// Key returns a key to send now. What it returns as an error goes to the log of
+	// the session that asked, so it never holds a key. It may wait.
+	Key(ctx context.Context) (string, error)
+	// Reject says a server refused key, so that it isn't handed out again.
+	Reject(key string)
 }
 
 // decoder turns one family's frames into events. It holds a single response's
@@ -71,6 +83,9 @@ type client struct {
 	idle       time.Duration
 	classify   func(code, message string) Kind
 	newDecoder func() decoder
+	// keys and setKey are for a key each request asks for. See withKey.
+	keys   KeySource
+	setKey func(h http.Header, key string)
 }
 
 // newClient validates o and builds the transport. defaultBase is used when o
@@ -92,7 +107,7 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 	if secret == "" {
 		secret = o.BearerToken
 	}
-	if secret == "" && !loopback {
+	if secret == "" && o.Keys == nil && !loopback {
 		return nil, fmt.Errorf("%s: no credential for %s", family, base)
 	}
 
@@ -124,6 +139,7 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 		headers: headers,
 		http:    hc,
 		idle:    idle,
+		keys:    o.Keys,
 	}, nil
 }
 
@@ -163,6 +179,11 @@ var defaultHTTPClient = sync.OnceValue(func() *http.Client {
 // never processed.
 func (c *client) stream(parent context.Context, req Request) (Stream, error) {
 	if err := c.checkBody(req); err != nil {
+		return nil, err
+	}
+	// Before the idle timer: a helper's time isn't the model's.
+	c, err := c.withKey(parent)
+	if err != nil {
 		return nil, err
 	}
 
@@ -207,6 +228,27 @@ func (c *client) stream(parent context.Context, req Request) (Stream, error) {
 	s.requestID = requestID(resp.Header)
 	s.sse = newSSEReader(&liveReader{r: resp.Body, timer: s.timer, idle: c.idle})
 	return s, nil
+}
+
+// withKey is c for one request, with the key that request goes out with. The copy is
+// what redacts that key from whatever comes back, and tells keys if it was refused.
+func (c *client) withKey(ctx context.Context) (*client, error) {
+	if c.keys == nil {
+		return c, nil
+	}
+	key, err := c.keys.Key(ctx)
+	if err != nil {
+		e := &Error{Family: c.family, Kind: KindAuth, Message: err.Error()}
+		if ctx.Err() != nil {
+			e.Kind, e.Err = KindCanceled, ctx.Err()
+		}
+		return nil, e
+	}
+	one := *c
+	one.secret = key
+	one.headers = c.headers.Clone()
+	c.setKey(one.headers, key)
+	return &one, nil
 }
 
 // isNotStream recognises a 200 that can't be an event stream, such as a
@@ -261,6 +303,10 @@ func (c *client) statusError(resp *http.Response) error {
 	e.Status = resp.StatusCode
 	e.RequestID = requestID(resp.Header)
 	e.RetryAt = retryAt(resp.Header, time.Now())
+	if c.keys != nil && resp.StatusCode == http.StatusUnauthorized {
+		c.keys.Reject(c.secret)
+		e.NewKey = true
+	}
 	return e
 }
 

@@ -40,6 +40,8 @@ type Error struct {
 	// cost money too, so a ledger needs this. Nil if nothing was reported.
 	Usage *Usage
 	Err   error // the underlying cause, if any
+	// NewKey says a key that changes was refused, so the next attempt has another.
+	NewKey bool
 }
 
 func (e *Error) Error() string {
@@ -67,6 +69,9 @@ func (e *Error) Unwrap() error { return e.Err }
 // to log each attempt. Resending is always safe for tools, because a failed
 // stream never surfaces a tool call as ready to run.
 func (e *Error) Retryable() bool {
+	if e.NewKey {
+		return true
+	}
 	switch e.Kind {
 	case KindRateLimited, KindOverloaded, KindServer, KindNetwork, KindIdleTimeout,
 		KindStreamTruncated, KindTruncatedToolCall, KindEmptyResponse:

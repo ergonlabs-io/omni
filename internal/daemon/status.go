@@ -8,6 +8,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -54,7 +55,7 @@ func (r *Readiness) Status() api.StatusResult {
 		return got
 	}
 	got.Model = r.model(eff)
-	got.Providers = providers(eff, got.Model.Default)
+	got.Providers = providers(eff, got.Model.Default, r.Models.Helpers)
 	got.Ready = got.Model.Ready && got.Sandbox.State == api.SandboxAvailable
 	return got
 }
@@ -85,7 +86,7 @@ func (r *Readiness) model(eff *config.Effective) api.ModelStatus {
 		status.Problem = hold.Error()
 		return status
 	}
-	if _, err := provider.ForModel(eff, model); err != nil {
+	if _, err := provider.ForModel(eff, model, r.Models.Helpers); err != nil {
 		status.ReasonCode = api.ReasonProvider
 		if name := activeProvider(eff, model); name != "" && needsCredential(eff, name) {
 			status.ReasonCode = api.ReasonNoCredential
@@ -120,7 +121,7 @@ func needsCredential(eff *config.Effective, name string) bool {
 
 // providers lists every way config offers of reaching a model: each provider's own
 // API, then each backend. The state of one is what a session using it would meet.
-func providers(eff *config.Effective, model string) []api.ProviderStatus {
+func providers(eff *config.Effective, model string, helpers *keyhelper.Set) []api.ProviderStatus {
 	active := activeProvider(eff, model)
 	held := !eff.NativeRealCredentials.V
 	list := []api.ProviderStatus{}
@@ -140,7 +141,7 @@ func providers(eff *config.Effective, model string) []api.ProviderStatus {
 	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {
 		b := eff.Backends.V[name]
 		p := api.ProviderStatus{Name: name, Kind: "backend", Active: name == active}
-		_, err := provider.NewBackend(eff, b)
+		_, err := provider.NewBackend(eff, b, helpers)
 		switch {
 		case err != nil && needsCredential(eff, name):
 			p.State, p.Detail = api.ProviderNoCredential, err.Error()

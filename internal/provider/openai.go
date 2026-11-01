@@ -31,6 +31,7 @@ func NewOpenAI(o Options) (*OpenAI, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.setKey = func(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
 	c.classify = openaiKind
 	c.newDecoder = func() decoder {
 		return &openaiDecoder{turn: newTurn(FamilyOpenAI), open: map[int]string{}}

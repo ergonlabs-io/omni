@@ -43,6 +43,18 @@ func (e *Effective) Rows() []Row {
 	for _, name := range sortedBackendNames(e.Backends.V) {
 		b := e.Backends.V[name]
 		add("backends."+name, fmt.Sprintf("%s (%s, $%s)", b.BaseURL, b.APIStyle, b.APIKeyEnv), b.Source)
+		if b.MaxAttempts.Source != "" {
+			add("backends."+name+".max_attempts", fmt.Sprintf("%d", b.MaxAttempts.V), b.MaxAttempts.Source)
+		}
+		if b.RetryBudget.Source != "" {
+			add("backends."+name+".retry_budget", b.RetryBudget.V.String(), b.RetryBudget.Source)
+		}
+		if b.StreamIdleTimeout.Source != "" {
+			add("backends."+name+".stream_idle_timeout", b.StreamIdleTimeout.V.String(), b.StreamIdleTimeout.Source)
+		}
+		if b.APIKeyHelper.Source != "" {
+			add("backends."+name+".api_key_helper", formatHelper(b.APIKeyHelper.V), b.APIKeyHelper.Source)
+		}
 	}
 	if e.NativeModel.V != "" {
 		add("native.model", fmt.Sprintf("%q", e.NativeModel.V), e.NativeModel.Source)
@@ -124,6 +136,15 @@ func formatRule(r Rule) string {
 	default:
 		return fmt.Sprintf("%s → %s", r.Match, r.Model)
 	}
+}
+
+// formatHelper names the program and only counts its arguments, which are the one
+// place a token could sit that isn't shaped like a key.
+func formatHelper(command []string) string {
+	if n := len(command) - 1; n > 0 {
+		return fmt.Sprintf("%q (and %d arguments)", command[0], n)
+	}
+	return fmt.Sprintf("%q", command[0])
 }
 
 func formatKVMap(m map[string]string) string {

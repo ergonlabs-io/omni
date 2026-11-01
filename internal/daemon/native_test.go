@@ -118,28 +118,34 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 	upstream := httptest.NewServer(handler)
 	t.Cleanup(upstream.Close)
 
-	root := filepath.Join(home, "sessions")
-	store := sessionlog.NewStore(root)
+	client, store := serveNative(t, home, io.Discard, &Native{
+		Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+			p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
+			return p, false, err
+		},
+		Capacity: limiter,
+		Confine:  confine,
+		Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
+		Settings: settings,
+		Policy:   rules,
+	})
+	return client, store, backend
+}
+
+// serveNative runs a daemon's API for native over a socket in home, logging to logs.
+func serveNative(t *testing.T, home string, logs io.Writer, native *Native) (*api.Client, sessionlog.Store) {
+	t.Helper()
+	native.Root = filepath.Join(home, "sessions")
+	store := sessionlog.NewStore(native.Root)
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	srv = api.New(api.Config{
 		Sessions: store,
 		Projects: projects,
 		Names:    NewNames(home, store),
-		Native: &Native{
-			Root: root,
-			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
-				p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-				return p, false, err
-			},
-			Capacity: limiter,
-			Confine:  confine,
-			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
-			Settings: settings,
-			Policy:   rules,
-		},
-		Version: "test",
-		Logger:  log.New(io.Discard, "", 0),
+		Native:   native,
+		Version:  "test",
+		Logger:   log.New(logs, "", 0),
 	})
 	socket := filepath.Join(home, "s.sock")
 	ln, err := net.Listen("unix", socket)
@@ -160,7 +166,7 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	return client, store, backend
+	return client, store
 }
 
 // unconfined stands in for a session's sandbox: this test is about the protocol,

@@ -57,6 +57,44 @@ OPENROUTER_API_KEY=sk-or-v1-other omni claude    # just this once
 Native sessions don't get either. See
 [Native sessions](../configuration-file/#native-sessions).
 
+## A command that prints a key
+
+A gateway with short-lived keys can have a command print one, instead of
+`api_key_env`:
+
+```toml
+[backends.gateway]
+base_url       = "https://gateway.example.com"
+api_key_helper = ["/usr/local/bin/gateway-key", "--profile", "work"]
+```
+
+This is for native sessions, so it's refused with every other real key for now:
+see [Native sessions](../configuration-file/#native-sessions). A routing rule can't
+target such a backend.
+
+It's a program's absolute path and its arguments, with no shell. It can only be set
+in `~/.omni/omni.conf`: a repo's `.omni.conf`, `OMNI_*` variables, `omni -c` and
+clients can't set it. `omni config show` names the program and counts the arguments.
+
+**Where it runs.** The daemon runs it, as the user running the daemon, outside any
+sandbox, in `/`, with the daemon's environment and nothing on standard input. A
+session never starts it, and never sees it or what it prints. Keep the program
+somewhere no session can write, because it runs with none of a session's limits.
+omni won't run a program that isn't a file, or that its group or anyone else can
+write.
+
+**What it has to do.** Print one key, with no spaces, and exit 0, within 30 seconds
+and 64 KiB. Anything else gets no key, and the session says how it failed, such as
+`exit status 1`. Standard error isn't read, and nothing the command prints is logged,
+recorded or written to disk.
+
+**When it runs.** When a request needs a key, and no more than one at a time for a
+backend. A key is used for 5 minutes. After that requests carry on with it while a
+new one is fetched behind them, so a slow helper holds up nobody. A 401 drops the
+key, and the call goes again with a new one, if the command prints a different one.
+Requests only wait when there is no key at all, and a failure stands for 10 seconds
+rather than being run again for each request.
+
 ## The credentials file
 
 Create it yourself — `omni init` does not, because an empty secrets file

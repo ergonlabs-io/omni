@@ -93,6 +93,26 @@ failing that, in `~/.omni/credentials` — a `0600` file that is the one place
 a key may be written down. See
 [API keys and credentials](../credentials/).
 
+Four more keys apply to native sessions on a backend:
+
+```toml
+[backends.gateway]
+base_url            = "https://gateway.example.com"
+api_style           = "openai"
+max_attempts        = 5       # tries at one model call
+retry_budget        = "5m"    # all the waiting between those tries
+stream_idle_timeout = "10m"   # how long the server can stay silent
+api_key_helper      = ["/usr/local/bin/gateway-key", "--profile", "work"]
+```
+
+Unset, the first three are as shown. `stream_idle_timeout` covers the wait for the
+first byte too, which is the one to raise for a local server that takes a while to
+load a model. A native session reads them each run. `omni -c backends.gateway.max_attempts=2
+serve` sets one for a daemon's life.
+
+`api_key_helper` is for a gateway with short-lived keys. See
+[API keys and credentials](../credentials/#a-command-that-prints-a-key).
+
 ## Native sessions
 
 `omni serve` runs native sessions itself: `omni chat --new`, and any client's
@@ -172,8 +192,9 @@ have come from. That covers:
 - A model with no `native.backend`, which would call Anthropic's or OpenAI's API
   with a key from the daemon's environment or `~/.omni/credentials`.
 - A `native.backend` that isn't on a loopback address.
-- A `native.backend` with `api_key_env`, even on a loopback address, because omni
-  can't tell a key that's real from one that isn't, or what the server does with it.
+- A `native.backend` with `api_key_env` or `api_key_helper`, even on a loopback
+  address, because omni can't tell a key that's real from one that isn't, or what
+  the server does with it. A helper isn't run.
 
 Only an address counts as loopback: `127.0.0.1`, `[::1]` and the like. A name
 doesn't, not even `localhost`, so write the address.

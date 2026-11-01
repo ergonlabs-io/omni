@@ -36,6 +36,7 @@ func NewAnthropic(o Options) (*Anthropic, error) {
 		// Added last, because a backend's own headers may set this one too.
 		c.headers.Add("anthropic-beta", anthropicOAuth)
 	}
+	c.setKey = func(h http.Header, key string) { h.Set("x-api-key", key) }
 	c.classify = anthropicKind
 	c.newDecoder = func() decoder {
 		return &anthropicDecoder{turn: newTurn(FamilyAnthropic), blocks: map[int]*anthropicBlock{}}

@@ -166,6 +166,18 @@ func (e *Effective) Resolve(agentStyle string) ([]ResolvedRule, []Issue) {
 				})
 				continue
 			}
+			// The daemon runs a helper for its own sessions. A launched agent's
+			// proxy is another process, so this would be a second place to run it.
+			if b.APIKeyHelper.Source != "" {
+				issues = append(issues, Issue{
+					Path: path,
+					Message: fmt.Sprintf("backend %q gets its key from api_key_helper, which only native "+
+						"sessions use: a routing rule needs a backend with api_key_env", r.Backend),
+					Source: r.Source,
+					Level:  LevelError,
+				})
+				continue
+			}
 			if rr.Model == "" {
 				rr.Model = b.Model
 			}

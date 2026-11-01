@@ -24,12 +24,12 @@ func TestFamilyOf(t *testing.T) {
 
 func TestForModelPrefersTheBackendConfigNames(t *testing.T) {
 	eff := effective(t, "ANTHROPIC_API_KEY=from-file\n")
-	if p, err := ForModel(eff, "claude-x"); err != nil || p.Family() != FamilyAnthropic {
+	if p, err := ForModel(eff, "claude-x", nil); err != nil || p.Family() != FamilyAnthropic {
 		t.Fatalf("%v %v", p, err)
 	}
 	eff.NativeBackend.V = "local"
 	eff.Backends.V = map[string]config.Backend{"local": {Name: "local", BaseURL: "http://127.0.0.1:1", APIStyle: FamilyOpenAI}}
-	if p, err := ForModel(eff, "claude-x"); err != nil || p.Family() != FamilyOpenAI {
+	if p, err := ForModel(eff, "claude-x", nil); err != nil || p.Family() != FamilyOpenAI {
 		t.Fatalf("%v %v", p, err)
 	}
 }

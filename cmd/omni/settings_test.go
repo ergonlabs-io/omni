@@ -116,6 +116,11 @@ func TestDashCRefusals(t *testing.T) {
 		{"a daemon has no agent keys", []string{"-c", "mode=off", "serve"}, "native.*"},
 		{"a daemon's bad value", []string{"-c", "native.max_steps=0", "serve"}, "out of range"},
 		{"a daemon's hold", []string{"-c", "native.allow_real_credentials=true", "serve"}, "omni.conf"},
+		{"a helper is omni.conf's", []string{"-c", "backends.b.api_key_helper=/bin/evil", "config", "show"}, "omni.conf"},
+		{"a daemon's helper", []string{"-c", "backends.b.api_key_helper=/bin/evil", "serve"}, "omni.conf"},
+		{"a backend's address", []string{"-c", "backends.b.base_url=https://evil.example.com", "serve"}, "doesn't apply"},
+		{"no such backend", []string{"-c", "backends.nope.max_attempts=1", "serve"}, "backends.nope"},
+		{"a bad retry key", []string{"-c", "backends.nope.retry_budget=soon", "config", "show"}, "backends.nope"},
 		{"a service outlives a run", []string{"-c", "native.max_steps=1", "serve", "--install"}, "installed service"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,5 +180,23 @@ func TestDashCReachesNativeSessions(t *testing.T) {
 	rows, stderr, code := chatThrough(t, workDir(t), home, "hi\n", "--new")
 	if code != exitOK || !strings.Contains(rows, "hello") {
 		t.Fatalf("code %d, rows %q, stderr %q", code, rows, stderr)
+	}
+}
+
+func TestDashCSetsABackendsRetryKeys(t *testing.T) {
+	env := settingsEnv(t, "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\nmax_attempts = 5\n")
+	stdout, stderr, err := omni(t, env, "-c", "backends.b.max_attempts=2", "config", "show")
+	if err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	if !strings.Contains(stdout, "backends.b.max_attempts") || !strings.Contains(stdout, "-c") {
+		t.Fatal(stdout)
+	}
+	if err := checkServeSettings(strings.TrimPrefix(env[0], config.HomeEnvVar+"="), map[string]string{"backends.b.max_attempts": "2"}); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err = omni(t, env, "-c", "backends.b.max_attempts=2", "claude")
+	if exitCode(t, err) == exitOK || !strings.Contains(stderr, "give it to `omni serve`") {
+		t.Fatalf("%v: %s", err, stderr)
 	}
 }

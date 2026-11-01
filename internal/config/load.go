@@ -153,7 +153,24 @@ func ParseOverrides(pairs []string) (map[string]string, error) {
 // NativeKey reports whether an override key is one only native sessions read. A
 // launched agent never looks at these, and the daemon looks at nothing else.
 func NativeKey(path string) bool {
-	return strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.")
+	if strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.") {
+		return true
+	}
+	_, key, ok := backendKey(path)
+	if !ok {
+		return false
+	}
+	known, _ := setRawBackendField(&rawBackend{}, key, "1")
+	return known || omniConfOnly(path)
+}
+
+// backendKey splits a backends.<name>.<key> path.
+func backendKey(path string) (name, key string, ok bool) {
+	rest, ok := strings.CutPrefix(path, "backends.")
+	if !ok {
+		return "", "", false
+	}
+	return strings.Cut(rest, ".")
 }
 
 // Override applies layer 6 (CLI flags) on top of an already-loaded
@@ -166,7 +183,8 @@ func NativeKey(path string) bool {
 //
 // What a file layer can't set, this can't either. A credential-shaped key or value
 // is refused without being repeated, what only a person may turn on is omni.conf's
-// alone, and anything with no scalar key here (route, env, backends) is unknown.
+// alone, and anything with no scalar key here (route, env, what a backend is) is
+// unknown.
 func (e *Effective) Override(overrides map[string]string, source string) error {
 	if len(overrides) == 0 {
 		return nil
@@ -198,6 +216,9 @@ func (e *Effective) Override(overrides map[string]string, source string) error {
 	applyAgent(e, patch.agent, loc, &e.Issues)
 	applyNative(e, patch.native, loc, &e.Issues)
 	applyModels(e, patch.models, loc, &e.Issues)
+	if err := applyBackendOverrides(e, patch.backends, loc); err != nil {
+		return fmt.Errorf("config: refusing override: %w", err)
+	}
 	runChecks(e)
 	if e.HasFatal() {
 		return fmt.Errorf("config: refusing override: %s", firstFatal(e.allIssues()))
@@ -211,6 +232,7 @@ type overridePatch struct {
 	agent    rawAgent
 	native   rawNative
 	models   map[string]rawModel
+	backends map[string]rawBackend
 }
 
 func (p *overridePatch) set(path, v string) (bool, error) {
@@ -230,6 +252,17 @@ func (p *overridePatch) set(path, v string) (bool, error) {
 		known, err := setRawModelField(&r, rest[i+1:], v)
 		if known && err == nil {
 			p.models[rest[:i]] = r
+		}
+		return known, err
+	}
+	if name, key, ok := backendKey(path); ok {
+		if p.backends == nil {
+			p.backends = map[string]rawBackend{}
+		}
+		r := p.backends[name]
+		known, err := setRawBackendField(&r, key, v)
+		if known && err == nil {
+			p.backends[name] = r
 		}
 		return known, err
 	}

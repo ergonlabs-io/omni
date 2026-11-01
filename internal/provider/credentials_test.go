@@ -88,7 +88,7 @@ func TestUnknownFamily(t *testing.T) {
 	if _, err := New(effective(t, ""), "gemini"); err == nil {
 		t.Error("no error")
 	}
-	if _, err := NewBackend(effective(t, ""), config.Backend{Name: "x", APIStyle: "gemini"}); err == nil {
+	if _, err := NewBackend(effective(t, ""), config.Backend{Name: "x", APIStyle: "gemini"}, nil); err == nil {
 		t.Error("no error")
 	}
 }
@@ -104,7 +104,7 @@ func TestNewBackend(t *testing.T) {
 				APIKeyEnv: "ROUTER_KEY",
 				APIStyle:  f.name,
 				Headers:   map[string]string{"X-Title": "omni"},
-			})
+			}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestNewBackend(t *testing.T) {
 
 func TestNewBackendWithoutItsCredential(t *testing.T) {
 	eff := effective(t, "")
-	_, err := NewBackend(eff, config.Backend{Name: "router", BaseURL: "https://example.com", APIKeyEnv: "ROUTER_KEY", APIStyle: FamilyOpenAI})
+	_, err := NewBackend(eff, config.Backend{Name: "router", BaseURL: "https://example.com", APIKeyEnv: "ROUTER_KEY", APIStyle: FamilyOpenAI}, nil)
 	if err == nil || !strings.Contains(err.Error(), "ROUTER_KEY") {
 		t.Errorf("error = %v", err)
 	}
@@ -136,7 +136,7 @@ func TestLocalBackendNeedsNoCredential(t *testing.T) {
 		w.WriteHeader(500)
 		io.WriteString(w, "{}")
 	})
-	p, err := NewBackend(eff, config.Backend{Name: "local", BaseURL: u.URL, APIStyle: FamilyOpenAI})
+	p, err := NewBackend(eff, config.Backend{Name: "local", BaseURL: u.URL, APIStyle: FamilyOpenAI}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

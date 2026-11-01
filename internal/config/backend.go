@@ -2,10 +2,14 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/suggest"
 )
@@ -52,6 +56,19 @@ type Backend struct {
 	Headers map[string]string
 	// Source is the file:line that declared this backend.
 	Source string
+
+	// MaxAttempts and RetryBudget replace a native session's retry limits, and
+	// StreamIdleTimeout how long its requests wait on a silent stream. An empty
+	// Source means the backend doesn't set the key. These three are the only keys
+	// of a backend that -c can change.
+	MaxAttempts       Value[int]
+	RetryBudget       Value[time.Duration]
+	StreamIdleTimeout Value[time.Duration]
+	// APIKeyHelper is a program and its arguments, which print a short-lived key. It
+	// is an alternative to APIKeyEnv, native sessions only, and read from omni.conf
+	// and nowhere else: the daemon runs it as the person running the daemon, outside
+	// any sandbox. See internal/keyhelper.
+	APIKeyHelper Value[[]string]
 }
 
 // rawBackend mirrors a [backends.<name>] table.
@@ -61,16 +78,25 @@ type rawBackend struct {
 	APIStyle  *string           `toml:"api_style"`
 	Model     *string           `toml:"model"`
 	Headers   map[string]string `toml:"headers"`
+
+	MaxAttempts       *int     `toml:"max_attempts"`
+	RetryBudget       *string  `toml:"retry_budget"`
+	StreamIdleTimeout *string  `toml:"stream_idle_timeout"`
+	APIKeyHelper      []string `toml:"api_key_helper"`
 }
 
 // knownBackendPaths are the recognized dotted keys inside a
 // [backends.<name>] table. headers is a wildcard: its right-hand sides are
 // user-chosen header names, not schema.
 var knownBackendPaths = map[string]bool{
-	"base_url":    true,
-	"api_key_env": true,
-	"api_style":   true,
-	"model":       true,
+	"base_url":            true,
+	"api_key_env":         true,
+	"api_style":           true,
+	"model":               true,
+	"max_attempts":        true,
+	"retry_budget":        true,
+	"stream_idle_timeout": true,
+	"api_key_helper":      true,
 }
 
 var knownBackendWildcards = []string{"headers"}
@@ -193,9 +219,86 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 			continue
 		}
 
+		if !applyHelper(&b, rb.APIKeyHelper, path+".api_key_helper", loc, issues) {
+			continue
+		}
+		applyBackendLimits(&b, rb, path, loc, issues)
+
 		merged[name] = b
 	}
 	e.Backends = Value[map[string]Backend]{merged, loc("backends")}
+}
+
+// applyHelper validates a backend's api_key_helper. A backend with a helper that
+// can't be used is dropped rather than left to run with no key.
+func applyHelper(b *Backend, command []string, path string, loc locator, issues *[]Issue) bool {
+	if command == nil {
+		return true
+	}
+	refuse := func(message string) bool {
+		*issues = append(*issues, Issue{Path: path, Message: message, Source: loc(path), Level: LevelError})
+		return false
+	}
+	if b.APIKeyEnv != "" {
+		return refuse(fmt.Sprintf("backend %q names both api_key_env and api_key_helper, and a key comes from one place", b.Name))
+	}
+	if len(command) == 0 || !filepath.IsAbs(command[0]) {
+		return refuse("api_key_helper starts with the program's absolute path: the daemon's PATH and folder aren't your shell's")
+	}
+	b.APIKeyHelper = Value[[]string]{command, loc(path)}
+	return true
+}
+
+// applyBackendLimits overlays what r sets of a backend's limits. A bad value leaves
+// whatever was there.
+func applyBackendLimits(b *Backend, r rawBackend, path string, loc locator, issues *[]Issue) {
+	if r.MaxAttempts != nil && atLeast(*r.MaxAttempts, 1, path+".max_attempts", loc, issues) {
+		b.MaxAttempts = Value[int]{*r.MaxAttempts, loc(path + ".max_attempts")}
+	}
+	if d, ok := durationOK(r.RetryBudget, path+".retry_budget", loc, issues); ok {
+		b.RetryBudget = Value[time.Duration]{d, loc(path + ".retry_budget")}
+	}
+	if d, ok := durationOK(r.StreamIdleTimeout, path+".stream_idle_timeout", loc, issues); ok {
+		b.StreamIdleTimeout = Value[time.Duration]{d, loc(path + ".stream_idle_timeout")}
+	}
+}
+
+// durationOK reads a duration a person set, such as "90s". Under a second would stop
+// every request.
+func durationOK(raw *string, path string, loc locator, issues *[]Issue) (time.Duration, bool) {
+	if raw == nil {
+		return 0, false
+	}
+	d, err := time.ParseDuration(*raw)
+	if err == nil && d >= time.Second {
+		return d, true
+	}
+	*issues = append(*issues, Issue{
+		Path:    path,
+		Message: fmt.Sprintf("invalid duration %q (want one of a second or more, such as \"90s\" or \"5m\")", *raw),
+		Source:  loc(path),
+		Level:   LevelError,
+	})
+	return 0, false
+}
+
+// applyBackendOverrides is -c's way in to a backend, a key at a time. It can't declare
+// one: where prompts go is omni.conf's to say.
+func applyBackendOverrides(e *Effective, patches map[string]rawBackend, loc locator) error {
+	if len(patches) == 0 {
+		return nil
+	}
+	merged := maps.Clone(e.Backends.V)
+	for _, name := range slices.Sorted(maps.Keys(patches)) {
+		b, ok := merged[name]
+		if !ok {
+			return fmt.Errorf("no [backends.%s] in omni.conf%s", name, didYouMeanBackend(name, e.Backends.V))
+		}
+		applyBackendLimits(&b, patches[name], "backends."+name, loc, &e.Issues)
+		merged[name] = b
+	}
+	e.Backends.V = merged
+	return nil
 }
 
 func validAPIStyle(s string) bool { return s == "anthropic" || s == "openai" }

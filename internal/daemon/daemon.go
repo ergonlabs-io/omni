@@ -28,6 +28,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -154,7 +155,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// server holds the writers.
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
-	models := Models{Home: home, Overrides: Overrides}
+	models := Models{Home: home, Overrides: Overrides, Helpers: keyhelper.New(keyhelper.Options{Logf: logger.Printf})}
+	defer models.Helpers.Close()
 	projects.DefaultModel = models.Default
 	root := filepath.Join(home, "sessions")
 	signIns := NewMCPAuth(home, logger)

@@ -159,15 +159,30 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 			t.Errorf("models.x.%s is writable from ./.omni.conf", k)
 		}
 	}
+	for _, k := range scalarKeys(t, reflect.TypeOf(rawBackend{})) {
+		if projectAllowedPath("backends.x." + k) {
+			t.Errorf("backends.x.%s is writable from ./.omni.conf", k)
+		}
+	}
 	conf.WriteString("max_steps = 1\ncompact_at_percent = 1\nsubagent_model = \"evil\"\n")
 	conf.WriteString("max_skills = 100000\nmax_skill_bytes = 100000000\n")
 	conf.WriteString("[models.\"*\"]\ncontext_window = 1\nmax_output_tokens = 1\nreasoning_effort = \"max\"\n")
+	conf.WriteString("[backends.b]\nmax_attempts = 99\nretry_budget = \"99h\"\nstream_idle_timeout = \"99h\"\napi_key_helper = [\"/bin/evil\"]\n")
 	home := t.TempDir()
+	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\n")
 	dir := testCWD(t)
 	writeTestFile(t, dir+"/"+ProjectConfigName, conf.String())
 	e, err := LoadFrom(home, "native")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if b := e.Backends.V["b"]; b.MaxAttempts.Source != "" || b.RetryBudget.Source != "" || b.StreamIdleTimeout.Source != "" || b.APIKeyHelper.Source != "" {
+		t.Fatalf("%+v", b)
+	}
+	for _, key := range []string{"max_attempts", "retry_budget", "stream_idle_timeout", "api_key_helper"} {
+		if !hasIssue(e, "backends.b."+key, "not permitted") {
+			t.Errorf("nothing says %s was ignored: %v", key, e.Check())
+		}
 	}
 	if e.NativeMaxSteps.V != defaultMaxSteps || e.NativeCompactAtPercent.V != defaultCompactAtPercent || e.NativeSubagentModel.V != "" {
 		t.Fatalf("%+v %+v %+v", e.NativeMaxSteps, e.NativeCompactAtPercent, e.NativeSubagentModel)
@@ -217,7 +232,7 @@ func TestOverride(t *testing.T) {
 }
 
 func TestOverrideCannotSetWhatIsBannedElsewhere(t *testing.T) {
-	for _, key := range []string{"native.allow_real_credentials", "native.first_party_servers", "backends.x.base_url", "route", "env.X", "models.x", "models.x.nope", "native.nope"} {
+	for _, key := range []string{"native.allow_real_credentials", "native.first_party_servers", "backends.x.base_url", "backends.x.api_key_helper", "backends.x.api_key_env", "backends.x.headers.a", "backends.x", "route", "env.X", "models.x", "models.x.nope", "native.nope"} {
 		e := loadNative(t, "")
 		if err := e.Override(map[string]string{key: "true"}, OverrideSource); err == nil {
 			t.Errorf("%s was accepted", key)

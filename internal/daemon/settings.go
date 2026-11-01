@@ -150,7 +150,7 @@ func (s *Settings) Models() api.ModelListResult {
 	got.Locked = eff.NativeModel.V != "" && config.SetByPerson(s.Home, eff.NativeModel)
 
 	states := map[string]api.ProviderStatus{}
-	for _, p := range providers(eff, got.Default) {
+	for _, p := range providers(eff, got.Default, s.Readiness.Models.Helpers) {
 		states[p.Name] = p
 	}
 	add := func(model, backend, name string) {

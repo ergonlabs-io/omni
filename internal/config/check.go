@@ -182,6 +182,9 @@ func scanCredentials(e *Effective) {
 		// here means someone pasted the key itself into the wrong field —
 		// exactly the mistake worth catching loudly.
 		check("backends."+name+".api_key_env", b.Source, b.APIKeyEnv)
+		for _, arg := range b.APIKeyHelper.V {
+			check("backends."+name+".api_key_helper", b.APIKeyHelper.Source, arg)
+		}
 		for hk, hv := range b.Headers {
 			check("backends."+name+".headers."+hk, b.Source, hv)
 		}
@@ -221,7 +224,7 @@ func checkBackendCredentials(e *Effective) {
 	}
 	for _, name := range sortedBackendNames(e.Backends.V) {
 		b := e.Backends.V[name]
-		if b.APIKeyEnv != "" || b.Policy(upstream) != AuthNone {
+		if b.APIKeyEnv != "" || b.APIKeyHelper.Source != "" || b.Policy(upstream) != AuthNone {
 			continue
 		}
 		if u, err := url.Parse(b.BaseURL); err == nil && isLoopbackAddr(u.Host) {

@@ -130,8 +130,12 @@ const (
 	firstPartyKey      = "native.first_party_servers"
 )
 
-// omniConfOnly reports whether a key can only be set in omni.conf.
-func omniConfOnly(path string) bool { return path == realCredentialsKey || path == firstPartyKey }
+// omniConfOnly reports whether a key can only be set in omni.conf. A backend's helper
+// is here because it runs a command: nothing that can reach a -c gets to choose one.
+func omniConfOnly(path string) bool {
+	return path == realCredentialsKey || path == firstPartyKey ||
+		(strings.HasPrefix(path, "backends.") && strings.HasSuffix(path, ".api_key_helper"))
+}
 
 // setRawNativeField is setRawDefaultsField's counterpart for [native], for -c.
 // OMNI_* doesn't reach these: envLayers only looks for defaults and agent keys.
@@ -200,6 +204,27 @@ func setRawModelField(m *rawModel, path, v string) (known bool, err error) {
 		m.MaxOutputTokens = &i
 	case "reasoning_effort":
 		m.ReasoningEffort = &v
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// setRawBackendField is setRawDefaultsField's counterpart for a [backends.<name>]
+// table, for -c. It takes a backend's limits and nothing else: the rest says where
+// prompts go and what they go with. OMNI_* doesn't reach any of it.
+func setRawBackendField(b *rawBackend, path, v string) (known bool, err error) {
+	switch path {
+	case "max_attempts":
+		i, e := strconv.Atoi(v)
+		if e != nil {
+			return true, e
+		}
+		b.MaxAttempts = &i
+	case "retry_budget":
+		b.RetryBudget = &v
+	case "stream_idle_timeout":
+		b.StreamIdleTimeout = &v
 	default:
 		return false, nil
 	}

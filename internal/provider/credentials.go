@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/keyhelper"
 )
 
 // The variables a family's own API key is looked up under, in the environment
@@ -28,14 +29,15 @@ func FamilyOf(model string) (string, bool) {
 }
 
 // ForModel builds the adapter a native session of this model calls: native.backend
-// if config names one, or else the provider its name belongs to.
-func ForModel(eff *config.Effective, model string) (Provider, error) {
+// if config names one, or else the provider its name belongs to. helpers runs a
+// backend's api_key_helper, which doesn't happen until a request needs a key.
+func ForModel(eff *config.Effective, model string, helpers *keyhelper.Set) (Provider, error) {
 	if name := eff.NativeBackend.V; name != "" {
 		b, ok := eff.Backends.V[name]
 		if !ok {
 			return nil, fmt.Errorf("native.backend names %q, and there is no [backends.%s] in omni.conf", name, name)
 		}
-		return NewBackend(eff, b)
+		return NewBackend(eff, b, helpers)
 	}
 	family, ok := FamilyOf(model)
 	if !ok {
@@ -68,9 +70,16 @@ func New(eff *config.Effective, family string) (Provider, error) {
 }
 
 // NewBackend builds the adapter for a declared backend. The backend's api_key_env
-// may be empty, which is only legal for a loopback endpoint.
-func NewBackend(eff *config.Effective, b config.Backend) (Provider, error) {
-	o := Options{BaseURL: b.BaseURL, Headers: b.Headers}
+// may be empty, which is only legal for a loopback endpoint. Building one runs nothing,
+// so asking whether a backend could work costs nothing either.
+func NewBackend(eff *config.Effective, b config.Backend, helpers *keyhelper.Set) (Provider, error) {
+	o := Options{BaseURL: b.BaseURL, Headers: b.Headers, IdleTimeout: b.StreamIdleTimeout.V}
+	if len(b.APIKeyHelper.V) > 0 {
+		if helpers == nil {
+			return nil, fmt.Errorf("backend %s uses api_key_helper, which only the daemon runs", b.Name)
+		}
+		o.Keys = helpers.For(b.Name, b.APIKeyHelper.V)
+	}
 	if b.APIKeyEnv != "" {
 		key, _, ok := eff.SecretFor(b.APIKeyEnv)
 		if !ok {

@@ -10,6 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -24,6 +25,9 @@ type Models struct {
 	Home string
 	// Overrides are `omni -c` keys, which last as long as this daemon does.
 	Overrides map[string]string
+	// Helpers runs backends' api_key_helper, and holds what they print. Only a daemon
+	// has one, and a key it holds goes to a model API and nowhere else.
+	Helpers *keyhelper.Set
 }
 
 // load reads config as it is now.
@@ -63,7 +67,7 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 	if hold != nil && !eff.NativeRealCredentials.V {
 		return nil, false, hold
 	}
-	p, err := provider.ForModel(eff, meta.Model)
+	p, err := provider.ForModel(eff, meta.Model, m.Helpers)
 	return p, hold != nil, err
 }
 
@@ -120,10 +124,14 @@ func (m Models) Settings(model string) SessionSettings {
 		return SessionSettings{}
 	}
 	set := eff.ModelSettings(model)
+	// A backend that doesn't set these has zeroes, which are the loop's defaults.
+	b := eff.Backends.V[eff.NativeBackend.V]
 	return SessionSettings{
 		Limits: loop.Limits{
 			MaxSteps:         eff.NativeMaxSteps.V,
 			MaxTokens:        set.MaxOutputTokens,
+			MaxAttempts:      b.MaxAttempts.V,
+			RetryBudget:      b.RetryBudget.V,
 			ContextWindow:    set.ContextWindow,
 			CompactAtPercent: eff.NativeCompactAtPercent.V,
 			MaxSkills:        eff.NativeMaxSkills.V,
@@ -136,11 +144,12 @@ func (m Models) Settings(model string) SessionSettings {
 
 // holdFix is how to run a native session while the hold is on.
 const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
-	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env"
+	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env or api_key_helper"
 
 // credentialHold says why config would hand a native session a real credential, or
 // nil if it wouldn't. It runs before anything reads one, so it is the same whether
-// the key is in the environment, in ~/.omni/credentials, or not there at all.
+// the key is in the environment, in ~/.omni/credentials, not there at all, or would
+// come from a helper, which doesn't run.
 //
 // A server on this machine stays allowed, because no key goes to it. A key does, if
 // the backend names one: nothing says that variable isn't a real key, or that what's
@@ -172,6 +181,9 @@ func backendHold(b config.Backend) error {
 	}
 	if b.APIKeyEnv != "" {
 		return fmt.Errorf("native.backend %q names api_key_env: %s", b.Name, holdFix)
+	}
+	if b.APIKeyHelper.Source != "" {
+		return fmt.Errorf("native.backend %q names api_key_helper: %s", b.Name, holdFix)
 	}
 	return nil
 }
