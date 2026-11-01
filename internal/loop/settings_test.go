@@ -106,7 +106,11 @@ func (n *spawnNest) Spawn(_ context.Context, req Spawn) (event.Result, error) {
 	n.got = append(n.got, req)
 	return event.Result{}, nil
 }
+func (*spawnNest) Await(context.Context, event.ToolCallID) (event.Result, error) {
+	return event.Result{}, nil
+}
 func (*spawnNest) Abandon(context.Context, event.ToolCallID) error { return nil }
+func (*spawnNest) TurnStopped(context.Context) error               { return nil }
 func (*spawnNest) Admit(context.Context) error                     { return nil }
 
 func TestSubagentModelIsForAChildNothingNames(t *testing.T) {

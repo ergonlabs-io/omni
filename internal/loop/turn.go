@@ -70,6 +70,16 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	if err := s.endRequests(id, event.ApprovalReason(end.code)); err != nil {
 		return err
 	}
+	// A stopped turn takes its children with it, or a stopped parent would leave work
+	// waiting that nobody can see. spawnTool.abandon does this for the child it was
+	// waiting on, and this for those that were waiting on it.
+	if end.code == NoticeTurnInterrupted && s.cfg.Nest != nil {
+		if err := s.cfg.Nest.TurnStopped(s.logCtx); err != nil {
+			if _, err := s.notify(id, "warn", NoticeChildLeft, "the turn was stopped, and a child waiting on it could not be cancelled: "+err.Error()); err != nil {
+				return err
+			}
+		}
+	}
 	// Everything the turn did is on the log by now, and each write was fsynced, so
 	// a client told it's over can rely on what it reads.
 	_, err = s.notify(id, end.level, end.code, end.text)

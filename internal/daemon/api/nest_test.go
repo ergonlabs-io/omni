@@ -56,7 +56,11 @@ func (n *heldNative) Run(ctx context.Context, s NativeSession) error {
 
 func (n *heldNative) release(id event.SessionID) {
 	release, _ := n.channels(id)
-	close(release)
+	select {
+	case <-release:
+	default:
+		close(release)
+	}
 }
 
 // spawned starts a child of s from a tool call that nobody here is cancelling, and

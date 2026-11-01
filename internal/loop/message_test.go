@@ -20,6 +20,9 @@ type fakeMail struct {
 	sent []inbox.Envelope
 	to   []string
 	err  error
+
+	spawn  event.ToolCallID // what a Post picks up
+	posted chan struct{}    // told of each Post, if set
 }
 
 func (m *fakeMail) Post(_ context.Context, to string, env inbox.Envelope) (Posted, error) {
@@ -29,7 +32,10 @@ func (m *fakeMail) Post(_ context.Context, to string, env inbox.Envelope) (Poste
 		return Posted{}, m.err
 	}
 	m.sent, m.to = append(m.sent, env), append(m.to, to)
-	return Posted{To: event.SessionID(to)}, nil
+	if m.posted != nil {
+		m.posted <- struct{}{}
+	}
+	return Posted{To: event.SessionID(to), Spawn: m.spawn}, nil
 }
 
 // post puts a message on the log, as the daemon would.

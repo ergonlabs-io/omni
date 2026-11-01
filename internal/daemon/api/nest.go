@@ -56,9 +56,16 @@ var _ loop.Nest = (*nest)(nil)
 // childRun is a child this daemon started, until it has a result.
 type childRun struct {
 	done      chan event.Result // holds the result, for a parent that is waiting
+	asked     chan struct{}     // holds a signal that it has asked its parent something
+	parent    event.SessionID
 	call      event.ToolCallID
 	artifacts []string
-	detached  bool // guarded by Server.mu
+
+	// All guarded by Server.mu.
+	detached bool
+	waiting  bool // a call of the parent's is in await
+	released bool // the parent has heard a question, so its turn goes on without this
+	asking   bool // a question is waiting on a reply
 }
 
 // runStop is how to end a run the hard way, and how to know it has ended.
@@ -205,7 +212,7 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 	}
 
 	id := childID(n.id, req.Call)
-	c := &childRun{done: make(chan event.Result, 1), call: req.Call}
+	c := &childRun{done: make(chan event.Result, 1), asked: make(chan struct{}, 1), parent: n.id, call: req.Call, waiting: true}
 	meta := event.SessionMeta{
 		ID:        id,
 		Kind:      nativeKind,
@@ -255,13 +262,108 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 		return event.Result{}, err
 	}
 	s.drive(l)
+	return s.await(ctx, id, c)
+}
 
+// await is a parent's call waiting for a child. The call has to end for its model to
+// hear a question, so it does, and the child is released: if nothing has gone back to
+// waiting by the time it ends, its result goes to the inbox, which childEnded decides
+// in one step with taking the child off the list, as await does here.
+func (s *Server) await(ctx context.Context, id event.SessionID, c *childRun) (event.Result, error) {
+	select {
+	case res := <-c.done:
+		return res, nil
+	case <-ctx.Done():
+		s.mu.Lock()
+		c.waiting = false
+		s.mu.Unlock()
+		return event.Result{}, ctx.Err()
+	case <-c.asked:
+	}
+	s.mu.Lock()
+	over := s.children[id] != c
+	if !over {
+		c.released, c.waiting = true, false
+	}
+	s.mu.Unlock()
+	if !over {
+		return event.Result{SessionID: id, Status: loop.ResultAsked}, nil
+	}
 	select {
 	case res := <-c.done:
 		return res, nil
 	case <-ctx.Done():
 		return event.Result{}, ctx.Err()
 	}
+}
+
+// Await implements loop.Nest.
+func (n *nest) Await(ctx context.Context, call event.ToolCallID) (event.Result, error) {
+	s, id := n.s, childID(n.id, call)
+	s.mu.Lock()
+	c := s.children[id]
+	if c != nil {
+		c.waiting = true
+	}
+	s.mu.Unlock()
+	if c == nil {
+		return event.Result{}, nil
+	}
+	return s.await(ctx, id, c)
+}
+
+// childAsked notes a question on its way to the parent, and wakes a call waiting for
+// that child. One signal is enough: the question itself is on the log.
+func (s *Server) childAsked(id event.SessionID) {
+	s.mu.Lock()
+	c := s.children[id]
+	if c != nil {
+		c.asking = true
+	}
+	s.mu.Unlock()
+	if c != nil {
+		select {
+		case c.asked <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// childAnswered notes a reply to a child, and says which spawn call it picks up from,
+// if its parent's turn had gone on without it. A child whose parent's run ended
+// isn't waited for by anything.
+func (s *Server) childAnswered(id event.SessionID) event.ToolCallID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.children[id]
+	if c == nil || !c.asking {
+		return ""
+	}
+	c.asking = false
+	if !c.released || c.detached {
+		return ""
+	}
+	return c.call
+}
+
+// TurnStopped implements loop.Nest.
+func (n *nest) TurnStopped(ctx context.Context) error {
+	s := n.s
+	var waiting []event.SessionID
+	s.mu.Lock()
+	for id, c := range s.children {
+		if c.parent == n.id && c.released && !c.detached {
+			waiting = append(waiting, id)
+		}
+	}
+	s.mu.Unlock()
+	var failed []error
+	for _, id := range waiting {
+		if _, err := s.cancelTree(ctx, id, "abandon\x00"+string(id)); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
 }
 
 // startChild gives a linked child its context and its task.
@@ -438,6 +540,7 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 	s.mu.Lock()
 	c := s.children[l.id]
 	delete(s.children, l.id)
+	unheard := c != nil && c.released && !c.waiting && !c.detached
 	s.mu.Unlock()
 
 	res := loop.Outcome(entries, why)
@@ -450,6 +553,11 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 	}
 	if err := s.deliver(meta, res); err != nil {
 		s.logf("session %s: deliver its result to %s: %v", l.id, meta.Parent.Session, err)
+	}
+	if unheard {
+		if err := s.postResult(l.id, res); err != nil {
+			s.logf("session %s: post its result to %s: %v", l.id, meta.Parent.Session, err)
+		}
 	}
 	if c != nil {
 		c.done <- res
@@ -481,6 +589,21 @@ func (s *Server) setChildState(w *writer, call event.ToolCallID, child event.Ses
 	return err
 }
 
+// tellUnanswered lets a child go that was waiting on a question its parent heard and
+// left. A question the parent never heard isn't that: it wakes the parent instead.
+func (s *Server) tellUnanswered(id event.SessionID) {
+	l, err := s.hub.use(s.runs, id)
+	if err != nil {
+		s.logf("session %s: tell it that it has no answer: %v", id, err)
+		return
+	}
+	defer s.hub.done(l)
+	item := noticeItem(itemIDFor("unanswered\x00"+string(id)), loop.NoticeAskUnanswered, "the parent session ended without answering")
+	if _, err := l.w.once(s.runs, item, guardNone); err != nil {
+		s.logf("session %s: tell it that it has no answer: %v", id, err)
+	}
+}
+
 // detach reports the children a session has left running. They carry on, and their
 // budget with them, since that goes by the tree. Cancelling isn't ending: a
 // cancelled session's children are stopped, not left.
@@ -497,12 +620,17 @@ func (s *Server) detach(l *live) {
 		s.mu.Lock()
 		c := s.children[child.id]
 		first := c != nil && !c.detached
+		unanswered := false
 		if first {
 			c.detached = true
+			unanswered = c.asking && c.released
 		}
 		s.mu.Unlock()
 		if !first {
 			continue
+		}
+		if unanswered {
+			s.tellUnanswered(child.id)
 		}
 		err := s.setChildState(w, c.call, child.id, event.ChildDetached)
 		if err == nil {

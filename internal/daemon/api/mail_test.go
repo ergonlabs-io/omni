@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -257,5 +259,200 @@ func TestASenderHearsAnAddressIsGone(t *testing.T) {
 	}
 	if err := s.goneOr(context.Background(), "laptop/shop/new", refused); !errors.Is(err, refused) {
 		t.Errorf("anything else: %v", err)
+	}
+}
+
+// deliverAll does what a real run does with its inbox. The fake one doesn't, and a run
+// that ends with mail waiting is started again.
+func deliverAll(t *testing.T, s NativeSession) {
+	t.Helper()
+	entries, err := s.Log.Read(context.Background(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range inbox.Pending(entries) {
+		item := event.Item{ID: inbox.DeliveryID(m.ID), Body: event.UserMessage{Content: textParts("delivered"), Source: event.SourcePeer}}
+		if _, err := s.Log.Append(context.Background(), s.Lease.Epoch(), item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A turn of input a fake run will never answer would start it again as well.
+	id, err := randomItemID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Log.Append(context.Background(), s.Lease.Epoch(), event.Item{ID: id, Body: event.ModelOutput{Family: "anthropic", Items: []json.RawMessage{}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// asked is a family whose child has asked its parent something, and whose parent's
+// spawn call has heard.
+func asked(t *testing.T) (n *heldNative, h *harness, parent, child NativeSession) {
+	t.Helper()
+	n = newHeldNative()
+	h = newNativeHarness(t, n)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m1", "go")
+	parent = started(t, &n.fakeNative)
+	var got chan event.Result
+	child, got = spawned(t, n, parent, "c1")
+	t.Cleanup(func() {
+		n.release(child.Meta.ID)
+		n.release(parent.Meta.ID)
+	})
+	env := inbox.New("q1", "which port?", inbox.Metadata{Type: inbox.Ask})
+	if _, err := child.Mail.Post(context.Background(), "parent", env); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-got:
+		if res.Status != loop.ResultAsked || res.SessionID != child.Meta.ID {
+			t.Fatalf("%+v", res)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("the question didn't end the wait")
+	}
+	deliverAll(t, parent)
+	return n, h, parent, child
+}
+
+func answer(replyTo string) inbox.Envelope {
+	return inbox.New("a-"+replyTo, "8080", inbox.Metadata{Type: inbox.Answer, ReplyTo: replyTo})
+}
+
+func TestAMessageThatIsNoQuestionEndsNoWait(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m1", "go")
+	parent := started(t, &n.fakeNative)
+	child, got := spawned(t, n, parent, "c1")
+	t.Cleanup(func() {
+		n.release(child.Meta.ID)
+		n.release(parent.Meta.ID)
+	})
+	if _, err := child.Mail.Post(context.Background(), "parent", chat("m1", "making progress")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-got:
+		t.Fatalf("the wait ended: %+v", res)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestAReplyPicksUpTheSpawnCall(t *testing.T) {
+	n, _, parent, child := asked(t)
+	posted, err := parent.Mail.Post(context.Background(), string(child.Meta.ID), answer("q1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if posted.Spawn != "c1" {
+		t.Fatalf("%+v", posted)
+	}
+	got := peerMessages(t, child)
+	if len(got) != 1 || got[0].Authority != inbox.AuthorityParent || got[0].Type != "answer" {
+		t.Fatalf("%+v", got)
+	}
+	again, err := parent.Mail.Post(context.Background(), string(child.Meta.ID), chat("m2", "and another thing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Spawn != "" {
+		t.Fatal("a second message picked it up too")
+	}
+
+	done := make(chan event.Result, 1)
+	go func() {
+		res, err := parent.Nest.Await(context.Background(), posted.Spawn)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- res
+	}()
+	waitUntil(t, "the wait begins", func() bool {
+		s := child.Nest.(*nest).s
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		c := s.children[child.Meta.ID]
+		return c != nil && c.waiting
+	})
+	deliverAll(t, child)
+	n.release(child.Meta.ID)
+	select {
+	case res := <-done:
+		if res.SessionID != child.Meta.ID || res.Status == loop.ResultAsked {
+			t.Fatalf("%+v", res)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("no result")
+	}
+	if got := peerMessages(t, parent); len(got) != 1 {
+		t.Fatalf("a call had its result, and so does the inbox: %+v", got)
+	}
+}
+
+func TestASecondQuestionEndsTheWaitAgain(t *testing.T) {
+	_, _, parent, child := asked(t)
+	posted, err := parent.Mail.Post(context.Background(), string(child.Meta.ID), answer("q1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child.Mail.Post(context.Background(), "parent", inbox.New("q2", "and the host?", inbox.Metadata{Type: inbox.Ask})); err != nil {
+		t.Fatal(err)
+	}
+	res, err := parent.Nest.Await(context.Background(), posted.Spawn)
+	if err != nil || res.Status != loop.ResultAsked {
+		t.Fatalf("%v: %+v", err, res)
+	}
+}
+
+// Nothing is waiting, so without this a child's result would be on the log and
+// nowhere a model would ever read it.
+func TestAResultNobodyIsWaitingForGoesToTheInbox(t *testing.T) {
+	n, _, parent, child := asked(t)
+	n.release(child.Meta.ID)
+	waitUntil(t, "the result arrives", func() bool {
+		return slices.ContainsFunc(peerMessages(t, parent), func(m event.PeerMessage) bool { return m.Type == "result" })
+	})
+	got := peerMessages(t, parent)
+	last := got[len(got)-1]
+	if last.From != string(child.Meta.ID) || last.Authority != inbox.AuthorityChild {
+		t.Fatalf("%+v", last)
+	}
+	res, err := parent.Nest.Await(context.Background(), "c1")
+	if err != nil || res.Status != "" {
+		t.Fatalf("%v: %+v", err, res)
+	}
+}
+
+func TestAQuestionLeftBehindLetsTheChildGo(t *testing.T) {
+	n, h, parent, child := asked(t)
+	n.release(parent.Meta.ID)
+	waitUntil(t, "the child hears", func() bool {
+		return noticeOn(history(t, h, child.Meta.ID), loop.NoticeAskUnanswered) != nil
+	})
+}
+
+func TestStoppingATurnCancelsTheChildWaitingOnIt(t *testing.T) {
+	_, h, parent, child := asked(t)
+	if err := parent.Nest.TurnStopped(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if noticeOn(history(t, h, child.Meta.ID), noticeCancelled) == nil {
+		t.Fatal("the child wasn't cancelled")
+	}
+}
+
+func TestStoppingATurnLeavesTheChildItIsNotWaitingFor(t *testing.T) {
+	_, h, parent, child := family(t)
+	if err := parent.Nest.TurnStopped(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if noticeOn(history(t, h, child.Meta.ID), noticeCancelled) != nil {
+		t.Fatal("spawnTool.abandon decides for a child a call is waiting on")
 	}
 }

@@ -14,7 +14,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
-const parentAddress = "parent"
+const (
+	parentAddress = "parent"
+	// resultCall stands in for the call that postResult's message would have had.
+	resultCall = event.ToolCallID("result")
+)
 
 var _ loop.Mail = (*nest)(nil)
 
@@ -111,6 +115,27 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if _, err := l.w.once(ctx, item, guardOpen); err != nil {
 		return loop.Posted{}, err
 	}
+	posted := loop.Posted{To: target, Urgent: urgent}
+	switch {
+	case authority == inbox.AuthorityChild && env.Metadata.Type == inbox.Ask:
+		s.childAsked(n.id)
+	case authority == inbox.AuthorityParent:
+		posted.Spawn = s.childAnswered(target)
+	}
 	s.drive(l)
-	return loop.Posted{To: target, Urgent: urgent}, nil
+	return posted, nil
+}
+
+// postResult puts what became of a child in its parent's inbox, for a parent that
+// isn't waiting on a call to hear it. It goes the same way as anything else a child
+// sends, so it is read as the child's words, and taint goes with it.
+func (s *Server) postResult(child event.SessionID, res event.Result) error {
+	text := loop.Summary(res)
+	if text == "" {
+		text = "the child session ended with nothing to say"
+	}
+	env := inbox.New(inbox.NewID(child, resultCall), text, inbox.Metadata{Type: inbox.Result, Status: res.Status})
+	n := nest{s: s, id: child}
+	_, err := n.Post(s.runs, parentAddress, env)
+	return err
 }

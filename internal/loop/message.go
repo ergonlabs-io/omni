@@ -3,7 +3,10 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
@@ -15,6 +18,9 @@ import (
 type Posted struct {
 	To     event.SessionID
 	Urgent bool // it will interrupt: asking isn't enough
+	// Spawn is set when this was the reply a child was waiting for, and the sender's
+	// turn had gone on without it. It is the call that started the child, for Await.
+	Spawn event.ToolCallID
 }
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
@@ -69,12 +75,42 @@ func urgentWaiting(pending []inbox.Message) bool {
 func (s *Session) deliver(entries []event.Entry) (bool, error) {
 	messages := deliverable(entries)
 	for _, m := range messages {
-		body := event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, "omni-message-"+randomID())}}, Source: event.SourcePeer}
-		if _, err := s.add("", inbox.DeliveryID(m.ID), body); err != nil {
+		if _, err := s.add("", inbox.DeliveryID(m.ID), delivery(m)); err != nil {
 			return false, err
 		}
 	}
 	return len(messages) > 0, nil
+}
+
+func delivery(m inbox.Message) event.UserMessage {
+	return event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, "omni-message-"+randomID())}}, Source: event.SourcePeer}
+}
+
+// deliverNow is the exception to waiting for the turn to end: messages a tool was
+// waiting for. A tool's result goes where its call is, so what is logged while it
+// runs still follows that result, and its next request is the first to see them.
+func deliverNow(messages []inbox.Message, env tools.Env) error {
+	for _, m := range messages {
+		if err := env.Sink.Emit(event.Item{ID: inbox.DeliveryID(m.ID), Version: event.Version, Body: delivery(m)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// arrivals says when something a waiting tool could want reaches the log. Take it
+// before reading, so that nothing can land in between.
+func (s *Session) arrivals() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.arrived
+}
+
+func (s *Session) announce() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.arrived)
+	s.arrived = make(chan struct{})
 }
 
 // messageTool sends a message. Its name, description and schema are in every frozen
@@ -109,6 +145,13 @@ func (t messageTool) peer(to string) string {
 		return policy.PeerParent
 	}
 	return policy.PeerChild
+}
+
+// asksParent reports whether a call is a question this session has to wait on. A
+// child's task is all it has, so it stops until it hears. Anything else, a parent's
+// question included, is answered when its recipient gets to it.
+func (t messageTool) asksParent(in messageInput) bool {
+	return in.Type == inbox.Ask && t.s.cfg.Meta.Parent != nil && t.peer(in.To) == policy.PeerParent
 }
 
 // authorize puts a message to the same engine as a tool call (D9). An urgent one
@@ -174,15 +217,89 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 			}
 			return spawnFailed(err.Error())
 		}
+		asking := t.asksParent(in)
+		var mark uint64
+		if asking {
+			entries, err := t.s.cfg.Log.Read(t.s.logCtx, 0, 0)
+			if err != nil {
+				return spawnFailed(err.Error())
+			}
+			mark = lastSeq(entries)
+		}
 		posted, err := t.s.cfg.Mail.Post(ctx, in.To, envelope)
 		if err != nil {
 			return spawnFailed(err.Error())
 		}
-		out, err := json.Marshal(struct {
-			ID     string          `json:"id"`
-			To     event.SessionID `json:"to"`
-			Urgent bool            `json:"urgent"`
-		}{envelope.MessageID, posted.To, posted.Urgent})
-		return tools.Result{Output: out}, err
+		if posted.Spawn != "" && t.s.cfg.Nest != nil {
+			res, err := t.s.cfg.Nest.Await(ctx, posted.Spawn)
+			if res.Status != "" || err != nil || ctx.Err() != nil {
+				return t.s.heardFrom(ctx, posted.Spawn, res, err, env)
+			}
+		}
+		if !asking {
+			return sent(envelope.MessageID, posted, false)
+		}
+		if err := t.awaitReply(ctx, mark, env); err != nil {
+			if ctx.Err() != nil {
+				return tools.Result{}, err
+			}
+			return spawnFailed(err.Error())
+		}
+		return sent(envelope.MessageID, posted, true)
 	})
+}
+
+func sent(id string, posted Posted, replied bool) (tools.Result, error) {
+	out, err := json.Marshal(struct {
+		ID      string          `json:"id"`
+		To      event.SessionID `json:"to"`
+		Urgent  bool            `json:"urgent"`
+		Replied bool            `json:"replied,omitempty"`
+	}{id, posted.To, posted.Urgent, replied})
+	return tools.Result{Output: out}, err
+}
+
+// awaitReply holds a child's question until its parent says something, which goes in
+// behind the call's result, fenced like any other message. Whatever the parent sends
+// counts, as steering a child that is stopped and listening is what asking is for.
+// It looks only past mark: what the parent sent before the question can't answer it.
+//
+// Nothing stops a parent never replying, so this ends other ways too: the turn being
+// stopped, the parent's run ending without a reply, or the tree running out of what
+// it has. The last is what bounds it, however the rest go.
+func (t messageTool) awaitReply(ctx context.Context, mark uint64, env tools.Env) error {
+	s := t.s
+	parent := string(s.cfg.Meta.Parent.Session)
+	var limits <-chan time.Time
+	if s.cfg.Nest != nil {
+		check := time.NewTicker(s.lim.AskCheck)
+		defer check.Stop()
+		limits = check.C
+	}
+	for {
+		arrived := s.arrivals()
+		entries, err := s.cfg.Log.Read(s.logCtx, mark+1, 0)
+		if err != nil {
+			return err
+		}
+		replies := slices.DeleteFunc(inbox.Pending(entries), func(m inbox.Message) bool { return m.From != parent })
+		if len(replies) > 0 {
+			return deliverNow(replies, env)
+		}
+		if slices.ContainsFunc(entries, func(e event.Entry) bool {
+			n, ok := e.Item.Body.(event.Notice)
+			return ok && n.Code == NoticeAskUnanswered
+		}) {
+			return errors.New("your parent session ended without answering: carry on with your own judgment, and say what you assumed")
+		}
+		select {
+		case <-arrived:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-limits:
+			if err := s.cfg.Nest.Admit(ctx); err != nil {
+				return err
+			}
+		}
+	}
 }

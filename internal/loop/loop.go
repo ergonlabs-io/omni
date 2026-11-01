@@ -58,6 +58,8 @@ const (
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
 	NoticeTreeLimit       = "tree_limit"               // the tree's limits stopped this session
+	NoticeAskUnanswered   = "ask_unanswered"           // the parent's run ended, and left a question
+	NoticeChildLeft       = "child_not_cancelled"      // a stopped turn couldn't cancel a child waiting on it
 
 	NoticeCompactionFailed  = "compaction_failed"       // this try came to nothing, and the session goes on
 	NoticeCompactionStopped = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
@@ -74,6 +76,7 @@ type Limits struct {
 	RetryBudget time.Duration // all the waiting one model call may do
 	Grace       time.Duration // how long an interrupted tool has to stop
 	IdleTimeout time.Duration // how long a session with nothing to do stays open
+	AskCheck    time.Duration // how often a child waiting on an answer checks its tree's limits
 	// ContextWindow is how many tokens of context the model takes. Too low only
 	// compacts early.
 	ContextWindow int64
@@ -112,6 +115,7 @@ func (l Limits) withDefaults() Limits {
 	// tool that has run out of this has been given all of that.
 	set(&l.Grace, 7*time.Second)
 	set(&l.IdleTimeout, 10*time.Minute)
+	set(&l.AskCheck, 5*time.Second)
 	set(&l.CacheTTL, 5*time.Minute)
 	if l.ContextWindow == 0 {
 		l.ContextWindow = 200000
@@ -221,6 +225,8 @@ type Session struct {
 	mu     sync.Mutex
 	turn   *activeTurn
 	failed error // the log can't be written, so nothing else may happen
+
+	arrived chan struct{} // closed by the next thing a waiting tool could want
 }
 
 // activeTurn is the turn in progress.
@@ -263,6 +269,7 @@ func New(cfg Config) (*Session, error) {
 		outer:     context.Background(),
 		stop:      func() {},
 		wake:      make(chan struct{}, 1),
+		arrived:   make(chan struct{}),
 	}
 	s.mcp = mcp.New(mcp.Options{
 		OutputDir: cfg.OutputDir,
@@ -565,11 +572,14 @@ func (s *Session) observe(e event.Entry) {
 		}
 	case event.PeerMessage:
 		s.nudge()
+		s.announce()
 		if b.Urgent {
 			s.interrupt(e)
 		}
 	case event.Notice:
 		switch b.Code {
+		case NoticeAskUnanswered:
+			s.announce()
 		case NoticeInterrupt:
 			s.interrupt(e)
 		case NoticeCancelled:

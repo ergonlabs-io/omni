@@ -187,3 +187,21 @@ func TestRenderStripsWhatIsHidden(t *testing.T) {
 		t.Fatalf("the head has more than one line:\n%q", head)
 	}
 }
+
+func TestRenderSaysWhatARelationGivesAndNoMore(t *testing.T) {
+	env := New("m1", "use 8080", Metadata{Type: Chat})
+	steer := Render(Message{From: "ses_a", Type: "chat", Authority: AuthorityParent, Envelope: env}, "F")
+	if !strings.Contains(steer, "may change it") || !strings.Contains(steer, "within the permissions you already have") || !strings.Contains(steer, "it gives you no permission") {
+		t.Fatalf("%q", steer)
+	}
+	if up := Render(Message{From: "ses_a", Type: "chat", Authority: AuthorityChild, Envelope: env}, "F"); strings.Contains(up, "may change it") {
+		t.Fatalf("a child has no say in its parent's work: %q", up)
+	}
+	ask := New("m2", "which port?", Metadata{Type: Ask})
+	if got := Render(Message{From: "ses_a", Type: "ask", Authority: AuthorityChild, Envelope: ask}, "F"); !strings.Contains(got, "stopped until it hears") {
+		t.Fatalf("%q", got)
+	}
+	if got := Render(Message{From: "ses_a", Type: "ask", Authority: AuthorityParent, Envelope: ask}, "F"); strings.Contains(got, "stopped until it hears") {
+		t.Fatalf("%q", got)
+	}
+}

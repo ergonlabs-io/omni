@@ -5,15 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // maxResultBytes is how much of a child's answer goes to its parent's model. All of
 // it stays on the child's log.
 const maxResultBytes = 32 << 10
+
+// ResultAsked is what a wait on a child comes back with when the child has asked its
+// parent something. It is a state of the wait and never a child's result.
+const ResultAsked = "asked"
 
 // Spawn is what a session asks of a child.
 type Spawn struct {
@@ -30,10 +36,17 @@ type Spawn struct {
 type Nest interface {
 	// Spawn starts a child and waits for its result, until ctx ends. A child that
 	// never got going is an error, and a child that did is a Result, however it went.
+	// A child that asks its parent something ends the wait early, as ResultAsked.
 	Spawn(ctx context.Context, req Spawn) (event.Result, error)
+	// Await goes on waiting for the child of a spawn call, in the same way. A zero
+	// Result means that child is over, and its result reaches the inbox instead.
+	Await(ctx context.Context, call event.ToolCallID) (event.Result, error)
 	// Abandon cancels the child of a call nobody is waiting for any more, and all
 	// that is below it. It doesn't wait for them.
 	Abandon(ctx context.Context, call event.ToolCallID) error
+	// TurnStopped cancels the children left waiting on a reply from the session's
+	// turn, which was just stopped and won't be sending one.
+	TurnStopped(ctx context.Context) error
 	// Admit says whether the session may make another model call.
 	Admit(ctx context.Context) error
 }
@@ -225,14 +238,52 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 			model = t.s.model
 		}
 		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree})
-		if ctx.Err() != nil {
-			return t.abandon(call.ID)
-		}
-		if err != nil {
-			return spawnFailed(err.Error())
-		}
-		return spawnOutput(res)
+		return t.s.heardFrom(ctx, call.ID, res, err, env)
 	})
+}
+
+// heardFrom turns what a wait on a child came back with into a result. A provider
+// won't take a response with its call left open, so a parent can only hear a question
+// by this call ending: the question goes in behind it, and the reply is the next call
+// to wait for the child. A stale signal is a question that has gone in already.
+func (s *Session) heardFrom(ctx context.Context, call event.ToolCallID, res event.Result, err error, env tools.Env) (tools.Result, error) {
+	for {
+		switch {
+		case ctx.Err() != nil:
+			return spawnTool{s}.abandon(call)
+		case err != nil:
+			return spawnFailed(err.Error())
+		case res.Status != ResultAsked:
+			return spawnOutput(res)
+		}
+		entries, rerr := s.cfg.Log.Read(s.logCtx, 0, 0)
+		if rerr != nil {
+			return spawnFailed(rerr.Error())
+		}
+		asks := slices.DeleteFunc(inbox.Pending(entries), func(m inbox.Message) bool {
+			return m.From != string(res.SessionID) || inbox.Type(m.Type) != inbox.Ask
+		})
+		if len(asks) > 0 {
+			if err := deliverNow(asks, env); err != nil {
+				return spawnFailed(err.Error())
+			}
+			return askedOutput(res)
+		}
+		res, err = s.cfg.Nest.Await(ctx, call)
+		if res.Status == "" && err == nil && ctx.Err() == nil {
+			return spawnFailed("the child has ended: its result is on its way to your inbox")
+		}
+	}
+}
+
+// askedOutput is a child that is waiting on this session, as the model reads it.
+func askedOutput(res event.Result) (tools.Result, error) {
+	out, err := json.Marshal(struct {
+		Session event.SessionID `json:"session"`
+		Status  string          `json:"status"`
+		Summary string          `json:"summary"`
+	}{res.SessionID, res.Status, "It has not finished. It is stopped until you reply to the question that follows, and sending that reply waits for this child as this call did."})
+	return tools.Result{Output: out}, err
 }
 
 // abandon is a call that nobody is waiting for. A turn that was stopped takes its
@@ -256,17 +307,21 @@ func spawnFailed(why string) (tools.Result, error) {
 	return tools.Result{Output: out, IsError: true}, err
 }
 
+// Summary is as much of a child's answer as goes to its parent's model.
+func Summary(res event.Result) string {
+	if len(res.Summary) > maxResultBytes {
+		return strings.ToValidUTF8(res.Summary[:maxResultBytes], "") + "\n[cut here: session " + string(res.SessionID) + " has the rest]"
+	}
+	return res.Summary
+}
+
 // spawnOutput is a result as the model reads it.
 func spawnOutput(res event.Result) (tools.Result, error) {
-	summary := res.Summary
-	if len(summary) > maxResultBytes {
-		summary = strings.ToValidUTF8(summary[:maxResultBytes], "") + "\n[cut here: session " + string(res.SessionID) + " has the rest]"
-	}
 	out, err := json.Marshal(struct {
 		Session   event.SessionID `json:"session"`
 		Status    string          `json:"status"`
 		Summary   string          `json:"summary"`
 		Artifacts []string        `json:"artifacts,omitempty"`
-	}{res.SessionID, res.Status, summary, res.Artifacts})
+	}{res.SessionID, res.Status, Summary(res), res.Artifacts})
 	return tools.Result{Output: out, IsError: res.Status != event.ResultCompleted}, err
 }
