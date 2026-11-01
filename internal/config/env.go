@@ -187,6 +187,38 @@ func setRawNativeField(n *rawNative, path, v string) (known bool, err error) {
 	return true, nil
 }
 
+// setRawSandboxField is setRawDefaultsField's counterpart for [sandbox], for -c. A list
+// is comma-separated, and replaces what lower layers said. OMNI_* doesn't reach these.
+func setRawSandboxField(s *rawSandbox, path, v string) (known bool, err error) {
+	if name, ok := strings.CutPrefix(path, "env.set."); ok && name != "" {
+		if s.Env.Set == nil {
+			s.Env.Set = map[string]string{}
+		}
+		s.Env.Set[name] = v
+		return true, nil
+	}
+	switch path {
+	case "env.inherit":
+		s.Env.Inherit = splitList(v)
+	case "env.exclude":
+		s.Env.Exclude = splitList(v)
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// splitList reads a comma-separated list. It is never nil, as an empty list is a setting.
+func splitList(v string) []string {
+	out := []string{}
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // setRawModelField is setRawDefaultsField's counterpart for a [models.<glob>] table.
 func setRawModelField(m *rawModel, path, v string) (known bool, err error) {
 	switch path {

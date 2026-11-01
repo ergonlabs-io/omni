@@ -58,6 +58,16 @@ var knownModelPaths = map[string]bool{
 	"reasoning_effort":  true,
 }
 
+// knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and
+// knownSandboxWildcards the ones whose leaves are variables' names, which
+// applySandbox validates.
+var knownSandboxPaths = map[string]bool{
+	"env.inherit": true,
+	"env.exclude": true,
+}
+
+var knownSandboxWildcards = []string{"env.set"}
+
 // knownNativeWildcards are the [native] keys whose leaves are names, which
 // checkNative validates once backends are known.
 var knownNativeWildcards = []string{"provider_max_inflight"}

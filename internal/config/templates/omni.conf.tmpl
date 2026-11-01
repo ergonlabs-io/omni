@@ -86,6 +86,27 @@ redact = true
 # reasoning_effort  = "high"   # the model's own default if unset. anthropic: low medium
 #                              # high xhigh max. openai: none minimal low medium high xhigh
 
+# --- sandbox ---------------------------------------------------------------
+#
+# What reaches a command a native session runs. A command gets a short list from
+# omni's own environment: PATH, USER, LOGNAME, SHELL, TZ, TERM, COLORTERM, NO_COLOR,
+# LANG, LC_ALL, LC_CTYPE, PAGER, MANPAGER, GIT_PAGER, GH_PAGER, EDITOR, VISUAL,
+# GIT_EDITOR and GIT_TERMINAL_PROMPT. These add to that list and take from it.
+# omni sets HOME, TMPDIR, the caches and OMNI_SANDBOX itself, and none of this can
+# change those.
+#
+# No setting gives a command a credential: a name holding KEY, TOKEN, SECRET, PASSWORD,
+# PASSWD or CREDENTIAL is refused, and so is any variable a backend or ~/.omni/credentials
+# names. So are LD_*, DYLD_*, GLIBC_TUNABLES, BASH_ENV, ENV and OMNI_*. None of this can
+# be set from a repo. What a command sees, the model can read.
+#
+# [sandbox.env]
+# inherit = ["JAVA_HOME", "GOPATH"]   # names to keep, not patterns. There's no "all"
+# exclude = ["LC_*", "EDITOR"]        # names or globs to drop. Beats inherit
+#
+# [sandbox.env.set]                   # given to every command. Beats exclude
+# GIT_AUTHOR_NAME = "Your Name"
+
 # --- backends --------------------------------------------------------------
 # Places a routing rule can send traffic instead of the agent's own provider.
 # Only needed if you write routing rules. Backends are global (an endpoint is an

@@ -142,6 +142,16 @@ func (m Models) Settings(model string) SessionSettings {
 	}
 }
 
+// SandboxEnv is [sandbox.env]. A config that can't be read says nothing, which leaves
+// a command what the sandbox keeps. Whether the run goes ahead is Provider's to say.
+func (m Models) SandboxEnv() config.SandboxEnv {
+	eff, err := m.load()
+	if err != nil {
+		return config.SandboxEnv{}
+	}
+	return eff.SandboxEnv()
+}
+
 // holdFix is how to run a native session while the hold is on.
 const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
 	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env or api_key_helper"

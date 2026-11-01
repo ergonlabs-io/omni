@@ -23,7 +23,7 @@ import (
 // nonScalarKeys are carried by the raw structs but are not scalar settings:
 // their merge, validation, and display rules are per-key. See applyRoutes,
 // applyEnv, and backend.go.
-var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true, "headers": true}
+var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true, "headers": true, "env.set": true}
 
 // probes gives each scalar key a value that is valid and different from its
 // built-in default, so "it round-tripped" cannot be confused with "it was
@@ -65,6 +65,12 @@ var backendProbes = map[string]string{
 	"max_attempts":        "9",
 	"retry_budget":        "7m0s",
 	"stream_idle_timeout": "8m0s",
+}
+
+// sandboxProbes are probes for [sandbox]. The value is what -c takes.
+var sandboxProbes = map[string]string{
+	"env.inherit": "PROBE_ONE,PROBE_TWO",
+	"env.exclude": "PROBE_*",
 }
 
 // tomlLeafPaths walks a raw config struct the way BurntSushi/toml decodes
@@ -213,6 +219,32 @@ func TestSchemaIsConsistent(t *testing.T) {
 		}
 	})
 
+	t.Run("sandbox", func(t *testing.T) {
+		keys := scalarKeys(t, reflect.TypeOf(rawSandbox{}))
+		for _, k := range keys {
+			if !knownSandboxPaths[k] {
+				t.Errorf("rawSandbox carries %q but knownSandboxPaths omits it", k)
+			}
+			var s rawSandbox
+			if known, err := setRawSandboxField(&s, k, sandboxProbes[k]); !known || err != nil {
+				t.Errorf("setRawSandboxField(%q) known=%v err=%v", k, known, err)
+			}
+			if !NativeKey("sandbox." + k) {
+				t.Errorf("sandbox.%s isn't a key the daemon takes", k)
+			}
+		}
+		for k := range knownSandboxPaths {
+			if !contains(keys, k) {
+				t.Errorf("knownSandboxPaths names %q but rawSandbox has no such field", k)
+			}
+		}
+		for _, w := range knownSandboxWildcards {
+			if !contains(tomlLeafPaths(t, reflect.TypeOf(rawSandbox{}), ""), w) {
+				t.Errorf("knownSandboxWildcards names %q but rawSandbox has no such field", w)
+			}
+		}
+	})
+
 	t.Run("every key has a probe", func(t *testing.T) {
 		for _, typ := range []reflect.Type{reflect.TypeOf(rawDefaults{}), reflect.TypeOf(rawAgent{})} {
 			for _, k := range scalarKeys(t, typ) {
@@ -330,6 +362,28 @@ func TestSchemaRoundTrips(t *testing.T) {
 			moved(t, e, issues, "backends.b."+k, probe)
 		})
 	}
+	for k, probe := range sandboxProbes {
+		t.Run("sandbox/"+k, func(t *testing.T) {
+			var s rawSandbox
+			if _, err := setRawSandboxField(&s, k, probe); err != nil {
+				t.Fatal(err)
+			}
+			e := builtinDefaults("native")
+			var issues []Issue
+			applySandbox(e, s, loc, &issues)
+			moved(t, e, issues, "sandbox."+k, strings.ReplaceAll(probe, ",", ", "))
+		})
+	}
+	t.Run("sandbox/env.set", func(t *testing.T) {
+		var s rawSandbox
+		if _, err := setRawSandboxField(&s, "env.set.PROBE", "value"); err != nil {
+			t.Fatal(err)
+		}
+		e := builtinDefaults("native")
+		var issues []Issue
+		applySandbox(e, s, loc, &issues)
+		moved(t, e, issues, "sandbox.env.set.PROBE", "value")
+	})
 	for _, k := range scalarKeys(t, reflect.TypeOf(rawModel{})) {
 		t.Run("models/"+k, func(t *testing.T) {
 			var m rawModel

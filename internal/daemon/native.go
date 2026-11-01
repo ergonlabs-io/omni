@@ -10,6 +10,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -39,6 +40,9 @@ type Native struct {
 	// Confine makes a session's sandbox, for a run. Nil means the real one. It
 	// exists for tests: a host that can't sandbox has no way to run a session.
 	Confine func(api.NativeSession) (Confinement, error)
+	// SandboxEnv says what reaches a command a session runs. It is asked by every run,
+	// so a change applies from a session's next one. Nil means what the sandbox keeps.
+	SandboxEnv func() config.SandboxEnv
 	// Settings says what config gives a session on a model. It is asked by every run,
 	// so a change applies from a session's next one. Nil means Limits and nothing else.
 	Settings func(model string) SessionSettings
@@ -83,7 +87,11 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 		return n.Confine(s)
 	}
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
-	return sandbox.New(sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)})
+	opts := sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)}
+	if n.SandboxEnv != nil {
+		opts.Env = n.SandboxEnv()
+	}
+	return sandbox.New(opts)
 }
 
 var _ api.Native = (*Native)(nil)

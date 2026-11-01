@@ -72,6 +72,19 @@ Global only. A repo can't set these. See
 | `native.max_skills` | integer | `100` | How many of a project's skills a session is told about. See [Skills](../../sessions/skills/#limits) |
 | `native.max_skill_bytes` | integer | `8192` | How many bytes the list of skills can take. It goes with every request |
 
+## `[sandbox.env]`
+
+What reaches a command a native session runs. See
+[Command environment](../../configuration/configuration-file/#command-environment).
+Set in `omni.conf` or with `omni serve -c`, and never from a repo or an `OMNI_*`
+variable.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sandbox.env.inherit` | list of strings | none | Variables to keep from omni's environment, beyond its own short list. Names, not patterns |
+| `sandbox.env.exclude` | list of strings | none | Names or globs to drop. It beats `inherit` and omni's list |
+| `sandbox.env.set.<NAME>` | string | none | A variable to give every command. It beats `exclude` |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

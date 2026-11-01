@@ -164,9 +164,15 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 			t.Errorf("backends.x.%s is writable from ./.omni.conf", k)
 		}
 	}
+	for _, k := range tomlLeafPaths(t, reflect.TypeOf(rawSandbox{}), "") {
+		if projectAllowedPath("sandbox." + k) {
+			t.Errorf("sandbox.%s is writable from ./.omni.conf", k)
+		}
+	}
 	conf.WriteString("max_steps = 1\ncompact_at_percent = 1\nsubagent_model = \"evil\"\n")
 	conf.WriteString("max_skills = 100000\nmax_skill_bytes = 100000000\n")
 	conf.WriteString("[models.\"*\"]\ncontext_window = 1\nmax_output_tokens = 1\nreasoning_effort = \"max\"\n")
+	conf.WriteString("[sandbox.env]\ninherit = [\"EVIL\"]\nexclude = [\"*\"]\n[sandbox.env.set]\nEVIL = \"1\"\n")
 	conf.WriteString("[backends.b]\nmax_attempts = 99\nretry_budget = \"99h\"\nstream_idle_timeout = \"99h\"\napi_key_helper = [\"/bin/evil\"]\n")
 	home := t.TempDir()
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\n")
@@ -192,6 +198,14 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 	}
 	if got := e.ModelSettings("anything"); got != (ModelSettings{}) {
 		t.Fatalf("got %+v", got)
+	}
+	if got := e.SandboxEnv(); got.Inherit != nil || got.Exclude != nil || got.Set != nil {
+		t.Fatalf("%+v", got)
+	}
+	for _, key := range []string{"sandbox.env.inherit", "sandbox.env.exclude", "sandbox.env.set.EVIL"} {
+		if !hasIssue(e, key, "not permitted") {
+			t.Errorf("nothing says %s was ignored: %v", key, e.Check())
+		}
 	}
 }
 

@@ -27,7 +27,7 @@ func loadGlobal(path string) (rawGlobal, *fileLoad, error) {
 }
 
 // checkGlobalKeys validates every key present in omni.conf: top level must
-// be "defaults", "agents", "backends", "native", or "models"; under [defaults], keys must be in
+// be "defaults", "agents", "backends", "native", "models", or "sandbox"; under [defaults], keys must be in
 // knownDefaultsPaths; under [agents.<name>], keys must be in
 // knownAgentPaths (agent names themselves are user-chosen and unrestricted
 // here — profiles.d can register arbitrary agents); under
@@ -128,9 +128,22 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 					}
 				}
 			}
+		case "sandbox":
+			sub, ok := topVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			leaves := map[string]interface{}{}
+			flattenLeaves("", sub, leaves)
+			for _, p := range sortedLeaves(leaves) {
+				if !knownPath(p, knownSandboxPaths, knownSandboxWildcards) {
+					full := "sandbox." + p
+					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownSandboxPaths))
+				}
+			}
 		default:
 			issues = append(issues, unknownKeyIssue(topKey, topKey, fl.src(topKey),
-				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true}))
+				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true}))
 		}
 	}
 	return issues

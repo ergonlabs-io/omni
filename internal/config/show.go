@@ -95,6 +95,15 @@ func (e *Effective) Rows() []Row {
 			add(base+"reasoning_effort", fmt.Sprintf("%q", r.ReasoningEffort.V), r.ReasoningEffort.Source)
 		}
 	}
+	if e.SandboxInherit.Source != builtinSource {
+		add("sandbox.env.inherit", strings.Join(e.SandboxInherit.V, ", "), e.SandboxInherit.Source)
+	}
+	if e.SandboxExclude.Source != builtinSource {
+		add("sandbox.env.exclude", strings.Join(e.SandboxExclude.V, ", "), e.SandboxExclude.Source)
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.SandboxSet)) {
+		add("sandbox.env.set."+name, fmt.Sprintf("%q", e.SandboxSet[name].V), e.SandboxSet[name].Source)
+	}
 	for i, r := range e.Routes.V {
 		add(fmt.Sprintf("route[%d]", i), formatRule(r), r.Source)
 	}

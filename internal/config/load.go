@@ -85,6 +85,7 @@ func loadGlobalLayer(e *Effective, home, agent string) error {
 	applyBackends(e, g.Backends, fl.src, &e.Issues)
 	applyNative(e, g.Native, fl.src, &e.Issues)
 	applyModels(e, g.Models, fl.src, &e.Issues)
+	applySandbox(e, g.Sandbox, fl.src, &e.Issues)
 	if av, ok := g.Agents[agent]; ok {
 		applyAgent(e, av, func(p string) string { return fl.src("agents." + agent + "." + p) }, &e.Issues)
 	}
@@ -153,7 +154,7 @@ func ParseOverrides(pairs []string) (map[string]string, error) {
 // NativeKey reports whether an override key is one only native sessions read. A
 // launched agent never looks at these, and the daemon looks at nothing else.
 func NativeKey(path string) bool {
-	if strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.") {
+	if strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.") || strings.HasPrefix(path, "sandbox.") {
 		return true
 	}
 	_, key, ok := backendKey(path)
@@ -216,6 +217,7 @@ func (e *Effective) Override(overrides map[string]string, source string) error {
 	applyAgent(e, patch.agent, loc, &e.Issues)
 	applyNative(e, patch.native, loc, &e.Issues)
 	applyModels(e, patch.models, loc, &e.Issues)
+	applySandbox(e, patch.sandbox, loc, &e.Issues)
 	if err := applyBackendOverrides(e, patch.backends, loc); err != nil {
 		return fmt.Errorf("config: refusing override: %w", err)
 	}
@@ -233,11 +235,15 @@ type overridePatch struct {
 	native   rawNative
 	models   map[string]rawModel
 	backends map[string]rawBackend
+	sandbox  rawSandbox
 }
 
 func (p *overridePatch) set(path, v string) (bool, error) {
 	if rest, ok := strings.CutPrefix(path, "native."); ok {
 		return setRawNativeField(&p.native, rest, v)
+	}
+	if rest, ok := strings.CutPrefix(path, "sandbox."); ok {
+		return setRawSandboxField(&p.sandbox, rest, v)
 	}
 	if rest, ok := strings.CutPrefix(path, "models."); ok {
 		// The key is what's after the last dot, as a glob can hold dots of its own.

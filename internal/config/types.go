@@ -193,6 +193,13 @@ type Effective struct {
 	NativeMaxSkills     Value[int]
 	NativeMaxSkillBytes Value[int]
 
+	// SandboxInherit, SandboxExclude and SandboxSet are [sandbox.env], which says what
+	// reaches a command a native session runs. Read them through SandboxEnv. Global
+	// config only.
+	SandboxInherit Value[[]string]
+	SandboxExclude Value[[]string]
+	SandboxSet     map[string]Value[string]
+
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.
 	Models map[string]ModelRule

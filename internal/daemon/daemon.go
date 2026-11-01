@@ -184,7 +184,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
-			MCPAuth: signIns, FirstParty: shipped,
+			SandboxEnv: models.SandboxEnv,
+			MCPAuth:    signIns, FirstParty: shipped,
 			Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},
 		Artifacts:  attached,

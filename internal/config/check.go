@@ -53,6 +53,7 @@ func runChecks(e *Effective) {
 	checkChatGPTRouting(e)
 	checkNative(e)
 	checkModels(e)
+	checkSandboxEnv(e)
 }
 
 // checkNative rejects a native.backend nothing declares, which would otherwise only
@@ -175,6 +176,17 @@ func scanCredentials(e *Effective) {
 	for k, v := range e.Env.V {
 		check("env."+k, e.Env.Source, k)
 		check("env."+k, e.Env.Source, v)
+	}
+	// The Path can't name what these hold, for the reason it can't above.
+	for _, name := range e.SandboxInherit.V {
+		check("sandbox.env.inherit", e.SandboxInherit.Source, name)
+	}
+	for _, pattern := range e.SandboxExclude.V {
+		check("sandbox.env.exclude", e.SandboxExclude.Source, pattern)
+	}
+	for name, v := range e.SandboxSet {
+		check("sandbox.env.set", v.Source, name)
+		check("sandbox.env.set", v.Source, v.V)
 	}
 	for name, b := range e.Backends.V {
 		check("backends."+name+".base_url", b.Source, b.BaseURL)

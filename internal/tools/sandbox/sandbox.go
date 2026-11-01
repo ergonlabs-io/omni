@@ -151,6 +151,8 @@ type Options struct {
 	// ReadPaths are more paths commands may read, for toolchains that live
 	// outside the system directories. The floor still applies.
 	ReadPaths []string
+	// Env is [sandbox.env]: what reaches a command beyond keptEnv. See stripEnv.
+	Env config.SandboxEnv
 }
 
 // Sandbox confines one session's tools.
@@ -165,6 +167,7 @@ type Sandbox struct {
 	ownedDir  bool
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
+	env       config.SandboxEnv
 
 	placeholders map[string]int // places, unless a test gives it its own
 }
@@ -250,6 +253,7 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		locked:       locked,
 		scratch:      scratch,
 		ownedDir:     owned,
+		env:          opts.Env,
 		placeholders: places,
 	}
 	s.readRoots = s.toolRoots(opts.ReadPaths)

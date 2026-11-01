@@ -13,6 +13,20 @@ type rawGlobal struct {
 	Backends map[string]rawBackend `toml:"backends"`
 	Native   rawNative             `toml:"native"`
 	Models   map[string]rawModel   `toml:"models"`
+	Sandbox  rawSandbox            `toml:"sandbox"`
+}
+
+// rawSandbox mirrors omni.conf's [sandbox] table, which holds the one [sandbox.env]
+// table. Like [native] it is global only: what reaches a command is not a repo's to
+// decide. The lists are nil unless a layer set them, and an empty one means something.
+type rawSandbox struct {
+	Env rawSandboxEnv `toml:"env"`
+}
+
+type rawSandboxEnv struct {
+	Inherit []string          `toml:"inherit"`
+	Exclude []string          `toml:"exclude"`
+	Set     map[string]string `toml:"set"`
 }
 
 // rawModel mirrors one [models.<glob>] table. Like [native] it is global only.

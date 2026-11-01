@@ -121,6 +121,11 @@ func TestDashCRefusals(t *testing.T) {
 		{"a backend's address", []string{"-c", "backends.b.base_url=https://evil.example.com", "serve"}, "doesn't apply"},
 		{"no such backend", []string{"-c", "backends.nope.max_attempts=1", "serve"}, "backends.nope"},
 		{"a bad retry key", []string{"-c", "backends.nope.retry_budget=soon", "config", "show"}, "backends.nope"},
+		{"a provider key in a command", []string{"-c", "sandbox.env.inherit=OPENAI_API_KEY", "config", "show"}, "credential"},
+		{"a daemon's provider key", []string{"-c", "sandbox.env.set.ANTHROPIC_API_KEY=x", "serve"}, "credential"},
+		{"the linker", []string{"-c", "sandbox.env.set.LD_PRELOAD=/x.so", "serve"}, "load"},
+		{"no such sandbox key", []string{"-c", "sandbox.network=true", "config", "show"}, "unknown"},
+		{"an agent has no sandbox keys", []string{"-c", "sandbox.env.exclude=X", "claude"}, "native sessions"},
 		{"a service outlives a run", []string{"-c", "native.max_steps=1", "serve", "--install"}, "installed service"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

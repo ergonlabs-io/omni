@@ -232,6 +232,58 @@ can't run is still created, and says why in its log with a `session_cannot_run`
 notice, as soon as it exists and each time it is given input. What it was sent
 waits, and runs on `session.resume` or the next message once the problem is fixed.
 
+## Command environment
+
+A command a native session runs doesn't get omni's environment. It gets a short list
+of variables from it:
+
+```
+PATH USER LOGNAME SHELL TZ TERM COLORTERM NO_COLOR LANG LC_ALL LC_CTYPE
+PAGER MANPAGER GIT_PAGER GH_PAGER EDITOR VISUAL GIT_EDITOR GIT_TERMINAL_PROMPT
+```
+
+omni then sets `HOME`, `TMPDIR`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`,
+`PIP_CACHE_DIR`, `GIT_CONFIG_GLOBAL` and `OMNI_SANDBOX` itself, pointing at the
+session's scratch directory. A list says what to keep, rather than what to drop, because
+no pattern catches every name a credential goes by. `[sandbox.env]` changes the list:
+
+```toml
+[sandbox.env]
+inherit = ["JAVA_HOME", "GOPATH"]   # keep these too
+exclude = ["LC_*", "EDITOR"]        # drop these, by name or glob
+
+[sandbox.env.set]                   # give every command these
+GIT_AUTHOR_NAME = "Your Name"
+```
+
+A variable is inherited, then excluded, then set, so `exclude` beats `inherit` and `set`
+beats `exclude`. `exclude = ["*"]` leaves only what `set` adds and what omni sets.
+
+`inherit` takes names and not patterns, and there's no way to inherit everything,
+because a pattern can't say what it will catch on another machine.
+
+Some variables can't be given to a command by any setting. Naming one is an error in
+`omni config check`, and it's left out while the rest of the table still applies:
+
+- A name holding `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD` or `CREDENTIAL`, or
+  with `AUTH` as a word.
+- A variable a backend's `api_key_env` or `~/.omni/credentials` names, and one holding
+  the same value as those, or as `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
+  `OPENAI_API_KEY`. An inherited value shaped like a key is left out too.
+- `LD_*`, `DYLD_*` and `GLIBC_TUNABLES`, which change how programs load. The environment
+  also reaches the sandbox's own wrapper, which runs outside the sandbox.
+- `BASH_ENV` and `ENV`, which run code when a shell starts.
+- `OMNI_*`, and the variables omni sets itself.
+
+A value shaped like a key is refused as it is anywhere in config. Anything a command
+can see, the model can read, so don't use `set` for something you want kept from it.
+
+`omni config show` lists these keys with where each came from. They're global: a repo
+can't set them, and neither can an `OMNI_*` variable. The daemon reads them on every
+run, so a change applies from a session's next run. `omni serve -c` takes them too,
+with commas between a list's items: `-c sandbox.env.inherit=JAVA_HOME,GOPATH`, or
+`-c sandbox.env.set.NAME=value`.
+
 ## Per-agent config
 
 Per-agent settings go in an `[agents.<name>]` table:
