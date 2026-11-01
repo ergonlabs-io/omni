@@ -163,3 +163,11 @@ func TestCaseDoesNotHideARepository(t *testing.T) {
 		t.Error("config changed")
 	}
 }
+
+func TestCaseDoesNotHelpSwapAWorktree(t *testing.T) {
+	b, kid := worktreeBox(t)
+	b.mustFail(t, "mv repo/.GIT/WORKTREES/W repo/.git/worktrees/X")
+	if !exists(filepath.Join(kid, "commondir")) {
+		t.Error("the worktree's entry moved")
+	}
+}

@@ -234,12 +234,15 @@ var repoLocked = []string{
 }
 
 // gitDirPattern and gitChildPattern match what those two lists name in a git
-// directory, and .git itself, and repoPattern what repoLocked names. Lowercase,
-// since macOS folds case: gitLockedPath and foldCase both allow for that.
+// directory, and .git itself, and repoPattern what repoLocked names.
+// gitWorktreePattern is the part of gitChildPattern a linked worktree's removal
+// has to get through. Lowercase, since macOS folds case: gitLockedPath and
+// foldCase both allow for that.
 var (
-	gitDirPattern   = `/\.git($|/(` + anyOf(gitLocked) + `)($|/))`
-	gitChildPattern = `/\.git/(worktrees|modules)/([^/]+/)+(` + anyOf(gitChildLocked) + `)($|/)`
-	repoPattern     = `/(` + anyOf(repoLocked) + `)($|/)`
+	gitDirPattern      = `/\.git($|/(` + anyOf(gitLocked) + `)($|/))`
+	gitChildPattern    = `/\.git/(worktrees|modules)/([^/]+/)+(` + anyOf(gitChildLocked) + `)($|/)`
+	gitWorktreePattern = `/\.git/worktrees/[^/]+/(` + anyOf(gitChildLocked) + `)($|/)`
+	repoPattern        = `/(` + anyOf(repoLocked) + `)($|/)`
 )
 
 // gitLockedPath is what CheckWrite refuses without looking for a repository.

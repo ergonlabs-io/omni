@@ -42,10 +42,26 @@
 // session's folders. edit refuses in all of these cases, since it never makes a
 // repository of its own.
 //
-// Locked means deleted too. A tree holding a repository that existed when a
-// command started can't be deleted or moved by that command, whoever made the
-// repository, so git worktree remove fails, as does rm -rf of a clone from an
-// earlier command. Neither applies in scratch.
+// Deleting isn't moving, but no rule here can tell them apart, so a tree holding a
+// repository that existed when a command started can't be deleted or moved by that
+// command, whoever made the repository. Seatbelt has one operation for removing
+// a directory and for renaming it away, and another for making a directory and
+// renaming one in, and a rename isn't checked against what it carries. On Linux
+// a mount can't be removed from inside, and is the only lock there is. If such a
+// tree could go, an edited copy could take its place.
+//
+// So what deleting can do is empty a tree. rm -rf removes all that isn't locked and
+// then fails, on the locked files, .git, the repository's directory and the ones
+// that lead to it. The same goes for a directory leading to anything on the floor,
+// so rm -rf ~/.config fails under a home grant. These stay until someone deletes
+// them outside the sandbox, and they keep the place: the walk finds what is left
+// and locks it again, with nothing to remember. Scratch isn't locked, so anything
+// there can go. git worktree remove also fails, on the worktree's .git. On macOS
+// it first clears the worktree's git directory, which frees its branch, because
+// a command may unlink the locked names in .git/worktrees/<name>. That can only
+// lose a worktree's settings: the names can't be made again, and the directory
+// stays. On Linux those names are mounts, so the worktree and its branch stay
+// registered. Explain says all this to the agent.
 //
 // Neither platform covers a repository that isn't in a directory called .git.
 // git obeys a bare repository's config from inside it, and one can be made

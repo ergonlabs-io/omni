@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,8 +24,20 @@ var (
 	}
 	fsBlocked = []string{"operation not permitted", "permission denied", "read-only file system"}
 	notFound  = "no such file or directory"
+	// What a mount says when it is removed or renamed.
+	mountBusy = "resource busy"
+	// Programs saying they tried to delete or move something.
+	removing = []string{"rm: ", "rmdir: ", "mv: ", "cannot remove", "failed to delete"}
 
 	absPath = regexp.MustCompile(`(?:^|[\s'"‘:=(])(/[^\s'"’:,)]+)`)
+	anyPath = regexp.MustCompile(`[^\s'"‘’:,()=]+`)
+)
+
+// maxTreeLooks and maxTreeDirs bound what one message costs in looking for a
+// repository under a path that was refused.
+const (
+	maxTreeLooks = 8
+	maxTreeDirs  = 2000
 )
 
 // Explain implements tools.Sandbox. It looks at a failed command's output and
@@ -36,6 +49,7 @@ func (s *Sandbox) Explain(output string) string {
 	}
 	var notes []string
 	seen := map[string]bool{}
+	looks := maxTreeLooks
 	note := func(n string) {
 		if n != "" && !seen[n] {
 			seen[n] = true
@@ -50,7 +64,13 @@ func (s *Sandbox) Explain(output string) string {
 		case !p.network && containsAny(lower, netBlocked):
 			note(`network is off in this session. If the command needs it, call bash again with "escalate":"network" and a justification.`)
 		case containsAny(lower, fsBlocked):
-			note(s.explainPath(p, line, true))
+			if held := p.explainHeld(line, lower, &looks); held != "" {
+				note(held)
+			} else {
+				note(s.explainPath(p, line, true))
+			}
+		case strings.Contains(lower, mountBusy):
+			note(p.explainHeld(line, lower, &looks))
 		case strings.Contains(lower, notFound):
 			note(s.explainPath(p, line, false))
 		}
@@ -59,6 +79,101 @@ func (s *Sandbox) Explain(output string) string {
 		}
 	}
 	return strings.Join(notes, " ")
+}
+
+// explainHeld says why a path stayed, when it was the floor or a repository's locks
+// that kept it, rather than the session's folders. See the package comment for what
+// deleting can do. Programs name paths relative to where they ran, which this doesn't
+// know, so a relative one counts by its name or from the top of a folder.
+func (p *plan) explainHeld(line, lower string, looks *int) string {
+	deleting := containsAny(lower, removing)
+	tokens := anyPath.FindAllString(line, -1)
+	slices.Reverse(tokens)
+	for _, token := range tokens {
+		named := token
+		if !filepath.IsAbs(named) {
+			named = "/" + named
+		}
+		switch {
+		case !deleting && strings.Contains(named, "/.git/") && isGitLocked(named):
+			return fmt.Sprintf("%s is locked in every command, because git obeys it later, outside the sandbox.", token)
+		case !deleting && (isGitLocked(named) || p.isLocked(token) || p.lockedByName(token)):
+			return fmt.Sprintf("%s is locked in every command, because git or an editor obeys it later, outside the "+
+				"sandbox. A checkout, pull or merge can't change it, so check git status: this file can be left "+
+				"behind even if the command says it worked. To work on that revision, use a new worktree in the "+
+				"scratch directory (git worktree add --detach %s <revision>), or ask the user to run this outside "+
+				"the sandbox.", token, filepath.Join(p.scratch, "worktree"))
+		case deleting && strings.Contains(lower, "failed to delete") && (strings.Contains(named, "/.git/worktrees/") || p.holdsRepo(token, looks)):
+			return "git worktree remove can't finish in a command: a worktree's .git, the directory holding it and " +
+				"its entry in .git/worktrees stay, so that nothing can take their place with other hooks or config. " +
+				"git stops at the first of them, so rm -rf clears the rest of the worktree's files. On macOS its " +
+				"branch is free now, and on Linux the branch stays checked out there. The user can finish this " +
+				"outside the sandbox with git worktree remove --force, or git worktree prune once the folder is " +
+				"deleted."
+		case deleting && (isGitLocked(named) || p.holdsRepo(token, looks)):
+			return fmt.Sprintf("a command can't delete or move a tree holding a git repository: a move or a "+
+				"replacement could change the hooks and config that git obeys outside the sandbox, and the sandbox "+
+				"can't let a delete through without a move. What wasn't locked was deleted, and what is left can "+
+				"stay. The user can delete it outside the sandbox. A repository in %s can be deleted by a command, "+
+				"so use that for one that will have to go.", p.scratch)
+		case deleting:
+			if floor := p.floorIn(token); floor != "" {
+				return fmt.Sprintf("%s can't be deleted or moved, because that would take %s out of the sandbox's "+
+					"rules, and no grant can open it. Delete what you mean to inside it, by name.", token, floor)
+			}
+		}
+	}
+	return ""
+}
+
+// lockedByName says a relative path is locked in every read-write folder.
+func (p *plan) lockedByName(path string) bool {
+	top, _, _ := strings.Cut(path, "/")
+	return slices.ContainsFunc(lockedInFolder, func(l lockedName) bool { return l.name == top })
+}
+
+// atFolders returns where a path a program named can be, under each read-write folder.
+func (p *plan) atFolders(path string) []string {
+	if filepath.IsAbs(path) {
+		return []string{path}
+	}
+	var at []string
+	for _, f := range p.folders {
+		if f.write {
+			at = append(at, filepath.Join(f.path, path))
+		}
+	}
+	return at
+}
+
+// holdsRepo says a directory has a repository in or below it.
+func (p *plan) holdsRepo(path string, looks *int) bool {
+	for _, dir := range p.atFolders(path) {
+		if *looks <= 0 {
+			return false
+		}
+		*looks--
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && len(findGitDirs(dir, maxTreeDirs)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// floorIn returns a floor path that a path is, or leads to, if a read-write folder
+// holds it. A folder itself is another matter: those can't be moved at all.
+func (p *plan) floorIn(path string) string {
+	for _, dir := range p.atFolders(path) {
+		if writable, _ := p.writable(dir); !writable || slices.ContainsFunc(p.folders, func(f access) bool { return f.path == dir }) {
+			continue
+		}
+		for _, floor := range slices.Concat(p.hidden, p.locked) {
+			if within(dir, floor) || within(floor, dir) {
+				return floor
+			}
+		}
+	}
+	return ""
 }
 
 // explainPath says why the first path named on a line is out of reach. denied

@@ -32,6 +32,35 @@ func testPlan() *plan {
 	}
 }
 
+// The one allow past the floor's locks can only unlink, only in a worktree's
+// entry, and has to come before an anchor can stop it.
+func TestWorktreeEntriesAllowUnlinkingAlone(t *testing.T) {
+	p := testPlan()
+	p.gitDirs = []string{"/work/.git", "/work/ro/.git", "/work/mixed/.git", "/work/sub/.git"}
+	p.gitKids = []string{
+		"/work/.git/worktrees/w", "/work/.git/worktrees/v", "/work/ro/.git/worktrees/x",
+		"/work/mixed/.git/worktrees/a", "/work/mixed/.git/worktrees/b", "/work/sub/.git/modules/y",
+	}
+	p.locked = append(p.locked, "/work/mixed/.git/worktrees/b")
+	profile, params := renderSeatbelt(p)
+	var allowed []string
+	for _, param := range params {
+		if rest, ok := strings.CutPrefix(param, "-DGITWT_"); ok {
+			allowed = append(allowed, rest[strings.Index(rest, "=")+1:])
+		}
+	}
+	if !slices.Equal(allowed, []string{"/work/.git"}) {
+		t.Errorf("unlinking is allowed in %v", allowed)
+	}
+	allow := strings.Index(profile, `(allow file-write-unlink`)
+	if allow < 0 || allow < strings.Index(profile, `(param "GITKID_0")`) || allow > strings.Index(profile, `(deny file-write-unlink`) {
+		t.Errorf("allow in the wrong place:\n%s", profile)
+	}
+	if strings.Count(profile, "(allow file-write-unlink") != 1 {
+		t.Errorf("more than one allow:\n%s", profile)
+	}
+}
+
 // Each of these rules closed a real hole, so each is pinned here as well as
 // being attacked in the escape tests.
 func TestSeatbeltBaseProfile(t *testing.T) {

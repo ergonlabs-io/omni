@@ -294,7 +294,7 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 		res.Note = strings.TrimPrefix(res.Note+"; a process that left the command's process group kept its output open and may still be running", "; ")
 	}
 	failed := !end.Finished || end.Signal != "" || end.Code != 0
-	if failed && env.Sandbox != nil {
+	if (failed || gitLeftFiles(snap.text)) && env.Sandbox != nil {
 		if hint := env.Sandbox.Explain(snap.text); hint != "" {
 			res.Note = strings.TrimPrefix(res.Note+"; "+hint, "; ")
 		}
@@ -302,6 +302,12 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	result, err := success(res)
 	result.IsError = failed
 	return result, err
+}
+
+// gitLeftFiles says git carried on past a file it couldn't write. It says so and
+// exits 0, so nothing else would explain why the file is as it was.
+func gitLeftFiles(output string) bool {
+	return strings.Contains(output, "unable to unlink old") || strings.Contains(output, "unable to create file")
 }
 
 // moved reports a command that outlived its deadline and keeps running.

@@ -81,12 +81,12 @@ func foldCase(pattern string) string {
 	})
 }
 
-// denyAll writes one rule covering every path, with each path's parameter as %s
+// oneRule writes one rule covering every path, with each path's parameter as %s
 // in filter. Seatbelt's compile time grows with about the square of what it is
 // given, and far faster with rules than with the paths in one: a rule to a path
 // costs a second a command at a hundred repositories, and one rule costs well
 // under a tenth of that.
-func (b *sbpl) denyAll(name, head, tail string, paths []string, filter string) {
+func (b *sbpl) oneRule(name, head, tail string, paths []string, filter string) {
 	if len(paths) == 0 {
 		return
 	}
@@ -147,15 +147,19 @@ func renderSeatbelt(p *plan) (string, []string) {
 		fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) %s)\n", lock, lockScope(path, lock, p.unlocked, unlocks))
 	}
 	// The pattern only inside repositories found: one made later stays writable.
-	b.denyAll("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDirPattern)), ")))", p.gitDirs, "(subpath %s)")
-	b.denyAll("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitChildPattern)), ")))", p.gitKids, "(subpath %s)")
-	b.denyAll("REPO", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(repoPattern)), ")))", reposOf(p.gitDirs), "(subpath %s)")
-	b.denyAll("HOOKS", "(deny file-write*", ")", p.hooks, "(literal %s) (subpath %s)")
-	// A rename moves a tree out from under the rules on its paths.
-	b.denyAll("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "(literal %s)")
+	b.oneRule("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDirPattern)), ")))", p.gitDirs, "(subpath %s)")
+	b.oneRule("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitChildPattern)), ")))", p.gitKids, "(subpath %s)")
+	// What git worktree remove has to clear. Only these names, and only unlinking:
+	// nothing can come back, and the directory itself stays, as an anchor.
+	b.oneRule("GITWT", fmt.Sprintf(`(allow file-write-unlink (require-all (regex #"%s") (require-any`, foldCase(gitWorktreePattern)), ")))", p.emptiable(), "(subpath %s)")
+	b.oneRule("REPO", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(repoPattern)), ")))", reposOf(p.gitDirs), "(subpath %s)")
+	b.oneRule("HOOKS", "(deny file-write*", ")", p.hooks, "(literal %s) (subpath %s)")
+	// A rename moves a tree out from under the rules on its paths, and this also
+	// stops a directory being removed: Seatbelt has one operation for the two.
+	b.oneRule("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "(literal %s)")
 	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, inReach(p.hidden, roots))
 	// After the floor, because these are holes in it, and reading is all they give
 	// back: the writes and the running that HIDE refuses stay refused.
-	b.denyAll("ATTACHED", "(allow file-read*", ")", p.attached, "(subpath %s)")
+	b.oneRule("ATTACHED", "(allow file-read*", ")", p.attached, "(subpath %s)")
 	return b.rules.String(), b.params
 }

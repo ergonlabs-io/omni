@@ -41,7 +41,7 @@ type plan struct {
 	lockNames []lockedName // locked paths and what kind each is
 	unlocked  []string
 	attached  []string // holes in the floor, for reading only
-	anchors   []string // must not be renamed
+	anchors   []string // must not be renamed or removed
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
 	gitKids   []string // the git directories of their worktrees and submodules
@@ -135,8 +135,14 @@ func (p *plan) lockRepos() {
 	for _, folder := range p.repoRoots {
 		for _, git := range findGitDirs(folder, repoScanDirs) {
 			p.gitDirs = append(p.gitDirs, git)
-			p.gitKids = append(p.gitKids, gitChildren(git)...)
 			p.anchors = append(p.anchors, parents(folder, git)...)
+			// A rename can't see into what it moves, so without these an edited copy
+			// could take the place of a child, whatever the locks on its files.
+			for _, kid := range gitChildren(git) {
+				p.gitKids = append(p.gitKids, kid)
+				p.anchors = append(p.anchors, kid)
+				p.anchors = append(p.anchors, parents(git, kid)...)
+			}
 		}
 		// A repository around the folder can keep its hooks in it.
 		configs = append(configs, gitDirsAround(folder)...)
@@ -184,6 +190,25 @@ func (p *plan) reachable() []string {
 }
 
 func (p *plan) isHidden(path string) bool { return withinAny(p.hidden, path) }
+
+// emptiable returns the git directories whose linked worktrees a command may
+// remove locked files from: one each, since this goes into every profile, and only
+// if it can write to all of them, since an allow would reopen a folder or a lock.
+func (p *plan) emptiable() []string {
+	var gits, shut []string
+	for _, kid := range p.gitKids {
+		holder := filepath.Dir(kid)
+		switch writable, _ := p.writable(kid); {
+		case filepath.Base(holder) != "worktrees":
+		case writable && !p.isLocked(kid):
+			gits = append(gits, filepath.Dir(holder))
+		default:
+			shut = append(shut, filepath.Dir(holder))
+		}
+	}
+	slices.Sort(gits)
+	return slices.DeleteFunc(slices.Compact(gits), func(git string) bool { return slices.Contains(shut, git) })
+}
 
 // isLocked lets the deepest of the locks and unlocks over path decide, as the
 // Seatbelt profile and the mounts do: an unlock is a hole in the locks above it,
