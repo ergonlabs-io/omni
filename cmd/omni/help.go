@@ -53,6 +53,7 @@ SUBCOMMANDS
     attach       follow a session, read-only
     chat         talk to a session, one line at a time
     revert       undo what a native session did to your files
+    todo         show a session's todo list
     mcp          sign in to HTTP MCP servers
     approve      list what sessions are waiting on, and answer it
     status       say whether a session would run, and what omni keeps

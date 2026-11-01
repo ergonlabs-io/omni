@@ -342,6 +342,50 @@ func TestFromLogLeavesOutWhatAForkCopied(t *testing.T) {
 	}
 }
 
+// A call belongs to the step in progress when it was sent, and calls with none to
+// nobody, and the steps between them add up to the session.
+func TestFromLogSaysWhichStepACallWasFor(t *testing.T) {
+	todo := func(id string, steps ...event.TodoStep) event.Item {
+		return event.Item{ID: event.ItemID(id), Body: event.Todo{Steps: steps}}
+	}
+	used := event.ModelUsage{Provider: "anthropic", Model: "claude-sonnet-4-6", InputTokens: count(1000), OutputTokens: count(100)}
+	entries := logEntries("s",
+		nativeCall("before", 200), nativeUsage("before", used),
+		todo("t1", event.TodoStep{Text: "parse", Status: event.StepInProgress}, event.TodoStep{Text: "test", Status: event.StepPending}),
+		nativeCall("a", 0),
+		todo("t2", event.TodoStep{Text: "parse", Status: event.StepCompleted}, event.TodoStep{Text: "test", Status: event.StepInProgress}),
+		nativeCall("a", 200), nativeUsage("a", used), // decided when it was sent
+		nativeCall("b", 200), nativeUsage("b", used),
+		nativeCall("c", 200), nativeUsage("c", used),
+		todo("t3", event.TodoStep{Text: "parse", Status: event.StepCompleted}, event.TodoStep{Text: "test", Status: event.StepCompleted}),
+		nativeCall("after", 200), nativeUsage("after", used),
+	)
+	for i := range entries {
+		entries[i].EmittedAtMs = time.Now().UnixMilli() // prices go by the date
+	}
+	rows := ledger.FromLog(entries)
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.Step)
+	}
+	if want := []string{"", "parse", "test", "test", ""}; !slices.Equal(got, want) {
+		t.Fatalf("steps = %q, want %q", got, want)
+	}
+
+	prices := ledger.DefaultPrices()
+	steps := prices.Steps(rows)
+	if len(steps) != 3 || steps[0].Step != "" || steps[0].Calls != 2 || steps[1].Step != "parse" || steps[1].Calls != 1 || steps[2].Calls != 2 {
+		t.Fatalf("steps = %+v", steps)
+	}
+	var total float64
+	for _, s := range steps {
+		total += s.Effective
+	}
+	if whole := prices.Session(rows); whole.Effective == 0 || total != whole.Effective {
+		t.Errorf("the steps add up to %v, and the session to %v", total, whole.Effective)
+	}
+}
+
 // A wrapped session's log has model_calls too, and their rows come from the bytes.
 func TestFromLogLeavesOutRecordedCalls(t *testing.T) {
 	rows := ledger.FromLog(logEntries("wrapped",

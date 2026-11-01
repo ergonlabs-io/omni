@@ -1056,6 +1056,9 @@ func TestSnapshotCarriesWhatIsWaiting(t *testing.T) {
 	if len(r.Tasks) != 2 || r.Tasks[0].State != "completed" {
 		t.Errorf("tasks = %+v", r.Tasks)
 	}
+	if r.TodoStale {
+		t.Error("nothing said the list was stale")
+	}
 	if !r.Session.Tainted || r.Session.State != StateRequiresAction || r.HeadSeq != 9 {
 		t.Errorf("session = %+v, head %d", r.Session, r.HeadSeq)
 	}

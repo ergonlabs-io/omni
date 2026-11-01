@@ -1256,15 +1256,12 @@ func TestPatchSentToTheShellGoesThroughEdit(t *testing.T) {
 }
 
 func TestCallsTheModelCantUseFailForTheModelToRead(t *testing.T) {
-	b := newBench(t, reply(call("c1", "todo", `{"steps":[]}`), call("c2", "imaginary", `{}`)), reply(text("ok")))
+	b := newBench(t, reply(call("c1", "imaginary", `{}`)), reply(text("ok")))
 	b.say("go")
 	b.complete(1)
-	entries := b.entries()
-	for id, want := range map[string]string{"c1": "not available", "c2": "no tool called imaginary"} {
-		c := finalCall(t, entries, id)
-		if c.Status != event.ToolFailed || !bytes.Contains(c.RawOutput, []byte(want)) {
-			t.Fatalf("%s: %+v", id, c)
-		}
+	c := finalCall(t, b.entries(), "c1")
+	if c.Status != event.ToolFailed || !bytes.Contains(c.RawOutput, []byte("no tool called imaginary")) {
+		t.Fatalf("%+v", c)
 	}
 }
 

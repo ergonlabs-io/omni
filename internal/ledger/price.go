@@ -357,3 +357,28 @@ func (t *PriceTable) Session(rows []Row) SessionCost {
 	slices.Sort(s.UnknownModels)
 	return s
 }
+
+// StepCost is what the calls made during one todo step add up to.
+type StepCost struct {
+	// Step is the step's text. It is empty for calls made with no step in progress.
+	Step string `json:"step"`
+	SessionCost
+}
+
+// Steps totals a session's rows by todo step, in the order the steps first came up.
+// Between them they cover every row, so they add up to [PriceTable.Session].
+func (t *PriceTable) Steps(rows []Row) []StepCost {
+	var order []string
+	groups := map[string][]Row{}
+	for _, row := range rows {
+		if _, seen := groups[row.Step]; !seen {
+			order = append(order, row.Step)
+		}
+		groups[row.Step] = append(groups[row.Step], row)
+	}
+	out := make([]StepCost, len(order))
+	for i, step := range order {
+		out[i] = StepCost{Step: step, SessionCost: t.Session(groups[step])}
+	}
+	return out
+}

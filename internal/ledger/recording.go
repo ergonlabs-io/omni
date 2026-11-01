@@ -107,8 +107,16 @@ const NativeAgent = "omni"
 func FromLog(entries []event.Entry) []Row {
 	var calls []*loggedCall
 	byItem := map[event.ItemID]*loggedCall{}
+	step := ""
 	for _, e := range entries {
 		switch b := e.Item.Body.(type) {
+		case event.Todo:
+			step = ""
+			for _, s := range b.Steps {
+				if s.Status == event.StepInProgress {
+					step = s.Text
+				}
+			}
 		case event.Notice:
 			// A fork copies its source's calls, which the source already paid for.
 			if b.Code == event.NoticeForked {
@@ -121,7 +129,7 @@ func FromLog(entries []event.Entry) []Row {
 			}
 			c := byItem[e.Item.ID]
 			if c == nil {
-				c = &loggedCall{session: string(e.SessionID), sent: e.EmittedAtMs}
+				c = &loggedCall{session: string(e.SessionID), sent: e.EmittedAtMs, step: step}
 				calls = append(calls, c)
 				byItem[e.Item.ID] = c
 				byItem[event.UsageItemID(e.Item.ID)] = c
@@ -147,6 +155,7 @@ func FromLog(entries []event.Entry) []Row {
 type loggedCall struct {
 	session string
 	sent    int64  // when the item was first logged, just before sending
+	step    string // the todo step in progress at that point
 	settled *int64 // when it was completed, if it was
 	call    event.ModelCall
 	usage   *event.ModelUsage
@@ -179,7 +188,9 @@ func (c *loggedCall) row(seq int) Row {
 	case call.Status < http.StatusBadRequest:
 		usage.Flags = []string{FlagIncomplete}
 	}
-	return call.UsageRow(usage, latency)
+	row := call.UsageRow(usage, latency)
+	row.Step = c.step
+	return row
 }
 
 // indexEvent is the part of an exchanges.jsonl line that a row needs.

@@ -100,6 +100,9 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 	if slices.ContainsFunc(entries, func(e event.Entry) bool { _, ok := e.Item.Body.(event.Taint); return ok }) {
 		s.tainted.Store(true)
 	}
+	if s.noteStale(turn, entries, calls) != nil {
+		return
+	}
 
 	queue := make([]*pending, 0, len(calls))
 	seen := map[string]bool{}

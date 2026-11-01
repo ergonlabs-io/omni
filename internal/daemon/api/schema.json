@@ -4101,6 +4101,16 @@
             }
           ]
         },
+        "todoStale": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "writerEpoch": {
           "minimum": 0,
           "type": "integer"
@@ -4270,6 +4280,37 @@
         "model",
         "providers",
         "sandbox"
+      ],
+      "type": "object"
+    },
+    "StepUsage": {
+      "properties": {
+        "calls": {
+          "type": "integer"
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "partial": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "calls"
       ],
       "type": "object"
     },
@@ -4483,6 +4524,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Todo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "todoStale": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"
@@ -4706,6 +4757,85 @@
       },
       "required": [
         "steps"
+      ],
+      "type": "object"
+    },
+    "TodoResult": {
+      "properties": {
+        "other": {
+          "$ref": "#/$defs/StepUsage"
+        },
+        "stale": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TodoRow"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "steps",
+        "other"
+      ],
+      "type": "object"
+    },
+    "TodoRow": {
+      "properties": {
+        "status": {
+          "examples": [
+            "pending",
+            "in_progress",
+            "completed"
+          ],
+          "type": "string"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Task"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taskId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/StepUsage"
+        }
+      },
+      "required": [
+        "text",
+        "status",
+        "usage"
       ],
       "type": "object"
     },
@@ -5626,6 +5756,15 @@
       },
       "result": {
         "$ref": "#/$defs/SubscribeResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "session.todo": {
+      "params": {
+        "$ref": "#/$defs/SessionRef"
+      },
+      "result": {
+        "$ref": "#/$defs/TodoResult"
       },
       "x-grant": "session.observe"
     },

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,10 @@ type follower struct {
 
 	native bool // the daemon runs this session, so it says when a turn is over
 
+	todo      *event.Todo                 // the latest list seen
+	tasks     map[event.TaskID]event.Task // what's known of its linked tasks
+	todoShown string                      // the list as last printed
+
 	ended    bool         // the session has ended; read once run has returned
 	stop     atomic.Int64 // leave after this seq; negative means don't
 	await    atomic.Bool  // and not before a turn has ended after it
@@ -47,7 +52,7 @@ type follower struct {
 
 func newFollower(d *daemonConn, id event.SessionID, verb string, a followArgs) *follower {
 	f := &follower{d: d, id: id, out: a.out, json: a.json, verb: verb, from: a.from,
-		ready: make(chan struct{}), wake: make(chan struct{}, 1)}
+		ready: make(chan struct{}), wake: make(chan struct{}, 1), tasks: map[event.TaskID]event.Task{}}
 	f.stop.Store(-1)
 	if a.from != nil && *a.from > 0 {
 		f.last = *a.from - 1
@@ -92,10 +97,14 @@ func (f *follower) run(ctx context.Context) error {
 		err = c.Call(ctx, "session.subscribe", api.SubscribeParams{SessionID: f.id, From: f.from}, &snap)
 		if err == nil {
 			lostAt = time.Time{}
-			if f.from == nil {
+			skipped := f.from == nil
+			if skipped {
 				f.last = snap.HeadSeq
 			}
 			f.settle(snap)
+			if err := f.catchUp(snap, skipped); err != nil {
+				return err
+			}
 			again, err := f.pump(ctx, c, snap.HeadSeq)
 			if !again {
 				return err
@@ -138,6 +147,39 @@ func (f *follower) settle(snap api.SubscribeResult) {
 		f.head, f.native = snap.HeadSeq, snap.Session.Kind == api.NativeKind
 		close(f.ready)
 	})
+}
+
+// catchUp takes in what a snapshot knows of tasks, and shows the list as it stands
+// to a client that skipped the history that would have shown it. --json is the log's
+// own entries, so it adds nothing.
+func (f *follower) catchUp(snap api.SubscribeResult, skipped bool) error {
+	for _, t := range snap.Tasks {
+		f.tasks[t.TaskID] = t
+	}
+	if !skipped || snap.Todo == nil || f.json {
+		return nil
+	}
+	f.todo = snap.Todo
+	return f.showTodo()
+}
+
+// showTodo prints the list if that would say anything new: a model can send the same
+// list twice, and a linked task can move on with the list otherwise as it was.
+func (f *follower) showTodo() error {
+	steps := slices.Clone(f.todo.Steps)
+	for i, s := range steps {
+		if t, ok := f.tasks[s.TaskID]; ok {
+			steps[i].Text += " (" + string(t.TaskID) + ": " + t.State + ")"
+			steps[i].TaskID = ""
+		}
+	}
+	row := event.Item{Body: event.Todo{Steps: steps}}.Text()
+	if row == f.todoShown {
+		return nil
+	}
+	f.todoShown = row
+	_, err := fmt.Fprintln(f.out, row)
+	return err
 }
 
 // pump shows what arrives on one subscription. It returns true if the
@@ -193,7 +235,18 @@ func (f *follower) entry(ctx context.Context, c *api.Client, params json.RawMess
 		if err := json.Unmarshal(p.Entry, &e); err != nil {
 			return f.malformed(err)
 		}
-		_, err = fmt.Fprintln(f.out, e.Item.Text())
+		switch b := e.Item.Body.(type) {
+		case event.Todo:
+			f.todo = &b
+			err = f.showTodo()
+		case event.Task:
+			f.tasks[b.TaskID] = b
+			if _, err = fmt.Fprintln(f.out, e.Item.Text()); err == nil && f.todo != nil {
+				err = f.showTodo()
+			}
+		default:
+			_, err = fmt.Fprintln(f.out, e.Item.Text())
+		}
 	}
 	if err != nil {
 		return err

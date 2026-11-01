@@ -574,6 +574,7 @@ type (
 		Session          Session                 `json:"session"`
 		PendingApprovals []event.ApprovalRequest `json:"pendingApprovals"`
 		Todo             *event.Todo             `json:"todo"`
+		TodoStale        bool                    `json:"todoStale,omitempty"`
 		Tasks            []event.Task            `json:"tasks"`
 		HeadSeq          uint64                  `json:"headSeq"`
 		WriterEpoch      uint64                  `json:"writerEpoch"`
@@ -599,6 +600,30 @@ type (
 		TurnID     event.TurnID     `json:"turnId,omitempty"`
 		ToolCallID event.ToolCallID `json:"toolCallId,omitempty"`
 		AtMs       int64            `json:"atMs"`
+	}
+
+	// TodoResult is a session's todo list as it stands, with what each step has come
+	// to. Steps is empty for a session with no list. Stale says clients were told the
+	// list has fallen behind, and Other is what no step on the list accounts for.
+	TodoResult struct {
+		Steps []TodoRow `json:"steps"`
+		Stale bool      `json:"stale,omitempty"`
+		Other StepUsage `json:"other"`
+	}
+	// TodoRow is one step of a TodoResult. Task is the background task it links to,
+	// as it stands now.
+	TodoRow struct {
+		event.TodoStep
+		Task  *event.Task `json:"task,omitempty"`
+		Usage StepUsage   `json:"usage"`
+	}
+	// StepUsage is the ledger's account of a step: the model calls made while it was
+	// in progress. CostUSD is absent if none of them could be priced, and Partial
+	// says it is a floor, because some of them couldn't.
+	StepUsage struct {
+		Calls   int      `json:"calls"`
+		CostUSD *float64 `json:"costUsd,omitempty"`
+		Partial bool     `json:"partial,omitempty"`
 	}
 
 	// CheckpointsResult lists a session's states, oldest first, and says how many

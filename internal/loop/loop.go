@@ -72,6 +72,8 @@ const (
 	NoticeCompactionStopped   = "compaction_stopped"      // repeated tries gained nothing, so no more this turn
 	NoticeNoOriginals         = "compaction_no_originals" // the model can't be given what was compacted
 
+	NoticeTodoStale = "todo_stale" // the list has work left and hasn't changed in a long while
+
 	NoticeNoCheckpoint = "checkpoint_failed"   // a snapshot didn't happen, so a revert can't go through it
 	NoticeReverted     = "checkpoint_reverted" // someone took the working tree back
 )

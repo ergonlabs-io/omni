@@ -660,6 +660,7 @@ func TestAFoldSurvivesACheckpoint(t *testing.T) {
 
 	f.apply(event.Entry{Seq: 17, EmittedAtMs: 170, Item: event.Item{ID: "q", Body: approval("ap_3")}})
 	f.apply(event.Entry{Seq: 18, EmittedAtMs: 180, Item: event.Item{ID: "r", Body: notice("info", loop.NoticeWaiting)}})
+	f.apply(event.Entry{Seq: 19, EmittedAtMs: 190, Item: event.Item{ID: "s", Body: notice("info", loop.NoticeTodoStale)}})
 
 	v := reflect.ValueOf(*f)
 	for i := range v.NumField() {

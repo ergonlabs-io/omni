@@ -40,7 +40,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindReasoning:        "thinking: thinking",
 		KindToolCall:         "[completed] Edit a.go",
 		KindDiff:             "diff\n  modify a.go +1 -2",
-		KindTodo:             "todo\n  [~] step",
+		KindTodo:             "todo\n  [~] step (tsk_1)",
 		KindApprovalRequest:  "approval needed: grants network: Run go test (sandbox_escalation)\n  the agent says: \"the tests need it\"",
 		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",
 		KindPeerMessage:      "peer peer (chat, read): hello",

@@ -111,6 +111,10 @@ type Row struct {
 	LatencyMs *int64 `json:"latency_ms,omitempty"`
 
 	Flags []string `json:"flags,omitempty"`
+
+	// Step is the todo step that was in progress when the call was sent, and is
+	// empty if none was. Only a native session's rows say.
+	Step string `json:"step,omitempty"`
 }
 
 // Call is what's known about a model call apart from its response body.

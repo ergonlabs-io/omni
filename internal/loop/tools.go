@@ -3,9 +3,11 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
 )
@@ -23,8 +25,7 @@ const systemPrompt = "You are omni, a coding agent working in the user's project
 	"A tool call whose outcome is unknown or interrupted may have run. Check the current state before repeating it."
 
 // build makes the session's tools. There are always eight, because the list is
-// part of the frozen prefix and can't change while a session runs. The ones not
-// built yet are declared anyway, so that a session started today can use them.
+// part of the frozen prefix and can't change while a session runs.
 func (s *Session) build() map[string]tools.Tool {
 	read := tools.Read{Observer: skillReads{s}}
 	if edit.FormatFor(s.model) == edit.FormatHashline {
@@ -36,7 +37,7 @@ func (s *Session) build() map[string]tools.Tool {
 		&tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir},
 		tools.Search{},
 		spawnTool{s},
-		unavailable{name: "todo", description: todoDescription, schema: todoSchema},
+		tools.Todo{Known: s.knownTask},
 		messageTool{s},
 		s.mcp,
 	}
@@ -66,35 +67,26 @@ func Specs(set map[string]tools.Tool, model string) []tools.ToolSpec {
 const (
 	spawnDescription   = "Start a child session on a task and wait for its result. It starts fresh unless fork is set, and shares your files unless worktree is set."
 	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"}},"required":["task"],"additionalProperties":false}`
-	todoDescription    = "Replace the session's todo list. Each step has text and a status: pending, in_progress or completed."
-	todoSchema         = `{"type":"object","properties":{"steps":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"status":{"type":"string"}},"required":["text","status"]}}},"required":["steps"],"additionalProperties":false}`
 	messageDescription = "Message parent, child or address. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result."
 	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"type":{"type":"string"},"text":{"type":"string"},"reply_to":{"type":"string"},"topic":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"urgent":{"type":"boolean"}},"required":["to"]}`
 )
 
-// unavailable is a tool a model can see and can't use yet, or one it made up. A
-// call is still a call, so it is logged, and the model reads why it failed.
+// unavailable is a tool a model made up. A call is still a call, so it is logged,
+// and the model reads why it failed.
 type unavailable struct {
-	name, description, schema string
-	why                       string
+	name, why string
 }
 
 func (u unavailable) Name() string { return u.name }
 
-func (u unavailable) Render(string) tools.ToolSpec {
-	return tools.ToolSpec{Name: u.name, Description: u.description, InputSchema: json.RawMessage(u.schema)}
-}
+func (u unavailable) Render(string) tools.ToolSpec { return tools.ToolSpec{Name: u.name} }
 
 func (u unavailable) Classify(json.RawMessage) tools.Effect { return tools.External }
 
 func (u unavailable) Run(_ context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
-	why := u.why
-	if why == "" {
-		why = u.name + " is not available in this version of omni"
-	}
 	out, err := json.Marshal(struct {
 		Error string `json:"error"`
-	}{why})
+	}{u.why})
 	if err != nil {
 		return tools.Result{}, err
 	}
@@ -102,4 +94,54 @@ func (u unavailable) Run(_ context.Context, call tools.Call, env tools.Env) (too
 	return tools.Report(call, env, info, func() (tools.Result, error) {
 		return tools.Result{Output: out, IsError: true}, nil
 	})
+}
+
+// staleAfter is how many model calls a list with work left can go without an update
+// before clients are told it may be out of date.
+const staleAfter = 20
+
+// knownTask says whether a background task is on this session's log.
+func (s *Session) knownTask(id event.TaskID) (bool, error) {
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(e event.Entry) bool {
+		t, ok := e.Item.Body.(event.Task)
+		return ok && t.TaskID == id
+	}), nil
+}
+
+// noteStale tells clients once that the todo list has fallen behind. It is a notice
+// and goes no further: the model is never reminded behind anyone's back.
+func (s *Session) noteStale(turn event.TurnID, entries []event.Entry, calls []provider.ToolCall) error {
+	if slices.ContainsFunc(calls, func(c provider.ToolCall) bool { return c.Name == "todo" }) {
+		return nil
+	}
+	if !todoStale(entries) {
+		return nil
+	}
+	_, err := s.notify(turn, "info", NoticeTodoStale, fmt.Sprintf("the todo list has work left and no update in %d model calls", staleAfter))
+	return err
+}
+
+// todoStale reports whether a list has just gone stale: not one that nobody wrote,
+// that is finished, or that clients have already been told about.
+func todoStale(entries []event.Entry) bool {
+	calls := 0
+	for _, e := range slices.Backward(entries) {
+		switch b := e.Item.Body.(type) {
+		case event.Usage:
+			if b.Scope == modelCallScope {
+				calls++
+			}
+		case event.Notice:
+			if b.Code == NoticeTodoStale {
+				return false
+			}
+		case event.Todo:
+			return calls >= staleAfter && slices.ContainsFunc(b.Steps, func(t event.TodoStep) bool { return t.Status != event.StepCompleted })
+		}
+	}
+	return false
 }

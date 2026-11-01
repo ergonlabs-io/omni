@@ -316,6 +316,7 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 		pendingApproval("apr_2"),
 		event.ApprovalDecision{ApprovalID: "apr_2", Decision: event.AllowOnce, By: "me"},
 		event.Todo{Steps: []event.TodoStep{{Text: "t", Status: "pending"}}},
+		event.Notice{Level: "info", Code: loop.NoticeTodoStale, Text: "t"},
 		event.Task{TaskID: "task_1", TaskKind: "bash", State: "running"},
 		event.ChildSession{SessionID: "ses_b", ToolCallID: "c", State: "running"},
 		event.Taint{Reason: "web"},

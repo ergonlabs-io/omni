@@ -121,6 +121,7 @@ SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
 SignOutResult?: SignOutResult
 StatusResult?: StatusResult
+StepUsage?: StepUsage
 StuckWriter?: StuckWriter
 Subject?: Subject
 SubmitParams?: SubmitParams
@@ -134,6 +135,8 @@ TaskResult?: TaskResult
 ThreadLink?: ThreadLink
 Title?: Title
 Todo?: Todo
+TodoResult?: TodoResult
+TodoRow?: TodoRow
 TodoStep?: TodoStep
 ToolCall?: ToolCall
 ToolDefinition?: ToolDefinition
@@ -830,6 +833,7 @@ pendingApprovals: (ApprovalRequest[] | null)
 session: Session
 tasks: (Task[] | null)
 todo: (Todo | null)
+todoStale?: (boolean | null)
 writerEpoch: number
 }
 export interface Todo {
@@ -873,6 +877,11 @@ providers: (ProviderStatus[] | null)
 ready: boolean
 sandbox: SandboxStatus
 }
+export interface StepUsage {
+calls: number
+costUsd?: (number | null)
+partial?: (boolean | null)
+}
 export interface SubmitParams {
 clientMsgId: string
 input: Input
@@ -899,6 +908,7 @@ session: Session
 subscriptionId: string
 tasks: (Task[] | null)
 todo: (Todo | null)
+todoStale?: (boolean | null)
 tree?: (SessionState[] | null)
 writerEpoch: number
 }
@@ -911,6 +921,18 @@ taskId: string
 }
 export interface TaskResult {
 task: Task
+}
+export interface TodoResult {
+other: StepUsage
+stale?: (boolean | null)
+steps: (TodoRow[] | null)
+}
+export interface TodoRow {
+status: string
+task?: (Task | null)
+taskId?: (string | null)
+text: string
+usage: StepUsage
 }
 export interface ToolCall {
 completedAtMs?: (number | null)
@@ -1033,6 +1055,7 @@ export interface Methods {
   'session.revert': { params: RevertParams; result: Outcome }
   'session.submit': { params: SubmitParams; result: SubmitResult }
   'session.subscribe': { params: SubscribeParams; result: SubscribeResult }
+  'session.todo': { params: SessionRef; result: TodoResult }
   'session.unsubscribe': { params: UnsubscribeParams; result: Empty }
   'task.cancel': { params: TaskRef; result: Empty }
   'task.get': { params: TaskRef; result: TaskResult }

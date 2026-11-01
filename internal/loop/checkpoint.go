@@ -19,7 +19,9 @@ import (
 // more careful, and the session says what happened.
 func (s *Session) checkpoint(p *pending) func() {
 	store := s.cfg.Checkpoints
-	if _, cannotRun := p.tool.(unavailable); cannotRun || store == nil || p.effect == tools.ReadOnly || s.noCheckpoints.Load() {
+	_, cannotRun := p.tool.(unavailable)
+	_, listOnly := p.tool.(tools.Todo)
+	if cannotRun || listOnly || store == nil || p.effect == tools.ReadOnly || s.noCheckpoints.Load() {
 		return func() {}
 	}
 	turn, id := p.sink.turn, p.call.ID

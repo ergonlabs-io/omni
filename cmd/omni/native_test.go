@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 )
@@ -574,5 +575,90 @@ func TestRevertUsage(t *testing.T) {
 	}
 	if out, _, err := omni(t, nil, "revert", "--help"); err != nil || !strings.Contains(out, "USAGE") {
 		t.Errorf("--help: %v\n%s", err, out)
+	}
+}
+
+// modelUpdatesTodo is a response that sends the todo tool a list.
+func modelUpdatesTodo(id, input string) replaybackend.Exchange {
+	var b strings.Builder
+	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"m","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	b.WriteString(sse("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":%q,"name":"todo","input":{}}}`, id)))
+	b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, input)))
+	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	b.WriteString(sse("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}`))
+	b.WriteString(sse("message_stop", `{"type":"message_stop"}`))
+	return replaybackend.Exchange{Header: http.Header{"Content-Type": {"text/event-stream"}}, Response: []byte(b.String())}
+}
+
+func TestTodoReachesEveryClient(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	list := `{"steps":[{"text":"write the parser","status":"in_progress"},{"text":"test it","status":"pending"}]}`
+	_, conf := fakeModel(t, modelUpdatesTodo("c1", list), modelUpdatesTodo("c2", list), modelSays("done"))
+	writeConf(t, home, conf)
+	startServe(t, home)
+	env := []string{config.HomeEnvVar + "=" + home}
+
+	rows, stderr, code := chatThrough(t, workDir(t), home, "hello\n", "--new")
+	if code != exitOK {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	if n := strings.Count(rows, "[~] write the parser"); n != 1 {
+		t.Fatalf("chat showed an unchanged list %d times:\n%s", n, rows)
+	}
+	id := regexp.MustCompile(`ses_[0-9a-zA-Z]+`).FindString(stderr + rows)
+	if id == "" {
+		t.Fatalf("no session in %s\n%s", stderr, rows)
+	}
+
+	out, stderr, err := omni(t, env, "todo", id)
+	if err != nil || !strings.Contains(out, "[~] write the parser (") || !strings.Contains(out, "calls") ||
+		!strings.Contains(out, "[ ] test it\n") {
+		t.Fatalf("todo: %v %s\n%s", err, stderr, out)
+	}
+	raw, _, err := omni(t, env, "todo", id, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got api.TodoResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	if len(got.Steps) != 2 || got.Steps[0].Status != event.StepInProgress || got.Steps[0].Usage.Calls == 0 {
+		t.Fatalf("%s", raw)
+	}
+
+	// A client that skips the history still gets the list.
+	tail := startOmni(t, home, nil, "attach", id, "--tail")
+	if head, step := tail.line(), tail.line(); head != "todo" || !strings.Contains(step, "[~] write the parser") {
+		t.Fatalf("--tail: %q %q", head, step)
+	}
+}
+
+func TestTodoWithNoList(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	_, conf := fakeModel(t, modelSays("done"))
+	writeConf(t, home, conf)
+	startServe(t, home)
+	rows, stderr, code := chatThrough(t, workDir(t), home, "hello\n", "--new")
+	if code != exitOK {
+		t.Fatalf("exit %d, stderr %s, rows:\n%s", code, stderr, rows)
+	}
+	id := regexp.MustCompile(`ses_[0-9a-zA-Z]+`).FindString(stderr + rows)
+	out, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "todo", id)
+	if err != nil || strings.TrimSpace(out) != "no todo list" {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestTodoUsage(t *testing.T) {
+	for _, args := range [][]string{{"todo"}, {"todo", "a", "b"}, {"todo", "a", "--nope"}} {
+		if _, stderr, err := omni(t, nil, args...); exitCode(t, err) != exitUsage || stderr == "" {
+			t.Errorf("%v: %v, stderr %q", args, err, stderr)
+		}
+	}
+	if out, _, err := omni(t, nil, "todo", "--help"); err != nil || !strings.Contains(out, "USAGE") {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

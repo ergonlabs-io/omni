@@ -542,10 +542,11 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 				keep = append(keep, e.Seq)
 			}
 		case event.Todo:
-			if !todo {
-				todo = true
+			// A list cleared since has nothing to carry, and hides the ones before it.
+			if !todo && len(b.Steps) > 0 {
 				keep = append(keep, e.Seq)
 			}
+			todo = true
 		case event.UserMessage:
 			if b.Source == event.SourceSystem {
 				id := string(e.Item.ID)

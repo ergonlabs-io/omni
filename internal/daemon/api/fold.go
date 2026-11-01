@@ -63,6 +63,7 @@ type fold struct {
 	decided  map[event.ApprovalID]event.ApprovalDecision
 	inTurn   map[event.ApprovalID]bool // pending requests a turn raised
 	todo     *event.Todo
+	stale    bool // clients were told the list has fallen behind, and it hasn't changed since
 	tasks    []event.Task
 	children []childRef
 	forkedAt uint64 // the seq of the notice that made this a fork, if it is one
@@ -129,7 +130,7 @@ func (f *fold) apply(e event.Entry) {
 			f.decided[b.ApprovalID] = b // the first decision is the one that counts
 		}
 	case event.Todo:
-		f.todo = &b
+		f.todo, f.stale = &b, false
 	case event.Task:
 		i := slices.IndexFunc(f.tasks, func(t event.Task) bool { return t.TaskID == b.TaskID })
 		if i < 0 {
@@ -177,6 +178,8 @@ func (f *fold) apply(e event.Entry) {
 			f.spent, f.spentAt = 0, nil
 		case loop.NoticeStopped:
 			f.cutShort = true
+		case loop.NoticeTodoStale:
+			f.stale = true
 		case loop.NoticeTurnStarted:
 			f.endTurn(event.ReasonSessionStopped) // the last one didn't say how it ended
 			f.running, f.turnOpen, f.cutShort, f.waiting = true, true, false, false
@@ -259,6 +262,7 @@ type foldFile struct {
 	Decided    map[event.ApprovalID]event.ApprovalDecision `json:"decided,omitempty"`
 	InTurn     map[event.ApprovalID]bool                   `json:"inTurn,omitempty"`
 	Todo       *event.Todo                                 `json:"todo,omitempty"`
+	Stale      bool                                        `json:"stale,omitempty"`
 	Tasks      []event.Task                                `json:"tasks,omitempty"`
 	Children   []childFile                                 `json:"children,omitempty"`
 	ForkedAt   uint64                                      `json:"forkedAt,omitempty"`
@@ -285,7 +289,7 @@ func (f *fold) file() foldFile {
 	}
 	return foldFile{
 		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
-		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Tasks: f.tasks,
+		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Context: f.context,
 		Spent: f.spent, SpentAt: f.spentAt,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
@@ -296,7 +300,7 @@ func (f *fold) file() foldFile {
 func (s foldFile) fold() *fold {
 	f := &fold{
 		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running, waiting: s.Waiting,
-		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, tasks: s.Tasks,
+		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, context: s.Context,
 		spent: s.Spent, spentAt: s.SpentAt,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
@@ -427,6 +431,7 @@ func (f *fold) state(meta event.SessionMeta, live bool, epoch uint64) SessionSta
 		Session:          f.session(meta, live),
 		PendingApprovals: pending,
 		Todo:             f.todo,
+		TodoStale:        f.stale,
 		Tasks:            tasks,
 		HeadSeq:          f.lastSeq,
 		WriterEpoch:      epoch,

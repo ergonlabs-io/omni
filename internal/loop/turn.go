@@ -401,13 +401,16 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 	if usage == nil {
 		return nil
 	}
-	body := event.Usage{Scope: "model_call", Models: []event.ModelUsage{usage.ModelUsage}}
+	body := event.Usage{Scope: modelCallScope, Models: []event.ModelUsage{usage.ModelUsage}}
 	if usage.ContextTokens != nil {
 		body.Context = &event.ContextUsage{Used: usage.ContextTokens}
 	}
 	_, err = s.add(turn, event.UsageItemID(id), body)
 	return err
 }
+
+// modelCallScope is the scope of a usage item that reports one model call.
+const modelCallScope = "model_call"
 
 // retryWait says how long to wait before trying again, if at all. The provider's
 // own deadline wins over the backoff, and a deadline past the budget is the same

@@ -125,6 +125,9 @@ func (t Todo) text() string {
 			mark = "x"
 		}
 		fmt.Fprintf(&b, "\n[%s] %s", mark, s.Text)
+		if s.TaskID != "" {
+			fmt.Fprintf(&b, " (%s)", s.TaskID)
+		}
 	}
 	return b.String()
 }

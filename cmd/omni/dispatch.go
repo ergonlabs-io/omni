@@ -190,6 +190,8 @@ func runSubcommand(inv *Invocation) int {
 		return runAttach(inv)
 	case "revert":
 		return runRevert(inv)
+	case "todo":
+		return runTodo(inv)
 	case "chat":
 		return runChat(inv)
 	case "bridge":
