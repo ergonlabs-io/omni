@@ -28,6 +28,15 @@ type PolicyFiles struct {
 // a way out of a repo's rules. A repo can only narrow, so a folder too many costs nothing but a stricter answer.
 // This reads repos, so don't hold anything other work waits on while it runs.
 func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engine, error) {
+	entries, err := s.Log.Read(ctx, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	return f.Of(ctx, s.Meta, entries)
+}
+
+// Of makes the rules from a session's record and log, for one this daemon doesn't run.
+func (f PolicyFiles) Of(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error) {
 	var l policy.Layers
 	var err error
 	if l.Org, err = policy.Load(f.Org); err != nil {
@@ -36,13 +45,9 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 	if l.User, err = policy.Load(f.User); err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}
-	entries, err := s.Log.Read(ctx, 0, 0)
-	if err != nil {
-		return nil, err
-	}
-	folders := append(project.WithGrants(s.Meta.Folders, entries), s.Meta.Inherited...)
+	folders := append(project.WithGrants(meta.Folders, entries), meta.Inherited...)
 	if f.Session != nil {
-		above, err := f.above(ctx, s.Meta)
+		above, err := f.above(ctx, meta)
 		if err != nil {
 			return nil, fmt.Errorf("project policy: %w", err)
 		}

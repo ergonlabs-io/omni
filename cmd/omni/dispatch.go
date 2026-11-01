@@ -190,6 +190,8 @@ func runSubcommand(inv *Invocation) int {
 		return runAttach(inv)
 	case "chat":
 		return runChat(inv)
+	case "bridge":
+		return runBridge(inv.SubcommandArgs)
 	case "mcp":
 		return runMCP(inv)
 	case "approve":

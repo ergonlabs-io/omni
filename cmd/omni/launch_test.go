@@ -108,7 +108,7 @@ func TestRecordedSessionIsServedOnASocketForItsLife(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(home)
-	r, err := record.New(filepath.Join(home, "sessions"), "claude", "test", record.WithLogHost(hostWriter(home, nil)))
+	r, err := record.New(filepath.Join(home, "sessions"), "claude", "test", record.WithLogHost(hostWriter(home, nil, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

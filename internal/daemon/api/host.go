@@ -48,6 +48,10 @@ type WriterInfo struct {
 	PID      int             `json:"pid"`
 	Epoch    uint64          `json:"epoch"`
 	Head     uint64          `json:"head"`
+	// BridgeKey is what this session's bridge secret hashes to, and empty for a session
+	// with no bridge. Anyone who can reach this socket can read it, and it can only
+	// check a secret, so the secret itself is never on this socket.
+	BridgeKey string `json:"bridgeKey,omitempty"`
 }
 
 type writerSubmit struct {
@@ -78,6 +82,8 @@ type Host struct {
 	sessionlog.Log
 	id event.SessionID
 	w  *writer
+	// bridgeKey is set before Serve, and nothing changes it after that.
+	bridgeKey string
 
 	http *http.Server
 	wg   sync.WaitGroup
@@ -100,6 +106,13 @@ func NewHost(ctx context.Context, id event.SessionID, log sessionlog.Log, lease 
 	}
 	return h, nil
 }
+
+// Session is who this writes.
+func (h *Host) Session() event.SessionID { return h.id }
+
+// OfferBridge says this session reads its messages through the bridge, with a secret
+// that hashes to key. Call it before Serve.
+func (h *Host) OfferBridge(key string) { h.bridgeKey = key }
 
 // Serve answers on ln until Close, which also closes ln, and removes a Unix socket.
 func (h *Host) Serve(ln net.Listener) {
@@ -205,7 +218,7 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if p.Protocol != WriterProtocol {
 			return nil, nil, fail(rpcServerError, CodeVersionMismatch, "this writer speaks protocol %d, and the daemon speaks %d", WriterProtocol, p.Protocol)
 		}
-		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: os.Getpid(), Epoch: w.epoch(), Head: w.ping()}, nil, nil
+		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: os.Getpid(), Epoch: w.epoch(), Head: w.ping(), BridgeKey: c.h.bridgeKey}, nil, nil
 	case methodWriterPing:
 		return writerSeq{w.ping()}, nil, nil
 	case methodWriterSubmit:

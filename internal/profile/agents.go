@@ -20,7 +20,8 @@ func init() {
 		Upstream:   "https://api.anthropic.com",
 		APIStyle:   StyleAnthropic,
 		// Node reads NODE_EXTRA_CA_CERTS. Reliable.
-		TrustEnv: []string{"NODE_EXTRA_CA_CERTS"},
+		TrustEnv:  []string{"NODE_EXTRA_CA_CERTS"},
+		AddServer: claudeAddServer,
 	})
 
 	register(&Profile{
@@ -30,6 +31,7 @@ func init() {
 		Login:      "codex login",
 		Status:     parseCodexStatus,
 		StatusArgs: []string{"login", "status"},
+		AddServer:  codexAddServer,
 		// OPENAI_BASE_URL is observed, not assumed — and it is not enough.
 		// Codex reads it, but under ChatGPT auth it redirects only the
 		// ancillary endpoints (plugins, analytics, MCP, settings). The model

@@ -96,8 +96,11 @@ func (s *Session) deliver(entries []event.Entry) (bool, error) {
 }
 
 func delivery(m inbox.Message) event.UserMessage {
-	return event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, "omni-message-"+randomID())}}, Source: event.SourcePeer}
+	return event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, Fence())}}, Source: event.SourcePeer}
 }
+
+// Fence is a new line to fence one delivery with, for inbox.Render.
+func Fence() string { return "omni-message-" + randomID() }
 
 // deliverNow is the exception to waiting for the turn to end: messages a tool was
 // waiting for. A tool's result goes where its call is, so what is logged while it
@@ -139,7 +142,8 @@ func (messageTool) Render(string) tools.ToolSpec {
 
 func (messageTool) Classify(json.RawMessage) tools.Effect { return tools.External }
 
-type messageInput struct {
+// MessageInput is what a session asks to send, in the words of whichever front it used.
+type MessageInput struct {
 	To      string     `json:"to"`
 	Type    inbox.Type `json:"type"`
 	Text    string     `json:"text"`
@@ -153,7 +157,7 @@ type messageInput struct {
 // asksParent reports whether a call is a question this session has to wait on. A
 // child's task is all it has, so it stops until it hears. Anything else, a parent's
 // question included, is answered when its recipient gets to it.
-func (t messageTool) asksParent(in messageInput, peer Peer) bool {
+func (t messageTool) asksParent(in MessageInput, peer Peer) bool {
 	return in.Type == inbox.Ask && t.s.cfg.Meta.Parent != nil && peer.Name == policy.PeerParent
 }
 
@@ -167,7 +171,7 @@ func who(peer Peer) string {
 
 // authorize puts a message to the same engine as a tool call (D9). An urgent one
 // asks for something more than being sent, so that gets a say of its own.
-func (t messageTool) authorize(ctx context.Context, call tools.Call, in messageInput, peer Peer, env tools.Env) error {
+func authorize(ctx context.Context, call tools.Call, in MessageInput, peer Peer, env tools.Env) error {
 	subject := event.Subject{Type: policy.SubjectMessage, Tool: "message", Command: string(call.Input)}
 	scopes := []policy.Scope{policy.MessageScope(string(in.Type), in.Topic)}
 	if in.Urgent {
@@ -200,35 +204,18 @@ func (t messageTool) authorize(ctx context.Context, call tools.Call, in messageI
 const scopeUrgent = "urgent"
 
 func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
-	var in messageInput
+	var in MessageInput
 	err := json.Unmarshal(call.Input, &in)
 	if in.Type == "" {
 		in.Type = inbox.Chat
 	}
 	info := tools.CallInfo{Kind: event.ToolKindOther, Title: fmt.Sprintf("message %s: %s", event.Excerpt(in.To, 40), event.Excerpt(in.Text, 60))}
 	return tools.Report(call, env, info, func() (tools.Result, error) {
-		envelope := inbox.New(inbox.NewID(t.s.cfg.Meta.ID, call.ID), in.Text, inbox.Metadata{
-			Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
-		})
-		switch {
-		case err != nil:
-			return spawnFailed(fmt.Sprintf("bad arguments: %v", err))
-		case in.To == "":
-			return spawnFailed("to is empty")
-		case t.s.cfg.Mail == nil:
-			return spawnFailed("message is not available here: nothing is running this session that can carry one")
-		}
-		if err := envelope.Validate(); err != nil {
-			return spawnFailed(err.Error())
-		}
-		peer, err := t.s.cfg.Mail.Find(ctx, in.To)
 		if err != nil {
-			if ctx.Err() != nil {
-				return tools.Result{}, err
-			}
-			return spawnFailed(err.Error())
+			return spawnFailed(fmt.Sprintf("bad arguments: %v", err))
 		}
-		if err := t.authorize(ctx, call, in, peer, env); err != nil {
+		envelope, peer, err := PrepareMessage(ctx, t.s.cfg.Mail, t.s.cfg.Meta.ID, call, in, env)
+		if err != nil {
 			if ctx.Err() != nil {
 				return tools.Result{}, err
 			}
@@ -264,6 +251,33 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 		}
 		return sent(envelope.MessageID, posted, true)
 	})
+}
+
+// PrepareMessage takes a message as far as it can go before Post: it has to be complete,
+// it has to be for someone, and policy has to allow it. Every front sends through this
+// and then Post, with the Peer this returns, so that no way of sending a message has
+// a say of its own in any of that. from is the daemon's word for who is sending.
+func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call tools.Call, in MessageInput, env tools.Env) (inbox.Envelope, Peer, error) {
+	envelope := inbox.New(inbox.NewID(from, call.ID), in.Text, inbox.Metadata{
+		Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
+	})
+	switch {
+	case in.To == "":
+		return inbox.Envelope{}, Peer{}, errors.New("to is empty")
+	case mail == nil:
+		return inbox.Envelope{}, Peer{}, errors.New("message is not available here: nothing is running this session that can carry one")
+	}
+	if err := envelope.Validate(); err != nil {
+		return inbox.Envelope{}, Peer{}, err
+	}
+	peer, err := mail.Find(ctx, in.To)
+	if err != nil {
+		return inbox.Envelope{}, Peer{}, err
+	}
+	if err := authorize(ctx, call, in, peer, env); err != nil {
+		return inbox.Envelope{}, Peer{}, err
+	}
+	return envelope, peer, nil
 }
 
 func sent(id string, posted Posted, replied bool) (tools.Result, error) {

@@ -213,7 +213,9 @@ func Asked(entries []event.Entry, from event.SessionID, id string) bool {
 }
 
 // DeliveryID is the item that delivers a message.
-func DeliveryID(id event.ItemID) event.ItemID { return "delivered:" + id }
+func DeliveryID(id event.ItemID) event.ItemID { return deliveryPrefix + id }
+
+const deliveryPrefix = "delivered:"
 
 // Pending is what a log has received and not delivered, oldest first. A message was
 // sent to one session, so a fork doesn't inherit any: its source still has them.
@@ -237,6 +239,35 @@ func Pending(entries []event.Entry) []Message {
 	}
 	return out
 }
+
+// Tally counts what Pending would find, an entry at a time, for someone following a log
+// who has no use for the messages until there are some. Its zero value is empty.
+type Tally struct{ waiting map[event.ItemID]bool }
+
+// Add takes in the next entry.
+func (t *Tally) Add(e event.Entry) {
+	switch b := e.Item.Body.(type) {
+	case event.PeerMessage:
+		if t.waiting == nil {
+			t.waiting = map[event.ItemID]bool{}
+		}
+		t.waiting[e.Item.ID] = true
+	case event.UserMessage:
+		if b.Source == event.SourcePeer {
+			id, ok := strings.CutPrefix(string(e.Item.ID), deliveryPrefix)
+			if ok {
+				delete(t.waiting, event.ItemID(id))
+			}
+		}
+	case event.Notice:
+		if b.Code == event.NoticeForked {
+			t.waiting = nil
+		}
+	}
+}
+
+// Len is how many messages are waiting.
+func (t *Tally) Len() int { return len(t.waiting) }
 
 // Take is as many pending messages as one delivery holds.
 func Take(pending []Message) []Message {
@@ -285,7 +316,10 @@ func relation(authority string) string {
 // something that reads as omni's. Only what the daemon vouches for goes outside it,
 // and the words around it say what they do because a request from a session carries
 // no authority of its own.
-func Render(m Message, fence string) string {
+func Render(m Message, fence string) string { return RenderFor(m, fence, "message") }
+
+// RenderFor is Render for a reader whose tool for replying has another name.
+func RenderFor(m Message, fence, replyTool string) string {
 	meta := m.Envelope.Metadata
 	var head strings.Builder
 	fmt.Fprintf(&head, "Message %s has arrived from %s %s. Its type is %s.", label(m.Envelope.MessageID), relation(m.Authority), label(m.From), label(m.Type))
@@ -299,7 +333,7 @@ func Render(m Message, fence string) string {
 		if m.Authority == AuthorityChild {
 			head.WriteString(" That session has stopped until it hears from you.")
 		}
-		fmt.Fprintf(&head, " To reply, use the message tool with type answer and reply_to set to %s.", label(m.Envelope.MessageID))
+		fmt.Fprintf(&head, " To reply, use the %s tool with type answer and reply_to set to %s.", replyTool, label(m.Envelope.MessageID))
 	}
 
 	var body []string

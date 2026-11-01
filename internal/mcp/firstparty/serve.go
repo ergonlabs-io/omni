@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -49,21 +50,39 @@ func Serve(handler http.Handler) error {
 }
 
 // Guard refuses everything without this launch's secret, before any of it is read.
-// Hashing first makes the comparison about hashes, so how long it takes says nothing
-// about the secret, and a header of any length is fine to compare.
 func Guard(secret string, next http.Handler) http.Handler {
-	want := sha256.Sum256([]byte("Bearer " + secret))
+	want := Key(secret)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		values := r.Header.Values("Authorization")
-		ok := len(secret) == secretSize && len(values) == 1 && r.Host == Host && r.Header.Get("Origin") == ""
-		if ok {
-			got := sha256.Sum256([]byte(values[0]))
-			ok = subtle.ConstantTimeCompare(got[:], want[:]) == 1
-		}
-		if !ok {
-			http.Error(w, "this server is omni's", http.StatusUnauthorized)
+		if len(secret) != secretSize || !Authorized(r, want) {
+			Refuse(w)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Key is what a request carrying a secret hashes to. Whoever only has to check a
+// secret can hold this instead, and it lets nobody in.
+func Key(secret string) string {
+	sum := sha256.Sum256([]byte("Bearer " + secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// Authorized reports whether a request has what every request to a server like this
+// has to have, with the secret behind key. Hashing first makes the comparison about
+// hashes, so how long it takes says nothing about the secret, and a header of any
+// length is fine to compare.
+func Authorized(r *http.Request, key string) bool {
+	want, err := hex.DecodeString(key)
+	values := r.Header.Values("Authorization")
+	if err != nil || len(want) != sha256.Size || len(values) != 1 || r.Host != Host || r.Header.Get("Origin") != "" {
+		return false
+	}
+	got := sha256.Sum256([]byte(values[0]))
+	return subtle.ConstantTimeCompare(got[:], want) == 1
+}
+
+// Refuse is the answer to a request that isn't authorized, whatever was wrong with it.
+func Refuse(w http.ResponseWriter) {
+	http.Error(w, "this server is omni's", http.StatusUnauthorized)
 }

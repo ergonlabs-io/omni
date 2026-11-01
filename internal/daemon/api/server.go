@@ -14,8 +14,10 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
+	"github.com/ergonlabs-io/omni/internal/bridge"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -149,6 +151,9 @@ type Config struct {
 	// MCPAuth is where a person signs in to HTTP MCP servers. Without it the
 	// mcpAuth methods say so.
 	MCPAuth MCPAuth
+	// Policy makes the rules a wrapped session's messages go under, from its record and
+	// its log. Without it they go under none, which allows nothing.
+	Policy func(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error)
 }
 
 // Server speaks the protocol to any number of clients.
@@ -181,8 +186,13 @@ type Server struct {
 	stopSweep   context.CancelFunc
 	swept       sync.WaitGroup
 
+	// bridgeGate says whether the bridge may run, as bridge.Gate does.
+	bridgeGate  func() error
+	bridgeReads sync.Map // a session's turn to read its inbox, as a *sync.Mutex
+
 	mu      sync.Mutex
 	conns   map[*conn]struct{}
+	bridges []*http.Server           // guarded by mu
 	running map[event.SessionID]bool // sessions Native is running
 	stops   map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.
@@ -219,6 +229,7 @@ func New(cfg Config) *Server {
 		killWait:      killWait,
 		grantsFor:     func(ClientInfo) []string { return []string{grantAll} },
 		conns:         map[*conn]struct{}{},
+		bridgeGate:    bridge.Gate,
 	}
 	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
@@ -266,6 +277,7 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	stopSweep := s.stopSweep
+	bridges := s.bridges
 	conns := make([]*conn, 0, len(s.conns))
 	for c := range s.conns {
 		conns = append(conns, c)
@@ -275,6 +287,9 @@ func (s *Server) Close() error {
 		stopSweep()
 	}
 	err := s.http.Close()
+	for _, b := range bridges {
+		b.Close()
+	}
 	s.stop()
 	for _, c := range conns {
 		c.cancel()

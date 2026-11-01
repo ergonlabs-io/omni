@@ -59,8 +59,8 @@ func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []c
 	if err != nil {
 		return reached{}, err
 	}
-	if target.Kind != nativeKind {
-		return reached{}, fmt.Errorf("%s is a wrapped agent, which can't take messages yet", to)
+	if target.Kind != nativeKind && !s.reads(ctx, id) {
+		return reached{}, fmt.Errorf("%s is a wrapped agent with no bridge, so it can't read messages", to)
 	}
 	_, peer := s.cfg.Names.Of(id, target.ProjectID)
 	return reached{id, inbox.AuthoritySession, peer}, nil

@@ -17,11 +17,13 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
+	"github.com/ergonlabs-io/omni/internal/bridge"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -75,6 +77,8 @@ type Paths struct {
 
 	Writers string // the launch processes' sockets, one per running session, 0700
 	Servers string // first-party MCP server launches, each in a directory of its own, 0700
+	Bridge  string // the socket wrapped agents reach the bridge on, 0600
+	Tickets string // each launch's way to the bridge, in a directory of its own, 0700
 }
 
 // PathsFor returns the daemon's paths under home.
@@ -88,6 +92,8 @@ func PathsFor(home string) Paths {
 
 		Writers: filepath.Join(dir, "writers"),
 		Servers: filepath.Join(dir, "mcp"),
+		Bridge:  filepath.Join(dir, "bridge.sock"),
+		Tickets: filepath.Join(dir, "bridge"),
 	}
 }
 
@@ -156,6 +162,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty})
 	defer shipped.Close()
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
+	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	names := NewNames(home, sessions)
 	attached, err := artifacts.New(root, filepath.Join(home, "uploads"), artifacts.DefaultLimits())
@@ -182,11 +189,25 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Version:    Version,
 		Names:      names,
 		Logger:     logger,
+		Policy:     rules.Of,
 	})
 	defer srv.Close()
 
 	accepted := make(chan error, 1)
 	go func() { accepted <- srv.Serve(ln) }()
+	// With the gate shut there is no socket to find.
+	if bridge.Gate() == nil {
+		reach, _, err := listen(p.Bridge)
+		if err != nil {
+			return fmt.Errorf("daemon: %w", err)
+		}
+		defer reach.Close()
+		go func() {
+			if err := srv.ServeBridge(reach); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Printf("bridge: %v", err)
+			}
+		}()
+	}
 
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()

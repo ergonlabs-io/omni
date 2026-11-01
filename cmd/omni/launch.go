@@ -86,13 +86,16 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	// (internal-docs/05-constraints.md §5), so a recorder that cannot be
 	// created downgrades to no recording rather than aborting the session.
 	var rec *record.Recorder
+	var reach *bridgeLaunch
+	defer func() { reach.close() }()
 	home, err := config.Home()
 	if err != nil {
 		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
 	} else {
 		plan := planSession(home)
+		reach = planBridge(home, p, plan)
 		sessions := filepath.Join(home, "sessions")
-		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices))}
+		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices, reach))}
 		if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
 			rec, err = record.New(sessions, p.Name, version, append(opts, record.WithRedaction(eff.Redact.V))...)
 			if err != nil {
@@ -196,7 +199,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 
 	res, err := launcher.Run(ctx, launcher.Spec{
 		Path:        binPath,
-		Args:        routing.agentArgs(srv.URL(), inv.AgentArgs), // user's args stay verbatim
+		Args:        reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs)), // user's args stay verbatim
 		Env:         env,
 		Diagnostics: diag,
 	})
@@ -228,7 +231,7 @@ func planSession(home string) daemon.WrappedPlan {
 // a warning: with no socket the daemon just can't see the session, and with no host
 // the recorder writes to the log itself. The daemon needn't be running, and isn't
 // told: the socket is the registration, and it finds it whenever it next looks.
-func hostWriter(home string, notices []event.Item) record.LogHost {
+func hostWriter(home string, notices []event.Item, reach *bridgeLaunch) record.LogHost {
 	return func(id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) sessionlog.Log {
 		host, err := api.NewHost(context.Background(), id, log, lease)
 		if err != nil {
@@ -246,6 +249,7 @@ func hostWriter(home string, notices []event.Item) record.LogHost {
 			warnNoDaemon(err)
 			return host
 		}
+		reach.offer(host)
 		host.Serve(ln)
 		return host
 	}

@@ -75,6 +75,11 @@ type Profile struct {
 	StatusArgs []string
 	Status     func(output string) SignIn
 
+	// AddServer returns the arguments that add one stdio MCP server to this launch of
+	// the agent, without touching the user's own configuration. Nil means the agent has
+	// no way to, so it goes without the bridge.
+	AddServer func(MCPServer) ([]string, error)
+
 	// Shim optionally writes a temporary config file for agents that cannot be
 	// steered by environment alone, returning extra env and a cleanup func.
 	// Nil for env-steerable agents.
@@ -89,6 +94,16 @@ type LaunchContext struct {
 	CAPath string
 	// OmniHome is the resolved $OMNI_HOME (or ~/.omni).
 	OmniHome string
+}
+
+// MCPServer is a server to add to one launch.
+type MCPServer struct {
+	Name    string
+	Command string
+	Args    []string
+	// Dir is a private directory that lasts as long as the launch, for an agent that
+	// reads its servers from a file.
+	Dir string
 }
 
 // SupportsTier2 reports whether full-MITM interception is possible for this
@@ -138,7 +153,7 @@ func (p *Profile) Locate(configured string) (string, error) {
 // Reserved names can never be agent names; they always resolve as subcommands.
 // See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
-	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "approve", "device", "run", "serve", "mcp",
+	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "approve", "device", "run", "serve", "mcp", "bridge",
 	"status", "agents", "models",
 }
 

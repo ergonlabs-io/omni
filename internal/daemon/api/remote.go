@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -43,6 +44,7 @@ type remote struct {
 
 	mu      sync.Mutex
 	fold    *fold
+	mail    inbox.Tally
 	moved   chan struct{} // closed and replaced whenever fold changes
 	streams map[*stream]struct{}
 
@@ -115,11 +117,19 @@ func (r *remote) follow() {
 		}
 		r.mu.Lock()
 		r.fold.apply(e)
+		r.mail.Add(e)
 		close(r.moved)
 		r.moved = make(chan struct{})
 		r.mu.Unlock()
 		r.changed(r.id)
 	}
+}
+
+// unread is how many messages are waiting for this session to read them.
+func (r *remote) unread() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.mail.Len()
 }
 
 // reach waits until the mirror has seen seq.

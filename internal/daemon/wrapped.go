@@ -17,6 +17,9 @@ type WrappedPlan struct {
 	Warning string
 	// Notices go first in the session's log.
 	Notices []event.Item
+	// Bridge says a person has turned the bridge on for this project. It has no say
+	// without the gate.
+	Bridge bool
 
 	projectID event.ProjectID
 	folders   []event.Folder
@@ -34,11 +37,18 @@ func PlanWrapped(home, path string) WrappedPlan {
 		w.notice("no_project", w.Warning)
 		return w
 	}
-	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders}
+	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID)}
 	if ignored != "" {
 		w.notice("repo_rule_ignored", ignored)
 	}
 	return w
+}
+
+// bridgeOn says whether a project has the bridge turned on. One that can't be read
+// doesn't.
+func (s *Projects) bridgeOn(id event.ProjectID) bool {
+	p, err := s.projects.Get(id)
+	return err == nil && p.Defaults.Bridge
 }
 
 func noProject(err error, path string) string {

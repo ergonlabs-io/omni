@@ -104,3 +104,20 @@ func CodexChatGPTArgs(proxyURL string) []string {
 			`",wire_api="responses",requires_openai_auth=true,supports_websockets=false}`,
 	}
 }
+
+// codexAddServer adds a server with -c, which lasts for this run. Nothing is written to
+// ~/.codex/config.toml. These go on a command line anyone can read, so what goes in
+// Args must be nothing secret. A JSON string is a TOML basic string, and a JSON array
+// of them a TOML array.
+func codexAddServer(s MCPServer) ([]string, error) {
+	command, err := json.Marshal(s.Command)
+	if err != nil {
+		return nil, err
+	}
+	args, err := json.Marshal(s.Args)
+	if err != nil {
+		return nil, err
+	}
+	key := "mcp_servers." + s.Name
+	return []string{"-c", key + ".command=" + string(command), "-c", key + ".args=" + string(args)}, nil
+}

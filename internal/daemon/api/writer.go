@@ -117,11 +117,12 @@ const (
 	guardNone     guard = ""
 	guardOpen     guard = "open"     // the session hasn't ended
 	guardDecision guard = "decision" // the item answers an approval still waiting
+	guardUpdate   guard = "update"   // the item repeats its ID, as a tool call moving along
 )
 
 func (g guard) check(f *fold, item event.Item) error {
 	switch g {
-	case guardNone:
+	case guardNone, guardUpdate:
 		return nil
 	case guardOpen:
 		if f.ended {
@@ -160,6 +161,10 @@ func (g guard) check(f *fold, item event.Item) error {
 func (w *writer) once(ctx context.Context, item event.Item, g guard) (uint64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if g == guardUpdate {
+		e, err := w.add(ctx, item)
+		return e.Seq, err
+	}
 	if seq, ok := w.seen[item.ID]; ok {
 		return seq, w.sameItem(ctx, seq, item)
 	}
