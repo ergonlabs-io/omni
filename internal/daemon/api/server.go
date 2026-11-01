@@ -53,6 +53,23 @@ type Projects interface {
 	GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error)
 }
 
+// Names is what the protocol needs from the daemon's names for things. It is an
+// interface for the same reason as Projects.
+type Names interface {
+	// Device is this device's name.
+	Device() string
+	// Of is a session's given name, empty if it has none, and its address.
+	Of(id event.SessionID, projectID event.ProjectID) (name, address string)
+	// Check reports whether a session could start with this ID and name.
+	Check(id event.SessionID, name string) error
+	// Name gives a session a name, or a new one.
+	Name(id event.SessionID, name string) error
+	// Resolve finds the session an address means.
+	Resolve(ctx context.Context, address string) (event.SessionID, error)
+	// Bury tombstones the addresses of sessions about to be deleted.
+	Bury(sessions map[event.SessionID]event.ProjectID) error
+}
+
 // NativeSession is a native session handed to a Native. Log is the session's
 // writer, which is the only way into a log the daemon holds.
 type NativeSession struct {
@@ -100,6 +117,9 @@ type Settings interface {
 type Config struct {
 	Sessions sessionlog.Store
 	Projects Projects
+	// Names says what sessions are called. Nil gives them no address, and nothing
+	// that takes one works.
+	Names Names
 	// Native runs native sessions. Without it they take input and nothing acts on
 	// it.
 	Native Native
@@ -117,7 +137,7 @@ type Config struct {
 	// deleted. Empty keeps none.
 	Roster  string
 	Version string // the daemon's build
-	Device  string // this machine's name
+	Device  string // this machine's name, where there's no Names to say
 	Logger  *log.Logger
 	// SummaryFile is where session summaries are kept between runs. They can
 	// always be rebuilt, so with none set they just start empty.

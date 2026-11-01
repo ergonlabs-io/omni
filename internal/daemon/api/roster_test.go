@@ -679,3 +679,41 @@ func TestAFoldSurvivesACheckpoint(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", got, f)
 	}
 }
+
+// fixedNames calls every session one thing, which a test can change.
+type fixedNames struct {
+	Names
+	name atomic.Pointer[string]
+}
+
+func (n *fixedNames) Of(id event.SessionID, _ event.ProjectID) (string, string) {
+	return *n.name.Load(), "laptop/" + *n.name.Load()
+}
+
+func (n *fixedNames) Device() string { return "laptop" }
+
+func (n *fixedNames) Check(event.SessionID, string) error { return nil }
+
+func TestARenameReachesWatchers(t *testing.T) {
+	names := &fixedNames{}
+	first, second := "first", "second"
+	names.name.Store(&first)
+	h := newHarness(t)
+	h.tune = func(s *Server) {
+		tuneRoster(s)
+		s.cfg.Names = names
+	}
+	h.restart()
+	c := h.client("c")
+	a := h.session(c, "a")
+
+	r := watch(t, c)
+	if len(r.Sessions) != 1 || r.Sessions[0].Address != "laptop/first" || r.Sessions[0].Name != "first" {
+		t.Fatalf("snapshot = %+v", r)
+	}
+	names.name.Store(&second)
+	p := nextRow(t, c, rowOf(a.ID, func(p WatchSessionParams) bool { return p.Session.Address == "laptop/second" }))
+	if p.Session.Title != (Title{"second", TitleName}) {
+		t.Errorf("change = %+v", p)
+	}
+}

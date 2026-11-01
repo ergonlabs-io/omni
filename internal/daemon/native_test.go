@@ -124,6 +124,7 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 	srv = api.New(api.Config{
 		Sessions: store,
 		Projects: projects,
+		Names:    NewNames(home, store),
 		Native: &Native{
 			Root: root,
 			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {

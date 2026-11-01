@@ -19,16 +19,30 @@ import (
 	"github.com/ergonlabs-io/omni/internal/suggest"
 )
 
+// deleteWait is how long delete waits for a session it stopped to let go.
+const deleteWait = 5 * time.Second
+
 const sessionsHelp = `omni sessions — list the daemon's sessions
 
 USAGE
     omni sessions [--json]
+    omni sessions rename <session> <name>
+    omni sessions delete <session> --yes
 
 FLAGS
     --json    one session per line, as the daemon sent it
+    --yes     delete it; without this, delete only says what it would remove
 
 The list comes from the daemon, which is started if it isn't running. A
 recording from before the session log isn't a session and doesn't show.
+
+A session's name is unique on this device. After a rename the old name and the
+old address still reach it, and neither can go to another session.
+
+delete stops a native session, then removes its log and those of the sessions
+below it, for good. It refuses while a wrapped agent is running one or a client
+is following one. Their addresses answer "gone" from then on, and their names
+can't be used again.
 `
 
 const attachHelp = `omni attach — follow a session, read-only
@@ -36,7 +50,7 @@ const attachHelp = `omni attach — follow a session, read-only
 USAGE
     omni attach <session> [--from <seq> | --tail] [--json]
 
-<session> is an ID, an unambiguous start of one, or a name. attach shows the
+<session> is an ID, an unambiguous start of one, a name or an address. attach shows the
 session from its beginning, then follows it until it ends. ctrl-C leaves, and
 the session carries on.
 
@@ -52,7 +66,7 @@ USAGE
     omni chat <session> [--from <seq> | --tail] [--json]
     omni chat --new [--model <model>] [--json]
 
-<session> is an ID, an unambiguous start of one, or a name. chat shows what
+<session> is an ID, an unambiguous start of one, a name or an address. chat shows what
 attach shows, and sends each line of stdin to the session. Your own message
 comes back in the session like everything else.
 
@@ -73,6 +87,14 @@ FLAGS
 `
 
 func runSessions(inv *Invocation) int {
+	if len(inv.SubcommandArgs) > 0 {
+		switch inv.SubcommandArgs[0] {
+		case "rename":
+			return runRename(inv.SubcommandArgs[1:])
+		case "delete":
+			return runDelete(inv.SubcommandArgs[1:])
+		}
+	}
 	asJSON := false
 	for _, arg := range inv.SubcommandArgs {
 		switch arg {
@@ -115,11 +137,11 @@ func runSessions(inv *Invocation) int {
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME")
+	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS")
 	for _, s := range sessions {
 		created := time.UnixMilli(s.CreatedAtMs).Format("2006-01-02 15:04")
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
-			cell(s.Model), s.LastSeq, created, cell(s.Name))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
+			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address))
 	}
 	w.Flush()
 	return exitOK
@@ -165,8 +187,100 @@ func decodeSessions(raw []json.RawMessage) ([]api.Session, error) {
 	return sessions, nil
 }
 
-// resolveSession finds what the user meant by arg: an ID, a name, or the start of
-// an ID.
+func runRename(args []string) int {
+	if len(args) != 2 {
+		errorf("rename takes a session and its new name\n")
+		fmt.Fprint(os.Stderr, sessionsHelp)
+		return exitUsage
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	id, err := resolveSession(ctx, d, args[0])
+	if err != nil {
+		return report(err)
+	}
+	var got api.SessionResult
+	if err := d.call(ctx, "session.rename", api.RenameSessionParams{SessionID: id, Name: args[1]}, &got); err != nil {
+		return report(err)
+	}
+	fmt.Fprintln(os.Stdout, cell(got.Session.Address))
+	return exitOK
+}
+
+func runDelete(args []string) int {
+	yes := false
+	var named []string
+	for _, arg := range args {
+		if arg == "--yes" {
+			yes = true
+		} else {
+			named = append(named, arg)
+		}
+	}
+	if len(named) != 1 {
+		errorf("delete takes one session\n")
+		fmt.Fprint(os.Stderr, sessionsHelp)
+		return exitUsage
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	id, err := resolveSession(ctx, d, named[0])
+	if err != nil {
+		return report(err)
+	}
+	if !yes {
+		errorf("this would delete session %s and any sessions below it, for good: add --yes to do it\n", cell(string(id)))
+		return exitUsage
+	}
+	if err := deleteSession(ctx, d, id); err != nil {
+		return report(err)
+	}
+	return exitOK
+}
+
+// deleteSession stops a native session first, because a run stays open for a while
+// after its last turn, and an open session can't be deleted. Stopping one takes a
+// moment. A wrapped session is left alone: stopping an agent isn't for this to do.
+func deleteSession(ctx context.Context, d *daemonConn, id event.SessionID) error {
+	var got api.SessionResult
+	if err := d.call(ctx, "session.get", api.SessionRef{SessionID: id}, &got); err != nil {
+		return err
+	}
+	if got.Session.Kind == "native" && got.Session.State != api.StateEnded {
+		cancel := api.CancelParams{SessionID: id, ClientMsgID: rand.Text()}
+		if err := d.call(ctx, "session.cancel", cancel, nil); err != nil {
+			return err
+		}
+	}
+	wait := time.After(deleteWait)
+	for {
+		err := d.call(ctx, "session.delete", api.SessionRef{SessionID: id}, nil)
+		var refused *api.Error
+		if err == nil || !errors.As(err, &refused) || refused.Data.Code != api.CodeSessionBusy {
+			return err
+		}
+		select {
+		case <-wait:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// resolveSession finds what the user meant by arg: an ID, a name, an address, or the
+// start of an ID.
 func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.SessionID, error) {
 	var got api.SessionResult
 	err := d.call(ctx, "session.get", api.SessionRef{SessionID: event.SessionID(arg)}, &got)
@@ -207,6 +321,15 @@ func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.Sessi
 	case 1:
 		return matches[0].ID, nil
 	case 0:
+		// What the list can't show: an address, a name it used to have, or one gone.
+		var found api.SessionResult
+		err := d.call(ctx, "session.resolve", api.ResolveAddressParams{Address: arg}, &found)
+		if err == nil {
+			return found.Session.ID, nil
+		}
+		if errors.As(err, &refused) && refused.Data.Code == api.CodeGone {
+			return "", &failure{code: exitUsage, msg: fmt.Sprintf("session %q is gone: it was deleted", arg)}
+		}
 		var hints []string
 		if near := suggest.Near(arg, names); len(near) > 0 {
 			hints = append(hints, "did you mean: "+strings.Join(near, ", "))

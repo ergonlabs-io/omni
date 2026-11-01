@@ -151,6 +151,9 @@ var methodTable = func() map[string]method {
 		def("session.cancel", grantManage, (*call).sessionCancel),
 		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
 		def("session.killWriter", grantManage, (*call).sessionKillWriter),
+		def("session.rename", grantManage, (*call).sessionRename),
+		def("session.delete", grantManage, (*call).sessionDelete),
+		def("session.resolve", grantObserve, (*call).sessionResolve),
 
 		def("project.list", grantObserve, (*call).projectList),
 		def("project.get", grantObserve, (*call).projectGet),
@@ -214,7 +217,7 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	c.c.helloDue.Stop()
 	return HelloResult{
 		Protocol:     ProtocolVersion,
-		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.cfg.Device},
+		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.device()},
 		Capabilities: []string{"sessions", "approvals", "tasks", "roster"},
 		Grants:       c.c.grants,
 	}, nil
@@ -345,7 +348,7 @@ func (c *call) history(meta event.SessionMeta) ([]event.Entry, error) {
 
 func (c *call) sessionOf(sum *summary) Session {
 	f, live := c.look(sum)
-	s := f.session(sum.meta, live)
+	s := c.s.named(f.session(sum.meta, live))
 	if c.s.hub.stuck(sum.meta.ID) {
 		s.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
 	}
@@ -498,11 +501,26 @@ func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, er
 	if l, err := c.findLocked(id, request, ""); l != nil || err != nil {
 		return l, err
 	}
+	if err := c.s.checkName(id, p.Name); err != nil {
+		return nil, err
+	}
 	log, lease, err := c.s.cfg.Projects.StartSession(c.ctx, meta, ignored)
 	if err != nil {
 		return nil, err
 	}
-	return c.s.hub.adopt(c.ctx, id, log, lease)
+	l, err := c.s.hub.adopt(c.ctx, id, log, lease)
+	if err != nil {
+		return nil, err
+	}
+	// After the session exists, so that a crash here costs a name that didn't take
+	// and never a name kept for a session that isn't there. createMu covers the two
+	// steps, and the check above means only the disk can refuse this.
+	if c.s.cfg.Names != nil && p.Name != "" {
+		if err := c.s.cfg.Names.Name(id, p.Name); err != nil {
+			c.s.logf("api: name %s: %v", id, err)
+		}
+	}
+	return l, nil
 }
 
 // find returns the session if it exists, or nil if it doesn't.
@@ -619,6 +637,9 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkPa
 	model := p.Model
 	if model == "" {
 		model = source.Model
+	}
+	if err := c.s.checkName(id, ""); err != nil {
+		return nil, err
 	}
 	meta := event.SessionMeta{
 		ID:        id,
@@ -759,6 +780,159 @@ func (c *call) sessionGrantFolder(p GrantFolderParams) (SeqResult, error) {
 	defer c.s.hub.done(l)
 	seq, err := c.s.cfg.Projects.GrantFolder(c.ctx, p.SessionID, key, p.Path, p.Access)
 	return SeqResult{seq}, err
+}
+
+func (s *Server) device() string {
+	if s.cfg.Names != nil {
+		return s.cfg.Names.Device()
+	}
+	return s.cfg.Device
+}
+
+// named adds to a session what it's called now, which the log can't say, so nothing
+// about a name has to be replayed. A session given no name here keeps any title it
+// came with, a child's task for one, as that says what it is and not how to reach it.
+func (s *Server) named(out Session) Session {
+	if s.cfg.Names == nil {
+		return out
+	}
+	name, addr := s.cfg.Names.Of(out.ID, out.ProjectID)
+	out.Address = addr
+	if name != "" {
+		out.Name, out.Title = name, Title{Text: name, Source: TitleName}
+	}
+	return out
+}
+
+// checkName refuses a session that couldn't have this ID and name: the ID of one
+// that was deleted, which a key coming back would otherwise bring back to life under
+// an address that says gone, or a name that isn't free.
+func (s *Server) checkName(id event.SessionID, name string) error {
+	if s.cfg.Names == nil {
+		return nil
+	}
+	return s.cfg.Names.Check(id, name)
+}
+
+func (c *call) names() (Names, error) {
+	if c.s.cfg.Names == nil {
+		return nil, fail(rpcServerError, CodeInternal, "this daemon has no names")
+	}
+	return c.s.cfg.Names, nil
+}
+
+// sessionRename changes what a session is called. It writes nothing to the session,
+// so a running one needn't be asked, and it's idempotent, so it takes no clientMsgId.
+func (c *call) sessionRename(p RenameSessionParams) (SessionResult, error) {
+	names, err := c.names()
+	if err != nil {
+		return SessionResult{}, err
+	}
+	if p.Name == "" {
+		return SessionResult{}, invalidParams("name is required")
+	}
+	if _, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID); err != nil {
+		return SessionResult{}, err
+	}
+	c.s.createMu.Lock()
+	err = names.Name(p.SessionID, p.Name)
+	c.s.createMu.Unlock()
+	if err != nil {
+		return SessionResult{}, err
+	}
+	c.s.roster.touch(p.SessionID)
+	s, err := c.sessionByID(p.SessionID)
+	return SessionResult{s}, err
+}
+
+// sessionResolve answers what an address means, or says it's gone.
+func (c *call) sessionResolve(p ResolveAddressParams) (SessionResult, error) {
+	names, err := c.names()
+	if err != nil {
+		return SessionResult{}, err
+	}
+	id, err := names.Resolve(c.ctx, p.Address)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	s, err := c.sessionByID(id)
+	return SessionResult{s}, err
+}
+
+// sessionDelete removes a session and every session below it, for good, and
+// tombstones their addresses. Only the top of a tree can be deleted, since a parent's
+// log goes on referring to its children. Nothing may be running or following any of
+// them: a hold on each, taken before anything changes, is what proves it. The
+// tombstones go down first, so that dying part way leaves an address that says gone
+// and a session a second delete finishes, never an address that says nothing.
+//
+// Worktrees of its children stay where they are, in the repository: what's in them
+// may be the only copy.
+func (c *call) sessionDelete(p SessionRef) (Empty, error) {
+	names, err := c.names()
+	if err != nil {
+		return Empty{}, err
+	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
+		return Empty{}, err
+	}
+	if meta.Parent != nil {
+		_, err := c.s.cfg.Sessions.Get(c.ctx, meta.Parent.Session)
+		if !errors.Is(err, sessionlog.ErrNotFound) {
+			return Empty{}, invalidParams("session %s is part of %s: delete that one", meta.ID, meta.Parent.Session)
+		}
+	}
+	all, err := c.s.cfg.Sessions.List(c.ctx, event.SessionFilter{})
+	if err != nil {
+		return Empty{}, err
+	}
+	tree := subtree(meta, all)
+
+	holds := make([]sessionlog.Hold, 0, len(tree))
+	defer func() {
+		for _, h := range holds {
+			h.Release()
+		}
+	}()
+	buried := make(map[event.SessionID]event.ProjectID, len(tree))
+	for _, m := range tree {
+		h, err := c.s.cfg.Sessions.Hold(c.ctx, m.ID)
+		if errors.Is(err, sessionlog.ErrLeaseHeld) {
+			return Empty{}, fail(rpcServerError, CodeSessionBusy, "session %s is in use: stop whatever is running or following it", m.ID)
+		}
+		if err != nil {
+			return Empty{}, err
+		}
+		holds = append(holds, h)
+		buried[m.ID] = m.ProjectID
+	}
+	if err := names.Bury(buried); err != nil {
+		return Empty{}, err
+	}
+	// Children first, so that dying part way never leaves a child with no parent to
+	// find it from.
+	for i, h := range slices.Backward(holds) {
+		if err := h.Delete(); err != nil {
+			return Empty{}, err
+		}
+		c.s.hub.forget(tree[i].ID)
+		c.s.roster.touch(tree[i].ID)
+	}
+	return Empty{}, nil
+}
+
+// subtree is a session and everything below it, each after its parent.
+func subtree(top event.SessionMeta, all []event.SessionMeta) []event.SessionMeta {
+	out := []event.SessionMeta{top}
+	for i := 0; i < len(out); i++ {
+		for _, m := range all {
+			if m.Parent != nil && m.Parent.Session == out[i].ID {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 func (c *call) projectList(p ListProjectsParams) (ListProjectsResult, error) {

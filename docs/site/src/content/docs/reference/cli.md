@@ -73,8 +73,9 @@ which of the two is stopping it.
 | `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and `config` start it in the background if it isn't running. Agents don't need it. |
 | `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
 | `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
-| `sessions` | List and prune recorded sessions. Not yet implemented. |
+| `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. |
 | `mcp` | Sign in to HTTP MCP servers: `login`, `token`, `list`, `logout`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
+| `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `completions` | Generate shell completions. Not yet implemented. |
 | `version`, `help` | Same as `--version` and `--help`. |

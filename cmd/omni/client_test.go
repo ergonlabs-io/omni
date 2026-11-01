@@ -25,6 +25,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // dialDaemon connects the way any other client would, for what a test needs done
@@ -167,7 +168,15 @@ func TestSessionsLists(t *testing.T) {
 
 	c := dialDaemon(t, home) // the command above started it
 	first := createSession(t, c, "backend-orders")
-	second := createSession(t, c, "web\x1b[31m-ui")
+	// The daemon refuses a name like this now, and it may still have an old one.
+	second := api.Session{ID: "ses_second"}
+	store := sessionlog.NewStore(filepath.Join(home, "sessions"))
+	l, lease, err := store.Create(context.Background(), event.SessionMeta{ID: second.ID, Kind: "wrapped:claude", Name: "web\x1b[31m-ui"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	lease.Release()
 	submit(t, c, first.ID, "m1", "hello")
 
 	stdout, _, err = omni(t, env, "sessions")
@@ -362,6 +371,41 @@ func TestSessionNames(t *testing.T) {
 
 	_, stderr, err = omni(t, env, "attach", "ses_")
 	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "ambiguous") || !strings.Contains(stderr, "ordrs-two") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestRenameAndDelete(t *testing.T) {
+	home := serveHome(t)
+	startServe(t, home)
+	c := dialDaemon(t, home)
+	env := []string{config.HomeEnvVar + "=" + home}
+	s := createSession(t, c, "orders")
+	if s.Address == "" {
+		t.Fatalf("%+v", s)
+	}
+	submit(t, c, s.ID, "m1", "hello") // a run stays open a while after its last turn
+
+	stdout, stderr, err := omni(t, env, "sessions", "rename", "orders", "payments")
+	if err != nil || !strings.HasSuffix(strings.TrimSpace(stdout), "/payments") {
+		t.Fatalf("rename: %q %q %v", stdout, stderr, err)
+	}
+	// By the name it used to have, and by the address that went with it.
+	for _, old := range []string{"orders", s.Address} {
+		if _, stderr, err := omni(t, env, "sessions", "delete", old); exitCode(t, err) != exitUsage || !strings.Contains(stderr, string(s.ID)) {
+			t.Fatalf("%s: %q %v", old, stderr, err)
+		}
+	}
+	list, _, err := omni(t, env, "sessions")
+	if err != nil || !strings.Contains(list, strings.TrimSpace(stdout)) {
+		t.Fatalf("no address in the list: %q %v", list, err)
+	}
+
+	if _, stderr, err := omni(t, env, "sessions", "delete", "payments", "--yes"); err != nil {
+		t.Fatalf("delete: %q %v", stderr, err)
+	}
+	_, stderr, err = omni(t, env, "attach", "orders")
+	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "gone") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 }

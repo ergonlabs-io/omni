@@ -53,6 +53,7 @@ var layers = map[string]layer{
 	"internal/peerproto": layerProtocol,
 	"internal/relay":     layerProtocol,
 
+	"internal/address":       layerServices,
 	"internal/artifacts":     layerServices,
 	"internal/capacity":      layerServices,
 	"internal/checkpoint":    layerServices,

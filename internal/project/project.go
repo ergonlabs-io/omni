@@ -141,6 +141,21 @@ func (s *Store) List() ([]Project, error) {
 	return projects, nil
 }
 
+// NameOf returns a project's name, or nothing if it has no record. It takes no lock,
+// because a record is replaced whole, and an address needs it for every session in a
+// listing.
+func (s *Store) NameOf(id event.ProjectID) string {
+	path, err := s.file(id)
+	if err != nil {
+		return ""
+	}
+	r, err := readRecord(path)
+	if err != nil {
+		return ""
+	}
+	return r.Name
+}
+
 // Named returns the project with this name or, failing that, this alias.
 func (s *Store) Named(name string) (Project, error) {
 	s.mu.Lock()
@@ -502,11 +517,13 @@ func checkFree(records []record, id event.ProjectID, name string, folders []even
 	return nil
 }
 
-// checkName refuses a name that can't sit in an address, where a slash
-// separates the parts.
+// checkName refuses a name that can't sit in an address, where a slash separates
+// the parts. A folder's name can get here, so that includes what would hide on a
+// screen and let one name read as another.
 func checkName(name string) error {
-	if name == "" || name == "." || name == ".." ||
-		strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || unicode.IsControl(r) }) {
+	if name == "" || name == "." || name == ".." || strings.ContainsFunc(name, func(r rune) bool {
+		return r == '/' || r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}) {
 		return fmt.Errorf("%w name %q", ErrInvalid, name)
 	}
 	return nil

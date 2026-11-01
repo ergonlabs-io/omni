@@ -2795,6 +2795,32 @@
       "required": [],
       "type": "object"
     },
+    "RenameSessionParams": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ResolveAddressParams": {
+      "properties": {
+        "address": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "address"
+      ],
+      "type": "object"
+    },
     "ResolveParams": {
       "properties": {
         "path": {
@@ -4500,6 +4526,15 @@
       },
       "x-grant": "session.manage"
     },
+    "session.delete": {
+      "params": {
+        "$ref": "#/$defs/SessionRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.manage"
+    },
     "session.fork": {
       "params": {
         "$ref": "#/$defs/ForkParams"
@@ -4551,6 +4586,24 @@
       },
       "result": {
         "$ref": "#/$defs/ListSessionsResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "session.rename": {
+      "params": {
+        "$ref": "#/$defs/RenameSessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.resolve": {
+      "params": {
+        "$ref": "#/$defs/ResolveAddressParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionResult"
       },
       "x-grant": "session.observe"
     },

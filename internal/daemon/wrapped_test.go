@@ -36,9 +36,6 @@ func TestPlanWrappedPlacesASessionInItsProject(t *testing.T) {
 	if meta.ProjectID != p.ID || len(meta.Folders) != 1 {
 		t.Errorf("meta %+v", meta)
 	}
-	if want := deviceName() + "/shop-api/s1"; meta.Address != want {
-		t.Errorf("address %q, want %q", meta.Address, want)
-	}
 	if meta.Model != "" {
 		t.Errorf("model %q", meta.Model)
 	}
@@ -77,7 +74,7 @@ func TestPlanWrappedGoesOnWithoutAProject(t *testing.T) {
 		}
 		meta := event.SessionMeta{ID: "s1"}
 		plan.Fill(&meta)
-		if meta.ProjectID != "" || meta.Address != deviceName()+"/s1" {
+		if meta.ProjectID != "" {
 			t.Errorf("meta %+v", meta)
 		}
 	})

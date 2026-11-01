@@ -340,10 +340,8 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		folders = []event.Folder{}
 	}
 	return Session{
-		ID:      meta.ID,
-		Address: meta.Address,
-		Name:    meta.Name,
-
+		ID:                meta.ID,
+		Name:              meta.Name,
 		ProjectID:         meta.ProjectID,
 		Folders:           folders,
 		FolderEnforcement: folderEnforcement(meta.Kind),

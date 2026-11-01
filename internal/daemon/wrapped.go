@@ -20,7 +20,6 @@ type WrappedPlan struct {
 
 	projectID event.ProjectID
 	folders   []event.Folder
-	project   string // its name, for the address
 }
 
 // PlanWrapped places a session running in path. It always returns a plan: a session
@@ -30,16 +29,12 @@ type WrappedPlan struct {
 func PlanWrapped(home, path string) WrappedPlan {
 	s := NewProjects(home, nil)
 	meta, ignored, err := s.PlanSession(event.SessionMeta{}, path)
-	var p project.Project
-	if err == nil {
-		p, err = s.GetProject(meta.ProjectID)
-	}
 	if err != nil {
 		w := WrappedPlan{Warning: noProject(err, path)}
 		w.notice("no_project", w.Warning)
 		return w
 	}
-	w := WrappedPlan{projectID: p.ID, folders: meta.Folders, project: p.Name}
+	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders}
 	if ignored != "" {
 		w.notice("repo_rule_ignored", ignored)
 	}
@@ -61,17 +56,7 @@ func (w *WrappedPlan) notice(code, text string) {
 	}
 }
 
-// Fill puts the plan in a session's meta, whose ID is set. The address is what a
-// peer will call the session: person-device/project/session, with this device's
-// name for now, since a device has no person until pairing gives it one. A session
-// with no project has no middle part to give, and so has two parts.
-//
-// It is copied at the start like the folders are, so renaming the project leaves a
-// running session with the old name, which stays an alias of the project.
+// Fill puts the plan in a session's meta, whose ID is set.
 func (w WrappedPlan) Fill(meta *event.SessionMeta) {
 	meta.ProjectID, meta.Folders = w.projectID, w.folders
-	meta.Address = deviceName() + "/" + string(meta.ID)
-	if w.project != "" {
-		meta.Address = deviceName() + "/" + w.project + "/" + string(meta.ID)
-	}
 }

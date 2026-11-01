@@ -95,7 +95,9 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 		if l == nil && !alive {
 			view.abandon()
 		}
-		*states = append(*states, view.state(meta, alive, epoch))
+		state := view.state(meta, alive, epoch)
+		state.Session = sub.s.named(state.Session)
+		*states = append(*states, state)
 	}
 	if sub.tree {
 		sub.addChildren(n, view, states, late)

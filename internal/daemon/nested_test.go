@@ -58,6 +58,7 @@ func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSess
 	srv = api.New(api.Config{
 		Sessions: store,
 		Projects: projects,
+		Names:    NewNames(home, store),
 		Native: &Native{
 			Root: root,
 			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {

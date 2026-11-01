@@ -13,7 +13,7 @@ import (
 
 func TestPresenceLeavesNothingIfNothingCame(t *testing.T) {
 	base := t.TempDir()
-	p, err := NewPresence(base, "claude", WithSessionMeta(func(m *event.SessionMeta) { m.Address = "here/" + string(m.ID) }))
+	p, err := NewPresence(base, "claude", WithSessionMeta(func(m *event.SessionMeta) { m.Name = "here" }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestPresenceLeavesNothingIfNothingCame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta.Kind != "wrapped:claude" || meta.Address != "here/"+string(meta.ID) {
+	if meta.Kind != "wrapped:claude" || meta.Name != "here" {
 		t.Errorf("meta %+v", meta)
 	}
 	if meta.Holder == nil {

@@ -193,6 +193,8 @@ func runSubcommand(inv *Invocation) int {
 		return runMCP(inv)
 	case "approve":
 		return runApprove(inv)
+	case "device":
+		return runDevice(inv)
 	case "ca", "completions":
 		errorf("not yet implemented: %s", inv.Subcommand)
 		return exitSoftware

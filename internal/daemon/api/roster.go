@@ -272,7 +272,7 @@ func (r *roster) rowOf(e *rosterEntry) *rosterRow {
 	if !running {
 		f.abandon()
 	}
-	row := &rosterRow{session: f.session(e.meta, alive), approvals: []PendingApproval{}}
+	row := &rosterRow{session: r.s.named(f.session(e.meta, alive)), approvals: []PendingApproval{}}
 	if r.s.hub.stuck(id) {
 		row.session.StuckWriter = &StuckWriter{PID: holderPID(e.meta)}
 	}

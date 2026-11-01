@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -398,5 +399,9 @@ var errorCodes = []errorCode{
 	{ErrBadSetting, rpcInvalidParams, CodeInvalidParams, detail},
 	{ErrSettingLocked, rpcServerError, CodeSettingLocked, detail},
 	{ErrAgentNotReady, rpcServerError, CodeAgentNotReady, detail},
+	{address.ErrGone, rpcServerError, CodeGone, detail},
+	{address.ErrNameTaken, rpcServerError, CodeNameTaken, detail},
+	{address.ErrElsewhere, rpcServerError, CodeNotFound, detail},
+	{address.ErrInvalid, rpcInvalidParams, CodeInvalidParams, detail},
 	{os.ErrNotExist, rpcInvalidParams, CodeInvalidParams, fixed("no such file or directory")},
 }

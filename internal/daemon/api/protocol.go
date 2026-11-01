@@ -540,6 +540,17 @@ type (
 		SubscriptionID string `json:"subscriptionId"`
 	}
 
+	// RenameSessionParams gives a session a name. The one it had stays as an alias,
+	// and so does its address.
+	RenameSessionParams struct {
+		SessionID event.SessionID `json:"sessionId"`
+		Name      string          `json:"name"`
+	}
+	// ResolveAddressParams asks what session an address means. A bare session name
+	// means this device.
+	ResolveAddressParams struct {
+		Address string `json:"address"`
+	}
 	// ListProjectsParams pages through projects.
 	ListProjectsParams struct {
 		Limit  int    `json:"limit,omitempty"`

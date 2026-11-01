@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 
@@ -23,6 +24,26 @@ type fileHold struct {
 
 	mu   sync.Mutex
 	done bool // the lock has gone, to a Lease or to Release
+}
+
+func (h *fileHold) Delete() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done {
+		return errHoldEnded
+	}
+	h.done = true
+	defer syscall.Close(h.fd)
+	if err := os.Remove(filepath.Join(h.dir, metaFile)); err != nil {
+		return err
+	}
+	if err := syncDir(h.dir, h.store.opts.sync); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(h.dir); err != nil {
+		return err
+	}
+	return syncDir(h.store.root, h.store.opts.sync)
 }
 
 func (h *fileHold) Lease() (Lease, error) {

@@ -73,7 +73,6 @@ type SessionMeta struct {
 	ProjectID   ProjectID   `json:"projectId,omitempty"`
 	Folders     []Folder    `json:"folders,omitempty"` // copied at start; later grants are log items
 	Name        string      `json:"name,omitempty"`
-	Address     string      `json:"address,omitempty"`
 	Model       string      `json:"model,omitempty"`
 	CreatedAtMs int64       `json:"createdAtMs"`
 	ForkOf      SessionID   `json:"forkOf,omitempty"`  // the session this was forked from

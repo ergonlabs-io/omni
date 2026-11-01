@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -37,6 +38,18 @@ func route(meta event.SessionMeta, children []childRef, to string) (event.Sessio
 	return "", "", fmt.Errorf("no session %q that this one can reach: only its parent and its children", to)
 }
 
+// goneOr is err, or that an address is gone if it is. Who may reach whom has already
+// been decided: all this adds is that an address that had a session says so.
+func (s *Server) goneOr(ctx context.Context, to string, err error) error {
+	if s.cfg.Names == nil {
+		return err
+	}
+	if _, why := s.cfg.Names.Resolve(ctx, to); errors.Is(why, address.ErrGone) {
+		return fmt.Errorf("%s is gone: the session was deleted", to)
+	}
+	return err
+}
+
 // Post implements loop.Mail. The daemon says who sent a message and what it may do,
 // so nothing the sender wrote has any say in either. A tainted sender taints the
 // recipient before the message is there to be read, or a session could launder what
@@ -59,7 +72,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	sender := from.w.view()
 	target, authority, err := route(meta, sender.children, to)
 	if err != nil {
-		return loop.Posted{}, err
+		return loop.Posted{}, s.goneOr(ctx, to, err)
 	}
 	if env.Metadata.Type == inbox.Result && authority != inbox.AuthorityChild {
 		return loop.Posted{}, errors.New("a result goes to the parent of the session sending it")

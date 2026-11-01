@@ -77,6 +77,8 @@ ReadOutputParams?: ReadOutputParams
 ReadOutputResult?: ReadOutputResult
 Reasoning?: Reasoning
 RebuildEstimate?: RebuildEstimate
+RenameSessionParams?: RenameSessionParams
+ResolveAddressParams?: ResolveAddressParams
 ResolveParams?: ResolveParams
 ResolveResult?: ResolveResult
 Result?: Result
@@ -604,6 +606,13 @@ nextOffset: number
 export interface Reasoning {
 summary: string
 }
+export interface RenameSessionParams {
+name: string
+sessionId: string
+}
+export interface ResolveAddressParams {
+address: string
+}
 export interface ResolveParams {
 path: string
 }
@@ -835,12 +844,15 @@ export interface Methods {
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
   'session.cancel': { params: CancelParams; result: CancelResult }
   'session.create': { params: CreateSessionParams; result: SessionResult }
+  'session.delete': { params: SessionRef; result: Empty }
   'session.fork': { params: ForkParams; result: ForkResult }
   'session.get': { params: SessionRef; result: SessionResult }
   'session.grantFolder': { params: GrantFolderParams; result: SeqResult }
   'session.interrupt': { params: InterruptParams; result: Empty }
   'session.killWriter': { params: KillWriterParams; result: KillWriterResult }
   'session.list': { params: ListSessionsParams; result: ListSessionsResult }
+  'session.rename': { params: RenameSessionParams; result: SessionResult }
+  'session.resolve': { params: ResolveAddressParams; result: SessionResult }
   'session.resume': { params: ResumeParams; result: SessionResult }
   'session.submit': { params: SubmitParams; result: SubmitResult }
   'session.subscribe': { params: SubscribeParams; result: SubscribeResult }

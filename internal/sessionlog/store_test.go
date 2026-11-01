@@ -530,3 +530,40 @@ func TestCreateFinishesAHalfMadeSession(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestDeleteRemovesASessionForGood(t *testing.T) {
+	root := t.TempDir()
+	s := NewStore(root)
+	log, lease, err := s.Create(ctx, event.SessionMeta{ID: "ses_1", Kind: "native"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	if _, err := s.Hold(ctx, "ses_1"); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatalf("a held session can't be held: %v", err)
+	}
+	lease.Release()
+
+	hold, err := s.Hold(ctx, "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hold.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if err := hold.Release(); err != nil {
+		t.Errorf("release after delete: %v", err)
+	}
+	if err := hold.Delete(); err == nil {
+		t.Error("deleted twice")
+	}
+	if _, err := s.Get(ctx, "ses_1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get: %v", err)
+	}
+	if left, _ := os.ReadDir(root); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+	if metas, err := s.List(ctx, event.SessionFilter{}); len(metas) != 0 || err != nil {
+		t.Errorf("listed: %v %v", metas, err)
+	}
+}

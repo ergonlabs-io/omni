@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 func chat(id, text string) inbox.Envelope {
@@ -230,5 +233,29 @@ func TestAMessageStartsASessionWithNoRun(t *testing.T) {
 	again := started(t, &n.fakeNative)
 	if again.Meta.ID != child.Meta.ID {
 		t.Fatalf("started %s", again.Meta.ID)
+	}
+}
+
+// goneNames knows one address, and it's gone.
+type goneNames struct {
+	Names
+	gone string
+}
+
+func (n goneNames) Resolve(_ context.Context, to string) (event.SessionID, error) {
+	if to == n.gone {
+		return "", address.ErrGone
+	}
+	return "", sessionlog.ErrNotFound
+}
+
+func TestASenderHearsAnAddressIsGone(t *testing.T) {
+	s := &Server{cfg: Config{Names: goneNames{gone: "laptop/shop/old"}}}
+	refused := errors.New("no session that this one can reach")
+	if err := s.goneOr(context.Background(), "laptop/shop/old", refused); err == nil || !strings.Contains(err.Error(), "is gone") {
+		t.Errorf("a deleted address: %v", err)
+	}
+	if err := s.goneOr(context.Background(), "laptop/shop/new", refused); !errors.Is(err, refused) {
+		t.Errorf("anything else: %v", err)
 	}
 }

@@ -19,7 +19,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
@@ -146,6 +145,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	defer signIns.Close()
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
+	names := NewNames(home, sessions)
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
 		Sessions:    sessions,
@@ -163,7 +163,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Writers:    p.Writers,
 		Roster:     filepath.Join(home, "roster"),
 		Version:    Version,
-		Device:     deviceName(),
+		Names:      names,
 		Logger:     logger,
 	})
 	defer srv.Close()
@@ -285,15 +285,6 @@ func ListenWriter(home string, id event.SessionID) (*net.UnixListener, error) {
 	}
 	ln, _, err := listen(path)
 	return ln, err
-}
-
-// deviceName is this machine's name, as clients see it.
-func deviceName() string {
-	name, err := os.Hostname()
-	if err != nil {
-		return "unknown"
-	}
-	return strings.TrimSuffix(name, ".local")
 }
 
 // Ready reports whether a daemon is answering on home's socket. A socket file
