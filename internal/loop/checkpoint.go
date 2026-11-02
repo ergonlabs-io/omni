@@ -58,6 +58,9 @@ func (s *Session) turnDiff(turn event.TurnID) error {
 	if len(changes) == 0 {
 		return nil
 	}
+	for i, c := range changes {
+		changes[i].Patch = s.cfg.Secrets.Patch(c.Path, c.Patch)
+	}
 	_, err = s.add(turn, event.ItemID("diff:"+string(turn)), event.Diff{Changes: changes})
 	return err
 }

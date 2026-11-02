@@ -49,9 +49,9 @@ type Bash struct {
 	FullWait time.Duration
 }
 
-// redactedNote is why a model shouldn't write what it was shown back to a file: a
+// RedactedNote is why a model shouldn't write what it was shown back to a file: a
 // pattern takes out code that looks like a secret as readily as the secret.
-const redactedNote = redacted + " stands in for what looked like a secret, so this isn't the exact text"
+const RedactedNote = redacted + " stands in for what looked like a secret, so this isn't the exact text"
 
 // endsWithTurn is what a model has to know of a command in the background of a run
 // that won't wait for it. Nothing tells it when one is stopped: it has gone by then.
@@ -215,7 +215,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		return b.background(ctx, call, in, cmd, watch, env, report)
 	}
 	out := newCapture(maxBashOutput, b.OutputDir)
-	out.redact = newRedactor(environSecrets())
+	out.redact = env.Secrets.output()
 	started := time.Now()
 	p, err := startProcess(spawn{Command: cmd, TTY: in.TTY, Stdout: out})
 	if err != nil {
@@ -257,7 +257,7 @@ wait:
 		}
 		defer admitted()
 		id := event.TaskID(taskPrefix + call.ID)
-		tk, adoptErr := b.Processes.open(id, nil)
+		tk, adoptErr := b.Processes.open(id, nil, env.Secrets)
 		if adoptErr == nil {
 			// Read after a command moves, it has no stdin: it ran with none.
 			if adoptErr = b.Processes.adopt(tk, p, out, nil, env.Sink); adoptErr == nil {
@@ -329,7 +329,7 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 		return res, failed
 	}
 	defer admitted()
-	tk, err := b.Processes.open(id, watch)
+	tk, err := b.Processes.open(id, watch, env.Secrets)
 	if err != nil {
 		return fail("start command: %v", err)
 	}
@@ -590,7 +590,7 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 		res.Note = strings.TrimPrefix(res.Note+"; a process that left the command's process group kept its output open and may still be running", "; ")
 	}
 	if snap.changed {
-		res.Note = strings.TrimPrefix(res.Note+"; "+redactedNote, "; ")
+		res.Note = strings.TrimPrefix(res.Note+"; "+RedactedNote, "; ")
 	}
 	failed := !end.Finished || end.Signal != "" || end.Code != 0
 	if (failed || gitLeftFiles(snap.text)) && env.Sandbox != nil {

@@ -193,6 +193,9 @@ type Config struct {
 	// means the session is its own.
 	Tree     event.SessionID
 	Requests RequestStore
+	// Secrets is what the daemon knows to be secret by value, which tools keep from
+	// the model and the log. Nil means what is in its environment.
+	Secrets *tools.Secrets
 	// OutputDir keeps the full output of commands too long for their result. It
 	// has to be somewhere the sandbox lets read reach.
 	OutputDir string
@@ -334,6 +337,7 @@ func New(cfg Config) (*Session, error) {
 	s.procs.Dir, s.procs.Wake = cfg.TaskDir, s.nudge
 	s.mcp = mcp.New(mcp.Options{
 		OutputDir: cfg.OutputDir,
+		Secrets:   cfg.Secrets,
 		Auth:      cfg.MCPAuth,
 		Load:      s.loadServers,
 		Folders:   s.folders,

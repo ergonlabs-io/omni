@@ -85,6 +85,21 @@ func TestACallThatMayChangeThingsIsCheckpointed(t *testing.T) {
 	}
 }
 
+func TestATurnsDiffHoldsNoKnownSecret(t *testing.T) {
+	const secret = "plain-fake-value-7c1e"
+	b := newBench(t, reply(bashCall("c1", "echo "+secret+" > a.txt")), reply(text("done")))
+	b.keepCheckpoints()
+	b.secrets = tools.NewSecrets(nil)
+	b.secrets.Add(secret)
+	b.file("a.txt", "one\n")
+	b.say("go")
+	b.complete(1)
+	got := diffs(b.entries())
+	if len(got) != 1 || got[0].Changes[0].Patch != "@@ -1,1 +1,1 @@\n-one\n+"+tools.RedactedText+"\n" {
+		t.Fatalf("diffs: %+v", got)
+	}
+}
+
 func TestAReadOnlyTurnLeavesNoCheckpointAndNoDiff(t *testing.T) {
 	b := newBench(t, reply(bashCall("c1", "cat a.txt")), reply(text("done")))
 	b.keepCheckpoints()

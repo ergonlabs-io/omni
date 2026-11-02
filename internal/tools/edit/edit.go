@@ -237,7 +237,7 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 		return rejected(fail(CodeBadPath, env.Workspace, "workspace is not usable: %v", err)), nil
 	}
 
-	plan, f := t.prepare(env.Sandbox, req, root)
+	plan, f := t.prepare(env, req, root)
 	if f != nil {
 		return rejected(f), nil
 	}
@@ -277,13 +277,13 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 	}
 	t.ledger.remember(req.fingerprint, posts)
 
-	files, diff := report(call.ID, plan.changes)
+	files, diff := report(call.ID, plan.changes, env.Secrets)
 	// The edit is done either way. A log that refuses this also refuses the call's
 	// outcome, which is what reports it.
 	_ = env.Sink.Emit(event.Item{ID: event.ItemID(string(call.ID) + "-diff"), Version: event.Version, Body: diff})
 	out := outcome{Status: StatusApplied, Files: files}
 	if req.format == FormatHashline && len(plan.changes) == 1 && !plan.changes[0].deleted {
-		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices)
+		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices, env.Secrets.FileLines(plan.changes[0].abs))
 		out.Message = "Line numbers below an edit have moved; use these anchors, not older ones."
 	}
 	return result(out)
@@ -298,7 +298,8 @@ type plan struct {
 
 // prepare does everything short of writing, so a call that can't be finished
 // is refused with every file untouched.
-func (t *Tool) prepare(sb tools.Sandbox, req *request, root string) (*plan, *Failure) {
+func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failure) {
+	sb := env.Sandbox
 	type target struct {
 		abs, rel string
 		snap     snapshot
@@ -337,6 +338,9 @@ func (t *Tool) prepare(sb tools.Sandbox, req *request, root string) (*plan, *Fai
 					hint("Read it and update it instead.")
 			}
 			c.new, c.newHash = o.content, Hash(o.content)
+			if f := writesPlaceholder(c); f != nil {
+				return nil, f
+			}
 			p.changes = append(p.changes, c)
 			continue
 		}
@@ -344,7 +348,8 @@ func (t *Tool) prepare(sb tools.Sandbox, req *request, root string) (*plan, *Fai
 		if !tg.snap.exists {
 			return nil, fail(CodeNotFound, tg.rel, "no such file")
 		}
-		if f := t.checkPrecondition(tg.abs, tg.rel, tg.snap, o); f != nil {
+		hide := env.Secrets.FileLines(tg.abs)
+		if f := t.checkPrecondition(tg.abs, tg.rel, tg.snap, o, hide); f != nil {
 			return nil, f
 		}
 
@@ -356,7 +361,10 @@ func (t *Tool) prepare(sb tools.Sandbox, req *request, root string) (*plan, *Fai
 
 		c.new = tg.snap.data
 		if o.compute != nil {
-			if f := computeUpdate(c, o); f != nil {
+			if f := computeUpdate(c, o, hide); f != nil {
+				return nil, f
+			}
+			if f := writesPlaceholder(c); f != nil {
 				return nil, f
 			}
 		}
@@ -419,7 +427,7 @@ func (t *Tool) alreadyApplied(req *request, root string) []fileResult {
 // hash-anchored retry may go ahead on them: the model has been shown the lines
 // it was editing, and has to match them line by line. That is no read of the
 // file, so it does nothing for an edit in any other form, which has no such check.
-func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op) *Failure {
+func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op, hide func(string) string) *Failure {
 	seen, ok := t.ledger.last(abs)
 	if ok && seen == snap.hash {
 		return nil
@@ -437,19 +445,41 @@ func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op) *Failure 
 	}
 	if len(o.anchors) > 0 && !looksBinary(snap.data) {
 		t.ledger.show(abs, snap.hash)
-		recoverAnchors(f, newTextFile(snap.data), o.anchors)
+		text := newTextFile(snap.data)
+		text.hide = hide
+		recoverAnchors(f, text, o.anchors)
 	}
 	return f
 }
 
+// hiddenText is what a model is told about text it was shown as a placeholder.
+const hiddenText = tools.RedactedText + " stands in for text kept from you, and isn't in the file. Match the text around it."
+
+// writesPlaceholder refuses an edit that would leave more of the placeholder in a file
+// than there is now. The model has no other source for those characters than something
+// taken out of what it was shown, and a file holding them has lost what they stood for,
+// in a way nothing would notice until the file was used. It goes by the text and not by
+// what this session saw, so it holds for a copy made in a child, or after a restart or a
+// compaction. A person's literal use of it is rare, and bash can still write it.
+func writesPlaceholder(c *change) *Failure {
+	placeholder := []byte(tools.RedactedText)
+	if bytes.Count(c.new, placeholder) <= bytes.Count(c.old.data, placeholder) {
+		return nil
+	}
+	return fail(CodeRedactedText, c.rel, "this edit adds %s, which stands in for text kept from you; nothing was applied", tools.RedactedText).
+		hint("Leave what was hidden out of the edit and change only the text around it. If you do mean those characters, write them with bash.")
+}
+
 // computeUpdate works out an update's new content from the snapshot.
-func computeUpdate(c *change, o op) *Failure {
+func computeUpdate(c *change, o op, hide func(string) string) *Failure {
 	data := c.old.data
 	if looksBinary(data) {
 		return fail(CodeBinary, c.rel, "file looks binary or UTF-16; nothing was applied").
 			hint("Edit it with a tool that understands the format.")
 	}
-	splices, f := o.compute(newTextFile(data))
+	text := newTextFile(data)
+	text.hide = hide
+	splices, f := o.compute(text)
 	if f != nil {
 		f.Path = c.rel
 		return f
@@ -485,12 +515,13 @@ func result(o outcome) (tools.Result, error) {
 }
 
 // report describes what was committed, to the model and to the log.
-func report(id event.ToolCallID, changes []*change) ([]fileResult, event.Diff) {
+func report(id event.ToolCallID, changes []*change, known *tools.Secrets) ([]fileResult, event.Diff) {
 	diff := event.Diff{ToolCallID: id}
 	files := make([]fileResult, 0, len(changes))
 	for _, c := range changes {
 		fc := event.FileChange{Path: c.rel, Change: c.changeKind(), OldHash: c.old.hash, NewHash: c.newHash}
 		fc.Patch, fc.Added, fc.Removed = lineDiff(c)
+		fc.Patch = known.Patch(c.abs, fc.Patch)
 		diff.Changes = append(diff.Changes, fc)
 		files = append(files, fileResult{Path: c.rel, Change: string(fc.Change), Hash: c.newHash, Added: fc.Added, Removed: fc.Removed})
 	}

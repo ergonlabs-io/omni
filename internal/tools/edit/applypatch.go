@@ -3,6 +3,8 @@ package edit
 import (
 	"regexp"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 const (
@@ -378,6 +380,9 @@ func placeHunk(t *textFile, path string, h *hunk, cursor int) (int, int, *Failur
 	if len(m.lines) == 0 {
 		f := fail(CodeNoMatch, path, "could not find these lines:\n%s", capLines(old))
 		f.Line = h.line
+		if strings.Contains(capLines(old), tools.RedactedText) {
+			return 0, 0, f.hint(hiddenText)
+		}
 		return 0, 0, f.hint("Read the file again and copy the context exactly.")
 	}
 	// After an anchor the nearest match is the one meant. Without one there

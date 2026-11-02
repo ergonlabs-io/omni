@@ -32,6 +32,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // ErrRunning reports that another daemon holds the lock for this home.
@@ -159,7 +160,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// server holds the writers.
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
-	models := Models{Home: home, Overrides: Overrides, Helpers: keyhelper.New(keyhelper.Options{Logf: logger.Printf})}
+	secrets := tools.NewSecrets(os.Environ())
+	models := Models{
+		Home: home, Overrides: Overrides, Secrets: secrets,
+		Helpers: keyhelper.New(keyhelper.Options{Logf: logger.Printf, Seen: func(key string) { secrets.Add(key) }}),
+	}
 	defer models.Helpers.Close()
 	projects.DefaultModel = models.Default
 	root := filepath.Join(home, "sessions")
@@ -188,7 +193,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
-			SandboxEnv: models.SandboxEnv, MCPLimits: models.MCPLimits,
+			SandboxEnv: models.SandboxEnv, MCPLimits: models.MCPLimits, Secrets: models.Known,
 			MCPAuth: signIns, FirstParty: shipped,
 			Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},

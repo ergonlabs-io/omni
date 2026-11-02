@@ -100,12 +100,8 @@ func save(dir, mime string, data []byte) (string, error) {
 // reply is parts of a server's answer as a result, cut to size the way a command's
 // output is.
 func (m *Servers) reply(parts []string, isError bool) (tools.Result, error) {
-	text, total, file := tools.Clip(strings.Join(parts, "\n"), m.opts.OutputDir)
-	out, err := success(struct {
-		Output      string `json:"output"`
-		OutputBytes int64  `json:"outputBytes"`
-		OutputFile  string `json:"outputFile,omitempty"`
-	}{text, total, file})
+	text, total, file, changed := tools.Clip(strings.Join(parts, "\n"), m.opts.OutputDir, m.opts.Secrets)
+	out, err := clip(text, total, file, changed)
 	out.IsError = isError
 	return out, err
 }

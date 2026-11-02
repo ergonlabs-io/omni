@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,14 +128,16 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		p.stop(0)
 	case <-ctx.Done():
 		p.stop(0)
-		res, err := success(searchOutput{Matches: out.text(in), Truncated: true, Note: "cancelled"})
+		matches, _ := redactMatches(out.text(in), env.Secrets)
+		res, err := success(searchOutput{Matches: matches, Truncated: true, Note: "cancelled"})
 		if err != nil {
 			return res, err
 		}
 		return res, ctx.Err()
 	}
 
-	result := searchOutput{Matches: out.text(in)}
+	matches, hidden := redactMatches(out.text(in), env.Secrets)
+	result := searchOutput{Matches: matches}
 	code := p.exit().Code
 	warnings := strings.TrimSpace(stderr.snapshot().text)
 	switch {
@@ -155,7 +158,45 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	case warnings != "":
 		result.Note = withHint(warnings, env)
 	}
+	if hidden {
+		result.Note = strings.TrimPrefix(result.Note+"; "+RedactedNote, "; ")
+	}
 	return success(result)
+}
+
+// searchLineCut is what ripgrep ends a line with when it cuts one short.
+var searchLineCut = regexp.MustCompile(` \[\.\.\. (?:\d+ more match(?:es)?|omitted end of long line)\]$`)
+
+// redactMatches takes secrets out of ripgrep's output, where a NUL ends each path. No
+// model edits from a match, so every pattern applies. Each file gets a redactor of its
+// own, as a private key that starts in one has nothing to do with the next.
+func redactMatches(text string, known *Secrets) (string, bool) {
+	known = known.current()
+	var b strings.Builder
+	var r *redactor
+	var file string
+	hidden := false
+	for _, line := range strings.SplitAfter(text, "\n") {
+		path, rest, ok := strings.Cut(line, "\x00")
+		if !ok {
+			b.WriteString(line) // a -- between groups, or the end of the text
+			continue
+		}
+		if r == nil || path != file {
+			r, file = known.output(), path
+		}
+		// The line number ends in : for a match, and - for a line around one.
+		head := strings.IndexFunc(rest, func(c rune) bool { return c < '0' || c > '9' }) + 1
+		body := strings.TrimSuffix(rest[head:], "\n")
+		marker := ""
+		if at := searchLineCut.FindStringIndex(body); at != nil {
+			body, marker = known.dropPartial(body[:at[0]]), body[at[0]:]
+		}
+		shown := r.fileLine(body)
+		hidden = hidden || shown != body
+		b.WriteString(path + rest[head-1:head] + rest[:head] + shown + marker + "\n")
+	}
+	return b.String(), hidden
 }
 
 // withHint adds what the sandbox has to say about ripgrep's complaints.
@@ -177,6 +218,7 @@ func searchArgv(rg string, in searchInput) []string {
 		"--no-heading",
 		"--with-filename",
 		"--line-number",
+		"--null",
 		"--sort=path",
 		"--max-columns=" + strconv.Itoa(maxSearchColumns),
 		"--max-columns-preview",

@@ -96,6 +96,18 @@ func TestAKeyIsPrintedOnceAndKept(t *testing.T) {
 	}
 }
 
+func TestEveryKeyIsSeenBeforeItIsUsed(t *testing.T) {
+	path, _ := script(t, "echo "+secret)
+	var seen []string
+	s, _ := newSet(t, Options{Seen: func(key string) { seen = append(seen, key) }})
+	if key, err := s.For("b", []string{path}).Key(quickly(t)); err != nil || key != secret {
+		t.Fatalf("%q %v", key, err)
+	}
+	if len(seen) != 1 || seen[0] != secret {
+		t.Fatalf("seen: %d keys", len(seen))
+	}
+}
+
 func TestANewCommandForgetsTheKey(t *testing.T) {
 	path, _ := script(t, "echo "+secret)
 	other, _ := script(t, "echo another-key")

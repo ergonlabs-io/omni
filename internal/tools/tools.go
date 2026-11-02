@@ -68,6 +68,9 @@ type Env struct {
 	// Images is where a tool puts what it shows the model. Nil means this session's
 	// model can't be shown any, so a tool answers as it would have without them.
 	Images *ImageStore
+	// Secrets is what this daemon knows to be secret by value. Nil means what is in its
+	// environment, and no more.
+	Secrets *Secrets
 }
 
 // Check puts a query to the session's policy. With none, nothing has been allowed,

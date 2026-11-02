@@ -76,11 +76,11 @@ func TestStopEndsAServiceThatIgnoresItsStdin(t *testing.T) {
 }
 
 func TestClip(t *testing.T) {
-	if got, total, file := Clip("short", t.TempDir()); got != "short" || total != 5 || file != "" {
+	if got, total, file, _ := Clip("short", t.TempDir(), nil); got != "short" || total != 5 || file != "" {
 		t.Fatalf("%q, %d, %q", got, total, file)
 	}
 	long := strings.Repeat("0123456789", 5000)
-	got, total, file := Clip(long, t.TempDir())
+	got, total, file, _ := Clip(long, t.TempDir(), nil)
 	if len(got) > maxBashOutput+200 || total != int64(len(long)) {
 		t.Fatalf("%d bytes of %d", len(got), total)
 	}

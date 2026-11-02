@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // strReplaceOp builds the operation for one str_replace call. An empty old
@@ -121,6 +123,9 @@ func withEnding(s, ending string) string {
 // nothing there: applying a guess is how an edit lands in the wrong place.
 func notFound(t *textFile, path, old string) *Failure {
 	f := fail(CodeNoMatch, path, "old_str was not found")
+	if strings.Contains(old, tools.RedactedText) {
+		return f.hint(hiddenText)
+	}
 	pat := splitText(old)
 	if m := t.seek(pat, 0, len(t.lines)); len(m.lines) > 0 {
 		f.Lines = m.lines
@@ -128,14 +133,14 @@ func notFound(t *textFile, path, old string) *Failure {
 		if m.pass == passNormalized {
 			what = "quotes, dashes or spaces that look alike"
 		}
-		return f.hint("Line %d differs only in %s. It reads: %s", m.lines[0]+1, what, snippet(t.text(m.lines[0])))
+		return f.hint("Line %d differs only in %s. It reads: %s", m.lines[0]+1, what, snippet(t.display(m.lines[0])))
 	}
 	if strings.ContainsRune(old, utf8.RuneError) && !utf8.Valid(t.data) {
 		return f.hint("The file isn't valid UTF-8, so its other bytes can't be quoted. Match only the ASCII around them.")
 	}
 	if i, ok := nearestLine(t, pat); ok {
 		f.Lines = []int{i + 1}
-		return f.hint("The closest line is %d: %s", i+1, snippet(t.text(i)))
+		return f.hint("The closest line is %d: %s", i+1, snippet(t.display(i)))
 	}
 	return f.hint("Read the file again and copy the text exactly.")
 }

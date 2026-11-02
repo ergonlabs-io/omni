@@ -129,6 +129,7 @@ type bench struct {
 	parent    bool // its session has a parent
 	mcpAuth   mcp.Auth
 	mcpLimits func() (map[string]config.MCPLimit, error)
+	secrets   *tools.Secrets
 
 	checkpoints *checkpoint.Store
 }
@@ -230,6 +231,7 @@ func (b *bench) session() *Session {
 		Deltas:    b.onDelta,
 		MCPAuth:   b.mcpAuth,
 		MCPLimits: b.mcpLimits,
+		Secrets:   b.secrets,
 
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,

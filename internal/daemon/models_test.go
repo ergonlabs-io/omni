@@ -10,6 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 func modelsIn(t *testing.T, conf string) Models {
@@ -146,5 +147,19 @@ func TestABrokenConfigTurnsOnNoFirstPartyServer(t *testing.T) {
 	}
 	if got := (Models{Home: home}).FirstParty(); len(got) != 0 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestKnownHoldsTheKeysThisMachineHas(t *testing.T) {
+	const stored, viaBackend = "stored-fake-value-9d2", "backend-fake-value-3a1"
+	t.Setenv("PLAIN_BACKEND_VAR", viaBackend)
+	m := modelsIn(t, backendAt("https://api.example.com", "PLAIN_BACKEND_VAR"))
+	m.Secrets = tools.NewSecrets(nil)
+	if err := os.WriteFile(config.CredentialsPath(m.Home), []byte("ANYTHING="+stored+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hide := m.Known().FileLines("a.go")
+	if got := hide(stored + " " + viaBackend); got != tools.RedactedText+" "+tools.RedactedText {
+		t.Fatalf("%q", got)
 	}
 }

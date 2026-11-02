@@ -8,9 +8,10 @@
 //
 // What happens to what it prints: the daemon holds one key in memory and puts it in a
 // request's credential header. It isn't logged, written to disk, put in an environment
-// or handed to a session, a tool or a child process. Standard error isn't read, and no
-// error here repeats anything the command printed, so the worst a failing helper can
-// do is say that it failed.
+// or handed to a session, a tool or a child process. The one exception is Options.Seen,
+// which the daemon's redactor listens on, so that the key can be taken out of what
+// sessions read. Standard error isn't read, and no error here repeats anything the
+// command printed, so the worst a failing helper can do is say that it failed.
 //
 // When it runs: only when a request needs a key, never to answer a status question,
 // and at most one at a time for a backend. A key is used for Fresh. After that the
@@ -53,7 +54,10 @@ const (
 // set them: these aren't config keys, because they don't vary by person or machine.
 type Options struct {
 	// Logf hears every failed run, including one nobody was waiting for.
-	Logf                 func(format string, args ...any)
+	Logf func(format string, args ...any)
+	// Seen hears every key a run prints, before anything can use it. It must keep the
+	// key to compare against and do nothing else with it.
+	Seen                 func(key string)
 	Timeout, Fresh, Hold time.Duration
 }
 
@@ -195,6 +199,9 @@ func (h *Helper) start() <-chan struct{} {
 			h.refused = ""
 			h.fail(errors.New("printed the key the server just refused"))
 		default:
+			if h.set.opts.Seen != nil {
+				h.set.opts.Seen(key)
+			}
 			h.key, h.got, h.failed = key, time.Now(), nil
 		}
 		h.running = nil

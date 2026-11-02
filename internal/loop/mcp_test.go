@@ -622,3 +622,25 @@ func TestLimitsThatCantBeReadCostTheServers(t *testing.T) {
 		t.Fatalf("nothing says why:\n%s", dump(entries))
 	}
 }
+
+func TestAServersAnswerIsRedactedOfKnownSecrets(t *testing.T) {
+	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)), reply(text("done")))
+	b.configure(newDocsServer(t))
+	b.gate = true
+	b.secrets = tools.NewSecrets(nil)
+	b.secrets.Add("the answer") // what the server says
+	stop := b.start(b.session())
+	b.say("go")
+	for n := 1; n <= 2; n++ { // the server, then its tool
+		b.waitFor("a question", func(entries []event.Entry) bool { return len(requestsOn(entries)) >= n })
+		b.decide(requestsOn(b.entries())[n-1].ApprovalID, event.AllowOnce)
+	}
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := string(finalCall(t, b.entries(), "c1").RawOutput)
+	if strings.Contains(got, "the answer") || !strings.Contains(got, tools.RedactedText) {
+		t.Fatalf("output: %s", got)
+	}
+}

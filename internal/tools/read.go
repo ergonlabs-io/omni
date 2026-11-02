@@ -26,7 +26,8 @@ const (
 )
 
 // Read is the read tool: lines of a file, numbered, in pages. What it leaves
-// out it says, so the model always knows what it hasn't seen.
+// out it says, so the model always knows what it hasn't seen. Text goes through
+// Secrets.FileLines, which leaves code as it is, because a model edits what it reads.
 type Read struct {
 	// Observer, if set, hears about every file read successfully.
 	Observer ReadObserver
@@ -154,6 +155,9 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	var content strings.Builder
 	var buf []byte
 	var cutLines int
+	var hidden bool
+	known := env.Secrets.current()
+	hide := known.FileLines(path)
 	lineNo := 0
 	for {
 		// Every line is scanned, even those before offset, and a slow disk
@@ -175,17 +179,25 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 			return failure("read %s: %v", in.Path, err)
 		}
 		lineNo++
+		// Lines before offset go through too: one of them can start a private key.
+		kept := string(line)
+		if cut > 0 {
+			kept = known.dropPartial(kept)
+		}
+		shown := hide(kept)
 		if lineNo >= offset {
 			if lineNo-offset >= limit || content.Len() >= maxReadBytes {
 				out.NextOffset = lineNo
 				break
 			}
+			hidden = hidden || shown != kept
 			if r.Label != nil && cut == 0 {
+				// The label is of the line itself, which is what an edit is checked against.
 				content.WriteString(r.Label(lineNo, line))
-				content.Write(line)
+				content.WriteString(shown)
 				content.WriteByte('\n')
 			} else {
-				writeLine(&content, lineNo, line, cut)
+				writeLine(&content, lineNo, []byte(shown), cut+int64(len(line)-len(kept)))
 			}
 			if cut > 0 {
 				cutLines++
@@ -210,6 +222,9 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if cutLines > 0 {
 		out.Note = strings.TrimPrefix(out.Note+fmt.Sprintf(
 			"; %s cut at %d bytes, marked in the content", plural(int64(cutLines), "long line"), maxReadLineBytes), "; ")
+	}
+	if hidden {
+		out.Note = strings.TrimPrefix(out.Note+"; "+RedactedNote, "; ")
 	}
 	out.Content = strings.ToValidUTF8(content.String(), "\uFFFD")
 	if observed {

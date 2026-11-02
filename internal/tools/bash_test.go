@@ -803,7 +803,7 @@ func TestProcessesShutdownHonoursContext(t *testing.T) {
 	}
 	defer p.stop(0)
 	eventually(t, "the trap to be set", func() bool { return out.snapshot().total > 0 })
-	tk, err := procs.open("t", nil)
+	tk, err := procs.open("t", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

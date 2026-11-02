@@ -29,6 +29,7 @@ const (
 	CodeOverlap          Code = "overlapping_edits"
 	CodeAnchorStale      Code = "anchor_stale"
 	CodeNoChange         Code = "no_change"
+	CodeRedactedText     Code = "redacted_text"
 	CodeWriteFailed      Code = "write_failed"
 	CodePartialApply     Code = "partial_apply"
 )

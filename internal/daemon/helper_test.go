@@ -24,6 +24,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // helperKey is what every fake helper prints. It's split so that a search of these
@@ -243,6 +244,7 @@ func runWithHelper(t *testing.T, m Models, workspace, until string, logs ...*syn
 		Capacity: capacity.New(capacity.Options{}),
 		Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{scratch: t.TempDir()}, nil },
 		Settings: limits,
+		Secrets:  known(m),
 	})
 	if workspace == "" {
 		workspace = folder(t)
@@ -260,6 +262,14 @@ func runWithHelper(t *testing.T, m Models, workspace, until string, logs ...*syn
 	}
 	waitForState(t, c, created.ID, func(s api.Session) bool { return s.State == api.StateIdle })
 	return helperRun{home: home, logText: sessionText(t, home)}
+}
+
+// known is a Native's Secrets for these models, if they have any.
+func known(m Models) func() *tools.Secrets {
+	if m.Secrets == nil {
+		return nil
+	}
+	return m.Known
 }
 
 // providerRequest is the least a provider will send.
@@ -376,6 +386,35 @@ func TestAHelpersKeyGoesToTheServerAndNowhereElse(t *testing.T) {
 	}
 	if !strings.Contains(run.logText, loop.NoticeRealCredentials) {
 		t.Error("a run on the override didn't say so")
+	}
+}
+
+func TestAHelpersKeyIsTakenOutOfWhatASessionReads(t *testing.T) {
+	var seen sync.Map
+	workspace := folder(t)
+	if err := os.WriteFile(filepath.Join(workspace, "cached"), []byte("cached "+helperKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upstream := requireKey(helperKey, &seen, anthropicReply("", "cat cached"), anthropicReply(finished, ""))
+	t.Cleanup(upstream.Close)
+	path, _ := fakeHelper(t, "echo "+helperKey)
+
+	m := modelsIn(t, helperConf(upstream.URL, path, allowReal))
+	m.Secrets = tools.NewSecrets(nil)
+	logs := &syncBuffer{}
+	helpers(t, &m, keyhelper.Options{Seen: func(key string) { m.Secrets.Add(key) }})
+	run := runWithHelper(t, m, workspace, finished, logs)
+
+	if _, ok := seen.Load(helperKey); !ok {
+		t.Fatal("the server never saw the key")
+	}
+	if !strings.Contains(run.logText, "cached "+tools.RedactedText) {
+		t.Fatalf("the command's output isn't there, redacted: %s", run.logText)
+	}
+	for where, text := range map[string]string{"the session's files": run.logText, "the daemon's log": logs.String()} {
+		if strings.Contains(text, helperKey) {
+			t.Errorf("the key is in %s", where)
+		}
 	}
 }
 

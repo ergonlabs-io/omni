@@ -136,7 +136,7 @@ func (t *Processes) dir() (string, error) {
 }
 
 // open readies a task with somewhere for its output to go. watch can be nil.
-func (t *Processes) open(id event.TaskID, watch *regexp.Regexp) (*task, error) {
+func (t *Processes) open(id event.TaskID, watch *regexp.Regexp, known *Secrets) (*task, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.room(id); err != nil {
@@ -148,7 +148,7 @@ func (t *Processes) open(id event.TaskID, watch *regexp.Regexp) (*task, error) {
 	}
 	tk := &task{id: id, sent: map[string]string{}, over: make(chan struct{})}
 	tk.watch.Store(watch)
-	tk.log, err = openOutputLog(dir, id, newRedactor(environSecrets()), func(line string) { t.matched(tk, line) })
+	tk.log, err = openOutputLog(dir, id, known.output(), func(line string) { t.matched(tk, line) })
 	if err != nil {
 		return nil, err
 	}

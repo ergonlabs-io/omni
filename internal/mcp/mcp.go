@@ -96,6 +96,9 @@ type Options struct {
 	Sampler Sampler
 	// Auth is the daemon's sign-ins for HTTP servers. Nil means there are none.
 	Auth Auth
+	// Secrets is what a server's answers are redacted of. Nil means the daemon's
+	// environment and the shapes of credentials.
+	Secrets *tools.Secrets
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:
@@ -886,15 +889,25 @@ func (m *Servers) clipped(v any) (tools.Result, error) {
 	if err != nil {
 		return res, err
 	}
-	text, total, file := tools.Clip(string(res.Output), m.opts.OutputDir)
-	if total == int64(len(text)) {
+	text, total, file, changed := tools.Clip(string(res.Output), m.opts.OutputDir, m.opts.Secrets)
+	if !changed && total == int64(len(text)) {
 		return res, nil
+	}
+	return clip(text, total, file, changed)
+}
+
+// clip is a text that was clipped, as a result.
+func clip(text string, total int64, file string, changed bool) (tools.Result, error) {
+	var note string
+	if changed {
+		note = tools.RedactedNote
 	}
 	return success(struct {
 		Output      string `json:"output"`
 		OutputBytes int64  `json:"outputBytes"`
 		OutputFile  string `json:"outputFile,omitempty"`
-	}{text, total, file})
+		Note        string `json:"note,omitempty"`
+	}{text, total, file, note})
 }
 
 func success(v any) (tools.Result, error) {

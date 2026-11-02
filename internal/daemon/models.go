@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // NativeAgent is what config is loaded for: no agent, so nothing per-agent applies.
@@ -28,6 +29,8 @@ type Models struct {
 	// Helpers runs backends' api_key_helper, and holds what they print. Only a daemon
 	// has one, and a key it holds goes to a model API and nowhere else.
 	Helpers *keyhelper.Set
+	// Secrets is what redactors look for. The helpers add to it as they get keys.
+	Secrets *tools.Secrets
 }
 
 // load reads config as it is now.
@@ -69,6 +72,22 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 	}
 	p, err := provider.ForModel(eff, meta.Model, m.Helpers)
 	return p, hold != nil, err
+}
+
+// Known brings Secrets up to date with the keys this machine holds, which can change
+// while the daemon runs, and returns it. Keys that have gone stay, as text can still
+// hold them. Nothing about them is logged, and a config that can't be read costs only
+// the backends' keys, which no session can be using then either.
+func (m Models) Known() *tools.Secrets {
+	m.Secrets.Add(heldKeys(m.Home)...)
+	if eff, err := m.load(); err == nil {
+		for _, b := range eff.Backends.V {
+			if key, _, ok := eff.SecretFor(b.APIKeyEnv); ok {
+				m.Secrets.Add(key)
+			}
+		}
+	}
+	return m.Secrets
 }
 
 // Account names the provider account a family's requests count against, and gives

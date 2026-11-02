@@ -23,6 +23,25 @@ type textFile struct {
 	data  []byte
 	lines []line
 	views [passes][]string
+	// hide, if set, is what a line goes through to be shown to anyone, a line at a time
+	// and in order. shown holds what came of that, once something needs a line.
+	hide  func(string) string
+	shown []string
+}
+
+// display is a line as it can be shown. Showing is rare, so nothing is worked out
+// until it happens, and then from the top, as a private key spans lines.
+func (t *textFile) display(i int) []byte {
+	if t.hide == nil {
+		return t.text(i)
+	}
+	if t.shown == nil {
+		t.shown = make([]string, len(t.lines))
+		for j := range t.lines {
+			t.shown[j] = t.hide(string(t.text(j)))
+		}
+	}
+	return []byte(t.shown[i])
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}

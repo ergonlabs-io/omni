@@ -47,6 +47,10 @@ type Native struct {
 	// so a change applies from a session's next one. Nil means Limits and nothing else.
 	Settings func(model string) SessionSettings
 	Limits   loop.Limits
+	// Secrets says what this daemon knows to be secret by value. It is asked by every
+	// run, so a key added to the credentials file counts from a session's next one. Nil
+	// means what is in its environment.
+	Secrets func() *tools.Secrets
 	// MCPAuth is the sign-ins people have made for HTTP MCP servers. Sessions use
 	// them through a transport, and never hold one.
 	MCPAuth mcp.Auth
@@ -128,6 +132,10 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 	if n.Settings != nil {
 		tuned = n.Settings(s.Meta.Model)
 	}
+	var secrets *tools.Secrets
+	if n.Secrets != nil {
+		secrets = n.Secrets()
+	}
 	return loop.Config{
 		UserSettings:    settings,
 		Meta:            s.Meta,
@@ -138,6 +146,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		Capacity:        n.Capacity.Account(account, limit),
 		Requests:        requests,
 		OutputDir:       outputDir,
+		Secrets:         secrets,
 		ImageRoot:       n.Root,
 		Sandbox:         sb,
 		Gate:            loop.Gate{Log: s.Log},

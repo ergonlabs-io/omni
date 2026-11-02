@@ -270,7 +270,7 @@ func renderLines(t *textFile, chosen map[int]bool) string {
 		if last >= 0 && i != last+1 {
 			b.WriteString("…\n")
 		}
-		fmt.Fprintf(&b, "%s|%s\n", t.anchor(i), strings.ToValidUTF8(string(t.text(i)), "�"))
+		fmt.Fprintf(&b, "%s|%s\n", t.anchor(i), strings.ToValidUTF8(string(t.display(i)), "�"))
 		shown++
 		last = i
 	}
@@ -279,8 +279,9 @@ func renderLines(t *textFile, chosen map[int]bool) string {
 
 // changedAnchors renders the lines an applied edit produced, with a line
 // either side, so the next edit needn't start with a read.
-func changedAnchors(data []byte, sorted []splice) string {
+func changedAnchors(data []byte, sorted []splice, hide func(string) string) string {
 	t := newTextFile(data)
+	t.hide = hide
 	chosen := map[int]bool{}
 	delta := 0
 	for _, s := range sorted {

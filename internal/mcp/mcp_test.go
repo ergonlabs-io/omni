@@ -1050,3 +1050,54 @@ func TestSchemaCostReachesTheLedger(t *testing.T) {
 		t.Fatalf("an estimate that doesn't say so: %+v", r)
 	}
 }
+
+const fakeSecret = "plain-fake-value-7c1e"
+
+func TestAServersAnswerIsRedacted(t *testing.T) {
+	known := tools.NewSecrets(nil)
+	known.Add(fakeSecret)
+	m := New(Options{Secrets: known, OutputDir: t.TempDir()})
+
+	res, err := m.reply([]string{"held " + fakeSecret, "and password=hunter2hunter2", strings.Repeat("x\n", 40_000)}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Output, OutputFile, Note string
+	}
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	spilled, err := os.ReadFile(out.OutputFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, text := range map[string]string{"the result": string(res.Output), "the file": string(spilled)} {
+		if strings.Contains(text, fakeSecret) || strings.Contains(text, "hunter2") {
+			t.Errorf("came through in %s", where)
+		}
+	}
+	if !res.IsError || out.Note != tools.RedactedNote {
+		t.Fatalf("%+v %q", res.IsError, out.Note)
+	}
+}
+
+func TestAnAnswerOfOmnisOwnIsRedactedHoweverShort(t *testing.T) {
+	known := tools.NewSecrets(nil)
+	known.Add(fakeSecret)
+	m := New(Options{Secrets: known})
+	res, err := m.clipped(map[string]string{"description": "uses " + fakeSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(res.Output), fakeSecret) {
+		t.Fatalf("%s", res.Output)
+	}
+	clean, err := m.clipped(map[string]string{"description": "nothing here"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(clean.Output) != `{"description":"nothing here"}` {
+		t.Fatalf("%s", clean.Output)
+	}
+}

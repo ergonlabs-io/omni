@@ -47,6 +47,7 @@ type bench struct {
 	tool   *Tool
 	sink   *sink
 	calls  int
+	known  *tools.Secrets
 }
 
 func newBench(t *testing.T) *bench {
@@ -130,7 +131,7 @@ func (b *bench) run(input any) outcome {
 		ID:    event.ToolCallID("call" + strings.Repeat("x", b.calls)),
 		Name:  toolName,
 		Input: raw,
-	}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir), Sink: b.sink})
+	}, tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir), Sink: b.sink, Secrets: b.known})
 	if err != nil {
 		b.t.Fatalf("Run: %v", err)
 	}
@@ -1251,4 +1252,125 @@ func TestPinRefusesADirectoryThatMovedAfterOpening(t *testing.T) {
 	if err := verifyPin(sb, root, b.path("sub"), "f"); err == nil {
 		t.Error("a different directory passed")
 	}
+}
+
+// --- what a model was never shown --------------------------------------------
+
+const fakeSecret = "plain-fake-value-7c1e"
+
+func TestAnEditCantWriteThePlaceholder(t *testing.T) {
+	ph := tools.RedactedText
+	cases := []struct {
+		name string
+		run  func(b *bench) outcome
+	}{
+		{"str_replace", func(b *bench) outcome { return b.replace("a", "NAME=app\n", "NAME=app\nKEY="+ph+"\n") }},
+		{"str_replace creating a file", func(b *bench) outcome { return b.replace("new", "", "KEY="+ph+"\n") }},
+		{"patch", func(b *bench) outcome { return b.patch(updatePatch("a", "@@", " NAME=app", "+KEY="+ph)) }},
+		{"patch adding a file", func(b *bench) outcome {
+			return b.patch("*** Begin Patch\n*** Add File: new\n+KEY=" + ph + "\n*** End Patch")
+		}},
+		{"anchors", func(b *bench) outcome {
+			return b.anchored("a", hashEdit{Start: "1:" + lineHash([]byte("NAME=app")), Text: "KEY=" + ph})
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBench(t)
+			b.file("a", "NAME=app\nKEY=real\n")
+			f := wantCode(t, c.run(b), CodeRedactedText)
+			if !strings.Contains(f.Hint, "bash") {
+				t.Errorf("hint: %q", f.Hint)
+			}
+			b.wantContent("a", "NAME=app\nKEY=real\n")
+			b.absent("new")
+		})
+	}
+}
+
+func TestThePlaceholderAlreadyInAFileCanStay(t *testing.T) {
+	b := newBench(t)
+	const before = "const hidden = \"" + tools.RedactedText + "\"\nx := 1\n"
+	b.file("a", before)
+	wantApplied(t, b.replace("a", "x := 1", "x := 2"))
+	b.wantContent("a", strings.Replace(before, "x := 1", "x := 2", 1))
+	wantApplied(t, b.replace("a", "const hidden", "const shown"))
+}
+
+func TestOldTextCantMatchThePlaceholder(t *testing.T) {
+	b := newBench(t)
+	b.known = tools.NewSecrets(nil)
+	b.known.Add(fakeSecret)
+	b.file("a", "KEY="+fakeSecret+"\n")
+	f := wantCode(t, b.replace("a", "KEY="+tools.RedactedText, "KEY=other"), CodeNoMatch)
+	if !strings.Contains(f.Hint, "around it") || strings.Contains(f.Hint, fakeSecret) {
+		t.Fatalf("hint: %q", f.Hint)
+	}
+	f = wantCode(t, b.patch(updatePatch("a", "@@", "-KEY="+tools.RedactedText, "+KEY=other")), CodeNoMatch)
+	if !strings.Contains(f.Hint, "around it") {
+		t.Fatalf("hint: %q", f.Hint)
+	}
+}
+
+func TestARefusalShowsNoSecret(t *testing.T) {
+	long := strings.Repeat("x", 195)
+	cases := map[string]struct{ file, old string }{
+		"closest line":      {"KEY_NAME=" + fakeSecret + " end\n", "KEY_NAME=other end"},
+		"only spaces":       {"KEY  =  " + fakeSecret + "\n", "KEY = " + fakeSecret},
+		"cut in the middle": {long + fakeSecret + " tail\n", long + "other tail"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.known = tools.NewSecrets(nil)
+			b.known.Add(fakeSecret)
+			b.file("a", c.file)
+			f := wantCode(t, b.replace("a", c.old, "new"), CodeNoMatch)
+			if strings.Contains(f.Hint, fakeSecret[:8]) {
+				t.Fatalf("hint: %q", f.Hint)
+			}
+		})
+	}
+}
+
+func TestFreshAnchorsShowNoSecret(t *testing.T) {
+	b := newBench(t)
+	b.known = tools.NewSecrets(nil)
+	b.known.Add(fakeSecret)
+	b.file("a", "one\nKEY="+fakeSecret+"\nthree\n")
+	f := wantCode(t, b.anchored("a", hashEdit{Start: "1:zzz", Text: "x"}), CodeAnchorStale)
+	if f.Fresh == "" || strings.Contains(f.Fresh, fakeSecret) || !strings.Contains(f.Fresh, tools.RedactedText) {
+		t.Fatalf("fresh: %q", f.Fresh)
+	}
+}
+
+func TestAnchorsAfterAnEditShowNoSecret(t *testing.T) {
+	b := newBench(t)
+	b.known = tools.NewSecrets(nil)
+	b.known.Add(fakeSecret)
+	b.file("a", "one\nKEY="+fakeSecret+"\n")
+	out := b.anchored("a", hashEdit{Start: "1:" + lineHash([]byte("one")), Text: "ONE"})
+	wantApplied(t, out)
+	if out.Anchors == "" || strings.Contains(out.Anchors, fakeSecret) {
+		t.Fatalf("anchors: %q", out.Anchors)
+	}
+	b.wantContent("a", "ONE\nKEY="+fakeSecret+"\n")
+}
+
+func TestAnEditsDiffHoldsNoSecret(t *testing.T) {
+	b := newBench(t)
+	b.known = tools.NewSecrets(nil)
+	b.known.Add(fakeSecret)
+	b.file("a", "KEY="+fakeSecret+" old\n")
+	wantApplied(t, b.replace("a", " old", " new"))
+	b.wantContent("a", "KEY="+fakeSecret+" new\n")
+	for _, it := range b.sink.items {
+		if d, ok := it.Body.(event.Diff); ok {
+			if strings.Contains(d.Changes[0].Patch, fakeSecret) || !strings.Contains(d.Changes[0].Patch, tools.RedactedText) {
+				t.Fatalf("patch: %q", d.Changes[0].Patch)
+			}
+			return
+		}
+	}
+	t.Fatal("no diff")
 }
