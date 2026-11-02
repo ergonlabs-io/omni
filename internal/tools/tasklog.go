@@ -107,7 +107,7 @@ func (l *outputLog) Write(p []byte) (int, error) {
 		l.flush()
 	}
 	if len(l.partial) >= maxTaskLine {
-		l.flush()
+		l.flushTo(lineCut(l.partial))
 	}
 	if len(l.partial) > 0 {
 		l.wrote = time.Now()
@@ -142,12 +142,15 @@ func (l *outputLog) settle() {
 }
 
 // flush writes what is held. The caller has the lock.
-func (l *outputLog) flush() {
-	if len(l.partial) == 0 {
+func (l *outputLog) flush() { l.flushTo(len(l.partial)) }
+
+// flushTo writes the first n bytes of what is held. The caller has the lock.
+func (l *outputLog) flushTo(n int) {
+	if n == 0 {
 		return
 	}
-	line := l.redact.line(strings.ToValidUTF8(string(l.partial), "�"))
-	l.partial = l.partial[:0]
+	line := l.redact.line(strings.ToValidUTF8(string(l.partial[:n]), "�"))
+	l.partial = append(l.partial[:0], l.partial[n:]...)
 	if line == "" {
 		return
 	}
@@ -189,6 +192,32 @@ func (l *outputLog) rotate() {
 	}
 	l.base += l.size
 	_ = l.next()
+}
+
+// takeOver starts the log from a stream that was being redacted somewhere else: text
+// that r has been through, and held, the raw line r hasn't seen yet. The text isn't
+// redacted again, as doing so under the caller's locks could take many seconds. r goes
+// on from here, because a private key that has started can't be told from anything else.
+func (l *outputLog) takeOver(text io.Reader, r *redactor, held []byte) {
+	l.mu.Lock()
+	l.redact = r
+	buf := make([]byte, 1<<20)
+	for {
+		n, err := text.Read(buf)
+		l.append(string(buf[:n]))
+		if err != nil {
+			break
+		}
+	}
+	l.mu.Unlock()
+	_, _ = l.Write(held)
+}
+
+// cutOff lets go of a line a kill may have stopped half way, as a capture does.
+func (l *outputLog) cutOff() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.partial = nil
 }
 
 func (l *outputLog) close() {

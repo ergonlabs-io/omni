@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -16,11 +17,18 @@ const maxSpillBytes = 64 << 20
 // at the tail, and spills the whole stream to a file once it stops fitting.
 // A chatty command can't grow memory, and its pipe is always being read, so
 // it never blocks on a full pipe, not even in the background.
+//
+// With a redactor, output goes through it a line at a time on the way in, so that
+// everything from here on is the same redacted text: the two ends, the file, the
+// counts, and any cut made between them, none of which can leave half a secret.
 type capture struct {
-	limit int // bytes kept in memory, half at each end
-	dir   string
+	limit  int // bytes kept in memory, half at each end
+	dir    string
+	redact *redactor // nil keeps text as it comes
 
 	mu        sync.Mutex
+	partial   []byte // a line with no end yet, which is raw
+	changed   bool   // the redactor has taken something out
 	head      []byte
 	tail      []byte
 	total     int64
@@ -40,8 +48,49 @@ func newCapture(limit int, dir string) *capture {
 func (c *capture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.to != nil {
+	switch {
+	case c.to != nil:
 		return c.to.Write(p)
+	case c.redact == nil:
+		c.keep(p)
+		return len(p), nil
+	case c.closed:
+		// Whatever has outlasted the command gets its pipe read, and no more: the
+		// start of this may be the end of a line that close already let go.
+		return len(p), nil
+	}
+	var lines bytes.Buffer
+	rest := p
+	for {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break
+		}
+		c.partial = append(c.partial, rest[:i+1]...)
+		rest = rest[i+1:]
+		lines.WriteString(c.line(len(c.partial)))
+	}
+	c.partial = append(c.partial, rest...)
+	if len(c.partial) >= maxTaskLine {
+		lines.WriteString(c.line(lineCut(c.partial)))
+	}
+	c.keep(lines.Bytes())
+	return len(p), nil
+}
+
+// line redacts the first n bytes of what is held. The caller has the lock.
+func (c *capture) line(n int) string {
+	raw := string(c.partial[:n])
+	c.partial = append(c.partial[:0], c.partial[n:]...)
+	line := c.redact.line(raw)
+	c.changed = c.changed || line != raw
+	return line
+}
+
+// keep takes text that needs nothing more done to it. The caller has the lock.
+func (c *capture) keep(p []byte) {
+	if len(p) == 0 {
+		return
 	}
 	c.total += int64(len(p))
 
@@ -67,7 +116,6 @@ func (c *capture) Write(p []byte) (int, error) {
 		n := copy(c.tail, c.tail[len(c.tail)-half:])
 		c.tail = c.tail[:n]
 	}
-	return len(p), nil
 }
 
 func (c *capture) openSpill() {
@@ -104,10 +152,14 @@ func (c *capture) writeSpill(p []byte) {
 	}
 }
 
-// close ends the spill. Output that arrives later only reaches memory.
+// close ends the spill, and lets go of a last line with no end. Output that arrives
+// later only reaches memory, or goes nowhere if it would need redacting.
 func (c *capture) close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.redact != nil && len(c.partial) > 0 {
+		c.keep([]byte(c.line(len(c.partial))))
+	}
 	c.closed = true
 	if c.spill != nil {
 		c.spill.Close()
@@ -115,9 +167,18 @@ func (c *capture) close() {
 	}
 }
 
-// handOver gives everything so far to w, which gets the rest as it comes. The spill
-// file goes: it would keep raw output in reach of the session, and w holds it now.
-func (c *capture) handOver(w io.Writer) {
+// cutOff lets go of a last line without keeping it, for a command that was stopped.
+// A kill can land in the middle of a secret, and too little of one to match anything
+// is still some of it.
+func (c *capture) cutOff() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.partial = nil
+}
+
+// handOver gives everything so far to l, which gets the rest as it comes. The spill
+// file goes, as l holds it now.
+func (c *capture) handOver(l *outputLog) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	path := c.spillPath
@@ -127,32 +188,33 @@ func (c *capture) handOver(w io.Writer) {
 	}
 	c.spillPath = ""
 	if f, err := os.Open(path); err == nil {
-		_, _ = io.Copy(w, f)
+		l.takeOver(f, c.redact, c.partial)
 		f.Close()
 	} else {
-		_, _ = w.Write(c.head)
+		var middle string
 		if c.total > int64(c.limit) {
-			_, _ = io.WriteString(w, c.marker(c.total-int64(len(c.head))-int64(len(c.tail))))
+			middle = c.marker(c.total - int64(len(c.head)) - int64(len(c.tail)))
 		}
-		_, _ = w.Write(c.tail)
+		l.takeOver(io.MultiReader(bytes.NewReader(c.head), strings.NewReader(middle), bytes.NewReader(c.tail)), c.redact, c.partial)
 	}
 	if path != "" {
 		_ = os.Remove(path)
 	}
-	c.head, c.tail, c.to = nil, nil, w
+	c.head, c.tail, c.partial, c.to = nil, nil, nil, l
 }
 
 // outputSnapshot is the output so far, as the model sees it.
 type outputSnapshot struct {
-	text  string
-	total int64
-	file  string // the full copy, if there is one
+	text    string
+	total   int64
+	file    string // the full copy, if there is one
+	changed bool   // the redactor took something out, of this or of the file
 }
 
 func (c *capture) snapshot() outputSnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	snap := outputSnapshot{total: c.total, file: c.spillPath}
+	snap := outputSnapshot{total: c.total, file: c.spillPath, changed: c.changed}
 	if c.total <= int64(c.limit) {
 		snap.text = strings.ToValidUTF8(string(c.head)+string(c.tail), "\uFFFD")
 		return snap

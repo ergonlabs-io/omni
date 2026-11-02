@@ -1176,6 +1176,26 @@ func TestATasksLogIsOutOfReach(t *testing.T) {
 	}
 }
 
+// A spill file is in reach, as it has to be for read to find it, so it holds only what
+// the result was redacted to.
+func TestASpillFileInReachHoldsNoSecret(t *testing.T) {
+	b := newBox(t)
+	bt := newBashTool(t)
+	bt.OutputDir = filepath.Join(b.sb.Scratch(), "output")
+	out := runBash(t, context.Background(), bt, b.env(), "for i in 1 2 3; do echo sk-ant-FAKEFAKEFAKE; head -c 30000 /dev/zero | tr '\\0' x; echo; done")
+	file, _ := out["outputFile"].(string)
+	if file == "" {
+		t.Fatalf("no spill file: %v", out["note"])
+	}
+	if err := b.sb.CheckRead(file); err != nil {
+		t.Errorf("read can't reach the spill file: %v", err)
+	}
+	got, code := b.sh(t, "cat "+file)
+	if code != 0 || !strings.Contains(got, "[redacted]") || strings.Contains(got, "FAKEFAKE") {
+		t.Errorf("exit %d, and the file starts %q", code, got[:min(len(got), 100)])
+	}
+}
+
 func TestBashToolExplainsARefusal(t *testing.T) {
 	b := newBox(t)
 	out := runBash(t, context.Background(), newBashTool(t), b.env(), "echo x > "+filepath.Join(b.ro, "new"))

@@ -42,6 +42,10 @@ type Bash struct {
 	EndsWithTurn bool
 }
 
+// redactedNote is why a model shouldn't write what it was shown back to a file: a
+// pattern takes out code that looks like a secret as readily as the secret.
+const redactedNote = redacted + " stands in for what looked like a secret, so this isn't the exact text"
+
 // endsWithTurn is what a model has to know of a command in the background of a run
 // that won't wait for it. Nothing tells it when one is stopped: it has gone by then.
 const endsWithTurn = " It stops when your turn ends, as nothing here waits for it."
@@ -77,7 +81,7 @@ type bashOutput struct {
 	Signal      string       `json:"signal,omitempty"`
 	TaskID      event.TaskID `json:"taskId,omitempty"`
 	WallMs      int64        `json:"wallMs"`
-	OutputBytes int64        `json:"outputBytes"`
+	OutputBytes int64        `json:"outputBytes"` // as redacted, so the size of OutputFile
 	OutputFile  string       `json:"outputFile,omitempty"`
 	Note        string       `json:"note,omitempty"`
 }
@@ -204,6 +208,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		return b.background(call, in, cmd, watch, env, report)
 	}
 	out := newCapture(maxBashOutput, b.OutputDir)
+	out.redact = newRedactor(environSecrets())
 	started := time.Now()
 	p, err := startProcess(spawn{Command: cmd, TTY: in.TTY, Stdout: out})
 	if err != nil {
@@ -214,8 +219,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	// either way there is nothing a later process could safely signal.
 	if ref, err := Identify(p.pgid); err == nil {
 		if err := report(ref); err != nil {
-			p.stop(b.Processes.grace())
-			out.close()
+			b.stop(p, out)
 			return Result{}, err
 		}
 	}
@@ -225,8 +229,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	select {
 	case <-p.done:
 	case <-ctx.Done():
-		p.stop(b.Processes.grace())
-		out.close()
+		b.stop(p, out)
 		res, err := finished(p, out, started, env)
 		if err != nil {
 			return res, err
@@ -245,8 +248,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 			}
 			tk.log.discard()
 		}
-		p.stop(b.Processes.grace())
-		out.close()
+		b.stop(p, out)
 		res, err := finished(p, out, started, env)
 		if err != nil {
 			return res, err
@@ -255,6 +257,13 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	}
 	out.close()
 	return finished(p, out, started, env)
+}
+
+// stop ends a foreground command before its time, and its output there.
+func (b *Bash) stop(p *process, out *capture) {
+	p.stop(b.Processes.grace())
+	out.cutOff()
+	out.close()
 }
 
 // background starts a command that's meant to go on after the call. Its log is ready
@@ -527,6 +536,9 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	}
 	if p.escaped {
 		res.Note = strings.TrimPrefix(res.Note+"; a process that left the command's process group kept its output open and may still be running", "; ")
+	}
+	if snap.changed {
+		res.Note = strings.TrimPrefix(res.Note+"; "+redactedNote, "; ")
 	}
 	failed := !end.Finished || end.Signal != "" || end.Code != 0
 	if (failed || gitLeftFiles(snap.text)) && env.Sandbox != nil {

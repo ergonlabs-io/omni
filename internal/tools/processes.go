@@ -212,6 +212,9 @@ func (t *Processes) adopt(tk *task, p *process, out *capture, stdin io.WriteClos
 		<-p.done
 		timer.Stop()
 		expired.Do(func() {})
+		if p.stopped.Load() {
+			tk.log.cutOff()
+		}
 		tk.log.close()
 		if tk.stdin != nil {
 			tk.stdin.Close()
