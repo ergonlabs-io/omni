@@ -39,8 +39,7 @@ That is every key. A setting exists only if omni does something with it.
 - `record` — intercept: apply any `[[route]]` rules, and allow recording.
 
 There is no `route` mode. Routing is on whenever you have written rules —
-a rule you wrote is a rule you meant. `mode = "route"` is still accepted and
-treated as `record`, so an existing config keeps working.
+a rule you wrote is a rule you meant.
 
 `record.enabled` is what actually writes a recording to `~/.omni/sessions`, and
 it is **off by default**. It is deliberately separate from `mode`: routing

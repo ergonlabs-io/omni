@@ -24,7 +24,7 @@ Everything after the agent name belongs to the agent, verbatim. omni's own
 flags come before it. `--` is accepted as an explicit terminator.
 
 ```sh
-omni --mode route claude --some-claude-flag   # --mode is omni's, the rest is Claude's
+omni --mode record claude --some-claude-flag  # --mode is omni's, the rest is Claude's
 omni claude --help                            # Claude Code's help
 omni --help                                   # omni's help
 ```

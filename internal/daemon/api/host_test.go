@@ -732,6 +732,37 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 	}
 }
 
+// The sweep can move at any moment, and a client is told one thing: a session reads as
+// unknown exactly when it shows a stuck writer.
+func TestAStuckWriterAndTheStateMoveTogether(t *testing.T) {
+	h := newHarness(t)
+	h.tune = func(s *Server) { s.hub.stuckProbes = 1 }
+	h.restart()
+	h.wrap("held")
+	c := h.client("owner")
+	flipping := make(chan struct{})
+	var flipper sync.WaitGroup
+	flipper.Go(func() {
+		for {
+			select {
+			case <-flipping:
+				return
+			default:
+				h.srv.hub.mark("held", false)
+				h.srv.hub.mark("held", true)
+			}
+		}
+	})
+	defer flipper.Wait()
+	defer close(flipping)
+	for range 300 {
+		got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session
+		if (got.StuckWriter != nil) != (got.State == StateUnknown) {
+			t.Fatalf("session = %+v", got)
+		}
+	}
+}
+
 func TestAWriterThatRecoversIsNoLongerStuck(t *testing.T) {
 	h := newHarness(t)
 	h.tune = tuneForStuck

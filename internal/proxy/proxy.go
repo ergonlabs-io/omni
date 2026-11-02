@@ -7,7 +7,7 @@
 // than it sounds.
 //
 // On top of that baseline, [RoutingMiddleware] implements model rewriting
-// and per-model backend selection (mode = "route"). Routing is opt-in, and
+// and per-model backend selection. Routing is opt-in, and
 // a request no route claims is forwarded exactly as byte-identically as it
 // would be with routing switched off. Capability adaptation is still a
 // later phase.

@@ -25,7 +25,7 @@ model = "claude-sonnet-5"
 ```
 
 ```sh
-omni --mode route --model-map 'claude-opus-*=claude-sonnet-5' claude
+omni --model-map 'claude-opus-*=claude-sonnet-5' claude
 ```
 
 ## Rules

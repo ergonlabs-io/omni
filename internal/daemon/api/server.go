@@ -446,7 +446,7 @@ func (s *Server) drive(l *live) {
 		s.settling[l.id] = true
 	}
 	if stop := s.stops[l.id]; stop != nil {
-		stop.asked = true
+		stop.asked++
 	}
 	if s.closed || s.running[l.id] {
 		return
@@ -476,17 +476,10 @@ func (s *Server) drive(l *live) {
 		}
 		s.mu.Lock()
 		delete(s.tasks, l.id)
-		delete(s.running, l.id)
-		delete(s.stops, l.id)
-		asked := stop.asked
-		w.driven.Store(false)
 		s.mu.Unlock()
+		again := s.finishRun(run, w, stop, err)
 		close(stop.done)
-		// Input that arrived as the run was deciding to stop found it still here,
-		// and so started nothing. Everything after this point starts its own. A run
-		// that failed goes again only if someone asked since, or it would never stop
-		// failing, and a resume that lands as it fails is someone asking.
-		if (err == nil || asked && s.runs.Err() == nil) && s.hasWork(run) {
+		if again {
 			s.drive(run)
 			return
 		}
@@ -498,6 +491,32 @@ func (s *Server) drive(l *live) {
 			s.sched.runEnded(l.id, err)
 		}
 	}()
+}
+
+// finishRun ends a run, and says whether the session has work for another. Input that
+// arrived as the run was deciding to stop found it still here, and so started nothing,
+// which is why the log is read while it still is: a message read here was sent to a
+// running session, and one that comes after this returns finds none, and waits. Anyone
+// who asks in between wrote what the last read missed, so it's read again. A run that
+// failed goes again only if someone asked since, or it would never stop failing, and a
+// resume that lands as it fails is someone asking.
+func (s *Server) finishRun(l *live, w *writer, stop *runStop, why error) bool {
+	for {
+		s.mu.Lock()
+		asked := stop.asked
+		s.mu.Unlock()
+		again := (why == nil || asked > 0 && s.runs.Err() == nil) && s.hasWork(l)
+		s.mu.Lock()
+		if !again && stop.asked != asked {
+			s.mu.Unlock()
+			continue
+		}
+		delete(s.running, l.id)
+		delete(s.stops, l.id)
+		w.driven.Store(false)
+		s.mu.Unlock()
+		return again
+	}
 }
 
 // settleSessions clears up the native sessions the last daemon left in the middle of

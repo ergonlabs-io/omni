@@ -235,13 +235,17 @@ func (c *conn) reply(id json.RawMessage, result any, err error) {
 	c.send(data)
 }
 
+// sendLimit is what a frame to a client can hold, which is maxFrame. A test lowers it,
+// as reading an entry of that size back takes a race build minutes on a busy machine.
+var sendLimit = maxFrame
+
 // encodeFrame is one frame for a client.
 func encodeFrame(v any) ([]byte, error) {
 	data, err := event.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxFrame {
+	if len(data) > sendLimit {
 		return nil, fmt.Errorf("%w: %d bytes", errFrameTooBig, len(data))
 	}
 	return data, nil

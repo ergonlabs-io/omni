@@ -14,11 +14,8 @@ import (
 // into a proxy.Router, reading each targeted backend's credential from the
 // environment or from ~/.omni/credentials.
 //
-// It returns (nil, nil) when there is nothing to route — either mode is not
-// "route", or the rule list is empty. Routing is deliberately gated on mode
-// rather than on the mere presence of rules: a [[route]] left in a config
-// file must not start rerouting traffic (and spending money elsewhere) just
-// because it is syntactically present.
+// It returns (nil, nil) when there is nothing to route — either mode is off,
+// or the rule list is empty.
 //
 // A missing credential is an error here, not a warning. config.Check only
 // warns, because a backend may be declared and unused; by this point a rule

@@ -41,19 +41,19 @@ func TestPassthroughRule(t *testing.T) {
 		},
 		{
 			name:      "omni flags before agent",
-			argv:      []string{"--mode", "route", "claude"},
+			argv:      []string{"--mode", "record", "claude"},
 			agent:     "claude",
 			agentArgs: nil,
 		},
 		{
 			name:      "omni flags before, agent flags after",
-			argv:      []string{"--mode", "route", "claude", "--resume", "x"},
+			argv:      []string{"--mode", "record", "claude", "--resume", "x"},
 			agent:     "claude",
 			agentArgs: []string{"--resume", "x"},
 		},
 		{
 			name:      "equals form",
-			argv:      []string{"--mode=route", "claude", "-p", "hi"},
+			argv:      []string{"--mode=record", "claude", "-p", "hi"},
 			agent:     "claude",
 			agentArgs: []string{"-p", "hi"},
 		},

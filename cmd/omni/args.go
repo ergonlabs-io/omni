@@ -23,8 +23,8 @@ import (
 // the agent's arguments.
 
 // flagSpec declares whether an omni global flag consumes a following value.
-// We need this to know where the agent name starts: in `omni --mode route
-// claude`, "route" is a flag value, not the agent.
+// We need this to know where the agent name starts: in `omni --mode record
+// claude`, "record" is a flag value, not the agent.
 var flagSpec = map[string]bool{ // name -> takes a value
 	"--mode":        true,
 	"--model-map":   true,
@@ -186,5 +186,5 @@ func unknownFlag(name string) error {
 	return fmt.Errorf("unknown flag %s\n\n"+
 		"  omni's own flags must come before the agent name.\n"+
 		"  everything after the agent name is passed to it verbatim:\n"+
-		"    omni --mode route claude --some-claude-flag", name)
+		"    omni --mode record claude --some-claude-flag", name)
 }

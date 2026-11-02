@@ -261,20 +261,41 @@ func TestDeletedSessionLeavesTheList(t *testing.T) {
 	refused(t, c, "session.get", SessionRef{SessionID: "ses_a"}, CodeNotFound)
 }
 
-func TestDamagedLogDoesNotHideTheOthers(t *testing.T) {
-	h, _ := counted(t)
-	newSession(t, h, "ses_a")
-	newSession(t, h, "ses_b")
-	appendOutside(t, h.store, "ses_b", event.Notice{Level: "info", Code: "c", Text: "t"})
-	dir := filepath.Join(h.home, "sessions", "ses_a", "log")
+func damage(t *testing.T, h *harness, id event.SessionID) {
+	t.Helper()
+	dir := filepath.Join(h.home, "sessions", string(id), "log")
 	for _, name := range []string{"000001.seg", "000002.seg"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("nonsense\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	c := h.client("a")
-	got := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{})
+}
+
+// A daemon starts by looking at every session in the background, so a log has to be
+// damaged before it starts for this to be one it has never read.
+func TestDamagedLogDoesNotHideTheOthers(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	newSession(t, h, "ses_a")
+	newSession(t, h, "ses_b")
+	appendOutside(t, h.store, "ses_b", event.Notice{Level: "info", Code: "c", Text: "t"})
+	damage(t, h, "ses_a")
+	h.start()
+	got := rpc[ListSessionsResult](t, h.client("a"), "session.list", ListSessionsParams{})
 	if len(got.Sessions) != 1 || got.Sessions[0].ID != "ses_b" {
+		t.Errorf("list = %+v", got)
+	}
+}
+
+func TestADamagedLogLeavesItsSessionAsLastKnown(t *testing.T) {
+	h, _ := counted(t)
+	newSession(t, h, "ses_a")
+	newSession(t, h, "ses_b")
+	c := h.client("a")
+	if got := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}); len(got.Sessions) != 2 {
+		t.Fatalf("list = %+v", got)
+	}
+	damage(t, h, "ses_a")
+	if got := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}); len(got.Sessions) != 2 {
 		t.Errorf("list = %+v", got)
 	}
 }

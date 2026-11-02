@@ -21,16 +21,21 @@ LDFLAGS := -s -w \
 
 .PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real
 
+# The default ten minutes per package isn't enough on a machine that's busy, and a
+# gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
+# Linux container sets GOFLAGS of its own.
+TEST_TIMEOUT ?= 45m
+
 all: check build
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/$(BIN) $(PKG)
 
 test:
-	go test ./...
+	go test -timeout=$(TEST_TIMEOUT) ./...
 
 test-race:
-	go test -race ./...
+	go test -race -timeout=$(TEST_TIMEOUT) ./...
 
 test-cover:
 	go test -coverprofile=coverage.out ./...
@@ -60,7 +65,7 @@ endif
 # one package because the config package reads OMNI_* as settings.
 test-sandbox:
 	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	OMNI_REQUIRE_SANDBOX=1 go test -v -count=1 ./internal/tools/sandbox >"$$log" 2>&1; code=$$?; \
+	OMNI_REQUIRE_SANDBOX=1 go test -v -count=1 -timeout=$(TEST_TIMEOUT) ./internal/tools/sandbox >"$$log" 2>&1; code=$$?; \
 	grep -vE '^ *(=== [A-Z]+|--- PASS: |PASS$$)' "$$log"; \
 	ran=$$(grep -cE '^ *--- (PASS|FAIL|SKIP): ' "$$log"); \
 	skipped=$$(grep -cE '^ *--- SKIP: ' "$$log"); \
@@ -99,7 +104,7 @@ test-linux-quick:
 LINUX_PKGS ?= ./...
 test-linux-pkgs:
 	@log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	go test -v -count=1 -p 4 $$(go list $(LINUX_PKGS) | grep -v '/internal/tools/sandbox$$') >"$$log" 2>&1; code=$$?; \
+	go test -v -count=1 -p 4 -timeout=$(TEST_TIMEOUT) $$(go list $(LINUX_PKGS) | grep -v '/internal/tools/sandbox$$') >"$$log" 2>&1; code=$$?; \
 	grep -vE '^ *(=== [A-Z]+|--- (PASS|SKIP): |PASS$$)' "$$log"; \
 	ran=$$(grep -cE '^ *--- (PASS|FAIL): ' "$$log"); \
 	unsandboxed=$$(grep -cE 'sandbox unavailable|no sandbox here' "$$log"); \

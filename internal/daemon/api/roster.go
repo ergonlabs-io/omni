@@ -261,7 +261,8 @@ func (r *roster) rowOf(e *rosterEntry) *rosterRow {
 	id := e.meta.ID
 	f := e.fold.view()
 	w := r.s.hub.opened(id)
-	alive := r.s.alive(e.meta, w)
+	stuck := r.s.hub.stuck(id)
+	alive := r.s.aliveGiven(e.meta, w, stuck)
 	running := alive && w == nil // nothing here to ask, so the log's word stands
 	if w != nil {
 		// A writer that has moved on will be heard from, and until then a turn that
@@ -273,7 +274,7 @@ func (r *roster) rowOf(e *rosterEntry) *rosterRow {
 		f.abandon()
 	}
 	row := &rosterRow{session: r.s.named(f.session(e.meta, alive)), approvals: []PendingApproval{}}
-	if r.s.hub.stuck(id) {
+	if stuck {
 		row.session.StuckWriter = &StuckWriter{PID: holderPID(e.meta)}
 	}
 	for _, req := range f.pending {

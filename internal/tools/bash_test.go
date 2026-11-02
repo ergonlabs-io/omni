@@ -245,7 +245,7 @@ func TestBashBackgroundKeepsDrainingOutput(t *testing.T) {
 	// Far more than a pipe holds, starting after the move: if nothing read
 	// the pipe once the call returned, this would never finish.
 	out, _ := runBash(t, b, env, bashInput{
-		Command:   waitForGo + `; head -c 1000000 /dev/zero | tr '\0' x; echo finished > done`,
+		Command:   waitForGo + `; head -c 262144 /dev/zero | tr '\0' x; echo finished > done`,
 		TimeoutMs: 50,
 	})
 	if out.TaskID == "" {
@@ -708,9 +708,8 @@ func TestCancelReachesAProcessThatCalledSetsid(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("Run did not return")
 	}
-	if alive(child) {
-		t.Fatalf("pid %d left the group and outlived the cancelled call", child)
-	}
+	// Only gone once whatever inherited it has reaped it, which Run can't wait for.
+	requireGone(t, child)
 }
 
 // A signal it ignores gets the same treatment as the group's.

@@ -1237,6 +1237,16 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A session that went idle starts a subscription with a replay, and a replay is
+	// paced by its reader and never cut off. An entry that comes through is one from
+	// the live tail, which is where a reader can fall behind.
+	first := say(t, c, s.ID, "first", "x")
+	stalled.SetReadDeadline(time.Now().Add(testTimeout))
+	var live []byte
+	if err := websocket.Message.Receive(stalled, &live); err != nil {
+		t.Fatal(err)
+	}
+
 	const total = 4000
 	done := make(chan struct{})
 	go func() {
@@ -1252,7 +1262,7 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 	say(t, c, s.ID, "last", "x")
 
 	// Now the client wakes up: its backlog, in order, then the gap.
-	var last uint64
+	last := first
 	for {
 		stalled.SetReadDeadline(time.Now().Add(testTimeout))
 		var data []byte
@@ -1285,7 +1295,7 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 		}
 		last = p.Entry.Seq
 	}
-	if last == 0 || last >= total {
+	if last == first || last >= total {
 		t.Fatalf("last = %d: the test didn't fall behind", last)
 	}
 
@@ -1297,7 +1307,7 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 	again := h.client("resumed")
 	from := last + 1
 	head := rpc[SubscribeResult](t, again, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &from})
-	if head.HeadSeq != total+1 {
+	if head.HeadSeq != total+2 {
 		t.Fatalf("head = %d", head.HeadSeq)
 	}
 	for want := from; want <= head.HeadSeq; want++ {

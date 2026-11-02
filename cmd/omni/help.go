@@ -26,7 +26,6 @@ USAGE
 EXAMPLES
     omni claude                                  run Claude Code through omni
     omni --record claude                         ...and record the session
-    omni --mode route claude                     apply configured model routing
     omni --model-map claude-opus-5=claude-sonnet-5 claude
     omni codex --search                          flags after the agent go to it
     omni config show --agent claude              effective config + provenance

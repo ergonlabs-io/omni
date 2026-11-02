@@ -120,8 +120,7 @@ Today only the raw tier exists, with one stage wired into it: the recorder.
 
 :::note[Phase 0]
 Capability adaptation is designed and has its seam in the code, but is not
-implemented. `--mode route` currently records exactly as `record` does. See
-[Model routing](../model-routing/).
+implemented. See [Model routing](../model-routing/).
 :::
 
 ## When something fails

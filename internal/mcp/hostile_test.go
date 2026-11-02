@@ -278,6 +278,21 @@ func TestTheFilterLooksAtWholeMessages(t *testing.T) {
 	}
 }
 
+// exposed gives up each connection as it's made, for a test to end from underneath
+// whoever is using it.
+type exposed struct {
+	sdk.Transport
+	conns chan sdk.Connection
+}
+
+func (e exposed) Connect(ctx context.Context) (sdk.Connection, error) {
+	c, err := e.Transport.Connect(ctx)
+	if err == nil {
+		e.conns <- c
+	}
+	return c, err
+}
+
 // slowClose is a transport that takes its time closing, which holds open the moment
 // between a call failing and the connection being over.
 type slowClose struct {
@@ -306,20 +321,19 @@ func (c slowConn) Close() error {
 // starting again takes.
 func TestAConnectionThatDiedIsKnownToHaveByTheNextUse(t *testing.T) {
 	server := sdk.NewServer(&sdk.Implementation{Name: "dying", Version: "1"}, nil)
-	serverSide := make(chan *sdk.ServerSession, 1)
+	serverSide := make(chan sdk.Connection, 1)
 	server.AddTool(&sdk.Tool{Name: "die", InputSchema: map[string]any{"type": "object"}},
 		func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			go (<-serverSide).Close() // closing waits for this handler
+			// The wire itself, as a session closing only waits for this handler.
+			if err := (<-serverSide).Close(); err != nil {
+				return nil, err
+			}
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})
 	s := Server{Name: "s", Command: "unused", dial: func() sdk.Transport {
 		client, far := sdk.NewInMemoryTransports()
-		go func() {
-			if session, err := server.Connect(context.Background(), far, nil); err == nil {
-				serverSide <- session
-			}
-		}()
+		go func() { _, _ = server.Connect(context.Background(), exposed{far, serverSide}, nil) }()
 		return slowClose{client, 300 * time.Millisecond}
 	}}
 	b := newBench(t, s)

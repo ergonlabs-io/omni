@@ -338,12 +338,12 @@ func (c *call) modelList(Empty) (ModelListResult, error) {
 // look returns what a session adds up to now, from its writer if it has one here
 // or down a socket, and otherwise from its summary, which doesn't disturb a session
 // that nothing is writing.
-func (c *call) look(sum *summary) (*fold, bool) {
+func (c *call) look(sum *summary, stuck bool) (*fold, bool) {
 	if l := c.line(sum.meta); l != nil {
 		defer c.s.hub.done(l)
-		return l.w.view(), c.s.alive(sum.meta, l.w)
+		return l.w.view(), c.s.aliveGiven(sum.meta, l.w, stuck)
 	}
-	alive := c.s.alive(sum.meta, nil)
+	alive := c.s.aliveGiven(sum.meta, nil, stuck)
 	if alive || !sum.fold.running {
 		return sum.fold, alive
 	}
@@ -357,7 +357,14 @@ func (c *call) look(sum *summary) (*fold, bool) {
 // session, which this daemon only ever has open for a moment: what counts is whether
 // its launch process exists, and looking at the session can't change that.
 func (s *Server) alive(meta event.SessionMeta, w sessionWriter) bool {
-	if s.hub.stuck(meta.ID) {
+	return s.aliveGiven(meta, w, s.hub.stuck(meta.ID))
+}
+
+// aliveGiven is alive for a caller that shows stuck as well. A session's state and its
+// StuckWriter have to come from the one reading, as the sweep can move between two, and
+// a client would see a stuck writer on a session that reads as fine.
+func (s *Server) aliveGiven(meta event.SessionMeta, w sessionWriter, stuck bool) bool {
+	if stuck {
 		return false
 	}
 	if meta.Kind == nativeKind {
@@ -395,9 +402,10 @@ func (c *call) history(meta event.SessionMeta) ([]event.Entry, error) {
 }
 
 func (c *call) sessionOf(sum *summary) Session {
-	f, live := c.look(sum)
+	stuck := c.s.hub.stuck(sum.meta.ID)
+	f, live := c.look(sum, stuck)
 	s := c.s.named(f.session(sum.meta, live))
-	if c.s.hub.stuck(sum.meta.ID) {
+	if stuck {
 		s.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
 	}
 	return s
@@ -1258,7 +1266,7 @@ func (c *call) eachSession(id event.SessionID, fn func(event.SessionMeta, *fold)
 		if err != nil {
 			return err
 		}
-		f, _ := c.look(sum)
+		f, _ := c.look(sum, c.s.hub.stuck(sum.meta.ID))
 		fn(sum.meta, f)
 		return nil
 	}
@@ -1271,7 +1279,7 @@ func (c *call) eachSession(id event.SessionID, fn func(event.SessionMeta, *fold)
 		return c.openRank(a.meta.ID) - c.openRank(b.meta.ID)
 	})
 	for _, sum := range sums {
-		f, _ := c.look(sum)
+		f, _ := c.look(sum, c.s.hub.stuck(sum.meta.ID))
 		if fn(sum.meta, f) {
 			return nil
 		}

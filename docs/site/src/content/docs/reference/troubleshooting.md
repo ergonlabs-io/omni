@@ -66,7 +66,7 @@ omni: unknown flag --resume
 
   omni's own flags must come before the agent name.
   everything after the agent name is passed to it verbatim:
-    omni --mode route claude --some-claude-flag
+    omni --mode record claude --some-claude-flag
 ```
 
 Exit `64`. An agent flag was placed before the agent name. Move it after:

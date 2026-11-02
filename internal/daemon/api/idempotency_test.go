@@ -272,11 +272,14 @@ func TestAnInputThatGrowsPastAFrameIsRefused(t *testing.T) {
 // An entry that can't fit in a frame, as one written by an older build or by the
 // loop can be, doesn't stop a client getting past it.
 func TestAnEntryTooBigForAFrameGoesOutAsANotice(t *testing.T) {
+	// Before the harness, so this puts it back once the server has gone.
+	t.Cleanup(func() { sendLimit = maxFrame })
+	sendLimit = 1 << 20
 	h := newHarness(t)
 	c := h.client("cli")
 	s := h.session(c, "s")
 	h.seed(s.ID,
-		event.UserMessage{Content: textParts(strings.Repeat(`"`, maxFrame/2+1<<20)), Source: event.SourceHuman},
+		event.UserMessage{Content: textParts(strings.Repeat(`"`, sendLimit/2+1<<16)), Source: event.SourceHuman},
 		event.Notice{Level: "info", Code: "x", Text: "after"},
 	)
 	got := history(t, h, s.ID)
