@@ -391,7 +391,7 @@ var olderFeatures = []feature{
 		if _, err := r.use(`{"server":"s","resource":"test://static/resource/1","subscribe":true}`); err != nil {
 			return err
 		}
-		deadline := time.Now().Add(12 * time.Second) // it sends these every 5 seconds
+		deadline := time.Now().Add(35 * time.Second) // at least three of these, one every 5 or 10 seconds
 		for time.Now().Before(deadline) {
 			if summary, _ := r.servers.Summary(); strings.Contains(summary, "subscribed resources have changed") {
 				return nil
@@ -404,7 +404,7 @@ var olderFeatures = []feature{
 	{name: "prompts: get", tool: "get-tiny-image", check: uses(`{"server":"s","prompt":"simple-prompt"}`, "simple prompt")},
 	{name: "completion: prompt", tool: "getTinyImage", check: uses(`{"server":"s","prompt":"complex_prompt","complete":"style","value":"c"}`, "casual")},
 	{name: "logging", tool: "getTinyImage", not: "2025.1.14: it logs once, while connecting, when no call is there to hear it", check: func(r *realSession) error {
-		deadline := time.Now().Add(25 * time.Second) // it logs now and then, by itself
+		deadline := time.Now().Add(65 * time.Second) // at least three, one every 15 or 20 seconds, at a random level
 		for time.Now().Before(deadline) {
 			if _, err := r.tool("echo", `{"message":"x"}`); err != nil {
 				return err
