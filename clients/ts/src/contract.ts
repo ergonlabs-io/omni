@@ -88,6 +88,13 @@ export async function runContract(transport: Transport, path: string): Promise<v
     const rows = (s: LogState | undefined) => s?.rows.map((r) => r.item.id) ?? []
     if (!rows(state).every((id) => rows(replayed).includes(id))) fail('a replay from 0 lost entries')
 
+    // A read gives the same entries the replay did, from any point.
+    const read = await client.call('session.read', { sessionId: session.id, from: 1 })
+    const readIds = (read.entries ?? []).map((e) => (e.item as { id: string }).id)
+    if (readIds.length === 0 || !readIds.every((id) => rows(replayed).includes(id))) fail('session.read left out entries')
+    const last = read.entries?.at(-1)
+    if (!last || read.next !== last.seq + 1) fail('session.read said the wrong next')
+
     const refused = await client.call('session.get', { sessionId: 'ses_none' }).catch((e: unknown) => e)
     if (!(refused instanceof RpcError) || refused.code !== 'not_found') fail(`unknown session: ${String(refused)}`)
   } finally {

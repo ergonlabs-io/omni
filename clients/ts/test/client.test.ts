@@ -142,6 +142,82 @@ describe('follow', () => {
   })
 })
 
+describe('follow earlier', () => {
+  const open = async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ids: string[] = []
+    let start = -1
+    const opening = follow(c, 's', {
+      from: 5,
+      onChange: (s) => {
+        ids = s.rows.map((r) => r.item.id)
+        start = s.windowStart
+      },
+    })
+    t.answer(snapshot('a', 6))
+    const feed = await opening
+    t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(5) } })
+    t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(6) } })
+    return { t, feed, ids: () => ids, start: () => start }
+  }
+
+  it('reads what is in front of the window and puts it there, then says there is no more', async () => {
+    const { t, feed, ids, start } = await open()
+    expect(start()).toBe(5)
+    const loading = feed.earlier()
+    await tick()
+    expect(t.sent.at(-1)).toMatchObject({ method: 'session.read', params: { sessionId: 's', from: 1, limit: 4 } })
+    t.answer({ entries: [1, 2, 3, 4].map(entry), next: 5 })
+    await loading
+    expect(ids()).toEqual(['i1', 'i2', 'i3', 'i4', 'i5', 'i6'])
+    expect(start()).toBe(0)
+    const sentSoFar = t.sent.length
+    await feed.earlier()
+    expect(t.sent).toHaveLength(sentSoFar)
+  })
+
+  it('asks again for what a short answer left out, and reads one stretch at a time', async () => {
+    const { t, feed, ids } = await open()
+    const first = feed.earlier(3)
+    const second = feed.earlier(3)
+    expect(second).toBe(first)
+    await tick()
+    expect(t.sent.at(-1)?.params).toMatchObject({ from: 2, limit: 3 })
+    t.answer({ entries: [2].map(entry), next: 3 })
+    await tick()
+    expect(t.sent.at(-1)?.params).toMatchObject({ from: 3, limit: 2 })
+    t.answer({ entries: [3, 4].map(entry), next: 5 })
+    await first
+    expect(ids()).toEqual(['i2', 'i3', 'i4', 'i5', 'i6'])
+  })
+
+  it('leaves the store alone when the read fails, so it can be asked again', async () => {
+    const { t, feed, ids, start } = await open()
+    const loading = feed.earlier()
+    await tick()
+    t.push({ id: t.sent.at(-1)?.id, error: { code: -32000, message: 'gone', data: { code: 'not_found' } } })
+    await expect(loading).rejects.toThrow()
+    expect(ids()).toEqual(['i5', 'i6'])
+    expect(start()).toBe(5)
+    const again = feed.earlier()
+    await tick()
+    t.answer({ entries: [1, 2, 3, 4].map(entry), next: 5 })
+    await again
+    expect(start()).toBe(0)
+  })
+
+  it('keeps live entries that came in while it was reading', async () => {
+    const { t, feed, ids } = await open()
+    const loading = feed.earlier()
+    await tick()
+    t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(7) } })
+    t.answer({ entries: [1, 2, 3, 4].map(entry), next: 5 })
+    await loading
+    expect(ids()).toEqual(['i1', 'i2', 'i3', 'i4', 'i5', 'i6', 'i7'])
+  })
+})
+
 describe('followRoster', () => {
   const row = (id: string, lastSeq: number) => ({ id, lastSeq })
   const request = { approvalId: 'a', title: 't', options: [], subject: { type: 'tool' } }

@@ -160,6 +160,7 @@ var methodTable = func() map[string]method {
 		def("session.resume", grantManage, (*call).sessionResume),
 		def("session.fork", grantManage, (*call).sessionFork),
 		def("session.subscribe", grantObserve, (*call).sessionSubscribe),
+		def("session.read", grantObserve, (*call).sessionRead),
 		def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe),
 		def("session.submit", grantPrompt, (*call).sessionSubmit),
 		def("session.interrupt", grantPrompt, (*call).sessionInterrupt),
@@ -758,6 +759,63 @@ func (c *call) sessionSubscribe(p SubscribeParams) (SubscribeResult, error) {
 	sub.start(root)
 	c.after = append(c.after, sub.arm)
 	return SubscribeResult{SubscriptionID: sub.id, SessionState: states[0], Tree: states[1:]}, nil
+}
+
+const (
+	readDefault = 500     // entries, if the client doesn't say
+	readMax     = 2000    // entries in one answer
+	readBudget  = 4 << 20 // bytes of entries in one answer, so one frame stays well inside maxFrame
+)
+
+var errReadFull = errors.New("api: read full")
+
+// sessionRead returns a stretch of the log from its files, so a client can read
+// back past where its subscription began without following the session from there.
+// It never takes a session's lease, as a snapshot of a wrapped session doesn't.
+func (c *call) sessionRead(p ReadParams) (ReadResult, error) {
+	if _, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID); err != nil {
+		return ReadResult{}, err
+	}
+	limit := p.Limit
+	switch {
+	case limit < 0:
+		return ReadResult{}, fail(rpcInvalidParams, CodeInvalidParams, "limit %d is negative", limit)
+	case limit == 0:
+		limit = readDefault
+	}
+	limit = min(limit, readMax)
+	out := ReadResult{Entries: []event.Entry{}, Next: p.From}
+	size := 0
+	err := c.s.cfg.Sessions.Walk(c.ctx, p.SessionID, p.From, func(l sessionlog.Line) error {
+		if len(out.Entries) == limit {
+			return errReadFull
+		}
+		e, err := l.Entry()
+		if err != nil {
+			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
+		}
+		data, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		if len(data) > readBudget {
+			// As a subscription does, so a reader meets the same notice.
+			text := fmt.Sprintf("entry %d is too big to send", e.Seq)
+			e.Item = event.Item{ID: e.Item.ID, Body: event.Notice{Level: "warn", Code: NoticeEntryTooBig, Text: text}}
+			data = nil
+		}
+		if size > 0 && size+len(data) > readBudget {
+			return errReadFull
+		}
+		size += len(data)
+		out.Entries = append(out.Entries, e)
+		out.Next = e.Seq + 1
+		return nil
+	})
+	if err != nil && !errors.Is(err, errReadFull) {
+		return ReadResult{}, err
+	}
+	return out, nil
 }
 
 func (c *call) sessionUnsubscribe(p UnsubscribeParams) (Empty, error) {

@@ -107,6 +107,8 @@ ProjectResult?: ProjectResult
 ProviderStatus?: ProviderStatus
 ReadOutputParams?: ReadOutputParams
 ReadOutputResult?: ReadOutputResult
+ReadParams?: ReadParams
+ReadResult?: ReadResult
 Reasoning?: Reasoning
 RebuildEstimate?: RebuildEstimate
 RenameSessionParams?: RenameSessionParams
@@ -898,6 +900,15 @@ export interface ReadOutputResult {
 data: string
 nextOffset: number
 }
+export interface ReadParams {
+from: number
+limit?: (number | null)
+sessionId: string
+}
+export interface ReadResult {
+entries: (Entry[] | null)
+next: number
+}
 export interface Reasoning {
 summary: string
 }
@@ -1200,6 +1211,7 @@ export interface Methods {
   'session.interrupt': { params: InterruptParams; result: Empty }
   'session.killWriter': { params: KillWriterParams; result: KillWriterResult }
   'session.list': { params: ListSessionsParams; result: ListSessionsResult }
+  'session.read': { params: ReadParams; result: ReadResult }
   'session.rename': { params: RenameSessionParams; result: SessionResult }
   'session.resolve': { params: ResolveAddressParams; result: SessionResult }
   'session.resume': { params: ResumeParams; result: SessionResult }

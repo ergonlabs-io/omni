@@ -3937,6 +3937,58 @@
       ],
       "type": "object"
     },
+    "ReadParams": {
+      "properties": {
+        "from": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "from"
+      ],
+      "type": "object"
+    },
+    "ReadResult": {
+      "properties": {
+        "entries": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Entry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entries",
+        "next"
+      ],
+      "type": "object"
+    },
     "Reasoning": {
       "properties": {
         "summary": {
@@ -6609,6 +6661,15 @@
       },
       "result": {
         "$ref": "#/$defs/ListSessionsResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "session.read": {
+      "params": {
+        "$ref": "#/$defs/ReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReadResult"
       },
       "x-grant": "session.observe"
     },

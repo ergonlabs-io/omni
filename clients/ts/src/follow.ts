@@ -1,7 +1,7 @@
 import type { ClosedError, OmniClient } from './client.js'
 import type { SubscribeResult } from './generated.js'
 import type { Delta, Entry } from './items.js'
-import { applyDelta, applyEntry, initial, type LogState } from './log/reducer.js'
+import { applyDelta, applyEntry, initial, prepend, type LogState } from './log/reducer.js'
 
 export type FollowOptions = {
   from?: number // omit for the snapshot and tail only
@@ -11,9 +11,18 @@ export type FollowOptions = {
   onClose?: (error: ClosedError) => void
 }
 
+const EARLIER = 500 // entries one call to earlier() reads
+
+export type Following = {
+  stop: () => void
+  // earlier loads the next stretch of history in front of what is loaded, and says
+  // when it has. A failure leaves the store as it was, so the call can be made again.
+  earlier: (count?: number) => Promise<void>
+}
+
 // follow keeps a LogState current for one session. It resubscribes itself after a
 // gap. A closed connection ends it: call it again on a new client, with state.
-export async function follow(client: OmniClient, sessionId: string, opts: FollowOptions): Promise<{ stop: () => void }> {
+export async function follow(client: OmniClient, sessionId: string, opts: FollowOptions): Promise<Following> {
   let state = opts.state
   let snapshot: SubscribeResult
   let stopped = false
@@ -54,11 +63,35 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
     if (!stopped) opts.onClose?.(error)
   })
   await open(opts.state ? opts.state.cursor + 1 : opts.from)
+  let reading: Promise<void> | undefined
+  const earlier = (count = EARLIER): Promise<void> =>
+    (reading ??= (async () => {
+      const at = state?.windowStart ?? 0
+      if (!state || at <= 0) return
+      // Entries start at seq 1, and a read may come back short, so ask until the gap is filled.
+      const from = Math.max(1, at - count)
+      const entries: Entry[] = []
+      for (let next = from; next < at; ) {
+        const page = await client.call('session.read', { sessionId, from: next, limit: at - next })
+        const got = (page.entries ?? []) as Entry[]
+        if (got.length === 0 || page.next <= next) throw new Error(`The log has nothing at entry ${next}.`)
+        entries.push(...got)
+        next = page.next
+      }
+      // Live entries have come in the meantime and moved the cursor, never the window.
+      if (!stopped && state && state.windowStart === at) {
+        state = prepend(state, from, entries)
+        flush()
+      }
+    })().finally(() => {
+      reading = undefined
+    }))
   return {
     stop: () => {
       stopped = true
       unlisten()
       void unsubscribe?.().catch(() => {}) // the connection may already be gone
     },
+    earlier,
   }
 }

@@ -605,6 +605,19 @@ type (
 		SessionState
 		Tree []SessionState `json:"tree,omitempty"`
 	}
+	// ReadParams asks for a stretch of a session's log. Limit is how many entries at
+	// most, and the daemon may return fewer, so a client carries on from Next.
+	ReadParams struct {
+		SessionID event.SessionID `json:"sessionId"`
+		From      uint64          `json:"from"`
+		Limit     int             `json:"limit,omitempty"`
+	}
+	// ReadResult is entries From on, oldest first. Next is the seq to ask for after
+	// them. Nothing in it is a snapshot, so it says nothing of the session's state.
+	ReadResult struct {
+		Entries []event.Entry `json:"entries"`
+		Next    uint64        `json:"next"`
+	}
 	// UnsubscribeParams ends a subscription.
 	UnsubscribeParams struct {
 		SubscriptionID string `json:"subscriptionId"`

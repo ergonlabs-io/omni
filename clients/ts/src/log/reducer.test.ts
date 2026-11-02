@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Item } from '../items.js'
-import { applyDelta, applyEntry, changes, display, initial, liveTool, replay, unfinished } from './reducer.js'
+import { applyDelta, applyEntry, changes, display, initial, liveTool, prepend, replay, unfinished } from './reducer.js'
 
 let at = 0
 const entry = (seq: number, item: Item, turnId?: string): Entry => ({
@@ -250,5 +250,84 @@ describe('what a person reads', () => {
 describe('initial', () => {
   it('treats a session queued for capacity as inside a turn', () => {
     expect(initial({ ...idle, state: 'waiting_for_capacity' }).turnOpen).toBe(true)
+  })
+})
+
+describe('prepend', () => {
+  const decide = (id: string, approvalId: string, by: string): Item => ({
+    id,
+    kind: 'approval_decision',
+    approvalId,
+    decision: 'approved',
+    decidedBy: by,
+  }) as unknown as Item
+  const log: Entry[] = [
+    entry(1, notice('t1', 'turn_started')),
+    entry(2, tool('a', 'pending')),
+    entry(3, tool('b', 'pending')),
+    entry(4, decide('d1', 'ap1', 'first')),
+    entry(5, notice('t1e', 'turn_completed')),
+    entry(6, notice('t2', 'turn_started')),
+    entry(7, tool('a', 'in_progress')),
+    entry(8, text('m', 'hello')),
+    entry(9, decide('d2', 'ap1', 'second')),
+    entry(10, tool('a', 'completed')),
+    entry(11, notice('t2e', 'turn_completed')),
+  ]
+  const shape = (s: ReturnType<typeof initial>) => ({
+    ids: s.rows.map((r) => r.item.id),
+    items: s.rows.map((r) => r.item),
+    seqs: s.rows.map((r) => [r.seq, r.firstSeen, r.emittedAtMs]),
+    turns: s.rows.map((r) => r.turn - s.turnBase),
+    index: [...s.index],
+    earlier: s.rows.map((r) => r.startedEarlier),
+    decided: [...s.decisions].map(([k, d]) => [k, (d as unknown as { decidedBy: string }).decidedBy]),
+    windowStart: s.windowStart,
+    cursor: s.cursor,
+  })
+  const from = (start: number) => replay(initial(idle, start), log.filter((e) => e.seq >= start))
+
+  it('gives what reading from the start would, wherever the window began', () => {
+    const whole = shape(from(0))
+    for (const start of [2, 4, 5, 6, 7, 10]) {
+      expect(shape(prepend(from(start), 0, log.filter((e) => e.seq < start))), `window at ${start}`).toEqual(whole)
+    }
+  })
+
+  it('gives the same in several steps, oldest last', () => {
+    const whole = shape(from(0))
+    let s = from(9)
+    s = prepend(s, 6, log.filter((e) => e.seq >= 6 && e.seq < 9))
+    s = prepend(s, 3, log.filter((e) => e.seq >= 3 && e.seq < 6))
+    s = prepend(s, 1, log.filter((e) => e.seq < 3))
+    expect(shape(s)).toEqual(whole)
+  })
+
+  it('moves an item that began earlier up to where it began', () => {
+    const s = prepend(from(7), 2, log.filter((e) => e.seq >= 2 && e.seq < 7))
+    expect(s.rows.map((r) => r.item.id).slice(0, 3)).toEqual(['a', 'b', 'd1'])
+    expect((s.rows[0]?.item as { status: string }).status).toBe('completed')
+    expect(s.rows[0]?.firstSeen).toBe(2)
+    expect(s.rows[0]?.startedEarlier).toBe(false)
+  })
+
+  it('keeps the rows it was given, so nothing loaded redraws', () => {
+    const base = from(6)
+    const next = prepend(base, 1, log.filter((e) => e.seq < 6))
+    const kept = base.rows.filter((r) => r.item.id !== 'a')
+    for (const r of kept) expect(next.rows).toContain(r)
+  })
+
+  it('leaves a store that has everything alone, and says so at the start', () => {
+    const base = from(0)
+    expect(prepend(base, 0, [])).toBe(base)
+    expect(from(1).windowStart).toBe(1)
+    expect(prepend(from(5), 1, log.filter((e) => e.seq < 5)).windowStart).toBe(0)
+  })
+
+  it('goes on taking live entries afterwards', () => {
+    const s = applyEntry(prepend(from(6), 1, log.filter((e) => e.seq < 6)), entry(12, text('n', 'more')))
+    expect(s.rows.at(-1)?.item.id).toBe('n')
+    expect(s.index.get('n')).toBe(s.rows.length - 1)
   })
 })

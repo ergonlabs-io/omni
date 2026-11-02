@@ -26,6 +26,7 @@ export type LogState = {
   deadDeltas: Set<string> // items whose streaming has ended
   turnOpen: boolean
   turn: number
+  turnBase: number // turn at windowStart, which loading earlier entries lowers
   decisions: Map<string, ApprovalDecision> // first decision per approval, as the daemon rules
 }
 
@@ -43,6 +44,7 @@ export function initial(session: Pick<Session, 'state'>, windowStart = 0): LogSt
     deadDeltas: new Set(),
     turnOpen: ['running', 'waiting_for_capacity', 'requires_action'].includes(session.state),
     turn: 0,
+    turnBase: 0,
     decisions: new Map(),
   }
 }
@@ -100,6 +102,45 @@ export function applyEntry(s: LogState, e: Entry): LogState {
     next.deadDeltas = new Set([...next.deadDeltas, item.id])
   }
   return next
+}
+
+// prepend puts the entries from..windowStart-1 in front of what is loaded, as if the
+// store had begun at from. What is loaded keeps its rows, so a view holding them keeps
+// its place. An item that began in the new range moves up to where it began, since
+// that is where it sits, and turns are numbered back from the first loaded one.
+export function prepend(s: LogState, from: number, entries: Entry[]): LogState {
+  if (from >= s.windowStart) return s
+  const batch = entries.filter((e) => e.seq >= from && e.seq < s.windowStart)
+  const turns = batch.filter((e) => isKind(e.item, 'notice') && e.item.code === 'turn_started').length
+  const turnBase = s.turnBase - turns
+  const rows: Row[] = []
+  const at = new Map<string, number>()
+  const moved = new Map<string, Row>()
+  const decisions = new Map<string, ApprovalDecision>()
+  let turn = turnBase
+  for (const e of batch) {
+    const { item } = e
+    if (isKind(item, 'notice') && item.code === 'turn_started') turn++
+    if (isKind(item, 'approval_decision') && !decisions.has(item.approvalId)) decisions.set(item.approvalId, item)
+    const began = from > 1 && isKind(item, 'tool_call') && item.status !== 'pending'
+    const here = at.get(item.id)
+    if (here !== undefined) {
+      if (moved.has(item.id)) continue
+      rows[here] = { ...(rows[here] as Row), item, seq: e.seq }
+      continue
+    }
+    const later = s.rows[s.index.get(item.id) ?? -1]
+    at.set(item.id, rows.length)
+    // The loaded row has the item's latest state, and this entry is where it began.
+    rows.push(later ? { ...later, firstSeen: e.seq, emittedAtMs: e.emittedAtMs, turn, startedEarlier: began } : { item, seq: e.seq, firstSeen: e.seq, emittedAtMs: e.emittedAtMs, turn, startedEarlier: began })
+    if (later) moved.set(item.id, later)
+  }
+  const kept = moved.size ? s.rows.filter((r) => !moved.has(r.item.id)) : s.rows
+  const all = [...rows, ...kept]
+  const index = new Map<string, number>()
+  all.forEach((r, i) => index.set(r.item.id, i))
+  for (const [id, d] of s.decisions) if (!decisions.has(id)) decisions.set(id, d)
+  return { ...s, windowStart: from > 1 ? from : 0, turnBase, rows: all, index, decisions }
 }
 
 // applyDelta shows text that has no entry yet. The entry for a streaming message
