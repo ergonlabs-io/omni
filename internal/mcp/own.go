@@ -36,6 +36,12 @@ type Own struct {
 	// nobody. It comes down no wire and through nothing a model can write: the call
 	// that follows carries the same call ID as its progress token.
 	Approved func(call event.ToolCallID, tool string, args json.RawMessage, by string)
+	// Quotes reports whether anything it has answered with held words that aren't omni's
+	// own, such as a prompt a session wrote. Its definitions and everything else it says
+	// are omni's fixed text and values it checked, which are no outside content, so
+	// until this says yes they don't taint the session. It is asked after each answer,
+	// and comes down no wire. Nil means everything taints.
+	Quotes func() bool
 }
 
 // OwnServer is a server of the daemon's own, as a session has it.

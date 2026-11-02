@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -25,6 +26,10 @@ import (
 type scheduleTools struct {
 	e  *scheduler
 	id event.SessionID
+
+	// quoted says a session's words went out through these tools, which taints this
+	// session like any other outside content. It stays said: a run taints once.
+	quoted atomic.Bool
 
 	mu      sync.Mutex
 	allowed map[event.ToolCallID]allowedCall
@@ -44,6 +49,7 @@ func newScheduleTools(e *scheduler, id event.SessionID) mcp.Server {
 		Open:     func() sdk.Transport { return bridge.OpenSchedules(t) },
 		Vet:      t.vet,
 		Approved: t.approved,
+		Quotes:   t.quoted.Load,
 	})
 }
 
@@ -211,6 +217,10 @@ func (t *scheduleTools) List(context.Context) (string, error) {
 	for _, sch := range t.e.list() {
 		if t.mine(sch) {
 			out = append(out, t.e.view(sch))
+			// What a session wrote, or what a failed turn left behind, isn't omni's text.
+			if sch.Author.Kind == schedule.AuthorAgent || sch.LastError != "" {
+				t.quoted.Store(true)
+			}
 		}
 	}
 	return toolAnswer(struct {

@@ -32,8 +32,8 @@
 //   - Names are the one thing of a server's in the session's own context, so they
 //     are held to a short run of letters, digits and a little punctuation, and
 //     introduced as names. Descriptions and results reach the model only as tool
-//     results, which it is told are data, and taint the session. A server's
-//     instructions field isn't read.
+//     results, which it is told are data, and taint the session, but for the fixed
+//     text of the daemon's own servers. A server's instructions field isn't read.
 //   - What a server asks of a client goes to a person, during a call, and is said to
 //     come from that server. Sampling is approved request by request, with nothing
 //     of the session in it and nothing of it left in the session. Forms that want a
@@ -453,7 +453,11 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 // model. Whatever it sends is outside content, in words or in a picture, and whatever
 // the rules think of the server, so this comes before the result, and a call that was
 // refused before anything was sent doesn't get here. Once a run is enough to say so.
+// An own server is the exception, and only for words of omni's: see Own.Quotes.
 func (m *Servers) heard(s *server, env tools.Env) error {
+	if s.own != nil && s.own.Quotes != nil && !s.own.Quotes() {
+		return nil
+	}
 	m.mu.Lock()
 	first := !m.marked[s.Name]
 	if first {
