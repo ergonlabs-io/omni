@@ -185,7 +185,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	// A run is a parent's to start for its child. A session nothing is running stays
 	// that way for anyone else, as starting one has rules of its own: the message
 	// waits on its log for the next time it runs.
-	if authority == inbox.AuthoritySession && !s.isRunning(target) {
+	if authority == inbox.AuthoritySession && !s.runningNow(target) {
 		posted.Waiting = true
 		return posted, nil
 	}

@@ -360,6 +360,57 @@ func TestAStrangersMessageStartsNoRun(t *testing.T) {
 	}
 }
 
+// A session being settled has no run of its own yet, so a stranger's message to it
+// waits as it would for any session nothing is running, and the settle doesn't start
+// one when it is done.
+func TestAStrangersMessageWhileSettlingStartsNoRun(t *testing.T) {
+	names := someNames{addresses: map[string]event.SessionID{}, gone: "laptop/shop/old"}
+	n := newHeldNative()
+	h := newNamedHarness(t, n, names)
+	c := h.client("a")
+	target := h.session(c, "target")
+	sender := h.session(c, "sender")
+	names.addresses["laptop/shop/target"] = target.ID
+	// A turn the last daemon left open, which is what gives the settle something to do.
+	h.seed(target.ID, event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "turn started"})
+	say(t, c, target.ID, "m1", "go")
+	started(t, &n.fakeNative)
+	if err := h.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f := &n.fakeNative
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.settling = release
+	f.mu.Unlock()
+
+	h.start()
+	waitFor(t, func() bool { return f.settleCount() == 1 })
+	ctx := context.Background()
+	posted, err := (&nest{s: h.srv, id: sender.ID}).Post(ctx, "laptop/shop/target", chat("m2", "are you there"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !posted.Waiting {
+		t.Fatalf("%+v", posted)
+	}
+	close(release)
+	waitFor(t, func() bool { return !h.srv.isRunning(target.ID) })
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-f.started:
+		t.Fatal("the message started a run")
+	default:
+	}
+	entries, err := h.srv.cfg.Sessions.Peek(ctx, target.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inbox.Pending(entries); len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestAWrappedSessionTakesNoMessageYet(t *testing.T) {
 	_, _, child, _, names := neighbours(t)
 	s := child.Mail.(*nest).s
