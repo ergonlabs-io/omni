@@ -827,6 +827,19 @@
     },
     "ChildSession": {
       "properties": {
+        "artifacts": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
           "type": "string"
         },
@@ -3324,6 +3337,16 @@
         },
         "toolCallId": {
           "type": "string"
+        },
+        "wake": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3381,6 +3404,16 @@
         "body": {},
         "from": {
           "type": "string"
+        },
+        "quiet": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "senderTainted": {
           "anyOf": [

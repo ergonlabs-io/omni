@@ -34,11 +34,12 @@ type TreeLimits struct {
 	MaxDepth  int           // how many levels can be below the top session
 	MaxTokens int64         // what the tree can spend, as loop.Spend counts it
 	MaxWall   time.Duration // how long nested work can go on without a break
+	MaxTasks  int           // how many sessions can run at once below the top
 }
 
 // DefaultTreeLimits are what a Server with nothing to say has.
 func DefaultTreeLimits() TreeLimits {
-	return TreeLimits{MaxDepth: 2, MaxTokens: 10_000_000, MaxWall: time.Hour}
+	return TreeLimits{MaxDepth: 2, MaxTokens: 10_000_000, MaxWall: time.Hour, MaxTasks: 8}
 }
 
 // Worktree is a child's own checkout: the folders it runs in instead of its
@@ -66,6 +67,9 @@ type childRun struct {
 	parent    event.SessionID
 	call      event.ToolCallID
 	artifacts []string
+	// background says no call of the parent's will wait for this, ever: spawn asked for
+	// that, or a restart ended the call that was.
+	background bool
 
 	// All guarded by Server.mu.
 	detached bool
@@ -84,30 +88,46 @@ type runStop struct {
 	done   chan struct{}
 }
 
+// admission is what a session is asking the limits on its tree for.
+type admission int
+
+const (
+	admitCall  admission = iota // another model call
+	admitSpawn                  // a child
+	admitEvent                  // a turn that no person or parent asked for
+)
+
 // admit is every limit on a tree of sessions, in one place, so that nothing that
-// starts a child or calls a model can get round one. It says whether a session can
-// have a child, if spawning, or can make another model call. A limit that can't be
-// checked refuses: these are what stands between a bad loop and a large bill.
+// starts a child or calls a model can get round one. A limit that can't be checked
+// refuses: these are what stands between a bad loop and a large bill.
 //
-// A tree's limits never stop the top session. A person is talking to it, it is all a
-// person has left to look into what went wrong, and the most it can do alone is
-// bounded by Limits.MaxSteps. Its spending counts from its first child: a session that
-// has been going for weeks hasn't spent any of its tree's budget by starting one.
+// A tree's limits never stop the top session's model calls. A person is talking to it,
+// it is all a person has left to look into what went wrong, and the most it can do alone
+// is bounded by Limits.MaxSteps. A turn it would start because of an event has no person
+// behind it, so that does count. Its spending counts from its first child: a session
+// that has been going for weeks hasn't spent any of its tree's budget by starting one.
 //
 // A budget does stop it, and counts all it has spent, as a person set one to say what
 // they will pay for. A session's budget is its whole tree's, or starting children
 // would be a way round it: everything below a top session is what starting it cost.
-func (s *Server) admit(ctx context.Context, meta event.SessionMeta, spawning bool) error {
+//
+// A session stopped on a question isn't running as far as an event goes, or a tree full
+// of them could never be answered: it is that turn they are all waiting for. A child
+// is among those running already, so its own events add nothing, where the top is one more.
+func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admission) error {
 	budget, err := s.budget()
 	if err != nil {
 		return err
 	}
-	if !spawning && meta.Parent == nil && budget == (Budget{}) {
+	if asked == admitCall && meta.Parent == nil && budget == (Budget{}) {
 		return nil
 	}
 	limits := DefaultTreeLimits()
 	if s.cfg.TreeLimits != nil {
 		limits = s.cfg.TreeLimits()
+	}
+	if limits.MaxTasks == 0 {
+		limits.MaxTasks = DefaultTreeLimits().MaxTasks
 	}
 	depth, root := 0, meta
 	seen := map[event.SessionID]bool{meta.ID: true}
@@ -123,17 +143,17 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, spawning boo
 		depth++
 		root = parent
 	}
-	if spawning && depth >= limits.MaxDepth {
+	if asked == admitSpawn && depth >= limits.MaxDepth {
 		return &loop.LimitError{Limit: "depth", Text: fmt.Sprintf("this session is %d levels down, and sessions can only go %d: do this work yourself", depth, limits.MaxDepth)}
 	}
-	spent, whole, oldest, err := s.treeUse(ctx, root.ID)
+	use, err := s.treeUse(ctx, root.ID)
 	if err != nil {
 		return err
 	}
 	if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
 		return unpricedModel(meta.Model)
 	}
-	if err := overBudget(scopeSession, whole, budget.SessionTokens, budget.SessionDollars); err != nil {
+	if err := overBudget(scopeSession, use.whole, budget.SessionTokens, budget.SessionDollars); err != nil {
 		return err
 	}
 	if budget.DayTokens > 0 || budget.DayDollars > 0 {
@@ -145,23 +165,41 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, spawning boo
 			return err
 		}
 	}
-	if !spawning && meta.Parent == nil {
+	if asked == admitCall && meta.Parent == nil {
 		return nil
 	}
-	if spent >= limits.MaxTokens {
+	if use.spent >= limits.MaxTokens {
 		return &loop.LimitError{Limit: "tokens", Text: fmt.Sprintf("this session tree has spent its budget of %d tokens: finish with what you have", limits.MaxTokens)}
 	}
-	if !oldest.IsZero() && time.Since(oldest) >= limits.MaxWall {
+	if !use.oldest.IsZero() && time.Since(use.oldest) >= limits.MaxWall {
 		return &loop.LimitError{Limit: "time", Text: fmt.Sprintf("nested sessions in this tree have been running for over %s: finish with what you have", limits.MaxWall)}
+	}
+	if asked == admitSpawn && use.running >= limits.MaxTasks {
+		return &loop.LimitError{Limit: "tasks", Text: fmt.Sprintf("this session tree has %d child sessions running, the most it can: wait for one to finish, or do this work yourself", use.running)}
+	}
+	working := use.running - use.asking
+	if meta.Parent == nil {
+		working++
+	}
+	if asked == admitEvent && working > limits.MaxTasks {
+		return &loop.LimitError{Limit: "tasks", Text: fmt.Sprintf("this session tree has %d child sessions running, the most it can", use.running-use.asking)}
 	}
 	return nil
 }
 
+// treeUse is how much of its limits a tree is using.
+type treeUse struct {
+	spent   int64     // what counts against the tree's limits
+	whole   spending  // all the tree has ever spent, for its budget
+	oldest  time.Time // when the oldest session still running below the top was started
+	running int       // how many sessions are running below the top
+	asking  int       // how many of those are stopped on a question
+}
+
 // treeUse adds up a tree from its logs, which is why a restart costs a tree none of
-// what it has spent, and why a detached child goes on counting. spent is what counts
-// against the tree's limits, and whole all the tree has ever spent, for its budget. It
-// also finds when the oldest session still running below the top was started, if one is.
-func (s *Server) treeUse(ctx context.Context, root event.SessionID) (spent int64, whole spending, oldest time.Time, err error) {
+// what it has spent, and why a detached child goes on counting.
+func (s *Server) treeUse(ctx context.Context, root event.SessionID) (treeUse, error) {
+	var use treeUse
 	seen := map[event.SessionID]bool{}
 	queue := []event.SessionID{root}
 	for len(queue) > 0 {
@@ -176,29 +214,38 @@ func (s *Server) treeUse(ctx context.Context, root event.SessionID) (spent int64
 			continue // a child that has been deleted spends nothing more
 		}
 		if err != nil {
-			return 0, spending{}, time.Time{}, err
+			return treeUse{}, err
 		}
 		f := sum.fold
 		for _, day := range f.days {
-			whole.add(day)
+			use.whole.add(day)
 		}
 		switch {
 		case id != root:
-			spent += f.spent
+			use.spent += f.spent
 			s.mu.Lock()
 			running := s.running[id]
+			c := s.children[id]
+			asking := c != nil && c.asking
 			s.mu.Unlock()
-			if at := time.UnixMilli(sum.meta.CreatedAtMs); running && (oldest.IsZero() || at.Before(oldest)) {
-				oldest = at
+			if !running {
+				break
+			}
+			use.running++
+			if asking {
+				use.asking++
+			}
+			if at := time.UnixMilli(sum.meta.CreatedAtMs); use.oldest.IsZero() || at.Before(use.oldest) {
+				use.oldest = at
 			}
 		case f.spentAt != nil:
-			spent += f.spent - *f.spentAt
+			use.spent += f.spent - *f.spentAt
 		}
 		for _, c := range f.children {
 			queue = append(queue, c.id)
 		}
 	}
-	return spent, whole, oldest, nil
+	return use, nil
 }
 
 // Admit implements loop.Nest.
@@ -210,7 +257,16 @@ func (n *nest) Admit(ctx context.Context) error {
 	if err := n.s.inherit(ctx, meta); err != nil {
 		return err
 	}
-	return n.s.admit(ctx, meta, false)
+	return n.s.admit(ctx, meta, admitCall)
+}
+
+// AdmitEvent implements loop.Nest.
+func (n *nest) AdmitEvent(ctx context.Context) error {
+	meta, err := n.s.cfg.Sessions.Get(ctx, n.id)
+	if err != nil {
+		return err
+	}
+	return n.s.admit(ctx, meta, admitEvent)
 }
 
 // inherit taints a session if anything above it has become tainted since it started.
@@ -253,41 +309,71 @@ func childID(parent event.SessionID, call event.ToolCallID) event.SessionID {
 
 func linkItem(call event.ToolCallID) event.ItemID { return event.ItemID("child:" + string(call)) }
 
-// Spawn implements loop.Nest. The order is what makes a crash safe. The child exists
-// before its parent names it, but with nothing to do. Its parent names it, durably,
-// before it is given anything to do, so there is never a running child that a cancel
-// can't find. That link is refused once the parent has been cancelled, in one step
-// with the cancel, which is what closes the gap between a cancel reading the
-// session's children and a new one appearing.
+// Spawn implements loop.Nest.
 func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) {
+	id, c, err := n.start(ctx, req)
+	if err != nil {
+		return event.Result{}, err
+	}
+	if c.background {
+		return event.Result{SessionID: id, ToolCallID: req.Call, Status: event.ChildRunning}, nil
+	}
+	return n.s.await(ctx, id, c)
+}
+
+// oneSpawn holds a tree's spawns to one at a time from admit until the child is running,
+// so that a tree's sessions can't all pass the limit on running children at once.
+func (s *Server) oneSpawn(ctx context.Context, tree event.SessionID) (func(), error) {
+	v, _ := s.spawns.LoadOrStore(tree, make(chan struct{}, 1))
+	turn := v.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// start makes a child and sets it going. The order is what makes a crash safe. The
+// child exists before its parent names it, but with nothing to do. Its parent names it,
+// durably, before it is given anything to do, so there is never a running child that a
+// cancel can't find. That link is refused once the parent has been cancelled, in one
+// step with the cancel, which is what closes the gap between a cancel reading the
+// session's children and a new one appearing.
+func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *childRun, error) {
 	s := n.s
 	parent, err := s.cfg.Sessions.Get(ctx, n.id)
 	if err != nil {
-		return event.Result{}, err
+		return "", nil, err
 	}
-	if err := s.admit(ctx, parent, true); err != nil {
-		return event.Result{}, err
+	done, err := s.oneSpawn(ctx, s.treeOf(ctx, parent))
+	if err != nil {
+		return "", nil, err
+	}
+	defer done()
+	if err := s.admit(ctx, parent, admitSpawn); err != nil {
+		return "", nil, err
 	}
 	pl, err := s.hub.use(ctx, n.id)
 	if err != nil {
-		return event.Result{}, err
+		return "", nil, err
 	}
 	defer s.hub.done(pl)
 	pw, err := localWriter(ctx, pl.w)
 	if err != nil {
-		return event.Result{}, err
+		return "", nil, err
 	}
 	history, err := pw.Read(ctx, 0, 0)
 	if err != nil {
-		return event.Result{}, err
+		return "", nil, err
 	}
 
 	id := childID(n.id, req.Call)
-	c := &childRun{done: make(chan event.Result, 1), asked: make(chan struct{}, 1), parent: n.id, call: req.Call, waiting: true}
+	c := &childRun{done: make(chan event.Result, 1), asked: make(chan struct{}, 1), parent: n.id, call: req.Call, waiting: true, background: req.Wake != ""}
 	meta := event.SessionMeta{
 		ID:        id,
 		Kind:      nativeKind,
-		Parent:    &event.ParentRef{Session: n.id, ToolCallID: req.Call},
+		Parent:    &event.ParentRef{Session: n.id, ToolCallID: req.Call, Wake: req.Wake},
 		ProjectID: parent.ProjectID,
 		Folders:   project.WithGrants(parent.Folders, history),
 		Inherited: project.Inherit(parent, history),
@@ -303,7 +389,7 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 		// to be able to rely on having it, or know that it doesn't.
 		wt, err := s.cfg.Native.Worktree(ctx, s.nativeSession(ctx, parent, pw), id)
 		if err != nil {
-			return event.Result{}, fmt.Errorf("the child was not started: its worktree could not be made: %w", err)
+			return "", nil, fmt.Errorf("the child was not started: its worktree could not be made: %w", err)
 		}
 		meta.Folders, ignored = wt.Folders, wt.Ignored
 		c.artifacts = []string{"worktree:" + wt.Path, "branch:" + wt.Branch}
@@ -311,31 +397,36 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 
 	log, lease, err := s.cfg.Sessions.Create(ctx, meta)
 	if err != nil {
-		return event.Result{}, err
+		return "", nil, err
 	}
 	l, err := s.hub.adopt(ctx, id, log, lease)
 	if err != nil {
-		return event.Result{}, err
+		return "", nil, err
 	}
 	defer s.hub.done(l)
 
 	s.mu.Lock()
 	s.children[id] = c
 	s.mu.Unlock()
-	link := event.Item{ID: linkItem(req.Call), Body: event.ChildSession{SessionID: id, ToolCallID: req.Call, State: event.ChildRunning}}
+	link := event.Item{ID: linkItem(req.Call), Body: event.ChildSession{SessionID: id, ToolCallID: req.Call, State: event.ChildRunning, Artifacts: c.artifacts}}
 	if _, err := pl.w.once(ctx, link, guardOpen); err != nil {
 		s.mu.Lock()
 		delete(s.children, id)
 		s.mu.Unlock()
 		_, _ = l.w.once(s.runs, noticeItem("unlinked", noticeCancelled, "its parent ended before it could start"), guardNone)
-		return event.Result{}, err
+		return "", nil, err
 	}
 	if err := s.startChild(ctx, l, pw, meta, req, history, ignored); err != nil {
 		s.childEnded(l, meta, err)
-		return event.Result{}, err
+		return "", nil, err
+	}
+	if c.background {
+		s.mu.Lock()
+		c.released, c.waiting = true, false
+		s.mu.Unlock()
 	}
 	s.drive(l)
-	return s.await(ctx, id, c)
+	return id, c, nil
 }
 
 // await is a parent's call waiting for a child. The call has to end for its model to
@@ -414,7 +505,7 @@ func (s *Server) childAnswered(id event.SessionID, reply inbox.Metadata) event.T
 		return ""
 	}
 	c.asking = false
-	if !c.released || c.detached {
+	if !c.released || c.detached || c.background {
 		return ""
 	}
 	return c.call
@@ -426,7 +517,7 @@ func (n *nest) TurnStopped(ctx context.Context) error {
 	var waiting []event.SessionID
 	s.mu.Lock()
 	for id, c := range s.children {
-		if c.parent == n.id && c.released && !c.detached {
+		if c.parent == n.id && c.released && !c.detached && !c.background {
 			waiting = append(waiting, id)
 		}
 	}
@@ -617,13 +708,14 @@ func (s *Server) runEnded(l *live, meta event.SessionMeta, why error) {
 	if meta.Parent != nil {
 		s.childEnded(l, meta, why)
 	}
-	s.detach(l)
+	s.detach(l, meta)
 }
 
 // childEnded writes a child's result: on its own log, then on its parent's, and then
 // hands it to whatever is waiting, so a parent never hears of a result that a crash
 // could lose. A session gets one result, for the task it was started with: anything it
-// is asked afterwards isn't the parent's to hear about here.
+// is asked afterwards isn't the parent's to hear about here. The link on the parent's
+// log changes last: until it has, a restart finishes the job. See resumeChild.
 func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 	w, err := localWriter(s.runs, l.w)
 	if err != nil {
@@ -639,12 +731,7 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 	if slices.ContainsFunc(entries, func(e event.Entry) bool { return e.Item.ID == resultItem }) {
 		return
 	}
-	s.mu.Lock()
-	c := s.children[l.id]
-	delete(s.children, l.id)
-	unheard := c != nil && c.released && !c.waiting && !c.detached
-	s.mu.Unlock()
-
+	c := s.rejoin(s.runs, meta)
 	res := loop.Outcome(entries, why)
 	res.SessionID, res.ToolCallID = meta.ID, meta.Parent.ToolCallID
 	if c != nil {
@@ -653,9 +740,20 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 	if _, err := w.once(s.runs, event.Item{ID: resultItem, Body: res}, guardNone); err != nil {
 		s.logf("session %s: write its result: %v", l.id, err)
 	}
+	s.report(w, meta, res, c)
+}
+
+// report passes a child's result on, from its log to its parent's. It can be repeated.
+func (s *Server) report(w *writer, meta event.SessionMeta, res event.Result, c *childRun) {
+	id := meta.ID
+	s.mu.Lock()
+	delete(s.children, id)
+	unheard := c != nil && c.released && !c.waiting && !c.detached
+	s.mu.Unlock()
+
 	tainted := w.view().tainted
 	if err := s.deliver(meta, res, tainted); err != nil {
-		s.logf("session %s: deliver its result to %s: %v", l.id, meta.Parent.Session, err)
+		s.logf("session %s: deliver its result to %s: %v", id, meta.Parent.Session, err)
 		if tainted {
 			// A parent can't be marked for this, so a call waiting on it can't have it.
 			res = event.Result{SessionID: res.SessionID, ToolCallID: res.ToolCallID, Status: event.ResultFailed,
@@ -663,17 +761,105 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 		}
 	}
 	if unheard {
-		if err := s.postResult(l.id, res); err != nil {
-			s.logf("session %s: post its result to %s: %v", l.id, meta.Parent.Session, err)
+		if err := s.postResult(id, res); err != nil {
+			s.logf("session %s: post its result to %s: %v", id, meta.Parent.Session, err)
 		}
+	}
+	if err := s.reported(meta, res); err != nil {
+		s.logf("session %s: mark its result as passed on to %s: %v", id, meta.Parent.Session, err)
 	}
 	if c != nil {
 		c.done <- res
 	}
 }
 
+// rejoin is a child's run as its parent's log has it, for a child that a restart took
+// off the list. Nothing of the parent's is waiting for it after that, whatever spawn
+// asked for: the call that was has been reported as unknown.
+func (s *Server) rejoin(ctx context.Context, meta event.SessionMeta) *childRun {
+	s.mu.Lock()
+	c := s.children[meta.ID]
+	s.mu.Unlock()
+	if c != nil {
+		return c
+	}
+	entries, err := s.cfg.Sessions.Peek(ctx, meta.Parent.Session, 0)
+	if err != nil {
+		s.logf("session %s: read its parent's log: %v", meta.ID, err)
+		return nil
+	}
+	found := false
+	c = &childRun{done: make(chan event.Result, 1), asked: make(chan struct{}, 1), parent: meta.Parent.Session, call: meta.Parent.ToolCallID, background: true, released: true}
+	for _, e := range entries {
+		if b, ok := e.Item.Body.(event.ChildSession); ok && b.SessionID == meta.ID {
+			found = true
+			c.detached = b.State == event.ChildDetached
+			if len(b.Artifacts) > 0 {
+				c.artifacts = b.Artifacts
+			}
+		}
+	}
+	if !found {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if have := s.children[meta.ID]; have != nil {
+		return have
+	}
+	s.children[meta.ID] = c
+	return c
+}
+
+// resumeChild picks up a child that a daemon stopped before its parent had its result.
+// Its turn stays the one on its log, as a run resumes that, and a child that had nothing
+// left to do gets its result that way too. One that got as far as a result only has to
+// pass it on, and all of that is safe to repeat.
+func (s *Server) resumeChild(meta event.SessionMeta) error {
+	sum, err := s.sums.latest(s.runs, meta.Parent.Session)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(sum.fold.children, func(c childRef) bool { return c.id == meta.ID })
+	if i < 0 || !childLive(sum.fold.children[i].state) {
+		return nil
+	}
+	l, err := s.hub.use(s.runs, meta.ID)
+	if err != nil {
+		return err
+	}
+	defer s.hub.done(l)
+	_, w := s.nativeWriter(s.runs, l)
+	if w == nil {
+		return nil
+	}
+	// A cancel that stopped partway. The same key finishes it, and the run says how it ended.
+	if sum.fold.ended {
+		if _, err := s.cancelTree(s.runs, meta.ID, "cancel\x00"+string(meta.ID)); err != nil {
+			return err
+		}
+	}
+	c := s.rejoin(s.runs, meta)
+	entries, err := w.Read(s.runs, 0, 0)
+	if err != nil {
+		return err
+	}
+	if i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == resultItem }); i >= 0 {
+		if res, ok := entries[i].Item.Body.(event.Result); ok {
+			s.report(w, meta, res, c)
+			return nil
+		}
+	}
+	s.drive(l)
+	return nil
+}
+
 // deliver puts a result on the parent's log, as a typed item, whatever became of the
 // parent. One that has ended gets it all the same: its log is where its owner will look.
+// It leaves the link as it was, for reported.
 // A tainted child's result taints the parent first, like anything else it sends, and
 // this is on the way to the spawn call as well as to the inbox.
 func (s *Server) deliver(meta event.SessionMeta, res event.Result, tainted bool) error {
@@ -692,7 +878,19 @@ func (s *Server) deliver(meta event.SessionMeta, res event.Result, tainted bool)
 		}
 	}
 	item := event.Item{ID: event.ItemID("result:" + string(meta.ID)), Body: res}
-	if _, err := w.once(s.runs, item, guardNone); err != nil {
+	_, err = w.once(s.runs, item, guardNone)
+	return err
+}
+
+// reported says on the parent's log that all there is to do for a child's result is done.
+func (s *Server) reported(meta event.SessionMeta, res event.Result) error {
+	l, err := s.hub.use(s.runs, meta.Parent.Session)
+	if err != nil {
+		return err
+	}
+	defer s.hub.done(l)
+	w, err := localWriter(s.runs, l.w)
+	if err != nil {
 		return err
 	}
 	return s.setChildState(w, meta.Parent.ToolCallID, meta.ID, res.Status)
@@ -721,8 +919,10 @@ func (s *Server) tellUnanswered(id event.SessionID) {
 
 // detach reports the children a session has left running. They carry on, and their
 // budget with them, since that goes by the tree. Cancelling isn't ending: a
-// cancelled session's children are stopped, not left.
-func (s *Server) detach(l *live) {
+// cancelled session's children are stopped, not left. Nor is a top session's run ending,
+// which is only that session being idle: its background children are what will start
+// the next one. A child's run is the end of its task, and that does leave them.
+func (s *Server) detach(l *live, meta event.SessionMeta) {
 	view := l.w.view()
 	if view.ended || len(view.children) == 0 {
 		return
@@ -734,7 +934,7 @@ func (s *Server) detach(l *live) {
 	for _, child := range view.children {
 		s.mu.Lock()
 		c := s.children[child.id]
-		first := c != nil && !c.detached
+		first := c != nil && !c.detached && (meta.Parent != nil || !c.background)
 		unanswered := false
 		if first {
 			c.detached = true

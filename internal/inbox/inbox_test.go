@@ -251,3 +251,28 @@ func TestASessionWithNoRelationGetsNoGrant(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestWakesGoesByWhatTheSpawnAskedFor(t *testing.T) {
+	for _, c := range []struct {
+		wake string
+		kind Type
+		want bool
+	}{
+		{"", Notify, true}, // a parent that's waiting hears everything
+		{event.WakeOnResult, Result, true},
+		{event.WakeOnResult, Ask, true},
+		{event.WakeOnResult, Notify, false},
+		{event.WakeOnResult, Chat, false},
+		{event.WakeOnEvent, Notify, true},
+		{event.WakeOnEvent, Result, true},
+		{event.WakeSilent, Result, false},
+		{event.WakeSilent, Ask, false},
+	} {
+		if got := Wakes(c.wake, c.kind); got != c.want {
+			t.Errorf("%q %s = %v", c.wake, c.kind, got)
+		}
+	}
+	if ValidWake("") || ValidWake("always") || !ValidWake(event.WakeSilent) {
+		t.Error("ValidWake")
+	}
+}

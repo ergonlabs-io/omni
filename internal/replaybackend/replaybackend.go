@@ -317,6 +317,10 @@ func (b *Backend) take(key string, body []byte) *entry {
 	defer b.mu.Unlock()
 	if b.respond != nil {
 		b.requests = append(b.requests, body)
+		// Not under the lock: a responder can hold one session's request back to see what
+		// the others do.
+		b.mu.Unlock()
+		defer b.mu.Lock()
 		return &entry{Exchange: b.respond(body)}
 	}
 	if b.scripted {

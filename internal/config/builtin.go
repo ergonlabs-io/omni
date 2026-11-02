@@ -13,6 +13,7 @@ const (
 	defaultMaxDepth       = 2
 	defaultTreeMaxTokens  = 10_000_000
 	defaultTreeMaxMinutes = 60
+	defaultTreeMaxTasks   = 8
 )
 
 // What a native session runs with until config says otherwise. These restate the
@@ -57,6 +58,7 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeMaxDepth = Value[int]{defaultMaxDepth, builtinSource}
 	e.NativeTreeMaxTokens = Value[int64]{defaultTreeMaxTokens, builtinSource}
 	e.NativeTreeMaxMinutes = Value[int]{defaultTreeMaxMinutes, builtinSource}
+	e.NativeTreeMaxTasks = Value[int]{defaultTreeMaxTasks, builtinSource}
 	e.NativeMaxSteps = Value[int]{defaultMaxSteps, builtinSource}
 	e.NativeCompactAtPercent = Value[int]{defaultCompactAtPercent, builtinSource}
 	e.NativeMaxSkills = Value[int]{defaultMaxSkills, builtinSource}

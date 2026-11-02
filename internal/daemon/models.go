@@ -113,6 +113,7 @@ func (m Models) TreeLimits() api.TreeLimits {
 		MaxDepth:  eff.NativeMaxDepth.V,
 		MaxTokens: eff.NativeTreeMaxTokens.V,
 		MaxWall:   time.Duration(eff.NativeTreeMaxMinutes.V) * time.Minute,
+		MaxTasks:  eff.NativeTreeMaxTasks.V,
 	}
 }
 

@@ -46,6 +46,7 @@ var nativeProbes = map[string]string{
 	"max_depth":          "4",
 	"tree_max_tokens":    "5",
 	"tree_max_minutes":   "6",
+	"tree_max_tasks":     "6",
 	"max_steps":          "7",
 	"compact_at_percent": "8",
 	"max_skills":         "9",

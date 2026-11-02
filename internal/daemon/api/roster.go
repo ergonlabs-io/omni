@@ -32,7 +32,7 @@ const (
 	watchBacklog = 1024
 	// checkpointVersion marks what a checkpoint means. Change it whenever fold.apply
 	// starts reading a log differently, because a checkpoint holds the old reading.
-	checkpointVersion = 6
+	checkpointVersion = 7
 )
 
 // roster knows every session on the daemon without holding any of them. It reads

@@ -357,6 +357,12 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 // process it can tell about.
 func (s *Session) orphan(c event.ToolCall) string {
 	if c.Process == nil {
+		switch c.Tool {
+		case "spawn":
+			return "If it started a child, the child carries on from its log, and how it ends comes as a message."
+		case "message":
+			return "If it was sent, any reply comes as a message."
+		}
 		return ""
 	}
 	switch tools.StopOrphan(*c.Process, s.lim.Grace) {

@@ -163,9 +163,13 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 		return loop.Posted{}, err
 	}
 	urgent := env.Metadata.Urgent && inbox.MayInterrupt(authority)
+	quiet, err := s.quiet(ctx, meta, target, authority, env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
 	// As late as it can be read, for a sender that took something in along the way.
 	message := event.PeerMessage{
-		From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent,
+		From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent, Quiet: quiet,
 		SenderTainted: from.w.view().tainted,
 	}
 	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
@@ -185,8 +189,30 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 		posted.Waiting = true
 		return posted, nil
 	}
-	s.drive(l)
+	if !quiet {
+		s.drive(l)
+	}
 	return posted, nil
+}
+
+// quiet says whether a message starts no turn: it is from a background child, whose
+// spawn asked for that. A child that gave its result in so many words has started a turn
+// on it, so the one that follows when it ends doesn't start a second.
+func (s *Server) quiet(ctx context.Context, meta event.SessionMeta, target event.SessionID, authority string, env inbox.Envelope) (bool, error) {
+	if authority != inbox.AuthorityChild {
+		return false, nil
+	}
+	if !inbox.Wakes(meta.Parent.Wake, env.Metadata.Type) {
+		return true, nil
+	}
+	if env.Metadata.Type != inbox.Result || meta.Parent.Wake == "" {
+		return false, nil
+	}
+	entries, err := s.cfg.Sessions.Peek(ctx, target, 0)
+	if err != nil {
+		return false, err
+	}
+	return inbox.Said(entries, meta.ID, inbox.Result), nil
 }
 
 // receive puts a message on its recipient's log. A tainted sender taints the

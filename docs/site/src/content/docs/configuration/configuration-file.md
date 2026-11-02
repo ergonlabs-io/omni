@@ -137,12 +137,20 @@ their own. Limits apply to the whole tree:
 max_depth = 2             # levels below a session; 0 turns spawn off
 tree_max_tokens = 10000000 # what a tree can spend, with a cached read as a tenth
 tree_max_minutes = 60     # how long child sessions can run without a break
+tree_max_tasks = 8        # how many child sessions can run at once
 ```
 
 When a tree goes over a limit, its child sessions stop at their next model call and
 no new ones start. Their logs are kept, and the session at the top carries on, so you
 can ask it what happened. Cancelling a session cancels everything below it, and a turn
 that's interrupted cancels the child it was waiting for.
+
+A child with `background` set runs by itself while the session that started it goes on,
+and survives a daemon restart. `wake` says what it can start a turn with: `on_result`,
+its result or a question, which is the default, `on_event`, anything it sends, or
+`silent`, nothing, so that what it sends waits for the session's next turn. These turns
+count against the tree: when it's out of budget or full, what a child sent waits for
+you, and is there at your next message.
 
 A child with `worktree` set gets its own git worktree under `.omni/worktrees/` at the
 top of the repository, on a branch of its own, and can't write the checkout it came

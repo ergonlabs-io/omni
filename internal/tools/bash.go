@@ -37,7 +37,14 @@ type Bash struct {
 	// OutputDir, if set, keeps the full output of any command that doesn't
 	// fit in its result, so the model can go back for what was left out.
 	OutputDir string
+	// EndsWithTurn says the session's run ends with its turn, as a child's does, and
+	// what is in the background ends with it. Its model is told when one starts.
+	EndsWithTurn bool
 }
+
+// endsWithTurn is what a model has to know of a command in the background of a run
+// that won't wait for it. Nothing tells it when one is stopped: it has gone by then.
+const endsWithTurn = " It stops when your turn ends, as nothing here waits for it."
 
 var _ Tool = (*Bash)(nil)
 
@@ -99,7 +106,7 @@ func (*Bash) Render(string) ToolSpec {
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"command":{"type":"string"},` +
 			`"timeout_ms":{"type":"integer","description":"Default 120000, max 600000"},` +
-			`"tty":{"type":"boolean","description":"A terminal"},` +
+			`"tty":{"type":"boolean"},` +
 			`"background":{"type":"boolean"},` +
 			`"watch":{"type":"string","description":"Regex for output lines"},` +
 			`"task":{"type":"string"},` +
@@ -309,6 +316,9 @@ func (b *Bash) background(call Call, in bashInput, cmd Command, watch *regexp.Re
 	note := "started in the background as task " + string(id) + "."
 	if stdin == nil {
 		note += " It has no stdin, because it runs with escalated access."
+	}
+	if b.EndsWithTurn {
+		note += endsWithTurn
 	}
 	return success(bashOutput{TaskID: id, Note: note})
 }
@@ -543,13 +553,17 @@ func (b *Bash) moved(id event.TaskID, started time.Time) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	note := fmt.Sprintf("still running after %s: moved to the background as task %s, and not killed. "+
+		"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id)
+	if b.EndsWithTurn {
+		note += endsWithTurn
+	}
 	return success(bashOutput{
 		Output:      chunk.Text,
 		TaskID:      id,
 		WallMs:      wall.Milliseconds(),
 		OutputBytes: chunk.End,
-		Note: fmt.Sprintf("still running after %s: moved to the background as task %s, and not killed. "+
-			"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id),
+		Note:        note,
 	})
 }
 func annotate(res Result, note string) (Result, error) {

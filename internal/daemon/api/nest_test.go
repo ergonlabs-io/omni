@@ -45,7 +45,11 @@ func (n *heldNative) Run(ctx context.Context, s NativeSession) error {
 	if _, err := s.Log.Append(ctx, s.Lease.Epoch(), event.Item{ID: id, Body: event.ModelOutput{Family: "anthropic", Items: []json.RawMessage{}}}); err != nil {
 		return err
 	}
-	n.started <- s
+	select {
+	case n.started <- s:
+	case <-ctx.Done():
+		return nil
+	}
 	select {
 	case <-release:
 	case <-ctx.Done():
@@ -213,34 +217,34 @@ func TestTreeBudgetComesFromTheLogs(t *testing.T) {
 	h.start()
 
 	ctx := context.Background()
-	if err := h.srv.admit(ctx, meta, true); err == nil {
+	if err := h.srv.admit(ctx, meta, admitSpawn); err == nil {
 		t.Fatal("a spent budget let a child start")
 	}
 	var limit *loop.LimitError
-	if err := h.srv.admit(ctx, meta, true); !errors.As(err, &limit) || limit.Limit != "tokens" {
+	if err := h.srv.admit(ctx, meta, admitSpawn); !errors.As(err, &limit) || limit.Limit != "tokens" {
 		t.Fatalf("admit = %v", err)
 	}
-	if err := h.srv.admit(ctx, meta, false); err != nil {
+	if err := h.srv.admit(ctx, meta, admitCall); err != nil {
 		t.Fatalf("the top session was stopped: %v", err)
 	}
 	kid, err := h.store.Get(ctx, "kid")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.srv.admit(ctx, kid, false); !errors.As(err, &limit) {
+	if err := h.srv.admit(ctx, kid, admitCall); !errors.As(err, &limit) {
 		t.Fatalf("a child went on over budget: %v", err)
 	}
 
 	h.srv.cfg.TreeLimits = func() TreeLimits {
 		return TreeLimits{MaxDepth: 2, MaxTokens: 91, MaxWall: time.Hour}
 	}
-	if err := h.srv.admit(ctx, meta, true); err != nil {
+	if err := h.srv.admit(ctx, meta, admitSpawn); err != nil {
 		t.Fatalf("the budget counted what came before the tree: %v", err)
 	}
 	h.srv.cfg.TreeLimits = func() TreeLimits {
 		return TreeLimits{MaxDepth: 1, MaxTokens: 1000, MaxWall: time.Hour}
 	}
-	if err := h.srv.admit(ctx, kid, true); !errors.As(err, &limit) || limit.Limit != "depth" {
+	if err := h.srv.admit(ctx, kid, admitSpawn); !errors.As(err, &limit) || limit.Limit != "depth" {
 		t.Fatalf("admit at the depth limit = %v", err)
 	}
 }
@@ -263,7 +267,7 @@ func TestTreeTimeGoesByTheOldestRunningChild(t *testing.T) {
 	n.release(child.Meta.ID)
 	<-got
 	waitUntil(t, "the child stops counting", func() bool {
-		return h.srv.admit(context.Background(), root.Meta, true) == nil
+		return h.srv.admit(context.Background(), root.Meta, admitSpawn) == nil
 	})
 }
 

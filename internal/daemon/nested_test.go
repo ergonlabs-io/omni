@@ -42,6 +42,9 @@ type tree struct {
 	store   sessionlog.Store
 	backend *replaybackend.Backend
 	home    string
+	// restart stops the daemon as a machine going down would, and starts another on the
+	// same files.
+	restart func(t *testing.T)
 }
 
 func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), respond func(string) replaybackend.Exchange) *tree {
@@ -76,48 +79,63 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 	if err != nil {
 		t.Fatal(err)
 	}
-	var srv *api.Server
-	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
-	srv = api.New(api.Config{
-		Sessions:  store,
-		Projects:  projects,
-		Names:     NewNames(home, store),
-		Artifacts: attached,
-		Native: &Native{
-			Root: root,
-			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
-				p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-				return p, false, err
+	tr := &tree{store: store, backend: backend, home: home}
+	var (
+		srv    *api.Server
+		served chan error
+	)
+	boot := func(t *testing.T) {
+		t.Helper()
+		projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
+		srv = api.New(api.Config{
+			Sessions:  store,
+			Projects:  projects,
+			Names:     NewNames(home, store),
+			Artifacts: attached,
+			Native: &Native{
+				Root: root,
+				Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+					p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
+					return p, false, err
+				},
+				Capacity: capacity.New(capacity.Options{}),
+				Confine:  confine,
+				Policy:   rules,
+				Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond},
 			},
-			Capacity: capacity.New(capacity.Options{}),
-			Confine:  confine,
-			Policy:   rules,
-			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
-		},
-		TreeLimits: func() api.TreeLimits { return limits },
-		Budget:     budget,
-		Version:    "test",
-		Logger:     log.New(io.Discard, "", 0),
-	})
-	socket := filepath.Join(home, "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
+			TreeLimits: func() api.TreeLimits { return limits },
+			Budget:     budget,
+			Version:    "test",
+			Logger:     log.New(io.Discard, "", 0),
+		})
+		socket := filepath.Join(home, "s.sock")
+		ln, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		served = make(chan error, 1)
+		go func() { served <- srv.Serve(ln) }()
+		ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+		defer cancel()
+		client, _, err := api.Dial(ctx, socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "test", ID: "test"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.c = client
 	}
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ln) }()
-	t.Cleanup(func() {
+	stop := func() {
+		tr.c.Close()
 		srv.Close()
 		<-served
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
-	t.Cleanup(cancel)
-	client, _, err := api.Dial(ctx, socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "test", ID: "test"}})
-	if err != nil {
-		t.Fatal(err)
 	}
-	t.Cleanup(func() { client.Close() })
-	return &tree{c: client, store: store, backend: backend, home: home}
+	boot(t)
+	t.Cleanup(func() { stop() })
+	tr.restart = func(t *testing.T) {
+		t.Helper()
+		stop()
+		boot(t)
+	}
+	return tr
 }
 
 func (tr *tree) start(t *testing.T, workspace, prompt string) event.SessionID {
@@ -213,10 +231,15 @@ func spawnCall(input map[string]any) replaybackend.Exchange {
 }
 
 func toolCall(name string, input map[string]any) replaybackend.Exchange {
+	return toolCallAs("c1", name, input)
+}
+
+// toolCallAs is toolCall for a session making more than one call that tells apart.
+func toolCallAs(call, name string, input map[string]any) replaybackend.Exchange {
 	data, _ := json.Marshal(input)
 	var b strings.Builder
 	b.WriteString(sse("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
-	b.WriteString(sse("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":%q,"input":{}}}`, name)))
+	b.WriteString(sse("content_block_start", fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":%q,"name":%q,"input":{}}}`, call, name)))
 	b.WriteString(sse("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, data)))
 	b.WriteString(sse("content_block_stop", `{"type":"content_block_stop","index":0}`))
 	b.WriteString(sse("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}`))
@@ -646,7 +669,7 @@ var _ tools.Sandbox = unconfined{}
 // All the limits are in one function, or a path that gets round one is only a matter
 // of time. The Codex failures this is here for came from a check in each tool.
 func TestLimitsAreEnforcedInOnePlace(t *testing.T) {
-	limit := regexp.MustCompile(`\.(Max(Depth|Tokens|Wall)|(Session|Day)(Tokens|Dollars))\b`)
+	limit := regexp.MustCompile(`\.(Max(Depth|Tokens|Wall|Tasks)|(Session|Day)(Tokens|Dollars))\b`)
 	files, err := filepath.Glob("api/*.go")
 	if err != nil {
 		t.Fatal(err)

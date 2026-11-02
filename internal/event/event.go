@@ -113,6 +113,9 @@ type Folder struct {
 type ParentRef struct {
 	Session    SessionID  `json:"session"`
 	ToolCallID ToolCallID `json:"toolCallId"`
+	// Wake is what of a background child's starts a turn in its parent. A child whose
+	// parent waits for it has none.
+	Wake string `json:"wake,omitempty"`
 }
 
 // SessionFilter narrows a session listing. A zero field matches everything.

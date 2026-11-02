@@ -107,6 +107,11 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 			e.NativeTreeMaxMinutes = Value[int]{*r.TreeMaxMinutes, loc("native.tree_max_minutes")}
 		}
 	}
+	if r.TreeMaxTasks != nil {
+		if atLeast(*r.TreeMaxTasks, 1, "native.tree_max_tasks", loc, issues) {
+			e.NativeTreeMaxTasks = Value[int]{*r.TreeMaxTasks, loc("native.tree_max_tasks")}
+		}
+	}
 	if r.MaxSteps != nil {
 		if atLeast(*r.MaxSteps, 1, "native.max_steps", loc, issues) {
 			e.NativeMaxSteps = Value[int]{*r.MaxSteps, loc("native.max_steps")}

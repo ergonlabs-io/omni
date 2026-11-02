@@ -251,6 +251,19 @@
     },
     "ChildSession": {
       "properties": {
+        "artifacts": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
           "type": "string"
         },
@@ -1468,6 +1481,16 @@
         "body": {},
         "from": {
           "type": "string"
+        },
+        "quiet": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "senderTainted": {
           "anyOf": [

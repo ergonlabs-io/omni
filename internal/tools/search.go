@@ -56,8 +56,8 @@ func (Search) Render(string) ToolSpec {
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"pattern":{"type":"string","description":"Regex"},` +
 			`"path":{"type":"string","description":"Default: the workspace"},` +
-			`"glob":{"type":"string","description":"e.g. *.go"},` +
-			`"literal":{"type":"boolean","description":"Plain text"},` +
+			`"glob":{"type":"string"},` +
+			`"literal":{"type":"boolean"},` +
 			`"ignore_case":{"type":"boolean"},` +
 			`"context":{"type":"integer","description":"Lines around each match"}` +
 			`},"required":["pattern"],"additionalProperties":false}`),

@@ -47,15 +47,44 @@ type Peer struct {
 // deliverable is what the inbox can hand over now. Nothing goes in after a person
 // has stopped a turn, because the turn it starts would undo that: it waits for their
 // next input. One that is allowed to interrupt was always going to, so it doesn't.
+// Anything can go in with input that is starting a turn anyway. With none, something
+// has to be able to start one: a message that isn't quiet, and that the tree's limits
+// haven't turned down already.
 func deliverable(entries []event.Entry) []inbox.Message {
 	pending := inbox.Pending(entries)
 	if len(pending) == 0 {
 		return nil
 	}
-	if turnInterrupted(entries) && !unseenInput(entries) && !urgentWaiting(pending) {
+	if unseenInput(entries) {
+		return inbox.Take(pending)
+	}
+	if turnInterrupted(entries) && !urgentWaiting(pending) {
+		return nil
+	}
+	held := heldAt(entries)
+	if !slices.ContainsFunc(pending, func(m inbox.Message) bool { return !m.Quiet && m.Seq > held }) {
 		return nil
 	}
 	return inbox.Take(pending)
+}
+
+// heldAt is where the latest message was kept from starting a turn.
+func heldAt(entries []event.Entry) uint64 {
+	for _, e := range slices.Backward(entries) {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeEventHeld {
+			return e.Seq
+		}
+	}
+	return 0
+}
+
+// onlyProgress reports whether all that would start a turn is a child saying how it
+// is getting on, which tends to come in bursts, and is worth one turn between them.
+func onlyProgress(entries []event.Entry) bool {
+	messages := deliverable(entries)
+	return len(messages) > 0 && !unseenInput(entries) && !slices.ContainsFunc(messages, func(m inbox.Message) bool {
+		return !m.Quiet && (inbox.Type(m.Type) != inbox.Notify || m.Authority != inbox.AuthorityChild)
+	})
 }
 
 // turnInterrupted reports whether the latest turn to end was stopped.
@@ -85,9 +114,18 @@ func urgentWaiting(pending []inbox.Message) bool {
 // deliver moves what the inbox can hand over into the conversation. It only runs
 // between turns, which is all that makes a message wait for the turn to end: a user
 // message logged during one would be in its next request. Each delivery has a fence
-// of its own, and being logged, the same log still makes the same request.
-func (s *Session) deliver(entries []event.Entry) (bool, error) {
+// of its own, and being logged, the same log still makes the same request. A turn with
+// no input to answer is one that nobody here asked for, so the tree has a say in it.
+func (s *Session) deliver(ctx context.Context, entries []event.Entry) (bool, error) {
 	messages := deliverable(entries)
+	if len(messages) > 0 && s.cfg.Nest != nil && !unseenInput(entries) {
+		if err := s.cfg.Nest.AdmitEvent(ctx); err != nil {
+			if ctx.Err() != nil {
+				return false, nil
+			}
+			return false, s.holdEvent(err)
+		}
+	}
 	for _, m := range messages {
 		if _, err := s.add("", inbox.DeliveryID(m.ID), delivery(m)); err != nil {
 			return false, err

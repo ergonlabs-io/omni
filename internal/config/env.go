@@ -155,6 +155,7 @@ func setRawNativeField(n *rawNative, path, v string) (known bool, err error) {
 		"max_inflight":       &n.MaxInflight,
 		"max_depth":          &n.MaxDepth,
 		"tree_max_minutes":   &n.TreeMaxMinutes,
+		"tree_max_tasks":     &n.TreeMaxTasks,
 		"max_steps":          &n.MaxSteps,
 		"compact_at_percent": &n.CompactAtPercent,
 		"max_skills":         &n.MaxSkills,

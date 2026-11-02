@@ -114,7 +114,10 @@ func (s *Session) stopping() bool {
 // priorityOf says how soon a turn's requests go. A person is waiting on a turn their
 // own message started, in a session nothing else started.
 func (s *Session) priorityOf(entries []event.Entry) capacity.Priority {
-	if s.cfg.Meta.Parent != nil {
+	if p := s.cfg.Meta.Parent; p != nil {
+		if p.Wake != "" {
+			return capacity.Background
+		}
 		return capacity.Subagent
 	}
 	for i := len(entries) - 1; i >= 0; i-- {

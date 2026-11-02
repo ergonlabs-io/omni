@@ -177,19 +177,38 @@ func validStatus(s string) bool {
 // same child, and would cancel it. This is where the permission engine takes over.
 func MayInterrupt(authority string) bool { return authority == AuthorityParent }
 
+// Wakes says whether a child's message starts a turn in its parent, by what the spawn
+// asked for. A child with no setting has a parent waiting for it, which hears all of it.
+func Wakes(wake string, t Type) bool {
+	switch wake {
+	case event.WakeSilent:
+		return false
+	case event.WakeOnResult:
+		return t == Ask || t == Result
+	}
+	return true
+}
+
+// ValidWake reports whether a spawn can ask for this.
+func ValidWake(wake string) bool {
+	return wake == event.WakeOnResult || wake == event.WakeOnEvent || wake == event.WakeSilent
+}
+
 // Message is a peer_message on a log.
 type Message struct {
 	ID        event.ItemID
+	Seq       uint64
 	From      string
 	Type      string
 	Authority string
 	Urgent    bool // the daemon allowed it to interrupt
+	Quiet     bool // the daemon said it starts no turn
 	Tainted   bool // the daemon's word on the sender
 	Envelope  Envelope
 }
 
-func read(id event.ItemID, p event.PeerMessage) Message {
-	m := Message{ID: id, From: p.From, Type: p.Type, Authority: p.Authority, Urgent: p.Urgent, Tainted: p.SenderTainted}
+func read(e event.Entry, p event.PeerMessage) Message {
+	m := Message{ID: e.Item.ID, Seq: e.Seq, From: p.From, Type: p.Type, Authority: p.Authority, Urgent: p.Urgent, Quiet: p.Quiet, Tainted: p.SenderTainted}
 	// One that can't be read still has to reach someone: it is only text, either way.
 	if err := json.Unmarshal(p.Body, &m.Envelope); err != nil || len(m.Envelope.Parts) == 0 {
 		m.Envelope = Envelope{Parts: []Part{{Text: string(p.Body)}}}
@@ -212,7 +231,15 @@ func Asked(entries []event.Entry, from event.SessionID, id string) bool {
 		if !ok || p.From != string(from) || Type(p.Type) != Ask {
 			return false
 		}
-		return read(e.Item.ID, p).Envelope.MessageID == id
+		return read(e, p).Envelope.MessageID == id
+	})
+}
+
+// Said reports whether a log holds a message of this type from this sender.
+func Said(entries []event.Entry, from event.SessionID, t Type) bool {
+	return slices.ContainsFunc(entries, func(e event.Entry) bool {
+		p, ok := e.Item.Body.(event.PeerMessage)
+		return ok && p.From == string(from) && Type(p.Type) == t
 	})
 }
 
@@ -229,7 +256,7 @@ func Pending(entries []event.Entry) []Message {
 		switch b := e.Item.Body.(type) {
 		case event.PeerMessage:
 			if !slices.ContainsFunc(out, func(m Message) bool { return m.ID == e.Item.ID }) {
-				out = append(out, read(e.Item.ID, b))
+				out = append(out, read(e, b))
 			}
 		case event.UserMessage:
 			if b.Source == event.SourcePeer {

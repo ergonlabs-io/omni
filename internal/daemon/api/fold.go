@@ -50,10 +50,17 @@ func CannotRun(code string) bool {
 	return code == loop.NoticeCannotRun || code == loop.NoticeSandbox
 }
 
-// childRef is a child session and where its parent announced it.
+// childRef is a child session, where its parent announced it, and its latest state.
 type childRef struct {
-	id  event.SessionID
-	seq uint64
+	id    event.SessionID
+	seq   uint64
+	state string
+}
+
+// childLive reports whether a child's state says it has yet to be heard from. Any
+// other state is how it ended.
+func childLive(state string) bool {
+	return state == event.ChildRunning || state == event.ChildDetached
 }
 
 // fold is what a session's log adds up to: everything a client can be told
@@ -153,8 +160,10 @@ func (f *fold) apply(e event.Entry) {
 			at := f.spent
 			f.spentAt = &at
 		}
-		if !slices.ContainsFunc(f.children, func(c childRef) bool { return c.id == b.SessionID }) {
-			f.children = append(f.children, childRef{b.SessionID, e.Seq})
+		if i := slices.IndexFunc(f.children, func(c childRef) bool { return c.id == b.SessionID }); i >= 0 {
+			f.children[i].state = b.State
+		} else {
+			f.children = append(f.children, childRef{b.SessionID, e.Seq, b.State})
 		}
 	case event.Taint:
 		f.tainted = true
@@ -290,14 +299,15 @@ type foldFile struct {
 }
 
 type childFile struct {
-	ID  event.SessionID `json:"id"`
-	Seq uint64          `json:"seq"`
+	ID    event.SessionID `json:"id"`
+	Seq   uint64          `json:"seq"`
+	State string          `json:"state,omitempty"`
 }
 
 func (f *fold) file() foldFile {
 	children := make([]childFile, len(f.children))
 	for i, c := range f.children {
-		children[i] = childFile{c.id, c.seq}
+		children[i] = childFile{c.id, c.seq, c.state}
 	}
 	return foldFile{
 		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
@@ -319,7 +329,7 @@ func (s foldFile) fold() *fold {
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 	}
 	for _, c := range s.Children {
-		f.children = append(f.children, childRef{c.ID, c.Seq})
+		f.children = append(f.children, childRef{c.ID, c.Seq, c.State})
 	}
 	if f.decided == nil {
 		f.decided = map[event.ApprovalID]event.ApprovalDecision{}

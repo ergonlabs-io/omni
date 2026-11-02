@@ -64,6 +64,8 @@ LastTurn?: LastTurn
 Limits?: Limits
 ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
+ListInboxParams?: ListInboxParams
+ListInboxResult?: ListInboxResult
 ListProjectsParams?: ListProjectsParams
 ListProjectsResult?: ListProjectsResult
 ListSessionsParams?: ListSessionsParams
@@ -89,6 +91,7 @@ ParentRef?: ParentRef
 Part?: Part
 PeerMessage?: PeerMessage
 PendingApproval?: PendingApproval
+PendingMessage?: PendingMessage
 PrefixPart?: PrefixPart
 ProcessRef?: ProcessRef
 Project?: Project
@@ -325,6 +328,7 @@ checkpoints: (CheckpointInfo[] | null)
 turns: number
 }
 export interface ChildSession {
+artifacts?: (string[] | null)
 sessionId: string
 state: string
 toolCallId: string
@@ -525,6 +529,7 @@ outcome: string
 export interface ParentRef {
 session: string
 toolCallId: string
+wake?: (string | null)
 }
 export interface StuckWriter {
 pid: number
@@ -576,6 +581,21 @@ approvals: (PendingApproval[] | null)
 export interface PendingApproval {
 request: ApprovalRequest
 sessionId: string
+}
+export interface ListInboxParams {
+sessionId?: (string | null)
+}
+export interface ListInboxResult {
+messages: (PendingMessage[] | null)
+}
+export interface PendingMessage {
+authority: string
+from: string
+senderTainted?: (boolean | null)
+sessionId: string
+text: string
+type: string
+urgent?: (boolean | null)
 }
 export interface ListProjectsParams {
 cursor?: (string | null)
@@ -741,6 +761,7 @@ export interface PeerMessage {
 authority: string
 body: unknown
 from: string
+quiet?: (boolean | null)
 senderTainted?: (boolean | null)
 type: string
 urgent?: (boolean | null)
@@ -1033,6 +1054,7 @@ export interface Methods {
   'daemon.unwatch': { params: UnwatchParams; result: Empty }
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
+  'inbox.list': { params: ListInboxParams; result: ListInboxResult }
   'mcpAuth.begin': { params: MCPBeginParams; result: SignInPrompt }
   'mcpAuth.cancel': { params: MCPSignInRef; result: Empty }
   'mcpAuth.list': { params: Empty; result: MCPListResult }

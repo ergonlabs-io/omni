@@ -34,7 +34,7 @@ func (s *Session) build() map[string]tools.Tool {
 	set := []tools.Tool{
 		read,
 		edit.New(s.ledger),
-		&tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir},
+		&tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir, EndsWithTurn: s.cfg.Meta.Parent != nil},
 		tools.Search{},
 		spawnTool{s},
 		tools.Todo{Known: s.knownTask},
@@ -65,8 +65,8 @@ func Specs(set map[string]tools.Tool, model string) []tools.ToolSpec {
 }
 
 const (
-	spawnDescription   = "Start a child session on a task and wait for its result. It starts fresh unless fork is set, and shares your files unless worktree is set."
-	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"}},"required":["task"],"additionalProperties":false}`
+	spawnDescription   = "Start a child and wait for its result. background: don't wait; wake (on_result, on_event, silent) sets what starts your turn. Fresh unless fork; shares files unless worktree."
+	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"},"background":{"type":"boolean"},"wake":{"type":"string"}},"required":["task"]}`
 	messageDescription = "Message parent, child or address. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result."
 	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"type":{"type":"string"},"text":{"type":"string"},"reply_to":{"type":"string"},"topic":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"urgent":{"type":"boolean"}},"required":["to"]}`
 )

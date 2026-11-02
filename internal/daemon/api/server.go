@@ -230,6 +230,8 @@ type Server struct {
 	stops   map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.
 	children map[event.SessionID]*childRun
+	// spawns is a tree's turn to start a child, as a chan struct{}: see oneSpawn.
+	spawns sync.Map
 	// settling holds sessions Native is clearing up, and whether someone has asked
 	// for a run in the meantime.
 	settling map[event.SessionID]bool
@@ -499,18 +501,52 @@ func (s *Server) settleSessions() {
 			s.logf("resume sessions: %v", err)
 			return
 		}
+		var awaited []event.SessionID
 		for _, meta := range metas {
 			if meta.Kind != nativeKind {
 				continue
 			}
-			if err := s.settleSession(meta.ID); err != nil && s.runs.Err() == nil {
+			heard, err := s.settleSession(meta.ID)
+			if err != nil && s.runs.Err() == nil {
 				s.logf("settle session %s: %v", meta.ID, err)
 			}
+			if heard {
+				awaited = append(awaited, meta.ID)
+			}
+		}
+		// Unlike a turn a person was waiting on, nobody is going to ask for these, and
+		// they only go on spending what their tree allows. They wait for every session
+		// to be settled, so that none runs into a log that is being cleared up.
+		for _, meta := range metas {
+			if meta.Kind != nativeKind || meta.Parent == nil {
+				continue
+			}
+			if err := s.resumeChild(meta); err != nil && s.runs.Err() == nil {
+				s.logf("resume session %s: %v", meta.ID, err)
+			}
+		}
+		for _, id := range awaited {
+			s.driveByID(id)
 		}
 	}()
 }
 
-func (s *Server) settleSession(id event.SessionID) error {
+// driveByID is drive for a caller with no use of the session.
+func (s *Server) driveByID(id event.SessionID) {
+	l, err := s.hub.use(s.runs, id)
+	if err != nil {
+		if s.runs.Err() == nil {
+			s.logf("session %s: %v", id, err)
+		}
+		return
+	}
+	defer s.hub.done(l)
+	s.drive(l)
+}
+
+// settleSession clears up one session, and says whether a child left it something it
+// was meant to wake for, which it would have heard if not for the restart.
+func (s *Server) settleSession(id event.SessionID) (bool, error) {
 	// A stream, because this runs for every native session at every start.
 	var r loop.Recovery
 	err := s.cfg.Sessions.Walk(s.runs, id, 0, func(l sessionlog.Line) error {
@@ -524,23 +560,26 @@ func (s *Server) settleSession(id event.SessionID) error {
 		r.Add(e)
 		return nil
 	})
-	if err != nil || !r.Needed() {
-		return err
+	if err != nil {
+		return false, err
+	}
+	if !r.Needed() {
+		return r.Awaited(), nil
 	}
 	l, err := s.hub.use(s.runs, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer s.hub.done(l)
 	meta, w := s.nativeWriter(s.runs, l)
 	if w == nil {
-		return nil
+		return false, nil
 	}
 	// Clearing up isn't running, so the session goes on reading as stopped.
 	s.mu.Lock()
 	if s.closed || s.running[id] {
 		s.mu.Unlock()
-		return nil
+		return r.Awaited(), nil
 	}
 	s.running[id] = true
 	s.settling[id] = false
@@ -557,7 +596,7 @@ func (s *Server) settleSession(id event.SessionID) error {
 	if asked {
 		s.drive(l)
 	}
-	return err
+	return r.Awaited(), err
 }
 
 func (s *Server) hasWork(l *live) bool {

@@ -27,6 +27,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
@@ -67,6 +68,7 @@ const (
 	NoticeBudget          = "budget_exceeded"          // a budget stopped this session
 	NoticeAskUnanswered   = "ask_unanswered"           // the parent's run ended, and left a question
 	NoticeChildLeft       = "child_not_cancelled"      // a stopped turn couldn't cancel a child waiting on it
+	NoticeEventHeld       = "event_held"               // the tree's limits kept a message from starting a turn
 
 	NoticeCompactionRequested = "compaction_requested"    // a command: compact at the next chance
 	NoticeCompactionSkipped   = "compaction_skipped"      // a request found nothing to compact
@@ -91,6 +93,7 @@ type Limits struct {
 	Grace       time.Duration // how long an interrupted tool has to stop
 	IdleTimeout time.Duration // how long a session with nothing to do stays open
 	AskCheck    time.Duration // how often a child waiting on an answer checks its tree's limits
+	EventSettle time.Duration // how long a child's progress waits for the rest of a burst
 	// ContextWindow is how many tokens of context the model takes. Too low only
 	// compacts early.
 	ContextWindow int64
@@ -140,6 +143,7 @@ func (l Limits) withDefaults() Limits {
 	set(&l.Grace, 7*time.Second)
 	set(&l.IdleTimeout, 10*time.Minute)
 	set(&l.AskCheck, 5*time.Second)
+	set(&l.EventSettle, 2*time.Second)
 	set(&l.CacheTTL, 5*time.Minute)
 	if l.ContextWindow == 0 {
 		l.ContextWindow = 200000
@@ -411,11 +415,16 @@ type Recovery struct {
 	over, inTurn, compact bool
 	calls                 map[event.ToolCallID]bool
 	tasks                 map[event.TaskID]bool
+	mail                  inbox.Tally // from children, and meant to start a turn
 }
 
 // RecoveryReads reports whether Add does anything with a kind.
 func RecoveryReads(k event.Kind) bool {
-	return k == event.KindNotice || k == event.KindToolCall || k == event.KindTask || k == event.KindCompaction
+	switch k {
+	case event.KindNotice, event.KindToolCall, event.KindTask, event.KindCompaction, event.KindPeerMessage, event.KindUserMessage:
+		return true
+	}
+	return false
 }
 
 // Add takes the next entry of the log.
@@ -424,7 +433,14 @@ func (r *Recovery) Add(e event.Entry) {
 		r.compact = false
 	}
 	switch b := e.Item.Body.(type) {
+	case event.PeerMessage:
+		if b.Authority == inbox.AuthorityChild && !b.Quiet {
+			r.mail.Add(e)
+		}
+	case event.UserMessage:
+		r.mail.Add(e)
 	case event.Notice:
+		r.mail.Add(e)
 		switch b.Code {
 		case NoticeCancelled:
 			r.over = true
@@ -464,6 +480,10 @@ func (r *Recovery) Add(e event.Entry) {
 func (r *Recovery) Needed() bool {
 	return !r.over && (r.inTurn || r.compact || len(r.calls) > 0 || len(r.tasks) > 0)
 }
+
+// Awaited reports whether the log so far holds something a child sent to start a turn,
+// which the daemon that accepted it didn't get to.
+func (r *Recovery) Awaited() bool { return !r.over && r.mail.Len() > 0 }
 
 // Settle does the part of a run that costs nothing and needs nobody: it stops what
 // the last run left going and says what became of it. It asks no model anything, so
@@ -540,6 +560,8 @@ func (s *Session) Run(ctx context.Context) (err error) {
 func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 	idle := time.NewTimer(s.lim.IdleTimeout)
 	defer idle.Stop()
+	var settling <-chan time.Time
+	settled := false
 	for {
 		if ctx.Err() != nil {
 			return s.ending(ctx, nil)
@@ -564,7 +586,22 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			if posted {
 				continue
 			}
-			delivered, err := s.deliver(entries)
+			if !onlyProgress(entries) {
+				settling, settled = nil, false
+			} else if !settled {
+				if settling == nil {
+					settling = time.After(s.lim.EventSettle)
+				}
+				select {
+				case <-ctx.Done():
+					return s.ending(ctx, nil)
+				case <-s.wake:
+				case <-settling:
+					settled = true
+				}
+				continue
+			}
+			delivered, err := s.deliver(ctx, entries)
 			if err != nil {
 				return err
 			}

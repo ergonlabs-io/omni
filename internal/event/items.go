@@ -296,6 +296,9 @@ type PeerMessage struct {
 	Body      json.RawMessage `json:"body"`
 	Authority string          `json:"authority"`
 	Urgent    bool            `json:"urgent,omitempty"`
+	// Quiet is the daemon's to say too: this starts no turn, and goes in with whatever
+	// next does.
+	Quiet bool `json:"quiet,omitempty"`
 	// SenderTainted is the daemon's to say, from the sender's log. The session it
 	// lands on is tainted before it is there to be read.
 	SenderTainted bool `json:"senderTainted,omitempty"`
@@ -338,12 +341,22 @@ type ChildSession struct {
 	SessionID  SessionID  `json:"sessionId"`
 	ToolCallID ToolCallID `json:"toolCallId"`
 	State      string     `json:"state"`
+	// Artifacts is what the child's result will carry whatever it does, on the link
+	// that first names it, so that a restart can't lose them.
+	Artifacts []string `json:"artifacts,omitempty"`
 }
 
 // The states of a ChildSession. One that has finished has its Result's status.
 const (
 	ChildRunning  = "running"
 	ChildDetached = "detached" // its parent ended first; it goes on by itself
+)
+
+// What of a background child's starts a turn in its parent, as a ParentRef's Wake.
+const (
+	WakeOnResult = "on_result" // its result, or a question
+	WakeOnEvent  = "on_event"  // anything it sends
+	WakeSilent   = "silent"    // nothing: it waits for the parent's next turn
 )
 
 // Result is a child session's final result. It is on the child's log and its

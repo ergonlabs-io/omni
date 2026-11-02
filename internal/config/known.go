@@ -44,6 +44,7 @@ var knownNativePaths = map[string]bool{
 	"max_depth":              true,
 	"tree_max_tokens":        true,
 	"tree_max_minutes":       true,
+	"tree_max_tasks":         true,
 	"max_steps":              true,
 	"max_skills":             true,
 	"max_skill_bytes":        true,

@@ -1,0 +1,488 @@
+package daemon
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
+)
+
+// gate holds a replay handler until it is opened. A test that fails still opens it, or
+// the backend would wait for that handler for ever.
+type gate struct {
+	c    chan struct{}
+	open func()
+}
+
+func newGate() gate {
+	c := make(chan struct{})
+	return gate{c, sync.OnceFunc(func() { close(c) })}
+}
+
+// turnsDone counts a log's finished turns.
+func turnsDone(entries []event.Entry) int {
+	n := 0
+	for _, e := range entries {
+		if b, ok := e.Item.Body.(event.Notice); ok && b.Code == loop.NoticeTurnCompleted {
+			n++
+		}
+	}
+	return n
+}
+
+func afterTurns(n int) func([]event.Entry) bool {
+	return func(entries []event.Entry) bool { return turnsDone(entries) >= n }
+}
+
+// deliveries is what a log has handed to its model from other sessions, in order.
+func deliveries(entries []event.Entry) []string {
+	var out []string
+	for _, e := range entries {
+		if b, ok := e.Item.Body.(event.UserMessage); ok && b.Source == event.SourcePeer {
+			out = append(out, b.Content[0].Text)
+		}
+	}
+	return out
+}
+
+func (tr *tree) say(t *testing.T, id event.SessionID, key, text string) {
+	t.Helper()
+	nativeCall[api.SubmitResult](t, tr.c, "session.submit", api.SubmitParams{
+		SessionID: id, ClientMsgID: key, Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: text}}},
+	})
+}
+
+// childOf waits for a session's first child.
+func (tr *tree) childOf(t *testing.T, id event.SessionID) event.SessionID {
+	t.Helper()
+	entries := tr.waitFor(t, id, func(entries []event.Entry) bool { return len(childrenOf(entries)) > 0 })
+	return childrenOf(entries)[0]
+}
+
+// quietly checks that a session has done no more than this after a moment for it to.
+func (tr *tree) quietly(t *testing.T, id event.SessionID, turns int) {
+	t.Helper()
+	time.Sleep(100 * time.Millisecond)
+	if got := turnsDone(tr.entries(t, id)); got != turns {
+		t.Fatalf("%d turns, not %d: %s", got, turns, describe(tr.entries(t, id)))
+	}
+}
+
+// The whole way, against the replay backend: a child that is going to take a while
+// leaves its parent free to answer a person, and the parent gets a turn of its own when
+// the child ends.
+func TestABackgroundChildLeavesItsParentFree(t *testing.T) {
+	release := newGate()
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start the long job"):
+			<-release.c
+			return text("the job came to 42")
+		case strings.Contains(body, "the job came to 42"):
+			return text("told the person it was 42")
+		case strings.Contains(body, "what time is it"):
+			return text("noon")
+		case answered(body):
+			return text("started it")
+		}
+		return spawnCall(map[string]any{"task": "the long job", "background": true})
+	})
+	t.Cleanup(release.open)
+	id := tr.start(t, folder(t), "start the long job")
+	entries := tr.waitFor(t, id, afterTurns(1))
+	var out struct {
+		Status  string `json:"status"`
+		Session string `json:"session"`
+	}
+	call := toolOutput(entries, "spawn")
+	if err := json.Unmarshal(call.RawOutput, &out); err != nil || out.Status != event.ChildRunning || call.Status != event.ToolCompleted {
+		t.Fatalf("%v %s %s", err, call.RawOutput, call.Status)
+	}
+	if hasResult(entries) {
+		t.Fatal("a result already")
+	}
+
+	tr.say(t, id, "other", "what time is it")
+	entries = tr.waitFor(t, id, afterTurns(2))
+	if len(deliveries(entries)) != 0 {
+		t.Fatalf("delivered %q", deliveries(entries))
+	}
+
+	release.open()
+	entries = tr.waitFor(t, id, afterTurns(3))
+	if got := deliveries(entries); len(got) != 1 || !strings.Contains(got[0], "the job came to 42") {
+		t.Fatalf("delivered %q", got)
+	}
+	if res := resultOf(entries); res == nil || res.Status != event.ResultCompleted {
+		t.Fatalf("result = %+v", res)
+	}
+	tr.quietly(t, id, 3)
+}
+
+// What a spawn asks for decides what a child's words start. Each child says how it is
+// getting on and then waits to be let go, so that it is still running when that's checked.
+func TestWakeSaysWhatStartsAParentsTurn(t *testing.T) {
+	for wake, c := range map[string]struct {
+		progress, result bool
+	}{
+		"":                 {false, true},
+		event.WakeOnResult: {false, true},
+		event.WakeOnEvent:  {true, true},
+		event.WakeSilent:   {false, false},
+	} {
+		t.Run("wake="+wake, func(t *testing.T) {
+			release := newGate()
+			tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+				switch {
+				case !strings.Contains(body, "start a job"):
+					if !answered(body) {
+						return toolCall("message", map[string]any{"to": "parent", "type": "notify", "topic": "job", "text": "halfway there"})
+					}
+					<-release.c
+					return text("all done")
+				case strings.Contains(body, "Everything between the"):
+					return text("noted")
+				case answered(body):
+					return text("started it")
+				}
+				return spawnCall(map[string]any{"task": "the job", "background": true, "wake": wake})
+			})
+			t.Cleanup(release.open)
+			id := tr.start(t, folder(t), "start a job")
+			tr.waitFor(t, id, afterTurns(1))
+			tr.waitFor(t, id, func(entries []event.Entry) bool { return len(inbox.Pending(entries))+len(deliveries(entries)) > 0 })
+			turns := 1
+			if c.progress {
+				turns = 2
+				tr.waitFor(t, id, afterTurns(2))
+			}
+			tr.quietly(t, id, turns)
+
+			release.open()
+			if c.result {
+				turns++
+				tr.waitFor(t, id, afterTurns(turns))
+			} else {
+				tr.waitFor(t, id, func(entries []event.Entry) bool { return len(inbox.Pending(entries)) == 2 })
+			}
+			tr.quietly(t, id, turns)
+			if c.result {
+				return
+			}
+			if got := deliveries(tr.entries(t, id)); len(got) != 0 {
+				t.Fatalf("delivered %q", got)
+			}
+			tr.say(t, id, "next", "and how is it going")
+			entries := tr.waitFor(t, id, afterTurns(turns+1))
+			if got := deliveries(entries); len(got) != 2 || !strings.Contains(got[0], "halfway there") || !strings.Contains(got[1], "all done") {
+				t.Fatalf("delivered %q", got)
+			}
+		})
+	}
+}
+
+// A message that arrives during a turn waits for it to end, whatever it is.
+func TestAResultWaitsForTheTurnToEnd(t *testing.T) {
+	release, finish, busy := newGate(), newGate(), make(chan struct{})
+	var modelBusy atomic.Bool
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start a job"):
+			<-release.c
+			return text("all done")
+		case strings.Contains(body, "Everything between the"):
+			return text("noted")
+		case strings.Contains(body, "think hard") && !modelBusy.Swap(true):
+			close(busy)
+			<-finish.c
+			return text("thought")
+		case strings.Contains(body, "think hard"):
+			return text("thought")
+		case answered(body):
+			return text("started it")
+		}
+		return spawnCall(map[string]any{"task": "the job", "background": true})
+	})
+	t.Cleanup(finish.open)
+	t.Cleanup(release.open)
+	id := tr.start(t, folder(t), "start a job")
+	tr.waitFor(t, id, afterTurns(1))
+	tr.say(t, id, "m2", "think hard")
+	<-busy
+	release.open()
+	// The child ends while the model is busy.
+	tr.waitFor(t, id, func(entries []event.Entry) bool { return len(inbox.Pending(entries)) == 1 && turnsDone(entries) == 1 })
+	finish.open()
+	entries := tr.waitFor(t, id, afterTurns(3))
+
+	var ends, delivered []int
+	for i, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.Notice:
+			if b.Code == loop.NoticeTurnCompleted {
+				ends = append(ends, i)
+			}
+		case event.UserMessage:
+			if b.Source == event.SourcePeer {
+				delivered = append(delivered, i)
+			}
+		}
+	}
+	if len(delivered) != 1 || delivered[0] < ends[1] || delivered[0] > ends[2] {
+		t.Fatalf("delivered at %v, turns ended at %v:\n%s", delivered, ends, describe(entries))
+	}
+}
+
+// A child's question reaches an idle parent, and answering it holds nothing of the
+// parent's up, as it does for a child that the parent was waiting on.
+func TestABackgroundChildAsksAndItsParentGoesOn(t *testing.T) {
+	release := newGate()
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start a job"):
+			if !answered(body) {
+				return toolCall("message", map[string]any{"to": "parent", "type": "ask", "text": "which port?"})
+			}
+			<-release.c
+			if !strings.Contains(body, "use 8080") {
+				return text("I never heard")
+			}
+			return text("used 8080")
+		case strings.Contains(body, `"tool_use_id":"reply"`):
+			return text("answered it")
+		case strings.Contains(body, "which port?"):
+			match := question.FindStringSubmatch(body)
+			return toolCallAs("reply", "message", map[string]any{"to": match[2], "type": "answer", "reply_to": match[1], "text": "use 8080"})
+		case answered(body):
+			return text("started it")
+		}
+		return spawnCall(map[string]any{"task": "the job", "background": true})
+	})
+	t.Cleanup(release.open)
+	id := tr.start(t, folder(t), "start a job")
+	child := tr.childOf(t, id)
+	tr.waitFor(t, id, afterTurns(2))
+	if hasResult(tr.entries(t, child)) {
+		t.Fatal("the child ended early")
+	}
+	if got := deliveries(tr.entries(t, child)); len(got) != 1 || !strings.Contains(got[0], "use 8080") {
+		t.Fatalf("delivered %q", got)
+	}
+	release.open()
+	entries := tr.waitFor(t, id, afterTurns(3))
+	if got := deliveries(entries); len(got) != 2 || !strings.Contains(got[1], "used 8080") {
+		t.Fatalf("delivered %q", got)
+	}
+}
+
+// A parent can change what a running child is doing, in a turn of its own.
+func TestAParentSteersARunningBackgroundChild(t *testing.T) {
+	first := newGate()
+	var once atomic.Bool
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start a job"):
+			if strings.Contains(body, "do it in Go") {
+				return text("done in Go")
+			}
+			if !once.Swap(true) {
+				<-first.c
+				return toolCall("bash", map[string]any{"command": "true"})
+			}
+			return text("done in Rust")
+		case strings.Contains(body, "Everything between the"):
+			return text("noted")
+		case strings.Contains(body, "change the plan") && !strings.Contains(body, `"tool_use_id":"steer"`):
+			return toolCallAs("steer", "message", map[string]any{"to": spawnedChild(body), "text": "do it in Go"})
+		case strings.Contains(body, "change the plan"):
+			return text("told it")
+		case answered(body):
+			return text("started it")
+		}
+		return spawnCall(map[string]any{"task": "the job", "background": true})
+	})
+	t.Cleanup(first.open)
+	id := tr.start(t, folder(t), "start a job")
+	child := tr.childOf(t, id)
+	tr.waitFor(t, id, afterTurns(1))
+	tr.say(t, id, "m2", "change the plan")
+	tr.waitFor(t, id, afterTurns(2))
+	tr.waitFor(t, child, func(entries []event.Entry) bool { return len(inbox.Pending(entries)) == 1 })
+	first.open()
+	entries := tr.waitFor(t, id, afterTurns(3))
+	if got := deliveries(entries); len(got) != 1 || !strings.Contains(got[0], "done in Go") {
+		t.Fatalf("delivered %q", got)
+	}
+}
+
+// spawnedChild reads the ID out of a spawn's result in a request.
+func spawnedChild(body string) string {
+	_, rest, _ := strings.Cut(body, `session\":\"`)
+	id, _, _ := strings.Cut(rest, `\"`)
+	return id
+}
+
+// A tree only runs so many sessions at once, and a model that goes over hears why.
+func TestATreeRunsOnlySoManyChildren(t *testing.T) {
+	release := newGate()
+	limits := api.DefaultTreeLimits()
+	limits.MaxTasks = 2
+	var calls atomic.Int32
+	tr := treeDaemon(t, limits, nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start jobs"):
+			<-release.c
+			return text("all done")
+		case strings.Contains(body, "Everything between the"):
+			return text("noted")
+		}
+		switch n := calls.Add(1); n {
+		case 1, 2, 3:
+			return toolCallAs("c"+string(rune('0'+n)), "spawn", map[string]any{"task": "a job", "background": true})
+		}
+		return text("started them")
+	})
+	t.Cleanup(release.open)
+	id := tr.start(t, folder(t), "start jobs")
+	entries := tr.waitFor(t, id, afterTurns(1))
+	call := toolOutput(entries, "spawn")
+	if call.Status != event.ToolFailed || !strings.Contains(string(call.RawOutput), "2 child sessions running") {
+		t.Fatalf("%s %s", call.Status, call.RawOutput)
+	}
+	if got := len(childrenOf(entries)); got != 2 {
+		t.Fatalf("%d children", got)
+	}
+	release.open()
+	// Both end, and a turn or two later it has heard from both.
+	tr.waitFor(t, id, func(entries []event.Entry) bool { return len(deliveries(entries)) == 2 })
+}
+
+// A turn that nobody asked for spends the tree's budget, so one with none left doesn't
+// start. What came is still there for a person, whose own turns are never refused.
+func TestAnEventWaitsWhenTheTreeHasSpentItsBudget(t *testing.T) {
+	limits := api.DefaultTreeLimits()
+	limits.MaxTokens = 1
+	tr := treeDaemon(t, limits, nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start a job"):
+			return text("all done")
+		case strings.Contains(body, "what happened"):
+			return text("it finished")
+		case answered(body):
+			return text("started it")
+		}
+		return spawnCall(map[string]any{"task": "the job", "background": true})
+	})
+	id := tr.start(t, folder(t), "start a job")
+	tr.waitFor(t, id, logHasNotice(loop.NoticeEventHeld))
+	tr.quietly(t, id, 1)
+	entries := tr.entries(t, id)
+	if len(deliveries(entries)) != 0 || len(inbox.Pending(entries)) != 1 {
+		t.Fatalf("delivered %q, waiting %d", deliveries(entries), len(inbox.Pending(entries)))
+	}
+
+	tr.say(t, id, "m2", "what happened")
+	entries = tr.waitFor(t, id, afterTurns(2))
+	if got := deliveries(entries); len(got) != 1 {
+		t.Fatalf("delivered %q", got)
+	}
+}
+
+// A daemon that stops in the middle of a background child's turn picks that same turn up,
+// and its parent hears of it once.
+func TestABackgroundChildResumesAfterARestart(t *testing.T) {
+	var childAsks, parentHears atomic.Int32
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start a job"):
+			if childAsks.Add(1) == 1 {
+				return stalledReply()
+			}
+			return text("all done")
+		case strings.Contains(body, "Everything between the"):
+			parentHears.Add(1)
+			return text("noted")
+		case answered(body):
+			return text("started it")
+		}
+		return spawnCall(map[string]any{"task": "the job", "background": true})
+	})
+	id := tr.start(t, folder(t), "start a job")
+	child := tr.childOf(t, id)
+	tr.waitFor(t, id, afterTurns(1))
+	deadline := time.Now().Add(nativeTimeout)
+	for childAsks.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the child never asked")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	tr.restart(t)
+
+	entries := tr.waitFor(t, id, afterTurns(2))
+	if got := deliveries(entries); len(got) != 1 || !strings.Contains(got[0], "all done") {
+		t.Fatalf("delivered %q", got)
+	}
+	if res := resultOf(entries); res == nil || res.Status != event.ResultCompleted {
+		t.Fatalf("result = %+v", res)
+	}
+	turns := 0
+	for _, e := range tr.entries(t, child) {
+		if b, ok := e.Item.Body.(event.Notice); ok && b.Code == loop.NoticeTurnStarted {
+			turns++
+		}
+	}
+	if turns != 1 || childAsks.Load() != 2 {
+		t.Fatalf("%d turns, %d requests", turns, childAsks.Load())
+	}
+
+	// And the next daemon has nothing to do about it.
+	tr.restart(t)
+	tr.quietly(t, id, 2)
+	if parentHears.Load() != 1 {
+		t.Fatalf("the parent heard %d times", parentHears.Load())
+	}
+}
+
+// A child that a parent's call was waiting on carries on as well. That call is over, and
+// the model hears so, so the result comes the same way as a background child's.
+func TestAWaitedChildResumesAfterARestart(t *testing.T) {
+	var childAsks atomic.Int32
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start a job"):
+			if childAsks.Add(1) == 1 {
+				return stalledReply()
+			}
+			return text("all done")
+		case strings.Contains(body, "Everything between the"):
+			return text("noted")
+		}
+		if answered(body) {
+			return text("waiting to hear")
+		}
+		return spawnCall(map[string]any{"task": "the job"})
+	})
+	id := tr.start(t, folder(t), "start a job")
+	child := tr.childOf(t, id)
+	tr.waitFor(t, child, func([]event.Entry) bool { return childAsks.Load() > 0 })
+
+	tr.restart(t)
+
+	entries := tr.waitFor(t, id, func(entries []event.Entry) bool { return len(deliveries(entries)) > 0 })
+	if got := deliveries(entries); len(got) != 1 || !strings.Contains(got[0], "all done") {
+		t.Fatalf("delivered %q", got)
+	}
+	if call := toolOutput(entries, "spawn"); call == nil || !strings.Contains(string(call.RawOutput), "carries on from its log") {
+		t.Fatalf("%+v", call)
+	}
+}

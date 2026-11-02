@@ -112,6 +112,7 @@ func (*spawnNest) Await(context.Context, event.ToolCallID) (event.Result, error)
 func (*spawnNest) Abandon(context.Context, event.ToolCallID) error { return nil }
 func (*spawnNest) TurnStopped(context.Context) error               { return nil }
 func (*spawnNest) Admit(context.Context) error                     { return nil }
+func (*spawnNest) AdmitEvent(context.Context) error                { return nil }
 
 func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
 	for _, tc := range []struct {

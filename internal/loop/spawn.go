@@ -28,6 +28,9 @@ type Spawn struct {
 	Model    string // config's subagent model, or the session's own, if empty
 	Fork     bool   // start from the parent's context, not from nothing
 	Worktree bool   // work in its own git worktree, or not at all
+	// Wake makes it a background child: Spawn doesn't wait for it, and this says what it
+	// sends that starts a turn here. Empty means Spawn waits.
+	Wake string
 }
 
 // Nest is the daemon's side of a session's tree. It is an interface because the
@@ -36,7 +39,8 @@ type Spawn struct {
 type Nest interface {
 	// Spawn starts a child and waits for its result, until ctx ends. A child that
 	// never got going is an error, and a child that did is a Result, however it went.
-	// A child that asks its parent something ends the wait early, as ResultAsked.
+	// A child that asks its parent something ends the wait early, as ResultAsked. A
+	// background child is a Result with status event.ChildRunning, once it has started.
 	Spawn(ctx context.Context, req Spawn) (event.Result, error)
 	// Await goes on waiting for the child of a spawn call, in the same way. A zero
 	// Result means that child is over, and its result reaches the inbox instead.
@@ -49,6 +53,9 @@ type Nest interface {
 	TurnStopped(ctx context.Context) error
 	// Admit says whether the session may make another model call.
 	Admit(ctx context.Context) error
+	// AdmitEvent says whether something other than a person may start a turn here. The
+	// top session of a tree has no limits for a person, and has them for this.
+	AdmitEvent(ctx context.Context) error
 }
 
 // LimitBudget is the Limit of a LimitError from a budget a person set, rather than a
@@ -83,6 +90,14 @@ func count(n *int64) int64 {
 		return 0
 	}
 	return *n
+}
+
+// holdEvent is a turn nobody here asked for being refused. The messages stay in the
+// inbox, for a person's next input, or a later event if there is room by then. This has
+// to be on the log, or the log would go on saying there is work to do. See deliverable.
+func (s *Session) holdEvent(err error) error {
+	_, werr := s.notify("", "warn", NoticeEventHeld, "a message waits, as it can't start a turn now: "+err.Error())
+	return werr
 }
 
 // overLimit stops a turn the daemon won't let make another call. Like every other
@@ -244,10 +259,27 @@ func (spawnTool) Render(string) tools.ToolSpec {
 func (spawnTool) Classify(json.RawMessage) tools.Effect { return tools.External }
 
 type spawnInput struct {
-	Task     string `json:"task"`
-	Model    string `json:"model"`
-	Fork     bool   `json:"fork"`
-	Worktree bool   `json:"worktree"`
+	Task       string `json:"task"`
+	Model      string `json:"model"`
+	Fork       bool   `json:"fork"`
+	Worktree   bool   `json:"worktree"`
+	Background bool   `json:"background"`
+	Wake       string `json:"wake"`
+}
+
+// wake is what the input asks a child to wake this session with.
+func (in spawnInput) wake() (string, error) {
+	switch {
+	case !in.Background && in.Wake != "":
+		return "", errors.New("wake is for a background child: set background too")
+	case !in.Background:
+		return "", nil
+	case in.Wake == "":
+		return event.WakeOnResult, nil
+	case !inbox.ValidWake(in.Wake):
+		return "", fmt.Errorf("no wake %q: on_result, on_event or silent", in.Wake)
+	}
+	return in.Wake, nil
 }
 
 func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
@@ -263,6 +295,10 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 		case t.s.cfg.Nest == nil:
 			return spawnFailed("spawn is not available here: nothing is running this session that can start a child")
 		}
+		wake, werr := in.wake()
+		if werr != nil {
+			return spawnFailed(werr.Error())
+		}
 		model := in.Model
 		// A fork takes its parent's context with it, so it stays on its parent's model
 		// unless asked: another may not fit that context, or be able to read it.
@@ -272,7 +308,7 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 		if model == "" {
 			model = t.s.model
 		}
-		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree})
+		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree, Wake: wake})
 		return t.s.heardFrom(ctx, call.ID, res, err, env)
 	})
 }
@@ -288,6 +324,8 @@ func (s *Session) heardFrom(ctx context.Context, call event.ToolCallID, res even
 			return spawnTool{s}.abandon(call)
 		case err != nil:
 			return spawnFailed(err.Error())
+		case res.Status == event.ChildRunning:
+			return s.startedOutput(res)
 		case res.Status != ResultAsked:
 			return spawnOutput(res)
 		}
@@ -321,13 +359,31 @@ func askedOutput(res event.Result) (tools.Result, error) {
 	return tools.Result{Output: out}, err
 }
 
+// startedOutput is a background child, as the model reads it. Nothing in the frozen
+// prefix says all this, so this is where a model learns it.
+func (s *Session) startedOutput(res event.Result) (tools.Result, error) {
+	summary := "It runs by itself, and your turn goes on. What it asks and how it ends come as messages, which wait for your turn to end. message reaches it by this ID while it runs."
+	if s.cfg.Meta.Parent != nil {
+		summary += " You are a child yourself, so once your turn ends it carries on without you, and you won't hear how it ends."
+	}
+	out, err := json.Marshal(struct {
+		Session event.SessionID `json:"session"`
+		Status  string          `json:"status"`
+		Summary string          `json:"summary"`
+	}{res.SessionID, res.Status, summary})
+	return tools.Result{Output: out}, err
+}
+
 // abandon is a call that nobody is waiting for. A turn that was stopped takes its
 // child with it, or a stopped parent would leave work running that nobody can see.
 // A run that is ending isn't that: the daemon going stops everything anyway, and a
 // parent that failed leaves its child to the daemon to detach.
 func (t spawnTool) abandon(call event.ToolCallID) (tools.Result, error) {
 	s := t.s
-	if s.failure() == nil && !s.stopping() {
+	if s.stopping() {
+		return spawnFailed("the daemon stopped before its child finished: the child carries on from its log, and how it ends comes as a message")
+	}
+	if s.failure() == nil {
 		if err := s.cfg.Nest.Abandon(s.logCtx, call); err != nil {
 			return spawnFailed("the turn was interrupted, and its child could not be cancelled: " + err.Error())
 		}

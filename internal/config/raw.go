@@ -71,10 +71,12 @@ type rawNative struct {
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`
 	ProviderMaxInflight map[string]int `toml:"provider_max_inflight"`
-	// MaxDepth, TreeMaxTokens and TreeMaxMinutes limit a tree of nested sessions.
+	// MaxDepth, TreeMaxTokens, TreeMaxMinutes and TreeMaxTasks limit a tree of nested
+	// sessions.
 	MaxDepth       *int   `toml:"max_depth"`
 	TreeMaxTokens  *int64 `toml:"tree_max_tokens"`
 	TreeMaxMinutes *int   `toml:"tree_max_minutes"`
+	TreeMaxTasks   *int   `toml:"tree_max_tasks"`
 	// MaxSteps limits model calls in a turn, CompactAtPercent is how full a session's
 	// context can get, and SubagentModel is what a child runs on if nothing names one.
 	MaxSteps         *int    `toml:"max_steps"`
