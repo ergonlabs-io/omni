@@ -346,6 +346,19 @@ func TestEveryRevisionCompletes(t *testing.T) {
 	})
 }
 
+// The capability didn't exist yet, so a server this old can't have declared it.
+func TestTheOldestRevisionCompletesWithoutACapability(t *testing.T) {
+	b := newBench(t, fake(t, "a", "oldest"))
+	b.ok(`{"server":"a"}`)
+	if got := b.ok(`{"server":"a","resource":"file:///{name}.md","complete":"name","value":"x"}`); !strings.Contains(got, "answered") {
+		t.Fatalf("completion: %s", got)
+	}
+
+	b = newBench(t, fake(t, "a"))
+	b.ok(`{"server":"a"}`)
+	b.refused(`{"server":"a","resource":"file:///{name}.md","complete":"name","value":"x"}`, "doesn't offer completion")
+}
+
 // waitFor gives a notification time to arrive.
 func waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()

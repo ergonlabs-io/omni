@@ -288,7 +288,8 @@ func (m *Servers) offered(conn *connection, in input) error {
 // complete asks for suggestions. It's a lookup, but what's typed so far still goes
 // to the server, so it counts as using it.
 func (m *Servers) complete(ctx context.Context, call tools.Call, s *server, conn *connection, in input, env tools.Env) (tools.Result, error) {
-	if caps := conn.client.capabilities(); caps == nil || caps.Completions == nil {
+	// The capability came in with 2025-03-26. Before it a server could only be asked.
+	if caps := conn.client.capabilities(); conn.client.protocol() >= "2025-03-26" && (caps == nil || caps.Completions == nil) {
 		return tools.Result{}, refused("%s doesn't offer completion", in.Server)
 	}
 	ref := &sdk.CompleteReference{Type: "ref/prompt", Name: in.Prompt}
