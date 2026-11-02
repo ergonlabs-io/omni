@@ -1,0 +1,14 @@
+{
+  "name": "omni-real-mcp-servers",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "@modelcontextprotocol/conformance": "0.1.16",
+    "@modelcontextprotocol/server-everything": "2.1.0",
+    "@modelcontextprotocol/server-filesystem": "2.1.0",
+    "everything-2025-01": "npm:@modelcontextprotocol/server-everything@2025.1.14",
+    "everything-2025-05": "npm:@modelcontextprotocol/server-everything@2025.5.12",
+    "everything-2025-09": "npm:@modelcontextprotocol/server-everything@2025.9.25",
+    "everything-2026-01": "npm:@modelcontextprotocol/server-everything@2026.1.26"
+  }
+}

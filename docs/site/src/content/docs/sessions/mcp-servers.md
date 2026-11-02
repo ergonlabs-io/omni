@@ -27,6 +27,10 @@ a name wins.
 Servers you've set up for yourself in `~/.claude.json` count too, both the ones for
 everywhere and the ones for this project. A project's definition of a name wins.
 
+A server started with `npx` or `uvx` fetches itself on first use, so that start needs
+network, which is asked for like any other. Without it the server doesn't start, and
+the session is told why. Each sandbox has its own cache, so a new one fetches again.
+
 omni speaks every revision of the protocol, from `2024-11-05` to `2026-07-28`, and
 settles on one with each server. Stdio, Streamable HTTP and the older HTTP+SSE
 transport all work: name `"type": "sse"`, or let omni find it from an `http` entry. A
@@ -65,7 +69,8 @@ definitions, and what the model really received.
 - **Tasks**, the official extension for long jobs. omni follows a task to its end, for
   up to an hour.
 - **Logs and progress.** A server's log goes to the session's log for you to read, and
-  never to the model. Progress shows while a call runs.
+  never to the model, from its first call on: what it logs before that goes unread.
+  Progress shows while a call runs.
 
 A model that takes images sees a server's PNG, JPEG or still GIF images, up to 3.75 MB
 each and eight a call. A request holds the newest 20, and the model is told about any
@@ -80,7 +85,10 @@ A server only gets to ask while it's being used, and what it asks comes to you.
 it's from, and your answer goes to that server and not to the model. omni turns away
 anything that looks like it's after a secret, such as a password, token or card
 number, without showing it to you, and the session's log says it did. Forms that send
-you to a web page aren't offered.
+you to a web page aren't offered. The desktop app draws text, number, yes-or-no,
+single-choice and multiple-choice fields, starting from any defaults the server gave.
+It shows them in alphabetical order, whatever order the server listed them in, and it
+doesn't check that a field marked as an email, address or date looks like one.
 
 **A model's time.** A server can ask for a model to answer something, which spends your
 budget on text it chose. You see the whole prompt and approve each one. The request
@@ -179,7 +187,10 @@ omni mcp logout <url>          # forget it, and revoke it where that's offered
 ```
 
 If an authorization server can't register omni by itself, register a client there
-and pass `--client-id`.
+and pass `--client-id`. omni is a public client, so one that also needs a client secret
+can't be used. Neither can a server that signs in only the `2025-03-26` way, with no
+protected resource metadata: omni says it doesn't offer a sign-in. If either takes a
+token, `omni mcp token` is the way in.
 
 ### How a credential is used
 

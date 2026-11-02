@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux
+.PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real
 
 all: check build
 
@@ -105,6 +105,17 @@ test-linux-pkgs:
 	unsandboxed=$$(grep -cE 'sandbox unavailable|no sandbox here' "$$log"); \
 	echo "linux tests: $$ran ran, $$unsandboxed without a sandbox"; \
 	[ "$$code" = 0 ] && [ "$$ran" -gt 0 ] && [ "$$unsandboxed" = 0 ]
+
+# Real MCP servers, at the versions locked in internal/mcp/testdata/real, and the
+# official conformance suite. It downloads them, so it's no part of `check`. What it
+# downloads goes in a new directory and only runs in omni's sandbox. Results go to
+# mcp-real-results.md there, and the directory is removed by hand.
+test-mcp-real:
+	@dir=$$(mktemp -d)/packages; \
+	internal/mcp/testdata/real/install.sh "$$dir" >/dev/null && \
+	echo "packages: $$dir" && \
+	OMNI_REQUIRE_SANDBOX=1 OMNI_MCP_REAL_DIR="$$dir" OMNI_MCP_REAL_RESULTS="$$dir/../mcp-real-results.md" \
+		go test -tags mcpreal -run 'TestReal' -count=1 -timeout 30m ./internal/mcp
 
 # Doc 09 §3: `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
 # omni must never print a banner. Guard it in the build, not just in review.
