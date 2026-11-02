@@ -640,6 +640,11 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if s.URL == "" && in.Escalate == tools.EscalateNone {
+			// npx and uvx fetch a server on first use, and what they say about having no
+			// network is no help, when they say anything.
+			err = fmt.Errorf("%w. It had no network: one that fetches itself needs escalate network", err)
+		}
 		m.mu.Lock()
 		s.failure = err.Error()
 		m.mu.Unlock()

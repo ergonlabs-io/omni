@@ -737,6 +737,14 @@ func TestServerInTheSandbox(t *testing.T) {
 	}
 }
 
+func TestAServerThatDidntStartIsToldAboutTheNetwork(t *testing.T) {
+	b := newBench(t, fake(t, "a", "exit-at-once"))
+	b.refused(`{"server":"a"}`, "needs escalate network")
+	if res := b.run(`{"server":"a","escalate":"network","justification":"to fetch it"}`); !res.IsError || strings.Contains(string(res.Output), "needs escalate") {
+		t.Fatalf("it had the network: %s", res.Output)
+	}
+}
+
 func TestHostileServers(t *testing.T) {
 	t.Run("one that exits says why", func(t *testing.T) {
 		b := newBench(t, fake(t, "a", "exit-at-once"))
