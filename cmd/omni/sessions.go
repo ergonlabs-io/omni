@@ -66,6 +66,7 @@ const attachHelp = `omni attach — follow a session, read-only
 
 USAGE
     omni attach <session> [--from <seq> | --tail] [--json]
+    omni attach <task> [--tail] [--read-only] [--json]
 
 <session> is an ID, an unambiguous start of one, a name or an address. attach shows the
 session from its beginning, then follows it until it ends. ctrl-C leaves, and
@@ -74,8 +75,9 @@ the session carries on.
 FLAGS
     --from <seq>   start at this entry
     --tail         skip the history, and show only what comes next
+    --read-only    send a task nothing
     --json         one log entry per line, as the daemon sent it
-`
+` + attachTaskHelp
 
 const chatHelp = `omni chat — talk to a session, one line at a time
 
@@ -506,6 +508,8 @@ type followArgs struct {
 	model   string // what to start it with
 	attach  []string
 	files   []event.Part // attach, uploaded
+	// readOnly says attach to a task sends it nothing.
+	readOnly bool
 }
 
 // parseFollow reads the arguments of attach or chat. A nil result means it has
@@ -532,6 +536,8 @@ func parseFollow(verb, help string, args []string) (*followArgs, int) {
 			return nil, exitOK
 		case arg == "--json":
 			a.json = true
+		case verb == "attach" && arg == "--read-only":
+			a.readOnly = true
 		case verb == "chat" && arg == "--new":
 			a.create = true
 		case verb == "chat" && arg == "--model":
@@ -652,6 +658,23 @@ func runAttach(inv *Invocation) int {
 	}
 	ctx, stop := signalContext()
 	defer stop()
+	target, err := lookUp(ctx, a)
+	if err != nil {
+		return leave(err)
+	}
+	switch {
+	case target.session == "":
+		d, err := connect(ctx)
+		if err != nil {
+			return leave(err)
+		}
+		defer d.close()
+		return attachProcess(ctx, d, target.task, a)
+	case target.child && !a.readOnly && !a.json:
+		// A background child is one a person is meant to be able to join.
+		a.session = string(target.session)
+		return converse(ctx, "attach", a)
+	}
 	d, f, err := startFollowing(ctx, "attach", a)
 	if err != nil {
 		return leave(err)
@@ -664,6 +687,16 @@ func runAttach(inv *Invocation) int {
 		fmt.Fprintln(os.Stderr, "session ended")
 	}
 	return exitOK
+}
+
+// lookUp says what attach was given.
+func lookUp(ctx context.Context, a *followArgs) (attachTarget, error) {
+	d, err := connect(ctx)
+	if err != nil {
+		return attachTarget{}, err
+	}
+	defer d.close()
+	return findAttachTarget(ctx, d, a.session)
 }
 
 // leave turns how a command ended into an exit code. A cancelled context is the
@@ -682,7 +715,12 @@ func runChat(inv *Invocation) int {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	d, f, err := startFollowing(ctx, "chat", a)
+	return converse(ctx, "chat", a)
+}
+
+// converse shows a session and sends it each line of stdin.
+func converse(ctx context.Context, verb string, a *followArgs) int {
+	d, f, err := startFollowing(ctx, verb, a)
 	if err != nil {
 		return leave(err)
 	}
@@ -750,7 +788,7 @@ func endChat(f *follower, err error, exit int) int {
 	if f.refused.Load() {
 		return report(&failure{code: exitUnavailable, msg: fmt.Sprintf("session %s can't run", f.id), hints: []string{
 			"its last notice says why, and what you sent is still waiting",
-			fmt.Sprintf("once that's fixed: omni chat %s", f.id),
+			fmt.Sprintf("once that's fixed: omni %s %s", f.verb, f.id),
 		}})
 	}
 	return exit

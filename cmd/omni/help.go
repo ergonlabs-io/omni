@@ -49,7 +49,7 @@ SUBCOMMANDS
     run          run an agent (unambiguous form)
     serve        run the omni daemon, or install it as a service
     sessions     list the daemon's sessions
-    attach       follow a session, read-only
+    attach       follow a session read-only, or a background task and talk to it
     chat         talk to a session, one line at a time
     revert       undo what a native session did to your files
     todo         show a session's todo list
@@ -57,6 +57,7 @@ SUBCOMMANDS
     approve      list what sessions are waiting on, and answer it
     ask          put a question to a session, and print its answer
     inbox        list the messages sessions haven't read yet
+    tasks        list background commands and child sessions, with cost
     schedule     run a prompt later, once or again and again
     status       say whether a session would run, and what omni keeps
     agents       show Claude Code and Codex, and link them to omni

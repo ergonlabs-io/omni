@@ -1377,9 +1377,10 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 
 func (c *call) taskList(p ListTasksParams) (ListTasksResult, error) {
 	out := ListTasksResult{Tasks: []event.Task{}}
-	err := c.eachSession(p.SessionID, func(_ event.SessionMeta, f *fold) bool {
+	err := c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		for _, t := range f.tasks {
 			if p.State == t.State || (p.State == "" && !event.TaskFinished(t.State)) {
+				t.SessionID = meta.ID
 				out.Tasks = append(out.Tasks, t)
 			}
 		}
@@ -1412,7 +1413,8 @@ func (c *call) findTask(id event.TaskID) (event.Task, event.SessionID, error) {
 }
 
 func (c *call) taskGet(p TaskRef) (TaskResult, error) {
-	t, _, err := c.findTask(p.TaskID)
+	t, owner, err := c.findTask(p.TaskID)
+	t.SessionID = owner
 	return TaskResult{t}, err
 }
 
