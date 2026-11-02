@@ -86,6 +86,9 @@ type World struct {
 	// Registration settings.
 	NoRegistration bool
 	ClientDocument bool // advertise metadata documents
+	// OpenHandshake answers a request with no token, as a server does that only holds
+	// some calls back.
+	OpenHandshake bool
 	// Scope the MCP server challenges for, and the scope a tool also needs.
 	ChallengeScope string
 	ToolScope      string
@@ -287,6 +290,10 @@ func (w *World) mcp(rw http.ResponseWriter, r *http.Request) {
 	header := r.Header.Get("Authorization")
 	w.MCPHeaders = append(w.MCPHeaders, header)
 	if r.Method == http.MethodDelete {
+		return
+	}
+	if w.OpenHandshake && header == "" {
+		writeJSON(rw, 200, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{}})
 		return
 	}
 	token := strings.TrimPrefix(header, "Bearer ")

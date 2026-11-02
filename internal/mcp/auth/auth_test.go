@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -215,6 +216,29 @@ func TestSignInEndToEnd(t *testing.T) {
 	// The listener went with the sign-in.
 	if _, err := net.DialTimeout("tcp", back.Host, 200*time.Millisecond); err == nil {
 		t.Error("the listener is still open")
+	}
+}
+
+// Connecting can be open to anyone with only some calls held back. Going by the first
+// request alone left a person with no way to sign in to such a server.
+func TestAServerThatOnlyHoldsSomeCallsBackCanBeSignedInTo(t *testing.T) {
+	w := authtest.NewWorld(t)
+	w.OpenHandshake = true
+	m, _ := manager(t)
+	authtest.SignIn(t, m, w.URL())
+}
+
+func TestAServerWithNoSignInSaysSo(t *testing.T) {
+	open := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			rw.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(open.Close)
+	m, _ := manager(t)
+	_, err := m.Begin(t.Context(), auth.BeginRequest{URL: open.URL + "/mcp"})
+	if err == nil || !strings.Contains(err.Error(), "doesn't need one") {
+		t.Fatal(err)
 	}
 }
 

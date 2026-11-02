@@ -26,6 +26,7 @@ type challenge struct {
 	resourceMetadata string
 	scopes           []string
 	err              string
+	open             bool // there was no challenge: it answered with no token
 }
 
 // parseChallenge finds the Bearer challenge in a response's WWW-Authenticate fields.
@@ -172,6 +173,9 @@ func discover(ctx context.Context, f *fetcher, server string) (*discovery, error
 		return nil, err
 	}
 	res, err := findResource(ctx, f, server, c.resourceMetadata)
+	if errors.Is(err, noOAuth) && c.open {
+		return nil, refusal("that server answers without a sign-in, so it doesn't need one")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +224,9 @@ func probe(ctx context.Context, f *fetcher, server string) (challenge, error) {
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode/100 == 2:
-		return challenge{}, refusal("that server answers without a sign-in, so it doesn't need one")
+		// Connecting may be open to anyone with only some calls held back, and its
+		// metadata is what tells those apart from a server with no sign-in at all.
+		return challenge{open: true}, nil
 	case resp.StatusCode/100 == 3:
 		return challenge{}, refusal("that server redirected the request, which omni doesn't follow")
 	}
