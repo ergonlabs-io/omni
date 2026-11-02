@@ -125,6 +125,9 @@ func (s *Session) priorityOf(entries []event.Entry) capacity.Priority {
 			if m.Source == event.SourceHuman {
 				return capacity.Active
 			}
+			if inbox.Scheduled(entries, entries[i].Item.ID) {
+				return capacity.Scheduled
+			}
 			break
 		}
 	}

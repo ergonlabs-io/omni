@@ -749,7 +749,9 @@ type (
 		Authority string          `json:"authority"`
 		Urgent    bool            `json:"urgent,omitempty"`
 		Tainted   bool            `json:"senderTainted,omitempty"`
-		Text      string          `json:"text"`
+		// Schedule says a schedule sent it, and who wrote that schedule's prompt.
+		Schedule *event.ScheduleFiring `json:"schedule,omitempty"`
+		Text     string                `json:"text"`
 	}
 	// ListInboxResult is every message waiting in scope, oldest first in each session.
 	ListInboxResult struct {

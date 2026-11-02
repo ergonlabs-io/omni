@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -377,7 +378,13 @@ func TestPriorityOfATurn(t *testing.T) {
 		"a person is waiting": {false, []event.Entry{msg(event.SourceHuman), system}, capacity.Active},
 		"a peer asked":        {false, []event.Entry{msg(event.SourceHuman), msg(event.SourcePeer)}, capacity.Background},
 		"nobody asked":        {false, []event.Entry{system}, capacity.Background},
-		"a child":             {true, []event.Entry{msg(event.SourceHuman)}, capacity.Subagent},
+		"a schedule fired": {false, []event.Entry{
+			msg(event.SourceHuman),
+			{Item: event.Item{ID: "fire", Body: event.PeerMessage{Schedule: &event.ScheduleFiring{ID: "sch_a"}}}},
+			{Item: event.Item{ID: inbox.DeliveryID("fire"), Body: event.UserMessage{Source: event.SourcePeer}}},
+			system,
+		}, capacity.Scheduled},
+		"a child": {true, []event.Entry{msg(event.SourceHuman)}, capacity.Subagent},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := &Session{}

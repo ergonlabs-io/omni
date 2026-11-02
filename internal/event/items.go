@@ -84,6 +84,7 @@ const (
 	ReasonMCPTool           ApprovalReason = "mcp_tool"        // calling one of its tools
 	ReasonMCPSampling       ApprovalReason = "mcp_sampling"    // it wants a model to answer it
 	ReasonMCPElicitation    ApprovalReason = "mcp_elicitation" // it wants a person to answer it
+	ReasonSchedule          ApprovalReason = "schedule"        // a standing permission to run later
 	ReasonPolicy            ApprovalReason = "policy"          // a rule says to ask
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
@@ -305,6 +306,23 @@ type PeerMessage struct {
 	// SenderTainted is the daemon's to say, from the sender's log. The session it
 	// lands on is tainted before it is there to be read.
 	SenderTainted bool `json:"senderTainted,omitempty"`
+	// Schedule says a schedule sent this, and it is the daemon's word on whose it is.
+	Schedule *ScheduleFiring `json:"schedule,omitempty"`
+}
+
+// ScheduleFiring is what a firing says of itself. Who wrote a prompt never changes,
+// and it is on the log so that no client has to take a schedule's word for it.
+type ScheduleFiring struct {
+	ID     string `json:"id"`
+	SlotMs int64  `json:"slotMs"` // the time it was for
+	// LateMs is how long after that it fired, if that is worth saying.
+	LateMs int64 `json:"lateMs,omitempty"`
+	// WrittenBy is the session that wrote the prompt, or the client of the person who did.
+	WrittenBy      string `json:"writtenBy"`
+	WrittenByAgent bool   `json:"writtenByAgent,omitempty"`
+	// ApprovedBy is the client of the person who approved it. It is empty for a short
+	// one-shot a session set with a person there, the one case that takes no approval.
+	ApprovedBy string `json:"approvedBy,omitempty"`
 }
 
 // Task states. States are open, so a client must treat one it doesn't know as
@@ -576,6 +594,10 @@ type Taint struct {
 // NoticeForked is a Notice's Code for the first item of a fork's own. Everything
 // before it was copied from the session it forked from.
 const NoticeForked = "session_forked"
+
+// NoticeWithdrawn is a Notice's Code for a message taken back before it was delivered.
+// A schedule's prompt only goes in while its firing is live, with its limits on it.
+const NoticeWithdrawn = "message_withdrawn"
 
 // Notice is something a client should show, e.g. a tripped breaker or
 // detected drift.

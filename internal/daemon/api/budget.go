@@ -39,6 +39,11 @@ func (u *spending) add(more spending) {
 	u.Uncounted += more.Uncounted
 }
 
+// since is what has been spent past an earlier figure.
+func (u spending) since(before spending) spending {
+	return spending{Tokens: u.Tokens - before.Tokens, Dollars: u.Dollars - before.Dollars, Unpriced: u.Unpriced - before.Unpriced, Uncounted: u.Uncounted - before.Uncounted}
+}
+
 // dayOf is the calendar day a moment fell on, here. A fold keeps the day as it was
 // when it counted the call, so a person changing time zone moves no spending between
 // days until something rebuilds it, which can't matter by more than those hours.

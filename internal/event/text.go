@@ -1,6 +1,7 @@
 package event
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -172,6 +173,13 @@ func (p PeerMessage) text() string {
 		body = s
 	} else if json.Unmarshal(p.Body, &envelope) == nil && len(envelope.Parts) > 0 {
 		body = envelope.Parts[0].Text
+	}
+	if f := p.Schedule; f != nil {
+		who := "a person"
+		if f.WrittenByAgent {
+			who = "agent session " + f.WrittenBy
+		}
+		return fmt.Sprintf("schedule %s fired, written by %s, approved by %s: %s", f.ID, who, cmp.Or(f.ApprovedBy, "nobody, as a short one-shot with a person there"), body)
 	}
 	return fmt.Sprintf("peer %s (%s, %s): %s", p.From, p.Type, p.Authority, body)
 }

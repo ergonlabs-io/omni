@@ -6,6 +6,7 @@ AgentCommandResult?: AgentCommandResult
 AgentLinkParams?: AgentLinkParams
 AgentStatus?: AgentStatus
 AgentStatusResult?: AgentStatusResult
+Allowance?: Allowance
 ApprovalDecision?: ApprovalDecision
 ApprovalRefusal?: ApprovalRefusal
 ApprovalRequest?: ApprovalRequest
@@ -21,6 +22,7 @@ ArtifactWriteParams?: ArtifactWriteParams
 ArtifactWriteResult?: ArtifactWriteResult
 AssistantMessage?: AssistantMessage
 AuthenticateResult?: AuthenticateResult
+Author?: Author
 BoundServer?: BoundServer
 CancelParams?: CancelParams
 CancelResult?: CancelResult
@@ -36,6 +38,7 @@ ContextPrefix?: ContextPrefix
 ContextUsage?: ContextUsage
 Cost?: Cost
 CreateProjectParams?: CreateProjectParams
+CreateScheduleParams?: CreateScheduleParams
 CreateSessionParams?: CreateSessionParams
 DaemonInfo?: DaemonInfo
 DataSettings?: DataSettings
@@ -48,6 +51,7 @@ Entry?: Entry
 EntryParams?: EntryParams
 ErrorData?: ErrorData
 FileChange?: FileChange
+Firing?: Firing
 Folder?: Folder
 FolderGrant?: FolderGrant
 ForkParams?: ForkParams
@@ -69,6 +73,8 @@ ListInboxParams?: ListInboxParams
 ListInboxResult?: ListInboxResult
 ListProjectsParams?: ListProjectsParams
 ListProjectsResult?: ListProjectsResult
+ListSchedulesParams?: ListSchedulesParams
+ListSchedulesResult?: ListSchedulesResult
 ListSessionsParams?: ListSessionsParams
 ListSessionsResult?: ListSessionsResult
 ListTasksParams?: ListTasksParams
@@ -112,6 +118,10 @@ ResumeParams?: ResumeParams
 RevertParams?: RevertParams
 SandboxSettings?: SandboxSettings
 SandboxStatus?: SandboxStatus
+Schedule?: Schedule
+ScheduleFiring?: ScheduleFiring
+ScheduleRef?: ScheduleRef
+ScheduleResult?: ScheduleResult
 SchemaUsage?: SchemaUsage
 SeqRange?: SeqRange
 SeqResult?: SeqResult
@@ -125,6 +135,8 @@ SignInOpened?: SignInOpened
 SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
 SignOutResult?: SignOutResult
+Spec?: Spec
+Spending?: Spending
 StatusResult?: StatusResult
 StepUsage?: StepUsage
 StuckWriter?: StuckWriter
@@ -149,6 +161,7 @@ UnfollowedParams?: UnfollowedParams
 UnsubscribeParams?: UnsubscribeParams
 UnwatchParams?: UnwatchParams
 UpdateProjectParams?: UpdateProjectParams
+UpdateScheduleParams?: UpdateScheduleParams
 Usage?: Usage
 UserMessage?: UserMessage
 Verdict?: Verdict
@@ -188,6 +201,10 @@ version?: (string | null)
 }
 export interface AgentStatusResult {
 agents: (AgentStatus[] | null)
+}
+export interface Allowance {
+firingTokens: number
+totalTokens: number
 }
 export interface ApprovalDecision {
 approvalId: string
@@ -306,6 +323,12 @@ size: number
 export interface AuthenticateResult {
 token: string
 }
+export interface Author {
+client?: (string | null)
+kind: string
+session?: (string | null)
+tainted?: (boolean | null)
+}
 export interface BoundServer {
 authorizationHost?: (string | null)
 expires?: (string | null)
@@ -406,6 +429,25 @@ export interface Folder {
 access: string
 path: string
 }
+export interface CreateScheduleParams {
+clientMsgId: string
+newSession?: (boolean | null)
+path?: (string | null)
+projectId?: (string | null)
+sessionId?: (string | null)
+spec: Spec
+}
+export interface Spec {
+at?: (string | null)
+cron?: (string | null)
+expiresIn?: (string | null)
+in?: (string | null)
+maxTokensPerFiring?: (number | null)
+maxTokensTotal?: (number | null)
+onMissed?: (string | null)
+prompt: string
+timeZone?: (string | null)
+}
 export interface CreateSessionParams {
 clientMsgId: string
 input?: (Input | null)
@@ -490,6 +532,17 @@ reasonCode?: (string | null)
 retryAfterMs?: (number | null)
 supported?: (number[] | null)
 }
+export interface Firing {
+before: Spending
+session: string
+slotMs: number
+}
+export interface Spending {
+dollars?: (number | null)
+tokens?: (number | null)
+uncounted?: (number | null)
+unpriced?: (number | null)
+}
 export interface FolderGrant {
 access: string
 names?: (string[] | null)
@@ -535,6 +588,7 @@ atMs: number
 outcome: string
 }
 export interface ParentRef {
+schedule?: (string | null)
 session: string
 toolCallId: string
 wake?: (string | null)
@@ -599,11 +653,20 @@ messages: (PendingMessage[] | null)
 export interface PendingMessage {
 authority: string
 from: string
+schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)
 sessionId: string
 text: string
 type: string
 urgent?: (boolean | null)
+}
+export interface ScheduleFiring {
+approvedBy?: (string | null)
+id: string
+lateMs?: (number | null)
+slotMs: number
+writtenBy: string
+writtenByAgent?: (boolean | null)
 }
 export interface ListProjectsParams {
 cursor?: (string | null)
@@ -620,6 +683,40 @@ defaults: Defaults
 folders: (Folder[] | null)
 id: string
 name: string
+}
+export interface ListSchedulesParams {
+projectId?: (string | null)
+sessionId?: (string | null)
+}
+export interface ListSchedulesResult {
+note: string
+schedules: (Schedule[] | null)
+}
+export interface Schedule {
+approvedBy?: (string | null)
+author: Author
+createdAtMs: number
+cron?: (string | null)
+expiresAtMs?: (number | null)
+failures?: (number | null)
+finalAtMs?: (number | null)
+firing?: (Firing | null)
+id: string
+lastAtMs?: (number | null)
+lastError?: (string | null)
+limits: Allowance
+newSession?: (boolean | null)
+nextAtMs?: (number | null)
+onMissed: string
+projectId: string
+prompt: string
+reason?: (string | null)
+request?: (string | null)
+retries?: (number | null)
+sessionId?: (string | null)
+spent: Spending
+state: string
+timeZone?: (string | null)
 }
 export interface ListSessionsParams {
 cursor?: (string | null)
@@ -770,6 +867,7 @@ authority: string
 body: unknown
 from: string
 quiet?: (boolean | null)
+schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)
 type: string
 urgent?: (boolean | null)
@@ -846,6 +944,12 @@ state: string
 export interface SandboxStatus {
 detail?: (string | null)
 state: string
+}
+export interface ScheduleRef {
+scheduleId: string
+}
+export interface ScheduleResult {
+schedule: Schedule
 }
 export interface SchemaUsage {
 catalogBytes: number
@@ -1002,6 +1106,11 @@ folders?: (Folder[] | null)
 name?: (string | null)
 projectId: string
 }
+export interface UpdateScheduleParams {
+action: string
+by?: (string | null)
+scheduleId: string
+}
 export interface Usage {
 context?: (ContextUsage | null)
 cost?: (Cost | null)
@@ -1076,6 +1185,10 @@ export interface Methods {
   'project.list': { params: ListProjectsParams; result: ListProjectsResult }
   'project.resolve': { params: ResolveParams; result: ResolveResult }
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
+  'schedule.create': { params: CreateScheduleParams; result: ScheduleResult }
+  'schedule.delete': { params: ScheduleRef; result: Empty }
+  'schedule.list': { params: ListSchedulesParams; result: ListSchedulesResult }
+  'schedule.update': { params: UpdateScheduleParams; result: ScheduleResult }
   'session.cancel': { params: CancelParams; result: CancelResult }
   'session.checkpoints': { params: SessionRef; result: CheckpointsResult }
   'session.compact': { params: CompactParams; result: CompactResult }

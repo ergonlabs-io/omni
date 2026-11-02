@@ -119,7 +119,7 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	if err != nil {
 		return err
 	}
-	if asked == admitCall && meta.Parent == nil && budget == (Budget{}) {
+	if asked == admitCall && meta.Parent == nil && budget == (Budget{}) && !s.sched.firingIn(meta.ID) {
 		return nil
 	}
 	limits := DefaultTreeLimits()
@@ -163,6 +163,24 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 		}
 		if err := overBudget(scopeDay, today, budget.DayTokens, budget.DayDollars); err != nil {
 			return err
+		}
+	}
+	// A firing is what a person agreed to spend on it, and no more, whoever is calling.
+	// Each firing's tree is its own or was there first, so its top is enough to find it.
+	if f := s.sched.firingOf(root.ID); f != nil {
+		used := use.whole.since(f.before)
+		var text string
+		switch {
+		case used.Uncounted > 0:
+			text = fmt.Sprintf("this firing made %d model calls that reported no tokens, so schedule %s's limits can't be kept to", used.Uncounted, f.id)
+		case used.Tokens >= f.limits.FiringTokens:
+			text = fmt.Sprintf("this firing has spent the %d tokens schedule %s may spend on one", f.limits.FiringTokens, f.id)
+		case f.spent.Tokens+used.Tokens >= f.limits.TotalTokens:
+			text = fmt.Sprintf("schedule %s has spent the %d tokens it may spend in all", f.id, f.limits.TotalTokens)
+		}
+		if text != "" {
+			s.sched.overLimit(f, text)
+			return &loop.LimitError{Limit: loop.LimitBudget, Text: text}
 		}
 	}
 	if asked == admitCall && meta.Parent == nil {
@@ -373,7 +391,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	meta := event.SessionMeta{
 		ID:        id,
 		Kind:      nativeKind,
-		Parent:    &event.ParentRef{Session: n.id, ToolCallID: req.Call, Wake: req.Wake},
+		Parent:    &event.ParentRef{Session: n.id, ToolCallID: req.Call, Wake: req.Wake, Schedule: s.sched.scheduleOf(ctx, parent)},
 		ProjectID: parent.ProjectID,
 		Folders:   project.WithGrants(parent.Folders, history),
 		Inherited: project.Inherit(parent, history),

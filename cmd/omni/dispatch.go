@@ -202,6 +202,8 @@ func runSubcommand(inv *Invocation) int {
 		return runApprove(inv)
 	case "ask":
 		return runAsk(inv)
+	case "schedule":
+		return runSchedule(inv)
 	case "inbox":
 		return runInbox(inv)
 	case "device":

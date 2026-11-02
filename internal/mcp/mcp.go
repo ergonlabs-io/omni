@@ -595,7 +595,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if in.Escalate != tools.EscalateNone && strings.TrimSpace(in.Justification) == "" {
 		return nil, refused("escalate needs a justification")
 	}
-	if in.Escalate != tools.EscalateNone && s.launcher != nil {
+	if in.Escalate != tools.EscalateNone && (s.launcher != nil || s.own != nil) {
 		return nil, refused("%s isn't in the sandbox, so there is nothing to escalate", s.Name)
 	}
 	if err := m.awaitsSignIn(s); err != nil {
@@ -712,7 +712,7 @@ func (c *connection) report(env tools.Env, m *Servers) error {
 // approveStart asks to run a server. Everything shown is checked or fixed here, so
 // an approver sees what will happen, and only Justification is the model's.
 func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth) error {
-	if s.launcher != nil {
+	if s.launcher != nil || s.own != nil {
 		return approveShipped(ctx, call, s, in, env)
 	}
 	subject := event.Subject{Type: "tool", Tool: "mcp", Escalation: in.Escalate}
@@ -781,10 +781,16 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 // call runs a tool, once someone has said it may. The sandbox doesn't reach into a
 // server's protocol, so this is the only check there is on what a call asks for.
 func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
-	subject := in.Server + " " + def.Name + " " + string(in.Arguments)
-	title := fmt.Sprintf("Let MCP server %s run %s.", in.Server, def.Name)
-	if err := m.approve(ctx, call, s, in, env, in.Server+"/"+def.Name, "", title, subject, "the call to "+def.Name); err != nil {
-		return tools.Result{}, err
+	if s.own != nil {
+		if err := m.approveOwn(ctx, call, s, def, in, env); err != nil {
+			return tools.Result{}, err
+		}
+	} else {
+		subject := in.Server + " " + def.Name + " " + string(in.Arguments)
+		title := fmt.Sprintf("Let MCP server %s run %s.", in.Server, def.Name)
+		if err := m.approve(ctx, call, s, in, env, in.Server+"/"+def.Name, "", title, subject, "the call to "+def.Name); err != nil {
+			return tools.Result{}, err
+		}
 	}
 
 	callCtx, stop := m.current(s).timed(s.callLimit())

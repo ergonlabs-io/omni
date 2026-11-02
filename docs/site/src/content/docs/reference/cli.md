@@ -82,6 +82,7 @@ which of the two is stopping it.
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `ask <session> "<question>"` | Put a question to a native session on this device, and print its answer and nothing else. `--timeout` says how long to wait, 10 minutes unless you say. Exits 75 if no answer comes in time. The question stays with the session, and `omni attach` shows what it says later. |
 | `inbox` | List the messages sessions have received and not read yet, and say how many approvals are waiting. Omni vouches for who sent each one and how they stand to the session, and anything after `they say` is the sender's. `--session` narrows it to one session, and `--json` prints what the daemon sent. |
+| `schedule` | Run a prompt later in a native session: once with `--at` or `--in`, or again and again with `--cron`. `list`, `create`, `pause`, `resume`, `extend` and `delete`. A schedule fires only while the daemon is running on an awake machine, and a daemon restart holds every one, so that it runs nothing until you `resume` it. A recurring schedule ends after 7 days unless `--expires` says otherwise, and pauses itself at a spending limit or after 3 failures in a row. |
 | `completions` | Generate shell completions. Not yet implemented. |
 | `version`, `help` | Same as `--version` and `--help`. |
 

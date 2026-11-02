@@ -34,6 +34,11 @@ const (
 	// grantConfigure is this machine's own setup, so it's for the local owner: a
 	// paired phone doesn't get it.
 	grantConfigure = "daemon.configure"
+	// grantSchedule is making a schedule, and resuming or extending one, which are the
+	// same act: saying it may run with nobody there.
+	grantSchedule = "schedule.manage"
+	// grantSchedulePause only takes away, so a paired phone can hold it.
+	grantSchedulePause = "schedule.pause"
 )
 
 const (
@@ -186,6 +191,11 @@ var methodTable = func() map[string]method {
 		def("approval.authenticate", grantApproval, (*call).approvalAuthenticate),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
+
+		def("schedule.create", grantSchedule, (*call).scheduleCreate),
+		def("schedule.list", grantObserve, (*call).scheduleList),
+		def("schedule.update", grantSchedulePause, (*call).scheduleUpdate),
+		def("schedule.delete", grantSchedule, (*call).scheduleDelete),
 
 		def("task.list", grantObserve, (*call).taskList),
 		def("task.get", grantObserve, (*call).taskGet),

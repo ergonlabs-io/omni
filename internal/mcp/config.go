@@ -59,6 +59,8 @@ type Server struct {
 	// launcher makes this one of omni's own servers, and only Shipped sets it. No
 	// file has a way to, which is what keeps a repository out of that class.
 	launcher *firstparty.Launcher
+	// own makes this one of the daemon's own servers, in-process. Only OwnServer sets it.
+	own *Own
 
 	// enabledTools and disabledTools are what a person's omni.conf says of its tools,
 	// which only Limited sets. See offers.
@@ -86,7 +88,7 @@ func (s Server) startLimit() time.Duration { return cmp.Or(s.StartTimeout, start
 // policyOrigin says where this server was configured, for a rule to test.
 func (s Server) policyOrigin() string {
 	switch {
-	case s.launcher != nil:
+	case s.launcher != nil, s.own != nil:
 		// Neither. A rule can name it, and a rule that allows has to say whose server it
 		// trusts, so no rule allows a call to one yet: each of them gets asked.
 		return ""
@@ -99,7 +101,7 @@ func (s Server) policyOrigin() string {
 // origin is where an approval says a server came from.
 func (s Server) origin() string {
 	switch {
-	case s.launcher != nil:
+	case s.launcher != nil, s.own != nil:
 		return "omni itself"
 	case s.User:
 		return "your Claude Code settings"

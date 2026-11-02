@@ -30,6 +30,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -64,6 +65,9 @@ const (
 	// summaryFile is what the daemon knows about sessions between runs. It can
 	// always be rebuilt from the logs, so it sits with the other run state.
 	summaryFile = "summaries.json"
+	// scheduleFile keeps schedules, which nothing can rebuild, so it goes in the home
+	// with what a person has set up, and on the sandbox's floor with it.
+	scheduleFile = "schedules.json"
 
 	// shippedServers is where first-party MCP servers are kept, under the home.
 	shippedServers = "servers"
@@ -199,6 +203,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Names:      names,
 		Logger:     logger,
 		Policy:     rules.Of,
+		Schedules:  schedule.NewStore(filepath.Join(home, scheduleFile)),
 	})
 	defer srv.Close()
 

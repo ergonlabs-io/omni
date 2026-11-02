@@ -43,7 +43,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindTodo:             "todo\n  [~] step (tsk_1)",
 		KindApprovalRequest:  "approval needed: grants network: Run go test (sandbox_escalation)\n  the agent says: \"the tests need it\"",
 		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",
-		KindPeerMessage:      "peer peer (chat, read): hello",
+		KindPeerMessage:      "schedule sch_1 fired, written by agent session ses_1, approved by cli: hello",
 		KindTask:             "task tsk_1 (bash): running",
 		KindChildSession:     "child ses_2: running",
 		KindResult:           "result (completed): done",

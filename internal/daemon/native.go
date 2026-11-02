@@ -151,6 +151,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		MCPAuth:         n.MCPAuth,
 		FirstParty:      n.FirstParty,
 		MCPLimits:       n.MCPLimits,
+		OwnServers:      s.Own,
 	}
 }
 

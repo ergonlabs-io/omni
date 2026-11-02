@@ -167,6 +167,21 @@
       ],
       "type": "object"
     },
+    "Allowance": {
+      "properties": {
+        "firingTokens": {
+          "type": "integer"
+        },
+        "totalTokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "firingTokens",
+        "totalTokens"
+      ],
+      "type": "object"
+    },
     "ApprovalDecision": {
       "properties": {
         "approvalId": {
@@ -688,6 +703,47 @@
       ],
       "type": "object"
     },
+    "Author": {
+      "properties": {
+        "client": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tainted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "BoundServer": {
       "properties": {
         "authorizationHost": {
@@ -1205,6 +1261,61 @@
       ],
       "type": "object"
     },
+    "CreateScheduleParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "newSession": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spec": {
+          "$ref": "#/$defs/Spec"
+        }
+      },
+      "required": [
+        "clientMsgId",
+        "spec"
+      ],
+      "type": "object"
+    },
     "CreateSessionParams": {
       "properties": {
         "clientMsgId": {
@@ -1651,6 +1762,25 @@
       "required": [
         "path",
         "change"
+      ],
+      "type": "object"
+    },
+    "Firing": {
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/Spending"
+        },
+        "session": {
+          "type": "string"
+        },
+        "slotMs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slotMs",
+        "session",
+        "before"
       ],
       "type": "object"
     },
@@ -2538,6 +2668,57 @@
       ],
       "type": "object"
     },
+    "ListSchedulesParams": {
+      "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListSchedulesResult": {
+      "properties": {
+        "note": {
+          "type": "string"
+        },
+        "schedules": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Schedule"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schedules",
+        "note"
+      ],
+      "type": "object"
+    },
     "ListSessionsParams": {
       "properties": {
         "cursor": {
@@ -3367,6 +3548,16 @@
     },
     "ParentRef": {
       "properties": {
+        "schedule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "session": {
           "type": "string"
         },
@@ -3450,6 +3641,16 @@
             }
           ]
         },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleFiring"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "senderTainted": {
           "anyOf": [
             {
@@ -3504,6 +3705,16 @@
         },
         "from": {
           "type": "string"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleFiring"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "senderTainted": {
           "anyOf": [
@@ -4012,6 +4223,270 @@
       ],
       "type": "object"
     },
+    "Schedule": {
+      "properties": {
+        "approvedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "author": {
+          "$ref": "#/$defs/Author"
+        },
+        "createdAtMs": {
+          "type": "integer"
+        },
+        "cron": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failures": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finalAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "firing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Firing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastError": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/Allowance"
+        },
+        "newSession": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onMissed": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retries": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "$ref": "#/$defs/Spending"
+        },
+        "state": {
+          "type": "string"
+        },
+        "timeZone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "prompt",
+        "onMissed",
+        "author",
+        "createdAtMs",
+        "limits",
+        "state",
+        "spent"
+      ],
+      "type": "object"
+    },
+    "ScheduleFiring": {
+      "properties": {
+        "approvedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lateMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slotMs": {
+          "type": "integer"
+        },
+        "writtenBy": {
+          "type": "string"
+        },
+        "writtenByAgent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "slotMs",
+        "writtenBy"
+      ],
+      "type": "object"
+    },
+    "ScheduleRef": {
+      "properties": {
+        "scheduleId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduleId"
+      ],
+      "type": "object"
+    },
+    "ScheduleResult": {
+      "properties": {
+        "schedule": {
+          "$ref": "#/$defs/Schedule"
+        }
+      },
+      "required": [
+        "schedule"
+      ],
+      "type": "object"
+    },
     "SchemaUsage": {
       "properties": {
         "catalogBytes": {
@@ -4431,6 +4906,143 @@
         "offered",
         "revoked"
       ],
+      "type": "object"
+    },
+    "Spec": {
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cron": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresIn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "in": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxTokensPerFiring": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxTokensTotal": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onMissed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "timeZone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "Spending": {
+      "properties": {
+        "dollars": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncounted": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unpriced": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "StatusResult": {
@@ -5295,6 +5907,31 @@
       ],
       "type": "object"
     },
+    "UpdateScheduleParams": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheduleId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduleId",
+        "action"
+      ],
+      "type": "object"
+    },
     "Usage": {
       "properties": {
         "context": {
@@ -5839,6 +6476,42 @@
         "$ref": "#/$defs/ProjectResult"
       },
       "x-grant": "session.manage"
+    },
+    "schedule.create": {
+      "params": {
+        "$ref": "#/$defs/CreateScheduleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleResult"
+      },
+      "x-grant": "schedule.manage"
+    },
+    "schedule.delete": {
+      "params": {
+        "$ref": "#/$defs/ScheduleRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "schedule.manage"
+    },
+    "schedule.list": {
+      "params": {
+        "$ref": "#/$defs/ListSchedulesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListSchedulesResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "schedule.update": {
+      "params": {
+        "$ref": "#/$defs/UpdateScheduleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleResult"
+      },
+      "x-grant": "schedule.pause"
     },
     "session.cancel": {
       "params": {

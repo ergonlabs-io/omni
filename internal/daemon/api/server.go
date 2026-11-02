@@ -19,9 +19,11 @@ import (
 	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -90,6 +92,8 @@ type NativeSession struct {
 	// Tasks is the table of a run's background commands, which is what lets a client
 	// reach them. Only a run has one.
 	Tasks *tools.Processes
+	// Own is the servers the daemon offers a session in-process.
+	Own []mcp.Server
 }
 
 // Native runs native sessions. It is an interface because it needs a provider and
@@ -178,6 +182,10 @@ type Config struct {
 	// Policy makes the rules a wrapped session's messages go under, from its record and
 	// its log. Without it they go under none, which allows nothing.
 	Policy func(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error)
+	// Schedules keeps schedules. Without it there are none, and the methods say so.
+	Schedules *schedule.Store
+	// Now replaces the clock. Nil means the real one.
+	Now func() time.Time
 }
 
 // Server speaks the protocol to any number of clients.
@@ -221,6 +229,8 @@ type Server struct {
 	// bridgeGate says whether the bridge may run, as bridge.Gate does.
 	bridgeGate  func() error
 	bridgeReads sync.Map // a session's turn to read its inbox, as a *sync.Mutex
+
+	sched *scheduler
 
 	mu      sync.Mutex
 	conns   map[*conn]struct{}
@@ -272,11 +282,18 @@ func New(cfg Config) *Server {
 		tokenKey:      newTokenKey(),
 		now:           time.Now,
 	}
+	if cfg.Now != nil {
+		s.now = cfg.Now
+	}
 	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
 	s.hub.runs = runs
 	s.roster = newRoster(s)
-	s.hub.changed = s.roster.touch
+	s.sched = newScheduler(s)
+	s.hub.changed = func(id event.SessionID) {
+		s.roster.touch(id)
+		s.sched.touched(id)
+	}
 	s.http = &http.Server{
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: s.serveConn},
 		ReadHeaderTimeout: headerTimeout,
@@ -305,6 +322,7 @@ func checkOrigin(cfg *websocket.Config, r *http.Request) error {
 func (s *Server) Serve(ln net.Listener) error {
 	s.startSweep()
 	s.sums.start()
+	s.sched.start()
 	s.settleSessions()
 	err := s.http.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
@@ -396,7 +414,7 @@ func (s *Server) prepare(ctx context.Context, l *live) error {
 
 func (s *Server) nativeSession(ctx context.Context, meta event.SessionMeta, w *writer) NativeSession {
 	n := &nest{s: s, id: meta.ID}
-	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: n, Mail: n}
+	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: n, Mail: n, Own: s.sched.servers(meta.ID)}
 }
 
 // treeOf finds the top of a session's tree. A parent that can't be read, or a chain
@@ -477,6 +495,7 @@ func (s *Server) drive(l *live) {
 		if s.runs.Err() == nil {
 			s.unanswered(run, err)
 			s.runEnded(run, meta, err)
+			s.sched.runEnded(l.id, err)
 		}
 	}()
 }
@@ -518,7 +537,8 @@ func (s *Server) settleSessions() {
 		// they only go on spending what their tree allows. They wait for every session
 		// to be settled, so that none runs into a log that is being cleared up.
 		for _, meta := range metas {
-			if meta.Kind != nativeKind || meta.Parent == nil {
+			// A firing's children go by its schedule, which this start has held.
+			if meta.Kind != nativeKind || meta.Parent == nil || meta.Parent.Schedule != "" {
 				continue
 			}
 			if err := s.resumeChild(meta); err != nil && s.runs.Err() == nil {
@@ -526,7 +546,9 @@ func (s *Server) settleSessions() {
 			}
 		}
 		for _, id := range awaited {
-			s.driveByID(id)
+			if !s.sched.wasFiring(id) {
+				s.driveByID(id)
+			}
 		}
 	}()
 }

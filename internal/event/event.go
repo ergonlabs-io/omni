@@ -116,6 +116,9 @@ type ParentRef struct {
 	// Wake is what of a background child's starts a turn in its parent. A child whose
 	// parent waits for it has none.
 	Wake string `json:"wake,omitempty"`
+	// Schedule is the schedule whose firing started it, or an ancestor. A restart holds
+	// that schedule, so nothing picks this child up by itself.
+	Schedule string `json:"schedule,omitempty"`
 }
 
 // SessionFilter narrows a session listing. A zero field matches everything.

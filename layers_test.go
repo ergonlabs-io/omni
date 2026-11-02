@@ -67,6 +67,7 @@ var layers = map[string]layer{
 	"internal/provider":      layerServices,
 	"internal/record":        layerServices,
 	"internal/replaybackend": layerServices,
+	"internal/schedule":      layerServices,
 	"internal/tools":         layerServices,
 
 	"internal/launcher": layerAgents,

@@ -1492,6 +1492,16 @@
             }
           ]
         },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleFiring"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "senderTainted": {
           "anyOf": [
             {
@@ -1610,6 +1620,55 @@
       "required": [
         "summary",
         "status"
+      ],
+      "type": "object"
+    },
+    "ScheduleFiring": {
+      "properties": {
+        "approvedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "lateMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slotMs": {
+          "type": "integer"
+        },
+        "writtenBy": {
+          "type": "string"
+        },
+        "writtenByAgent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "slotMs",
+        "writtenBy"
       ],
       "type": "object"
     },

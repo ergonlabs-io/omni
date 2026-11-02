@@ -261,3 +261,20 @@ func TestDecodeRefusesWhatItDoesntKnow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The schedule tools are for native sessions, and the bridge for wrapped ones. Neither
+// list is any use to the other, and the gate being shut has nothing to do with them.
+func TestScheduleToolsArentOnTheBridge(t *testing.T) {
+	for _, tool := range tools {
+		if strings.Contains(tool.name, "schedule") {
+			t.Fatalf("%s is on the bridge", tool.name)
+		}
+	}
+	for _, tool := range scheduleTools {
+		for _, other := range tools {
+			if other.name == tool.name {
+				t.Fatalf("%s is on both", tool.name)
+			}
+		}
+	}
+}

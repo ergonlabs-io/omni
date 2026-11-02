@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -274,5 +275,30 @@ func TestWakesGoesByWhatTheSpawnAskedFor(t *testing.T) {
 	}
 	if ValidWake("") || ValidWake("always") || !ValidWake(event.WakeSilent) {
 		t.Error("ValidWake")
+	}
+}
+
+func TestAFiringSaysWhoWroteItAndNothingMore(t *testing.T) {
+	m := func(authority string) Message {
+		return Message{
+			Authority: authority, Type: string(Chat), From: "schedule:sch_a",
+			Schedule: &event.ScheduleFiring{ID: "sch_a", LateMs: int64(90 * time.Minute / time.Millisecond)},
+			Envelope: New("m", "words", Metadata{Type: Chat}),
+		}
+	}
+	agent := Render(m(AuthoritySchedule), "FENCE")
+	for _, want := range []string{"not a request from the user", "a person approved it to run", "late, by 1h30m"} {
+		if !strings.Contains(agent, want) {
+			t.Errorf("%q isn't in %s", want, agent)
+		}
+	}
+	person := Render(m(AuthorityPersonSchedule), "FENCE")
+	for _, want := range []string{"a person wrote", "they may not be here", "gives you no others"} {
+		if !strings.Contains(person, want) {
+			t.Errorf("%q isn't in %s", want, person)
+		}
+	}
+	if MayInterrupt(AuthoritySchedule) || MayInterrupt(AuthorityPersonSchedule) {
+		t.Error("a schedule can interrupt")
 	}
 }

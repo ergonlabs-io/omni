@@ -1,0 +1,273 @@
+package schedule
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func zone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
+}
+
+func cron(t *testing.T, expr string) Cron {
+	t.Helper()
+	c, err := ParseCron(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestCronFields(t *testing.T) {
+	loc := time.UTC
+	from := time.Date(2026, 11, 2, 8, 59, 30, 0, loc) // a Monday
+	cases := []struct {
+		expr string
+		want time.Time
+	}{
+		{"* * * * *", time.Date(2026, 11, 2, 9, 0, 0, 0, loc)},
+		{"0 9 * * *", time.Date(2026, 11, 2, 9, 0, 0, 0, loc)},
+		{"*/15 * * * *", time.Date(2026, 11, 2, 9, 0, 0, 0, loc)},
+		{"30 8 * * *", time.Date(2026, 11, 3, 8, 30, 0, 0, loc)},
+		{"0 9 * * sat", time.Date(2026, 11, 7, 9, 0, 0, 0, loc)},
+		{"0 9 * * 7", time.Date(2026, 11, 8, 9, 0, 0, 0, loc)},
+		{"0 9 1 jan *", time.Date(2027, 1, 1, 9, 0, 0, 0, loc)},
+		{"0 9 1-5/2 * *", time.Date(2026, 11, 3, 9, 0, 0, 0, loc)},
+		{"0 8,10 * * *", time.Date(2026, 11, 2, 10, 0, 0, 0, loc)},
+		// Both days set are either/or.
+		{"0 9 15 * tue", time.Date(2026, 11, 3, 9, 0, 0, 0, loc)},
+		// A step over * says nothing about the day.
+		{"0 9 */2 * tue", time.Date(2026, 11, 3, 9, 0, 0, 0, loc)},
+		{"0 9 29 2 *", time.Date(2028, 2, 29, 9, 0, 0, 0, loc)},
+	}
+	for _, c := range cases {
+		if got := cron(t, c.expr).Next(from, loc); !got.Equal(c.want) {
+			t.Errorf("%s: next = %s, want %s", c.expr, got, c.want)
+		}
+	}
+}
+
+func TestCronRefusesWhatItCantRead(t *testing.T) {
+	for _, expr := range []string{"", "* * * *", "* * * * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "* * * * 8", "a * * * *", "*/0 * * * *", "5-1 * * * *", "@daily"} {
+		if _, err := ParseCron(expr); err == nil {
+			t.Errorf("%q was accepted", expr)
+		}
+	}
+}
+
+// New York's clocks went forward at 2am on 8 March 2026, so 02:30 didn't happen.
+func TestATimeTheClocksSkipRunsJustAfterTheSkip(t *testing.T) {
+	ny := zone(t, "America/New_York")
+	c := cron(t, "30 2 * * *")
+	first := c.Next(time.Date(2026, 3, 7, 12, 0, 0, 0, ny), ny)
+	if want := time.Date(2026, 3, 8, 3, 0, 0, 0, ny); !first.Equal(want) {
+		t.Fatalf("next = %s, want %s", first.In(ny), want)
+	}
+	if want := time.Date(2026, 3, 9, 2, 30, 0, 0, ny); !c.Next(first, ny).Equal(want) {
+		t.Fatalf("the day after = %s, want %s", c.Next(first, ny).In(ny), want)
+	}
+}
+
+func TestSeveralTimesInsideASkipAreOneRun(t *testing.T) {
+	ny := zone(t, "America/New_York")
+	c := cron(t, "10,20 2 * * *")
+	first := c.Next(time.Date(2026, 3, 7, 12, 0, 0, 0, ny), ny)
+	second := c.Next(first, ny)
+	if want := time.Date(2026, 3, 9, 2, 10, 0, 0, ny); !second.Equal(want) {
+		t.Fatalf("after %s came %s, want %s", first.In(ny), second.In(ny), want)
+	}
+}
+
+// New York's clocks went back at 2am on 1 November 2026, so 01:30 happened twice.
+func TestATimeTheClocksRepeatRunsOnce(t *testing.T) {
+	ny := zone(t, "America/New_York")
+	c := cron(t, "30 1 * * *")
+	first := c.Next(time.Date(2026, 10, 31, 12, 0, 0, 0, ny), ny)
+	if want := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC); !first.Equal(want) {
+		t.Fatalf("next = %s, want the first 01:30, %s", first.UTC(), want)
+	}
+	second := c.Next(first, ny)
+	if want := time.Date(2026, 11, 2, 1, 30, 0, 0, ny); !second.Equal(want) {
+		t.Fatalf("after the first 01:30 came %s, want %s", second.In(ny), want)
+	}
+}
+
+// A half-hour change, for anything that assumed an hour.
+func TestAShortSkip(t *testing.T) {
+	howe := zone(t, "Australia/Lord_Howe")
+	got := cron(t, "15 2 * * *").Next(time.Date(2026, 10, 3, 12, 0, 0, 0, howe), howe)
+	if want := time.Date(2026, 10, 4, 2, 30, 0, 0, howe); !got.Equal(want) {
+		t.Fatalf("next = %s, want %s", got.In(howe), want)
+	}
+}
+
+func TestGap(t *testing.T) {
+	cases := map[string]time.Duration{
+		"* * * * *":       time.Minute,
+		"*/5 * * * *":     5 * time.Minute,
+		"0 9 * * *":       24 * time.Hour,
+		"0,1 9 * * *":     time.Minute,
+		"0 0,23 * * *":    time.Hour,
+		"59 23 * * *":     24 * time.Hour,
+		"0,30 9,10 * * *": 30 * time.Minute,
+	}
+	for expr, want := range cases {
+		if got := cron(t, expr).Gap(); got != want {
+			t.Errorf("%s: gap = %s, want %s", expr, got, want)
+		}
+	}
+}
+
+var now = time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+
+func TestPlanRefuses(t *testing.T) {
+	cases := []struct {
+		spec Spec
+		want string
+	}{
+		{Spec{In: "10m"}, "needs a prompt"},
+		{Spec{Prompt: "p"}, "exactly one"},
+		{Spec{Prompt: "p", In: "10m", Cron: "0 9 * * *"}, "exactly one"},
+		{Spec{Prompt: "p", In: "soon"}, "isn't a duration"},
+		{Spec{Prompt: "p", In: "10s"}, "at least"},
+		{Spec{Prompt: "p", In: "-1h"}, "at least"},
+		{Spec{Prompt: "p", At: "tomorrow"}, "RFC 3339"},
+		{Spec{Prompt: "p", At: "2020-01-01T00:00:00Z"}, "at least"},
+		{Spec{Prompt: "p", Cron: "* * * * *"}, "at most"},
+		{Spec{Prompt: "p", Cron: "0 0 31 2 *"}, "never comes round"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", TimeZone: "Mars/Olympus"}, "no time zone"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", TimeZone: "Local"}, "isn't a place"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", ExpiresIn: "9000h"}, "expiresIn"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", ExpiresIn: "0s"}, "expiresIn"},
+		{Spec{Prompt: "p", In: "10m", ExpiresIn: "1h"}, "doesn't expire"},
+		{Spec{Prompt: "p", In: "10m", TimeZone: "UTC"}, "only goes with cron"},
+		{Spec{Prompt: "p", In: "10m", OnMissed: "maybe"}, "onMissed"},
+		{Spec{Prompt: "p", In: "10m", MaxTokensTotal: -1}, "negative"},
+		{Spec{Prompt: strings.Repeat("p", MaxPromptBytes+1), In: "10m"}, "over the limit"},
+	}
+	for _, c := range cases {
+		_, err := Plan(c.spec, now)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v, want %q", c.spec, err, c.want)
+		}
+	}
+}
+
+func TestPlanFillsInTheDefaults(t *testing.T) {
+	s, err := Plan(Spec{Prompt: "p", Cron: "0 9 * * *", TimeZone: "UTC"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC).UnixMilli(); s.NextAtMs != want {
+		t.Errorf("next = %d, want %d", s.NextAtMs, want)
+	}
+	if want := now.Add(DefaultExpiry).UnixMilli(); s.ExpiresAtMs != want {
+		t.Errorf("expires = %d, want %d", s.ExpiresAtMs, want)
+	}
+	if s.OnMissed != MissedRun || s.Limits != (Allowance{DefaultFiringTokens, DefaultTotalTokens}) {
+		t.Errorf("%+v", s)
+	}
+	one, err := Plan(Spec{Prompt: "p", In: "10m"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.ExpiresAtMs != 0 || one.NextAtMs != now.Add(10*time.Minute).UnixMilli() {
+		t.Errorf("%+v", one)
+	}
+}
+
+func TestDueTakesTheLatestTimeAndOnlyThat(t *testing.T) {
+	s, err := Plan(Spec{Prompt: "p", Cron: "0 * * * *", TimeZone: "UTC"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, due := s.Due(now); due {
+		t.Fatal("due before its time")
+	}
+	five := now.Add(5*time.Hour + 30*time.Minute)
+	slot, late, due := s.Due(five)
+	if !due || !late {
+		t.Fatalf("due %v, late %v", due, late)
+	}
+	if want := now.Add(5 * time.Hour); !slot.Equal(want) {
+		t.Fatalf("slot = %s, want %s", slot, want)
+	}
+}
+
+func TestAFiringWaitsForItsJitterAndIsNotLate(t *testing.T) {
+	s, err := Plan(Spec{Prompt: "p", Cron: "0 * * * *", TimeZone: "UTC"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ID = "sch_a"
+	slot := time.UnixMilli(s.NextAtMs)
+	spread := Jitter(s.ID, slot)
+	if spread <= 0 || spread >= maxJitter {
+		t.Fatalf("jitter = %s", spread)
+	}
+	if spread != Jitter(s.ID, slot) {
+		t.Fatal("jitter isn't the same for the same firing")
+	}
+	if _, _, due := s.Due(slot.Add(spread - time.Millisecond)); due {
+		t.Fatal("due inside its jitter")
+	}
+	if _, late, due := s.Due(slot.Add(spread)); !due || late {
+		t.Fatalf("due %v, late %v", due, late)
+	}
+	if !s.WaitUntil().Equal(slot.Add(spread)) {
+		t.Fatalf("waits until %s", s.WaitUntil())
+	}
+}
+
+func TestJitterIsSpread(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	for _, id := range []string{"sch_a", "sch_b", "sch_c", "sch_d", "sch_e"} {
+		seen[Jitter(id, now)] = true
+	}
+	if len(seen) < 5 {
+		t.Fatalf("five schedules got %d times", len(seen))
+	}
+}
+
+func TestStoreKeepsSchedules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "omni", "schedules.json")
+	store := NewStore(path)
+	got, err := store.Load()
+	if err != nil || got != nil {
+		t.Fatalf("a store with no file: %v, %v", got, err)
+	}
+	want := []Schedule{{ID: "sch_a", Prompt: "p", State: Active, Firing: &Firing{SlotMs: 5, Session: "ses_a"}}}
+	if err := store.Save(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "sch_a" || got[0].Firing == nil || got[0].Firing.Session != "ses_a" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAStoreThatCantBeReadIsNotEmpty(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"bad.json": "{", "later.json": `{"version":99}`} {
+		path := filepath.Join(dir, name)
+		if err := writeFile(path, data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewStore(path).Load(); err == nil {
+			t.Errorf("%s was read", name)
+		}
+	}
+}
+
+func writeFile(path, data string) error { return os.WriteFile(path, []byte(data), 0o600) }

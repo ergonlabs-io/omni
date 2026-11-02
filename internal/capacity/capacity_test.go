@@ -431,3 +431,15 @@ func TestQueueTimeIsReported(t *testing.T) {
 		t.Fatalf("queued for %s, and it was held for %s", d, held)
 	}
 }
+
+func TestAFiringGoesBehindEveryone(t *testing.T) {
+	q, free := busy(t, 1)
+	q.add("firing", Ticket{Tree: "d", Priority: Scheduled})
+	q.add("subagent", Ticket{Tree: "a", Priority: Subagent})
+	q.add("background", Ticket{Tree: "b", Priority: Background})
+	q.add("active", Ticket{Tree: "c", Priority: Active})
+	free()
+	if got, want := q.order(), []string{"active", "background", "subagent", "firing"}; !slices.Equal(got, want) {
+		t.Fatalf("went in the order %v, want %v", got, want)
+	}
+}

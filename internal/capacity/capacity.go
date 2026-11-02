@@ -23,6 +23,7 @@ const (
 	Active     Priority = iota // a person is waiting on this session
 	Background                 // a session working by itself
 	Subagent                   // a session another session started
+	Scheduled                  // a firing: nobody is waiting, and it can wait for anyone
 	priorities
 )
 

@@ -250,7 +250,7 @@ func (c *call) inboxList(p ListInboxParams) (ListInboxResult, error) {
 		for _, m := range inbox.Pending(entries) {
 			out.Messages = append(out.Messages, PendingMessage{
 				SessionID: meta.ID, From: m.From, Type: m.Type, Authority: m.Authority,
-				Urgent: m.Urgent, Tainted: m.Tainted, Text: m.Envelope.Text(),
+				Urgent: m.Urgent, Tainted: m.Tainted, Schedule: m.Schedule, Text: m.Envelope.Text(),
 			})
 		}
 		return false

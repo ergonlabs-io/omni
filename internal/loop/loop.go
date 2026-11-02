@@ -228,7 +228,10 @@ type Config struct {
 	// run first reads them, and if it can't answer the run has none, since a server
 	// someone turned off can't be told from the rest. Nil means nobody has said anything.
 	MCPLimits func() (map[string]config.MCPLimit, error)
-	Limits    Limits
+	// OwnServers are the daemon's own, reached in-process. They go last, and config can
+	// narrow them as it can any other.
+	OwnServers []mcp.Server
+	Limits     Limits
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
@@ -351,7 +354,7 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 	if s.cfg.UserSettings != "" {
 		user, err = mcp.LoadUser(s.cfg.UserSettings, s.workspace)
 	}
-	servers := mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty))
+	servers := mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty), s.cfg.OwnServers)
 	if s.cfg.MCPLimits == nil {
 		return servers, err
 	}

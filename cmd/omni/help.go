@@ -58,6 +58,7 @@ SUBCOMMANDS
     approve      list what sessions are waiting on, and answer it
     ask          put a question to a session, and print its answer
     inbox        list the messages sessions haven't read yet
+    schedule     run a prompt later, once or again and again
     status       say whether a session would run, and what omni keeps
     agents       show Claude Code and Codex, and link them to omni
     models       list models, and set the default

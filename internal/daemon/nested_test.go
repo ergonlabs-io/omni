@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
+	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
@@ -45,6 +47,10 @@ type tree struct {
 	// restart stops the daemon as a machine going down would, and starts another on the
 	// same files.
 	restart func(t *testing.T)
+	// mcpLimits is what omni.conf says of MCP servers.
+	mcpLimits map[string]config.MCPLimit
+	// ahead is how far the daemon's clock is past the real one.
+	ahead atomic.Int64
 }
 
 func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), respond func(string) replaybackend.Exchange) *tree {
@@ -98,13 +104,16 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 					p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
 					return p, false, err
 				},
-				Capacity: capacity.New(capacity.Options{}),
-				Confine:  confine,
-				Policy:   rules,
-				Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond},
+				Capacity:  capacity.New(capacity.Options{}),
+				Confine:   confine,
+				Policy:    rules,
+				Limits:    loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond},
+				MCPLimits: func() (map[string]config.MCPLimit, error) { return tr.mcpLimits, nil },
 			},
 			TreeLimits: func() api.TreeLimits { return limits },
 			Budget:     budget,
+			Schedules:  schedule.NewStore(filepath.Join(home, "schedules.json")),
+			Now:        func() time.Time { return time.Now().Add(time.Duration(tr.ahead.Load())) },
 			Version:    "test",
 			Logger:     log.New(io.Discard, "", 0),
 		})
@@ -669,7 +678,7 @@ var _ tools.Sandbox = unconfined{}
 // All the limits are in one function, or a path that gets round one is only a matter
 // of time. The Codex failures this is here for came from a check in each tool.
 func TestLimitsAreEnforcedInOnePlace(t *testing.T) {
-	limit := regexp.MustCompile(`\.(Max(Depth|Tokens|Wall|Tasks)|(Session|Day)(Tokens|Dollars))\b`)
+	limit := regexp.MustCompile(`\.(Max(Depth|Tokens|Wall|Tasks)|(Session|Day)(Tokens|Dollars)|(Firing|Total)Tokens)\b`)
 	files, err := filepath.Glob("api/*.go")
 	if err != nil {
 		t.Fatal(err)

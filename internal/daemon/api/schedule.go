@@ -1,0 +1,1120 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/schedule"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+const (
+	noticeSchedulePaused  = "schedule_paused"
+	noticeScheduleSkipped = "schedule_skipped"
+	noticeScheduleExpired = "schedule_expired"
+
+	// scheduleWait is the longest the daemon goes without looking at the clock. A timer
+	// may not count time asleep, so this is how soon a machine that wakes finds out.
+	scheduleWait = 30 * time.Second
+	// scheduleKeep is how long a finished schedule stays to be looked at.
+	scheduleKeep = 30 * 24 * time.Hour
+
+	// heldReason is what a client says of a schedule a restart held.
+	heldReason = "the daemon restarted, so this waits for a person to resume it"
+	// scheduleNote is what anyone relying on a schedule has to know.
+	scheduleNote = "Schedules only fire while the daemon is running on an awake machine, and a daemon restart holds every one until a person resumes it."
+)
+
+type (
+	// CreateScheduleParams asks for a schedule. sessionId is the session it runs in, or
+	// with newSession the one each new session copies its folders and model from.
+	// Without one it runs in new sessions in a project, named or found from a path.
+	CreateScheduleParams struct {
+		ClientMsgID string          `json:"clientMsgId"`
+		Spec        schedule.Spec   `json:"spec"`
+		SessionID   event.SessionID `json:"sessionId,omitempty"`
+		NewSession  bool            `json:"newSession,omitempty"`
+		ProjectID   event.ProjectID `json:"projectId,omitempty"`
+		Path        string          `json:"path,omitempty"`
+	}
+	// ListSchedulesParams narrows a list.
+	ListSchedulesParams struct {
+		SessionID event.SessionID `json:"sessionId,omitempty"`
+		ProjectID event.ProjectID `json:"projectId,omitempty"`
+	}
+	// ListSchedulesResult is every schedule in scope, and what they all depend on.
+	ListSchedulesResult struct {
+		Schedules []schedule.Schedule `json:"schedules"`
+		Note      string              `json:"note"`
+	}
+	// UpdateScheduleParams changes a schedule. action is pause, resume or extend, and
+	// by says how much further to extend it, as a duration.
+	UpdateScheduleParams struct {
+		ScheduleID string `json:"scheduleId"`
+		Action     string `json:"action"`
+		By         string `json:"by,omitempty"`
+	}
+	// ScheduleRef names a schedule.
+	ScheduleRef struct {
+		ScheduleID string `json:"scheduleId"`
+	}
+	// ScheduleResult is one schedule.
+	ScheduleResult struct {
+		Schedule schedule.Schedule `json:"schedule"`
+	}
+)
+
+// The actions of schedule.update.
+const (
+	schedulePause  = "pause"
+	scheduleResume = "resume"
+	scheduleExtend = "extend"
+)
+
+// scheduler is the daemon's clock. A firing is input on a session's log, so that
+// everything after it is what happens to any input, and this only has to say when.
+//
+// An approval is held here, in memory, and nowhere else. That is what a restart holding
+// every schedule comes down to: a new daemon has none, so there is no moment after a
+// start when anything is approved, and nothing to get wrong on the way down.
+//
+// A firing survives a crash because of the order it goes in. What it's for is saved
+// first, and its input has an ID that comes from its time, so doing it again lands on
+// what's there: nothing fires twice, and load can tell a firing from one that never got
+// to the log.
+//
+// A prompt only goes in while its firing is live, as that is what its limits hang on.
+// One that hasn't gone in by the time its firing is over is taken back off the log, and
+// so is one a crash left waiting, or something else could carry it in later.
+type scheduler struct {
+	s    *Server
+	wake chan struct{}
+
+	passing sync.Mutex // one look at the clock at a time
+	saving  sync.Mutex // one save at a time, in order
+
+	mu       sync.Mutex
+	broken   error // the store can't be read, so it mustn't be written
+	all      map[string]*schedule.Schedule
+	approved map[string]bool
+	firings  map[event.SessionID]*firing
+	// interrupted is the sessions the last daemon stopped in the middle of a firing.
+	interrupted map[event.SessionID]bool
+}
+
+// firing is one in progress. Only mu guards its fields.
+type firing struct {
+	id      string
+	session event.SessionID
+	item    event.ItemID
+	from    uint64 // where the session's log was before it
+	before  spending
+	limits  schedule.Allowance
+	spent   schedule.Spending // what earlier firings spent
+	over    string            // why admit stopped it
+	stopped bool              // the run is over, whatever it left behind
+	why     string            // what it ended with
+}
+
+func newScheduler(s *Server) *scheduler {
+	return &scheduler{
+		s: s, wake: make(chan struct{}, 1),
+		all: map[string]*schedule.Schedule{}, approved: map[string]bool{}, firings: map[event.SessionID]*firing{},
+		interrupted: map[event.SessionID]bool{},
+	}
+}
+
+func (e *scheduler) nudge() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// start reads what the last daemon left and starts the clock. Everything comes back
+// with no approval, so nothing here can run. It all happens before any client can ask,
+// or the first save would lose what's on disk, and before anything else in this start
+// can drive a session, or a prompt a crash left waiting could go in.
+func (e *scheduler) start() {
+	s := e.s
+	if s.cfg.Schedules == nil {
+		return
+	}
+	e.load()
+	for _, sch := range e.list() {
+		if sch.Firing != nil {
+			e.mu.Lock()
+			e.interrupted[sch.Firing.Session] = true
+			e.mu.Unlock()
+			if err := e.recover(s.runs, sch); err != nil {
+				s.logf("schedule %s: %v", sch.ID, err)
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for s.runs.Err() == nil {
+			timer := time.NewTimer(e.pass(s.runs))
+			select {
+			case <-timer.C:
+			case <-e.wake:
+				timer.Stop()
+			case <-s.runs.Done():
+				timer.Stop()
+			}
+		}
+	}()
+}
+
+func (e *scheduler) load() {
+	saved, err := e.s.cfg.Schedules.Load()
+	if err != nil {
+		e.mu.Lock()
+		e.broken = err
+		e.mu.Unlock()
+		e.s.logf("schedules: %v", err)
+		return
+	}
+	cutoff := e.s.now().Add(-scheduleKeep).UnixMilli()
+	e.mu.Lock()
+	for i := range saved {
+		if saved[i].FinalAtMs == 0 || saved[i].FinalAtMs >= cutoff {
+			e.all[saved[i].ID] = &saved[i]
+		}
+	}
+	e.mu.Unlock()
+}
+
+// recover closes a firing the last daemon was in the middle of. If its input went in it
+// happened, and what it spent counts. If not it never did, and it is taken back if it
+// got as far as the log, so its time is still to come, under an ID of its own, and a
+// person resuming the schedule sees it as a time missed. Anything that can't be read
+// changes nothing: resuming the schedule looks again.
+func (e *scheduler) recover(ctx context.Context, sch schedule.Schedule) error {
+	f := sch.Firing
+	item := firingItem(sch.ID, time.UnixMilli(f.SlotMs), sch.Retries)
+	entries, err := e.s.cfg.Sessions.Peek(ctx, f.Session, 0)
+	if err != nil && !errors.Is(err, sessionlog.ErrNotFound) {
+		return fmt.Errorf("read session %s: %w", f.Session, err)
+	}
+	posted := slices.ContainsFunc(entries, func(e event.Entry) bool { return e.Item.ID == item })
+	delivered := slices.ContainsFunc(entries, func(e event.Entry) bool { return e.Item.ID == inbox.DeliveryID(item) })
+	var spent spending
+	if delivered {
+		use, err := e.s.treeUse(ctx, f.Session)
+		if err != nil {
+			return err
+		}
+		spent = use.whole.since(spending(f.Before))
+	} else if posted {
+		if err := e.withdraw(ctx, f.Session, item); err != nil {
+			return err
+		}
+	}
+	return e.update(sch.ID, func(c *schedule.Schedule) {
+		c.Firing = nil
+		switch {
+		case !delivered:
+			c.NextAtMs = f.SlotMs
+			if posted {
+				c.Retries++
+			}
+		case c.Recurring():
+			addSpent(c, spent)
+		default:
+			addSpent(c, spent)
+			finish(c, schedule.Done, e.s.now())
+		}
+	})
+}
+
+// withdraw takes a prompt back off a session's log.
+func (e *scheduler) withdraw(ctx context.Context, id event.SessionID, item event.ItemID) error {
+	l, err := e.s.hub.use(ctx, id)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer e.s.hub.done(l)
+	body := event.Notice{Level: "info", Code: event.NoticeWithdrawn, Text: "a schedule's prompt was taken back before it went in"}
+	_, err = l.w.once(ctx, event.Item{ID: inbox.WithdrawalID(item), Body: body}, guardNone)
+	return err
+}
+
+func addSpent(c *schedule.Schedule, more spending) {
+	c.Spent.Tokens += more.Tokens
+	c.Spent.Dollars += more.Dollars
+	c.Spent.Unpriced += more.Unpriced
+	c.Spent.Uncounted += more.Uncounted
+}
+
+func finish(c *schedule.Schedule, state string, now time.Time) {
+	c.State, c.FinalAtMs, c.NextAtMs = state, now.UnixMilli(), 0
+}
+
+// list is every schedule, oldest first, as copies.
+func (e *scheduler) list() []schedule.Schedule {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]schedule.Schedule, 0, len(e.all))
+	for _, sch := range e.all {
+		out = append(out, *sch)
+	}
+	slices.SortFunc(out, func(a, b schedule.Schedule) int {
+		return cmp.Or(cmp.Compare(a.CreatedAtMs, b.CreatedAtMs), cmp.Compare(a.ID, b.ID))
+	})
+	return out
+}
+
+// save writes what's in memory, which is the latest of anything that changed, so
+// saves that overlap can only be in order.
+func (e *scheduler) save() error {
+	e.saving.Lock()
+	defer e.saving.Unlock()
+	e.mu.Lock()
+	broken := e.broken
+	e.mu.Unlock()
+	if broken != nil {
+		return broken
+	}
+	return e.s.cfg.Schedules.Save(e.list())
+}
+
+// update changes a schedule and saves it. One that has gone was deleted, and there's
+// nothing to do.
+func (e *scheduler) update(id string, change func(*schedule.Schedule)) error {
+	e.mu.Lock()
+	sch := e.all[id]
+	if sch == nil {
+		e.mu.Unlock()
+		return nil
+	}
+	change(sch)
+	e.mu.Unlock()
+	return e.save()
+}
+
+// view is a schedule as anyone but this type sees it, which is where held comes from.
+func (e *scheduler) view(sch schedule.Schedule) schedule.Schedule {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if sch.State == schedule.Active && !e.approved[sch.ID] {
+		sch.State, sch.Reason = schedule.Held, heldReason
+	}
+	return sch
+}
+
+// room says whether a project can have another schedule.
+func (e *scheduler) room(project event.ProjectID) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, sch := range e.all {
+		if sch.ProjectID == project && sch.FinalAtMs == 0 {
+			n++
+		}
+	}
+	if n >= schedule.MaxPerProject {
+		return fail(rpcServerError, CodeNotPermitted, "this project has %d schedules, the most it can: delete one first", n)
+	}
+	return nil
+}
+
+// add keeps a new schedule, approved from now on. That the store has it comes first:
+// a schedule that's approved and gone at the next start is one nobody can see or stop.
+func (e *scheduler) add(sch schedule.Schedule) error {
+	if err := e.room(sch.ProjectID); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.all[sch.ID] = &sch
+	e.mu.Unlock()
+	if err := e.save(); err != nil {
+		e.mu.Lock()
+		delete(e.all, sch.ID)
+		e.mu.Unlock()
+		return err
+	}
+	e.mu.Lock()
+	e.approved[sch.ID] = true
+	e.mu.Unlock()
+	e.nudge()
+	return nil
+}
+
+// firingIn reports whether a firing has this session.
+func (e *scheduler) firingIn(id event.SessionID) bool { return e.firingOf(id) != nil }
+
+func (e *scheduler) firingOf(id event.SessionID) *firing {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.firings[id]
+}
+
+// wasFiring says the last daemon stopped this session in the middle of a firing, whose
+// schedule this start has held.
+func (e *scheduler) wasFiring(id event.SessionID) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.interrupted[id]
+}
+
+// scheduleOf is the schedule a new child of this session belongs to, if any.
+func (e *scheduler) scheduleOf(ctx context.Context, parent event.SessionMeta) string {
+	if parent.Parent != nil && parent.Parent.Schedule != "" {
+		return parent.Parent.Schedule
+	}
+	if f := e.firingOf(e.s.treeOf(ctx, parent)); f != nil {
+		return f.id
+	}
+	return ""
+}
+
+// running reports whether a firing of a schedule is live.
+func (e *scheduler) running(id string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, f := range e.firings {
+		if f.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+// current is a schedule as it is now, if it is free to run. A look at the clock can
+// take a while, and anyone can pause one in the meantime.
+func (e *scheduler) current(id string) (schedule.Schedule, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sch := e.all[id]
+	if sch == nil || sch.State != schedule.Active || !e.approved[id] {
+		return schedule.Schedule{}, false
+	}
+	return *sch, true
+}
+
+// claim says a firing is going ahead and saves that first, which it can only do of a
+// schedule that is still free to run. What it can't save it leaves as it was, so the
+// next look tries the same time again.
+func (e *scheduler) claim(id string, intent *schedule.Firing, next int64) (bool, error) {
+	e.mu.Lock()
+	sch := e.all[id]
+	if sch == nil || sch.State != schedule.Active || !e.approved[id] {
+		e.mu.Unlock()
+		return false, nil
+	}
+	before := *sch
+	sch.Firing, sch.NextAtMs, sch.LastAtMs = intent, next, intent.SlotMs
+	e.mu.Unlock()
+	if err := e.save(); err != nil {
+		e.mu.Lock()
+		if sch := e.all[id]; sch != nil {
+			*sch = before
+		}
+		e.mu.Unlock()
+		return false, err
+	}
+	return true, nil
+}
+
+func (e *scheduler) overLimit(f *firing, why string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	f.over = why
+}
+
+// touched hears that a session's log has grown. It costs nothing but a lookup for a
+// session with no firing.
+func (e *scheduler) touched(id event.SessionID) {
+	e.mu.Lock()
+	_, firing := e.firings[id]
+	e.mu.Unlock()
+	if firing {
+		e.nudge()
+	}
+}
+
+// runEnded hears that nothing is running a session, and isn't about to.
+func (e *scheduler) runEnded(id event.SessionID, why error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if f := e.firings[id]; f != nil {
+		f.stopped = true
+		if why != nil {
+			f.why = why.Error()
+		}
+		e.nudge()
+	}
+}
+
+// pass is one look at the clock, and says when to look again.
+func (e *scheduler) pass(ctx context.Context) time.Duration {
+	e.passing.Lock()
+	defer e.passing.Unlock()
+	e.settle(ctx)
+	wait := scheduleWait
+	for _, listed := range e.list() {
+		if sch, free := e.current(listed.ID); free {
+			e.look(ctx, sch)
+		}
+	}
+	now := e.s.now()
+	for _, sch := range e.list() {
+		e.mu.Lock()
+		approved := e.approved[sch.ID]
+		e.mu.Unlock()
+		if at := sch.WaitUntil(); approved && sch.State == schedule.Active && !at.IsZero() {
+			wait = min(wait, max(at.Sub(now), time.Second))
+		}
+	}
+	return wait
+}
+
+// look decides about one schedule that is free to run.
+func (e *scheduler) look(ctx context.Context, sch schedule.Schedule) {
+	now := e.s.now()
+	if sch.ExpiresAtMs != 0 && now.UnixMilli() >= sch.ExpiresAtMs {
+		e.change(sch.ID, func(c *schedule.Schedule) { finish(c, schedule.Expired, now) })
+		e.tell(ctx, sch, noticeScheduleExpired, "expired", fmt.Sprintf("schedule %s has expired, and won't fire again unless a person extends it", sch.ID))
+		return
+	}
+	slot, late, due := sch.Due(now)
+	if !due {
+		return
+	}
+	next := nextMs(sch, slot)
+	switch {
+	case e.running(sch.ID):
+		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and its last firing is still running, so this one was skipped", sch.ID))
+	case late && sch.OnMissed == schedule.MissedSkip:
+		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s missed a time, and it says to skip those", sch.ID))
+	default:
+		e.fire(ctx, sch, slot, late, next)
+	}
+}
+
+// nextMs is the time after a slot, and nothing for a schedule that has no more.
+func nextMs(sch schedule.Schedule, slot time.Time) int64 {
+	if next := sch.After(slot); !next.IsZero() {
+		return next.UnixMilli()
+	}
+	return 0
+}
+
+func (e *scheduler) change(id string, change func(*schedule.Schedule)) {
+	if err := e.update(id, change); err != nil {
+		e.s.logf("schedule %s: %v", id, err)
+	}
+}
+
+func slotKey(slot time.Time) string { return strconv.FormatInt(slot.UnixMilli(), 10) }
+
+// firingItem is the ID of a firing's input, which is what stops it landing twice.
+func firingItem(id string, slot time.Time, retries int) event.ItemID {
+	return itemIDFor("schedule\x00" + id + "\x00" + slotKey(slot) + "\x00" + strconv.Itoa(retries))
+}
+
+// firingSession is the session a firing starts, for the same reason.
+func firingSession(id string, slot time.Time) event.SessionID {
+	return sessionIDFor("schedule\x00" + id + "\x00" + slotKey(slot))
+}
+
+// tell leaves a notice on the session a schedule is about, if it has one. It's the
+// log a person will look at, and what it says is also on the schedule.
+func (e *scheduler) tell(ctx context.Context, sch schedule.Schedule, code, key, text string) {
+	id := sch.SessionID
+	if sch.Firing != nil {
+		id = sch.Firing.Session
+	}
+	if id == "" {
+		e.s.logf("%s", text)
+		return
+	}
+	l, err := e.s.hub.use(ctx, id)
+	if err != nil {
+		e.s.logf("schedule %s: session %s: %v", sch.ID, id, err)
+		return
+	}
+	defer e.s.hub.done(l)
+	item := event.Item{ID: itemIDFor("schedule\x00" + sch.ID + "\x00" + key), Body: event.Notice{Level: "warn", Code: code, Text: text}}
+	if _, err := l.w.once(ctx, item, guardNone); err != nil {
+		e.s.logf("schedule %s: session %s: %v", sch.ID, id, err)
+	}
+}
+
+// pause stops a schedule that can't go on, and says why.
+func (e *scheduler) pause(ctx context.Context, sch schedule.Schedule, why string) {
+	e.change(sch.ID, func(c *schedule.Schedule) {
+		if c.State == schedule.Active {
+			c.State, c.Reason = schedule.Paused, why
+		}
+	})
+	e.tell(ctx, sch, noticeSchedulePaused, "pause:"+strconv.FormatInt(e.s.now().UnixMilli(), 36), fmt.Sprintf("schedule %s has paused: %s", sch.ID, why))
+}
+
+// fire puts a schedule's prompt on a session's log. It goes in as a message, so it waits
+// for a turn to end, has the tree's limits asked before it starts one, and goes through
+// the same delivery as anything else nobody here asked for. What makes it safe to
+// leave running is what it isn't: it isn't the user's words, and it brings no grant.
+func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.Time, late bool, next int64) {
+	s := e.s
+	target := sch.SessionID
+	var before spending
+	if sch.NewSession {
+		target = firingSession(sch.ID, slot)
+	} else {
+		if _, err := s.cfg.Sessions.Get(ctx, target); err != nil {
+			e.pause(ctx, sch, "its session is gone")
+			return
+		}
+		use, err := s.treeUse(ctx, target)
+		if err != nil {
+			e.change(sch.ID, func(c *schedule.Schedule) { c.LastError = err.Error() })
+			return
+		}
+		before = use.whole
+	}
+	if e.firingIn(target) {
+		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and another schedule's firing is still running in this session, so this one was skipped", sch.ID))
+		return
+	}
+	// Before anything happens: from here, a crash leaves something to go on.
+	intent := schedule.Firing{SlotMs: slot.UnixMilli(), Session: target, Before: schedule.Spending(before)}
+	claimed, err := e.claim(sch.ID, &intent, next)
+	if err != nil {
+		s.logf("schedule %s: not fired, as it can't be recorded: %v", sch.ID, err)
+	}
+	if !claimed {
+		return
+	}
+	sch.Firing = &intent
+	f := &firing{id: sch.ID, session: target, item: firingItem(sch.ID, slot, sch.Retries), before: before, limits: sch.Limits, spent: sch.Spent}
+	e.mu.Lock()
+	e.firings[target] = f
+	e.mu.Unlock()
+	if err := e.post(ctx, sch, f, slot, late); err != nil {
+		e.end(ctx, sch, f, err.Error(), true)
+	}
+}
+
+// post is a firing's input going on the log, with any taint its prompt carries.
+func (e *scheduler) post(ctx context.Context, sch schedule.Schedule, f *firing, slot time.Time, late bool) error {
+	s := e.s
+	l, err := e.open(ctx, sch, f.session)
+	if err != nil {
+		return err
+	}
+	defer s.hub.done(l)
+	view := l.w.view()
+	if view.ended {
+		return errors.New("its session has ended")
+	}
+	f.from = view.lastSeq
+	writtenBy := sch.Author.Client
+	authority := inbox.AuthorityPersonSchedule
+	if sch.Author.Kind == schedule.AuthorAgent {
+		writtenBy, authority = string(sch.Author.Session), inbox.AuthoritySchedule
+	}
+	body, err := json.Marshal(inbox.New(inbox.NewID(event.SessionID(sch.ID), event.ToolCallID(f.item)), sch.Prompt, inbox.Metadata{Type: inbox.Chat}))
+	if err != nil {
+		return err
+	}
+	firing := &event.ScheduleFiring{
+		ID: sch.ID, SlotMs: slot.UnixMilli(), WrittenBy: writtenBy,
+		WrittenByAgent: sch.Author.Kind == schedule.AuthorAgent, ApprovedBy: sch.ApprovedBy,
+	}
+	if late {
+		firing.LateMs = s.now().Sub(slot).Milliseconds()
+	}
+	message := event.PeerMessage{
+		From: "schedule:" + sch.ID, Type: string(inbox.Chat), Body: body, Authority: authority,
+		SenderTainted: sch.Author.Tainted, Schedule: firing,
+	}
+	if err := receive(ctx, l, f.item, message); err != nil {
+		return err
+	}
+	s.drive(l)
+	return nil
+}
+
+// open is the session a firing goes to, made if it's a new one. It has what the session
+// it came from has now: a firing never has more than that, and it has lost whatever
+// that session has lost. If that session is gone there's nothing to say what it may have.
+func (e *scheduler) open(ctx context.Context, sch schedule.Schedule, id event.SessionID) (*live, error) {
+	s := e.s
+	if !sch.NewSession {
+		return s.hub.use(ctx, id)
+	}
+	if _, err := s.cfg.Sessions.Get(ctx, id); err == nil {
+		return s.hub.use(ctx, id)
+	} else if !errors.Is(err, sessionlog.ErrNotFound) {
+		return nil, err
+	}
+	meta := event.SessionMeta{ID: id, Kind: nativeKind, ProjectID: sch.ProjectID, Name: event.Excerpt(sch.Prompt, titleLength)}
+	ignored := ""
+	if sch.SessionID != "" {
+		source, err := s.cfg.Sessions.Get(ctx, sch.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("the session it takes its folders from is gone: %w", err)
+		}
+		entries, err := s.cfg.Sessions.Peek(ctx, sch.SessionID, 0)
+		if err != nil {
+			return nil, err
+		}
+		meta.Folders, meta.Inherited, meta.Model = project.WithGrants(source.Folders, entries), project.Inherit(source, entries), source.Model
+	} else {
+		var err error
+		if meta, ignored, err = s.cfg.Projects.PlanSession(meta, ""); err != nil {
+			return nil, err
+		}
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	if err := s.checkName(id, ""); err != nil {
+		return nil, err
+	}
+	log, lease, err := s.cfg.Projects.StartSession(ctx, meta, ignored)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.hub.adopt(ctx, id, log, lease)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.prepare(ctx, l); err != nil {
+		s.hub.done(l)
+		return nil, err
+	}
+	return l, nil
+}
+
+// settle ends the firings that are over.
+func (e *scheduler) settle(ctx context.Context) {
+	e.mu.Lock()
+	running := make([]*firing, 0, len(e.firings))
+	for _, f := range e.firings {
+		running = append(running, f)
+	}
+	e.mu.Unlock()
+	for _, f := range running {
+		over, failure, delivered := e.over(ctx, f)
+		if !over {
+			continue
+		}
+		e.mu.Lock()
+		sch := e.all[f.id]
+		e.mu.Unlock()
+		if sch == nil { // deleted: there's nothing left to tell
+			if !delivered {
+				if err := e.withdraw(ctx, f.session, f.item); err != nil {
+					e.s.logf("schedule %s: take back its prompt: %v", f.id, err)
+				}
+			}
+			e.mu.Lock()
+			delete(e.firings, f.session)
+			e.mu.Unlock()
+			continue
+		}
+		e.end(ctx, *sch, f, failure, delivered)
+	}
+}
+
+// over reads how a firing has gone, from the log: its input went in and the turns since
+// are done, or the session refused to start one. What it set going is part of it, so
+// its limits and the rule against one firing following another hold until its tree has
+// gone quiet. A person stopping it is no fault of the schedule's, and nor is a person
+// cancelling the session.
+func (e *scheduler) over(ctx context.Context, f *firing) (over bool, failure string, delivered bool) {
+	s := e.s
+	l, err := s.hub.use(ctx, f.session)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return true, "its session is gone", true
+	}
+	if err != nil {
+		return false, "", false
+	}
+	defer s.hub.done(l)
+	w, err := localWriter(ctx, l.w)
+	if err != nil {
+		return false, "", false
+	}
+	entries, err := w.Read(ctx, f.from+1, 0)
+	if err != nil {
+		return false, "", false
+	}
+	turned := false
+	for _, entry := range entries {
+		switch b := entry.Item.Body.(type) {
+		case event.UserMessage:
+			delivered = delivered || entry.Item.ID == inbox.DeliveryID(f.item)
+		case event.Notice:
+			switch {
+			case b.Code == loop.NoticeCancelled:
+				return true, "", delivered
+			case !delivered && b.Code == loop.NoticeEventHeld:
+				return true, cmp.Or(b.Text, "the session wouldn't start a turn"), false
+			case !delivered:
+			case b.Code == loop.NoticeTurnStarted:
+				turned = false
+			case b.Code == loop.NoticeTurnCompleted, b.Code == loop.NoticeTurnInterrupted:
+				turned, failure = true, ""
+			case b.Code == loop.NoticeTurnFailed:
+				turned, failure = true, cmp.Or(b.Text, "the turn failed")
+			}
+		}
+	}
+	running := s.runningNow(f.session)
+	e.mu.Lock()
+	stopped, why := f.stopped && !running, f.why
+	e.mu.Unlock()
+	if !turned && !stopped {
+		return false, "", delivered
+	}
+	if !e.quiet(ctx, f, w, running && delivered) {
+		return false, "", delivered
+	}
+	if !turned {
+		failure = cmp.Or(why, "the session stopped before its turn ended")
+	}
+	return true, failure, delivered
+}
+
+// quiet reports whether nothing a firing set going is left: no child running, no
+// background command, and with work asked after, nothing a run would go on to.
+func (e *scheduler) quiet(ctx context.Context, f *firing, w *writer, work bool) bool {
+	s := e.s
+	use, err := s.treeUse(ctx, f.session)
+	if err != nil || use.running > 0 {
+		return false
+	}
+	s.mu.Lock()
+	table := s.tasks[f.session]
+	s.mu.Unlock()
+	if table != nil && (table.Running() > 0 || table.EventsWaiting()) {
+		return false
+	}
+	if !work {
+		return true
+	}
+	entries, err := w.Read(ctx, 0, 0)
+	return err == nil && !loop.HasWork(entries)
+}
+
+// end closes a firing, and decides what that means for its schedule.
+func (e *scheduler) end(ctx context.Context, sch schedule.Schedule, f *firing, failure string, delivered bool) {
+	if !delivered {
+		if err := e.withdraw(ctx, f.session, f.item); err != nil {
+			e.s.logf("schedule %s: take back its prompt: %v", sch.ID, err)
+		}
+	}
+	var spent spending
+	if use, err := e.s.treeUse(ctx, f.session); err == nil {
+		spent = use.whole.since(f.before)
+	} else {
+		e.s.logf("schedule %s: what firing spent: %v", sch.ID, err)
+	}
+	e.mu.Lock()
+	over := f.over
+	delete(e.firings, f.session)
+	e.mu.Unlock()
+	pause := over
+	now := e.s.now()
+	e.change(sch.ID, func(c *schedule.Schedule) {
+		c.Firing = nil
+		addSpent(c, spent)
+		c.Failures, c.LastError = c.Failures+1, failure
+		if failure == "" {
+			c.Failures = 0
+		}
+		if !c.Recurring() {
+			finish(c, schedule.Done, now)
+		}
+		if pause == "" && c.Failures >= schedule.MaxFailures {
+			pause = fmt.Sprintf("it failed %d times in a row, most recently: %s", c.Failures, failure)
+		}
+	})
+	if pause != "" {
+		e.pause(ctx, sch, pause)
+	}
+}
+
+// call's side.
+
+func (c *call) schedules() (*scheduler, error) {
+	e := c.s.sched
+	if c.s.cfg.Schedules == nil {
+		return nil, fail(rpcServerError, CodeInternal, "this daemon keeps no schedules")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.broken != nil {
+		return nil, fail(rpcServerError, CodeInternal, "schedules can't be read: %v", e.broken)
+	}
+	return e, nil
+}
+
+// scheduleID is a schedule's ID, from whatever can only make it once.
+func scheduleID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "sch_" + hex.EncodeToString(sum[:12])
+}
+
+// target is where a schedule runs, as a client asked for it.
+func (c *call) target(p CreateScheduleParams) (event.ProjectID, bool, error) {
+	if p.SessionID == "" {
+		if p.ProjectID == "" && p.Path == "" {
+			return "", false, invalidParams("sessionId, projectId or path is required")
+		}
+		if p.Path != "" && !filepath.IsAbs(p.Path) {
+			return "", false, invalidParams("path %q is not absolute", p.Path)
+		}
+		meta, _, err := c.s.cfg.Projects.PlanSession(event.SessionMeta{ProjectID: p.ProjectID}, p.Path)
+		return meta.ProjectID, true, err
+	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
+		return "", false, err
+	}
+	if err := runsSchedules(meta, p.NewSession); err != nil {
+		return "", false, err
+	}
+	return meta.ProjectID, p.NewSession, nil
+}
+
+// runsSchedules says whether a session can be where a schedule runs. Driving a wrapped
+// agent with nobody there isn't something omni has settled.
+func runsSchedules(meta event.SessionMeta, newSession bool) error {
+	if meta.Kind != nativeKind {
+		return fail(rpcServerError, CodeNotNative, "only native sessions can run schedules")
+	}
+	if meta.Parent != nil && !newSession {
+		return invalidParams("a child session has one task, so a schedule can't run in it: start a new session instead")
+	}
+	return nil
+}
+
+func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
+	key, err := c.key(p.ClientMsgID)
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	e, err := c.schedules()
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	p.ClientMsgID = ""
+	request, err := fingerprint(p)
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	id := scheduleID(key)
+	e.mu.Lock()
+	found := e.all[id]
+	e.mu.Unlock()
+	if found != nil {
+		if found.Request != request {
+			return ScheduleResult{}, errKeyReused
+		}
+		return ScheduleResult{e.view(*found)}, nil
+	}
+	sch, err := schedule.Plan(p.Spec, c.s.now())
+	if err != nil {
+		return ScheduleResult{}, invalidParams("%v", err)
+	}
+	projectID, newSession, err := c.target(p)
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	sch.ID, sch.Request, sch.ProjectID, sch.SessionID, sch.NewSession = id, request, projectID, p.SessionID, newSession
+	sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
+	sch.ApprovedBy = c.c.identity
+	if err := e.add(sch); err != nil {
+		return ScheduleResult{}, err
+	}
+	return ScheduleResult{e.view(sch)}, nil
+}
+
+func (c *call) scheduleList(p ListSchedulesParams) (ListSchedulesResult, error) {
+	e, err := c.schedules()
+	if err != nil {
+		return ListSchedulesResult{}, err
+	}
+	out := ListSchedulesResult{Schedules: []schedule.Schedule{}, Note: scheduleNote}
+	for _, sch := range e.list() {
+		if (p.SessionID == "" || sch.SessionID == p.SessionID) && (p.ProjectID == "" || sch.ProjectID == p.ProjectID) {
+			out.Schedules = append(out.Schedules, e.view(sch))
+		}
+	}
+	return out, nil
+}
+
+func (c *call) scheduleUpdate(p UpdateScheduleParams) (ScheduleResult, error) {
+	e, err := c.schedules()
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	if p.Action != schedulePause && !c.c.may(grantSchedule) {
+		return ScheduleResult{}, fail(rpcServerError, CodeNotPermitted, "schedule.update with action %s needs the %s grant", p.Action, grantSchedule)
+	}
+	switch p.Action {
+	case schedulePause:
+		err = e.pauseBy("paused by "+c.c.identity, p.ScheduleID)
+	case scheduleResume:
+		err = e.resume(c.ctx, p.ScheduleID, c.c.identity)
+	case scheduleExtend:
+		err = e.extend(p.ScheduleID, p.By)
+	default:
+		err = invalidParams("action %q isn't one of pause, resume and extend", p.Action)
+	}
+	if err != nil {
+		return ScheduleResult{}, err
+	}
+	sch, err := e.get(p.ScheduleID)
+	return ScheduleResult{e.view(sch)}, err
+}
+
+func (e *scheduler) get(id string) (schedule.Schedule, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sch := e.all[id]
+	if sch == nil {
+		return schedule.Schedule{}, fail(rpcServerError, CodeNotFound, "no schedule %q", id)
+	}
+	return *sch, nil
+}
+
+// settled says a schedule has run its course, which an action can't change.
+func settled(sch schedule.Schedule) error {
+	switch sch.State {
+	case schedule.Done:
+		return invalidParams("schedule %s has run, and is finished", sch.ID)
+	case schedule.Expired:
+		return invalidParams("schedule %s has expired: extend it first", sch.ID)
+	}
+	return nil
+}
+
+func (e *scheduler) pauseBy(why, id string) error {
+	sch, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	if err := settled(sch); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	delete(e.approved, id)
+	e.mu.Unlock()
+	return e.update(id, func(c *schedule.Schedule) { c.State, c.Reason = schedule.Paused, why })
+}
+
+// resume is a person approving a schedule again. It then runs once if it missed a time,
+// which is a time it has left in the past, unless it says to skip those.
+func (e *scheduler) resume(ctx context.Context, id, by string) error {
+	sch, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	if err := settled(sch); err != nil {
+		return err
+	}
+	// A firing that couldn't be closed at the start, as nothing says how it ended.
+	if sch.Firing != nil && !e.running(id) {
+		if err := e.recover(ctx, sch); err != nil {
+			return fail(rpcServerError, CodeInternal, "schedule %s's last firing can't be closed: %v", id, err)
+		}
+	}
+	err = e.update(id, func(c *schedule.Schedule) {
+		c.State, c.Reason, c.Failures, c.ApprovedBy = schedule.Active, "", 0, by
+	})
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.approved[id] = true
+	e.mu.Unlock()
+	e.nudge()
+	return nil
+}
+
+// extend gives a recurring schedule longer. It approves nothing: an expired one comes
+// back paused, for a person to resume.
+func (e *scheduler) extend(id, by string) error {
+	sch, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	if !sch.Recurring() {
+		return invalidParams("schedule %s runs once, so it has no expiry to extend", id)
+	}
+	more, err := time.ParseDuration(by)
+	if err != nil || more <= 0 {
+		return invalidParams("by %q isn't a duration such as 72h", by)
+	}
+	now := e.s.now()
+	until := max(sch.ExpiresAtMs, now.UnixMilli()) + more.Milliseconds()
+	if until > now.Add(schedule.MaxExpiry).UnixMilli() {
+		return invalidParams("that would run past %s from now: extend it again nearer the time", schedule.MaxExpiry)
+	}
+	return e.update(id, func(c *schedule.Schedule) {
+		c.ExpiresAtMs = until
+		if c.State == schedule.Expired {
+			c.State, c.Reason, c.FinalAtMs = schedule.Paused, "extended after it expired: resume it to run", 0
+			c.NextAtMs = nextMs(*c, now)
+		}
+	})
+}
+
+func (c *call) scheduleDelete(p ScheduleRef) (Empty, error) {
+	e, err := c.schedules()
+	if err != nil {
+		return Empty{}, err
+	}
+	return Empty{}, e.remove(p.ScheduleID)
+}
+
+func (e *scheduler) remove(id string) error {
+	if _, err := e.get(id); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	delete(e.all, id)
+	delete(e.approved, id)
+	e.mu.Unlock()
+	return e.save()
+}
+
+// servers is what a session gets of this: the schedule tools, if there's a store.
+func (e *scheduler) servers(id event.SessionID) []mcp.Server {
+	if e.s.cfg.Schedules == nil {
+		return nil
+	}
+	return []mcp.Server{newScheduleTools(e, id)}
+}
