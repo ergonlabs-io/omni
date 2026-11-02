@@ -7,6 +7,7 @@ AgentLinkParams?: AgentLinkParams
 AgentStatus?: AgentStatus
 AgentStatusResult?: AgentStatusResult
 ApprovalDecision?: ApprovalDecision
+ApprovalRefusal?: ApprovalRefusal
 ApprovalRequest?: ApprovalRequest
 Artifact?: Artifact
 ArtifactBeginParams?: ArtifactBeginParams
@@ -195,6 +196,11 @@ decision: string
 isAutomatic: boolean
 reasonCode?: (string | null)
 response?: unknown
+}
+export interface ApprovalRefusal {
+answers: (string[] | null)
+command: string
+reason: string
 }
 export interface ApprovalRequest {
 approvalId: string
@@ -504,6 +510,7 @@ contextTokens?: (number | null)
 }
 export interface Session {
 address?: (string | null)
+approvalRefused?: (ApprovalRefusal | null)
 createdAtMs: number
 folderEnforcement: string
 folders: (Folder[] | null)

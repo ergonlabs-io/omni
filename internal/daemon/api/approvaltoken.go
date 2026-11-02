@@ -19,9 +19,9 @@ import (
 
 // A session that has taken in something it can't vouch for can have a process try to
 // answer its own approvals. Anything running as this user can open the socket, so
-// the socket can't tell them from a person, and a tainted session's approvals need a
-// token. Only a client at a terminal gets one. This narrows self-approval and doesn't
-// end it: see the limits in the permissions docs.
+// the socket can't tell them from a person, and a yes to a tainted session's approval
+// needs a token. Only a client at a terminal gets one. This narrows self-approval and
+// doesn't end it: see the limits in the permissions docs.
 //
 // isatty would prove nothing, because a wrapped agent runs on a terminal the launch
 // made for it, and everything it starts inherits that. So the daemon asks the kernel

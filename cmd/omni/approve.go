@@ -28,8 +28,8 @@ the first answer counts, so one that comes second fails and changes nothing.
 
 Words after "the agent says" are the model's. They prove nothing.
 
-A tainted session's approvals can only be answered from a terminal of your own, in
-the foreground, and not from inside a session.
+A yes to a tainted session's approval can only come from a terminal of your own, in
+the foreground, and not from inside a session. Anything can say no.
 
 FLAGS
     --reject             say no
@@ -176,6 +176,9 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int 
 			fmt.Fprintf(w, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
 		}
 		fmt.Fprintf(w, "  answers: %s\n", joinOptions(p.Request.Options))
+	}
+	if !asJSON {
+		fmt.Fprintln(os.Stderr, "to answer one: omni approve <approval-id> [--reject | --always]")
 	}
 	return exitOK
 }

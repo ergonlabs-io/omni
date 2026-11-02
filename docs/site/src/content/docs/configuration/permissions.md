@@ -142,8 +142,9 @@ so whichever answers first is the one that counts.
 ### Tainted sessions
 
 Once a session has taken in something it can't vouch for, such as an attached file, a
-message from a tainted session or an MCP result, its approvals need more than access
-to the daemon. A client needs a token, which the daemon gives only to a process that
+message from a tainted session or an MCP result, saying yes to its approvals takes more
+than access to the daemon. A client needs a token, which the daemon gives only to a
+process that
 the kernel says is:
 
 - the one that connected,
@@ -155,7 +156,8 @@ So run `omni approve` in a terminal of your own, not inside the session it's for
 anywhere else the daemon refuses, and says why. The token lasts ten minutes, works
 only from the terminal it was given to, ends when the daemon restarts, and is kept
 only in the memory of the client that asked for it. Scripts, the desktop and the phone
-can't answer a tainted session's approvals yet.
+can't say yes to a tainted session's approvals yet. They can say no, which needs no
+token, and the desktop shows the command to run instead of a button that wouldn't work.
 
 This makes it harder for a session to approve itself. It doesn't make that impossible.
 `omni` runs as you, and so does an agent, so a process that isn't in a sandbox can

@@ -117,8 +117,8 @@ const (
 	guardNone     guard = ""
 	guardOpen     guard = "open"     // the session hasn't ended
 	guardDecision guard = "decision" // the item answers an approval still waiting
-	// guardCleanDecision is that from a client with no approval token, so the session
-	// can't be tainted.
+	// guardCleanDecision is that from a client with no approval token, so on a tainted
+	// session it can only say no.
 	guardCleanDecision guard = "clean-decision"
 	guardUpdate        guard = "update" // the item repeats its ID, as a tool call moving along
 )
@@ -152,14 +152,22 @@ func (g guard) check(f *fold, item event.Item) error {
 		if len(d.Response) > 0 && f.pending[i].Subject.Type != "ask" {
 			return invalidParams("only a question takes a response")
 		}
-		if g == guardCleanDecision && f.tainted {
-			return fail(rpcServerError, CodeNotPermitted,
-				"this session is tainted, so only someone at a terminal of their own can answer it: run omni approve there, outside any session")
+		if g == guardCleanDecision && f.tainted && !plainNo(d) {
+			return fail(rpcServerError, CodeNotPermitted, "%s", approvalRefusedReason)
 		}
 		return nil
 	}
 	// A daemon newer than this writer. Letting it through would drop the check.
 	return invalidParams("unknown guard %q", string(g))
+}
+
+// plainNo reports a decision that needs no token. The token stops a session saying yes
+// to itself, and a no gives it nothing: what was asked for doesn't happen, nothing
+// remembers the answer, and anything that could send one can already stop the run. A
+// response speaks for a person and reject_always outlasts the moment, so those don't
+// count. Fold.approvalRefused has to say the same.
+func plainNo(d event.ApprovalDecision) bool {
+	return d.Decision == event.RejectOnce && len(d.Response) == 0
 }
 
 // once adds item unless the log already has its ID, in which case the first

@@ -393,6 +393,24 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		LastActivityAtMs: max(meta.CreatedAtMs, f.activityMs),
 		LastTurn:         f.finishedTurn(meta, live),
 		InputRefused:     inputRefused(meta.Kind, live),
+		ApprovalRefused:  f.approvalRefused(meta),
+	}
+}
+
+// approvalRefusedReason is the refusal itself, so a client that shows it ahead of time
+// says what the daemon would. The approval's own ID stays out of the command: it can
+// come from the agent, and this is something a person pastes into a shell.
+const approvalRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can say yes. Run omni approve there, outside any session."
+
+// approvalRefused is what guard.check holds back from a client with no token.
+func (f *fold) approvalRefused(meta event.SessionMeta) *ApprovalRefusal {
+	if !f.tainted {
+		return nil
+	}
+	return &ApprovalRefusal{
+		Reason:  approvalRefusedReason,
+		Command: "omni approve --session " + string(meta.ID),
+		Answers: []event.ApprovalOption{event.RejectOnce},
 	}
 }
 

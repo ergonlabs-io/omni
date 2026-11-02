@@ -109,7 +109,7 @@ func TestATaintedSessionIsAnsweredFromATerminal(t *testing.T) {
 	if err == nil {
 		t.Fatalf("it was answered from a pipe: %s", stderr)
 	}
-	for _, want := range []string{"tainted", "no terminal"} {
+	for _, want := range []string{"can say yes", "no terminal"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("no %q in: %s", want, stderr)
 		}
@@ -123,6 +123,19 @@ func TestATaintedSessionIsAnsweredFromATerminal(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	waitToRun(t, dir)
+}
+
+// A no is the one answer a tainted session takes from anywhere.
+func TestATaintedSessionTakesANoFromAPipe(t *testing.T) {
+	home, dir, pending := taintedAndWaiting(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	if _, stderr, err := omni(t, env, "approve", string(pending.Request.ApprovalID), "--reject"); err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if ran(dir) {
+		t.Fatal("it ran")
+	}
 }
 
 // The reason isatty wouldn't do. A launch gives its agent a terminal, and everything

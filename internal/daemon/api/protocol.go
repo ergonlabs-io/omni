@@ -370,6 +370,23 @@ type Session struct {
 	// shows a person. It is absent on a session that can read a message. Whatever has
 	// it can't be interrupted either: nothing on the log reaches its agent.
 	InputRefused string `json:"inputRefused,omitempty"`
+	// ApprovalRefused is what approval.decide refuses on this session from a client
+	// with no token. It is absent while any client can answer. A client that isn't at
+	// a terminal offers only what this leaves open.
+	ApprovalRefused *ApprovalRefusal `json:"approvalRefused,omitempty"`
+}
+
+// ApprovalRefusal is what a client with no token can't answer, and what a person
+// does instead.
+type ApprovalRefusal struct {
+	// Reason is the words of the refusal, for a client to show as they are.
+	Reason string `json:"reason"`
+	// Command lists what's waiting from a terminal, for a person to copy. It's one
+	// line for a POSIX shell, and it holds nothing the session wrote.
+	Command string `json:"command"`
+	// Answers are the options that still work with no token. Anything else is refused,
+	// including an option added after this client was built.
+	Answers []event.ApprovalOption `json:"answers"`
 }
 
 // Title is a session's label. Source says where Text came from, which is what lets
@@ -748,8 +765,8 @@ type (
 		AmendPolicy json.RawMessage      `json:"amendPolicy,omitempty"`
 		// Response answers an "ask". Anything else takes none.
 		Response json.RawMessage `json:"response,omitempty"`
-		// Token is what approval.authenticate gave. A tainted session's approval
-		// needs one.
+		// Token is what approval.authenticate gave. Saying yes to a tainted session's
+		// approval needs one.
 		Token string `json:"token,omitempty"`
 	}
 	// AuthenticateResult is a token for answering a tainted session's approvals. It

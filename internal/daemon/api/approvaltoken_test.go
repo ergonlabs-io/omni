@@ -2,11 +2,13 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -180,11 +182,7 @@ func TestATaintedApprovalNeedsAToken(t *testing.T) {
 	id := waiting(t, h, true)
 	c := h.client("anyone")
 
-	for _, decision := range []event.ApprovalOption{event.AllowOnce, event.RejectOnce} {
-		p := decideParams(id, "d"+string(decision), "")
-		p.Decision = decision
-		refused(t, c, "approval.decide", p, CodeNotPermitted)
-	}
+	refused(t, c, "approval.decide", decideParams(id, "no-token", ""), CodeNotPermitted)
 	stillWaiting(t, c, id)
 	if entries := logged(t, h, id); slicesHasDecision(entries) {
 		t.Fatalf("a decision reached the log: %+v", entries)
@@ -199,6 +197,97 @@ func TestATaintedApprovalNeedsAToken(t *testing.T) {
 	if again.Seq != decided.Seq {
 		t.Fatalf("retry: seq %d, then %d", decided.Seq, again.Seq)
 	}
+}
+
+// A client is told before it asks, in the words it would be refused with, and only
+// what it's told is left open goes through.
+func TestATaintedSessionSaysWhatItRefuses(t *testing.T) {
+	h, _ := terminalHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	id := w.id
+	c := h.client("anyone")
+	session := func() Session {
+		t.Helper()
+		return rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: id}).Session
+	}
+	if got := session().ApprovalRefused; got != nil {
+		t.Fatalf("a clean session refuses: %+v", got)
+	}
+
+	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	said := session().ApprovalRefused
+	if said == nil || said.Reason == "" || !slices.Equal(said.Answers, []event.ApprovalOption{event.RejectOnce}) {
+		t.Fatalf("session says %+v", said)
+	}
+	if want := "omni approve --session " + string(id); said.Command != want {
+		t.Fatalf("command = %q, want %q", said.Command, want)
+	}
+	if e := refused(t, c, "approval.decide", decideParams(id, "yes", ""), CodeNotPermitted); e.Message != said.Reason {
+		t.Fatalf("refused with %q, session says %q", e.Message, said.Reason)
+	}
+	stillWaiting(t, c, id)
+
+	p := decideParams(id, "no", "")
+	p.Decision = said.Answers[0]
+	if rpc[SeqResult](t, c, "approval.decide", p).Seq == 0 {
+		t.Fatal("no seq")
+	}
+}
+
+// A no doesn't get to carry anything else past the token.
+func TestOnlyAPlainNoNeedsNoToken(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(*event.ApprovalRequest, *DecideParams)
+	}{
+		{"a no with a response", func(r *event.ApprovalRequest, p *DecideParams) {
+			r.Subject = event.Subject{Type: "ask", ResponseSchema: json.RawMessage(`{}`)}
+			p.Response = json.RawMessage(`{"go":true}`)
+		}},
+		{"a lasting no", func(r *event.ApprovalRequest, p *DecideParams) {
+			r.Options = append(r.Options, event.RejectAlways)
+			p.Decision = event.RejectAlways
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := terminalHarness(t)
+			c := h.client("anyone")
+			s := h.session(c, "s")
+			r := approval("apr_1")
+			p := decideParams(s.ID, "no", "")
+			p.Decision = event.RejectOnce
+			tc.edit(&r, &p)
+			l, err := h.srv.hub.use(t.Context(), s.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.srv.hub.done(l)
+			id, err := randomItemID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.w.once(t.Context(), event.Item{ID: id, Body: r}, guardNone); err != nil {
+				t.Fatal(err)
+			}
+			taint(t, h, s.ID)
+			refused(t, c, "approval.decide", p, CodeNotPermitted)
+			stillWaiting(t, c, s.ID)
+		})
+	}
+}
+
+// The refusal reaches a client that's watching, which is how an app finds out while a
+// card is on the screen.
+func TestAWatcherHearsATaintedSessionsRefusal(t *testing.T) {
+	h, _ := terminalHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, approval("apr_1"))
+	c := h.client("anyone")
+	watch(t, c)
+	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	nextRow(t, c, rowOf(w.id, func(p WatchSessionParams) bool { return p.Session.ApprovalRefused != nil }))
 }
 
 func slicesHasDecision(entries []event.Entry) bool {
@@ -468,6 +557,9 @@ func TestAChildsApprovalCountsItsParentsTaint(t *testing.T) {
 	refused(t, c, "approval.decide", decideParams(child.Meta.ID, "d", ""), CodeNotPermitted)
 	if !isTainted(t, h, child.Meta.ID) {
 		t.Fatal("the child wasn't marked")
+	}
+	if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: child.Meta.ID}).Session; got.ApprovalRefused == nil {
+		t.Fatalf("the child's refusal doesn't show: %+v", got)
 	}
 }
 

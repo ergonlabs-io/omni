@@ -1236,8 +1236,8 @@ const maxResponseBytes = 64 << 10
 // so of any number of clients answering at once exactly one gets a seq. Nothing makes
 // an approval ID unique across sessions, and a fork copies them, so without a
 // sessionId it has to be the only session that knows the ID: a guess could answer a
-// question another session asked. A tainted session's needs a token, checked in that
-// same step, so a mark landing just now counts.
+// question another session asked. A yes to a tainted session's needs a token, checked
+// in that same step, so a mark landing just now counts.
 func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {

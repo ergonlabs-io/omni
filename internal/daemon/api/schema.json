@@ -219,6 +219,41 @@
       ],
       "type": "object"
     },
+    "ApprovalRefusal": {
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "items": {
+                "examples": [
+                  "allow_once",
+                  "allow_always",
+                  "reject_once",
+                  "reject_always"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "command",
+        "answers"
+      ],
+      "type": "object"
+    },
     "ApprovalRequest": {
       "properties": {
         "approvalId": {
@@ -4039,6 +4074,16 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalRefused": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalRefusal"
             },
             {
               "type": "null"
