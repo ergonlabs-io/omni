@@ -190,6 +190,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		},
 		Artifacts:  attached,
 		TreeLimits: models.TreeLimits,
+		Budget:     models.Budget,
 		Status:     readiness.Status,
 		Settings:   NewSettings(home, readiness),
 		Writers:    p.Writers,

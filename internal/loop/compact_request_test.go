@@ -540,3 +540,24 @@ func TestWhatAnswersARequest(t *testing.T) {
 		})
 	}
 }
+
+// A compaction is a model call, so one that left the session over a limit is the last.
+func TestAStepAsksAgainAfterACompaction(t *testing.T) {
+	b := compactingBench(t,
+		serve(withUsage(anthropicStream(call("c1", "big", `{}`)), fullContext)),
+		serve(withUsage(anthropicStream(text("a summary "+strings.Repeat("x", 400))), 100)),
+		serve(anthropicStream(text("the step that should not be sent"))),
+	)
+	b.nest = &admitNest{left: 2, err: &LimitError{Limit: LimitBudget, Text: "the budget is spent"}}
+	b.say("go")
+	stop := b.startWith(b.session(), big(40))
+	defer stop()
+	b.waitTurns(1)
+	entries := b.entries()
+	if got := len(b.backend.Requests()); got != 2 {
+		t.Fatalf("%d requests:\n%s", got, dump(entries))
+	}
+	if len(compactions(entries)) != 1 || len(notices(entries, NoticeBudget)) != 1 {
+		t.Fatalf("log:\n%s", dump(entries))
+	}
+}

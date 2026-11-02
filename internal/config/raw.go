@@ -15,6 +15,16 @@ type rawGlobal struct {
 	Models   map[string]rawModel   `toml:"models"`
 	Sandbox  rawSandbox            `toml:"sandbox"`
 	MCP      map[string]rawMCP     `toml:"mcp"`
+	Budget   rawBudget             `toml:"budget"`
+}
+
+// rawBudget mirrors omni.conf's [budget] table. Like [native] it is global only: a repo
+// has no say in what an account spends.
+type rawBudget struct {
+	SessionMaxTokens  *int64   `toml:"session_max_tokens"`
+	SessionMaxDollars *float64 `toml:"session_max_dollars"`
+	DayMaxTokens      *int64   `toml:"day_max_tokens"`
+	DayMaxDollars     *float64 `toml:"day_max_dollars"`
 }
 
 // rawMCP mirrors one [mcp.<id>] table. Like [native] it is global only: this is a

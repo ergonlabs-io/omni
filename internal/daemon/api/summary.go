@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -345,11 +346,13 @@ func (t *summaries) scan(ctx context.Context, s *summary) error {
 }
 
 // savedSummaries is the file. Everything in it can be rebuilt. Folds is the version
-// of what a fold means, and Items of the entries it was made from.
+// of what a fold means, Items of the entries it was made from, and Prices of the table
+// it priced them with, as a new table can price what an old one couldn't.
 type savedSummaries struct {
 	Format   int            `json:"format"`
 	Folds    int            `json:"folds"`
 	Items    int            `json:"items"`
+	Prices   string         `json:"prices"`
 	Sessions []savedSummary `json:"sessions"`
 }
 
@@ -388,7 +391,7 @@ func (t *summaries) load() {
 	}
 	var saved savedSummaries
 	if err := json.Unmarshal(data, &saved); err != nil || saved.Format != summaryFormat ||
-		saved.Folds != checkpointVersion || saved.Items != event.Version {
+		saved.Folds != checkpointVersion || saved.Items != event.Version || saved.Prices != ledger.DefaultPrices().Version {
 		t.logf("api: rebuilding session summaries: %s is unusable", filepath.Base(t.path))
 		return
 	}
@@ -422,7 +425,7 @@ func (t *summaries) save() {
 	if !dirty {
 		return
 	}
-	saved := savedSummaries{Format: summaryFormat, Folds: checkpointVersion, Items: event.Version, Sessions: make([]savedSummary, len(all))}
+	saved := savedSummaries{Format: summaryFormat, Folds: checkpointVersion, Items: event.Version, Prices: ledger.DefaultPrices().Version, Sessions: make([]savedSummary, len(all))}
 	for i, s := range all {
 		saved.Sessions[i] = s.saved()
 	}

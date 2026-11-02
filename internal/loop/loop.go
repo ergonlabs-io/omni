@@ -64,6 +64,7 @@ const (
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
 	NoticeTreeLimit       = "tree_limit"               // the tree's limits stopped this session
+	NoticeBudget          = "budget_exceeded"          // a budget stopped this session
 	NoticeAskUnanswered   = "ask_unanswered"           // the parent's run ended, and left a question
 	NoticeChildLeft       = "child_not_cancelled"      // a stopped turn couldn't cancel a child waiting on it
 
@@ -255,6 +256,7 @@ type Session struct {
 	callNames  map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
 	showImages bool                                  // this batch's tools can show the model images
 	priority   capacity.Priority                     // the running turn's
+	unchecked  bool                                  // a model call ended since the daemon last said to go on
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping

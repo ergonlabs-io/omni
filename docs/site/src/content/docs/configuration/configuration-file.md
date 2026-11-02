@@ -328,6 +328,42 @@ when a run first needs its servers, so a change applies from a session's next ru
 `-c mcp.github.enabled_tools=search,read`. Wrapped `claude` and `codex` sessions keep to
 their own settings.
 
+## Budgets
+
+`[budget]` says what native sessions may spend. Each key is its own limit, and none is set
+unless you set it:
+
+```toml
+[budget]
+session_max_tokens  = 2000000   # one session and everything below it
+session_max_dollars = 5.0
+day_max_tokens      = 20000000  # every native session, until local midnight
+day_max_dollars     = 25.0
+```
+
+omni checks these before every model call, so spending stays within one call of a limit,
+and a change applies at once. A session past a limit stops, with a `budget_exceeded` notice
+in its log that names the key. It takes up again from its next message once you raise the
+limit. Unlike the limits on a tree, a budget stops the session you're talking to, and
+counts all it has ever spent. Sessions running at once can each make a last call past a
+day's limit, because a call's cost isn't known until it ends.
+
+Tokens count as `tree_max_tokens` does, with a cached read as a tenth. Dollars are list
+prices from the table built into omni, so on a subscription they're an estimate.
+
+If a limit can't be measured, it stops the session rather than letting it spend:
+
+- With a dollar limit set, a session on a model omni has no price for makes no calls. That
+  includes a local model under a name of its own, so use a token limit there.
+- A call that came back from a model with no price stops the dollar limits that cover
+  it, and a call that reported no tokens stops the token limits. A day's limit clears at
+  midnight, and you can take the key out at any time.
+- If `omni.conf` can't be read, or a limit is 0 or less, every native session stops until
+  that's fixed. `omni config check` reports the bad value.
+
+`[budget]` is global: a repo has no say in what your account spends. `OMNI_*` can't reach it.
+`-c` takes all four keys on `omni serve`, as in `omni -c budget.day_max_dollars=10 serve`.
+
 ## Per-agent config
 
 Per-agent settings go in an `[agents.<name>]` table:

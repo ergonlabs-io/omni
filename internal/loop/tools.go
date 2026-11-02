@@ -132,7 +132,7 @@ func todoStale(entries []event.Entry) bool {
 	for _, e := range slices.Backward(entries) {
 		switch b := e.Item.Body.(type) {
 		case event.Usage:
-			if b.Scope == modelCallScope {
+			if b.Scope == ModelCallScope {
 				calls++
 			}
 		case event.Notice:

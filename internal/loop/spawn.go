@@ -51,6 +51,10 @@ type Nest interface {
 	Admit(ctx context.Context) error
 }
 
+// LimitBudget is the Limit of a LimitError from a budget a person set, rather than a
+// tree's limits.
+const LimitBudget = "budget"
+
 // LimitError is a limit refusing something, as opposed to something breaking. The
 // log is kept: nothing but what was asked for has stopped.
 type LimitError struct {
@@ -64,7 +68,7 @@ func (e *LimitError) Error() string { return e.Text }
 // counts as a tenth, which is about what it costs: a long session mostly rereads
 // what's cached, and that is not what a budget is there to stop.
 func Spend(u event.Usage) int64 {
-	if u.Scope != "model_call" {
+	if u.Scope != ModelCallScope {
 		return 0
 	}
 	var total int64
@@ -85,23 +89,54 @@ func count(n *int64) int64 {
 // way out before a model is asked, it fills a slot, or the input would look unseen
 // and the next turn would stop here too.
 func (s *Session) overLimit(ctx context.Context, turn event.TurnID, n int) (ending, bool) {
-	if s.cfg.Nest == nil {
-		return ending{}, false
-	}
-	err := s.cfg.Nest.Admit(ctx)
-	if err == nil || ctx.Err() != nil {
+	err := s.admitted(ctx)
+	if err == nil {
 		return ending{}, false
 	}
 	if _, werr := s.add(turn, event.ItemID(fmt.Sprintf("out:%s:%d", turn, n)), event.ModelOutput{Family: s.family, Items: []json.RawMessage{}}); werr != nil {
 		return failedTurn("%v", werr), true
 	}
+	return s.refused(turn, err), true
+}
+
+// admitted asks the daemon whether another model call can go ahead. A session being
+// interrupted isn't told no: it is stopping anyway, and says so itself.
+func (s *Session) admitted(ctx context.Context) error {
+	if s.cfg.Nest == nil {
+		return nil
+	}
+	err := s.cfg.Nest.Admit(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	s.unchecked = err != nil
+	return err
+}
+
+// stillAdmitted goes before each attempt at a model call, and asks again if a call has
+// ended since the last answer. One step can be a compaction and then the call itself,
+// and either can be tried again, and each of those has already spent something that
+// a limit should hear of. Most calls have nothing to ask about.
+func (s *Session) stillAdmitted(ctx context.Context) error {
+	if !s.unchecked {
+		return nil
+	}
+	return s.admitted(ctx)
+}
+
+// refused ends a turn on the daemon's no, and says which limit that was.
+func (s *Session) refused(turn event.TurnID, err error) ending {
 	var limit *LimitError
 	if errors.As(err, &limit) {
-		if _, werr := s.notify(turn, "error", NoticeTreeLimit, err.Error()); werr != nil {
-			return failedTurn("%v", werr), true
+		code := NoticeTreeLimit
+		if limit.Limit == LimitBudget {
+			code = NoticeBudget
+		}
+		if _, werr := s.notify(turn, "error", code, err.Error()); werr != nil {
+			return failedTurn("%v", werr)
 		}
 	}
-	return failedTurn("%v", err), true
+	return failedTurn("%v", err)
 }
 
 // ForkPoint says how much of a log a child forked from a call starts with: all of
@@ -162,7 +197,7 @@ func Outcome(entries []event.Entry, why error) event.Result {
 			}
 		case event.Notice:
 			switch b.Code {
-			case NoticeTreeLimit:
+			case NoticeTreeLimit, NoticeBudget:
 				over = true
 			case NoticeTurnCompleted:
 				res.Status = event.ResultCompleted

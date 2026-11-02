@@ -22,7 +22,7 @@ USAGE
     omni serve             run in the foreground until SIGTERM or ctrl-C
     omni serve --install   write a launchd agent or systemd user unit
     omni -c native.max_steps=50 serve
-                           override a native.* or models.* key until it stops
+                           override a native.*, models.* or budget.* key until it stops
 
 There is one daemon per machine. ` + "`omni init`, `omni config`, `omni claude` and\n`omni codex`" + ` start it in the background when it isn't running. Agents don't need
 it: they run the same without one, and their sessions just can't be seen.
@@ -95,7 +95,7 @@ func checkServeSettings(home string, settings map[string]string) error {
 	}
 	for key := range settings {
 		if !config.NativeKey(key) {
-			return fmt.Errorf("-c %s doesn't apply to the daemon, which only takes native.*, models.*, sandbox.* and mcp.* keys, and a backend's retry keys", key)
+			return fmt.Errorf("-c %s doesn't apply to the daemon, which only takes native.*, models.*, budget.*, sandbox.* and mcp.* keys, and a backend's retry keys", key)
 		}
 	}
 	eff, err := config.LoadFrom(home, daemon.NativeAgent)

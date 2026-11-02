@@ -1,0 +1,77 @@
+package config
+
+import (
+	"fmt"
+	"math"
+)
+
+// Budget is what [budget] says. A zero limit is one nobody set.
+type Budget struct {
+	SessionTokens  int64
+	SessionDollars float64
+	DayTokens      int64
+	DayDollars     float64
+	// Broken names a key that holds something that can't be a limit. What it was meant
+	// to allow can't be told, so nothing runs until that's fixed.
+	Broken string
+}
+
+// Budget resolves [budget].
+func (e *Effective) Budget() Budget {
+	b := Budget{
+		SessionTokens:  e.BudgetSessionTokens.V,
+		SessionDollars: e.BudgetSessionDollars.V,
+		DayTokens:      e.BudgetDayTokens.V,
+		DayDollars:     e.BudgetDayDollars.V,
+	}
+	switch {
+	case e.BudgetSessionTokens.Source != "" && b.SessionTokens < 1:
+		b.Broken = "budget.session_max_tokens"
+	case e.BudgetSessionDollars.Source != "" && !dollarsOK(b.SessionDollars):
+		b.Broken = "budget.session_max_dollars"
+	case e.BudgetDayTokens.Source != "" && b.DayTokens < 1:
+		b.Broken = "budget.day_max_tokens"
+	case e.BudgetDayDollars.Source != "" && !dollarsOK(b.DayDollars):
+		b.Broken = "budget.day_max_dollars"
+	}
+	return b
+}
+
+// dollarsOK refuses what TOML can write and a budget can't be. NaN compares false with
+// everything, so it could never be reached.
+func dollarsOK(d float64) bool { return d > 0 && !math.IsInf(d, 0) }
+
+// applyBudget overlays [budget] onto e. Unlike a key with a default, a bad value is
+// kept: dropping it would leave no limit at all, so Budget reports it instead.
+func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
+	refuse := func(path, shown string) {
+		*issues = append(*issues, Issue{
+			Path:    path,
+			Message: fmt.Sprintf("%s can't be a budget (want more than 0), so native sessions stop until it's fixed", shown),
+			Source:  loc(path),
+			Level:   LevelError,
+		})
+	}
+	tokens := func(p *int64, path string, to *Value[int64]) {
+		if p == nil {
+			return
+		}
+		if *p < 1 {
+			refuse(path, fmt.Sprint(*p))
+		}
+		*to = Value[int64]{*p, loc(path)}
+	}
+	dollars := func(p *float64, path string, to *Value[float64]) {
+		if p == nil {
+			return
+		}
+		if !dollarsOK(*p) {
+			refuse(path, fmt.Sprint(*p))
+		}
+		*to = Value[float64]{*p, loc(path)}
+	}
+	tokens(r.SessionMaxTokens, "budget.session_max_tokens", &e.BudgetSessionTokens)
+	dollars(r.SessionMaxDollars, "budget.session_max_dollars", &e.BudgetSessionDollars)
+	tokens(r.DayMaxTokens, "budget.day_max_tokens", &e.BudgetDayTokens)
+	dollars(r.DayMaxDollars, "budget.day_max_dollars", &e.BudgetDayDollars)
+}

@@ -86,6 +86,27 @@ redact = true
 # reasoning_effort  = "high"   # the model's own default if unset. anthropic: low medium
 #                              # high xhigh max. openai: none minimal low medium high xhigh
 
+# --- budget ----------------------------------------------------------------
+#
+# What native sessions may spend. Each key is its own limit, and none is set unless
+# you set it. A session stops with a notice in its log before the call that would
+# start over a limit, so spending stays within one model call of it, and it takes up
+# again once you raise the limit. A running daemon reads these before every call.
+#
+# A session's limit covers the session and every session below it, for as long as it
+# lasts. A day's covers every native session, and starts again at local midnight.
+# Tokens count as tree_max_tokens does: a cached read is a tenth of a token.
+#
+# Dollars are list prices from the table built into omni. A model that table has no
+# price for can't be measured, so with a dollar limit set a session on one doesn't run:
+# use a token limit for a local model. None of this can be set from a repo.
+#
+# [budget]
+# session_max_tokens  = 2000000
+# session_max_dollars = 5.0
+# day_max_tokens      = 20000000
+# day_max_dollars     = 25.0
+
 # --- MCP servers -----------------------------------------------------------
 #
 # Limits on the MCP servers a native session gets from .mcp.json, your Claude Code

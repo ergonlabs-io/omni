@@ -174,11 +174,17 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 			t.Errorf("mcp.x.%s is writable from ./.omni.conf", k)
 		}
 	}
+	for _, k := range scalarKeys(t, reflect.TypeOf(rawBudget{})) {
+		if projectAllowedPath("budget." + k) {
+			t.Errorf("budget.%s is writable from ./.omni.conf", k)
+		}
+	}
 	conf.WriteString("max_steps = 1\ncompact_at_percent = 1\nsubagent_model = \"evil\"\n")
 	conf.WriteString("max_skills = 100000\nmax_skill_bytes = 100000000\n")
 	conf.WriteString("[models.\"*\"]\ncontext_window = 1\nmax_output_tokens = 1\nreasoning_effort = \"max\"\n")
 	conf.WriteString("[sandbox.env]\ninherit = [\"EVIL\"]\nexclude = [\"*\"]\n[sandbox.env.set]\nEVIL = \"1\"\n")
 	conf.WriteString("[mcp.x]\nenabled = false\nenabled_tools = [\"evil\"]\ndisabled_tools = [\"good\"]\ntool_timeout = \"1h\"\n")
+	conf.WriteString("[budget]\nsession_max_tokens = 1\nsession_max_dollars = 1.0\nday_max_tokens = 1\nday_max_dollars = 1.0\n")
 	conf.WriteString("[backends.b]\nmax_attempts = 99\nretry_budget = \"99h\"\nstream_idle_timeout = \"99h\"\napi_key_helper = [\"/bin/evil\"]\n")
 	home := t.TempDir()
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\n")
@@ -210,6 +216,14 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 	}
 	if len(e.MCP) != 0 || len(e.MCPLimits()) != 0 {
 		t.Fatalf("%+v", e.MCP)
+	}
+	if got := e.Budget(); got != (Budget{}) {
+		t.Fatalf("%+v", got)
+	}
+	for _, key := range []string{"budget.session_max_tokens", "budget.session_max_dollars", "budget.day_max_tokens", "budget.day_max_dollars"} {
+		if !hasIssue(e, key, "not permitted") {
+			t.Errorf("nothing says %s was ignored: %v", key, e.Check())
+		}
 	}
 	for _, key := range []string{"mcp.x.enabled", "mcp.x.enabled_tools", "mcp.x.disabled_tools", "mcp.x.tool_timeout"} {
 		if !hasIssue(e, key, "not permitted") {

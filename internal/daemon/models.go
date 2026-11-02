@@ -116,6 +116,16 @@ func (m Models) TreeLimits() api.TreeLimits {
 	}
 }
 
+// Budget is [budget]. Unlike a tree's limits it has no default to fall back on, so a
+// config that can't be read is an error: no budget would be every limit lifted.
+func (m Models) Budget() (api.Budget, error) {
+	eff, err := m.load()
+	if err != nil {
+		return api.Budget{}, err
+	}
+	return api.Budget(eff.Budget()), nil
+}
+
 // Settings says what a session on a model runs with. A config that can't be read has
 // nothing to say, and a session's defaults hold.
 func (m Models) Settings(model string) SessionSettings {

@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -320,6 +321,9 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 	}
 	began := time.Now()
 	for attempt := 1; ; attempt++ {
+		if err := s.stillAdmitted(ctx); err != nil {
+			return nil, s.refused(turn, err), false
+		}
 		// A request that never gets a slot was never sent, so it has no model_call.
 		slot, err := s.take(ctx, turn)
 		if err != nil {
@@ -398,10 +402,14 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 	if _, err := s.add(turn, id, record); err != nil {
 		return err
 	}
+	s.unchecked = true
 	if usage == nil {
 		return nil
 	}
-	body := event.Usage{Scope: modelCallScope, Models: []event.ModelUsage{usage.ModelUsage}}
+	// A provider needn't name the model, and what it costs goes by the name.
+	model := usage.ModelUsage
+	model.Model = cmp.Or(model.Model, record.Model)
+	body := event.Usage{Scope: ModelCallScope, Models: []event.ModelUsage{model}}
 	if usage.ContextTokens != nil {
 		body.Context = &event.ContextUsage{Used: usage.ContextTokens}
 	}
@@ -409,8 +417,8 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 	return err
 }
 
-// modelCallScope is the scope of a usage item that reports one model call.
-const modelCallScope = "model_call"
+// ModelCallScope is the scope of a usage item that reports one model call.
+const ModelCallScope = "model_call"
 
 // retryWait says how long to wait before trying again, if at all. The provider's
 // own deadline wins over the backoff, and a deadline past the budget is the same

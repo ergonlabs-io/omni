@@ -98,6 +98,19 @@ Limits on an MCP server in native sessions, by the server's name. See
 | `mcp.<id>.disabled_tools` | list of strings | none | Tools taken away after that. Exact names, not patterns |
 | `mcp.<id>.tool_timeout` | duration | `5m` | How long one request gets, from `1s` to `1h`. It can't go past a timeout the server's own entry sets |
 
+## `[budget]`
+
+What native sessions may spend. See
+[Budgets](../../configuration/configuration-file/#budgets). None of these has a default,
+a repo can't set them, and neither can `OMNI_*`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `budget.session_max_tokens` | integer | none | Tokens a session and everything below it can spend, with a cached read as a tenth |
+| `budget.session_max_dollars` | number | none | The same in dollars, at list price |
+| `budget.day_max_tokens` | integer | none | Tokens every native session together can spend in a local calendar day |
+| `budget.day_max_dollars` | number | none | The same in dollars, at list price |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

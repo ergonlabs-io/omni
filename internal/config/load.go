@@ -87,6 +87,7 @@ func loadGlobalLayer(e *Effective, home, agent string) error {
 	applyModels(e, g.Models, fl.src, &e.Issues)
 	applySandbox(e, g.Sandbox, fl.src, &e.Issues)
 	applyMCP(e, g.MCP, fl.src, &e.Issues)
+	applyBudget(e, g.Budget, fl.src, &e.Issues)
 	if av, ok := g.Agents[agent]; ok {
 		applyAgent(e, av, func(p string) string { return fl.src("agents." + agent + "." + p) }, &e.Issues)
 	}
@@ -155,7 +156,7 @@ func ParseOverrides(pairs []string) (map[string]string, error) {
 // NativeKey reports whether an override key is one only native sessions read. A
 // launched agent never looks at these, and the daemon looks at nothing else.
 func NativeKey(path string) bool {
-	if strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.") || strings.HasPrefix(path, "sandbox.") || strings.HasPrefix(path, "mcp.") {
+	if strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.") || strings.HasPrefix(path, "sandbox.") || strings.HasPrefix(path, "mcp.") || strings.HasPrefix(path, "budget.") {
 		return true
 	}
 	_, key, ok := backendKey(path)
@@ -220,6 +221,7 @@ func (e *Effective) Override(overrides map[string]string, source string) error {
 	applyModels(e, patch.models, loc, &e.Issues)
 	applySandbox(e, patch.sandbox, loc, &e.Issues)
 	applyMCP(e, patch.mcp, loc, &e.Issues)
+	applyBudget(e, patch.budget, loc, &e.Issues)
 	if err := applyBackendOverrides(e, patch.backends, loc); err != nil {
 		return fmt.Errorf("config: refusing override: %w", err)
 	}
@@ -239,6 +241,7 @@ type overridePatch struct {
 	backends map[string]rawBackend
 	sandbox  rawSandbox
 	mcp      map[string]rawMCP
+	budget   rawBudget
 }
 
 func (p *overridePatch) set(path, v string) (bool, error) {
@@ -247,6 +250,9 @@ func (p *overridePatch) set(path, v string) (bool, error) {
 	}
 	if rest, ok := strings.CutPrefix(path, "sandbox."); ok {
 		return setRawSandboxField(&p.sandbox, rest, v)
+	}
+	if rest, ok := strings.CutPrefix(path, "budget."); ok {
+		return setRawBudgetField(&p.budget, rest, v)
 	}
 	if rest, ok := strings.CutPrefix(path, "mcp."); ok {
 		// The key is what's after the last dot, as a server's name can hold dots of its own.

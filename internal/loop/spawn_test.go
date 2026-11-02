@@ -80,3 +80,38 @@ func TestSummaryIsCutForTheModelNotTheLog(t *testing.T) {
 		t.Fatalf("%d bytes", len(res.Output))
 	}
 }
+
+// A retry is another call, and the one it follows can have spent something.
+func TestARetryAsksAgain(t *testing.T) {
+	cut := serve(anthropicStream(part{text: "x", unfinished: true}))
+	b := newBench(t, cut, cut, cut)
+	b.limits.MaxAttempts = 3
+	b.nest = &admitNest{left: 1, err: &LimitError{Limit: LimitBudget, Text: "the budget is spent"}}
+	b.say("go")
+	b.complete(1)
+	entries := b.entries()
+	if got := len(b.backend.Requests()); got != 1 {
+		t.Fatalf("%d requests:\n%s", got, dump(entries))
+	}
+	got := notices(entries, NoticeBudget)
+	if len(got) != 1 || got[0].Text != "the budget is spent" || len(notices(entries, NoticeTreeLimit)) != 0 {
+		t.Fatalf("log:\n%s", dump(entries))
+	}
+}
+
+// What a call cost goes by the model's name, which a provider needn't give.
+func TestUsageNamesTheModelAProviderDidnt(t *testing.T) {
+	unnamed := strings.Replace(string(anthropicStream(text("hi"))), `"model":"claude-test",`, "", 1)
+	b := newBench(t, serve([]byte(unnamed)))
+	b.say("go")
+	b.complete(1)
+	for _, e := range b.entries() {
+		if u, ok := e.Item.Body.(event.Usage); ok && u.Scope == ModelCallScope {
+			if u.Models[0].Model != b.model {
+				t.Fatalf("usage names %q", u.Models[0].Model)
+			}
+			return
+		}
+	}
+	t.Fatal("no usage")
+}

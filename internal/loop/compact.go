@@ -257,11 +257,9 @@ func (s *Session) answerRequest(ctx context.Context, turn event.TurnID) bool {
 	// A person is waiting on this, whatever the turn around it is for.
 	defer func(p capacity.Priority) { s.priority = p }(s.priority)
 	s.priority = capacity.Active
-	if s.cfg.Nest != nil {
-		if err := s.cfg.Nest.Admit(ctx); err != nil && ctx.Err() == nil {
-			_, _ = s.notify(turn, "warn", NoticeCompactionFailed, fmt.Sprintf("could not compact: %v", err))
-			return true
-		}
+	if err := s.admitted(ctx); err != nil {
+		_, _ = s.notify(turn, "warn", NoticeCompactionFailed, fmt.Sprintf("could not compact: %v", err))
+		return true
 	}
 	s.compact(ctx, turn, compactRequested)
 	// A daemon going down leaves the request for the next one to answer.
@@ -334,6 +332,9 @@ func (s *Session) summaryOf(ctx context.Context, turn event.TurnID, entries []ev
 	}
 	began := time.Now()
 	for attempt := 1; ; attempt++ {
+		if err := s.stillAdmitted(ctx); err != nil {
+			return "", err
+		}
 		slot, err := s.take(ctx, turn)
 		if err != nil {
 			return "", err

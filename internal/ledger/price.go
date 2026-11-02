@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 // TierFast is the [Row.Tier] of a call served at a provider's fast rates:
@@ -202,6 +205,18 @@ func (c *Cost) flag(f string) {
 	if !slices.Contains(c.Flags, f) {
 		c.Flags = append(c.Flags, f)
 	}
+}
+
+// Priced reports whether a model has a price on a date. It says nothing of a tier, so a
+// call can still come back without a cost.
+func (t *PriceTable) Priced(model string, at time.Time) bool {
+	return t.lookup(model, at) != nil
+}
+
+// UsageCost prices what a model used, as a row made from the same usage item would be.
+func (t *PriceTable) UsageCost(u event.ModelUsage, at time.Time) Cost {
+	call := Call{Agent: NativeAgent, Start: at, Provider: u.Provider, Model: u.Model, Status: http.StatusOK}
+	return t.Cost(call.UsageRow(u, nil))
 }
 
 // Cost prices one row as of when it was sent. A row with no tokens, or no

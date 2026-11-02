@@ -52,6 +52,12 @@ func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSess
 // ruledDaemon is treeDaemon with sessions running under rules of their own.
 func ruledDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), rules func(context.Context, api.NativeSession) (policy.Engine, error), respond func(string) replaybackend.Exchange) *tree {
 	t.Helper()
+	return budgetDaemon(t, limits, confine, rules, nil, respond)
+}
+
+// budgetDaemon is ruledDaemon with a budget.
+func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), rules func(context.Context, api.NativeSession) (policy.Engine, error), budget func() (api.Budget, error), respond func(string) replaybackend.Exchange) *tree {
+	t.Helper()
 	home, err := os.MkdirTemp("", "omni-tree")
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +95,7 @@ func ruledDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSes
 			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
 		},
 		TreeLimits: func() api.TreeLimits { return limits },
+		Budget:     budget,
 		Version:    "test",
 		Logger:     log.New(io.Discard, "", 0),
 	})
@@ -639,7 +646,7 @@ var _ tools.Sandbox = unconfined{}
 // All the limits are in one function, or a path that gets round one is only a matter
 // of time. The Codex failures this is here for came from a check in each tool.
 func TestLimitsAreEnforcedInOnePlace(t *testing.T) {
-	limit := regexp.MustCompile(`\.Max(Depth|Tokens|Wall)\b`)
+	limit := regexp.MustCompile(`\.(Max(Depth|Tokens|Wall)|(Session|Day)(Tokens|Dollars))\b`)
 	files, err := filepath.Glob("api/*.go")
 	if err != nil {
 		t.Fatal(err)

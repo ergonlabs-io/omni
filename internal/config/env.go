@@ -231,6 +231,36 @@ func setRawMCPField(m *rawMCP, path, v string) (known bool, err error) {
 	return true, nil
 }
 
+// setRawBudgetField is setRawDefaultsField's counterpart for [budget], for -c. OMNI_*
+// doesn't reach these.
+func setRawBudgetField(b *rawBudget, path, v string) (known bool, err error) {
+	tokens := map[string]**int64{
+		"session_max_tokens": &b.SessionMaxTokens,
+		"day_max_tokens":     &b.DayMaxTokens,
+	}
+	if p, ok := tokens[path]; ok {
+		i, e := strconv.ParseInt(v, 10, 64)
+		if e != nil {
+			return true, e
+		}
+		*p = &i
+		return true, nil
+	}
+	dollars := map[string]**float64{
+		"session_max_dollars": &b.SessionMaxDollars,
+		"day_max_dollars":     &b.DayMaxDollars,
+	}
+	if p, ok := dollars[path]; ok {
+		f, e := strconv.ParseFloat(v, 64)
+		if e != nil {
+			return true, e
+		}
+		*p = &f
+		return true, nil
+	}
+	return false, nil
+}
+
 // splitList reads a comma-separated list. It is never nil, as an empty list is a setting.
 func splitList(v string) []string {
 	out := []string{}

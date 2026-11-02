@@ -75,6 +75,14 @@ var mcpProbes = map[string]string{
 	"tool_timeout":   "7m0s",
 }
 
+// budgetProbes are probes for [budget].
+var budgetProbes = map[string]string{
+	"session_max_tokens":  "11",
+	"session_max_dollars": "1.5",
+	"day_max_tokens":      "12",
+	"day_max_dollars":     "2.5",
+}
+
 // sandboxProbes are probes for [sandbox]. The value is what -c takes.
 var sandboxProbes = map[string]string{
 	"env.inherit": "PROBE_ONE,PROBE_TWO",
@@ -274,6 +282,27 @@ func TestSchemaIsConsistent(t *testing.T) {
 		}
 	})
 
+	t.Run("budget", func(t *testing.T) {
+		keys := scalarKeys(t, reflect.TypeOf(rawBudget{}))
+		for _, k := range keys {
+			if !knownBudgetPaths[k] {
+				t.Errorf("rawBudget carries %q but knownBudgetPaths omits it", k)
+			}
+			var b rawBudget
+			if known, err := setRawBudgetField(&b, k, budgetProbes[k]); !known || err != nil {
+				t.Errorf("setRawBudgetField(%q) known=%v err=%v", k, known, err)
+			}
+			if !NativeKey("budget." + k) {
+				t.Errorf("budget.%s isn't a key the daemon takes", k)
+			}
+		}
+		for k := range knownBudgetPaths {
+			if !contains(keys, k) {
+				t.Errorf("knownBudgetPaths names %q but rawBudget has no such field", k)
+			}
+		}
+	})
+
 	t.Run("every key has a probe", func(t *testing.T) {
 		for _, typ := range []reflect.Type{reflect.TypeOf(rawDefaults{}), reflect.TypeOf(rawAgent{})} {
 			for _, k := range scalarKeys(t, typ) {
@@ -401,6 +430,18 @@ func TestSchemaRoundTrips(t *testing.T) {
 			var issues []Issue
 			applyMCP(e, map[string]rawMCP{"s": m}, loc, &issues)
 			moved(t, e, issues, "mcp.s."+k, strings.ReplaceAll(probe, ",", ", "))
+		})
+	}
+	for k, probe := range budgetProbes {
+		t.Run("budget/"+k, func(t *testing.T) {
+			var b rawBudget
+			if _, err := setRawBudgetField(&b, k, probe); err != nil {
+				t.Fatal(err)
+			}
+			e := builtinDefaults("native")
+			var issues []Issue
+			applyBudget(e, b, loc, &issues)
+			moved(t, e, issues, "budget."+k, probe)
 		})
 	}
 	for k, probe := range sandboxProbes {

@@ -77,9 +77,10 @@ type fold struct {
 	children []childRef
 	forkedAt uint64 // the seq of the notice that made this a fork, if it is one
 	grants   []event.Entry
-	context  *int64 // the latest usage's context size, if any said
-	spent    int64  // what its model calls have cost, as loop.Spend counts it
-	spentAt  *int64 // what spent was at its first child, which is where a tree begins
+	context  *int64              // the latest usage's context size, if any said
+	spent    int64               // what its model calls have cost, as loop.Spend counts it
+	spentAt  *int64              // what spent was at its first child, which is where a tree begins
+	days     map[string]spending // what its model calls cost, by the day they ended
 
 	activityMs int64     // the latest entry's time
 	prompt     string    // an excerpt of the first human prompt
@@ -164,6 +165,7 @@ func (f *fold) apply(e event.Entry) {
 			f.context = b.Context.Used
 		}
 		f.spent += loop.Spend(b)
+		f.charge(b, e.EmittedAtMs)
 	case event.ModelCall:
 		f.waiting = false
 	case event.Notice:
@@ -184,7 +186,7 @@ func (f *fold) apply(e event.Entry) {
 			f.children = nil
 			f.forkedAt = e.Seq
 			// What the history cost was spent by the source, and is counted there.
-			f.spent, f.spentAt = 0, nil
+			f.spent, f.spentAt, f.days = 0, nil, nil
 		case loop.NoticeStopped:
 			f.cutShort = true
 		case loop.NoticeTodoStale:
@@ -279,6 +281,7 @@ type foldFile struct {
 	Context    *int64                                      `json:"context,omitempty"`
 	Spent      int64                                       `json:"spent,omitempty"`
 	SpentAt    *int64                                      `json:"spentAt,omitempty"`
+	Days       map[string]spending                         `json:"days,omitempty"`
 	ActivityMs int64                                       `json:"activityMs,omitempty"`
 	Prompt     string                                      `json:"prompt,omitempty"`
 	LastTurn   *LastTurn                                   `json:"lastTurn,omitempty"`
@@ -300,7 +303,7 @@ func (f *fold) file() foldFile {
 		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Context: f.context,
-		Spent: f.spent, SpentAt: f.spentAt,
+		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
 	}
@@ -311,7 +314,7 @@ func (s foldFile) fold() *fold {
 		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, context: s.Context,
-		spent: s.Spent, spentAt: s.SpentAt,
+		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 	}
@@ -336,6 +339,7 @@ func (f *fold) view() *fold {
 	v.tasks = slices.Clone(f.tasks)
 	v.children = slices.Clone(f.children)
 	v.grants = slices.Clone(f.grants)
+	v.days = maps.Clone(f.days)
 	return &v
 }
 

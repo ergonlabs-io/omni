@@ -115,6 +115,18 @@ func (e *Effective) Rows() []Row {
 			add(base+"tool_timeout", r.ToolTimeout.V.String(), r.ToolTimeout.Source)
 		}
 	}
+	if e.BudgetSessionTokens.Source != "" {
+		add("budget.session_max_tokens", fmt.Sprintf("%d", e.BudgetSessionTokens.V), e.BudgetSessionTokens.Source)
+	}
+	if e.BudgetSessionDollars.Source != "" {
+		add("budget.session_max_dollars", fmt.Sprintf("%g", e.BudgetSessionDollars.V), e.BudgetSessionDollars.Source)
+	}
+	if e.BudgetDayTokens.Source != "" {
+		add("budget.day_max_tokens", fmt.Sprintf("%d", e.BudgetDayTokens.V), e.BudgetDayTokens.Source)
+	}
+	if e.BudgetDayDollars.Source != "" {
+		add("budget.day_max_dollars", fmt.Sprintf("%g", e.BudgetDayDollars.V), e.BudgetDayDollars.Source)
+	}
 	if e.SandboxInherit.Source != builtinSource {
 		add("sandbox.env.inherit", strings.Join(e.SandboxInherit.V, ", "), e.SandboxInherit.Source)
 	}

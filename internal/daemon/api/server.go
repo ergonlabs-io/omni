@@ -150,6 +150,10 @@ type Config struct {
 	// TreeLimits says how far a tree of nested sessions can go. It is asked each
 	// time, so a new limit applies at once. Nil means the defaults.
 	TreeLimits func() TreeLimits
+	// Budget says what a session or a day of native sessions may spend. It is asked
+	// before every model call, so a new limit applies at once. An error stops them, as
+	// a budget that can't be read can't be kept to. Nil means there is none.
+	Budget func() (Budget, error)
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
 	Status func() StatusResult

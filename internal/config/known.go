@@ -66,6 +66,14 @@ var knownMCPPaths = map[string]bool{
 	"tool_timeout":   true,
 }
 
+// knownBudgetPaths are the recognized keys of omni.conf's [budget] table.
+var knownBudgetPaths = map[string]bool{
+	"session_max_tokens":  true,
+	"session_max_dollars": true,
+	"day_max_tokens":      true,
+	"day_max_dollars":     true,
+}
+
 // knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and
 // knownSandboxWildcards the ones whose leaves are variables' names, which
 // applySandbox validates.

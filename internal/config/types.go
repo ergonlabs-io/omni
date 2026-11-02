@@ -204,6 +204,14 @@ type Effective struct {
 	// Global config only.
 	MCP map[string]MCPRule
 
+	// BudgetSessionTokens, BudgetSessionDollars, BudgetDayTokens and BudgetDayDollars are
+	// [budget], which says what a session or a day of native sessions may spend. Read
+	// them through Budget. Global config only: a repo has no say in what an account spends.
+	BudgetSessionTokens  Value[int64]
+	BudgetSessionDollars Value[float64]
+	BudgetDayTokens      Value[int64]
+	BudgetDayDollars     Value[float64]
+
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.
 	Models map[string]ModelRule

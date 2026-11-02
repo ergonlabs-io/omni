@@ -185,7 +185,7 @@ func TestTodoStale(t *testing.T) {
 	work := event.Todo{Steps: []event.TodoStep{{Text: "a", Status: event.StepCompleted}, {Text: "b", Status: event.StepPending}}}
 	finished := event.Todo{Steps: []event.TodoStep{{Text: "a", Status: event.StepCompleted}}}
 	used := func(n int) []event.Body {
-		return slices.Repeat([]event.Body{event.Usage{Scope: modelCallScope}}, n)
+		return slices.Repeat([]event.Body{event.Usage{Scope: ModelCallScope}}, n)
 	}
 	told := event.Notice{Code: NoticeTodoStale}
 	for name, c := range map[string]struct {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -88,12 +89,20 @@ type runStop struct {
 // have a child, if spawning, or can make another model call. A limit that can't be
 // checked refuses: these are what stands between a bad loop and a large bill.
 //
-// The top session is never stopped here. A person is talking to it, it is all a
+// A tree's limits never stop the top session. A person is talking to it, it is all a
 // person has left to look into what went wrong, and the most it can do alone is
 // bounded by Limits.MaxSteps. Its spending counts from its first child: a session that
 // has been going for weeks hasn't spent any of its tree's budget by starting one.
+//
+// A budget does stop it, and counts all it has spent, as a person set one to say what
+// they will pay for. A session's budget is its whole tree's, or starting children
+// would be a way round it: everything below a top session is what starting it cost.
 func (s *Server) admit(ctx context.Context, meta event.SessionMeta, spawning bool) error {
-	if !spawning && meta.Parent == nil {
+	budget, err := s.budget()
+	if err != nil {
+		return err
+	}
+	if !spawning && meta.Parent == nil && budget == (Budget{}) {
 		return nil
 	}
 	limits := DefaultTreeLimits()
@@ -117,9 +126,27 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, spawning boo
 	if spawning && depth >= limits.MaxDepth {
 		return &loop.LimitError{Limit: "depth", Text: fmt.Sprintf("this session is %d levels down, and sessions can only go %d: do this work yourself", depth, limits.MaxDepth)}
 	}
-	spent, oldest, err := s.treeUse(ctx, root.ID)
+	spent, whole, oldest, err := s.treeUse(ctx, root.ID)
 	if err != nil {
 		return err
+	}
+	if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
+		return unpricedModel(meta.Model)
+	}
+	if err := overBudget(scopeSession, whole, budget.SessionTokens, budget.SessionDollars); err != nil {
+		return err
+	}
+	if budget.DayTokens > 0 || budget.DayDollars > 0 {
+		today, err := s.dayUse(ctx)
+		if err != nil {
+			return err
+		}
+		if err := overBudget(scopeDay, today, budget.DayTokens, budget.DayDollars); err != nil {
+			return err
+		}
+	}
+	if !spawning && meta.Parent == nil {
+		return nil
 	}
 	if spent >= limits.MaxTokens {
 		return &loop.LimitError{Limit: "tokens", Text: fmt.Sprintf("this session tree has spent its budget of %d tokens: finish with what you have", limits.MaxTokens)}
@@ -131,13 +158,10 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, spawning boo
 }
 
 // treeUse adds up a tree from its logs, which is why a restart costs a tree none of
-// what it has spent, and why a detached child goes on counting. It also finds when
-// the oldest session still running below the top was started, if one is.
-func (s *Server) treeUse(ctx context.Context, root event.SessionID) (int64, time.Time, error) {
-	var (
-		spent  int64
-		oldest time.Time
-	)
+// what it has spent, and why a detached child goes on counting. spent is what counts
+// against the tree's limits, and whole all the tree has ever spent, for its budget. It
+// also finds when the oldest session still running below the top was started, if one is.
+func (s *Server) treeUse(ctx context.Context, root event.SessionID) (spent int64, whole spending, oldest time.Time, err error) {
 	seen := map[event.SessionID]bool{}
 	queue := []event.SessionID{root}
 	for len(queue) > 0 {
@@ -152,9 +176,12 @@ func (s *Server) treeUse(ctx context.Context, root event.SessionID) (int64, time
 			continue // a child that has been deleted spends nothing more
 		}
 		if err != nil {
-			return 0, time.Time{}, err
+			return 0, spending{}, time.Time{}, err
 		}
 		f := sum.fold
+		for _, day := range f.days {
+			whole.add(day)
+		}
 		switch {
 		case id != root:
 			spent += f.spent
@@ -171,7 +198,7 @@ func (s *Server) treeUse(ctx context.Context, root event.SessionID) (int64, time
 			queue = append(queue, c.id)
 		}
 	}
-	return spent, oldest, nil
+	return spent, whole, oldest, nil
 }
 
 // Admit implements loop.Nest.
