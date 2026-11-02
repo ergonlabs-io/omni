@@ -142,6 +142,16 @@ func (s *taskServer) serveHTTP(stream bool) http.HandlerFunc {
 		}
 		body := make([]byte, 1<<20)
 		n, _ := r.Body.Read(body)
+		// As strict as the reference servers: a task's ID has to be in a header too.
+		var sent struct {
+			Params struct {
+				TaskID string `json:"taskId"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(body[:n], &sent) == nil && sent.Params.TaskID != "" && sent.Params.TaskID != r.Header.Get("Mcp-Name") {
+			http.Error(w, "the request headers and body disagree", http.StatusBadRequest)
+			return
+		}
 		out := s.handle(body[:n])
 		if out == nil {
 			w.WriteHeader(http.StatusAccepted)

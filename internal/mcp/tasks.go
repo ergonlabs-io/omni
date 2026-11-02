@@ -239,13 +239,17 @@ func httpTasks(client *http.Client, url string, caps *sdk.ClientCapabilities) re
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("MCP-Protocol-Version", modernRevision)
 		req.Header.Set("Mcp-Method", method)
+		if task, ok := params["taskId"].(string); ok {
+			req.Header.Set("Mcp-Name", task) // every task method mirrors this, and a strict server checks
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return nil, fmt.Errorf("the server answered %s", resp.Status)
+			text, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+			return nil, fmt.Errorf("the server answered %s: %s", resp.Status, cut(strings.TrimSpace(string(text)), maxLogText))
 		}
 		return lastResult(resp)
 	}
