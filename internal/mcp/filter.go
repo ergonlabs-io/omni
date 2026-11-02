@@ -66,7 +66,42 @@ func harmless(raw []byte) ([]byte, bool) {
 			"error": &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "the server's request for input was malformed"}})
 		return replaced, err == nil
 	}
-	return raw, true
+	return withParams(raw), true
+}
+
+// withParams gives each request for input that came without params an empty set. The
+// spec lets roots/list leave them out, and the SDK fails the whole result if one does.
+func withParams(raw []byte) []byte {
+	var message map[string]json.RawMessage
+	var result map[string]json.RawMessage
+	var requests map[string]map[string]json.RawMessage
+	if json.Unmarshal(raw, &message) != nil || json.Unmarshal(message["result"], &result) != nil ||
+		json.Unmarshal(result["inputRequests"], &requests) != nil {
+		return raw
+	}
+	added := false
+	for _, r := range requests {
+		if _, ok := r["params"]; !ok {
+			r["params"] = json.RawMessage("{}")
+			added = true
+		}
+	}
+	if !added {
+		return raw
+	}
+	inputs, err := json.Marshal(requests)
+	if err != nil {
+		return raw
+	}
+	result["inputRequests"] = inputs
+	if message["result"], err = json.Marshal(result); err != nil {
+		return raw
+	}
+	out, err := json.Marshal(message)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // wellFormedInput checks requests for input the way harmless checks a request.

@@ -385,3 +385,31 @@ func TestALoudServerStopsBeingHeard(t *testing.T) {
 		t.Fatalf("%d notices", got)
 	}
 }
+
+// server-everything asks for roots this way, as the spec allows, and the SDK can't read it.
+func TestAnInputRequestCanComeWithoutParams(t *testing.T) {
+	raw := `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","requestState":"s","inputRequests":{"roots":{"method":"roots/list"}}}}`
+	out, keep := harmless([]byte(raw))
+	if !keep {
+		t.Fatal("dropped")
+	}
+	var m struct {
+		Result sdk.CallToolResult `json:"result"`
+	}
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	if _, ok := m.Result.InputRequests["roots"].(*sdk.ListRootsParams); !ok {
+		t.Fatalf("%s: %#v", out, m.Result.InputRequests)
+	}
+
+	for _, sent := range []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"inputRequests":{"q":{"method":"elicitation/create"}}}}`,
+		`{"jsonrpc":"2.0","id":1,"result":{"inputRequests":{"q":{"method":"roots/list","params":null}}}}`,
+	} {
+		out, keep := harmless([]byte(sent))
+		if !keep || !strings.Contains(string(out), `"error"`) {
+			t.Fatalf("%s came through as %s", sent, out)
+		}
+	}
+}
