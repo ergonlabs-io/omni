@@ -30,10 +30,12 @@ USAGE
     omni sessions rename <session> <name>
     omni sessions compact <session>
     omni sessions delete <session> --yes
+    omni sessions kill-writer <session> [--yes]
 
 FLAGS
     --json    one session per line, as the daemon sent it
-    --yes     delete it; without this, delete only says what it would remove
+    --yes     delete it; without this, delete only says what it would remove.
+              For kill-writer, skip the question
 
 The list comes from the daemon, which is started if it isn't running. A
 recording from before the session log isn't a session and doesn't show.
@@ -51,6 +53,13 @@ delete stops a native session, then removes its log and those of the sessions
 below it, for good. It refuses while a wrapped agent is running one or a client
 is following one. Their addresses answer "gone" from then on, and their names
 can't be used again.
+
+A session whose writer has stopped answering shows its PID under STUCK, and its
+state is unknown. Nothing ends it for you: it may be in a debugger or a suspended
+job. kill-writer ends it, after asking, with SIGTERM and then SIGKILL. The agent
+in that terminal dies with it, and loses whatever it had not saved. It only
+works on the PID the session shows now, so it can't land on a process that took
+the number since.
 `
 
 const attachHelp = `omni attach — follow a session, read-only
@@ -110,6 +119,8 @@ func runSessions(inv *Invocation) int {
 			return runCompact(inv.SubcommandArgs[1:])
 		case "delete":
 			return runDelete(inv.SubcommandArgs[1:])
+		case "kill-writer":
+			return runKillWriter(inv.SubcommandArgs[1:])
 		}
 	}
 	asJSON := false
@@ -154,18 +165,29 @@ func runSessions(inv *Invocation) int {
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS\tTAINTED")
+	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS\tTAINTED\tSTUCK")
 	for _, s := range sessions {
 		created := time.UnixMilli(s.CreatedAtMs).Format("2006-01-02 15:04")
 		tainted := ""
 		if s.Tainted {
 			tainted = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
-			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address), tainted)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
+			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address), tainted, stuckCell(s.StuckWriter))
 	}
 	w.Flush()
 	return exitOK
+}
+
+// stuckCell says whether a session's writer has stopped answering, and who it is.
+func stuckCell(w *api.StuckWriter) string {
+	switch {
+	case w == nil:
+		return ""
+	case w.PID == 0:
+		return "pid unknown"
+	}
+	return "pid " + strconv.Itoa(w.PID)
 }
 
 // cell makes text from a session fit in one cell of a table.
@@ -296,6 +318,85 @@ func runDelete(args []string) int {
 		return report(err)
 	}
 	return exitOK
+}
+
+// confirmKill stands in for a person in tests.
+var confirmKill = askOnTerminal
+
+func runKillWriter(args []string) int {
+	yes := false
+	var named []string
+	for _, arg := range args {
+		if arg == "--yes" {
+			yes = true
+		} else {
+			named = append(named, arg)
+		}
+	}
+	if len(named) != 1 {
+		errorf("kill-writer takes one session\n")
+		fmt.Fprint(os.Stderr, sessionsHelp)
+		return exitUsage
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	id, err := resolveSession(ctx, d, named[0])
+	if err != nil {
+		return report(err)
+	}
+	if err := killWriter(ctx, d, id, yes); err != nil {
+		return report(err)
+	}
+	return exitOK
+}
+
+// killWriter ends the stuck writer of a session, after asking. The outcome goes
+// to stdout.
+func killWriter(ctx context.Context, d *daemonConn, id event.SessionID, yes bool) error {
+	var got api.SessionResult
+	if err := d.call(ctx, "session.get", api.SessionRef{SessionID: id}, &got); err != nil {
+		return err
+	}
+	stuck := got.Session.StuckWriter
+	switch {
+	case stuck == nil:
+		return &failure{code: exitUnavailable, msg: fmt.Sprintf("the writer of session %s isn't stuck", cell(string(id))),
+			hints: []string{"nothing was ended", "omni sessions shows a stuck writer's PID under STUCK"}}
+	case stuck.PID == 0:
+		return &failure{code: exitUnavailable, msg: fmt.Sprintf("the writer of session %s is stuck, but it didn't say which process it is", cell(string(id))),
+			hints: []string{"nothing was ended, as there is no PID to name", "find the process that holds the session and end it yourself"}}
+	}
+	if !yes {
+		question := fmt.Sprintf("End pid %d, the stuck writer of session %s? The agent in that terminal dies with it. [y/N] ", stuck.PID, cell(string(id)))
+		if !confirmKill(question) {
+			return &failure{code: exitUsage, msg: "nothing was ended", hints: []string{"answer y to end it, or add --yes to skip the question"}}
+		}
+	}
+	var res api.KillWriterResult
+	err := d.call(ctx, "session.killWriter", api.KillWriterParams{SessionID: id, PID: stuck.PID}, &res)
+	var refused *api.Error
+	if errors.As(err, &refused) {
+		switch refused.Data.Code {
+		case api.CodeWriterNotStuck:
+			return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
+				"nothing was ended: the writer is not stuck, or is not the one that was shown",
+				"omni sessions shows where it stands now"}}
+		case api.CodeSessionBusy:
+			return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
+				"the process was sent SIGKILL and is still there, in a wait the kernel won't interrupt",
+				"the session stays held until that ends; try again then"}}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stdout, "ended pid %d with %s\n", stuck.PID, cell(res.Signal))
+	return nil
 }
 
 // deleteSession stops a native session first, because a run stays open for a while
