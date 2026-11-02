@@ -451,6 +451,118 @@ func TestBashKillCoversTheSandboxWrapper(t *testing.T) {
 	requireGone(t, inner)
 }
 
+// underWrapper does what bubblewrap does to a command: an outer process with no
+// handlers, its child that only waits and shrugs off signals as a namespace's init
+// does, and the command below that.
+func underWrapper(c Command) (Command, error) {
+	c.Argv = append([]string{"/bin/sh", "-c", `echo $$ > wrapper; /bin/sh -c 'trap : TERM; "$@"; :' init "$@"; echo after > after`, "sh"}, c.Argv...)
+	c.Wrapped = true
+	return c, nil
+}
+
+// cancelOnceStarted runs a command that writes a file called started, cancels it, and
+// returns once the call has.
+func cancelOnceStarted(t *testing.T, b *Bash, env Env, command string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = b.Run(ctx, newCall(t, "bash", bashInput{Command: command}), env)
+	}()
+	started := filepath.Join(env.Workspace, "started")
+	eventually(t, "the command to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+}
+
+func TestStopLetsACommandFinishUnderAWrapper(t *testing.T) {
+	env, _ := newEnv(t)
+	env.Sandbox = sandboxFunc(underWrapper)
+	b := newBash(t)
+	b.Processes.Grace = time.Minute
+	cancelOnceStarted(t, b, env, `trap 'sleep 0.2; echo done > cleaned; exit' TERM; touch started; while :; do sleep 0.05; done`)
+	if _, err := os.Stat(filepath.Join(env.Workspace, "cleaned")); err != nil {
+		t.Errorf("the handler didn't finish: %v", err)
+	}
+	// It saw the command end, which is how it should end.
+	if _, err := os.Stat(filepath.Join(env.Workspace, "after")); err != nil {
+		t.Errorf("the wrapper was signalled: %v", err)
+	}
+}
+
+func TestStopKillsAWrapperAndAllUnderIt(t *testing.T) {
+	env, _ := newEnv(t)
+	env.Sandbox = sandboxFunc(underWrapper)
+	b := newBash(t)
+	b.Processes.Grace = 200 * time.Millisecond
+	script := `trap '' TERM
+		perl -e 'use POSIX; POSIX::setsid(); $SIG{TERM}="IGNORE"; open(F,">escapee"); print F "$$\n"; close(F); exec "sleep","300"' </dev/null >/dev/null 2>&1 &
+		sleep 300 &
+		echo $! > child; echo $$ > shell
+		until [ -s escapee ]; do sleep 0.01; done
+		touch started; wait`
+	cancelOnceStarted(t, b, env, script)
+	for _, name := range []string{"wrapper", "shell", "child", "escapee"} {
+		pid := pidFrom(t, filepath.Join(env.Workspace, name))
+		killAtEnd(t, pid)
+		requireGone(t, pid)
+	}
+	if _, err := os.Stat(filepath.Join(env.Workspace, "after")); err == nil {
+		t.Error("the wrapper was still there when the command had gone")
+	}
+}
+
+// Before the command is under it, a wrapper is all there is to stop.
+func TestStopDoesntWaitOnACommandThatHasntStarted(t *testing.T) {
+	for name, script := range map[string]string{
+		"wrapper alone": "echo up; exec sleep 300",
+		// The child is what a namespace's init is to a signal.
+		"wrapper and child": `(trap '' TERM; echo up; exec sleep 300); :`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := newCapture(100, "")
+			p, err := startProcess(spawn{Command: Command{Argv: []string{"/bin/sh", "-c", script}, Wrapped: true}, Stdout: out})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.stop(0)
+			eventually(t, "it to be up", func() bool { return out.snapshot().total > 0 })
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				p.stop(time.Hour)
+			}()
+			select {
+			case <-stopped:
+			case <-time.After(10 * time.Second):
+				t.Fatal("it waited out the grace period")
+			}
+		})
+	}
+}
+
+// A handler can run setsid as well. The group is what still ties that to the command.
+func TestStopReachesWhatAHandlerStarted(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.Processes.Grace = 2 * time.Second
+	script := `trap 'perl -e '"'"'use POSIX; POSIX::setsid(); open(F,">escapee"); print F "$$\n"; close(F); exec "sleep","300"'"'"' </dev/null >/dev/null 2>&1 &' TERM
+		touch started; while :; do sleep 0.05; done`
+	cancelOnceStarted(t, b, env, script)
+	escapee := pidFrom(t, filepath.Join(env.Workspace, "escapee"))
+	killAtEnd(t, escapee)
+	requireGone(t, escapee)
+}
+
 type sandboxFunc func(Command) (Command, error)
 
 func (f sandboxFunc) Confine(c Command) (Command, error) { return f(c) }

@@ -175,21 +175,43 @@ func (p *process) signal(sig syscall.Signal) error {
 	if !p.wrapped {
 		return signalGroup(p.pgid, sig)
 	}
+	_, err := p.signalInside(sig)
+	return err
+}
+
+// signalInside signals the group but the wrapper, and says whether that reached the
+// command. The wrapper's own child only waits for the command, which is below it.
+func (p *process) signalInside(sig syscall.Signal) (bool, error) {
 	table, err := processTable()
 	if err != nil {
-		return err
+		return false, err
 	}
+	var reached bool
 	for _, m := range table {
 		if m.group == p.pgid && m.pid != p.pgid {
 			_ = signalProcess(m.pid, sig)
+			reached = reached || m.parent != p.pgid
 		}
 	}
-	return nil
+	return reached, nil
 }
 
-// stop ends the whole group: SIGTERM, then SIGKILL once grace has passed. It
-// returns when the process is done, or when waiting longer can't help. Whatever
-// has left the group goes the same way, as far as it can be found: see escapees.
+// terminate asks the group to end. With a wrapper that means leaving it out, so the
+// command has the time it's meant to. A command that hasn't started has nothing to
+// finish, and the wrapper's end is the only quick way to stop one from starting.
+func (p *process) terminate() {
+	if p.wrapped {
+		if reached, err := p.signalInside(syscall.SIGTERM); reached && err == nil {
+			return
+		}
+	}
+	_ = signalGroup(p.pgid, syscall.SIGTERM)
+}
+
+// stop ends the whole group: SIGTERM, then SIGKILL once grace has passed. SIGKILL
+// is the one that reaches a wrapper, and whatever is under it goes down with that. It
+// returns when the process is done, or when waiting longer can't help. Whatever has
+// left the group goes the same way, as far as it can be found: see escapees.
 func (p *process) stop(grace time.Duration) {
 	if p.ended() {
 		return
@@ -199,8 +221,10 @@ func (p *process) stop(grace time.Duration) {
 	// Before the signal, because the group's end is the end of what ties them to it.
 	left := escapees(p.pgid)
 	signalEach(left, syscall.SIGTERM)
-	_ = signalGroup(p.pgid, syscall.SIGTERM)
+	p.terminate()
 	if !p.waitDone(grace) {
+		// A handler has had all this time to start something new.
+		left = append(left, escapees(p.pgid)...)
 		_ = signalGroup(p.pgid, syscall.SIGKILL)
 		p.waitDone(killWait + stragglerGrace + drainWait)
 	}

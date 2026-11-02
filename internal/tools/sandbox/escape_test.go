@@ -1233,6 +1233,36 @@ func TestKillReachesEverythingInTheSandbox(t *testing.T) {
 	go func() {
 		done <- runBash(t, ctx, bt, b.env(), "sleep 31337 & sleep 31337 & echo up > "+marker+"; wait")
 	}()
+	waitStarted(t, marker)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("cancel did not end the command")
+	}
+	requireNoneLeft(t, "sleep 31337")
+}
+
+// requireNoneLeft waits for nothing to be running that matches the pattern. A process
+// that has just been killed can still be listed for a moment.
+func requireNoneLeft(t *testing.T, pattern string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, err := exec.Command("pgrep", "-f", pattern).CombinedOutput()
+		if err != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("left running: %s", out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// waitStarted waits for a command to write the file that says it has.
+func waitStarted(t *testing.T, marker string) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for !exists(marker) {
 		if time.Now().After(deadline) {
@@ -1240,24 +1270,90 @@ func TestKillReachesEverythingInTheSandbox(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Every way a command gets stopped leaves it time to finish what it traps SIGTERM for.
+// Under bubblewrap that means the signal missing the sandbox's own process, which has
+// no handler and whose end is the end of the sandbox. The grace is far longer than
+// the handler needs, so a call that comes back in time didn't wait it out.
+func TestAStopLetsACommandClearUpInTheSandbox(t *testing.T) {
+	const script = `trap 'sleep 0.3; echo done > cleaned; exit 3' TERM; echo up > started; while :; do sleep 0.05; done`
+	tests := []struct {
+		name string
+		stop func(t *testing.T, b *box, bt *tools.Bash)
+	}{
+		{"cancelled call", func(t *testing.T, b *box, bt *tools.Bash) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan map[string]any, 1)
+			go func() { done <- runBash(t, ctx, bt, b.env(), script) }()
+			waitStarted(t, filepath.Join(b.rw, "started"))
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(15 * time.Second):
+				t.Fatal("cancel did not end the command")
+			}
+		}},
+		{"killed task", func(t *testing.T, b *box, bt *tools.Bash) {
+			out := taskCall(t, bt, b.env(), "c1", map[string]any{"command": script, "background": true})
+			waitStarted(t, filepath.Join(b.rw, "started"))
+			taskCall(t, bt, b.env(), "c2", map[string]any{"task": out["taskId"], "signal": "kill"})
+		}},
+		{"session ending", func(t *testing.T, b *box, bt *tools.Bash) {
+			taskCall(t, bt, b.env(), "c1", map[string]any{"command": script, "background": true})
+			waitStarted(t, filepath.Join(b.rw, "started"))
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := bt.Processes.Shutdown(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"service", func(t *testing.T, b *box, _ *tools.Bash) {
+			// It keeps going after its stdin closes, as a service with no manners does.
+			cmd := tools.Command{Argv: []string{"/bin/bash", "-c", script}, Env: os.Environ(), Dir: b.rw}
+			s, err := tools.StartService(b.env(), cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitStarted(t, filepath.Join(b.rw, "started"))
+			s.Stop(time.Minute)
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			b := newBox(t)
+			p := &tools.Processes{Grace: time.Minute}
+			t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
+			test.stop(t, b, &tools.Bash{Processes: p})
+			if !exists(filepath.Join(b.rw, "cleaned")) {
+				t.Error("the handler didn't finish")
+			}
+		})
+	}
+}
+
+// Grace is a request. SIGKILL at the end of it still takes the sandbox's own process
+// and all that's in it, what ignores SIGTERM and what has left the group alike.
+func TestAStopLeavesNothingInTheSandbox(t *testing.T) {
+	b := newBox(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan map[string]any, 1)
+	bt := newBashTool(t)
+	script := `trap '' TERM
+		perl -e 'use POSIX; POSIX::setsid(); $SIG{TERM}="IGNORE"; open(F,">started"); close(F); exec "sleep","31338"' </dev/null >/dev/null 2>&1 &
+		sleep 31339 &
+		wait`
+	go func() { done <- runBash(t, ctx, bt, b.env(), script) }()
+	waitStarted(t, filepath.Join(b.rw, "started"))
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(15 * time.Second):
 		t.Fatal("cancel did not end the command")
 	}
-	// A process that has just been killed can still be listed for a moment.
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		out, err := exec.Command("pgrep", "-f", "sleep 31337").CombinedOutput()
-		if err != nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("left running: %s", out)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	requireNoneLeft(t, "sleep 3133[89]")
 }
 
 func TestTerminalWorksInTheSandbox(t *testing.T) {
