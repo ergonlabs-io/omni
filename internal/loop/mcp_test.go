@@ -548,11 +548,14 @@ func TestATurnedOffToolNeverReachesTheServer(t *testing.T) {
 	b.say("go")
 	request := b.waitForRequest()
 	b.decide(request.ApprovalID, event.AllowOnce)
-	b.complete(1)
+	b.waitTurns(1)
 	b.say("more")
-	b.complete(2)
+	b.waitTurns(2)
 	if err := stop(); err != nil {
 		t.Fatal(err)
+	}
+	if m := b.backend.Misses(); len(m) > 0 {
+		t.Fatalf("the model was asked more than the script holds: %v", m)
 	}
 
 	entries := b.entries()
