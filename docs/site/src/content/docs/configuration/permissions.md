@@ -109,7 +109,7 @@ something you didn't:
 policy = ["tool bash escalate:* deny", "tool mcp:docs/* * deny"]
 ```
 
-Three things hold whatever any layer says:
+Four things hold whatever any layer says:
 
 - **Leaving the sandbox is always a person's answer.** A rule can refuse an
   `escalate`, and no rule can grant one.
@@ -117,6 +117,8 @@ Three things hold whatever any layer says:
   rule only answers for the calls made to a server once it's running.
 - **`tainted` can only make things stricter.** `tool bash tainted allow` doesn't
   lower anything.
+- **A tainted session's `bash`, `edit` and MCP calls wait for a person.** See
+  [Tainted sessions](#tainted-sessions).
 
 A file that can't be read stops a session's runs rather than being skipped, and
 the session says which line is wrong. Mend it, and the next run picks it up. The
@@ -142,8 +144,26 @@ so whichever answers first is the one that counts.
 ### Tainted sessions
 
 Once a session has taken in something it can't vouch for, such as an attached file, a
-message from a tainted session or an MCP result, saying yes to its approvals takes more
-than access to the daemon. A client needs a token, which the daemon gives only to a
+message from a tainted session or an MCP result, every `bash` call, every `edit`, and
+everything it asks of an MCP server waits for a person's yes. No rule or organization
+policy lifts that, and an answer covers one call. That includes `bash` calls that only
+read, write to a running command's stdin, or look at its output, because omni goes by
+the tool and not by what a call says it will do. Reading files, searching, the todo
+list, messages and starting children go on as before, and a child starts out tainted,
+so its calls wait too.
+
+Commands already running when a session becomes tainted keep running with the access
+they had. A warning on the session names them, and only a person can stop them.
+
+A wrapped agent's requests lose any tool that runs at the provider, such as web search,
+as soon as its session is tainted. Requests omni can't read, such as compressed ones,
+are refused rather than sent.
+
+A session waiting like this stays waiting, however long that takes, including a
+background child and a turn that a task or a child started. Nothing fails or moves on
+by itself, so check `omni approve` when one goes quiet.
+
+Saying yes to these approvals takes more than access to the daemon. A client needs a token, which the daemon gives only to a
 process that
 the kernel says is:
 

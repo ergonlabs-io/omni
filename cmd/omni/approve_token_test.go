@@ -99,6 +99,38 @@ func onTerminal(t *testing.T, env []string, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// sayYesFromATerminal answers what a home's sessions ask until it's stopped, as a
+// person with a terminal open would.
+func sayYesFromATerminal(t *testing.T, home string) (stop func()) {
+	t.Helper()
+	env := []string{config.HomeEnvVar + "=" + home}
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			stdout, _, err := omni(t, env, "approve", "--json")
+			if err != nil {
+				continue
+			}
+			for line := range strings.Lines(stdout) {
+				var p api.PendingApproval
+				if json.Unmarshal([]byte(line), &p) == nil && p.Request.ApprovalID != "" {
+					onTerminal(t, env, "approve", string(p.Request.ApprovalID))
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
 func TestATaintedSessionIsAnsweredFromATerminal(t *testing.T) {
 	home, dir, pending := taintedAndWaiting(t)
 	env := []string{config.HomeEnvVar + "=" + home}

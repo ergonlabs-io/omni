@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,7 +101,7 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 	if slices.ContainsFunc(entries, func(e event.Entry) bool { _, ok := e.Item.Body.(event.Taint); return ok }) {
 		s.tainted.Store(true)
 	}
-	if s.noteStale(turn, entries, calls) != nil {
+	if s.noteStale(turn, entries, calls) != nil || s.noteRunningTasks(turn) != nil {
 		return
 	}
 
@@ -235,10 +236,57 @@ func (s *Session) run(ctx context.Context, p *pending) {
 }
 
 // check puts a query to policy as this session. The session and its taint are stated
-// here, so a tool can't say otherwise.
+// here, so a tool can't say otherwise. If the log can't say whether the session is
+// tainted there is no answer, and whatever asked doesn't go ahead.
 func (s *Session) check(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+	if err := s.readTaint(ctx); err != nil {
+		return policy.Verdict{}, fmt.Errorf("loop: read the session's taint: %w", err)
+	}
 	q.Session, q.Tainted = s.cfg.Meta.ID, s.tainted.Load()
 	return s.cfg.Policy.Check(ctx, q)
+}
+
+// readTaint brings the session's taint up to date from what the log has added since
+// the last look. A mark can land while a batch of calls is running, and a stale no is
+// the one wrong answer. Taint never clears, so a yes needs no looking.
+func (s *Session) readTaint(ctx context.Context) error {
+	if s.tainted.Load() {
+		return nil
+	}
+	entries, err := s.cfg.Log.Read(ctx, s.taintRead.Load(), 0)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if _, ok := e.Item.Body.(event.Taint); ok {
+			s.tainted.Store(true)
+		}
+	}
+	if n := len(entries); n > 0 {
+		s.taintRead.Store(entries[n-1].Seq + 1)
+	}
+	return nil
+}
+
+// noteRunningTasks tells a person, once, what the gate can't reach: commands from
+// before the session was tainted go on as they were. Nothing the session does can get
+// at them now without an approval, as stdin and signals are bash calls, but a person
+// should know they are there, as only a person would stop one.
+func (s *Session) noteRunningTasks(turn event.TurnID) error {
+	if !s.tainted.Load() || s.tasksNoted.Swap(true) {
+		return nil
+	}
+	running := s.procs.RunningTasks()
+	if len(running) == 0 {
+		return nil
+	}
+	names := make([]string, len(running))
+	for i, id := range running {
+		names[i] = string(id)
+	}
+	_, err := s.notify(turn, "warn", NoticeTaintedTasks,
+		"this session is tainted, and commands it started earlier are still running with the access they had: "+strings.Join(names, ", "))
+	return err
 }
 
 // authorize settles whether a call may run. This is the one place every tool passes
@@ -252,11 +300,15 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) erro
 	if err != nil {
 		return err
 	}
+	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", p.call.Name, verdict.Source)
+	if verdict.TaintGate() {
+		title = fmt.Sprintf("This session has taken in outside content, so a person has to say yes before it uses %s.", p.call.Name)
+	}
 	req := event.ApprovalRequest{
 		ApprovalID: event.ApprovalID("apr-" + p.call.ID + "-policy"),
 		ToolCallID: p.call.ID,
 		Subject:    subject,
-		Title:      fmt.Sprintf("Local policy asks before this session uses %s (%s).", p.call.Name, verdict.Source),
+		Title:      title,
 	}
 	return permit(ctx, env, verdict, event.ItemID(p.call.ID+"-approval-policy"), req, "the "+p.call.Name+" call")
 }

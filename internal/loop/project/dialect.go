@@ -204,7 +204,7 @@ func (anthropic) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error)
 		return nil, nil, err
 	}
 	// The API version in use rejects temperature, top_p and top_k.
-	if err := refuse(names, "model", "stream", "tools", "system", "messages", "temperature", "top_p", "top_k"); err != nil {
+	if err := refuse(names, "model", "stream", "tools", "mcp_servers", "system", "messages", "temperature", "top_p", "top_k"); err != nil {
 		return nil, nil, err
 	}
 	if !slices.Contains(names, "max_tokens") {
@@ -404,7 +404,7 @@ func (openai) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error) {
 		return nil, nil, err
 	}
 	if err := refuse(names, "model", "stream", "store", "include", "tools", "input", "instructions",
-		"previous_response_id", "prompt_cache_key", "prompt_cache_options"); err != nil {
+		"previous_response_id", "prompt_cache_key", "prompt_cache_options", "web_search_options"); err != nil {
 		return nil, nil, err
 	}
 

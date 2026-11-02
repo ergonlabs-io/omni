@@ -401,6 +401,8 @@ func TestAttachedFileReachesTheModelAndItsFolderDoesNot(t *testing.T) {
 	writeConf(t, home, fmt.Sprintf("[native]\nmodel = \"local-model\"\nbackend = \"fake\"\n\n[backends.fake]\nbase_url = %q\napi_style = \"anthropic\"\n", srv.URL))
 	startServe(t, home)
 
+	// The attachment taints the session, so its commands wait for someone at a terminal.
+	defer sayYesFromATerminal(t, home)()
 	work := workDir(t)
 	rows, stderr, code := chatThrough(t, work, home, "what does this say?\n", "--new", "--attach", source, "--json")
 	if code != exitOK {

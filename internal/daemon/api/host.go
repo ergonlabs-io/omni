@@ -114,6 +114,9 @@ func (h *Host) Session() event.SessionID { return h.id }
 // that hashes to key. Call it before Serve.
 func (h *Host) OfferBridge(key string) { h.bridgeKey = key }
 
+// Tainted says the session has taken in untrusted content, as of now.
+func (h *Host) Tainted() bool { return h.w.view().tainted }
+
 // Serve answers on ln until Close, which also closes ln, and removes a Unix socket.
 func (h *Host) Serve(ln net.Listener) {
 	h.wg.Go(func() { _ = h.http.Serve(ln) })

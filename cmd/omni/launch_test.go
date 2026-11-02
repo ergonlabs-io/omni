@@ -108,7 +108,7 @@ func TestRecordedSessionIsServedOnASocketForItsLife(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(home)
-	r, err := record.New(filepath.Join(home, "sessions"), "claude", "test", record.WithLogHost(hostWriter(home, nil, nil)))
+	r, err := record.New(filepath.Join(home, "sessions"), "claude", "test", record.WithLogHost(hostWriter(home, nil, nil, &taintWatch{})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,5 +125,54 @@ func TestRecordedSessionIsServedOnASocketForItsLife(t *testing.T) {
 	}
 	if _, err := sessionlog.NewStore(filepath.Join(home, "sessions")).Holder(context.Background(), id); !errors.Is(err, sessionlog.ErrNoHolder) {
 		t.Fatalf("lease after exit: %v", err)
+	}
+}
+
+// The proxy's view of taint is the session's writer, so a mark on the log counts at
+// once, and what the proxy took out goes on the log the once.
+func TestTheProxySeesTheSessionsTaint(t *testing.T) {
+	if (&taintWatch{}).tainted() {
+		t.Fatal("a session with no writer can't have been tainted")
+	}
+	// Not the system's temp directory, which on macOS leaves no room for a socket.
+	home, err := os.MkdirTemp("/tmp", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	var taint taintWatch
+	r, err := record.New(filepath.Join(home, "sessions"), "claude", "test", record.WithLogHost(hostWriter(home, nil, nil, &taint)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if taint.tainted() {
+		t.Fatal("clean session reads as tainted")
+	}
+	host := taint.host.Load()
+	mark := event.Item{ID: "taint", Version: event.Version, Body: event.Taint{Reason: "test", Source: "test"}}
+	if _, err := host.Append(context.Background(), 0, mark); err != nil {
+		t.Fatal(err)
+	}
+	if !taint.tainted() {
+		t.Fatal("the mark didn't reach the proxy's view")
+	}
+	taint.stripped([]string{"web_search"})
+	taint.stripped([]string{"web_search"})
+	entries, err := host.Read(context.Background(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := 0
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == "server_tools_stripped" {
+			notes++
+			if !strings.Contains(n.Text, "web_search") {
+				t.Fatalf("%+v", n)
+			}
+		}
+	}
+	if notes != 1 {
+		t.Fatalf("%d notices", notes)
 	}
 }

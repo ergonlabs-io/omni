@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -90,6 +92,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	var rec *record.Recorder
 	var reach *bridgeLaunch
 	defer func() { reach.close() }()
+	var taint taintWatch
 	home, err := config.Home()
 	if err != nil {
 		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
@@ -97,7 +100,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		plan := planSession(home)
 		reach = planBridge(home, p, plan)
 		sessions := filepath.Join(home, "sessions")
-		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices, reach))}
+		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices, reach, &taint))}
 		if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
 			rec, err = record.New(sessions, p.Name, version, append(opts, record.WithRedaction(eff.Redact.V))...)
 			if err != nil {
@@ -139,7 +142,8 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}()
 	}
 
-	var extra []proxy.RawMiddleware
+	// First, so that a request a route sends elsewhere has been through it.
+	extra := []proxy.RawMiddleware{proxy.ServerToolsMiddleware(taint.tainted, taint.stripped)}
 	if router != nil {
 		extra = append(extra, proxy.RoutingMiddleware(router))
 	}
@@ -259,7 +263,7 @@ func planSession(home string) daemon.WrappedPlan {
 // a warning: with no socket the daemon just can't see the session, and with no host
 // the recorder writes to the log itself. The daemon needn't be running, and isn't
 // told: the socket is the registration, and it finds it whenever it next looks.
-func hostWriter(home string, notices []event.Item, reach *bridgeLaunch) record.LogHost {
+func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *taintWatch) record.LogHost {
 	return func(id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) sessionlog.Log {
 		host, err := api.NewHost(context.Background(), id, log, lease)
 		if err != nil {
@@ -272,6 +276,7 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch) record.L
 				break
 			}
 		}
+		taint.host.Store(host)
 		ln, err := daemon.ListenWriter(home, id)
 		if err != nil {
 			warnNoDaemon(err)
@@ -281,6 +286,34 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch) record.L
 		host.Serve(ln)
 		return host
 	}
+}
+
+// taintWatch is the proxy's view of the session's taint. With no host nothing can
+// reach the session to taint it, as the writer is where that happens.
+type taintWatch struct {
+	host atomic.Pointer[api.Host]
+	said sync.Once
+}
+
+func (t *taintWatch) tainted() bool {
+	h := t.host.Load()
+	return h != nil && h.Tainted()
+}
+
+// stripped puts on the log what the proxy took out of a request, the first time. A
+// recording holds what the agent asked for, so this is where it shows.
+func (t *taintWatch) stripped(names []string) {
+	t.said.Do(func() {
+		h := t.host.Load()
+		item := event.Item{ID: "server-tools-stripped", Version: event.Version, Body: event.Notice{
+			Level: "warn",
+			Code:  "server_tools_stripped",
+			Text:  "this session is tainted, so tools that run at the provider are left out of its requests: " + strings.Join(names, ", "),
+		}}
+		if _, err := h.Append(context.Background(), 0, item); err != nil {
+			errorf("warning: session log: %v", err)
+		}
+	})
 }
 
 // childEnv builds the environment for the agent process: the inherited

@@ -384,3 +384,83 @@ func TestLoadThroughALinkToNothing(t *testing.T) {
 		t.Fatalf("a folder that was never there: %v, %v", got, err)
 	}
 }
+
+// Every one of the eight tools has an answer here on purpose: a tool added later has to
+// come through this list, as nothing else would make anyone decide.
+func TestTheFloorHoldsATaintedSessionWhateverAnyoneAllows(t *testing.T) {
+	want := map[string]Decision{
+		"bash":          Ask,
+		"edit":          Ask,
+		"mcp:docs/find": Ask,
+		"read":          Allow,
+		"search":        Allow,
+		"todo":          Allow,
+		"spawn":         Allow,
+		"message":       Allow,
+		"mcp":           Allow,
+	}
+	allow := func(tool string) []Rule {
+		text := "tool " + tool + " tainted allow\ntool " + tool + " * allow\n"
+		if strings.HasPrefix(tool, "mcp:") {
+			text = "tool " + tool + " tainted server:user allow\ntool " + tool + " server:user allow\n"
+		}
+		rules, err := Parse("test", text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules
+	}
+	for tool, decision := range want {
+		rules := allow(tool)
+		for name, layers := range map[string]Layers{
+			"defaults": {},
+			"owner":    {User: rules},
+			"org":      {Org: rules},
+			"both":     {Org: rules, User: rules},
+		} {
+			q := Query{Subject: event.Subject{Type: SubjectTool, Tool: tool}, Server: ServerUser, Tainted: true}
+			v, err := New(layers).Check(context.Background(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Decision != decision {
+				t.Errorf("%s under %s: %s (%s)", tool, name, v.Decision, v.Source)
+			}
+			if v.TaintGate() != (decision == Ask) {
+				t.Errorf("%s under %s: TaintGate = %v", tool, name, v.TaintGate())
+			}
+			q.Tainted = false
+			if v, _ := New(layers).Check(context.Background(), q); v.Decision != Allow && !strings.HasPrefix(tool, "mcp:") {
+				t.Errorf("%s clean under %s: %s", tool, name, v.Decision)
+			}
+		}
+	}
+}
+
+func TestATaintedSessionsDenyStaysADeny(t *testing.T) {
+	user, err := Parse("test", "tool bash tainted deny\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := New(Layers{User: user}).Check(context.Background(), Query{Subject: event.Subject{Type: SubjectTool, Tool: "bash"}, Tainted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Decision != Deny || v.TaintGate() {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestOnlyOmnisOwnRuleIsTheTaintGate(t *testing.T) {
+	user, err := Parse("test", "tool bash tainted ask\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := New(Layers{User: user}).Check(context.Background(), Query{Subject: event.Subject{Type: SubjectTool, Tool: "bash"}, Tainted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Decision != Ask || v.TaintGate() {
+		t.Fatalf("%+v", v)
+	}
+}

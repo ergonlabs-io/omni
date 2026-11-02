@@ -79,6 +79,7 @@ const (
 	NoticeTodoStale = "todo_stale" // the list has work left and hasn't changed in a long while
 
 	NoticeNoCheckpoint = "checkpoint_failed"   // a snapshot didn't happen, so a revert can't go through it
+	NoticeTaintedTasks = "tainted_tasks"       // commands from before the taint are still running
 	NoticeReverted     = "checkpoint_reverted" // someone took the working tree back
 )
 
@@ -271,7 +272,9 @@ type Session struct {
 	wake   chan struct{} // input may have arrived
 	over   atomic.Bool   // the session was cancelled
 
-	tainted atomic.Bool // the log says so, as of the latest dispatch; it never clears
+	tainted    atomic.Bool   // the log says so, as of the latest look; it never clears
+	taintRead  atomic.Uint64 // where the next look at the log starts
+	tasksNoted atomic.Bool   // a person has been told what taint found already running
 
 	noCheckpoints atomic.Bool // this folder can't be kept, so this run stops trying
 	warnedOnce    atomic.Bool // a failed snapshot has been reported

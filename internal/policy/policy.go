@@ -315,8 +315,20 @@ peer child   * allow
 
 // floor is what no layer can lift, the organization's included. Widening a sandbox
 // is a person's answer to one command: the sandbox's guarantees rest on that, so a
-// rule can refuse an escalation and can't grant one. Taint's rules join this in
-// C2-07, and person-only classes in BR-08.
+// rule can refuse an escalation and can't grant one. The same goes for what a tainted
+// session does to the world: running something, changing a file, or anything asked of
+// an MCP server waits for a person, whatever a rule allows. Every call to these counts,
+// as the gate goes by the tool and not by what a call says it will do. Person-only
+// classes join this in BR-08.
 var floor = mustParse(sourceOmni, `
-tool * escalate:* ask
+tool *     escalate:* ask
+tool bash  tainted    ask
+tool edit  tainted    ask
+tool mcp:* tainted    ask
 `)
+
+// TaintGate reports whether this verdict is the floor holding a tainted session back,
+// and not a rule someone wrote.
+func (v Verdict) TaintGate() bool {
+	return strings.HasPrefix(v.Source, sourceOmni+":") && slices.Contains(strings.Fields(v.Rule), factTainted)
+}

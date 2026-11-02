@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -482,6 +484,13 @@ func (t *Processes) Running() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.running)
+}
+
+// RunningTasks names what is running now, in a steady order.
+func (t *Processes) RunningTasks() []event.TaskID {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Sorted(maps.Keys(t.running))
 }
 
 // Shutdown kills everything still running and waits for it, or for ctx. No
