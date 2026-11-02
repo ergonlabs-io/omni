@@ -175,8 +175,8 @@ type Effective struct {
 	NativeProviderMaxInflight Value[map[string]int]
 	// NativeMaxDepth is how many levels of sessions a session can have below it.
 	// NativeTreeMaxTokens is what a tree may spend, and NativeTreeMaxMinutes how long
-	// its nested work may run without a break. NativeTreeMaxTasks is how many sessions
-	// can run at once below its top. Global config only: these are what stop a repo's
+	// its nested work may run without a break. NativeTreeMaxTasks is how many child
+	// sessions and background commands it can run at once. Global config only: these are what stop a repo's
 	// instructions from starting a runaway tree.
 	NativeMaxDepth       Value[int]
 	NativeTreeMaxTokens  Value[int64]

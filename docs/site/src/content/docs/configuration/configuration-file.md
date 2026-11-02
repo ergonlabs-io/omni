@@ -137,7 +137,7 @@ their own. Limits apply to the whole tree:
 max_depth = 2             # levels below a session; 0 turns spawn off
 tree_max_tokens = 10000000 # what a tree can spend, with a cached read as a tenth
 tree_max_minutes = 60     # how long child sessions can run without a break
-tree_max_tasks = 8        # how many child sessions can run at once
+tree_max_tasks = 8        # how many child sessions and background commands can run at once
 ```
 
 When a tree goes over a limit, its child sessions stop at their next model call and

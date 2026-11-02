@@ -31,10 +31,14 @@ func (s *Session) build() map[string]tools.Tool {
 	if edit.FormatFor(s.model) == edit.FormatHashline {
 		read.Label = edit.Label
 	}
+	bash := &tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir, EndsWithTurn: s.cfg.Meta.Parent != nil}
+	if s.cfg.Nest != nil {
+		bash.Admit = s.cfg.Nest.AdmitCommand
+	}
 	set := []tools.Tool{
 		read,
 		edit.New(s.ledger),
-		&tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir, EndsWithTurn: s.cfg.Meta.Parent != nil},
+		bash,
 		tools.Search{},
 		spawnTool{s},
 		tools.Todo{Known: s.knownTask},

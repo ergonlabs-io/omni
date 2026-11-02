@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -354,7 +356,7 @@ func TestATreeRunsOnlySoManyChildren(t *testing.T) {
 	id := tr.start(t, folder(t), "start jobs")
 	entries := tr.waitFor(t, id, afterTurns(1))
 	call := toolOutput(entries, "spawn")
-	if call.Status != event.ToolFailed || !strings.Contains(string(call.RawOutput), "2 child sessions running") {
+	if call.Status != event.ToolFailed || !strings.Contains(string(call.RawOutput), "2 child sessions and 0 background commands running") {
 		t.Fatalf("%s %s", call.Status, call.RawOutput)
 	}
 	if got := len(childrenOf(entries)); got != 2 {
@@ -484,5 +486,110 @@ func TestAWaitedChildResumesAfterARestart(t *testing.T) {
 	}
 	if call := toolOutput(entries, "spawn"); call == nil || !strings.Contains(string(call.RawOutput), "carries on from its log") {
 		t.Fatalf("%+v", call)
+	}
+}
+
+// A command that hits its deadline is counted from there. A tree with no room for another
+// says so, starts nothing, and has room again once one is stopped. The words reach the
+// model as the call's result.
+func TestATreeRunsOnlySoManyCommands(t *testing.T) {
+	limits := api.DefaultTreeLimits()
+	limits.MaxTasks = 1
+	workspace := folder(t)
+	mark := filepath.Join(workspace, "ran")
+	var calls atomic.Int32
+	tr := treeDaemon(t, limits, func(api.NativeSession) (Confinement, error) { return unconfined{workspace}, nil }, func(body string) replaybackend.Exchange {
+		if strings.Contains(body, "Everything between the") {
+			return text("noted")
+		}
+		switch calls.Add(1) {
+		case 1:
+			return toolCallAs("c1", "bash", map[string]any{"command": "exec sleep 60", "timeout_ms": 50})
+		case 2:
+			return toolCallAs("c2", "bash", map[string]any{"command": "touch " + mark, "background": true})
+		case 3:
+			return toolCallAs("c3", "spawn", map[string]any{"task": "a job", "background": true})
+		case 4:
+			return toolCallAs("c4", "bash", map[string]any{"task": "bash-c1", "signal": "kill"})
+		case 5:
+			return toolCallAs("c5", "bash", map[string]any{"command": "exec sleep 60", "background": true})
+		case 6:
+			return toolCallAs("c6", "bash", map[string]any{"task": "bash-c5", "signal": "kill"})
+		}
+		return text("done")
+	})
+	id := tr.start(t, workspace, "start jobs")
+	entries := tr.waitFor(t, id, afterTurns(1))
+
+	byCall := map[event.ToolCallID]event.ToolCall{}
+	for _, e := range entries {
+		if c, ok := e.Item.Body.(event.ToolCall); ok && c.RawOutput != nil {
+			byCall[c.ToolCallID] = c
+		}
+	}
+	if c := byCall["c1"]; !strings.Contains(string(c.RawOutput), "bash-c1") {
+		t.Fatalf("not moved: %s", c.RawOutput)
+	}
+	if c := byCall["c2"]; c.Status != event.ToolFailed || !strings.Contains(string(c.RawOutput), "0 child sessions and 1 background commands running") {
+		t.Fatalf("%s %s", c.Status, c.RawOutput)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("a refused command ran")
+	}
+	if c := byCall["c3"]; c.Status != event.ToolFailed || !strings.Contains(string(c.RawOutput), "1 background commands running") {
+		t.Fatalf("%s %s", c.Status, c.RawOutput)
+	}
+	if c := byCall["c5"]; c.Status == event.ToolFailed || !strings.Contains(string(c.RawOutput), "bash-c5") {
+		t.Fatalf("%s %s", c.Status, c.RawOutput)
+	}
+}
+
+// answeredCall reports whether a request has the result of a call in it.
+func answeredCall(body, call string) bool {
+	return strings.Contains(body, `"tool_use_id":"`+call+`"`)
+}
+
+// A daemon's commands die with it, and the next one doesn't hold their slots.
+func TestARestartFreesACommandsSlot(t *testing.T) {
+	limits := api.DefaultTreeLimits()
+	limits.MaxTasks = 1
+	var calls atomic.Int32
+	tr := treeDaemon(t, limits, nil, func(body string) replaybackend.Exchange {
+		switch {
+		case calls.Add(1) == 1:
+			return toolCallAs("c1", "bash", map[string]any{"command": "exec sleep 60", "background": true})
+		case strings.Contains(body, "start another") && !answeredCall(body, "c2"):
+			return toolCallAs("c2", "bash", map[string]any{"command": "exec sleep 60", "background": true})
+		}
+		return text("noted")
+	})
+	id := tr.start(t, folder(t), "start a job")
+	tr.waitFor(t, id, afterTurns(1))
+	tr.restart(t)
+	tr.say(t, id, "again", "start another")
+	c := toolOutput(tr.waitFor(t, id, func(entries []event.Entry) bool {
+		c := toolOutput(entries, "bash")
+		return c != nil && c.ToolCallID == "c2"
+	}), "bash")
+	if c.Status == event.ToolFailed || !strings.Contains(string(c.RawOutput), "bash-c2") {
+		t.Fatalf("%s %s", c.Status, c.RawOutput)
+	}
+}
+
+// A full tree goes on hearing what its commands say.
+func TestAFullTreeHearsFromItsCommands(t *testing.T) {
+	limits := api.DefaultTreeLimits()
+	limits.MaxTasks = 1
+	var calls atomic.Int32
+	tr := treeDaemon(t, limits, nil, func(body string) replaybackend.Exchange {
+		if calls.Add(1) == 1 {
+			return toolCallAs("c1", "bash", map[string]any{"command": "sleep 0.3; echo ready; exec sleep 60", "background": true, "watch": "ready"})
+		}
+		return text("noted")
+	})
+	id := tr.start(t, folder(t), "start a job")
+	entries := tr.waitFor(t, id, afterTurns(2))
+	if findNotice(entries, loop.NoticeEventHeld) != nil {
+		t.Fatal("the event was held")
 	}
 }

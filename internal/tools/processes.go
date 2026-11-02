@@ -19,7 +19,6 @@ import (
 
 const (
 	defaultGrace       = 5 * time.Second
-	defaultMaxRunning  = 8
 	defaultMaxLifetime = 10 * time.Hour
 
 	taskPrefix = "bash-"
@@ -47,10 +46,10 @@ var (
 // Processes owns commands running in the background. It keeps their output
 // draining into their logs, says on the log when they start and end, and kills
 // them at the limit of their lifetime or at Shutdown. What the session should hear
-// about waits in the table, coalesced, until TakeEvents. The zero value is ready to
-// use, and one table lasts as long as a run: whoever makes it must Shutdown.
+// about waits in the table, coalesced, until TakeEvents. How many can run is a tree's
+// limit and not a table's: see Bash.Admit. The zero value is ready to use, and one
+// table lasts as long as a run: whoever makes it must Shutdown.
 type Processes struct {
-	MaxRunning  int           // default 8
 	MaxLifetime time.Duration // default 10h
 	Grace       time.Duration // SIGTERM to SIGKILL; default 5s
 	MatchSettle time.Duration // how long a watch match gathers others; default 2s
@@ -158,15 +157,9 @@ func (t *Processes) open(id event.TaskID, watch *regexp.Regexp) (*task, error) {
 
 // room says why a task can't be added, if it can't. The caller has the lock.
 func (t *Processes) room(id event.TaskID) error {
-	limit := t.MaxRunning
-	if limit == 0 {
-		limit = defaultMaxRunning
-	}
 	switch {
 	case t.closed:
 		return errors.New("the session is shutting down")
-	case len(t.running) >= limit:
-		return fmt.Errorf("%d background processes are already running", limit)
 	case t.used[id]:
 		return fmt.Errorf("task ID %s is already taken", id)
 	}

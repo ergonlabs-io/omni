@@ -40,6 +40,13 @@ type Bash struct {
 	// EndsWithTurn says the session's run ends with its turn, as a child's does, and
 	// what is in the background ends with it. Its model is told when one starts.
 	EndsWithTurn bool
+	// Admit asks for room for a command in the background, and the caller holds done
+	// until the command is in the table, so that what it was told still holds. Nil
+	// means nothing limits them.
+	Admit func(ctx context.Context) (done func(), err error)
+	// FullWait is how long a command has to have run to move into a tree with no room.
+	// Default defaultBashTimeout.
+	FullWait time.Duration
 }
 
 // redactedNote is why a model shouldn't write what it was shown back to a file: a
@@ -205,7 +212,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		return failure("sandbox would run this with %q access, not the %q that was approved, so the command did not run", cmd.Escalation, in.Escalate)
 	}
 	if in.Background {
-		return b.background(call, in, cmd, watch, env, report)
+		return b.background(ctx, call, in, cmd, watch, env, report)
 	}
 	out := newCapture(maxBashOutput, b.OutputDir)
 	out.redact = newRedactor(environSecrets())
@@ -226,19 +233,29 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 
 	deadline := time.NewTimer(foregroundTimeout(in.TimeoutMs))
 	defer deadline.Stop()
-	select {
-	case <-p.done:
-	case <-ctx.Done():
-		b.stop(p, out)
-		res, err := finished(p, out, started, env)
-		if err != nil {
-			return res, err
+wait:
+	for {
+		select {
+		case <-p.done:
+			break wait
+		case <-ctx.Done():
+			b.stop(p, out)
+			res, err := finished(p, out, started, env)
+			if err != nil {
+				return res, err
+			}
+			return res, ctx.Err()
+		case <-deadline.C:
 		}
-		return res, ctx.Err()
-	case <-deadline.C:
 		if p.ended() {
 			break
 		}
+		admitted, later := b.moving(ctx, started)
+		if later > 0 {
+			deadline.Reset(later)
+			continue
+		}
+		defer admitted()
 		id := event.TaskID(taskPrefix + call.ID)
 		tk, adoptErr := b.Processes.open(id, nil)
 		if adoptErr == nil {
@@ -259,6 +276,32 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	return finished(p, out, started, env)
 }
 
+// admit asks for room for a command in the background.
+func (b *Bash) admit(ctx context.Context) (func(), error) {
+	if b.Admit == nil {
+		return func() {}, nil
+	}
+	return b.Admit(ctx)
+}
+
+// moving decides on a command that has reached its deadline. It is already running, so
+// a tree with no room doesn't stop it: killing it would throw away what it has done
+// and start no fewer commands, and it counts from here, so that nothing new starts
+// until the tree is back under its limit. All a full tree does is hold it to the time
+// any command gets, or a short timeout_ms would be a way round the limit. later says
+// how much longer that is.
+func (b *Bash) moving(ctx context.Context, started time.Time) (done func(), later time.Duration) {
+	done, err := b.admit(ctx)
+	if err == nil {
+		return done, 0
+	}
+	wait := b.FullWait
+	if wait == 0 {
+		wait = defaultBashTimeout
+	}
+	return func() {}, wait - time.Since(started)
+}
+
 // stop ends a foreground command before its time, and its output there.
 func (b *Bash) stop(p *process, out *capture) {
 	p.stop(b.Processes.grace())
@@ -269,7 +312,7 @@ func (b *Bash) stop(p *process, out *capture) {
 // background starts a command that's meant to go on after the call. Its log is ready
 // before it starts, so nothing it says is missed, and there's no capture: output
 // reaches the model from the log or not at all.
-func (b *Bash) background(call Call, in bashInput, cmd Command, watch *regexp.Regexp, env Env, report func(event.ProcessRef) error) (Result, error) {
+func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Command, watch *regexp.Regexp, env Env, report func(event.ProcessRef) error) (Result, error) {
 	id := event.TaskID(taskPrefix + call.ID)
 	fail := func(format string, args ...any) (Result, error) {
 		if cmd.Cleanup != nil {
@@ -277,6 +320,15 @@ func (b *Bash) background(call Call, in bashInput, cmd Command, watch *regexp.Re
 		}
 		return failure(format, args...)
 	}
+	admitted, err := b.admit(ctx)
+	if err != nil {
+		res, failed := fail("the command did not run: %v", err)
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		return res, failed
+	}
+	defer admitted()
 	tk, err := b.Processes.open(id, watch)
 	if err != nil {
 		return fail("start command: %v", err)

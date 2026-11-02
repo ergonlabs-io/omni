@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -659,23 +660,123 @@ func TestProcessesShutdownKillsBackgroundCommands(t *testing.T) {
 	}
 }
 
-func TestProcessesLimitsWhatRuns(t *testing.T) {
+// A command the tree has no room for never starts, and the model hears why.
+func TestABackgroundCommandAsksForRoom(t *testing.T) {
 	env, _ := newEnv(t)
 	b := newBash(t)
-	b.Processes.MaxRunning = 1
+	b.Admit = func(context.Context) (func(), error) { return nil, errors.New("no room") }
+	mark := filepath.Join(env.Workspace, "ran")
 
-	first, _ := runBash(t, b, env, bashInput{Command: "sleep 300", TimeoutMs: 50})
-	if first.TaskID == "" {
-		t.Fatalf("not moved: %+v", first)
-	}
-	res, err := b.Run(context.Background(), Call{ID: "call-2", Name: "bash", Input: json.RawMessage(
-		`{"command":"sleep 300","timeout_ms":50}`)}, env)
+	res, err := b.Run(context.Background(), newCall(t, "bash", bashInput{Command: "touch " + mark, Background: true}), env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := bashOutputOf(t, res)
-	if !res.IsError || second.TaskID != "" || !strings.Contains(second.Note, "already running") {
-		t.Errorf("got %+v", second)
+	if got := errorOf(t, res); !strings.Contains(got, "did not run: no room") {
+		t.Fatalf("error %q", got)
+	}
+	if b.Processes.Running() != 0 {
+		t.Fatal("it is in the table")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("it ran")
+	}
+}
+
+// Room is held until the command is counted, or two callers could be told the same
+// slot is free. An interrupt on the way isn't a refusal.
+func TestRoomIsHeldUntilTheCommandIsInTheTable(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	running := -1
+	b.Admit = func(context.Context) (func(), error) {
+		if got := b.Processes.Running(); got != 0 {
+			t.Errorf("%d running when asked", got)
+		}
+		return func() { running = b.Processes.Running() }, nil
+	}
+	out, _ := runBash(t, b, env, bashInput{Command: "exec sleep 300", Background: true})
+	if out.TaskID == "" || running != 1 {
+		t.Fatalf("got %+v, %d running when released", out, running)
+	}
+
+	b.Admit = func(ctx context.Context) (func(), error) { return nil, ctx.Err() }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := b.background(ctx, Call{ID: "call-2"}, bashInput{Background: true}, Command{}, nil, env, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// What has reached its deadline is already running, so a full tree doesn't kill it. It
+// does hold it to the time any command gets: a short timeout is no way past the limit.
+func TestAFullTreeHoldsAMovedCommandAndDoesntKillIt(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.FullWait = 300 * time.Millisecond
+	b.Admit = func(context.Context) (func(), error) { return nil, errors.New("no room") }
+
+	started := time.Now()
+	out, res := runBash(t, b, env, bashInput{Command: "exec sleep 300", TimeoutMs: 20})
+	if out.TaskID == "" || res.IsError {
+		t.Fatalf("not moved: %+v", out)
+	}
+	if took := time.Since(started); took < b.FullWait {
+		t.Fatalf("moved after %s", took)
+	}
+	if b.Processes.Running() != 1 {
+		t.Fatal("it isn't counted")
+	}
+}
+
+// A command that ends while it is held is an ordinary result, with nothing to hear later.
+func TestACommandThatEndsWhileHeldJustReturns(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.FullWait = time.Minute
+	b.Admit = func(context.Context) (func(), error) { return nil, errors.New("no room") }
+
+	out, res := runBash(t, b, env, bashInput{Command: "sleep 0.2; echo done", TimeoutMs: 20})
+	if out.TaskID != "" || res.IsError || out.ExitCode == nil || !strings.Contains(out.Output, "done") {
+		t.Fatalf("got %+v", out)
+	}
+}
+
+// Being held doesn't put a command out of reach of an interrupt.
+func TestAnInterruptEndsAHeldCommand(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.FullWait = time.Minute
+	b.Admit = func(ctx context.Context) (func(), error) { return nil, errors.New("no room") }
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	_, err := b.Run(ctx, newCall(t, "bash", bashInput{Command: "exec sleep 300", TimeoutMs: 20}), env)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	if b.Processes.Running() != 0 {
+		t.Fatal("it moved")
+	}
+}
+
+// Room freed while a command is held takes it into the background at once, and exactly.
+func TestAHeldCommandMovesWhenThereIsRoom(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.FullWait = 200 * time.Millisecond
+	var asked atomic.Int32
+	running := -1
+	b.Admit = func(context.Context) (func(), error) {
+		if asked.Add(1) == 1 {
+			return nil, errors.New("no room")
+		}
+		return func() { running = b.Processes.Running() }, nil
+	}
+	out, _ := runBash(t, b, env, bashInput{Command: "exec sleep 300", TimeoutMs: 20})
+	if out.TaskID == "" || asked.Load() != 2 || running != 1 {
+		t.Fatalf("got %+v, asked %d, %d running when released", out, asked.Load(), running)
 	}
 }
 

@@ -56,6 +56,10 @@ type Nest interface {
 	// AdmitEvent says whether something other than a person may start a turn here. The
 	// top session of a tree has no limits for a person, and has them for this.
 	AdmitEvent(ctx context.Context) error
+	// AdmitCommand says whether a command may go in the background. If so, nothing else
+	// in the tree is admitted until done is called, which the caller does once the
+	// command is counted.
+	AdmitCommand(ctx context.Context) (done func(), err error)
 }
 
 // LimitBudget is the Limit of a LimitError from a budget a person set, rather than a

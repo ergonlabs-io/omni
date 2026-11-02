@@ -34,7 +34,7 @@ type TreeLimits struct {
 	MaxDepth  int           // how many levels can be below the top session
 	MaxTokens int64         // what the tree can spend, as loop.Spend counts it
 	MaxWall   time.Duration // how long nested work can go on without a break
-	MaxTasks  int           // how many sessions can run at once below the top
+	MaxTasks  int           // how many child sessions and background commands can run at once
 }
 
 // DefaultTreeLimits are what a Server with nothing to say has.
@@ -92,9 +92,10 @@ type runStop struct {
 type admission int
 
 const (
-	admitCall  admission = iota // another model call
-	admitSpawn                  // a child
-	admitEvent                  // a turn that no person or parent asked for
+	admitCall    admission = iota // another model call
+	admitSpawn                    // a child
+	admitEvent                    // a turn that no person or parent asked for
+	admitCommand                  // a command in the background
 )
 
 // admit is every limit on a tree of sessions, in one place, so that nothing that
@@ -114,6 +115,11 @@ const (
 // A session stopped on a question isn't running as far as an event goes, or a tree full
 // of them could never be answered: it is that turn they are all waiting for. A child
 // is among those running already, so its own events add nothing, where the top is one more.
+//
+// A tree's tasks are the sessions running below its top and the commands in the background
+// of any session in it, the top's too. A command spends nothing, so room is all it needs.
+// It takes no part in whether an event can start a turn: a turn is a session's, and a tree
+// full of commands has to be able to hear from them, or none could ever be dealt with.
 func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admission) error {
 	budget, err := s.budget()
 	if err != nil {
@@ -149,6 +155,12 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	use, err := s.treeUse(ctx, root.ID)
 	if err != nil {
 		return err
+	}
+	if asked == admitCommand {
+		if use.running+use.commands >= limits.MaxTasks {
+			return &loop.LimitError{Limit: "tasks", Text: use.full() + ": wait for one to finish, stop one, or run this in the foreground"}
+		}
+		return nil
 	}
 	if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
 		return unpricedModel(meta.Model)
@@ -192,8 +204,8 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	if !use.oldest.IsZero() && time.Since(use.oldest) >= limits.MaxWall {
 		return &loop.LimitError{Limit: "time", Text: fmt.Sprintf("nested sessions in this tree have been running for over %s: finish with what you have", limits.MaxWall)}
 	}
-	if asked == admitSpawn && use.running >= limits.MaxTasks {
-		return &loop.LimitError{Limit: "tasks", Text: fmt.Sprintf("this session tree has %d child sessions running, the most it can: wait for one to finish, or do this work yourself", use.running)}
+	if asked == admitSpawn && use.running+use.commands >= limits.MaxTasks {
+		return &loop.LimitError{Limit: "tasks", Text: use.full() + ": wait for one to finish, or do this work yourself"}
 	}
 	working := use.running - use.asking
 	if meta.Parent == nil {
@@ -212,6 +224,15 @@ type treeUse struct {
 	oldest  time.Time // when the oldest session still running below the top was started
 	running int       // how many sessions are running below the top
 	asking  int       // how many of those are stopped on a question
+	// commands is how many commands are in the background of the tree's sessions. It is
+	// what their tables hold now, not what their logs say: a command that has ended is
+	// out of its table, and no table outlives its daemon.
+	commands int
+}
+
+// full says what a tree with no room left for another task has running.
+func (u treeUse) full() string {
+	return fmt.Sprintf("this session tree has %d child sessions and %d background commands running, the most it can", u.running, u.commands)
 }
 
 // treeUse adds up a tree from its logs, which is why a restart costs a tree none of
@@ -237,6 +258,12 @@ func (s *Server) treeUse(ctx context.Context, root event.SessionID) (treeUse, er
 		f := sum.fold
 		for _, day := range f.days {
 			use.whole.add(day)
+		}
+		s.mu.Lock()
+		table := s.tasks[id]
+		s.mu.Unlock()
+		if table != nil {
+			use.commands += table.Running()
 		}
 		switch {
 		case id != root:
@@ -285,6 +312,24 @@ func (n *nest) AdmitEvent(ctx context.Context) error {
 		return err
 	}
 	return n.s.admit(ctx, meta, admitEvent)
+}
+
+// AdmitCommand implements loop.Nest. It takes the same turn a spawn does, so that a
+// tree's tasks can't all pass the limit at once, whichever kind they are.
+func (n *nest) AdmitCommand(ctx context.Context) (func(), error) {
+	meta, err := n.s.cfg.Sessions.Get(ctx, n.id)
+	if err != nil {
+		return nil, err
+	}
+	done, err := n.s.oneSpawn(ctx, n.s.treeOf(ctx, meta))
+	if err != nil {
+		return nil, err
+	}
+	if err := n.s.admit(ctx, meta, admitCommand); err != nil {
+		done()
+		return nil, err
+	}
+	return done, nil
 }
 
 // inherit taints a session if anything above it has become tainted since it started.
@@ -339,8 +384,8 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 	return n.s.await(ctx, id, c)
 }
 
-// oneSpawn holds a tree's spawns to one at a time from admit until the child is running,
-// so that a tree's sessions can't all pass the limit on running children at once.
+// oneSpawn holds a tree's spawns and background commands to one at a time from admit
+// until the task is running, so that a tree's sessions can't all pass its limit at once.
 func (s *Server) oneSpawn(ctx context.Context, tree event.SessionID) (func(), error) {
 	v, _ := s.spawns.LoadOrStore(tree, make(chan struct{}, 1))
 	turn := v.(chan struct{})

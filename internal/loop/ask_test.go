@@ -190,6 +190,8 @@ type admitNest struct {
 	abandoned []event.ToolCallID
 }
 
+func (n *admitNest) AdmitCommand(context.Context) (func(), error) { return func() {}, nil }
+
 func (n *admitNest) Admit(context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
