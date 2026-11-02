@@ -46,7 +46,7 @@ USAGE
     omni models set <model> [--backend <name>]
 
 A session that names no model gets the default. Running sessions keep theirs.
-<name> is a backend declared in omni.conf. What omni.conf sets wins, so a default
+<name> is a backend declared in omni.conf, or a gateway. What omni.conf sets wins, so a default
 set there has to be changed there.
 
 FLAGS

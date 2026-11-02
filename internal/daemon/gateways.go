@@ -1,0 +1,512 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/provider"
+)
+
+var _ api.Gateways = (*Settings)(nil)
+
+// gatewayNotes are what a person should know before picking one. Each is true of
+// what the daemon does.
+var gatewayNotes = []string{
+	"Only omni's own sessions use a gateway. Claude Code and Codex keep their own sign-in and send prompts where they always did.",
+	"Choosing a gateway applies to new sessions. An open session moves to it the next time it starts up.",
+}
+
+// gatewayHold is the hold, for someone setting up a gateway.
+const gatewayHold = "omni isn't using real provider keys yet. You can save a gateway and its key now, but omni won't call a gateway that takes a key until native sessions' sandbox has had an independent review, or you set native.allow_real_credentials in omni.conf yourself."
+
+// Gateways lists every backend, as a settings page shows them: those a client can
+// change and those omni.conf declares.
+func (s *Settings) Gateways() api.GatewayListResult {
+	got := api.GatewayListResult{Gateways: []api.Gateway{}, Notes: slices.Clone(gatewayNotes)}
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return got
+	}
+	stored, _ := config.LoadGateways(s.Home)
+	model := s.Readiness.Models.Default()
+	states := map[string]api.ProviderStatus{}
+	for _, p := range providers(eff, model, s.Readiness.Models.Helpers) {
+		states[p.Name] = p
+	}
+	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {
+		b := eff.Backends.V[name]
+		g := api.Gateway{
+			Name: name, URL: b.BaseURL, Host: hostOf(b.BaseURL), APIStyle: b.APIStyle, AuthScheme: b.AuthScheme,
+			Model: b.Model, Models: []string{}, Listed: []string{}, Selected: name == eff.NativeBackend.V,
+			Editable: b.Gateway, State: states[name].State, Detail: states[name].Detail,
+		}
+		switch {
+		case b.APIKeyHelper.Source != "":
+			g.Credential, g.Helper, g.KeySaved = api.CredentialHelper, b.APIKeyHelper.V[0], true
+		case b.APIKeyEnv != "":
+			g.Credential = api.CredentialEnv
+			if b.Gateway {
+				g.Credential = api.CredentialKey
+			}
+			_, _, g.KeySaved = eff.SecretFor(b.APIKeyEnv)
+		default:
+			g.Credential = api.CredentialNone
+		}
+		g.Destination = backendDestination(b)
+		if st, ok := stored[name]; ok && b.Gateway {
+			g.Headers, g.Models, g.Listed = config.HeaderLines(st.Headers), orEmpty(st.Models), orEmpty(st.Listed)
+		}
+		got.Gateways = append(got.Gateways, g)
+	}
+	got.Destination = destination(eff, model)
+	got.RealCredentials = eff.NativeRealCredentials.V
+	if !got.RealCredentials {
+		got.Hold = gatewayHold
+	}
+	switch {
+	case config.SetByPerson(s.Home, eff.NativeBackend):
+		got.Locked = fmt.Sprintf("native.backend is set at %s, which wins: change it there", eff.NativeBackend.Source)
+	case config.SetByPerson(s.Home, eff.NativeModel):
+		got.Locked = fmt.Sprintf("native.model is set at %s, which wins: change it there", eff.NativeModel.Source)
+	}
+	return got
+}
+
+func orEmpty(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
+// SaveGateway adds a gateway or changes one. It holds no key, and what keeps it from
+// being a way to take one is this: the name of the variable isn't the client's to
+// pick, so a gateway only ever has a key it was given, and a key doesn't follow a
+// gateway to another server. Saving sends nothing and selects nothing.
+func (s *Settings) SaveGateway(p api.GatewaySaveParams) (api.Gateway, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return api.Gateway{}, err
+	}
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil {
+		return api.Gateway{}, err
+	}
+	g, err := s.checkGateway(p, eff, stored)
+	if err != nil {
+		return api.Gateway{}, err
+	}
+	old, had := stored[p.Name]
+	stored[p.Name] = g
+	if err := config.SaveGateways(s.Home, stored); err != nil {
+		return api.Gateway{}, err
+	}
+	if g.APIKeyEnv == "" || (had && !config.SameOrigin(old.BaseURL, g.BaseURL)) {
+		if err := config.RemoveCredential(s.Home, config.GatewayKeyEnv(p.Name)); err != nil {
+			return api.Gateway{}, err
+		}
+	}
+	return s.listed(p.Name), nil
+}
+
+// SetGatewayKey gives a gateway its key. Nothing is called, and while real credentials
+// are held the key stays unused.
+func (s *Settings) SetGatewayKey(p api.GatewayKeyParams) (api.Gateway, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil {
+		return api.Gateway{}, err
+	}
+	g, ok := stored[p.Name]
+	if !ok {
+		return api.Gateway{}, fmt.Errorf("%w: there's no gateway called %s", api.ErrBadSetting, p.Name)
+	}
+	if g.APIKeyEnv == "" {
+		return api.Gateway{}, fmt.Errorf("%w: %s doesn't take a saved key: change how it gets one first", api.ErrBadSetting, p.Name)
+	}
+	if err := config.CheckGatewayKey(p.Key); err != nil {
+		return api.Gateway{}, fmt.Errorf("%w: %v", api.ErrBadSetting, err)
+	}
+	if err := config.SetCredential(s.Home, g.APIKeyEnv, p.Key); err != nil {
+		return api.Gateway{}, err
+	}
+	return s.listed(p.Name), nil
+}
+
+// checkGateway turns a save into what's stored. An error is written to be shown, and
+// doesn't repeat a URL that held a key.
+func (s *Settings) checkGateway(p api.GatewaySaveParams, eff *config.Effective, stored map[string]config.Gateway) (config.Gateway, error) {
+	bad := func(err error) (config.Gateway, error) {
+		return config.Gateway{}, fmt.Errorf("%w: %v", api.ErrBadSetting, err)
+	}
+	if err := config.CheckGatewayName(p.Name); err != nil {
+		return bad(err)
+	}
+	old, had := stored[p.Name]
+	if b, ok := eff.Backends.V[p.Name]; ok && !b.Gateway {
+		return config.Gateway{}, fmt.Errorf("%w: omni.conf declares a backend called %s. Choose another name, or change it there", api.ErrSettingLocked, p.Name)
+	}
+	if had && !p.Replace {
+		return config.Gateway{}, fmt.Errorf("%w: there's already a gateway called %s", api.ErrGatewayTaken, p.Name)
+	}
+	for other := range stored {
+		if other != p.Name && config.GatewayKeyEnv(other) == config.GatewayKeyEnv(p.Name) {
+			return bad(fmt.Errorf("%s is too close to the name of %s: use another", p.Name, other))
+		}
+	}
+	clean, err := config.CleanGatewayURL(p.URL)
+	if err != nil {
+		return bad(err)
+	}
+	if !config.ValidAPIStyle(p.APIStyle) {
+		return bad(errors.New(`the API style is "anthropic" or "openai"`))
+	}
+	if !config.ValidAuthScheme(p.AuthScheme) {
+		return bad(fmt.Errorf("a key is sent as %q or %q", config.AuthSchemeAPIKey, config.AuthSchemeBearer))
+	}
+	headers, err := config.ParseHeaderLines(p.Headers)
+	if err != nil {
+		return bad(err)
+	}
+	if err := config.CheckGatewayHeaders(headers); err != nil {
+		return bad(err)
+	}
+	if err := config.CheckGatewayModels(p.Models); err != nil {
+		return bad(err)
+	}
+	if p.Model != "" && !config.ValidModelName(p.Model) {
+		return bad(fmt.Errorf("%q can't be a model's name", p.Model))
+	}
+	g := config.Gateway{
+		BaseURL: clean, APIStyle: p.APIStyle, AuthScheme: p.AuthScheme, Headers: headers,
+		Model: p.Model, Models: slices.Compact(slices.Sorted(slices.Values(p.Models))),
+	}
+	if p.APIStyle == provider.FamilyOpenAI {
+		g.AuthScheme = "" // an OpenAI-style API has only one way
+	}
+	sameServer := had && config.SameOrigin(old.BaseURL, clean)
+	if sameServer && old.APIStyle == p.APIStyle {
+		g.Listed = old.Listed
+	}
+	credential := p.Credential
+	if credential == "" {
+		switch {
+		case !had:
+			credential = api.CredentialKey
+		case len(old.APIKeyHelper) > 0:
+			credential = api.CredentialHelper
+		case old.APIKeyEnv == "":
+			credential = api.CredentialNone
+		default:
+			credential = api.CredentialKey
+		}
+	}
+	switch credential {
+	case api.CredentialKey:
+		g.APIKeyEnv = config.GatewayKeyEnv(p.Name)
+	case api.CredentialHelper:
+		switch {
+		case len(p.Helper) > 0:
+			if err := config.CheckGatewayHelper(p.Helper); err != nil {
+				return bad(err)
+			}
+			g.APIKeyHelper = p.Helper
+		case sameServer && len(old.APIKeyHelper) > 0:
+			g.APIKeyHelper = old.APIKeyHelper
+		default:
+			return bad(errors.New("say which key helper to use with this address"))
+		}
+	case api.CredentialNone:
+		if !onLoopback(clean) {
+			return bad(errors.New("a gateway on another machine needs a key or a key helper"))
+		}
+	default:
+		return bad(fmt.Errorf("%q isn't a way to get a key", p.Credential))
+	}
+	return g, nil
+}
+
+// listed is one gateway as gateway.list says it.
+func (s *Settings) listed(name string) api.Gateway {
+	for _, g := range s.Gateways().Gateways {
+		if g.Name == name {
+			return g
+		}
+	}
+	return api.Gateway{Name: name}
+}
+
+// TestGateway makes one small call, and says how it went. The call counts as a real
+// credential, so the hold stops it before anything reads a key. A failure is an
+// answer: what comes back says why, in the daemon's words and never a server's.
+func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (api.GatewayTestResult, error) {
+	got := api.GatewayTestResult{Models: []string{}}
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return got, err
+	}
+	b, ok := eff.Backends.V[p.Name]
+	if !ok {
+		return got, fmt.Errorf("%w: there's no gateway called %s", api.ErrBadSetting, p.Name)
+	}
+	if p.Model != "" && !config.ValidModelName(p.Model) {
+		return got, fmt.Errorf("%w: %q can't be a model's name", api.ErrBadSetting, p.Model)
+	}
+	hold := backendHold(b)
+	if hold != nil && !eff.NativeRealCredentials.V {
+		got.ReasonCode, got.Problem = api.GatewayHeld, hold.Error()
+		return got, nil
+	}
+	prov, err := provider.NewBackend(eff, b, s.Readiness.Models.Helpers)
+	if err != nil {
+		got.ReasonCode, got.Problem = api.GatewayUnusable, err.Error()
+		if needsCredential(eff, b.Name) {
+			got.ReasonCode, got.Problem = api.GatewayMissing, fmt.Sprintf("%s has no key saved. Enter one and try again.", b.Name)
+		}
+		return got, nil
+	}
+	model := p.Model
+	if model == "" {
+		model = b.Model
+	}
+	if model == "" && len(b.Offered) > 0 {
+		model = b.Offered[0]
+	}
+	if hold != nil && s.Logf != nil {
+		s.Logf("gateway %s: test call with a real credential, under native.allow_real_credentials", b.Name)
+	}
+	found := provider.Probe(ctx, prov, model)
+	got.Ran, got.Model, got.Listed, got.Status = true, found.Model, found.Listed, found.Status
+	for _, m := range found.Models {
+		if config.ValidModelName(m) { // a gateway's words: they're data
+			got.Models = append(got.Models, m)
+		}
+	}
+	got.OK = found.Outcome == provider.ProbeOK
+	if !got.OK {
+		got.ReasonCode, got.Problem = string(found.Outcome), probeWords(b, found)
+	}
+	if found.Listed && b.Gateway {
+		s.noteListed(b.Name, b.BaseURL, got.Models)
+	}
+	return got, nil
+}
+
+// noteListed keeps what a gateway listed, unless the gateway has changed meanwhile.
+// The call may have taken a while, and nothing is locked during it.
+func (s *Settings) noteListed(name, base string, models []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil {
+		return
+	}
+	g, ok := stored[name]
+	if !ok || g.BaseURL != base {
+		return
+	}
+	g.Listed = models[:min(len(models), maxListedModels)]
+	stored[name] = g
+	if err := config.SaveGateways(s.Home, stored); err != nil && s.Logf != nil {
+		s.Logf("gateway %s: keeping its models: %v", name, err)
+	}
+}
+
+// maxListedModels is how many of a gateway's models are kept for the picker.
+const maxListedModels = 500
+
+// probeWords says what a test found, and what to do. It's made from what omni knows
+// and never holds anything a server sent, so nothing here can show a client a key.
+func probeWords(b config.Backend, r provider.ProbeResult) string {
+	host, style := hostOf(b.BaseURL), styleName(b.APIStyle)
+	switch r.Outcome {
+	case provider.ProbeUnreachable:
+		return fmt.Sprintf("omni couldn't reach %s. Check the URL, and that this machine is on the right network or VPN.", host)
+	case provider.ProbeTimeout:
+		return fmt.Sprintf("%s didn't answer in time. Check the URL, and that this machine can reach it.", host)
+	case provider.ProbeCertificate:
+		return fmt.Sprintf("This machine doesn't trust %s's certificate, so omni sent nothing more. If your company runs its own certificate authority, add it to this machine's trusted certificates. omni has no setting of its own for one.", host)
+	case provider.ProbeClientCert:
+		return fmt.Sprintf("%s asks for a client certificate, and omni can't present one yet.", host)
+	case provider.ProbeNotFound:
+		return fmt.Sprintf("Nothing answered at %s. Check the URL: it's the address before /v1.", b.BaseURL)
+	case provider.ProbeRedirected:
+		return fmt.Sprintf("%s redirected the call. omni doesn't follow a redirect, which would carry the key somewhere else: use the address it sends you to.", host)
+	case provider.ProbeWrongStyle:
+		return fmt.Sprintf("%s answered, but not as the %s. Try the other API style.", host, style)
+	case provider.ProbeBadKey:
+		if b.APIStyle == provider.FamilyAnthropic {
+			return fmt.Sprintf("%s refused the key. Check it, and check how the gateway wants it sent: as x-api-key, or as Authorization: Bearer.", host)
+		}
+		return fmt.Sprintf("%s refused the key. Check it, and that it can use this gateway.", host)
+	case provider.ProbeKeyHelper:
+		return fmt.Sprintf("The key helper gave no key: %s", r.Detail)
+	case provider.ProbeBilling:
+		return fmt.Sprintf("%s took the key, and says this account is out of credit.", host)
+	case provider.ProbeBusy:
+		return fmt.Sprintf("%s is too busy to answer, or this key has hit a limit. Try again in a minute.", host)
+	case provider.ProbeNoModels:
+		if r.Listed {
+			return fmt.Sprintf("%s has no models for this key. Add a model by hand if you know its name.", host)
+		}
+		return fmt.Sprintf("%s can't list its models, so omni has nothing to test with. Add a model by hand and test again.", host)
+	case provider.ProbeNoSuchModel:
+		return fmt.Sprintf("%s doesn't have the model %s.", host, r.Model)
+	case provider.ProbeServerError:
+		return fmt.Sprintf("%s failed with HTTP %d. That's the gateway's own error: try again, or ask whoever runs it.", host, r.Status)
+	}
+	if r.Status != 0 {
+		return fmt.Sprintf("%s answered with HTTP %d, which omni can't explain.", host, r.Status)
+	}
+	return fmt.Sprintf("The call to %s failed, and omni can't say why.", host)
+}
+
+func styleName(style string) string {
+	if style == provider.FamilyOpenAI {
+		return "OpenAI Responses API"
+	}
+	return "Anthropic Messages API"
+}
+
+// RemoveGateway takes a gateway, its key and any selection of it away. Sessions that
+// were using it stop at their next start, with a log that says why.
+func (s *Settings) RemoveGateway(p api.GatewayRef) (api.StatusResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return api.StatusResult{}, err
+	}
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil {
+		return api.StatusResult{}, err
+	}
+	g, ok := stored[p.Name]
+	if !ok {
+		if _, declared := eff.Backends.V[p.Name]; declared {
+			return api.StatusResult{}, fmt.Errorf("%w: %s is declared in omni.conf: remove it there", api.ErrSettingLocked, p.Name)
+		}
+		return api.StatusResult{}, fmt.Errorf("%w: there's no gateway called %s", api.ErrBadSetting, p.Name)
+	}
+	if eff.NativeBackend.V == p.Name && config.SetByPerson(s.Home, eff.NativeBackend) {
+		return api.StatusResult{}, fmt.Errorf("%w: native.backend at %s names %s: change that first", api.ErrSettingLocked, eff.NativeBackend.Source, p.Name)
+	}
+	app, _ := config.LoadApp(s.Home)
+	if app.Backend == p.Name {
+		app.Backend, app.Model = "", ""
+		if err := config.SaveApp(s.Home, app); err != nil {
+			return api.StatusResult{}, err
+		}
+	}
+	delete(stored, p.Name)
+	if err := config.SaveGateways(s.Home, stored); err != nil {
+		return api.StatusResult{}, err
+	}
+	if g.APIKeyEnv != "" {
+		if err := config.RemoveCredential(s.Home, g.APIKeyEnv); err != nil {
+			return api.StatusResult{}, err
+		}
+	}
+	return s.Readiness.Status(), nil
+}
+
+// SelectGateway says where native sessions go. It's daemon.setModel with a gateway's
+// own model filled in, and an empty name goes back to no gateway at all.
+func (s *Settings) SelectGateway(p api.GatewaySelectParams) (api.StatusResult, error) {
+	if p.Name == "" {
+		return s.clearGateway()
+	}
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return api.StatusResult{}, err
+	}
+	b, ok := eff.Backends.V[p.Name]
+	if !ok {
+		return api.StatusResult{}, fmt.Errorf("%w: there's no gateway called %s", api.ErrBadSetting, p.Name)
+	}
+	model := p.Model
+	if model == "" {
+		model = b.Model
+	}
+	if model == "" && len(b.Offered) > 0 {
+		model = b.Offered[0]
+	}
+	if model == "" {
+		return api.StatusResult{}, fmt.Errorf("%w: choose a model for %s: test it to list its models, or add one by hand", api.ErrBadSetting, p.Name)
+	}
+	return s.SetModel(api.SetModelParams{Model: model, Backend: p.Name})
+}
+
+func (s *Settings) clearGateway() (api.StatusResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return api.StatusResult{}, err
+	}
+	if config.SetByPerson(s.Home, eff.NativeBackend) {
+		return api.StatusResult{}, fmt.Errorf("%w: native.backend is set at %s, which wins: change it there", api.ErrSettingLocked, eff.NativeBackend.Source)
+	}
+	app, _ := config.LoadApp(s.Home)
+	if app.Backend == "" {
+		return s.Readiness.Status(), nil
+	}
+	app.Backend, app.Model = "", ""
+	if err := config.SaveApp(s.Home, app); err != nil {
+		return api.StatusResult{}, err
+	}
+	return s.Readiness.Status(), nil
+}
+
+// destination says where a session of this model's prompts go, as a sentence a
+// client shows. It holds a host and no more of a URL.
+func destination(eff *config.Effective, model string) *api.Destination {
+	name := eff.NativeBackend.V
+	if name == "" {
+		family, ok := provider.FamilyOf(model)
+		if model == "" || !ok {
+			return nil
+		}
+		label := "Anthropic"
+		if family == provider.FamilyOpenAI {
+			label = "OpenAI"
+		}
+		return &api.Destination{Kind: "provider", Name: family, Text: fmt.Sprintf("Prompts go to %s's API.", label)}
+	}
+	b, ok := eff.Backends.V[name]
+	if !ok {
+		return nil
+	}
+	return backendDestination(b)
+}
+
+func backendDestination(b config.Backend) *api.Destination {
+	d := &api.Destination{Kind: "backend", Name: b.Name, Host: hostOf(b.BaseURL)}
+	if b.Gateway {
+		d.Kind = "gateway"
+	}
+	if onLoopback(b.BaseURL) {
+		d.Kind = "local"
+		d.Text = fmt.Sprintf("Prompts go to %s on this machine (%s). What it does with them is up to that server.", b.Name, d.Host)
+		return d
+	}
+	d.Text = fmt.Sprintf("Prompts, the files sessions read and what commands print go to %s (%s). Whoever runs it can read them and decides where they go next.", b.Name, d.Host)
+	return d
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}

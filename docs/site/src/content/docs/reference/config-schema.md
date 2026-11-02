@@ -118,6 +118,7 @@ Global only. A backend is a destination a routing rule can target.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `base_url` | string | required | `https`, or `http` on loopback only. |
+| `auth_scheme` | string | `x-api-key` | How a native session sends the key to an Anthropic-style backend: `x-api-key` or `bearer`. |
 | `api_key_env` | string | — | Name of the variable holding the credential. |
 | `api_style` | `anthropic` \| `openai` | `anthropic` | Must match the agent's. |
 | `model` | string | — | What to ask this backend for, absent a rule's own. |

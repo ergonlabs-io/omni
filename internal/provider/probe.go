@@ -1,0 +1,261 @@
+package provider
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+)
+
+// ProbeOutcome says what one look at a gateway found. Status has the HTTP status if
+// that matters. A client reads words the daemon writes from this, never a server's.
+type ProbeOutcome string
+
+const (
+	ProbeOK          ProbeOutcome = "ok"
+	ProbeUnreachable ProbeOutcome = "unreachable"    // no such host, or nothing answering
+	ProbeTimeout     ProbeOutcome = "timeout"        // it took too long
+	ProbeCertificate ProbeOutcome = "untrusted_cert" // this machine doesn't trust its certificate
+	ProbeClientCert  ProbeOutcome = "client_cert"    // it wants a client certificate
+	ProbeNotFound    ProbeOutcome = "not_found"      // nothing at that URL
+	ProbeRedirected  ProbeOutcome = "redirected"     // it sent us somewhere else
+	ProbeWrongStyle  ProbeOutcome = "wrong_style"    // it answers, and not in this API's shape
+	ProbeBadKey      ProbeOutcome = "bad_key"        // the key was refused
+	ProbeKeyHelper   ProbeOutcome = "key_helper"     // the helper gave no key
+	ProbeBilling     ProbeOutcome = "billing"        // out of credit
+	ProbeBusy        ProbeOutcome = "busy"           // too fast, or too loaded
+	ProbeNoModels    ProbeOutcome = "no_models"      // it lists none, and none was named
+	ProbeNoSuchModel ProbeOutcome = "no_such_model"  // it doesn't have that model
+	ProbeServerError ProbeOutcome = "server_error"   // it failed
+	ProbeUnknown     ProbeOutcome = "unknown"        // a failure with no plainer name
+)
+
+// probeTokens is the size of the test call's answer. OpenAI's API refuses under 16.
+const (
+	probeAnthropicTokens = 1
+	probeOpenAITokens    = 16
+)
+
+// maxProbeList bounds what's read of a list of models.
+const maxProbeList = 8 << 20
+
+// ProbeResult is what Probe found.
+type ProbeResult struct {
+	Outcome ProbeOutcome
+	Status  int      // the HTTP status behind Outcome, if any
+	Model   string   // the model the call was made with
+	Models  []string // what the gateway listed
+	Listed  bool     // it answered a list of models, even an empty one
+	// Detail is keyhelper's words for why it gave no key. It holds no key. Nothing
+	// a server sent is ever here, as an error body can repeat what it was sent.
+	Detail string
+}
+
+// Probe asks an API what models it has, then makes one small call: GET /v1/models,
+// and a POST of one short message, the second on model if it's set and otherwise on
+// the first listed. ctx bounds both. It doesn't follow a redirect, which would carry
+// the key somewhere else, and it reads nothing a server says into its result but
+// model names, which a caller has to treat as data.
+func Probe(ctx context.Context, p Provider, model string) ProbeResult {
+	c := transportOf(p)
+	if c == nil {
+		return ProbeResult{Outcome: ProbeUnknown}
+	}
+	got := ProbeResult{Model: model}
+	keyed, err := c.withKey(ctx)
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) && e.Kind == KindCanceled {
+			got.Outcome = ProbeTimeout
+			return got
+		}
+		got.Outcome = ProbeKeyHelper
+		if e != nil {
+			got.Detail = e.Message
+		}
+		return got
+	}
+	if stop := keyed.probeList(ctx, &got); stop {
+		return got
+	}
+	if got.Model == "" && len(got.Models) > 0 {
+		got.Model = got.Models[0]
+	}
+	if got.Model == "" {
+		got.Outcome = ProbeNoModels
+		return got
+	}
+	keyed.probeCall(ctx, p, &got)
+	return got
+}
+
+// probeList fills in what GET /v1/models says, and reports true if that settles it.
+func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/models", nil)
+	if err != nil {
+		got.Outcome = ProbeNotFound
+		return true
+	}
+	req.Header = c.headers.Clone()
+	req.Header.Set("Accept", "application/json")
+	req.Header.Del("Content-Type")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		got.Outcome = transportOutcome(ctx, err)
+		return true
+	}
+	defer resp.Body.Close()
+	got.Status = resp.StatusCode
+	switch s := resp.StatusCode; {
+	case s == http.StatusOK:
+		var list struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, maxProbeList)).Decode(&list) == nil && list.Data != nil {
+			got.Listed = true
+			for _, m := range list.Data {
+				if m.ID != "" && !slices.Contains(got.Models, m.ID) {
+					got.Models = append(got.Models, m.ID)
+				}
+			}
+		}
+		return false
+	case s >= 300 && s < 400:
+		got.Outcome = ProbeRedirected
+	case s == 401 || s == 403:
+		got.Outcome = ProbeBadKey
+	case s == 402:
+		got.Outcome = ProbeBilling
+	case s == 429:
+		got.Outcome = ProbeBusy
+	case s >= 500 && s != 501:
+		got.Outcome = ProbeServerError
+	default:
+		// Many gateways have no list, which is why a call follows.
+		return false
+	}
+	return true
+}
+
+// probeCall makes the small call. One event back is enough to say it worked.
+func (c *client) probeCall(ctx context.Context, p Provider, got *ProbeResult) {
+	body, err := probeBody(p.Family(), got.Model)
+	if err != nil {
+		got.Outcome = ProbeUnknown
+		return
+	}
+	s, err := p.Stream(ctx, Request{Model: got.Model, Body: body})
+	if err == nil {
+		defer s.Close()
+		if _, err = s.Next(); err == nil || errors.Is(err, io.EOF) {
+			got.Outcome, got.Status = ProbeOK, http.StatusOK
+			return
+		}
+	}
+	var e *Error
+	if !errors.As(err, &e) {
+		got.Outcome = ProbeUnknown
+		return
+	}
+	got.Status = e.Status
+	got.Outcome = callOutcome(ctx, e, got.Listed)
+}
+
+func callOutcome(ctx context.Context, e *Error, listed bool) ProbeOutcome {
+	switch e.Kind {
+	case KindAuth:
+		return ProbeBadKey
+	case KindQuota:
+		return ProbeBilling
+	case KindRateLimited, KindOverloaded:
+		return ProbeBusy
+	case KindServer:
+		return ProbeServerError
+	case KindNetwork, KindIdleTimeout, KindCanceled:
+		return transportOutcome(ctx, e)
+	case KindProtocol, KindStreamTruncated, KindEmptyResponse:
+		return ProbeWrongStyle
+	}
+	switch {
+	case e.Status >= 300 && e.Status < 400:
+		return ProbeRedirected
+	case e.Status == 404 && e.Code != "":
+		return ProbeNoSuchModel // an API's own error, so the path was right
+	case e.Status == 404 && listed:
+		return ProbeWrongStyle
+	case e.Status == 404:
+		return ProbeNotFound
+	case strings.Contains(strings.ToLower(e.Code+" "+e.Message), "model"):
+		return ProbeNoSuchModel
+	case e.Status == 400 || e.Status == 405 || e.Status == 415 || e.Status == 422:
+		return ProbeWrongStyle
+	}
+	return ProbeUnknown
+}
+
+// transportOutcome names a failure to get an answer at all. A verification failure
+// and a refused client certificate are told apart from the rest because neither is
+// a matter of a wrong URL, and neither can be fixed from omni's settings.
+func transportOutcome(ctx context.Context, err error) ProbeOutcome {
+	var unknownCA x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var verify *tls.CertificateVerificationError
+	var alert tls.AlertError
+	var remote *net.OpError
+	switch {
+	case errors.As(err, &unknownCA), errors.As(err, &hostname), errors.As(err, &invalid), errors.As(err, &verify):
+		return ProbeCertificate
+	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
+		return ProbeTimeout
+	case errors.As(err, &alert):
+		return alertText(alert.Error())
+	case errors.As(err, &remote) && strings.Contains(remote.Err.Error(), "tls: "):
+		return alertText(remote.Err.Error())
+	}
+	return ProbeUnreachable
+}
+
+// alertText reads a TLS alert, which net/http wraps in a plain error when it comes
+// from the other end.
+func alertText(text string) ProbeOutcome {
+	if strings.Contains(text, "certificate required") || strings.Contains(text, "bad certificate") ||
+		strings.Contains(text, "handshake failure") {
+		return ProbeClientCert
+	}
+	return ProbeUnreachable
+}
+
+func probeBody(family, model string) ([]byte, error) {
+	switch family {
+	case FamilyAnthropic:
+		return json.Marshal(map[string]any{
+			"model": model, "max_tokens": probeAnthropicTokens, "stream": true,
+			"messages": []map[string]string{{"role": "user", "content": "Say ok."}},
+		})
+	case FamilyOpenAI:
+		return json.Marshal(map[string]any{
+			"model": model, "input": "Say ok.", "max_output_tokens": probeOpenAITokens, "stream": true, "store": false,
+		})
+	}
+	return nil, fmt.Errorf("provider: unknown family %q", family)
+}
+
+func transportOf(p Provider) *client {
+	switch a := p.(type) {
+	case *Anthropic:
+		return a.c
+	case *OpenAI:
+		return a.c
+	}
+	return nil
+}

@@ -3,12 +3,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -202,5 +208,109 @@ func TestStatusCountsSessions(t *testing.T) {
 	stdout, _, err := omni(t, env, "status")
 	if err != nil || !strings.Contains(stdout, "1 sessions") {
 		t.Fatalf("%v %q", err, stdout)
+	}
+}
+
+const gatewayTestKey = "test-gateway-key-not-real"
+
+// runWithInput is omni with something on stdin.
+func runWithInput(t *testing.T, env []string, input string, args ...string) (string, string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	cmd.Env = append(append(os.Environ(), leashEnv(t)), env...)
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Stdin = strings.NewReader(input)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+func TestGatewayCommand(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+gatewayTestKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/models":
+			fmt.Fprint(w, `{"data":[{"id":"gw-model"}]}`)
+		case "/v1/messages":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{}}}\n\n")
+		}
+	}))
+	defer srv.Close()
+	env := setupHome(t, "[native]\nallow_real_credentials = true\n")
+	home := strings.TrimPrefix(env[0], config.HomeEnvVar+"=")
+
+	stdout, stderr, err := runWithInput(t, env, gatewayTestKey+"\n", "gateway", "add", "acme", "--url", srv.URL, "--auth", "bearer")
+	if err != nil || !strings.Contains(stdout, "saved acme") {
+		t.Fatalf("%v %q %q", err, stdout, stderr)
+	}
+	stdout, stderr, err = omni(t, env, "gateway", "test", "acme")
+	if err != nil || !strings.Contains(stdout, "acme works") {
+		t.Fatalf("%v %q %q", err, stdout, stderr)
+	}
+	stdout, stderr, err = omni(t, env, "models")
+	if err != nil || !strings.Contains(stdout, "gw-model") {
+		t.Fatalf("%v %q %q", err, stdout, stderr)
+	}
+	stdout, stderr, err = omni(t, env, "gateway", "use", "acme")
+	if err != nil || !strings.Contains(stdout, "on this machine") {
+		t.Fatalf("%v %q %q", err, stdout, stderr)
+	}
+	stdout, stderr, err = omni(t, env, "gateway", "--json")
+	if err != nil {
+		t.Fatalf("%v %q", err, stderr)
+	}
+	var list api.GatewayListResult
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Gateways) != 1 || !list.Gateways[0].Selected || !list.Gateways[0].KeySaved {
+		t.Fatalf("%+v", list)
+	}
+	if strings.Contains(stdout, gatewayTestKey) {
+		t.Fatal("a listing holds the key")
+	}
+	// Every file but the credentials file, the daemon's log among them.
+	filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path == config.CredentialsPath(home) {
+			return nil
+		}
+		if data, _ := os.ReadFile(path); bytes.Contains(data, []byte(gatewayTestKey)) {
+			t.Errorf("%s holds the key", path)
+		}
+		return nil
+	})
+	if stdout, stderr, err = omni(t, env, "gateway", "remove", "acme"); err != nil {
+		t.Fatalf("%v %q %q", err, stdout, stderr)
+	}
+	if data, _ := os.ReadFile(config.CredentialsPath(home)); bytes.Contains(data, []byte(gatewayTestKey)) {
+		t.Fatal("the key outlived the gateway")
+	}
+}
+
+func TestGatewayTestUnderTheHoldSaysSoAndFails(t *testing.T) {
+	env := setupHome(t, "")
+	if _, stderr, err := runWithInput(t, env, gatewayTestKey, "gateway", "add", "acme", "--url", "https://gw.example.com"); err != nil {
+		t.Fatalf("%v %q", err, stderr)
+	}
+	_, stderr, err := omni(t, env, "gateway", "test", "acme", "--model", "m")
+	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "didn't call acme") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+}
+
+func TestGatewayKeyIsNeverAnArgument(t *testing.T) {
+	env := setupHome(t, "")
+	for _, arg := range []string{"--key=" + gatewayTestKey, "--key"} {
+		_, stderr, err := omni(t, env, "gateway", "add", "acme", "--url", "https://gw.example.com", arg)
+		if code := exitCode(t, err); code != exitUsage || strings.Contains(stderr, gatewayTestKey) || !strings.Contains(stderr, "never an argument") {
+			t.Fatalf("%d %q", code, stderr)
+		}
 	}
 }

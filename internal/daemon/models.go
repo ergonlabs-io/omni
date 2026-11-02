@@ -226,6 +226,14 @@ func familyHold(family string) error {
 }
 
 func backendHold(b config.Backend) error {
+	if b.Gateway {
+		if onLoopback(b.BaseURL) && b.APIKeyEnv == "" && b.APIKeyHelper.Source == "" {
+			return nil
+		}
+		return fmt.Errorf("omni didn't call %s, because it isn't using real provider keys yet: native sessions can't reach anything "+
+			"that takes a key until their sandbox has had an independent review. The gateway stays saved. "+
+			"It works once you set native.allow_real_credentials in omni.conf yourself.", b.Name)
+	}
 	if !onLoopback(b.BaseURL) {
 		return fmt.Errorf("native.backend %q isn't at a loopback address: %s", b.Name, holdFix)
 	}

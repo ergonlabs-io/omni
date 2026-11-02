@@ -49,6 +49,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Configuration file', slug: 'configuration/configuration-file' },
 						{ label: 'API keys and credentials', slug: 'configuration/credentials' },
+						{ label: 'Inference gateways', slug: 'configuration/gateways' },
 						{ label: 'Per-project config', slug: 'configuration/per-project-config' },
 						{ label: 'Permissions', slug: 'configuration/permissions' },
 						{ label: 'Environment variables', slug: 'configuration/environment-variables' },

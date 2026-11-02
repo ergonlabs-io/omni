@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/config"
 )
 
 const (
@@ -26,7 +28,7 @@ func NewAnthropic(o Options) (*Anthropic, error) {
 	case o.BearerToken != "":
 		h.Set("Authorization", "Bearer "+o.BearerToken)
 	case o.APIKey != "":
-		h.Set("x-api-key", o.APIKey)
+		setAnthropicKey(h, o.AuthScheme, o.APIKey)
 	}
 	c, err := newClient(FamilyAnthropic, anthropicBase, anthropicPath, o, h)
 	if err != nil {
@@ -36,12 +38,21 @@ func NewAnthropic(o Options) (*Anthropic, error) {
 		// Added last, because a backend's own headers may set this one too.
 		c.headers.Add("anthropic-beta", anthropicOAuth)
 	}
-	c.setKey = func(h http.Header, key string) { h.Set("x-api-key", key) }
+	c.setKey = func(h http.Header, key string) { setAnthropicKey(h, o.AuthScheme, key) }
 	c.classify = anthropicKind
 	c.newDecoder = func() decoder {
 		return &anthropicDecoder{turn: newTurn(FamilyAnthropic), blocks: map[int]*anthropicBlock{}}
 	}
 	return &Anthropic{c: c}, nil
+}
+
+// setAnthropicKey puts a key where this API's scheme says it goes.
+func setAnthropicKey(h http.Header, scheme, key string) {
+	if scheme == config.AuthSchemeBearer {
+		h.Set("Authorization", "Bearer "+key)
+		return
+	}
+	h.Set("x-api-key", key)
 }
 
 // Family implements Provider.

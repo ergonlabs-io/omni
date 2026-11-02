@@ -159,7 +159,7 @@ func (p *Profile) Locate(configured string) (string, error) {
 // See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
 	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "revert", "todo", "approve", "ask", "inbox", "tasks", "schedule", "device", "run", "serve", "mcp", "bridge",
-	"status", "agents", "models",
+	"status", "agents", "models", "gateway",
 }
 
 // IsReserved reports whether name collides with the subcommand namespace.

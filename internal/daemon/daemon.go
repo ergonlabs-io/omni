@@ -185,6 +185,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			logger.Printf("removing old checkpoints: %v", err)
 		}
 	}()
+	settings := NewSettings(home, readiness)
+	settings.Logf = logger.Printf
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
 		Sessions:    sessions,
@@ -201,7 +203,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		TreeLimits: models.TreeLimits,
 		Budget:     models.Budget,
 		Status:     readiness.Status,
-		Settings:   NewSettings(home, readiness),
+		Settings:   settings,
 		Writers:    p.Writers,
 		Roster:     filepath.Join(home, "roster"),
 		Version:    Version,

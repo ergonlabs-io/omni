@@ -45,6 +45,7 @@ DataSettings?: DataSettings
 DecideParams?: DecideParams
 Defaults?: Defaults
 DeltaParams?: DeltaParams
+Destination?: Destination
 Diff?: Diff
 Empty?: Empty
 Entry?: Entry
@@ -57,6 +58,14 @@ FolderGrant?: FolderGrant
 ForkParams?: ForkParams
 ForkResult?: ForkResult
 GapParams?: GapParams
+Gateway?: Gateway
+GatewayKeyParams?: GatewayKeyParams
+GatewayListResult?: GatewayListResult
+GatewayRef?: GatewayRef
+GatewaySaveParams?: GatewaySaveParams
+GatewaySelectParams?: GatewaySelectParams
+GatewayTestParams?: GatewayTestParams
+GatewayTestResult?: GatewayTestResult
 GrantFolderParams?: GrantFolderParams
 HelloParams?: HelloParams
 HelloResult?: HelloResult
@@ -496,6 +505,12 @@ sessionId: string
 subscriptionId: string
 text: string
 }
+export interface Destination {
+host?: (string | null)
+kind: string
+name: string
+text: string
+}
 export interface Diff {
 changes: (FileChange[] | null)
 toolCallId?: (string | null)
@@ -606,6 +621,70 @@ export interface GapParams {
 lastSeq: number
 sessionId: string
 subscriptionId: string
+}
+export interface Gateway {
+apiStyle: string
+authScheme?: (string | null)
+credential: string
+destination?: (Destination | null)
+detail?: (string | null)
+editable: boolean
+headers?: (string[] | null)
+helper?: (string | null)
+host: string
+keySaved: boolean
+listed: (string[] | null)
+model?: (string | null)
+models: (string[] | null)
+name: string
+selected: boolean
+state: string
+url: string
+}
+export interface GatewayKeyParams {
+key: string
+name: string
+}
+export interface GatewayListResult {
+destination?: (Destination | null)
+gateways: (Gateway[] | null)
+hold?: (string | null)
+locked?: (string | null)
+notes: (string[] | null)
+realCredentials: boolean
+}
+export interface GatewayRef {
+name: string
+}
+export interface GatewaySaveParams {
+apiStyle: string
+authScheme?: (string | null)
+credential?: (string | null)
+headers?: (string[] | null)
+helper?: (string[] | null)
+model?: (string | null)
+models?: (string[] | null)
+name: string
+replace?: (boolean | null)
+url: string
+}
+export interface GatewaySelectParams {
+model?: (string | null)
+name: string
+}
+export interface GatewayTestParams {
+model?: (string | null)
+name: string
+}
+export interface GatewayTestResult {
+httpStatus?: (number | null)
+listed: boolean
+model?: (string | null)
+models: (string[] | null)
+ok: boolean
+problem?: (string | null)
+ran: boolean
+reasonCode?: (string | null)
 }
 export interface GrantFolderParams {
 access: string
@@ -816,6 +895,7 @@ state: string
 export interface ModelListResult {
 backend?: (string | null)
 default?: (string | null)
+destination?: (Destination | null)
 locked: boolean
 models: (ModelInfo[] | null)
 source?: (string | null)
@@ -1023,6 +1103,7 @@ offered: boolean
 revoked: boolean
 }
 export interface StatusResult {
+destination?: (Destination | null)
 model: ModelStatus
 providers: (ProviderStatus[] | null)
 ready: boolean
@@ -1182,6 +1263,12 @@ export interface Methods {
   'daemon.unwatch': { params: UnwatchParams; result: Empty }
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
+  'gateway.list': { params: Empty; result: GatewayListResult }
+  'gateway.remove': { params: GatewayRef; result: StatusResult }
+  'gateway.save': { params: GatewaySaveParams; result: Gateway }
+  'gateway.select': { params: GatewaySelectParams; result: StatusResult }
+  'gateway.setKey': { params: GatewayKeyParams; result: Gateway }
+  'gateway.test': { params: GatewayTestParams; result: GatewayTestResult }
   'inbox.list': { params: ListInboxParams; result: ListInboxResult }
   'mcpAuth.begin': { params: MCPBeginParams; result: SignInPrompt }
   'mcpAuth.cancel': { params: MCPSignInRef; result: Empty }

@@ -73,7 +73,7 @@ func New(eff *config.Effective, family string) (Provider, error) {
 // may be empty, which is only legal for a loopback endpoint. Building one runs nothing,
 // so asking whether a backend could work costs nothing either.
 func NewBackend(eff *config.Effective, b config.Backend, helpers *keyhelper.Set) (Provider, error) {
-	o := Options{BaseURL: b.BaseURL, Headers: b.Headers, IdleTimeout: b.StreamIdleTimeout.V}
+	o := Options{BaseURL: b.BaseURL, Headers: b.Headers, IdleTimeout: b.StreamIdleTimeout.V, AuthScheme: b.AuthScheme}
 	if len(b.APIKeyHelper.V) > 0 {
 		if helpers == nil {
 			return nil, fmt.Errorf("backend %s uses api_key_helper, which only the daemon runs", b.Name)

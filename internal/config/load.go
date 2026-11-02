@@ -53,6 +53,7 @@ func LoadFrom(home, agent string) (*Effective, error) {
 	e.creds = creds
 	e.Issues = append(e.Issues, credIssues...)
 
+	loadGatewayLayer(e, home)
 	loadAppLayer(e, home)
 	if err := loadGlobalLayer(e, home, agent); err != nil {
 		return nil, err

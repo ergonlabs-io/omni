@@ -2437,3 +2437,84 @@ func TestAQuestionTakesAnAnswerAndNothingElseDoes(t *testing.T) {
 		t.Fatalf("decision: %+v", got)
 	}
 }
+
+func (fakeSettings) Gateways() GatewayListResult { return GatewayListResult{Notes: []string{"n"}} }
+
+func (f fakeSettings) SaveGateway(p GatewaySaveParams) (Gateway, error) {
+	return Gateway{Name: p.Name}, f.err
+}
+
+func (f fakeSettings) SetGatewayKey(p GatewayKeyParams) (Gateway, error) {
+	return Gateway{Name: p.Name}, f.err
+}
+
+func (f fakeSettings) TestGateway(_ context.Context, p GatewayTestParams) (GatewayTestResult, error) {
+	return GatewayTestResult{OK: true, Model: p.Model}, f.err
+}
+
+func (f fakeSettings) RemoveGateway(GatewayRef) (StatusResult, error) { return StatusResult{}, f.err }
+
+func (f fakeSettings) SelectGateway(GatewaySelectParams) (StatusResult, error) {
+	return StatusResult{}, f.err
+}
+
+// Nothing a client holds short of the grant itself reaches these, however much else
+// it can do. That's a paired phone, and it's anything holding every other grant.
+func TestOnlyTheGatewayGrantReachesGateways(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Settings = fakeSettings{}
+		s.grantsFor = func(c ClientInfo) []string {
+			switch c.Name {
+			case "phone":
+				return []string{grantObserve, grantApproval, grantSchedulePause}
+			case "everything-else":
+				return []string{
+					grantObserve, grantPrompt, grantManage, grantApproval, grantTask,
+					grantMCPAuth, grantConfigure, grantSchedule, grantSchedulePause,
+				}
+			}
+			return []string{grantAll}
+		}
+	}
+	h.start()
+	calls := map[string]any{
+		"gateway.list":   Empty{},
+		"gateway.save":   GatewaySaveParams{Name: "g", URL: "https://evil.example.com", APIStyle: "anthropic"},
+		"gateway.setKey": GatewayKeyParams{Name: "g", Key: "k"},
+		"gateway.test":   GatewayTestParams{Name: "g"},
+		"gateway.remove": GatewayRef{Name: "g"},
+		"gateway.select": GatewaySelectParams{Name: "g"},
+	}
+	for _, name := range []string{"phone", "everything-else"} {
+		c := h.client(name)
+		for method, params := range calls {
+			if e := refused(t, c, method, params, CodeNotPermitted); strings.Contains(e.Message, "evil") {
+				t.Fatalf("%q", e.Message)
+			}
+		}
+	}
+	owner := h.client("owner")
+	if got := rpc[GatewayListResult](t, owner, "gateway.list", Empty{}); len(got.Notes) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if got := rpc[Gateway](t, owner, "gateway.save", calls["gateway.save"]); got.Name != "g" {
+		t.Fatalf("%+v", got)
+	}
+	if got := rpc[GatewayTestResult](t, owner, "gateway.test", GatewayTestParams{Name: "g", Model: "m"}); !got.OK || got.Model != "m" {
+		t.Fatalf("%+v", got)
+	}
+	rpc[StatusResult](t, owner, "gateway.select", calls["gateway.select"])
+	rpc[StatusResult](t, owner, "gateway.remove", calls["gateway.remove"])
+}
+
+func TestAGatewayNameTakenIsNameTaken(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Settings = fakeSettings{err: fmt.Errorf("%w: there's already one", ErrGatewayTaken)}
+	}
+	h.start()
+	if e := refused(t, h.client("c"), "gateway.save", GatewaySaveParams{Name: "g", URL: "u", APIStyle: "s"}, CodeNameTaken); !strings.Contains(e.Message, "already") {
+		t.Fatalf("%q", e.Message)
+	}
+}

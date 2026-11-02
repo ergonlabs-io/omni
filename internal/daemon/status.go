@@ -55,6 +55,7 @@ func (r *Readiness) Status() api.StatusResult {
 		return got
 	}
 	got.Model = r.model(eff)
+	got.Destination = destination(eff, got.Model.Default)
 	got.Providers = providers(eff, got.Model.Default, r.Models.Helpers)
 	got.Ready = got.Model.Ready && got.Sandbox.State == api.SandboxAvailable
 	return got

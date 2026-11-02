@@ -46,6 +46,8 @@ type Settings struct {
 	// Self is this binary, which is what a person's terminal has to run for a session
 	// to land on this daemon.
 	Self string
+	// Logf, if set, is the daemon's log. No key reaches it.
+	Logf func(format string, args ...any)
 
 	// mu makes reading the app layer, changing it and writing it back one step.
 	mu sync.Mutex
@@ -137,6 +139,7 @@ func (s *Settings) Models() api.ModelListResult {
 	}
 	got.Default = s.Readiness.Models.Default()
 	got.Backend = eff.NativeBackend.V
+	got.Destination = destination(eff, got.Default)
 	set := eff.NativeModel
 	if set.V == "" {
 		set = eff.NativeBackend
@@ -165,8 +168,13 @@ func (s *Settings) Models() api.ModelListResult {
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {
-		if model := eff.Backends.V[name].Model; model != "" {
-			add(model, name, name)
+		b := eff.Backends.V[name]
+		for _, model := range slices.Compact(append([]string{b.Model}, b.Offered...)) {
+			if model != "" && !slices.ContainsFunc(got.Models, func(m api.ModelInfo) bool {
+				return m.Model == model && m.Backend == name
+			}) {
+				add(model, name, name)
+			}
 		}
 	}
 	if got.Default != "" && !slices.ContainsFunc(got.Models, func(m api.ModelInfo) bool { return m.Default }) {
@@ -176,8 +184,8 @@ func (s *Settings) Models() api.ModelListResult {
 }
 
 // SetModel sets the model of sessions that name none, and what they run on. A running
-// session keeps its model. Only a backend omni.conf declares can be named, so nothing
-// a client sends can move where a prompt goes. The result is the new daemon.status,
+// session keeps its model. Only a backend omni.conf declares or a saved gateway can be
+// named, and neither can be made by this call. The result is the new daemon.status,
 // so a client sees straight away if the choice can run.
 func (s *Settings) SetModel(p api.SetModelParams) (api.StatusResult, error) {
 	s.mu.Lock()
@@ -197,7 +205,7 @@ func (s *Settings) SetModel(p api.SetModelParams) (api.StatusResult, error) {
 	switch {
 	case p.Backend != "":
 		if _, ok := eff.Backends.V[p.Backend]; !ok {
-			return api.StatusResult{}, fmt.Errorf("%w: omni.conf declares no backend %q", api.ErrBadSetting, p.Backend)
+			return api.StatusResult{}, fmt.Errorf("%w: omni.conf declares no backend %q, and no gateway has that name", api.ErrBadSetting, p.Backend)
 		}
 		if backendSet && p.Backend != eff.NativeBackend.V {
 			return api.StatusResult{}, fmt.Errorf("%w: native.backend is set at %s, which wins: change it there",

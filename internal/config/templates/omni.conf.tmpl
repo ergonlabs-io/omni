@@ -204,7 +204,13 @@ redact = true
 # so keep the program where no session can write. It has 30 seconds and 64 KiB to
 # print one key. The key is used for 5 minutes, and then until a new one arrives,
 # or at once after a 401. It is never written anywhere or given to a session, and
-# its standard error isn't read. It can only be set here.
+# its standard error isn't read. It can be set here, or for a gateway with
+# `omni gateway` or the app.
+#
+# An Anthropic-style gateway may want its key as a bearer token instead of x-api-key.
+# Native sessions only: a launch's proxy always sends a bearer token.
+#
+# auth_scheme = "bearer"
 
 
 # --- per-agent -------------------------------------------------------------

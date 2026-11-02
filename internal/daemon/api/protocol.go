@@ -192,6 +192,9 @@ type StatusResult struct {
 	Model     ModelStatus      `json:"model"`
 	Providers []ProviderStatus `json:"providers"`
 	Sandbox   SandboxStatus    `json:"sandbox"`
+	// Destination says where the default model's prompts go. It's absent if nothing
+	// would run. It has a host and no more of a URL.
+	Destination *Destination `json:"destination,omitempty"`
 }
 
 // ModelStatus is the model a session that names none gets, and whether it can run.
@@ -280,6 +283,8 @@ type AgentCommandResult struct {
 type ModelListResult struct {
 	Default string `json:"default,omitempty"`
 	Backend string `json:"backend,omitempty"` // what the default runs on, if not its provider's API
+	// Destination says where the default's prompts go.
+	Destination *Destination `json:"destination,omitempty"`
 	// Source says where the default was set: "config" for omni.conf or the
 	// environment, "app" for a client, and nothing if it isn't set.
 	Source string `json:"source,omitempty"`
@@ -299,7 +304,8 @@ type ModelInfo struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
-// SetModelParams is daemon.setModel's. Backend must be one omni.conf declares, and no
+// SetModelParams is daemon.setModel's. Backend must be one omni.conf declares, or a
+// saved gateway, and no
 // URL or key can come this way.
 type SetModelParams struct {
 	Model   string `json:"model"`

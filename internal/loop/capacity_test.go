@@ -407,6 +407,13 @@ func TestASessionWithNoCapacityIsRefused(t *testing.T) {
 
 // Session.send takes a slot to send anything. That only protects an account if
 // nothing else can reach a provider, so this looks.
+// isGatewayProbe is the one other caller. A gateway's test call is a person's click, one
+// call of a few tokens with no session to count it against, so no budget or capacity slot
+// sees it, and 08-configuration.md says so. Nothing else gets to be here.
+func isGatewayProbe(path string) bool {
+	return strings.HasSuffix(filepath.ToSlash(path), "internal/provider/probe.go")
+}
+
 func TestNothingButSendCallsAProvider(t *testing.T) {
 	root := filepath.Join("..", "..")
 	var found []string
@@ -425,7 +432,7 @@ func TestNothingButSendCallsAProvider(t *testing.T) {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if c, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Stream" {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Stream" && !isGatewayProbe(path) {
 					found = append(found, filepath.ToSlash(path))
 				}
 			}

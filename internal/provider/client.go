@@ -38,6 +38,10 @@ type Options struct {
 	APIKey string
 	// BearerToken is an Anthropic OAuth token, used instead of APIKey.
 	BearerToken string
+	// AuthScheme is config.AuthSchemeBearer to send APIKey or a Keys key to an
+	// Anthropic-style API as a bearer token, which many gateways want. Anything else
+	// is x-api-key. An OpenAI-style API takes a bearer token whatever this says.
+	AuthScheme string
 	// Keys is where each request gets its key, for a key that changes. It is used
 	// instead of APIKey.
 	Keys KeySource
@@ -76,6 +80,7 @@ type decoder interface {
 // client is the transport both adapters share.
 type client struct {
 	family     string
+	base       string
 	url        string
 	secret     string
 	headers    http.Header
@@ -134,6 +139,7 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 	}
 	return &client{
 		family:  family,
+		base:    base,
 		url:     base + path,
 		secret:  secret,
 		headers: headers,

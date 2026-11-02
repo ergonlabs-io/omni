@@ -34,6 +34,10 @@ const (
 	// grantConfigure is this machine's own setup, so it's for the local owner: a
 	// paired phone doesn't get it.
 	grantConfigure = "daemon.configure"
+	// grantGateway is saying where every prompt goes and handing over a key, so it's
+	// apart from grantConfigure and stronger than anything that only drives a session.
+	// Only the local owner holds it, as part of everything: no paired device gets it.
+	grantGateway = "gateway.manage"
 	// grantSchedule is making a schedule, and resuming or extending one, which are the
 	// same act: saying it may run with nobody there.
 	grantSchedule = "schedule.manage"
@@ -151,6 +155,12 @@ var methodTable = func() map[string]method {
 		def("agent.link", grantConfigure, (*call).agentLink),
 		def("agent.command", grantConfigure, (*call).agentCommand),
 		def("model.list", grantObserve, (*call).modelList),
+		def("gateway.list", grantGateway, (*call).gatewayList),
+		def("gateway.save", grantGateway, (*call).gatewaySave),
+		def("gateway.setKey", grantGateway, (*call).gatewaySetKey),
+		def("gateway.test", grantGateway, (*call).gatewayTest),
+		def("gateway.remove", grantGateway, (*call).gatewayRemove),
+		def("gateway.select", grantGateway, (*call).gatewaySelect),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 

@@ -186,6 +186,8 @@ func runSubcommand(inv *Invocation) int {
 		return runAgents(inv)
 	case "models":
 		return runModels(inv)
+	case "gateway":
+		return runGateway(inv)
 	case "attach":
 		return runAttach(inv)
 	case "revert":

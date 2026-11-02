@@ -1548,6 +1548,35 @@
       ],
       "type": "object"
     },
+    "Destination": {
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
     "Diff": {
       "properties": {
         "changes": {
@@ -1918,6 +1947,448 @@
         "subscriptionId",
         "sessionId",
         "lastSeq"
+      ],
+      "type": "object"
+    },
+    "Gateway": {
+      "properties": {
+        "apiStyle": {
+          "type": "string"
+        },
+        "authScheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credential": {
+          "type": "string"
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Destination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "helper": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "keySaved": {
+          "type": "boolean"
+        },
+        "listed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "host",
+        "apiStyle",
+        "credential",
+        "keySaved",
+        "models",
+        "listed",
+        "editable",
+        "selected",
+        "state"
+      ],
+      "type": "object"
+    },
+    "GatewayKeyParams": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key"
+      ],
+      "type": "object"
+    },
+    "GatewayListResult": {
+      "properties": {
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Destination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gateways": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Gateway"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hold": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "realCredentials": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "gateways",
+        "realCredentials",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "GatewayRef": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "GatewaySaveParams": {
+      "properties": {
+        "apiStyle": {
+          "type": "string"
+        },
+        "authScheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credential": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "helper": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "replace": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "apiStyle"
+      ],
+      "type": "object"
+    },
+    "GatewaySelectParams": {
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "GatewayTestParams": {
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "GatewayTestResult": {
+      "properties": {
+        "httpStatus": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "listed": {
+          "type": "boolean"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ran": {
+          "type": "boolean"
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "ran",
+        "models",
+        "listed"
       ],
       "type": "object"
     },
@@ -3172,6 +3643,16 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Destination"
             },
             {
               "type": "null"
@@ -5099,6 +5580,16 @@
     },
     "StatusResult": {
       "properties": {
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Destination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "model": {
           "$ref": "#/$defs/ModelStatus"
         },
@@ -6402,6 +6893,60 @@
         "$ref": "#/$defs/WatchResult"
       },
       "x-grant": "session.observe"
+    },
+    "gateway.list": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/GatewayListResult"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "gateway.remove": {
+      "params": {
+        "$ref": "#/$defs/GatewayRef"
+      },
+      "result": {
+        "$ref": "#/$defs/StatusResult"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "gateway.save": {
+      "params": {
+        "$ref": "#/$defs/GatewaySaveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Gateway"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "gateway.select": {
+      "params": {
+        "$ref": "#/$defs/GatewaySelectParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StatusResult"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "gateway.setKey": {
+      "params": {
+        "$ref": "#/$defs/GatewayKeyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Gateway"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "gateway.test": {
+      "params": {
+        "$ref": "#/$defs/GatewayTestParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GatewayTestResult"
+      },
+      "x-grant": "gateway.manage"
     },
     "inbox.list": {
       "params": {

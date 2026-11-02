@@ -69,6 +69,15 @@ type Backend struct {
 	// and nowhere else: the daemon runs it as the person running the daemon, outside
 	// any sandbox. See internal/keyhelper.
 	APIKeyHelper Value[[]string]
+	// AuthScheme says how a native session sends the key to an Anthropic-style
+	// backend: x-api-key, which is what empty means, or bearer. OpenAI-style backends
+	// always take a bearer token, and a launch's proxy always sends one.
+	AuthScheme string
+	// Gateway says this backend came from the gateways file, rather than from a file
+	// a person wrote. Offered is what it can offer beyond Model: what a person typed
+	// and what the gateway listed.
+	Gateway bool
+	Offered []string
 }
 
 // rawBackend mirrors a [backends.<name>] table.
@@ -83,6 +92,7 @@ type rawBackend struct {
 	RetryBudget       *string  `toml:"retry_budget"`
 	StreamIdleTimeout *string  `toml:"stream_idle_timeout"`
 	APIKeyHelper      []string `toml:"api_key_helper"`
+	AuthScheme        *string  `toml:"auth_scheme"`
 }
 
 // knownBackendPaths are the recognized dotted keys inside a
@@ -97,6 +107,7 @@ var knownBackendPaths = map[string]bool{
 	"retry_budget":        true,
 	"stream_idle_timeout": true,
 	"api_key_helper":      true,
+	"auth_scheme":         true,
 }
 
 var knownBackendWildcards = []string{"headers"}
@@ -213,6 +224,19 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 			*issues = append(*issues, Issue{
 				Path:    path + ".api_style",
 				Message: fmt.Sprintf("invalid api_style %q (want \"anthropic\" or \"openai\")", b.APIStyle),
+				Source:  source,
+				Level:   LevelError,
+			})
+			continue
+		}
+
+		if rb.AuthScheme != nil {
+			b.AuthScheme = *rb.AuthScheme
+		}
+		if !ValidAuthScheme(b.AuthScheme) {
+			*issues = append(*issues, Issue{
+				Path:    path + ".auth_scheme",
+				Message: fmt.Sprintf("invalid auth_scheme %q (want %q or %q)", b.AuthScheme, AuthSchemeAPIKey, AuthSchemeBearer),
 				Source:  source,
 				Level:   LevelError,
 			})

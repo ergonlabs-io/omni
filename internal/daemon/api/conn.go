@@ -441,6 +441,7 @@ var errorCodes = []errorCode{
 	{project.ErrInvalid, rpcInvalidParams, CodeInvalidParams, detail},
 	{ErrBadSetting, rpcInvalidParams, CodeInvalidParams, detail},
 	{ErrSettingLocked, rpcServerError, CodeSettingLocked, detail},
+	{ErrGatewayTaken, rpcServerError, CodeNameTaken, detail},
 	{ErrAgentNotReady, rpcServerError, CodeAgentNotReady, detail},
 	{address.ErrGone, rpcServerError, CodeGone, detail},
 	{address.ErrNameTaken, rpcServerError, CodeNameTaken, detail},

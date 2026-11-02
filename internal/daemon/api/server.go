@@ -127,6 +127,7 @@ type Reverter interface {
 var (
 	ErrBadSetting    = errors.New("bad setting")     // what was asked for can't be set
 	ErrSettingLocked = errors.New("setting locked")  // omni.conf sets it, and that wins
+	ErrGatewayTaken  = errors.New("gateway taken")   // gateway.save without replace
 	ErrAgentNotReady = errors.New("agent not ready") // not installed, or not signed in
 )
 

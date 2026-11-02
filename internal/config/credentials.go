@@ -227,6 +227,59 @@ func unquote(s string) string {
 	return s
 }
 
+// SetCredential stores value under name in home's credentials file, replacing what
+// was there and leaving every other line as it was. Only the daemon calls this, for
+// a key a person gave it. Quotes keep the value verbatim: unquote takes off one pair
+// and nothing else.
+func SetCredential(home, name, value string) error {
+	return rewriteCredentials(home, name, name+`="`+value+`"`)
+}
+
+// RemoveCredential takes name out of home's credentials file. Nothing to remove is
+// not an error.
+func RemoveCredential(home, name string) error {
+	return rewriteCredentials(home, name, "")
+}
+
+// rewriteCredentials drops name's lines and adds line. The file keeps its 0600, and
+// a file that's already too open is refused, as loadCredentials refuses it. Errors
+// hold the path and never a value.
+func rewriteCredentials(home, name, line string) error {
+	if !envNameRe.MatchString(name) {
+		return fmt.Errorf("config: %q can't name a credential", name)
+	}
+	path := CredentialsPath(home)
+	var keep []string
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+		fi, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("config: cannot stat credentials file: %s", path)
+		}
+		if perm := fi.Mode().Perm(); perm&^credentialsPerm != 0 {
+			return fmt.Errorf("%s is %04o, not %04o: fix with chmod %04o %s", path, perm, credentialsPerm, credentialsPerm, path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("config: cannot read credentials file: %s", path)
+		}
+		for _, l := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+			if got, _, iss := parseCredentialLine(l, path, 0); iss == nil && got == name {
+				continue
+			}
+			keep = append(keep, l)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("config: cannot read credentials file: %s", path)
+	} else if line == "" {
+		return nil
+	}
+	if line != "" {
+		keep = append(keep, line)
+	}
+	return replaceFile(path, []byte(strings.Join(keep, "\n")+"\n"))
+}
+
 // CredentialsPathForMessage names the credentials file for a user-facing
 // message, falling back to the conventional path for an Effective that was
 // not built by Load (no home was ever resolved, so there is no real path to

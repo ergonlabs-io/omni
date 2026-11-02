@@ -62,6 +62,7 @@ SUBCOMMANDS
     status       say whether a session would run, and what omni keeps
     agents       show Claude Code and Codex, and link them to omni
     models       list models, and set the default
+    gateway      connect omni to an inference gateway
     device       show this device's name, or set it once
 
   Reserved, not yet implemented — these exit with an error:
