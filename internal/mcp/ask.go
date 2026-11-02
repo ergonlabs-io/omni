@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +26,11 @@ const (
 
 	// codeUserRejected is the code the spec gives a sampling request someone refused.
 	codeUserRejected = -1
+
+	// elicitMethod is how a server asks for a form, as a request or an input request.
+	elicitMethod = "elicitation/create"
+	// fieldOrderKey is where in a form's _meta the wire filter leaves its order.
+	fieldOrderKey = "io.ergonlabs.omni/fieldOrder"
 )
 
 // SampleRequest is what a server wants a model to answer. It has nothing of the
@@ -70,6 +77,29 @@ func asksForSecrets(message string, schema any) bool {
 	return sensitive.MatchString(message) || sensitive.MatchString(string(data))
 }
 
+// fieldOrder is a form's fields in the order its server listed them, read from the
+// wire filter's stamp. The names all come from the schema, which is what the secret
+// check read, so the stamp can put a field first but can't add one. Any field it
+// doesn't mention goes last.
+func fieldOrder(params *sdk.ElicitParams) []string {
+	schema, _ := params.RequestedSchema.(map[string]any)
+	properties, _ := schema["properties"].(map[string]any)
+	if len(properties) == 0 {
+		return nil
+	}
+	listed, _ := params.Meta[fieldOrderKey].([]any)
+	rest := maps.Clone(properties)
+	order := make([]string, 0, len(properties))
+	for _, item := range listed {
+		name, _ := item.(string)
+		if _, ok := rest[name]; ok {
+			delete(rest, name)
+			order = append(order, name)
+		}
+	}
+	return append(order, slices.Sorted(maps.Keys(rest))...)
+}
+
 // elicit puts a server's question to a person. It's a server asking, not the model or
 // omni, so the request says which one, in a field only the daemon writes, and its
 // words go where a client treats words as a quotation. A question that could be
@@ -96,7 +126,7 @@ func (m *Servers) elicit(s *server, req *sdk.ElicitRequest) (*sdk.ElicitResult, 
 	request := event.ApprovalRequest{
 		ApprovalID:    event.ApprovalID("apr-" + string(active.call.ID) + "-ask-" + id),
 		ToolCallID:    active.call.ID,
-		Subject:       event.Subject{Type: "ask", Tool: "mcp", Source: "mcp:" + s.Name, ResponseSchema: schema},
+		Subject:       event.Subject{Type: "ask", Tool: "mcp", Source: "mcp:" + s.Name, ResponseSchema: schema, FieldOrder: fieldOrder(params)},
 		Title:         fmt.Sprintf("MCP server %s is asking you something. Your answer goes to the server.", s.Name),
 		ReasonCode:    event.ReasonMCPElicitation,
 		Justification: cut(params.Message, maxLogText),

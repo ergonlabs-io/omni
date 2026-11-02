@@ -4534,6 +4534,19 @@
             }
           ]
         },
+        "fieldOrder": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "responseSchema": {},
         "source": {
           "anyOf": [

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -383,6 +384,100 @@ func TestALoudServerStopsBeingHeard(t *testing.T) {
 	}
 	if got := strings.Count(b.log.notices(NoticeLog), "\n") + 1; got != maxLogNotices {
 		t.Fatalf("%d notices", got)
+	}
+}
+
+// A server can't write the stamp: what it sent under that name is replaced, and the
+// form's own order is what comes out. Nothing else in the request changes.
+func TestAFormsOrderIsStampedByOmni(t *testing.T) {
+	form := `{"_meta":{"other":1,"io.ergonlabs.omni/fieldOrder":["a","ghost"]},"message":"Which?","requestedSchema":{"type":"object","properties":{"b":{"type":"string"},"a":{"type":"string"}}}}`
+	for name, sent := range map[string]string{
+		"request": `{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":` + form + `}`,
+		"input":   `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","inputRequests":{"q":{"method":"elicitation/create","params":` + form + `}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, keep := harmless([]byte(sent))
+			if !keep {
+				t.Fatal("dropped")
+			}
+			var m struct {
+				Params *sdk.ElicitParams `json:"params"`
+				Result struct {
+					InputRequests sdk.InputRequestMap `json:"inputRequests"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(out, &m); err != nil {
+				t.Fatalf("%s: %v", out, err)
+			}
+			params := m.Params
+			if name == "input" {
+				params = m.Result.InputRequests["q"].(*sdk.ElicitParams)
+			}
+			if got := fieldOrder(params); !slices.Equal(got, []string{"b", "a"}) {
+				t.Fatalf("%s: order %q", out, got)
+			}
+			if params.Meta["other"] != float64(1) || params.Message != "Which?" {
+				t.Fatalf("%s: changed", out)
+			}
+		})
+	}
+}
+
+// Whatever the stamp says, it can't put anything before a person that the secret check
+// didn't read, or leave a field out.
+func TestAStampOnlyEverOrders(t *testing.T) {
+	schema := map[string]any{"properties": map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}}}
+	for _, listed := range []any{
+		[]any{"ghost", "your password", "c", "c", 7, map[string]any{}, "a"},
+		"c,a",
+		nil,
+	} {
+		params := &sdk.ElicitParams{Meta: sdk.Meta{fieldOrderKey: listed}, RequestedSchema: schema}
+		want := []string{"c", "a", "b"}
+		if _, ok := listed.([]any); !ok {
+			want = []string{"a", "b", "c"}
+		}
+		if got := fieldOrder(params); !slices.Equal(got, want) {
+			t.Fatalf("%v: %q, want %q", listed, got, want)
+		}
+	}
+	if got := fieldOrder(&sdk.ElicitParams{RequestedSchema: "not a form"}); got != nil {
+		t.Fatalf("no fields: %q", got)
+	}
+}
+
+// Stamping comes after the filter's checks, and doesn't change what they're told.
+func TestStampingLeavesTheFilterAlone(t *testing.T) {
+	for _, sent := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":[]}`,
+		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{"requestedSchema":null}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{"_meta":{"io.ergonlabs.omni/fieldOrder":null}}}`,
+	} {
+		if out, keep := harmless([]byte(sent)); keep {
+			t.Fatalf("%s came through as %s", sent, out)
+		}
+	}
+	// What can't be a form is left as it came, for the SDK to refuse.
+	for _, sent := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{"_meta":3}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{"requestedSchema":"form"}}`,
+	} {
+		var message struct {
+			Params json.RawMessage `json:"params"`
+		}
+		out, keep := harmless([]byte(sent))
+		if err := json.Unmarshal(out, &message); err != nil || !keep || !strings.Contains(sent, string(message.Params)) {
+			t.Fatalf("%s came through as %s", sent, out)
+		}
+	}
+	// With nothing to list there's still no null for a task's check to find.
+	out, _ := harmless([]byte(`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{"message":"Sure?"}}`))
+	var message struct {
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(out, &message); err != nil || hasNull(message.Params) {
+		t.Fatalf("%s: %v", out, err)
 	}
 }
 

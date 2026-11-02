@@ -216,6 +216,7 @@ toolCallId?: (string | null)
 export interface Subject {
 command?: (string | null)
 escalation?: (string | null)
+fieldOrder?: (string[] | null)
 responseSchema?: unknown
 source?: (string | null)
 tool?: (string | null)

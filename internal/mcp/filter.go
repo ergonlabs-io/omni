@@ -53,7 +53,13 @@ func harmless(raw []byte) ([]byte, bool) {
 		if len(m.Params) == 0 {
 			return raw, noParams[method]
 		}
-		return raw, bytes.HasPrefix(bytes.TrimSpace(m.Params), []byte("{")) && !hasNull(m.Params)
+		if !bytes.HasPrefix(bytes.TrimSpace(m.Params), []byte("{")) || hasNull(m.Params) {
+			return raw, false
+		}
+		if method == elicitMethod {
+			return withOrder(raw), true
+		}
+		return raw, true
 	}
 	if !bytes.Contains(m.Result, []byte("inputRequests")) {
 		return raw, true
@@ -69,8 +75,9 @@ func harmless(raw []byte) ([]byte, bool) {
 	return withParams(raw), true
 }
 
-// withParams gives each request for input that came without params an empty set. The
-// spec lets roots/list leave them out, and the SDK fails the whole result if one does.
+// withParams gives each request for input that came without params an empty set, as
+// the spec lets roots/list leave them out and the SDK fails the whole result if one
+// does. Each form it finds is stamped, as withOrder says.
 func withParams(raw []byte) []byte {
 	var message map[string]json.RawMessage
 	var result map[string]json.RawMessage
@@ -79,14 +86,18 @@ func withParams(raw []byte) []byte {
 		json.Unmarshal(result["inputRequests"], &requests) != nil {
 		return raw
 	}
-	added := false
+	changed := false
 	for _, r := range requests {
+		var method string
 		if _, ok := r["params"]; !ok {
 			r["params"] = json.RawMessage("{}")
-			added = true
+			changed = true
+		} else if json.Unmarshal(r["method"], &method) == nil && method == elicitMethod {
+			r["params"] = stamped(r["params"])
+			changed = true
 		}
 	}
-	if !added {
+	if !changed {
 		return raw
 	}
 	inputs, err := json.Marshal(requests)
@@ -102,6 +113,73 @@ func withParams(raw []byte) []byte {
 		return raw
 	}
 	return out
+}
+
+// withOrder stamps the form in a request from a server. A decoder forgets the order of
+// an object, so this is the last place that can see which field a server put first. It
+// runs on what has already passed, and adds to _meta and nowhere else. What's there
+// under fieldOrderKey by then is always omni's. Even so it's only ever taken as an
+// order: see fieldOrder.
+func withOrder(raw []byte) []byte {
+	var message map[string]json.RawMessage
+	if json.Unmarshal(raw, &message) != nil {
+		return raw
+	}
+	message["params"] = stamped(message["params"])
+	out, err := json.Marshal(message)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// stamped writes a form's order into its params, or leaves them alone if they aren't
+// what a form's should be, for the SDK to refuse.
+func stamped(params json.RawMessage) json.RawMessage {
+	var fields, schema map[string]json.RawMessage
+	meta := map[string]json.RawMessage{}
+	if json.Unmarshal(params, &fields) != nil {
+		return params
+	}
+	if given, ok := fields["_meta"]; ok && json.Unmarshal(given, &meta) != nil {
+		return params
+	}
+	if given, ok := fields["requestedSchema"]; ok && json.Unmarshal(given, &schema) != nil {
+		return params
+	}
+	order, err := json.Marshal(keysOf(schema["properties"]))
+	if err != nil {
+		return params
+	}
+	meta[fieldOrderKey] = order
+	if fields["_meta"], err = json.Marshal(meta); err != nil {
+		return params
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return params
+	}
+	return out
+}
+
+// keysOf lists an object's keys as they came, and is never nil: a null would fail the
+// same filter on its way through a task.
+func keysOf(object json.RawMessage) []string {
+	keys := []string{}
+	d := json.NewDecoder(bytes.NewReader(object))
+	if open, err := d.Token(); err != nil || open != json.Delim('{') {
+		return keys
+	}
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		var value json.RawMessage
+		if err != nil || !ok || d.Decode(&value) != nil {
+			return []string{}
+		}
+		keys = append(keys, name)
+	}
+	return keys
 }
 
 // wellFormedInput checks requests for input the way harmless checks a request.

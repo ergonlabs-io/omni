@@ -263,6 +263,9 @@ type Subject struct {
 	// daemon fact as well, so a client can say so in its own voice.
 	Source         string          `json:"source,omitempty"`
 	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
+	// FieldOrder is the order the asker listed ResponseSchema's properties in. An
+	// object doesn't keep one once it has been decoded, in omni or in a client.
+	FieldOrder []string `json:"fieldOrder,omitempty"`
 }
 
 // ApprovalDecision answers an ApprovalRequest.

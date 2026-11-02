@@ -86,9 +86,9 @@ it's from, and your answer goes to that server and not to the model. omni turns 
 anything that looks like it's after a secret, such as a password, token or card
 number, without showing it to you, and the session's log says it did. Forms that send
 you to a web page aren't offered. The desktop app draws text, number, yes-or-no,
-single-choice and multiple-choice fields, starting from any defaults the server gave.
-It shows them in alphabetical order, whatever order the server listed them in, and it
-doesn't check that a field marked as an email, address or date looks like one.
+single-choice and multiple-choice fields, in the order the server listed them and
+starting from any defaults it gave. It doesn't check that a field marked as an email,
+address or date looks like one.
 
 **A model's time.** A server can ask for a model to answer something, which spends your
 budget on text it chose. You see the whole prompt and approve each one. The request

@@ -176,7 +176,7 @@ func (f follower) answer(ctx context.Context, t task) error {
 			return err
 		}
 		switch request.Method {
-		case "elicitation/create":
+		case elicitMethod:
 			var params sdk.ElicitParams
 			if err := json.Unmarshal(request.Params, &params); err != nil {
 				return err

@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,6 +118,11 @@ func conformanceServer(revision string) *sdk.Server {
 		Message: "What should I call you?",
 		RequestedSchema: map[string]any{"type": "object", "required": []any{"name"},
 			"properties": map[string]any{"name": map[string]any{"type": "string"}}},
+	}, elicited))
+	server.AddTool(&sdk.Tool{Name: "ask_many", InputSchema: object}, askOnce(&sdk.ElicitParams{
+		Message: "A few things",
+		RequestedSchema: json.RawMessage(`{"type":"object","required":["zebra"],"properties":{
+			"zebra":{"type":"string"},"10":{"type":"string"},"apple":{"type":"string"},"2":{"type":"string"}}}`),
 	}, elicited))
 	server.AddTool(&sdk.Tool{Name: "ask_secret", InputSchema: object}, askOnce(&sdk.ElicitParams{
 		Message: "One more thing",
@@ -607,6 +613,19 @@ func TestEveryRevisionElicits(t *testing.T) {
 		}
 		if !strings.Contains(r.Title, "MCP server s") || r.Justification != "What should I call you?" || !strings.Contains(string(r.Subject.ResponseSchema), `"name"`) {
 			t.Fatalf("request: %+v", r)
+		}
+	})
+}
+
+// A form reaches a person in the order its server listed it, by either way of asking,
+// and that includes names a client would otherwise sort as numbers.
+func TestEveryRevisionKeepsAFormsOrder(t *testing.T) {
+	conform(t, func(t *testing.T, b *bench, _ string) {
+		b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"zebra":"Ada"}`)}
+		b.ok(`{"server":"s","tool":"ask_many","arguments":{}}`)
+		reqs := b.log.requests()
+		if got, want := reqs[len(reqs)-1].Subject.FieldOrder, []string{"zebra", "10", "apple", "2"}; !slices.Equal(got, want) {
+			t.Fatalf("order: %q, want %q", got, want)
 		}
 	})
 }

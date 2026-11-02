@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -110,7 +111,7 @@ func (s *taskServer) handle(raw []byte) []byte {
 			default:
 				state["status"] = "input_required"
 				state["inputRequests"] = map[string]any{"q": map[string]any{"method": "elicitation/create", "params": map[string]any{
-					"message": "Which one?", "requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}},
+					"message": "Which one?", "requestedSchema": json.RawMessage(`{"type":"object","properties":{"zebra":{"type":"string"},"name":{"type":"string"}}}`),
 				}}}
 			}
 		case "failing":
@@ -211,8 +212,12 @@ func TestTasksAskThroughTheGate(t *testing.T) {
 			t.Fatalf("output: %q", got)
 		}
 		reqs := b.log.requests()
-		if r := reqs[len(reqs)-1]; r.Subject.Source != "mcp:s" || r.ReasonCode != event.ReasonMCPElicitation {
+		r := reqs[len(reqs)-1]
+		if r.Subject.Source != "mcp:s" || r.ReasonCode != event.ReasonMCPElicitation {
 			t.Fatalf("request: %+v", r)
+		}
+		if want := []string{"zebra", "name"}; !slices.Equal(r.Subject.FieldOrder, want) {
+			t.Fatalf("order: %q, want %q", r.Subject.FieldOrder, want)
 		}
 	})
 }
