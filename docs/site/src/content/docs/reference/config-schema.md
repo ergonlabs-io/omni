@@ -120,7 +120,8 @@ Global only. A backend is a destination a routing rule can target.
 | `base_url` | string | required | `https`, or `http` on loopback only. |
 | `auth_scheme` | string | `x-api-key` | How a native session sends the key to an Anthropic-style backend: `x-api-key` or `bearer`. |
 | `api_key_env` | string | — | Name of the variable holding the credential. |
-| `api_style` | `anthropic` \| `openai` | `anthropic` | Must match the agent's. |
+| `api_style` | `anthropic` \| `openai` | `anthropic` | The backend's default. Must match the agent's. A model can override it: see below. |
+| `models.<glob>.api_style` | `anthropic` \| `openai` | the backend's | The API style one model speaks on this backend. |
 | `model` | string | — | What to ask this backend for, absent a rule's own. |
 | `headers` | table | — | Extra headers on every request to this backend. |
 
@@ -134,6 +135,27 @@ model       = "minimax/minimax-m3:free"
 [backends.openrouter.headers]
 X-Title = "omni"
 ```
+
+One gateway often serves Claude and GPT models from one URL. Set `api_style` for the
+backend, and override it for the models that differ. The table sits under the backend,
+not in `[models.<glob>]`, because the same model can speak another format on another
+backend. The most specific glob that matches wins, and `omni config show` gives the
+style each override sets and where.
+
+```toml
+[backends.work]
+base_url  = "https://gateway.example.com"
+api_style = "anthropic"
+
+[backends.work.models."gpt-*"]
+api_style = "openai"
+```
+
+Like every backend key, this is `omni.conf`'s alone: a repo's `.omni.conf` can't set it.
+A native session chooses its adapter from its model each time it starts. Its history is
+kept in its API's own format and omni doesn't translate it, so a session can't move to a
+model of the other style: it stops with a message that says to start a new session. For a
+wrapped agent, a model whose style isn't the agent's is refused like any mismatch.
 
 `api_key_env` names a variable; it is never the key itself, and a
 credential-shaped value anywhere in config is refused at load. The variable

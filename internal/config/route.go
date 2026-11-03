@@ -1,7 +1,10 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/glob"
 )
@@ -153,18 +156,20 @@ func (e *Effective) Resolve(agentStyle string) ([]ResolvedRule, []Issue) {
 			// format needs a converting gateway in front of it, and omni
 			// must never forward a body to a URL shaped for another API and
 			// hope. See internal-docs/04-interception.md §Cross-provider.
-			if agentStyle != "" && b.APIStyle != agentStyle {
-				issues = append(issues, Issue{
-					Path: path,
-					Message: fmt.Sprintf(
-						"backend %q speaks %q but agent %q speaks %q — omni routes, it does not "+
-							"translate; point base_url at a translating gateway that accepts %s",
-						r.Backend, b.APIStyle, e.Agent, agentStyle, agentStyle,
-					),
-					Source: b.Source,
-					Level:  LevelError,
-				})
-				continue
+			if agentStyle != "" {
+				if style, source, ok := wrongStyle(b, cmp.Or(r.Model, b.Model), agentStyle); ok {
+					issues = append(issues, Issue{
+						Path: path,
+						Message: fmt.Sprintf(
+							"backend %q speaks %q but agent %q speaks %q — omni routes, it does not "+
+								"translate; point base_url at a translating gateway that accepts %s",
+							r.Backend, style, e.Agent, agentStyle, agentStyle,
+						),
+						Source: source,
+						Level:  LevelError,
+					})
+					continue
+				}
 			}
 			// The daemon runs a helper for its own sessions. A launched agent's
 			// proxy is another process, so this would be a second place to run it.
@@ -188,6 +193,26 @@ func (e *Effective) Resolve(agentStyle string) ([]ResolvedRule, []Issue) {
 
 	issues = append(issues, shadowedRules(e.Routes.V)...)
 	return out, issues
+}
+
+// wrongStyle finds what a backend would speak that isn't the agent's style. With a
+// model fixed by the rule or the backend, that is the style the model resolves to.
+// Otherwise the agent's own model goes through, and it could be any, so the default
+// and every per-model override must be the agent's.
+func wrongStyle(b Backend, model, agentStyle string) (style, source string, wrong bool) {
+	if model != "" {
+		style, source = b.StyleFor(model)
+		return style, source, style != agentStyle
+	}
+	if b.APIStyle != agentStyle {
+		return b.APIStyle, b.Source, true
+	}
+	for _, pattern := range slices.Sorted(maps.Keys(b.Models)) {
+		if s := b.Models[pattern].APIStyle; s.V != agentStyle {
+			return s.V, s.Source, true
+		}
+	}
+	return "", "", false
 }
 
 // shadowedRules warns about a rule that can never fire because an earlier

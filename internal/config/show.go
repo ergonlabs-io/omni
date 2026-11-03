@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -43,6 +44,10 @@ func (e *Effective) Rows() []Row {
 	for _, name := range sortedBackendNames(e.Backends.V) {
 		b := e.Backends.V[name]
 		add("backends."+name, fmt.Sprintf("%s (%s, $%s)", b.BaseURL, b.APIStyle, b.APIKeyEnv), b.Source)
+		for _, pattern := range slices.Sorted(maps.Keys(b.Models)) {
+			style := b.Models[pattern].APIStyle
+			add("backends."+name+".models."+pattern+".api_style", fmt.Sprintf("%q", style.V), style.Source)
+		}
 		if b.MaxAttempts.Source != "" {
 			add("backends."+name+".max_attempts", fmt.Sprintf("%d", b.MaxAttempts.V), b.MaxAttempts.Source)
 		}
@@ -61,6 +66,13 @@ func (e *Effective) Rows() []Row {
 	}
 	if e.NativeBackend.V != "" {
 		add("native.backend", fmt.Sprintf("%q", e.NativeBackend.V), e.NativeBackend.Source)
+	}
+	if b, ok := e.Backends.V[e.NativeBackend.V]; ok && len(b.Models) > 0 {
+		// What the session of the default model will speak, which a table above can change.
+		if model := cmp.Or(e.NativeModel.V, b.Model); model != "" {
+			style, source := b.StyleFor(model)
+			add("native.api_style", fmt.Sprintf("%q", style), source)
+		}
 	}
 	if e.NativeRealCredentials.V {
 		add("native.allow_real_credentials", "true", e.NativeRealCredentials.Source)

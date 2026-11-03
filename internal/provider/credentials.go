@@ -37,7 +37,7 @@ func ForModel(eff *config.Effective, model string, helpers *keyhelper.Set) (Prov
 		if !ok {
 			return nil, fmt.Errorf("native.backend names %q, and there is no [backends.%s] in omni.conf", name, name)
 		}
-		return NewBackend(eff, b, helpers)
+		return NewBackendFor(eff, b, model, helpers)
 	}
 	family, ok := FamilyOf(model)
 	if !ok {
@@ -69,10 +69,22 @@ func New(eff *config.Effective, family string) (Provider, error) {
 	return nil, fmt.Errorf("provider: unknown family %q", family)
 }
 
-// NewBackend builds the adapter for a declared backend. The backend's api_key_env
-// may be empty, which is only legal for a loopback endpoint. Building one runs nothing,
-// so asking whether a backend could work costs nothing either.
+// NewBackend builds the adapter for a declared backend, in the API style it has by
+// default. A model may speak another: see NewBackendFor.
 func NewBackend(eff *config.Effective, b config.Backend, helpers *keyhelper.Set) (Provider, error) {
+	return NewBackendFor(eff, b, "", helpers)
+}
+
+// NewBackendFor builds the adapter for a model on a declared backend. The style comes
+// from config alone: the backend's api_style, unless a [backends.<name>.models.<glob>]
+// table gives the model its own. The backend's api_key_env may be empty, which is only
+// legal for a loopback endpoint. Building one runs nothing, so asking whether a backend
+// could work costs nothing either.
+func NewBackendFor(eff *config.Effective, b config.Backend, model string, helpers *keyhelper.Set) (Provider, error) {
+	style := b.APIStyle
+	if model != "" {
+		style, _ = b.StyleFor(model)
+	}
 	o := Options{BaseURL: b.BaseURL, Headers: b.Headers, IdleTimeout: b.StreamIdleTimeout.V, AuthScheme: b.AuthScheme}
 	if len(b.APIKeyHelper.V) > 0 {
 		if helpers == nil {
@@ -87,13 +99,13 @@ func NewBackend(eff *config.Effective, b config.Backend, helpers *keyhelper.Set)
 		}
 		o.APIKey = key
 	}
-	switch b.APIStyle {
+	switch style {
 	case FamilyAnthropic:
 		return NewAnthropic(o)
 	case FamilyOpenAI:
 		return NewOpenAI(o)
 	}
-	return nil, fmt.Errorf("provider: backend %q has unknown api_style %q", b.Name, b.APIStyle)
+	return nil, fmt.Errorf("provider: backend %q has unknown api_style %q", b.Name, style)
 }
 
 func missingCredential(eff *config.Effective, who, env string) error {

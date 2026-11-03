@@ -59,6 +59,12 @@ var knownModelPaths = map[string]bool{
 	"reasoning_effort":  true,
 }
 
+// knownBackendModelPaths are the recognized keys of a [backends.<name>.models.<glob>]
+// table.
+var knownBackendModelPaths = map[string]bool{
+	"api_style": true,
+}
+
 // knownMCPPaths are the recognized keys of a [mcp.<id>] table.
 var knownMCPPaths = map[string]bool{
 	"enabled":        true,

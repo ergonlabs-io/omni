@@ -23,7 +23,7 @@ import (
 // nonScalarKeys are carried by the raw structs but are not scalar settings:
 // their merge, validation, and display rules are per-key. See applyRoutes,
 // applyEnv, and backend.go.
-var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true, "headers": true, "env.set": true}
+var nonScalarKeys = map[string]bool{"route": true, "env": true, "provider_max_inflight": true, "headers": true, "models": true, "env.set": true}
 
 // probes gives each scalar key a value that is valid and different from its
 // built-in default, so "it round-tripped" cannot be confused with "it was

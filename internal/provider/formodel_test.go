@@ -33,3 +33,18 @@ func TestForModelPrefersTheBackendConfigNames(t *testing.T) {
 		t.Fatalf("%v %v", p, err)
 	}
 }
+
+// One backend serves a model of each API style, and the adapter follows the model.
+func TestForModelFollowsTheModelsOwnStyleOnABackend(t *testing.T) {
+	eff := effective(t, "")
+	eff.NativeBackend.V = "work"
+	eff.Backends.V = map[string]config.Backend{"work": {
+		Name: "work", BaseURL: "http://127.0.0.1:1", APIStyle: FamilyAnthropic,
+		Models: map[string]config.ModelStyle{"gpt-*": {APIStyle: config.Value[string]{V: FamilyOpenAI, Source: "t"}}},
+	}}
+	for model, want := range map[string]string{"claude-x": FamilyAnthropic, "gpt-5": FamilyOpenAI, "unknown": FamilyAnthropic} {
+		if p, err := ForModel(eff, model, nil); err != nil || p.Family() != want {
+			t.Errorf("%s: %v %v", model, p, err)
+		}
+	}
+}

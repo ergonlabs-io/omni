@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 const (
@@ -446,5 +448,41 @@ func TestAKeyStaysInTheCredentialsFile(t *testing.T) {
 	}
 	if fi, _ := os.Stat(config.CredentialsPath(s.Home)); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode())
+	}
+}
+
+// One loopback gateway serves a Claude model and a GPT model. Each model's session and
+// each model's test call speak that model's own API style, and the hold reads the backend
+// as it did.
+func TestOneBackendServesTwoAPIStyles(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/v1/models" {
+			io.WriteString(w, `{"data":[{"id":"claude-x"},{"id":"gpt-5"}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+	}))
+	t.Cleanup(srv.Close)
+	conf := "[native]\nbackend = \"work\"\n[backends.work]\nbase_url = \"" + srv.URL + "\"\napi_style = \"anthropic\"\n" +
+		"[backends.work.models.\"gpt-*\"]\napi_style = \"openai\"\n"
+	s := settingsIn(t, conf)
+
+	for model, want := range map[string]string{"claude-x": "anthropic", "gpt-5": "openai"} {
+		p, _, err := s.Readiness.Models.Provider(event.SessionMeta{Model: model})
+		if err != nil || p.Family() != want {
+			t.Errorf("%s: %v %v", model, p, err)
+		}
+	}
+
+	for model, want := range map[string]string{"claude-x": "/v1/messages", "gpt-5": "/v1/responses"} {
+		paths = nil
+		if _, err := s.TestGateway(context.Background(), api.GatewayTestParams{Name: "work", Model: model}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(paths, want) {
+			t.Errorf("%s: the test call went to %v, not %s", model, paths, want)
+		}
 	}
 }

@@ -1524,3 +1524,18 @@ func TestSpawnWithNowhereToGoTellsTheModel(t *testing.T) {
 		t.Fatalf("call = %+v", c)
 	}
 }
+
+// A session's history is in its API's own shape. A model of another API style, which
+// one backend can now serve, can't read it, and the session says so instead of sending it.
+func TestASessionRefusesAModelOfAnotherAPIStyle(t *testing.T) {
+	b := newBench(t, serve(openaiStream(text("one"))))
+	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
+	b.say("go")
+	b.complete(1)
+
+	b.family, b.model = provider.FamilyAnthropic, "claude-test"
+	err := b.session().Prepare(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "needs a new session") || !strings.Contains(err.Error(), "openai session") {
+		t.Fatalf("got %v", err)
+	}
+}

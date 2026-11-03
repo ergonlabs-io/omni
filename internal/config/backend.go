@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/glob"
 	"github.com/ergonlabs-io/omni/internal/suggest"
 )
 
@@ -78,6 +79,32 @@ type Backend struct {
 	// and what the gateway listed.
 	Gateway bool
 	Offered []string
+	// Models are the [backends.<name>.models.<glob>] tables: a model's own API style
+	// where it isn't the backend's. Read them through StyleFor.
+	Models map[string]ModelStyle
+}
+
+// ModelStyle is one [backends.<name>.models.<glob>] table.
+type ModelStyle struct {
+	APIStyle Value[string]
+}
+
+// StyleFor says which API style a model speaks on this backend, and where that was
+// set. The most specific glob that matches wins, as for [models.<glob>], and a model
+// none matches speaks the backend's default. It reads config only: what a model or a
+// response says never picks the adapter.
+func (b Backend) StyleFor(model string) (style, source string) {
+	for _, pattern := range slices.SortedFunc(maps.Keys(b.Models), moreSpecific) {
+		if glob.Match(pattern, model) {
+			return b.Models[pattern].APIStyle.V, b.Models[pattern].APIStyle.Source
+		}
+	}
+	return b.APIStyle, b.Source
+}
+
+// rawBackendModel mirrors a [backends.<name>.models.<glob>] table.
+type rawBackendModel struct {
+	APIStyle *string `toml:"api_style"`
 }
 
 // rawBackend mirrors a [backends.<name>] table.
@@ -93,6 +120,8 @@ type rawBackend struct {
 	StreamIdleTimeout *string  `toml:"stream_idle_timeout"`
 	APIKeyHelper      []string `toml:"api_key_helper"`
 	AuthScheme        *string  `toml:"auth_scheme"`
+
+	Models map[string]rawBackendModel `toml:"models"`
 }
 
 // knownBackendPaths are the recognized dotted keys inside a
@@ -243,6 +272,9 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 			continue
 		}
 
+		if !applyBackendModels(&b, rb.Models, path, loc, issues) {
+			continue
+		}
 		if !applyHelper(&b, rb.APIKeyHelper, path+".api_key_helper", loc, issues) {
 			continue
 		}
@@ -251,6 +283,38 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 		merged[name] = b
 	}
 	e.Backends = Value[map[string]Backend]{merged, loc("backends")}
+}
+
+// applyBackendModels reads a backend's per-model API styles. A bad one drops the
+// backend: with it ignored, a model would be sent to an API that doesn't speak its
+// format, and the person would meet that as a gateway's error.
+func applyBackendModels(b *Backend, raw map[string]rawBackendModel, path string, loc locator, issues *[]Issue) bool {
+	ok := true
+	for _, pattern := range slices.Sorted(maps.Keys(raw)) {
+		base := path + ".models." + pattern
+		bad := func(key, message string) {
+			*issues = append(*issues, Issue{Path: base + key, Message: message, Source: loc(base + key), Level: LevelError})
+			ok = false
+		}
+		if !ValidModelGlob(pattern) {
+			bad("", fmt.Sprintf("%q can't be a model's name or pattern", pattern))
+			continue
+		}
+		style := raw[pattern].APIStyle
+		if style == nil {
+			bad("", fmt.Sprintf("backend %q sets nothing for %q: the table needs api_style", b.Name, pattern))
+			continue
+		}
+		if !validAPIStyle(*style) {
+			bad(".api_style", fmt.Sprintf("invalid api_style %q (want \"anthropic\" or \"openai\")", *style))
+			continue
+		}
+		if b.Models == nil {
+			b.Models = map[string]ModelStyle{}
+		}
+		b.Models[pattern] = ModelStyle{APIStyle: Value[string]{*style, loc(base + ".api_style")}}
+	}
+	return ok
 }
 
 // applyHelper validates a backend's api_key_helper. A backend with a helper that
@@ -324,6 +388,12 @@ func applyBackendOverrides(e *Effective, patches map[string]rawBackend, loc loca
 	e.Backends.V = merged
 	return nil
 }
+
+// modelGlobRe is what a per-model table may be named: a model's name, with * and ?.
+var modelGlobRe = regexp.MustCompile(`^[A-Za-z0-9*?][A-Za-z0-9._:/@+*?-]{0,127}$`)
+
+// ValidModelGlob reports whether s can name a model or a pattern of them.
+func ValidModelGlob(s string) bool { return modelGlobRe.MatchString(s) && !looksLikeCredential(s) }
 
 func validAPIStyle(s string) bool { return s == "anthropic" || s == "openai" }
 

@@ -183,6 +183,15 @@ redact = true
 # api_style   = "anthropic"
 # model       = "minimax/minimax-m3:free"     # what to ask this backend for
 #
+# One gateway can serve both styles. api_style is the backend's default, and a
+# model overrides it in a table under the backend. The most specific glob wins.
+# Global only: a repo can't set it. A native session keeps its API style for life,
+# so a model of the other style starts a new session. Wrapped agents are checked
+# against it too: omni still doesn't translate.
+#
+# [backends.work.models."gpt-*"]
+# api_style = "openai"
+#
 # [backends.openrouter.headers]
 # HTTP-Referer = "https://github.com/ergonlabs-io/omni"
 # X-Title      = "omni"

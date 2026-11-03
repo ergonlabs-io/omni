@@ -266,20 +266,21 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 		got.ReasonCode, got.Problem = api.GatewayHeld, hold.Error()
 		return got, nil
 	}
-	prov, err := provider.NewBackend(eff, b, s.Readiness.Models.Helpers)
-	if err != nil {
-		got.ReasonCode, got.Problem = api.GatewayUnusable, err.Error()
-		if needsCredential(eff, b.Name) {
-			got.ReasonCode, got.Problem = api.GatewayMissing, fmt.Sprintf("%s has no key saved. Enter one and try again.", b.Name)
-		}
-		return got, nil
-	}
 	model := p.Model
 	if model == "" {
 		model = b.Model
 	}
 	if model == "" && len(b.Offered) > 0 {
 		model = b.Offered[0]
+	}
+	// The test speaks the style the model would: a gateway can serve two.
+	prov, err := provider.NewBackendFor(eff, b, model, s.Readiness.Models.Helpers)
+	if err != nil {
+		got.ReasonCode, got.Problem = api.GatewayUnusable, err.Error()
+		if needsCredential(eff, b.Name) {
+			got.ReasonCode, got.Problem = api.GatewayMissing, fmt.Sprintf("%s has no key saved. Enter one and try again.", b.Name)
+		}
+		return got, nil
 	}
 	if hold != nil && s.Logf != nil {
 		s.Logf("gateway %s: test call with a real credential, under native.allow_real_credentials", b.Name)
@@ -293,7 +294,7 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 	}
 	got.OK = found.Outcome == provider.ProbeOK
 	if !got.OK {
-		got.ReasonCode, got.Problem = string(found.Outcome), probeWords(b, found)
+		got.ReasonCode, got.Problem = string(found.Outcome), probeWords(b, prov.Family(), found)
 	}
 	if found.Listed && b.Gateway {
 		s.noteListed(b.Name, b.BaseURL, got.Models)
@@ -326,8 +327,8 @@ const maxListedModels = 500
 
 // probeWords says what a test found, and what to do. It's made from what omni knows
 // and never holds anything a server sent, so nothing here can show a client a key.
-func probeWords(b config.Backend, r provider.ProbeResult) string {
-	host, style := hostOf(b.BaseURL), styleName(b.APIStyle)
+func probeWords(b config.Backend, family string, r provider.ProbeResult) string {
+	host, style := hostOf(b.BaseURL), styleName(family)
 	switch r.Outcome {
 	case provider.ProbeUnreachable:
 		return fmt.Sprintf("omni couldn't reach %s. Check the URL, and that this machine is on the right network or VPN.", host)
@@ -344,7 +345,7 @@ func probeWords(b config.Backend, r provider.ProbeResult) string {
 	case provider.ProbeWrongStyle:
 		return fmt.Sprintf("%s answered, but not as the %s. Try the other API style.", host, style)
 	case provider.ProbeBadKey:
-		if b.APIStyle == provider.FamilyAnthropic {
+		if family == provider.FamilyAnthropic {
 			return fmt.Sprintf("%s refused the key. Check it, and check how the gateway wants it sent: as x-api-key, or as Authorization: Bearer.", host)
 		}
 		return fmt.Sprintf("%s refused the key. Check it, and that it can use this gateway.", host)

@@ -32,7 +32,11 @@ func (s *Session) Prepare(ctx context.Context) error {
 	if prefix != nil {
 		// The log decides what a session is, not whoever is running it now.
 		if prefix.Family != s.family {
-			return fmt.Errorf("loop: session %s is a %s session, and the provider is %s", s.cfg.Meta.ID, prefix.Family, s.family)
+			// History is kept in its API's own shape and omni doesn't translate it, so a
+			// model that speaks another style starts its own session.
+			return fmt.Errorf("loop: session %s is a %s session, and the provider is %s: its history is in the %s API's format, "+
+				"which omni doesn't translate, so a model of another API style needs a new session",
+				s.cfg.Meta.ID, prefix.Family, s.family, prefix.Family)
 		}
 		if s.model == "" || s.model == prefix.Model {
 			s.model = prefix.Model

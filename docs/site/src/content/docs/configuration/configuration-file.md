@@ -110,6 +110,23 @@ first byte too, which is the one to raise for a local server that takes a while 
 load a model. A native session reads them each run. `omni -c backends.gateway.max_attempts=2
 serve` sets one for a daemon's life.
 
+A gateway that serves Claude and GPT models from one URL needs two API styles. `api_style`
+stays the backend's default, and a model overrides it in a table under the backend. The
+most specific glob wins, and only `omni.conf` can set it:
+
+```toml
+[backends.work]
+base_url  = "https://gateway.example.com"
+api_style = "anthropic"
+
+[backends.work.models."gpt-*"]
+api_style = "openai"
+```
+
+A native session picks its adapter from its model each time it starts. It keeps its
+history in that API's format and omni doesn't translate it, so a session can't change to
+a model of the other style. Start a new one. `omni config show` lists each override.
+
 `api_key_helper` is for a gateway with short-lived keys. See
 [API keys and credentials](../credentials/#a-command-that-prints-a-key).
 

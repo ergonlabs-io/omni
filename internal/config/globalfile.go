@@ -87,12 +87,29 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 				if !ok {
 					continue
 				}
+				// A glob can hold dots, so the per-model tables are read by their own
+				// keys and not as dotted paths.
+				perModel, _ := sub["models"].(map[string]interface{})
+				rest := maps.Clone(sub)
+				delete(rest, "models")
 				leaves := map[string]interface{}{}
-				flattenLeaves("", sub, leaves)
+				flattenLeaves("", rest, leaves)
 				for _, p := range sortedLeaves(leaves) {
 					if !knownPath(p, knownBackendPaths, knownBackendWildcards) {
 						full := "backends." + backendName + "." + p
 						issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownBackendPaths))
+					}
+				}
+				for _, pattern := range slices.Sorted(maps.Keys(perModel)) {
+					full := "backends." + backendName + ".models." + pattern
+					table, ok := perModel[pattern].(map[string]interface{})
+					if !ok {
+						continue
+					}
+					for _, key := range slices.Sorted(maps.Keys(table)) {
+						if !knownBackendModelPaths[key] {
+							issues = append(issues, unknownKeyIssue(full+"."+key, key, fl.src(full+"."+key), knownBackendModelPaths))
+						}
 					}
 				}
 			}
