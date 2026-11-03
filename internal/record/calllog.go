@@ -149,6 +149,9 @@ type loggedCall struct {
 	n       int
 	call    event.ModelCall
 	request []byte
+	// follow are items about what the response said, which go in after the call's
+	// own. A failed append of one is no reason to lose the next.
+	follow []event.Item
 }
 
 func newCallLog(log sessionlog.Log, lease sessionlog.Lease, sync func(event.BlobRef) error, syncResponses func([]event.BlobRef) []error) *callLog {
@@ -185,6 +188,12 @@ func (c *callLog) run(log sessionlog.Log, lease sessionlog.Lease) {
 				warnf("record: session log failed, later model calls will not be logged: %v", err)
 				failed = true
 				break
+			}
+			for _, extra := range lc.follow {
+				if _, err := log.Append(ctx, lease.Epoch(), extra); err != nil {
+					warnf("record: session log refused an item for call %d: %v", lc.n, err)
+					break
+				}
 			}
 		}
 		clear(batch) // it holds request bodies
@@ -285,10 +294,10 @@ func (c *callLog) close() {
 
 // logCall hands an item to the log. Like appendEvent it is fail-open, and a
 // no-op once the session is closed. body is nil if call.Model is already known.
-func (r *Recorder) logCall(n int, call event.ModelCall, body []byte) {
+func (r *Recorder) logCall(n int, call event.ModelCall, body []byte, follow ...event.Item) {
 	r.logMu.Lock()
 	defer r.logMu.Unlock()
 	if r.calls != nil {
-		r.calls.send(loggedCall{n, call, body})
+		r.calls.send(loggedCall{n: n, call: call, request: body, follow: follow})
 	}
 }

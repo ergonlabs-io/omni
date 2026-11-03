@@ -414,7 +414,11 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		defer r.wg.Done()
 		if parse != nil {
 			row := r.finishCall(call, res)
-			r.logFinished(e.n, item, row, res)
+			var todos []event.Item
+			if f != nil && !res.dropped && !res.unwritten && status >= 200 && status < 300 {
+				todos = todoItems(r.dir, bodyFile, e.n, e.provider)
+			}
+			r.logFinished(e.n, item, row, res, todos...)
 		}
 	}, r.now, e.n)
 }
@@ -436,13 +440,13 @@ func (r *Recorder) finishCall(call ledger.Call, res sinkResult) ledger.Row {
 // logFinished updates a model call's item now its response has ended. Bytes the
 // disk refused were still parsed, so the row can be right while the body on disk
 // is short. The item is about the body, so it is flagged either way.
-func (r *Recorder) logFinished(n int, item event.ModelCall, row ledger.Row, res sinkResult) {
+func (r *Recorder) logFinished(n int, item event.ModelCall, row ledger.Row, res sinkResult, follow ...event.Item) {
 	item.Model = row.Model
 	item.Flags = row.Flags
 	if res.unwritten && !res.dropped {
 		item.Flags = append(item.Flags[:len(item.Flags):len(item.Flags)], ledger.FlagDroppedFrames)
 	}
-	r.logCall(n, item, nil)
+	r.logCall(n, item, nil, follow...)
 }
 
 func (r *Recorder) addUsage(t ledger.Tokens) {

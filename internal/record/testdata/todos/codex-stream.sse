@@ -1,0 +1,9 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_fixture","object":"response","model":"fixture-gpt","status":"in_progress","output":[]}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":{"type":"function_call","id":"fc_fixture","call_id":"call_fixture1","name":"update_plan","arguments":"{\"explanation\":\"starting\",\"plan\":[{\"step\":\"Inspect the code\",\"status\":\"completed\"},{\"step\":\"Write the change\",\"status\":\"in_progress\"},{\"step\":\"Verify\",\"status\":\"pending\"}]}"}}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_fixture","object":"response","model":"fixture-gpt","status":"completed","output":[{"type":"function_call","id":"fc_fixture","call_id":"call_fixture1","name":"update_plan","arguments":"{\"explanation\":\"starting\",\"plan\":[{\"step\":\"Inspect the code\",\"status\":\"completed\"},{\"step\":\"Write the change\",\"status\":\"in_progress\"},{\"step\":\"Verify\",\"status\":\"pending\"}]}"}],"usage":{"input_tokens":500,"output_tokens":10,"total_tokens":510}}}
+
