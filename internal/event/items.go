@@ -25,6 +25,13 @@ type (
 	// Escalation is what allowing a request widens a sandbox to, for one command.
 	// It says what will be enforced, so only a tool that enforces it sets it.
 	Escalation string
+	// ActionClass is what a browser or computer-use step would bring about, by its
+	// consequence and not by what it is called on screen.
+	ActionClass string
+	// ActionTier is which browser a step would run in, and so whose sign-ins it has.
+	ActionTier string
+	// ActionFlow is where the data a step carries comes from.
+	ActionFlow string
 	// ThreadKind says what a model call was for.
 	ThreadKind string
 	// LinkMethod says what evidence a ThreadLink rests on.
@@ -86,6 +93,36 @@ const (
 	ReasonMCPElicitation    ApprovalReason = "mcp_elicitation" // it wants a person to answer it
 	ReasonSchedule          ApprovalReason = "schedule"        // a standing permission to run later
 	ReasonPolicy            ApprovalReason = "policy"          // a rule says to ask
+	ReasonAction            ApprovalReason = "action"          // a browser or computer-use step's consequence
+	ReasonPersonOnly        ApprovalReason = "person_only"     // the same, and only a person at a terminal can say yes
+
+	// What a step brings about, lowest first. Unknown is above all of them: a step
+	// nobody could classify is treated as the worst it could be.
+	ClassRead     ActionClass = "read"     // reading or scrolling a page
+	ClassNavigate ActionClass = "navigate" // going to a URL
+	ClassType     ActionClass = "type"     // putting text into a page, without sending it
+	ClassDownload ActionClass = "download"
+	ClassSubmit   ActionClass = "submit"   // submitting, sending or publishing
+	ClassSignIn   ActionClass = "signin"   // signing in, a password or a second factor
+	ClassSecurity ActionClass = "security" // a permission, a security setting or a new account
+	ClassDelete   ActionClass = "delete"   // deleting data
+	ClassPay      ActionClass = "pay"
+	ClassCaptcha  ActionClass = "captcha"
+	ClassTrade    ActionClass = "trade" // buying or selling stocks, securities or crypto
+	ClassUnknown  ActionClass = "unknown"
+
+	TierBrowse   ActionTier = "0" // logged out, an empty profile
+	TierAccounts ActionTier = "1" // the project's profile, with sites a person signed in to
+	TierAsMe     ActionTier = "2" // the person's own Chrome
+	TierUnknown  ActionTier = "unknown"
+
+	// Where a step's data comes from, lowest first, with unknown above them all.
+	FlowNone        ActionFlow = "none"         // it carries none
+	FlowRequest     ActionFlow = "request"      // the person's own request
+	FlowPage        ActionFlow = "page"         // pages of the origin it goes to
+	FlowCrossOrigin ActionFlow = "cross-origin" // another origin
+	FlowCredential  ActionFlow = "credential"   // a stored password, card or code
+	FlowUnknown     ActionFlow = "unknown"
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
 	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died
@@ -262,11 +299,26 @@ type Subject struct {
 	Escalation Escalation `json:"escalation,omitempty"`
 	// Source is who's asking, when that isn't the session: mcp:<server>. It is a
 	// daemon fact as well, so a client can say so in its own voice.
-	Source         string          `json:"source,omitempty"`
+	Source string `json:"source,omitempty"`
+	// Action is what a browser or computer-use step would do, in the daemon's terms.
+	// Every field is a daemon fact, and a request that has one takes its title from
+	// it alone: see policy.Prompt.
+	Action         *Action         `json:"action,omitempty"`
 	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
 	// FieldOrder is the order the asker listed ResponseSchema's properties in. An
 	// object doesn't keep one once it has been decoded, in omni or in a client.
 	FieldOrder []string `json:"fieldOrder,omitempty"`
+}
+
+// Action is one browser or computer-use step, as policy rules on it and as a person
+// is asked about it. Nothing here is a page's or a model's words: the daemon works
+// each field out for itself, and one it can't is unknown.
+type Action struct {
+	// Origin is where the step acts, as scheme://host[:port].
+	Origin string      `json:"origin"`
+	Tier   ActionTier  `json:"tier"`
+	Class  ActionClass `json:"class"`
+	Flow   ActionFlow  `json:"flow"`
 }
 
 // ApprovalDecision answers an ApprovalRequest.

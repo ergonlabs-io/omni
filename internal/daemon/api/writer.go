@@ -155,6 +155,11 @@ func (g guard) check(f *fold, item event.Item) error {
 		if g == guardCleanDecision && f.tainted && !plainNo(d) {
 			return fail(rpcServerError, CodeNotPermitted, "%s", approvalRefusedReason)
 		}
+		// A person-only question is the same in a clean session: a rule chose it for
+		// what it would do, so nothing a session could run may say yes to it.
+		if g == guardCleanDecision && f.pending[i].ReasonCode == event.ReasonPersonOnly && !plainNo(d) {
+			return fail(rpcServerError, CodeNotPermitted, "%s", personOnlyReason)
+		}
 		return nil
 	}
 	// A daemon newer than this writer. Letting it through would drop the check.

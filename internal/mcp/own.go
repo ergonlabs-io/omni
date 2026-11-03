@@ -58,14 +58,14 @@ func (m *Servers) approveOwn(ctx context.Context, call tools.Call, s *server, de
 	if err != nil {
 		return err
 	}
-	if verdict.Decision != policy.Allow && verdict.Decision != policy.Ask {
+	if verdict.Decision != policy.Allow && !verdict.Decision.Asks() {
 		return refused("local policy does not allow the call to %s (%s)", def.Name, verdict.Source)
 	}
 	proposal, err := s.own.Vet(ctx, def.Name, in.Arguments)
 	if err != nil {
 		return refused("%s", err.Error())
 	}
-	if proposal == nil && verdict.Decision == policy.Ask && verdict.Rule != "" {
+	if proposal == nil && verdict.Decision.Asks() && verdict.Rule != "" {
 		proposal = &Proposal{Title: fmt.Sprintf("Local policy asks before this session uses %s (%s).", def.Name, verdict.Source), Command: string(in.Arguments)}
 	}
 	by := ""
@@ -78,6 +78,9 @@ func (m *Servers) approveOwn(ctx context.Context, call tools.Call, s *server, de
 			ReasonCode:    event.ReasonSchedule,
 			Justification: in.Justification,
 			Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+		}
+		if verdict.Decision == policy.Person {
+			req.ReasonCode = event.ReasonPersonOnly
 		}
 		decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 		if err != nil {

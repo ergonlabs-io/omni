@@ -238,7 +238,7 @@ func TestStrictest(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// An outcome from a later version is stricter than anything this one knows.
-	if got := Strictest(Verdict{Decision: Deny}, Verdict{Decision: "person"}); got.Decision != "person" {
+	if got := Strictest(Verdict{Decision: Deny}, Verdict{Decision: "auto"}); got.Decision != "auto" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -250,7 +250,6 @@ func TestParseRefuses(t *testing.T) {
 		{"bash * allow", "want tool or peer"},
 		{"session bash * allow", "starts with tool or peer"},
 		{"tool bash * perhaps", "is not an outcome"},
-		{"tool bash * person", "is not an outcome"},
 		{"tool bash * auto", "is not an outcome"},
 		{"tool * * allow", "exact name"},
 		{"tool mcp:docs/* * allow", "exact name"},

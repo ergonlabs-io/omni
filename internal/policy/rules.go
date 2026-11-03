@@ -121,20 +121,15 @@ func parseRule(text string) (Rule, error) {
 		end--
 	}
 	if end < 4 {
-		return Rule{}, fmt.Errorf("%q: want tool or peer, a name, what it applies to, and allow, ask or deny", text)
+		return Rule{}, fmt.Errorf("%q: want tool or peer, a name, what it applies to, and allow, ask, person or deny", text)
 	}
 	r := Rule{kind: fields[0], name: fields[1], text: text}
 	if r.kind != kindTool && r.kind != kindPeer {
 		return Rule{}, fmt.Errorf("%q: a rule starts with tool or peer", text)
 	}
 	r.outcome = Decision(fields[end-1])
-	if r.outcome != Allow && r.outcome != Ask && r.outcome != Deny {
-		return Rule{}, fmt.Errorf("%q: %q is not an outcome: want allow, ask or deny", text, fields[end-1])
-	}
-	// An allow is a promise about exactly one tool. A pattern would also cover tools
-	// nobody has met yet, such as whatever a server adds tomorrow.
-	if r.kind == kindTool && r.outcome == Allow && strings.ContainsAny(r.name, "*?") {
-		return Rule{}, fmt.Errorf("%q: allow needs a tool's exact name, not a pattern", text)
+	if !slices.Contains(strictness, r.outcome) {
+		return Rule{}, fmt.Errorf("%q: %q is not an outcome: want allow, ask, person or deny", text, fields[end-1])
 	}
 	for _, word := range fields[2 : end-1] {
 		if word == wildcard {
@@ -150,11 +145,23 @@ func parseRule(text string) (Rule, error) {
 		}
 		if r.kind == kindTool {
 			known, ok := toolFacts[c.key]
-			if !ok || (c.pattern != "" && !slices.Contains(known, c.pattern)) {
+			open := slices.Contains(openFacts, c.key)
+			if !ok || (c.pattern != "" && !open && !slices.Contains(known, c.pattern)) {
 				return Rule{}, fmt.Errorf("%q: a tool rule can't test %q", text, word)
+			}
+			if c.key == factOrigin {
+				if err := checkOrigin(c.pattern); err != nil {
+					return Rule{}, fmt.Errorf("%q: %w", text, err)
+				}
 			}
 		}
 		r.conditions = append(r.conditions, c)
+	}
+	// An allow is a promise about exactly one tool. A pattern would also cover tools
+	// nobody has met yet, such as whatever a server adds tomorrow. A class is the
+	// exception: only the daemon gives a call one, so a tool it hasn't met has none.
+	if r.kind == kindTool && r.outcome == Allow && strings.ContainsAny(r.name, "*?") && !r.classed() {
+		return Rule{}, fmt.Errorf("%q: allow needs a tool's exact name, not a pattern, or one action class", text)
 	}
 	if err := r.checkConditions(); err != nil {
 		return Rule{}, fmt.Errorf("%q: %w", text, err)
@@ -198,6 +205,11 @@ func (r *Rule) checkConditions() error {
 		}
 	}
 	return nil
+}
+
+// classed reports whether the rule is about one action class.
+func (r *Rule) classed() bool {
+	return slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == factClass && c.pattern != "" })
 }
 
 // toolPrefixMCP starts the name of something asked of an MCP server.

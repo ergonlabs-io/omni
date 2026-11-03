@@ -334,7 +334,7 @@ func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event
 	switch {
 	case verdict.Decision == policy.Allow && len(verdict.Budgets) == 0:
 		return nil
-	case verdict.Decision == policy.Allow, verdict.Decision == policy.Ask:
+	case verdict.Decision == policy.Allow, verdict.Decision.Asks():
 		// An allow with a budget nothing counts would be an allow without one.
 	default:
 		return fmt.Errorf("local policy does not allow %s (%s)", what, verdict.Source)
@@ -343,6 +343,9 @@ func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event
 		return fmt.Errorf("local policy asks about %s, and this session has nobody to ask, so it did not happen", what)
 	}
 	req.ReasonCode = event.ReasonPolicy
+	if verdict.Decision == policy.Person {
+		req.ReasonCode = event.ReasonPersonOnly
+	}
 	req.Options = []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
 	decision, err := tools.Ask(ctx, id, req, env)
 	if err != nil {

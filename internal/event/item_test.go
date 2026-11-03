@@ -46,6 +46,7 @@ func allBodies() []Body {
 			Subject: Subject{
 				Type: "tool", Tool: "bash", Command: "go test ./...", Escalation: EscalateNetwork,
 				ResponseSchema: json.RawMessage(`{"type":"object"}`), FieldOrder: []string{"name"}, Source: "mcp:docs",
+				Action: &Action{Origin: "https://shop.example", Tier: TierBrowse, Class: ClassRead, Flow: FlowNone},
 			},
 			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,

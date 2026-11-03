@@ -398,6 +398,40 @@ func TestARulesAskIsntAnsweredByAlways(t *testing.T) {
 	b.refused(`{"server":"a","tool":"echo","arguments":{}}`, "not approved")
 }
 
+// A rule that wants a person gets one each time: no standing yes answers for it,
+// one given before or one offered now, and the question says it's a person's.
+func TestAPersonRuleIsntAnsweredByAlways(t *testing.T) {
+	b := newBench(t, fake(t, "a"))
+	person := false
+	engine := policy.New(policy.Layers{})
+	strict := policy.New(policy.Layers{User: mustRules(t, "tool mcp:a/echo * person\n")})
+	b.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+		if person {
+			return strict.Check(ctx, q)
+		}
+		return engine.Check(ctx, q)
+	}
+	b.ok(`{"server":"a"}`)
+	b.env.Gate = gate{answer: event.AllowAlways}
+	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
+	person = true
+	b.env.Gate = gate{answer: event.AllowOnce}
+	asked := len(b.log.requests())
+	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
+	got := b.log.requests()
+	if len(got) != asked+1 {
+		t.Fatal("an earlier always answered for a person")
+	}
+	r := got[len(got)-1]
+	if r.ReasonCode != event.ReasonPersonOnly || slices.Contains(r.Options, event.AllowAlways) {
+		t.Fatalf("%+v", r)
+	}
+	b.ok(`{"server":"a","tool":"echo","arguments":{}}`)
+	if len(b.log.requests()) != asked+2 {
+		t.Fatal("a yes to a person-only question lasted")
+	}
+}
+
 // taintsIn is what a run has said about where outside content came from.
 func taintsIn(b *bench) []event.Taint {
 	b.log.mu.Lock()

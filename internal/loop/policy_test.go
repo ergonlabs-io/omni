@@ -97,6 +97,32 @@ func TestAToolWaitsForAnAnswerWhenARuleSaysAsk(t *testing.T) {
 	}
 }
 
+// A rule can want a person rather than anyone: the call waits as for an ask, and the
+// question says whose it is, which is what keeps a session from answering it.
+func TestAPersonRuleWaitsForAPerson(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	b.gate = true
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * person")
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	if b.ran() {
+		t.Fatal("it ran before anyone answered")
+	}
+	if req.ReasonCode != event.ReasonPersonOnly || !slices.Equal(req.Options, []event.ApprovalOption{event.AllowOnce, event.RejectOnce}) {
+		t.Fatalf("%+v", req)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !b.ran() {
+		t.Fatal("a person's yes didn't run it")
+	}
+}
+
 func TestARuleOnlyAsksWhereSomeoneCanAnswer(t *testing.T) {
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	entries := b.runUnder("tool bash * ask")

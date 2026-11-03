@@ -599,3 +599,54 @@ func walkFiles(root string, fn func(path string, data []byte)) error {
 		return err
 	})
 }
+
+// A person-only question needs a terminal's token even in a clean session, and a
+// plain no still goes through without one.
+func TestAPersonOnlyApprovalNeedsATokenInACleanSession(t *testing.T) {
+	h, _ := terminalHarness(t)
+	c := h.client("anyone")
+	s := h.session(c, "s")
+	l, err := h.srv.hub.use(t.Context(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.srv.hub.done(l)
+	r := approval("apr_1")
+	r.ReasonCode = event.ReasonPersonOnly
+	id, err := randomItemID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.w.once(t.Context(), event.Item{ID: id, Body: r}, guardNone); err != nil {
+		t.Fatal(err)
+	}
+	if e := refused(t, c, "approval.decide", decideParams(s.ID, "no-token", ""), CodeNotPermitted); e.Message != personOnlyReason {
+		t.Fatalf("refused with %q", e.Message)
+	}
+	stillWaiting(t, c, s.ID)
+	rpc[SeqResult](t, c, "approval.decide", decideParams(s.ID, "yes", tokenOf(t, c)))
+}
+
+// Without a token, a person-only question can still be turned down.
+func TestAPersonOnlyApprovalTakesAPlainNo(t *testing.T) {
+	h, _ := terminalHarness(t)
+	c := h.client("anyone")
+	s := h.session(c, "s")
+	l, err := h.srv.hub.use(t.Context(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.srv.hub.done(l)
+	r := approval("apr_1")
+	r.ReasonCode = event.ReasonPersonOnly
+	id, err := randomItemID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.w.once(t.Context(), event.Item{ID: id, Body: r}, guardNone); err != nil {
+		t.Fatal(err)
+	}
+	p := decideParams(s.ID, "no", "")
+	p.Decision = event.RejectOnce
+	rpc[SeqResult](t, c, "approval.decide", p)
+}

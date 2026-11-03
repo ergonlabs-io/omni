@@ -525,7 +525,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 	if err != nil {
 		return Result{}, false, err
 	}
-	if verdict.Decision != policy.Ask {
+	if !verdict.Decision.Asks() {
 		res, err := failure("local policy does not allow %s access (%s), so the command did not run", in.Escalate, verdict.Source)
 		return res, false, err
 	}
@@ -543,6 +543,9 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		// fixed here, and in.Escalate is the value run hands the sandbox.
 		Justification: in.Justification,
 		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}
+	if verdict.Decision == policy.Person {
+		req.ReasonCode = event.ReasonPersonOnly
 	}
 	decision, err := Ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 	if err != nil {

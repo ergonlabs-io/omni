@@ -742,7 +742,9 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate))
 		}
 	}
-	// Nothing a rule says can start one, but it can refuse what one is asking for.
+	// Nothing a rule says can start one, but it can refuse what one is asking for, or
+	// want a person for it.
+	reason := event.ReasonMCPServer
 	if subject.Escalation != tools.EscalateNone {
 		named := subject
 		named.Tool = "mcp:" + s.Name + keyStart
@@ -754,8 +756,11 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		if err != nil {
 			return err
 		}
-		if verdict = policy.Strictest(verdict, other); verdict.Decision != policy.Ask {
+		if verdict = policy.Strictest(verdict, other); !verdict.Decision.Asks() {
 			return refused("local policy does not allow %s access (%s), so %s is not running", subject.Escalation, verdict.Source, s.Name)
+		}
+		if verdict.Decision == policy.Person {
+			reason = event.ReasonPersonOnly
 		}
 	}
 	req := event.ApprovalRequest{
@@ -763,7 +768,7 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		ToolCallID:    call.ID,
 		Subject:       subject,
 		Title:         title,
-		ReasonCode:    event.ReasonMCPServer,
+		ReasonCode:    reason,
 		Justification: in.Justification,
 		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}
@@ -829,7 +834,7 @@ func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *co
 // isn't this: that runs what a repo says to, so a rule never answers for it. A name
 // is all a repo needs to stand in for someone's server, so the rules are told whose
 // this one is. "Always" only speaks for a question no rule raised: a rule that asks,
-// on taint say, has to be asked.
+// on taint say, has to be asked, and one that wants a person gets one each time.
 func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in input, env tools.Env, key, resource, title, subject, what string) error {
 	verdict, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: s.policyOrigin()})
 	if err != nil {
@@ -838,7 +843,7 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 	switch verdict.Decision {
 	case policy.Allow:
 		return nil
-	case policy.Ask:
+	case policy.Ask, policy.Person:
 	default:
 		return refused("local policy does not allow %s (%s)", what, verdict.Source)
 	}
@@ -848,7 +853,7 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 		answered += "/" + resource
 	}
 	options := []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
-	if verdict.Rule == "" {
+	if verdict.Decision == policy.Ask && verdict.Rule == "" {
 		m.mu.Lock()
 		allowed := m.allowed[answered]
 		m.mu.Unlock()
@@ -865,6 +870,9 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 		ReasonCode:    event.ReasonMCPTool,
 		Justification: in.Justification,
 		Options:       options,
+	}
+	if verdict.Decision == policy.Person {
+		req.ReasonCode = event.ReasonPersonOnly
 	}
 	decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 	if err != nil {

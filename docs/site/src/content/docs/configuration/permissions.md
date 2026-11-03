@@ -2,7 +2,7 @@
 title: Permissions
 summary: The rules that say what a native session may do, the layers they come
   from, and how to answer what they ask.
-last_updated: 2026-10-31
+last_updated: 2026-11-02
 related:
   - ../configuration/per-project-config/
   - ../sessions/mcp-servers/
@@ -12,8 +12,10 @@ related:
 # Permissions
 
 One set of rules decides what a native session may do with its tools and who it
-may send messages to. Each rule ends in `allow`, `ask` or `deny`. An `ask` puts
-the question to every connected client, and the first answer counts.
+may send messages to. Each rule ends in `allow`, `ask`, `person` or `deny`. An
+`ask` puts the question to every connected client, and the first answer counts. A
+`person` is an ask that only you can answer, from a terminal of your own, each
+time: see [Person-only](#person-only).
 
 Rules only apply to native sessions. `omni claude` and `omni codex` keep their
 own permission systems.
@@ -51,6 +53,7 @@ else a server does has names of its own: `mcp:<server>/:resources`,
 | `tainted` | the session has taken in untrusted content: an answer from an MCP server, a file you attached, or anything from a session that had. A session a tainted one started is tainted too. It never clears, and a fork keeps it. Reading a file with `read`, and what a command prints, don't count |
 | `escalate:network`, `escalate:full` | a command or an MCP server asks to leave its sandbox |
 | `server:user`, `server:project` | the MCP server comes from your own settings, or from a file in a repo |
+| `origin:`, `tier:`, `class:`, `flow:` | a browser step's facts. No browser tool ships yet: see [Browser steps](#browser-steps) |
 
 **`allow` needs a tool's exact name.** `tool mcp:docs/* * allow` is an error,
 because it would also cover whatever that server adds tomorrow. Allowing an MCP
@@ -119,11 +122,43 @@ Four things hold whatever any layer says:
   lower anything.
 - **A tainted session's `bash`, `edit` and MCP calls wait for a person.** See
   [Tainted sessions](#tainted-sessions).
+- **A browser step's consequence sets the least answer it gets.** See
+  [Browser steps](#browser-steps).
 
 A file that can't be read stops a session's runs rather than being skipped, and
 the session says which line is wrong. Mend it, and the next run picks it up. The
 same goes for `~/.omni/policy` being writable by other users. Rules are read when
 a run starts, so a change applies from a session's next run.
+
+## Browser steps
+
+No browser tool ships yet. When one does, each step it takes has four facts the
+daemon works out itself, never from what a page or a model says, and rules can test
+them:
+
+| Condition | Values |
+|---|---|
+| `origin:` | where the step acts, as `scheme://host[:port]` in lower case, such as `origin:https://*.bank.example` |
+| `tier:` | `0`, the signed-out browser; `1`, the project's browser with sites you signed in to; `2`, your own Chrome |
+| `class:` | what the step brings about, from least to most: `read`, `navigate`, `type`, `download`, `submit`, `signin`, `security`, `delete`, `pay`, `captcha`, `trade` |
+| `flow:` | where its data comes from: `none`, `request` (your own request), `page` (that site's pages), `cross-origin` (another site), `credential` (a saved password, card or code) |
+
+Each also has `unknown`, for a value the daemon couldn't work out. An allow can
+name a pattern instead of a tool's exact name if it names one class, as
+`tool * class:read allow` does.
+
+With no rules of your own, reading is allowed, going to a URL in the signed-out
+browser is allowed, typing words from your own request is allowed, and anything
+else asks. Whatever any layer says:
+
+| | |
+|---|---|
+| `download`, `submit`, data from another site, anything in your own Chrome | Ask |
+| `signin`, `security`, `delete`, `pay`, a saved credential | Person-only |
+| `captcha`, `trade`, and anything `unknown` | Denied |
+
+A step's question is built from these facts and omni's own words. What the page says,
+and what the model says about it, doesn't reach the question.
 
 ## Answering
 
@@ -187,6 +222,13 @@ still:
 - read another process's memory, where the system allows that
 - change `~/.omni` directly, the policy file and session logs included
 - put something on your `PATH` or in your shell's startup files, and wait for you
+
+### Person-only
+
+A `person` rule, or a browser step the table above makes person-only, waits for you
+however many rules allow it. It never offers "always", and an earlier "always" for the
+same tool doesn't answer it. Saying yes takes the same terminal token as a tainted
+session's approvals, in any session. Anyone can still say no.
 
 ### How far sessions can reach omni's own files
 

@@ -42,7 +42,7 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 	switch {
 	case verdict.Decision == policy.Allow, verdict.Decision == policy.Ask && verdict.Rule == "":
 		return nil
-	case verdict.Decision != policy.Ask:
+	case !verdict.Decision.Asks():
 		return refused("local policy does not allow starting %s (%s)", s.Name, verdict.Source)
 	}
 	req := event.ApprovalRequest{
@@ -53,6 +53,9 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 		ReasonCode:    event.ReasonMCPServer,
 		Justification: in.Justification,
 		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}
+	if verdict.Decision == policy.Person {
+		req.ReasonCode = event.ReasonPersonOnly
 	}
 	decision, err := ask(ctx, event.ItemID(call.ID+"-approval-server"), req, env)
 	if err != nil {

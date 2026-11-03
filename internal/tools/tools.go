@@ -157,6 +157,15 @@ type Gate interface {
 // approval ID is the one that counts, so the ID ends in something nobody chose: no
 // two questions can share an answer, however their calls are named.
 func Ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env Env) (event.ApprovalDecision, error) {
+	// A step's question is the daemon's to word, whoever built the request: whatever
+	// a page or a model wrote doesn't reach it. See policy.Prompt.
+	if req.Subject.Action != nil {
+		asked := policy.Verdict{Decision: policy.Ask}
+		if req.ReasonCode == event.ReasonPersonOnly {
+			asked.Decision = policy.Person
+		}
+		req, _ = policy.Prompt(req, asked)
+	}
 	var unique [8]byte
 	if _, err := rand.Read(unique[:]); err != nil {
 		return event.ApprovalDecision{}, err

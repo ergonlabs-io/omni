@@ -402,6 +402,10 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 // come from the agent, and this is something a person pastes into a shell.
 const approvalRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can say yes. Run omni approve there, outside any session."
 
+// personOnlyReason is why a person-only question waits for a terminal, whatever the
+// session's taint.
+const personOnlyReason = "Only a person can say yes to this, from a terminal of their own. Run omni approve there, outside any session."
+
 // approvalRefused is what guard.check holds back from a client with no token.
 func (f *fold) approvalRefused(meta event.SessionMeta) *ApprovalRefusal {
 	if !f.tainted {

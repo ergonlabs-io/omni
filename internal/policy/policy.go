@@ -8,6 +8,7 @@
 //	tool mcp:docs/find *                allow
 //	peer priya-*       read:api/**      ask
 //	peer priya-*       wake             allow  budget=10wakes/day
+//	tool *             class:pay        person
 //
 // Authority only ever comes from these rules and from facts the daemon works out
 // for itself (D24). Nothing a message or a model says reaches a Query unchecked:
@@ -29,12 +30,18 @@ type Decision string
 const (
 	Allow Decision = "allow"
 	Ask   Decision = "ask"
-	Deny  Decision = "deny"
+	// Person is an ask that only a person can answer, each time. No rule lifts it,
+	// no "always" outlasts it, and a process in the session can't say yes to it.
+	Person Decision = "person"
+	Deny   Decision = "deny"
 )
 
 // strictness orders the outcomes. Everything that combines rules goes by this, so
 // an outcome added here is one every layer already knows how to treat.
-var strictness = []Decision{Allow, Ask, Deny}
+var strictness = []Decision{Allow, Ask, Person, Deny}
+
+// Asks reports whether this outcome is put to someone, rather than settled here.
+func (d Decision) Asks() bool { return d == Ask || d == Person }
 
 // rank places an outcome. One it doesn't know counts as the strictest there is.
 func rank(d Decision) int {
@@ -64,13 +71,14 @@ const (
 )
 
 // Query is something a session wants to do. Whoever builds one is vouching for it,
-// so each field has to come from the daemon's own knowledge: BR-08 adds origin,
-// tier, class and flow here, with a line each in facts.
+// so each field has to come from the daemon's own knowledge.
 type Query struct {
 	Session event.SessionID
 	// Subject says what this is, in the shape an approval shows it, so what was
 	// decided and what a person is shown can't be two different things. Tool is the
-	// tool's name, or mcp:<server>/<what> for one thing asked of an MCP server.
+	// tool's name, or mcp:<server>/<what> for one thing asked of an MCP server. A
+	// browser or computer-use step also has an Action: its origin, tier, class and
+	// flow, which rules test as origin:, tier:, class: and flow:.
 	Subject event.Subject
 	// Peer is the local name of who a message is for or from: the name the owner chose
 	// for a pinned key (D33), or for a session on this daemon its relation, or else its
@@ -109,6 +117,10 @@ const (
 	factTainted  = "tainted"
 	factEscalate = "escalate"
 	factServer   = "server"
+	factOrigin   = "origin"
+	factTier     = "tier"
+	factClass    = "class"
+	factFlow     = "flow"
 )
 
 // facts lists what a query's conditions can see. Everything a rule can test goes
@@ -126,6 +138,14 @@ func (q Query) facts() []fact {
 		if q.Server != "" {
 			out = append(out, fact{factServer, q.Server})
 		}
+		if a := q.Subject.Action; a != nil {
+			out = append(out,
+				fact{factOrigin, a.Origin},
+				fact{factTier, string(known(a.Tier, tiers, event.TierUnknown))},
+				fact{factClass, string(known(a.Class, classes, event.ClassUnknown))},
+				fact{factFlow, string(known(a.Flow, flows, event.FlowUnknown))},
+			)
+		}
 	case SubjectMessage:
 		if q.Scope.Type != "" {
 			out = append(out, fact{q.Scope.Type, cleanValue(q.Scope.Value)})
@@ -137,12 +157,19 @@ func (q Query) facts() []fact {
 // toolFacts are the conditions a tool rule can use and the values each can take. A
 // word that isn't here is a mistake in the file, and a mistake in a deny rule would
 // otherwise quietly never match. The vocabulary of a peer rule is open, as message
-// scopes are.
+// scopes are, and so is an origin's: see checkOrigin.
 var toolFacts = map[string][]string{
 	factTainted:  nil,
 	factEscalate: {string(event.EscalateNetwork), string(event.EscalateFull)},
 	factServer:   {ServerUser, ServerProject},
+	factOrigin:   nil,
+	factTier:     append(names(tiers), string(event.TierUnknown)),
+	factClass:    append(names(classes), string(event.ClassUnknown)),
+	factFlow:     append(names(flows), string(event.FlowUnknown)),
 }
+
+// openFacts take any pattern.
+var openFacts = []string{factOrigin}
 
 func cleanValue(v string) string {
 	if v == "" {
@@ -235,17 +262,19 @@ var _ Engine = (*Rules)(nil)
 func New(l Layers) *Rules {
 	return &Rules{
 		deciding:  [][]Rule{l.Org, l.User, defaults},
-		narrowing: slices.Concat(l.Repo, [][]Rule{floor}),
+		narrowing: slices.Concat(l.Repo, [][]Rule{floor}, actionFloor),
 	}
 }
 
 // Check implements Engine. In a tainted session the answer is the stricter of the
 // answers with and without the taint. So a rule that fires on taint can raise an
-// outcome and never lower one, whatever a layer says, and BR-08's classes inherit
-// that: nothing that comes from content can open anything up.
+// outcome and never lower one, whatever a layer says, and an action's facts inherit
+// that: nothing that comes from content can open anything up. An action with an
+// origin that isn't one, or is in some other spelling than its own, is refused, as
+// no rule written against origins could be trusted to have meant it.
 func (r *Rules) Check(_ context.Context, q Query) (Verdict, error) {
 	switch {
-	case q.Subject.Type == SubjectTool && q.Subject.Tool != "":
+	case q.Subject.Type == SubjectTool && q.Subject.Tool != "" && validAction(q.Subject.Action):
 	case q.Subject.Type == SubjectMessage && q.Peer != "" && q.Scope.Type != factTainted && !escapes(q.Scope.Value):
 	default:
 		return Verdict{Decision: Deny, Source: sourceOmni}, nil
@@ -298,9 +327,15 @@ func fallback(q Query) Verdict {
 const sourceOmni = "omni"
 
 // defaults are what a session gets from a home with no policy in it. They keep to
-// exact names, as a user's rules have to. The sandbox bounds what these can reach,
-// and mcp answers for each thing asked of a server itself.
+// exact names, as a user's rules have to, except for the lowest action classes:
+// only the daemon gives a call a class, so those can't reach a tool it hasn't
+// classified. The sandbox bounds what the rest can reach, and mcp answers for each
+// thing asked of a server itself. Any other action is put to a person, unless the
+// floor says more.
 var defaults = mustParse(sourceOmni, `
+tool * class:read                  allow
+tool * class:navigate tier:0       allow
+tool * class:type     flow:request allow
 tool read    * allow
 tool search  * allow
 tool edit    * allow
@@ -318,8 +353,8 @@ peer child   * allow
 // rule can refuse an escalation and can't grant one. The same goes for what a tainted
 // session does to the world: running something, changing a file, or anything asked of
 // an MCP server waits for a person, whatever a rule allows. Every call to these counts,
-// as the gate goes by the tool and not by what a call says it will do. Person-only
-// classes join this in BR-08.
+// as the gate goes by the tool and not by what a call says it will do. An action's
+// consequence sets a least answer too: see actionFloor.
 var floor = mustParse(sourceOmni, `
 tool *     escalate:* ask
 tool bash  tainted    ask

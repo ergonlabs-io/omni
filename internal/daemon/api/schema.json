@@ -1,5 +1,56 @@
 {
   "$defs": {
+    "Action": {
+      "properties": {
+        "class": {
+          "examples": [
+            "read",
+            "navigate",
+            "type",
+            "download",
+            "submit",
+            "signin",
+            "security",
+            "delete",
+            "pay",
+            "captcha",
+            "trade",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "flow": {
+          "examples": [
+            "none",
+            "request",
+            "page",
+            "cross-origin",
+            "credential",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "tier": {
+          "examples": [
+            "0",
+            "1",
+            "2",
+            "unknown"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "tier",
+        "class",
+        "flow"
+      ],
+      "type": "object"
+    },
     "AgentCommandParams": {
       "properties": {
         "agent": {
@@ -212,6 +263,8 @@
                 "mcp_sampling",
                 "mcp_elicitation",
                 "policy",
+                "action",
+                "person_only",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -323,6 +376,8 @@
                 "mcp_sampling",
                 "mcp_elicitation",
                 "policy",
+                "action",
+                "person_only",
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
@@ -5882,6 +5937,16 @@
     },
     "Subject": {
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Action"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "command": {
           "anyOf": [
             {
