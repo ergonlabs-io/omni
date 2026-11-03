@@ -53,6 +53,12 @@ const (
 	// body. Snapshots then total at most twice the tails, and rebuilding a record
 	// reads at most about one and a half times its size.
 	snapshotMinRecords = 64
+	// maxChainDepth caps the records back to a snapshot, since a run of
+	// identical requests adds no tail and would never cut the chain. Rebuilding
+	// a record walks the chain, so its time grows with depth. A snapshot every
+	// maxChainDepth records costs a run like that 1/maxChainDepth of a body per
+	// request.
+	maxChainDepth = 512
 
 	maxBufferedTail = 64 << 10
 	compareChunk    = 4 << 10
@@ -283,7 +289,7 @@ func (c *requestChain) put(body []byte) (event.BlobRef, error) {
 	rec := recentRequest{n: c.n + 1, body: body}
 	var baseN uint64
 	keep, end := 0, 0
-	if base, k, e := c.pick(body); base != nil && (base.depth < snapshotMinRecords || base.tails*2 < len(body)) {
+	if base, k, e := c.pick(body); base != nil && base.depth < maxChainDepth && (base.depth < snapshotMinRecords || base.tails*2 < len(body)) {
 		baseN, keep, end = base.n, k, e
 		rec.depth = base.depth + 1
 		rec.tails = base.tails + len(body) - k - e
@@ -509,33 +515,48 @@ func (r *RequestReader) load(name string) (map[uint64]requestRecord, error) {
 
 // appendRequestRange appends bytes lo to hi of a record's body. Only the ranges
 // that are wanted are followed down the chain, so a long chain of small tails
-// costs what the body costs and doesn't rebuild every body along the way.
+// costs what the body costs and doesn't rebuild every body along the way. It
+// keeps its own stack of ranges still to append, rather than recursing: a log
+// written before chains were capped can be thousands of records deep.
 func appendRequestRange(dst []byte, records map[uint64]requestRecord, r requestRecord, lo, hi int) ([]byte, error) {
-	var base requestRecord
-	if r.base != 0 {
-		var ok bool
-		if base, ok = records[r.base]; !ok {
-			return nil, fmt.Errorf("base record %d is missing", r.base)
-		}
-		if r.keep+r.end > base.size() {
-			return nil, fmt.Errorf("record %d reuses more than base %d holds", r.n, r.base)
-		}
+	// A span is a range of a record's body, or bytes to append as they are.
+	type span struct {
+		r       requestRecord
+		lo, hi  int
+		literal []byte
 	}
+	todo := []span{{r: r, lo: lo, hi: hi}}
+	for len(todo) > 0 {
+		s := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if s.literal != nil {
+			dst = append(dst, s.literal...)
+			continue
+		}
+		r, lo, hi := s.r, s.lo, s.hi
+		var base requestRecord
+		if r.base != 0 {
+			var ok bool
+			if base, ok = records[r.base]; !ok {
+				return nil, fmt.Errorf("base record %d is missing", r.base)
+			}
+			if r.keep+r.end > base.size() {
+				return nil, fmt.Errorf("record %d reuses more than base %d holds", r.n, r.base)
+			}
+		}
 
-	var err error
-	if lo < r.keep {
-		if dst, err = appendRequestRange(dst, records, base, lo, min(hi, r.keep)); err != nil {
-			return nil, err
+		// Pushed last first: what is kept from the base, the tail, then the end
+		// of the base.
+		endStart := r.keep + len(r.tail)
+		if hi > endStart {
+			shift := base.size() - r.end - endStart
+			todo = append(todo, span{r: base, lo: max(lo, endStart) + shift, hi: hi + shift})
 		}
-	}
-	endStart := r.keep + len(r.tail)
-	if tailLo, tailHi := max(lo, r.keep), min(hi, endStart); tailLo < tailHi {
-		dst = append(dst, r.tail[tailLo-r.keep:tailHi-r.keep]...)
-	}
-	if hi > endStart {
-		shift := base.size() - r.end - endStart
-		if dst, err = appendRequestRange(dst, records, base, max(lo, endStart)+shift, hi+shift); err != nil {
-			return nil, err
+		if tailLo, tailHi := max(lo, r.keep), min(hi, endStart); tailLo < tailHi {
+			todo = append(todo, span{literal: r.tail[tailLo-r.keep : tailHi-r.keep]})
+		}
+		if lo < r.keep {
+			todo = append(todo, span{r: base, lo: lo, hi: min(hi, r.keep)})
 		}
 	}
 	return dst, nil
