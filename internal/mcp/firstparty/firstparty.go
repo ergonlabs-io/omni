@@ -13,6 +13,8 @@
 //     own and hashed as it is copied, against a hash compiled in, and the copy is what
 //     runs. So nothing is remembered between launches, and there is no moment between
 //     checking a file and running it for the file to change in.
+//     A server that runs on the browser driver is the same, with the whole bundle
+//     copied and checked against its pinned manifest (see package driver).
 //   - It is reached over a Unix socket in the omni home, which is on the sandbox's
 //     floor: no command gets to it, at any grant. A loopback port would be open to any
 //     command with a network grant, and to the page of any browser on the machine.
@@ -35,6 +37,7 @@
 package firstparty
 
 import (
+	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
@@ -72,12 +75,20 @@ type Definition struct {
 	// Level is the most the server can do, as package enablement has it. A server isn't
 	// enabled while that level is refused, and one that doesn't say never is.
 	Level enablement.Level
+	// Script, if set, makes this a server that runs on the browser driver: Node from
+	// the pinned bundle runs this file, a path in the bundle, with Args after it.
+	// Program and SHA256 are unused then, because the bundle's manifest pins every
+	// file in it, this one included.
+	Script string
 }
 
 var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // valid reports whether a definition says everything a launch relies on.
 func (d Definition) valid() bool {
+	if d.Script != "" {
+		return Reserved(d.Name) && fs.ValidPath(d.Script)
+	}
 	return Reserved(d.Name) && d.Program != "" && validHash.MatchString(d.SHA256)
 }
 

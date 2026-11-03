@@ -29,6 +29,11 @@ const (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
+		// Run as a driver bundle's Node, the first argument is the server's script.
+		if filepath.Base(os.Args[1]) == driverScript {
+			firstpartytest.ServeFake(os.Args[2:])
+			return
+		}
 		switch os.Args[1] {
 		case firstpartytest.FakeFlag:
 			firstpartytest.ServeFake(os.Args[2:])

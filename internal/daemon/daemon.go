@@ -30,6 +30,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -170,7 +171,10 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	root := filepath.Join(home, "sessions")
 	signIns := NewMCPAuth(home, logger)
 	defer signIns.Close()
-	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty})
+	// A platform with no pinned driver gets none, and a server that needs it says so
+	// when it is launched.
+	browserDriver, _ := driver.ForThisBuild(filepath.Join(home, shippedServers))
+	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver})
 	defer shipped.Close()
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}

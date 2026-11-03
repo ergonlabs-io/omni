@@ -1,0 +1,96 @@
+{
+  "comment": "Everything the browser driver bundle is made of, pinned. Change it only as README.md beside it says. The bundle hashes are written by `make browser-driver PINS=write`.",
+  "cooldown_days": 7,
+  "node": {
+    "version": "22.23.4",
+    "published": "2026-10-20T00:00:00Z",
+    "security_fix": "",
+    "index": "https://nodejs.org/dist/index.json",
+    "archives": {
+      "darwin-amd64": {
+        "url": "https://nodejs.org/dist/v22.23.4/node-v22.23.4-darwin-x64.tar.gz",
+        "sha256": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
+      },
+      "darwin-arm64": {
+        "url": "https://nodejs.org/dist/v22.23.4/node-v22.23.4-darwin-arm64.tar.gz",
+        "sha256": "c9e1dbc748b33ed2d14f42445191ecaf14c56259c7a9a26d0042c49ec2b66428"
+      },
+      "linux-amd64": {
+        "url": "https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-x64.tar.gz",
+        "sha256": "b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406"
+      },
+      "linux-arm64": {
+        "url": "https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-arm64.tar.gz",
+        "sha256": "f7a1e486dbc8b286847815b477d4fb5e9fb963ed4489c3e1588853d685f589f9"
+      }
+    }
+  },
+  "npm": {
+    "registry": "https://registry.npmjs.org",
+    "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+    "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==",
+    "packages": {
+      "playwright-core": {
+        "version": "1.64.1",
+        "published": "2026-10-14T11:54:58.323Z",
+        "security_fix": ""
+      }
+    }
+  },
+  "chrome_for_testing": {
+    "version": "156.0.8078.4",
+    "revision": "1248",
+    "archives": {
+      "darwin-amd64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/mac-x64/chrome-mac-x64.zip",
+        "sha256": "4e75da96830224185ddddc80012ad3732d6a29a4f92bac728c84c8e8ebd66c34",
+        "size": 205332100
+      },
+      "darwin-arm64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/mac-arm64/chrome-mac-arm64.zip",
+        "sha256": "987d2f8499c87d21676f78178550cfcbfb1bb53786821e2cff46c5a7e99b58be",
+        "size": 194831853
+      },
+      "linux-amd64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/linux64/chrome-linux64.zip",
+        "sha256": "43fd31766c7533a02dda2ded5ad50c2f861cd5400be7509c0abad71129f79d79",
+        "size": 200345244
+      },
+      "linux-arm64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/linux-arm64/chrome-linux-arm64.zip",
+        "sha256": "910a12fff6170202195f72ef3d353801c7063d301ab80b1f51b77d791fda60ce",
+        "size": 199750508
+      }
+    }
+  },
+  "system_chrome": {
+    "min_major": 155,
+    "max_major": 158
+  },
+  "bundle": {
+    "darwin-amd64": {
+      "manifest_sha256": "072cd4c284e6a6272d28993daaad774deccfa47d47db693319c40c03da9959ed",
+      "archive_sha256": "db1adac3aca68bef06628c7cfdb2154b30048a04c31670d5ffb6b8d0f0a75bd0",
+      "archive_size": 42390863,
+      "unpacked_size": 129315756
+    },
+    "darwin-arm64": {
+      "manifest_sha256": "6783a5f588813712c45619980570ca22e0ccc2c47d2e36cf5e26a46abb2d08e2",
+      "archive_sha256": "2ffa086e67fe17af263be23c050451cfa0d2697001cdec55b3bbf625b217c200",
+      "archive_size": 41383759,
+      "unpacked_size": 126820988
+    },
+    "linux-amd64": {
+      "manifest_sha256": "d4d847be0e7fd373bd5b660bfd8227d317ac0f3a815f4e6c0f306a32fca2ca03",
+      "archive_sha256": "164323b6be4a89c38281be4c532bfbd06449a4dde73c759d58f4fc9e71bca9a3",
+      "archive_size": 48317009,
+      "unpacked_size": 138720627
+    },
+    "linux-arm64": {
+      "manifest_sha256": "6c74a759d65217012f66882879304841112a3d2769ccc586c04a0ee84e1bec7e",
+      "archive_sha256": "7e319f434031c3cc937bd8212a5c8c6b0f83edfffbfc890ce14f40a507330df4",
+      "archive_size": 48448861,
+      "unpacked_size": 136111403
+    }
+  }
+}

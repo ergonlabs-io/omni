@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real
+.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -203,6 +203,13 @@ dist:
 	done
 	@cd dist && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
 	@echo "dist ok -> dist/ (version $(DIST_VERSION))"
+
+# The browser driver bundle, one per platform, from the pins and lockfile in
+# internal/mcp/firstparty/driver. It needs the network and never runs npm. It fails
+# if what it built isn't what pins.json pins; PINS=write records it instead, which is
+# how a pin changes. See internal/mcp/firstparty/driver/README.md.
+browser-driver:
+	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -out dist/browser-driver $(if $(filter write,$(PINS)),-write)
 
 # --------------------------------------------------------------- docs site --
 # The Astro + Starlight site at docs/site/. `npm install` is not run by these
