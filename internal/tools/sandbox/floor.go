@@ -101,6 +101,11 @@ var hiddenInHome = []string{
 	".openai",
 	".config/opencode",
 
+	// An automation tool's default browser profile, which holds sign-ins.
+	// chrome-devtools-mcp keeps one per channel under this directory, on both
+	// platforms, since it uses ~/.cache.
+	".cache/chrome-devtools-mcp",
+
 	// A container runtime's socket is root on the machine.
 	".orbstack",
 	".colima",
@@ -112,6 +117,7 @@ var hiddenInHome = []string{
 var hiddenInHomeOn = map[string][]string{
 	"darwin": {
 		"Library/Application Support/Google/Chrome",
+		"Library/Application Support/Chromium",
 		"Library/Application Support/Firefox",
 		"Library/Application Support/Arc",
 		"Library/Application Support/BraveSoftware",
@@ -127,6 +133,9 @@ var hiddenInHomeOn = map[string][]string{
 		".mozilla",
 		".config/google-chrome",
 		".config/chromium",
+		".config/microsoft-edge",
+		".config/vivaldi",
+		".config/opera",
 		".config/BraveSoftware",
 		".local/share/keyrings",
 		".local/share/com.vercel.cli",
