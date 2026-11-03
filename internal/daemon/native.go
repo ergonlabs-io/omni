@@ -60,6 +60,10 @@ type Native struct {
 	// MCPLimits is [mcp]. It is asked by every run, so a change applies from a
 	// session's next one. Nil means nobody has said anything.
 	MCPLimits func() (map[string]config.MCPLimit, error)
+	// Gone says why a session that last called this gateway can't go on with it, or nil
+	// if it can. It is asked by every run, as a session between runs holds no provider
+	// to refuse it. Nil means a gateway is never gone.
+	Gone func(gateway string) error
 	// Policy makes the rules a session runs under. It is asked by every run, so an
 	// edited file applies from a session's next one. Nil means omni's defaults.
 	Policy func(context.Context, api.NativeSession) (policy.Engine, error)
@@ -248,6 +252,9 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
+	if err := n.stillThere(ctx, s); err != nil {
+		return refuse(ctx, s, loop.NoticeGatewayGone, err)
+	}
 	s, p, overridden, err := n.resolve(s)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
@@ -289,6 +296,23 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 		}
 	}
 	return session.Run(ctx)
+}
+
+// stillThere says why a session can't start a run, if the gateway it last called has
+// gone since. Only its log can say: a session between runs holds no API to refuse it,
+// and what's chosen now is no reason to send its next turn somewhere else unannounced.
+func (n *Native) stillThere(ctx context.Context, s api.NativeSession) error {
+	if n.Gone == nil {
+		return nil
+	}
+	entries, err := s.Log.Read(ctx, 0, 0)
+	if err != nil {
+		return err
+	}
+	if name := loop.LastGateway(entries); name != "" {
+		return n.Gone(name)
+	}
+	return nil
 }
 
 // refuse logs why a run can't start. A daemon on its way down isn't a reason.

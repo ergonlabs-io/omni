@@ -261,6 +261,20 @@ func (e *Effective) SecretFor(envName string) (value, source string, ok bool) {
 	return "", "", false
 }
 
+// BackendSecret resolves a backend's own key. A gateway's is the one it was given,
+// which goes when the gateway moves, so only the credentials file counts: a variable
+// that happens to have its name was never given for this server, and nothing could
+// drop it.
+func (e *Effective) BackendSecret(b Backend) (value, source string, ok bool) {
+	if !b.Gateway {
+		return e.SecretFor(b.APIKeyEnv)
+	}
+	if v, found := e.creds.Lookup(b.APIKeyEnv); found && v != "" {
+		return v, e.creds.Path(), true
+	}
+	return "", "", false
+}
+
 // CredentialsPath returns the path of the credentials file this
 // configuration was loaded against, for use in error messages. Empty for an
 // Effective that was not built by Load.

@@ -166,6 +166,9 @@ func (s *Settings) Models() api.ModelListResult {
 			Default: model == got.Default && backend == got.Backend,
 			State:   state.State, Detail: state.Detail,
 		})
+		if b, ok := eff.Backends.V[backend]; ok {
+			got.Models[len(got.Models)-1].Destination = backendDestination(b)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {
 		b := eff.Backends.V[name]

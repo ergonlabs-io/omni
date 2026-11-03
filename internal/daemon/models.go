@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -33,6 +35,13 @@ type Models struct {
 	Secrets *tools.Secrets
 }
 
+// gatewayMoving keeps a gateway's address and its key together. A move drops the key and
+// then writes the address, in two files, and config reads one and then the other, so
+// anything about to send holds this for reading while it reads and builds. Without it
+// one load could pair the new address with the old key. A daemon has one home, so one
+// lock is enough, and a Models needs no setting up to be safe.
+var gatewayMoving sync.RWMutex
+
 // load reads config as it is now.
 func (m Models) load() (*config.Effective, error) {
 	eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
@@ -59,6 +68,8 @@ func (m Models) Default() string {
 // native.allow_real_credentials. What it returns as an error is what the person
 // sees in the session's log, so it says what to do.
 func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error) {
+	gatewayMoving.RLock()
+	defer gatewayMoving.RUnlock()
 	eff, err := m.load()
 	if err != nil {
 		return nil, false, err
@@ -71,7 +82,54 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 		return nil, false, hold
 	}
 	p, err := provider.ForModel(eff, meta.Model, m.Helpers)
+	if b, ok := eff.Backends.V[eff.NativeBackend.V]; err == nil && ok && b.Gateway {
+		p = onGateway{Provider: p, models: m, name: b.Name, base: b.BaseURL}
+	}
 	return p, hold != nil, err
+}
+
+// Gone says why a session on this gateway can't go on with it, or nil if it can. A
+// gateway has gone if it was removed, if a person stopped using it, or, when base names
+// where the session is sending, if it has moved. Choosing another gateway isn't one of
+// these: a session stays where it is until it next starts, as gatewayNotes says.
+func (m Models) Gone(name, base string) error {
+	const after = "so nothing was sent to it. Send a message to carry on with what omni is set to use now."
+	if _, err := config.LoadGateways(m.Home); err != nil {
+		return fmt.Errorf("omni can't read its gateways, so nothing was sent to %s: %w", name, err)
+	}
+	eff, err := m.load()
+	if err != nil {
+		return err
+	}
+	b, ok := eff.Backends.V[name]
+	switch {
+	case !ok || !b.Gateway:
+		return fmt.Errorf("The gateway %s was removed, %s", name, after)
+	case eff.NativeBackend.V == "":
+		return fmt.Errorf("omni is no longer using %s, %s", name, after)
+	case base != "" && b.BaseURL != base:
+		return fmt.Errorf("The gateway %s moved to another address, %s", name, after)
+	}
+	return nil
+}
+
+// onGateway is a session's API while it's on a gateway. A run holds its API for as long
+// as it lasts, which can be long after a person told omni to stop, so each request asks.
+type onGateway struct {
+	provider.Provider
+	models     Models
+	name, base string
+}
+
+var _ provider.OnGateway = onGateway{}
+
+func (g onGateway) Gateway() string { return g.name }
+
+func (g onGateway) Stream(ctx context.Context, req provider.Request) (provider.Stream, error) {
+	if err := g.models.Gone(g.name, g.base); err != nil {
+		return nil, &provider.Error{Family: g.Family(), Kind: provider.KindGatewayGone, Message: err.Error(), Err: err}
+	}
+	return g.Provider.Stream(ctx, req)
 }
 
 // Known brings Secrets up to date with the keys this machine holds, which can change
@@ -82,7 +140,7 @@ func (m Models) Known() *tools.Secrets {
 	m.Secrets.Add(heldKeys(m.Home)...)
 	if eff, err := m.load(); err == nil {
 		for _, b := range eff.Backends.V {
-			if key, _, ok := eff.SecretFor(b.APIKeyEnv); ok {
+			if key, _, ok := eff.BackendSecret(b); ok {
 				m.Secrets.Add(key)
 			}
 		}

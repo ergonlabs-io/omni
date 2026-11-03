@@ -339,6 +339,9 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 		id := event.ItemID(fmt.Sprintf("call:%s:%d:%d", turn, n, attempt))
 		record := req.ModelCall(ref)
 		record.QueueMs = slot.Queued().Milliseconds()
+		if g, ok := s.cfg.Provider.(provider.OnGateway); ok {
+			record.Gateway = g.Gateway()
+		}
 		if _, err := s.add(turn, id, record); err != nil {
 			slot.Release()
 			return nil, failedTurn("%v", err), false
@@ -365,6 +368,13 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 		if !retry {
 			if err := s.written(turn, n, res); err != nil {
 				return nil, failedTurn("%v", err), false
+			}
+			if failure != nil && failure.Kind == provider.KindGatewayGone {
+				s.gatewayGone = true
+				if _, err := s.notify(turn, "error", NoticeGatewayGone, failure.Message); err != nil {
+					return nil, failedTurn("%v", err), false
+				}
+				return nil, failedTurn("this message wasn't sent"), false
 			}
 			if failure != nil && failure.Kind == provider.KindEmptyResponse && n > 1 {
 				// A model may have nothing to add after a tool result, and no

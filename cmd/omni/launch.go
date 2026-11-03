@@ -350,7 +350,7 @@ func printCredentialSources(out io.Writer, eff *config.Effective, rules []config
 			continue
 		}
 		seen[b.Name] = true
-		if _, source, ok := eff.SecretFor(b.APIKeyEnv); ok {
+		if _, source, ok := eff.BackendSecret(*b); ok {
 			// SecretFor reports "$NAME" for the environment and a path for
 			// the credentials file; say which in words rather than printing
 			// the variable's name twice.

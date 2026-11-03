@@ -302,6 +302,9 @@ type ModelInfo struct {
 	Default  bool   `json:"default"`
 	State    string `json:"state"`
 	Detail   string `json:"detail,omitempty"`
+	// Destination says where prompts would go on a backend or gateway, for a client to
+	// show before anyone chooses it.
+	Destination *Destination `json:"destination,omitempty"`
 }
 
 // SetModelParams is daemon.setModel's. Backend must be one omni.conf declares, or a

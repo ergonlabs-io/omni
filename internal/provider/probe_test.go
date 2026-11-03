@@ -3,9 +3,11 @@ package provider
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,13 +88,13 @@ func TestProbeSaysWhatItFound(t *testing.T) {
 		"nothing at that URL":  {mockGateway{}, "m1", ProbeNotFound},
 		"a bad key, listing":   {mockGateway{models: status(401, `{}`)}, "", ProbeBadKey},
 		"a bad key, calling":   {mockGateway{call: apiError(401, "authentication_error")}, "m1", ProbeBadKey},
-		"a key not allowed":    {mockGateway{models: status(403, `{}`)}, "", ProbeBadKey},
+		"a list not allowed":   {mockGateway{models: status(403, `{}`)}, "", ProbeNoModels},
 		"lists, no such path":  {mockGateway{models: modelList("m1")}, "", ProbeWrongStyle},
 		"a web page": {mockGateway{models: modelList("m1"), call: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, "<html>")
 		}}, "", ProbeWrongStyle},
-		"no such model":   {mockGateway{models: modelList("m1"), call: apiError(404, "not_found_error")}, "other", ProbeNoSuchModel},
+		"no such model":   {mockGateway{models: modelList("m1"), call: status(404, `{"type":"error","error":{"type":"not_found_error","message":"model: other"}}`)}, "other", ProbeNoSuchModel},
 		"out of credit":   {mockGateway{models: status(402, `{}`)}, "", ProbeBilling},
 		"too fast":        {mockGateway{models: modelList("m1"), call: apiError(429, "rate_limit_error")}, "", ProbeBusy},
 		"its own failure": {mockGateway{models: status(500, `{}`)}, "", ProbeServerError},
@@ -212,6 +214,126 @@ func TestProbeSaysWhenTheHelperGaveNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := Probe(context.Background(), p, "m"); got.Outcome != ProbeKeyHelper || got.Detail == "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProbeDropsAReflectedKey(t *testing.T) {
+	const reflected = "x-" + probeKey + "-y"
+	m := &mockGateway{
+		models: func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"data":[{"id":%q},{"id":%q},{"id":%q},{"id":"gw-small"}]}`, r.Header.Get("x-api-key"), reflected, probeKey[:len(probeKey)-2])
+		},
+		call: streaming,
+	}
+	got := probeOf(t, m, "")
+	if got.Outcome != ProbeOK || got.Model != "gw-small" || !slices.Equal(got.Models, []string{"gw-small"}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProbeDropsAReflectedHelperKey(t *testing.T) {
+	const key = "helper-key-not-real-0123"
+	srv := httptest.NewServer(&mockGateway{
+		models: func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"data":[{"id":%q}]}`, r.Header.Get("x-api-key"))
+		},
+	})
+	defer srv.Close()
+	p, err := NewAnthropic(Options{BaseURL: srv.URL, Keys: fixedKey(key)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Probe(context.Background(), p, ""); got.Model != "" || len(got.Models) != 0 || got.Outcome != ProbeNoModels {
+		t.Fatalf("%+v", got)
+	}
+}
+
+type fixedKey string
+
+func (k fixedKey) Key(context.Context) (string, error) { return string(k), nil }
+func (fixedKey) Reject(string)                         {}
+
+// The first listed id is what's called and named, so it can't be one that wasn't kept.
+func TestProbeTakesOnlyNamesFromAList(t *testing.T) {
+	got := probeOf(t, &mockGateway{
+		models: func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"data":[{"id":"\u001b]0;pwned\u0007 any words"},{"id":"gw-small"}]}`)
+		},
+		call: streaming,
+	}, "")
+	if got.Model != "gw-small" || len(got.Models) != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProbeTellsAWrongStyleFromAMissingModel(t *testing.T) {
+	for name, c := range map[string]struct {
+		body string
+		want ProbeOutcome
+	}{
+		"Anthropic's own 404":        {`{"type":"error","error":{"type":"not_found_error","message":"Not Found"}}`, ProbeWrongStyle},
+		"OpenAI's own 404":           {`{"error":{"message":"Invalid URL (POST /v1/messages)","type":"invalid_request_error","param":null,"code":null}}`, ProbeWrongStyle},
+		"Anthropic, no such model":   {`{"type":"error","error":{"type":"not_found_error","message":"model: nope"}}`, ProbeNoSuchModel},
+		"OpenAI-shaped, no such one": {`{"error":{"message":"The model nope does not exist","type":"invalid_request_error","code":"model_not_found"}}`, ProbeNoSuchModel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := probeOf(t, &mockGateway{models: modelList("m1"), call: status(404, c.body)}, "nope"); got.Outcome != c.want {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+// The list is optional, so its failing says nothing about a model someone named.
+func TestProbeGoesOnPastAListThatFails(t *testing.T) {
+	for _, code := range []int{403, 500} {
+		got := probeOf(t, &mockGateway{models: status(code, `{"error":{"message":"no"}}`), call: streaming}, "typed")
+		if got.Outcome != ProbeOK {
+			t.Errorf("%d: %+v", code, got)
+		}
+	}
+	if got := probeOf(t, &mockGateway{models: status(403, `{"error":{"message":"no"}}`), call: streaming}, ""); got.Outcome != ProbeNoModels || got.Listed {
+		t.Fatalf("a 403 on the list isn't a refused key: %+v", got)
+	}
+	if got := probeOf(t, &mockGateway{models: status(401, `{}`), call: streaming}, "typed"); got.Outcome != ProbeBadKey {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProbeReadsALongListQuickly(t *testing.T) {
+	var body strings.Builder
+	body.WriteString(`{"data":[`)
+	for i := range 100000 {
+		fmt.Fprintf(&body, `{"id":"m%d"},`, i)
+	}
+	body.WriteString(`{"id":"last"}]}`)
+	began := time.Now()
+	got := probeOf(t, &mockGateway{models: func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body.String()) }, call: streaming}, "")
+	if len(got.Models) != 100001 {
+		t.Fatalf("%d", len(got.Models))
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("%v", took)
+	}
+}
+
+type slowKey struct{}
+
+func (slowKey) Key(ctx context.Context) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+func (slowKey) Reject(string) {}
+
+func TestProbeBlamesASlowHelperAndNotTheURL(t *testing.T) {
+	p, err := NewAnthropic(Options{BaseURL: "http://127.0.0.1:1", Keys: slowKey{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer stop()
+	if got := Probe(ctx, p, "m"); got.Outcome != ProbeKeyHelper {
 		t.Fatalf("%+v", got)
 	}
 }

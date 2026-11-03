@@ -10,8 +10,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/config"
 )
 
 // ProbeOutcome says what one look at a gateway found. Status has the HTTP status if
@@ -46,12 +47,16 @@ const (
 // maxProbeList bounds what's read of a list of models.
 const maxProbeList = 8 << 20
 
+// minKeyPart is how short a piece of a key can be and still be taken for one. Shorter
+// than this, a name like gpt-4 could turn up in a key by chance.
+const minKeyPart = 8
+
 // ProbeResult is what Probe found.
 type ProbeResult struct {
 	Outcome ProbeOutcome
 	Status  int      // the HTTP status behind Outcome, if any
 	Model   string   // the model the call was made with
-	Models  []string // what the gateway listed
+	Models  []string // what the gateway listed that can be a model's name
 	Listed  bool     // it answered a list of models, even an empty one
 	// Detail is keyhelper's words for why it gave no key. It holds no key. Nothing
 	// a server sent is ever here, as an error body can repeat what it was sent.
@@ -62,7 +67,9 @@ type ProbeResult struct {
 // and a POST of one short message, the second on model if it's set and otherwise on
 // the first listed. ctx bounds both. It doesn't follow a redirect, which would carry
 // the key somewhere else, and it reads nothing a server says into its result but
-// model names, which a caller has to treat as data.
+// model names. A name has to be one a person could have typed, and can't hold the key
+// the request went out with: a server that echoes what it was sent would otherwise
+// put it in every list of models a client sees.
 func Probe(ctx context.Context, p Provider, model string) ProbeResult {
 	c := transportOf(p)
 	if c == nil {
@@ -72,12 +79,10 @@ func Probe(ctx context.Context, p Provider, model string) ProbeResult {
 	keyed, err := c.withKey(ctx)
 	if err != nil {
 		var e *Error
-		if errors.As(err, &e) && e.Kind == KindCanceled {
-			got.Outcome = ProbeTimeout
-			return got
-		}
 		got.Outcome = ProbeKeyHelper
-		if e != nil {
+		if errors.As(err, &e) && e.Kind == KindCanceled {
+			got.Detail = "took too long"
+		} else if e != nil {
 			got.Detail = e.Message
 		}
 		return got
@@ -113,6 +118,9 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 	}
 	defer resp.Body.Close()
 	got.Status = resp.StatusCode
+	// A list is optional, and some gateways keep it from a key that can call a model, so
+	// only a model to try gets past a 403 or a failure here.
+	optional := got.Model != ""
 	switch s := resp.StatusCode; {
 	case s == http.StatusOK:
 		var list struct {
@@ -122,28 +130,44 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 		}
 		if json.NewDecoder(io.LimitReader(resp.Body, maxProbeList)).Decode(&list) == nil && list.Data != nil {
 			got.Listed = true
+			seen := make(map[string]bool, len(list.Data))
 			for _, m := range list.Data {
-				if m.ID != "" && !slices.Contains(got.Models, m.ID) {
+				if !seen[m.ID] && config.ValidModelName(m.ID) && !holdsKey(m.ID, c.secret) {
 					got.Models = append(got.Models, m.ID)
 				}
+				seen[m.ID] = true
 			}
 		}
 		return false
 	case s >= 300 && s < 400:
 		got.Outcome = ProbeRedirected
-	case s == 401 || s == 403:
+	case s == 401:
 		got.Outcome = ProbeBadKey
 	case s == 402:
 		got.Outcome = ProbeBilling
+	case s == 403:
+		return false
 	case s == 429:
 		got.Outcome = ProbeBusy
 	case s >= 500 && s != 501:
+		if optional {
+			return false
+		}
 		got.Outcome = ProbeServerError
 	default:
 		// Many gateways have no list, which is why a call follows.
 		return false
 	}
 	return true
+}
+
+// holdsKey reports whether a name a server sent is the key, has it inside, or is a
+// long piece of it.
+func holdsKey(name, key string) bool {
+	if key == "" {
+		return false
+	}
+	return strings.Contains(name, key) || (len(name) >= minKeyPart && strings.Contains(key, name))
 }
 
 // probeCall makes the small call. One event back is enough to say it worked.
@@ -188,8 +212,8 @@ func callOutcome(ctx context.Context, e *Error, listed bool) ProbeOutcome {
 	switch {
 	case e.Status >= 300 && e.Status < 400:
 		return ProbeRedirected
-	case e.Status == 404 && e.Code != "":
-		return ProbeNoSuchModel // an API's own error, so the path was right
+	case e.Status == 404 && strings.Contains(strings.ToLower(e.Code+" "+e.Message), "model"):
+		return ProbeNoSuchModel // an API's own error about the model, so the path was right
 	case e.Status == 404 && listed:
 		return ProbeWrongStyle
 	case e.Status == 404:

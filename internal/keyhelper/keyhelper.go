@@ -114,6 +114,17 @@ func (s *Set) For(backend string, command []string) *Helper {
 	return h
 }
 
+// Forget drops what a backend's helper holds, for a backend that has moved: a key it
+// printed was for where the backend was. A nil Set has nothing to forget.
+func (s *Set) Forget(backend string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.helpers, backend)
+}
+
 // Helper is one backend's command and the key it last printed.
 type Helper struct {
 	set     *Set

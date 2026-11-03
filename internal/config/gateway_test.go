@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -168,7 +169,6 @@ func TestCleanGatewayURL(t *testing.T) {
 		"https://gw.example.com/":      "https://gw.example.com",
 		" https://gw.example.com/api ": "https://gw.example.com/api",
 		"http://127.0.0.1:4000":        "http://127.0.0.1:4000",
-		"http://localhost:4000/":       "http://localhost:4000",
 	} {
 		if got, err := CleanGatewayURL(raw); err != nil || got != want {
 			t.Errorf("%q: %q %v", raw, got, err)
@@ -178,8 +178,8 @@ func TestCleanGatewayURL(t *testing.T) {
 		"nonsense":                             "isn't a URL",
 		"http://gw.example.com":                "plain http",
 		"ftp://gw.example.com":                 "starts with https",
-		"https://gw.example.com/v1":            "use https://gw.example.com",
-		"https://gw.example.com/x/v1/messages": "use https://gw.example.com/x",
+		"https://gw.example.com/v1":            "leave /v1 off",
+		"https://gw.example.com/x/v1/messages": "leave /v1/messages off",
 		"https://u:" + key + "@gw.example.com": "a key goes in its own field",
 		"https://gw.example.com?key=" + key:    "a key goes in its own field",
 		"https://gw.example.com/" + key:        "a key goes in its own field",
@@ -214,5 +214,137 @@ func TestCheckGatewayHeaders(t *testing.T) {
 func TestGatewayKeyEnvIsNotAClientsToChoose(t *testing.T) {
 	if got := GatewayKeyEnv("acme-prod"); got != "OMNI_GATEWAY_ACME_PROD_KEY" {
 		t.Fatal(got)
+	}
+}
+
+func TestAKeyCantBeAHelperArgument(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "helper")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const key = "sk-ant-abcdefghijklmnop"
+	err := CheckGatewayHelper([]string{program, "--profile", key})
+	if err == nil || strings.Contains(err.Error(), key) {
+		t.Fatalf("%v", err)
+	}
+	if err := CheckGatewayHelper([]string{program, "--profile", "work"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A file a client wrote may not stop omni loading, however it got that way, and the
+// gateway has to stay there to be removed.
+func TestAGatewayHoldingAKeyDoesntStopOmniLoading(t *testing.T) {
+	const key = "sk-ant-abcdefghijklmnop"
+	for name, g := range map[string]Gateway{
+		"a helper's argument": {BaseURL: "https://gw.example.com", APIStyle: "anthropic", APIKeyHelper: []string{"/bin/echo", key}},
+		"a header":            {BaseURL: "https://gw.example.com", APIStyle: "anthropic", APIKeyEnv: "X", Headers: map[string]string{"X-A": key}},
+		"the URL":             {BaseURL: "https://gw.example.com/" + key, APIStyle: "anthropic", APIKeyEnv: "X"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := SaveGateways(home, map[string]Gateway{"bad": g}); err != nil {
+				t.Fatal(err)
+			}
+			for _, agent := range []string{"native", "claude"} {
+				eff, err := LoadFrom(home, agent, AgentDefaults{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := eff.Backends.V["bad"]; ok {
+					t.Fatal("it was used")
+				}
+				for _, is := range eff.Issues {
+					if strings.Contains(is.Message, key) {
+						t.Fatalf("%+v", is)
+					}
+				}
+			}
+			if stored, err := LoadGateways(home); err != nil || len(stored) != 1 {
+				t.Fatalf("%v %v", stored, err)
+			}
+		})
+	}
+}
+
+// With the file ignored the selection still names a gateway, and a client wrote both.
+func TestWhatAClientChoseCantStopALaunch(t *testing.T) {
+	home := t.TempDir()
+	if err := SaveApp(home, AppSettings{Model: "m", Backend: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	eff, err := LoadFrom(home, "claude", AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, is := range append(eff.Issues, eff.Check()...) {
+		if is.Level >= LevelError {
+			t.Fatalf("%+v", is)
+		}
+	}
+}
+
+func TestOmniConfNamingNoBackendIsStillAnError(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(GlobalConfigPath(home), []byte("[native]\nbackend = \"gone\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eff, err := LoadFrom(home, "claude", AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, is := range append(eff.Issues, eff.Check()...) {
+		found = found || (is.Path == "native.backend" && is.Level == LevelError)
+	}
+	if !found {
+		t.Fatal("a person's own file isn't excused")
+	}
+}
+
+func TestMoreURLsAreRefused(t *testing.T) {
+	for _, raw := range []string{
+		"https://gw.example.com#",
+		"https://gw.example.com/#",
+		"https://gw.example.com/v1/responses",
+		"https://gw.example.com/v1/models",
+		"http://localhost:1234",
+		"http://LOCALHOST:1234",
+		"https://exаmple.com", // the а is Cyrillic
+	} {
+		if got, err := CleanGatewayURL(raw); err == nil {
+			t.Errorf("%s came back as %s", raw, got)
+		}
+	}
+	_, err := CleanGatewayURL("https://gw.example.com/tenant-abc/v1")
+	if err == nil || strings.Contains(err.Error(), "tenant-abc") {
+		t.Fatalf("the URL may hold a token, so the words can't repeat it: %v", err)
+	}
+	if _, err := CleanGatewayURL("http://LOCALHOST:1"); err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestMoreHeaderNamesAreRefused(t *testing.T) {
+	for _, name := range []string{"X-Credential", "X-Pass", "X-Pwd", "X-Sid", "X-Access", "Bearer", "X-Jwt", "sk-ant-abcdefghijkl"} {
+		if err := CheckGatewayHeaders(map[string]string{name: "v"}); err == nil {
+			t.Errorf("%s", name)
+		}
+	}
+	for _, name := range []string{"X-Tenant", "X-Side", "X-Passthrough", "X-Accessory"} {
+		if err := CheckGatewayHeaders(map[string]string{name: "v"}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestMoreNamesAreRefused(t *testing.T) {
+	for _, name := range []string{"anthropic", "openai", "native", "default", strings.Repeat("a", 65), "sk-ant-abcdefghijkl"} {
+		if CheckGatewayName(name) == nil {
+			t.Errorf("%.20s", name)
+		}
+	}
+	if err := CheckGatewayName(strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
 	}
 }

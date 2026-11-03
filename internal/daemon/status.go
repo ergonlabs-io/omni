@@ -114,7 +114,7 @@ func needsCredential(eff *config.Effective, name string) bool {
 		if b.APIKeyEnv == "" {
 			return false
 		}
-		_, _, found := eff.SecretFor(b.APIKeyEnv)
+		_, _, found := eff.BackendSecret(b)
 		return !found
 	}
 	return name == provider.FamilyAnthropic || name == provider.FamilyOpenAI

@@ -409,9 +409,11 @@ func TestASessionWithNoCapacityIsRefused(t *testing.T) {
 // nothing else can reach a provider, so this looks.
 // isGatewayProbe is the one other caller. A gateway's test call is a person's click, one
 // call of a few tokens with no session to count it against, so no budget or capacity slot
-// sees it, and 08-configuration.md says so. Nothing else gets to be here.
+// sees it, and 08-configuration.md says so. daemon's onGateway is a Provider itself, and
+// only passes on what send gave it. Nothing else gets to be here.
 func isGatewayProbe(path string) bool {
-	return strings.HasSuffix(filepath.ToSlash(path), "internal/provider/probe.go")
+	path = filepath.ToSlash(path)
+	return strings.HasSuffix(path, "internal/provider/probe.go") || strings.HasSuffix(path, "internal/daemon/models.go")
 }
 
 func TestNothingButSendCallsAProvider(t *testing.T) {

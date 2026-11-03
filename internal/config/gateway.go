@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ const gatewaysPerm fs.FileMode = 0o600
 
 // Limits on what a client can have stored.
 const (
+	maxGatewayName    = 64
 	maxGatewayHeaders = 32
 	maxGatewayModels  = 500
 	maxGatewayKey     = 16 << 10
@@ -115,10 +117,23 @@ func replaceFile(path string, data []byte) error {
 		tmp.Close()
 		return fmt.Errorf("config: %w", err)
 	}
+	// On disk before the rename, or a power cut could leave an empty file in its place.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("config: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 	return nil
@@ -136,6 +151,15 @@ func loadGatewayLayer(e *Effective, home string) {
 	}
 	raw := make(map[string]rawBackend, len(gateways))
 	for name, g := range gateways {
+		if g.holdsCredential() {
+			e.Issues = append(e.Issues, Issue{
+				Path:    "backends",
+				Message: "ignored a gateway that looks like it holds a credential: remove it and add it again",
+				Source:  path,
+				Level:   LevelWarning,
+			})
+			continue
+		}
 		raw[name] = g.backend()
 	}
 	var issues []Issue
@@ -152,6 +176,13 @@ func loadGatewayLayer(e *Effective, home string) {
 			e.Backends.V[name] = b
 		}
 	}
+}
+
+// holdsCredential says scanCredentials would refuse this gateway, which would stop
+// omni loading. It looks where that does.
+func (g Gateway) holdsCredential() bool {
+	values := append([]string{g.BaseURL, g.APIKeyEnv}, g.APIKeyHelper...)
+	return slices.ContainsFunc(append(values, slices.Collect(maps.Values(g.Headers))...), looksLikeCredential)
 }
 
 func (g Gateway) backend() rawBackend {
@@ -175,10 +206,18 @@ func GatewayKeyEnv(name string) string {
 	return "OMNI_GATEWAY_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_KEY"
 }
 
-// CheckGatewayName says why a gateway can't have this name, in words to show.
+// reservedGatewayNames mean something else where a backend's name goes: the first two
+// are accounts in native.provider_max_inflight.
+var reservedGatewayNames = []string{"anthropic", "openai", "native", "default"}
+
+// CheckGatewayName says why a gateway can't have this name, in words to show. The
+// words never repeat it, as it may be a key pasted into the wrong field.
 func CheckGatewayName(name string) error {
-	if !backendNameRe.MatchString(name) {
-		return errors.New("a gateway's name can have lowercase letters, digits, - and _, and starts with a letter or digit")
+	if !backendNameRe.MatchString(name) || len(name) > maxGatewayName || looksLikeCredential(name) {
+		return fmt.Errorf("a gateway's name can have lowercase letters, digits, - and _, starts with a letter or digit, and is %d characters at most", maxGatewayName)
+	}
+	if slices.Contains(reservedGatewayNames, name) {
+		return errors.New("omni uses that name for something else: choose another")
 	}
 	return nil
 }
@@ -192,26 +231,34 @@ func CleanGatewayURL(raw string) (string, error) {
 	if err != nil || u.Host == "" {
 		return "", errors.New("that isn't a URL. " + shape)
 	}
-	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || looksLikeCredential(clean) {
-		return "", errors.New("the URL can't hold a user name, a password, a query or a key: a key goes in its own field")
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(clean, "#") || looksLikeCredential(clean) {
+		return "", errors.New("the URL can't hold a user name, a password, a query, a fragment or a key: a key goes in its own field")
+	}
+	if strings.ContainsFunc(u.Hostname(), func(r rune) bool { return r >= 0x80 }) {
+		return "", errors.New("write the host in plain characters, with its xn-- form if it has one: letters from other alphabets can look like a host they aren't")
 	}
 	switch {
 	case u.Scheme == "https":
-	case u.Scheme == "http" && isLoopbackAddr(u.Host):
+	case u.Scheme == "http" && net.ParseIP(u.Hostname()) != nil && isLoopbackAddr(u.Host):
+	case u.Scheme == "http" && strings.EqualFold(u.Hostname(), "localhost"):
+		return "", errors.New("use the address, http://127.0.0.1, and not localhost: a name is whatever the resolver says it is")
 	case u.Scheme == "http":
 		return "", errors.New("omni won't send prompts or a key over plain http to another machine: use https")
 	default:
 		return "", errors.New("a gateway's URL starts with https://, or http:// on this machine")
 	}
 	path := strings.TrimRight(u.Path, "/")
-	for _, suffix := range agentRequestSuffixes {
+	for _, suffix := range slices.Concat(agentRequestSuffixes, gatewayRequestSuffixes) {
 		if strings.HasSuffix(path, suffix) {
-			return "", fmt.Errorf("leave %s off the end, as omni adds the API's own path: use %s://%s%s",
-				suffix, u.Scheme, u.Host, strings.TrimSuffix(path, suffix))
+			return "", fmt.Errorf("leave %s off the end, as omni adds the API's own path", suffix)
 		}
 	}
 	return clean, nil
 }
+
+// gatewayRequestSuffixes are the paths a native session and a test call add that an
+// agent's don't.
+var gatewayRequestSuffixes = []string{"/v1/responses", "/v1/models"}
 
 // ValidAPIStyle reports whether s is a style a backend can have.
 func ValidAPIStyle(s string) bool { return validAPIStyle(s) }
@@ -226,7 +273,9 @@ var (
 	headerNameRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 	// credentialHeaderRe is any header a credential is likely to travel in. Headers
 	// are stored in config, so they're for routing, and a key goes in its own field.
-	credentialHeaderRe = regexp.MustCompile(`(?i)auth|key|token|secret|password|cookie|signature`)
+	// The short words only count as a whole word of the name, so X-Accessory and
+	// X-Side aren't caught by them.
+	credentialHeaderRe = regexp.MustCompile(`(?i)auth|key|token|secret|password|cookie|signature|credential|bearer|(^|-)(pass|pwd|sid|access|jwt)(-|$)`)
 )
 
 // ParseHeaderLines reads headers as a person wrote them, each "Name: value". Blank
@@ -268,6 +317,9 @@ func CheckGatewayHeaders(headers map[string]string) error {
 	for name, value := range headers {
 		if !headerNameRe.MatchString(name) {
 			return errors.New("a header's name can have letters, digits and -, and 64 characters at most")
+		}
+		if looksLikeCredential(name) {
+			return errors.New("a header's name looks like a key: a key goes in its own field")
 		}
 		if credentialHeaderRe.MatchString(name) || looksLikeCredential(value) {
 			return fmt.Errorf("%s looks like it holds a credential, and headers are kept in config: a key goes in its own field", name)
@@ -317,6 +369,9 @@ func CheckGatewayKey(key string) error {
 func CheckGatewayHelper(command []string) error {
 	if len(command) == 0 || !filepath.IsAbs(command[0]) {
 		return errors.New("a key helper starts with the program's absolute path")
+	}
+	if slices.ContainsFunc(command, looksLikeCredential) {
+		return errors.New("a key helper can't be given a key, as its arguments are kept in config: have the program find it")
 	}
 	fi, err := os.Stat(command[0])
 	if err != nil {

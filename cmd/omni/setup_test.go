@@ -314,3 +314,31 @@ func TestGatewayKeyIsNeverAnArgument(t *testing.T) {
 		}
 	}
 }
+
+// A gateway's words stop at the daemon, so what it lists can't reach the terminal.
+func TestAGatewaysWordsDontReachTheTerminal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			fmt.Fprint(w, `{"data":[{"id":"\u001b]0;pwned\u0007 any words"}]}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	env := setupHome(t, "[native]\nallow_real_credentials = true\n")
+	if _, stderr, err := runWithInput(t, env, gatewayTestKey+"\n", "gateway", "add", "acme", "--url", srv.URL); err != nil {
+		t.Fatalf("%v %q", err, stderr)
+	}
+	stdout, stderr, err := omni(t, env, "gateway", "test", "acme")
+	if err == nil || strings.Contains(stdout+stderr, "\x1b") || strings.Contains(stdout+stderr, "pwned") {
+		t.Fatalf("%v %q %q", err, stdout, stderr)
+	}
+}
+
+func TestGatewayChangeNeedsAGateway(t *testing.T) {
+	env := setupHome(t, "")
+	_, stderr, err := omni(t, env, "gateway", "change", "nobody", "--url", "http://127.0.0.1:1", "--no-key")
+	if err == nil || !strings.Contains(stderr, "no gateway called nobody") {
+		t.Fatalf("%v %q", err, stderr)
+	}
+}

@@ -7,7 +7,8 @@ import (
 
 // gatewayTestWait bounds a test call. A client's requests are handled one at a time,
 // so this holds up the rest of that client's, as mcpAuthWait does.
-const gatewayTestWait = 20 * time.Second
+// It's longer than a key helper may take, so that a slow one gets to say so.
+const gatewayTestWait = 45 * time.Second
 
 // How a gateway gets a key.
 const (
@@ -37,7 +38,10 @@ type Gateway struct {
 	// open.
 	Credential string `json:"credential"`
 	KeySaved   bool   `json:"keySaved"`         // the key it names can be found
-	Helper     string `json:"helper,omitempty"` // the program, with no arguments
+	Helper     string `json:"helper,omitempty"` // the program
+	// HelperArgs are its arguments, on a gateway. Nothing here is a key: gateway.save
+	// refuses one that looks like it.
+	HelperArgs []string `json:"helperArgs,omitempty"`
 	// Headers are routing headers. An omni.conf backend's aren't listed: nothing
 	// checked what a person put there.
 	Headers []string `json:"headers,omitempty"` // each "Name: value"
@@ -65,6 +69,9 @@ type GatewayListResult struct {
 	RealCredentials bool `json:"realCredentials"`
 	// Hold says what that means for a gateway, in words to show, while it's off.
 	Hold string `json:"hold,omitempty"`
+	// Problem says why this can't be everything, in words to show: a file omni can't
+	// read means there may be gateways that aren't listed.
+	Problem string `json:"problem,omitempty"`
 	// Notes are sentences a client shows as they are.
 	Notes []string `json:"notes"`
 }
@@ -151,6 +158,11 @@ type Gateways interface {
 	TestGateway(context.Context, GatewayTestParams) (GatewayTestResult, error)
 	RemoveGateway(GatewayRef) (StatusResult, error)
 	SelectGateway(GatewaySelectParams) (StatusResult, error)
+}
+
+// GatewayNames says whether a backend is a gateway, which daemon.setModel asks.
+type GatewayNames interface {
+	IsGateway(name string) bool
 }
 
 func (c *call) gateways() (Gateways, error) {

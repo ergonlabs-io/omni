@@ -432,6 +432,9 @@ type ModelCall struct {
 
 	ResponseRef BlobRef `json:"responseRef,omitempty"`
 	Status      int     `json:"status,omitempty"`
+	// Gateway names the gateway a native session sent this to, if it did. A session
+	// holds no other record of it, and it's how a session finds out its gateway has gone.
+	Gateway string `json:"gateway,omitempty"`
 	// Flags say why the call's record can't be taken at face value. They are the
 	// ledger's: "dropped_frames" means response bytes were lost, and
 	// "body_not_durable" that BodyRef may not have survived a power loss, and

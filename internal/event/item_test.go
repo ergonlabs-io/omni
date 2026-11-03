@@ -58,6 +58,7 @@ func allBodies() []Body {
 		ModelCall{
 			ResponseRef: "001.response.sse",
 			Status:      200,
+			Gateway:     "acme",
 			Flags:       []string{"dropped_frames"},
 			Model:       "m", PrefixHash: "h", ThreadID: "a1", ThreadKind: ThreadSubagent, BodyRef: "sha256:ab",
 			Link: &ThreadLink{

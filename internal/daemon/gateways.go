@@ -7,19 +7,25 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
-var _ api.Gateways = (*Settings)(nil)
+var (
+	_ api.Gateways     = (*Settings)(nil)
+	_ api.GatewayNames = (*Settings)(nil)
+)
 
 // gatewayNotes are what a person should know before picking one. Each is true of
 // what the daemon does.
 var gatewayNotes = []string{
 	"Only omni's own sessions use a gateway. Claude Code and Codex keep their own sign-in and send prompts where they always did.",
 	"Choosing a gateway applies to new sessions. An open session moves to it the next time it starts up.",
+	"Removing a gateway, or stopping using it, stops open sessions too: nothing more goes to it, and their next message is refused and says why.",
 }
 
 // gatewayHold is the hold, for someone setting up a gateway.
@@ -31,9 +37,13 @@ func (s *Settings) Gateways() api.GatewayListResult {
 	got := api.GatewayListResult{Gateways: []api.Gateway{}, Notes: slices.Clone(gatewayNotes)}
 	eff, err := s.Readiness.Models.load()
 	if err != nil {
+		got.Problem = err.Error()
 		return got
 	}
-	stored, _ := config.LoadGateways(s.Home)
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil {
+		got.Problem = err.Error()
+	}
 	model := s.Readiness.Models.Default()
 	states := map[string]api.ProviderStatus{}
 	for _, p := range providers(eff, model, s.Readiness.Models.Helpers) {
@@ -49,12 +59,15 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		switch {
 		case b.APIKeyHelper.Source != "":
 			g.Credential, g.Helper, g.KeySaved = api.CredentialHelper, b.APIKeyHelper.V[0], true
+			if b.Gateway {
+				g.HelperArgs = b.APIKeyHelper.V[1:]
+			}
 		case b.APIKeyEnv != "":
 			g.Credential = api.CredentialEnv
 			if b.Gateway {
 				g.Credential = api.CredentialKey
 			}
-			_, _, g.KeySaved = eff.SecretFor(b.APIKeyEnv)
+			_, _, g.KeySaved = eff.BackendSecret(b)
 		default:
 			g.Credential = api.CredentialNone
 		}
@@ -63,6 +76,16 @@ func (s *Settings) Gateways() api.GatewayListResult {
 			g.Headers, g.Models, g.Listed = config.HeaderLines(st.Headers), orEmpty(st.Models), orEmpty(st.Listed)
 		}
 		got.Gateways = append(got.Gateways, g)
+	}
+	// What config left out is still in the file, and has to be there to be taken out.
+	// Nothing of it is repeated: it's left out for what it holds.
+	for _, name := range slices.Sorted(maps.Keys(stored)) {
+		if _, ok := eff.Backends.V[name]; !ok && config.CheckGatewayName(name) == nil {
+			got.Gateways = append(got.Gateways, api.Gateway{
+				Name: name, Models: []string{}, Listed: []string{}, Editable: true, State: api.ProviderUnusable,
+				Detail: "omni can't use this gateway as it's saved. Remove it and add it again.",
+			})
+		}
 	}
 	got.Destination = destination(eff, model)
 	got.RealCredentials = eff.NativeRealCredentials.V
@@ -92,6 +115,8 @@ func orEmpty(list []string) []string {
 func (s *Settings) SaveGateway(p api.GatewaySaveParams) (api.Gateway, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	gatewayMoving.Lock()
+	defer gatewayMoving.Unlock()
 	eff, err := s.Readiness.Models.load()
 	if err != nil {
 		return api.Gateway{}, err
@@ -105,14 +130,19 @@ func (s *Settings) SaveGateway(p api.GatewaySaveParams) (api.Gateway, error) {
 		return api.Gateway{}, err
 	}
 	old, had := stored[p.Name]
-	stored[p.Name] = g
-	if err := config.SaveGateways(s.Home, stored); err != nil {
-		return api.Gateway{}, err
-	}
-	if g.APIKeyEnv == "" || (had && !config.SameOrigin(old.BaseURL, g.BaseURL)) {
+	// The key goes first: a failure either way has to leave no key at the new address.
+	// One already there when a gateway is new was given for something else.
+	if g.APIKeyEnv == "" || !had || !config.SameOrigin(old.BaseURL, g.BaseURL) {
 		if err := config.RemoveCredential(s.Home, config.GatewayKeyEnv(p.Name)); err != nil {
 			return api.Gateway{}, err
 		}
+	}
+	if !config.SameOrigin(old.BaseURL, g.BaseURL) {
+		s.Readiness.Models.Helpers.Forget(p.Name)
+	}
+	stored[p.Name] = g
+	if err := config.SaveGateways(s.Home, stored); err != nil {
+		return api.Gateway{}, err
 	}
 	return s.listed(p.Name), nil
 }
@@ -157,6 +187,9 @@ func (s *Settings) checkGateway(p api.GatewaySaveParams, eff *config.Effective, 
 	}
 	if had && !p.Replace {
 		return config.Gateway{}, fmt.Errorf("%w: there's already a gateway called %s", api.ErrGatewayTaken, p.Name)
+	}
+	if !had && p.Replace {
+		return config.Gateway{}, fmt.Errorf("%w: there's no gateway called %s", api.ErrBadSetting, p.Name)
 	}
 	for other := range stored {
 		if other != p.Name && config.GatewayKeyEnv(other) == config.GatewayKeyEnv(p.Name) {
@@ -250,7 +283,9 @@ func (s *Settings) listed(name string) api.Gateway {
 // answer: what comes back says why, in the daemon's words and never a server's.
 func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (api.GatewayTestResult, error) {
 	got := api.GatewayTestResult{Models: []string{}}
+	gatewayMoving.RLock()
 	eff, err := s.Readiness.Models.load()
+	gatewayMoving.RUnlock()
 	if err != nil {
 		return got, err
 	}
@@ -287,11 +322,7 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 	}
 	found := provider.Probe(ctx, prov, model)
 	got.Ran, got.Model, got.Listed, got.Status = true, found.Model, found.Listed, found.Status
-	for _, m := range found.Models {
-		if config.ValidModelName(m) { // a gateway's words: they're data
-			got.Models = append(got.Models, m)
-		}
-	}
+	got.Models = append(got.Models, found.Models...)
 	got.OK = found.Outcome == provider.ProbeOK
 	if !got.OK {
 		got.ReasonCode, got.Problem = string(found.Outcome), probeWords(b, prov.Family(), found)
@@ -350,7 +381,7 @@ func probeWords(b config.Backend, family string, r provider.ProbeResult) string 
 		}
 		return fmt.Sprintf("%s refused the key. Check it, and that it can use this gateway.", host)
 	case provider.ProbeKeyHelper:
-		return fmt.Sprintf("The key helper gave no key: %s", r.Detail)
+		return fmt.Sprintf("The key helper %s.", strings.TrimPrefix(r.Detail, fmt.Sprintf("backend %s: api_key_helper ", b.Name)))
 	case provider.ProbeBilling:
 		return fmt.Sprintf("%s took the key, and says this account is out of credit.", host)
 	case provider.ProbeBusy:
@@ -378,11 +409,14 @@ func styleName(style string) string {
 	return "Anthropic Messages API"
 }
 
-// RemoveGateway takes a gateway, its key and any selection of it away. Sessions that
-// were using it stop at their next start, with a log that says why.
+// RemoveGateway takes a gateway, its key and any selection of it away. A session using
+// it sends nothing more: its next request is refused, and its log says why. See
+// Models.Gone. The key goes first, so that a failure leaves a gateway to try again on.
 func (s *Settings) RemoveGateway(p api.GatewayRef) (api.StatusResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	gatewayMoving.Lock()
+	defer gatewayMoving.Unlock()
 	eff, err := s.Readiness.Models.load()
 	if err != nil {
 		return api.StatusResult{}, err
@@ -401,6 +435,14 @@ func (s *Settings) RemoveGateway(p api.GatewayRef) (api.StatusResult, error) {
 	if eff.NativeBackend.V == p.Name && config.SetByPerson(s.Home, eff.NativeBackend) {
 		return api.StatusResult{}, fmt.Errorf("%w: native.backend at %s names %s: change that first", api.ErrSettingLocked, eff.NativeBackend.Source, p.Name)
 	}
+	if source := s.routeNaming(p.Name); source != "" {
+		return api.StatusResult{}, fmt.Errorf("%w: a route at %s names %s: change that first", api.ErrSettingLocked, source, p.Name)
+	}
+	if g.APIKeyEnv != "" {
+		if err := config.RemoveCredential(s.Home, g.APIKeyEnv); err != nil {
+			return api.StatusResult{}, err
+		}
+	}
 	app, _ := config.LoadApp(s.Home)
 	if app.Backend == p.Name {
 		app.Backend, app.Model = "", ""
@@ -412,12 +454,35 @@ func (s *Settings) RemoveGateway(p api.GatewayRef) (api.StatusResult, error) {
 	if err := config.SaveGateways(s.Home, stored); err != nil {
 		return api.StatusResult{}, err
 	}
-	if g.APIKeyEnv != "" {
-		if err := config.RemoveCredential(s.Home, g.APIKeyEnv); err != nil {
-			return api.StatusResult{}, err
+	s.Readiness.Models.Helpers.Forget(p.Name)
+	return s.Readiness.Status(), nil
+}
+
+// routeNaming says where a person routed an agent to this backend, if they did. Removing
+// it would stop that agent launching.
+func (s *Settings) routeNaming(name string) string {
+	for _, p := range profile.All() {
+		eff, err := config.LoadFrom(s.Home, p.Name, config.AgentDefaults{APIStyle: string(p.APIStyle), Upstream: p.Upstream})
+		if err != nil {
+			continue
+		}
+		for _, r := range eff.Routes.V {
+			if r.Backend == name {
+				return r.Source
+			}
 		}
 	}
-	return s.Readiness.Status(), nil
+	return ""
+}
+
+// IsGateway reports whether a backend is a gateway, which daemon.setModel needs
+// gateway.manage to choose.
+func (s *Settings) IsGateway(name string) bool {
+	eff, err := s.Readiness.Models.load()
+	if err != nil {
+		return true // nothing can say it isn't
+	}
+	return eff.Backends.V[name].Gateway
 }
 
 // SelectGateway says where native sessions go. It's daemon.setModel with a gateway's

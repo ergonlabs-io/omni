@@ -51,6 +51,13 @@ programs can see. It goes in `~/.omni/credentials`, and can't be read back.
 Saving sends nothing and selects nothing. Selecting applies to new sessions, and an open
 session moves the next time it starts up. What `omni.conf` sets wins over all of this.
 
+## Stop using one
+
+`omni gateway remove`, `omni gateway use --none` and moving a gateway to another address all
+stop open sessions too. Nothing more goes to it: a session's next message is refused, with
+the reason, and the one after that goes wherever omni is set to go then. A gateway a route in
+`omni.conf` names can't be removed until you change the route.
+
 ## Test one
 
 `omni gateway test` makes one small call and says what happened: the URL is wrong, the key
@@ -75,4 +82,5 @@ omni has no native sign-in for these, so reach them through a gateway that trans
 
 Only you, on your own machine. A repository can't name or change a gateway, a paired phone
 can't reach any of this, and a key can't follow a gateway to another server: changing the
-address drops the key.
+address drops the key. A gateway's key is the one you gave it: a variable of that name in the
+environment is ignored, so use a backend in `omni.conf` for a key from the environment.

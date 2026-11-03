@@ -481,6 +481,25 @@ func TestSetupNeedsTheConfigureGrant(t *testing.T) {
 	refused(t, phone, "daemon.settings", Empty{}, CodeNotPermitted)
 }
 
+// withGateway is settings with one gateway, called acme.
+type withGateway struct{ fakeSettings }
+
+func (withGateway) IsGateway(name string) bool { return name == "acme" }
+
+// Choosing a gateway is saying where every prompt goes, whichever method does it.
+func TestSetModelCantChooseAGatewayWithoutTheGrant(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Settings = withGateway{}
+		s.grantsFor = func(ClientInfo) []string { return []string{grantConfigure} }
+	}
+	h.start()
+	c := h.client("configure")
+	refused(t, c, "daemon.setModel", SetModelParams{Model: "m", Backend: "acme"}, CodeNotPermitted)
+	rpc[StatusResult](t, c, "daemon.setModel", SetModelParams{Model: "m", Backend: "mine"})
+	rpc[StatusResult](t, c, "daemon.setModel", SetModelParams{Model: "m"})
+}
+
 type fakeSettings struct {
 	err error
 }

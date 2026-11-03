@@ -47,7 +47,7 @@ func TurnOver(code string) bool {
 
 // CannotRun reports whether a notice says a session can't run, and why in its text.
 func CannotRun(code string) bool {
-	return code == loop.NoticeCannotRun || code == loop.NoticeSandbox
+	return code == loop.NoticeCannotRun || code == loop.NoticeSandbox || code == loop.NoticeGatewayGone
 }
 
 // childRef is a child session, where its parent announced it, and its latest state.

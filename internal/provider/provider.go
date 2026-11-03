@@ -15,6 +15,14 @@ type Provider interface {
 	Stream(ctx context.Context, req Request) (Stream, error)
 }
 
+// OnGateway is a Provider that sends to a gateway, for a session to record which. Its
+// Stream fails with KindGatewayGone, having sent nothing, once that gateway has been
+// removed or a person has stopped using it.
+type OnGateway interface {
+	Provider
+	Gateway() string
+}
+
 // Request is a model call. Body is byte-exact: an adapter never re-serialises
 // it, so a hash of the prefix covers what is actually sent.
 type Request struct {

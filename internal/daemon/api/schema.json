@@ -2043,6 +2043,19 @@
             }
           ]
         },
+        "helperArgs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "host": {
           "type": "string"
         },
@@ -2180,6 +2193,16 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -3517,6 +3540,16 @@
             }
           ]
         },
+        "gateway": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "link": {
           "anyOf": [
             {
@@ -3627,6 +3660,16 @@
         },
         "default": {
           "type": "boolean"
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Destination"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "detail": {
           "anyOf": [

@@ -33,6 +33,9 @@ it at the terminal, or read it from stdin. It's never an argument, which other
 programs can see. A key doesn't follow a gateway to another server: "change" to a new
 address drops it, so run "key" again.
 
+"remove", "use --none" and a new address stop open sessions too: nothing more goes
+to the gateway, and a session's next message is refused and says why.
+
 FLAGS
     --url <url>            the address before /v1
     --style <style>        the gateway's default API style: anthropic (the default) or
@@ -165,7 +168,7 @@ func runGateway(inv *Invocation) int {
 		if f.asJSON {
 			return printJSON(status)
 		}
-		fmt.Fprintf(os.Stdout, "removed %s and its key\n", cell(names[0]))
+		fmt.Fprintf(os.Stdout, "removed %s and its key. Open sessions send nothing more to it: their next message is refused, and says why.\n", cell(names[0]))
 		return exitOK
 	}
 	return usageError(gatewayHelp, "unknown gateway command %q", verb)
@@ -208,6 +211,7 @@ func saveGateway(f *gatewayFlags, name string, replace bool) int {
 	}
 	if key != "" {
 		if err := d.call(ctx, "gateway.setKey", api.GatewayKeyParams{Name: name, Key: key}, &got); err != nil {
+			errorf("%s was saved with no key: run omni gateway key %s\n", cell(name), cell(name))
 			return report(err)
 		}
 	}
@@ -272,7 +276,7 @@ func testGateway(f *gatewayFlags, name string) int {
 		return exitOK
 	}
 	if !f.asJSON {
-		errorf("%s\n", got.Problem)
+		errorf("%s\n", cell(got.Problem))
 	}
 	return exitUnavailable
 }
@@ -286,9 +290,12 @@ func useGateway(f *gatewayFlags, name string) int {
 		return printJSON(status)
 	}
 	if status.Destination != nil {
-		fmt.Fprintln(os.Stdout, status.Destination.Text)
+		fmt.Fprintln(os.Stdout, cell(status.Destination.Text))
 	} else {
 		fmt.Fprintln(os.Stdout, "no gateway selected")
+	}
+	if name == "" {
+		fmt.Fprintln(os.Stdout, "Open sessions on it send nothing more: their next message is refused, and says why.")
 	}
 	if status.Model.Problem != "" {
 		fmt.Fprintf(os.Stderr, "omni: it can't run yet: %s\n", cell(status.Model.Problem))
@@ -304,7 +311,10 @@ func listGateways(asJSON bool) int {
 	if asJSON {
 		return printJSON(got)
 	}
-	if len(got.Gateways) == 0 {
+	if got.Problem != "" {
+		errorf("%s\n", cell(got.Problem))
+	}
+	if len(got.Gateways) == 0 && got.Problem == "" {
 		fmt.Fprintln(os.Stdout, "no gateways: add one with omni gateway add")
 	} else {
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -319,7 +329,7 @@ func listGateways(asJSON bool) int {
 		w.Flush()
 	}
 	if got.Destination != nil {
-		fmt.Fprintf(os.Stdout, "\n%s\n", got.Destination.Text)
+		fmt.Fprintf(os.Stdout, "\n%s\n", cell(got.Destination.Text))
 	}
 	if got.Locked != "" {
 		fmt.Fprintf(os.Stderr, "omni: %s\n", got.Locked)

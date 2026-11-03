@@ -63,6 +63,7 @@ const (
 	NoticeSkillLoaded     = "skill_loaded"             // the model read a skill's body
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
+	NoticeGatewayGone     = "gateway_gone"             // as NoticeCannotRun: its gateway was removed, and nothing went there
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
 	NoticeTreeLimit       = "tree_limit"               // the tree's limits stopped this session
 	NoticeBudget          = "budget_exceeded"          // a budget stopped this session
@@ -253,21 +254,22 @@ type Config struct {
 
 // Session runs one session. It is good for one Run.
 type Session struct {
-	cfg        Config
-	lim        Limits
-	workspace  string
-	model      string
-	family     string
-	tools      map[string]tools.Tool
-	extra      []tools.Tool // added to the set, for tests
-	ledger     *edit.Ledger
-	procs      *tools.Processes
-	mcp        *mcp.Servers
-	skills     atomic.Pointer[skills.Catalog]        // as of the latest refresh
-	callNames  map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
-	showImages bool                                  // this batch's tools can show the model images
-	priority   capacity.Priority                     // the running turn's
-	unchecked  bool                                  // a model call ended since the daemon last said to go on
+	cfg         Config
+	lim         Limits
+	workspace   string
+	model       string
+	family      string
+	tools       map[string]tools.Tool
+	extra       []tools.Tool // added to the set, for tests
+	ledger      *edit.Ledger
+	procs       *tools.Processes
+	mcp         *mcp.Servers
+	skills      atomic.Pointer[skills.Catalog]        // as of the latest refresh
+	callNames   map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
+	showImages  bool                                  // this batch's tools can show the model images
+	priority    capacity.Priority                     // the running turn's
+	unchecked   bool                                  // a model call ended since the daemon last said to go on
+	gatewayGone bool                                  // this run's API refused to send: only a new run can
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping
@@ -624,6 +626,10 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			resume = nil
 			if err := s.runTurn(ctx, turn); err != nil {
 				return err
+			}
+			// A session with commands running stays for them, as an idle one does.
+			if s.gatewayGone && s.procs.Running() == 0 && !s.procs.EventsWaiting() {
+				return nil
 			}
 			if !idle.Stop() {
 				select {

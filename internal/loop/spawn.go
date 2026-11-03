@@ -158,6 +158,23 @@ func (s *Session) refused(turn event.TurnID, err error) ending {
 	return failedTurn("%v", err)
 }
 
+// LastGateway names the gateway a session last called, unless it has been told that
+// gateway has gone. That's said once: after it, a person who sends another message has
+// heard, and the session goes where omni is set to go now.
+func LastGateway(entries []event.Entry) string {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch b := entries[i].Item.Body.(type) {
+		case event.ModelCall:
+			return b.Gateway
+		case event.Notice:
+			if b.Code == NoticeGatewayGone {
+				return ""
+			}
+		}
+	}
+	return ""
+}
+
 // ForkPoint says how much of a log a child forked from a call starts with: all of
 // it up to the response that made the call. That response is unfinished, and what
 // follows it is the parent's turn going on, none of which the child should take for
@@ -207,7 +224,7 @@ func Outcome(entries []event.Entry, why error) event.Result {
 		res.Summary = why.Error()
 		return res
 	}
-	over := false
+	over, gone := false, false
 	for _, e := range entries {
 		switch b := e.Item.Body.(type) {
 		case event.AssistantMessage:
@@ -223,9 +240,14 @@ func Outcome(entries []event.Entry, why error) event.Result {
 			case NoticeTurnInterrupted:
 				res.Status = event.ResultInterrupted
 			case NoticeTurnFailed:
-				res.Status, res.Summary = event.ResultFailed, b.Text
+				res.Status = event.ResultFailed
+				if !gone {
+					res.Summary = b.Text
+				}
 			case NoticeStopped:
 				res.Summary = b.Text
+			case NoticeGatewayGone:
+				res.Summary, gone = b.Text, true
 			case NoticeCannotRun, NoticeSandbox:
 				res.Summary = b.Text
 			}

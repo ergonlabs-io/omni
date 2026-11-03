@@ -41,7 +41,7 @@ func ForModel(eff *config.Effective, model string, helpers *keyhelper.Set) (Prov
 	}
 	family, ok := FamilyOf(model)
 	if !ok {
-		return nil, fmt.Errorf("omni can't tell which API serves model %q: set native.backend in omni.conf to one of your [backends]", model)
+		return nil, fmt.Errorf("omni can't tell which API serves model %q. If it was on a gateway, that gateway may have been removed: choose one with omni gateway use, or set native.backend in omni.conf to one of your [backends]", model)
 	}
 	return New(eff, family)
 }
@@ -93,7 +93,7 @@ func NewBackendFor(eff *config.Effective, b config.Backend, model string, helper
 		o.Keys = helpers.For(b.Name, b.APIKeyHelper.V)
 	}
 	if b.APIKeyEnv != "" {
-		key, _, ok := eff.SecretFor(b.APIKeyEnv)
+		key, _, ok := eff.BackendSecret(b)
 		if !ok {
 			return nil, missingCredential(eff, "backend "+b.Name, b.APIKeyEnv)
 		}

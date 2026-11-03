@@ -1146,6 +1146,16 @@
             }
           ]
         },
+        "gateway": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "link": {
           "anyOf": [
             {

@@ -82,7 +82,7 @@ func buildBackend(b config.Backend, agentUpstream string, eff *config.Effective)
 
 	switch b.Policy(agentUpstream) {
 	case config.AuthSubstitute:
-		key, _, ok := eff.SecretFor(b.APIKeyEnv)
+		key, _, ok := eff.BackendSecret(b)
 		if !ok {
 			return nil, fmt.Errorf(
 				"backend %q needs $%s, which is set neither in the environment nor in %s — "+

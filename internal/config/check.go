@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,11 +69,17 @@ func checkNative(e *Effective) {
 	if _, ok := e.Backends.V[name]; ok {
 		return
 	}
+	// What a client chose can't stop a launch: nothing a client wrote may, and the
+	// gateway it named can go with no one having done anything wrong.
+	level := LevelError
+	if strings.HasSuffix(filepath.ToSlash(e.NativeBackend.Source), AppConfigName) {
+		level = LevelWarning
+	}
 	e.checkIssues = append(e.checkIssues, Issue{
 		Path:    "native.backend",
 		Message: fmt.Sprintf("native.backend names %q, which no [backends] table declares%s", name, didYouMeanBackend(name, e.Backends.V)),
 		Source:  e.NativeBackend.Source,
-		Level:   LevelError,
+		Level:   level,
 	})
 }
 
@@ -261,7 +268,7 @@ func checkBackendKeys(e *Effective) {
 		if b.APIKeyEnv == "" {
 			continue
 		}
-		if _, _, ok := e.SecretFor(b.APIKeyEnv); ok {
+		if _, _, ok := e.BackendSecret(b); ok {
 			continue
 		}
 		e.checkIssues = append(e.checkIssues, Issue{

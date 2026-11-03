@@ -641,6 +641,7 @@ detail?: (string | null)
 editable: boolean
 headers?: (string[] | null)
 helper?: (string | null)
+helperArgs?: (string[] | null)
 host: string
 keySaved: boolean
 listed: (string[] | null)
@@ -661,6 +662,7 @@ gateways: (Gateway[] | null)
 hold?: (string | null)
 locked?: (string | null)
 notes: (string[] | null)
+problem?: (string | null)
 realCredentials: boolean
 }
 export interface GatewayRef {
@@ -876,6 +878,7 @@ url: string
 export interface ModelCall {
 bodyRef: string
 flags?: (string[] | null)
+gateway?: (string | null)
 link?: (ThreadLink | null)
 model: string
 prefixHash?: (string | null)
@@ -906,6 +909,7 @@ name: string
 export interface ModelInfo {
 backend?: (string | null)
 default: boolean
+destination?: (Destination | null)
 detail?: (string | null)
 model: string
 provider: string

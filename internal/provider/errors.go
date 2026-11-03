@@ -24,6 +24,7 @@ const (
 	KindEmptyResponse     Kind = "empty_response"      // finished with nothing in it
 	KindProtocol          Kind = "protocol"            // not the stream we expect
 	KindCanceled          Kind = "canceled"            // the caller gave up
+	KindGatewayGone       Kind = "gateway_gone"        // nothing was sent: see OnGateway
 	KindUnknown           Kind = "unknown"             // a failure we can't classify
 )
 

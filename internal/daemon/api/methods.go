@@ -36,6 +36,8 @@ const (
 	grantConfigure = "daemon.configure"
 	// grantGateway is saying where every prompt goes and handing over a key, so it's
 	// apart from grantConfigure and stronger than anything that only drives a session.
+	// A key helper is a program the daemon runs as the person running it, outside any
+	// sandbox, so whoever holds this can run any command on this machine.
 	// Only the local owner holds it, as part of everything: no paired device gets it.
 	grantGateway = "gateway.manage"
 	// grantSchedule is making a schedule, and resuming or extending one, which are the
@@ -303,6 +305,11 @@ func (c *call) daemonSetModel(p SetModelParams) (StatusResult, error) {
 	s, err := c.settings()
 	if err != nil {
 		return StatusResult{}, err
+	}
+	// Choosing a gateway here is what gateway.select does, so it takes the same grant.
+	// A backend omni.conf declares was a person's own choice to begin with.
+	if g, ok := s.(GatewayNames); ok && p.Backend != "" && g.IsGateway(p.Backend) && !c.c.may(grantGateway) {
+		return StatusResult{}, fail(rpcServerError, CodeNotPermitted, "choosing a gateway needs the %s grant", grantGateway)
 	}
 	return s.SetModel(p)
 }
