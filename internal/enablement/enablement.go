@@ -60,14 +60,14 @@ var (
 	permissionRules = Control{What: "rules that decide what a session may do", in: "internal/policy"}
 	taintTracking   = Control{What: "tracking of which sessions have read something untrusted", in: "internal/daemon/api"}
 	taintGate       = Control{What: "asking you before a session that read something untrusted acts", in: "internal/loop/dispatch.go"}
-	actionRules     = Control{What: "rules that judge each browser action by what it could do"}
+	actionRules     = Control{What: "rules that judge each browser action by what it could do", in: "internal/policy/action.go"}
 	egress          = Control{What: "limits on which addresses the browser can reach"}
 	captures        = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
 	retention       = Control{What: "deleting old session records on a schedule"}
 
 	takeover       = Control{What: "a way for you to take the browser over and sign in yourself"}
 	personApproval = Control{What: "approvals that only you can give, never a program in the session", in: "internal/daemon/api/approvaltoken.go"}
-	personOnly     = Control{What: "actions only you can take, such as signing in or paying"}
+	personOnly     = Control{What: "actions only you can take, such as signing in or paying", in: "internal/policy/action.go"}
 
 	sandboxReview = Control{What: "an independent review of the sandbox sessions run in", reviewed: "2026-11-02"}
 	browserReview = Control{What: "an independent security review of omni's browser"}
