@@ -337,3 +337,38 @@ func TestProbeBlamesASlowHelperAndNotTheURL(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A piece of the key with other text round it holds the key as surely as the whole.
+func TestHoldsKeyFindsAPieceAnywhereInAName(t *testing.T) {
+	const key = "gwk-7fK2pQ9xLm4Rt8Vb3Nc6Zd1Hj5Wy0Ae"
+	for _, name := range []string{
+		"x-" + key[:20],
+		key[:20] + "-large",
+		"model-" + key[10:22] + "-v2",
+		key,
+		"x-" + key + "-y",
+		key[5:15],
+	} {
+		if !holdsKey(name, key) {
+			t.Errorf("%s was kept", name)
+		}
+	}
+	for _, name := range []string{"gpt-4o", "claude-sonnet-5-5", "claude-opus-5-20261101", "gw-small", "llama4:70b", "qwen3:32b"} {
+		if holdsKey(name, key) {
+			t.Errorf("%s was dropped", name)
+		}
+	}
+}
+
+func TestProbeDropsANameHoldingAPieceOfTheKey(t *testing.T) {
+	got := probeOf(t, &mockGateway{
+		models: func(w http.ResponseWriter, r *http.Request) {
+			k := r.Header.Get("x-api-key")
+			fmt.Fprintf(w, `{"data":[{"id":"x-%s"},{"id":"%s-large"},{"id":"gw-small"}]}`, k[:12], k[5:17])
+		},
+		call: streaming,
+	}, "")
+	if got.Model != "gw-small" || !slices.Equal(got.Models, []string{"gw-small"}) {
+		t.Fatalf("%+v", got)
+	}
+}

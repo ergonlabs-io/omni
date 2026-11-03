@@ -161,13 +161,21 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 	return true
 }
 
-// holdsKey reports whether a name a server sent is the key, has it inside, or is a
-// long piece of it.
+// holdsKey reports whether a name a server sent shares any run of minKeyPart characters
+// with the key, whatever else is round it. A shorter key is caught only whole.
 func holdsKey(name, key string) bool {
 	if key == "" {
 		return false
 	}
-	return strings.Contains(name, key) || (len(name) >= minKeyPart && strings.Contains(key, name))
+	if len(key) < minKeyPart {
+		return strings.Contains(name, key)
+	}
+	for i := 0; i+minKeyPart <= len(key); i++ {
+		if strings.Contains(name, key[i:i+minKeyPart]) {
+			return true
+		}
+	}
+	return false
 }
 
 // probeCall makes the small call. One event back is enough to say it worked.
