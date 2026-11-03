@@ -42,7 +42,9 @@ func TestMain(m *testing.M) {
 		firstpartytest.ServeFake(os.Args[2:])
 		return
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	removeLiveBundle()
+	os.Exit(code)
 }
 
 // behaviour is what the fake server does, from its command line.

@@ -69,28 +69,28 @@
   },
   "bundle": {
     "darwin-amd64": {
-      "manifest_sha256": "072cd4c284e6a6272d28993daaad774deccfa47d47db693319c40c03da9959ed",
-      "archive_sha256": "db1adac3aca68bef06628c7cfdb2154b30048a04c31670d5ffb6b8d0f0a75bd0",
-      "archive_size": 42390863,
-      "unpacked_size": 129315756
+      "manifest_sha256": "a65057cf2f3e3de6a026fa2be09f814b61f4dcfdbb42d58299a7b7d42dbd824c",
+      "archive_sha256": "5997b83616204f9bcbf60af3be3d82086e775ea35b0358ebbee7915011ee8281",
+      "archive_size": 42405530,
+      "unpacked_size": 129360093
     },
     "darwin-arm64": {
-      "manifest_sha256": "6783a5f588813712c45619980570ca22e0ccc2c47d2e36cf5e26a46abb2d08e2",
-      "archive_sha256": "2ffa086e67fe17af263be23c050451cfa0d2697001cdec55b3bbf625b217c200",
-      "archive_size": 41383759,
-      "unpacked_size": 126820988
+      "manifest_sha256": "f5b222651d8056449fa743fdd6a6d6626141820063070f332aee1f6a95d0ab3d",
+      "archive_sha256": "ba54081ef9906f06c93be95f966caece4290eebbc79f1ea38ab7396a6c670899",
+      "archive_size": 41398384,
+      "unpacked_size": 126865325
     },
     "linux-amd64": {
-      "manifest_sha256": "d4d847be0e7fd373bd5b660bfd8227d317ac0f3a815f4e6c0f306a32fca2ca03",
-      "archive_sha256": "164323b6be4a89c38281be4c532bfbd06449a4dde73c759d58f4fc9e71bca9a3",
-      "archive_size": 48317009,
-      "unpacked_size": 138720627
+      "manifest_sha256": "8d580f8e6e0623f3c991e3f52ce08eb29fa81a4779c1240fc80aaf950d893a8b",
+      "archive_sha256": "50086102bad7c032a8da250869df36056f477d9d0823386ffbd9ef5f98c61300",
+      "archive_size": 48331700,
+      "unpacked_size": 138764964
     },
     "linux-arm64": {
-      "manifest_sha256": "6c74a759d65217012f66882879304841112a3d2769ccc586c04a0ee84e1bec7e",
-      "archive_sha256": "7e319f434031c3cc937bd8212a5c8c6b0f83edfffbfc890ce14f40a507330df4",
-      "archive_size": 48448861,
-      "unpacked_size": 136111403
+      "manifest_sha256": "322bd6925c99d0008949c7e4b290dc6f39dea1c5b736145a4c03d1c32dc4dfe3",
+      "archive_sha256": "56928f2119451fcd3b905e0ca98e448bcb349dbaa2e89352f0d25de8055bb96c",
+      "archive_size": 48463317,
+      "unpacked_size": 136155740
     }
   }
 }

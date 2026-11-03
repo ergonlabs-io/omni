@@ -648,3 +648,39 @@ func TestAServersAnswerIsRedactedOfKnownSecrets(t *testing.T) {
 		t.Fatalf("output: %s", got)
 	}
 }
+
+// The browser is one of omni's own servers like any other: turning it on changes
+// neither the system prompt nor the tools, byte for byte, so it costs a session's
+// cache nothing, and the model hears of it in the tail.
+func TestTheBrowserLeavesThePrefixAlone(t *testing.T) {
+	launcher := firstparty.New(firstparty.Options{
+		Catalog: firstparty.Catalog(),
+		Enabled: func() []string { return []string{"omni.browser"} },
+	})
+	on := newBench(t)
+	s := on.session()
+	s.cfg.FirstParty = launcher
+	if err := s.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mcpBlocks(on.entries()); len(got) != 1 || !strings.Contains(got[0], "- omni.browser: not started") {
+		t.Fatalf("with it on: %q", got)
+	}
+	off := newBench(t)
+	if err := off.session().Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	prefix := func(p event.ContextPrefix) string {
+		out, err := json.Marshal(struct {
+			System string
+			Tools  any
+		}{p.System, p.Tools})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	if a, b := prefix(prefixOf(t, off.entries())), prefix(prefixOf(t, on.entries())); a != b {
+		t.Fatalf("the prefix changed:\n%s\n%s", a, b)
+	}
+}

@@ -344,6 +344,7 @@ func New(cfg Config) (*Session, error) {
 		Load:      s.loadServers,
 		Folders:   s.folders,
 		Sampler:   s.sample,
+		Tainted:   s.tainted.Load,
 	})
 	return s, nil
 }

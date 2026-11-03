@@ -43,6 +43,8 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/enablement"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
 const (
@@ -80,6 +82,10 @@ type Definition struct {
 	// Program and SHA256 are unused then, because the bundle's manifest pins every
 	// file in it, this one included.
 	Script string
+	// Tier, if set, makes each of the server's tools a step in a browser of that tier.
+	// The mcp tool asks the server to plan a step, judges it as an event.Action, and
+	// only then sends it, carrying the plan. See package mcp's browser.go.
+	Tier event.ActionTier
 }
 
 var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -92,10 +98,17 @@ func (d Definition) valid() bool {
 	return Reserved(d.Name) && d.Program != "" && validHash.MatchString(d.SHA256)
 }
 
-// catalog is every server omni ships. There are none yet: an entry here is what makes
-// one exist, and package enablement keeps it off until the controls its Level relies
-// on are in place.
-var catalog []Definition
+// catalog is every server omni ships. An entry here is what makes one exist, and
+// package enablement keeps it off until the controls its Level relies on are in place.
+var catalog = []Definition{{
+	// The browser, signed out. At the mock level it reaches this computer and nothing
+	// else, and it holds itself to that: see the server's --loopback-only.
+	Name:   Prefix + "browser",
+	Script: driver.BrowserScript,
+	Args:   []string{"--loopback-only"},
+	Level:  enablement.Mock,
+	Tier:   event.TierBrowse,
+}}
 
 // Catalog is every server this build ships.
 func Catalog() []Definition { return slices.Clone(catalog) }

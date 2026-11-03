@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/enablement"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
@@ -57,6 +58,10 @@ type Options struct {
 	// Driver is the browser driver bundle a server with a Script runs on. The daemon
 	// passes driver.ForThisBuild's. The zero value is none.
 	Driver driver.Bundle
+	// Prepare is what a launch adds after a definition's own arguments: what only the
+	// daemon chooses, at the moment of launching, such as which browser to drive and
+	// its profile. An error stops the launch. Nil adds nothing.
+	Prepare func(Definition) ([]string, error)
 }
 
 // Launcher starts first-party servers. One launch is one server, with its own socket
@@ -120,6 +125,16 @@ func (l *Launcher) refused(d Definition) error {
 		return enablement.Check(enablement.RealModel)
 	}
 	return nil
+}
+
+// Tier is the browser tier a server's tools are steps in, or empty for a server that
+// isn't a browser.
+func (l *Launcher) Tier(name string) event.ActionTier {
+	i := slices.IndexFunc(l.opts.Catalog, func(d Definition) bool { return d.Name == name })
+	if i < 0 {
+		return ""
+	}
+	return l.opts.Catalog[i].Tier
 }
 
 // Launch starts a server. It is ready when this returns, in that a request sent to its
@@ -217,9 +232,17 @@ func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
 // program puts what a launch runs in its directory, checked, and returns it with its
 // arguments.
 func (l *Launcher) program(def Definition, dir string) (string, []string, error) {
+	args := slices.Clone(def.Args)
+	if l.opts.Prepare != nil {
+		more, err := l.opts.Prepare(def)
+		if err != nil {
+			return "", nil, err
+		}
+		args = append(args, more...)
+	}
 	if def.Script == "" {
 		program := filepath.Join(dir, "server")
-		return program, def.Args, copyVerified(filepath.Join(l.opts.Root, def.Program), program, def.SHA256)
+		return program, args, copyVerified(filepath.Join(l.opts.Root, def.Program), program, def.SHA256)
 	}
 	if l.opts.Driver.Manifest == "" {
 		return "", nil, errors.New("this build of omni has no browser driver for this platform")
@@ -228,7 +251,7 @@ func (l *Launcher) program(def Definition, dir string) (string, []string, error)
 	if err != nil {
 		return "", nil, err
 	}
-	return d.Node, append([]string{filepath.Join(d.Dir, filepath.FromSlash(def.Script))}, def.Args...), nil
+	return d.Node, append([]string{filepath.Join(d.Dir, filepath.FromSlash(def.Script))}, args...), nil
 }
 
 // copyVerified puts the file at from into the launch's directory, if it is what it

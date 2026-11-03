@@ -179,6 +179,16 @@ func (m Models) FirstParty() []string {
 	return eff.NativeFirstParty.V
 }
 
+// BrowserHeaded says whether omni's browser has a window. A config that can't be read
+// says no.
+func (m Models) BrowserHeaded() bool {
+	eff, err := m.load()
+	if err != nil {
+		return false
+	}
+	return eff.NativeBrowserHeaded.V
+}
+
 // TreeLimits says how far a tree of nested sessions can go. A config that can't be
 // read has nothing to say, and the defaults hold.
 func (m Models) TreeLimits() api.TreeLimits {

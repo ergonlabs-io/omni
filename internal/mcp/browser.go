@@ -1,0 +1,348 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// A server of omni's own in a browser tier has tools that are steps: each acts on a
+// site, as someone. The approval any other call gets is about a tool's name, and a
+// name says nothing of what clicking a button brings about, so a step is judged on
+// what it is instead, as an event.Action (BR-08):
+//
+//   - The server plans it first, from facts about the page: where it acts, what it
+//     would bring about, and where anything it sends would go. Planning does nothing
+//     to the page.
+//   - The daemon makes the action from that and from what it knows itself: the tier
+//     is the definition's, and where the step's words come from is the session's
+//     taint and this connection's history. A class the policy doesn't know is denied.
+//   - The policy judges it, and a person is asked in words built from its fields.
+//   - The call carries the plan in _meta, which nothing a model writes reaches, and
+//     the server takes the step only if the page and the element are still the ones
+//     the plan was made for. A plan is good once.
+//
+// The planning tools aren't in the server's list, so the mcp tool can't name them.
+const (
+	planTool   = "omni_plan"
+	resumeTool = "omni_resume"
+	planMeta   = "omni.plan"
+	maxPlan    = 8 << 10
+
+	navigateTool = "browser_navigate"
+	typeTool     = "browser_type"
+	clickTool    = "browser_click"
+	takeoverTool = "browser_request_takeover"
+
+	// resumeTimeout bounds handing the browser back, which runs even after the call
+	// that took it over was cancelled.
+	resumeTimeout = 30 * time.Second
+)
+
+// stepPlan is what a browser server says a step would do. Element is the page's own
+// words, which go to a person and never to the model; Refusal is the server's, from
+// fixed text and the call's own arguments, which go to the model.
+type stepPlan struct {
+	Plan     string `json:"plan"`
+	URL      string `json:"url"`
+	Target   string `json:"target"`
+	Class    string `json:"class"`
+	Element  string `json:"element"`
+	Takeover bool   `json:"takeover"`
+	Refusal  string `json:"refusal"`
+}
+
+// browsing is what a connection to a browser server has done, for saying where the
+// data a step carries comes from.
+type browsing struct {
+	seen  map[string]bool             // origins whose content has come back
+	typed map[string]event.ActionFlow // the highest flow typed into a page of each origin
+}
+
+// step runs one call of a browser server's tool, once it has been planned and judged.
+func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env, tier event.ActionTier) (tools.Result, error) {
+	plan, err := m.plan(ctx, s, conn, def.Name, in)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	action, err := m.action(conn, def.Name, in, plan, tier)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	verdict, err := env.Check(ctx, policy.Query{
+		Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + s.Name + "/" + def.Name, Action: &action},
+		Server:  s.policyOrigin(),
+	})
+	if err != nil {
+		return tools.Result{}, err
+	}
+	if verdict.Decision != policy.Allow && !verdict.Decision.Asks() {
+		return tools.Result{}, refused("local policy does not allow this step (%s)", verdict.Source)
+	}
+	if plan.Takeover {
+		return m.takeover(ctx, call, s, conn, plan, in, env, action, verdict)
+	}
+	if verdict.Decision.Asks() {
+		req := event.ApprovalRequest{
+			ApprovalID:    event.ApprovalID("apr-" + call.ID),
+			ToolCallID:    call.ID,
+			Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: shownStep(def.Name, in, plan), Action: &action},
+			ReasonCode:    event.ReasonAction,
+			Justification: in.Justification,
+			Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+		}
+		if verdict.Decision == policy.Person {
+			req.ReasonCode = event.ReasonPersonOnly
+		}
+		decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		if decision.Decision != event.AllowOnce {
+			return tools.Result{}, refused("%s was not approved, so it did not happen", def.Name)
+		}
+	}
+
+	callCtx, stop := m.current(s).timed(s.callLimit())
+	defer stop()
+	res, err := conn.client.callToolWith(callCtx, def.Name, in.Arguments, string(call.ID), map[string]any{planMeta: plan.Plan})
+	if err := m.heard(s, env); err != nil {
+		return tools.Result{}, err
+	}
+	if text, ok := answered(err); ok {
+		return tools.Result{}, refused("%s refused the call: %s", s.Name, cut(text, 500))
+	}
+	if err != nil {
+		conn.client.settle(callCtx)
+		result, encodeErr := failure(fmt.Sprintf("%s may have taken effect, but no answer came: %v. Read the page before trying again.", def.Name, err))
+		result.Unknown = true
+		return result, encodeErr
+	}
+	m.took(conn, def.Name, action)
+	return m.outputAs(res, env.Images, false)
+}
+
+// plan asks the server what a step would do. A refusal goes back to the model as it
+// is: the server words one from fixed text and the call's own arguments, never from a
+// page, so it doesn't taint the session.
+func (m *Servers) plan(ctx context.Context, s *server, conn *connection, tool string, in input) (stepPlan, error) {
+	args, err := json.Marshal(struct {
+		Tool      string          `json:"tool"`
+		Arguments json.RawMessage `json:"arguments"`
+	}{tool, in.Arguments})
+	if err != nil {
+		return stepPlan{}, err
+	}
+	callCtx, stop := m.current(s).timed(s.callLimit())
+	defer stop()
+	res, err := conn.client.callTool(callCtx, planTool, args, "")
+	if err != nil {
+		conn.client.settle(callCtx)
+		return stepPlan{}, refused("%s couldn't work out what %s would do, so it did not happen: %v", s.Name, tool, err)
+	}
+	var plan stepPlan
+	if !decodePlan(res, &plan) {
+		return stepPlan{}, refused("%s gave a plan omni couldn't read, so %s did not happen", s.Name, tool)
+	}
+	if plan.Refusal != "" {
+		return stepPlan{}, refused("%s", cut(plan.Refusal, 500))
+	}
+	if plan.Plan == "" {
+		return stepPlan{}, refused("%s gave no plan, so %s did not happen", s.Name, tool)
+	}
+	return plan, nil
+}
+
+// decodePlan reads a plan, strictly: one text block of one JSON object, and nothing
+// in it omni doesn't know.
+func decodePlan(res toolResult, plan *stepPlan) bool {
+	if res.IsError || len(res.Content) != 1 {
+		return false
+	}
+	text, ok := res.Content[0].(*sdk.TextContent)
+	if !ok || len(text.Text) > maxPlan {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(text.Text))
+	dec.DisallowUnknownFields()
+	return dec.Decode(plan) == nil && !dec.More()
+}
+
+// action is a planned step as the policy sees it. Only the class is the server's
+// word, and one the policy doesn't know is unknown, which it denies.
+func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan, tier event.ActionTier) (event.Action, error) {
+	where := plan.URL
+	if tool == navigateTool {
+		where = plan.Target
+	}
+	origin, err := policy.Origin(where)
+	if err != nil {
+		return event.Action{}, refused("omni couldn't tell which site %s would act on, so it did not happen", tool)
+	}
+	return event.Action{
+		Origin: origin,
+		Tier:   tier,
+		Class:  policy.HighestClass(event.ActionClass(plan.Class)),
+		Flow:   m.flow(conn, tool, in, origin, plan),
+	}, nil
+}
+
+// flow says where the data a step carries comes from. The model's own words are the
+// person's request until the session has taken in outside content. After that they
+// are the page's, if everything this browser has shown came from the origin they go
+// to, and another site's if not. Other taint, a file say, isn't told apart here
+// (BR-09), but a tainted call is asked about whatever its flow. A submit carries what
+// was typed on that origin, and anything sent to another origin is cross-origin.
+func (m *Servers) flow(conn *connection, tool string, in input, origin string, plan stepPlan) event.ActionFlow {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := conn.browsing
+	words := event.FlowRequest
+	if m.opts.Tainted == nil || m.opts.Tainted() {
+		words = event.FlowPage
+		seen := b.seenOrigins()
+		if len(seen) == 0 {
+			words = event.FlowCrossOrigin
+		}
+		for o := range seen {
+			if o != origin {
+				words = event.FlowCrossOrigin
+			}
+		}
+	}
+	typed := event.FlowNone
+	if b != nil && b.typed[origin] != "" {
+		typed = b.typed[origin]
+	}
+	var args struct {
+		Submit bool `json:"submit"`
+	}
+	_ = json.Unmarshal(in.Arguments, &args)
+	sent := event.FlowNone
+	switch tool {
+	case navigateTool:
+		// A URL can carry anything.
+		sent = words
+	case typeTool:
+		sent = words
+		if args.Submit {
+			sent = policy.HighestFlow(words, typed)
+		}
+	case clickTool:
+		sent = typed
+	}
+	if plan.Target != "" && tool != navigateTool {
+		if to, err := policy.Origin(plan.Target); err != nil || to != origin {
+			sent = policy.HighestFlow(sent, event.FlowCrossOrigin)
+		}
+	}
+	return sent
+}
+
+func (b *browsing) seenOrigins() map[string]bool {
+	if b == nil {
+		return nil
+	}
+	return b.seen
+}
+
+// took remembers a step that ran. Every answer has some of a page in it, a title if
+// nothing else, so its origin has been seen.
+func (m *Servers) took(conn *connection, tool string, action event.Action) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if conn.browsing == nil {
+		conn.browsing = &browsing{seen: map[string]bool{}, typed: map[string]event.ActionFlow{}}
+	}
+	b := conn.browsing
+	b.seen[action.Origin] = true
+	if tool == typeTool {
+		before := b.typed[action.Origin]
+		if before == "" {
+			before = event.FlowNone
+		}
+		b.typed[action.Origin] = policy.HighestFlow(before, action.Flow)
+	}
+}
+
+// shownStep is the exact value a step uses, which a person is shown as it is: the
+// call, and the element as the page names it.
+func shownStep(tool string, in input, plan stepPlan) string {
+	out := tool + " " + string(in.Arguments)
+	if plan.Element != "" {
+		out += " on " + cut(plan.Element, 200)
+	}
+	if plan.Target != "" && tool != navigateTool {
+		out += " to " + cut(plan.Target, 500)
+	}
+	return out
+}
+
+// takeover hands the browser to a person and waits for it back. The server stops
+// every step meanwhile, reads and pictures included, so nothing of what the person
+// does there is captured. The model's reason is shown as a value, under omni's own
+// words. Policy can refuse a takeover, but nothing answers for the person.
+func (m *Servers) takeover(ctx context.Context, call tools.Call, s *server, conn *connection, plan stepPlan, in input, env tools.Env, action event.Action, verdict policy.Verdict) (tools.Result, error) {
+	if env.Gate == nil {
+		return tools.Result{}, refused("this session has nobody to take over the browser, so it did not happen")
+	}
+	var args struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(in.Arguments, &args)
+	callCtx, stop := m.current(s).timed(s.callLimit())
+	res, err := conn.client.callToolWith(callCtx, takeoverTool, in.Arguments, string(call.ID), map[string]any{planMeta: plan.Plan})
+	stop()
+	if err != nil || res.IsError {
+		if err := m.heard(s, env); err != nil {
+			return tools.Result{}, err
+		}
+		if err != nil {
+			return tools.Result{}, refused("the browser couldn't be handed over: %v", err)
+		}
+		return m.outputAs(res, env.Images, false)
+	}
+	back := func() (toolResult, error) {
+		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), resumeTimeout)
+		defer stop()
+		return conn.client.callTool(ctx, resumeTool, json.RawMessage(`{}`), "")
+	}
+	req := event.ApprovalRequest{
+		ApprovalID: event.ApprovalID("apr-" + call.ID + "-takeover"),
+		ToolCallID: call.ID,
+		Subject:    event.Subject{Type: "tool", Tool: "mcp", Command: args.Reason},
+		Title: fmt.Sprintf("The agent asks you to take over the browser, which is on %s, for the reason below, in its own words. "+
+			"Do what is needed in the browser window, then answer Allow to hand the browser back, or Reject if you won't.", action.Origin),
+		ReasonCode:    event.ReasonMCPTool,
+		Justification: in.Justification,
+		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}
+	if verdict.Decision == policy.Person {
+		req.ReasonCode = event.ReasonPersonOnly
+	}
+	decision, err := ask(ctx, event.ItemID(call.ID+"-takeover"), req, env)
+	after, backErr := back()
+	if err != nil {
+		return tools.Result{}, err
+	}
+	if err := m.heard(s, env); err != nil {
+		return tools.Result{}, err
+	}
+	said := "The person handed the browser back. Read the page again, as it may have changed."
+	if decision.Decision != event.AllowOnce {
+		said = "The person didn't take over. The browser is back as it was."
+	}
+	if backErr != nil {
+		return failure(said + fmt.Sprintf(" It couldn't be handed back: %v", backErr))
+	}
+	after.Content = append([]sdk.Content{&sdk.TextContent{Text: said}}, after.Content...)
+	return m.outputAs(after, env.Images, false)
+}

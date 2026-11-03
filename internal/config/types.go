@@ -167,6 +167,9 @@ type Effective struct {
 	// NativeRealCredentials it is read from omni.conf and nowhere else, as these run
 	// outside the sandbox: a repo can narrow what one does, and never turn one on.
 	NativeFirstParty Value[[]string]
+	// NativeBrowserHeaded shows omni's own browser in a window, where a person can see
+	// it and take it over, rather than running it with none. Read from omni.conf only.
+	NativeBrowserHeaded Value[bool]
 	// NativeMaxInflight limits a provider account's model requests at once, across
 	// every native session. NativeProviderMaxInflight overrides it for one account,
 	// named by family or backend. Global config only: a repo has no say in how an

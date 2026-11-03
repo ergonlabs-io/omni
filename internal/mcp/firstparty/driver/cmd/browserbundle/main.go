@@ -285,6 +285,9 @@ func buildPlatform(ctx context.Context, f fetcher, p driver.Pins, platform strin
 			return driver.Built{}, fmt.Errorf("%s: %w", l.Name, err)
 		}
 	}
+	if err := addServers(dir); err != nil {
+		return driver.Built{}, err
+	}
 	manifest, err := driver.WriteManifest(dir, platform)
 	if err != nil {
 		return driver.Built{}, err
@@ -406,4 +409,23 @@ func pack(dir, to string) (size, unpacked int64, sum string, err error) {
 		return 0, 0, "", err
 	}
 	return int64(buf.Len()), unpacked, hex.EncodeToString(hash[:]), nil
+}
+
+// addServers puts the servers that run on the driver in the bundle, from the copy
+// compiled into this build, so that what is pinned is what is in the repository.
+func addServers(dir string) error {
+	return fs.WalkDir(driver.Servers, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := driver.Servers.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(to, data, 0o644)
+	})
 }

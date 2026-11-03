@@ -29,6 +29,13 @@ const maxCallImages = 8
 // it can be shown, and anything else goes to a file, with a line saying what it is
 // and where. Every block is the server's, and ends up as a tool result.
 func (m *Servers) render(blocks []sdk.Content, store *tools.ImageStore) ([]string, []event.Image) {
+	return m.renderAs(blocks, store, true)
+}
+
+// renderAs is render, where spill says whether an image that can't be shown goes to a
+// file in the session's output folder. A browser's don't: a picture of a page is a
+// capture, and captures stay in the omni home (D46), where no command can read them.
+func (m *Servers) renderAs(blocks []sdk.Content, store *tools.ImageStore, spill bool) ([]string, []event.Image) {
 	var out []string
 	var images []event.Image
 	for _, block := range blocks {
@@ -42,6 +49,10 @@ func (m *Servers) render(blocks []sdk.Content, store *tools.ImageStore) ([]strin
 					out = append(out, fmt.Sprintf("[image, %s, %d bytes, shown below]", img.MediaType, img.Size))
 					continue
 				}
+			}
+			if !spill {
+				out = append(out, fmt.Sprintf("[image, %d bytes: not shown here, and not saved, as omni keeps a browser's pictures out of the session's folders]", len(b.Data)))
+				continue
 			}
 			out = append(out, m.keep("image", b.MIMEType, b.Data))
 		case *sdk.AudioContent:
@@ -110,7 +121,12 @@ func (m *Servers) reply(parts []string, isError bool) (tools.Result, error) {
 // as text for clients that want it, and may not, so it is shown as well unless it
 // has been.
 func (m *Servers) output(res toolResult, store *tools.ImageStore) (tools.Result, error) {
-	parts, images := m.render(res.Content, store)
+	return m.outputAs(res, store, true)
+}
+
+// outputAs is output, with spill as renderAs has it.
+func (m *Servers) outputAs(res toolResult, store *tools.ImageStore, spill bool) (tools.Result, error) {
+	parts, images := m.renderAs(res.Content, store, spill)
 	if res.Structured != nil {
 		data, err := json.Marshal(res.Structured)
 		if err != nil {

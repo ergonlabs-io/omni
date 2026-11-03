@@ -67,6 +67,8 @@ type rawNative struct {
 	AllowRealCredentials *bool `toml:"allow_real_credentials"`
 	// FirstPartyServers turns on servers omni ships. See Effective.NativeFirstParty.
 	FirstPartyServers []string `toml:"first_party_servers"`
+	// BrowserHeaded shows omni's browser in a window. See Effective.NativeBrowserHeaded.
+	BrowserHeaded *bool `toml:"browser_headed"`
 	// MaxInflight limits a provider account's model requests at once, and
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`

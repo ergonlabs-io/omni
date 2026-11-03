@@ -78,6 +78,9 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 	if r.FirstPartyServers != nil {
 		e.NativeFirstParty = Value[[]string]{r.FirstPartyServers, loc("native.first_party_servers")}
 	}
+	if r.BrowserHeaded != nil {
+		e.NativeBrowserHeaded = Value[bool]{*r.BrowserHeaded, loc("native.browser_headed")}
+	}
 	if r.MaxInflight != nil {
 		if inflightOK(*r.MaxInflight, "native.max_inflight", loc, issues) {
 			e.NativeMaxInflight = Value[int]{*r.MaxInflight, loc("native.max_inflight")}

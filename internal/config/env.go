@@ -128,12 +128,13 @@ func setRawDefaultsField(d *rawDefaults, path, v string) (known bool, err error)
 const (
 	realCredentialsKey = "native.allow_real_credentials"
 	firstPartyKey      = "native.first_party_servers"
+	browserHeadedKey   = "native.browser_headed"
 )
 
 // omniConfOnly reports whether a key can only be set in omni.conf. A backend's helper
 // is here because it runs a command: nothing that can reach a -c gets to choose one.
 func omniConfOnly(path string) bool {
-	return path == realCredentialsKey || path == firstPartyKey ||
+	return path == realCredentialsKey || path == firstPartyKey || path == browserHeadedKey ||
 		(strings.HasPrefix(path, "backends.") && strings.HasSuffix(path, ".api_key_helper"))
 }
 

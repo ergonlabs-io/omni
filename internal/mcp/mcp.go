@@ -99,6 +99,9 @@ type Options struct {
 	// Secrets is what a server's answers are redacted of. Nil means the daemon's
 	// environment and the shapes of credentials.
 	Secrets *tools.Secrets
+	// Tainted says whether the session has taken in outside content, which is where a
+	// browser step's words come from then. Nil counts as yes.
+	Tainted func() bool
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:
@@ -155,6 +158,7 @@ type connection struct {
 	reported bool // the log has the latest usage
 	logged   int  // notices this connection has been let write
 	trap     *signInTrap
+	browsing *browsing // what a browser server's steps have done, under Servers.mu
 }
 
 // New returns a session's servers. Nothing is read or started yet.
@@ -428,7 +432,7 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	case in.Resource != "":
 		return m.read(ctx, call, s, conn, in, env)
 	case in.Tool == "":
-		if err := m.heard(s, env); err != nil {
+		if err := m.heardFixed(s, env); err != nil {
 			return tools.Result{}, err
 		}
 		return m.clipped(m.overview(s, conn))
@@ -444,7 +448,7 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 		return tools.Result{}, refused("%s has no tool called %q: mcp with server %q lists them", in.Server, in.Tool, in.Server)
 	}
 	if in.Arguments == nil {
-		if err := m.heard(s, env); err != nil {
+		if err := m.heardFixed(s, env); err != nil {
 			return tools.Result{}, err
 		}
 		return m.definition(conn, def, in.Server, env)
@@ -475,6 +479,18 @@ func (m *Servers) heard(s *server, env tools.Env) error {
 	}
 	body := event.Taint{Reason: "an answer from an MCP server", Source: "mcp:" + s.Name}
 	return env.Sink.Emit(event.Item{ID: event.ItemID("taint:mcp:" + s.Name), Version: event.Version, Body: body})
+}
+
+// heardFixed is heard, for what a server says of itself: its list and its tools'
+// definitions. A browser server's are fixed text in the pinned bundle, omni's own words
+// as much as Own's are, and never a page's, so they don't taint the session. Without
+// this the first step of every session would be tainted before it saw a page. What the
+// server answers a step with taints as anything else does.
+func (m *Servers) heardFixed(s *server, env tools.Env) error {
+	if s.launcher != nil && s.launcher.Tier(s.Name) != "" {
+		return nil
+	}
+	return m.heard(s, env)
 }
 
 // begin marks a server as busy for a call, until the function it returns is called.
@@ -793,6 +809,11 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 // call runs a tool, once someone has said it may. The sandbox doesn't reach into a
 // server's protocol, so this is the only check there is on what a call asks for.
 func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
+	if s.launcher != nil {
+		if tier := s.launcher.Tier(s.Name); tier != "" {
+			return m.step(ctx, call, s, conn, def, in, env, tier)
+		}
+	}
 	if s.own != nil {
 		if err := m.approveOwn(ctx, call, s, def, in, env); err != nil {
 			return tools.Result{}, err

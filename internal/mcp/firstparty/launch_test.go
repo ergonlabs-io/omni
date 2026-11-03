@@ -3,6 +3,7 @@ package firstparty_test
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
 )
 
@@ -657,9 +659,21 @@ func TestTheCatalogPinsEverything(t *testing.T) {
 	hash := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	seen := map[string]bool{}
 	for _, d := range firstparty.Catalog() {
-		if !firstparty.Reserved(d.Name) || !hash.MatchString(d.SHA256) || !filepath.IsLocal(d.Program) || seen[d.Name] {
+		pinned := hash.MatchString(d.SHA256) && filepath.IsLocal(d.Program)
+		// A server on the driver is pinned by the bundle's manifest, which has to hold it.
+		if d.Script != "" {
+			pinned = d.Program == "" && d.SHA256 == "" && fs.ValidPath(d.Script) && inBundle(t, d.Script)
+		}
+		if !firstparty.Reserved(d.Name) || !pinned || d.Level == 0 || seen[d.Name] {
 			t.Errorf("%+v", d)
 		}
 		seen[d.Name] = true
 	}
+}
+
+// inBundle reports whether the build puts a script in every bundle.
+func inBundle(t *testing.T, script string) bool {
+	t.Helper()
+	_, err := fs.Stat(driver.Servers, script)
+	return err == nil
 }

@@ -258,7 +258,7 @@ desktop session, and that includes a command approved for full access.
 ## Servers omni ships
 
 Everything above is about servers someone else wrote. omni's own are a separate
-kind, and none ship yet. When one does, this is how it differs:
+kind, and this is how they differ:
 
 | | A server from a file | A server omni ships |
 |---|---|---|
@@ -270,7 +270,7 @@ kind, and none ship yet. When one does, this is how it differs:
 
 ```toml
 [native]
-first_party_servers = ["omni.example"]  # off by default
+first_party_servers = ["omni.browser"]  # off by default
 ```
 
 That setting can only go in `~/.omni/omni.conf`. A repo's `.omni.conf`, an environment
@@ -304,6 +304,41 @@ Each start is its own launch:
 
 None of this stops another process of yours running outside any sandbox, which can
 read the daemon's memory.
+
+### The browser
+
+`omni.browser` gives a native session a browser of its own. For now it reaches only
+practice sites on your own computer, `localhost` and `127.0.0.1`, and it works only
+with a model on your computer too. It drives the Chrome or Edge you have installed, in
+a profile of omni's under `~/.omni/browser`, so it has none of your own sign-ins.
+
+```toml
+[native]
+first_party_servers = ["omni.browser"]
+browser_headed = true                   # show it in a window; off by default
+```
+
+It has seven tools: open a page, read it, find something on it, click, type, take a
+screenshot, and ask you to take over. Nothing else of the browser can be reached.
+
+- **Each step is judged on what it would do.** Before a click or anything else, omni
+  works out the site it acts on and what it brings about, such as going to a page,
+  typing, submitting a form or signing in, and your rules and omni's floor decide on
+  that. Signing in, deleting and paying need you, from your own terminal. A step that
+  omni can't classify is refused.
+- **A step runs only on the page it was approved for.** If the page or the button
+  changed while you were deciding, it doesn't happen.
+- **Some things it won't do.** It doesn't type into password, card or code fields, or
+  click something you can't see: it asks you to take over instead. Takeover needs
+  `browser_headed`, and while you have the browser, the session sees nothing of it.
+- **What it reads is trimmed.** Password and card values, and text you couldn't see on
+  the page, are left out before the model gets it, and a long page is cut short. Treat
+  what's left as untrusted all the same: a page can still try to talk the model into
+  something.
+- **Pictures stay in omni's home.** A screenshot is kept where commands can't read it,
+  never in the session's folders.
+- **One session at a time.** Until each project gets a browser of its own, a second
+  session that wants the browser is told it's busy.
 
 ## Limits
 

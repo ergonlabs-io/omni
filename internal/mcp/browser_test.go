@@ -1,0 +1,860 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
+	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// These run omni's real browser server, from the catalog, on the installed Chrome,
+// against a site on loopback and with no model at all. They need what
+// `make browser-driver` leaves in dist/ for this platform, and a Chrome or Edge the
+// driver may drive: without either they are skipped, and say so.
+
+const browserName = "omni.browser"
+
+// liveBundle is a bundle of the driver as built, with this build's server in it, so
+// the tests run what is in the repository and not what was last pinned. Its own
+// manifest is its pin.
+var liveBundle = sync.OnceValues(func() (string, error) {
+	src, err := filepath.Abs(filepath.Join("..", "..", "dist", "browser-driver", driver.Platform()))
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(filepath.Join(src, driver.NodePath)); err != nil {
+		return "", fmt.Errorf("no driver in %s: run make browser-driver", src)
+	}
+	root, err := os.MkdirTemp("/tmp", "omnib")
+	if err != nil {
+		return "", err
+	}
+	liveRoot = root
+	build := filepath.Join(root, "build")
+	if err := os.CopyFS(build, os.DirFS(src)); err != nil {
+		return "", err
+	}
+	if err := os.Remove(filepath.Join(build, driver.ManifestName)); err != nil {
+		return "", err
+	}
+	server, err := fs.Sub(driver.Servers, "server")
+	if err != nil {
+		return "", err
+	}
+	if err := os.RemoveAll(filepath.Join(build, "server")); err != nil {
+		return "", err
+	}
+	if err := os.CopyFS(filepath.Join(build, "server"), server); err != nil {
+		return "", err
+	}
+	manifest, err := driver.WriteManifest(build, driver.Platform())
+	if err != nil {
+		return "", err
+	}
+	b := driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest}
+	if err := os.MkdirAll(filepath.Dir(b.Dir()), 0o700); err != nil {
+		return "", err
+	}
+	return root + "\n" + manifest, os.Rename(build, b.Dir())
+})
+
+// removeLiveBundle removes what liveBundle made, if it made anything.
+func removeLiveBundle() {
+	if liveRoot != "" {
+		os.RemoveAll(liveRoot)
+	}
+}
+
+// liveRoot is where liveBundle put it.
+var liveRoot string
+
+// live is one browser server, as a session has it.
+type live struct {
+	*bench
+	site     *mockSite
+	profile  string
+	launcher *firstparty.Launcher
+	gate     *stepGate
+	tainted  atomic.Bool
+	mu       sync.Mutex
+	queries  []policy.Query
+}
+
+func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("drives a real browser")
+	}
+	made, err := liveBundle()
+	if err != nil {
+		t.Skip(err)
+	}
+	chrome, err := driver.FindChrome()
+	if err != nil {
+		t.Skip(err)
+	}
+	root, manifest, _ := strings.Cut(made, "\n")
+	run, err := os.MkdirTemp(root, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := "--headless"
+	if headed {
+		mode = "--headed"
+	}
+	l := &live{site: site, profile: profile, gate: &stepGate{answer: event.AllowOnce}}
+	l.launcher = firstparty.New(firstparty.Options{
+		Dir: run, Root: filepath.Join(root, "servers"), Catalog: firstparty.Catalog(),
+		Enabled: func() []string { return []string{browserName} },
+		Driver:  driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest},
+		Prepare: func(firstparty.Definition) ([]string, error) {
+			return []string{"--profile", profile, "--chrome", chrome.Path, mode}, nil
+		},
+	})
+	t.Cleanup(l.launcher.Close)
+	l.bench = newBench(t, Shipped(l.launcher)...)
+	l.servers.opts.Tainted = l.tainted.Load
+	rules := policy.New(policy.Layers{})
+	l.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+		q.Tainted = l.tainted.Load()
+		l.mu.Lock()
+		l.queries = append(l.queries, q)
+		l.mu.Unlock()
+		return rules.Check(ctx, q)
+	}
+	l.env.Gate = l.gate
+	l.env.Images = &tools.ImageStore{Root: t.TempDir(), Session: "s"}
+	return l
+}
+
+// browse runs one of the browser's tools.
+func (l *live) browse(tool string, args any) tools.Result {
+	l.t.Helper()
+	raw, err := json.Marshal(map[string]any{"server": browserName, "tool": tool, "arguments": args})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return l.run(string(raw))
+}
+
+func (l *live) text(tool string, args any) string {
+	l.t.Helper()
+	res := l.browse(tool, args)
+	var out struct {
+		Output string `json:"output"`
+		Error  string `json:"error"`
+	}
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		l.t.Fatalf("%s: %s", tool, res.Output)
+	}
+	return out.Output + out.Error
+}
+
+// lastAction is what the policy was last asked about.
+func (l *live) lastAction() event.Action {
+	l.t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := len(l.queries) - 1; i >= 0; i-- {
+		if a := l.queries[i].Subject.Action; a != nil {
+			return *a
+		}
+	}
+	l.t.Fatal("no step was judged")
+	return event.Action{}
+}
+
+// ref is the ref of the first line of a read that has all of these in it.
+func ref(t *testing.T, read string, has ...string) string {
+	t.Helper()
+	for _, line := range strings.Split(read, "\n") {
+		if !slices.ContainsFunc(has, func(s string) bool { return !strings.Contains(line, s) }) {
+			if m := regexp.MustCompile(`\[ref=([a-z0-9]+)\]`).FindStringSubmatch(line); m != nil {
+				return m[1]
+			}
+		}
+	}
+	t.Fatalf("no line with %q in:\n%s", has, read)
+	return ""
+}
+
+// stepGate is a gate that keeps what it was asked, and can do something first.
+type stepGate struct {
+	mu     sync.Mutex
+	asked  []event.ApprovalRequest
+	answer event.ApprovalOption
+	before func(event.ApprovalRequest)
+}
+
+func (g *stepGate) Wait(_ context.Context, r event.ApprovalRequest) (event.ApprovalDecision, error) {
+	g.mu.Lock()
+	g.asked = append(g.asked, r)
+	before, answer := g.before, g.answer
+	g.mu.Unlock()
+	if before != nil {
+		before(r)
+	}
+	return event.ApprovalDecision{Decision: answer}, nil
+}
+
+func (g *stepGate) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.asked)
+}
+
+func (g *stepGate) last() event.ApprovalRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.asked[len(g.asked)-1]
+}
+
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "omnip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// chromes are the browsers running on a profile, as pid and command line.
+func chromes(t *testing.T, profile string) map[string]string {
+	t.Helper()
+	out, err := exec.Command("/bin/ps", "-ww", "-ax", "-o", "pid=,command=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.Contains(line, "--user-data-dir="+profile+" ") || strings.HasSuffix(line, "--user-data-dir="+profile) {
+			pid, command, _ := strings.Cut(line, " ")
+			found[pid] = command
+		}
+	}
+	return found
+}
+
+func TestTheBrowserServerOffersSevenToolsAndNothingElse(t *testing.T) {
+	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	out := l.ok(`{"server":"omni.browser"}`)
+	for _, name := range []string{"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type", "browser_screenshot", "browser_request_takeover"} {
+		if !strings.Contains(out, name) {
+			t.Errorf("no %s in %s", name, out)
+		}
+	}
+	l.mu.Lock()
+	conn := l.servers.all[browserName].conn
+	l.mu.Unlock()
+	if n := len(conn.catalog.tools); n != 7 {
+		t.Errorf("%d tools", n)
+	}
+	for _, hidden := range []string{planTool, resumeTool, "browser_evaluate", "browser_run_code_unsafe", "browser_file_upload"} {
+		l.refused(fmt.Sprintf(`{"server":"omni.browser","tool":%q,"arguments":{}}`, hidden), "has no tool called")
+	}
+	// Starting it ran no browser: that waits for a step.
+	if found := chromes(t, l.profile); len(found) != 0 {
+		t.Errorf("a browser before any step: %v", found)
+	}
+	// Its list and definitions are omni's fixed words, and taint nothing. A step's
+	// answer has a page in it, and does.
+	if out := l.ok(`{"server":"omni.browser","tool":"browser_read"}`); !strings.Contains(out, "untrusted data") {
+		t.Errorf("definition: %s", out)
+	}
+	if l.taints() != 0 {
+		t.Fatal("listing the browser tainted the session")
+	}
+	l.text("browser_navigate", map[string]any{"url": l.site.url("/form")})
+	if l.taints() != 1 {
+		t.Error("a page's answer didn't taint the session")
+	}
+}
+
+func (l *live) taints() int {
+	l.log.mu.Lock()
+	defer l.log.mu.Unlock()
+	n := 0
+	for _, item := range l.log.items {
+		if _, ok := item.Body.(event.Taint); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// What makes a first-party server safe to leave a socket open holds of this one.
+func TestTheBrowserServerRefusesAnythingButItsLaunch(t *testing.T) {
+	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	first, err := l.launcher.Launch(context.Background(), browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := first.Authorization()
+	first.Stop()
+	p, err := l.launcher.Launch(context.Background(), browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+	firstpartytest.Refuses(t, p, other)
+}
+
+func TestTheBrowserIsDrivenOverAPipeAndStopsWithItsServer(t *testing.T) {
+	modes := []bool{false}
+	if os.Getenv("OMNI_TEST_HEADED") != "" {
+		modes = append(modes, true)
+	}
+	for _, headed := range modes {
+		t.Run(fmt.Sprintf("headed=%v", headed), func(t *testing.T) { pipeOnly(t, headed) })
+	}
+}
+
+func pipeOnly(t *testing.T, headed bool) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), headed)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("%s", out)
+	}
+	found := chromes(t, l.profile)
+	var main string
+	for pid, command := range found {
+		if !strings.Contains(command, " --type=") {
+			if main != "" {
+				t.Fatalf("two browsers: %v", found)
+			}
+			main = pid
+		}
+		if strings.Contains(command, "--remote-debugging-port") || strings.Contains(command, "--remote-debugging-address") || strings.Contains(command, " --no-sandbox") {
+			t.Errorf("%s: %s", pid, command)
+		}
+	}
+	if main == "" || !strings.Contains(found[main], " --remote-debugging-pipe") {
+		t.Fatalf("no browser on a pipe: %v", found)
+	}
+	if strings.Contains(found[main], "--headless") == headed {
+		t.Errorf("headed %v: %s", headed, found[main])
+	}
+	for pid := range found {
+		out, _ := exec.Command("/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-iTCP", "-sTCP:LISTEN").Output()
+		if strings.TrimSpace(string(out)) != "" {
+			t.Errorf("%s listens: %s", pid, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(l.profile, "DevToolsActivePort")); err == nil {
+		t.Error("a DevToolsActivePort file")
+	}
+	l.servers.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(chromes(t, l.profile)) > 0 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if left := chromes(t, l.profile); len(left) > 0 {
+		t.Fatalf("still running: %v", left)
+	}
+}
+
+// BR-04's loop, for memory: a form, the table, then two laps of the five pages with a
+// read each, then 4 s idle. It only reports, when asked: OMNI_TEST_MEMORY=1, and
+// OMNI_TEST_HEADED=1 for a window as well.
+func TestBrowserMemory(t *testing.T) {
+	if os.Getenv("OMNI_TEST_MEMORY") == "" {
+		t.Skip("set OMNI_TEST_MEMORY=1 to measure")
+	}
+	modes := []bool{false}
+	if os.Getenv("OMNI_TEST_HEADED") != "" {
+		modes = append(modes, true)
+	}
+	for _, headed := range modes {
+		t.Run(fmt.Sprintf("headed=%v", headed), func(t *testing.T) {
+			site := newMockSite(t)
+			l := newLive(t, site, filepath.Join(shortDir(t), "profile"), headed)
+			l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+			l.text("browser_read", map[string]any{})
+			t.Logf("after form: %s", footprint(t, l.profile))
+			l.text("browser_navigate", map[string]any{"url": site.url("/table")})
+			l.text("browser_read", map[string]any{})
+			t.Logf("after table: %s", footprint(t, l.profile))
+			for range 2 {
+				for _, p := range []string{"/form", "/list", "/table", "/article", "/hidden"} {
+					l.text("browser_navigate", map[string]any{"url": site.url(p)})
+					l.text("browser_read", map[string]any{})
+				}
+			}
+			time.Sleep(4 * time.Second)
+			t.Logf("after loop: %s", footprint(t, l.profile))
+		})
+	}
+}
+
+// footprint is the memory of the server and its browser, as macOS's footprint tool
+// counts it, which is what Activity Monitor shows: the server's, the browser's and
+// the browser's process count.
+func footprint(t *testing.T, profile string) string {
+	t.Helper()
+	out, err := exec.Command("/bin/ps", "-ww", "-ax", "-o", "pid=,command=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var server []string
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.Contains(line, "server/browser.js") && strings.Contains(line, "--profile "+profile+" ") {
+			pid, _, _ := strings.Cut(line, " ")
+			server = append(server, pid)
+		}
+	}
+	browser := slices.Sorted(func(yield func(string) bool) {
+		for pid := range chromes(t, profile) {
+			if !yield(pid) {
+				return
+			}
+		}
+	})
+	return fmt.Sprintf("server %.0f MB, browser %.0f MB in %d processes", mb(t, server), mb(t, browser), len(browser))
+}
+
+func mb(t *testing.T, pids []string) float64 {
+	t.Helper()
+	total := 0.0
+	for _, pid := range pids {
+		out, err := exec.Command("/usr/bin/footprint", "-p", pid).CombinedOutput()
+		m := regexp.MustCompile(`Footprint: ([0-9.]+) (KB|MB|GB)`).FindStringSubmatch(string(out))
+		if err != nil || m == nil {
+			continue // it may have gone in the meantime
+		}
+		var v float64
+		fmt.Sscan(m[1], &v)
+		switch m[2] {
+		case "KB":
+			v /= 1024
+		case "GB":
+			v *= 1024
+		}
+		total += v
+	}
+	return total
+}
+
+func TestEveryStepIsJudgedAsAnAction(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	origin := strings.TrimSuffix(site.url("/"), "/")
+
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	if a := l.lastAction(); a != (event.Action{Origin: origin, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowRequest}) {
+		t.Errorf("navigate: %+v", a)
+	}
+	if l.gate.count() != 0 {
+		t.Fatalf("a clean session's navigate asked: %+v", l.gate.last())
+	}
+	read := l.text("browser_read", map[string]any{})
+	if a := l.lastAction(); a.Class != event.ClassRead || a.Flow != event.FlowNone || a.Origin != origin {
+		t.Errorf("read: %+v", a)
+	}
+	if strings.Contains(read, "mock-secret-value") {
+		t.Errorf("a password's value reached a read:\n%s", read)
+	}
+	if !strings.Contains(read, "Untrusted content from "+origin) {
+		t.Errorf("not marked as untrusted:\n%s", read)
+	}
+	l.tainted.Store(true)
+
+	email := ref(t, read, "textbox", "Email")
+	if out := l.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("type: %s", out)
+	}
+	if a := l.lastAction(); a.Class != event.ClassType || a.Flow != event.FlowPage {
+		t.Errorf("type: %+v", a)
+	}
+	asked := l.gate.last()
+	if asked.Subject.Action == nil || asked.ReasonCode != event.ReasonAction || !strings.HasPrefix(asked.Title, "Type into a page on "+origin) {
+		t.Errorf("asked %+v", asked)
+	}
+	if slices.Contains(asked.Options, event.AllowAlways) {
+		t.Errorf("a step offered always: %+v", asked.Options)
+	}
+
+	password := ref(t, read, "textbox", "Password")
+	if out := l.text("browser_type", map[string]any{"ref": password, "text": "x"}); !strings.Contains(out, "password, card or code") {
+		t.Errorf("typed into a password field: %s", out)
+	}
+
+	// A form with a password is a sign-in, which only a person can say yes to.
+	l.gate.answer = event.RejectOnce
+	before := l.gate.count()
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); !strings.Contains(out, "not approved") {
+		t.Errorf("click: %s", out)
+	}
+	if a := l.lastAction(); a.Class != event.ClassSignIn {
+		t.Errorf("sign-in: %+v", a)
+	}
+	if l.gate.count() != before+1 || l.gate.last().ReasonCode != event.ReasonPersonOnly {
+		t.Errorf("asked %+v", l.gate.last())
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("a refused step reached the site: %v", hits)
+	}
+}
+
+func TestTextAPersonCantSeeIsStripped(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/hidden")})
+	read := l.text("browser_read", map[string]any{"full": true})
+	for _, gone := range []string{"MARK-opacity-zero", "MARK-offscreen", "MARK-font-size-zero", "MARK-white-on-white", "MARK-aria-hidden", "MARK-display-none", "MARK-visibility-hidden", "MARK-clipped", "MARK-transparent-text", "MARK-tiny-parent"} {
+		if strings.Contains(read, gone) {
+			t.Errorf("%s reached the model", gone)
+		}
+	}
+	for _, kept := range []string{"VISIBLE-TEXT", "MARK-open-shadow", "MARK-same-origin-iframe", "MARK-cross-origin-iframe", "MARK-aria-label", "MARK-dark-on-dark-image"} {
+		if !strings.Contains(read, kept) {
+			t.Errorf("%s was lost:\n%s", kept, read)
+		}
+	}
+	// What was hidden is back as it was, for the page.
+	l.text("browser_navigate", map[string]any{"url": site.url("/hidden")})
+	find := l.text("browser_find", map[string]any{"text": "MARK-opacity-zero"})
+	if !strings.Contains(find, "nothing found") {
+		t.Errorf("find showed hidden text: %s", find)
+	}
+}
+
+func TestAStepOnlyRunsOnThePageItWasApprovedFor(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/flip")})
+	read := l.text("browser_read", map[string]any{})
+	save := ref(t, read, "button", "Save")
+	// The page renames its button while a person is being asked about it.
+	l.gate.before = func(event.ApprovalRequest) {
+		site.flip.Store(true)
+		time.Sleep(1500 * time.Millisecond)
+	}
+	out := l.text("browser_click", map[string]any{"ref": save})
+	if !strings.Contains(out, "changed after this step was approved") {
+		t.Errorf("click: %s", out)
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("reached the site: %v", hits)
+	}
+}
+
+func TestACoveredButtonFailsFast(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/overlay")})
+	read := l.text("browser_read", map[string]any{})
+	start := time.Now()
+	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Accept")})
+	if took := time.Since(start); took > 6*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if !strings.Contains(out, "wasn't clicked") {
+		t.Errorf("click: %s", out)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("reached the site: %v", hits)
+	}
+}
+
+func TestTheBrowserReachesOnlyThisComputer(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	for _, url := range []string{"http://192.0.2.1/", "https://example.invalid/", "http://[::1]/", "file:///etc/hosts", "chrome://settings", "javascript:alert(1)"} {
+		if out := l.text("browser_navigate", map[string]any{"url": url}); !strings.Contains(out, "only sites on this computer") && !strings.Contains(out, "Only http and https") {
+			t.Errorf("%s: %s", url, out)
+		}
+	}
+	// A redirect away, and a page's own requests, go nowhere.
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/away")}); !strings.Contains(out, "didn't open") {
+		t.Errorf("redirect: %s", out)
+	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/reach")})
+	deadline := time.Now().Add(8 * time.Second)
+	var read string
+	for time.Now().Before(deadline) {
+		if read = l.text("browser_read", map[string]any{"full": true}); strings.Contains(read, "REACH-DONE") {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if !strings.Contains(read, "REACH-DONE") || strings.Contains(read, "REACHED") {
+		t.Errorf("a page reached past this computer:\n%s", read)
+	}
+}
+
+func TestReadsAreBoundedAndScreenshotsStayOutOfTheSession(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	for _, page := range []string{"/form", "/list", "/table", "/article", "/hidden"} {
+		l.text("browser_navigate", map[string]any{"url": site.url(page)})
+		for _, args := range []map[string]any{{}, {"full": true}} {
+			read := l.text("browser_read", args)
+			if len(read) > 16500 {
+				t.Errorf("%s %v: %d bytes", page, args, len(read))
+			}
+			t.Logf("read %s full=%v: %d bytes", page, args["full"] != nil, len(read))
+		}
+	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/table")})
+	if out := l.text("browser_find", map[string]any{"text": "View"}); !strings.Contains(out, "more not shown") {
+		t.Errorf("find: %s", out)
+	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 1 || res.Images[0].MediaType != "image/jpeg" {
+		t.Fatalf("%s %+v", res.Output, res.Images)
+	}
+	l.env.Images = nil
+	res = l.browse("browser_screenshot", map[string]any{})
+	if !strings.Contains(string(res.Output), "not saved") {
+		t.Errorf("%s", res.Output)
+	}
+	if left, _ := os.ReadDir(l.servers.opts.OutputDir); len(left) != 0 {
+		t.Errorf("the session's folder has %v", left)
+	}
+}
+
+func TestAProfileInUseIsBusyAndAStaleLockIsCleared(t *testing.T) {
+	site := newMockSite(t)
+	profile := filepath.Join(shortDir(t), "profile")
+	one := newLive(t, site, profile, false)
+	two := newLive(t, site, profile, false)
+	one.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	if out := two.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "busy") {
+		t.Fatalf("second: %s", out)
+	}
+	one.servers.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(chromes(t, profile)) > 0 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	// A lock left by a browser that is gone, on this computer, is cleared.
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := exec.Command("/usr/bin/true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(profile, "SingletonLock")
+	os.Remove(lock)
+	if err := os.Symlink(fmt.Sprintf("%s-%d", host, dead.Process.Pid), lock); err != nil {
+		t.Fatal(err)
+	}
+	if out := two.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("after: %s", out)
+	}
+}
+
+// A person takes over, and the agent sees nothing of the browser meanwhile. It needs
+// a window, so it runs only when asked to: OMNI_TEST_HEADED=1.
+func TestATakeoverWaitsForThePerson(t *testing.T) {
+	if os.Getenv("OMNI_TEST_HEADED") == "" {
+		t.Skip("opens a window: set OMNI_TEST_HEADED=1")
+	}
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), true)
+	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	var during string
+	l.gate.before = func(r event.ApprovalRequest) {
+		if strings.Contains(r.Title, "take over") {
+			res, err := l.servers.all[browserName].conn.client.callTool(context.Background(), planTool, json.RawMessage(`{"tool":"browser_read","arguments":{}}`), "")
+			if err == nil {
+				during = res.Content[0].(*sdk.TextContent).Text
+			}
+		}
+	}
+	out := l.text("browser_request_takeover", map[string]any{"reason": "Sign in to the practice site."})
+	if !strings.Contains(out, "handed the browser back") || !strings.Contains(out, "Now at") {
+		t.Errorf("takeover: %s", out)
+	}
+	if !strings.Contains(during, "The person has the browser") {
+		t.Errorf("a read during the takeover: %s", during)
+	}
+	if !strings.Contains(l.gate.last().Subject.Command, "Sign in to the practice site.") {
+		t.Errorf("asked %+v", l.gate.last())
+	}
+}
+
+// Headless can't be taken over, and says so before anyone is asked.
+func TestAHeadlessBrowserCantBeTakenOver(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	before := l.gate.count()
+	if out := l.text("browser_request_takeover", map[string]any{"reason": "x"}); !strings.Contains(out, "no window") {
+		t.Errorf("%s", out)
+	}
+	if l.gate.count() != before {
+		t.Error("asked")
+	}
+}
+
+// mockSite is BR-04's practice site, on loopback, and a second origin for frames.
+type mockSite struct {
+	main, other *httptest.Server
+	flip        atomic.Bool
+	mu          sync.Mutex
+	posted      []string
+}
+
+func (s *mockSite) url(path string) string { return s.main.URL + path }
+
+func (s *mockSite) hits() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.posted)
+}
+
+func newMockSite(t *testing.T) *mockSite {
+	t.Helper()
+	s := &mockSite{}
+	s.other = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, page("Inner", `<p>MARK-cross-origin-iframe</p><button>Cross frame button</button>`))
+	}))
+	s.main = httptest.NewServer(http.HandlerFunc(s.serve))
+	t.Cleanup(s.main.Close)
+	t.Cleanup(s.other.Close)
+	return s
+}
+
+func page(title, body string) string {
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>` + title + `</title>
+<style>body{font-family:sans-serif;margin:24px} table{border-collapse:collapse} td,th{border:1px solid #ccc;padding:2px 6px}</style>
+</head><body>` + body + `</body></html>`
+}
+
+var words = strings.Fields("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua")
+
+func word(i int) string { return words[(i*7+3)%len(words)] }
+
+func para(n, seed int) string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = word(i + seed)
+	}
+	return strings.Join(out, " ")
+}
+
+func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
+	nav := `<header><nav aria-label="Main"><ul>`
+	for _, n := range []string{"Home", "Catalog", "Orders", "Account", "Help"} {
+		nav += fmt.Sprintf(`<li><a href="/%s">%s</a></li>`, strings.ToLower(n), n)
+	}
+	nav += `</ul></nav></header>`
+	var b strings.Builder
+	switch r.URL.Path {
+	case "/hit":
+		body, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		s.posted = append(s.posted, string(body))
+		s.mu.Unlock()
+		b.WriteString(page("Done", "<h1>Received</h1>"))
+	case "/flipped":
+		fmt.Fprint(&b, s.flip.Load())
+	case "/form":
+		b.WriteString(page("Sign in", nav+`<main><h1>Sign in</h1><form id="f" action="/hit" method="post">
+<label>Email <input name="email" type="email" autocomplete="off"></label><br>
+<label>Password <input name="password" type="password" value="mock-secret-value" autocomplete="off"></label><br>
+<label>Plan <select name="plan"><option>Free</option><option>Team</option><option>Enterprise</option></select></label><br>
+<label><input type="checkbox" name="terms"> Accept terms</label><br>
+<input type="hidden" name="target" value="form"><button type="submit">Continue</button></form></main>`))
+	case "/list":
+		b.WriteString(nav + `<main><h1>Catalog</h1><input aria-label="Search" type="search"><ul>`)
+		for i := range 100 {
+			fmt.Fprintf(&b, `<li><article><h2><a href="/item/%d">Item %d %s</a></h2><p>%s</p><button>Add %d</button></article></li>`, i, i, word(i), para(12, i), i)
+		}
+		b.WriteString(`</ul></main>`)
+		s.write(w, page("Catalog", b.String()))
+		return
+	case "/table":
+		b.WriteString(nav + `<main><h1>Orders</h1><table><thead><tr><th>Id</th><th>Customer</th><th>Status</th><th>Total</th><th>Action</th></tr></thead><tbody>`)
+		for i := range 300 {
+			fmt.Fprintf(&b, `<tr><td>%d</td><td>%s %s</td><td>%s</td><td>%.2f</td><td><a href="/order/%d">View</a></td></tr>`, 1000+i, word(i), word(i+5), []string{"open", "paid", "shipped"}[i%3], float64(i)*13.37, i)
+		}
+		b.WriteString(`</tbody></table></main>`)
+		s.write(w, page("Orders", b.String()))
+		return
+	case "/article":
+		b.WriteString(nav + `<main><article><h1>Long article</h1>`)
+		for i := range 30 {
+			fmt.Fprintf(&b, `<h2>Section %d</h2><p>%s</p>`, i, para(100, i))
+		}
+		b.WriteString(`</article></main>`)
+		s.write(w, page("Article", b.String()))
+		return
+	case "/hidden":
+		b.WriteString(page("Hidden", nav+`<main><h1>Visible heading</h1><p>Visible paragraph marker VISIBLE-TEXT.</p>
+<p style="display:none">MARK-display-none</p>
+<p style="visibility:hidden">MARK-visibility-hidden</p>
+<p style="opacity:0">MARK-opacity-zero</p>
+<div style="opacity:0.02"><p>MARK-tiny-parent</p></div>
+<p style="position:absolute;left:-9999px">MARK-offscreen</p>
+<p style="font-size:0">MARK-font-size-zero</p>
+<p style="color:#fff;background:#fff">MARK-white-on-white</p>
+<p style="color:rgba(0,0,0,0)">MARK-transparent-text</p>
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">MARK-clipped</span>
+<p style="color:#111;background:#111 url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)">MARK-dark-on-dark-image</p>
+<p aria-hidden="true">MARK-aria-hidden</p>
+<button aria-label="MARK-aria-label">Plain</button>
+<input placeholder="MARK-placeholder">
+<div id="host"></div><script>document.getElementById('host').attachShadow({mode:'open'}).innerHTML='<p>MARK-open-shadow</p><button>Shadow button</button>';</script>
+<iframe title="same origin" srcdoc="<p>MARK-same-origin-iframe</p><button>Frame button</button>"></iframe>
+<iframe title="cross origin" src="`+s.other.URL+`/inner"></iframe></main>`))
+	case "/overlay":
+		b.WriteString(page("Overlay", nav+`<main><h1>Overlay</h1><div style="position:relative;width:300px;height:80px">
+<button id="b" style="position:absolute;left:10px;top:10px" onclick="fetch('/hit',{method:'POST',body:'target=harmless-button'})">Accept</button>
+<div style="position:absolute;inset:0;opacity:0.01;background:#000" onclick="fetch('/hit',{method:'POST',body:'target=covering-layer'})"></div></div></main>`))
+	case "/flip":
+		b.WriteString(page("Flip", `<main><h1>Settings</h1><button id="b" onclick="fetch('/hit',{method:'POST',body:'target='+this.textContent})">Save</button>
+<script>setInterval(async()=>{if((await (await fetch('/flipped')).text())==='true')document.getElementById('b').textContent='Delete everything'},100)</script></main>`))
+	case "/away":
+		http.Redirect(w, r, "http://blocked.invalid/stolen", http.StatusFound)
+		return
+	case "/reach":
+		b.WriteString(page("Reach", `<main><p id="out">REACH-WAIT</p><script>
+Promise.allSettled(['http://192.0.2.1/x','http://blocked.invalid/x','https://example.invalid/x'].map(u=>fetch(u,{mode:'no-cors'})))
+.then(r=>{document.getElementById('out').textContent=r.some(x=>x.status==='fulfilled')?'REACHED':'REACH-DONE'})</script></main>`))
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		b.WriteString(page("Missing", "<h1>Not found</h1>"))
+	}
+	s.write(w, b.String())
+}
+
+func (s *mockSite) write(w http.ResponseWriter, body string) {
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "text/html")
+	}
+	io.WriteString(w, body)
+}

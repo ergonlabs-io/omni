@@ -17,8 +17,11 @@ Everything is in [pins.json](pins.json), compiled into omni:
 | `system_chrome` | The Chrome or Edge major versions the pinned Playwright may drive | See below |
 | `bundle` | Per platform: the manifest hash, which is what the daemon checks, and the archive's hash and size | Written by the build |
 
-The bundle is `bin/node`, Node's licence and `node_modules/playwright-core`. It
-has no npm, no `.bin` links and no `@playwright/mcp`. A manifest at its root lists
+The bundle is `bin/node`, Node's licence, `node_modules/playwright-core` and the
+servers that run on it, from [server/](server/): so far `server/browser.js`, the
+browser server. It has no npm, no `.bin` links and no `@playwright/mcp`. A change to
+a server is a change to the bundle, so it needs `make browser-driver PINS=write` like
+any other: the build takes the server from this build's own copy. A manifest at its root lists
 every file with its SHA-256, size and whether it runs. The manifest's hash is the
 pin.
 

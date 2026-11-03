@@ -150,8 +150,17 @@ type toolResult struct {
 
 // callTool makes a call that reports its progress under token.
 func (c *client) callTool(ctx context.Context, name string, arguments json.RawMessage, token string) (toolResult, error) {
+	return c.callToolWith(ctx, name, arguments, token, nil)
+}
+
+// callToolWith is callTool with more in the request's _meta: what omni says about a
+// call, which nothing a model writes reaches.
+func (c *client) callToolWith(ctx context.Context, name string, arguments json.RawMessage, token string, meta map[string]any) (toolResult, error) {
 	params := &sdk.CallToolParams{Name: name, Arguments: arguments}
 	params.SetProgressToken(token)
+	for k, v := range meta {
+		params.Meta[k] = v
+	}
 	// From this revision a log level belongs to the request, and a server that
 	// isn't given one mustn't log.
 	if c.protocol() >= modernRevision {

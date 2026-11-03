@@ -174,7 +174,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// A platform with no pinned driver gets none, and a server that needs it says so
 	// when it is launched.
 	browserDriver, _ := driver.ForThisBuild(filepath.Join(home, shippedServers))
-	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver})
+	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver,
+		Prepare: prepareBrowser(home, models.BrowserHeaded)})
 	defer shipped.Close()
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}
