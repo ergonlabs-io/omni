@@ -134,6 +134,12 @@ func TestPlanRefuses(t *testing.T) {
 		want string
 	}{
 		{Spec{In: "10m"}, "needs a prompt"},
+		{Spec{Prompt: "p", In: "10m", Check: "true"}, "needs cron"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", Wake: WakeExit}, "only goes with check"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", Check: "  \n"}, "isn't a command"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", Check: "a\x00b"}, "isn't a command"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", Check: strings.Repeat("x", MaxCheckBytes+1)}, "over the limit"},
+		{Spec{Prompt: "p", Cron: "0 9 * * *", Check: "true", Wake: "sometimes"}, "isn't one of"},
 		{Spec{Prompt: "p"}, "exactly one"},
 		{Spec{Prompt: "p", In: "10m", Cron: "0 9 * * *"}, "exactly one"},
 		{Spec{Prompt: "p", In: "soon"}, "isn't a duration"},
@@ -271,3 +277,72 @@ func TestAStoreThatCantBeReadIsNotEmpty(t *testing.T) {
 }
 
 func writeFile(path, data string) error { return os.WriteFile(path, []byte(data), 0o600) }
+
+func TestAWatchFillsInWhatItWakesOn(t *testing.T) {
+	s, err := Plan(Spec{Prompt: "p", Cron: "0 9 * * *", Check: "make test"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Wake != WakeChange || s.Check != "make test" {
+		t.Fatalf("%+v", s)
+	}
+	if plain, _ := Plan(Spec{Prompt: "p", Cron: "0 9 * * *"}, now); plain.Wake != "" {
+		t.Fatalf("%+v", plain)
+	}
+}
+
+func TestWakes(t *testing.T) {
+	was := func(code int, sum string) *CheckState { return &CheckState{ExitCode: code, OutputSum: sum} }
+	cases := []struct {
+		wake string
+		last *CheckState
+		code int
+		sum  string
+		want bool
+	}{
+		{WakeChange, nil, 1, "a", false},
+		{WakeChange, was(0, "a"), 0, "a", false},
+		{WakeChange, was(0, "a"), 0, "b", true},
+		{WakeChange, was(0, "a"), 1, "a", true},
+		{WakeExit, nil, 1, "a", false},
+		{WakeExit, was(0, "a"), 0, "b", false},
+		{WakeExit, was(0, "a"), 1, "a", true},
+		{WakeSuccess, nil, 0, "a", true},
+		{WakeSuccess, was(0, "a"), 0, "a", true},
+		{WakeSuccess, was(0, "a"), 1, "b", false},
+		{WakeFailure, nil, 1, "a", true},
+		{WakeFailure, was(1, "a"), 1, "a", true},
+		{WakeFailure, was(1, "a"), 0, "b", false},
+	}
+	for _, c := range cases {
+		s := Schedule{Wake: c.wake, LastCheck: c.last}
+		if got := s.Wakes(CheckState{ExitCode: c.code, OutputSum: c.sum}); got != c.want {
+			t.Errorf("%s after %+v, found %d %s: %v", c.wake, c.last, c.code, c.sum, got)
+		}
+	}
+}
+
+// A person is told what a watch does, and a schedule with no check says nothing of one.
+func TestTermsSayWhatAWatchDoes(t *testing.T) {
+	plan := func(wake, want string) {
+		t.Helper()
+		s, err := Plan(Spec{Prompt: "p", Cron: "0 9 * * *", Check: "secret-words", Wake: wake}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		terms := s.Terms()
+		if !strings.Contains(terms, "runs a command this session wrote") || !strings.Contains(terms, "sandbox") || !strings.Contains(terms, want) {
+			t.Errorf("%q isn't in %s", want, terms)
+		}
+		if strings.Contains(terms, "secret-words") {
+			t.Errorf("a model's words are in the terms: %s", terms)
+		}
+	}
+	plan("", "exit code or output changes")
+	plan(WakeExit, "its exit code changes")
+	plan(WakeSuccess, "it exits 0")
+	plan(WakeFailure, "anything but 0")
+	if s, _ := Plan(Spec{Prompt: "p", Cron: "0 9 * * *"}, now); strings.Contains(s.Terms(), "command") {
+		t.Error(s.Terms())
+	}
+}

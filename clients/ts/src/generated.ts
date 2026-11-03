@@ -26,6 +26,7 @@ Author?: Author
 BoundServer?: BoundServer
 CancelParams?: CancelParams
 CancelResult?: CancelResult
+CheckState?: CheckState
 CheckpointInfo?: CheckpointInfo
 CheckpointsResult?: CheckpointsResult
 ChildSession?: ChildSession
@@ -130,6 +131,7 @@ RevertParams?: RevertParams
 SandboxSettings?: SandboxSettings
 SandboxStatus?: SandboxStatus
 Schedule?: Schedule
+ScheduleCheck?: ScheduleCheck
 ScheduleFiring?: ScheduleFiring
 ScheduleRef?: ScheduleRef
 ScheduleResult?: ScheduleResult
@@ -356,6 +358,11 @@ sessionId: string
 export interface CancelResult {
 cancelled: (string[] | null)
 }
+export interface CheckState {
+atMs: number
+exitCode: number
+outputSum: string
+}
 export interface CheckpointInfo {
 atMs: number
 id: string
@@ -450,6 +457,7 @@ spec: Spec
 }
 export interface Spec {
 at?: (string | null)
+check?: (string | null)
 cron?: (string | null)
 expiresIn?: (string | null)
 in?: (string | null)
@@ -458,6 +466,7 @@ maxTokensTotal?: (number | null)
 onMissed?: (string | null)
 prompt: string
 timeZone?: (string | null)
+wake?: (string | null)
 }
 export interface CreateSessionParams {
 clientMsgId: string
@@ -551,6 +560,7 @@ supported?: (number[] | null)
 }
 export interface Firing {
 before: Spending
+check?: (CheckState | null)
 session: string
 slotMs: number
 }
@@ -743,11 +753,17 @@ urgent?: (boolean | null)
 }
 export interface ScheduleFiring {
 approvedBy?: (string | null)
+check?: (ScheduleCheck | null)
 id: string
 lateMs?: (number | null)
 slotMs: number
 writtenBy: string
 writtenByAgent?: (boolean | null)
+}
+export interface ScheduleCheck {
+exitCode: number
+output: string
+outputBytes: number
 }
 export interface ListProjectsParams {
 cursor?: (string | null)
@@ -776,6 +792,7 @@ schedules: (Schedule[] | null)
 export interface Schedule {
 approvedBy?: (string | null)
 author: Author
+check?: (string | null)
 createdAtMs: number
 cron?: (string | null)
 expiresAtMs?: (number | null)
@@ -784,6 +801,7 @@ finalAtMs?: (number | null)
 firing?: (Firing | null)
 id: string
 lastAtMs?: (number | null)
+lastCheck?: (CheckState | null)
 lastError?: (string | null)
 limits: Allowance
 newSession?: (boolean | null)
@@ -798,6 +816,7 @@ sessionId?: (string | null)
 spent: Spending
 state: string
 timeZone?: (string | null)
+wake?: (string | null)
 }
 export interface ListSessionsParams {
 cursor?: (string | null)

@@ -3,6 +3,7 @@ package tools
 import (
 	"bytes"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"strings"
@@ -25,6 +26,7 @@ type capture struct {
 	limit  int // bytes kept in memory, half at each end
 	dir    string
 	redact *redactor // nil keeps text as it comes
+	sum    hash.Hash // nil keeps none, and otherwise it is of all of the output
 
 	mu        sync.Mutex
 	partial   []byte // a line with no end yet, which is raw
@@ -93,6 +95,9 @@ func (c *capture) keep(p []byte) {
 		return
 	}
 	c.total += int64(len(p))
+	if c.sum != nil {
+		c.sum.Write(p)
+	}
 
 	half := c.limit / 2
 	rest := p

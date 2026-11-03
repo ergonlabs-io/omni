@@ -80,11 +80,22 @@ func TestOmniSchedule(t *testing.T) {
 	if _, stderr, err = omni(t, env, "schedule", "delete", id); err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
+	if _, stderr, err = omni(t, env, "schedule", "create", "p", "--cron", "0 9 * * *", "--check", "true", "--path", dir); err == nil || !strings.Contains(stderr, "needs sessionId") {
+		t.Fatalf("%q, %v", stderr, err)
+	}
 	if out, _, _ = omni(t, env, "schedule", "list"); out != "" {
 		t.Fatal(out)
 	}
 	if _, stderr, err = omni(t, env, "schedule", "create", "often", "--cron", "* * * * *", "--path", dir); err == nil || !strings.Contains(stderr, "at most") {
 		t.Fatalf("%q, %v", stderr, err)
+	}
+}
+
+func TestARowShowsACheckAndWhoWroteIt(t *testing.T) {
+	row := scheduleRow(schedule.Schedule{ID: "sch_a", Check: "make\x1b[2J test", Wake: schedule.WakeFailure, Prompt: "p", Author: schedule.Author{Kind: schedule.AuthorAgent, Session: "ses_a"}})
+	author, check := strings.Index(row, "written by session ses_a"), strings.Index(row, "check ")
+	if author < 0 || check < author || !strings.Contains(row, "waking on failure") || strings.ContainsRune(row, '\x1b') {
+		t.Fatalf("%q", row)
 	}
 }
 

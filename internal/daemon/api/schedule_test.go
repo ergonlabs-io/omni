@@ -17,6 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/schedule"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // firingNative is a loop that does what matters here: it asks to start a turn for
@@ -31,6 +32,12 @@ type firingNative struct {
 	spend int64
 	turns atomic.Int64
 	runs  atomic.Int64
+
+	checks    atomic.Int64
+	commands  []string
+	found     tools.CheckResult
+	checkErr  error
+	checkHold chan struct{} // a check waits here
 }
 
 func (n *firingNative) note(ctx context.Context, s NativeSession, code, text string) error {

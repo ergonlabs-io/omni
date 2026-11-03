@@ -89,6 +89,9 @@ func (t *scheduleTools) plan(ctx context.Context, args json.RawMessage) (schedul
 		return schedule.Schedule{}, p, err
 	}
 	sch.ProjectID, sch.SessionID, sch.NewSession = meta.ProjectID, t.id, p.NewSession
+	if err := t.e.mayWatch(ctx, sch); err != nil {
+		return schedule.Schedule{}, p, err
+	}
 	return sch, p, t.e.room(meta.ProjectID)
 }
 
@@ -109,7 +112,15 @@ func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessa
 	if short {
 		return nil, nil
 	}
-	return &mcp.Proposal{Title: sch.Terms(), Command: strconv.Quote(sch.Prompt)}, nil
+	return &mcp.Proposal{Title: sch.Terms(), Command: shown(sch)}, nil
+}
+
+// shown is the words a model wrote that a person is agreeing to, in full and exactly.
+func shown(sch schedule.Schedule) string {
+	if sch.Check == "" {
+		return strconv.Quote(sch.Prompt)
+	}
+	return "check " + strconv.Quote(sch.Check) + " then prompt " + strconv.Quote(sch.Prompt)
 }
 
 // short is the one schedule that needs nobody: "check back in ten minutes", in this
@@ -124,26 +135,8 @@ func (t *scheduleTools) short(ctx context.Context, sch schedule.Schedule, p prop
 	if e.firingIn(t.id) || !e.s.hub.attached(t.id) {
 		return false, nil
 	}
-	tainted, err := t.tainted(ctx)
+	tainted, err := e.tainted(ctx, t.id)
 	return !tainted, err
-}
-
-// tainted says whether this session holds outside content as of now.
-func (t *scheduleTools) tainted(ctx context.Context) (bool, error) {
-	s := t.e.s
-	meta, err := s.cfg.Sessions.Get(ctx, t.id)
-	if err != nil {
-		return false, err
-	}
-	if err := s.inherit(ctx, meta); err != nil {
-		return false, err
-	}
-	l, err := s.hub.use(ctx, t.id)
-	if err != nil {
-		return false, err
-	}
-	defer s.hub.done(l)
-	return l.w.view().tainted, nil
 }
 
 func (t *scheduleTools) approved(call event.ToolCallID, tool string, args json.RawMessage, by string) {
@@ -187,7 +180,7 @@ func (t *scheduleTools) Create(ctx context.Context, call event.ToolCallID, args 
 	if err != nil {
 		return "", err
 	}
-	tainted, err := t.tainted(ctx)
+	tainted, err := t.e.tainted(ctx, t.id)
 	if err != nil {
 		return "", err
 	}

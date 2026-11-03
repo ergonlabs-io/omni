@@ -29,6 +29,8 @@ USAGE
 EXAMPLES
     omni schedule create "summarise the open PRs" --cron "0 9 * * 1-5" --session my-session
     omni schedule create "check the deploy" --in 10m --session my-session
+    omni schedule create "say what failed" --cron "*/5 * * * *" --session my-session \\
+        --check "make test" --wake failure
     omni schedule resume sch_0a1b2c
 
 A schedule fires only while the daemon is running on an awake machine: nothing
@@ -40,6 +42,13 @@ A recurring schedule ends: after 7 days unless --expires says otherwise. It
 pauses itself at a spending limit, or after 3 failures in a row. A prompt can't
 be changed once it's set. One a session wrote is always shown as that.
 
+A watch is a recurring schedule with --check, a command that runs at each time in
+its session's sandbox: no network, and no model call. The prompt only goes in when
+the check finds something, with what it printed. The first check only sets what
+the next one compares with. A check that can't run, runs out of time or can't
+find its command counts as a failure. A tainted session's watch pauses, and its
+check doesn't run again: start a clean session to go on watching.
+
 FLAGS (create)
     --at <time>                    run once, at an RFC 3339 time
     --in <duration>                run once, this far from now, such as 10m
@@ -49,6 +58,12 @@ FLAGS (create)
     --new                          with --session, run each time in a new session
                                    with its folders and model
     --path <folder>                run in new sessions in this folder's project
+    --check <command>              with --cron and --session, only run the prompt
+                                   when this command finds something
+    --wake <change|exit|success|failure>
+                                   what it has to find: its exit code or output
+                                   changed (default), its exit code changed, it
+                                   exited 0, or it didn't
     --on-missed <run|skip>         whether a missed time runs once, late (default run)
     --expires <duration>           how long a recurring schedule lasts
     --max-tokens-per-firing <n>    what one firing may spend
@@ -191,6 +206,9 @@ func scheduleRow(sch schedule.Schedule) string {
 	if sch.Author.Kind == schedule.AuthorAgent {
 		row += "written by session " + string(sch.Author.Session) + ": "
 	}
+	if sch.Check != "" {
+		row += "check " + strconv.Quote(event.Excerpt(event.Clean(sch.Check), 60)) + " waking on " + sch.Wake + ", "
+	}
 	row += strconv.Quote(event.Excerpt(event.Clean(sch.Prompt), 60))
 	if sch.Reason != "" {
 		row += "\t(" + event.Clean(sch.Reason) + ")"
@@ -204,6 +222,7 @@ func scheduleCreate(args []string) int {
 	bare, problem := scheduleFlags(args, map[string]*string{
 		"--at": &p.Spec.At, "--in": &p.Spec.In, "--cron": &p.Spec.Cron, "--tz": &p.Spec.TimeZone,
 		"--session": &named, "--path": &p.Path, "--on-missed": &p.Spec.OnMissed, "--expires": &p.Spec.ExpiresIn,
+		"--check": &p.Spec.Check, "--wake": &p.Spec.Wake,
 		"--max-tokens-per-firing": &firing, "--max-tokens": &total,
 	}, map[string]*bool{"--new": &p.NewSession})
 	if problem != "" {

@@ -323,6 +323,16 @@ type ScheduleFiring struct {
 	// ApprovedBy is the client of the person who approved it. It is empty for a short
 	// one-shot a session set with a person there, the one case that takes no approval.
 	ApprovedBy string `json:"approvedBy,omitempty"`
+	// Check is what a watch's check found, which is why this fired.
+	Check *ScheduleCheck `json:"check,omitempty"`
+}
+
+// ScheduleCheck is what a watch's check found. Output has been redacted and cut to fit,
+// and it is a command's output, so nothing here is anyone's request.
+type ScheduleCheck struct {
+	ExitCode    int    `json:"exitCode"`
+	Output      string `json:"output"`
+	OutputBytes int64  `json:"outputBytes"` // as redacted, before it was cut
 }
 
 // Task states. States are open, so a client must treat one it doesn't know as

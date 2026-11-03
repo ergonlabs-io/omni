@@ -842,6 +842,25 @@
       ],
       "type": "object"
     },
+    "CheckState": {
+      "properties": {
+        "atMs": {
+          "type": "integer"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "outputSum": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "exitCode",
+        "outputSum",
+        "atMs"
+      ],
+      "type": "object"
+    },
     "CheckpointInfo": {
       "properties": {
         "atMs": {
@@ -1798,6 +1817,16 @@
       "properties": {
         "before": {
           "$ref": "#/$defs/Spending"
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckState"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "session": {
           "type": "string"
@@ -4771,6 +4800,16 @@
         "author": {
           "$ref": "#/$defs/Author"
         },
+        "check": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "createdAtMs": {
           "type": "integer"
         },
@@ -4831,6 +4870,16 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastCheck": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckState"
             },
             {
               "type": "null"
@@ -4934,6 +4983,16 @@
               "type": "null"
             }
           ]
+        },
+        "wake": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4949,12 +5008,41 @@
       ],
       "type": "object"
     },
+    "ScheduleCheck": {
+      "properties": {
+        "exitCode": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "string"
+        },
+        "outputBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exitCode",
+        "output",
+        "outputBytes"
+      ],
+      "type": "object"
+    },
     "ScheduleFiring": {
       "properties": {
         "approvedBy": {
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleCheck"
             },
             {
               "type": "null"
@@ -5453,6 +5541,16 @@
             }
           ]
         },
+        "check": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cron": {
           "anyOf": [
             {
@@ -5517,6 +5615,16 @@
           "type": "string"
         },
         "timeZone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wake": {
           "anyOf": [
             {
               "type": "string"

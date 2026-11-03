@@ -18,6 +18,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
@@ -162,6 +163,30 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		MCPLimits:       n.MCPLimits,
 		OwnServers:      s.Own,
 	}
+}
+
+var _ api.Checks = (*Native)(nil)
+
+// Check implements api.Checks. It is a run's sandbox with no run, made the way a run's
+// is, so it reaches what the session's commands reach and has no way to ask for more.
+func (n *Native) Check(ctx context.Context, s api.NativeSession, command string) (tools.CheckResult, error) {
+	workspace, err := loop.Workspace(s.Meta)
+	if err != nil {
+		return tools.CheckResult{}, err
+	}
+	sb, err := n.confine(s)
+	if err != nil {
+		return tools.CheckResult{}, err
+	}
+	defer sb.Close()
+	var secrets *tools.Secrets
+	if n.Secrets != nil {
+		secrets = n.Secrets()
+	}
+	return tools.RunCheck(ctx, tools.CheckCommand{
+		Command: command, Workspace: workspace, Sandbox: sb, Secrets: secrets,
+		Timeout: schedule.CheckTimeout, MaxOutput: schedule.MaxCheckOutput,
+	})
 }
 
 var _ api.TaskOutputs = (*Native)(nil)

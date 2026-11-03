@@ -110,6 +110,12 @@ type Native interface {
 	Worktree(ctx context.Context, s NativeSession, child event.SessionID) (Worktree, error)
 }
 
+// Checks runs a watch's check in a session's sandbox, with no run and no model. A
+// Native that can't runs no watches: a check is never run any other way.
+type Checks interface {
+	Check(ctx context.Context, s NativeSession, command string) (tools.CheckResult, error)
+}
+
 // TaskOutputs reads what a native session's background tasks wrote, whether or not
 // they are still running. A Native that keeps no such thing needn't implement it.
 type TaskOutputs interface {

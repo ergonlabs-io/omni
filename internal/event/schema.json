@@ -1623,12 +1623,41 @@
       ],
       "type": "object"
     },
+    "ScheduleCheck": {
+      "properties": {
+        "exitCode": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "string"
+        },
+        "outputBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exitCode",
+        "output",
+        "outputBytes"
+      ],
+      "type": "object"
+    },
     "ScheduleFiring": {
       "properties": {
         "approvedBy": {
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleCheck"
             },
             {
               "type": "null"

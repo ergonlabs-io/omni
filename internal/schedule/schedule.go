@@ -34,6 +34,12 @@ const (
 	MaxPerProject = 20
 	// MaxPromptBytes bounds a prompt, which has to fit in a message with room to spare.
 	MaxPromptBytes = 16 << 10
+	// MaxCheckBytes bounds a check command, all of which a person has to read.
+	MaxCheckBytes = 4 << 10
+	// MaxCheckOutput is how much of what a check printed can reach a model.
+	MaxCheckOutput = 8 << 10
+	// CheckTimeout is how long a check can run. It is well under MinInterval.
+	CheckTimeout = 2 * time.Minute
 
 	// DefaultFiringTokens and DefaultTotalTokens are what a schedule may spend unless
 	// it says otherwise, as loop.Spend counts it.
@@ -71,6 +77,15 @@ const (
 	MissedSkip = "skip"
 )
 
+// When a check wakes the model. Change and exit compare with the last check, so the
+// first one only sets what they compare with. Success and failure look at this one.
+const (
+	WakeChange  = "change"  // its exit code or its output changed
+	WakeExit    = "exit"    // its exit code changed, for output that is never the same twice
+	WakeSuccess = "success" // it exited 0
+	WakeFailure = "failure" // it exited with anything else
+)
+
 // Who can write a prompt.
 const (
 	AuthorPerson = "person"
@@ -79,7 +94,11 @@ const (
 
 // Spec is what someone asks for. Exactly one of At, In and Cron is set.
 type Spec struct {
-	Prompt   string `json:"prompt"`
+	Prompt string `json:"prompt"`
+	// Check makes this a watch: a command that runs at each time, and the prompt only
+	// goes in when Wake says. It needs Cron.
+	Check    string `json:"check,omitempty"`
+	Wake     string `json:"wake,omitempty"`
 	At       string `json:"at,omitempty"`   // an RFC 3339 time
 	In       string `json:"in,omitempty"`   // a Go duration from now
 	Cron     string `json:"cron,omitempty"` // five fields
@@ -106,7 +125,7 @@ type Spending struct {
 	Uncounted int     `json:"uncounted,omitempty"`
 }
 
-// Author is who wrote a prompt, by the daemon's word.
+// Author is who wrote a prompt and a check, by the daemon's word.
 type Author struct {
 	Kind string `json:"kind"` // AuthorPerson or AuthorAgent
 	// Client is the person's client, and Session the session that proposed it.
@@ -117,6 +136,14 @@ type Author struct {
 	Tainted bool `json:"tainted,omitempty"`
 }
 
+// CheckState is what a check found, as far as the next one needs to know. Output isn't
+// kept, only a sum of it as redacted: what a command printed stays out of this file.
+type CheckState struct {
+	ExitCode  int    `json:"exitCode"`
+	OutputSum string `json:"outputSum"`
+	AtMs      int64  `json:"atMs"`
+}
+
 // Firing is one in progress. It is saved before anything happens, so that whatever a
 // crash leaves can be told from what it interrupted.
 type Firing struct {
@@ -124,6 +151,9 @@ type Firing struct {
 	Session event.SessionID `json:"session"`
 	// Before is what the session's tree had spent, which what it spends is counted from.
 	Before Spending `json:"before"`
+	// Check is what woke it, which becomes LastCheck once the model has it. Until then
+	// the change is still to tell, so a firing that never got there wakes it again.
+	Check *CheckState `json:"check,omitempty"`
 }
 
 // Schedule is one schedule, as the daemon keeps it.
@@ -137,7 +167,11 @@ type Schedule struct {
 	// Request is what made it, which tells a retry from a key used for something else.
 	Request string `json:"request,omitempty"`
 
-	Prompt     string `json:"prompt"`
+	Prompt string `json:"prompt"`
+	// Check is the command of a watch, which can't change after it is approved any more
+	// than Prompt can, and Wake says what it has to find.
+	Check      string `json:"check,omitempty"`
+	Wake       string `json:"wake,omitempty"`
 	Cron       string `json:"cron,omitempty"`
 	TimeZone   string `json:"timeZone,omitempty"`
 	OnMissed   string `json:"onMissed"`
@@ -156,6 +190,8 @@ type Schedule struct {
 	LastError string   `json:"lastError,omitempty"`
 	Spent     Spending `json:"spent"`
 	Firing    *Firing  `json:"firing,omitempty"`
+	// LastCheck is what the last check found that nothing is still to hear of.
+	LastCheck *CheckState `json:"lastCheck,omitempty"`
 	// Retries counts firings taken back before they went in, so that the same time can
 	// go again under a new ID.
 	Retries   int   `json:"retries,omitempty"`
@@ -180,7 +216,7 @@ func Location(name string) (*time.Location, error) {
 // Plan checks a Spec and fills in what it left out. It is the one place a schedule's
 // shape is decided, whoever is asking.
 func Plan(spec Spec, now time.Time) (Schedule, error) {
-	out := Schedule{Prompt: spec.Prompt, Cron: spec.Cron, TimeZone: spec.TimeZone, OnMissed: spec.OnMissed, State: Active, CreatedAtMs: now.UnixMilli()}
+	out := Schedule{Prompt: spec.Prompt, Check: spec.Check, Wake: spec.Wake, Cron: spec.Cron, TimeZone: spec.TimeZone, OnMissed: spec.OnMissed, State: Active, CreatedAtMs: now.UnixMilli()}
 	if strings.TrimSpace(spec.Prompt) == "" {
 		return out, errors.New("a schedule needs a prompt")
 	}
@@ -195,6 +231,9 @@ func Plan(spec Spec, now time.Time) (Schedule, error) {
 	}
 	if forms != 1 {
 		return out, errors.New("a schedule needs exactly one of at, in and cron")
+	}
+	if err := out.planCheck(); err != nil {
+		return out, err
 	}
 	switch spec.OnMissed {
 	case "":
@@ -217,6 +256,33 @@ func Plan(spec Spec, now time.Time) (Schedule, error) {
 		return oneShot(out, spec, now)
 	}
 	return recurring(out, spec, now)
+}
+
+// planCheck checks a watch's parts, and fills in what it left out.
+func (s *Schedule) planCheck() error {
+	if s.Check == "" {
+		if s.Wake != "" {
+			return errors.New("wake only goes with check")
+		}
+		return nil
+	}
+	if s.Cron == "" {
+		return errors.New("a check runs again and again, so it needs cron")
+	}
+	if strings.TrimSpace(s.Check) == "" || strings.ContainsRune(s.Check, 0) {
+		return errors.New("check isn't a command")
+	}
+	if len(s.Check) > MaxCheckBytes {
+		return fmt.Errorf("the check is %d bytes, over the limit of %d: put it in a script instead", len(s.Check), MaxCheckBytes)
+	}
+	switch s.Wake {
+	case "":
+		s.Wake = WakeChange
+	case WakeChange, WakeExit, WakeSuccess, WakeFailure:
+	default:
+		return fmt.Errorf("wake %q isn't one of change, exit, success and failure", s.Wake)
+	}
+	return nil
 }
 
 func oneShot(out Schedule, spec Spec, now time.Time) (Schedule, error) {
@@ -273,6 +339,20 @@ func recurring(out Schedule, spec Spec, now time.Time) (Schedule, error) {
 	}
 	out.NextAtMs, out.ExpiresAtMs = next.UnixMilli(), now.Add(expiry).UnixMilli()
 	return out, nil
+}
+
+// Wakes reports whether what a check found is worth a model call.
+func (s Schedule) Wakes(found CheckState) bool {
+	last := s.LastCheck
+	switch s.Wake {
+	case WakeSuccess:
+		return found.ExitCode == 0
+	case WakeFailure:
+		return found.ExitCode != 0
+	case WakeExit:
+		return last != nil && last.ExitCode != found.ExitCode
+	}
+	return last != nil && (last.ExitCode != found.ExitCode || last.OutputSum != found.OutputSum)
 }
 
 // Recurring reports whether a schedule goes on after a firing.
@@ -355,7 +435,26 @@ func (s Schedule) Terms() string {
 	if s.NewSession {
 		target = "each time in a new session with this session's folders and model"
 	}
-	return fmt.Sprintf("Let this session schedule a prompt it wrote, to run %s, %s. It can spend up to %d tokens a firing and %d in all. "+
+	return fmt.Sprintf("Let this session schedule a prompt it wrote, to run %s, %s. It can spend up to %d tokens a firing and %d in all. %s"+
 		"It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
-		s.When(), target, s.Limits.FiringTokens, s.Limits.TotalTokens)
+		s.When(), target, s.Limits.FiringTokens, s.Limits.TotalTokens, s.checkTerms())
+}
+
+// checkTerms is what a person is agreeing to of a watch.
+func (s Schedule) checkTerms() string {
+	if s.Check == "" {
+		return ""
+	}
+	var when string
+	switch s.Wake {
+	case WakeExit:
+		when = "its exit code changes"
+	case WakeSuccess:
+		when = "it exits 0"
+	case WakeFailure:
+		when = "it exits with anything but 0"
+	default:
+		when = "its exit code or output changes"
+	}
+	return fmt.Sprintf("At each of those times it first runs a command this session wrote, in this session's sandbox with nobody there, and the prompt only runs when %s. ", when)
 }

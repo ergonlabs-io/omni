@@ -117,7 +117,8 @@ const (
 // is among those running already, so its own events add nothing, where the top is one more.
 //
 // A tree's tasks are the sessions running below its top and the commands in the background
-// of any session in it, the top's too. A command spends nothing, so room is all it needs.
+// of any session in it, the top's too, and a watch's check is one of those. A command
+// spends nothing, so room is all it needs.
 // It takes no part in whether an event can start a turn: a turn is a session's, and a tree
 // full of commands has to be able to hear from them, or none could ever be dealt with.
 func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admission) error {
@@ -265,6 +266,7 @@ func (s *Server) treeUse(ctx context.Context, root event.SessionID) (treeUse, er
 		if table != nil {
 			use.commands += table.Running()
 		}
+		use.commands += s.sched.checksIn(id)
 		switch {
 		case id != root:
 			use.spent += f.spent

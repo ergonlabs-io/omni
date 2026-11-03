@@ -21,6 +21,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 const (
@@ -38,6 +39,8 @@ const (
 	heldReason = "the daemon restarted, so this waits for a person to resume it"
 	// scheduleNote is what anyone relying on a schedule has to know.
 	scheduleNote = "Schedules only fire while the daemon is running on an awake machine, and a daemon restart holds every one until a person resumes it."
+	// taintedCheck is why a watch stops, and why a session can't start one.
+	taintedCheck = "its session has taken in outside content, where a command waits for a person each time, and a check has nobody there: start a clean session to go on watching"
 )
 
 type (
@@ -115,6 +118,23 @@ type scheduler struct {
 	firings  map[event.SessionID]*firing
 	// interrupted is the sessions the last daemon stopped in the middle of a firing.
 	interrupted map[event.SessionID]bool
+	// checks is the watches with a check going, or one whose result no look has taken.
+	checks map[string]*checkRun
+}
+
+// checkRun is a watch's check. A check runs apart from the look that started it, as it
+// can take minutes and every other schedule is waiting on that look. What it found
+// waits here for the next one, so that all deciding stays in one place. Only mu guards
+// its fields.
+type checkRun struct {
+	session event.SessionID // whose sandbox, and whose tree it counts in
+	slot    time.Time
+	late    bool
+	cancel  context.CancelFunc
+	over    bool // the command has ended
+	dropped bool // nobody wants what it found
+	found   tools.CheckResult
+	err     error
 }
 
 // firing is one in progress. Only mu guards its fields.
@@ -125,17 +145,18 @@ type firing struct {
 	from    uint64 // where the session's log was before it
 	before  spending
 	limits  schedule.Allowance
-	spent   schedule.Spending // what earlier firings spent
-	over    string            // why admit stopped it
-	stopped bool              // the run is over, whatever it left behind
-	why     string            // what it ended with
+	spent   schedule.Spending    // what earlier firings spent
+	over    string               // why admit stopped it
+	stopped bool                 // the run is over, whatever it left behind
+	why     string               // what it ended with
+	check   *event.ScheduleCheck // what woke it, if a check did
 }
 
 func newScheduler(s *Server) *scheduler {
 	return &scheduler{
 		s: s, wake: make(chan struct{}, 1),
 		all: map[string]*schedule.Schedule{}, approved: map[string]bool{}, firings: map[event.SessionID]*firing{},
-		interrupted: map[event.SessionID]bool{},
+		interrupted: map[event.SessionID]bool{}, checks: map[string]*checkRun{},
 	}
 }
 
@@ -233,7 +254,7 @@ func (e *scheduler) recover(ctx context.Context, sch schedule.Schedule) error {
 		}
 	}
 	return e.update(sch.ID, func(c *schedule.Schedule) {
-		c.Firing = nil
+		closeFiring(c, delivered)
 		switch {
 		case !delivered:
 			c.NextAtMs = f.SlotMs
@@ -262,6 +283,15 @@ func (e *scheduler) withdraw(ctx context.Context, id event.SessionID, item event
 	body := event.Notice{Level: "info", Code: event.NoticeWithdrawn, Text: "a schedule's prompt was taken back before it went in"}
 	_, err = l.w.once(ctx, event.Item{ID: inbox.WithdrawalID(item), Body: body}, guardNone)
 	return err
+}
+
+// closeFiring ends a firing. What a check found is only news until the model has it, so
+// one that never got there leaves the next check to find the same change.
+func closeFiring(c *schedule.Schedule, delivered bool) {
+	if delivered && c.Firing != nil && c.Firing.Check != nil {
+		c.LastCheck = c.Firing.Check
+	}
+	c.Firing = nil
 }
 
 func addSpent(c *schedule.Schedule, more spending) {
@@ -498,8 +528,13 @@ func (e *scheduler) pass(ctx context.Context) time.Duration {
 func (e *scheduler) look(ctx context.Context, sch schedule.Schedule) {
 	now := e.s.now()
 	if sch.ExpiresAtMs != 0 && now.UnixMilli() >= sch.ExpiresAtMs {
+		e.dropCheck(sch.ID)
 		e.change(sch.ID, func(c *schedule.Schedule) { finish(c, schedule.Expired, now) })
 		e.tell(ctx, sch, noticeScheduleExpired, "expired", fmt.Sprintf("schedule %s has expired, and won't fire again unless a person extends it", sch.ID))
+		return
+	}
+	if run := e.takeCheck(sch.ID); run != nil {
+		e.checked(ctx, sch, run)
 		return
 	}
 	slot, late, due := sch.Due(now)
@@ -508,14 +543,18 @@ func (e *scheduler) look(ctx context.Context, sch schedule.Schedule) {
 	}
 	next := nextMs(sch, slot)
 	switch {
+	case e.checking(sch.ID):
+		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
 	case e.running(sch.ID):
 		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
 		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and its last firing is still running, so this one was skipped", sch.ID))
 	case late && sch.OnMissed == schedule.MissedSkip:
 		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
 		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s missed a time, and it says to skip those", sch.ID))
+	case sch.Check != "":
+		e.startCheck(ctx, sch, slot, late, next)
 	default:
-		e.fire(ctx, sch, slot, late, next)
+		e.fire(ctx, sch, slot, late, next, nil, nil)
 	}
 }
 
@@ -570,6 +609,7 @@ func (e *scheduler) tell(ctx context.Context, sch schedule.Schedule, code, key, 
 
 // pause stops a schedule that can't go on, and says why.
 func (e *scheduler) pause(ctx context.Context, sch schedule.Schedule, why string) {
+	e.dropCheck(sch.ID)
 	e.change(sch.ID, func(c *schedule.Schedule) {
 		if c.State == schedule.Active {
 			c.State, c.Reason = schedule.Paused, why
@@ -582,7 +622,8 @@ func (e *scheduler) pause(ctx context.Context, sch schedule.Schedule, why string
 // for a turn to end, has the tree's limits asked before it starts one, and goes through
 // the same delivery as anything else nobody here asked for. What makes it safe to
 // leave running is what it isn't: it isn't the user's words, and it brings no grant.
-func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.Time, late bool, next int64) {
+// A watch's firing has what its check found.
+func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.Time, late bool, next int64, state *schedule.CheckState, check *event.ScheduleCheck) {
 	s := e.s
 	target := sch.SessionID
 	var before spending
@@ -606,7 +647,7 @@ func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.T
 		return
 	}
 	// Before anything happens: from here, a crash leaves something to go on.
-	intent := schedule.Firing{SlotMs: slot.UnixMilli(), Session: target, Before: schedule.Spending(before)}
+	intent := schedule.Firing{SlotMs: slot.UnixMilli(), Session: target, Before: schedule.Spending(before), Check: state}
 	claimed, err := e.claim(sch.ID, &intent, next)
 	if err != nil {
 		s.logf("schedule %s: not fired, as it can't be recorded: %v", sch.ID, err)
@@ -615,7 +656,7 @@ func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.T
 		return
 	}
 	sch.Firing = &intent
-	f := &firing{id: sch.ID, session: target, item: firingItem(sch.ID, slot, sch.Retries), before: before, limits: sch.Limits, spent: sch.Spent}
+	f := &firing{id: sch.ID, session: target, item: firingItem(sch.ID, slot, sch.Retries), before: before, limits: sch.Limits, spent: sch.Spent, check: check}
 	e.mu.Lock()
 	e.firings[target] = f
 	e.mu.Unlock()
@@ -648,7 +689,7 @@ func (e *scheduler) post(ctx context.Context, sch schedule.Schedule, f *firing, 
 	}
 	firing := &event.ScheduleFiring{
 		ID: sch.ID, SlotMs: slot.UnixMilli(), WrittenBy: writtenBy,
-		WrittenByAgent: sch.Author.Kind == schedule.AuthorAgent, ApprovedBy: sch.ApprovedBy,
+		WrittenByAgent: sch.Author.Kind == schedule.AuthorAgent, ApprovedBy: sch.ApprovedBy, Check: f.check,
 	}
 	if late {
 		firing.LateMs = s.now().Sub(slot).Milliseconds()
@@ -662,6 +703,217 @@ func (e *scheduler) post(ctx context.Context, sch schedule.Schedule, f *firing, 
 	}
 	s.drive(l)
 	return nil
+}
+
+// checking reports whether a watch has a check going.
+func (e *scheduler) checking(id string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.checks[id] != nil
+}
+
+// checksIn is how many checks are running in a session's sandbox.
+func (e *scheduler) checksIn(id event.SessionID) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, run := range e.checks {
+		if run.session == id && !run.over {
+			n++
+		}
+	}
+	return n
+}
+
+// takeCheck is a check that has ended, for a look to decide about.
+func (e *scheduler) takeCheck(id string) *checkRun {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	run := e.checks[id]
+	if run == nil || !run.over {
+		return nil
+	}
+	delete(e.checks, id)
+	return run
+}
+
+// dropCheck stops a check nobody should act on, as what stopped a watch stops that too.
+// One still running goes on counting until it has gone.
+func (e *scheduler) dropCheck(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	run := e.checks[id]
+	switch {
+	case run == nil:
+	case run.over:
+		delete(e.checks, id)
+	default:
+		run.dropped = true
+		run.cancel()
+	}
+}
+
+// mayWatch says whether a schedule's check could run where it would. A check runs with
+// no session running and nobody there, so it has to have a session's sandbox to run in,
+// and it can't be how a tainted session gets a standing yes for a command, when each
+// of its commands needs a person.
+func (e *scheduler) mayWatch(ctx context.Context, sch schedule.Schedule) error {
+	if sch.Check == "" {
+		return nil
+	}
+	if sch.SessionID == "" {
+		return invalidParams("a check runs in a session's sandbox, so a schedule with one needs sessionId")
+	}
+	tainted, err := e.tainted(ctx, sch.SessionID)
+	if err != nil {
+		return err
+	}
+	if tainted {
+		return fail(rpcServerError, CodeNotPermitted, "this schedule's check won't run: %s", taintedCheck)
+	}
+	return nil
+}
+
+// tainted says whether a session holds outside content as of now.
+func (e *scheduler) tainted(ctx context.Context, id event.SessionID) (bool, error) {
+	s := e.s
+	meta, err := s.cfg.Sessions.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if err := s.inherit(ctx, meta); err != nil {
+		return false, err
+	}
+	l, err := s.hub.use(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	defer s.hub.done(l)
+	return l.w.view().tainted, nil
+}
+
+// checkFailed is a check that told us nothing, which counts as a firing that failed
+// does. Its schedule's next time is the next try.
+func (e *scheduler) checkFailed(ctx context.Context, sch schedule.Schedule, why string) {
+	pause := ""
+	e.change(sch.ID, func(c *schedule.Schedule) {
+		c.Failures, c.LastError = c.Failures+1, why
+		if c.Failures >= schedule.MaxFailures {
+			pause = fmt.Sprintf("it failed %d times in a row, most recently: %s", c.Failures, why)
+		}
+	})
+	if pause != "" {
+		e.pause(ctx, sch, pause)
+	}
+}
+
+// startCheck sets a watch's check going, if it may. That is everything a command in
+// that session is held to: taint, and room in its tree. It takes the same turn as
+// anything else starting in the tree, and counts as running from before that ends.
+// No budget comes into it, as it spends nothing. What it wakes spends as any firing
+// does, and has that schedule's limits and the tree's asked first.
+func (e *scheduler) startCheck(ctx context.Context, sch schedule.Schedule, slot time.Time, late bool, next int64) {
+	s := e.s
+	e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+	if _, err := s.cfg.Sessions.Get(ctx, sch.SessionID); err != nil {
+		e.pause(ctx, sch, "its session is gone")
+		return
+	}
+	tainted, err := e.tainted(ctx, sch.SessionID)
+	if err != nil {
+		e.checkFailed(ctx, sch, "the check couldn't run: "+err.Error())
+		return
+	}
+	if tainted {
+		e.pause(ctx, sch, taintedCheck)
+		return
+	}
+	native, ok := s.cfg.Native.(Checks)
+	if !ok {
+		e.checkFailed(ctx, sch, "this daemon can't run a check")
+		return
+	}
+	n := nest{s: s, id: sch.SessionID}
+	admitted, err := n.AdmitCommand(ctx)
+	var limit *loop.LimitError
+	if errors.As(err, &limit) {
+		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and its check found no room: %s", sch.ID, limit.Text))
+		return
+	}
+	if err != nil {
+		e.checkFailed(ctx, sch, "the check couldn't run: "+err.Error())
+		return
+	}
+	defer admitted()
+	l, err := s.hub.use(ctx, sch.SessionID)
+	if err != nil {
+		e.checkFailed(ctx, sch, "the check couldn't run: "+err.Error())
+		return
+	}
+	meta, w := s.nativeWriter(ctx, l)
+	if w == nil || (!sch.NewSession && w.view().ended) {
+		s.hub.done(l)
+		e.checkFailed(ctx, sch, "the check couldn't run: its session has ended")
+		return
+	}
+	checkCtx, cancel := context.WithCancel(s.runs)
+	run := &checkRun{session: sch.SessionID, slot: slot, late: late, cancel: cancel}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		cancel()
+		s.hub.done(l)
+		return
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	e.mu.Lock()
+	e.checks[sch.ID] = run
+	e.mu.Unlock()
+	session := s.nativeSession(ctx, meta, w)
+	go func() {
+		defer s.wg.Done()
+		defer s.hub.done(l)
+		defer cancel()
+		found, err := native.Check(checkCtx, session, sch.Check)
+		e.mu.Lock()
+		run.over, run.found, run.err = true, found, err
+		if run.dropped {
+			delete(e.checks, sch.ID)
+		}
+		e.mu.Unlock()
+		e.nudge()
+	}()
+}
+
+// checked decides about a check that has ended. Most find nothing, and that costs no
+// model call. What one found stays with the schedule only once the model has it, so
+// the first check of a schedule that compares has nothing to wake it with.
+//
+// Its output doesn't taint the session. A check reaches what the session's own commands
+// reach, and what those print doesn't taint it either, so it goes in as what it is: a
+// command's output, in a fence of its own, with nobody's word for it.
+func (e *scheduler) checked(ctx context.Context, sch schedule.Schedule, run *checkRun) {
+	if run.err != nil {
+		e.checkFailed(ctx, sch, run.err.Error())
+		return
+	}
+	tainted, err := e.tainted(ctx, sch.SessionID)
+	if err != nil {
+		e.checkFailed(ctx, sch, "the check's session can't be read: "+err.Error())
+		return
+	}
+	if tainted {
+		e.pause(ctx, sch, taintedCheck)
+		return
+	}
+	state := schedule.CheckState{ExitCode: run.found.ExitCode, OutputSum: run.found.Sum, AtMs: e.s.now().UnixMilli()}
+	if !sch.Wakes(state) {
+		e.change(sch.ID, func(c *schedule.Schedule) { c.LastCheck, c.Failures, c.LastError = &state, 0, "" })
+		return
+	}
+	check := &event.ScheduleCheck{ExitCode: run.found.ExitCode, Output: run.found.Output, OutputBytes: run.found.OutputBytes}
+	e.fire(ctx, sch, run.slot, run.late, sch.NextAtMs, &state, check)
 }
 
 // open is the session a firing goes to, made if it's a new one. It has what the session
@@ -847,7 +1099,7 @@ func (e *scheduler) end(ctx context.Context, sch schedule.Schedule, f *firing, f
 	pause := over
 	now := e.s.now()
 	e.change(sch.ID, func(c *schedule.Schedule) {
-		c.Firing = nil
+		closeFiring(c, delivered)
 		addSpent(c, spent)
 		c.Failures, c.LastError = c.Failures+1, failure
 		if failure == "" {
@@ -953,6 +1205,9 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 		return ScheduleResult{}, err
 	}
 	sch.ID, sch.Request, sch.ProjectID, sch.SessionID, sch.NewSession = id, request, projectID, p.SessionID, newSession
+	if err := e.mayWatch(c.ctx, sch); err != nil {
+		return ScheduleResult{}, err
+	}
 	sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
 	sch.ApprovedBy = c.c.identity
 	if err := e.add(sch); err != nil {
@@ -1029,6 +1284,7 @@ func (e *scheduler) pauseBy(why, id string) error {
 	if err := settled(sch); err != nil {
 		return err
 	}
+	e.dropCheck(id)
 	e.mu.Lock()
 	delete(e.approved, id)
 	e.mu.Unlock()
@@ -1043,6 +1299,11 @@ func (e *scheduler) resume(ctx context.Context, id, by string) error {
 		return err
 	}
 	if err := settled(sch); err != nil {
+		return err
+	}
+	// Taint never clears, so resuming can't be a person's yes to what a tainted session's
+	// command needs one for each time, and it's one the sandbox can't tell from a process.
+	if err := e.mayWatch(ctx, sch); err != nil {
 		return err
 	}
 	// A firing that couldn't be closed at the start, as nothing says how it ended.
@@ -1104,6 +1365,7 @@ func (e *scheduler) remove(id string) error {
 	if _, err := e.get(id); err != nil {
 		return err
 	}
+	e.dropCheck(id)
 	e.mu.Lock()
 	delete(e.all, id)
 	delete(e.approved, id)
