@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real
+.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -52,7 +52,26 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi
 
 # Full pre-commit gate.
-check: fmt-check vet test
+check: fmt-check vet test test-search
+
+# The search tool's tests, once on each engine: omni's own with rg hidden from PATH, as
+# on a machine without it, and rg itself. A skip fails, so does finding no tests, and
+# so does a machine with no rg, because the second run and the parity test need it.
+# The variable stays on this one package for the reason test-sandbox gives.
+SEARCH_TESTS := Search|Redact|Clip
+test-search:
+	@command -v rg >/dev/null || { echo "test-search needs rg on PATH to compare the built-in search with"; exit 1; }
+	@for engine in builtin rg; do \
+		log=$$(mktemp); \
+		OMNI_TEST_SEARCH=$$engine go test -v -count=1 -timeout=$(TEST_TIMEOUT) -run '$(SEARCH_TESTS)' ./internal/tools >"$$log" 2>&1; code=$$?; \
+		grep -vE '^ *(=== [A-Z]+|--- PASS: |PASS$$)' "$$log"; \
+		ran=$$(grep -cE '^ *--- (PASS|FAIL|SKIP): ' "$$log"); \
+		skipped=$$(grep -cE '^ *--- SKIP: ' "$$log"); \
+		rm -f "$$log"; \
+		echo "search tests on $$engine: $$ran ran, $$skipped skipped"; \
+		[ "$$code" = 0 ] && [ "$$ran" -gt 0 ] && [ "$$skipped" = 0 ] || exit 1; \
+	done
+	go test -count=1 -timeout=$(TEST_TIMEOUT) ./internal/tools/gosearch
 
 # A Mac always has a sandbox to test, unless this is running inside another one.
 # Either way that should stop the gate rather than quietly skip the escape tests.

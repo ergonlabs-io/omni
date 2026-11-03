@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
 const (
@@ -25,8 +27,9 @@ const (
 	searchTimeout    = 20 * time.Second
 )
 
-// Search is the search tool, a wrapper around ripgrep. Results are ordered by
-// path, so a cut-off result is the same one every time.
+// Search is the search tool, a wrapper around ripgrep, or around omni's own copy of it
+// when there is no rg on PATH. Results are ordered by path, so a cut-off result is the
+// same one every time.
 type Search struct {
 	Timeout time.Duration // default 20s
 }
@@ -95,13 +98,12 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	rg, err := exec.LookPath("rg")
+	argv, err := searchCommand(in)
 	if err != nil {
-		return failure("search needs ripgrep, and rg was not found on PATH. " +
-			"Install it (https://github.com/BurntSushi/ripgrep#installation) or use grep through bash.")
+		return failure("%v", err)
 	}
 
-	cmd, err := confine(env, Command{Argv: searchArgv(rg, in), Env: commandEnv(false), Dir: env.Workspace})
+	cmd, err := confine(env, Command{Argv: argv, Env: commandEnv(false), Dir: env.Workspace})
 	if err != nil {
 		return failure("sandbox refused the command: %v", err)
 	}
@@ -109,7 +111,7 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	stderr := newCapture(maxSearchStderr, "")
 	p, err := startProcess(spawn{Command: cmd, Stdout: out, Stderr: stderr})
 	if err != nil {
-		return failure("start ripgrep: %v", err)
+		return failure("start search: %v", err)
 	}
 
 	limit := s.Timeout
@@ -152,7 +154,7 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	case code == 1 && warnings == "":
 		result.Note = "no matches"
 	case code != 0 && result.Matches == "" && warnings == "":
-		return failure("ripgrep failed with exit code %d", code)
+		return failure("search failed with exit code %d", code)
 	case code != 0 && result.Matches == "":
 		return failure("%s", withHint(warnings, env))
 	case warnings != "":
@@ -205,6 +207,21 @@ func withHint(warnings string, env Env) string {
 		return warnings + "\n" + hint
 	}
 	return warnings
+}
+
+// searchCommand is what to run: rg if the machine has it, else this program with
+// gosearch.Arg, which takes the same flags. Either way it is one command for the sandbox
+// to confine, and --no-config is in it.
+func searchCommand(in searchInput) ([]string, error) {
+	if rg, err := exec.LookPath("rg"); err == nil {
+		return searchArgv(rg, in), nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("search: no rg on PATH, and omni can't find itself to run its own: %v", err)
+	}
+	argv := searchArgv(self, in)
+	return append([]string{argv[0], gosearch.Arg}, argv[1:]...), nil
 }
 
 // searchArgv builds the ripgrep command line. --no-config matters: a user's

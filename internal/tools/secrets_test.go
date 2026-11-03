@@ -229,7 +229,7 @@ func TestReadLabelsALineItself(t *testing.T) {
 }
 
 func TestSearchIsRedacted(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	env.Secrets = knowing(fakeValue)
 	writeFile(t, env.Workspace, "a.txt", "needle "+fakeValue+"\nneedle password=hunter2hunter2\nneedle plain\n")
@@ -244,7 +244,7 @@ func TestSearchIsRedacted(t *testing.T) {
 }
 
 func TestSearchKeepsContextAndGroups(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	env.Secrets = knowing()
 	writeFile(t, env.Workspace, "a.txt", "one\nneedle\ntwo\n\n\n\n\nneedle\n")
@@ -259,7 +259,7 @@ func TestSearchKeepsContextAndGroups(t *testing.T) {
 }
 
 func TestSearchKeepsAPrivateKeyToItsFile(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	env.Secrets = knowing()
 	writeFile(t, env.Workspace, "a.pem", "-----BEGIN PRIVATE KEY-----\nMIIfakebody\n")
@@ -272,7 +272,7 @@ func TestSearchKeepsAPrivateKeyToItsFile(t *testing.T) {
 }
 
 func TestSearchLeavesNoPartOfAValueAtACut(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	env.Secrets = knowing(fakeValue)
 	writeFile(t, env.Workspace, "a.txt", "needle "+strings.Repeat("x", maxSearchColumns-15)+fakeValue+strings.Repeat("y", 100)+"\n")

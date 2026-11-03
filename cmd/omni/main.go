@@ -6,6 +6,8 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
 // Build metadata, injected via -ldflags -X. A version string without a commit
@@ -17,6 +19,11 @@ var (
 )
 
 func main() {
+	// The search tool runs this program as its ripgrep when the machine has none. It
+	// is checked before any argument is parsed, as these are not omni's.
+	if len(os.Args) > 1 && os.Args[1] == gosearch.Arg {
+		os.Exit(gosearch.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	os.Exit(run(os.Args[1:]))
 }
 

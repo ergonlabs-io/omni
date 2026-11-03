@@ -22,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
 // The test binary doubles as a program to run inside the sandbox, for what a
@@ -29,6 +30,9 @@ import (
 const helperArg = "omni-sandbox-helper"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == gosearch.Arg {
+		os.Exit(gosearch.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 3 && os.Args[1] == helperArg {
 		if err := helper(os.Args[2], os.Args[3]); err != nil {
 			fmt.Println("helper:", err)

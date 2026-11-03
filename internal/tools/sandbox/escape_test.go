@@ -1485,8 +1485,22 @@ func TestEditToolCantPlantGitConfig(t *testing.T) {
 }
 
 func TestSearchToolIsConfined(t *testing.T) {
+	for _, engine := range []string{"rg", "builtin"} {
+		t.Run(engine, func(t *testing.T) {
+			if engine == "builtin" {
+				// The tool runs this test binary as its search when there is no rg.
+				t.Setenv("PATH", t.TempDir())
+			}
+			searchToolIsConfined(t, engine)
+		})
+	}
+}
+
+func searchToolIsConfined(t *testing.T, engine string) {
 	b := newBox(t)
-	need(t, "rg")
+	if engine == "rg" {
+		need(t, "rg")
+	}
 	write(t, filepath.Join(b.rw, "f.txt"), "needle\n")
 	run := func(path string) string {
 		input, _ := json.Marshal(map[string]any{"pattern": "outside|needle", "path": path})

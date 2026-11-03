@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
 // helperEnv makes the test binary act as a helper process instead of running
@@ -25,6 +26,9 @@ import (
 const helperEnv = "OMNI_TOOLS_TEST_HELPER"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == gosearch.Arg {
+		os.Exit(gosearch.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if os.Getenv(helperEnv) == "escape" {
 		// Leave the process group, as a daemon does, and keep stdout open.
 		_, _ = syscall.Setsid()
@@ -204,9 +208,38 @@ func writeFile(t *testing.T, dir, name, content string) string {
 	return path
 }
 
-func requireRipgrep(t *testing.T) {
+// searchEngineEnv picks the engine the search tests run on: "builtin" hides rg from
+// PATH, "rg" needs it and fails without, and unset takes what the machine has.
+const searchEngineEnv = "OMNI_TEST_SEARCH"
+
+// useSearchEngine sets up the engine a search test runs on. No test skips for want of
+// rg, because the tool no longer needs it: without rg the tool runs its own.
+func useSearchEngine(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("rg"); err != nil {
-		t.Skip("ripgrep is not installed")
+	switch engine := os.Getenv(searchEngineEnv); engine {
+	case "":
+	case "builtin":
+		hideRipgrep(t)
+	case "rg":
+		if _, err := exec.LookPath("rg"); err != nil {
+			t.Fatal("rg is not on PATH, and this run is for rg")
+		}
+	default:
+		t.Fatalf("%s=%q: want builtin or rg", searchEngineEnv, engine)
+	}
+}
+
+// hideRipgrep takes rg off PATH for the test: the directories left are those with no rg.
+func hideRipgrep(t *testing.T) {
+	t.Helper()
+	var keep []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Stat(filepath.Join(dir, "rg")); err != nil {
+			keep = append(keep, dir)
+		}
+	}
+	t.Setenv("PATH", strings.Join(keep, string(os.PathListSeparator)))
+	if _, err := exec.LookPath("rg"); err == nil {
+		t.Fatal("rg is still on PATH")
 	}
 }

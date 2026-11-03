@@ -7,10 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
 func runSearch(t *testing.T, env Env, in searchInput) (searchOutput, Result) {
@@ -29,7 +34,7 @@ func runSearch(t *testing.T, env Env, in searchInput) (searchOutput, Result) {
 }
 
 func TestSearchFindsMatchesInPathOrder(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, sink := newEnv(t)
 	writeFile(t, env.Workspace, "b.txt", "x\nneedle two\n")
 	writeFile(t, env.Workspace, "a.txt", "needle one\n")
@@ -52,7 +57,7 @@ func TestSearchFindsMatchesInPathOrder(t *testing.T) {
 }
 
 func TestSearchNoMatchesIsNotAnError(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.txt", "hay\n")
 	out, res := runSearch(t, env, searchInput{Pattern: "needle"})
@@ -62,7 +67,7 @@ func TestSearchNoMatchesIsNotAnError(t *testing.T) {
 }
 
 func TestSearchOptions(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.go", "Needle a.b\naxb\n")
 	writeFile(t, env.Workspace, "b.txt", "needle\n")
@@ -96,7 +101,7 @@ func TestSearchOptions(t *testing.T) {
 }
 
 func TestSearchSkipsHiddenAndIgnoredFiles(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, ".ignore", "ignored.txt\n")
 	writeFile(t, env.Workspace, "ignored.txt", "needle\n")
@@ -109,7 +114,7 @@ func TestSearchSkipsHiddenAndIgnoredFiles(t *testing.T) {
 }
 
 func TestSearchIgnoresUserConfig(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.txt", "NEEDLE\n")
 	t.Setenv("RIPGREP_CONFIG_PATH", writeFile(t, t.TempDir(), "ripgreprc", "--ignore-case\n"))
@@ -120,7 +125,7 @@ func TestSearchIgnoresUserConfig(t *testing.T) {
 }
 
 func TestSearchPatternAndPathCannotBeFlags(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.txt", "--pre=evil\n")
 	writeFile(t, env.Workspace, "--files", "needle\n")
@@ -136,7 +141,7 @@ func TestSearchPatternAndPathCannotBeFlags(t *testing.T) {
 }
 
 func TestSearchStopsAtTheLimit(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "many.txt", strings.Repeat("needle\n", 100_000))
 	out, res := runSearch(t, env, searchInput{Pattern: "needle"})
@@ -152,7 +157,7 @@ func TestSearchStopsAtTheLimit(t *testing.T) {
 }
 
 func TestSearchStopsRipgrepAtTheLimit(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	env.Sandbox = sandboxFunc(func(c Command) (Command, error) {
 		c.Argv = []string{"/bin/sh", "-c", fmt.Sprintf(
@@ -185,7 +190,7 @@ func TestSearchCapsContext(t *testing.T) {
 }
 
 func TestSearchExactlyAtTheLimitIsComplete(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "many.txt", strings.Repeat("needle\n", maxSearchLines))
 	out, _ := runSearch(t, env, searchInput{Pattern: "needle"})
@@ -195,7 +200,7 @@ func TestSearchExactlyAtTheLimitIsComplete(t *testing.T) {
 }
 
 func TestSearchCutsLongLines(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.txt", "needle"+strings.Repeat("x", 100_000)+"\n")
 	out, _ := runSearch(t, env, searchInput{Pattern: "needle"})
@@ -205,7 +210,7 @@ func TestSearchCutsLongLines(t *testing.T) {
 }
 
 func TestSearchByteCap(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	long := strings.Repeat("x", 900)
 	writeFile(t, env.Workspace, "a.txt", strings.Repeat("needle"+long+"\n", maxSearchLines-1))
@@ -216,7 +221,7 @@ func TestSearchByteCap(t *testing.T) {
 }
 
 func TestSearchErrors(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, sink := newEnv(t)
 	tests := []struct {
 		name string
@@ -242,7 +247,7 @@ func TestSearchErrors(t *testing.T) {
 }
 
 func TestSearchKeepsMatchesWhenSomePathsFail(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.txt", "needle\n")
 	// ripgrep searches both and fails with exit 2 for the second.
@@ -256,15 +261,63 @@ func TestSearchKeepsMatchesWhenSomePathsFail(t *testing.T) {
 	}
 }
 
-func TestSearchReportsMissingRipgrep(t *testing.T) {
-	env, sink := newEnv(t)
-	t.Setenv("PATH", t.TempDir())
-	_, res := runSearch(t, env, searchInput{Pattern: "x"})
-	if msg := errorOf(t, res); !strings.Contains(msg, "ripgrep") || !strings.Contains(msg, "not found") {
-		t.Errorf("message %q", msg)
+func TestSearchWorksWithoutRipgrep(t *testing.T) {
+	env, _ := newEnv(t)
+	hideRipgrep(t)
+	writeFile(t, env.Workspace, "a.txt", "needle\n")
+	var ran []string
+	env.Sandbox = sandboxFunc(func(c Command) (Command, error) {
+		ran = c.Argv
+		return c, nil
+	})
+	out, res := runSearch(t, env, searchInput{Pattern: "needle"})
+	if res.IsError || out.Matches != "a.txt:1:needle\n" {
+		t.Errorf("got %+v, IsError %v", out, res.IsError)
 	}
-	if status := sink.lastCall(t).Status; status != "failed" {
-		t.Errorf("status %q", status)
+	self, _ := os.Executable()
+	if len(ran) < 3 || ran[0] != self || ran[1] != gosearch.Arg || ran[2] != "--no-config" {
+		t.Errorf("ran %q", ran)
+	}
+}
+
+// Whichever program runs, the sandbox is asked to confine that one command, and it is
+// told to read no config.
+func TestSearchCommandIsConfinedAndIgnoresConfig(t *testing.T) {
+	for _, engine := range []string{"builtin", "rg"} {
+		t.Run(engine, func(t *testing.T) {
+			if engine == "rg" {
+				if _, err := exec.LookPath("rg"); err != nil {
+					t.Skip("rg is not installed")
+				}
+			} else {
+				hideRipgrep(t)
+			}
+			env, _ := newEnv(t)
+			writeFile(t, env.Workspace, "a.txt", "NEEDLE\n")
+			t.Setenv("RIPGREP_CONFIG_PATH", writeFile(t, t.TempDir(), "ripgreprc", "--ignore-case\n--pre=false\n"))
+			var asked [][]string
+			env.Sandbox = sandboxFunc(func(c Command) (Command, error) {
+				asked = append(asked, c.Argv)
+				return c, nil
+			})
+			out, _ := runSearch(t, env, searchInput{Pattern: "needle"})
+			if len(asked) != 1 || !slices.Contains(asked[0], "--no-config") {
+				t.Errorf("sandbox was asked %q", asked)
+			}
+			if out.Note != "no matches" {
+				t.Errorf("a config applied: %+v", out)
+			}
+		})
+	}
+}
+
+func TestSearchRefusedBySandboxRunsNothing(t *testing.T) {
+	env, _ := newEnv(t)
+	hideRipgrep(t)
+	env.Sandbox = sandboxFunc(func(Command) (Command, error) { return Command{}, errors.New("no") })
+	_, res := runSearch(t, env, searchInput{Pattern: "x"})
+	if msg := errorOf(t, res); !strings.Contains(msg, "sandbox refused") {
+		t.Errorf("message %q", msg)
 	}
 }
 
@@ -278,7 +331,7 @@ func slowSearch(pid string) sandboxFunc {
 }
 
 func TestSearchTimesOut(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, _ := newEnv(t)
 	env.Sandbox = slowSearch("pid")
 	res, err := Search{Timeout: 2 * time.Second}.Run(context.Background(), newCall(t, "search", searchInput{Pattern: "x"}), env)
@@ -296,7 +349,7 @@ func TestSearchTimesOut(t *testing.T) {
 }
 
 func TestSearchHonoursCancel(t *testing.T) {
-	requireRipgrep(t)
+	useSearchEngine(t)
 	env, sink := newEnv(t)
 	env.Sandbox = slowSearch("pid")
 	ctx, cancel := context.WithCancel(context.Background())
