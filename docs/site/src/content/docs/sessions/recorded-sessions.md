@@ -76,6 +76,18 @@ instead stored as the bytes that differ from an earlier request in the same
 thread, and omni rebuilds it byte for byte. Requests that aren't part of a
 conversation go in `side.delta` and `other.delta`.
 
+`cat` can't read a delta file, so `omni sessions request` prints a request for
+you. It takes a session (a directory name under `~/.omni/sessions`, the start of
+one, or a path) and an exchange number, and writes the body to stdout exactly as
+it crossed the wire:
+
+```bash
+omni sessions request 2026-08-31T09-14-02-claude 12 | jq .model
+```
+
+It reads files and doesn't need the daemon. It works the same on a recording
+from before deltas, where each request is an `NNN.request.json` file.
+
 The extension is chosen from the response's `Content-Type`, so streaming and
 non-streaming responses are distinguishable without opening them.
 

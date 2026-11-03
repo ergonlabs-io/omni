@@ -31,6 +31,7 @@ USAGE
     omni sessions compact <session>
     omni sessions delete <session> --yes
     omni sessions kill-writer <session> [--yes]
+    omni sessions request <session> <exchange>
 
 FLAGS
     --json    one session per line, as the daemon sent it
@@ -60,6 +61,9 @@ job. kill-writer ends it, after asking, with SIGTERM and then SIGKILL. The agent
 in that terminal dies with it, and loses whatever it had not saved. It only
 works on the PID the session shows now, so it can't land on a process that took
 the number since.
+
+request prints one request of a recorded session exactly as it was sent, to
+stdout. Run it with --help for more.
 `
 
 const attachHelp = `omni attach — follow a session, read-only
@@ -123,6 +127,8 @@ func runSessions(inv *Invocation) int {
 			return runDelete(inv.SubcommandArgs[1:])
 		case "kill-writer":
 			return runKillWriter(inv.SubcommandArgs[1:])
+		case "request":
+			return runSessionRequest(inv.SubcommandArgs[1:])
 		}
 	}
 	asJSON := false
