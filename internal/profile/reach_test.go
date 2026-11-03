@@ -1,0 +1,219 @@
+package profile
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+type claudeSettings struct {
+	Permissions struct {
+		Deny []string `json:"deny"`
+	} `json:"permissions"`
+	Sandbox struct {
+		Enabled    *bool `json:"enabled"`
+		Filesystem struct {
+			DenyRead, DenyWrite, AllowWrite []string
+		} `json:"filesystem"`
+	} `json:"sandbox"`
+}
+
+func claudeLimits(t *testing.T, r Reach) (Limits, claudeSettings) {
+	t.Helper()
+	l, err := Lookup("claude").Limit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got claudeSettings
+	if len(l.Args) == 0 {
+		return l, got
+	}
+	value, ok := strings.CutPrefix(l.Args[0], "--settings=")
+	if !ok {
+		t.Fatalf("%q", l.Args)
+	}
+	if err := json.Unmarshal([]byte(value), &got); err != nil {
+		t.Fatal(err)
+	}
+	return l, got
+}
+
+func folders(t *testing.T, access ...event.FolderAccess) []event.Folder {
+	t.Helper()
+	var out []event.Folder
+	for _, a := range access {
+		out = append(out, event.Folder{Path: t.TempDir(), Access: a})
+	}
+	return out
+}
+
+func TestClaudesToolsAreDeniedAPath(t *testing.T) {
+	l, got := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run", `/odd "path"/run`}})
+	if len(l.Args) != 1 || len(l.Gaps) != 0 {
+		t.Fatalf("%q, gaps %q", l.Args, l.Gaps)
+	}
+	for _, want := range []string{"Read(//h/.omni/run/**)", "Edit(//h/.omni/run/**)", `Read(//odd "path"/run/**)`} {
+		if !slices.Contains(got.Permissions.Deny, want) {
+			t.Errorf("no %q in %q", want, got.Permissions.Deny)
+		}
+	}
+	for _, list := range [][]string{got.Sandbox.Filesystem.DenyRead, got.Sandbox.Filesystem.DenyWrite} {
+		if !slices.Equal(list, []string{"/h/.omni/run", `/odd "path"/run`}) {
+			t.Errorf("%q", list)
+		}
+	}
+	// A person's choice: this adds what's denied, and doesn't turn a sandbox on or off.
+	if got.Sandbox.Enabled != nil {
+		t.Error("the sandbox was switched")
+	}
+}
+
+func TestClaudeStartsWithTheSessionsFolders(t *testing.T) {
+	f := folders(t, event.AccessRW, event.AccessRO, event.AccessRW)
+	gone := event.Folder{Path: filepath.Join(t.TempDir(), "gone"), Access: event.AccessRW}
+	name := event.Folder{Path: filepath.Join(f[0].Path, "link"), Access: event.AccessName}
+	l, got := claudeLimits(t, Reach{Dir: f[0].Path, Folders: append(f, gone, name), Deny: []string{"/h/run"}})
+	want := []string{"--add-dir=" + f[0].Path, "--add-dir=" + f[1].Path, "--add-dir=" + f[2].Path}
+	if !slices.Equal(l.Args[1:], want) {
+		t.Errorf("%q, want %q after the settings", l.Args, want)
+	}
+	for _, rule := range []string{"Edit(/" + f[1].Path + "/**)", "Edit(/" + name.Path + "/**)"} {
+		if !slices.Contains(got.Permissions.Deny, rule) {
+			t.Errorf("no %q in %q", rule, got.Permissions.Deny)
+		}
+	}
+	if slices.ContainsFunc(got.Permissions.Deny, func(r string) bool {
+		return strings.HasSuffix(r, f[0].Path+"/**)") || strings.HasSuffix(r, f[2].Path+"/**)")
+	}) {
+		t.Errorf("a read-write folder is denied: %q", got.Permissions.Deny)
+	}
+	if !slices.Equal(got.Sandbox.Filesystem.AllowWrite, []string{f[0].Path, f[2].Path, gone.Path}) {
+		t.Errorf("allowWrite %q", got.Sandbox.Filesystem.AllowWrite)
+	}
+	if !slices.Equal(got.Sandbox.Filesystem.DenyWrite, []string{"/h/run", f[1].Path, name.Path}) {
+		t.Errorf("denyWrite %q", got.Sandbox.Filesystem.DenyWrite)
+	}
+	// Its file tools keep the folder, and what Bash runs doesn't: that's said, and
+	// only about the folder a person would know.
+	if len(l.Gaps) != 1 || !strings.Contains(l.Gaps[0], f[1].Path) || strings.Contains(l.Gaps[0], name.Path) || !strings.Contains(l.Gaps[0], "commands it runs still can") {
+		t.Errorf("gaps %q", l.Gaps)
+	}
+}
+
+func TestClaudeWithNothingToLimit(t *testing.T) {
+	if l, _ := claudeLimits(t, Reach{}); len(l.Args) != 0 || len(l.Gaps) != 0 {
+		t.Errorf("%+v", l)
+	}
+}
+
+func codexLimits(t *testing.T, r Reach) Limits {
+	t.Helper()
+	if r.Env == nil {
+		r.Env = map[string]string{"CODEX_HOME": t.TempDir()}
+	}
+	l, err := Lookup("codex").Limit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func TestCodexStartsWithTheSessionsFolders(t *testing.T) {
+	f := folders(t, event.AccessRW, event.AccessRW, event.AccessRO)
+	l := codexLimits(t, Reach{Dir: f[0].Path, Folders: f})
+	// Where it starts is its workspace already, and a read-only folder apart from the
+	// writable ones is read-only under its sandbox with no flag.
+	if !slices.Equal(l.Args, []string{"--add-dir=" + f[1].Path}) || len(l.Gaps) != 0 {
+		t.Errorf("%q, gaps %q", l.Args, l.Gaps)
+	}
+}
+
+func TestCodexSaysWhatItCantKeepReadOnly(t *testing.T) {
+	cwd := t.TempDir()
+	inside := event.Folder{Path: filepath.Join(cwd, "vendor"), Access: event.AccessRO}
+	rw := t.TempDir()
+	around := event.Folder{Path: filepath.Dir(rw), Access: event.AccessRO}
+	apart := folders(t, event.AccessRO)[0]
+	name := event.Folder{Path: filepath.Join(cwd, "link"), Access: event.AccessName}
+	l := codexLimits(t, Reach{Dir: cwd, Folders: []event.Folder{{Path: cwd, Access: event.AccessRW}, {Path: rw, Access: event.AccessRW}, inside, around, apart, name}})
+	if len(l.Gaps) != 1 {
+		t.Fatalf("gaps %q", l.Gaps)
+	}
+	gap := l.Gaps[0]
+	if !strings.Contains(gap, inside.Path) || !strings.Contains(gap, around.Path) || strings.Contains(gap, apart.Path+" ") || strings.Contains(gap, name.Path) {
+		t.Errorf("gap %q", gap)
+	}
+}
+
+// Nothing here changes the sandbox the person chose, whichever it is.
+func TestCodexIsLeftAsThePersonSetIt(t *testing.T) {
+	f := folders(t, event.AccessRW, event.AccessRW, event.AccessRO)
+	for _, arg := range codexLimits(t, Reach{Dir: f[0].Path, Folders: f, Deny: []string{"/h/run"}}).Args {
+		if !strings.HasPrefix(arg, "--add-dir=") {
+			t.Errorf("a codex launch is given %q", arg)
+		}
+	}
+}
+
+func TestCodexWithItsSandboxOff(t *testing.T) {
+	dir := t.TempDir()
+	ro := folders(t, event.AccessRO)
+	reach := func(home string, args ...string) Reach {
+		return Reach{Dir: dir, Folders: ro, Args: args, Env: map[string]string{"CODEX_HOME": home}}
+	}
+	write := func(home, name, body string) string {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return home
+	}
+	off := `sandbox_mode = "danger-full-access"` + "\n"
+	cases := []struct {
+		name string
+		r    Reach
+		why  string // "" for none
+	}{
+		{"nothing set", reach(t.TempDir()), ""},
+		{"bypass", reach(t.TempDir(), "--dangerously-bypass-approvals-and-sandbox"), "started with its sandbox off"},
+		{"yolo", reach(t.TempDir(), "--yolo"), "started with its sandbox off"},
+		{"-s", reach(t.TempDir(), "-s", "danger-full-access"), "started with its sandbox off"},
+		{"--sandbox=", reach(t.TempDir(), "--sandbox=danger-full-access"), "started with its sandbox off"},
+		{"-c", reach(t.TempDir(), "-c", `sandbox_mode="danger-full-access"`), "started with its sandbox off"},
+		{"typed on wins", reach(write(t.TempDir(), "config.toml", off), "--sandbox", "workspace-write"), ""},
+		{"config", reach(write(t.TempDir(), "config.toml", off)), "config turns its sandbox off"},
+		{"config read-only", reach(write(t.TempDir(), "config.toml", `sandbox_mode = "read-only"`)), ""},
+		{"profile", reach(write(t.TempDir(), "fast.config.toml", off), "-p", "fast"), "config turns its sandbox off"},
+		{"profile not chosen", reach(write(t.TempDir(), "fast.config.toml", off)), ""},
+		{"permission profile", reach(write(t.TempDir(), "config.toml", `default_permissions = "mine"`)), "permission profile"},
+		{"unreadable", reach(write(t.TempDir(), "config.toml", "sandbox_mode = [")), "couldn't read Codex's config"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l := codexLimits(t, c.r)
+			switch {
+			case c.why == "" && len(l.Gaps) != 0:
+				t.Errorf("gaps %q", l.Gaps)
+			case c.why != "" && (len(l.Gaps) != 1 || !strings.Contains(l.Gaps[0], c.why) || !strings.Contains(l.Gaps[0], ro[0].Path)):
+				t.Errorf("gaps %q, want %q", l.Gaps, c.why)
+			}
+		})
+	}
+}
+
+func TestWithin(t *testing.T) {
+	for _, c := range []struct {
+		path, dir string
+		want      bool
+	}{
+		{"/a/b", "/a", true}, {"/a", "/a", true}, {"/ab", "/a", false}, {"/a", "/a/b", false}, {"/a/..b", "/a", true},
+	} {
+		if got := within(c.path, c.dir); got != c.want {
+			t.Errorf("within(%q, %q) = %v", c.path, c.dir, got)
+		}
+	}
+}

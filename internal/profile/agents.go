@@ -22,7 +22,7 @@ func init() {
 		// Node reads NODE_EXTRA_CA_CERTS. Reliable.
 		TrustEnv:  []string{"NODE_EXTRA_CA_CERTS"},
 		AddServer: claudeAddServer,
-		Deny:      claudeDeny,
+		Limit:     claudeLimit,
 	})
 
 	register(&Profile{
@@ -33,6 +33,7 @@ func init() {
 		Status:     parseCodexStatus,
 		StatusArgs: []string{"login", "status"},
 		AddServer:  codexAddServer,
+		Limit:      codexLimit,
 		// OPENAI_BASE_URL is observed, not assumed — and it is not enough.
 		// Codex reads it, but under ChatGPT auth it redirects only the
 		// ancillary endpoints (plugins, analytics, MCP, settings). The model

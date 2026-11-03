@@ -17,6 +17,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
@@ -227,23 +228,24 @@ mv %[1]q/code.tmp %[1]q/code
 	}
 }
 
-func TestDenyRunGoesBeforeWhatWasTyped(t *testing.T) {
+func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
 	home := t.TempDir()
-	got := denyRun(profileNamed(t, "claude"), home, []string{"--model", "x"})
-	if len(got) != 3 || !strings.HasPrefix(got[0], "--settings=") || !strings.Contains(got[0], filepath.Join(home, "run")) || got[1] != "--model" {
+	var plan daemon.WrappedPlan
+	got := limitRun(profileNamed(t, "claude"), home, &plan, nil, []string{"--model", "x"})
+	if len(got) != 1 || !strings.HasPrefix(got[0], "--settings=") || !strings.Contains(got[0], filepath.Join(home, "run")) {
 		t.Fatalf("%q", got)
 	}
-	if got := denyRun(profileNamed(t, "codex"), home, []string{"--model", "x"}); len(got) != 2 {
+	if got := limitRun(profileNamed(t, "codex"), home, &plan, map[string]string{"CODEX_HOME": t.TempDir()}, nil); len(got) != 0 {
 		t.Fatalf("codex got %q", got)
 	}
-	if got := denyRun(profileNamed(t, "claude"), "", nil); len(got) != 0 {
+	if got := limitRun(profileNamed(t, "claude"), "", &plan, nil, nil); len(got) != 0 {
 		t.Fatalf("with no home: %q", got)
 	}
 }
 
 // A link in the home's path: the agent resolves what it opens, and a rule on the
 // spelling alone wouldn't match.
-func TestDenyRunNamesBothSpellings(t *testing.T) {
+func TestLimitRunNamesBothSpellings(t *testing.T) {
 	real := t.TempDir()
 	if err := os.Mkdir(filepath.Join(real, "run"), 0o700); err != nil {
 		t.Fatal(err)
@@ -256,7 +258,7 @@ func TestDenyRunNamesBothSpellings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := denyRun(profileNamed(t, "claude"), link, nil)
+	got := limitRun(profileNamed(t, "claude"), link, &daemon.WrappedPlan{}, nil, nil)
 	if len(got) != 1 || !strings.Contains(got[0], filepath.Join(link, "run")) || !strings.Contains(got[0], filepath.Join(resolved, "run")) {
 		t.Fatalf("%q", got)
 	}

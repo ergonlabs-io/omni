@@ -34,12 +34,12 @@ func PlanWrapped(home, path string) WrappedPlan {
 	meta, ignored, err := s.PlanSession(event.SessionMeta{}, path)
 	if err != nil {
 		w := WrappedPlan{Warning: noProject(err, path)}
-		w.notice("no_project", w.Warning)
+		w.Notice("no_project", w.Warning)
 		return w
 	}
 	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID)}
 	if ignored != "" {
-		w.notice("repo_rule_ignored", ignored)
+		w.Notice("repo_rule_ignored", ignored)
 	}
 	return w
 }
@@ -59,8 +59,9 @@ func noProject(err error, path string) string {
 	return fmt.Sprintf("this session has no project: %v", err)
 }
 
-// notice adds a notice. One that can't be given an ID isn't worth stopping for.
-func (w *WrappedPlan) notice(code, text string) {
+// Notice adds a warning to go first in the session's log. One that can't be given an
+// ID isn't worth stopping for.
+func (w *WrappedPlan) Notice(code, text string) {
 	if id, err := randomItemID(); err == nil {
 		w.Notices = append(w.Notices, event.Item{ID: id, Body: event.Notice{Level: "warn", Code: code, Text: text}})
 	}
@@ -70,3 +71,6 @@ func (w *WrappedPlan) notice(code, text string) {
 func (w WrappedPlan) Fill(meta *event.SessionMeta) {
 	meta.ProjectID, meta.Folders = w.projectID, w.folders
 }
+
+// Folders are the session's, as it starts with them.
+func (w WrappedPlan) Folders() []event.Folder { return w.folders }

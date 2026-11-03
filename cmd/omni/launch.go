@@ -93,11 +93,13 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	var reach *bridgeLaunch
 	defer func() { reach.close() }()
 	var taint taintWatch
+	var limits []string
 	home, err := config.Home()
 	if err != nil {
 		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
 	} else {
 		plan := planSession(home)
+		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)
 		reach = planBridge(home, p, plan)
 		sessions := filepath.Join(home, "sessions")
 		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices, reach, &taint))}
@@ -205,7 +207,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 
 	res, err := launcher.Run(ctx, launcher.Spec{
 		Path:        binPath,
-		Args:        denyRun(p, home, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))), // user's args stay verbatim
+		Args:        append(limits, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))...), // user's args stay verbatim
 		Env:         env,
 		Diagnostics: diag,
 	})
@@ -216,26 +218,36 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	return res.ExitCode
 }
 
-// denyRun keeps the agent's tools out of the daemon's run directory, as far as that
-// agent can be told to. Its flags go first, so what the user typed still comes last.
-func denyRun(p *profile.Profile, home string, agentArgs []string) []string {
-	if p.Deny == nil || home == "" {
-		return agentArgs
+// limitRun gives the agent the session's folders and keeps its tools out of the
+// daemon's run directory, as far as that agent can be told. What it can't keep
+// read-only is said now, before the agent has the terminal, and goes first in the
+// session's log. Its flags go first, so what the user typed still comes last.
+func limitRun(p *profile.Profile, home string, plan *daemon.WrappedPlan, userEnv map[string]string, agentArgs []string) []string {
+	if p.Limit == nil || home == "" {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
 	}
 	run := daemon.PathsFor(home).Dir
-	paths := []string{run}
+	deny := []string{run}
 	if real, err := filepath.EvalSymlinks(run); err == nil && real != run {
-		paths = append(paths, real)
+		deny = append(deny, real)
 	}
-	if slices.ContainsFunc(agentArgs, typedSettings) {
-		errorf("warning: your --settings replaces the ones keeping %s out of this agent's tools", p.Name)
-	}
-	denied, err := p.Deny(paths)
+	limits, err := p.Limit(profile.Reach{Dir: cwd, Folders: plan.Folders(), Deny: deny, Args: agentArgs, Env: userEnv})
 	if err != nil {
-		errorf("warning: %s's tools can reach omni's run directory: %v", p.Name, err)
-		return agentArgs
+		errorf("warning: %s wasn't given this session's folders, and its tools can reach omni's run directory: %v", p.Name, err)
+		return nil
 	}
-	return append(denied, agentArgs...)
+	for _, gap := range limits.Gaps {
+		errorf("warning: %s", gap)
+		plan.Notice("read_only_not_kept", gap)
+	}
+	if slices.ContainsFunc(limits.Args, typedSettings) && slices.ContainsFunc(agentArgs, typedSettings) {
+		errorf("warning: your --settings replaces the ones that give %s this session's folders and keep its tools out of omni's run directory", p.Name)
+	}
+	return limits.Args
 }
 
 func typedSettings(arg string) bool {

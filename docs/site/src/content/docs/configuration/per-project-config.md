@@ -80,8 +80,9 @@ sandbox's command line longer than the system takes, commands stop with an error
 saying so until the rules are cut down.
 
 `omni claude` and `omni codex` show these rules on the session, and a client sees
-them there, but the agent itself isn't held to them: only native sessions run
-inside a sandbox.
+them there. They pass them to the agent too, but only as far as the agent's own
+controls go: only native sessions run inside omni's sandbox. [Folders in Claude Code
+and Codex](../permissions/#folders-in-claude-code-and-codex) says what each one keeps.
 
 Everything else in the file is **ignored and reported as a warning**, by
 name, with the file and line that set it:

@@ -80,10 +80,11 @@ type Profile struct {
 	// no way to, so it goes without the bridge.
 	AddServer func(MCPServer) ([]string, error)
 
-	// Deny returns the arguments that keep this launch's tools out of paths, without
-	// touching the user's own configuration. Nil means the agent can't be told that
-	// alone: the permissions docs have what that leaves open for each agent.
-	Deny func(paths []string) ([]string, error)
+	// Limit returns the arguments that give this launch a session's folders and keep
+	// its tools out of the paths it must not reach, without touching the user's own
+	// configuration, and says what the agent can't be told. Nil means the agent can be
+	// told none of it.
+	Limit func(Reach) (Limits, error)
 
 	// Shim optionally writes a temporary config file for agents that cannot be
 	// steered by environment alone, returning extra env and a cleanup func.

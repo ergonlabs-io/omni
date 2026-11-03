@@ -242,3 +242,19 @@ session's approvals, in any session. Anyone can still say no.
 The bridge's relay isn't affected. The agent starts it as an MCP server, outside these
 limits, and the secret it uses is in a file under `~/.omni/run` that only your user can
 read.
+
+### Folders in Claude Code and Codex
+
+`omni claude` and `omni codex` start the agent with the session's folders. How far
+a read-only folder stays read-only is up to the agent, so omni says at the start of
+the session, on the terminal and in its log, wherever the agent can't keep one.
+omni never changes the agent's sandbox setting.
+
+| Agent | Read-write folders | Read-only folders |
+|---|---|---|
+| Claude Code | Given with `--add-dir`. | Given with `--add-dir`, and its file tools are refused edits there. Commands it runs can still change them unless you have turned on its sandbox, and omni says so. |
+| Codex | Given with `--add-dir`, which its sandbox makes writable along with the folder it starts in. | Nothing makes them writable, so its sandbox keeps them read-only. omni says when it can't: for one inside a folder Codex may change, or holding one, and whenever its sandbox is off through `--sandbox danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or its config. omni doesn't read Codex's permission profiles, and says so if your config uses one. |
+
+Neither is a hard boundary. Claude Code can read outside its folders once you
+allow it, and Codex's sandbox lets commands read the whole disk. Only a native
+session is held to its folders.
