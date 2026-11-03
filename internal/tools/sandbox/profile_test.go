@@ -687,6 +687,26 @@ func TestExplainNeverAsksForMoreThanItCanSay(t *testing.T) {
 	}
 }
 
+func TestExplainDoesNotAskForNetworkForASocket(t *testing.T) {
+	s, err := build(Options{
+		Policy: func() (Policy, error) {
+			return Policy{Folders: []event.Folder{{Path: "/work", Access: event.AccessRW}}}, nil
+		},
+		Home: "/nonexistent-home", OmniHome: "/nonexistent-omni", Scratch: t.TempDir(),
+	}, fakeBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []string{
+		"dial unix /work/app.sock: connect: operation not permitted",
+		"curl: (7) Failed to connect to /work/app.sock: Operation not permitted",
+	} {
+		if got := s.Explain(output); strings.Contains(got, `"escalate":"network"`) {
+			t.Errorf("%q: asks for network: %q", output, got)
+		}
+	}
+}
+
 func TestConfineOnEveryEscalation(t *testing.T) {
 	s, err := build(Options{
 		Policy:   func() (Policy, error) { return Policy{}, nil },

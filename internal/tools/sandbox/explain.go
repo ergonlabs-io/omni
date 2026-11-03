@@ -22,8 +22,11 @@ var (
 		"network is unreachable", "socket: operation not permitted", "connect: operation not permitted",
 		"dial tcp", "dial udp", "failed to connect to",
 	}
-	fsBlocked = []string{"operation not permitted", "permission denied", "read-only file system"}
-	notFound  = "no such file or directory"
+	// A Unix socket refused by the kernel is not the network being off, whatever
+	// the escalation: the socket's path or the dial says so.
+	unixSocket = []string{"dial unix", ".sock", "unix socket"}
+	fsBlocked  = []string{"operation not permitted", "permission denied", "read-only file system"}
+	notFound   = "no such file or directory"
 	// What a mount says when it is removed or renamed.
 	mountBusy = "resource busy"
 	// Programs saying they tried to delete or move something.
@@ -61,7 +64,7 @@ func (s *Sandbox) Explain(output string) string {
 		switch {
 		case containsAny(lower, setupFailed):
 			note("the sandbox could not start the command, so it did not run. This isn't the command's fault; the session's sandbox needs fixing.")
-		case !p.network && containsAny(lower, netBlocked):
+		case !p.network && containsAny(lower, netBlocked) && !containsAny(lower, unixSocket):
 			note(`network is off in this session. If the command needs it, call bash again with "escalate":"network" and a justification.`)
 		case containsAny(lower, fsBlocked):
 			if held := p.explainHeld(line, lower, &looks); held != "" {
