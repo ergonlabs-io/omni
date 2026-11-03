@@ -155,15 +155,25 @@ func schedulingHarness(t *testing.T) *scheduling {
 
 func (h *scheduling) pass() { h.srv.sched.pass(context.Background()) }
 
+// left counts what is still going, at a moment no look at the clock is part way through.
+// The daemon's own pass may have taken a check that ended and not yet written down what
+// it found, so a count taken while one is under way can read nothing left too soon.
+func (h *scheduling) left(count func(*scheduler) int) int {
+	e := h.srv.sched
+	e.passing.Lock()
+	defer e.passing.Unlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return count(e)
+}
+
 // settled waits for every firing to be over, as a look at the clock finds them.
 func (h *scheduling) settled() {
 	h.t.Helper()
 	deadline := time.Now().Add(testTimeout)
 	for time.Now().Before(deadline) {
 		h.pass()
-		h.srv.sched.mu.Lock()
-		left := len(h.srv.sched.firings)
-		h.srv.sched.mu.Unlock()
+		left := h.left(func(e *scheduler) int { return len(e.firings) })
 		if left == 0 {
 			return
 		}

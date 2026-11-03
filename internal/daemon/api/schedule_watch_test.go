@@ -60,10 +60,7 @@ func (h *scheduling) tick(at time.Time) {
 	deadline := time.Now().Add(testTimeout)
 	for time.Now().Before(deadline) {
 		h.pass()
-		e := h.srv.sched
-		e.mu.Lock()
-		left := len(e.firings) + len(e.checks)
-		e.mu.Unlock()
+		left := h.left(func(e *scheduler) int { return len(e.firings) + len(e.checks) })
 		if left == 0 {
 			return
 		}
