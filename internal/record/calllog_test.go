@@ -225,7 +225,7 @@ func TestStuckLogDoesNotBlockTheHotPath(t *testing.T) {
 	r := newTestRecorder(t)
 	r.calls.close()
 	stuck := &fakeLog{gate: make(chan struct{})}
-	r.calls = newCallLog(stuck, fakeLease{}, r.requests.Sync)
+	r.calls = newCallLog(stuck, fakeLease{}, r.requests.Sync, newResponseFiles(r.Dir()).Sync)
 
 	finished := make(chan struct{})
 	go func() {
@@ -254,7 +254,7 @@ func TestFailingLogIsLeftAlone(t *testing.T) {
 	r := newTestRecorder(t)
 	r.calls.close()
 	broken := &fakeLog{err: errors.New("disk full")}
-	r.calls = newCallLog(broken, fakeLease{}, r.requests.Sync)
+	r.calls = newCallLog(broken, fakeLease{}, r.requests.Sync, newResponseFiles(r.Dir()).Sync)
 	for range 10 {
 		r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
 	}
@@ -269,8 +269,15 @@ func TestFailingLogIsLeftAlone(t *testing.T) {
 	}
 }
 
-// useRealLog gives r a fresh callLog on its own session log, syncing with sync.
+// useRealLog gives r a fresh callLog on its own session log, syncing request
+// bodies with sync.
 func useRealLog(t *testing.T, r *Recorder, sync func(event.BlobRef) error) {
+	t.Helper()
+	useRealLogWith(t, r, sync, newResponseFiles(r.Dir()).Sync)
+}
+
+// useRealLogWith is useRealLog syncing response files with syncResponses.
+func useRealLogWith(t *testing.T, r *Recorder, sync func(event.BlobRef) error, syncResponses func([]event.BlobRef) []error) {
 	t.Helper()
 	r.calls.close()
 	store := sessionlog.NewStore(filepath.Dir(r.Dir()))
@@ -283,7 +290,7 @@ func useRealLog(t *testing.T, r *Recorder, sync func(event.BlobRef) error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.calls = newCallLog(log, lease, sync)
+	r.calls = newCallLog(log, lease, sync, syncResponses)
 }
 
 // segmentBytes is what the session log has written, fsynced or not.
@@ -302,6 +309,24 @@ func segmentBytes(t *testing.T, r *Recorder) int {
 		total += len(data)
 	}
 	return total
+}
+
+// segmentContents is what the session log has written, fsynced or not.
+func segmentContents(t *testing.T, r *Recorder) string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(r.Dir(), "log", "*.seg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(data)
+	}
+	return b.String()
 }
 
 // A power loss during a body's fsync can't leave an item naming it, because the
@@ -362,6 +387,119 @@ func TestFailedFsyncFlagsTheCall(t *testing.T) {
 	}
 	if got := len(readEvents(t, r.Dir())); got != 2 {
 		t.Errorf("index has %d lines", got)
+	}
+}
+
+// The same holds for the response: the entry naming its file waits for the file.
+// The file is complete by then, because the sink closed it before sending.
+func TestItemIsNotWrittenUntilItsResponseIsDurable(t *testing.T) {
+	r := newTestRecorder(t)
+	files := newResponseFiles(r.Dir())
+	inFsync, release := make(chan []event.BlobRef), make(chan struct{})
+	useRealLogWith(t, r, r.requests.Sync, func(refs []event.BlobRef) []error {
+		inFsync <- refs
+		<-release
+		return files.Sync(refs)
+	})
+
+	response := "event: message_stop\ndata: {}\n\n"
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), response)
+	refs := <-inFsync
+	if len(refs) != 1 || refs[0] != "001.response.sse" {
+		t.Fatalf("synced %v", refs)
+	}
+	if got, err := os.ReadFile(filepath.Join(r.Dir(), string(refs[0]))); err != nil || string(got) != response {
+		t.Fatalf("response file at its fsync = %q, %v", got, err)
+	}
+	if got := segmentContents(t, r); strings.Contains(got, "responseRef") {
+		t.Fatalf("log names the response before it is durable: %s", got)
+	}
+
+	close(release)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range latestCalls(t, readItems(t, r)) {
+		if call.ResponseRef != refs[0] || slices.Contains(call.Flags, ledger.FlagResponseNotDurable) {
+			t.Errorf("call = %+v", call)
+		}
+	}
+}
+
+// A response that can't be made durable flags its entry, and the proxied response
+// and the recording go on as if nothing happened. The first entry names no
+// response, so it has nothing to flag.
+func TestFailedResponseFsyncFlagsTheCall(t *testing.T) {
+	r := newTestRecorder(t)
+	useRealLogWith(t, r, r.requests.Sync, func(refs []event.BlobRef) []error {
+		errs := make([]error, len(refs))
+		for i := range errs {
+			errs[i] = errors.New("disk on fire")
+		}
+		return errs
+	})
+
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{}), `{}`)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := readItems(t, r)
+	if len(entries) != 2 {
+		t.Fatalf("got %d entries, want both of the call's", len(entries))
+	}
+	for _, e := range entries {
+		call := e.Item.Body.(event.ModelCall)
+		if want := call.ResponseRef != ""; slices.Contains(call.Flags, ledger.FlagResponseNotDurable) != want {
+			t.Errorf("seq %d: responseRef %q, flags %v", e.Seq, call.ResponseRef, call.Flags)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(r.Dir(), "001.response.json")); err != nil || string(got) != `{}` {
+		t.Errorf("response file = %q, %v", got, err)
+	}
+}
+
+// Each file is synced, then the directory naming them, once for all. A file that
+// fails costs only its own call; a directory that fails costs every later one.
+func TestResponseFilesSyncEachFileThenTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"001.response.sse", "002.response.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := newResponseFiles(dir)
+	var synced []string
+	failing := map[string]bool{}
+	files.sync = func(f *os.File) error {
+		synced = append(synced, f.Name())
+		if failing[f.Name()] {
+			return errors.New("EIO")
+		}
+		return nil
+	}
+
+	refs := []event.BlobRef{"002.response.json", "001.response.sse"}
+	failing[filepath.Join(dir, "001.response.sse")] = true
+	errs := files.Sync(refs)
+	want := []string{filepath.Join(dir, "002.response.json"), filepath.Join(dir, "001.response.sse"), dir}
+	if !slices.Equal(synced, want) {
+		t.Errorf("synced %v, want %v", synced, want)
+	}
+	if errs[0] != nil || errs[1] == nil {
+		t.Errorf("errs = %v, want only the failing file's", errs)
+	}
+
+	failing = map[string]bool{dir: true}
+	files.Sync(refs[:1])
+	delete(failing, dir)
+	if errs := files.Sync(refs[:1]); errs[0] == nil {
+		t.Error("a directory that failed once was vouched for later")
+	}
+	if errs := files.Sync([]event.BlobRef{"003.response.json"}); errs[0] == nil {
+		t.Error("a missing file was vouched for")
 	}
 }
 

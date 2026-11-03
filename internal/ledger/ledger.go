@@ -61,6 +61,8 @@ const (
 	// loss may have taken it even though the call is in the log. It is set on
 	// the call's item and never on a row, whose numbers it doesn't touch.
 	FlagBodyNotDurable = "body_not_durable"
+	// FlagResponseNotDurable: the same for the response's file.
+	FlagResponseNotDurable = "response_not_durable"
 )
 
 // Tokens are a model call's token counts by billing class. The classes don't

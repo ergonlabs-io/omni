@@ -434,7 +434,8 @@ type ModelCall struct {
 	Status      int     `json:"status,omitempty"`
 	// Flags say why the call's record can't be taken at face value. They are the
 	// ledger's: "dropped_frames" means response bytes were lost, and
-	// "body_not_durable" that BodyRef may not have survived a power loss.
+	// "body_not_durable" that BodyRef may not have survived a power loss, and
+	// "response_not_durable" the same of ResponseRef.
 	Flags []string `json:"flags,omitempty"`
 	// QueueMs is how long the request waited for model capacity before it was sent.
 	QueueMs int64 `json:"queueMs,omitempty"`

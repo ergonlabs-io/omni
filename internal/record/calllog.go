@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -77,21 +78,69 @@ func createSession(baseDir, name, agent string, fill func(*event.SessionMeta), h
 	}
 	dir = filepath.Join(baseDir, string(id))
 	requests = sessionlog.OpenRequests(dir)
-	return dir, requests, newCallLog(log, lease, requests.Sync), nil
+	return dir, requests, newCallLog(log, lease, requests.Sync, newResponseFiles(dir).Sync), nil
+}
+
+// responseFiles makes a session's response files durable. Each is closed before
+// its item is sent, so nothing is still writing to one that is synced.
+type responseFiles struct {
+	dir  string
+	sync func(*os.File) error
+
+	// dirErr sticks, because retrying an fsync can report success without the
+	// data having landed, and every later file's entry is in that directory.
+	dirErr error
+}
+
+func newResponseFiles(dir string) *responseFiles {
+	return &responseFiles{dir: dir, sync: (*os.File).Sync}
+}
+
+// Sync fsyncs each file refs names, then the directory once for all of them, as
+// each file is new. errs[i] is set if refs[i] may not survive a power loss. It is
+// only called from the call log's goroutine.
+func (f *responseFiles) Sync(refs []event.BlobRef) []error {
+	errs := make([]error, len(refs))
+	for i, ref := range refs {
+		errs[i] = f.syncFile(filepath.Join(f.dir, string(ref)))
+	}
+	if f.dirErr == nil {
+		if err := f.syncFile(f.dir); err != nil {
+			f.dirErr = fmt.Errorf("record: %s: %w", f.dir, err)
+		}
+	}
+	if f.dirErr != nil {
+		for i := range errs {
+			errs[i] = errors.Join(errs[i], f.dirErr)
+		}
+	}
+	return errs
+}
+
+// syncFile fsyncs a file or directory through a handle of its own.
+func (f *responseFiles) syncFile(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.sync(file), file.Close())
 }
 
 // callLog appends model_call items to the session log on its own goroutine, so
 // that nothing on the proxy's path ever waits for the log. That goroutine is also
-// where request bodies are made durable, because an item must never be durable
-// before the body it names: sync returns first, and only then is the item written.
+// where request and response bodies are made durable, because an item must never
+// be durable before a body it names: the syncs return first, and only then is the
+// item written.
 type callLog struct {
 	ch      chan loggedCall
 	closing chan struct{}
 	done    chan struct{}
 	warn    sync.Once
 
-	sync     func(event.BlobRef) error
-	warnSync sync.Once
+	sync          func(event.BlobRef) error
+	syncResponses func([]event.BlobRef) []error
+	warnSync      sync.Once
+	warnResponses sync.Once
 }
 
 // loggedCall is one item on its way to the log. request is set for an item whose
@@ -102,12 +151,13 @@ type loggedCall struct {
 	request []byte
 }
 
-func newCallLog(log sessionlog.Log, lease sessionlog.Lease, sync func(event.BlobRef) error) *callLog {
+func newCallLog(log sessionlog.Log, lease sessionlog.Lease, sync func(event.BlobRef) error, syncResponses func([]event.BlobRef) []error) *callLog {
 	c := &callLog{
-		ch:      make(chan loggedCall, callQueue),
-		closing: make(chan struct{}),
-		done:    make(chan struct{}),
-		sync:    sync,
+		ch:            make(chan loggedCall, callQueue),
+		closing:       make(chan struct{}),
+		done:          make(chan struct{}),
+		sync:          sync,
+		syncResponses: syncResponses,
 	}
 	go c.run(log, lease)
 	return c
@@ -170,9 +220,16 @@ func (c *callLog) collect(batch []loggedCall, synced time.Time) []loggedCall {
 // syncBodies makes every body the batch names durable, newest first: an fsync
 // covers all of a thread's earlier records, so the rest cost nothing. A body that
 // can't be flags its call, on every entry, because the latest entry wins.
+// Response files are synced together, so they share one fsync of their directory.
 func (c *callLog) syncBodies(batch []loggedCall) {
+	var responses []event.BlobRef
+	var answered []*event.ModelCall
 	for i := len(batch) - 1; i >= 0; i-- {
 		call := &batch[i].call
+		if call.ResponseRef != "" {
+			responses = append(responses, call.ResponseRef)
+			answered = append(answered, call)
+		}
 		if call.BodyRef == "" {
 			continue
 		}
@@ -180,9 +237,25 @@ func (c *callLog) syncBodies(batch []loggedCall) {
 			c.warnSync.Do(func() {
 				warnf("record: request bodies may not survive a power loss: %v", err)
 			})
-			call.Flags = append(call.Flags[:len(call.Flags):len(call.Flags)], ledger.FlagBodyNotDurable)
+			flag(call, ledger.FlagBodyNotDurable)
 		}
 	}
+	if len(responses) == 0 {
+		return
+	}
+	for i, err := range c.syncResponses(responses) {
+		if err != nil {
+			c.warnResponses.Do(func() {
+				warnf("record: responses may not survive a power loss: %v", err)
+			})
+			flag(answered[i], ledger.FlagResponseNotDurable)
+		}
+	}
+}
+
+// flag adds to a call's flags without writing into an array another entry shares.
+func flag(call *event.ModelCall, f string) {
+	call.Flags = append(call.Flags[:len(call.Flags):len(call.Flags)], f)
 }
 
 // send never blocks. A full queue costs one item.
