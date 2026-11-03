@@ -122,6 +122,8 @@ var hiddenInHomeOn = map[string][]string{
 		"Library/Application Support/Arc",
 		"Library/Application Support/BraveSoftware",
 		"Library/Application Support/Microsoft Edge",
+		"Library/Application Support/Vivaldi",
+		"Library/Application Support/com.operasoftware.Opera",
 		"Library/Safari",
 		"Library/Application Support/doctl",
 		"Library/Application Support/com.vercel.cli",
