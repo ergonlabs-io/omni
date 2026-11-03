@@ -107,6 +107,7 @@ func reply(parts ...part) replaybackend.Exchange { return serve(anthropicStream(
 // bench is one session over a real log, against a scripted model.
 type bench struct {
 	t         *testing.T
+	wake      string // with parent: the child runs in the background
 	root      string
 	workspace string
 	store     sessionlog.Store
@@ -181,7 +182,7 @@ func (b *bench) meta() event.SessionMeta {
 		CreatedAtMs: 1,
 	}
 	if b.parent {
-		m.Parent = &event.ParentRef{Session: "ses_parent"}
+		m.Parent = &event.ParentRef{Session: "ses_parent", Wake: b.wake}
 	}
 	return m
 }

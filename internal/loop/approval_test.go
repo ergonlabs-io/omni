@@ -95,6 +95,36 @@ func TestEscalationWaitsForItsAnswer(t *testing.T) {
 	}
 }
 
+// A background child's request names its task, which is the child itself. A session
+// that is nobody's background child, or whose parent waits for it, names none.
+func TestRequestNamesTheTaskItCameFrom(t *testing.T) {
+	for name, c := range map[string]struct {
+		parent bool
+		wake   string
+		want   event.TaskID
+	}{
+		"a top session":               {false, "", ""},
+		"a child its parent waits on": {true, "", ""},
+		"a background child":          {true, event.WakeOnResult, event.TaskID(sessionID)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+			b.gate, b.parent, b.wake = true, c.parent, c.wake
+			stop := b.start(b.session())
+			b.say("go")
+			req := b.waitForRequest()
+			if req.TaskID != c.want {
+				t.Fatalf("taskId %q, want %q", req.TaskID, c.want)
+			}
+			b.decide(req.ApprovalID, event.RejectOnce)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestSessionWithNobodyToAskFailsClosed(t *testing.T) {
 	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
 	b.say("go")

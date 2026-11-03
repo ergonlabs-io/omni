@@ -42,6 +42,8 @@ type follower struct {
 
 	todo      *event.Todo                 // the latest list seen
 	tasks     map[event.TaskID]event.Task // what's known of its linked tasks
+	kids      map[event.SessionID]bool    // its child sessions, whose approvals it shows
+	told      map[event.ApprovalID]bool   // the child approvals already shown
 	todoShown string                      // the list as last printed
 
 	ended    bool         // the session has ended; read once run has returned
@@ -54,7 +56,8 @@ type follower struct {
 
 func newFollower(d *daemonConn, id event.SessionID, verb string, a followArgs) *follower {
 	f := &follower{d: d, id: id, out: a.out, json: a.json, verb: verb, from: a.from,
-		ready: make(chan struct{}), wake: make(chan struct{}, 1), tasks: map[event.TaskID]event.Task{}}
+		ready: make(chan struct{}), wake: make(chan struct{}, 1), tasks: map[event.TaskID]event.Task{},
+		kids: map[event.SessionID]bool{}, told: map[event.ApprovalID]bool{}}
 	f.stop.Store(-1)
 	if a.from != nil && *a.from > 0 {
 		f.last = *a.from - 1
@@ -158,6 +161,9 @@ func (f *follower) catchUp(snap api.SubscribeResult, skipped bool) error {
 	for _, t := range snap.Tasks {
 		f.tasks[t.TaskID] = t
 	}
+	for _, k := range snap.Tree {
+		f.kids[k.Session.ID] = true
+	}
 	if !skipped || snap.Todo == nil || f.json {
 		return nil
 	}
@@ -184,15 +190,51 @@ func (f *follower) showTodo() error {
 	return err
 }
 
+// approvalPoll is how often a session with children is asked what they are waiting on.
+const approvalPoll = time.Second
+
+// showTaskApprovals says, once each, what the session's background children are
+// waiting on, so a person typing here hears of it. A child's request is on its own
+// log, not this one, and the task it names is the daemon's word: omni tags it. It
+// can't be answered from here: omni approve takes it, so a tainted one stays with
+// a terminal of the person's own. An error from the daemon only means a look missed.
+func (f *follower) showTaskApprovals(ctx context.Context, c *api.Client) error {
+	if f.json || len(f.kids) == 0 {
+		return nil
+	}
+	var got api.ListApprovalsResult
+	if err := c.Call(ctx, "approval.list", api.ListApprovalsParams{}, &got); err != nil {
+		return nil
+	}
+	for _, p := range got.Approvals {
+		r := p.Request
+		if r.TaskID == "" || !f.kids[p.SessionID] || f.told[r.ApprovalID] {
+			continue
+		}
+		f.told[r.ApprovalID] = true
+		row := event.Item{Body: r}.Text()
+		if _, err := fmt.Fprintf(f.out, "task %s: %s\nto answer: omni approve %s\n", cell(string(r.TaskID)), row, cell(string(r.ApprovalID))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // pump shows what arrives on one subscription. It returns true if the
 // subscription ended and another should take over.
 func (f *follower) pump(ctx context.Context, c *api.Client, head uint64) (bool, error) {
 	notes := c.Notifications()
+	poll := time.NewTicker(approvalPoll)
+	defer poll.Stop()
 	for !f.finished() {
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
 		case <-f.wake:
+		case <-poll.C:
+			if err := f.showTaskApprovals(ctx, c); err != nil {
+				return false, err
+			}
 		case n, ok := <-notes:
 			if !ok {
 				return true, nil
@@ -244,6 +286,9 @@ func (f *follower) entry(ctx context.Context, c *api.Client, params json.RawMess
 		case event.Todo:
 			f.todo = &b
 			err = f.showTodo()
+		case event.ChildSession:
+			f.kids[b.SessionID] = true
+			_, err = fmt.Fprintln(f.out, e.Item.Text())
 		case event.Task:
 			f.tasks[b.TaskID] = b
 			if _, err = fmt.Fprintln(f.out, e.Item.Text()); err == nil && f.todo != nil {

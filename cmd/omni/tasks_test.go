@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -149,5 +151,36 @@ func TestTasksListsABackgroundChild(t *testing.T) {
 	}
 	if code := r.wait(); code != exitOK || !strings.Contains(strings.Join(rowsOut, "\n"), "you: and you?") {
 		t.Fatalf("exit %d: %q, %s", code, rowsOut, r.errb)
+	}
+}
+
+// A background child waits on a rule's question while its parent's chat is open.
+// The chat says so, by the child's task, and omni approve is the way to answer.
+func TestChatShowsATaskApprovalWhileOpen(t *testing.T) {
+	noKeys(t)
+	home := serveHome(t)
+	// Parent and child draw on one script, so each may be held up by the rule on its
+	// own command: the one that matters is the child's, which names its task.
+	_, conf := fakeModel(t, modelCalls("spawn", "call_kid", `{"task":"touch a file","background":true,"wake":"silent"}`),
+		modelRuns("touch ran"), modelRuns("touch ran"), modelSays("done"), modelSays("done"))
+	writeConf(t, home, conf)
+	if err := os.WriteFile(config.UserPolicyPath(home), []byte("tool bash * ask\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startServe(t, home)
+
+	in, out := io.Pipe()
+	defer out.Close()
+	r := startOmniIn(t, workDir(t), true, home, in, "chat", "--new")
+	go io.WriteString(out, "go\n")
+	var told string
+	for told == "" {
+		line := r.line()
+		if strings.HasPrefix(line, "task ses_") && strings.Contains(line, "approval needed") {
+			told = line
+		}
+	}
+	if next := r.line(); !strings.HasPrefix(next, "to answer: omni approve apr-") {
+		t.Fatalf("%q after %q", next, told)
 	}
 }

@@ -35,15 +35,30 @@ func (c *callSink) Emit(item event.Item) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	call, isCall := item.Body.(event.ToolCall)
-	_, isRequest := item.Body.(event.ApprovalRequest)
+	request, isRequest := item.Body.(event.ApprovalRequest)
 	if (isCall || isRequest) && c.dropped {
 		return nil
+	}
+	// The tag is omni's: a background child's requests carry its task, whatever the
+	// tool or the model put there.
+	if isRequest {
+		request.TaskID = c.s.taskID()
+		item.Body = request
 	}
 	_, err := c.s.add(c.turn, item.ID, item.Body)
 	if err == nil && isCall {
 		c.last = call
 	}
 	return err
+}
+
+// taskID is the task this session is to its parent, if it runs in the background.
+// A child its parent waits for is a call, not a task, so it has none.
+func (s *Session) taskID() event.TaskID {
+	if p := s.cfg.Meta.Parent; p != nil && p.Wake != "" {
+		return event.TaskID(s.cfg.Meta.ID)
+	}
+	return ""
 }
 
 func (c *callSink) EmitDelta(d event.Delta) {
