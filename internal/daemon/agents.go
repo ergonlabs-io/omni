@@ -75,7 +75,7 @@ func (a *AgentProbe) Read() []api.AgentStatus {
 func (a *AgentProbe) one(p *profile.Profile) api.AgentStatus {
 	status := api.AgentStatus{Name: p.Name, Label: p.Desc, Login: p.Login, State: api.AgentNotInstalled}
 	configured := ""
-	if eff, err := config.LoadFrom(a.Home, p.Name); err == nil {
+	if eff, err := config.LoadFrom(a.Home, p.Name, config.AgentDefaults{APIStyle: string(p.APIStyle), Upstream: p.Upstream}); err == nil {
 		configured = eff.Binary.V
 	}
 	path, err := p.Locate(configured)

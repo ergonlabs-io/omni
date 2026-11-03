@@ -18,7 +18,7 @@ func TestEnvVarNesting(t *testing.T) {
 	t.Setenv("OMNI_REDACT", "false")
 	t.Setenv("OMNI_AGENTS__CLAUDE__BINARY", "/opt/claude")
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v (issues: %+v)", err, e.Check())
 	}
@@ -36,7 +36,7 @@ func TestEnvVarNesting(t *testing.T) {
 	}
 
 	// codex must not see claude's agent-scoped binary override.
-	eCodex, err := LoadFrom(home, "codex")
+	eCodex, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load codex: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestEnvVarInvalidValue(t *testing.T) {
 	testCWD(t)
 	t.Setenv("OMNI_REDACT", "not-a-bool")
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: unexpected error: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestEnvVarRoutesUnsupported(t *testing.T) {
 	testCWD(t)
 	t.Setenv("OMNI_AGENTS__CLAUDE__ROUTE__CLAUDE_OPUS_5", "claude-sonnet-5")
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestEnvVarRoutesUnsupported(t *testing.T) {
 func TestOverrideLayer(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

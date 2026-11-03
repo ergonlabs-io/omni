@@ -98,7 +98,7 @@ func checkServeSettings(home string, settings map[string]string) error {
 			return fmt.Errorf("-c %s doesn't apply to the daemon, which only takes native.*, models.*, budget.*, sandbox.* and mcp.* keys, and a backend's retry keys", key)
 		}
 	}
-	eff, err := config.LoadFrom(home, daemon.NativeAgent)
+	eff, err := config.LoadFrom(home, daemon.NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		return err
 	}

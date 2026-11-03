@@ -10,7 +10,7 @@ func budgetFile(t *testing.T, body string) *Effective {
 	home := testHome(t)
 	testCWD(t)
 	writeTestFile(t, GlobalConfigPath(home), body)
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestTheEnvironmentHasNoSayInABudget(t *testing.T) {
 	testCWD(t)
 	writeTestFile(t, GlobalConfigPath(home), "[budget]\nday_max_tokens = 5\n")
 	t.Setenv("OMNI_BUDGET__DAY_MAX_TOKENS", "99999")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

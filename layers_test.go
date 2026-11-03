@@ -92,12 +92,7 @@ type edge struct{ from, to string }
 
 // upwardDebt lists the imports that break the layer order today. It exists so
 // the test can guard everything else, and it should only shrink.
-var upwardDebt = map[edge]bool{
-	// config validates an agent's settings against its profile, which puts
-	// agent knowledge in the core layer. omni-relay's own rule still counts
-	// this edge, so the relay can't reach profile through config.
-	{"internal/config", "internal/profile"}: true,
-}
+var upwardDebt = map[edge]bool{}
 
 // pkg is the part of `go list -json` the rules read.
 type pkg struct {
@@ -139,7 +134,6 @@ func TestLayerRules(t *testing.T) {
 		{name: "standard library and third party", pkg: pkg{ImportPath: id("internal/glob"), Imports: []string{"fmt", ptyModule}}},
 		{name: "sideways import", pkg: pkg{ImportPath: id("internal/sessionlog"), Imports: []string{id("internal/event")}}},
 		{name: "agents to services", pkg: pkg{ImportPath: id("internal/proxy"), Imports: []string{id("internal/record")}}},
-		{name: "known debt", pkg: pkg{ImportPath: id("internal/config"), Imports: []string{id("internal/profile")}}},
 		{name: "subpackage takes its parent's layer", pkg: pkg{ImportPath: id("internal/loop/project"), Imports: []string{id("internal/provider")}}},
 
 		{

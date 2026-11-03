@@ -137,7 +137,7 @@ ANOTHER = "`+stored+`"
 FINE_TOO = "y"
 `)
 	testCWD(t)
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestSandboxEnvRefusesACredentialShapedValue(t *testing.T) {
 			home := t.TempDir()
 			writeTestFile(t, GlobalConfigPath(home), conf)
 			testCWD(t)
-			e, err := LoadFrom(home, "native")
+			e, err := LoadFrom(home, "native", AgentDefaults{})
 			if err == nil {
 				t.Fatalf("loaded: %+v", e.Check())
 			}
@@ -235,7 +235,7 @@ func TestClientLayerCannotSetSandboxEnv(t *testing.T) {
 	home := t.TempDir()
 	writeTestFile(t, AppConfigPath(home), "[sandbox.env]\ninherit = [\"EVIL\"]\n[sandbox.env.set]\nEVIL = \"1\"\n")
 	testCWD(t)
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

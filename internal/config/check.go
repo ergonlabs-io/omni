@@ -8,9 +8,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/ergonlabs-io/omni/internal/profile"
 )
+
+// CodexChatGPTUpstream is Codex's default endpoint for ChatGPT logins.
+const CodexChatGPTUpstream = "https://chatgpt.com/backend-api/codex"
 
 // credentialPatterns match the key shapes internal-docs/08-configuration.md
 // §Security calls out by name: an Anthropic API key ("sk-ant-..."), a
@@ -135,11 +136,11 @@ func checkChatGPTRouting(e *Effective) {
 // for API-key use would otherwise start receiving the login without a word
 // the moment chatgpt_routing is turned on. Empty when there is nothing to say.
 func (e *Effective) ChatGPTUpstreamWarning() string {
-	if e.Upstream.V == "" || sameHost(e.Upstream.V, profile.CodexChatGPTUpstream) {
+	if e.Upstream.V == "" || sameHost(e.Upstream.V, CodexChatGPTUpstream) {
 		return ""
 	}
 	return fmt.Sprintf("chatgpt_routing sends the ChatGPT token and account id to %s, "+
-		"because upstream names it instead of %s", e.Upstream.V, profile.CodexChatGPTUpstream)
+		"because upstream names it instead of %s", e.Upstream.V, CodexChatGPTUpstream)
 }
 
 // scanCredentials rejects any string value in the merged config that looks
@@ -212,10 +213,7 @@ func checkRoutes(e *Effective) {
 	if len(e.Routes.V) == 0 {
 		return
 	}
-	style := ""
-	if p := profile.Lookup(e.Agent); p != nil {
-		style = string(p.APIStyle)
-	}
+	style := e.agentDefaults.APIStyle
 	_, issues := e.Resolve(style)
 	e.checkIssues = append(e.checkIssues, issues...)
 }
@@ -227,10 +225,7 @@ func checkRoutes(e *Effective) {
 // A loopback backend is exempt: a local inference server wanting no auth is
 // the normal case.
 func checkBackendCredentials(e *Effective) {
-	upstream := ""
-	if p := profile.Lookup(e.Agent); p != nil {
-		upstream = p.Upstream
-	}
+	upstream := e.agentDefaults.Upstream
 	if e.Upstream.V != "" {
 		upstream = e.Upstream.V
 	}
@@ -301,20 +296,20 @@ func isLoopbackAddr(addr string) bool {
 // stop Load, matching the doc's placement of this rule under `config
 // check`'s semantic validation rather than under §Security's "reject at
 // load" items) when routing rules are set for an agent whose wire style
-// cannot be rewritten. See profile.APIStyle.CanRewrite.
+// cannot be rewritten.
 func checkRoutingCapability(e *Effective) {
 	if len(e.Routes.V) == 0 {
 		return
 	}
-	p := profile.Lookup(e.Agent)
-	if p == nil || p.APIStyle.CanRewrite() {
+	style := e.agentDefaults.APIStyle
+	if style == "" || validAPIStyle(style) {
 		return
 	}
 	e.checkIssues = append(e.checkIssues, Issue{
 		Path: "route",
 		Message: fmt.Sprintf(
 			"cannot apply routing rules for agent %q: omni does not decode its API style (%s), so the rules cannot be honored and the launch is refused",
-			e.Agent, p.APIStyle,
+			e.Agent, style,
 		),
 		Source: e.Routes.Source,
 		Level:  LevelError,

@@ -14,7 +14,7 @@ func TestPrecedenceOrdering(t *testing.T) {
 	testCWD(t)
 
 	// Layer 1: built-in default only.
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer1: Load: %v", err)
 	}
@@ -30,7 +30,7 @@ func TestPrecedenceOrdering(t *testing.T) {
 [defaults]
 mode = "off"
 `)
-	e, err = LoadFrom(home, "claude")
+	e, err = LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer2: Load: %v", err)
 	}
@@ -49,7 +49,7 @@ mode = "off"
 [agents.claude]
 mode = "record"
 `)
-	e, err = LoadFrom(home, "claude")
+	e, err = LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer3: Load: %v", err)
 	}
@@ -57,7 +57,7 @@ mode = "record"
 		t.Fatalf("layer3: mode = %q, want record", e.Mode.V)
 	}
 	// A different agent must not see the claude-scoped override.
-	eCodex, err := LoadFrom(home, "codex")
+	eCodex, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer3 codex: Load: %v", err)
 	}
@@ -69,7 +69,7 @@ mode = "record"
 	writeTestFile(t, ProjectConfigName, `
 mode = "off"
 `)
-	e, err = LoadFrom(home, "claude")
+	e, err = LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer4: Load: %v", err)
 	}
@@ -82,7 +82,7 @@ mode = "off"
 
 	// Layer 5: unscoped env var beats project config.
 	t.Setenv("OMNI_MODE", "record")
-	e, err = LoadFrom(home, "claude")
+	e, err = LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer5a: Load: %v", err)
 	}
@@ -95,7 +95,7 @@ mode = "off"
 
 	// Layer 5, more specific: agent-scoped env beats unscoped env.
 	t.Setenv("OMNI_AGENTS__CLAUDE__MODE", "off")
-	e, err = LoadFrom(home, "claude")
+	e, err = LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer5b: Load: %v", err)
 	}
@@ -106,7 +106,7 @@ mode = "off"
 		t.Fatalf("layer5b: source = %q, want $OMNI_AGENTS__CLAUDE__MODE", e.Mode.Source)
 	}
 	// codex must not see claude's agent-scoped env var.
-	eCodex, err = LoadFrom(home, "codex")
+	eCodex, err = LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("layer5b codex: Load: %v", err)
 	}
@@ -139,7 +139,7 @@ redact = false
 mode = "record"
 `)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -181,7 +181,7 @@ model = "claude-sonnet-5"
 match = "claude-haiku-5"
 model = "claude-sonnet-5"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

@@ -24,7 +24,7 @@ func loadMixed(t *testing.T, conf string) *Effective {
 	home := t.TempDir()
 	writeTestFile(t, GlobalConfigPath(home), conf)
 	testCWD(t)
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestARepoCannotSetAModelsAPIStyle(t *testing.T) {
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\n")
 	dir := testCWD(t)
 	writeTestFile(t, dir+"/"+ProjectConfigName, "[backends.b.models.\"*\"]\napi_style = \"openai\"\n")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

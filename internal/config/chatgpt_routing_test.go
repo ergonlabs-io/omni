@@ -18,7 +18,7 @@ func TestChatGPTRoutingFromGlobalConfig(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)
 	writeTestFile(t, filepath.Join(home, "omni.conf"), "[agents.codex]\nchatgpt_routing = true\n")
-	e, err := LoadFrom(home, "codex")
+	e, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestChatGPTRoutingFromEnvironment(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)
 	t.Setenv("OMNI_AGENTS__CODEX__CHATGPT_ROUTING", "true")
-	e, err := LoadFrom(home, "codex")
+	e, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestChatGPTRoutingNotSettableByProject(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)
 	writeTestFile(t, ProjectConfigName, "chatgpt_routing = true\n")
-	e, err := LoadFrom(home, "codex")
+	e, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestChatGPTRoutingWarnsAboutAnotherUpstream(t *testing.T) {
 				conf += "upstream = \"" + tc.upstream + "\"\n"
 			}
 			writeTestFile(t, filepath.Join(home, "omni.conf"), conf)
-			e, err := LoadFrom(home, "codex")
+			e, err := LoadFrom(home, "codex", AgentDefaults{})
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}

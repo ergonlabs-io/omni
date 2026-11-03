@@ -48,7 +48,7 @@ func runAgent(inv *Invocation) int {
 		return exitUsage
 	}
 
-	eff, err := config.Load(p.Name)
+	eff, err := config.Load(p.Name, agentDefaults(p.Name))
 	if err != nil {
 		errorf("%v", err)
 		return exitConfig
@@ -284,7 +284,7 @@ func runConfig(inv *Invocation) int {
 		return exitOK
 
 	case "show":
-		eff, err := config.Load(agent)
+		eff, err := config.Load(agent, agentDefaults(agent))
 		if err != nil {
 			errorf("%v", err)
 			return exitConfig
@@ -297,7 +297,7 @@ func runConfig(inv *Invocation) int {
 		return exitOK
 
 	case "check":
-		eff, err := config.Load(agent)
+		eff, err := config.Load(agent, agentDefaults(agent))
 		if err != nil {
 			errorf("%v", err)
 			return exitConfig
@@ -361,4 +361,11 @@ func policyIssues(homes []string) []config.Issue {
 	}
 	bad(path, err)
 	return out
+}
+
+func agentDefaults(agent string) config.AgentDefaults {
+	if p := profile.Lookup(agent); p != nil {
+		return config.AgentDefaults{APIStyle: string(p.APIStyle), Upstream: p.Upstream}
+	}
+	return config.AgentDefaults{}
 }

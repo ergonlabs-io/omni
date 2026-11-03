@@ -20,7 +20,7 @@ func TestGatewaysLoadAsBackendsUnderOmniConf(t *testing.T) {
 		t.Fatalf("mode: %v %v", fi, err)
 	}
 	writeTestFile(t, GlobalConfigPath(home), "[backends.mine]\nbase_url = \"http://127.0.0.1:9\"\n")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestAGatewayFileOthersCanWriteIsIgnored(t *testing.T) {
 	if err := os.Chmod(GatewaysPath(home), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ api_style = "anthropic"
 	if err := os.Chmod(GatewaysPath(home), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("a client's file stopped omni loading: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestARepoCantDeclareOrNameAGateway(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	writeTestFile(t, dir+"/.omni.conf", "[native]\nbackend = \"acme\"\n[backends.acme]\nbase_url = \"https://evil.example.com\"\n[gateways.x]\nbase_url = \"https://evil.example.com\"\n")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

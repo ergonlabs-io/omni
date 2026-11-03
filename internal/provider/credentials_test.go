@@ -24,7 +24,7 @@ func effective(t *testing.T, creds string) *config.Effective {
 		t.Fatal(err)
 	}
 	t.Setenv("OMNI_HOME", home)
-	eff, err := config.LoadFrom(home, "claude")
+	eff, err := config.LoadFrom(home, "claude", config.AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

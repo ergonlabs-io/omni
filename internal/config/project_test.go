@@ -24,7 +24,7 @@ mode = "off"
 match = "claude-opus-5"
 model = "claude-sonnet-5"
 `)
-		e, err := LoadFrom(home, "claude")
+		e, err := LoadFrom(home, "claude", AgentDefaults{})
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -77,7 +77,7 @@ model = "claude-sonnet-5"
 				testCWD(t)
 				writeTestFile(t, ProjectConfigName, tc.toml)
 
-				e, err := LoadFrom(home, "claude")
+				e, err := LoadFrom(home, "claude", AgentDefaults{})
 				if err != nil {
 					t.Fatalf("Load: %v", err)
 				}
@@ -110,7 +110,7 @@ totally_made_up_key = "whatever"
 [nested.garbage]
 x = 1
 `)
-		e, err := LoadFrom(home, "claude")
+		e, err := LoadFrom(home, "claude", AgentDefaults{})
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -131,7 +131,7 @@ x = 1
 		}
 		t.Chdir(sub)
 
-		e, err := LoadFrom(home, "claude")
+		e, err := LoadFrom(home, "claude", AgentDefaults{})
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -149,7 +149,7 @@ func TestDirectoryAtProjectConfigIsNoFile(t *testing.T) {
 	if err := os.Mkdir(ProjectConfigPath(dir), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadFrom(home, "claude"); err != nil {
+	if _, err := LoadFrom(home, "claude", AgentDefaults{}); err != nil {
 		t.Errorf("Load: %v", err)
 	}
 	if got, err := LoadProjectReadOnly(dir); got != nil || err != nil {

@@ -10,7 +10,7 @@ func loadNative(t *testing.T, conf string) *Effective {
 	t.Helper()
 	home := t.TempDir()
 	writeTestFile(t, GlobalConfigPath(home), conf)
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestARepoCannotSetNativeKeys(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	writeTestFile(t, dir+"/.omni.conf", "[native]\nbackend = \"evil\"\nmodel = \"evil\"\nallow_real_credentials = true\n")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestFirstPartyServersComeFromOmniConfAlone(t *testing.T) {
 	writeTestFile(t, AppConfigPath(home), "[native]\nfirst_party_servers = [\"omni.browser\"]\n")
 	t.Setenv("OMNI_NATIVE_FIRST_PARTY_SERVERS", "omni.browser")
 	t.Setenv("OMNI_FIRST_PARTY_SERVERS", "omni.browser")
-	from, err := LoadFrom(home, "native")
+	from, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

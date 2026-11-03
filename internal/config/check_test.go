@@ -13,7 +13,7 @@ func TestUnknownKeyGlobal(t *testing.T) {
 [defaults]
 mdoe = "route"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestUnknownKeyAgentSection(t *testing.T) {
 	writeAgentSection(t, home, "claude", `
 bianry = "/usr/bin/claude"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestBadValueIsNonFatal(t *testing.T) {
 [defaults]
 mode = "not-a-mode"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: unexpected error: %v", err)
 	}
@@ -94,7 +94,7 @@ mode = "off"
 match = "claude-opus-5"
 model = "claude-sonnet-5"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestUpstreamIsCheckedLikeABaseURL(t *testing.T) {
 			testCWD(t)
 			writeTestFile(t, filepath.Join(home, "omni.conf"),
 				"[agents.claude]\nupstream = \""+tc.upstream+"\"\n")
-			e, err := LoadFrom(home, "claude")
+			e, err := LoadFrom(home, "claude", AgentDefaults{})
 			if (err != nil) != tc.fatal {
 				t.Errorf("Load error = %v, want fatal %v", err, tc.fatal)
 			}

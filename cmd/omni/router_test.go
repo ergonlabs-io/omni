@@ -66,7 +66,7 @@ func TestResolveRouterUsesCredentialsFile(t *testing.T) {
 	home := routerTestHome(t, routerTestConf)
 	writeCreds(t, home, "OPENROUTER_API_KEY=key-from-file\n")
 
-	eff, err := config.LoadFrom(home, "claude")
+	eff, err := config.LoadFrom(home, "claude", agentDefaults("claude"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestResolveRouterUsesCredentialsFile(t *testing.T) {
 func TestResolveRouterMissingCredentialNamesBothSources(t *testing.T) {
 	home := routerTestHome(t, routerTestConf)
 
-	eff, err := config.LoadFrom(home, "claude")
+	eff, err := config.LoadFrom(home, "claude", agentDefaults("claude"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestPrintCredentialSources(t *testing.T) {
 
 	render := func(t *testing.T) string {
 		t.Helper()
-		eff, err := config.LoadFrom(home, "claude")
+		eff, err := config.LoadFrom(home, "claude", agentDefaults("claude"))
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}

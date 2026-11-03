@@ -109,7 +109,7 @@ func TestInitBootstrappedConfigLoads(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom after Init: %v (issues: %+v)", err, e.Check())
 	}
@@ -129,7 +129,7 @@ func TestInitBootstrappedConfigLoads(t *testing.T) {
 		t.Errorf("bootstrapped claude config has live routing rules %v; the generated template must ship none", e.Routes.V)
 	}
 
-	eCodex, err := LoadFrom(home, "codex")
+	eCodex, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom codex after Init: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestInitCredentialsLoadClean(t *testing.T) {
 	if _, err := Init(home); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load on a freshly initialized home: %v", err)
 	}

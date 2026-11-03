@@ -152,7 +152,7 @@ func TestNoCredentialInMCPAndNoneRepeated(t *testing.T) {
 		h := testHome(t)
 		testCWD(t)
 		writeTestFile(t, GlobalConfigPath(h), conf)
-		e, err := LoadFrom(h, "native")
+		e, err := LoadFrom(h, "native", AgentDefaults{})
 		if err == nil {
 			t.Fatalf("%q loaded", conf)
 		}
@@ -231,7 +231,7 @@ func TestTheAppLayerDoesNotReachMCPKeys(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)
 	writeTestFile(t, AppConfigPath(home), "[mcp.s]\nenabled = false\n")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

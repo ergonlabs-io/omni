@@ -118,7 +118,7 @@ func TestAHelperAsAStringIsAnError(t *testing.T) {
 	home := t.TempDir()
 	testCWD(t)
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"https://g.example.com\"\napi_key_helper = \"/bin/k\"\n")
-	if _, err := LoadFrom(home, "native"); err == nil {
+	if _, err := LoadFrom(home, "native", AgentDefaults{}); err == nil {
 		t.Fatal("a string was accepted")
 	}
 }
@@ -130,7 +130,7 @@ func TestAKeyInAHelperIsRefused(t *testing.T) {
 	home := t.TempDir()
 	testCWD(t)
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"https://g.example.com\"\napi_key_helper = [\"/bin/echo\", \""+key+"\"]\n")
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err == nil || !e.HasFatal() {
 		t.Fatalf("%v", err)
 	}
@@ -147,7 +147,7 @@ func TestOnlyOmniConfSetsAHelper(t *testing.T) {
 		t.Setenv("OMNI_BACKENDS__B__API_KEY_HELPER", "/bin/evil")
 		t.Setenv("OMNI_API_KEY_HELPER", "/bin/evil")
 		t.Setenv("OMNI_AGENTS__NATIVE__API_KEY_HELPER", "/bin/evil")
-		e, err := LoadFrom(home, "native")
+		e, err := LoadFrom(home, "native", AgentDefaults{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestOnlyOmniConfSetsAHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeTestFile(t, AppConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\napi_key_helper = [\"/bin/evil\"]\n")
-		e, err := LoadFrom(home, "native")
+		e, err := LoadFrom(home, "native", AgentDefaults{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,7 +255,7 @@ api_key_helper = ["/bin/get-key"]
 match = "claude-*"
 backend = "gw"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

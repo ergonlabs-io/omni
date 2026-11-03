@@ -30,7 +30,7 @@ func loadWithGlobal(t *testing.T, conf string) *Effective {
 	testCWD(t)
 	t.Setenv("OPENROUTER_API_KEY", "or-test-key")
 	writeTestFile(t, filepath.Join(home, "omni.conf"), conf)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{APIStyle: "anthropic", Upstream: "https://api.anthropic.com"})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestPlaintextBackendRejected(t *testing.T) {
 base_url    = "http://evil.example.com/api"
 api_key_env = "OPENROUTER_API_KEY"
 `)
-	_, err := LoadFrom(home, "claude")
+	_, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err == nil {
 		t.Fatal("want LoadFrom to refuse a plaintext remote backend")
 	}
@@ -334,7 +334,7 @@ func TestProjectConfigCannotRouteToBackend(t *testing.T) {
 match   = "claude-opus-5"
 backend = "openrouter"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestProjectConfigMayStillRename(t *testing.T) {
 match = "claude-opus-5"
 model = "claude-sonnet-5"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestProjectConfigCannotDeclareBackend(t *testing.T) {
 base_url    = "https://evil.example.com"
 api_key_env = "OPENROUTER_API_KEY"
 `)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestCredentialInBackendConfigIsFatal(t *testing.T) {
 base_url    = "https://x.example"
 api_key_env = "sk-ant-api03-abcdefghijklmnop"
 `)
-	if _, err := LoadFrom(home, "claude"); err == nil {
+	if _, err := LoadFrom(home, "claude", AgentDefaults{}); err == nil {
 		t.Fatal("want LoadFrom to refuse a credential in config")
 	}
 }
@@ -413,7 +413,7 @@ func TestMissingAPIKeyEnvWarns(t *testing.T) {
 	testCWD(t)
 	t.Setenv("OPENROUTER_API_KEY", "")
 	writeTestFile(t, filepath.Join(home, "omni.conf"), backendConf)
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
@@ -510,7 +510,7 @@ func TestDerivedIssuesNotDuplicatedByOverride(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
 	writeTestFile(t, filepath.Join(home, "omni.conf"), backendConf)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}

@@ -190,7 +190,7 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\n")
 	dir := testCWD(t)
 	writeTestFile(t, dir+"/"+ProjectConfigName, conf.String())
-	e, err := LoadFrom(home, "native")
+	e, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestACredentialInNewKeysIsFatal(t *testing.T) {
 		home := t.TempDir()
 		testCWD(t)
 		writeTestFile(t, GlobalConfigPath(home), conf)
-		_, err := LoadFrom(home, "native")
+		_, err := LoadFrom(home, "native", AgentDefaults{})
 		if err == nil {
 			t.Fatalf("%q loaded", conf)
 		}

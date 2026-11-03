@@ -24,7 +24,7 @@ func TestCredentialRejection(t *testing.T) {
 			testCWD(t)
 			writeAgentSection(t, home, "claude", tc.toml)
 
-			e, err := LoadFrom(home, "claude")
+			e, err := LoadFrom(home, "claude", AgentDefaults{})
 			if err == nil {
 				t.Fatalf("Load: expected error for credential-shaped value, got nil (issues: %+v)", e.Check())
 			}
@@ -54,7 +54,7 @@ upstream = "https://api.anthropic.com"
 match = "claude-opus-5"
 model = "claude-sonnet-5"
 `)
-		e, err := LoadFrom(home, "claude")
+		e, err := LoadFrom(home, "claude", AgentDefaults{})
 		if err != nil {
 			t.Fatalf("Load: unexpected error: %v (issues: %+v)", err, e.Check())
 		}
@@ -90,7 +90,7 @@ func TestRoutingCapability(t *testing.T) {
 match = "gpt-5"
 model = "gpt-5-mini"
 `)
-	e, err := LoadFrom(home, "codex")
+	e, err := LoadFrom(home, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: unexpected error: %v", err)
 	}
@@ -112,7 +112,7 @@ api_style   = "anthropic"
 match   = "gpt-5"
 backend = "anth"
 `)
-	e2, err := LoadFrom(home2, "codex")
+	e2, err := LoadFrom(home2, "codex", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

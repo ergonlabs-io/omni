@@ -78,7 +78,7 @@ func TestTheHoldRefusesAHelper(t *testing.T) {
 			helpers(t, &m, keyhelper.Options{})
 			refused(t, m, "m")
 			notRan(t, mark)
-			eff, err := config.LoadFrom(m.Home, NativeAgent)
+			eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,7 +127,7 @@ func TestStatusDoesntRunAHelper(t *testing.T) {
 			m := modelsIn(t, helperConf("http://127.0.0.1:1", path, native))
 			helpers(t, &m, keyhelper.Options{})
 			r := &Readiness{Models: m, Sandbox: func() error { return nil }}
-			eff, err := config.LoadFrom(m.Home, NativeAgent)
+			eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -367,7 +367,7 @@ func TestAHelpersKeyGoesToTheServerAndNowhereElse(t *testing.T) {
 	if len(env) == 0 {
 		t.Fatal("the command saw no environment, so this proves nothing")
 	}
-	eff, err := config.LoadFrom(m.Home, NativeAgent)
+	eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestAHungHelperIsNoOnesProblemButItsBackends(t *testing.T) {
 
 	began := time.Now()
 	r := &Readiness{Models: m, Sandbox: func() error { return nil }}
-	eff, err := config.LoadFrom(m.Home, NativeAgent)
+	eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

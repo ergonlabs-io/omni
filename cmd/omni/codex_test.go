@@ -38,7 +38,7 @@ func routingFixture(t *testing.T, agent, authJSON, omniConf string) *config.Effe
 	t.Setenv(config.HomeEnvVar, home)
 	t.Setenv("CODEX_HOME", codexHome)
 	t.Chdir(t.TempDir())
-	eff, err := config.Load(agent)
+	eff, err := config.Load(agent, agentDefaults(agent))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestChatGPTRoutingStaysOutOfARepository(t *testing.T) {
 	if err := os.WriteFile(".omni.conf", []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	eff, err := config.Load("codex")
+	eff, err := config.Load("codex", agentDefaults("codex"))
 	if err != nil {
 		t.Fatal(err)
 	}

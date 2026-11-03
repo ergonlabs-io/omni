@@ -47,7 +47,7 @@ func TestCredentialsMissingFileIsSilent(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -78,7 +78,7 @@ base_url = "https://openrouter.ai/api"
 api_key_env = "OPENROUTER_API_KEY"
 `)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestCredentialsEnvironmentWins(t *testing.T) {
 	writeCredentials(t, home, "OPENROUTER_API_KEY=from-file\n", 0o600)
 	t.Setenv("OPENROUTER_API_KEY", "from-env")
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestCredentialsLoosePermissionsAreFatal(t *testing.T) {
 	testUnsetEnv(t, "OPENROUTER_API_KEY")
 	path := writeCredentials(t, home, "OPENROUTER_API_KEY=leaky\n", 0o644)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err == nil {
 		t.Fatal("Load succeeded with a world-readable credentials file")
 	}
@@ -167,7 +167,7 @@ func TestCredentialsReadOnlyIsAccepted(t *testing.T) {
 	testCWD(t)
 	writeCredentials(t, home, "K=v\n", 0o400)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestCredentialsParsing(t *testing.T) {
 		`BACKSLASH=a\nb`,
 	}, "\n")+"\n", 0o600)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestCredentialsMalformedLines(t *testing.T) {
 		"ALSO_GOOD=fine-too",
 	}, "\n")+"\n", 0o600)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestCredentialsDuplicateWarns(t *testing.T) {
 	testCWD(t)
 	writeCredentials(t, home, "K=first\nK=second\n", 0o600)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestCredentialsDirectoryIsAnError(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestCredentialsNamesNeverLeakValues(t *testing.T) {
 	testCWD(t)
 	writeCredentials(t, home, "ZED=z-secret\nALPHA=a-secret\n", 0o600)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -340,7 +340,7 @@ base_url = "https://openrouter.ai/api"
 api_key_env = "OPENROUTER_API_KEY"
 `)
 
-	e, err := LoadFrom(home, "claude")
+	e, err := LoadFrom(home, "claude", AgentDefaults{})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

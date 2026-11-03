@@ -35,7 +35,7 @@ type Models struct {
 
 // load reads config as it is now.
 func (m Models) load() (*config.Effective, error) {
-	eff, err := config.LoadFrom(m.Home, NativeAgent)
+	eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		return nil, err
 	}

@@ -228,7 +228,8 @@ type Effective struct {
 	// are recomputed from scratch every time runChecks runs — Override
 	// re-runs it, and a check that appended would report the same problem
 	// once per invocation. See allIssues.
-	checkIssues []Issue
+	checkIssues   []Issue
+	agentDefaults AgentDefaults
 
 	// creds holds the secrets read from ~/.omni/credentials. It is
 	// deliberately unexported and deliberately not a Value[T]: it is not a

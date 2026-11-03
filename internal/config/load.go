@@ -8,6 +8,13 @@ import (
 	"strings"
 )
 
+// AgentDefaults supplies the profile facts used by semantic checks. It is the
+// zero value for an agent with no profile, such as native sessions.
+type AgentDefaults struct {
+	APIStyle string
+	Upstream string
+}
+
 // Load resolves the effective configuration for agent by applying layers
 // 1-5 from internal-docs/08-configuration.md §Precedence, in order:
 //
@@ -16,6 +23,9 @@ import (
 //  3. ~/.omni/omni.conf [agents.<agent>]
 //  4. ./.omni.conf (current working directory only — never an ancestor)
 //  5. OMNI_* environment variables
+//
+// defaults carries the agent profile's API style and default upstream, so
+// semantic checks can use them without this package knowing about agents.
 //
 // Layer 6 (CLI flags) is not applied here — call (*Effective).Override
 // with the flags cmd/omni parsed.
@@ -31,20 +41,21 @@ import (
 // unknown key, a disallowed project-config key, a mode typo — is recorded in
 // Effective.Issues at LevelError or LevelWarning and does not stop Load;
 // that is what `omni config check` reports.
-func Load(agent string) (*Effective, error) {
+func Load(agent string, defaults AgentDefaults) (*Effective, error) {
 	home, err := Home()
 	if err != nil {
 		return nil, err
 	}
-	return LoadFrom(home, agent)
+	return LoadFrom(home, agent, defaults)
 }
 
 // LoadFrom is Load with an explicit home directory, mainly for tests (which
 // must point $OMNI_HOME at a t.TempDir() rather than call this directly —
 // see the package tests for why: Load must go through Home() so it behaves
 // exactly as it will for real users).
-func LoadFrom(home, agent string) (*Effective, error) {
+func LoadFrom(home, agent string, defaults AgentDefaults) (*Effective, error) {
 	e := builtinDefaults(agent)
+	e.agentDefaults = defaults
 
 	// Credentials first: they are not a layer and set nothing, but the
 	// checks below ask whether each backend's key resolves, and an answer

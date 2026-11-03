@@ -23,7 +23,7 @@ func TestAppLayerSitsUnderOmniConf(t *testing.T) {
 	if err := SaveApp(home, AppSettings{Model: "from-app", Backend: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	eff, err := LoadFrom(home, "native")
+	eff, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestAppLayerSitsUnderOmniConf(t *testing.T) {
 	if err := os.WriteFile(GlobalConfigPath(home), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	eff, err = LoadFrom(home, "native")
+	eff, err = LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestAppLayerSitsUnderOmniConf(t *testing.T) {
 }
 
 func TestNothingSetIsNotSetByAPerson(t *testing.T) {
-	eff, err := LoadFrom(t.TempDir(), "native")
+	eff, err := LoadFrom(t.TempDir(), "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ base_url = "https://example.com"
 [defaults.record]
 enabled = true
 `)
-	eff, err := LoadFrom(home, "native")
+	eff, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ enabled = true
 func TestABrokenAppLayerDoesNotStopOmni(t *testing.T) {
 	home := t.TempDir()
 	writeApp(t, home, "this is not toml = = =")
-	eff, err := LoadFrom(home, "native")
+	eff, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}

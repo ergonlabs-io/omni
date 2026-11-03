@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/config"
 )
 
 // CodexChatGPTUpstream is where Codex sends model traffic when signed in with
 // ChatGPT. It is Codex's own default, not a documented API, so it can move in
 // any release; the `upstream` config key overrides it without a new omni.
-const CodexChatGPTUpstream = "https://chatgpt.com/backend-api/codex"
+const CodexChatGPTUpstream = config.CodexChatGPTUpstream
 
 // codexChatGPTProvider names the per-run provider. It is distinct from "omni",
 // the name our docs suggest for a hand-written provider, so that an entry in
