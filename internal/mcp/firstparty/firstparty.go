@@ -38,6 +38,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/enablement"
 )
 
 const (
@@ -67,6 +69,9 @@ type Definition struct {
 	SHA256 string
 	// Args are its arguments, as fixed as the rest of this.
 	Args []string
+	// Level is the most the server can do, as package enablement has it. A server isn't
+	// enabled while that level is refused, and one that doesn't say never is.
+	Level enablement.Level
 }
 
 var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -77,7 +82,8 @@ func (d Definition) valid() bool {
 }
 
 // catalog is every server omni ships. There are none yet: an entry here is what makes
-// one exist, and the controls it relies on have to be in place first.
+// one exist, and package enablement keeps it off until the controls its Level relies
+// on are in place.
 var catalog []Definition
 
 // Catalog is every server this build ships.

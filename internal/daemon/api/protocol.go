@@ -178,6 +178,11 @@ const (
 	ProviderUnusable     = "unusable"
 )
 
+// What LevelStatus.ReasonCode can be.
+const (
+	LevelControlsMissing = "controls_missing" // omni doesn't have what the level needs yet
+)
+
 // What SandboxStatus.State can be.
 const (
 	SandboxAvailable   = "available"
@@ -195,6 +200,23 @@ type StatusResult struct {
 	// Destination says where the default model's prompts go. It's absent if nothing
 	// would run. It has a host and no more of a URL.
 	Destination *Destination `json:"destination,omitempty"`
+	// Browser is each level of browser and computer use, from practice sites up, and
+	// whether omni allows it. It's the same whatever config says, and it has no part
+	// in Ready.
+	Browser []LevelStatus `json:"browser"`
+}
+
+// LevelStatus is one level of browser or computer use. A refused level waits on
+// controls omni doesn't have yet, which come with updates, so nothing a person sets
+// lifts it.
+type LevelStatus struct {
+	Level      string `json:"level"` // "mock", "public_sites", "signed_in", "real_model", "real_chrome" or "computer_use"
+	Title      string `json:"title"` // what the level is, in a person's words
+	Allowed    bool   `json:"allowed"`
+	ReasonCode string `json:"reasonCode,omitempty"`
+	Problem    string `json:"problem,omitempty"` // why, and what can be done meanwhile
+	// Missing names each control the level waits for, in a person's words.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // ModelStatus is the model a session that names none gets, and whether it can run.

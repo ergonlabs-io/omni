@@ -509,7 +509,7 @@ func (familyOnly) Family() string { return "fake" }
 func TestASessionGetsTheDaemonsLauncher(t *testing.T) {
 	launcher := firstparty.New(firstparty.Options{})
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
-	if got := n.config(api.NativeSession{}, familyOnly{}, nil, nil, nil, "").FirstParty; got != launcher {
+	if got := n.config(api.NativeSession{}, familyOnly{}, false, nil, nil, nil, "").FirstParty; got != launcher {
 		t.Fatalf("got %v", got)
 	}
 }

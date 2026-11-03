@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/enablement"
 )
 
 const (
@@ -57,7 +59,14 @@ type Options struct {
 // and secret, for as long as whoever launched it wants it.
 type Launcher struct {
 	opts Options
+	// realModel is a run on a hosted model, which needs that level as well as each
+	// server's own.
+	realModel bool
+	*launches
+}
 
+// launches is what every view of a Launcher shares.
+type launches struct {
 	mu      sync.Mutex
 	running map[*Process]bool
 	closed  bool
@@ -65,11 +74,24 @@ type Launcher struct {
 
 // New returns a Launcher. Nothing is started yet.
 func New(opts Options) *Launcher {
-	return &Launcher{opts: opts, running: map[*Process]bool{}}
+	return &Launcher{opts: opts, launches: &launches{running: map[*Process]bool{}}}
+}
+
+// OnRealModel is the Launcher as a run on a hosted model has it: no server is
+// enabled unless enablement allows a real model too. It shares launches, and Close,
+// with l. Nil stays nil.
+func (l *Launcher) OnRealModel() *Launcher {
+	if l == nil {
+		return nil
+	}
+	view := *l
+	view.realModel = true
+	return &view
 }
 
 // Enabled names the servers that can be launched now, in catalog order. A definition
-// that doesn't say all a launch relies on isn't one of them.
+// that doesn't say all a launch relies on isn't one of them, and nor is one whose level
+// enablement refuses.
 func (l *Launcher) Enabled() []string {
 	if l.opts.Enabled == nil {
 		return nil
@@ -77,11 +99,23 @@ func (l *Launcher) Enabled() []string {
 	on := l.opts.Enabled()
 	var out []string
 	for _, d := range l.opts.Catalog {
-		if slices.Contains(on, d.Name) && d.valid() {
+		if slices.Contains(on, d.Name) && d.valid() && l.refused(d) == nil {
 			out = append(out, d.Name)
 		}
 	}
 	return out
+}
+
+// refused says why enablement doesn't allow a server here, or nil if it does. It
+// reads no config: see package enablement.
+func (l *Launcher) refused(d Definition) error {
+	if err := enablement.Check(d.Level); err != nil {
+		return err
+	}
+	if l.realModel {
+		return enablement.Check(enablement.RealModel)
+	}
+	return nil
 }
 
 // Launch starts a server. It is ready when this returns, in that a request sent to its
@@ -90,10 +124,14 @@ func (l *Launcher) Launch(ctx context.Context, name string) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	i := slices.IndexFunc(l.opts.Catalog, func(d Definition) bool { return d.Name == name })
 	if !slices.Contains(l.Enabled(), name) {
+		if i >= 0 && l.refused(l.opts.Catalog[i]) != nil {
+			return nil, l.refused(l.opts.Catalog[i])
+		}
 		return nil, fmt.Errorf("%s isn't turned on in omni.conf", name)
 	}
-	def := l.opts.Catalog[slices.IndexFunc(l.opts.Catalog, func(d Definition) bool { return d.Name == name })]
+	def := l.opts.Catalog[i]
 
 	id, err := random(8)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
@@ -48,7 +49,7 @@ func sandboxProbe(home string) func() error {
 // Status reads config afresh, because that's what a run does, and a person who has
 // just set a model should see it take effect.
 func (r *Readiness) Status() api.StatusResult {
-	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox()}
+	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox(), Browser: browser()}
 	eff, err := config.LoadFrom(r.Models.Home, NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		got.Model = api.ModelStatus{ReasonCode: api.ReasonConfig, Problem: err.Error()}
@@ -97,6 +98,23 @@ func (r *Readiness) model(eff *config.Effective) api.ModelStatus {
 	}
 	status.Ready = true
 	return status
+}
+
+// browser is each level of browser and computer use. It reads no config, which is
+// the point: see package enablement.
+func browser() []api.LevelStatus {
+	list := []api.LevelStatus{}
+	for _, l := range enablement.Levels {
+		status := api.LevelStatus{Level: l.String(), Title: l.Title(), Allowed: true}
+		if err := enablement.Check(l); err != nil {
+			status.Allowed, status.ReasonCode, status.Problem = false, api.LevelControlsMissing, err.Error()
+			for _, c := range enablement.Missing(l) {
+				status.Missing = append(status.Missing, c.What)
+			}
+		}
+		list = append(list, status)
+	}
+	return list
 }
 
 // activeProvider names what a session of this model calls, if anything does.

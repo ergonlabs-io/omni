@@ -17,6 +17,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -494,7 +495,7 @@ func TestShippedServersComeFromTheDaemon(t *testing.T) {
 	const name = "omni.fake"
 	claim := fmt.Sprintf(`{"mcpServers":{%q:{"command":"true"}}}`, name)
 	launcher := firstparty.New(firstparty.Options{
-		Catalog: []firstparty.Definition{{Name: name, Program: "fake", SHA256: strings.Repeat("0", 64)}},
+		Catalog: []firstparty.Definition{{Name: name, Program: "fake", SHA256: strings.Repeat("0", 64), Level: enablement.Mock}},
 		Enabled: func() []string { return []string{name} },
 	})
 

@@ -3025,6 +3025,58 @@
       ],
       "type": "object"
     },
+    "LevelStatus": {
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string"
+        },
+        "missing": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "title",
+        "allowed"
+      ],
+      "type": "object"
+    },
     "Limits": {
       "properties": {
         "maxChunkBytes": {
@@ -5731,6 +5783,19 @@
     },
     "StatusResult": {
       "properties": {
+        "browser": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/LevelStatus"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "destination": {
           "anyOf": [
             {
@@ -5768,7 +5833,8 @@
         "ready",
         "model",
         "providers",
-        "sandbox"
+        "sandbox",
+        "browser"
       ],
       "type": "object"
     },

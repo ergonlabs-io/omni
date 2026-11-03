@@ -239,6 +239,9 @@ variable and a client can't set it. Each run it lets through logs a
 `real_credentials_allowed` notice in the session first, and the sandbox is still
 unreviewed, so a model given a key this way runs at your own risk.
 
+It lifts this hold and nothing else. In particular it never lets a hosted model use
+omni's browser: see [Servers omni ships](../../sessions/mcp-servers/#servers-omni-ships).
+
 With it on, the model's name picks the API when there's no `native.backend`:
 `claude*` is Anthropic's, and `gpt*`, `codex*`, `o1*`, `o3*` and `o4*` are OpenAI's.
 The key comes from `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or

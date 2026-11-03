@@ -1,0 +1,204 @@
+package enablement
+
+import (
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// controls is every control a level names.
+func controls() []*Control {
+	var out []*Control
+	for _, l := range Levels {
+		for _, c := range rules[l].needs {
+			if !slices.Contains(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func TestOnlyPracticeSitesAreAllowedNow(t *testing.T) {
+	for _, l := range Levels {
+		err := Check(l)
+		if l == Mock {
+			if err != nil || len(Missing(l)) != 0 {
+				t.Errorf("mock refused: %v", err)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("%s allowed", l)
+			continue
+		}
+		for _, c := range Missing(l) {
+			if !strings.Contains(err.Error(), c.What) {
+				t.Errorf("%s doesn't name %q: %s", l, c.What, err)
+			}
+		}
+		if !strings.Contains(err.Error(), "no setting turns this on") {
+			t.Errorf("%s doesn't say nothing lifts it: %s", l, err)
+		}
+	}
+}
+
+func TestALevelThatDoesntSayIsRefused(t *testing.T) {
+	for _, l := range []Level{0, ComputerUse + 1, -1} {
+		if Check(l) == nil {
+			t.Errorf("%d allowed", l)
+		}
+	}
+}
+
+// A hosted model's level is the one a person setting native.allow_real_credentials
+// might expect to have lifted, so it says it hasn't.
+func TestTheRealModelLevelSaysTheOverrideDoesntApply(t *testing.T) {
+	if err := Check(RealModel); err == nil || !strings.Contains(err.Error(), "native.allow_real_credentials in omni.conf doesn't change this") {
+		t.Fatal(err)
+	}
+}
+
+// Building a control is what lifts a level: no level is lifted by anything else, and
+// each is lifted once all it builds on and needs is there.
+func TestBuildingTheControlsLiftsALevel(t *testing.T) {
+	saved := map[*Control]Control{}
+	for _, c := range controls() {
+		saved[c] = *c
+	}
+	t.Cleanup(func() {
+		for c, was := range saved {
+			*c = was
+		}
+	})
+	build := func(l Level) {
+		for _, c := range rules[l].needs {
+			if !c.Exists() {
+				c.in = "built in this test"
+			}
+		}
+	}
+
+	build(PublicSites)
+	if err := Check(PublicSites); err != nil {
+		t.Fatal(err)
+	}
+	if Check(SignedIn) == nil {
+		t.Fatal("signed in allowed with only public sites' controls")
+	}
+	build(SignedIn)
+	if err := Check(SignedIn); err != nil {
+		t.Fatal(err)
+	}
+	if Check(RealModel) == nil || Check(RealChrome) == nil {
+		t.Fatal("a level allowed with none of its own controls")
+	}
+	build(RealChrome)
+	if Check(RealChrome) == nil {
+		t.Fatal("real chrome allowed before a real model")
+	}
+	build(RealModel)
+	if err := Check(RealChrome); err != nil {
+		t.Fatal(err)
+	}
+	if Check(ComputerUse) == nil {
+		t.Fatal("computer use allowed with none of its own controls")
+	}
+	build(ComputerUse)
+	if err := Check(ComputerUse); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestALevelWaitsForWhatItBuildsOn(t *testing.T) {
+	for _, l := range Levels {
+		for _, before := range rules[l].after {
+			for _, c := range Missing(before) {
+				if !slices.Contains(Missing(l), c) {
+					t.Errorf("%s doesn't wait for %q, which %s does", l, c.What, before)
+				}
+			}
+		}
+	}
+	if len(Missing(ComputerUse)) != len(controls())-countExisting() {
+		t.Errorf("computer use waits for %d of %d missing controls", len(Missing(ComputerUse)), len(controls())-countExisting())
+	}
+}
+
+func countExisting() int {
+	n := 0
+	for _, c := range controls() {
+		if c.Exists() {
+			n++
+		}
+	}
+	return n
+}
+
+// A control that exists says where, and it has to be there: a control that's moved or
+// gone fails here, rather than leaving a level lifted on the strength of it.
+func TestEveryControlThatExistsIsThere(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for _, c := range controls() {
+		if c.in == "" {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(root, c.in))
+		if err != nil {
+			t.Errorf("%q: %v", c.What, err)
+			continue
+		}
+		if info.IsDir() {
+			if sources, _ := filepath.Glob(filepath.Join(root, c.in, "*.go")); len(sources) == 0 {
+				t.Errorf("%q: %s has no Go files", c.What, c.in)
+			}
+		}
+	}
+}
+
+// Nothing a person sets can lift a level, because this package reads nothing that a
+// person can set: no config, no environment and no file. Only the standard library's
+// formatting is imported.
+func TestNothingOutsideTheCodeIsRead(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{"fmt", "strings"}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			if !slices.Contains(allowed, path) {
+				t.Errorf("%s imports %s", name, path)
+			}
+		}
+	}
+}
+
+func TestLevelsHaveNamesAndTitles(t *testing.T) {
+	seen := map[string]bool{}
+	for _, l := range Levels {
+		if l.String() == "" || strings.HasPrefix(l.String(), "level(") || seen[l.String()] {
+			t.Errorf("%d: %q", l, l.String())
+		}
+		seen[l.String()] = true
+		if l.Title() == "" {
+			t.Errorf("%s has no title", l)
+		}
+	}
+	if len(rules) != len(Levels) {
+		t.Errorf("%d rules for %d levels", len(rules), len(Levels))
+	}
+}

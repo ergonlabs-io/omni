@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
 )
@@ -44,7 +45,7 @@ func TestMain(m *testing.M) {
 }
 
 func orphan(args []string) {
-	def := firstparty.Definition{Name: name, Program: strings.TrimPrefix(name, firstparty.Prefix), SHA256: args[2], Args: append([]string{firstpartytest.FakeFlag}, args[3:]...)}
+	def := firstparty.Definition{Name: name, Program: strings.TrimPrefix(name, firstparty.Prefix), SHA256: args[2], Args: append([]string{firstpartytest.FakeFlag}, args[3:]...), Level: enablement.Mock}
 	l := firstparty.New(firstparty.Options{Dir: args[0], Root: args[1], Catalog: []firstparty.Definition{def}, Enabled: func() []string { return []string{name} }})
 	if _, err := l.Launch(context.Background(), name); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -430,6 +431,57 @@ func TestOnlyWhatsTurnedOnStarts(t *testing.T) {
 	r.on.Store(&[]string{})
 	if _, err := l.Launch(context.Background(), name); err == nil {
 		t.Error("it launched after being turned off")
+	}
+}
+
+// A server is on offer only at a level enablement allows, whatever omni.conf turns on,
+// and on a hosted model it needs that level too. A refusal says why in the person's
+// words, and nothing runs.
+func TestOnlyWhatEnablementAllowsStarts(t *testing.T) {
+	r := newRig(t)
+	started := filepath.Join(r.home, "started")
+	mock := firstpartytest.Install(t, r.root, name, "started="+started)
+	on := func() []string { return []string{name} }
+
+	for what, c := range map[string]struct {
+		level enablement.Level
+		real  bool
+	}{
+		"no level":         {level: 0},
+		"public sites":     {level: enablement.PublicSites},
+		"computer use":     {level: enablement.ComputerUse},
+		"on a real model":  {level: enablement.Mock, real: true},
+		"public, and real": {level: enablement.PublicSites, real: true},
+	} {
+		def := mock
+		def.Level = c.level
+		l := firstparty.New(firstparty.Options{Dir: r.dir, Root: r.root, Catalog: []firstparty.Definition{def}, Enabled: on})
+		if c.real {
+			l = l.OnRealModel()
+		}
+		if len(l.Enabled()) != 0 {
+			t.Errorf("%s: it's on offer", what)
+		}
+		_, err := l.Launch(context.Background(), name)
+		if err == nil || !strings.Contains(err.Error(), "no setting") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, err := os.Stat(started); err == nil {
+		t.Error("it ran")
+	}
+	r.empty(t)
+
+	// The same server, at the level it's allowed, starts, and a view on a real model
+	// shares what it started.
+	l := r.launcher(t, mock)
+	if got := l.Enabled(); !slices.Equal(got, []string{name}) {
+		t.Fatalf("mock: %v", got)
+	}
+	r.launch(t, l).Stop()
+	var none *firstparty.Launcher
+	if none.OnRealModel() != nil {
+		t.Error("nil isn't nil on a real model")
 	}
 }
 

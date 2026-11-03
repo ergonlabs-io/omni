@@ -76,6 +76,7 @@ InterruptParams?: InterruptParams
 KillWriterParams?: KillWriterParams
 KillWriterResult?: KillWriterResult
 LastTurn?: LastTurn
+LevelStatus?: LevelStatus
 Limits?: Limits
 ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
@@ -727,6 +728,14 @@ sessionId: string
 export interface KillWriterResult {
 signal: string
 }
+export interface LevelStatus {
+allowed: boolean
+level: string
+missing?: (string[] | null)
+problem?: (string | null)
+reasonCode?: (string | null)
+title: string
+}
 export interface ListApprovalsParams {
 sessionId?: (string | null)
 }
@@ -1126,6 +1135,7 @@ offered: boolean
 revoked: boolean
 }
 export interface StatusResult {
+browser: (LevelStatus[] | null)
 destination?: (Destination | null)
 model: ModelStatus
 providers: (ProviderStatus[] | null)

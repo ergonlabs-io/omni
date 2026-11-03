@@ -1,0 +1,187 @@
+// Package enablement is the rule that browser and computer-use tools wait for the
+// controls they rely on. Each level of use names the controls it needs, and a level is
+// refused while any of them is missing.
+//
+// Nothing outside this package's source can change the answer. It reads no config,
+// no environment and no file, so no setting lifts a level, and that includes the one
+// that lets native sessions use real provider credentials: a person testing a
+// provider mustn't turn the browser on with it. What lifts a level is the code: the
+// task that builds a control says where it is, below, and every level waiting only on
+// that control is allowed from then on.
+package enablement
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Level is one way of using a browser or the computer, from practice sites up. The
+// zero Level is none at all, which a server that doesn't say what it needs gets, and
+// it is refused.
+type Level int
+
+const (
+	// Mock is practice sites on this computer, with a model on this computer or a
+	// scripted one. It needs nothing further: it's how the rest gets built.
+	Mock Level = iota + 1
+	// PublicSites is real websites.
+	PublicSites
+	// SignedIn is websites a person is signed in to, in a profile omni keeps.
+	SignedIn
+	// RealModel is a hosted model driving the browser in a native session. A session
+	// is at this level as well as its server's whenever it runs on a real model.
+	RealModel
+	// RealChrome is a person's own Chrome, rather than one omni starts.
+	RealChrome
+	// ComputerUse is controlling the computer's apps.
+	ComputerUse
+)
+
+// Levels is every level, from the least a server can need.
+var Levels = []Level{Mock, PublicSites, SignedIn, RealModel, RealChrome, ComputerUse}
+
+// Control is one thing a level relies on: code, or an independent review.
+type Control struct {
+	// What it is, in words a person who isn't a developer can read.
+	What string
+	// in is the package or file that is the control, from the module's root, or "" while it
+	// doesn't exist. A test checks that it does.
+	in string
+	// reviewed is the day a review closed, or "" while it hasn't.
+	reviewed string
+}
+
+// Exists reports whether omni has the control.
+func (c Control) Exists() bool { return c.in != "" || c.reviewed != "" }
+
+// The controls. One that exists says where; one that doesn't is waiting for the work
+// that builds it, which says so here when it lands.
+var (
+	permissionRules = Control{What: "rules that decide what a session may do", in: "internal/policy"}
+	taintTracking   = Control{What: "tracking of which sessions have read something untrusted", in: "internal/daemon/api"}
+	taintGate       = Control{What: "asking you before a session that read something untrusted acts", in: "internal/loop/dispatch.go"}
+	actionRules     = Control{What: "rules that judge each browser action by what it could do"}
+	egress          = Control{What: "limits on which addresses the browser can reach"}
+	captures        = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
+	retention       = Control{What: "deleting old session records on a schedule"}
+
+	takeover       = Control{What: "a way for you to take the browser over and sign in yourself"}
+	personApproval = Control{What: "approvals that only you can give, never a program in the session", in: "internal/daemon/api/approvaltoken.go"}
+	personOnly     = Control{What: "actions only you can take, such as signing in or paying"}
+
+	sandboxReview = Control{What: "an independent review of the sandbox sessions run in", reviewed: "2026-11-02"}
+	browserReview = Control{What: "an independent security review of omni's browser"}
+
+	attachReview = Control{What: "a security review of how omni connects to your own Chrome"}
+
+	images       = Control{What: "models that can look at screenshots", in: "internal/provider/images.go"}
+	signedHelper = Control{What: "a signed helper app that holds your computer's permission to control apps"}
+	appTiers     = Control{What: "limits on what omni may do in each app"}
+)
+
+// rule is what one level needs: every level it builds on, and controls of its own.
+type rule struct {
+	name     string // its name on the wire
+	title    string // what it is, as a person reads it
+	after    []Level
+	needs    []*Control
+	meantime string // what a person can do while it's refused
+}
+
+var rules = map[Level]rule{
+	Mock: {
+		name:  "mock",
+		title: "the browser on practice sites on this computer",
+	},
+	PublicSites: {
+		name:     "public_sites",
+		title:    "the browser on real websites",
+		needs:    []*Control{&permissionRules, &taintTracking, &taintGate, &actionRules, &egress, &captures, &retention},
+		meantime: "Until then omni's browser works only on practice sites on this computer.",
+	},
+	SignedIn: {
+		name:     "signed_in",
+		title:    "the browser on websites you're signed in to",
+		after:    []Level{PublicSites},
+		needs:    []*Control{&takeover, &personApproval, &personOnly},
+		meantime: "Until then omni's browser never has your sign-ins.",
+	},
+	RealModel: {
+		name:  "real_model",
+		title: "a hosted AI model driving the browser",
+		needs: []*Control{&sandboxReview, &browserReview},
+		meantime: "Until then only a model running on this computer, or a scripted one, can use omni's browser. " +
+			"native.allow_real_credentials in omni.conf doesn't change this.",
+	},
+	RealChrome: {
+		name:     "real_chrome",
+		title:    "your own Chrome",
+		after:    []Level{PublicSites, SignedIn, RealModel},
+		needs:    []*Control{&attachReview},
+		meantime: "Until then omni uses only a browser it starts itself.",
+	},
+	ComputerUse: {
+		name:     "computer_use",
+		title:    "controlling the apps on your computer",
+		after:    []Level{RealChrome},
+		needs:    []*Control{&images, &signedHelper, &appTiers},
+		meantime: "Until then omni can't see or control other apps.",
+	},
+}
+
+// String is the level's name on the wire, such as "public_sites".
+func (l Level) String() string {
+	if r, ok := rules[l]; ok {
+		return r.name
+	}
+	return fmt.Sprintf("level(%d)", int(l))
+}
+
+// Title is what the level is, in a person's words.
+func (l Level) Title() string {
+	if r, ok := rules[l]; ok {
+		return r.title
+	}
+	return "a level omni doesn't know"
+}
+
+// Missing lists the controls a level is waiting for, including those of every level it
+// builds on, each once.
+func Missing(l Level) []Control {
+	var out []Control
+	seen := map[*Control]bool{}
+	var walk func(Level)
+	walk = func(l Level) {
+		r := rules[l]
+		for _, before := range r.after {
+			walk(before)
+		}
+		for _, c := range r.needs {
+			if !seen[c] && !c.Exists() {
+				seen[c] = true
+				out = append(out, *c)
+			}
+		}
+	}
+	walk(l)
+	return out
+}
+
+// Check says why a level is refused, or nil if it's allowed. The reason is meant for
+// the person, and says what they can do.
+func Check(l Level) error {
+	r, ok := rules[l]
+	if !ok {
+		return fmt.Errorf("omni refused a browser or computer-use tool that doesn't say what it needs. This is a fault in omni, and no setting changes it")
+	}
+	missing := Missing(l)
+	if len(missing) == 0 {
+		return nil
+	}
+	what := make([]string, len(missing))
+	for i, c := range missing {
+		what[i] = c.What
+	}
+	return fmt.Errorf("omni can't offer %s yet. It needs these first: %s. They come with updates to omni, and no setting turns this on. %s",
+		r.title, strings.Join(what, "; "), r.meantime)
+}

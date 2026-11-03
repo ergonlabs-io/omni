@@ -21,6 +21,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
@@ -44,7 +45,7 @@ func Install(t *testing.T, root, name string, args ...string) firstparty.Definit
 	if err := os.WriteFile(filepath.Join(root, program), data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return firstparty.Definition{Name: name, Program: program, SHA256: Hash(data), Args: append([]string{FakeFlag}, args...)}
+	return firstparty.Definition{Name: name, Program: program, SHA256: Hash(data), Args: append([]string{FakeFlag}, args...), Level: enablement.Mock}
 }
 
 // Hash is a file's pin.

@@ -279,6 +279,15 @@ by denying `mcp:<name>/:start`, but no rule can turn one on. Names starting `omn
 are reserved, so an entry in a file with one of those names can't be used, whether
 or not the real server is turned on.
 
+Turning a server on isn't always enough. Browser and computer-use servers come in
+levels, from practice sites on your own computer up to real websites, your sign-ins, a
+hosted model driving the browser, your own Chrome and your other apps. Each level
+waits until omni has the safeguards it needs, such as limits on which addresses the
+browser can reach, or an independent security review. Until then a server at that
+level isn't offered, and a session on a hosted model is offered none at all. No
+setting changes this, `native.allow_real_credentials` included: the safeguards come
+with updates to omni. `omni status` lists each level, and what it's waiting for.
+
 Each start is its own launch:
 
 - **The file is checked.** omni's build has a hash for it. The file is hashed as it's

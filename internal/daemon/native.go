@@ -123,8 +123,10 @@ func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provi
 	return s, p, overridden, err
 }
 
-// config is what one session runs with.
-func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandbox, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
+// config is what one session runs with. realModel is a run that only
+// native.allow_real_credentials let start: its first-party servers need enablement to
+// allow a real model too, which no setting does.
+func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool, sb tools.Sandbox, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
 	account, limit := p.Family(), 0
 	if n.Account != nil {
 		account, limit = n.Account(p.Family())
@@ -136,6 +138,10 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 	tuned := SessionSettings{Limits: n.Limits}
 	if n.Settings != nil {
 		tuned = n.Settings(s.Meta.Model)
+	}
+	shipped := n.FirstParty
+	if realModel {
+		shipped = shipped.OnRealModel()
 	}
 	var secrets *tools.Secrets
 	if n.Secrets != nil {
@@ -163,7 +169,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, sb tools.Sandb
 		ReasoningEffort: tuned.ReasoningEffort,
 		SubagentModel:   tuned.SubagentModel,
 		MCPAuth:         n.MCPAuth,
-		FirstParty:      n.FirstParty,
+		FirstParty:      shipped,
 		MCPLimits:       n.MCPLimits,
 		OwnServers:      s.Own,
 	}
@@ -209,7 +215,7 @@ func (n *Native) TaskOutput(id event.SessionID, task event.TaskID, offset int64,
 // it may only need a key adding, so it is created, and its log says what's missing.
 // The sandbox lasts only as long as the instructions take to read.
 func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
-	s, p, _, err := n.resolve(s)
+	s, p, overridden, err := n.resolve(s)
 	if err != nil {
 		return note(ctx, s, loop.NoticeCannotRun, err)
 	}
@@ -218,7 +224,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, sb, nil, nil, ""))
+	session, err := loop.New(n.config(s, p, overridden, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -228,7 +234,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 // Settle implements api.Native. It's a daemon's own doing, not an answer to anyone,
 // so what stops it goes to the daemon's log, and a run says so when someone asks.
 func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
-	s, p, _, err := n.resolve(s)
+	s, p, overridden, err := n.resolve(s)
 	if err != nil {
 		return err
 	}
@@ -237,7 +243,7 @@ func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, sb, nil, nil, ""))
+	session, err := loop.New(n.config(s, p, overridden, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -274,7 +280,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
-	cfg := n.config(s, p, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
+	cfg := n.config(s, p, overridden, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
 	cfg.Processes, cfg.TaskDir = s.Tasks, filepath.Join(dir, tasksDir)
 	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.
 	if cfg.Checkpoints, err = n.keepCheckpoints(ctx, s, sb); err != nil {

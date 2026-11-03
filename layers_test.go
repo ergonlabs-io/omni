@@ -44,6 +44,7 @@ const (
 // with no package yet are there so their first commit needs no decision here.
 var layers = map[string]layer{
 	"internal/config":     layerCore,
+	"internal/enablement": layerCore,
 	"internal/event":      layerCore,
 	"internal/glob":       layerCore,
 	"internal/sessionlog": layerCore,

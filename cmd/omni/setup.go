@@ -168,6 +168,32 @@ func printStatus(st api.StatusResult, set api.SettingsResult) {
 	}
 	fmt.Fprintf(os.Stdout, "\ndata      %s: %d sessions, %s\n", set.Data.Home, set.Data.Sessions, size)
 	fmt.Fprintf(os.Stdout, "recording %s\n", onOff(set.Data.Recording))
+	printBrowser(st.Browser)
+}
+
+// printBrowser says which levels of browser and computer use omni allows. A refused
+// one waits on omni itself, so the list of what it waits for is the whole answer.
+func printBrowser(levels []api.LevelStatus) {
+	if len(levels) > 0 {
+		fmt.Fprintln(os.Stdout)
+	}
+	for i, l := range levels {
+		label := ""
+		if i == 0 {
+			label = "browser"
+		}
+		state := "not yet"
+		if l.Allowed {
+			state = "allowed"
+		}
+		fmt.Fprintf(os.Stdout, "%-9s %s: %s\n", label, cell(l.Title), state)
+		for _, m := range l.Missing {
+			fmt.Fprintf(os.Stdout, "            waits for %s\n", cell(m))
+		}
+	}
+	if len(levels) > 0 {
+		fmt.Fprintln(os.Stdout, "          These come with updates to omni. No setting turns them on.")
+	}
 }
 
 func onOff(on bool) string {
