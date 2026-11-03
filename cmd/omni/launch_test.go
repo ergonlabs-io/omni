@@ -7,11 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/profile"
+	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/record"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -174,5 +178,57 @@ func TestTheProxySeesTheSessionsTaint(t *testing.T) {
 	}
 	if notes != 1 {
 		t.Fatalf("%d notices", notes)
+	}
+}
+
+// A wrapped session's requests count against the same account a native session's
+// do, with the limit config gives that account, through files a daemon reads too.
+func TestWrappedTrafficCountsAgainstTheNativeAccount(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(config.GlobalConfigPath(home)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.GlobalConfigPath(home), []byte("[native.provider_max_inflight]\nanthropic = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eff, err := config.LoadFrom(home, "claude", config.AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := wrappedCapacity(home, eff, profile.Lookup("claude"))
+	if c == nil {
+		t.Fatal("no capacity for a wrapped Claude Code")
+	}
+	leave := c.Enter(context.Background())
+
+	// The daemon's side of the same account, as daemon.Run sets it up.
+	account, limit := daemon.Models{Home: home}.Account(provider.FamilyAnthropic)
+	native := capacity.New(capacity.Options{Shared: daemon.PathsFor(home).Capacity}).Account(account, limit)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if slot, err := native.Acquire(ctx, capacity.Ticket{Tree: "native"}, nil); err == nil {
+		slot.Release()
+		t.Fatal("a native request went while the wrapped session held the account's only slot")
+	}
+	leave()
+	slot, err := native.Acquire(context.Background(), capacity.Ticket{Tree: "native"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot.Release()
+}
+
+func TestNoCapacityWhereThereIsNothingToKeep(t *testing.T) {
+	home := t.TempDir()
+	eff, err := config.LoadFrom(home, "claude", config.AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := wrappedCapacity("", eff, profile.Lookup("claude")); c != nil {
+		t.Error("capacity with no omni home")
+	}
+	eff.Mode.V = config.ModeOff
+	if c := wrappedCapacity(home, eff, profile.Lookup("claude")); c != nil {
+		t.Error("capacity in passthrough mode")
 	}
 }

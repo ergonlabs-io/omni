@@ -15,12 +15,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/launcher"
 	"github.com/ergonlabs-io/omni/internal/profile"
+	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy"
 	"github.com/ergonlabs-io/omni/internal/record"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -165,6 +167,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		Recorder:        rec,
 		ExtraMiddleware: extra,
 		ListenAddr:      listenAddr,
+		Capacity:        wrappedCapacity(home, eff, p),
 	})
 	if err != nil {
 		errorf("cannot create proxy: %v", err)
@@ -216,6 +219,29 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitSoftware
 	}
 	return res.ExitCode
+}
+
+// wrappedCapacity is the account limit the agent's requests count against, with
+// native sessions and other wrapped ones, or nil when there is none to keep. The
+// account is the provider family the agent speaks to, which is what a native session
+// with no backend of its own counts against. The limit is held through files, so it
+// needs no daemon, and it only ever delays a request.
+func wrappedCapacity(home string, eff *config.Effective, p *profile.Profile) proxy.Capacity {
+	var family string
+	switch p.APIStyle {
+	case profile.StyleAnthropic:
+		family = provider.FamilyAnthropic
+	case profile.StyleOpenAI:
+		family = provider.FamilyOpenAI
+	}
+	if home == "" || family == "" || eff.Mode.V == config.ModeOff {
+		return nil
+	}
+	limit := eff.NativeMaxInflight.V
+	if n, ok := eff.NativeProviderMaxInflight.V[family]; ok {
+		limit = n
+	}
+	return capacity.NewSoft(daemon.PathsFor(home).Capacity, family, limit)
 }
 
 // limitRun gives the agent the session's folders and keeps its tools out of the

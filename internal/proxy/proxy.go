@@ -67,12 +67,17 @@ type Config struct {
 	// reverse-proxy handler. This is the seam routing hooks into (see
 	// [RoutingMiddleware]) and where adaptation will land.
 	ExtraMiddleware []RawMiddleware
+
+	// Capacity, if non-nil, is the provider account's limit on requests in flight,
+	// which the proxy keeps softly: see [CapacityMiddleware].
+	Capacity Capacity
 }
 
 // Server is omni's loopback interception proxy.
 type Server struct {
 	upstream   *url.URL
 	listenAddr string
+	capacity   Capacity
 
 	httpServer *http.Server
 
@@ -104,12 +109,15 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		upstream:   cfg.Upstream,
 		listenAddr: listenAddr,
+		capacity:   cfg.Capacity,
 	}
 
 	rp := s.newReverseProxy(cfg.Upstream)
 
 	terminal := RawHandler(rp.ServeHTTP)
+	// Capacity is innermost, so it knows where a route sent the request.
 	mw := append([]RawMiddleware{RecordingMiddleware(cfg.Recorder)}, cfg.ExtraMiddleware...)
+	mw = append(mw, CapacityMiddleware(cfg.Capacity))
 	handler := Chain(terminal, mw...)
 
 	s.httpServer = &http.Server{
@@ -200,6 +208,8 @@ const errorExcerptMax = 512
 
 // modifyResponse observes responses to requests a routing rule claimed, so a
 // backend that rejects them can be reported by whoever asked to hear about it.
+// Before that it tells Capacity about a 429, which costs every other response one
+// comparison.
 //
 // It observes only. Nothing about the response is altered — not the status,
 // not the headers, not a byte of the body — and OmniErrorHeader is never set,
@@ -214,6 +224,9 @@ const errorExcerptMax = 512
 // is touched. That is what keeps this clear of internal-docs/05 §2's "never
 // buffer" — a healthy streaming generation never reaches the read below.
 func (s *Server) modifyResponse(resp *http.Response) error {
+	if resp.StatusCode == http.StatusTooManyRequests {
+		s.limited(resp)
+	}
 	ri := routeFor(resp.Request)
 	if ri == nil || ri.onFail == nil {
 		return nil

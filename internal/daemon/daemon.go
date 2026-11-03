@@ -86,6 +86,10 @@ type Paths struct {
 	Servers string // first-party MCP server launches, each in a directory of its own, 0700
 	Bridge  string // the socket wrapped agents reach the bridge on, 0600
 	Tickets string // each launch's way to the bridge, in a directory of its own, 0700
+
+	// Capacity is where model accounts' slots and pauses are shared, between native
+	// sessions and every wrapped session's proxy, 0700.
+	Capacity string
 }
 
 // PathsFor returns the daemon's paths under home.
@@ -101,6 +105,8 @@ func PathsFor(home string) Paths {
 		Servers: filepath.Join(dir, "mcp"),
 		Bridge:  filepath.Join(dir, "bridge.sock"),
 		Tickets: filepath.Join(dir, "bridge"),
+
+		Capacity: filepath.Join(dir, "capacity"),
 	}
 }
 
@@ -200,7 +206,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Native: &Native{
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Gone:     func(gateway string) error { return models.Gone(gateway, "") },
-			Capacity: capacity.New(capacity.Options{}), Account: models.Account, Settings: models.Settings,
+			Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
 			SandboxEnv: models.SandboxEnv, MCPLimits: models.MCPLimits, Secrets: models.Known,
 			MCPAuth: signIns, FirstParty: shipped,
 			Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,

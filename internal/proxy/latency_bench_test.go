@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/record"
 )
 
@@ -112,6 +113,51 @@ func BenchmarkRecordingLatency(b *testing.B) {
 				target := s.URL()
 
 				// Warm the connection so we measure steady state, not dial.
+				timeToFirstByte(b, client, target, body)
+
+				var ttfbSum, totalSum time.Duration
+				b.ResetTimer()
+				for range b.N {
+					ttfb, total := timeToFirstByte(b, client, target, body)
+					ttfbSum += ttfb
+					totalSum += total
+				}
+				b.StopTimer()
+				if b.N > 0 {
+					b.ReportMetric(float64(ttfbSum.Microseconds())/float64(b.N), "us/ttfb")
+					b.ReportMetric(float64(totalSum.Microseconds())/float64(b.N), "us/total")
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkCapacityLatency measures what keeping the account's limit costs a
+// request that is under it, which is every request on an account with room. The
+// interesting number is the delta between capacity=off and capacity=on.
+func BenchmarkCapacityLatency(b *testing.B) {
+	for _, bodyKB := range []int{4, 64} {
+		body := benchBody(bodyKB * 1024)
+		for _, on := range []bool{false, true} {
+			b.Run(fmt.Sprintf("body=%dKB/capacity=%v", bodyKB, on), func(b *testing.B) {
+				up := sseUpstream(20, 0)
+				defer up.Close()
+				u, _ := url.Parse(up.URL)
+				var c Capacity
+				if on {
+					c = capacity.NewSoft(b.TempDir(), "bench", capacity.DefaultMaxInflight)
+				}
+				s, err := New(Config{Upstream: u, Capacity: c})
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := s.Start(); err != nil {
+					b.Fatal(err)
+				}
+				defer s.Shutdown(b.Context())
+
+				client := &http.Client{}
+				target := s.URL()
 				timeToFirstByte(b, client, target, body)
 
 				var ttfbSum, totalSum time.Duration

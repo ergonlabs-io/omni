@@ -7,6 +7,10 @@
 // Who goes next is decided in one place, Account.next: the highest priority first,
 // and inside a priority the tree with the fewest requests running. Every so often
 // the oldest request goes instead, whatever its priority, so nothing waits forever.
+//
+// An account's slots can also be shared with other processes, through Shared. A
+// wrapped session's proxy runs in its own process and takes them through Soft, which
+// waits only briefly and never fails a request: it can delay the agent, never break it.
 package capacity
 
 import (
@@ -42,16 +46,25 @@ const (
 	// header shouldn't stop an account until the daemon restarts. Past this one
 	// request goes out to ask again.
 	maxPause = time.Hour
+
+	// sharedPoll is how often a request queued behind other processes looks again.
+	// Their slots are files, and nothing says when one is let go.
+	sharedPoll = 20 * time.Millisecond
 )
 
 // Options sets up a Limiter. A zero field takes its default.
 type Options struct {
 	Spread time.Duration // the gap between requests after a pause
+
+	// Shared is the directory accounts share their slots and pauses through with
+	// other processes. Empty keeps them to this process.
+	Shared string
 }
 
 // Limiter holds every provider account on the machine.
 type Limiter struct {
 	spread time.Duration
+	shared string
 
 	mu       sync.Mutex
 	accounts map[string]*Account
@@ -62,7 +75,7 @@ func New(o Options) *Limiter {
 	if o.Spread == 0 {
 		o.Spread = defaultSpread
 	}
-	return &Limiter{spread: o.Spread, accounts: map[string]*Account{}}
+	return &Limiter{spread: o.Spread, shared: o.Shared, accounts: map[string]*Account{}}
 }
 
 // Account returns the named account, with maxInflight as its limit from now on.
@@ -73,6 +86,9 @@ func (l *Limiter) Account(name string, maxInflight int) *Account {
 	a := l.accounts[name]
 	if a == nil {
 		a = &Account{spread: l.spread, limit: DefaultMaxInflight, trees: map[string]*tree{}}
+		if l.shared != "" {
+			a.shared = OpenShared(l.shared, name)
+		}
 		l.accounts[name] = a
 	}
 	l.mu.Unlock()
@@ -95,6 +111,7 @@ type Ticket struct {
 // Account is one provider account's slots and queue.
 type Account struct {
 	spread time.Duration
+	shared *Shared // nil when slots aren't shared with other processes
 
 	mu       sync.Mutex
 	limit    int
@@ -144,6 +161,7 @@ type waiter struct {
 type Slot struct {
 	account *Account
 	tree    *tree
+	shared  int // the shared slot it holds, or -1
 	queued  time.Duration
 	once    sync.Once
 }
@@ -159,6 +177,9 @@ func (s *Slot) Release() {
 		defer a.mu.Unlock()
 		a.running--
 		s.tree.running--
+		if a.shared != nil {
+			a.shared.give(s.shared)
+		}
 		a.forget(s.tree)
 		a.dispatch()
 	})
@@ -211,12 +232,22 @@ func (a *Account) Acquire(ctx context.Context, t Ticket, queued func()) (*Slot, 
 // spreads out the ones that go after it. Requests already running carry on. Pauses
 // overlap: the latest end wins.
 func (a *Account) Pause(until time.Time) {
-	now := time.Now()
-	if latest := now.Add(maxPause); until.After(latest) {
+	if latest := time.Now().Add(maxPause); until.After(latest) {
 		until = latest
+	}
+	if a.shared != nil {
+		a.shared.Pause(until)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.pause(until, time.Now())
+}
+
+// pause is Pause with the lock held.
+func (a *Account) pause(until, now time.Time) {
+	if latest := now.Add(maxPause); until.After(latest) {
+		until = latest
+	}
 	if !until.After(now) || !until.After(a.pausedUntil) {
 		return
 	}
@@ -272,6 +303,10 @@ func (a *Account) forget(t *tree) {
 func (a *Account) dispatch() {
 	for a.waiting > 0 && a.running < a.limit {
 		now := time.Now()
+		if a.shared != nil {
+			// Another process can have seen a 429, a wrapped session's proxy most often.
+			a.pause(a.shared.PausedUntil(), now)
+		}
 		at := a.pausedUntil
 		if a.spreading > 0 && a.nextGrant.After(at) {
 			at = a.nextGrant
@@ -280,11 +315,19 @@ func (a *Account) dispatch() {
 			a.wake(at.Sub(now))
 			return
 		}
-		a.grant(a.next(), now)
+		shared := -1
+		if a.shared != nil {
+			var ok bool
+			if shared, ok = a.shared.take(a.limit); !ok {
+				a.wake(sharedPoll)
+				return
+			}
+		}
+		a.grant(a.next(), now, shared)
 	}
 }
 
-func (a *Account) grant(w *waiter, now time.Time) {
+func (a *Account) grant(w *waiter, now time.Time, shared int) {
 	a.grants++
 	a.running++
 	w.tree.running++
@@ -294,7 +337,7 @@ func (a *Account) grant(w *waiter, now time.Time) {
 		a.spreading--
 		a.nextGrant = now.Add(a.spread)
 	}
-	w.slot = &Slot{account: a, tree: w.tree}
+	w.slot = &Slot{account: a, tree: w.tree, shared: shared}
 	close(w.ready)
 }
 
