@@ -86,6 +86,11 @@ type SessionMeta struct {
 	// session. Only the daemon sets it, at the start, and it never changes, so policy
 	// can go by it: nothing a model or a page says reaches it.
 	Role SessionRole `json:"role,omitempty"`
+	// Headless is a wrapped session a client started, with no terminal. Its launch
+	// process runs the agent in the agent's own headless mode and reads what a client
+	// sends from the log, so it takes messages, interrupts and cancels as a native
+	// session does. A wrapped session a person started in a terminal doesn't.
+	Headless bool `json:"headless,omitempty"`
 }
 
 // SessionRole says what a session was started for. Like every enum here it is open,

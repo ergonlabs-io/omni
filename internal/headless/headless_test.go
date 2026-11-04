@@ -1,0 +1,333 @@
+//go:build unix
+
+package headless
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/headless/fakeagent"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// The test binary is the fake agent when a script starts it as one. Nothing here runs
+// a real claude or codex.
+func TestMain(m *testing.M) {
+	if os.Getenv(fakeagent.Env) != "" {
+		os.Exit(fakeagent.Main())
+	}
+	os.Exit(m.Run())
+}
+
+// leased is a log with its lease, as a host's is: whatever appends needn't know the
+// epoch.
+type leased struct {
+	sessionlog.Log
+	lease sessionlog.Lease
+}
+
+func (l leased) Append(ctx context.Context, _ uint64, item event.Item) (event.Entry, error) {
+	return l.Log.Append(ctx, l.lease.Epoch(), item)
+}
+
+type harness struct {
+	t     *testing.T
+	log   leased
+	agent string // the fake agent's record of what it read
+	done  chan error
+	ready chan struct{}
+	stop  context.CancelFunc
+}
+
+func start(t *testing.T, kind Kind) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	store := sessionlog.NewStore(filepath.Join(dir, "sessions"))
+	log, lease, err := store.Create(context.Background(), event.SessionMeta{ID: "ses_test", Kind: event.SessionKind("wrapped:" + string(kind)), Headless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, log: leased{log, lease}, agent: filepath.Join(dir, "agent.log"), done: make(chan error, 1), ready: make(chan struct{})}
+	script := filepath.Join(dir, string(kind))
+	if err := os.WriteFile(script, []byte(fakeagent.Script(os.Args[0], string(kind))), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args, err := Args(kind, []string{"--add-dir=" + dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.stop = cancel
+	var once sync.Once
+	go func() {
+		h.done <- Run(ctx, kind, Spec{
+			Path: script, Args: args, Dir: dir, Log: h.log,
+			Env:   append(os.Environ(), fakeagent.LogEnv+"="+h.agent),
+			Label: map[Kind]string{Claude: "Claude Code", Codex: "Codex"}[kind],
+			Login: map[Kind]string{Claude: "claude auth login", Codex: "codex login"}[kind],
+			Ready: func() { once.Do(func() { close(h.ready) }) },
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-h.done:
+		case <-time.After(20 * time.Second):
+			t.Error("Run didn't return")
+		}
+		log.Close()
+		lease.Release()
+	})
+	select {
+	case <-h.ready:
+	case err := <-h.done:
+		t.Fatalf("Run returned before it was ready: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("not ready")
+	}
+	return h
+}
+
+func (h *harness) add(body event.Body) {
+	h.t.Helper()
+	id := event.ItemID("itm_c_" + randomHex())
+	if _, err := h.log.Append(context.Background(), 0, event.Item{ID: id, Body: body}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) say(text string) {
+	h.add(event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: text}}, Source: event.SourceHuman})
+}
+
+func (h *harness) entries() []event.Entry {
+	h.t.Helper()
+	es, err := h.log.Read(context.Background(), 0, 0)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return es
+}
+
+// waitFor waits for an entry that matches, and returns it.
+func (h *harness) waitFor(what string, match func(event.Entry) bool) event.Entry {
+	h.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, e := range h.entries() {
+			if match(e) {
+				return e
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.t.Fatalf("no %s on the log: %s", what, h.dump())
+	return event.Entry{}
+}
+
+func (h *harness) dump() string {
+	var b strings.Builder
+	for _, e := range h.entries() {
+		b.WriteString("\n  " + string(e.Item.Kind()) + " " + string(e.TurnID))
+		if n, ok := e.Item.Body.(event.Notice); ok {
+			b.WriteString(" " + n.Code + ": " + n.Text)
+		}
+		if m, ok := e.Item.Body.(event.AssistantMessage); ok {
+			b.WriteString(": " + m.Content[0].Text)
+		}
+	}
+	return b.String()
+}
+
+func notice(code string) func(event.Entry) bool {
+	return func(e event.Entry) bool {
+		n, ok := e.Item.Body.(event.Notice)
+		return ok && n.Code == code
+	}
+}
+
+func said(text string) func(event.Entry) bool {
+	return func(e event.Entry) bool {
+		m, ok := e.Item.Body.(event.AssistantMessage)
+		return ok && len(m.Content) > 0 && m.Content[0].Text == text
+	}
+}
+
+func (h *harness) agentRead() string {
+	data, _ := os.ReadFile(h.agent)
+	return string(data)
+}
+
+func each(t *testing.T, fn func(t *testing.T, kind Kind)) {
+	for _, kind := range []Kind{Claude, Codex} {
+		t.Run(string(kind), func(t *testing.T) { fn(t, kind) })
+	}
+}
+
+func TestAMessageIsATurn(t *testing.T) {
+	each(t, func(t *testing.T, kind Kind) {
+		h := start(t, kind)
+		h.say("hello")
+		end := h.waitFor("turn_completed", notice(loop.NoticeTurnCompleted))
+		reply := h.waitFor("the reply", said("hi: hello"))
+		begun := h.waitFor("turn_started", notice(loop.NoticeTurnStarted))
+		if end.TurnID == "" || reply.TurnID != end.TurnID || begun.TurnID != end.TurnID {
+			t.Fatalf("turns: started %q, reply %q, ended %q", begun.TurnID, reply.TurnID, end.TurnID)
+		}
+		// A second message is a second turn.
+		h.say("again")
+		h.waitFor("the second reply", said("hi: again"))
+		ends := 0
+		for _, e := range h.entries() {
+			if notice(loop.NoticeTurnCompleted)(e) {
+				ends++
+			}
+		}
+		if ends != 2 {
+			t.Fatalf("%d turns ended: %s", ends, h.dump())
+		}
+	})
+}
+
+// The agent's own permission prompts go to the log, and what a client decides goes
+// back to the agent.
+func TestTheAgentsApprovalsReachTheLog(t *testing.T) {
+	each(t, func(t *testing.T, kind Kind) {
+		for _, allow := range []bool{true, false} {
+			h := start(t, kind)
+			h.say("ask")
+			e := h.waitFor("an approval request", func(e event.Entry) bool { return e.Item.Kind() == event.KindApprovalRequest })
+			req := e.Item.Body.(event.ApprovalRequest)
+			if e.TurnID == "" || req.Subject.Command != "ls" || !slices.Equal(req.Options, []event.ApprovalOption{event.AllowOnce, event.RejectOnce}) {
+				t.Fatalf("request = %+v in turn %q", req, e.TurnID)
+			}
+			decision, want := event.RejectOnce, map[Kind]string{Claude: "told deny", Codex: "told decline"}[kind]
+			if allow {
+				decision, want = event.AllowOnce, map[Kind]string{Claude: "told allow", Codex: "told accept"}[kind]
+			}
+			h.add(event.ApprovalDecision{ApprovalID: req.ApprovalID, Decision: decision, By: "test"})
+			h.waitFor(want, said(want))
+			h.waitFor("turn_completed", notice(loop.NoticeTurnCompleted))
+		}
+	})
+}
+
+func TestAnInterruptEndsTheTurn(t *testing.T) {
+	each(t, func(t *testing.T, kind Kind) {
+		h := start(t, kind)
+		h.say("wait")
+		h.waitFor("the agent working", said("waiting"))
+		h.add(event.Notice{Level: "info", Code: loop.NoticeInterrupt, Text: "interrupt requested"})
+		h.waitFor("turn_interrupted", notice(loop.NoticeTurnInterrupted))
+		// It can still take a message.
+		h.say("hello")
+		h.waitFor("the reply", said("hi: hello"))
+	})
+}
+
+// A login that has gone is the agent's to say, and the log says what to run.
+func TestAnExpiredLoginGivesTheCommand(t *testing.T) {
+	each(t, func(t *testing.T, kind Kind) {
+		h := start(t, kind)
+		h.say("expired")
+		h.waitFor("turn_failed", notice(loop.NoticeTurnFailed))
+		e := h.waitFor("agent_signed_out", notice(NoticeSignedOut))
+		login := map[Kind]string{Claude: "claude auth login", Codex: "codex login"}[kind]
+		if text := e.Item.Body.(event.Notice).Text; !strings.Contains(text, "Run "+login+" in a terminal") {
+			t.Fatalf("notice says %q", text)
+		}
+	})
+}
+
+func TestACancelStopsTheAgent(t *testing.T) {
+	each(t, func(t *testing.T, kind Kind) {
+		h := start(t, kind)
+		h.say("wait")
+		h.waitFor("the agent working", said("waiting"))
+		h.add(event.Notice{Level: "info", Code: loop.NoticeCancelled, Text: "session cancelled"})
+		select {
+		case err := <-h.done:
+			h.done <- err // for the cleanup
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("Run didn't return")
+		}
+		h.waitFor("turn_interrupted", notice(loop.NoticeTurnInterrupted))
+		for _, e := range h.entries() {
+			if notice(NoticeAgentExited)(e) {
+				t.Fatalf("a cancel reads as the agent exiting: %s", h.dump())
+			}
+		}
+	})
+}
+
+func TestToolCallsAreOnTheLog(t *testing.T) {
+	h := start(t, Claude)
+	h.say("tool")
+	h.waitFor("read it", said("read it"))
+	e := h.waitFor("a finished tool call", func(e event.Entry) bool {
+		c, ok := e.Item.Body.(event.ToolCall)
+		return ok && c.Status == event.ToolCompleted
+	})
+	call := e.Item.Body.(event.ToolCall)
+	if call.Tool != "Read" || call.ToolKind != event.ToolKindRead || call.Title != "Read: /tmp/x" || string(call.RawOutput) != `"contents"` {
+		t.Fatalf("call = %+v", call)
+	}
+}
+
+// Claude Code runs as it is: omni's flags make it headless and send its permission
+// prompts to the client, and nothing about its login is touched.
+func TestTheAgentsArguments(t *testing.T) {
+	h := start(t, Claude)
+	h.say("hello")
+	h.waitFor("the reply", said("hi: hello"))
+	args := strings.SplitN(h.agentRead(), "\n", 2)[0]
+	for _, want := range []string{"--print", "--input-format=stream-json", "--output-format=stream-json", "--permission-prompt-tool=stdio", "--add-dir="} {
+		if !strings.Contains(args, want) {
+			t.Errorf("%s isn't in %q", want, args)
+		}
+	}
+
+	c := start(t, Codex)
+	c.say("hello")
+	c.waitFor("the reply", said("hi: hello"))
+	args = strings.SplitN(c.agentRead(), "\n", 2)[0]
+	if !strings.HasSuffix(args, " app-server") || !strings.Contains(args, "-c sandbox_workspace_write.writable_roots=[") || strings.Contains(args, "--add-dir") {
+		t.Errorf("codex args %q", args)
+	}
+}
+
+// An agent that exits on its own says so on the log.
+func TestAnAgentThatExitsSaysSo(t *testing.T) {
+	dir := t.TempDir()
+	store := sessionlog.NewStore(filepath.Join(dir, "sessions"))
+	log, lease, err := store.Create(context.Background(), event.SessionMeta{ID: "ses_exit", Kind: "wrapped:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	script := filepath.Join(dir, "claude")
+	os.WriteFile(script, []byte("#!/bin/sh\necho 'something broke' >&2\nexit 3\n"), 0o700)
+	err = Run(context.Background(), Claude, Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Claude Code", Login: "claude auth login"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, _ := log.Read(context.Background(), 0, 0)
+	for _, e := range es {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeAgentExited && strings.Contains(n.Text, "something broke") {
+			return
+		}
+	}
+	t.Fatalf("no agent_exited notice in %d entries", len(es))
+}
