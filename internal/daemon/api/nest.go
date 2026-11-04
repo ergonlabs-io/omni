@@ -24,6 +24,7 @@ const (
 
 	noticeCancelForced = "cancel_forced"  // a cancelled session used up its grace
 	noticeDetached     = "child_detached" // the session ended, and left a child running
+	noticeChildParked  = "child_waiting_for_approval"
 	noticeRuleIgnored  = "repo_rule_ignored"
 	noticeGrantLeft    = "grant_left_behind" // stands where a fork's source had a grant
 	resultItem         = event.ItemID("result")
@@ -115,10 +116,14 @@ const (
 // A session stopped on a question isn't running as far as an event goes, or a tree full
 // of them could never be answered: it is that turn they are all waiting for. A child
 // is among those running already, so its own events add nothing, where the top is one more.
+// One stopped on a person's approval is asking too, and its tree's limits end that
+// request: see loop's treeGate.
 //
-// A tree's tasks are the sessions running below its top and the commands in the background
+// A tree's tasks are the sessions working below its top and the commands in the background
 // of any session in it, the top's too, and a watch's check is one of those. A command
-// spends nothing, so room is all it needs.
+// spends nothing, so room is all it needs. A child that is asking holds no task: it does
+// nothing until it is answered, and a tree whose children all wait on a person mustn't
+// be kept from going on without them.
 // It takes no part in whether an event can start a turn: a turn is a session's, and a tree
 // full of commands has to be able to hear from them, or none could ever be dealt with.
 func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admission) error {
@@ -158,7 +163,7 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 		return err
 	}
 	if asked == admitCommand {
-		if use.running+use.commands >= limits.MaxTasks {
+		if use.tasks() >= limits.MaxTasks {
 			return &loop.LimitError{Limit: "tasks", Text: use.full() + ": wait for one to finish, stop one, or run this in the foreground"}
 		}
 		return nil
@@ -205,7 +210,7 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	if !use.oldest.IsZero() && time.Since(use.oldest) >= limits.MaxWall {
 		return &loop.LimitError{Limit: "time", Text: fmt.Sprintf("nested sessions in this tree have been running for over %s: finish with what you have", limits.MaxWall)}
 	}
-	if asked == admitSpawn && use.running+use.commands >= limits.MaxTasks {
+	if asked == admitSpawn && use.tasks() >= limits.MaxTasks {
 		return &loop.LimitError{Limit: "tasks", Text: use.full() + ": wait for one to finish, or do this work yourself"}
 	}
 	working := use.running - use.asking
@@ -231,9 +236,13 @@ type treeUse struct {
 	commands int
 }
 
+// tasks is how much of a tree's room for tasks is taken: its children that are working,
+// and its commands.
+func (u treeUse) tasks() int { return u.running - u.asking + u.commands }
+
 // full says what a tree with no room left for another task has running.
 func (u treeUse) full() string {
-	return fmt.Sprintf("this session tree has %d child sessions and %d background commands running, the most it can", u.running, u.commands)
+	return fmt.Sprintf("this session tree has %d child sessions and %d background commands running, the most it can", u.running-u.asking, u.commands)
 }
 
 // treeUse adds up a tree from its logs, which is why a restart costs a tree none of
@@ -273,7 +282,9 @@ func (s *Server) treeUse(ctx context.Context, root event.SessionID) (treeUse, er
 			s.mu.Lock()
 			running := s.running[id]
 			c := s.children[id]
-			asking := c != nil && c.asking
+			// Stopped on its parent's answer, or on a person's: the log has what a
+			// person hasn't answered, wherever it was asked from.
+			asking := c != nil && c.asking || len(f.pending) > 0
 			s.mu.Unlock()
 			if !running {
 				break
@@ -305,6 +316,31 @@ func (n *nest) Admit(ctx context.Context) error {
 		return err
 	}
 	return n.s.admit(ctx, meta, admitCall)
+}
+
+// Parked implements loop.Nest. The parent hears it once per request, in omni's words: a
+// request's title can hold what a tainted child wrote, and this tells a person, not a
+// model, so it says only where to answer. What it can't say is in the daemon's log.
+func (n *nest) Parked(ctx context.Context, approval event.ApprovalID) error {
+	s := n.s
+	meta, err := s.cfg.Sessions.Get(ctx, n.id)
+	if err != nil || meta.Parent == nil {
+		return err
+	}
+	l, err := s.hub.use(ctx, meta.Parent.Session)
+	if err != nil {
+		s.logf("session %s: tell its parent it waits for a person: %v", n.id, err)
+		return nil
+	}
+	defer s.hub.done(l)
+	text := fmt.Sprintf("child session %s is waiting for a person to answer approval %s, and does nothing until someone does: "+
+		"omni approve --session %s, from a terminal of your own. If nobody answers before its tree runs out of time, the request ends and the call doesn't happen",
+		n.id, approval, n.id)
+	item := event.Item{ID: itemIDFor("parked\x00" + string(n.id) + "\x00" + string(approval)), Body: event.Notice{Level: "warn", Code: noticeChildParked, Text: text}}
+	if _, err := l.w.once(ctx, item, guardNone); err != nil {
+		s.logf("session %s: tell its parent it waits for a person: %v", n.id, err)
+	}
+	return nil
 }
 
 // AdmitEvent implements loop.Nest.

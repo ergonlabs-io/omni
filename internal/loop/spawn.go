@@ -63,6 +63,9 @@ type Nest interface {
 	// in the tree is admitted until done is called, which the caller does once the
 	// command is counted.
 	AdmitCommand(ctx context.Context) (done func(), err error)
+	// Parked says the session, a child, is stopped on a person's answer to approval,
+	// so that its parent hears why it has gone quiet.
+	Parked(ctx context.Context, approval event.ApprovalID) error
 }
 
 // LimitBudget is the Limit of a LimitError from a budget a person set, rather than a

@@ -41,6 +41,9 @@ const (
 	scheduleNote = "Schedules only fire while the daemon is running on an awake machine, and a daemon restart holds every one until a person resumes it."
 	// taintedCheck is why a watch stops, and why a session can't start one.
 	taintedCheck = "its session has taken in outside content, where a command waits for a person each time, and a check has nobody there: start a clean session to go on watching"
+	// taintedFiring is why a schedule that fires in a session stops, and why a session
+	// can't be given one.
+	taintedFiring = "its session has taken in outside content, where a command waits for a person each time, and a firing has nobody there: start a clean session, or have the schedule start a new session each time"
 )
 
 type (
@@ -634,6 +637,16 @@ func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.T
 			e.pause(ctx, sch, "its session is gone")
 			return
 		}
+		// Taint never clears, so this is for good: see mayRun.
+		tainted, err := e.tainted(ctx, target)
+		if err != nil {
+			e.change(sch.ID, func(c *schedule.Schedule) { c.LastError = err.Error() })
+			return
+		}
+		if tainted {
+			e.pause(ctx, sch, taintedFiring)
+			return
+		}
 		use, err := s.treeUse(ctx, target)
 		if err != nil {
 			e.change(sch.ID, func(c *schedule.Schedule) { c.LastError = err.Error() })
@@ -753,23 +766,28 @@ func (e *scheduler) dropCheck(id string) {
 	}
 }
 
-// mayWatch says whether a schedule's check could run where it would. A check runs with
-// no session running and nobody there, so it has to have a session's sandbox to run in,
-// and it can't be how a tainted session gets a standing yes for a command, when each
-// of its commands needs a person.
-func (e *scheduler) mayWatch(ctx context.Context, sch schedule.Schedule) error {
-	if sch.Check == "" {
-		return nil
-	}
-	if sch.SessionID == "" {
+// mayRun says whether a schedule could run where it would. A check runs with no session
+// running and nobody there, so it has to have a session's sandbox to run in, and it
+// can't be how a tainted session gets a standing yes for a command, when each of its
+// commands needs a person. A firing in a tainted session would stop at its first
+// command, with nobody there to answer, and hold that session until someone did, so
+// that is refused too. One that starts a new session each time has none of the taint.
+func (e *scheduler) mayRun(ctx context.Context, sch schedule.Schedule) error {
+	if sch.Check != "" && sch.SessionID == "" {
 		return invalidParams("a check runs in a session's sandbox, so a schedule with one needs sessionId")
+	}
+	if sch.SessionID == "" || (sch.Check == "" && sch.NewSession) {
+		return nil
 	}
 	tainted, err := e.tainted(ctx, sch.SessionID)
 	if err != nil {
 		return err
 	}
-	if tainted {
+	switch {
+	case tainted && sch.Check != "":
 		return fail(rpcServerError, CodeNotPermitted, "this schedule's check won't run: %s", taintedCheck)
+	case tainted:
+		return fail(rpcServerError, CodeNotPermitted, "this schedule won't fire: %s", taintedFiring)
 	}
 	return nil
 }
@@ -1207,7 +1225,7 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 		return ScheduleResult{}, err
 	}
 	sch.ID, sch.Request, sch.ProjectID, sch.SessionID, sch.NewSession = id, request, projectID, p.SessionID, newSession
-	if err := e.mayWatch(c.ctx, sch); err != nil {
+	if err := e.mayRun(c.ctx, sch); err != nil {
 		return ScheduleResult{}, err
 	}
 	sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
@@ -1305,7 +1323,7 @@ func (e *scheduler) resume(ctx context.Context, id, by string) error {
 	}
 	// Taint never clears, so resuming can't be a person's yes to what a tainted session's
 	// command needs one for each time, and it's one the sandbox can't tell from a process.
-	if err := e.mayWatch(ctx, sch); err != nil {
+	if err := e.mayRun(ctx, sch); err != nil {
 		return err
 	}
 	// A firing that couldn't be closed at the start, as nothing says how it ended.

@@ -580,3 +580,30 @@ func TestAWatchRefusedAtTheDoorWakesAgain(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A firing in a tainted session would stop at its first command with nobody there, and
+// hold the session until someone answered. So it pauses instead, for good, and a
+// session that is tainted can't be given one. One that starts a new session can.
+func TestATaintedSessionsScheduleStops(t *testing.T) {
+	h := schedulingHarness(t)
+	s := h.session(h.c, "s")
+	sch := h.create(schedule.Spec{Prompt: "check the build", Cron: everyTen, TimeZone: "UTC", OnMissed: schedule.MissedRun}, s.ID, false)
+	fresh := h.create(schedule.Spec{Prompt: "a fresh look", Cron: everyTen, TimeZone: "UTC", OnMissed: schedule.MissedRun}, s.ID, true)
+	h.tick(tenMinutes(1))
+	h.wantTurns(2)
+	h.seed(s.ID, event.Taint{Reason: "test", Source: "test"})
+	h.tick(tenMinutes(2))
+	h.wantTurns(3)
+	got := h.get(sch.ID)
+	if got.State != schedule.Paused || !strings.Contains(got.Reason, "outside content") {
+		t.Fatalf("%+v", got)
+	}
+	if got := h.get(fresh.ID); got.State != schedule.Active {
+		t.Fatalf("the one with sessions of its own stopped: %+v", got)
+	}
+	if h.notice(s.ID, noticeSchedulePaused) == nil {
+		t.Fatal("nothing was said")
+	}
+	refused(t, h.c, "schedule.update", UpdateScheduleParams{ScheduleID: sch.ID, Action: scheduleResume}, CodeNotPermitted)
+	refused(t, h.c, "schedule.create", CreateScheduleParams{ClientMsgID: "b", SessionID: s.ID, Spec: schedule.Spec{Prompt: "p", Cron: everyTen}}, CodeNotPermitted)
+}

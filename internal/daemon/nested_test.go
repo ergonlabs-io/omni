@@ -107,7 +107,7 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 				Capacity:  capacity.New(capacity.Options{}),
 				Confine:   confine,
 				Policy:    rules,
-				Limits:    loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond},
+				Limits:    loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond, AskCheck: 20 * time.Millisecond},
 				MCPLimits: func() (map[string]config.MCPLimit, error) { return tr.mcpLimits, nil },
 			},
 			TreeLimits: func() api.TreeLimits { return limits },

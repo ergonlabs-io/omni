@@ -222,7 +222,7 @@ func (s *Session) runBatch(ctx context.Context, batch []*pending) {
 // model like any other result: it can often work around it, and a session that
 // stopped here would lose more than the one call.
 func (s *Session) run(ctx context.Context, p *pending) {
-	env := tools.Env{Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.cfg.Gate, Policy: s.check, Secrets: s.cfg.Secrets}
+	env := tools.Env{Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets}
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}

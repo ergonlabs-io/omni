@@ -313,7 +313,8 @@
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
-                "turn_failed"
+                "turn_failed",
+                "tree_limit"
               ],
               "type": "string"
             },
@@ -426,7 +427,8 @@
                 "session_stopped",
                 "turn_completed",
                 "turn_interrupted",
-                "turn_failed"
+                "turn_failed",
+                "tree_limit"
               ],
               "type": "string"
             },

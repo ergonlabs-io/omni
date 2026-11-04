@@ -188,9 +188,17 @@ type admitNest struct {
 	err       error
 	await     []event.Result
 	abandoned []event.ToolCallID
+	parked    []event.ApprovalID
 }
 
 func (n *admitNest) AdmitCommand(context.Context) (func(), error) { return func() {}, nil }
+
+func (n *admitNest) Parked(_ context.Context, approval event.ApprovalID) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.parked = append(n.parked, approval)
+	return nil
+}
 
 func (n *admitNest) Admit(context.Context) error {
 	n.mu.Lock()

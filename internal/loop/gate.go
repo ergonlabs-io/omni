@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -91,4 +92,73 @@ func EndsTurn(code string) bool {
 func (s *Session) endRequest(turn event.TurnID, r event.ApprovalRequest, why event.ApprovalReason) error {
 	_, err := s.add(turn, event.ItemID("expired:"+r.ApprovalID), event.Expired(r.ApprovalID, why))
 	return err
+}
+
+// gate is the way to a person for a call in a turn. A top session's request waits for
+// its person for as long as it takes. A child's has its tree's limits on it, as a
+// child's question to its parent does: see treeGate.
+func (s *Session) gate(turn event.TurnID) tools.Gate {
+	if s.cfg.Gate == nil || s.cfg.Nest == nil || s.cfg.Meta.Parent == nil {
+		return s.cfg.Gate
+	}
+	return treeGate{s: s, turn: turn, inner: s.cfg.Gate}
+}
+
+// treeGate is a child's gate. While a request waits, the child counts as asking
+// rather than running, its parent hears why once, and the tree's limits are asked
+// every AskCheck. The first that refuses ends the request: an automatic no goes on the
+// log, and the call fails with the limit's words. Whatever decision is first on the log
+// is the one that counts, as the fold has it, so a person's yes that got there first
+// still runs the call, and one that comes after changes nothing.
+type treeGate struct {
+	s     *Session
+	turn  event.TurnID
+	inner tools.Gate
+}
+
+func (g treeGate) Wait(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error) {
+	s := g.s
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	type answer struct {
+		d   event.ApprovalDecision
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		d, err := g.inner.Wait(ctx, req)
+		answered <- answer{d, err}
+	}()
+	if err := s.cfg.Nest.Parked(ctx, req.ApprovalID); err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	check := time.NewTicker(s.lim.AskCheck)
+	defer check.Stop()
+	var ended *LimitError
+	for {
+		select {
+		case a := <-answered:
+			if a.err != nil {
+				return a.d, a.err
+			}
+			if ended != nil && a.d.IsAutomatic && a.d.ReasonCode == event.ReasonTreeLimit {
+				return event.ApprovalDecision{}, fmt.Errorf("nobody answered in time, so it did not happen: %w", ended)
+			}
+			return a.d, nil
+		case <-check.C:
+			if ended != nil {
+				continue
+			}
+			err := s.cfg.Nest.Admit(ctx)
+			if err == nil {
+				continue
+			}
+			if !errors.As(err, &ended) {
+				return event.ApprovalDecision{}, err
+			}
+			if err := s.endRequest(g.turn, req, event.ReasonTreeLimit); err != nil {
+				return event.ApprovalDecision{}, err
+			}
+		}
+	}
 }

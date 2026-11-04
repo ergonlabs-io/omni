@@ -114,6 +114,7 @@ func (*spawnNest) TurnStopped(context.Context) error               { return nil 
 func (*spawnNest) Admit(context.Context) error                     { return nil }
 func (*spawnNest) AdmitEvent(context.Context) error                { return nil }
 func (*spawnNest) AdmitCommand(context.Context) (func(), error)    { return func() {}, nil }
+func (*spawnNest) Parked(context.Context, event.ApprovalID) error  { return nil }
 
 func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
 	for _, tc := range []struct {

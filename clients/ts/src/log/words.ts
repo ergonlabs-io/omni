@@ -59,6 +59,7 @@ const ENDED: Record<string, string> = {
   turn_failed: 'the turn failed',
   turn_completed: 'the turn ended',
   session_stopped: 'the session stopped',
+  tree_limit: 'nobody answered in time',
 }
 export const endedLabel = (code: string | null | undefined): string => ENDED[code ?? ''] ?? 'the turn ended'
 

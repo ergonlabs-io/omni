@@ -89,7 +89,7 @@ func (t *scheduleTools) plan(ctx context.Context, args json.RawMessage) (schedul
 		return schedule.Schedule{}, p, err
 	}
 	sch.ProjectID, sch.SessionID, sch.NewSession = meta.ProjectID, t.id, p.NewSession
-	if err := t.e.mayWatch(ctx, sch); err != nil {
+	if err := t.e.mayRun(ctx, sch); err != nil {
 		return schedule.Schedule{}, p, err
 	}
 	return sch, p, t.e.room(meta.ProjectID)

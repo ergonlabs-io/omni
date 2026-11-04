@@ -1006,8 +1006,10 @@ func TestWhatNeedsAPerson(t *testing.T) {
 	if err := taintFrom(context.Background(), l, event.TaintPeer, "test", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if !needs(short) {
-		t.Error("a tainted session set one by itself")
+	// A tainted session's firing would stop at its first command with nobody there, so
+	// it can't have one in itself at all.
+	if _, err := tools.vet(context.Background(), "schedule_create", json.RawMessage(short)); err == nil || !strings.Contains(err.Error(), "outside content") {
+		t.Errorf("a tainted session set one: %v", err)
 	}
 }
 
