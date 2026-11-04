@@ -1,0 +1,26 @@
+{
+  "name": "omni-document-engine",
+  "private": true,
+  "dependencies": {
+    "@betteroffice/agents": "0.3.0",
+    "@betteroffice/docx": "0.5.1",
+    "@betteroffice/fonts": "0.4.2",
+    "@betteroffice/pptx": "0.5.1",
+    "@betteroffice/xlsx": "0.5.1",
+    "@ironcalc/wasm": "0.9.1",
+    "@usejunior/docx-core": "0.25.0"
+  },
+  "overrides": {
+    "@hono/node-server": "2.1.5",
+    "encodeurl": "2.0.0",
+    "express-rate-limit": "8.7.1",
+    "hono": "4.13.14",
+    "ip-address": "10.7.5",
+    "jose": "6.2.13",
+    "qs": "6.17.0",
+    "express": "5.2.1",
+    "body-parser": "2.2.2",
+    "type-is": "2.0.1",
+    "negotiator": "1.0.0"
+  }
+}

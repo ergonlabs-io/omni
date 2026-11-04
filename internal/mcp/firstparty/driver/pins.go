@@ -23,8 +23,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
 	"runtime"
-	"time"
 )
 
 //go:embed pins.json
@@ -39,27 +39,9 @@ var (
 	Package []byte
 )
 
-// Pins is everything a bundle is made of, as pins.json has it.
+// Pins includes the shared Node/npm pins and the browser's separate Chrome policy.
 type Pins struct {
-	Comment string `json:"comment"`
-	// CooldownDays is how old a release must be before it is pinned, unless it is a
-	// security fix.
-	CooldownDays int `json:"cooldown_days"`
-	Node         struct {
-		Release
-		// Index is Node's list of releases, which says when each was published.
-		Index    string             `json:"index"`
-		Archives map[string]Archive `json:"archives"`
-	} `json:"node"`
-	NPM struct {
-		Registry string `json:"registry"`
-		// KeyID and Key are the registry's signing key, which every package's
-		// signature is checked against. The key is pinned rather than fetched, so a
-		// registry that has been tampered with can't hand over a key of its own.
-		KeyID    string             `json:"keyid"`
-		Key      string             `json:"key"`
-		Packages map[string]Release `json:"packages"`
-	} `json:"npm"`
+	nodebundle.Pins
 	// ChromeForTesting is the fallback browser, for when no Chrome or Edge is found.
 	// Its version is the one playwright-core's browsers.json names.
 	ChromeForTesting struct {
@@ -73,39 +55,11 @@ type Pins struct {
 		MinMajor int `json:"min_major"`
 		MaxMajor int `json:"max_major"`
 	} `json:"system_chrome"`
-	// Bundle is what was built for each platform.
-	Bundle map[string]Built `json:"bundle"`
 }
 
-// Release is one pinned version of something omni didn't write.
-type Release struct {
-	Version   string    `json:"version"`
-	Published time.Time `json:"published"`
-	// SecurityFix names the advisory a release fixes, which lets it be pinned before
-	// the cooldown is over. Empty for an ordinary release.
-	SecurityFix string `json:"security_fix"`
-}
-
-// Archive is a file to download, and what it must hash to.
-type Archive struct {
-	URL    string `json:"url"`
-	SHA256 string `json:"sha256"`
-	// Size is in bytes. Zero means it isn't pinned.
-	Size int64 `json:"size,omitempty"`
-}
-
-// Built is one platform's bundle.
-type Built struct {
-	// Manifest is the hash of the bundle's manifest. It is what a bundle is checked
-	// against, so it is the pin.
-	Manifest string `json:"manifest_sha256"`
-	// Archive is the hash and size of the compressed bundle as it was built. An
-	// archive is checked by what it unpacks to, not by these.
-	Archive string `json:"archive_sha256"`
-	Size    int64  `json:"archive_size"`
-	// Unpacked is the bundle's size on disk.
-	Unpacked int64 `json:"unpacked_size"`
-}
+type Release = nodebundle.Release
+type Archive = nodebundle.Archive
+type Built = nodebundle.Built
 
 var pins = func() Pins {
 	var p Pins

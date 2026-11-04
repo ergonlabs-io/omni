@@ -11,7 +11,7 @@ Everything is in [pins.json](pins.json), compiled into omni:
 | Pin | What it holds | Where it was checked |
 |---|---|---|
 | `node` | Version, publish date, a `.tar.gz` URL and SHA-256 per platform | Hashes from Node's `SHASUMS256.txt`. The build checks the date against Node's release index |
-| `npm` | The registry, its signing key, and each package's version and publish time | Key from `registry.npmjs.org/-/npm/v1/keys`. Pinned, not fetched |
+| `npm` | The registry, its signing key set with expiries, and each package's version and publish time | Keys from `registry.npmjs.org/-/npm/v1/keys`. Pinned, never fetched at build time |
 | [package-lock.json](package-lock.json) | The exact tarball and sha512 of each package | Written by `npm install --package-lock-only --ignore-scripts` |
 | `chrome_for_testing` | The fallback browser: version, Playwright revision, URL, SHA-256 and size per platform | Version from the bundled `playwright-core/browsers.json`. Bytes from Google's `chrome-for-testing-public` bucket. Its MD5 headers and the Playwright CDN's agreed |
 | `system_chrome` | The Chrome or Edge major versions the pinned Playwright may drive | See below |
@@ -38,7 +38,8 @@ can run. It:
    package must come from the pinned registry with a sha512, and none may be marked
    as having an install script, a link or a nested copy.
 2. Checks each package's registry signature over `name@version:integrity` with the
-   pinned key, and its publish time against `pins.json`.
+   pinned key set, and its publish time against `pins.json`. A key must have no expiry
+   or expire strictly after that pinned publish time. Unknown keys never count.
 3. Applies the cooldown. A release younger than `cooldown_days` (7) is refused,
    unless its `security_fix` names the advisory it fixes. This holds for Node too.
 4. Downloads each tarball and Node archive, and uses it only if its hash matches.
@@ -46,6 +47,10 @@ can run. It:
    bytes depend only on its contents.
 6. Fails if a manifest hash differs from `pins.json`. A build from the same pins
    gives the same hashes, so this catches drift.
+
+The builder, signature verifier and launch-time manifest verifier are shared with
+the separate [document-engine bundle](../documentengine/README.md). Its npm pins and
+archives are independent; it uses exactly this Node pin.
 
 Output goes to `dist/browser-driver/`: one `browser-driver-<platform>.tar.gz` per
 platform, plus the unpacked folders and a download cache.
@@ -66,9 +71,9 @@ Each launch then calls `Bundle.Stage`, which copies the bundle into the launch's
 own folder, checks every byte as it copies, and refuses anything changed, missing
 or added. The launch runs the copy. A refusal reads like this:
 
-> the browser driver isn't the one this build of omni pins, so it won't run: it
-> holds node_modules/x.js, which the pinned driver doesn't. Remove
-> ~/.omni/servers/browser-driver/6783a5f588813712 and install the driver again
+> the browser driver: the bundle isn't the one this build of omni pins, so it
+> won't run: it holds node_modules/x.js, which the pinned driver doesn't. Remove
+> ~/.omni/servers/browser-driver/6783a5f588813712 and install the bundle again
 
 ## Changing a pin
 
@@ -91,8 +96,10 @@ or added. The launch runs the copy. A refusal reads like this:
    `package.json` together. Publish the new archives wherever first use fetches them.
 
 The registry key changes rarely. When npm rotates it, the build fails on the
-signature. Take the new key from the keys endpoint, check the rotation on npm's own
-announcement, and pin it with its key ID.
+signature. Take the new key set from the keys endpoint, check the rotation on npm's own
+announcement, and pin every entry with its key ID, key type, scheme and expiry.
+Retired keys verify only packages published before their expiry, as npm audit does.
+The build never fetches that endpoint.
 
 ## Shipping a security fix
 

@@ -23,7 +23,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
 )
 
 const (
@@ -60,6 +62,9 @@ type Options struct {
 	// Driver is the browser driver bundle a server with a Script runs on. The daemon
 	// passes driver.ForThisBuild's. The zero value is none.
 	Driver driver.Bundle
+	// DocumentEngine is staged and verified only for a definition selecting it.
+	// There are no document engine definitions in the catalog yet.
+	DocumentEngine documentengine.Bundle
 	// Prepare is what a launch adds after a definition's own arguments: what only the
 	// daemon chooses, at the moment of launching, such as which browser to drive and
 	// its profile. Scope is who the launch is for, as the daemon set it with
@@ -309,6 +314,16 @@ func (l *Launcher) program(def Definition, dir string) (string, []string, error)
 	if def.Script == "" {
 		program := filepath.Join(dir, "server")
 		return program, args, copyVerified(filepath.Join(l.opts.Root, def.Program), program, def.SHA256)
+	}
+	if def.Bundle == nodebundle.DocumentEngine {
+		if l.opts.DocumentEngine.Manifest == "" {
+			return "", nil, errors.New("this build of omni has no document engine for this platform")
+		}
+		d, err := l.opts.DocumentEngine.Stage(filepath.Join(dir, "engine"))
+		if err != nil {
+			return "", nil, err
+		}
+		return d.Node, append([]string{filepath.Join(d.Dir, filepath.FromSlash(def.Script))}, args...), nil
 	}
 	if l.opts.Driver.Manifest == "" {
 		return "", nil, errors.New("this build of omni has no browser driver for this platform")

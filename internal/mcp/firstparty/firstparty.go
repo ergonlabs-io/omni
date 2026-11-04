@@ -45,6 +45,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
 )
 
 const (
@@ -77,11 +78,14 @@ type Definition struct {
 	// Level is the most the server can do, as package enablement has it. A server isn't
 	// enabled while that level is refused, and one that doesn't say never is.
 	Level enablement.Level
-	// Script, if set, makes this a server that runs on the browser driver: Node from
+	// Script, if set, makes this a server that runs on a pinned Node bundle: Node from
 	// the pinned bundle runs this file, a path in the bundle, with Args after it.
 	// Program and SHA256 are unused then, because the bundle's manifest pins every
 	// file in it, this one included.
 	Script string
+	// Bundle selects a script runtime. Empty means browser-driver for existing definitions.
+	// No document server is registered yet.
+	Bundle nodebundle.Kind
 	// Tier, if set, makes each of the server's tools a step in a browser of that tier.
 	// The mcp tool asks the server to plan a step, judges it as an event.Action, and
 	// only then sends it, carrying the plan. See package mcp's browser.go.
@@ -93,9 +97,9 @@ var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // valid reports whether a definition says everything a launch relies on.
 func (d Definition) valid() bool {
 	if d.Script != "" {
-		return Reserved(d.Name) && fs.ValidPath(d.Script)
+		return Reserved(d.Name) && fs.ValidPath(d.Script) && (d.Bundle == "" || d.Bundle == nodebundle.BrowserDriver || d.Bundle == nodebundle.DocumentEngine)
 	}
-	return Reserved(d.Name) && d.Program != "" && validHash.MatchString(d.SHA256)
+	return d.Bundle == "" && Reserved(d.Name) && d.Program != "" && validHash.MatchString(d.SHA256)
 }
 
 // catalog is every server omni ships. An entry here is what makes one exist, and

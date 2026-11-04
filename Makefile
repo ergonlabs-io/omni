@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver
+.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -48,7 +48,8 @@ fmt:
 	gofmt -w .
 
 fmt-check:
-	@out=$$(git ls-files -z '*.go' | xargs -0 gofmt -l); \
+	@out=$$(git ls-files -z --cached --others --exclude-standard '*.go' | \
+		xargs -0 sh -c 'for f; do [ ! -f "$$f" ] || gofmt -l "$$f"; done' sh); \
 	if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi
 
 # Full pre-commit gate.
@@ -210,6 +211,10 @@ dist:
 # how a pin changes. See internal/mcp/firstparty/driver/README.md.
 browser-driver:
 	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -out dist/browser-driver $(if $(filter write,$(PINS)),-write)
+
+# The document engines use the same builder and Node pin, with independent npm pins.
+document-engine:
+	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -bundle document-engine -out dist/document-engine $(if $(filter write,$(PINS)),-write)
 
 # --------------------------------------------------------------- docs site --
 # The Astro + Starlight site at docs/site/. `npm install` is not run by these

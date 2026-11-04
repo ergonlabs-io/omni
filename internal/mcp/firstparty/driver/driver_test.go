@@ -79,9 +79,9 @@ func TestLockfileMatchesPins(t *testing.T) {
 func TestCheckLockfileRefuses(t *testing.T) {
 	const pkg = `{"dependencies": {"playwright-core": "1.64.1"}}`
 	entry := func(extra string) string {
-		return `{"lockfileVersion": 3, "packages": {"": {}, "node_modules/playwright-core": {"version": "1.64.1",
+		return `{"lockfileVersion": 3, "packages": {"": {"dependencies":{"playwright-core":"1.64.1"}}, "node_modules/playwright-core": {"version": "1.64.1",
 			"resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.64.1.tgz",
-			"integrity": "sha512-AAAA"` + extra + `}}}`
+			"integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="` + extra + `}}}`
 	}
 	if _, err := driver.CheckLockfile([]byte(entry("")), []byte(pkg), driver.Pinned()); err != nil {
 		t.Fatalf("a good lockfile was refused: %v", err)
@@ -94,8 +94,8 @@ func TestCheckLockfileRefuses(t *testing.T) {
 		"other version":    {strings.Replace(entry(""), `"version": "1.64.1"`, `"version": "1.64.2"`, 1), pkg},
 		"other registry":   {strings.Replace(entry(""), "registry.npmjs.org", "evil.test", 1), pkg},
 		"no sha512":        {strings.Replace(entry(""), "sha512-", "sha1-", 1), pkg},
-		"unpinned package": {strings.Replace(entry(""), `"": {},`, `"": {}, "node_modules/extra": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/extra/-/extra-1.0.0.tgz", "integrity": "sha512-AAAA"},`, 1), pkg},
-		"nested":           {strings.Replace(entry(""), `"": {},`, `"": {}, "node_modules/playwright-core/node_modules/x": {"version": "1.0.0"},`, 1), pkg},
+		"unpinned package": {strings.Replace(entry(""), `"node_modules/playwright-core":`, `"node_modules/extra": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/extra/-/extra-1.0.0.tgz", "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}, "node_modules/playwright-core":`, 1), pkg},
+		"nested":           {strings.Replace(entry(""), `"node_modules/playwright-core":`, `"node_modules/playwright-core/node_modules/x": {"version": "1.0.0"}, "node_modules/playwright-core":`, 1), pkg},
 		"missing package":  {`{"lockfileVersion": 3, "packages": {"": {}}}`, pkg},
 		"old lockfile":     {strings.Replace(entry(""), `"lockfileVersion": 3`, `"lockfileVersion": 2`, 1), pkg},
 	}

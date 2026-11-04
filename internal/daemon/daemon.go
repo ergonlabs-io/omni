@@ -30,6 +30,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -184,7 +185,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// A platform with no pinned driver gets none, and a server that needs it says so
 	// when it is launched.
 	browserDriver, _ := driver.ForThisBuild(filepath.Join(home, shippedServers))
-	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver,
+	documentEngine, _ := documentengine.ForThisBuild(filepath.Join(home, shippedServers))
+	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
 		Prepare: prepareBrowser(home, models.BrowserHeaded)})
 	defer shipped.Close()
 	projects.Browsers.launcher = shipped
