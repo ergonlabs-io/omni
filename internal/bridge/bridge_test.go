@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -19,11 +18,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
-// This is the rule itself (D32). When safe launch ships, this test changes with it,
-// on purpose and nowhere else.
-func TestTheGateIsShut(t *testing.T) {
-	if err := Gate(); !errors.Is(err, ErrShut) {
-		t.Fatalf("the bridge can be turned on: %v", err)
+// Safe launch exists (C2-08), so the gate is open: what keeps the bridge off is that
+// a person has to ask, and that a launch is refused unless it is safe.
+func TestTheGateIsOpenForSafeLaunch(t *testing.T) {
+	if err := Gate(); err != nil {
+		t.Fatalf("the bridge is shut: %v", err)
 	}
 }
 

@@ -39,6 +39,7 @@ var flagSpec = map[string]bool{ // name -> takes a value
 	"--record-only": false,
 	"--record":      false,
 	"--no-record":   false,
+	"--bridge":      false,
 }
 
 // Invocation is the parsed command line.

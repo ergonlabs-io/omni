@@ -78,6 +78,10 @@ FLAGS
                                 off by default, because recorded prompts
                                 contain your working directory's source
     --no-record                 force recording off for this run
+    --bridge                    let this session message other sessions, whether
+                                or not the project turned the bridge on. Refused
+                                with permission checks skipped or full access;
+                                interactive shells and web search stay off
     --record-only               shorthand for --mode record --record
     --model-map <from=to>       one-off model rewrite; repeatable
     -c <key=value>              override one config key for this run;

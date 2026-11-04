@@ -17,6 +17,9 @@ type GateSpec struct {
 	Self string
 	// Args are what the person typed for the agent, verbatim.
 	Args []string
+	// Own are omni's other flags for this launch, which a preflight runs with so it
+	// sees the agent as it will start.
+	Own []string
 }
 
 // GateLaunch is how one launch carries the gate.

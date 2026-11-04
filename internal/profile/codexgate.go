@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +48,7 @@ func codexGate(spec GateSpec) (GateLaunch, error) {
 	return GateLaunch{
 		Args: hook.args(),
 		Preflight: func(ctx context.Context, run PreflightRun) ([]string, []string, error) {
-			return codexPreflight(ctx, run, hook, codexUserConfig(spec.Args))
+			return codexPreflight(ctx, run, hook, append(slices.Clone(spec.Own), codexUserConfig(spec.Args)...))
 		},
 	}, nil
 }

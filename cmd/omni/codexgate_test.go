@@ -27,6 +27,11 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
 	args := r.args()
+	// D25's three come first: interactive shells off, and web search.
+	if len(args) < 6 || args[1] != "features.unified_exec=false" || args[3] != "features.unified_exec_tty=false" || args[5] != `web_search="disabled"` {
+		t.Fatalf("%q", args)
+	}
+	args = args[6:]
 	if len(args) < 8 || args[0] != "-c" || args[1] != "features.hooks=true" || args[2] != "-c" || !strings.HasPrefix(args[3], "hooks={PreToolUse=") {
 		t.Fatalf("%q", args)
 	}

@@ -109,7 +109,12 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	} else {
 		plan := planSession(home)
 		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)
-		reach = planBridge(home, p, plan)
+		reach, err = planBridge(home, p, &plan, inv, eff.Env.V)
+		if err != nil {
+			errorf("%v", err)
+			errorf("  drop what it names, or leave --bridge off and turn the bridge off for this project")
+			return exitUsage
+		}
 		sessions := filepath.Join(home, "sessions")
 		opts := []record.Option{record.WithSessionMeta(h.fill(plan.Fill)), record.WithLogHost(hostWriter(home, plan.Notices, reach, &taint))}
 		if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
@@ -136,6 +141,11 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		if h == nil {
 			defer startDaemonFor(home)()
 		}
+	}
+	if err := reach.refused(); err != nil {
+		errorf("%v", err)
+		errorf("  the bridge is on for this session, and omni doesn't start one without it")
+		return exitUnavailable
 	}
 	if h != nil && !taint.served.Load() {
 		errorf("this session can't be reached: see the warnings above")
@@ -229,12 +239,18 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitUnavailable
 	}
 	defer guard.close()
-	own, err := profile.JoinSettings(append(limits, guard.flags()...))
+	own, err := profile.JoinSettings(append(append(limits, reach.restrictions()...), guard.flags()...))
 	if err != nil {
 		errorf("%v", err)
 		return exitSoftware
 	}
-	args := append(own, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))...) // user's args stay verbatim
+	bridged, err := reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))
+	if err != nil {
+		errorf("%v", err)
+		errorf("  the bridge is on for this session, and omni doesn't start one without it")
+		return exitUnavailable
+	}
+	args := append(own, bridged...) // user's args stay verbatim
 	if h != nil {
 		return h.run(ctx, p, binPath, args, env, taint.host.Load())
 	}
@@ -484,6 +500,7 @@ func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}
 		printCredentialSources(out, eff, rules)
 	}
+	printBridge(out, inv, p, eff)
 	// Only advertise a session path when a session would actually be
 	// written. Printing one unconditionally reads as a promise that this run
 	// leaves a recording behind, which since recording became opt-in it does

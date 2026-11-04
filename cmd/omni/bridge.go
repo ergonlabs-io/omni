@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/bridge"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/gate"
@@ -22,22 +24,93 @@ type bridgeLaunch struct {
 	home   string
 	agent  *profile.Profile
 	ticket *bridge.Issued
+	// safe are the flags that hold off interactive shells and web search for the whole
+	// session (D25).
+	safe []string
+	// failed is why the ticket couldn't be made, which refuses the launch.
+	failed error
 }
 
-// planBridge says whether this launch gets the bridge. The gate decides first, and
-// nothing about the command line, the environment or a config file reaches it. Past
-// that a person has to have turned it on for the project, in omni's own records, which
-// no repository can write.
-func planBridge(home string, agent *profile.Profile, plan daemon.WrappedPlan) *bridgeLaunch {
-	if bridge.Gate() != nil || !plan.Bridge || agent.AddServer == nil || agent.Gate == nil {
+// bridgeSource is who turned the bridge on for a launch.
+const (
+	bridgeFromSession = "session"
+	bridgeFromProject = "project"
+)
+
+// bridgeAsked is who turned the bridge on, or "" if nobody did. Only a person's
+// own words count: the --bridge flag for one session, or the project's record in
+// omni's own files, which no repository can write. The environment and config files
+// have no say.
+func bridgeAsked(inv *Invocation, plan daemon.WrappedPlan) string {
+	switch {
+	case inv.Has("--bridge"):
+		return bridgeFromSession
+	case plan.Bridge:
+		return bridgeFromProject
+	}
+	return ""
+}
+
+// planBridge says whether this launch gets the bridge, or refuses it. The gate decides
+// first. Past that a person has to have turned it on, and everything that follows is
+// checked before the agent, the ticket or the session's writer has been told: a launch
+// that can't have the bridge safely is refused with its reason, never started without
+// it (D32). It records the opt-in on the session's log.
+func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, inv *Invocation, userEnv map[string]string) (*bridgeLaunch, error) {
+	source := bridgeAsked(inv, *plan)
+	if source == "" {
+		return nil, nil
+	}
+	if err := bridge.Gate(); err != nil {
+		return nil, err
+	}
+	if agent.AddServer == nil || agent.Gate == nil || agent.Safe == nil {
+		return nil, fmt.Errorf("%s can't be launched safely with the bridge", agent.Name)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("the bridge can't be used: omni can't tell where %s starts: %w", agent.Name, err)
+	}
+	safe, err := agent.Safe(profile.SafeSpec{Args: inv.AgentArgs, Env: userEnv, Dir: cwd})
+	if err != nil {
+		return nil, err
+	}
+	plan.Info("bridge_on", fmt.Sprintf("the bridge is on for this session, turned on for the %s. Interactive shells and web search are off for the whole session, and %s won't start with permission checks skipped or full access", source, agent.Name))
+	return &bridgeLaunch{home: home, agent: agent, safe: safe}, nil
+}
+
+// printBridge says in a dry run whether the launch would have the bridge, and if it
+// would be refused, why.
+func printBridge(out io.Writer, inv *Invocation, p *profile.Profile, eff *config.Effective) {
+	home, err := config.Home()
+	if err != nil {
+		return
+	}
+	cwd, _ := os.Getwd()
+	plan := daemon.PlanWrapped(home, cwd)
+	source := bridgeAsked(inv, plan)
+	if source == "" {
+		fmt.Fprintf(out, "bridge: off — turn it on for one run with --bridge\n")
+		return
+	}
+	if _, err := planBridge(home, p, &plan, inv, eff.Env.V); err != nil {
+		fmt.Fprintf(out, "bridge: refused — %v\n", err)
+		return
+	}
+	fmt.Fprintf(out, "bridge: on, turned on for the %s; interactive shells and web search off\n", source)
+}
+
+// restrictions are the flags that hold off interactive shells and web search.
+func (b *bridgeLaunch) restrictions() []string {
+	if b == nil {
 		return nil
 	}
-	return &bridgeLaunch{home: home, agent: agent}
+	return b.safe
 }
 
-// offer makes the session's ticket and tells its writer. Before the agent starts, a
-// session that can't have the bridge goes without it and says so, as a bridge is never
-// worth an agent. Any failure here leaves no ticket, so nothing is added to the launch.
+// offer makes the session's ticket and tells its writer. A failure here leaves no
+// ticket and refuses the launch (see refused): the person turned the bridge on, and a
+// session that reads as reachable with no server in the agent is what must not start.
 func (b *bridgeLaunch) offer(host *api.Host) {
 	if b == nil {
 		return
@@ -45,33 +118,40 @@ func (b *bridgeLaunch) offer(host *api.Host) {
 	paths := daemon.PathsFor(b.home)
 	ticket, err := bridge.Issue(paths.Tickets, paths.Bridge, host.Session())
 	if err != nil {
-		errorf("warning: this session has no bridge: %v", err)
+		b.failed = fmt.Errorf("the bridge couldn't be set up for this session: %w", err)
 		return
 	}
 	host.OfferBridge(ticket.Key)
 	b.ticket = ticket
 }
 
+// refused is why a launch with the bridge on can't go ahead, if it can't.
+func (b *bridgeLaunch) refused() error {
+	if b == nil {
+		return nil
+	}
+	return b.failed
+}
+
 // args puts the bridge on the front of an agent's arguments. What it adds says where a
-// ticket is and nothing in it, because anyone can read a command line.
-func (b *bridgeLaunch) args(agentArgs []string) []string {
+// ticket is and nothing in it, because anyone can read a command line. It fails when
+// the bridge can't be added, and the launch is refused.
+func (b *bridgeLaunch) args(agentArgs []string) ([]string, error) {
 	if b == nil || b.ticket == nil {
-		return agentArgs
+		return agentArgs, nil
 	}
 	self, err := os.Executable()
 	if err != nil {
-		errorf("warning: this session has no bridge: %v", err)
-		return agentArgs
+		return nil, fmt.Errorf("the bridge couldn't be added to this session: %w", err)
 	}
 	added, err := b.agent.AddServer(profile.MCPServer{
 		Name: b.ticket.Server, Command: self, Args: []string{"bridge", b.ticket.Path}, Dir: b.ticket.Dir,
 		Tools: bridge.Tools(), Instructions: bridge.LaunchInstructions(b.ticket.Server), Launch: agentArgs,
 	})
 	if err != nil {
-		errorf("warning: this session has no bridge: %v", err)
-		return agentArgs
+		return nil, fmt.Errorf("the bridge couldn't be added to this session: %w", err)
 	}
-	return append(added, agentArgs...)
+	return append(added, agentArgs...), nil
 }
 
 // guarded is the taint gate a launch with the bridge carries.
@@ -108,7 +188,7 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 		return nil, fmt.Errorf("omni's taint gate can't be used: %w", err)
 	}
 	g := &guarded{server: srv}
-	launch, err := b.agent.Gate(profile.GateSpec{URL: srv.URL(), Origin: srv.Origin(), Self: self, Args: agentArgs})
+	launch, err := b.agent.Gate(profile.GateSpec{URL: srv.URL(), Origin: srv.Origin(), Self: self, Args: agentArgs, Own: b.safe})
 	if err != nil {
 		g.close()
 		return nil, err

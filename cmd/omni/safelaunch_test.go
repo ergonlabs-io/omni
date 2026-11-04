@@ -1,0 +1,132 @@
+//go:build unix
+
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
+)
+
+// runOmni runs the test binary as omni to the end, with the fake agent behind it.
+func runOmni(t *testing.T, home, cwd, dir, userHome string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir, "HOME="+userHome,
+		"FAKE_AGENT_BIN="+os.Args[0], leashEnv(t), openGateEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// With the bridge on, a launch that skips the agent's permission checks, or gives it
+// full access, is refused with a reason before the agent starts: no ticket is made,
+// and nothing goes without the bridge in its place.
+func TestTheBridgeRefusesPermissionBypassAndFullAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"claude skip", []string{"claude", "--dangerously-skip-permissions"}},
+		{"claude mode", []string{"claude", "--permission-mode", "bypassPermissions"}},
+		{"codex bypass", []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}},
+		{"codex yolo", []string{"codex", "--yolo"}},
+		{"codex full access", []string{"codex", "--sandbox", "danger-full-access"}},
+		{"codex search", []string{"codex", "--search"}},
+		{"codex tty back on", []string{"codex", "-c", "features.unified_exec_tty=true"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := socketHome(t)
+			dir, userHome := agentHome(t, home)
+			cwd := t.TempDir()
+			turnOnForProject(t, home, cwd)
+			out, err := runOmni(t, home, cwd, dir, userHome, tc.args...)
+			if exitCode(t, err) != exitUsage || !strings.Contains(out, "the bridge can't be used with this launch") {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+				t.Fatal("the agent started")
+			}
+			if _, err := os.Stat(daemon.PathsFor(home).Tickets); !os.IsNotExist(err) {
+				t.Fatalf("a ticket was made: %v", err)
+			}
+			// Off, the same launch is nobody's business.
+		})
+	}
+}
+
+// A project that hasn't turned the bridge on can still be launched with the flags the
+// bridge refuses, and with --bridge for one session it can't.
+func TestTheBridgeRefusalIsOnlyForTheBridge(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	cwd := t.TempDir()
+	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "--dangerously-skip-permissions")
+	if got := strings.Join(r.args(), " "); !strings.Contains(got, "--dangerously-skip-permissions") || strings.Contains(got, "WebSearch") {
+		t.Fatalf("%q", got)
+	}
+	r.stop()
+	out, err := runOmni(t, home, cwd, dir, userHome, "--bridge", "claude", "--dangerously-skip-permissions")
+	if exitCode(t, err) != exitUsage || !strings.Contains(out, "skips Claude Code's permission checks") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// A person can turn the bridge on for one session. It goes in the log, and the agent
+// starts with web search denied, in the same flags as the gate.
+func TestTheBridgeForOneSessionIsLoggedAndRestricted(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--bridge", "claude", "hi")
+	args := strings.Join(r.args(), "\n")
+	if !strings.Contains(args, `"WebSearch"`) || !strings.Contains(args, "--mcp-config=") {
+		t.Fatalf("%q", args)
+	}
+	waitUntil(t, "the log to record the opt-in", func() bool { return logSays(t, home, "bridge_on") })
+	if !logSays(t, home, "turned on for the session") {
+		t.Error("the log doesn't say who turned it on")
+	}
+	r.stop()
+	checkUserConfig(t, userHome)
+}
+
+// A bridge-on Codex starts with interactive shells and web search off, the same way
+// from the project's record.
+func TestCodexWithTheBridgeStartsWithShellsAndSearchOff(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	cwd := t.TempDir()
+	turnOnForProject(t, home, cwd)
+	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hi")
+	got := strings.Join(r.args(), " ")
+	for _, want := range []string{"features.unified_exec=false", "features.unified_exec_tty=false", `web_search="disabled"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s: %s", want, got)
+		}
+	}
+	waitUntil(t, "the log to record the opt-in", func() bool { return logSays(t, home, "turned on for the project") })
+	r.stop()
+}
+
+func TestDryRunSaysWhetherTheBridgeIsOn(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	cwd := t.TempDir()
+	out, err := runOmni(t, home, cwd, dir, userHome, "--dry-run", "claude")
+	if err != nil || !strings.Contains(out, "bridge: off") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	out, err = runOmni(t, home, cwd, dir, userHome, "--dry-run", "--bridge", "claude")
+	if err != nil || !strings.Contains(out, "bridge: on, turned on for the session") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	out, err = runOmni(t, home, cwd, dir, userHome, "--dry-run", "--bridge", "claude", "--dangerously-skip-permissions")
+	if err != nil || !strings.Contains(out, "bridge: refused") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

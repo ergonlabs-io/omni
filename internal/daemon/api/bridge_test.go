@@ -660,10 +660,11 @@ func TestTheGateHoldsEverywhere(t *testing.T) {
 	}
 }
 
-func TestAServerStartsShut(t *testing.T) {
+// A server asks the bridge's own gate, which safe launch opened (C2-08).
+func TestAServerAsksTheBridgesGate(t *testing.T) {
 	h := newHarness(t)
-	if !errors.Is(h.srv.bridgeGate(), bridge.ErrShut) {
-		t.Fatal("a server starts with the bridge's gate open")
+	if err := h.srv.bridgeGate(); err != nil {
+		t.Fatalf("a server's bridge gate is shut: %v", err)
 	}
 }
 

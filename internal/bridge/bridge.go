@@ -21,22 +21,25 @@
 // ticket, as it can reach the daemon's own socket. Nothing short of a separate user
 // or a sandbox stops that.
 //
-// The bridge can't be turned on at all yet: see [Gate].
+// The bridge is off until a person turns it on for a session or a project, and a launch
+// with it on is checked before anything starts (D25, D32): see [Gate].
 package bridge
 
 import "errors"
 
-// ErrShut is why nothing can use the bridge: a session with it has to be launched
-// safely, and that doesn't exist yet.
-var ErrShut = errors.New("the bridge can't be turned on: omni can't launch a session safely with it yet")
+// ErrShut is why nothing can use the bridge, when something has shut it.
+var ErrShut = errors.New("the bridge can't be turned on: omni can't launch a session safely with it")
 
 // Gate says whether the bridge may run at all, and everything that could start it asks.
 // It reads nothing a person or a repository can set, on purpose: no config key,
-// environment variable or -c value has a say here, and collaboration doesn't ship
-// without its controls. Safe launch replaces shut, once it exists.
+// environment variable or -c value has a say here. What the controls need is there
+// now (policy, taint, the gate in both agents), and each launch is checked on its own
+// by cmd/omni's planBridge: it refuses skipped permission checks and full access,
+// holds off interactive shells and web search, and fails closed. So the gate is open,
+// and a session still has no bridge unless a person asked for it.
 //
-// It is a variable only so that a test binary can open it. Nothing else may assign
-// it: TestNothingOpensTheGate fails if a file that ships does.
-var Gate = shut
+// It is a variable so that a test can shut it. Nothing else may assign it:
+// TestNothingOpensTheGate fails if a file that ships does.
+var Gate = open
 
-func shut() error { return ErrShut }
+func open() error { return nil }

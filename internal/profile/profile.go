@@ -92,6 +92,13 @@ type Profile struct {
 	// the bridge.
 	Gate func(GateSpec) (GateLaunch, error)
 
+	// Safe checks this launch can have the bridge, and returns the flags that hold off
+	// interactive shells and web search for the whole session (D25), or refuses with a
+	// SafeRefused when the person typed, or configured, a way around the gate: skipping
+	// permission checks, or full access. Nil means the agent can't be launched safely
+	// with the bridge.
+	Safe func(SafeSpec) ([]string, error)
+
 	// Shim optionally writes a temporary config file for agents that cannot be
 	// steered by environment alone, returning extra env and a cleanup func.
 	// Nil for env-steerable agents.

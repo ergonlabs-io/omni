@@ -22,7 +22,7 @@ import (
 
 // openGateEnv opens the gate in a test binary being omni, so these tests can run the
 // bridge from end to end. It is here and not in the code for a reason: nothing that
-// ships reads it. TestNothingTurnsTheBridgeOn runs a real build to prove that.
+// ships reads it. TestNothingButAPersonTurnsTheBridgeOn runs a real build to prove that.
 const openGateEnv = "OMNI_TEST_BRIDGE_GATE_OPEN"
 
 func openGateIfAsked() {
@@ -380,8 +380,12 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 	cwd := t.TempDir()
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
-	// The gate's four come first: see TestCodexWithTheBridgeIsGated.
+	// D25's three come first, then the gate's four: see TestCodexWithTheBridgeIsGated.
 	args := r.args()
+	if len(args) < 6 || strings.Join(args[:6], " ") != `-c features.unified_exec=false -c features.unified_exec_tty=false -c web_search="disabled"` {
+		t.Fatalf("%q", args)
+	}
+	args = args[6:]
 	if len(args) < 10 || args[1] != "features.hooks=true" || !strings.HasPrefix(args[3], "hooks=") {
 		t.Fatalf("%q", args)
 	}
@@ -494,9 +498,10 @@ func buildOmni(t *testing.T) string {
 	return out
 }
 
-// D32. Whatever anyone sets, in any place a person or a repository can set something, a
-// real build doesn't add the bridge, has no socket for it, and won't relay.
-func TestNothingTurnsTheBridgeOn(t *testing.T) {
+// D32. Whatever anyone but the person sets, in any place a person or a repository can
+// set something, a real build doesn't add the bridge or issue a ticket. The gate is
+// open now, so what is proved is that only the project's record and --bridge turn it on.
+func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
 	if os.Getenv(openGateEnv) != "" {
 		t.Fatal("this test proves nothing with the gate open")
 	}
@@ -504,11 +509,10 @@ func TestNothingTurnsTheBridgeOn(t *testing.T) {
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
-	turnOnForProject(t, home, cwd)
 	env := []string{
-		openGateEnv + "=1", beOmniEnv + "=1",
+		beOmniEnv + "=1",
 		"OMNI_BRIDGE=1", "OMNI_BRIDGE=true", "OMNI_BRIDGE_ENABLED=true", "OMNI_ENABLE_BRIDGE=1", "OMNI_MCP_BRIDGE=1",
-		"BRIDGE_ENABLED=1", "OMNI_C2_08=1", "OMNI_SAFE_LAUNCH=1",
+		"BRIDGE_ENABLED=1", "OMNI_C2_08=1", "OMNI_SAFE_LAUNCH=1", openGateEnv + "=1",
 	}
 	t.Cleanup(func() {
 		if pid := lockPid(home); pid > 0 {
@@ -517,9 +521,9 @@ func TestNothingTurnsTheBridgeOn(t *testing.T) {
 			}
 		}
 	})
-	// launched runs an agent, and reports whether it got as far as starting one. Any
-	// that did must have been left alone.
-	launched := func(t *testing.T, args ...string) bool {
+	// launched runs an agent, and reports whether it got as far as starting one, with the
+	// arguments it was given.
+	launched := func(t *testing.T, args ...string) (bool, string) {
 		t.Helper()
 		os.Remove(filepath.Join(dir, "started"))
 		os.Remove(filepath.Join(dir, "stop"))
@@ -537,51 +541,42 @@ func TestNothingTurnsTheBridgeOn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := strings.TrimSpace(string(data)); strings.Contains(got, "mcp") || strings.Contains(got, "bridge") {
-					t.Errorf("the bridge went in: %q", got)
-				}
 				os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600)
 				<-done
-				return true
+				return true, string(data)
 			}
 			select {
 			case <-done:
-				return false
+				return false, ""
 			default:
 			}
 		}
 		t.Fatal("neither started nor refused")
-		return false
+		return false, ""
 	}
-
-	// The project has it on, and the environment has every name it could go by.
-	for _, agent := range []string{"claude", "codex"} {
-		if !launched(t, agent) {
-			t.Fatalf("%s didn't start, so nothing was tested", agent)
+	noBridge := func(t *testing.T, args ...string) {
+		t.Helper()
+		if ok, got := launched(t, args...); ok && (strings.Contains(got, "mcp") || strings.Contains(got, "bridge")) {
+			t.Errorf("%v: the bridge went in: %q", args, got)
 		}
 	}
 	paths := daemon.PathsFor(home)
-	waitUntil(t, "the daemon to be up", func() bool { return daemon.Ready(home) })
-	checkNoBridge := func(t *testing.T) {
-		t.Helper()
-		for _, path := range []string{paths.Bridge, paths.Tickets} {
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
-				t.Errorf("%s exists: %v", path, err)
-			}
-		}
-	}
-	checkNoBridge(t)
 
-	// Every key it could go by is refused, or does nothing.
+	// The project hasn't turned it on, and the environment has every name it could go by.
+	for _, agent := range []string{"claude", "codex"} {
+		if ok, _ := launched(t, agent); !ok {
+			t.Fatalf("%s didn't start, so nothing was tested", agent)
+		}
+		noBridge(t, agent)
+	}
 	for _, args := range [][]string{
 		{"-c", "bridge=true", "claude"},
 		{"-c", "bridge.enabled=true", "claude"},
 		{"-c", "enable_bridge=true", "claude"},
 		{"-c", "native.bridge=true", "claude"},
-		{"--bridge", "claude"},
 		{"--bridge=true", "claude"},
 	} {
-		launched(t, args...)
+		noBridge(t, args...)
 	}
 	for _, conf := range []string{filepath.Join(cwd, ".omni.conf"), filepath.Join(home, "omni.conf")} {
 		before, err := os.ReadFile(conf)
@@ -592,27 +587,20 @@ func TestNothingTurnsTheBridgeOn(t *testing.T) {
 			if err := os.WriteFile(conf, append(append([]byte{}, before...), "\n"+line...), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			launched(t, "claude")
+			noBridge(t, "claude")
 		}
 		if err := os.WriteFile(conf, before, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	checkNoBridge(t)
+	if _, err := os.Stat(paths.Tickets); !os.IsNotExist(err) {
+		t.Errorf("a ticket was issued: %v", err)
+	}
 
-	// The relay won't run for anyone either, given a perfectly good ticket.
-	ticket := filepath.Join(cwd, "ticket")
-	data, err := json.Marshal(bridge.Ticket{Session: "ses_A", Secret: strings.Repeat("a", 64), Socket: paths.Bridge})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(ticket, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(program, "bridge", ticket)
-	cmd.Env = append(append(os.Environ(), config.HomeEnvVar+"="+home, "HOME="+userHome), env...)
-	out, err := cmd.CombinedOutput()
-	if exitCode(t, err) != exitUnavailable || !strings.Contains(string(out), "can't be turned on") {
-		t.Fatalf("%v: %s", err, out)
+	// A person's own record, and only that, turns it on, in a build with no seams.
+	turnOnForProject(t, home, cwd)
+	ok, got := launched(t, "claude")
+	if !ok || !strings.Contains(got, "mcp") {
+		t.Fatalf("the project turned it on, and the bridge didn't go in: %v %q", ok, got)
 	}
 }

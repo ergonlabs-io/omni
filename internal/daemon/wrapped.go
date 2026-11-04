@@ -67,6 +67,14 @@ func (w *WrappedPlan) Notice(code, text string) {
 	}
 }
 
+// Info adds a note to go first in the session's log, for something a person should
+// be able to find later rather than something to warn about.
+func (w *WrappedPlan) Info(code, text string) {
+	if id, err := randomItemID(); err == nil {
+		w.Notices = append(w.Notices, event.Item{ID: id, Body: event.Notice{Level: "info", Code: code, Text: text}})
+	}
+}
+
 // Fill puts the plan in a session's meta, whose ID is set.
 func (w WrappedPlan) Fill(meta *event.SessionMeta) {
 	meta.ProjectID, meta.Folders = w.projectID, w.folders

@@ -24,6 +24,7 @@ func init() {
 		AddServer: claudeAddServer,
 		Limit:     claudeLimit,
 		Gate:      claudeGate,
+		Safe:      claudeSafe,
 	})
 
 	register(&Profile{
@@ -36,6 +37,7 @@ func init() {
 		AddServer:  codexAddServer,
 		Limit:      codexLimit,
 		Gate:       codexGate,
+		Safe:       codexSafe,
 		// OPENAI_BASE_URL is observed, not assumed — and it is not enough.
 		// Codex reads it, but under ChatGPT auth it redirects only the
 		// ancillary endpoints (plugins, analytics, MCP, settings). The model

@@ -85,6 +85,9 @@ func TestClaudeWithTheBridgeIsGated(t *testing.T) {
 		t.Fatalf("the user's arguments moved: %q", args)
 	}
 	settings := gateSettings(t, args)
+	if perms, _ := json.Marshal(settings["permissions"]); !strings.Contains(string(perms), `"WebSearch"`) {
+		t.Fatalf("web search isn't denied for the session: %s", perms)
+	}
 	if settings["disableAllHooks"] != false || settings["permissions"] == nil {
 		t.Fatalf("the gate and the run directory's limits share one --settings: %v", settings)
 	}
