@@ -2217,6 +2217,41 @@ func TestTasksComeFromTheLog(t *testing.T) {
 	refused(t, c, "task.cancel", TaskRef{TaskID: "t1"}, CodeNotFound)
 	refused(t, c, "task.write_stdin", WriteStdinParams{TaskID: "t1", ClientMsgID: "w", Data: "x"}, CodeNotFound)
 	refused(t, c, "task.read_output", ReadOutputParams{TaskID: "t1"}, CodeNotFound)
+
+	// Output is what a task printed, so reading it takes the grant that acts on
+	// the task. A client that may only watch is refused before anything is looked up.
+	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve} }
+	watcher := h.client("watcher")
+	rpc[ListTasksResult](t, watcher, "task.list", ListTasksParams{})
+	refused(t, watcher, "task.read_output", ReadOutputParams{TaskID: "t1"}, CodeNotPermitted)
+}
+
+// A client's identity is recorded as the By of its decisions, and the daemon's own
+// automatic decisions are by event.DecidedByOmni.
+func TestHelloRefusesTheDaemonsOwnName(t *testing.T) {
+	h := newHarness(t)
+	for _, name := range []string{"omni", "Omni", "OMNI", " omni", "omni ", "\tOmNi\n"} {
+		for _, id := range []string{"", "device-1"} {
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			c, _, err := Dial(ctx, h.socket, HelloParams{Protocol: ProtocolVersion, Client: ClientInfo{Name: name, ID: id}})
+			cancel()
+			if err == nil {
+				c.Close()
+				t.Errorf("name %q, id %q: hello succeeded", name, id)
+				continue
+			}
+			if e := new(Error); !errors.As(err, &e) || e.Data.Code != CodeInvalidParams || !strings.Contains(e.Message, "reserved") {
+				t.Errorf("name %q: error = %v, want invalid_params saying the name is reserved", name, err)
+			}
+		}
+	}
+	// Names that merely contain it are theirs to use.
+	for _, name := range []string{"omni-cli", "omnibus", "o mni"} {
+		h.client(name)
+	}
+	if clientKey("omni", "") == event.DecidedByOmni {
+		t.Error("a client's identity can equal the daemon's")
+	}
 }
 
 func TestUnknownItemsReachClientsIntact(t *testing.T) {

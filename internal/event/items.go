@@ -414,7 +414,9 @@ type ApprovalDecision struct {
 }
 
 // DecidedByOmni is the By of a decision no client made. A client's identity is
-// never this, because it always has a length and an ID.
+// never this: the daemon builds it as the name's length, the name and the ID
+// (such as "7:omni-cli:ab12"), so it always has a length and an ID, and
+// daemon.hello refuses a client whose name is this in any case or padding.
 const DecidedByOmni = "omni"
 
 // Expired ends a request nobody will answer now, which is never a yes.

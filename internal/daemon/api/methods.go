@@ -225,7 +225,7 @@ var methodTable = func() map[string]method {
 		def("task.get", grantObserve, (*call).taskGet),
 		def("task.cancel", grantTask, (*call).taskCancel),
 		def("task.write_stdin", grantTask, (*call).taskWriteStdin),
-		def("task.read_output", grantObserve, (*call).taskReadOutput),
+		def("task.read_output", grantTask, (*call).taskReadOutput),
 
 		def("mcpAuth.list", grantMCPAuth, (*call).mcpAuthList),
 		def("mcpAuth.begin", grantMCPAuth, (*call).mcpAuthBegin),
@@ -270,6 +270,12 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	}
 	if p.Client.Name == "" {
 		return HelloResult{}, invalidParams("client.name is required")
+	}
+	// The daemon's own decisions are recorded as event.DecidedByOmni. A client
+	// that calls itself that, in any case or with any padding, could pass for it
+	// wherever a name is shown, whatever ID it brings.
+	if reservedClientName(p.Client.Name) {
+		return HelloResult{}, invalidParams("client.name %q is reserved for the daemon's own decisions; choose another name", p.Client.Name)
 	}
 	// Always both fields, so nothing in a name can pass for an ID.
 	c.c.identity = clientKey(p.Client.Name, p.Client.ID)
@@ -1782,4 +1788,9 @@ func (c *call) taskReadOutput(p ReadOutputParams) (ReadOutputResult, error) {
 		return ReadOutputResult{}, taskError(p.TaskID, err)
 	}
 	return ReadOutputResult{Data: out.Text, NextOffset: out.Next}, nil
+}
+
+// reservedClientName reports whether name would read as the daemon itself.
+func reservedClientName(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), event.DecidedByOmni)
 }

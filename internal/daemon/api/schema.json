@@ -9644,7 +9644,7 @@
       "result": {
         "$ref": "#/$defs/ReadOutputResult"
       },
-      "x-grant": "session.observe"
+      "x-grant": "task.manage"
     },
     "task.write_stdin": {
       "params": {
