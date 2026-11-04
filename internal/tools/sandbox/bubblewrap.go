@@ -406,5 +406,24 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 	for _, dir := range p.attached {
 		args = append(args, "--ro-bind-try", dir, dir)
 	}
-	return append(args, "--chdir", dir), held, nil
+	return append(append(args, busMasks(p)...), "--chdir", dir), held, nil
+}
+
+// busMasks covers the session bus, where the Secret Service hands out what the
+// keychain holds, MCP sign-ins included, and systemd's socket, which starts a
+// program outside any sandbox. Only full, or a folder over the runtime directory,
+// brings them in, and these come last so that no folder uncovers them. Only a
+// socket there now is covered: a placeholder would keep a bus from starting.
+func busMasks(p *plan) []string {
+	var args []string
+	for _, path := range p.buses {
+		real, err := project.Canonical(path)
+		if err != nil || !withinAny(p.reachable(), real) {
+			continue
+		}
+		if info, err := os.Stat(real); err == nil && info.Mode()&os.ModeSocket != 0 {
+			args = append(args, "--ro-bind", "/dev/null", real)
+		}
+	}
+	return args
 }

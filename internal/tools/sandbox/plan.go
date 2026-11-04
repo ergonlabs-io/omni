@@ -60,6 +60,7 @@ type plan struct {
 	walkFull  bool     // the look for them got through every folder
 	gitKids   []string // the git directories of their worktrees and submodules
 	hooks     []string // the directories core.hooksPath names
+	buses     []string // where the session bus and systemd's socket may be
 	home      string
 	cleanup   func()
 }
@@ -78,6 +79,7 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		network:  policy.Network,
 		gitWrite: policy.GitWrite,
 		hidden:   slices.Clone(s.hidden),
+		buses:    s.buses,
 		home:     s.home,
 	}
 	for _, l := range s.locked {

@@ -122,6 +122,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/sessionbus"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -194,6 +195,7 @@ type Sandbox struct {
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
 	env       config.SandboxEnv
+	buses     []string // see sessionbus.Reach.Paths
 
 	placeholders map[string]int // places, unless a test gives it its own
 }
@@ -286,6 +288,7 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		scratch:      scratch,
 		ownedDir:     owned,
 		env:          opts.Env,
+		buses:        sessionbus.Find(os.Getenv, os.Getuid()).Paths,
 		placeholders: places,
 	}
 	s.readRoots = s.toolRoots(opts.ReadPaths)

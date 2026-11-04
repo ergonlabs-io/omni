@@ -209,3 +209,75 @@ func TestLinkedHooksFreezeTheGitDirectory(t *testing.T) {
 		t.Errorf("the link changed: %q, %v", got, err)
 	}
 }
+
+// The Secret Service answers on the session bus, and MCP sign-ins are there. A
+// full command has / and with it every socket, but not these: the bus, the one
+// an address names, and systemd's, which would start a program outside. These
+// are sockets made for the test, where a desktop's would be.
+func TestSessionBusIsOutOfReachLinux(t *testing.T) {
+	var runtimeDir, named, other string
+	b := newBoxOver(t, func(b *box) {
+		// A Unix socket's path has to be short, and t.TempDir's isn't.
+		dir, err := os.MkdirTemp("/tmp", "omni-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		runtimeDir = canonical(t, dir)
+		mkdir(t, filepath.Join(runtimeDir, "systemd"))
+		named = filepath.Join(runtimeDir, "named-bus")
+		other = filepath.Join(runtimeDir, "other")
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+named+",guid=0123")
+	})
+	buses := []string{filepath.Join(runtimeDir, "bus"), filepath.Join(runtimeDir, "systemd", "private"), named}
+	for _, path := range append([]string{other}, buses...) {
+		l, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+	}
+	// A socket next to them is in reach, so it is the cover that shuts them.
+	if out, code := b.helper(t, tools.EscalateFull, "unix", other); code != 0 {
+		t.Fatalf("full escalation should reach any other socket: %s", out)
+	}
+	for _, path := range buses {
+		if out, code := b.helper(t, tools.EscalateFull, "unix", path); code == 0 {
+			t.Errorf("full escalation reached %s: %s", path, out)
+		}
+	}
+	// Moving the directory takes the cover with it, since a mount stays on what it
+	// covers. Here / is the real one, so the test puts the directory back.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := runtimeDir + "-moved"
+	t.Cleanup(func() { _ = os.Rename(moved, runtimeDir) })
+	script := `mv "$1" "$2" && exec "$3" "$4" unix "$2/bus"`
+	if out, code := b.exec(t, tools.EscalateFull, os.Environ(), "/bin/sh", "-c", script, "sh", runtimeDir, moved, exe, helperArg); code == 0 {
+		t.Errorf("full escalation reached the bus by moving its directory: %s", out)
+	}
+	if err := os.Rename(moved, runtimeDir); err != nil {
+		t.Fatalf("the command should have moved the directory: %v", err)
+	}
+	// A folder over the runtime directory brings them in as well.
+	b.grant(runtimeDir, event.AccessRW)
+	if out, code := b.helper(t, tools.EscalateNone, "unix", other); code != 0 {
+		t.Fatalf("a folder grant should reach a socket in it: %s", out)
+	}
+	for _, path := range buses {
+		if out, code := b.helper(t, tools.EscalateNone, "unix", path); code == 0 {
+			t.Errorf("a folder grant reached %s: %s", path, out)
+		}
+	}
+	// The cover is the command's own: the bus still answers outside.
+	for _, path := range buses {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatalf("%s should still answer outside the sandbox: %v", path, err)
+		}
+		c.Close()
+	}
+}

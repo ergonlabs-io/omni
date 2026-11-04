@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/sessionbus"
 )
 
 const (
@@ -488,19 +489,29 @@ func compileWatch(pattern string) (*regexp.Regexp, error) {
 }
 
 // EscalationReach says what a level opens on this machine.
-func EscalationReach(esc Escalation) string { return escalationReach(runtime.GOOS, esc) }
+func EscalationReach(esc Escalation) string {
+	busOpen := runtime.GOOS == "linux" && sessionbus.Find(os.Getenv, os.Getuid()).Unhidden
+	return escalationReach(runtime.GOOS, esc, busOpen)
+}
 
 // escalationReach says what a level opens on goos. It is what an approver reads,
 // so it has to be what the sandbox does there. Linux binds / under full, which
-// brings every Unix socket on the machine with it. macOS keeps them shut.
-func escalationReach(goos string, esc Escalation) string {
+// brings every Unix socket on the machine with it but the session bus, which the
+// sandbox covers, since the keychain answers there. busOpen says the bus has an
+// address no mount can cover. macOS keeps every socket shut.
+func escalationReach(goos string, esc Escalation, busOpen bool) string {
 	const floor = "Protected paths stay closed."
 	switch {
 	case esc == EscalateNetwork:
 		return "network for this command, with the same folders. Unix sockets stay closed. " + floor
+	case esc == EscalateFull && goos == "linux" && busOpen:
+		return "network, write access to the whole machine, and every Unix socket, " +
+			"such as docker.sock, which can mean root, and the session bus, " +
+			"which can read the keychain and MCP sign-ins. " + floor
 	case esc == EscalateFull && goos == "linux":
 		return "network, write access to the whole machine, and every Unix socket, " +
-			"such as docker.sock, which can mean root. " + floor
+			"such as docker.sock, which can mean root. The session bus, where the keychain answers, " +
+			"stays closed. " + floor
 	case esc == EscalateFull:
 		return "network and write access to the whole machine. Unix sockets stay closed. " + floor
 	}
@@ -537,7 +548,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		ApprovalID: event.ApprovalID("apr-" + call.ID),
 		ToolCallID: call.ID,
 		Subject:    subject,
-		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, escalationReach(runtime.GOOS, in.Escalate)),
+		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, EscalationReach(in.Escalate)),
 		ReasonCode: event.ReasonSandboxEscalation,
 		// Only this field carries the model's words. The rest is checked above or
 		// fixed here, and in.Escalate is the value run hands the sandbox.

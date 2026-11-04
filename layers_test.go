@@ -48,6 +48,7 @@ var layers = map[string]layer{
 	"internal/enablement": layerCore,
 	"internal/event":      layerCore,
 	"internal/glob":       layerCore,
+	"internal/sessionbus": layerCore,
 	"internal/sessionlog": layerCore,
 	"internal/suggest":    layerCore,
 
