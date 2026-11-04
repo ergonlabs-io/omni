@@ -65,6 +65,8 @@ type Settings struct {
 	dataAsked time.Time
 	data      api.DataSettings
 	budget    time.Duration
+
+	catalog catalog
 }
 
 var _ api.Settings = (*Settings)(nil)
@@ -137,11 +139,12 @@ func (s *Settings) find(name string) api.AgentStatus {
 	return api.AgentStatus{Name: name}
 }
 
-// Models lists what config offers: each backend's model, and the default if that's
-// something else. A provider's own API has no list of models in config, and with
-// real credentials held it has nothing to offer anyway.
+// Models lists what new sessions can be given: for each provider, what it listed at
+// its last refresh and what config names, and the agents a person linked. It reads
+// config and what refreshes kept, and never reaches a provider, so opening a picker
+// costs nothing and sends no key. A provider's state is daemon.status's.
 func (s *Settings) Models() api.ModelListResult {
-	got := api.ModelListResult{Models: []api.ModelInfo{}}
+	got := api.ModelListResult{Models: []api.ModelInfo{}, Providers: []api.ModelProvider{}, Agents: s.modelAgents()}
 	eff, err := s.Readiness.Models.load()
 	if err != nil {
 		return got
@@ -165,32 +168,86 @@ func (s *Settings) Models() api.ModelListResult {
 	for _, p := range providers(eff, got.Default, s.Readiness.Models.Helpers) {
 		states[p.Name] = p
 	}
-	add := func(model, backend, name string) {
-		state := states[name]
-		if state.State == "" {
-			state = api.ProviderStatus{State: api.ProviderUnusable}
+	stateOf := func(name string) api.ProviderStatus {
+		if state := states[name]; state.State != "" {
+			return state
 		}
-		got.Models = append(got.Models, api.ModelInfo{
-			Model: model, Backend: backend, Provider: name,
+		return api.ProviderStatus{State: api.ProviderUnusable}
+	}
+	type key struct{ model, backend string }
+	have := map[key]bool{}
+	add := func(model, backend, name string, listed bool) {
+		if model == "" || have[key{model, backend}] {
+			return
+		}
+		have[key{model, backend}] = true
+		state := stateOf(name)
+		m := api.ModelInfo{
+			Model: model, Backend: backend, Provider: name, Listed: listed,
 			Default: model == got.Default && backend == got.Backend,
 			State:   state.State, Detail: state.Detail,
-		})
-		if b, ok := eff.Backends.V[backend]; ok {
-			got.Models[len(got.Models)-1].Destination = backendDestination(b)
 		}
+		if b, ok := eff.Backends.V[backend]; ok {
+			m.Destination = backendDestination(b)
+		}
+		got.Models = append(got.Models, m)
 	}
+	group := func(p api.ModelProvider) {
+		state := stateOf(p.Name)
+		p.State, p.Detail = state.State, state.Detail
+		got.Providers = append(got.Providers, p)
+	}
+
+	for _, family := range []string{provider.FamilyAnthropic, provider.FamilyOpenAI} {
+		p, listed := s.shown(family, familyOrigin(family, s.catalog.baseOf(family)), nil)
+		p.Kind, p.Label = "family", familyLabel(family)
+		for _, model := range listed {
+			add(model, "", family, true)
+		}
+		group(p)
+	}
+	saved, _ := config.LoadGateways(s.Home)
 	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {
 		b := eff.Backends.V[name]
-		for _, model := range slices.Compact(append([]string{b.Model}, b.Offered...)) {
-			if model != "" && !slices.ContainsFunc(got.Models, func(m api.ModelInfo) bool {
-				return m.Model == model && m.Backend == name
-			}) {
-				add(model, name, name)
-			}
+		var file *config.Gateway
+		if g, ok := saved[name]; ok && b.Gateway {
+			file = &g
 		}
+		p, listed := s.shown(name, backendOrigin(b), file)
+		p.Kind, p.Label = "backend", name
+		typed := []string{b.Model}
+		if file != nil {
+			p.Kind = "gateway"
+			typed = append(typed, file.Models...)
+		}
+		for _, model := range typed {
+			add(model, name, name, slices.Contains(listed, model))
+		}
+		for _, model := range listed {
+			add(model, name, name, true)
+		}
+		group(p)
 	}
 	if got.Default != "" && !slices.ContainsFunc(got.Models, func(m api.ModelInfo) bool { return m.Default }) {
-		add(got.Default, got.Backend, activeProvider(eff, got.Default))
+		add(got.Default, got.Backend, activeProvider(eff, got.Default), false)
+	}
+	return got
+}
+
+// modelAgents are the agents a person linked, as agent.status has them. With none
+// linked, nothing runs.
+func (s *Settings) modelAgents() []api.ModelAgent {
+	got := []api.ModelAgent{}
+	app, _ := config.LoadApp(s.Home)
+	if len(app.Linked) == 0 || s.Probe == nil {
+		return got
+	}
+	for _, a := range s.Probe.Read() {
+		if slices.Contains(app.Linked, a.Name) {
+			got = append(got, api.ModelAgent{
+				Agent: a.Name, Label: a.Label, State: a.State, Ready: a.State == api.AgentSignedIn, Login: a.Login,
+			})
+		}
 	}
 	return got
 }
@@ -208,6 +265,10 @@ func (s *Settings) SetModel(p api.SetModelParams) (api.StatusResult, error) {
 	}
 	if !config.ValidModelName(p.Model) {
 		return api.StatusResult{}, fmt.Errorf("%w: %q can't be a model's name", api.ErrBadSetting, p.Model)
+	}
+	if a := profile.Lookup(p.Model); a != nil && a.Status != nil {
+		return api.StatusResult{}, fmt.Errorf("%w: %s is an agent, not a model: start a session with it (session.create with agent %q) instead",
+			api.ErrBadSetting, a.Desc, a.Name)
 	}
 	if config.SetByPerson(s.Home, eff.NativeModel) {
 		return api.StatusResult{}, fmt.Errorf("%w: native.model is set at %s, which wins: change it there",

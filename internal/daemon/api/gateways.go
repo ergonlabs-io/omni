@@ -48,6 +48,8 @@ type Gateway struct {
 	Model   string   `json:"model,omitempty"`
 	Models  []string `json:"models"` // typed by a person
 	Listed  []string `json:"listed"` // what the gateway last listed
+	// ListedAt is when, in RFC 3339, if omni knows.
+	ListedAt string `json:"listedAt,omitempty"`
 	// Editable is false for a backend declared in omni.conf, which is changed there.
 	Editable bool `json:"editable"`
 	Selected bool `json:"selected"` // native sessions call this
@@ -165,6 +167,20 @@ type GatewayTestResult struct {
 	Status     int      `json:"httpStatus,omitempty"` // the HTTP status behind Problem
 }
 
+// GatewayRefreshResult is what gateway.refresh found: one GET /v1/models, and no model
+// call. A failure is an answer, as gateway.test's is, and keeps the saved list.
+type GatewayRefreshResult struct {
+	// Ran is false if nothing was sent, as when real credentials are held.
+	Ran bool `json:"ran"`
+	// Listed says the gateway gave a list. A gateway without one keeps the models a
+	// person typed, and that isn't a failure: ReasonCode is "no_list".
+	Listed     bool     `json:"listed"`
+	Models     []string `json:"models"` // what it listed, as saved
+	ListedAt   string   `json:"listedAt,omitempty"`
+	ReasonCode string   `json:"reasonCode,omitempty"`
+	Problem    string   `json:"problem,omitempty"`
+}
+
 // GatewaySelectParams sends native sessions to a gateway, on Model, or if it's left
 // out on the gateway's own model. An empty Name stops using one.
 type GatewaySelectParams struct {
@@ -180,6 +196,7 @@ type Gateways interface {
 	SetGatewayKey(GatewayKeyParams) (Gateway, error)
 	SetGatewayCerts(GatewayCertsParams) (Gateway, error)
 	TestGateway(context.Context, GatewayTestParams) (GatewayTestResult, error)
+	RefreshGateway(context.Context, GatewayRef) (GatewayRefreshResult, error)
 	RemoveGateway(GatewayRef) (StatusResult, error)
 	SelectGateway(GatewaySelectParams) (StatusResult, error)
 }
@@ -236,6 +253,16 @@ func (c *call) gatewayTest(p GatewayTestParams) (GatewayTestResult, error) {
 	ctx, stop := context.WithTimeout(c.ctx, gatewayTestWait)
 	defer stop()
 	return g.TestGateway(ctx, p)
+}
+
+func (c *call) gatewayRefresh(p GatewayRef) (GatewayRefreshResult, error) {
+	g, err := c.gateways()
+	if err != nil {
+		return GatewayRefreshResult{}, err
+	}
+	ctx, stop := context.WithTimeout(c.ctx, gatewayTestWait)
+	defer stop()
+	return g.RefreshGateway(ctx, p)
 }
 
 func (c *call) gatewayRemove(p GatewayRef) (StatusResult, error) {

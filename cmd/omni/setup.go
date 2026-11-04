@@ -44,10 +44,17 @@ const modelsHelp = `omni models — list models, and set the default
 USAGE
     omni models [--json]
     omni models set <model> [--backend <name>]
+    omni models refresh [<provider>]
 
 A session that names no model gets the default. Running sessions keep theirs.
 <name> is a backend declared in omni.conf, or a gateway. What omni.conf sets wins, so a default
 set there has to be changed there.
+
+"refresh" asks each provider, or one, for the models it offers: one request to its
+models list, and no model call. Listing omni does nothing else to reach a provider,
+so a list stays as it was until you refresh it. While omni holds real credentials, a
+provider that takes a key isn't asked. Claude Code and Codex are listed as agents
+once linked (omni agents), and start their own sessions rather than set the default.
 
 FLAGS
     --backend <name>  what the model runs on
@@ -284,6 +291,22 @@ func runModels(inv *Invocation) int {
 			return usageError(modelsHelp, "--backend goes with models set")
 		}
 		return listModels(asJSON)
+	case words[0] == "refresh":
+		if backend != "" || len(words) > 2 {
+			return usageError(modelsHelp, "models refresh takes one provider, or none")
+		}
+		p := api.ModelRefreshParams{}
+		if len(words) == 2 {
+			p.Provider = words[1]
+		}
+		var got api.ModelListResult
+		if err := setupCall("model.refresh", p, &got); err != nil {
+			return report(err)
+		}
+		if asJSON {
+			return printJSON(got)
+		}
+		return showModels(got)
 	case words[0] != "set":
 		return usageError(modelsHelp, "unknown models command %q", words[0])
 	case len(words) != 2:
@@ -311,20 +334,39 @@ func listModels(asJSON bool) int {
 	if asJSON {
 		return printJSON(got)
 	}
-	if len(got.Models) == 0 {
-		fmt.Fprintln(os.Stderr, "no models: declare a backend, or set native.model, in omni.conf")
-		return exitOK
+	return showModels(got)
+}
+
+func showModels(got api.ModelListResult) int {
+	if len(got.Models) == 0 && len(got.Agents) == 0 {
+		fmt.Fprintln(os.Stderr, "no models: declare a backend, or set native.model, in omni.conf, then omni models refresh")
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "MODEL\tBACKEND\tPROVIDER\tSTATE\tDEFAULT")
-	for _, m := range got.Models {
-		def := ""
-		if m.Default {
-			def = "yes"
+	if len(got.Models) > 0 {
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "MODEL\tBACKEND\tPROVIDER\tFROM\tSTATE\tDEFAULT")
+		for _, m := range got.Models {
+			def, from := "", "config"
+			if m.Default {
+				def = "yes"
+			}
+			if m.Listed {
+				from = "listed"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", cell(m.Model), cell(m.Backend), cell(m.Provider), from, cell(m.State), def)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", cell(m.Model), cell(m.Backend), cell(m.Provider), cell(m.State), def)
+		w.Flush()
 	}
-	w.Flush()
+	for _, a := range got.Agents {
+		fmt.Fprintf(os.Stdout, "agent %s (%s): %s\n", cell(a.Agent), cell(a.Label), cell(a.State))
+	}
+	for _, p := range got.Providers {
+		switch {
+		case p.Problem != "" && p.ListedAt != "":
+			fmt.Fprintf(os.Stderr, "%s: %s (listed %s)\n", cell(p.Label), cell(p.Problem), cell(p.ListedAt))
+		case p.Problem != "" && p.ReasonCode != api.ListHeld:
+			fmt.Fprintf(os.Stderr, "%s: %s\n", cell(p.Label), cell(p.Problem))
+		}
+	}
 	if got.Locked {
 		fmt.Fprintln(os.Stderr, "omni.conf sets the default, so change it there")
 	}

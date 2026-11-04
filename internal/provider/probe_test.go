@@ -385,3 +385,47 @@ func TestProbeDropsANameHoldingAPieceOfTheKey(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func listOf(t *testing.T, m *mockGateway) ListResult {
+	t.Helper()
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	p, err := NewAnthropic(Options{BaseURL: srv.URL, APIKey: probeKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	return List(ctx, p)
+}
+
+// A list is one GET and never a model call, and a gateway with no list isn't a failure.
+func TestListMakesNoModelCall(t *testing.T) {
+	for name, c := range map[string]struct {
+		models  http.HandlerFunc
+		outcome ProbeOutcome
+		listed  bool
+		want    []string
+	}{
+		"listed":     {modelList("a", "bad name!", "x-"+probeKey, "b"), ProbeOK, true, []string{"a", "b"}},
+		"empty":      {modelList(), ProbeOK, true, nil},
+		"none":       {nil, ProbeOK, false, nil},
+		"forbidden":  {status(403, `{}`), ProbeOK, false, nil},
+		"not json":   {status(200, `<html>`), ProbeOK, false, nil},
+		"bad key":    {status(401, `{}`), ProbeBadKey, false, nil},
+		"busy":       {status(429, `{}`), ProbeBusy, false, nil},
+		"failing":    {status(500, `{}`), ProbeServerError, false, nil},
+		"redirected": {status(307, ``), ProbeRedirected, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &mockGateway{models: c.models, call: streaming}
+			got := listOf(t, m)
+			if got.Outcome != c.outcome || got.Listed != c.listed || !slices.Equal(got.Models, c.want) {
+				t.Fatalf("%+v", got)
+			}
+			if len(m.got) != 1 || m.got[0].Method != http.MethodGet || m.got[0].URL.Path != "/v1/models" {
+				t.Fatalf("sent %d requests", len(m.got))
+			}
+		})
+	}
+}

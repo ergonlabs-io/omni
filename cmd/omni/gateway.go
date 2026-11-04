@@ -22,13 +22,16 @@ USAGE
     omni gateway certs <name> [--ca <file>] [--cert <file> --cert-key <file>]
     omni gateway certs <name> [--no-ca] [--no-cert]
     omni gateway test <name> [--model <model>]
+    omni gateway refresh <name>
     omni gateway use <name> [--model <model>]
     omni gateway use --none
     omni gateway remove <name>
 
 A gateway is somewhere omni's own sessions can send prompts. Adding one sends
 nothing and selects nothing. "test" makes one small call, and "use" sends new
-sessions there. Claude Code and Codex aren't affected.
+sessions there. Claude Code and Codex aren't affected. "refresh" asks the gateway
+for its models, with no model call, and keeps them for the model picker. A gateway
+that doesn't list its models keeps the ones you typed.
 
 The key goes in ~/.omni/credentials and can't be read back. "add" and "key" ask for
 it at the terminal, or read it from stdin. It's never an argument, which other
@@ -190,6 +193,8 @@ func runGateway(inv *Invocation) int {
 		return setGatewayCerts(f, names[0])
 	case "test":
 		return testGateway(f, names[0])
+	case "refresh":
+		return refreshGateway(f, names[0])
 	case "use":
 		return useGateway(f, names[0])
 	case "remove":
@@ -367,6 +372,32 @@ func testGateway(f *gatewayFlags, name string) int {
 		}
 	}
 	if got.OK {
+		return exitOK
+	}
+	if !f.asJSON {
+		errorf("%s\n", cell(got.Problem))
+	}
+	return exitUnavailable
+}
+
+func refreshGateway(f *gatewayFlags, name string) int {
+	var got api.GatewayRefreshResult
+	if err := setupCall("gateway.refresh", api.GatewayRef{Name: name}, &got); err != nil {
+		return report(err)
+	}
+	if f.asJSON {
+		printJSON(got)
+	}
+	switch {
+	case got.Listed:
+		if !f.asJSON {
+			fmt.Fprintf(os.Stdout, "%s listed %d models. See them with: omni models\n", cell(name), len(got.Models))
+		}
+		return exitOK
+	case got.ReasonCode == api.ListNoList:
+		if !f.asJSON {
+			fmt.Fprintln(os.Stdout, cell(got.Problem))
+		}
 		return exitOK
 	}
 	if !f.asJSON {

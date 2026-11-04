@@ -610,7 +610,7 @@ func TestSetupWithoutSettingsFails(t *testing.T) {
 	for method, params := range map[string]any{
 		"daemon.settings": Empty{}, "model.list": Empty{}, "agent.status": Empty{},
 		"agent.link": AgentLinkParams{Agent: "a"}, "agent.command": AgentCommandParams{Agent: "a", Path: "/p"},
-		"daemon.setModel": SetModelParams{Model: "m"},
+		"daemon.setModel": SetModelParams{Model: "m"}, "model.refresh": ModelRefreshParams{},
 	} {
 		refused(t, c, method, params, CodeInternal)
 	}
@@ -2554,6 +2554,18 @@ func (f fakeSettings) TestGateway(_ context.Context, p GatewayTestParams) (Gatew
 
 func (f fakeSettings) RemoveGateway(GatewayRef) (StatusResult, error) { return StatusResult{}, f.err }
 
+func (f fakeSettings) RefreshGateway(_ context.Context, p GatewayRef) (GatewayRefreshResult, error) {
+	return GatewayRefreshResult{Ran: true, Listed: true, Models: []string{p.Name + "-m"}}, f.err
+}
+
+func (f fakeSettings) RefreshModels(_ context.Context, p ModelRefreshParams, gateways bool) (ModelListResult, error) {
+	got := ModelListResult{Default: "m", Providers: []ModelProvider{{Name: p.Provider}}}
+	if gateways {
+		got.Providers = append(got.Providers, ModelProvider{Name: "gateways too"})
+	}
+	return got, f.err
+}
+
 func (f fakeSettings) SelectGateway(GatewaySelectParams) (StatusResult, error) {
 	return StatusResult{}, f.err
 }
@@ -2584,6 +2596,7 @@ func TestOnlyTheGatewayGrantReachesGateways(t *testing.T) {
 		"gateway.setKey":   GatewayKeyParams{Name: "g", Key: "k"},
 		"gateway.setCerts": GatewayCertsParams{Name: "g", CA: "-----BEGIN CERTIFICATE-----"},
 		"gateway.test":     GatewayTestParams{Name: "g"},
+		"gateway.refresh":  GatewayRef{Name: "g"},
 		"gateway.remove":   GatewayRef{Name: "g"},
 		"gateway.select":   GatewaySelectParams{Name: "g"},
 	}
@@ -2605,8 +2618,43 @@ func TestOnlyTheGatewayGrantReachesGateways(t *testing.T) {
 	if got := rpc[GatewayTestResult](t, owner, "gateway.test", GatewayTestParams{Name: "g", Model: "m"}); !got.OK || got.Model != "m" {
 		t.Fatalf("%+v", got)
 	}
+	if got := rpc[GatewayRefreshResult](t, owner, "gateway.refresh", GatewayRef{Name: "g"}); !got.Listed || got.Models[0] != "g-m" {
+		t.Fatalf("%+v", got)
+	}
 	rpc[StatusResult](t, owner, "gateway.select", calls["gateway.select"])
 	rpc[StatusResult](t, owner, "gateway.remove", calls["gateway.remove"])
+}
+
+// Refreshing sends keys, so it's the owner's. Listing a gateway sends its key, which
+// takes gateway.manage as testing one does: without it a refresh leaves gateways be.
+func TestModelRefreshGrants(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Settings = withGateway{}
+		s.grantsFor = func(c ClientInfo) []string {
+			switch c.Name {
+			case "phone":
+				return []string{grantObserve, grantPrompt, grantManage}
+			case "configure":
+				return []string{grantObserve, grantConfigure}
+			}
+			return []string{grantAll}
+		}
+	}
+	h.start()
+	phone, configure, owner := h.client("phone"), h.client("configure"), h.client("owner")
+	rpc[ModelListResult](t, phone, "model.list", Empty{})
+	refused(t, phone, "model.refresh", ModelRefreshParams{}, CodeNotPermitted)
+	refused(t, configure, "model.refresh", ModelRefreshParams{Provider: "acme"}, CodeNotPermitted)
+	if got := rpc[ModelListResult](t, configure, "model.refresh", ModelRefreshParams{}); len(got.Providers) != 1 {
+		t.Fatalf("gateways were listed without the grant: %+v", got.Providers)
+	}
+	if got := rpc[ModelListResult](t, configure, "model.refresh", ModelRefreshParams{Provider: "local"}); got.Providers[0].Name != "local" {
+		t.Fatalf("%+v", got.Providers)
+	}
+	if got := rpc[ModelListResult](t, owner, "model.refresh", ModelRefreshParams{Provider: "acme"}); len(got.Providers) != 2 {
+		t.Fatalf("%+v", got.Providers)
+	}
 }
 
 func TestAGatewayNameTakenIsNameTaken(t *testing.T) {

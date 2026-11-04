@@ -318,6 +318,65 @@ type ModelListResult struct {
 	// Locked says omni.conf sets the default, so daemon.setModel is refused.
 	Locked bool        `json:"locked"`
 	Models []ModelInfo `json:"models"`
+	// Providers is each provider the models come from, in the order a picker groups
+	// them, with where its list came from. A provider with no models is here too, so a
+	// picker can say why.
+	Providers []ModelProvider `json:"providers"`
+	// Agents are Claude Code and Codex, when a person has linked them. Choosing one
+	// starts a session with session.create { agent }: daemon.setModel refuses one.
+	Agents []ModelAgent `json:"agents"`
+}
+
+// What ModelProvider.List can be. A client that doesn't know one treats it as
+// ModelsConfig.
+const (
+	ModelsListed = "listed" // what the provider listed at its last refresh
+	ModelsStale  = "stale"  // what it listed before, kept because a refresh since failed, or it's old
+	ModelsConfig = "config" // only what config names: it hasn't been listed, or has no list
+)
+
+// What ModelProvider.ReasonCode can be, besides a gateway.test reasonCode for a
+// refresh that failed. It is open.
+const (
+	ListNotRefreshed = "not_refreshed" // nothing has asked it for its list yet
+	ListNoList       = "no_list"       // it answered, and has no list of models: not a failure
+	ListHeld         = "held"          // listing sends a key, and real credentials are held
+	ListNoCredential = "no_credential" // it has no key to list with
+	ListUnusable     = "unusable"      // config for it can't be used
+)
+
+// ModelProvider is one provider in model.list. It has no key or URL.
+type ModelProvider struct {
+	Name  string `json:"name"`  // as ModelInfo.Provider
+	Kind  string `json:"kind"`  // "family" for a provider's own API, "backend" or "gateway"
+	Label string `json:"label"` // what a person calls it
+	// State and Detail are the provider's, from daemon.status.
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+	List   string `json:"list"`
+	// ListedAt is when it last listed its models, in RFC 3339, if it ever has.
+	ListedAt   string `json:"listedAt,omitempty"`
+	ReasonCode string `json:"reasonCode,omitempty"`
+	// Problem says why the list is config's or stale, in the daemon's words and never a
+	// server's.
+	Problem string `json:"problem,omitempty"`
+}
+
+// ModelAgent is Claude Code or Codex in model.list.
+type ModelAgent struct {
+	Agent string `json:"agent"` // what session.create { agent } takes
+	Label string `json:"label"`
+	State string `json:"state"` // agent.status's
+	// Ready says a session can start with it now: it's installed and signed in.
+	Ready bool `json:"ready"`
+	// Login is what a person runs in their own terminal to sign in. omni never runs it.
+	Login string `json:"login"`
+}
+
+// ModelRefreshParams is model.refresh's: one provider, by ModelProvider.Name, or every
+// one if it's left out.
+type ModelRefreshParams struct {
+	Provider string `json:"provider,omitempty"`
 }
 
 // ModelInfo is one model a session can be given. Its state is the provider's, from
@@ -327,8 +386,10 @@ type ModelInfo struct {
 	Backend  string `json:"backend,omitempty"` // to pass to daemon.setModel
 	Provider string `json:"provider"`
 	Default  bool   `json:"default"`
-	State    string `json:"state"`
-	Detail   string `json:"detail,omitempty"`
+	// Listed says the provider listed it. Otherwise config names it.
+	Listed bool   `json:"listed"`
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
 	// Destination says where prompts would go on a backend or gateway, for a client to
 	// show before anyone chooses it.
 	Destination *Destination `json:"destination,omitempty"`

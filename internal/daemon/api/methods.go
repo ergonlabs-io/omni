@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -157,11 +158,13 @@ var methodTable = func() map[string]method {
 		def("agent.link", grantConfigure, (*call).agentLink),
 		def("agent.command", grantConfigure, (*call).agentCommand),
 		def("model.list", grantObserve, (*call).modelList),
+		def("model.refresh", grantConfigure, (*call).modelRefresh),
 		def("gateway.list", grantGateway, (*call).gatewayList),
 		def("gateway.save", grantGateway, (*call).gatewaySave),
 		def("gateway.setKey", grantGateway, (*call).gatewaySetKey),
 		def("gateway.setCerts", grantGateway, (*call).gatewaySetCerts),
 		def("gateway.test", grantGateway, (*call).gatewayTest),
+		def("gateway.refresh", grantGateway, (*call).gatewayRefresh),
 		def("gateway.remove", grantGateway, (*call).gatewayRemove),
 		def("gateway.select", grantGateway, (*call).gatewaySelect),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
@@ -362,6 +365,39 @@ func (c *call) modelList(Empty) (ModelListResult, error) {
 		return ModelListResult{}, err
 	}
 	return s.Models(), nil
+}
+
+// ModelRefresher asks providers for their models. An interface because the daemon
+// owns config, and imports this package.
+type ModelRefresher interface {
+	// RefreshModels lists one provider's models, or every one's. Gateways are left out
+	// unless gateways is true, because listing one sends its key. It returns once
+	// each provider has answered or run out of time, and a failure is in the result.
+	RefreshModels(ctx context.Context, p ModelRefreshParams, gateways bool) (ModelListResult, error)
+}
+
+// modelRefreshWait bounds model.refresh. Each provider has a shorter time of its own,
+// and they're asked together.
+const modelRefreshWait = 30 * time.Second
+
+func (c *call) modelRefresh(p ModelRefreshParams) (ModelListResult, error) {
+	s, err := c.settings()
+	if err != nil {
+		return ModelListResult{}, err
+	}
+	r, ok := s.(ModelRefresher)
+	if !ok {
+		return ModelListResult{}, fail(rpcServerError, CodeInternal, "this daemon doesn't list providers' models")
+	}
+	// Listing a gateway sends its key, which is gateway.test's to do, so it takes that
+	// grant. Without it, a refresh of every provider leaves gateways as they are.
+	gateways := c.c.may(grantGateway)
+	if g, ok := s.(GatewayNames); ok && p.Provider != "" && g.IsGateway(p.Provider) && !gateways {
+		return ModelListResult{}, fail(rpcServerError, CodeNotPermitted, "listing a gateway's models needs the %s grant", grantGateway)
+	}
+	ctx, stop := context.WithTimeout(c.ctx, modelRefreshWait)
+	defer stop()
+	return r.RefreshModels(ctx, p, gateways)
 }
 
 // look returns what a session adds up to now, from its writer if it has one here

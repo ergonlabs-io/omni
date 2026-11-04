@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -57,6 +58,8 @@ type Gateway struct {
 	// backend's per-model API styles.
 	Models []string `toml:"typed_models,omitempty"`  // typed by a person
 	Listed []string `toml:"listed_models,omitempty"` // what the gateway last listed
+	// ListedAt is when it listed them. A list older than this field has none.
+	ListedAt time.Time `toml:"listed_at,omitempty"`
 	// CA and ClientCert say the gateway has its own CA bundle, and a client certificate
 	// and key. The files are at GatewayCertPath, named after the gateway, so this file
 	// can't point one at anything else.

@@ -323,3 +323,43 @@ func transportOf(p Provider) *client {
 	}
 	return nil
 }
+
+// ListResult is what List found. Outcome is ProbeOK when the API answered a list, and
+// when it has no list to give, which Listed false says: a list is optional, and its
+// absence is no failure.
+type ListResult struct {
+	Outcome ProbeOutcome
+	Status  int      // the HTTP status behind Outcome, if any
+	Models  []string // what it listed that can be a model's name, in its order
+	Listed  bool     // it answered a list of models, even an empty one
+	// Detail is as ProbeResult's: keyhelper's or clientcert's words, never a server's.
+	Detail string
+}
+
+// List asks an API what models it has, with one GET /v1/models and no model call, so
+// it costs nothing but the request. ctx bounds it. What it keeps of the answer is what
+// Probe keeps: names a person could have typed that don't hold the key.
+func List(ctx context.Context, p Provider) ListResult {
+	c := transportOf(p)
+	if c == nil {
+		return ListResult{Outcome: ProbeUnknown}
+	}
+	keyed, err := c.withKey(ctx)
+	if err != nil {
+		got := ListResult{Outcome: ProbeKeyHelper}
+		var e *Error
+		if errors.As(err, &e) && e.Kind == KindCanceled {
+			got.Detail = "took too long"
+		} else if e != nil {
+			got.Detail = e.Message
+		}
+		return got
+	}
+	var found ProbeResult
+	if stop := keyed.probeList(ctx, &found); stop {
+		return ListResult{Outcome: found.Outcome, Status: found.Status, Detail: found.Detail}
+	}
+	// Anything else, a 403 included, is an API with no list for this key, which some
+	// gateways keep from a key that can still call a model.
+	return ListResult{Outcome: ProbeOK, Status: found.Status, Models: found.Models, Listed: found.Listed}
+}

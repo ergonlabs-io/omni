@@ -87,6 +87,7 @@ GatewayCertsParams?: GatewayCertsParams
 GatewayKeyParams?: GatewayKeyParams
 GatewayListResult?: GatewayListResult
 GatewayRef?: GatewayRef
+GatewayRefreshResult?: GatewayRefreshResult
 GatewaySaveParams?: GatewaySaveParams
 GatewaySelectParams?: GatewaySelectParams
 GatewayTestParams?: GatewayTestParams
@@ -129,10 +130,13 @@ MCPSignIn?: MCPSignIn
 MCPSignInRef?: MCPSignInRef
 MCPTokenParams?: MCPTokenParams
 MCPUnsetEnvParams?: MCPUnsetEnvParams
+ModelAgent?: ModelAgent
 ModelCall?: ModelCall
 ModelInfo?: ModelInfo
 ModelListResult?: ModelListResult
 ModelOutput?: ModelOutput
+ModelProvider?: ModelProvider
+ModelRefreshParams?: ModelRefreshParams
 ModelStatus?: ModelStatus
 ModelUsage?: ModelUsage
 NetworkGrant?: NetworkGrant
@@ -840,6 +844,7 @@ helperArgs?: (string[] | null)
 host: string
 keySaved: boolean
 listed: (string[] | null)
+listedAt?: (string | null)
 model?: (string | null)
 models: (string[] | null)
 name: string
@@ -870,6 +875,14 @@ realCredentials: boolean
 }
 export interface GatewayRef {
 name: string
+}
+export interface GatewayRefreshResult {
+listed: boolean
+listedAt?: (string | null)
+models: (string[] | null)
+problem?: (string | null)
+ran: boolean
+reasonCode?: (string | null)
 }
 export interface GatewaySaveParams {
 apiStyle: string
@@ -1134,6 +1147,13 @@ export interface MCPUnsetEnvParams {
 id: string
 name?: (string | null)
 }
+export interface ModelAgent {
+agent: string
+label: string
+login: string
+ready: boolean
+state: string
+}
 export interface ModelCall {
 bodyRef: string
 flags?: (string[] | null)
@@ -1170,21 +1190,38 @@ backend?: (string | null)
 default: boolean
 destination?: (Destination | null)
 detail?: (string | null)
+listed: boolean
 model: string
 provider: string
 state: string
 }
 export interface ModelListResult {
+agents: (ModelAgent[] | null)
 backend?: (string | null)
 default?: (string | null)
 destination?: (Destination | null)
 locked: boolean
 models: (ModelInfo[] | null)
+providers: (ModelProvider[] | null)
 source?: (string | null)
+}
+export interface ModelProvider {
+detail?: (string | null)
+kind: string
+label: string
+list: string
+listedAt?: (string | null)
+name: string
+problem?: (string | null)
+reasonCode?: (string | null)
+state: string
 }
 export interface ModelOutput {
 family: string
 items: (unknown[] | null)
+}
+export interface ModelRefreshParams {
+provider?: (string | null)
 }
 export interface ModelStatus {
 default?: (string | null)
@@ -1585,6 +1622,7 @@ export interface Methods {
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
   'gateway.list': { params: Empty; result: GatewayListResult }
+  'gateway.refresh': { params: GatewayRef; result: GatewayRefreshResult }
   'gateway.remove': { params: GatewayRef; result: StatusResult }
   'gateway.save': { params: GatewaySaveParams; result: Gateway }
   'gateway.select': { params: GatewaySelectParams; result: StatusResult }
@@ -1603,6 +1641,7 @@ export interface Methods {
   'mcpAuth.status': { params: MCPSignInRef; result: SignInProgress }
   'mcpAuth.unsetEnv': { params: MCPUnsetEnvParams; result: Empty }
   'model.list': { params: Empty; result: ModelListResult }
+  'model.refresh': { params: ModelRefreshParams; result: ModelListResult }
   'project.clearBrowser': { params: ProjectRef; result: Empty }
   'project.create': { params: CreateProjectParams; result: ProjectResult }
   'project.get': { params: ProjectRef; result: ProjectResult }

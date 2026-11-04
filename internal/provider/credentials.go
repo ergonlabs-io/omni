@@ -48,9 +48,15 @@ func ForModel(eff *config.Effective, model string, helpers *keyhelper.Set) (Prov
 
 // New builds the adapter for a family's own API.
 func New(eff *config.Effective, family string) (Provider, error) {
+	return NewAt(eff, family, "")
+}
+
+// NewAt is New at another address, which only a test gives: config has no way to move
+// a family's API. An empty base is the family's own.
+func NewAt(eff *config.Effective, family, base string) (Provider, error) {
 	switch family {
 	case FamilyAnthropic:
-		var o Options
+		o := Options{BaseURL: base}
 		if key, _, ok := eff.SecretFor(AnthropicKeyEnv); ok {
 			o.APIKey = key
 		} else if token, _, ok := eff.SecretFor(AnthropicTokenEnv); ok {
@@ -64,7 +70,7 @@ func New(eff *config.Effective, family string) (Provider, error) {
 		if !ok {
 			return nil, missingCredential(eff, family, OpenAIKeyEnv)
 		}
-		return NewOpenAI(Options{APIKey: key})
+		return NewOpenAI(Options{APIKey: key, BaseURL: base})
 	}
 	return nil, fmt.Errorf("provider: unknown family %q", family)
 }

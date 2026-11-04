@@ -2926,6 +2926,16 @@
             }
           ]
         },
+        "listedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "model": {
           "anyOf": [
             {
@@ -3142,6 +3152,65 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "GatewayRefreshResult": {
+      "properties": {
+        "listed": {
+          "type": "boolean"
+        },
+        "listedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ran": {
+          "type": "boolean"
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ran",
+        "listed",
+        "models"
       ],
       "type": "object"
     },
@@ -4806,6 +4875,33 @@
       ],
       "type": "object"
     },
+    "ModelAgent": {
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "label",
+        "state",
+        "ready",
+        "login"
+      ],
+      "type": "object"
+    },
     "ModelCall": {
       "properties": {
         "bodyRef": {
@@ -4965,6 +5061,9 @@
             }
           ]
         },
+        "listed": {
+          "type": "boolean"
+        },
         "model": {
           "type": "string"
         },
@@ -4979,12 +5078,26 @@
         "model",
         "provider",
         "default",
+        "listed",
         "state"
       ],
       "type": "object"
     },
     "ModelListResult": {
       "properties": {
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelAgent"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "backend": {
           "anyOf": [
             {
@@ -5031,6 +5144,19 @@
             }
           ]
         },
+        "providers": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelProvider"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "source": {
           "anyOf": [
             {
@@ -5044,7 +5170,9 @@
       },
       "required": [
         "locked",
-        "models"
+        "models",
+        "providers",
+        "agents"
       ],
       "type": "object"
     },
@@ -5069,6 +5197,89 @@
         "family",
         "items"
       ],
+      "type": "object"
+    },
+    "ModelProvider": {
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "list": {
+          "type": "string"
+        },
+        "listedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasonCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "label",
+        "state",
+        "list"
+      ],
+      "type": "object"
+    },
+    "ModelRefreshParams": {
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "ModelStatus": {
@@ -8725,6 +8936,15 @@
       },
       "x-grant": "gateway.manage"
     },
+    "gateway.refresh": {
+      "params": {
+        "$ref": "#/$defs/GatewayRef"
+      },
+      "result": {
+        "$ref": "#/$defs/GatewayRefreshResult"
+      },
+      "x-grant": "gateway.manage"
+    },
     "gateway.remove": {
       "params": {
         "$ref": "#/$defs/GatewayRef"
@@ -8886,6 +9106,15 @@
         "$ref": "#/$defs/ModelListResult"
       },
       "x-grant": "session.observe"
+    },
+    "model.refresh": {
+      "params": {
+        "$ref": "#/$defs/ModelRefreshParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelListResult"
+      },
+      "x-grant": "daemon.configure"
     },
     "project.clearBrowser": {
       "params": {

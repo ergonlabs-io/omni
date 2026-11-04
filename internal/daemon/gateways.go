@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/clientcert"
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -77,6 +78,9 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		g.Destination = backendDestination(b)
 		if st, ok := stored[name]; ok && b.Gateway {
 			g.Headers, g.Models, g.Listed = config.HeaderLines(st.Headers), orEmpty(st.Models), orEmpty(st.Listed)
+			if !st.ListedAt.IsZero() {
+				g.ListedAt = st.ListedAt.UTC().Format(time.RFC3339)
+			}
 		}
 		got.Gateways = append(got.Gateways, g)
 	}
@@ -324,7 +328,7 @@ func (s *Settings) checkGateway(p api.GatewaySaveParams, eff *config.Effective, 
 	}
 	sameServer := had && config.SameOrigin(old.BaseURL, clean)
 	if sameServer && old.APIStyle == p.APIStyle {
-		g.Listed = old.Listed
+		g.Listed, g.ListedAt = old.Listed, old.ListedAt
 	}
 	credential := p.Credential
 	if credential == "" {
@@ -444,7 +448,7 @@ func (s *Settings) noteListed(name, base string, models []string) {
 	if !ok || g.BaseURL != base {
 		return
 	}
-	g.Listed = models[:min(len(models), maxListedModels)]
+	g.Listed, g.ListedAt = models[:min(len(models), maxListedModels)], time.Now().UTC().Truncate(time.Second)
 	stored[name] = g
 	if err := config.SaveGateways(s.Home, stored); err != nil && s.Logf != nil {
 		s.Logf("gateway %s: keeping its models: %v", name, err)
