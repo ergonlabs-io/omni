@@ -599,22 +599,13 @@ func (s *Server) driveByID(id event.SessionID) {
 // settleSession clears up one session, and says whether a child left it something it
 // was meant to wake for, which it would have heard if not for the restart.
 func (s *Server) settleSession(id event.SessionID) (bool, error) {
-	// A stream, because this runs for every native session at every start.
-	var r loop.Recovery
-	err := s.cfg.Sessions.Walk(s.runs, id, 0, func(l sessionlog.Line) error {
-		if !loop.RecoveryReads(l.Kind) {
-			return nil
-		}
-		e, err := l.Entry()
-		if err != nil {
-			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
-		}
-		r.Add(e)
-		return nil
-	})
+	// From the summary, because this runs for every native session at every start,
+	// and the summary has read only what is new since the last.
+	sum, err := s.sums.latest(s.runs, id)
 	if err != nil {
 		return false, err
 	}
+	r := &sum.fold.recovery
 	if !r.Needed() {
 		return r.Awaited(), nil
 	}

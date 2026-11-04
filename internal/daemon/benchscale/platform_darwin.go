@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -61,4 +62,12 @@ func loadAverage() string {
 		return "unknown"
 	}
 	return strings.Trim(strings.TrimSpace(string(out)), "{} ")
+}
+
+// maxRSS is a finished process's peak resident set, which darwin gives in bytes.
+func maxRSS(s *os.ProcessState) int64 {
+	if u, ok := s.SysUsage().(*syscall.Rusage); ok {
+		return u.Maxrss
+	}
+	return 0
 }

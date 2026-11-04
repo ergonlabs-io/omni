@@ -113,16 +113,24 @@ func (l *Ledger) posts(fingerprint string) []postImage {
 // reached the log counts as not applied here, and the retry is refused as
 // stale rather than repeated.
 func (l *Ledger) Restore(workspace string, items []event.Item) {
+	restore := l.Restoring(workspace)
+	for _, it := range items {
+		restore(it)
+	}
+}
+
+// Restoring is Restore an item at a time, oldest first, for a log too long to hold.
+func (l *Ledger) Restoring(workspace string) func(event.Item) {
 	root, err := realPath(workspace)
 	if err != nil {
 		root = filepath.Clean(workspace)
 	}
 	inputs := map[event.ToolCallID]string{}
-	for _, it := range items {
+	return func(it event.Item) {
 		switch b := it.Body.(type) {
 		case event.ToolCall:
 			if b.Tool != toolName || len(b.RawInput) == 0 {
-				continue
+				return
 			}
 			if req, f := parseInput(b.RawInput); f == nil {
 				inputs[b.ToolCallID] = req.fingerprint
@@ -131,7 +139,7 @@ func (l *Ledger) Restore(workspace string, items []event.Item) {
 			// A turn's diff is what happened to the files, which says nothing about
 			// what the model has seen of them.
 			if b.ToolCallID == "" {
-				continue
+				return
 			}
 			var posts []postImage
 			for _, c := range b.Changes {

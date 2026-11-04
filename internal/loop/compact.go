@@ -652,7 +652,7 @@ func (s *Session) pointToOriginals(ctx context.Context, turn event.TurnID) error
 		return nil
 	}
 	text := "The originals of what was compacted are in these files, one for each compaction, with every entry's log sequence number. Read or search them when you need a detail the summary doesn't have:\n" + strings.Join(paths, "\n")
-	return s.block(turn, entries, originalsItem, fmt.Sprint(lastSeq(entries)), text)
+	return s.block(turn, prior(entries, originalsItem), originalsItem, fmt.Sprint(lastSeq(entries)), text)
 }
 
 // writeSegments writes each span the log's compactions took out that isn't there

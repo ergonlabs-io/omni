@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -46,4 +47,12 @@ func loadAverage() string {
 		return "unknown"
 	}
 	return string(bytes.Join(bytes.Fields(data)[:3], []byte(" ")))
+}
+
+// maxRSS is a finished process's peak resident set, which Linux gives in KB.
+func maxRSS(s *os.ProcessState) int64 {
+	if u, ok := s.SysUsage().(*syscall.Rusage); ok {
+		return u.Maxrss << 10
+	}
+	return 0
 }

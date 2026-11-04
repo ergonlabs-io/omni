@@ -335,11 +335,11 @@ func (n *Native) stillThere(ctx context.Context, s api.NativeSession) error {
 	if n.Gone == nil {
 		return nil
 	}
-	entries, err := s.Log.Read(ctx, 0, 0)
+	name, err := loop.LastGatewayOf(ctx, s.Log)
 	if err != nil {
 		return err
 	}
-	if name := loop.LastGateway(entries); name != "" {
+	if name != "" {
 		return n.Gone(name)
 	}
 	return nil

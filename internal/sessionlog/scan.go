@@ -36,6 +36,15 @@ type Line struct {
 // Entry decodes the whole line.
 func (l Line) Entry() (event.Entry, error) { return decodeEntry(l.raw) }
 
+// Item is the line's item, undecoded, or nil if the line isn't laid out as this
+// package writes it. Like the Line, it is valid only during the callback.
+func (l Line) Item() []byte {
+	if e, ok := splitEntry(l.raw); ok {
+		return e.item
+	}
+	return nil
+}
+
 // ClientItem reports whether an item's ID came from a client's key, which is what
 // a retry is matched on.
 func ClientItem(id event.ItemID) bool { return strings.HasPrefix(string(id), ClientItemPrefix) }

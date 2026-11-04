@@ -350,6 +350,11 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 		pendingApproval("apr_3"),
 		event.Notice{Level: "warn", Code: loop.NoticeStopped, Text: "t"},
 		event.Notice{Level: "info", Code: loop.NoticeWaiting, Text: "t"},
+		event.PeerMessage{From: "ses_b", Type: "notify", Authority: "child"},
+		// What a summary reads of a call without decoding its output.
+		event.ToolCall{ToolCallID: "c1", Tool: "bash", Status: event.ToolInProgress, RawOutput: json.RawMessage(`"x"`)},
+		event.ToolCall{ToolCallID: "c2", Tool: "bash", Status: event.ToolInProgress},
+		event.ToolCall{ToolCallID: "c2", Tool: "bash", Status: event.ToolCompleted, RawOutput: json.RawMessage(`"done"`)},
 	)
 	entries, err := h.store.Peek(context.Background(), "ses_a", 0)
 	if err != nil {

@@ -77,7 +77,13 @@ func (h *hub) registered(id event.SessionID) bool {
 }
 
 func (h *hub) dial(ctx context.Context, id event.SessionID) (sessionWriter, error) {
-	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout, h.changed)
+	// The summary is read from the files, which costs a stat when it's up to date. It
+	// is only a place to start, so one that can't be had means starting from the top.
+	var sum *summary
+	if h.sums != nil {
+		sum, _ = h.sums.latest(ctx, id)
+	}
+	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout, h.changed, sum)
 	if err != nil {
 		if !h.failing(id) {
 			h.logf("api: writer of %s: %v", id, err)

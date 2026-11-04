@@ -19,6 +19,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -488,6 +490,13 @@ func (r *Recovery) Add(e event.Entry) {
 			r.tasks[b.TaskID] = true
 		}
 	}
+	// So that an empty Recovery is the zero one, however it got there.
+	if len(r.calls) == 0 {
+		r.calls = nil
+	}
+	if len(r.tasks) == 0 {
+		r.tasks = nil
+	}
 }
 
 // Needed reports whether the log so far stops in the middle of something.
@@ -499,28 +508,70 @@ func (r *Recovery) Needed() bool {
 // which the daemon that accepted it didn't get to.
 func (r *Recovery) Awaited() bool { return !r.over && r.mail.Len() > 0 }
 
+// RecoveryState is a Recovery as it is kept on disk.
+type RecoveryState struct {
+	Over    bool               `json:"over,omitempty"`
+	InTurn  bool               `json:"inTurn,omitempty"`
+	Compact bool               `json:"compact,omitempty"`
+	Calls   []event.ToolCallID `json:"calls,omitempty"`
+	Tasks   []event.TaskID     `json:"tasks,omitempty"`
+	Mail    []event.ItemID     `json:"mail,omitempty"`
+}
+
+// State is what Recovery has taken in so far.
+func (r *Recovery) State() RecoveryState {
+	return RecoveryState{
+		Over: r.over, InTurn: r.inTurn, Compact: r.compact,
+		Calls: slices.Sorted(maps.Keys(r.calls)), Tasks: slices.Sorted(maps.Keys(r.tasks)), Mail: r.mail.Waiting(),
+	}
+}
+
+// Recovery goes on from a state.
+func (s RecoveryState) Recovery() Recovery {
+	r := Recovery{over: s.Over, inTurn: s.InTurn, compact: s.Compact, mail: inbox.TallyOf(s.Mail)}
+	for _, id := range s.Calls {
+		if r.calls == nil {
+			r.calls = map[event.ToolCallID]bool{}
+		}
+		r.calls[id] = true
+	}
+	for _, id := range s.Tasks {
+		if r.tasks == nil {
+			r.tasks = map[event.TaskID]bool{}
+		}
+		r.tasks[id] = true
+	}
+	return r
+}
+
+// Clone is a Recovery that goes on apart from this one.
+func (r *Recovery) Clone() Recovery {
+	return Recovery{over: r.over, inTurn: r.inTurn, compact: r.compact, calls: maps.Clone(r.calls), tasks: maps.Clone(r.tasks), mail: r.mail.Clone()}
+}
+
 // Settle does the part of a run that costs nothing and needs nobody: it stops what
 // the last run left going and says what became of it. It asks no model anything, so
 // a daemon can do it at every start. A turn that could carry on stays open for
 // someone to ask for that.
 func (s *Session) Settle(ctx context.Context) error {
-	if err := s.Prepare(ctx); err != nil {
+	o := newOpening()
+	if err := s.prepare(ctx, o); err != nil {
 		return err
 	}
 	s.logCtx = context.WithoutCancel(ctx)
 	s.outer = ctx
-	entries, err := s.cfg.Log.Read(ctx, 0, 0)
+	if o.over {
+		return nil
+	}
+	resume, err := o.abandoned(ctx, s.cfg.Log)
 	if err != nil {
 		return err
 	}
-	if ended(entries) {
-		return nil
-	}
-	if err := s.recover(entries, abandoned(entries)); err != nil {
+	if err := s.recover(o, resume); err != nil {
 		return err
 	}
 	// Whoever asked has gone with the daemon they asked, and nobody is here to spend for.
-	if CompactionWanted(entries) {
+	if o.compact {
 		_, err = s.notify("", "warn", NoticeCompactionFailed, "could not compact: the daemon stopped first")
 	}
 	return err
@@ -532,7 +583,9 @@ func (s *Session) Settle(ctx context.Context) error {
 // it has one task, and what it ends with is its result. Run returns an error only if
 // the session had to stop: the log couldn't be written, or the lease was lost.
 func (s *Session) Run(ctx context.Context) (err error) {
-	if err := s.Prepare(ctx); err != nil {
+	o := newOpening()
+	restore := s.ledger.Restoring(s.workspace)
+	if err := s.prepare(ctx, o); err != nil {
 		return s.ending(ctx, err)
 	}
 	s.logCtx = context.WithoutCancel(ctx)
@@ -540,20 +593,32 @@ func (s *Session) Run(ctx context.Context) (err error) {
 	ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
 
-	entries, err := s.cfg.Log.Read(ctx, 0, 0)
-	if err != nil {
+	// The ledger needs the calls and diffs that opening drops, so it reads the log as
+	// far as opening has, and from there they read it together.
+	end := o.next
+	if _, err := Stream(ctx, s.cfg.Log, 0, func(e event.Entry) error {
+		if e.Seq >= end {
+			return errEnough
+		}
+		restore(e.Item)
+		return nil
+	}); err != nil && !errors.Is(err, errEnough) {
 		return s.ending(ctx, err)
 	}
-	if ended(entries) {
+	o.also = func(e event.Entry) { restore(e.Item) }
+	if err := o.catchUp(ctx, s.cfg.Log); err != nil {
+		return s.ending(ctx, err)
+	}
+	o.also = nil
+	if o.over {
 		return nil
 	}
-	s.ledger.Restore(s.workspace, items(entries))
 
 	// A session that has been told to stop has to hear about it even while it is
 	// waiting on a model, so the log is followed from here on.
 	follow, stopFollowing := context.WithCancel(ctx)
 	var following sync.WaitGroup
-	following.Go(func() { s.follow(follow, lastSeq(entries)+1) })
+	following.Go(func() { s.follow(follow, o.last+1) })
 	defer func() {
 		stopFollowing()
 		following.Wait()
@@ -561,10 +626,14 @@ func (s *Session) Run(ctx context.Context) (err error) {
 	}()
 
 	var resume *startedTurn
-	if abandoned(entries) {
-		resume = openTurn(entries)
+	abandoned, err := o.abandoned(ctx, s.cfg.Log)
+	if err != nil {
+		return s.ending(ctx, err)
 	}
-	if err := s.recover(entries, resume != nil); err != nil {
+	if abandoned {
+		resume = o.turn
+	}
+	if err := s.recover(o, resume != nil); err != nil {
 		return err
 	}
 	return s.drive(ctx, resume)
@@ -804,14 +873,6 @@ func randomID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:]) // never fails
 	return hex.EncodeToString(b[:])
-}
-
-func items(entries []event.Entry) []event.Item {
-	out := make([]event.Item, len(entries))
-	for i, e := range entries {
-		out[i] = e.Item
-	}
-	return out
 }
 
 func lastSeq(entries []event.Entry) uint64 {

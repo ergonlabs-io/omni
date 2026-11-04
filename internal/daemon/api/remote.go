@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -17,7 +16,8 @@ const (
 	// callTimeout is how long a submit waits for a writer. A retry with the same
 	// clientMsgId is safe, whether or not the first one landed.
 	callTimeout = 10 * time.Second
-	// adoptTimeout bounds reading a session's whole log when first meeting it.
+	// adoptTimeout bounds catching up with a session's log when first meeting it:
+	// from its summary, or the whole of it if there is none that fits.
 	adoptTimeout = 30 * time.Second
 	// settleTimeout is how long a submit waits to see its own entry come back. Past
 	// it the item is still in, and only the view is behind.
@@ -43,8 +43,7 @@ type remote struct {
 	changed func(event.SessionID)
 
 	mu      sync.Mutex
-	fold    *fold
-	mail    inbox.Tally
+	fold    *fold         // its mail is what waits for the session to read it
 	moved   chan struct{} // closed and replaced whenever fold changes
 	streams map[*stream]struct{}
 
@@ -53,8 +52,10 @@ type remote struct {
 }
 
 // dialWriter connects to a launch process and reads its log up to where it was on
-// connecting. The caller owns the result, which ends with close.
-func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout time.Duration, changed func(event.SessionID)) (*remote, error) {
+// connecting. It starts from sum, the session's summary, if there is one and the log
+// is as far on as that: then only what is past it comes over the socket. The caller
+// owns the result, which ends with close.
+func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout time.Duration, changed func(event.SessionID), sum *summary) (*remote, error) {
 	hello, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	calls, err := connect(hello, socket)
@@ -83,8 +84,12 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 		calls.Close()
 		return nil, err
 	}
+	var from uint64
+	if sum != nil && sum.fold.lastSeq <= r.info.Head {
+		r.fold, from = sum.fold.view(), sum.fold.lastSeq+1
+	}
 	var head writerSeq
-	if err := r.mirror.Call(hello, methodWriterSubscribe, writerSubscribe{}, &head); err != nil {
+	if err := r.mirror.Call(hello, methodWriterSubscribe, writerSubscribe{from}, &head); err != nil {
 		r.hangUp()
 		return nil, err
 	}
@@ -117,7 +122,6 @@ func (r *remote) follow() {
 		}
 		r.mu.Lock()
 		r.fold.apply(e)
-		r.mail.Add(e)
 		close(r.moved)
 		r.moved = make(chan struct{})
 		r.mu.Unlock()
@@ -129,7 +133,7 @@ func (r *remote) follow() {
 func (r *remote) unread() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.mail.Len()
+	return r.fold.mail.Len()
 }
 
 // reach waits until the mirror has seen seq.
@@ -282,24 +286,36 @@ func (r *remote) snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.
 
 // entries returns the log as far as the mirror has it.
 func (r *remote) entries(ctx context.Context) ([]event.Entry, error) {
+	var entries []event.Entry
+	err := r.each(ctx, 0, func(e event.Entry) error {
+		entries = append(entries, e)
+		return nil
+	})
+	return entries, err
+}
+
+// each calls fn on the log from seq from as far as the mirror has it, an entry at a
+// time, over a subscription of its own.
+func (r *remote) each(ctx context.Context, from uint64, fn func(event.Entry) error) error {
 	head := r.view().lastSeq
-	if head == 0 {
-		return nil, nil
+	if head == 0 || head < from {
+		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sub, err := r.Subscribe(ctx, 0)
+	sub, err := r.Subscribe(ctx, from)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	entries := make([]event.Entry, 0, head)
 	for e := range sub.Entries() {
-		entries = append(entries, e)
+		if err := fn(e); err != nil {
+			return err
+		}
 		if e.Seq >= head {
-			return entries, nil
+			return nil
 		}
 	}
-	return nil, sub.Err()
+	return sub.Err()
 }
 
 // stream is one subscription on a writer socket.

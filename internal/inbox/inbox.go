@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -324,10 +325,37 @@ func (t *Tally) Add(e event.Entry) {
 			}
 		}
 	}
+	if len(t.waiting) == 0 {
+		t.waiting = nil // so that an empty tally is the zero one, however it got there
+	}
 }
 
 // Len is how many messages are waiting.
 func (t *Tally) Len() int { return len(t.waiting) }
+
+// Waiting is the messages waiting, by item, in no order that means anything but a
+// stable one. It and TallyOf are how a tally is kept on disk.
+func (t *Tally) Waiting() []event.ItemID {
+	if len(t.waiting) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(t.waiting))
+}
+
+// TallyOf is a tally with these waiting.
+func TallyOf(waiting []event.ItemID) Tally {
+	var t Tally
+	for _, id := range waiting {
+		if t.waiting == nil {
+			t.waiting = map[event.ItemID]bool{}
+		}
+		t.waiting[id] = true
+	}
+	return t
+}
+
+// Clone is a tally that goes on apart from this one.
+func (t *Tally) Clone() Tally { return Tally{waiting: maps.Clone(t.waiting)} }
 
 // Take is as many pending messages as one delivery holds.
 func Take(pending []Message) []Message {

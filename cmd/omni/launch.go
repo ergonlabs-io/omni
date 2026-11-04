@@ -303,7 +303,7 @@ func planSession(home string) daemon.WrappedPlan {
 // told: the socket is the registration, and it finds it whenever it next looks.
 func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *taintWatch) record.LogHost {
 	return func(id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) sessionlog.Log {
-		host, err := api.NewHost(context.Background(), id, log, lease)
+		host, err := api.NewHostFrom(context.Background(), id, log, lease, daemon.SummaryFile(home))
 		if err != nil {
 			warnNoDaemon(err)
 			return nil

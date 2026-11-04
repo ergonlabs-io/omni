@@ -399,16 +399,40 @@ func randomItemID() (event.ItemID, error) {
 // there. A retry carries on from wherever the log got to, and one overlapping
 // the first attempt waits for it, since both would otherwise copy the same entries.
 func (w *writer) copyIn(ctx context.Context, entries []event.Entry, then []event.Item, done event.Item) error {
+	return w.copyFrom(ctx, uint64(len(entries)), func(from uint64, fn func(event.Entry) error) error {
+		for _, e := range entries[from-1:] {
+			if err := fn(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, then, done)
+}
+
+// errCopied stops reading a history that goes on past what is being copied.
+var errCopied = errors.New("api: copied")
+
+// copyFrom is copyIn for a history too long to hold: it is the first through entries
+// of a log, and read calls fn on them from seq from, oldest first.
+func (w *writer) copyFrom(ctx context.Context, through uint64, read func(from uint64, fn func(event.Entry) error) error, then []event.Item, done event.Item) error {
 	w.copying.Lock()
 	defer w.copying.Unlock()
 	if w.has(done.ID) {
 		return nil
 	}
 	// A retry can have read the source before the attempt it follows did.
-	have := min(w.view().lastSeq, uint64(len(entries)))
-	for _, e := range entries[have:] {
-		if err := w.copied(ctx, e); err != nil {
+	if have := min(w.view().lastSeq, through); have < through {
+		err := read(have+1, func(e event.Entry) error {
+			if e.Seq > through {
+				return errCopied
+			}
+			return w.copied(ctx, e)
+		})
+		if err != nil && !errors.Is(err, errCopied) {
 			return err
+		}
+		if got := w.view().lastSeq; got < through {
+			return fmt.Errorf("api: %s: the history to copy ended at seq %d, short of %d", w.id, got, through)
 		}
 	}
 	for _, item := range then {

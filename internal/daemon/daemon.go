@@ -365,6 +365,10 @@ func prepareServers(p Paths) error {
 // reach it can write the session, so it goes behind the same walls as the daemon's.
 // The caller must hold the session's lease, which makes anything at that path a dead
 // process's.
+// SummaryFile is where the daemon keeps what it knows about sessions between runs,
+// which a launch process can start its writer from.
+func SummaryFile(home string) string { return filepath.Join(PathsFor(home).Dir, summaryFile) }
+
 func ListenWriter(home string, id event.SessionID) (*net.UnixListener, error) {
 	p := PathsFor(home)
 	path := api.WriterSocket(p.Writers, id)

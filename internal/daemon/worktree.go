@@ -110,11 +110,11 @@ func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.
 // heldFolders is what a session has now, in canonical paths: its grants, and what
 // the repos say today, which is what a session starting now would go by.
 func heldFolders(ctx context.Context, s api.NativeSession) ([]event.Folder, error) {
-	entries, err := s.Log.Read(ctx, 0, 0)
+	grants, err := loop.GrantsOf(ctx, s.Log)
 	if err != nil {
 		return nil, err
 	}
-	held, _, err := project.Narrow(project.WithGrants(s.Meta.Folders, entries))
+	held, _, err := project.Narrow(project.WithGrants(s.Meta.Folders, grants))
 	if err != nil {
 		return nil, err
 	}

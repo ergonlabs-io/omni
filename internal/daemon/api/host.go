@@ -95,7 +95,25 @@ type Host struct {
 
 // NewHost takes over a session's log and lease. Nothing can reach it until Serve.
 func NewHost(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease) (*Host, error) {
-	w, err := newWriter(ctx, id, log, lease, emptySummary())
+	return NewHostFrom(ctx, id, log, lease, "")
+}
+
+// hostFromSummary is how long a log has to be before a host looks for its summary.
+var hostFromSummary uint64 = catchUpBatch
+
+// NewHostFrom is NewHost for a session the daemon may have a summary of, saved in the
+// file summaries: it catches up from there, and not from the top of the log. A file
+// that is missing or can't be used costs only that.
+func NewHostFrom(ctx context.Context, id event.SessionID, log sessionlog.Log, lease sessionlog.Lease, summaries string) (*Host, error) {
+	sum := emptySummary()
+	// A log as short as one read of it isn't worth a pass over the file, and a new
+	// session, which most launches are, has next to nothing in it.
+	if log.Head() > hostFromSummary {
+		if saved := savedSummaryOf(summaries, id); saved != nil && saved.fold.lastSeq <= log.Head() {
+			sum = saved
+		}
+	}
+	w, err := newWriter(ctx, id, log, lease, sum)
 	if err != nil {
 		return nil, err
 	}

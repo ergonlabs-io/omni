@@ -244,3 +244,49 @@ type Unknown struct {
 }
 
 func (u Unknown) ItemKind() Kind { return u.Type }
+
+// ToolCallHead reads a tool call's ID and status from its item, stopping as soon as it
+// has both. They come before its input and output, which are most of it, so a reader
+// that only follows which calls are open needn't decode those. ok is false for an item
+// that isn't a tool call or isn't laid out so, which the caller decodes whole.
+func ToolCallHead(item []byte) (id ToolCallID, status ToolStatus, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(item))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "", "", false
+	}
+	var haveID, haveStatus bool
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return "", "", false
+		}
+		switch t {
+		case "kind":
+			var k Kind
+			if dec.Decode(&k) != nil || k != KindToolCall {
+				return "", "", false
+			}
+		case "toolCallId":
+			if dec.Decode(&id) != nil {
+				return "", "", false
+			}
+			haveID = true
+		case "status":
+			if dec.Decode(&status) != nil {
+				return "", "", false
+			}
+			haveStatus = true
+		case "rawInput", "rawOutput":
+			return "", "", false // past where they would be
+		default:
+			var skip json.RawMessage
+			if dec.Decode(&skip) != nil {
+				return "", "", false
+			}
+		}
+		if haveID && haveStatus {
+			return id, status, true
+		}
+	}
+	return "", "", false
+}

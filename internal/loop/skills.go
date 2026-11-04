@@ -21,7 +21,7 @@ const noSkills = "This project has no skills any more."
 // are advice, so nothing about them can stop a turn. The block goes in the tail, which
 // is why a session's skills can change without touching its prefix, and a repository
 // can't reach a session's cache by adding one.
-func (s *Session) refreshSkills(turn event.TurnID, entries []event.Entry, suffix string) error {
+func (s *Session) refreshSkills(turn event.TurnID, warned, before, suffix string) error {
 	dirs, root, err := projectDirs(s.workspace)
 	if err != nil {
 		_, err := s.notify(turn, "warn", NoticeSkills, "could not look for skills: "+err.Error())
@@ -36,13 +36,12 @@ func (s *Session) refreshSkills(turn event.TurnID, entries []event.Entry, suffix
 	})
 	s.skills.Store(&found)
 
-	if warning := found.Warning(); warning != "" && warning != lastNotice(entries, NoticeSkills) {
+	if warning := found.Warning(); warning != "" && warning != warned {
 		if _, err := s.notify(turn, "warn", NoticeSkills, warning); err != nil {
 			return err
 		}
 	}
 	text := found.Text
-	before := prior(entries, skillsItem)
 	if text == "" {
 		if before == "" {
 			return nil
@@ -52,7 +51,7 @@ func (s *Session) refreshSkills(turn event.TurnID, entries []event.Entry, suffix
 	if before == text {
 		return nil
 	}
-	if err := s.block(turn, entries, skillsItem, suffix, text); err != nil {
+	if err := s.block(turn, before, skillsItem, suffix, text); err != nil {
 		return err
 	}
 	usage := found.Usage()
@@ -63,16 +62,6 @@ func (s *Session) refreshSkills(turn event.TurnID, entries []event.Entry, suffix
 func (s *Session) reportSkills(turn event.TurnID, id event.ItemID, usage event.SchemaUsage) error {
 	_, err := s.add(turn, id, event.Usage{Scope: ledger.SchemaScope, Schemas: []event.SchemaUsage{usage}})
 	return err
-}
-
-// lastNotice is the text of the latest notice with this code.
-func lastNotice(entries []event.Entry, code string) string {
-	for i := len(entries) - 1; i >= 0; i-- {
-		if n, ok := entries[i].Item.Body.(event.Notice); ok && n.Code == code {
-			return n.Text
-		}
-	}
-	return ""
 }
 
 // skillReads is what the read tool tells about a file. A read of a listed skill's file

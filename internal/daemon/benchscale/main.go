@@ -40,6 +40,10 @@ func main() {
 		runChild(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == pathChildArg {
+		runPathChild(os.Args[2:])
+		return
+	}
 	os.Exit(run())
 }
 
@@ -133,6 +137,7 @@ type scaleCase struct {
 
 var allCases = []scaleCase{
 	{"big", 1200 << 20, (*harness).bigSession},
+	{"paths", 1300 << 20, (*harness).sessionPaths},
 	{"many", 400 << 20, (*harness).manySessions},
 	{"active", 2 << 30, (*harness).activeSessions},
 	{"subscribers", 1 << 30, (*harness).subscribers},

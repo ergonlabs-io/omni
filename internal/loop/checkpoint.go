@@ -67,13 +67,12 @@ func (s *Session) turnDiff(turn event.TurnID) error {
 
 // tellReverts tells the model about the latest revert, the first time it could matter.
 // What the model remembers of the files is now wrong, and nothing else would say so.
-func (s *Session) tellReverts(turn event.TurnID, entries []event.Entry, suffix string) error {
-	for i := len(entries) - 1; i >= 0; i-- {
-		if n, ok := entries[i].Item.Body.(event.Notice); ok && n.Code == NoticeReverted {
-			text := fmt.Sprintf("At log position %s: %s\nFiles may no longer be as you last saw them. Read them again before you rely on them.",
-				strconv.FormatUint(entries[i].Seq, 10), strings.TrimSpace(n.Text))
-			return s.block(turn, entries, revertItem, suffix, text)
-		}
+func (s *Session) tellReverts(turn event.TurnID, reverted *event.Entry, before, suffix string) error {
+	if reverted == nil {
+		return nil
 	}
-	return nil
+	n := reverted.Item.Body.(event.Notice)
+	text := fmt.Sprintf("At log position %s: %s\nFiles may no longer be as you last saw them. Read them again before you rely on them.",
+		strconv.FormatUint(reverted.Seq, 10), strings.TrimSpace(n.Text))
+	return s.block(turn, before, revertItem, suffix, text)
 }

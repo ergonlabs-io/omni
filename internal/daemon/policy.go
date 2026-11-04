@@ -8,6 +8,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -28,11 +29,12 @@ type PolicyFiles struct {
 // a way out of a repo's rules. A repo can only narrow, so a folder too many costs nothing but a stricter answer.
 // This reads repos, so don't hold anything other work waits on while it runs.
 func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engine, error) {
-	entries, err := s.Log.Read(ctx, 0, 0)
+	// Of reads nothing of a log but its grants, so those are all it is given.
+	grants, err := loop.GrantsOf(ctx, s.Log)
 	if err != nil {
 		return nil, err
 	}
-	return f.Of(ctx, s.Meta, entries)
+	return f.Of(ctx, s.Meta, grants)
 }
 
 // Of makes the rules from a session's record and log, for one this daemon doesn't run.

@@ -19,17 +19,16 @@ import (
 // freezes the prefix and logs what the model needs to know about where it is. It
 // can run any number of times.
 func (s *Session) Prepare(ctx context.Context) error {
-	entries, err := s.cfg.Log.Read(ctx, 0, 0)
-	if err != nil {
+	return s.prepare(ctx, newOpening())
+}
+
+// prepare is Prepare, reading the log into o, which is left caught up with
+// whatever it wrote.
+func (s *Session) prepare(ctx context.Context, o *opening) error {
+	if err := o.catchUp(ctx, s.cfg.Log); err != nil {
 		return err
 	}
-	var prefix *event.ContextPrefix
-	for _, e := range entries {
-		if p, ok := e.Item.Body.(event.ContextPrefix); ok {
-			prefix = &p
-		}
-	}
-	if prefix != nil {
+	if prefix := o.prefix; prefix != nil {
 		// The log decides what a session is, not whoever is running it now.
 		if prefix.Family != s.family {
 			// History is kept in its API's own shape and omni doesn't translate it, so a
@@ -45,7 +44,10 @@ func (s *Session) Prepare(ctx context.Context) error {
 		}
 		// Only a fork names a model its log doesn't: the prefix came with the copy.
 		s.tools = s.build()
-		return s.freeze(ctx, prefix.System, prefix.Params, "forked to "+s.model)
+		if err := s.freeze(ctx, prefix.System, prefix.Params, "forked to "+s.model); err != nil {
+			return err
+		}
+		return o.catchUp(ctx, s.cfg.Log)
 	}
 
 	if s.model == "" {
@@ -59,7 +61,13 @@ func (s *Session) Prepare(ctx context.Context) error {
 	if err := s.freeze(ctx, systemPrompt, params, ""); err != nil {
 		return err
 	}
-	return s.refresh(ctx, "")
+	if err := o.catchUp(ctx, s.cfg.Log); err != nil {
+		return err
+	}
+	if err := s.refreshFrom(ctx, "", o); err != nil {
+		return err
+	}
+	return o.catchUp(ctx, s.cfg.Log)
 }
 
 // freeze logs a prefix for the session's model. The tools are rendered for it,
@@ -137,26 +145,31 @@ const noMCP = "This project has no MCP servers any more."
 // it goes in the tail as system input: the prefix never changes, so this can't
 // cost the cache, and each block is logged only when it differs from the last.
 func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
-	entries, err := s.cfg.Log.Read(ctx, 0, 0)
-	if err != nil {
+	o := newOpening()
+	if err := o.catchUp(ctx, s.cfg.Log); err != nil {
 		return err
 	}
+	return s.refreshFrom(ctx, turn, o)
+}
+
+// refreshFrom is refresh, for a log read as far as o.
+func (s *Session) refreshFrom(ctx context.Context, turn event.TurnID, o *opening) error {
 	// A turn can't name these: one that is resumed refreshes twice.
-	suffix := strconv.FormatUint(lastSeq(entries), 10)
+	suffix := strconv.FormatUint(o.last, 10)
 	date := s.cfg.Now().UTC().Format(time.DateOnly)
-	if err := s.block(turn, entries, environmentItem, suffix, environment(s.workspace, date)); err != nil {
+	if err := s.block(turn, o.blocks[environmentItem], environmentItem, suffix, environment(s.workspace, date)); err != nil {
 		return err
 	}
 
-	if err := s.refreshMCP(turn, entries, suffix); err != nil {
+	if err := s.refreshMCP(turn, o.blocks[mcpItem], suffix); err != nil {
 		return err
 	}
 
-	if err := s.refreshSkills(turn, entries, suffix); err != nil {
+	if err := s.refreshSkills(turn, o.skills, o.blocks[skillsItem], suffix); err != nil {
 		return err
 	}
 
-	if err := s.tellReverts(turn, entries, suffix); err != nil {
+	if err := s.tellReverts(turn, o.reverted, o.blocks[revertItem], suffix); err != nil {
 		return err
 	}
 
@@ -165,14 +178,14 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 		// Instructions are advice. Losing them is worth saying, not stopping for.
 		return s.warn(turn, "could not read project instructions: "+err.Error())
 	}
-	before := prior(entries, instructionsItem)
+	before := o.blocks[instructionsItem]
 	if found.text == "" {
 		found.text = noInstructions
 	}
 	if before == "" && found.text == noInstructions {
 		return nil
 	}
-	if err := s.block(turn, entries, instructionsItem, suffix, found.text); err != nil {
+	if err := s.block(turn, before, instructionsItem, suffix, found.text); err != nil {
 		return err
 	}
 	if found.truncated && before != found.text {
@@ -184,7 +197,7 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 // refreshMCP tells the model what servers there are, and the names of the tools of
 // those that have started. A project's servers are advice as well: a file that
 // can't be read leaves the session without them.
-func (s *Session) refreshMCP(turn event.TurnID, entries []event.Entry, suffix string) error {
+func (s *Session) refreshMCP(turn event.TurnID, before, suffix string) error {
 	text, err := s.mcp.Summary()
 	if err != nil {
 		if _, err := s.notify(turn, "warn", NoticeMCPConfig, "could not read the project's MCP servers: "+err.Error()); err != nil {
@@ -192,12 +205,12 @@ func (s *Session) refreshMCP(turn event.TurnID, entries []event.Entry, suffix st
 		}
 	}
 	if text == "" {
-		if prior(entries, mcpItem) == "" {
+		if before == "" {
 			return nil
 		}
 		text = noMCP
 	}
-	return s.block(turn, entries, mcpItem, suffix, text)
+	return s.block(turn, before, mcpItem, suffix, text)
 }
 
 func (s *Session) warn(turn event.TurnID, text string) error {
@@ -205,9 +218,9 @@ func (s *Session) warn(turn event.TurnID, text string) error {
 	return err
 }
 
-// block logs a context block if it differs from the block's latest.
-func (s *Session) block(turn event.TurnID, entries []event.Entry, name, suffix, text string) error {
-	if prior(entries, name) == text {
+// block logs a context block if it differs from the block's latest, before.
+func (s *Session) block(turn event.TurnID, before, name, suffix, text string) error {
+	if before == text {
 		return nil
 	}
 	_, err := s.add(turn, event.ItemID(name+suffix), event.UserMessage{
@@ -239,9 +252,9 @@ func prior(entries []event.Entry, prefix string) string {
 // nothing is waiting for the answer. Background tasks are lost, since nothing
 // recorded how they ended. If the session won't carry on by itself, the turn is
 // closed too.
-func (s *Session) recover(entries []event.Entry, resume bool) error {
+func (s *Session) recover(o *opening, resume bool) error {
 	waiting := map[event.ToolCallID]bool{}
-	for _, r := range Unanswered(entries) {
+	for _, r := range o.unanswered {
 		if err := s.endRequest("", r, event.ReasonSessionStopped); err != nil {
 			return err
 		}
@@ -249,47 +262,9 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 	}
 
 	// What a fork copied is running in its source, if anywhere, and isn't this
-	// session's to stop.
-	forked := -1
-	for i, e := range entries {
-		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeForked {
-			forked = i
-		}
-	}
-
-	latest := map[event.ToolCallID]event.ToolCall{}
-	turns := map[event.ToolCallID]event.TurnID{}
-	tasks := map[event.TaskID]event.Task{}
-	taskTurns := map[event.TaskID]event.TurnID{}
-	forkedTasks := map[event.TaskID]bool{}
-	var order []event.ToolCallID
-	var taskOrder []event.TaskID
-	for i, e := range entries {
-		switch b := e.Item.Body.(type) {
-		case event.ToolCall:
-			if _, seen := latest[b.ToolCallID]; !seen {
-				order = append(order, b.ToolCallID)
-			}
-			if i < forked {
-				b.Process = nil
-			}
-			latest[b.ToolCallID] = b
-			turns[b.ToolCallID] = e.TurnID
-		case event.Task:
-			if _, seen := tasks[b.TaskID]; !seen {
-				taskOrder = append(taskOrder, b.TaskID)
-			}
-			tasks[b.TaskID] = b
-			taskTurns[b.TaskID] = e.TurnID
-			forkedTasks[b.TaskID] = i < forked
-		}
-	}
-
-	for _, id := range order {
-		c := latest[id]
-		if !open(c.Status) {
-			continue
-		}
+	// session's to stop: opening has dropped the processes of those.
+	for _, open := range o.openCalls() {
+		c, id, turn := open.call, open.call.ToolCallID, open.turn
 		state := s.orphan(c)
 		if state != "" {
 			c.RawOutput, _ = json.Marshal(struct {
@@ -298,7 +273,6 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 		}
 		done := time.Now().UnixMilli()
 		c.CompletedAtMs = &done
-		turn := turns[id]
 		if waiting[id] {
 			c.Status = event.ToolCancelled
 			c.RawOutput, _ = json.Marshal(struct {
@@ -329,27 +303,28 @@ func (s *Session) recover(entries []event.Entry, resume bool) error {
 		}
 	}
 
-	for _, id := range taskOrder {
-		task := tasks[id]
+	for _, id := range o.taskOrder {
+		t := o.tasks[id]
+		task := t.task
 		if event.TaskFinished(task.State) {
 			continue
 		}
-		if c := latest[tools.TaskCall(id)]; c.Process != nil {
-			tools.StopOrphan(*c.Process, s.lim.Grace)
+		if p := o.taskProcess(id); p != nil {
+			tools.StopOrphan(*p, s.lim.Grace)
 		}
 		task.State = event.TaskLost
-		if _, err := s.add(taskTurns[id], tools.TaskItemID(id), task); err != nil {
+		if _, err := s.add(t.turn, tools.TaskItemID(id), task); err != nil {
 			return err
 		}
 		// A fork never had these to lose: it only has them in the history it copied.
-		if !forkedTasks[id] {
+		if !t.forked {
 			if err := s.postTaskEvent(tools.TaskEvent{Task: id, Seq: 1, TaskStatus: tools.TaskStatus{State: event.TaskLost}}); err != nil {
 				return err
 			}
 		}
 	}
 
-	if t := openTurn(entries); t != nil && !resume {
+	if t := o.turn; t != nil && !resume {
 		_, err := s.notify(t.id, "warn", NoticeTurnFailed, "the session stopped during this turn")
 		return err
 	}

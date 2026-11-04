@@ -420,6 +420,25 @@ func (c *call) history(meta event.SessionMeta) ([]event.Entry, error) {
 	return c.s.cfg.Sessions.Peek(c.ctx, meta.ID, 0)
 }
 
+// historyFrom calls fn on a session's entries from seq from, oldest first, through the
+// writer if another process has the session. It streams, so it holds one entry of a
+// log of any size.
+func (c *call) historyFrom(meta event.SessionMeta, from uint64, fn func(event.Entry) error) error {
+	if l := c.line(meta); l != nil {
+		defer c.s.hub.done(l)
+		if r, ok := l.w.(*remote); ok {
+			return r.each(c.ctx, from, fn)
+		}
+	}
+	return c.s.cfg.Sessions.Walk(c.ctx, meta.ID, from, func(l sessionlog.Line) error {
+		e, err := l.Entry()
+		if err != nil {
+			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
+		}
+		return fn(e)
+	})
+}
+
 func (c *call) sessionOf(sum *summary) Session {
 	stuck := c.s.hub.stuck(sum.meta.ID)
 	f, live := c.look(sum, stuck)
@@ -684,20 +703,41 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	if err != nil {
 		return ForkResult{}, err
 	}
-	entries, err := c.history(source)
+	// The source is read twice, a stream each time, and never held: once for what the
+	// fork is given, and again to copy it. It is copied as far as the first read got,
+	// whatever it has gone on to since.
+	var last uint64
+	var grants []event.Entry
+	var used *int64 // the context the copy's latest usage says it took
+	err = c.historyFrom(source, 0, func(e event.Entry) error {
+		last = e.Seq
+		switch b := e.Item.Body.(type) {
+		case event.FolderGrant:
+			grants = append(grants, e)
+		case event.Usage:
+			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
+				if b.Context != nil && b.Context.Used != nil {
+					used = b.Context.Used
+				}
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return ForkResult{}, err
 	}
-	source.Inherited = project.Inherit(source, entries)
-	now := project.WithGrants(source.Folders, entries)
+	source.Inherited = project.Inherit(source, grants)
+	now := project.WithGrants(source.Folders, grants)
+	through := last
 	if p.FromSeq != nil {
-		if *p.FromSeq > uint64(len(entries)) {
+		if *p.FromSeq > last {
 			return ForkResult{}, invalidParams("fromSeq %d is past the end of the log", *p.FromSeq)
 		}
-		entries = entries[:*p.FromSeq]
+		through = *p.FromSeq
 	}
+	before := slices.DeleteFunc(slices.Clone(grants), func(e event.Entry) bool { return e.Seq > through })
 	var taken []event.Item
-	for i, g := range project.Taken(project.WithGrants(source.Folders, entries), now) {
+	for i, g := range project.Taken(project.WithGrants(source.Folders, before), now) {
 		taken = append(taken, event.Item{ID: itemIDFor(fmt.Sprintf("%s\x00taken\x00%d", key, i)), Body: g})
 	}
 
@@ -713,15 +753,16 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		return ForkResult{}, err
 	}
 
-	text := fmt.Sprintf("forked from %s at seq %d", p.SessionID, len(entries))
-	if err := w.copyIn(c.ctx, entries, taken, noticeItem(itemIDFor(key), noticeForked, text)); err != nil {
+	text := fmt.Sprintf("forked from %s at seq %d", p.SessionID, through)
+	read := func(from uint64, fn func(event.Entry) error) error { return c.historyFrom(source, from, fn) }
+	if err := w.copyFrom(c.ctx, through, read, taken, noticeItem(itemIDFor(key), noticeForked, text)); err != nil {
 		return ForkResult{}, err
 	}
 	s, err := c.sessionByID(id)
 	if err != nil {
 		return ForkResult{}, err
 	}
-	return ForkResult{Session: s, Rebuild: RebuildEstimate{ContextTokens: foldOf(entries).context}}, nil
+	return ForkResult{Session: s, Rebuild: RebuildEstimate{ContextTokens: used}}, nil
 }
 
 func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkParams) (*live, error) {

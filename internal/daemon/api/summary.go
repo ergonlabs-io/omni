@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -334,6 +336,15 @@ func (t *summaries) scan(ctx context.Context, s *summary) error {
 		if !s.fold.wants(l.Kind) {
 			return nil
 		}
+		// A call's input and output are most of a long log, and all the fold takes from
+		// a call is whether it is still open.
+		if l.Kind == event.KindToolCall {
+			if id, status, ok := event.ToolCallHead(l.Item()); ok {
+				s.fold.apply(event.Entry{Seq: l.Seq, EmittedAtMs: l.EmittedAtMs,
+					Item: event.Item{ID: l.ID, Body: event.ToolCall{ToolCallID: id, Status: status}}})
+				return nil
+			}
+		}
 		e, err := l.Entry()
 		if err != nil {
 			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
@@ -439,4 +450,76 @@ func (t *summaries) save() {
 	if err != nil {
 		t.logf("api: saving summaries: %v", err)
 	}
+}
+
+// savedSummaryOf finds one session's summary in a file of them, or nil. The file is
+// read a session at a time, so finding one costs a pass over it and not holding it.
+func savedSummaryOf(path string, id event.SessionID) *summary {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	dec := json.NewDecoder(bufio.NewReader(f))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	var head savedSummaries
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		switch key {
+		case "format":
+			err = dec.Decode(&head.Format)
+		case "folds":
+			err = dec.Decode(&head.Folds)
+		case "items":
+			err = dec.Decode(&head.Items)
+		case "prices":
+			err = dec.Decode(&head.Prices)
+		case "sessions":
+			// What the sessions mean depends on all of the above, which come first.
+			if head.Format != summaryFormat || head.Folds != checkpointVersion || head.Items != event.Version ||
+				head.Prices != ledger.DefaultPrices().Version {
+				return nil
+			}
+			return findSaved(dec, id)
+		default:
+			var skip json.RawMessage
+			err = dec.Decode(&skip)
+		}
+		if err != nil {
+			return nil
+		}
+	}
+	return nil
+}
+
+func findSaved(dec *json.Decoder, id event.SessionID) *summary {
+	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
+		return nil
+	}
+	quoted, err := json.Marshal(id)
+	if err != nil {
+		return nil
+	}
+	for dec.More() {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil
+		}
+		if !bytes.Contains(raw, quoted) {
+			continue
+		}
+		var s savedSummary
+		if json.Unmarshal(raw, &s) == nil && s.Meta.ID == id {
+			return s.summary()
+		}
+	}
+	return nil
 }
