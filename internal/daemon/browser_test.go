@@ -28,6 +28,8 @@ func TestABrowserProfileIsItsProjectsAlone(t *testing.T) {
 		}
 	}
 
+	defer func(was func() error) { appsReachable = was }(appsReachable)
+	appsReachable = func() error { return nil }
 	prepare := prepareBrowser(home, func() bool { return false })
 	browser := firstparty.Definition{Name: browserServer, Tier: event.TierBrowse}
 	if _, err := prepare(browser, firstparty.Scope{Session: "ses_1"}); !errors.Is(err, errNoProject) {

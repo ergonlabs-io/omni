@@ -163,6 +163,11 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 	if err != nil {
 		t.Skip(err)
 	}
+	// In a sandbox that denies launch services, Chrome aborts as it starts and macOS
+	// puts a crash dialog on the person's screen, so it isn't started at all.
+	if err := driver.AppsReachable(); err != nil {
+		t.Skip(err)
+	}
 	root, manifest, _ := strings.Cut(made, "\n")
 	run, err := os.MkdirTemp(root, "run")
 	if err != nil {
@@ -785,6 +790,11 @@ func seedServiceWorker(t *testing.T, site *mockSite, profile string) {
 	}
 	chrome, err := driver.FindChrome()
 	if err != nil {
+		t.Skip(err)
+	}
+	// In a sandbox that denies launch services, Chrome aborts as it starts and macOS
+	// puts a crash dialog on the person's screen, so it isn't started at all.
+	if err := driver.AppsReachable(); err != nil {
 		t.Skip(err)
 	}
 	root, manifest, _ := strings.Cut(made, "\n")

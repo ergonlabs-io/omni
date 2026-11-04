@@ -56,6 +56,11 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if err != nil {
 			return nil, err
 		}
+		// A Chrome that can't register as an app aborts, and macOS shows the person a
+		// crash for it: refuse first, in a sentence.
+		if err := appsReachable(); err != nil {
+			return nil, err
+		}
 		mode := "--headless"
 		if headed() {
 			mode = "--headed"
@@ -131,6 +136,10 @@ func pruneBrowsers(home string, projects *project.Store) error {
 	}
 	return errors.Join(errs...)
 }
+
+// appsReachable says Chrome could start from the daemon's process. It is a variable so
+// tests can say.
+var appsReachable = driver.AppsReachable
 
 // hasGUI says a window could be shown to the person: not over SSH, and on Linux only
 // with a display. The browser refuses to pop out without one (BR-32). It is a variable
