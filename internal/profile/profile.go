@@ -116,6 +116,15 @@ type MCPServer struct {
 	// Dir is a private directory that lasts as long as the launch, for an agent that
 	// reads its servers from a file.
 	Dir string
+	// Tools are the server's tools the agent may call without asking, by exact name.
+	// Nothing else of the server's, and nothing of anyone else's, is let through.
+	Tools []string
+	// Instructions is told to the agent as instructions of its own, as a server's
+	// alone reach some models less surely (SP-01).
+	Instructions string
+	// Launch is what the person typed after the agent's name, so that a launch adds to
+	// their flags and never takes the place of one.
+	Launch []string
 }
 
 // SupportsTier2 reports whether full-MITM interception is possible for this

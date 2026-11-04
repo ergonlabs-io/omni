@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -72,12 +74,20 @@ func claudeLimit(r Reach) (Limits, error) {
 func claudeRule(path string) string { return "(/" + path + "/**)" }
 
 // claudeAddServer adds a server with a config file of its own, kept with the launch,
-// so ~/.claude.json and the repository's .mcp.json stay as they are. The = keeps the
-// flag to this one value: with a space, it takes what follows as more of them, and
+// so ~/.claude.json and the repository's .mcp.json stay as they are. The = keeps each
+// flag to its one value: with a space, it takes what follows as more of them, and
 // that would eat a prompt the user typed.
+//
+// The server is alwaysLoad, as Claude Code otherwise defers an MCP server's tools
+// behind ToolSearch, and a model that never searches never finds read_inbox (SP-01).
+// Its tools are allowed by exact name, so that reading a message never waits on a
+// person; --allowedTools adds to the person's own rules and takes none of them away.
+// The instructions go in with --append-system-prompt, unless the person gave one of
+// their own, which Claude would use in place of omni's: then the server's own
+// instructions are all the agent gets.
 func claudeAddServer(s MCPServer) ([]string, error) {
 	data, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		s.Name: map[string]any{"type": "stdio", "command": s.Command, "args": s.Args},
+		s.Name: map[string]any{"type": "stdio", "command": s.Command, "args": s.Args, "alwaysLoad": true},
 	}})
 	if err != nil {
 		return nil, err
@@ -86,5 +96,18 @@ func claudeAddServer(s MCPServer) ([]string, error) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return nil, err
 	}
-	return []string{"--mcp-config=" + path}, nil
+	args := []string{"--mcp-config=" + path}
+	if len(s.Tools) > 0 {
+		var allowed []string
+		for _, t := range s.Tools {
+			allowed = append(allowed, "mcp__"+s.Name+"__"+t)
+		}
+		args = append(args, "--allowedTools="+strings.Join(allowed, ","))
+	}
+	if s.Instructions != "" && !slices.ContainsFunc(s.Launch, func(a string) bool {
+		return a == "--append-system-prompt" || strings.HasPrefix(a, "--append-system-prompt=")
+	}) {
+		args = append(args, "--append-system-prompt="+s.Instructions)
+	}
+	return args, nil
 }

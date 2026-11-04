@@ -67,3 +67,111 @@ func TestEveryAgentCanTakeTheBridge(t *testing.T) {
 		t.Error("a reserved word names omni")
 	}
 }
+
+var bridgeTools = []string{"read_inbox", "list_peers"}
+
+// Claude Code loads the bridge's tools up front, allows exactly the bridge's working
+// tools by name, and is told when to read. Nothing here is a wildcard, and nothing
+// takes a rule of the person's away.
+func TestClaudeIsToldAboutItsInboxAndAllowedIt(t *testing.T) {
+	dir := t.TempDir()
+	args, err := Lookup("claude").AddServer(MCPServer{
+		Name: "omni-ab", Command: "/bin/omni", Args: []string{"bridge", "/t"}, Dir: dir,
+		Tools: bridgeTools, Instructions: "Read your inbox.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"--mcp-config=" + filepath.Join(dir, "mcp.json"),
+		"--allowedTools=mcp__omni-ab__read_inbox,mcp__omni-ab__list_peers",
+		"--append-system-prompt=Read your inbox.",
+	}
+	if !slices.Equal(args, want) {
+		t.Fatalf("%q", args)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		MCPServers map[string]struct {
+			AlwaysLoad bool `json:"alwaysLoad"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil || !cfg.MCPServers["omni-ab"].AlwaysLoad {
+		t.Fatalf("read_inbox would wait behind a search: %v %s", err, data)
+	}
+	if strings.Contains(strings.Join(args, " "), "*") {
+		t.Fatal("a wildcard allows more than the bridge's own tools")
+	}
+}
+
+// Claude would use a second --append-system-prompt in place of omni's, so the person's
+// own stays, and the server's instructions are what is left.
+func TestClaudeKeepsAPersonsOwnSystemPrompt(t *testing.T) {
+	for _, mine := range [][]string{{"--append-system-prompt", "be terse"}, {"--append-system-prompt=be terse"}} {
+		args, err := Lookup("claude").AddServer(MCPServer{
+			Name: "omni-ab", Command: "/bin/omni", Dir: t.TempDir(), Tools: bridgeTools, Instructions: "Read your inbox.", Launch: mine,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range args {
+			if strings.HasPrefix(a, "--append-system-prompt") {
+				t.Errorf("omni's prompt competes with %q: %q", mine, args)
+			}
+		}
+	}
+}
+
+// Codex approves each of the bridge's working tools by name, so that the server's
+// other tools stay as Codex asks about them, and gets its instructions after the
+// person's own from their config.
+func TestCodexIsToldAboutItsInboxAndApprovesItByName(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = \"x\"\ndeveloper_instructions = \"Mine.\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	was := codexHome
+	codexHome = func() string { return home }
+	t.Cleanup(func() { codexHome = was })
+
+	args, err := Lookup("codex").AddServer(MCPServer{
+		Name: "omni-ab", Command: "/bin/omni", Args: []string{"bridge", "/t"}, Tools: bridgeTools, Instructions: `Read "your" inbox.`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, "\n")
+	for _, want := range []string{
+		`mcp_servers.omni-ab.tools.read_inbox.approval_mode="approve"`,
+		`mcp_servers.omni-ab.tools.list_peers.approval_mode="approve"`,
+		`developer_instructions="Mine.\n\nRead \"your\" inbox."`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %s in %q", want, args)
+		}
+	}
+	if strings.Contains(joined, "default_tools_approval_mode") {
+		t.Error("approving the whole server approves tools omni doesn't know")
+	}
+}
+
+// What a person typed after omni's flags wins, and what is in their config isn't
+// lost when they typed nothing of the kind.
+func TestCodexDoesntReplaceAPersonsInstructions(t *testing.T) {
+	was := codexHome
+	codexHome = func() string { return t.TempDir() }
+	t.Cleanup(func() { codexHome = was })
+	args, err := Lookup("codex").AddServer(MCPServer{
+		Name: "omni-ab", Command: "/bin/omni", Instructions: "Read your inbox.",
+		Launch: []string{"-c", `developer_instructions="Theirs."`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(args, " "), "developer_instructions") {
+		t.Errorf("omni's go in beside the person's own: %q", args)
+	}
+}

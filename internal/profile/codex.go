@@ -118,6 +118,11 @@ func CodexChatGPTArgs(proxyURL string) []string {
 // ~/.codex/config.toml. These go on a command line anyone can read, so what goes in
 // Args must be nothing secret. A JSON string is a TOML basic string, and a JSON array
 // of them a TOML array.
+//
+// Each tool omni lists is approved by name, and no other of the server's is, so reading
+// a message never waits on a person and the server's other tools stay as Codex asks
+// about them. The instructions go in as developer_instructions, after the person's own
+// from their config file where it has them, as -c would otherwise replace those.
 func codexAddServer(s MCPServer) ([]string, error) {
 	command, err := json.Marshal(s.Command)
 	if err != nil {
@@ -128,7 +133,63 @@ func codexAddServer(s MCPServer) ([]string, error) {
 		return nil, err
 	}
 	key := "mcp_servers." + s.Name
-	return []string{"-c", key + ".command=" + string(command), "-c", key + ".args=" + string(args)}, nil
+	out := []string{"-c", key + ".command=" + string(command), "-c", key + ".args=" + string(args)}
+	for _, t := range s.Tools {
+		out = append(out, "-c", key+".tools."+t+`.approval_mode="approve"`)
+	}
+	if s.Instructions != "" && !codexSetsInstructions(s.Launch) {
+		text := s.Instructions
+		if mine := codexOwnInstructions(); mine != "" {
+			text = mine + "\n\n" + text
+		}
+		quoted, err := json.Marshal(text)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, "-c", "developer_instructions="+string(quoted))
+	}
+	return out, nil
+}
+
+// codexHome is where Codex keeps its config. A variable so that a test can point it
+// at a fake.
+var codexHome = func() string {
+	if h := os.Getenv("CODEX_HOME"); h != "" {
+		return h
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
+}
+
+// codexOwnInstructions is the developer_instructions in the person's config file, or
+// nothing if it has none or can't be read: the launch then gives omni's alone.
+func codexOwnInstructions() string {
+	dir := codexHome()
+	if dir == "" {
+		return ""
+	}
+	var cfg struct {
+		DeveloperInstructions string `toml:"developer_instructions"`
+	}
+	if _, err := toml.DecodeFile(filepath.Join(dir, "config.toml"), &cfg); err != nil {
+		return ""
+	}
+	return cfg.DeveloperInstructions
+}
+
+// codexSetsInstructions is whether the person's own -c sets developer_instructions,
+// which comes after omni's and so already wins.
+func codexSetsInstructions(args []string) bool {
+	var set bool
+	typed(args, "--config", "-c", func(v string) {
+		if strings.HasPrefix(strings.TrimSpace(v), "developer_instructions=") {
+			set = true
+		}
+	})
+	return set
 }
 
 // codexLimit gives Codex the session's read-write folders with --add-dir, which its

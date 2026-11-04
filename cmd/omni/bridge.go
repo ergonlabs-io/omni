@@ -65,6 +65,7 @@ func (b *bridgeLaunch) args(agentArgs []string) []string {
 	}
 	added, err := b.agent.AddServer(profile.MCPServer{
 		Name: b.ticket.Server, Command: self, Args: []string{"bridge", b.ticket.Path}, Dir: b.ticket.Dir,
+		Tools: bridge.Tools(), Instructions: bridge.LaunchInstructions(b.ticket.Server), Launch: agentArgs,
 	})
 	if err != nil {
 		errorf("warning: this session has no bridge: %v", err)
