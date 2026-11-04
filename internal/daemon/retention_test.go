@@ -223,6 +223,7 @@ func TestScrubRemovesASecretFromEverythingASessionKeeps(t *testing.T) {
 		"exchanges.jsonl":      `{"url":"x?k=` + fakeSecret + `"}`,
 		"tasks/t2.out":         "nothing here",
 		"checkpoints/HEAD":     "a store",
+		"captures/abc":         "a page showing " + fakeSecret,
 	} {
 		p := filepath.Join(dir, name)
 		os.MkdirAll(filepath.Dir(p), 0o700)
@@ -259,7 +260,7 @@ func TestScrubRemovesASecretFromEverythingASessionKeeps(t *testing.T) {
 	if !slices.Equal(got.Tombstoned, []uint64{1, 2}) || len(got.NoRoom) != 0 {
 		t.Errorf("tombstoned %v, no room %v", got.Tombstoned, got.NoRoom)
 	}
-	wantRemoved := []string{"001.response.sse", "attachments/a1/notes", "requests/main.delta", "tasks/t1.out"}
+	wantRemoved := []string{"001.response.sse", "attachments/a1/notes", "captures/abc", "requests/main.delta", "tasks/t1.out"}
 	if !slices.Equal(got.Removed, wantRemoved) || !slices.Equal(got.StillHeld, []string{"exchanges.jsonl"}) {
 		t.Errorf("removed %v, still held %v", got.Removed, got.StillHeld)
 	}

@@ -22,10 +22,13 @@ const (
 	defaultMaxSteps = 200
 	// defaultRetentionDays is checkpoint.DefaultRetention's age, so that a setting
 	// nobody made changes nothing.
-	defaultRetentionDays    = 30
-	defaultCompactAtPercent = 90
-	defaultMaxSkills        = 100
-	defaultMaxSkillBytes    = 8 << 10
+	defaultRetentionDays = 30
+	// DefaultCaptureRetentionDays is how long a browser's captures are kept when
+	// nothing says otherwise: a stated default, short on purpose (D46).
+	DefaultCaptureRetentionDays = 7
+	defaultCompactAtPercent     = 90
+	defaultMaxSkills            = 100
+	defaultMaxSkillBytes        = 8 << 10
 	// DefaultContextWindow is the window of a model no [models] table describes.
 	DefaultContextWindow = 200_000
 )
@@ -64,6 +67,7 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeTreeMaxTasks = Value[int]{defaultTreeMaxTasks, builtinSource}
 	e.NativeMaxSteps = Value[int]{defaultMaxSteps, builtinSource}
 	e.SessionsRetentionDays = Value[int]{defaultRetentionDays, builtinSource}
+	e.SessionsCaptureRetentionDays = Value[int]{DefaultCaptureRetentionDays, builtinSource}
 	e.NativeCompactAtPercent = Value[int]{defaultCompactAtPercent, builtinSource}
 	e.NativeMaxSkills = Value[int]{defaultMaxSkills, builtinSource}
 	e.NativeMaxSkillBytes = Value[int]{defaultMaxSkillBytes, builtinSource}

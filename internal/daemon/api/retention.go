@@ -109,6 +109,11 @@ func (c *call) sessionsGC(p GCParams) (GCResult, error) {
 	if p.DryRun {
 		return out, nil
 	}
+	sweep, err := c.s.SweepCaptures(c.ctx)
+	out.Captures, out.CaptureRequests = sweep.Captures, sweep.Requests
+	if err != nil {
+		return out, err
+	}
 	// What a delete cut short, this one included, before the blobs its refs would keep.
 	if _, err := c.s.cfg.Sessions.RemoveLeftovers(c.ctx, cutoff); err != nil {
 		return out, err
@@ -454,7 +459,8 @@ func isKept(rel string) bool {
 func removable(rel string) bool {
 	top, _, nested := strings.Cut(filepath.ToSlash(rel), "/")
 	if nested {
-		return top == "requests" || top == "tasks" || top == "attachments"
+		// A capture's model is told it has gone, as after its retention.
+		return top == "requests" || top == "tasks" || top == "attachments" || top == "captures"
 	}
 	return strings.Contains(rel, ".response.") || strings.Contains(rel, ".request.")
 }

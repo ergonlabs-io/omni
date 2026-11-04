@@ -361,6 +361,31 @@
       ],
       "type": "object"
     },
+    "Capture": {
+      "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
     "ChildSession": {
       "properties": {
         "artifacts": {
@@ -906,6 +931,16 @@
     },
     "Image": {
       "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mediaType": {
           "type": "string"
         },
@@ -2450,6 +2485,16 @@
     },
     "ToolCall": {
       "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "completedAtMs": {
           "anyOf": [
             {

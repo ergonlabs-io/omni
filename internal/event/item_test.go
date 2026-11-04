@@ -10,7 +10,7 @@ import (
 // allBodies has one value per registered kind, with every field set: see
 // TestSamplesSetEveryField.
 // sampleFile is a part that stands for an attached file.
-var sampleFile = Part{Type: PartText, Text: "a note", Image: &Image{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1"}, Artifact: &Artifact{
+var sampleFile = Part{Type: PartText, Text: "a note", Image: &Image{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1", Capture: true}, Artifact: &Artifact{
 	ID: "art_1", Session: "ses_1", Name: "notes.txt", Size: 2, MediaType: "text/plain", SHA256: "ab", HasMacros: true,
 }}
 
@@ -37,7 +37,7 @@ func allBodies() []Body {
 			Locations: []Location{{Path: "a.go", Line: 42}}, Status: ToolCompleted,
 			RawInput: json.RawMessage(`{"a":1}`), RawOutput: json.RawMessage(`"done"`),
 			StartedAtMs: 1793335128412, CompletedAtMs: &done,
-			Images:  []Image{{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1"}},
+			Images: []Image{{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1", Capture: true}}, Capture: &Capture{SHA256: "cd", Size: 4, Session: "ses_1"},
 			Process: &ProcessRef{PGID: 4242, Start: "1793335128.000412"},
 		},
 		Diff{ToolCallID: "tc_1", Changes: []FileChange{{

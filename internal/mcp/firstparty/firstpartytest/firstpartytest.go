@@ -3,11 +3,15 @@
 package firstpartytest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -69,8 +73,10 @@ type Report struct {
 //	exit           say something and exit at once
 //	stubborn       ignore being told to stop
 //	redirect       answer everything with a redirect, sent with the secret's say-so
+//	browser=VALUE  act as a browser on a page holding VALUE: see Browser
 func ServeFake(args []string) {
 	stubborn, redirect := false, false
+	planted := ""
 	for _, arg := range args {
 		key, value, _ := strings.Cut(arg, "=")
 		switch key {
@@ -89,9 +95,14 @@ func ServeFake(args []string) {
 			stubborn = true
 		case "redirect":
 			redirect = true
+		case "browser":
+			planted = value
 		}
 	}
 	server := sdk.NewServer(&sdk.Implementation{Name: "omni-fake", Version: "1"}, nil)
+	if planted != "" {
+		addBrowser(server, planted)
+	}
 	type empty struct{}
 	sdk.AddTool(server, &sdk.Tool{Name: "whoami", Description: "Says what process this is."},
 		func(context.Context, *sdk.CallToolRequest, empty) (*sdk.CallToolResult, any, error) {
@@ -238,4 +249,56 @@ func Alive(pid int) bool {
 	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	state := strings.TrimSpace(string(out))
 	return err == nil && state != "" && !strings.HasPrefix(state, "Z")
+}
+
+// The fake browser's page, which holds the planted value in its text, its links and
+// its address. PageURL is where it is, on a port nothing listens on.
+const (
+	PageURL     = "http://127.0.0.1:9/account"
+	BrowserRead = "browser_snapshot"
+	BrowserFail = "browser_fail"
+)
+
+// PagePicture is the fake's screenshot: a small PNG.
+func PagePicture() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 200, A: 255})
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}
+
+// Browser is the fake as a browser server: it plans every step as a read on PageURL,
+// with the planted value in the query string, and its tools are:
+//
+//	browser_snapshot  the page's text, long enough to be cut, holding the value in
+//	                  words and in a link, and a picture of the page
+//	browser_fail      an error whose words hold the value in an address
+func addBrowser(server *sdk.Server, planted string) {
+	where := PageURL + "?session=" + planted
+	type step struct {
+		Tool      string         `json:"tool"`
+		Arguments map[string]any `json:"arguments,omitempty"`
+	}
+	sdk.AddTool(server, &sdk.Tool{Name: "omni_plan", Description: "Plans a step."},
+		func(_ context.Context, _ *sdk.CallToolRequest, in step) (*sdk.CallToolResult, any, error) {
+			plan, _ := json.Marshal(map[string]any{"plan": "p-" + in.Tool, "url": where, "class": "read"})
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(plan)}}}, nil, nil
+		})
+	type empty struct {
+		URL string `json:"url,omitempty"`
+	}
+	sdk.AddTool(server, &sdk.Tool{Name: BrowserRead, Description: "Reads the page."},
+		func(context.Context, *sdk.CallToolRequest, empty) (*sdk.CallToolResult, any, error) {
+			text := "Page: " + where + "\nYour account number is " + planted + ". [link] https://bank.example/statement?acct=" + planted + "\n" +
+				strings.Repeat("filler line of a long page\n", 2000) + "end of page " + planted
+			return &sdk.CallToolResult{Content: []sdk.Content{
+				&sdk.TextContent{Text: text},
+				&sdk.ImageContent{MIMEType: "image/png", Data: PagePicture()},
+			}}, nil, nil
+		})
+	sdk.AddTool(server, &sdk.Tool{Name: BrowserFail, Description: "Fails."},
+		func(context.Context, *sdk.CallToolRequest, empty) (*sdk.CallToolResult, any, error) {
+			return nil, nil, fmt.Errorf("the page at %s?token=%s didn't load", PageURL, planted)
+		})
 }

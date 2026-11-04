@@ -297,6 +297,7 @@ func (c *conn) notify(method string, params any) bool {
 // place, with its seq, because a client that can't be sent it has to get past it: a
 // cursor stopping there would come back to it on every reconnect.
 func (c *conn) notifyEntry(sub string, e event.Entry) bool {
+	e = c.shown(e)
 	data, err := encodeFrame(notification{JSONRPC: "2.0", Method: NotifyEntry, Params: EntryParams{SubscriptionID: sub, Entry: e}})
 	if errors.Is(err, errFrameTooBig) {
 		c.s.logf("api: entry %d of %s: %v", e.Seq, e.SessionID, err)
@@ -313,6 +314,11 @@ func (c *conn) notifyEntry(sub string, e event.Entry) bool {
 
 // sendDelta queues a preview unless the queue is full.
 func (c *conn) sendDelta(p DeltaParams) {
+	// A preview comes in pieces, and an address split between two can't be scrubbed,
+	// so a client without the capture grant waits for the entry instead.
+	if !c.seesCaptures() {
+		return
+	}
 	data, err := encodeFrame(notification{JSONRPC: "2.0", Method: NotifyDelta, Params: p})
 	if err != nil {
 		return

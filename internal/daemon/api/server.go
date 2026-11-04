@@ -256,6 +256,9 @@ type Config struct {
 	// Retention is sessions.retention_days, asked each time. Nil, or zero, means
 	// DefaultRetention.
 	Retention func() time.Duration
+	// CaptureRetention is sessions.capture_retention_days, asked each time. Nil, or
+	// below zero, means DefaultCaptureRetention. It is never longer than Retention.
+	CaptureRetention func() time.Duration
 	// Now replaces the clock. Nil means the real one.
 	Now func() time.Time
 }

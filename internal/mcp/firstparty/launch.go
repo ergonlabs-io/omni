@@ -491,7 +491,9 @@ func (p *Process) Failure() error {
 	if state := p.cmd.ProcessState; stopped && (state.Success() || !state.Exited()) {
 		return nil
 	}
-	if text := strings.TrimSpace(p.stderr.String()); text != "" {
+	// A browser's output can name the pages it was on, so any address in it is scrubbed
+	// before it is an error anyone sees or logs (BR-15).
+	if text := event.ScrubURLs(strings.TrimSpace(p.stderr.String())); text != "" {
 		return fmt.Errorf("the server exited, and its last output was: %s", text)
 	}
 	return errors.New("the server exited")

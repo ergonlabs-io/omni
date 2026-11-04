@@ -31,6 +31,10 @@ const NoticeEnded = "session_ended"
 // It is only ever on the wire: the log keeps the entry.
 const NoticeEntryTooBig = "entry_too_big"
 
+// NoticeCaptureLeftOut stands for an entry a client without the capture grant can't
+// be sent, as omni couldn't scrub it.
+const NoticeCaptureLeftOut = "capture_left_out"
+
 // The notices a client waiting on a reply tells apart. TurnOver and CannotRun cover
 // the rest.
 const (

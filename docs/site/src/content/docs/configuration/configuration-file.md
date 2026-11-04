@@ -459,7 +459,8 @@ If a limit can't be measured, it stops the session rather than letting it spend:
 
 ```toml
 [sessions]
-retention_days = 30   # the default
+retention_days = 30          # the default
+capture_retention_days = 7   # the default
 ```
 
 It is one number for everything that ages out. `omni sessions gc` removes the sessions
@@ -468,8 +469,15 @@ Nothing is removed for you: until you run `omni sessions gc --yes`, only checkpo
 out. gc leaves a session, and says why, while anything in its tree is running, followed
 or waiting for an answer, or was left by an agent that stopped without ending it.
 
-`[sessions]` is global, and a repo can't set it. A value under 1 is refused, and the
-default stands.
+`capture_retention_days` is how long omni keeps what its browser showed a session: page
+text, snapshots and screenshots, and the stored requests that carried them to the model.
+The daemon removes them once they are older, every hour, whatever you run, and
+`omni sessions gc` does too. The session itself stays for `retention_days`. With 0, a
+session's captures go as soon as nothing runs it. It's never longer than
+`retention_days`.
+
+`[sessions]` is global, and a repo can't set it. A `retention_days` under 1, or a
+`capture_retention_days` under 0, is refused, and the default stands.
 
 ## Per-agent config
 

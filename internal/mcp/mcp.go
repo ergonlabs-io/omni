@@ -389,6 +389,7 @@ func decode(raw json.RawMessage) (input, error) {
 func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	in, err := decode(call.Input)
 	info := tools.CallInfo{Kind: event.ToolKindOther, Title: strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " "))}
+	info.Browsing = err == nil && m.browsing(in.Server)
 	return tools.Report(call, env, info, func() (tools.Result, error) {
 		if err != nil {
 			return failure(err.Error())
@@ -398,15 +399,43 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 		var crash crashed
 		switch {
 		case errors.As(err, &r):
-			return failure(string(r))
+			res, err = failure(string(r))
 		case errors.As(err, &crash):
 			// What a server sent broke the client, and a request may be under way.
 			res, err = failure(fmt.Sprintf("the answer couldn't be read, and the request may have taken effect: %v", crash))
 			res.Unknown = true
 		}
+		if info.Browsing {
+			// Whatever a browser server says, and whatever omni says of it, is a
+			// capture (BR-15), and a breakdown's words go on the log with any web
+			// address in them scrubbed.
+			res.Capture = true
+			if err != nil {
+				err = scrubbed{err}
+			}
+		}
 		return res, err
 	})
 }
+
+// browsing says whether name is omni's own browser server.
+func (m *Servers) browsing(name string) bool {
+	if name == "" {
+		return false
+	}
+	m.load()
+	m.mu.Lock()
+	s := m.all[name]
+	m.mu.Unlock()
+	return s != nil && s.browser()
+}
+
+// scrubbed is an error whose words have any web address scrubbed, which is still
+// the error it was for errors.Is.
+type scrubbed struct{ err error }
+
+func (e scrubbed) Error() string { return event.ScrubURLs(e.err.Error()) }
+func (e scrubbed) Unwrap() error { return e.err }
 
 func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.Env) (tools.Result, error) {
 	m.load()

@@ -418,8 +418,20 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   between. Anything it can't place is refused, and a refused request gets no answer.
   When the browser can reach public sites, it will still refuse your own computer,
   private networks and cloud metadata addresses.
-- **Pictures stay in omni's home.** A screenshot is kept where commands can't read it,
-  never in the session's folders.
+- **What the browser shows is kept apart, for a week.** A page's text, a snapshot and
+  a screenshot are captures. They are kept beside the session's log in omni's home,
+  where commands can't read them, never in the session's folders, and the log holds a
+  note in their place. After `sessions.capture_retention_days` (7 by default) they go,
+  and so do the session's stored requests, which carried them to the model. The session
+  stays: its model is told the page is gone and can read it again. This is the one
+  exception to omni keeping every request: what a page showed isn't kept for good.
+- **Addresses are kept without their data.** Wherever omni writes down an address the
+  browser went to, the query string and anything after `#` are left out, as tokens and
+  codes travel there. The model's own words keep what it wrote.
+- **Only you see what the browser showed.** A paired phone or any other client that
+  isn't you on this computer gets the steps, never the page: no captures, no
+  screenshots, and every address in the session without its data. A copy of a session
+  doesn't get the browser's captures either.
 - **One session at a time.** Until each project gets a browser of its own, a second
   session that wants the browser is told it's busy.
 

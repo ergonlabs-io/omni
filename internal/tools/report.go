@@ -18,6 +18,10 @@ type CallInfo struct {
 	Kind      event.ToolKind
 	Title     string
 	Locations []event.Location
+	// Browsing says the call drives a browser, so any web address in its input is
+	// logged with its query string and fragment taken out (event.ScrubURL). The
+	// model's own copy of what it asked for isn't this one.
+	Browsing bool
 }
 
 // CallItemID is the log item that holds a call. Everything said about the
@@ -51,6 +55,10 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 		RawInput:    rawInput(call.Input),
 		StartedAtMs: time.Now().UnixMilli(),
 	}
+	if info.Browsing {
+		item.RawInput = event.ScrubJSON(item.RawInput)
+		item.Title = event.ScrubURLs(item.Title)
+	}
 	emit := func() error {
 		return env.Sink.Emit(event.Item{ID: CallItemID(call.ID), Version: event.Version, Body: item})
 	}
@@ -70,7 +78,24 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 	if item.Status == event.ToolCompleted {
 		item.Images = res.Images
 	}
+	if res.Capture {
+		item.RawOutput = keepCapture(&item, res.Output, env.Captures)
+	}
 	return res, errors.Join(err, emit())
+}
+
+// keepCapture puts a capture's text in the session's captures and says what the log
+// holds in its place. Whatever happens, the text itself isn't that.
+func keepCapture(item *event.ToolCall, output json.RawMessage, store *CaptureStore) json.RawMessage {
+	if len(output) == 0 {
+		return output
+	}
+	ref, err := store.Keep(output)
+	if err != nil {
+		return uncapturedNote(len(output), err)
+	}
+	item.Capture = &ref
+	return captureNote(ref)
 }
 
 func callStatus(res Result, err error) event.ToolStatus {

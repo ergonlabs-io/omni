@@ -547,12 +547,31 @@ type GCResult struct {
 	Checkpoints int               `json:"checkpoints"` // checkpoint stores removed
 	Blobs       int               `json:"blobs"`       // blobs no session referred to
 	BlobBytes   int64             `json:"blobBytes"`
+	// Captures are a browser's captures older than the capture retention, and
+	// CaptureRequests the sessions whose stored requests went with them.
+	Captures        int `json:"captures"`
+	CaptureRequests int `json:"captureRequests"`
 }
 
 // GCSkip is a tree sessions.gc left, and why.
 type GCSkip struct {
 	SessionID event.SessionID `json:"sessionId"`
 	Reason    string          `json:"reason"`
+}
+
+// ReadCaptureParams asks for one capture a session's log names: the text of a
+// call's Capture, or a picture whose Capture is set. It is how a person sees one,
+// item by item: nothing else sends a capture to a client.
+type ReadCaptureParams struct {
+	SessionID event.SessionID `json:"sessionId"`
+	SHA256    string          `json:"sha256"`
+}
+
+// ReadCaptureResult is a capture's bytes. Gone says the capture retention has
+// removed it, or it was never this session's.
+type ReadCaptureResult struct {
+	Data []byte `json:"data,omitempty"`
+	Gone bool   `json:"gone,omitempty"`
 }
 
 // ScrubParams asks to remove a secret from everything kept of a session. It never

@@ -122,7 +122,15 @@ type Policy struct {
 	// leaves every image out, which is right for a request that's only being measured
 	// or summarised.
 	Images func(event.Image) ([]byte, bool)
+	// Captures reads a capture's text the log names, and false means it can't be
+	// had: it has been removed, or it is another session's. Nil leaves every capture
+	// out. Either way the model is told so, in CaptureGone's words.
+	Captures func(event.Capture) ([]byte, bool)
 }
+
+// CaptureGone is what a model is told in place of a capture it can't have. It is the
+// same in every version: only logs written since captures existed have any.
+const CaptureGone = "This page capture is no longer kept: omni removes what a browser showed after a short time, and a copy of a session doesn't get it. Read the page again if you need it."
 
 // Request is a projected request and what is known about it.
 type Request struct {
@@ -269,6 +277,7 @@ func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, err
 		return Request{}, err
 	}
 	state.pickImages(r, frozen, p.Images)
+	state.captures = p.Captures
 	turns, repairs, err := state.tail(f, r)
 	if err != nil {
 		return Request{}, err

@@ -167,6 +167,11 @@ func applySessions(e *Effective, r rawSessions, loc locator, issues *[]Issue) {
 	if r.RetentionDays != nil && atLeast(*r.RetentionDays, 1, "sessions.retention_days", loc, issues) {
 		e.SessionsRetentionDays = Value[int]{*r.RetentionDays, loc("sessions.retention_days")}
 	}
+	// A capture retention out of range keeps the default too, which here is the
+	// shorter side of anything above it.
+	if r.CaptureRetentionDays != nil && atLeast(*r.CaptureRetentionDays, 0, "sessions.capture_retention_days", loc, issues) {
+		e.SessionsCaptureRetentionDays = Value[int]{*r.CaptureRetentionDays, loc("sessions.capture_retention_days")}
+	}
 }
 
 func atLeast[N int | int64](n, low N, path string, loc locator, issues *[]Issue) bool {

@@ -242,6 +242,10 @@ type ToolCall struct {
 	CompletedAtMs *int64          `json:"completedAtMs,omitempty"`
 	// Images are what a finished call showed the model. RawOutput says so in words too.
 	Images []Image `json:"images,omitempty"`
+	// Capture is set when what the call brought back is a capture: a browser's page
+	// text or snapshot. The text is kept apart from the log, for a short time, and
+	// RawOutput holds only omni's words saying so. See Capture.
+	Capture *Capture `json:"capture,omitempty"`
 	// Process is what the call started, for whoever has to find it after the
 	// process that ran the call has died.
 	Process *ProcessRef `json:"process,omitempty"`
@@ -255,6 +259,22 @@ type Image struct {
 	SHA256    string    `json:"sha256"`
 	Size      int64     `json:"size"`
 	Session   SessionID `json:"session,omitempty"`
+	// Capture marks a picture of a page, which is kept with the session's captures,
+	// for a short time, and reaches only the session that took it.
+	Capture bool `json:"capture,omitempty"`
+}
+
+// Capture is what a browser showed omni of a page, as the log knows it: never the
+// text itself. Page text, snapshots and screenshots are the most private things a
+// session holds, so they are marked where they come in, kept apart from the log
+// beside it, by digest, in the store of Session, and removed after the capture
+// retention (sessions.capture_retention_days). Only the session that took one sends
+// it to its model: a fork's copied entries don't, and a client that doesn't hold the
+// capture grant never gets one.
+type Capture struct {
+	SHA256  string    `json:"sha256"`
+	Size    int64     `json:"size"`
+	Session SessionID `json:"session,omitempty"`
 }
 
 // ProcessRef identifies a process group across a crash. A pid can be reused, so

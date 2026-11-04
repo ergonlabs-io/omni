@@ -37,3 +37,26 @@ func TestRetentionOutOfRangeKeepsTheDefault(t *testing.T) {
 		t.Error("an unknown key went unremarked")
 	}
 }
+
+// A browser's captures go after a week unless a person says otherwise (D46).
+func TestCaptureRetentionDefaultsToAWeek(t *testing.T) {
+	e := budgetFile(t, "")
+	if e.SessionsCaptureRetentionDays.V != 7 || e.SessionsCaptureRetentionDays.Source != builtinSource {
+		t.Errorf("%+v", e.SessionsCaptureRetentionDays)
+	}
+	if r := rowOf(e, "sessions.capture_retention_days"); r == nil || r.Value != "7" {
+		t.Errorf("row %+v", r)
+	}
+}
+
+// Zero is a choice: captures go as soon as nothing runs the session.
+func TestCaptureRetentionTakesZeroAndRefusesLess(t *testing.T) {
+	e := budgetFile(t, "[sessions]\ncapture_retention_days = 0\n")
+	if e.HasErrors() || e.SessionsCaptureRetentionDays.V != 0 {
+		t.Fatalf("%+v, %v", e.SessionsCaptureRetentionDays, e.Check())
+	}
+	e = budgetFile(t, "[sessions]\ncapture_retention_days = -1\n")
+	if !e.HasErrors() || e.SessionsCaptureRetentionDays.V != 7 {
+		t.Errorf("%+v, %v", e.SessionsCaptureRetentionDays, e.Check())
+	}
+}

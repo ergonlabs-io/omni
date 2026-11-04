@@ -218,7 +218,7 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	if err != nil {
 		return failedTurn("%v", err), false
 	}
-	req, err := project.Build(ctx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: s.loadImage})
+	req, err := project.Build(ctx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: s.loadImage, Captures: s.loadCapture})
 	switch {
 	case ctx.Err() != nil:
 		return interrupted, false

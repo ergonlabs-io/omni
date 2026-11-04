@@ -111,7 +111,12 @@ func save(dir, mime string, data []byte) (string, error) {
 // reply is parts of a server's answer as a result, cut to size the way a command's
 // output is.
 func (m *Servers) reply(parts []string, isError bool) (tools.Result, error) {
-	text, total, file, changed := tools.Clip(strings.Join(parts, "\n"), m.opts.OutputDir, m.opts.Secrets)
+	return m.replyIn(parts, isError, m.opts.OutputDir)
+}
+
+// replyIn is reply, where what is cut goes to a file in dir, or nowhere if dir is "".
+func (m *Servers) replyIn(parts []string, isError bool, dir string) (tools.Result, error) {
+	text, total, file, changed := tools.Clip(strings.Join(parts, "\n"), dir, m.opts.Secrets)
 	out, err := clip(text, total, file, changed)
 	out.IsError = isError
 	return out, err
@@ -124,8 +129,13 @@ func (m *Servers) output(res toolResult, store *tools.ImageStore) (tools.Result,
 	return m.outputAs(res, store, true)
 }
 
-// outputAs is output, with spill as renderAs has it.
+// outputAs is output, with spill as renderAs has it. Without spill, the answer is a
+// browser's, so it is a capture (BR-15): its text and pictures are kept apart from
+// the log, and nothing of it goes to the session's output folder, cut or not.
 func (m *Servers) outputAs(res toolResult, store *tools.ImageStore, spill bool) (tools.Result, error) {
+	if !spill {
+		store = store.Captures()
+	}
 	parts, images := m.renderAs(res.Content, store, spill)
 	if res.Structured != nil {
 		data, err := json.Marshal(res.Structured)
@@ -136,8 +146,13 @@ func (m *Servers) outputAs(res toolResult, store *tools.ImageStore, spill bool) 
 			parts = append(parts, "structured content: "+text)
 		}
 	}
-	out, err := m.reply(parts, res.IsError)
+	dir := m.opts.OutputDir
+	if !spill {
+		dir = ""
+	}
+	out, err := m.replyIn(parts, res.IsError, dir)
 	out.Images = images
+	out.Capture = !spill
 	return out, err
 }
 

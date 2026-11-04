@@ -282,6 +282,16 @@ func (m Models) Retention() time.Duration {
 	return time.Duration(eff.SessionsRetentionDays.V) * 24 * time.Hour
 }
 
+// CaptureRetention is sessions.capture_retention_days. A config that can't be read
+// gives the default, the week omni states, not something longer.
+func (m Models) CaptureRetention() time.Duration {
+	eff, err := m.load()
+	if err != nil || eff.SessionsCaptureRetentionDays.V < 0 {
+		return api.DefaultCaptureRetention
+	}
+	return time.Duration(eff.SessionsCaptureRetentionDays.V) * 24 * time.Hour
+}
+
 func (m Models) SandboxExternal() bool {
 	eff, err := m.load()
 	return err == nil && eff.SandboxExternal.V

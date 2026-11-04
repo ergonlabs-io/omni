@@ -84,7 +84,8 @@ var knownBudgetPaths = map[string]bool{
 
 // knownSessionsPaths are the recognized keys of omni.conf's [sessions] table.
 var knownSessionsPaths = map[string]bool{
-	"retention_days": true,
+	"retention_days":         true,
+	"capture_retention_days": true,
 }
 
 // knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and

@@ -47,6 +47,7 @@ BrowserWatchParams?: BrowserWatchParams
 BrowserWatchResult?: BrowserWatchResult
 CancelParams?: CancelParams
 CancelResult?: CancelResult
+Capture?: Capture
 CheckState?: CheckState
 CheckpointInfo?: CheckpointInfo
 CheckpointsResult?: CheckpointsResult
@@ -158,6 +159,8 @@ Project?: Project
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
 ProviderStatus?: ProviderStatus
+ReadCaptureParams?: ReadCaptureParams
+ReadCaptureResult?: ReadCaptureResult
 ReadOutputParams?: ReadOutputParams
 ReadOutputResult?: ReadOutputResult
 ReadParams?: ReadParams
@@ -408,6 +411,7 @@ text?: (string | null)
 type: string
 }
 export interface Image {
+capture?: (boolean | null)
 mediaType: string
 session?: (string | null)
 sha256: string
@@ -562,6 +566,11 @@ sessionId: string
 }
 export interface CancelResult {
 cancelled: (string[] | null)
+}
+export interface Capture {
+session?: (string | null)
+sha256: string
+size: number
 }
 export interface CheckState {
 atMs: number
@@ -842,6 +851,8 @@ olderThanDays?: (number | null)
 export interface GCResult {
 blobBytes: number
 blobs: number
+captureRequests: number
+captures: number
 checkpoints: number
 cutoffMs: number
 removed: (string[] | null)
@@ -1316,6 +1327,14 @@ kind: string
 name: string
 state: string
 }
+export interface ReadCaptureParams {
+sessionId: string
+sha256: string
+}
+export interface ReadCaptureResult {
+data?: (string | null)
+gone?: (boolean | null)
+}
 export interface ReadOutputParams {
 limit?: (number | null)
 offset?: (number | null)
@@ -1538,6 +1557,7 @@ hash?: (string | null)
 of?: (string | null)
 }
 export interface ToolCall {
+capture?: (Capture | null)
 completedAtMs?: (number | null)
 images?: (Image[] | null)
 locations?: (Location[] | null)
@@ -1696,6 +1716,7 @@ export interface Methods {
   'session.killWriter': { params: KillWriterParams; result: KillWriterResult }
   'session.list': { params: ListSessionsParams; result: ListSessionsResult }
   'session.read': { params: ReadParams; result: ReadResult }
+  'session.readCapture': { params: ReadCaptureParams; result: ReadCaptureResult }
   'session.rename': { params: RenameSessionParams; result: SessionResult }
   'session.resolve': { params: ResolveAddressParams; result: SessionResult }
   'session.resume': { params: ResumeParams; result: SessionResult }

@@ -177,6 +177,7 @@ var methodTable = func() map[string]method {
 		def("session.fork", grantManage, (*call).sessionFork),
 		def("session.subscribe", grantObserve, (*call).sessionSubscribe),
 		def("session.read", grantObserve, (*call).sessionRead),
+		def("session.readCapture", grantCapture, (*call).sessionReadCapture),
 		def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe),
 		def("session.submit", grantPrompt, (*call).sessionSubmit),
 		def("session.interrupt", grantPrompt, (*call).sessionInterrupt),
@@ -967,6 +968,9 @@ func (c *call) sessionSubscribe(p SubscribeParams) (SubscribeResult, error) {
 	c.c.addSub(sub)
 	sub.start(root)
 	c.after = append(c.after, sub.arm)
+	for i := range states {
+		states[i].PendingApprovals = c.c.shownApprovals(states[i].PendingApprovals)
+	}
 	return SubscribeResult{SubscriptionID: sub.id, SessionState: states[0], Tree: states[1:]}, nil
 }
 
@@ -1003,6 +1007,7 @@ func (c *call) sessionRead(p ReadParams) (ReadResult, error) {
 		if err != nil {
 			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
 		}
+		e = c.c.shown(e)
 		data, err := json.Marshal(e)
 		if err != nil {
 			return err

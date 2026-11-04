@@ -227,6 +227,11 @@ type Effective struct {
 	// changed: what `omni sessions gc` removes past, and how old a checkpoint can get.
 	// Global config only.
 	SessionsRetentionDays Value[int]
+	// SessionsCaptureRetentionDays is how long a capture is kept after it was taken:
+	// page text and pictures of pages from omni's browser, and the stored requests
+	// that carried them to a model. 0 removes a session's captures as soon as nothing
+	// runs it. It is never longer than SessionsRetentionDays. Global config only.
+	SessionsCaptureRetentionDays Value[int]
 
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.

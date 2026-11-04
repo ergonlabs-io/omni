@@ -55,6 +55,9 @@ type Result struct {
 	Unknown bool
 	// Images are shown to the model with the output, as a tool's Env lets it.
 	Images []event.Image
+	// Capture marks Output as a capture: what a browser showed of a page. The log
+	// gets a note and a reference, and the text goes to Env.Captures (BR-15).
+	Capture bool
 }
 
 // Env is what a tool runs against. Tools report through Sink and never touch
@@ -68,6 +71,9 @@ type Env struct {
 	// Images is where a tool puts what it shows the model. Nil means this session's
 	// model can't be shown any, so a tool answers as it would have without them.
 	Images *ImageStore
+	// Captures is where a capture's text is kept, apart from the log. Nil means
+	// nowhere, so a capture's text is kept nowhere and the log says so.
+	Captures *CaptureStore
 	// Secrets is what this daemon knows to be secret by value. Nil means what is in its
 	// environment, and no more.
 	Secrets *Secrets

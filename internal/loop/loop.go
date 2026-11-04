@@ -1066,5 +1066,18 @@ func (s *Session) loadImage(img event.Image) ([]byte, bool) {
 	if s.cfg.ImageRoot == "" {
 		return nil, false
 	}
+	// A picture of a page goes only to the session that took it.
+	if img.Capture && img.Session != s.cfg.Meta.ID {
+		return nil, false
+	}
 	return tools.LoadImage(s.cfg.ImageRoot, img)
+}
+
+// loadCapture reads a capture's text the log names, for a request. Only this
+// session's own are found.
+func (s *Session) loadCapture(c event.Capture) ([]byte, bool) {
+	if s.cfg.ImageRoot == "" {
+		return nil, false
+	}
+	return tools.LoadCapture(s.cfg.ImageRoot, s.cfg.Meta.ID, c)
 }

@@ -25,6 +25,25 @@ type state struct {
 	keep       map[uint64]bool
 	// pictures are the images going into this request, by call and place.
 	pictures map[pictureKey]picture
+	// captures reads a capture's text, or is nil.
+	captures func(event.Capture) ([]byte, bool)
+}
+
+// call is a call as the model is told of it: a capture's text where the log holds
+// only its reference.
+func (s *state) call(name event.ToolCallID) event.ToolCall {
+	c := s.calls[name]
+	if c.Capture == nil {
+		return c
+	}
+	if s.captures != nil {
+		if data, ok := s.captures(*c.Capture); ok && json.Valid(data) {
+			c.RawOutput = data
+			return c
+		}
+	}
+	c.RawOutput, _ = json.Marshal(CaptureGone)
+	return c
 }
 
 type pictureKey struct {
@@ -311,7 +330,7 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			for i, c := range calls {
 				name := logged.take(c.id)
 				paired[name] = true
-				text, isError, repaired := outcome(s.calls[name], r)
+				text, isError, repaired := outcome(s.call(name), r)
 				if repaired {
 					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: name})
 				}

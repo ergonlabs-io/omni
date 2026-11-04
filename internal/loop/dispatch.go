@@ -226,6 +226,9 @@ func (s *Session) run(ctx context.Context, p *pending) {
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}
+	if s.cfg.ImageRoot != "" {
+		env.Captures = &tools.CaptureStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
+	}
 	// What stops here never started, which an interrupt mustn't leave in doubt.
 	if err := s.authorize(ctx, p, env); err != nil {
 		status := event.ToolFailed

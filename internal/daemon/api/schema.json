@@ -1616,6 +1616,31 @@
       ],
       "type": "object"
     },
+    "Capture": {
+      "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
     "CheckState": {
       "properties": {
         "atMs": {
@@ -2898,6 +2923,12 @@
         "blobs": {
           "type": "integer"
         },
+        "captureRequests": {
+          "type": "integer"
+        },
+        "captures": {
+          "type": "integer"
+        },
         "checkpoints": {
           "type": "integer"
         },
@@ -2937,7 +2968,9 @@
         "skipped",
         "checkpoints",
         "blobs",
-        "blobBytes"
+        "blobBytes",
+        "captures",
+        "captureRequests"
       ],
       "type": "object"
     },
@@ -3759,6 +3792,16 @@
     },
     "Image": {
       "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mediaType": {
           "type": "string"
         },
@@ -6117,6 +6160,48 @@
       ],
       "type": "object"
     },
+    "ReadCaptureParams": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "ReadCaptureResult": {
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "contentEncoding": "base64",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gone": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "ReadOutputParams": {
       "properties": {
         "limit": {
@@ -8301,6 +8386,16 @@
     },
     "ToolCall": {
       "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "completedAtMs": {
           "anyOf": [
             {
@@ -9510,6 +9605,15 @@
         "$ref": "#/$defs/ReadResult"
       },
       "x-grant": "session.observe"
+    },
+    "session.readCapture": {
+      "params": {
+        "$ref": "#/$defs/ReadCaptureParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReadCaptureResult"
+      },
+      "x-grant": "capture.read"
     },
     "session.rename": {
       "params": {

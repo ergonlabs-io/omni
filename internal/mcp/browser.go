@@ -393,8 +393,11 @@ func (m *Servers) logStep(call tools.Call, tool string, action event.Action, out
 // element's name and the address a link or a form goes to are left out: they are the
 // page's words, and a page mustn't be able to word a question about itself, nor call
 // Pay "Cancel" in one. Where it sends is in the consequence, as an origin.
+//
+// Any web address in it is scrubbed (BR-15): the address a step goes to, with what it
+// sends, is among the consequence's values, which a person reads before saying yes.
 func shownStep(tool string, in input) string {
-	return tool + " " + string(in.Arguments)
+	return tool + " " + string(event.ScrubJSON(in.Arguments))
 }
 
 // takeover hands the browser to a person and waits for it back. The server stops

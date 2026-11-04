@@ -40,6 +40,19 @@ var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 type ImageStore struct {
 	Root    string
 	Session event.SessionID
+	// Capture keeps pictures as captures: with the session's captures, for the
+	// capture retention, and marked so, so only this session's model sees them.
+	Capture bool
+}
+
+// Captures is the store for pictures of pages, which are captures. Nil stays nil.
+func (s *ImageStore) Captures() *ImageStore {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	c.Capture = true
+	return &c
 }
 
 // imageType is the type of what data is, whatever anyone called it. WebP isn't here:
@@ -97,7 +110,13 @@ func (s *ImageStore) Keep(data []byte) (event.Image, error) {
 		return event.Image{}, err
 	}
 	sum := sha256.Sum256(data)
-	img := event.Image{MediaType: kind, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Session: s.Session}
+	img := event.Image{MediaType: kind, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Session: s.Session, Capture: s.Capture}
+	if s.Capture {
+		if err := keepFile(s.Root, s.Session, CapturesDir, img.SHA256, data); err != nil {
+			return event.Image{}, err
+		}
+		return img, nil
+	}
 	dir := filepath.Join(session, imagesDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return event.Image{}, err
@@ -119,7 +138,8 @@ func (s *ImageStore) Keep(data []byte) (event.Image, error) {
 
 // LoadImage reads an image a log names, under the sessions directory root. The log
 // is only trusted as far as the digest: a file that doesn't match isn't sent. Session
-// is the one that holds the copy, so a fork's copied entries still find it.
+// is the one that holds the copy, so a fork's copied entries still find it. A
+// capture is found only for the session that took it: see LoadCapture.
 func LoadImage(root string, img event.Image) ([]byte, bool) {
 	if !digestPattern.MatchString(img.SHA256) {
 		return nil, false
@@ -128,7 +148,11 @@ func LoadImage(root string, img event.Image) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	data, err := os.ReadFile(filepath.Join(session, imagesDir, img.SHA256))
+	dir := imagesDir
+	if img.Capture {
+		dir = CapturesDir
+	}
+	data, err := os.ReadFile(filepath.Join(session, dir, img.SHA256))
 	if err != nil {
 		return nil, false
 	}

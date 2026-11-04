@@ -250,12 +250,16 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Checkpoints:  native,
 		Retention:    models.Retention,
 
+		CaptureRetention: models.CaptureRetention,
+
 		ExternalSandbox: models.SandboxExternal,
 	})
 	defer srv.Close()
 
 	accepted := make(chan error, 1)
 	go func() { accepted <- srv.Serve(ln) }()
+	// A browser's captures are kept for days, not until someone runs gc (BR-15).
+	go sweepCaptures(ctx, srv, logger.Printf)
 	// With the gate shut there is no socket to find.
 	if bridge.Gate() == nil {
 		reach, _, err := listen(p.Bridge)
@@ -418,4 +422,23 @@ func Ready(home string) bool {
 	}
 	c.Close()
 	return true
+}
+
+// captureSweepEvery is how often the daemon removes captures past their retention.
+const captureSweepEvery = time.Hour
+
+// sweepCaptures removes old captures now and every captureSweepEvery until ctx ends.
+func sweepCaptures(ctx context.Context, srv *api.Server, logf func(string, ...any)) {
+	tick := time.NewTicker(captureSweepEvery)
+	defer tick.Stop()
+	for {
+		if _, err := srv.SweepCaptures(ctx); err != nil && ctx.Err() == nil {
+			logf("removing old browser captures: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }

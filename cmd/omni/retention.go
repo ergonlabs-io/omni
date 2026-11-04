@@ -117,7 +117,7 @@ func runGC(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "%s %d session tree(s) untouched since %s", verb, len(got.Removed), cutoff)
 	if yes {
-		fmt.Fprintf(os.Stderr, ", %d checkpoint store(s) and %d stored blob(s)", got.Checkpoints, got.Blobs)
+		fmt.Fprintf(os.Stderr, ", %d checkpoint store(s), %d stored blob(s), and %d browser capture(s) past their retention", got.Checkpoints, got.Blobs, got.Captures)
 	} else if len(got.Removed) > 0 {
 		fmt.Fprint(os.Stderr, ": add --yes to remove them")
 	}
