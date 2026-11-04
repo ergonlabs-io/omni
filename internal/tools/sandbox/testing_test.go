@@ -46,6 +46,8 @@ func TestMain(m *testing.M) {
 
 func helper(op, arg string) error {
 	switch op {
+	case "noop":
+		return nil
 	case "tcp", "unix", "unixgram":
 		c, err := net.Dial(op, arg)
 		if err != nil {

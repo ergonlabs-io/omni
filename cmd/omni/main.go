@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/ergonlabs-io/omni/internal/daemon"
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
@@ -24,6 +25,11 @@ func main() {
 	// is checked before any argument is parsed, as these are not omni's.
 	if len(os.Args) > 1 && os.Args[1] == gosearch.Arg {
 		os.Exit(gosearch.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	// The document worker is this program too, run by the daemon under the sandbox
+	// with its job on stdin (DOC-04).
+	if len(os.Args) > 1 && os.Args[1] == docs.Arg {
+		os.Exit(docs.Worker(os.Stdin, os.Stdout))
 	}
 	os.Exit(run(os.Args[1:]))
 }

@@ -53,6 +53,7 @@ type plan struct {
 	lockNames []lockedName // locked paths and what kind each is
 	unlocked  []string
 	attached  []string // holes in the floor, for reading only
+	programs  []string // of those, the ones whose programs may also run
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
 	repoRoots []string // folders to look for repositories in
@@ -118,6 +119,10 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	}
 	for _, dir := range policy.Attached {
 		p.attached = appendBoth(p.attached, dir)
+	}
+	for _, dir := range policy.Programs {
+		p.attached = appendBoth(p.attached, dir)
+		p.programs = appendBoth(p.programs, dir)
 	}
 	for _, name := range names {
 		if err := p.holdName(&h, name); err != nil {

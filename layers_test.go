@@ -74,6 +74,7 @@ var layers = map[string]layer{
 	"internal/schedule":      layerServices,
 	"internal/tools":         layerServices,
 
+	"internal/docs":     layerAgents, // stages the document engine from internal/mcp/firstparty
 	"internal/gate":     layerAgents,
 	"internal/headless": layerAgents,
 	"internal/launcher": layerAgents,

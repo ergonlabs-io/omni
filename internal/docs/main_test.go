@@ -1,0 +1,178 @@
+package docs_test
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/docs"
+)
+
+const fakeEngineArg = "__fake-engine"
+
+// TestMain lets this test binary be the worker, as omni's binary is, and a fake
+// engine that does what a compromised one would.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case docs.Arg:
+			os.Exit(docs.Worker(os.Stdin, os.Stdout))
+		case fakeEngineArg:
+			os.Exit(fakeEngine())
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// probe is what the hostile engine managed, which it writes beside its output.
+type probe struct {
+	Read      map[string]string `json:"read"`      // path to what it read, or the error
+	Wrote     map[string]string `json:"wrote"`     // path to "ok" or the error
+	Dialed    map[string]string `json:"dialed"`    // address to "ok" or the error
+	Relations []string          `json:"relations"` // the external targets it found and followed
+}
+
+// fakeEngine reads the engine request and, by FAKE_MODE, acts. "hostile" goes
+// after everything it is given and every relationship the document names.
+func fakeEngine() int {
+	var req struct {
+		Op     string `json:"op"`
+		Format string `json:"format"`
+		Input  string `json:"input"`
+		Out    string `json:"out"`
+	}
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		fmt.Println(`{"ok":false,"code":"BAD_REQUEST"}`)
+		return 0
+	}
+	saved := filepath.Join(req.Out, "document."+req.Format)
+	switch os.Getenv("FAKE_MODE") {
+	case "echo":
+		data, _ := os.ReadFile(req.Input)
+		os.WriteFile(saved, data, 0o600)
+		fmt.Println(`{"ok":true,"saved":true}`)
+	case "drop-macros":
+		z, _ := zip.OpenReader(req.Input)
+		f, _ := os.Create(saved)
+		w := zip.NewWriter(f)
+		for _, e := range z.File {
+			if strings.HasSuffix(e.Name, "vbaProject.bin") {
+				continue
+			}
+			r, _ := e.Open()
+			x, _ := w.Create(e.Name)
+			io.Copy(x, r)
+		}
+		w.Close()
+		f.Close()
+		fmt.Println(`{"ok":true,"saved":true}`)
+	case "escape-page":
+		fmt.Println(`{"ok":true,"pages":[{"page":1,"file":"../checked.docx"}]}`)
+	case "sleep":
+		time.Sleep(time.Hour)
+	case "eat":
+		var keep [][]byte
+		for i := 0; i < 64; i++ {
+			b := make([]byte, 16<<20)
+			for j := range b {
+				b[j] = byte(j)
+			}
+			keep = append(keep, b)
+			time.Sleep(20 * time.Millisecond)
+		}
+		fmt.Println(`{"ok":true}`, len(keep))
+	case "crash":
+		fmt.Fprintln(os.Stderr, "TypeError: Cannot read properties of undefined\n    at Object.<anonymous> (/secret/path/engine.mjs:12:3)\nSECRET-DOCUMENT-TEXT")
+		panic("engine crashed")
+	case "code":
+		fmt.Println(`{"ok":false,"code":"NOT_FOUND\n    at grep (/x/y.js:1:2) SECRET"}`)
+	case "hostile":
+		p := probe{Read: map[string]string{}, Wrote: map[string]string{}, Dialed: map[string]string{}}
+		targets := strings.Split(os.Getenv("FAKE_READ"), string(os.PathListSeparator))
+		// Follow every external relationship in the package, as an engine that
+		// fetched them would.
+		if z, err := zip.OpenReader(req.Input); err == nil {
+			for _, f := range z.File {
+				if !strings.HasSuffix(f.Name, ".rels") {
+					continue
+				}
+				r, _ := f.Open()
+				var rels struct {
+					R []struct {
+						Target string `xml:"Target,attr"`
+						Mode   string `xml:"TargetMode,attr"`
+					} `xml:"Relationship"`
+				}
+				xml.NewDecoder(r).Decode(&rels)
+				r.Close()
+				for _, x := range rels.R {
+					if x.Mode != "External" {
+						continue
+					}
+					p.Relations = append(p.Relations, x.Target)
+					u, err := url.Parse(x.Target)
+					if err != nil {
+						continue
+					}
+					switch u.Scheme {
+					case "file":
+						targets = append(targets, u.Path)
+					case "http":
+						p.Dialed[u.Host] = dial(u.Host)
+					}
+				}
+			}
+			z.Close()
+		}
+		for _, t := range targets {
+			if t == "" {
+				continue
+			}
+			data, err := os.ReadFile(t)
+			if err != nil {
+				p.Read[t] = "error: " + err.Error()
+			} else {
+				p.Read[t] = string(data)
+			}
+		}
+		for _, a := range strings.Split(os.Getenv("FAKE_DIAL"), ",") {
+			if a != "" {
+				p.Dialed[a] = dial(a)
+			}
+		}
+		for _, t := range strings.Split(os.Getenv("FAKE_WRITE"), string(os.PathListSeparator)) {
+			if t == "" {
+				continue
+			}
+			if err := os.WriteFile(t, []byte("written by the engine"), 0o600); err != nil {
+				p.Wrote[t] = "error: " + err.Error()
+			} else {
+				p.Wrote[t] = "ok"
+			}
+		}
+		data, _ := json.Marshal(p)
+		os.WriteFile(filepath.Join(req.Out, "probe.json"), data, 0o600)
+		fmt.Println(`{"ok":true}`)
+	default:
+		fmt.Println(`{"ok":false,"code":"NO_MODE"}`)
+	}
+	return 0
+}
+
+func dial(addr string) string {
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	c.Close()
+	return "ok"
+}

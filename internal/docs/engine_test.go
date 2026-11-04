@@ -1,0 +1,283 @@
+package docs_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/docs"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+)
+
+// engineArchive is the built document engine for this platform, which `make
+// document-engine` leaves in dist. Without one these tests skip: they are what
+// shows the real engines behind the interface, in the real sandbox.
+func engineArchive(t *testing.T) string {
+	t.Helper()
+	if p := os.Getenv("OMNI_DOCUMENT_ENGINE_ARCHIVE"); p != "" {
+		return p
+	}
+	p := filepath.Join("..", "..", "dist", "document-engine", "document-engine-"+documentengine.Platform()+".tar.gz")
+	if _, err := os.Stat(p); err != nil {
+		t.Skipf("no document engine built for %s: run make document-engine", documentengine.Platform())
+	}
+	return p
+}
+
+// realClient installs the engine in the rig's omni home, as first use would.
+func realClient(t *testing.T, r *rig) *docs.Client {
+	t.Helper()
+	archive := engineArchive(t)
+	b, err := documentengine.ForThisBuild(filepath.Join(r.omniHome, "servers"))
+	if err != nil {
+		t.Skip(err)
+	}
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	start := time.Now()
+	if err := b.Install(f); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("installed the engine in %s", time.Since(start).Round(time.Millisecond))
+	c := docs.New(docs.Options{
+		Engine: b, Home: r.home, OmniHome: r.omniHome,
+		Folders: func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} },
+	})
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// selfAsWorker makes this test binary the worker: Self defaults to the running
+// program, which here is the test binary, and TestMain runs Worker for docs.Arg.
+func TestRealEngine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("installs and runs the document engine")
+	}
+	r := newRig(t)
+	c := realClient(t, r)
+	ctx := context.Background()
+	run := func(t *testing.T, req docs.Request) *docs.Result {
+		t.Helper()
+		start := time.Now()
+		res, err := do(t, c, req)
+		if err != nil {
+			var e *docs.Error
+			errors.As(err, &e)
+			t.Fatalf("%s %s: %v (code %q)", req.Op, filepath.Base(req.Input), err, e.Code)
+		}
+		t.Logf("%s %s: %s, peak RSS %d MiB", req.Op, filepath.Base(req.Input), time.Since(start).Round(time.Millisecond), res.PeakRSS>>20)
+		return res
+	}
+	// The first call stages the engine; time it apart from the calls after.
+	start := time.Now()
+	run(t, docs.Request{Op: docs.OpRead, Input: r.write(t, "warm.docx", base("docx").zip(t))})
+	t.Logf("first call, with staging: %s", time.Since(start).Round(time.Millisecond))
+	var startup []time.Duration
+	for range 3 {
+		start := time.Now()
+		run(t, docs.Request{Op: docs.OpRead, Input: r.write(t, "warm.docx", base("docx").zip(t))})
+		startup = append(startup, time.Since(start))
+	}
+	slices.Sort(startup)
+	t.Logf("a read of a one-page document, start to answer: median %s", startup[1].Round(time.Millisecond))
+
+	t.Run("docx", func(t *testing.T) {
+		doc := r.write(t, "a.docx", base("docx").zip(t))
+		res := run(t, docs.Request{Op: docs.OpRead, Input: doc})
+		if !slices.ContainsFunc(res.Paragraphs, func(p docs.TextItem) bool { return p.Text == probeText }) {
+			t.Fatalf("read %+v", res.Paragraphs)
+		}
+		res = run(t, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{
+			{Op: docs.ReplaceText, Find: "PROBE", Replace: "Edited"},
+			{Op: docs.InsertParagraph, After: "Second paragraph.", Text: "Inserted by omni."},
+		}})
+		edited := r.write(t, "edited.docx", mustRead(t, res.Saved))
+		res = run(t, docs.Request{Op: docs.OpRead, Input: edited})
+		var texts []string
+		for _, p := range res.Paragraphs {
+			texts = append(texts, p.Text)
+		}
+		if !slices.Contains(texts, "Edited body text") || !slices.Contains(texts, "Inserted by omni.") {
+			t.Fatalf("after the edit: %q", texts)
+		}
+		res = run(t, docs.Request{Op: docs.OpRender, Input: doc})
+		pngs(t, res, 1)
+	})
+
+	// DOC-01 measured about 550 MB on a 12-page render; this is the same length.
+	t.Run("docx, 12 pages", func(t *testing.T) {
+		p := base("docx")
+		var body strings.Builder
+		for i := range 12 {
+			if i > 0 {
+				body.WriteString(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`)
+			}
+			for range 30 {
+				body.WriteString(`<w:p><w:r><w:t>` + strings.Repeat("Lorem ipsum dolor sit amet, consectetur adipiscing elit. ", 4) + `</w:t></w:r></w:p>`)
+			}
+		}
+		doc := strings.Replace(string(p.get("word/document.xml")), "<w:sectPr", body.String()+"<w:sectPr", 1)
+		res := run(t, docs.Request{Op: docs.OpRender, Input: r.write(t, "long.docx", p.set("word/document.xml", []byte(doc)).zip(t))})
+		if len(res.Pages) != 12 {
+			t.Fatalf("rendered %d pages of %d", len(res.Pages), res.PageCount)
+		}
+	})
+
+	t.Run("docx-core", func(t *testing.T) {
+		doc := r.write(t, "core.docx", base("docx").zip(t))
+		res := run(t, docs.Request{Op: docs.OpEdit, Engine: docs.DocxCore, Input: doc, Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "PROBE", Replace: "Core"}}})
+		res = run(t, docs.Request{Op: docs.OpRead, Engine: docs.DocxCore, Input: r.write(t, "core-edited.docx", mustRead(t, res.Saved))})
+		if !slices.ContainsFunc(res.Paragraphs, func(p docs.TextItem) bool { return p.Text == "Core body text" }) {
+			t.Fatalf("read %+v", res.Paragraphs)
+		}
+	})
+
+	t.Run("xlsx", func(t *testing.T) {
+		doc := r.write(t, "a.xlsx", base("xlsx").zip(t))
+		res := run(t, docs.Request{Op: docs.OpRead, Input: doc, Sheet: "Sheet1", Range: "A1:A3"})
+		if len(res.Sheets) != 1 || res.Sheets[0].Name != "Sheet1" || len(res.Cells) != 3 {
+			t.Fatalf("read %+v %+v", res.Sheets, res.Cells)
+		}
+		res = run(t, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.SetCells, Sheet: "Sheet1", Range: "A2", Values: [][]any{{21}}}}})
+		res = run(t, docs.Request{Op: docs.OpRecalculate, Input: r.write(t, "edited.xlsx", mustRead(t, res.Saved)), Cells: []docs.CellRange{{Sheet: "Sheet1", Range: "A3"}}})
+		if len(res.Cells) != 1 || res.Cells[0].Value == nil || res.Cells[0].Value.Value != float64(42) {
+			t.Fatalf("A3 after A2=21: %+v", res.Cells)
+		}
+	})
+
+	t.Run("pptx", func(t *testing.T) {
+		doc := r.write(t, "a.pptx", base("pptx").zip(t))
+		res := run(t, docs.Request{Op: docs.OpRead, Input: doc})
+		if len(res.Slides) != 2 || res.Slides[0].Title != "PROBE title" {
+			t.Fatalf("read %+v", res.Slides)
+		}
+		res = run(t, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{
+			{Op: docs.ReplaceText, Find: "PROBE", Replace: "Edited"},
+			{Op: docs.MoveSlide, Slide: 1, To: 2},
+		}})
+		res = run(t, docs.Request{Op: docs.OpRead, Input: r.write(t, "edited.pptx", mustRead(t, res.Saved))})
+		if len(res.Slides) != 2 || res.Slides[0].Title != "Second slide" || res.Slides[1].Title != "Edited title" {
+			t.Fatalf("after the edit: %+v", res.Slides)
+		}
+		res = run(t, docs.Request{Op: docs.OpRender, Input: doc})
+		pngs(t, res, 2)
+	})
+
+	// Macros are never run, and kept byte for byte by every engine that saves.
+	t.Run("macros", func(t *testing.T) {
+		for _, f := range formats {
+			vba := make([]byte, 4096)
+			rand.Read(vba)
+			ext := strings.TrimSuffix(f, "x") + "m"
+			doc := r.write(t, "macro."+ext, withMacros(f, base(f), vba).zip(t))
+			engines := []docs.Engine{docs.BetterOffice}
+			if f == "docx" {
+				engines = append(engines, docs.DocxCore)
+			}
+			for _, e := range engines {
+				res := run(t, docs.Request{Op: docs.OpSave, Engine: e, Input: doc})
+				found := false
+				for name, data := range readZip(t, mustRead(t, res.Saved)) {
+					if strings.HasSuffix(name, "vbaProject.bin") {
+						found = bytes.Equal(data, vba)
+					}
+				}
+				if !found || len(res.Package.Macros) != 1 {
+					t.Fatalf("%s %s: vbaProject.bin wasn't kept byte for byte", f, e)
+				}
+			}
+		}
+	})
+
+	// Relationships to a server on this machine are kept, listed, and never fetched,
+	// by a save or a render.
+	t.Run("external relationships", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		var hits atomic.Int32
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				hits.Add(1)
+				c.Close()
+			}
+		}()
+		url := "http://" + ln.Addr().String() + "/ext"
+		for _, f := range formats {
+			doc := r.write(t, "ext."+f, withExternal(f, base(f), url).zip(t))
+			res := run(t, docs.Request{Op: docs.OpSave, Input: doc})
+			if !bytes.Contains(flatten(t, mustRead(t, res.Saved)), []byte(url)) {
+				t.Errorf("%s: the save dropped the external relationship", f)
+			}
+			if f != "xlsx" {
+				run(t, docs.Request{Op: docs.OpRender, Input: doc})
+			}
+			if len(res.Package.External) == 0 {
+				t.Errorf("%s: not listed", f)
+			}
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("the engine fetched %d times", hits.Load())
+		}
+	})
+
+	t.Run("errors are omni's sentences", func(t *testing.T) {
+		doc := r.write(t, "e.pptx", base("pptx").zip(t))
+		_, err := c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.DeleteSlide, Slide: 9}}})
+		wantKind(t, err, docs.Invalid, "isn't in the document")
+		doc = r.write(t, "e.docx", base("docx").zip(t))
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "not there at all", Replace: "x"}}})
+		wantKind(t, err, docs.Invalid, "The text to change isn't in the document.")
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpRender, Input: doc, Pages: []int{40}})
+		wantKind(t, err, docs.Invalid, "isn't in the document")
+	})
+}
+
+func pngs(t *testing.T, res *docs.Result, want int) {
+	t.Helper()
+	if len(res.Pages) != want || res.PageCount != want {
+		t.Fatalf("pages %+v of %d", res.Pages, res.PageCount)
+	}
+	for _, p := range res.Pages {
+		data := mustRead(t, filepath.Join(res.Dir, "out", p.File))
+		if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) || p.Width == 0 {
+			t.Fatalf("page %d isn't a PNG", p.Page)
+		}
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func flatten(t *testing.T, data []byte) []byte {
+	var all []byte
+	for _, d := range readZip(t, data) {
+		all = append(all, d...)
+	}
+	return all
+}

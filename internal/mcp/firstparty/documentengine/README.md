@@ -3,7 +3,8 @@
 The document engines come from this folder's pins, never from npm at run time.
 They are a separate `document-engine` bundle, so documents need no Playwright or
 Chrome-related code, and either bundle's npm pins can change on their own schedule.
-There is no document worker, tool or catalog entry yet.
+The document worker in `internal/docs` stages it and runs it under the sandbox.
+There is no tool or catalog entry yet.
 
 ## What is pinned
 
@@ -113,6 +114,10 @@ reader to `Bundle.Install`, which unpacks to staging, verifies every byte agains
 the compiled manifest pin and only then installs it. No runtime path invokes npm.
 As with the browser bundle, publishing the archives and wiring their download URL
 remain release/distribution work; no publication URL is invented here.
+
+The document worker (`internal/docs`) stages the bundle once per client with
+`Bundle.Stage`, into omni's home, and runs its Node only inside the sandbox, with
+that directory to read and run and nothing to write.
 
 The daemon's launch path selects the document bundle for a definition naming it.
 `Bundle.Stage` copies it into the launch's private directory while checking every

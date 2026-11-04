@@ -1,5 +1,5 @@
-// Package documentengine supplies independently pinned document engines, without a
-// worker or tools. A future launch must use Bundle.Stage's verified private copy.
+// Package documentengine supplies independently pinned document engines. The
+// document worker (package docs) runs only Bundle.Stage's verified private copy.
 package documentengine
 
 import (

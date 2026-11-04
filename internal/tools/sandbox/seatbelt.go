@@ -171,5 +171,8 @@ func renderSeatbelt(p *plan) (string, []string) {
 	// After the floor, because these are holes in it, and reading is all they give
 	// back: the writes and the running that HIDE refuses stay refused.
 	b.oneRule("ATTACHED", "(allow file-read*", ")", p.attached, "(subpath %s)")
+	// A staged engine runs as well: its programs, and the native code they load. It
+	// still can't be written.
+	b.oneRule("PROGRAMS", "(allow file-read* file-map-executable process-exec", ")", p.programs, "(subpath %s)")
 	return b.rules.String(), b.params
 }

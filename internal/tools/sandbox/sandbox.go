@@ -156,6 +156,10 @@ type Policy struct {
 	// thing a session can reach in omni's home: read-only, and only those. Each is
 	// named by a part of the session's own log that only the daemon can write.
 	Attached []string
+	// Programs lists directories in omni's home that a command may read and run
+	// programs from, but never write: a pinned engine the daemon staged and checked,
+	// for the document worker. A session's own policy never names any.
+	Programs []string
 }
 
 // Options configure a Sandbox.
@@ -180,6 +184,10 @@ type Options struct {
 	// the floor, so read and edit keep to the session's folders. Nothing chooses this
 	// because the sandbox failed: New never falls back to it.
 	External bool
+	// Bare leaves out what commands get for a toolchain: the PATH directories and
+	// ~/.gitconfig. They see the system, the policy's folders and scratch, and
+	// ReadPaths. The document worker runs bare, as it runs nothing of the user's.
+	Bare bool
 }
 
 // Sandbox confines one session's tools.
@@ -291,8 +299,14 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		buses:        sessionbus.Find(os.Getenv, os.Getuid()).Paths,
 		placeholders: places,
 	}
-	s.readRoots = s.toolRoots(opts.ReadPaths)
-	if gc := filepath.Join(home, ".gitconfig"); exists(gc) {
+	if opts.Bare {
+		for _, p := range opts.ReadPaths {
+			s.readRoots = appendBoth(s.readRoots, p)
+		}
+	} else {
+		s.readRoots = s.toolRoots(opts.ReadPaths)
+	}
+	if gc := filepath.Join(home, ".gitconfig"); exists(gc) && !opts.Bare {
 		s.gitConfig = gc
 		s.readRoots = appendBoth(s.readRoots, gc)
 	}

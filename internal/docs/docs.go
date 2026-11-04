@@ -1,0 +1,326 @@
+// Package docs is omni's document worker: the one place an Office document is
+// parsed, and the interface omni owns over the engines that do it.
+//
+// Documents are untrusted input, and the engines are young (BetterOffice) or
+// have a history of parser bugs, so nothing here parses a document in the
+// daemon. Each call is a process of its own, run under the sandbox:
+//
+//	daemon (Client) ── stdin/stdout ──▶ sandbox ▶ omni __omni-doc-worker ▶ node engine.mjs
+//
+// The worker is omni's own binary. It reads the document the call names,
+// inflates every part with the bounds DOC-02 checks in the central directory,
+// now held while the bytes actually come out (512 MiB in all, 10,000 entries,
+// 1,000:1 for any entry), refuses a DTD anywhere a part is XML, and lists macros
+// and external relationships itself. Only then does it write a copy, rebuilt from
+// the bytes it checked, for the engine to open: the engine never sees the file
+// the session named, so a package that reads one way to omni and another way to
+// a zip library can't get past the check.
+//
+// The sandbox gives a call the session's folders to read, never to write, the
+// staged engine to read and run, its own directory to write (the output path the
+// daemon names, which is the sandbox's scratch), and no network. Node runs under
+// its own permission model as well, which allows less again. A call is stopped
+// past its time, or when the process group's resident memory passes its limit.
+//
+// What comes back is omni's: a Result, or an *Error with a sentence omni wrote.
+// Nothing an engine printed reaches the caller, since it can carry the
+// document's text, a path or a stack.
+package docs
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// Format is an Office Open XML format.
+type Format string
+
+const (
+	Word       Format = "docx"
+	Excel      Format = "xlsx"
+	PowerPoint Format = "pptx"
+)
+
+// FormatOf is a file's format by its extension, macro-enabled ones included.
+func FormatOf(path string) (Format, bool) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".docx", ".docm":
+		return Word, true
+	case ".xlsx", ".xlsm":
+		return Excel, true
+	case ".pptx", ".pptm":
+		return PowerPoint, true
+	}
+	return "", false
+}
+
+// Engine chooses what does the work behind the interface. The zero value is
+// BetterOffice, which does everything. DocxCore does Word only: read, edit and
+// save, and no rendering.
+type Engine string
+
+const (
+	BetterOffice Engine = ""
+	DocxCore     Engine = "docx-core"
+)
+
+// Op is what a call does. Every call opens the document; there is no state
+// between calls.
+type Op string
+
+const (
+	// OpInventory lists the package's parts, macros and external relationships.
+	// omni's own code does it: no engine runs.
+	OpInventory Op = "inventory"
+	// OpRead returns the document's text: paragraphs, sheets and cells, or slides.
+	OpRead Op = "read"
+	// OpEdit applies Edits in order and saves the result.
+	OpEdit Op = "edit"
+	// OpRender draws pages or slides as PNG files.
+	OpRender Op = "render"
+	// OpRecalculate returns the computed value of each cell in Cells.
+	OpRecalculate Op = "recalculate"
+	// OpSave opens the document and saves it unchanged.
+	OpSave Op = "save"
+)
+
+// EditOp is one kind of edit.
+type EditOp string
+
+const (
+	// ReplaceText replaces the first Find with Replace (Word), or every one on any
+	// slide (PowerPoint). Tracked makes it a tracked change, in Word.
+	ReplaceText EditOp = "replace_text"
+	// InsertParagraph adds Text, in Style, after the first paragraph holding After.
+	InsertParagraph EditOp = "insert_paragraph"
+	// SetCells writes Values, or Formulas, to Range on Sheet.
+	SetCells EditOp = "set_cells"
+	// DeleteSlide removes slide number Slide.
+	DeleteSlide EditOp = "delete_slide"
+	// MoveSlide moves slide number Slide after slide number To.
+	MoveSlide EditOp = "move_slide"
+)
+
+// An Edit is one change, in omni's words rather than any engine's.
+type Edit struct {
+	Op       EditOp     `json:"op"`
+	Find     string     `json:"find,omitempty"`
+	Replace  string     `json:"replace,omitempty"`
+	Tracked  bool       `json:"tracked,omitempty"`
+	After    string     `json:"after,omitempty"`
+	Text     string     `json:"text,omitempty"`
+	Style    string     `json:"style,omitempty"`
+	Sheet    string     `json:"sheet,omitempty"`
+	Range    string     `json:"range,omitempty"`
+	Values   [][]any    `json:"values,omitempty"`
+	Formulas [][]string `json:"formulas,omitempty"`
+	Slide    int        `json:"slide,omitempty"`
+	To       int        `json:"to,omitempty"`
+}
+
+// CellRange names cells on a sheet, as A1 or A1:C9.
+type CellRange struct {
+	Sheet string `json:"sheet"`
+	Range string `json:"range"`
+}
+
+// Request is one call.
+type Request struct {
+	Op     Op     `json:"op"`
+	Engine Engine `json:"engine,omitempty"`
+	// Input is the document, an absolute path the session can read.
+	Input string `json:"input"`
+	Edits []Edit `json:"edits,omitempty"`
+	// Pages to render, from 1. None means from the first, up to MaxPages.
+	Pages    []int `json:"pages,omitempty"`
+	MaxPages int   `json:"maxPages,omitempty"`
+	// Sheet and Range narrow a Read of a workbook to those cells.
+	Sheet string      `json:"sheet,omitempty"`
+	Range string      `json:"range,omitempty"`
+	Cells []CellRange `json:"cells,omitempty"`
+}
+
+// Result is what a call found or made. Files are in Dir, which the caller owns
+// and removes; nothing else a call writes survives it.
+type Result struct {
+	Format     Format     `json:"format"`
+	Package    *Package   `json:"package,omitempty"`
+	Paragraphs []TextItem `json:"paragraphs,omitempty"`
+	Sheets     []Sheet    `json:"sheets,omitempty"`
+	Cells      []Cell     `json:"cells,omitempty"`
+	Slides     []Slide    `json:"slides,omitempty"`
+	Pages      []Page     `json:"pages,omitempty"`
+	PageCount  int        `json:"pageCount,omitempty"`
+	Applied    []Applied  `json:"applied,omitempty"`
+	// Saved is the document an Edit or a Save wrote, a path in Dir.
+	Saved string `json:"saved,omitempty"`
+	// Dir holds the call's output files.
+	Dir string `json:"-"`
+	// PeakRSS is the most resident memory the call's processes were seen to
+	// hold, in bytes, as sampled.
+	PeakRSS int64 `json:"-"`
+}
+
+// Package is what the worker read of the package itself, before any engine.
+type Package struct {
+	Parts    []PartInfo `json:"parts"`
+	Inflated int64      `json:"inflated"`
+	// Macros are the VBA projects, by part name and SHA-256. They are kept as
+	// they are and never run.
+	Macros []Macro `json:"macros,omitempty"`
+	// External are relationships to anything outside the package. None is ever
+	// fetched here, but Office fetches them when a person opens the file.
+	External []External `json:"external,omitempty"`
+}
+
+type PartInfo struct {
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+type Macro struct {
+	Part   string `json:"part"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+type External struct {
+	Part   string `json:"part"`
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Target string `json:"target"`
+}
+
+type TextItem struct {
+	Ref   string `json:"ref"`
+	Text  string `json:"text"`
+	Style string `json:"style,omitempty"`
+}
+
+type Sheet struct {
+	Name  string `json:"name"`
+	Range string `json:"range,omitempty"`
+}
+
+type Cell struct {
+	Sheet   string `json:"sheet"`
+	Cell    string `json:"cell"`
+	Value   *Value `json:"value"`
+	Formula string `json:"formula,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+
+// Value is a cell's value: Kind is number, bool, string or error. A nil *Value
+// is an empty cell.
+type Value struct {
+	Kind  string `json:"kind"`
+	Value any    `json:"value"`
+}
+
+type Slide struct {
+	Index int      `json:"index"`
+	Title string   `json:"title"`
+	Text  []string `json:"text,omitempty"`
+}
+
+type Page struct {
+	Page   int    `json:"page"`
+	File   string `json:"file"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	// Warnings say what the renderer couldn't draw. A preview is approximate.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+type Applied struct {
+	Op      EditOp `json:"op"`
+	Changes int    `json:"changes"`
+}
+
+// Kind is what went wrong, for a caller to act on.
+type Kind string
+
+const (
+	// Refused: the document breaks a hostile-file rule. Nothing parsed it.
+	Refused Kind = "refused"
+	// Unreadable: it isn't a document the worker can open.
+	Unreadable Kind = "unreadable"
+	// Invalid: the request can't be done to this document.
+	Invalid Kind = "invalid"
+	// Limit: the call ran out of time or memory and was stopped.
+	Limit Kind = "limit"
+	// Failed: the engine or the worker failed.
+	Failed Kind = "failed"
+	// Unavailable: no worker could run here.
+	Unavailable Kind = "unavailable"
+)
+
+// Error is a call that didn't work. Its message is omni's own sentence.
+type Error struct {
+	Kind Kind `json:"kind"`
+	// Sentence is said to a person or a model as it is.
+	Sentence string `json:"sentence"`
+	// Code is the engine's error code, if it gave one: letters, digits and
+	// underscores, for logs.
+	Code string `json:"code,omitempty"`
+}
+
+func (e *Error) Error() string { return e.Sentence }
+
+func errorf(kind Kind, format string, args ...any) *Error {
+	return &Error{Kind: kind, Sentence: fmt.Sprintf(format, args...)}
+}
+
+// IsKind reports whether err is an *Error of that kind.
+func IsKind(err error, kind Kind) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Kind == kind
+}
+
+// engineSentence turns an engine's error code into what omni says about it.
+func engineSentence(op Op, code string) *Error {
+	e := &Error{Kind: Invalid, Code: code}
+	switch {
+	case code == "INVALID_XML" || code == "MALFORMED" || code == "PARSE_ERROR" || code == "INVALID_PACKAGE":
+		e.Kind = Unreadable
+		e.Sentence = "The document engine couldn't read this document."
+	case code == "NOT_FOUND" || code == "UNKNOWN_MATCH":
+		e.Sentence = "The text to change isn't in the document."
+	case strings.HasSuffix(code, "_OUT_OF_RANGE") || strings.HasPrefix(code, "UNKNOWN_"):
+		e.Sentence = "That page, slide, sheet or cell isn't in the document."
+	case code == "UNSUPPORTED_FORMAT":
+		e.Sentence = "That can't be done to this kind of document."
+	case strings.HasPrefix(code, "UNSUPPORTED"):
+		e.Sentence = "The document engine doesn't support that change."
+	case code == "LAST_SLIDE" || code == "LAST_SHEET" || code == "LAST_PARAGRAPH":
+		e.Sentence = "That would leave the document empty, so nothing was changed."
+	case code == "PROTECTED_CONTENT" || code == "LOCKED_SHEET":
+		e.Sentence = "That part of the document is protected, so nothing was changed."
+	case code == "FILE_TOO_LARGE" || code == "PAGE_TOO_LARGE" || strings.HasSuffix(code, "_LIMIT"):
+		e.Kind = Limit
+		e.Sentence = "The document or the change is larger than the document engine allows."
+	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_EDITS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
+		e.Sentence = "The change isn't valid for this document, so nothing was changed."
+	default:
+		e.Kind = Failed
+		e.Sentence = fmt.Sprintf("The document engine couldn't %s this document.", verb(op))
+	}
+	return e
+}
+
+func verb(op Op) string {
+	switch op {
+	case OpEdit:
+		return "edit"
+	case OpRender:
+		return "render"
+	case OpRecalculate:
+		return "recalculate"
+	case OpSave:
+		return "save"
+	}
+	return "read"
+}
