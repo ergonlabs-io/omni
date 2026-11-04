@@ -721,12 +721,16 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 				t.Fatalf("signal %s, want %s", r.Signal, tc.signal)
 			}
 			// The daemon may have taken the lease up by now, so only the writer's
-			// having let go of it is certain.
-			if holder, err := h.store.Holder(context.Background(), "held"); err == nil && holder.PID == pid {
-				t.Fatalf("the killed writer still holds the session: %+v", holder)
-			} else if err != nil && !errors.Is(err, sessionlog.ErrNoHolder) {
-				t.Fatalf("holder: %v", err)
-			}
+			// having let go of it is certain. A killed process lets go when the
+			// kernel has finished with it, which on a busy machine is a moment after
+			// the signal, so wait for that rather than look once.
+			waitUntil(t, "the killed writer lets go", func() bool {
+				holder, err := h.store.Holder(context.Background(), "held")
+				if err != nil && !errors.Is(err, sessionlog.ErrNoHolder) {
+					t.Fatalf("holder: %v", err)
+				}
+				return err != nil || holder.PID != pid
+			})
 			// The sweep that finds it gone marks the session ended before it lets
 			// it be written again.
 			waitUntil(t, "session comes back", func() bool {

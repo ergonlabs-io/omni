@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -493,6 +494,16 @@ func threeLevels(t *testing.T) (*tree, event.SessionID, event.SessionID, event.S
 	first := childrenOf(tr.waitFor(t, root, func(e []event.Entry) bool { return len(childrenOf(e)) == 1 }))[0]
 	second := childrenOf(tr.waitFor(t, first, func(e []event.Entry) bool { return len(childrenOf(e)) == 1 }))[0]
 	tr.waitFor(t, second, logHasNotice(loop.NoticeTurnStarted))
+	// The turn starts before its request reaches the model. Wait for the request too,
+	// so a test that counts requests from here doesn't count this one.
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if slices.ContainsFunc(tr.backend.Requests(), func(b []byte) bool { return strings.Contains(string(b), "level two") }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the bottom session's request never reached the model")
+		}
+	}
 	return tr, root, first, second
 }
 
