@@ -163,3 +163,20 @@ func TestKnownHoldsTheKeysThisMachineHas(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A fork asks config which style a model speaks, without a credential.
+func TestAPIStyleIsWhatConfigSays(t *testing.T) {
+	if style, ok := modelsIn(t, "").APIStyle("claude-test"); !ok || style != provider.FamilyAnthropic {
+		t.Errorf("by name: %q %v", style, ok)
+	}
+	if _, ok := modelsIn(t, "").APIStyle("mystery"); ok {
+		t.Error("an unknown model was placed")
+	}
+	m := modelsIn(t, "[native]\nbackend = \"local\"\n"+localBackend)
+	if style, ok := m.APIStyle("anything"); !ok || style != provider.FamilyOpenAI {
+		t.Errorf("by backend: %q %v", style, ok)
+	}
+	if _, ok := modelsIn(t, "[native]\nbackend = \"gone\"\n").APIStyle("m"); ok {
+		t.Error("a missing backend placed a model")
+	}
+}

@@ -17,6 +17,9 @@ type state struct {
 	final   map[event.ItemID]event.Item
 	calls   map[event.ToolCallID]event.ToolCall
 	prefix  *event.ContextPrefix
+	// maker is the model each response came from: the one the frozen prefix named when
+	// the response was first logged.
+	maker map[event.ItemID]string
 	// compaction is the latest one that can be used, and keep is its Keep.
 	compaction *event.Compaction
 	keep       map[uint64]bool
@@ -141,10 +144,15 @@ func scan(entries []event.Entry) *state {
 		entries: entries,
 		final:   make(map[event.ItemID]event.Item, len(entries)),
 		calls:   map[event.ToolCallID]event.ToolCall{},
+		maker:   map[event.ItemID]string{},
 	}
 	for _, e := range entries {
 		s.final[e.Item.ID] = e.Item
 		switch body := e.Item.Body.(type) {
+		case event.ModelOutput:
+			if _, ok := s.maker[e.Item.ID]; !ok && s.prefix != nil {
+				s.maker[e.Item.ID] = s.prefix.Model
+			}
 		case event.ContextPrefix:
 			s.prefix = &body
 		case event.ToolCall:
@@ -273,6 +281,12 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			}
 			if dropped {
 				repairs = append(repairs, Repair{Kind: RepairBadOutput, ItemID: id})
+			}
+			if s.maker[id] != s.prefix.Model {
+				var foreign bool
+				if items, foreign = withoutReasoning(items); foreign {
+					repairs = append(repairs, Repair{Kind: RepairForeignReasoning, ItemID: id})
+				}
 			}
 			for i, item := range items {
 				items[i] = wire(item)
@@ -431,6 +445,28 @@ func clean(items []json.RawMessage) (kept []json.RawMessage, dropped bool, err e
 		kept = append(kept, item)
 	}
 	return kept, dropped, nil
+}
+
+// withoutReasoning drops a response's thinking and reasoning items. They are signed
+// or encrypted for the model that wrote them, and another model can't read them: the
+// API refuses them, or worse, takes them as something else. Whether a model changed
+// is not for this to guess. Callers send a response through here only when the
+// model that wrote it is not the one the prefix names.
+func withoutReasoning(items []json.RawMessage) (kept []json.RawMessage, dropped bool) {
+	kept = make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		var fields struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(item, &fields) // clean has already read it
+		switch fields.Type {
+		case "thinking", "redacted_thinking", "reasoning", "compaction":
+			dropped = true
+		default:
+			kept = append(kept, item)
+		}
+	}
+	return kept, dropped
 }
 
 // outcome is what the model is told about a call. repaired means nothing on

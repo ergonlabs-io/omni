@@ -166,6 +166,8 @@ const (
 	RepairNoOutput      = "no_output"      // a response held only reasoning, and was dropped
 	RepairEmptyMessage  = "empty_message"  // a message had no text, and was dropped
 	RepairBadOutput     = "bad_output"     // a response held an item no request can carry
+	// A response by another model lost its thinking or reasoning, which only that model reads.
+	RepairForeignReasoning = "foreign_reasoning"
 )
 
 // Repair is one thing the projection changed on the way out. The log still

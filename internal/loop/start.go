@@ -33,9 +33,7 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 		if prefix.Family != s.family {
 			// History is kept in its API's own shape and omni doesn't translate it, so a
 			// model that speaks another style starts its own session.
-			return fmt.Errorf("loop: session %s is a %s session, and the provider is %s: its history is in the %s API's format, "+
-				"which omni doesn't translate, so a model of another API style needs a new session",
-				s.cfg.Meta.ID, prefix.Family, s.family, prefix.Family)
+			return StyleChange(s.cfg.Meta.ID, prefix.Family, s.family)
 		}
 		if s.model == "" || s.model == prefix.Model {
 			s.model = prefix.Model
@@ -68,6 +66,15 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 		return err
 	}
 	return o.catchUp(ctx, s.cfg.Log)
+}
+
+// StyleChange is the refusal when a session's model speaks another API style than its
+// history is in. History is kept in its API's own shape and omni doesn't translate it.
+// The loop says it when a run starts, and session.fork says it at the call.
+func StyleChange(id event.SessionID, has, wants string) error {
+	return fmt.Errorf("loop: session %s is a %s session, and the provider is %s: its history is in the %s API's format, "+
+		"which omni doesn't translate, so a model of another API style needs a new session",
+		id, has, wants, has)
 }
 
 // freeze logs a prefix for the session's model. The tools are rendered for it,

@@ -192,6 +192,10 @@ type Config struct {
 	// starting now runs its commands with no sandbox of omni's. It is asked as each
 	// one starts, and the answer goes on its record for good. Nil means off.
 	ExternalSandbox func() bool
+	// APIStyle says which API style a model speaks as config has it now, and false if
+	// that can't be told. session.fork asks it, so a fork to a model of another style
+	// is refused at the call. Nil means no fork is refused for its model.
+	APIStyle func(model string) (string, bool)
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
 	Status func() StatusResult

@@ -710,12 +710,17 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	// whatever it has gone on to since.
 	var last uint64
 	var grants []event.Entry
-	var used *int64 // the context the copy's latest usage says it took
+	var used *int64   // the context the copy's latest usage says it took
+	var family string // the API style the copied history is in
 	err = c.historyFrom(source, 0, func(e event.Entry) error {
 		last = e.Seq
 		switch b := e.Item.Body.(type) {
 		case event.FolderGrant:
 			grants = append(grants, e)
+		case event.ContextPrefix:
+			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
+				family = b.Family
+			}
 		case event.Usage:
 			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
 				if b.Context != nil && b.Context.Used != nil {
@@ -727,6 +732,13 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	})
 	if err != nil {
 		return ForkResult{}, err
+	}
+	if p.Model != "" && family != "" && c.s.cfg.APIStyle != nil {
+		// The history is in its API's own shape and isn't translated. Said here, a fork
+		// that can't run costs nothing, and it isn't first found out by its first run.
+		if style, ok := c.s.cfg.APIStyle(p.Model); ok && style != family {
+			return ForkResult{}, invalidParams("%v", loop.StyleChange(p.SessionID, family, style))
+		}
 	}
 	source.Inherited = project.Inherit(source, grants)
 	now := project.WithGrants(source.Folders, grants)

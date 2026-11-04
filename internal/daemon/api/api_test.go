@@ -2596,3 +2596,36 @@ func TestAGatewayNameTakenIsNameTaken(t *testing.T) {
 		t.Fatalf("%q", e.Message)
 	}
 }
+
+// A fork's history is in its API's own shape and isn't translated, so a fork to a model
+// of another API style is refused at the call, in the loop's own words, and leaves no
+// session behind. A model of the same style, or one config can't place, goes through.
+func TestForkRefusesAModelOfAnotherAPIStyle(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.APIStyle = func(model string) (string, bool) {
+			switch model {
+			case "gpt-test":
+				return "openai", true
+			case "claude-other":
+				return "anthropic", true
+			}
+			return "", false
+		}
+	}
+	h.start()
+	c := h.client("a")
+	s := h.session(c, "a")
+	h.seed(s.ID, event.ContextPrefix{Family: "anthropic", Model: "claude-test"}, note("later"))
+	rpc[CancelResult](t, c, "session.cancel", CancelParams{SessionID: s.ID, ClientMsgID: "x"})
+
+	e := refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f1", Model: "gpt-test"}, CodeInvalidParams)
+	if !strings.Contains(e.Message, "needs a new session") || !strings.Contains(e.Message, "anthropic session") {
+		t.Errorf("message = %q", e.Message)
+	}
+	if got := rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f2", Model: "claude-other"}); got.Session.Model != "claude-other" {
+		t.Errorf("same-style fork = %+v", got.Session)
+	}
+	rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f3", Model: "unknown-model"})
+	rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f4"})
+}

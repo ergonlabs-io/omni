@@ -64,6 +64,26 @@ func (m Models) Default() string {
 	return eff.Backends.V[eff.NativeBackend.V].Model
 }
 
+// APIStyle says which API style a model speaks, as config has it now: its backend's,
+// if native.backend names one, or else its name's. False means it can't be told, and
+// is for whoever runs the session to say. It reads config only, so it costs no
+// credential.
+func (m Models) APIStyle(model string) (string, bool) {
+	eff, err := m.load()
+	if err != nil {
+		return "", false
+	}
+	if name := eff.NativeBackend.V; name != "" {
+		b, ok := eff.Backends.V[name]
+		if !ok {
+			return "", false
+		}
+		style, _ := b.StyleFor(model)
+		return style, style != ""
+	}
+	return provider.FamilyOf(model)
+}
+
 // Provider builds the API a session calls, and says if that took
 // native.allow_real_credentials. What it returns as an error is what the person
 // sees in the session's log, so it says what to do.
