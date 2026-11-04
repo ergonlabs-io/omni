@@ -302,19 +302,32 @@ func TestProbeGoesOnPastAListThatFails(t *testing.T) {
 }
 
 func TestProbeReadsALongListQuickly(t *testing.T) {
-	var body strings.Builder
-	body.WriteString(`{"data":[`)
-	for i := range 100000 {
-		fmt.Fprintf(&body, `{"id":"m%d"},`, i)
+	// What this guards against is a list that costs more than its length, so it
+	// compares two lengths and not the clock: a busy machine slows both. The best of
+	// a few runs of each is what the code costs, and a stall only adds to a run.
+	best := func(n int) time.Duration {
+		var body strings.Builder
+		body.WriteString(`{"data":[`)
+		for i := range n - 1 {
+			fmt.Fprintf(&body, `{"id":"m%d"},`, i)
+		}
+		body.WriteString(`{"id":"last"}]}`)
+		fastest := time.Duration(1<<63 - 1)
+		for range 3 {
+			began := time.Now()
+			got := probeOf(t, &mockGateway{models: func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body.String()) }, call: streaming}, "")
+			if len(got.Models) != n {
+				t.Fatalf("%d models, want %d", len(got.Models), n)
+			}
+			fastest = min(fastest, time.Since(began))
+		}
+		return fastest
 	}
-	body.WriteString(`{"id":"last"}]}`)
-	began := time.Now()
-	got := probeOf(t, &mockGateway{models: func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body.String()) }, call: streaming}, "")
-	if len(got.Models) != 100001 {
-		t.Fatalf("%d", len(got.Models))
-	}
-	if took := time.Since(began); took > 3*time.Second {
-		t.Fatalf("%v", took)
+	small, large := best(25000), best(100000)
+	// Four times the models is about four times the time; a quadratic read is
+	// sixteen. Ten sits between, with room for noise either way.
+	if large > 10*small {
+		t.Fatalf("100000 models took %v, 25000 took %v: more than the length explains", large, small)
 	}
 }
 
