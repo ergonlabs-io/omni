@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -139,6 +140,9 @@ type Store interface {
 	// such as an older build, or that has only just taken it.
 	Holder(ctx context.Context, id event.SessionID) (event.Holder, error)
 	List(ctx context.Context, f event.SessionFilter) ([]event.SessionMeta, error)
+	// RemoveLeftovers deletes the directories that a Create or a Delete cut short left
+	// with no meta, if nothing in them has changed since before, and returns their IDs.
+	RemoveLeftovers(ctx context.Context, before time.Time) ([]event.SessionID, error)
 	// Tombstones returns the session's record of the entries a Hold tombstoned, oldest
 	// first.
 	Tombstones(ctx context.Context, id event.SessionID) ([]Tombstoned, error)

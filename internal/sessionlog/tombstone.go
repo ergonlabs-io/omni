@@ -74,6 +74,10 @@ var crashHook func(point string)
 // to show that what's left reads. Nothing else may call it.
 func SetCrashHook(f func(point string)) { crashHook = f }
 
+// CrashPoint marks a step that deletes something, in a package outside this one,
+// for the hook SetCrashHook sets.
+func CrashPoint(point string) { crashAt(point) }
+
 func crashAt(point string) {
 	if crashHook != nil {
 		crashHook(point)

@@ -40,6 +40,7 @@ func (h *fileHold) Delete() error {
 	if err := syncDir(h.dir, h.store.opts.sync); err != nil {
 		return err
 	}
+	crashAt("delete.unlisted")
 	if err := os.RemoveAll(h.dir); err != nil {
 		return err
 	}
