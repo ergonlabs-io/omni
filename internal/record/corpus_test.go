@@ -19,7 +19,8 @@ import (
 const corpusEnv = "OMNI_TEST_CORPUS"
 
 // TestCorpusRebuildsByteForByte plays every recording it can find back through a
-// Recorder, with the original headers, and requires each request back exactly.
+// Recorder, with the original headers, and requires each request back exactly, less the identifiers a
+// redacted session replaces.
 func TestCorpusRebuildsByteForByte(t *testing.T) {
 	var dirs []string
 	for _, pattern := range []string{"../ledger/testdata/recordings/*", "../replaybackend/testdata/*"} {
@@ -69,7 +70,7 @@ func TestCorpusRebuildsByteForByte(t *testing.T) {
 					kinds[ex.call.ThreadKind]++
 				}
 				ref := eventFor(t, r.Dir(), "request", ex.n).BodyRef
-				plays = append(plays, played{ref, body})
+				plays = append(plays, played{ref, r.redactBody(body)})
 				original += int64(len(body))
 			}
 			if err := r.Close(); err != nil {

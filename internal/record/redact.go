@@ -1,9 +1,11 @@
 package record
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -198,7 +200,8 @@ func hasTokenField(body []byte) bool {
 // redactHeader returns a copy of h suitable for writing to disk: credential
 // headers have their values replaced, unless the Recorder was explicitly
 // constructed with WithRedaction(false). Every other header is copied
-// verbatim.
+// verbatim, except that a device or person identifier inside its value is
+// replaced (Codex puts installation_id in the JSON of X-Codex-Turn-Metadata).
 func (r *Recorder) redactHeader(h http.Header) map[string][]string {
 	out := make(map[string][]string, len(h))
 	for k, v := range h {
@@ -207,10 +210,101 @@ func (r *Recorder) redactHeader(h http.Header) map[string][]string {
 			continue
 		}
 		cp := make([]string, len(v))
-		copy(cp, v)
+		for i, s := range v {
+			cp[i] = s
+			if r.redact {
+				cp[i] = string(redactIdentifiers([]byte(s)))
+			}
+		}
 		out[k] = cp
 	}
 	return out
+}
+
+// identifierRE matches a string-valued field that names a device or a person,
+// in plain JSON or in JSON nested inside a string (where the quotes are
+// escaped). Group 1 is everything up to the value, which is replaced.
+//
+// These are the fields a recording has no use for and a person would not want
+// committed: Codex's installation_id (a stable per-install id), and the ids
+// Claude Code and Codex put in request metadata. metadata.user_id on Claude
+// Code is user_<device hash>_account_<account uuid>_session_<uuid>, which names
+// the device and the account in one string, so it goes whole.
+//
+// Kept on purpose, because threading, replay and the ledger read them: session
+// ids and prompt_cache_key (a conversation, not a person), window, thread and
+// agent ids, turn ids, and request ids.
+var identifierRE = regexp.MustCompile(`(\\?"(?:installation_id|device_id|machine_id|user_id|account_id|account_uuid|organization_id|organization_uuid|email)\\?"\s*:\s*\\?")[^"\\]*`)
+
+var identifierKeys = [][]byte{
+	[]byte("installation_id"), []byte("device_id"), []byte("machine_id"), []byte("user_id"),
+	[]byte("account_id"), []byte("account_uuid"), []byte("organization_id"), []byte("organization_uuid"),
+	[]byte("email"),
+}
+
+// redactIdentifiers replaces the value of every identifier field in b.
+func redactIdentifiers(b []byte) []byte {
+	found := false
+	for _, k := range identifierKeys {
+		if bytes.Contains(b, k) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return b
+	}
+	return identifierRE.ReplaceAll(b, []byte("${1}"+redactedValue))
+}
+
+// metadataFields are the top-level request fields that hold client metadata.
+// Identifiers are redacted inside these and nowhere else in a body: a prompt or
+// a tool result may quote a field called user_id, and that is the user's text.
+var metadataFields = map[string]bool{"metadata": true, "client_metadata": true}
+
+// redactBody returns body with the identifiers in its top-level metadata
+// objects replaced. Everything else is returned byte for byte, so a body with
+// nothing to redact comes back as the same slice. The one place a model call's
+// body is not stored as it came off the wire.
+func (r *Recorder) redactBody(body []byte) []byte {
+	if !r.redact || !bytes.Contains(body, []byte("metadata")) {
+		return body
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return body
+	}
+	var out []byte
+	last := 0
+	for dec.More() {
+		t, err := dec.Token()
+		key, ok := t.(string)
+		if err != nil || !ok {
+			return body
+		}
+		var raw json.RawMessage
+		start := int(dec.InputOffset())
+		if err := dec.Decode(&raw); err != nil {
+			return body
+		}
+		if !metadataFields[key] {
+			continue
+		}
+		end := int(dec.InputOffset())
+		value := body[start:end]
+		if redacted := redactIdentifiers(value); !bytes.Equal(redacted, value) {
+			if out == nil {
+				out = make([]byte, 0, len(body))
+			}
+			out = append(out, body[last:start]...)
+			out = append(out, redacted...)
+			last = end
+		}
+	}
+	if out == nil {
+		return body
+	}
+	return append(out, body[last:]...)
 }
 
 // isEventStream reports whether a Content-Type value denotes an SSE stream.

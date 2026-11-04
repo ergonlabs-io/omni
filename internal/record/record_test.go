@@ -800,3 +800,62 @@ func TestSubagentsDifferingByCaseKeepTheirOwnBodies(t *testing.T) {
 		}
 	}
 }
+
+// A Codex request carries a stable per-install id in its metadata and in the
+// X-Codex-Turn-Metadata header. Neither belongs in a recording, and nothing
+// that threads, replays or prices the call reads it.
+func TestDeviceIdentifiersAreRedacted(t *testing.T) {
+	const install = "11111111-fake-install-id"
+	body := `{"model":"m","stream":true,"prompt_cache_key":"conv-1",` +
+		`"client_metadata":{"installation_id":"` + install + `","x-codex-turn-metadata":"{\"installation_id\":\"` + install + `\",\"turn_id\":\"t1\"}"},` +
+		`"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"my \"user_id\": \"quoted-by-the-user\""}]}]}`
+	claude := `{"model":"m","stream":true,"metadata":{"user_id":"user_deadbeefdeadbeef_account_22222222-fake_session_s1"},` +
+		`"messages":[{"role":"user","content":"hi"}],"max_tokens":8192,"tools":[{"name":"x"}]}`
+	header := http.Header{"X-Codex-Turn-Metadata": {`{"installation_id":"` + install + `","session_id":"s1","turn_id":"t1"}`}}
+
+	r := newTestRecorder(t)
+	r.Begin("POST", "/v1/responses", header, []byte(body))
+	r.Begin("POST", "/v1/messages", http.Header{}, []byte(claude))
+	r.Close()
+
+	reader := sessionlog.NewRequestReader(r.Dir())
+	read := func(seq int) string {
+		got, err := reader.Get(eventFor(t, r.Dir(), "request", seq).BodyRef)
+		if err != nil {
+			t.Fatalf("reading body %d: %v", seq, err)
+		}
+		return string(got)
+	}
+	index, _ := os.ReadFile(filepath.Join(r.Dir(), exchangeLogName))
+	for name, got := range map[string]string{"codex body": read(1), "claude body": read(2), "index": string(index)} {
+		for _, secret := range []string{install, "deadbeefdeadbeef", "22222222-fake"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("%s still holds %q", name, secret)
+			}
+		}
+	}
+
+	// What threading and replay read stays, and so does the user's own text.
+	for _, want := range []string{`"prompt_cache_key":"conv-1"`, `\"turn_id\":\"t1\"`, `quoted-by-the-user`, `"installation_id":"[REDACTED]"`} {
+		if !strings.Contains(read(1), want) {
+			t.Errorf("codex body lost %q:\n%s", want, read(1))
+		}
+	}
+	if !strings.Contains(string(index), `session_id\":\"s1\"`) && !strings.Contains(string(index), `"session_id":"s1"`) {
+		t.Errorf("index lost the header's session_id:\n%s", index)
+	}
+	if want := `{"model":"m","stream":true,"metadata":{"user_id":"[REDACTED]"},`; !strings.HasPrefix(read(2), want) {
+		t.Errorf("claude body = %s", read(2))
+	}
+}
+
+func TestIdentifiersAreKeptWhenRedactionIsOff(t *testing.T) {
+	r := newTestRecorder(t, WithRedaction(false))
+	body := `{"model":"m","client_metadata":{"installation_id":"keep-me"}}`
+	r.Begin("POST", "/v1/responses", http.Header{}, []byte(body))
+	r.Close()
+	got, err := sessionlog.NewRequestReader(r.Dir()).Get(eventFor(t, r.Dir(), "request", 1).BodyRef)
+	if err != nil || string(got) != body {
+		t.Errorf("body = %s, %v; want it verbatim", got, err)
+	}
+}

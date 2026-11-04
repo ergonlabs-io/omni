@@ -23,7 +23,10 @@
 //     status, timing — goes to the session's exchanges.jsonl index instead.
 //     The one exception is an OAuth exchange in a redacted session, whose
 //     bodies are the credential: they aren't stored at all, and the index says
-//     so. A model call is always stored.
+//     so. A model call is always stored. Its bodies are verbatim except for
+//     the device and account identifiers in its top-level metadata
+//     (installation_id, metadata.user_id and the like), which a redacted
+//     session replaces in place: see redactBody.
 //
 // Each model call also becomes a model_call item in the session log, which
 // refers to those bodies and never holds them.
@@ -309,7 +312,7 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	var ref event.BlobRef
 	if len(body) > 0 && !ex.withheld {
 		var err error
-		if ref, err = r.requests.PutRequest(chain, body); err != nil {
+		if ref, err = r.requests.PutRequest(chain, r.redactBody(body)); err != nil {
 			warnf("record: exchange %03d: failed writing request body: %v", n, err)
 		}
 	}

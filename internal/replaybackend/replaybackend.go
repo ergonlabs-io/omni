@@ -15,7 +15,8 @@
 // how it differs from the nearest recording, and is kept for [Backend.Misses],
 // because the code under test may well swallow the error.
 //
-// Recordings can hold source code and credentials: bodies are never redacted.
+// Recordings can hold source code and credentials: bodies are never redacted
+// beyond the device and account identifiers in a request's metadata.
 // Fixtures that get committed must be synthetic or scrubbed.
 package replaybackend
 
