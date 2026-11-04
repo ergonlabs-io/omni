@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1251,7 +1252,8 @@ func TestCloseGivesUpEveryLease(t *testing.T) {
 // flood writes entries that don't each wait for an fsync, which is the only way to
 // outrun a reader in a test that also has to finish. Every so often one does, or
 // the log would see it all at once and cut the reader off before its first entry.
-func flood(t *testing.T, w sessionlog.Writer, n int) {
+// done counts the entries written, so a caller can tell slow from stuck.
+func flood(t *testing.T, w sessionlog.Writer, n int, done *atomic.Int64) {
 	t.Helper()
 	padding := strings.Repeat("x", 4096)
 	for i := range n {
@@ -1260,8 +1262,10 @@ func flood(t *testing.T, w sessionlog.Writer, n int) {
 			body = note("sync")
 		}
 		if _, err := w.Submit(context.Background(), fmt.Sprint("flood", i), event.Item{Body: body}); err != nil {
-			t.Fatal(err)
+			t.Error(err) // not Fatal: this runs off the test's goroutine
+			return
 		}
+		done.Add(1)
 	}
 }
 
@@ -1301,14 +1305,28 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 
 	const total = 4000
 	done := make(chan struct{})
+	var written atomic.Int64
 	go func() {
 		defer close(done)
-		flood(t, running.w, total)
+		flood(t, running.w, total, &written)
 	}()
-	select {
-	case <-done:
-	case <-time.After(testTimeout * 3):
-		t.Fatal("the writer is stuck behind a client that isn't reading")
+	// How long the flood takes depends on the machine, as every entry is a write
+	// and under -race on a busy one that is a long time. What would mean the writer is
+	// blocked behind the reader is no entry written for a whole timeout, so that
+	// is what is waited for.
+	for waiting := true; waiting; {
+		before := written.Load()
+		select {
+		case <-done:
+			waiting = false
+		case <-time.After(testTimeout):
+			if written.Load() == before {
+				t.Fatalf("the writer is stuck behind a client that isn't reading, after %d entries", before)
+			}
+		}
+	}
+	if written.Load() != total {
+		t.Fatalf("wrote %d of %d entries", written.Load(), total)
 	}
 	// One more fsync, so the log notices how far behind the reader is.
 	say(t, c, s.ID, "last", "x")
