@@ -71,6 +71,8 @@ type Recorder struct {
 	agentVersion string
 	usage        usageTotals
 	closed       bool
+	storeClosed  bool // jobs has been closed
+	queuedBytes  int  // request body bytes waiting in jobs
 
 	// logMu guards log and rows, and is deliberately separate from mu:
 	// appending an index line must not contend with the sink goroutines
@@ -87,7 +89,28 @@ type Recorder struct {
 	startTime time.Time
 
 	wg sync.WaitGroup // outstanding async response sinks, waited on by Close
+
+	// jobs carries each request to storeRequests, the one goroutine that does
+	// its disk work, in the order the requests arrived. It is closed by Close,
+	// under mu. storeDone closes when the goroutine has drained it, and gaveUp if
+	// Close stopped waiting for that, so a stalled store holds nothing up.
+	jobs      chan storeJob
+	storeDone chan struct{}
+	gaveUp    chan struct{}
+	giveUp    sync.Once
 }
+
+// requestQueue and requestQueueBytes bound what can wait for the store: how many
+// jobs, and how many bytes of request bodies. They only fill if the disk stalls
+// for a long time, and what is lost then is the request's body and index line,
+// which the exchange's flags say.
+const requestQueue = 4096
+
+var requestQueueBytes = 256 << 20
+
+// storeJob is a piece of disk work for storeRequests: a request's body, or an
+// index line that has to follow it.
+type storeJob func()
 
 // Option configures a Recorder at construction time.
 type Option func(*Recorder)
@@ -157,6 +180,9 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		omniVersion: omniVersion,
 		redact:      true, // on by default; see WithRedaction doc.
 		now:         time.Now,
+		jobs:        make(chan storeJob, requestQueue),
+		storeDone:   make(chan struct{}),
+		gaveUp:      make(chan struct{}),
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -201,6 +227,7 @@ func New(baseDir, agentName, omniVersion string, opts ...Option) (*Recorder, err
 		warnf("record: failed writing initial %s: %v", ledger.SummaryFile, err)
 	}
 
+	go r.storeRequests()
 	return r, nil
 }
 
@@ -272,24 +299,52 @@ type Exchange struct {
 	// [Recorder.withholdBody].
 	withheld bool
 
-	// call is this exchange's model_call item, as far as it is known.
+	// call is this exchange's model_call item, as far as it is known when the
+	// request begins. It is never written after Begin returns; BodyRef is not
+	// in it, because the store has not necessarily got to the body yet.
 	call event.ModelCall
+
+	// ready closes once the store is done with the request, and ref is then
+	// where its body went. See requestRef.
+	ready chan struct{}
+	ref   event.BlobRef
 }
 
-// Begin starts recording one request/response exchange: it stores the request
-// body as a delta and appends a "request" line to the session's exchanges.jsonl
-// carrying the redacted headers. It returns an Exchange used to record the
-// eventual response. A model call also goes to the session log, by way of a
-// background goroutine: the log can wait on a disk, and this runs before the
-// request is forwarded.
+// requestRef is where the request's body is stored. It waits for the store, so
+// it is for the goroutines that record the response, not for the proxy's path,
+// and it gives up with "" if Close has.
+func (e *Exchange) requestRef() event.BlobRef {
+	select {
+	case <-e.ready:
+		return e.ref
+	case <-e.r.gaveUp:
+		select {
+		case <-e.ready:
+			return e.ref
+		default:
+			return ""
+		}
+	}
+}
+
+// Begin starts recording one request/response exchange. It returns an Exchange
+// used to record the eventual response, and does nothing that waits on a disk:
+// the request's body goes to the store, and its "request" line to the session's
+// exchanges.jsonl, from a goroutine of the recorder's own, in arrival order, and
+// a model call goes to the session log from there. A stalled or slow store
+// therefore holds up recording and never the request, which Begin runs ahead of.
+//
+// Recording catches up when the store does. Only if the store has fallen far behind (see
+// requestQueue) is one dropped, with FlagRequestDropped on its call and row and a warning.
 //
 // Begin is fail-open (internal-docs/05 §5): if writing fails, it logs to
 // stderr and returns an Exchange that safely no-ops for the rest of its
 // lifetime. Callers never need to special-case recorder errors — recording
 // failures must never affect the proxied request/response.
 //
-// body is the exact bytes of the request body; header is the request's
-// headers before any redaction (Begin redacts its own copy before writing).
+// body is the exact bytes of the request body, and must not change afterwards;
+// header is the request's headers before any redaction (Begin redacts its own
+// copy before writing).
 func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *Exchange {
 	r.mu.Lock()
 	r.seq++
@@ -297,7 +352,7 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	r.mu.Unlock()
 
 	start := r.now()
-	ex := &Exchange{r: r, n: n, start: start, provider: ledger.ProviderFor(method, url)}
+	ex := &Exchange{r: r, n: n, start: start, provider: ledger.ProviderFor(method, url), ready: make(chan struct{})}
 	if ex.provider != "" {
 		ex.request = body
 	}
@@ -313,31 +368,76 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 		chain = chainFor(ex.call)
 	}
 
-	var ref event.BlobRef
-	if len(body) > 0 && !ex.withheld {
-		var err error
-		if ref, err = r.requests.PutRequest(chain, r.redactBody(body)); err != nil {
-			warnf("record: exchange %03d: failed writing request body: %v", n, err)
-		}
-	}
-
-	r.appendEvent(exchangeEvent{
+	ev := exchangeEvent{
 		Seq:      n,
 		Type:     "request",
 		Time:     start,
 		Method:   method,
 		URL:      r.redactURL(url),
 		Header:   r.redactHeader(header),
-		BodyRef:  ref,
 		Withheld: ex.withheld && len(body) > 0,
-	})
+	}
+	if !r.enqueue(len(body), func() { r.storeRequest(ex, ev, body, chain) }) {
+		warnf("record: exchange %03d: the request store is backed up, so this request is not recorded", n)
+		ex.call.Flags = append(ex.call.Flags[:len(ex.call.Flags):len(ex.call.Flags)], ledger.FlagRequestDropped)
+		close(ex.ready)
+	}
+	return ex
+}
+
+// enqueue hands a request to the store without waiting, and reports whether it
+// was taken.
+func (r *Recorder) enqueue(size int, job storeJob) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.storeClosed || r.queuedBytes+size > requestQueueBytes {
+		return false
+	}
+	run := func() {
+		defer func() {
+			r.mu.Lock()
+			r.queuedBytes -= size
+			r.mu.Unlock()
+		}()
+		job()
+	}
+	select {
+	case r.jobs <- run:
+		r.queuedBytes += size
+		return true
+	default:
+		return false
+	}
+}
+
+// storeRequests does the disk work of each request, one at a time and in order,
+// so that a thread's delta chain is built in the order its requests arrived.
+func (r *Recorder) storeRequests() {
+	defer close(r.storeDone)
+	for job := range r.jobs {
+		job()
+	}
+}
+
+func (r *Recorder) storeRequest(ex *Exchange, ev exchangeEvent, body []byte, chain event.ThreadID) {
+	defer close(ex.ready) // after ex.ref is set: that is what waiting for it means.
+
+	var ref event.BlobRef
+	if len(body) > 0 && !ex.withheld {
+		var err error
+		if ref, err = r.requests.PutRequest(chain, r.redactBody(body)); err != nil {
+			warnf("record: exchange %03d: failed writing request body: %v", ex.n, err)
+		}
+	}
+	ev.BodyRef = ref
+	r.appendEvent(ev)
 
 	if ex.provider != "" {
-		ex.call.BodyRef = ref
-		r.logCall(n, ex.call, body)
+		call := ex.call
+		call.BodyRef = ref
+		r.logCall(ex.n, call, body)
 	}
-
-	return ex
+	ex.ref = ref
 }
 
 // ResponseWriter returns an io.WriteCloser that records the response body as
@@ -374,7 +474,7 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		bodyFile = ""
 	}
 	at := r.now()
-	r.appendEvent(exchangeEvent{
+	line := exchangeEvent{
 		Seq:      e.n,
 		Type:     "response",
 		Time:     at,
@@ -383,7 +483,12 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		Header:   r.redactHeader(header),
 		BodyFile: bodyFile,
 		Withheld: e.withheld,
-	})
+	}
+	// Behind its request's line, in the store's queue. If that is full, the
+	// line is written here rather than lost, and may come first.
+	if !r.enqueue(0, func() { r.appendEvent(line) }) {
+		r.appendEvent(line)
+	}
 
 	var f *os.File
 	if !e.withheld {
@@ -421,6 +526,7 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 	return newAsyncSink(f, parse, func(res sinkResult) {
 		defer r.wg.Done()
 		if parse != nil {
+			item.BodyRef = e.requestRef()
 			row := r.finishCall(call, res)
 			var todos []event.Item
 			if f != nil && !res.dropped && !res.unwritten && status >= 200 && status < 300 {
@@ -533,6 +639,22 @@ func exchangeFile(n int, suffix string) string {
 // (internal-docs/02's lifecycle), so a session's corpus is guaranteed
 // complete on process exit.
 func (r *Recorder) Close() error {
+	r.mu.Lock()
+	if !r.storeClosed {
+		r.storeClosed = true
+		close(r.jobs)
+	}
+	r.mu.Unlock()
+	// Closing runs on the way out of the agent, so a stalled store can't hold it:
+	// what is still queued after callTimeout is not recorded.
+	select {
+	case <-r.storeDone:
+	case <-time.After(callTimeout):
+		r.giveUp.Do(func() {
+			warnf("record: the request store did not drain in %s, so the requests still queued are not recorded", callTimeout)
+			close(r.gaveUp)
+		})
+	}
 	r.wg.Wait()
 
 	r.mu.Lock()

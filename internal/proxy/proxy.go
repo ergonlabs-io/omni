@@ -14,7 +14,6 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -243,32 +242,42 @@ func (s *Server) modifyResponse(resp *http.Response) error {
 			secrets = append(secrets[:len(secrets):len(secrets)], ri.backend.APIKey)
 		}
 	}
-	f.Body = peekErrorBody(resp, secrets)
-	ri.onFail(f)
+	// The excerpt is taken as the client reads the body, so the status is not
+	// held back for it: onFail is called once the excerpt is complete, or the
+	// body ends or is closed, whichever comes first.
+	watchErrorBody(resp, secrets, func(excerpt string) {
+		f.Body = excerpt
+		ri.onFail(f)
+	})
 	return nil
 }
 
-// peekErrorBody reads a bounded prefix of resp.Body and puts it back, so the
-// caller can quote the error without the client losing a byte. It returns ""
-// rather than risk a response it cannot read safely.
-func peekErrorBody(resp *http.Response, secrets []string) string {
+// watchErrorBody arranges for done to be called with a bounded excerpt of resp's
+// body. It never reads the body itself: it wraps it, and the excerpt is what
+// passes through to the client, so nothing waits on an upstream that is slow to
+// finish an error. done is called once, and straight away, with "", for a
+// response it would not quote: a stream, an encoded body or an empty one.
+func watchErrorBody(resp *http.Response, secrets []string, done func(string)) {
 	if resp.Body == nil || resp.Body == http.NoBody {
-		return ""
+		done("")
+		return
 	}
 	// An error delivered as a stream is not worth interrupting a stream for.
 	if ct := resp.Header.Get("Content-Type"); strings.HasPrefix(
 		strings.ToLower(strings.TrimSpace(ct)), "text/event-stream") {
-		return ""
+		done("")
+		return
 	}
 	// Agents send their own Accept-Encoding, so net/http does not
 	// transparently decompress for us and these bytes would be binary noise.
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-		return ""
+		done("")
+		return
 	}
 
-	// Read enough that a credential straddling the excerpt boundary is still
-	// whole when it is redacted below, plus one byte: filling the buffer is
-	// how we learn there was more body than we are going to quote.
+	// Keep enough that a credential straddling the excerpt boundary, or two
+	// reads, is still whole when it is redacted, plus one byte: filling the
+	// buffer is how we learn there was more body than we are going to quote.
 	longest := 0
 	for _, s := range secrets {
 		longest = max(longest, len(s))
@@ -279,26 +288,55 @@ func peekErrorBody(resp *http.Response, secrets []string) string {
 		limit = int(resp.ContentLength)
 	}
 	if limit <= 0 {
-		return ""
+		done("")
+		return
 	}
-
-	buf := make([]byte, limit)
-	n, _ := io.ReadFull(resp.Body, buf) // a short read is the normal case
-	peeked := buf[:n]
-
-	orig := resp.Body
-	resp.Body = peekedBody{
-		Reader: io.MultiReader(bytes.NewReader(peeked), orig),
-		Closer: orig,
+	resp.Body = &excerptBody{
+		ReadCloser: resp.Body,
+		limit:      limit,
+		full:       full,
+		secrets:    secrets,
+		done:       done,
 	}
-	return sanitizeExcerpt(peeked, secrets, n == full)
 }
 
-// peekedBody re-attaches an already-read prefix in front of the rest of a
-// response body, closing the original underneath.
-type peekedBody struct {
-	io.Reader
-	io.Closer
+// excerptBody passes a response body through and keeps its first limit bytes.
+type excerptBody struct {
+	io.ReadCloser
+	limit, full int
+	secrets     []string
+	done        func(string)
+
+	mu       sync.Mutex
+	buf      []byte
+	finished bool
+}
+
+func (b *excerptBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.mu.Lock()
+	if !b.finished {
+		b.buf = append(b.buf, p[:min(n, b.limit-len(b.buf))]...)
+		if err != nil || len(b.buf) >= b.limit {
+			b.finishLocked()
+		}
+	}
+	b.mu.Unlock()
+	return n, err
+}
+
+func (b *excerptBody) Close() error {
+	b.mu.Lock()
+	if !b.finished {
+		b.finishLocked()
+	}
+	b.mu.Unlock()
+	return b.ReadCloser.Close()
+}
+
+func (b *excerptBody) finishLocked() {
+	b.finished = true
+	b.done(sanitizeExcerpt(b.buf, b.secrets, len(b.buf) >= b.full))
 }
 
 // sanitizeExcerpt makes upstream-controlled bytes safe to print on the stderr

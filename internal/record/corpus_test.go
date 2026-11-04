@@ -69,7 +69,7 @@ func TestCorpusRebuildsByteForByte(t *testing.T) {
 				if ex.provider != "" {
 					kinds[ex.call.ThreadKind]++
 				}
-				ref := eventFor(t, r.Dir(), "request", ex.n).BodyRef
+				ref := ex.requestRef()
 				plays = append(plays, played{ref, r.redactBody(body)})
 				original += int64(len(body))
 			}

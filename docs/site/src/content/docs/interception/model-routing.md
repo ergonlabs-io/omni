@@ -55,6 +55,17 @@ the upstream. If it is your first rule and names no model, the request goes to
 its backend as it came. Otherwise omni can't tell which rule was meant, or can't
 make the rewrite, so it refuses with a 415 and `X-Omni-Error: unroutable-request`.
 
+A `match = "*"` rule that names a backend covers every request the agent makes
+through omni, not only the model requests it can read a model from. A `GET`, a
+WebSocket upgrade or `/v1/embeddings` has no model to match, but it goes where
+the catch-all says, never to the agent's own upstream with the agent's own
+credential. As with an unreadable body, that holds when it is your first rule
+and names no model; otherwise omni has no model to rewrite or can't tell which
+rule was meant, and refuses with the same 415 and `X-Omni-Error:
+unroutable-request`. A catch-all that only renames the model names no backend,
+so it promises nothing about where other requests go: they reach the agent's
+own upstream, as they would with routing off.
+
 The list is ordered rather than a table because globs overlap and TOML tables
 have no defined iteration order — a map of patterns would resolve differently
 from run to run. `omni config check` warns about a rule an earlier rule

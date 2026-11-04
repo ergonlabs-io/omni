@@ -72,6 +72,11 @@ type Router struct {
 	// got a 401, and the backend knows it rejected a credential, but only
 	// omni knows a rule sent the one to the other. Without it a dead key in
 	// a routed backend surfaces as nothing but the agent's own retry loop.
+	//
+	// The failure's Body is an excerpt of what the client was sent, so the
+	// callback runs as that body passes through, or when it ends or is closed,
+	// and not before the status has gone: an error that stalls can't hold the
+	// status back. It may run on the goroutine copying the response.
 	OnRouteFailure func(RouteFailure)
 }
 
@@ -212,7 +217,7 @@ func RoutingMiddleware(rt *Router) RawMiddleware {
 	return func(next RawHandler) RawHandler {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if !routableRequest(r) {
-				next(w, r)
+				rt.routeOther(w, r, next)
 				return
 			}
 
@@ -327,14 +332,46 @@ func (rt *Router) routeUnread(w http.ResponseWriter, r *http.Request, next RawHa
 	if why == "" {
 		why = errNoModel.Error()
 	}
+	rt.refuse(w, why)
+}
+
+// refuse ends a request a catch-all rule keeps from the default upstream, and
+// that omni can't send anywhere else.
+func (rt *Router) refuse(w http.ResponseWriter, why string) {
 	warnf("routing: %s — refusing the request, because a catch-all rule keeps it from the default upstream", why)
 	w.Header().Set(OmniErrorHeader, "unroutable-request")
 	w.WriteHeader(http.StatusUnsupportedMediaType)
 }
 
+// routeOther decides what happens to a request that is not one of the model
+// requests omni reads: a GET, a WebSocket upgrade, /v1/embeddings, a models list.
+// Without a catch-all rule naming a backend they go to the default upstream as
+// they came, which is what every other request without a rule does.
+//
+// A catch-all rule that names a backend promises that nothing goes to the default
+// upstream, and the agent's credential with it, so it covers every request, not
+// only the ones omni can read a model from. If it is the first rule and names no
+// model, the request goes to its backend, as unreadable ones do. Otherwise omni
+// can't tell which rule was meant, or has no model to rewrite, and refuses.
+func (rt *Router) routeOther(w http.ResponseWriter, r *http.Request, next RawHandler) {
+	rule, first, ok := rt.catchAll()
+	if !ok || rule.Backend == nil {
+		next(w, r)
+		return
+	}
+	if first && rule.Model == "" {
+		rt.claim(w, r, next, rule, notModelRequest, notModelRequest)
+		return
+	}
+	rt.refuse(w, fmt.Sprintf("%s %s is not a model request omni reads", r.Method, r.URL.Path))
+}
+
 // unreadModel stands in for the model in diagnostics about a request omni
-// routed without reading it.
-const unreadModel = "(model not read)"
+// routed without reading it, and notModelRequest for one that has none to read.
+const (
+	unreadModel     = "(model not read)"
+	notModelRequest = "(not a model request)"
+)
 
 // requestSecrets lists the credentials r arrived with, as they might be echoed
 // back: whole, or as the token after "Bearer" or a cookie's value.

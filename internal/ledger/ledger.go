@@ -60,6 +60,9 @@ const (
 	// FlagUnreadableRequest: the request body could not be read as JSON, so
 	// which thread the call belongs to is a guess (it is filed as a side request).
 	FlagUnreadableRequest = "unreadable_request"
+	// FlagRequestDropped: so many requests were waiting for the recorder's store
+	// that this one was never recorded: no body, no index line.
+	FlagRequestDropped = "request_dropped"
 	// FlagBodyNotDurable: the request's body could not be fsynced, so a power
 	// loss may have taken it even though the call is in the log. It is set on
 	// the call's item and never on a row, whose numbers it doesn't touch.

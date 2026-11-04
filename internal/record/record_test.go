@@ -859,3 +859,86 @@ func TestIdentifiersAreKeptWhenRedactionIsOff(t *testing.T) {
 		t.Errorf("body = %s, %v; want it verbatim", got, err)
 	}
 }
+
+// Begin does nothing that waits on a disk. The store is made to stall by
+// putting a job in front of it that does not finish, which is what a request
+// body waiting on a dead disk looks like from behind. Everything begun meanwhile
+// is recorded when it lets go, in the order it began, and nothing is dropped.
+func TestStalledStoreRecordsLater(t *testing.T) {
+	r := newTestRecorder(t)
+	stalled, release := make(chan struct{}), make(chan struct{})
+	if !r.enqueue(0, func() { close(stalled); <-release }) {
+		t.Fatal("could not queue the stall")
+	}
+	<-stalled
+
+	var exchanges []*Exchange
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 5 {
+			body := fmt.Appendf(nil, `{"model":"m","messages":["%d"],"tools":[{}],"max_tokens":64000,"stream":true}`, i)
+			ex := r.Begin("POST", "/v1/messages", http.Header{}, body)
+			writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), "data: {}\n\n")
+			exchanges = append(exchanges, ex)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a stalled store held up Begin or the response")
+	}
+
+	close(release)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	events := readEvents(t, r.Dir())
+	if len(events) != 10 {
+		t.Fatalf("%d index lines, want a request and a response for each of 5", len(events))
+	}
+	reader := sessionlog.NewRequestReader(r.Dir())
+	for i, ex := range exchanges {
+		got, err := reader.Get(ex.requestRef())
+		if err != nil || !strings.Contains(string(got), fmt.Sprintf(`"messages":["%d"]`, i)) {
+			t.Errorf("request %d = %q, %v", i, got, err)
+		}
+		if !strings.HasPrefix(string(ex.requestRef()), fmt.Sprintf("requests/main.delta#%d:", i+1)) {
+			t.Errorf("request %d stored at %s", i, ex.requestRef())
+		}
+	}
+	for i, ev := range events {
+		if want := []string{"request", "response"}[i%2]; ev.Type != want || ev.Seq != i/2+1 {
+			t.Errorf("line %d = %s %d, want %s %d", i, ev.Type, ev.Seq, want, i/2+1)
+		}
+	}
+	for _, row := range readRows(t, r) {
+		if slices.Contains(row.Flags, ledger.FlagRequestDropped) {
+			t.Errorf("row %d dropped", row.Seq)
+		}
+	}
+}
+
+// A request the store has too far to catch up on is not queued without end: it
+// is dropped, and says so.
+func TestRequestsPastTheQueueAreFlaggedDropped(t *testing.T) {
+	defer func(was int) { requestQueueBytes = was }(requestQueueBytes)
+	requestQueueBytes = 1000
+
+	r := newTestRecorder(t)
+	stalled, release := make(chan struct{}), make(chan struct{})
+	r.enqueue(0, func() { close(stalled); <-release })
+	<-stalled
+	defer close(release)
+
+	// A body bigger than the queue's budget can never be taken.
+	big := bytes.Repeat([]byte("x"), requestQueueBytes+1)
+	ex := r.Begin("POST", "/v1/messages", http.Header{}, append([]byte(`{"model":"m","pad":"`), append(big, '"', '}')...))
+	writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), "data: {}\n\n")
+	if !slices.Contains(ex.call.Flags, ledger.FlagRequestDropped) {
+		t.Errorf("flags = %v", ex.call.Flags)
+	}
+	if ref := ex.requestRef(); ref != "" {
+		t.Errorf("a dropped request has ref %q", ref)
+	}
+}

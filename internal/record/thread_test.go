@@ -115,15 +115,15 @@ func TestSideRequestsHaveTheirOwnChain(t *testing.T) {
 	main2 := r.Begin("POST", "/v1/messages", nil, turn(1))
 	r.Close()
 
-	if got := string(side.call.BodyRef); !strings.HasPrefix(got, "requests/side.delta#") {
+	if got := string(side.requestRef()); !strings.HasPrefix(got, "requests/side.delta#") {
 		t.Errorf("side request stored at %s", got)
 	}
 	if side.call.ThreadID != mainThread || side.call.ThreadKind != event.ThreadSide {
 		t.Errorf("side call = %+v: it belongs to its thread, and isn't one", side.call)
 	}
-	if !strings.HasPrefix(string(main1.call.BodyRef), "requests/main.delta#1:") ||
-		!strings.HasPrefix(string(main2.call.BodyRef), "requests/main.delta#2:") {
-		t.Errorf("main refs = %s, %s", main1.call.BodyRef, main2.call.BodyRef)
+	if !strings.HasPrefix(string(main1.requestRef()), "requests/main.delta#1:") ||
+		!strings.HasPrefix(string(main2.requestRef()), "requests/main.delta#2:") {
+		t.Errorf("main refs = %s, %s", main1.requestRef(), main2.requestRef())
 	}
 }
 
@@ -134,8 +134,8 @@ func TestHostileThreadHeaderStaysInTheSession(t *testing.T) {
 	h := http.Header{"X-Claude-Code-Agent-Id": {"../../../evil"}}
 	ex := r.Begin("POST", "/v1/messages", h, []byte(`{"model":"m"}`))
 	r.Close()
-	if strings.Contains(string(ex.call.BodyRef), "..") {
-		t.Errorf("BodyRef = %s", ex.call.BodyRef)
+	if strings.Contains(string(ex.requestRef()), "..") {
+		t.Errorf("BodyRef = %s", ex.requestRef())
 	}
 }
 

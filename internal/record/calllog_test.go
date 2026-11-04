@@ -146,6 +146,7 @@ func TestDroppedFramesAreFlaggedInTheItem(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newTestRecorder(t)
 			ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+			ex.requestRef() // the request's own item is written first
 			tt.res.ended = time.Now()
 			row := r.finishCall(ledger.Call{Seq: 1, Provider: ledger.ProviderAnthropic, Start: time.Now()}, tt.res)
 			r.logFinished(ex.n, ex.call, row, tt.res)
@@ -166,6 +167,7 @@ func TestDroppedFramesAreFlaggedInTheItem(t *testing.T) {
 func TestStalledRecorderFlagsTheItem(t *testing.T) {
 	r := newTestRecorder(t)
 	ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+	ex.requestRef()
 
 	release := make(chan struct{})
 	done := make(chan struct{})
@@ -342,8 +344,8 @@ func TestItemIsNotWrittenUntilItsBodyIsDurable(t *testing.T) {
 	})
 
 	ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
-	if ref := <-inFsync; ref != ex.call.BodyRef {
-		t.Fatalf("synced %q, want %q", ref, ex.call.BodyRef)
+	if ref := <-inFsync; ref != ex.requestRef() {
+		t.Fatalf("synced %q, want %q", ref, ex.requestRef())
 	}
 	if got := segmentBytes(t, r); got != 0 {
 		t.Fatalf("log holds %d bytes before the body is durable", got)
@@ -354,7 +356,7 @@ func TestItemIsNotWrittenUntilItsBodyIsDurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range latestCalls(t, readItems(t, r)) {
-		if call.BodyRef != ex.call.BodyRef || len(call.Flags) != 0 {
+		if call.BodyRef != ex.requestRef() || len(call.Flags) != 0 {
 			t.Errorf("call = %+v", call)
 		}
 	}
@@ -382,7 +384,7 @@ func TestFailedFsyncFlagsTheCall(t *testing.T) {
 			t.Errorf("seq %d flags = %v", e.Seq, flags)
 		}
 	}
-	if got, err := sessionlog.NewRequestReader(r.Dir()).Get(ex.call.BodyRef); err != nil || !bytes.Equal(got, body) {
+	if got, err := sessionlog.NewRequestReader(r.Dir()).Get(ex.requestRef()); err != nil || !bytes.Equal(got, body) {
 		t.Errorf("Get = %q, %v", got, err)
 	}
 	if got := len(readEvents(t, r.Dir())); got != 2 {
@@ -525,7 +527,7 @@ func TestQueuedCallsShareAnFsync(t *testing.T) {
 	<-inFsync
 	var newest event.BlobRef
 	for range 3 {
-		newest = r.Begin("POST", "/v1/messages", http.Header{}, body).call.BodyRef
+		newest = r.Begin("POST", "/v1/messages", http.Header{}, body).requestRef()
 	}
 	close(release)
 	if err := r.Close(); err != nil {
@@ -646,7 +648,7 @@ func recordTurns(t *testing.T, turns int) (dir string, onDisk, verbatim int64) {
 		ex := r.Begin("POST", "/v1/messages", http.Header{}, body)
 		writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), "data: {}\n\n")
 		verbatim += int64(len(body))
-		refs = append(refs, ex.call.BodyRef)
+		refs = append(refs, ex.requestRef())
 		bodies = append(bodies, body)
 	}
 	if err := r.Close(); err != nil {

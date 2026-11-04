@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -634,4 +635,100 @@ func TestSessionFilesHoldNoCredentialsAndStayPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A catch-all that names a backend covers every request, not only the ones omni
+// can read a model from: a GET, a WebSocket upgrade, /v1/embeddings.
+func TestCatchAllRouteCoversRequestsWithNoModel(t *testing.T) {
+	requests := []struct {
+		name, method, path string
+		header             map[string]string
+		body               string
+	}{
+		{"GET", "GET", "/v1/models", nil, ""},
+		{"WebSocket upgrade", "GET", "/responses", map[string]string{"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}, ""},
+		{"embeddings", "POST", "/v1/embeddings", nil, `{"model":"text-embedding","input":"private conversation"}`},
+	}
+	run := func(t *testing.T, rules []Rule) (statuses []int, home, backend []string) {
+		var mu sync.Mutex
+		saw := func(into *[]string) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				*into = append(*into, r.Method+" "+r.URL.Path+" auth="+r.Header.Get("Authorization"))
+				mu.Unlock()
+				io.WriteString(w, `{}`)
+			}
+		}
+		homeSrv := httptest.NewServer(saw(&home))
+		defer homeSrv.Close()
+		backSrv := httptest.NewServer(saw(&backend))
+		defer backSrv.Close()
+		for i := range rules {
+			if rules[i].Backend != nil {
+				rules[i].Backend.URL = mustParse(t, backSrv.URL)
+			}
+		}
+		s := hardenedProxy(t, homeSrv.URL, nil, NewRouter(rules))
+		for _, tc := range requests {
+			req, _ := http.NewRequest(tc.method, s.URL()+tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer FAKE-AGENT-TOKEN")
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			resp.Body.Close()
+			statuses = append(statuses, resp.StatusCode)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return statuses, slices.Clone(home), slices.Clone(backend)
+	}
+
+	t.Run("first rule, no model: they go to the backend", func(t *testing.T) {
+		statuses, home, backend := run(t, []Rule{{Match: "*", Backend: &Backend{Name: "local-only", APIKey: "FAKE-BACKEND-KEY"}}})
+		if len(home) != 0 {
+			t.Errorf("reached the default upstream: %v", home)
+		}
+		if len(backend) != len(requests) {
+			t.Fatalf("backend saw %v", backend)
+		}
+		for i, got := range backend {
+			if strings.Contains(got, "FAKE-AGENT-TOKEN") || !strings.Contains(got, "FAKE-BACKEND-KEY") {
+				t.Errorf("%s reached the backend as %q", requests[i].name, got)
+			}
+		}
+		_ = statuses
+	})
+
+	t.Run("a catch-all that can't be applied refuses them", func(t *testing.T) {
+		for name, rules := range map[string][]Rule{
+			"an earlier rule":  {{Match: "gpt-mini", Backend: &Backend{Name: "a"}}, {Match: "*", Backend: &Backend{Name: "b"}}},
+			"rewrites a model": {{Match: "*", Model: "local-model", Backend: &Backend{Name: "a"}}},
+		} {
+			statuses, home, backend := run(t, rules)
+			if len(home)+len(backend) != 0 {
+				t.Errorf("%s: home %v, backend %v", name, home, backend)
+			}
+			for i, status := range statuses {
+				if status != http.StatusUnsupportedMediaType {
+					t.Errorf("%s: %s = %d, want a refusal", name, requests[i].name, status)
+				}
+			}
+		}
+	})
+
+	t.Run("without a catch-all naming a backend, they go to the default upstream", func(t *testing.T) {
+		for name, rules := range map[string][]Rule{
+			"narrow rule": {{Match: "gpt-mini", Backend: &Backend{Name: "a"}}},
+			"rename only": {{Match: "*", Model: "other"}},
+		} {
+			_, home, backend := run(t, rules)
+			if len(home) != len(requests) || len(backend) != 0 {
+				t.Errorf("%s: home %v, backend %v", name, home, backend)
+			}
+		}
+	})
 }

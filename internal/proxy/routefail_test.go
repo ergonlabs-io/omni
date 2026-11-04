@@ -356,3 +356,95 @@ func TestRenameOnlyFailureIsReported(t *testing.T) {
 		t.Errorf("To = %q, want the renamed model", seen[0].To)
 	}
 }
+
+// An upstream error that stalls after its first bytes must not hold the status
+// back from the client, with a failure callback installed (as --verbose does).
+// The excerpt is delivered when the body ends.
+func TestStalledErrorBodyDoesNotHoldBackTheStatus(t *testing.T) {
+	release := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(503)
+		io.WriteString(w, `{"error":"overloaded"`)
+		w.(http.Flusher).Flush()
+		<-release
+		io.WriteString(w, `}`)
+	}))
+	defer up.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	fr := &failRecorder{}
+	s := startFailProxy(t, mustParse(t, up.URL), []Rule{{Match: "*", Model: "other"}}, fr)
+
+	cl := http.Client{Timeout: 10 * time.Second}
+	resp, err := cl.Post(s.URL()+"/v1/messages", "application/json", strings.NewReader(`{"model":"m"}`))
+	if err != nil {
+		t.Fatalf("the status never reached the client: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 503 {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := fr.all(); len(got) != 0 {
+		t.Fatalf("reported before the body ended: %+v", got)
+	}
+
+	close(release)
+	if rest, _ := io.ReadAll(resp.Body); string(rest) != `{"error":"overloaded"}` {
+		t.Errorf("body = %q", rest)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(fr.all()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := fr.all(); len(got) != 1 || got[0].Status != 503 || got[0].Body != `{"error":"overloaded"}` {
+		t.Errorf("failures = %+v", got)
+	}
+}
+
+// The excerpt is taken from several reads, so a credential an upstream echoes
+// in pieces is still caught whole.
+func TestKeySplitAcrossReadsIsStillRedacted(t *testing.T) {
+	const key = "sk-ant-FAKE-AGENT-KEY-0123456789"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(401)
+		for _, piece := range []string{`{"error":"bad key ` + key[:10], key[10:20], key[20:] + `"}`} {
+			io.WriteString(w, piece)
+			w.(http.Flusher).Flush()
+			time.Sleep(20 * time.Millisecond)
+		}
+	}))
+	defer up.Close()
+	fr := &failRecorder{}
+	s := startFailProxy(t, mustParse(t, up.URL), []Rule{{Match: "*", Model: "other"}}, fr)
+
+	req, _ := http.NewRequest("POST", s.URL()+"/v1/messages", strings.NewReader(`{"model":"m"}`))
+	req.Header.Set("x-api-key", key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(fr.all()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := fr.all()
+	if len(got) != 1 {
+		t.Fatalf("failures = %+v", got)
+	}
+	if strings.Contains(got[0].Body, key[:10]) || strings.Contains(got[0].Body, key[10:20]) || strings.Contains(got[0].Body, key[20:]) {
+		t.Errorf("the key shows in the excerpt: %q", got[0].Body)
+	}
+	if !strings.Contains(got[0].Body, "bad key") {
+		t.Errorf("excerpt = %q", got[0].Body)
+	}
+}
