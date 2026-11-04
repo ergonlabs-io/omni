@@ -86,8 +86,13 @@ func connectShipped(ctx context.Context, s Server, offer offer) (*client, error)
 		return nil, err
 	}
 	transport := &sdk.StreamableClientTransport{Endpoint: firstparty.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
-	return connect(ctx, transport, offer, func() {
+	c, err := connect(ctx, transport, offer, func() {
 		httpClient.CloseIdleConnections()
 		lease.Close()
 	}, lease.Failure)
+	if err != nil {
+		return nil, err
+	}
+	c.steps = lease.Step
+	return c, nil
 }

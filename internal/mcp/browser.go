@@ -10,6 +10,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -58,6 +59,9 @@ type stepPlan struct {
 	Element  string `json:"element"`
 	Takeover bool   `json:"takeover"`
 	Refusal  string `json:"refusal"`
+	// Point is where on the viewport the element is, for a pane to show. It is a
+	// place, never words, and the model doesn't get it.
+	Point *firstparty.Point `json:"point,omitempty"`
 }
 
 // browsing is what a connection to a browser server has done, for saying where the
@@ -84,13 +88,20 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	if err != nil {
 		return tools.Result{}, err
 	}
+	report := func(phase firstparty.StepPhase) {
+		conn.client.step(firstparty.Step{Action: action, Tool: def.Name, Phase: phase, Point: plan.Point})
+	}
 	if verdict.Decision != policy.Allow && !verdict.Decision.Asks() {
+		report(firstparty.StepFailed)
 		return tools.Result{}, refused("local policy does not allow this step (%s)", verdict.Source)
 	}
 	if plan.Takeover {
+		report(firstparty.StepAsking)
+		defer report(firstparty.StepDone)
 		return m.takeover(ctx, call, s, conn, plan, in, env, action, verdict)
 	}
 	if verdict.Decision.Asks() {
+		report(firstparty.StepAsking)
 		req := event.ApprovalRequest{
 			ApprovalID:    event.ApprovalID("apr-" + call.ID),
 			ToolCallID:    call.ID,
@@ -107,10 +118,12 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 			return tools.Result{}, err
 		}
 		if decision.Decision != event.AllowOnce {
+			report(firstparty.StepFailed)
 			return tools.Result{}, refused("%s was not approved, so it did not happen", def.Name)
 		}
 	}
 
+	report(firstparty.StepRunning)
 	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.callToolWith(callCtx, def.Name, in.Arguments, string(call.ID), map[string]any{planMeta: plan.Plan})
@@ -118,15 +131,22 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		return tools.Result{}, err
 	}
 	if text, ok := answered(err); ok {
+		report(firstparty.StepFailed)
 		return tools.Result{}, refused("%s refused the call: %s", s.Name, cut(text, 500))
 	}
 	if err != nil {
+		report(firstparty.StepFailed)
 		conn.client.settle(callCtx)
 		result, encodeErr := failure(fmt.Sprintf("%s may have taken effect, but no answer came: %v. Read the page before trying again.", def.Name, err))
 		result.Unknown = true
 		return result, encodeErr
 	}
 	m.took(conn, def.Name, action)
+	if res.IsError {
+		report(firstparty.StepFailed)
+	} else {
+		report(firstparty.StepDone)
+	}
 	return m.outputAs(res, env.Images, false)
 }
 

@@ -204,3 +204,100 @@ func killPid(t *testing.T, pid int) {
 		t.Fatal(err)
 	}
 }
+
+func TestAPaneNeitherTakesTheSessionsTurnNorIsBlockedByIt(t *testing.T) {
+	r := newBrowserRig(t, 200*time.Millisecond)
+	agent := r.must(t, "prj_A", "ses_1")
+	v, err := r.l.ForSession("prj_A", "ses_2").View(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	// A pane in another session watches the same browser, and the agent keeps its turn.
+	if st := v.Status(); !st.Running || st.Holder != "ses_1" {
+		t.Fatalf("status: %+v", st)
+	}
+	if err := v.Start(context.Background()); err != nil {
+		t.Fatalf("a pane was refused while a session held the browser: %v", err)
+	}
+	if _, err := r.open(t, "prj_A", "ses_3"); !errors.Is(err, firstparty.ErrBrowserBusy) {
+		t.Fatalf("the pane freed the session's turn: %v", err)
+	}
+	// A step the agent takes reaches the pane.
+	agent.Step(firstparty.Step{Action: event.Action{Origin: "http://127.0.0.1:1", Class: event.ClassRead}, Phase: firstparty.StepRunning})
+	select {
+	case <-v.Changed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pane didn't hear of the step")
+	}
+	if st := v.Status(); st.Step == nil || st.Step.Phase != firstparty.StepRunning || st.Step.Action.Class != event.ClassRead {
+		t.Fatalf("step: %+v", st.Step)
+	}
+
+	// With the agent gone, an open pane keeps the browser up past its idle time.
+	pid := readPid(t, filepath.Join(r.home, "pid"))
+	agent.Close()
+	time.Sleep(500 * time.Millisecond)
+	if !firstpartytest.Alive(pid) {
+		t.Fatal("the browser stopped while a pane watched it")
+	}
+	// The next session gets its turn while the pane watches.
+	r.must(t, "prj_A", "ses_3").Close()
+	v.Close()
+	eventually(t, "the browser stops once nobody watches", func() bool { return !firstpartytest.Alive(pid) })
+	if st := v.Status(); st.Running {
+		t.Errorf("still running: %+v", st)
+	}
+}
+
+func TestAPaneStartsTheBrowserAndHearsItStop(t *testing.T) {
+	r := newBrowserRig(t, time.Hour)
+	v, err := r.l.ForSession("prj_A", "ses_1").View(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if st := v.Status(); st.Running || st.Starting {
+		t.Fatalf("running before anyone started it: %+v", st)
+	}
+	if err := v.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := v.Status(); !st.Running || st.Holder != "" {
+		t.Fatalf("started: %+v", st)
+	}
+	// The agent can take its turn with a browser the pane started.
+	c := r.must(t, "prj_A", "ses_1")
+	if running, holder := r.l.Browsing("prj_A"); !running || holder != "ses_1" {
+		t.Fatalf("browsing: %v %q", running, holder)
+	}
+	c.Close()
+	for len(v.Changed()) > 0 {
+		<-v.Changed()
+	}
+	killPid(t, readPid(t, filepath.Join(r.home, "pid")))
+	select {
+	case <-v.Changed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pane didn't hear the browser stop")
+	}
+	eventually(t, "it says it stopped", func() bool { st := v.Status(); return !st.Running && st.Failure != nil })
+}
+
+func TestAPaneIsRefusedWhatItsSessionIs(t *testing.T) {
+	r := newBrowserRig(t, time.Hour)
+	v, err := r.l.ForSession("prj_A", "ses_1").OnRealModel().View(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if err := v.Refused(); err == nil || !strings.Contains(err.Error(), "hosted AI model") {
+		t.Fatalf("a pane on a hosted model's session: %v", err)
+	}
+	if err := v.Start(context.Background()); err == nil {
+		t.Fatal("started a browser enablement refuses")
+	}
+	if _, err := r.l.ForSession("prj_A", "ses_1").View("omni.nothing"); err == nil {
+		t.Error("viewed a server that isn't a browser")
+	}
+}

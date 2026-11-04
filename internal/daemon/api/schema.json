@@ -861,6 +861,471 @@
       ],
       "type": "object"
     },
+    "BrowserFrameParams": {
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subscriptionId": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "integer"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "tab",
+        "data",
+        "width",
+        "height",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "BrowserInput": {
+      "properties": {
+        "button": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clicks": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dx": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "BrowserInputParams": {
+      "properties": {
+        "events": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BrowserInput"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "events"
+      ],
+      "type": "object"
+    },
+    "BrowserOpenParams": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "BrowserRef": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "BrowserResizeParams": {
+      "properties": {
+        "height": {
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "BrowserState": {
+      "properties": {
+        "back": {
+          "type": "boolean"
+        },
+        "devServers": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DevServer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "forward": {
+          "type": "boolean"
+        },
+        "headed": {
+          "type": "boolean"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tabs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BrowserTab"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "takeover": {
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "status",
+        "tabs",
+        "back",
+        "forward",
+        "takeover",
+        "headed",
+        "width",
+        "height",
+        "devServers"
+      ],
+      "type": "object"
+    },
+    "BrowserStateParams": {
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/BrowserState"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "BrowserStep": {
+      "properties": {
+        "atMs": {
+          "type": "integer"
+        },
+        "class": {
+          "examples": [
+            "read",
+            "navigate",
+            "type",
+            "download",
+            "submit",
+            "signin",
+            "security",
+            "delete",
+            "pay",
+            "captcha",
+            "trade",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "origin",
+        "class",
+        "phase",
+        "atMs"
+      ],
+      "type": "object"
+    },
+    "BrowserTab": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "title",
+        "agent",
+        "active"
+      ],
+      "type": "object"
+    },
+    "BrowserTabParams": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "tab"
+      ],
+      "type": "object"
+    },
+    "BrowserURLParams": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "url"
+      ],
+      "type": "object"
+    },
+    "BrowserWatchParams": {
+      "properties": {
+        "frames": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "BrowserWatchResult": {
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/BrowserState"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "state"
+      ],
+      "type": "object"
+    },
     "CancelParams": {
       "properties": {
         "clientMsgId": {
@@ -1648,6 +2113,31 @@
         "kind",
         "name",
         "text"
+      ],
+      "type": "object"
+    },
+    "DevServer": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "port": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "port"
       ],
       "type": "object"
     },
@@ -4578,6 +5068,21 @@
       ],
       "type": "object"
     },
+    "Point": {
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
     "PrefixPart": {
       "properties": {
         "hash": {
@@ -7286,6 +7791,132 @@
       },
       "x-grant": "session.prompt"
     },
+    "browser.back": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.closeTab": {
+      "params": {
+        "$ref": "#/$defs/BrowserTabParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.forward": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.handBack": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.input": {
+      "params": {
+        "$ref": "#/$defs/BrowserInputParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.navigate": {
+      "params": {
+        "$ref": "#/$defs/BrowserURLParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.open": {
+      "params": {
+        "$ref": "#/$defs/BrowserOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.popOut": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.reload": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.resize": {
+      "params": {
+        "$ref": "#/$defs/BrowserResizeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.selectTab": {
+      "params": {
+        "$ref": "#/$defs/BrowserTabParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.takeover": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.unwatch": {
+      "params": {
+        "$ref": "#/$defs/UnwatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.watch": {
+      "params": {
+        "$ref": "#/$defs/BrowserWatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserWatchResult"
+      },
+      "x-grant": "browser.view"
+    },
     "daemon.hello": {
       "params": {
         "$ref": "#/$defs/HelloParams"
@@ -7826,6 +8457,16 @@
     }
   },
   "x-notifications": {
+    "browser.frame": {
+      "params": {
+        "$ref": "#/$defs/BrowserFrameParams"
+      }
+    },
+    "browser.state": {
+      "params": {
+        "$ref": "#/$defs/BrowserStateParams"
+      }
+    },
     "daemon.resync": {
       "params": {
         "$ref": "#/$defs/WatchResyncParams"

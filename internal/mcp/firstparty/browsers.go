@@ -52,6 +52,26 @@ type Lease struct {
 	token   string
 	release func()
 	once    sync.Once
+	// l and key are the project's browser this lease is on, for Step. Nil for a
+	// server of its own.
+	l   *Launcher
+	key browserKey
+}
+
+// Step tells whoever is watching the browser, such as the desktop app's pane, what
+// the agent's step is doing. It's for a browser lease only, and does nothing on any
+// other.
+func (c *Lease) Step(s Step) {
+	if c.l == nil {
+		return
+	}
+	if s.At.IsZero() {
+		s.At = time.Now()
+	}
+	c.l.mu.Lock()
+	defer c.l.mu.Unlock()
+	c.l.steps[c.key] = s
+	c.l.signal(c.key)
 }
 
 // Headers are what every request to the server carries: the secret, and for a
@@ -153,37 +173,60 @@ func (l *Launcher) lease(ctx context.Context, name string) (*Lease, error) {
 		}
 		if b.p != nil && !b.p.exited() {
 			p := b.p
+			l.signal(key)
 			l.mu.Unlock()
-			return &Lease{p: p, token: token, release: func() { l.release(key, b) }}, nil
+			return &Lease{p: p, token: token, release: func() { l.release(key, b) }, l: l, key: key}, nil
 		}
 		// Not running, or it stopped by itself: start it, without the lock, as
 		// launching takes a while. Holding it already keeps every other session out.
-		dead := b.p
-		b.p = nil
-		b.starting = make(chan struct{})
-		l.mu.Unlock()
-		if dead != nil {
-			dead.Stop()
-		}
-		p, err := l.Launch(ctx, name)
-		l.mu.Lock()
-		close(b.starting)
-		b.starting = nil
-		if err == nil && l.browsers[key] != b {
-			// Close came in the meantime.
-			l.mu.Unlock()
-			p.Stop()
-			return nil, errors.New("omni is stopping")
-		}
+		p, err := l.launchShared(ctx, key, b)
 		if err != nil {
 			l.mu.Unlock()
 			l.release(key, b)
 			return nil, err
 		}
-		b.p = p
 		l.mu.Unlock()
-		return &Lease{p: p, token: token, release: func() { l.release(key, b) }}, nil
+		return &Lease{p: p, token: token, release: func() { l.release(key, b) }, l: l, key: key}, nil
 	}
+}
+
+// launchShared starts a project's browser, which isn't running or has died. It's
+// called with the lock held and b in the registry, and returns with the lock held.
+// It launches without the lock, as that takes a while, and b.starting keeps every
+// other caller waiting meanwhile.
+func (l *Launcher) launchShared(ctx context.Context, key browserKey, b *shared) (*Process, error) {
+	dead := b.p
+	b.p = nil
+	b.starting = make(chan struct{})
+	l.signal(key)
+	l.mu.Unlock()
+	if dead != nil {
+		dead.Stop()
+	}
+	p, err := l.Launch(ctx, key.name)
+	l.mu.Lock()
+	close(b.starting)
+	b.starting = nil
+	l.signal(key)
+	if err == nil && l.browsers[key] != b {
+		// Close or Retire came in the meantime.
+		l.mu.Unlock()
+		p.Stop()
+		l.mu.Lock()
+		return nil, errors.New("omni is stopping")
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.p = p
+	// Whoever is watching hears when it goes, by itself or not.
+	go func() {
+		<-p.done
+		l.mu.Lock()
+		l.signal(key)
+		l.mu.Unlock()
+	}()
+	return p, nil
 }
 
 // release gives up one hold. The last one leaves the browser up for a while, or
@@ -198,6 +241,20 @@ func (l *Launcher) release(key browserKey, b *shared) {
 		return
 	}
 	b.holder = ""
+	l.signal(key)
+	l.settle(key, b)
+}
+
+// settle starts the idle timer on a browser nobody holds or watches, stops it on one
+// somebody does, and forgets an entry with nothing running. The lock is held.
+func (l *Launcher) settle(key browserKey, b *shared) {
+	if b.holds > 0 || len(l.watchers[key]) > 0 {
+		if b.idle != nil {
+			b.idle.Stop()
+			b.idle = nil
+		}
+		return
+	}
 	if l.browsers[key] != b {
 		return
 	}
@@ -217,12 +274,14 @@ func (l *Launcher) release(key browserKey, b *shared) {
 
 func (l *Launcher) stopIdle(key browserKey, b *shared) {
 	l.mu.Lock()
-	if l.browsers[key] != b || b.holds > 0 || b.starting != nil {
+	if l.browsers[key] != b || b.holds > 0 || b.starting != nil || len(l.watchers[key]) > 0 {
 		l.mu.Unlock()
 		return
 	}
 	delete(l.browsers, key)
+	delete(l.steps, key)
 	p := b.p
+	l.signal(key)
 	l.mu.Unlock()
 	if p != nil {
 		p.Stop()
@@ -279,6 +338,8 @@ func (l *Launcher) Retire(project event.ProjectID, clear func() error) error {
 			stopping = append(stopping, b.p)
 		}
 		delete(l.browsers, key)
+		delete(l.steps, key)
+		l.signal(key)
 	}
 	l.mu.Unlock()
 	for _, p := range stopping {

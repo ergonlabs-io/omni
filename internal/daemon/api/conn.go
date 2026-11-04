@@ -29,6 +29,8 @@ const (
 	outboundFrames = 64
 	// deltaFrames is how many previews wait. Past it they are dropped.
 	deltaFrames = 64
+	// paneFrames is how many browser frames wait. Past it they are dropped.
+	paneFrames = 2
 
 	maxClientMsgID = 256
 
@@ -56,6 +58,8 @@ type conn struct {
 	cancel context.CancelFunc
 	out    chan []byte
 	deltas chan []byte
+	// frames are a browser pane's, which a slow client misses rather than queues.
+	frames chan []byte
 
 	// Set by the handshake, before anything reads them concurrently.
 	identity string
@@ -71,6 +75,7 @@ type conn struct {
 	mu      sync.Mutex
 	subs    map[string]*subscription
 	watches map[string]*watcher
+	panes   map[string]*paneWatch
 	nextSub int
 	waiting int // calls answering late, which count towards maxSubscriptions
 }
@@ -84,7 +89,9 @@ func newConn(s *Server, ws *websocket.Conn, ctx context.Context, cancel context.
 		cancel: cancel,
 		out:    make(chan []byte, outboundFrames),
 		deltas: make(chan []byte, deltaFrames),
+		frames: make(chan []byte, paneFrames),
 		subs:   map[string]*subscription{},
+		panes:  map[string]*paneWatch{},
 
 		watches: map[string]*watcher{},
 	}
@@ -113,6 +120,10 @@ func (c *conn) run() {
 	for _, w := range c.takeWatches() {
 		w.stop()
 	}
+	for _, w := range c.takePanes() {
+		w.stop()
+	}
+	c.s.dropTakeovers(c)
 	pump.Wait()
 }
 
@@ -320,6 +331,7 @@ func (c *conn) writePump() {
 		select {
 		case frame = <-c.out:
 		case frame = <-c.deltas:
+		case frame = <-c.frames:
 		case <-c.ctx.Done():
 			return
 		}
@@ -354,6 +366,45 @@ func (c *conn) takeWatch(id string) *watcher {
 	return w
 }
 
+func (c *conn) addPane(w *paneWatch) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.panes[w.id] = w
+}
+
+func (c *conn) takePane(id string) *paneWatch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	w := c.panes[id]
+	delete(c.panes, id)
+	return w
+}
+
+func (c *conn) takePanes() []*paneWatch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*paneWatch, 0, len(c.panes))
+	for id, w := range c.panes {
+		out = append(out, w)
+		delete(c.panes, id)
+	}
+	return out
+}
+
+// sendFrame queues a browser frame unless one is already waiting: a pane wants the
+// newest, and a client that's behind skips to it.
+func (c *conn) sendFrame(p BrowserFrameParams) {
+	data, err := encodeFrame(notification{JSONRPC: "2.0", Method: NotifyBrowserFrame, Params: p})
+	if err != nil {
+		return
+	}
+	select {
+	case c.frames <- data:
+	case <-c.ctx.Done():
+	default:
+	}
+}
+
 func (c *conn) newSubID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -373,7 +424,7 @@ func (c *conn) takeSub(id string) *subscription {
 func (c *conn) roomToFollow() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.subs)+len(c.watches)+c.waiting >= maxSubscriptions {
+	if len(c.subs)+len(c.watches)+len(c.panes)+c.waiting >= maxSubscriptions {
 		return fail(rpcServerError, CodeTooManySubs, "this connection already has %d subscriptions; unsubscribe from one first", maxSubscriptions)
 	}
 	return nil

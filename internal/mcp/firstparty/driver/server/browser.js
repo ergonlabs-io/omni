@@ -29,6 +29,7 @@ const SECRET_FD = 3;
 const LISTEN_FD = 4;
 const HOST = 'omni.invalid';
 const PATH = '/mcp';
+const FRAMES = '/frames';
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 // A covered or hidden element fails fast, not at Playwright's default of 30 s.
@@ -115,6 +116,8 @@ const TOOLS = [
 // The daemon's own, never listed.
 const PLAN = 'omni_plan';
 const RESUME = 'omni_resume';
+// The pane's, through the daemon (BR-31): a person's own navigation, tabs and input.
+const PANE = 'omni_pane';
 
 // refusal is an answer that says no. Its text is fixed or the caller's own: nothing a
 // page wrote goes in one.
@@ -151,7 +154,27 @@ const state = {
   shown: new Map(), // ref -> what the last read showed of it
   plans: new Map(),
   lease: null, // the session holding the browser, by its lease's token
+  // held is a person's takeover from the pane (BR-31). The daemon owns it: adopt
+  // leaves it alone, and only the daemon's omni_pane hand-back ends it. While it
+  // holds, no step is planned or taken, so the model gets nothing from the page.
+  held: false,
+  // actor is who is acting now, for marking the tabs each one opens.
+  actor: 'agent',
+  // viewport is every page's size: VIEWPORT, or the pane's while one watches, so the
+  // page fills it as a browser's would (BR-31).
+  viewport: { ...VIEWPORT },
 };
+
+// Tabs, as the pane shows them: a stable number each, and who opened it.
+const tabs = { ids: new WeakMap(), owners: new WeakMap(), next: 1 };
+function tabID(p) {
+  if (!tabs.ids.has(p)) {
+    tabs.ids.set(p, tabs.next++);
+    tabs.owners.set(p, state.actor);
+  }
+  return tabs.ids.get(p);
+}
+const HELD = 'The person has taken over the browser. Wait for them to hand it back.';
 
 // adopt starts afresh for a session that has just taken the browser over. The daemon
 // owns one browser per project and lends it to one session at a time, with a token
@@ -275,6 +298,8 @@ async function browser() {
   ctx.on('page', (p) => {
     watch(p);
     state.page = p;
+    if (state.viewport.width !== VIEWPORT.width || state.viewport.height !== VIEWPORT.height) p.setViewportSize(state.viewport).catch(() => {});
+    changed();
   });
   ctx.on('close', () => {
     if (state.ctx === ctx) {
@@ -282,22 +307,31 @@ async function browser() {
       state.page = null;
       state.shown = new Map();
       state.plans.clear();
+      state.held = false;
+      changed();
     }
   });
   for (const p of ctx.pages()) watch(p);
   state.ctx = ctx;
   state.page = ctx.pages()[0] || (await ctx.newPage());
+  changed();
   return ctx;
 }
 
 function watch(page) {
+  tabID(page);
   // Refs belong to a document. A new one starts them again.
   page.on('framenavigated', (f) => {
-    if (f === page.mainFrame() && state.page === page) state.shown = new Map();
+    if (f !== page.mainFrame()) return;
+    if (state.page === page) state.shown = new Map();
+    changed();
   });
+  page.on('load', changed);
+  page.on('domcontentloaded', changed);
   // A dialog would hold every later step up. Nothing a page asks this way is answered.
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   page.on('close', () => {
+    changed();
     if (state.page !== page) return;
     const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
     state.page = open.length ? open[open.length - 1] : null;
@@ -739,13 +773,14 @@ function describe(p, ref) {
 
 // plan says what a step would do, without doing it. Only the daemon asks.
 async function plan(tool, args) {
+  if (state.held) refuse(HELD);
   if (state.paused) refuse('The person has the browser. Wait for them to hand it back.');
   const def = TOOLS.find((t) => t.name === tool);
   if (!def) refuse(`There is no tool called ${JSON.stringify(tool)}.`);
   check(def, args);
   const p = await page();
   const url = p.url();
-  const out = { tool, args: JSON.stringify(args), page: p, url, origin: originOf(url), class: 'read', target: '', element: '', takeover: false };
+  const out = { tool, args: JSON.stringify(args), page: p, url, origin: originOf(url), class: 'read', target: '', element: '', takeover: false, point: null };
   if (tool === 'browser_navigate') {
     out.target = checkURL(args.url);
     out.class = 'navigate';
@@ -757,6 +792,9 @@ async function plan(tool, args) {
     usable(tool, f, args.ref);
     out.handle = handle;
     out.element = describe(p, args.ref);
+    // Where on the frame the step acts, for the pane to show. It's a place, not words.
+    const box = await handle.boundingBox().catch(() => null);
+    if (box) out.point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
     out.class = classify(tool, f, args);
     if (out.class === 'navigate' || (tool === 'browser_click' && f.href)) out.target = f.href;
     else if ((tool === 'browser_type' ? args.submit : f.submits) && f.formAction) out.target = f.formAction;
@@ -805,6 +843,7 @@ async function approved(id, tool, args) {
   if (!p || p.tool !== tool || p.args !== JSON.stringify(args) || Date.now() - p.made > PLAN_TTL) {
     refuse('This step wasn\'t approved as it stands. Nothing was done.');
   }
+  if (state.held) refuse(HELD);
   if (state.paused) refuse('The person has the browser. Wait for them to hand it back.');
   const now = state.page;
   if (!now || now !== p.page || now.isClosed() || originOf(now.url()) !== p.origin) {
@@ -909,7 +948,7 @@ async function act(tool, args, p) {
       return {
         content: [
           { type: 'image', data: image.toString('base64'), mimeType: 'image/jpeg' },
-          { type: 'text', text: `${header(pg)}\nThe visible part of the page, ${VIEWPORT.width}x${VIEWPORT.height}. Password, card and code fields are blacked out.` },
+          { type: 'text', text: `${header(pg)}\nThe visible part of the page, ${state.viewport.width}x${state.viewport.height}. Password, card and code fields are blacked out.` },
         ],
       };
     }
@@ -949,6 +988,284 @@ function check(def, args) {
   }
 }
 
+// ------------------------------------------------------------------ the pane --
+//
+// The desktop app shows this browser in a pane (BR-31). It never reaches this server:
+// the daemon does, on its behalf. Frames go out on /frames, a stream only the daemon
+// reads, which carries the screencast and what the tabs are. They are captures: the
+// daemon hands them to the local app and keeps none. A person's own navigation, tabs
+// and, while they have taken over, their input come in through omni_pane, which isn't
+// listed, so the mcp tool can't name it.
+
+const FRAME_QUALITY = 70;
+const viewers = new Set(); // /frames responses
+const cast = { page: null, cdp: null, starting: null };
+let tabsDue = null;
+
+// changed says the tabs or the active page may differ. It's cheap, and coalesced.
+function changed() {
+  if (!viewers.size || tabsDue) return;
+  tabsDue = setTimeout(async () => {
+    tabsDue = null;
+    broadcast({ t: 'tabs', ...(await tabsNow()) });
+    screencast().catch(() => {});
+  }, 40);
+}
+
+function broadcast(msg) {
+  const line = `${JSON.stringify(msg)}\n`;
+  for (const res of viewers) {
+    // A viewer that's behind misses frames rather than holding the browser up.
+    if (msg.t === 'frame' && res.writableNeedDrain) continue;
+    res.write(line);
+  }
+}
+
+const cdps = new WeakMap();
+async function cdpFor(p) {
+  if (!cdps.has(p)) cdps.set(p, state.ctx.newCDPSession(p));
+  return cdps.get(p);
+}
+
+async function history(p) {
+  try {
+    const cdp = await cdpFor(p);
+    const h = await cdp.send('Page.getNavigationHistory');
+    return { back: h.currentIndex > 0, forward: h.currentIndex < h.entries.length - 1 };
+  } catch {
+    return { back: false, forward: false };
+  }
+}
+
+// tabsNow is what the pane's header shows. Titles and addresses are the pages' own,
+// which the app shows as data.
+async function tabsNow() {
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  const list = [];
+  for (const p of open) {
+    list.push({
+      id: tabID(p),
+      url: p.url(),
+      title: (await Promise.race([p.title(), new Promise((r) => setTimeout(() => r(''), 300))]).catch(() => '')) || '',
+      agent: tabs.owners.get(p) === 'agent',
+      active: p === state.page,
+    });
+  }
+  const h = state.page && !state.page.isClosed() ? await history(state.page) : { back: false, forward: false };
+  return { running: !!state.ctx, tabs: list, back: h.back, forward: h.forward, held: state.held, headed: opts.headed, width: state.viewport.width, height: state.viewport.height };
+}
+
+// screencast follows the active page while anyone is watching, and stops when nobody is.
+async function screencast() {
+  if (cast.starting) await cast.starting.catch(() => {});
+  const want = viewers.size && state.ctx && state.page && !state.page.isClosed() ? state.page : null;
+  if (cast.page === want) return;
+  if (cast.cdp) {
+    const old = cast.cdp;
+    cast.cdp = null;
+    cast.page = null;
+    await old.send('Page.stopScreencast').catch(() => {});
+    old.off('Page.screencastFrame', onFrame);
+  }
+  if (!want) return;
+  cast.starting = (async () => {
+    const cdp = await cdpFor(want);
+    cdp.on('Page.screencastFrame', onFrame);
+    cast.page = want;
+    cast.cdp = cdp;
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: FRAME_QUALITY, maxWidth: state.viewport.width, maxHeight: state.viewport.height, everyNthFrame: 1 });
+  })();
+  try {
+    await cast.starting;
+  } finally {
+    cast.starting = null;
+  }
+}
+
+function onFrame(f) {
+  const cdp = cast.cdp;
+  if (cdp) cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
+  const p = cast.page;
+  broadcast({ t: 'frame', tab: p ? tabID(p) : 0, data: f.data, w: Math.round(f.metadata.deviceWidth), h: Math.round(f.metadata.deviceHeight) });
+}
+
+function frames(req, res) {
+  res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+  viewers.add(res);
+  const gone = () => {
+    if (!viewers.delete(res)) return;
+    // With no pane watching, the agent's pages go back to their own size.
+    if (!viewers.size) resize(VIEWPORT).catch(() => {});
+    screencast().catch(() => {});
+  };
+  // The response closing is the viewer going: a GET's request is done once it's read.
+  res.on('close', gone);
+  // The first thing a viewer hears is where things are, and then a frame of it.
+  tabsNow().then((t) => res.write(`${JSON.stringify({ t: 'tabs', ...t })}\n`)).catch(() => {});
+  screencast().then(async () => {
+    // A page that isn't moving sends no frames: ask for one by forcing a repaint.
+    if (cast.page && !cast.page.isClosed()) await cast.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r()))).catch(() => {});
+  }).catch(() => {});
+}
+
+const VIEW_MIN = { width: 320, height: 240 };
+const VIEW_MAX = { width: 2560, height: 1600 };
+
+// resize gives every page a size, within bounds, and restarts the screencast at it.
+async function resize(size) {
+  const w = Math.round(Math.min(VIEW_MAX.width, Math.max(VIEW_MIN.width, Number(size.width) || VIEWPORT.width)));
+  const h = Math.round(Math.min(VIEW_MAX.height, Math.max(VIEW_MIN.height, Number(size.height) || VIEWPORT.height)));
+  if (w === state.viewport.width && h === state.viewport.height) return;
+  state.viewport = { width: w, height: h };
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  for (const p of open) await p.setViewportSize(state.viewport).catch(() => {});
+  if (cast.cdp) {
+    const old = cast.cdp;
+    cast.cdp = null;
+    cast.page = null;
+    await old.send('Page.stopScreencast').catch(() => {});
+    old.off('Page.screencastFrame', onFrame);
+  }
+  changed();
+  await screencast().catch(() => {});
+}
+
+function tabByID(id) {
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  const p = open.find((x) => tabID(x) === id);
+  if (!p) refuse('That tab is closed.');
+  return p;
+}
+
+// pane runs one of a person's own steps. Going somewhere is theirs: it takes the
+// browser over from the session that held it, so the agent has to read the page
+// again. Looking, holding and handing back aren't, and leave the agent's refs alone.
+async function pane(args, lease) {
+  const op = args && args.op;
+  try {
+    switch (op) {
+      case 'tabs':
+        return json(await tabsNow());
+      case 'start':
+        await page();
+        return json(await tabsNow());
+      case 'navigate':
+      case 'open': {
+        const url = checkURL(String(args.url || ''));
+        adopt(lease);
+        state.actor = 'person';
+        let p;
+        if (op === 'open') {
+          await browser();
+          // A browser that has only just started has one blank page: that's the tab.
+          const open = state.ctx.pages().filter((x) => !x.isClosed());
+          p = open.length === 1 && open[0].url() === 'about:blank' ? open[0] : await state.ctx.newPage();
+          if (p === open[0]) tabs.owners.set(p, 'person');
+          state.page = p;
+        } else {
+          p = typeof args.tab === 'number' ? tabByID(args.tab) : await page();
+          state.page = p;
+        }
+        state.shown = new Map();
+        // Back as soon as it has begun: the pane shows it loading.
+        await p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT }).catch((e) => {
+          throw new Refusal(`It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}`);
+        });
+        changed();
+        return json(await tabsNow());
+      }
+      case 'back':
+      case 'forward':
+      case 'reload': {
+        const p = await page();
+        adopt(lease);
+        state.shown = new Map();
+        const go = { back: () => p.goBack({ waitUntil: 'commit' }), forward: () => p.goForward({ waitUntil: 'commit' }), reload: () => p.reload({ waitUntil: 'commit' }) }[op];
+        await go().catch(() => {});
+        changed();
+        return json(await tabsNow());
+      }
+      case 'select': {
+        const p = tabByID(args.tab);
+        if (p !== state.page) {
+          adopt(lease);
+          state.page = p;
+          state.shown = new Map();
+          await p.bringToFront().catch(() => {});
+        }
+        changed();
+        return json(await tabsNow());
+      }
+      case 'close': {
+        const p = tabByID(args.tab);
+        adopt(lease);
+        await p.close().catch(() => {});
+        if (state.page === p || !state.page) {
+          const open = state.ctx ? state.ctx.pages().filter((x) => !x.isClosed()) : [];
+          state.page = open.length ? open[open.length - 1] : null;
+        }
+        changed();
+        return json(await tabsNow());
+      }
+      case 'viewport':
+        // The pane's size, which changes no ref: the page is the same document.
+        await resize({ width: args.width, height: args.height });
+        return json(await tabsNow());
+      case 'hold':
+        // A person takes the browser, or hands it back. Neither touches the agent's
+        // refs, plans or its own pause: the agent was only made to wait.
+        state.held = args.on === true;
+        if (state.held && state.page) await state.page.bringToFront().catch(() => {});
+        changed();
+        return json(await tabsNow());
+      case 'input':
+        if (!state.held) refuse('Input goes to the browser only while you have taken it over.');
+        await input(Array.isArray(args.events) ? args.events : []);
+        return json({ ok: true });
+      case 'popout':
+        if (!opts.headed) refuse('This browser has no window to show. Turn on native.browser_headed in omni.conf to see it in Chrome.');
+        await (await page()).bringToFront();
+        return json({ ok: true });
+    }
+    refuse(`There is no pane step ${JSON.stringify(op)}.`);
+  } catch (e) {
+    if (e instanceof Refusal) return json({ refusal: e.message });
+    process.stderr.write(`omni.browser: pane ${op}: ${firstLine(e)}\n`);
+    return json({ refusal: 'That didn\'t work in the browser.' });
+  }
+  return json({ refusal: 'Nothing was done.' });
+}
+
+const BUTTONS = new Set(['left', 'right', 'middle']);
+const MAX_EVENTS = 64;
+
+// input is a person's own clicks, scrolling and typing, while they hold the browser.
+// None of it is written anywhere: not stderr, not a log. A key is a name, as the app
+// read it from the keyboard, and text that has no key goes in as text.
+async function input(events) {
+  const p = state.page;
+  if (!p || p.isClosed()) refuse('No page is open.');
+  for (const e of events.slice(0, MAX_EVENTS)) {
+    if (!e || typeof e !== 'object') continue;
+    const x = Number(e.x) || 0;
+    const y = Number(e.y) || 0;
+    const button = BUTTONS.has(e.button) ? e.button : 'left';
+    try {
+      switch (e.type) {
+        case 'move': await p.mouse.move(x, y); break;
+        case 'down': await p.mouse.move(x, y); await p.mouse.down({ button, clickCount: Math.min(3, Number(e.clicks) || 1) }); break;
+        case 'up': await p.mouse.move(x, y); await p.mouse.up({ button, clickCount: Math.min(3, Number(e.clicks) || 1) }); break;
+        case 'wheel': await p.mouse.move(x, y); await p.mouse.wheel(Number(e.dx) || 0, Number(e.dy) || 0); break;
+        case 'keydown': await p.keyboard.down(String(e.key || '')); break;
+        case 'keyup': await p.keyboard.up(String(e.key || '')); break;
+        case 'text': await p.keyboard.insertText(String(e.text || '').slice(0, 4096)); break;
+      }
+    } catch {
+      // A key Playwright doesn't know is skipped, and says nothing of what it was.
+    }
+  }
+}
+
 // ---------------------------------------------------------------- protocol --
 
 async function call(params, lease) {
@@ -961,12 +1278,17 @@ async function call(params, lease) {
       try {
         const p = await plan(args.tool, args.arguments || {});
         const id = remember(p);
-        return json({ plan: id, url: p.url, target: p.target, class: p.class, element: p.element, takeover: p.takeover });
+        const out = { plan: id, url: p.url, target: p.target, class: p.class, element: p.element, takeover: p.takeover };
+        if (p.point) out.point = p.point;
+        return json(out);
       } catch (e) {
         if (e instanceof Refusal) return json({ refusal: e.message });
         throw e;
       }
     });
+  }
+  if (name === PANE) {
+    return serial(() => pane(args, lease));
   }
   if (name === RESUME) {
     return serial(async () => {
@@ -981,6 +1303,7 @@ async function call(params, lease) {
   if (!def) return text(`There is no tool called ${JSON.stringify(name)}.`, true);
   return serial(async () => {
     adopt(lease);
+    state.actor = 'agent';
     try {
       const p = await approved(String(meta['omni.plan'] || ''), name, args);
       return await act(name, args, p);
@@ -1050,6 +1373,10 @@ function serve(secret) {
     if (!authorized(req, key)) {
       res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('this server is omni\'s\n');
+      return;
+    }
+    if (req.url === FRAMES && req.method === 'GET') {
+      frames(req, res);
       return;
     }
     if (req.url !== PATH) {

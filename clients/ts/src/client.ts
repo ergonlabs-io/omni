@@ -1,4 +1,8 @@
 import {
+  type BrowserFrameParams,
+  type BrowserState,
+  type BrowserWatchParams,
+  type BrowserWatchResult,
   type ClientInfo,
   type DeltaParams,
   type EntryParams,
@@ -65,6 +69,17 @@ export type WatchHandlers = {
   onResync?: () => void
 }
 
+// A browser pane's handlers (BR-31). A frame is a capture: draw it, keep nothing.
+export type BrowserHandlers = {
+  onState?: (state: BrowserState) => void
+  onFrame?: (frame: BrowserFrameParams) => void
+}
+
+export type BrowserWatch = {
+  result: BrowserWatchResult
+  unwatch: () => Promise<void>
+}
+
 export type Watch = {
   result: WatchResult
   unwatch: () => Promise<void>
@@ -87,6 +102,7 @@ export class OmniClient {
   private readonly pending = new Map<number, Pending>()
   private readonly subscriptions = new Map<string, SubscriptionHandlers>()
   private readonly watches = new Map<string, WatchHandlers>()
+  private readonly panes = new Map<string, BrowserHandlers>()
   private closedWith: ClosedError | undefined
   private readonly closeListeners = new Set<(error: ClosedError) => void>()
   hello!: HelloResult
@@ -145,6 +161,21 @@ export class OmniClient {
       unwatch: async () => {
         if (!this.watches.delete(result.subscriptionId)) return
         await this.call('daemon.unwatch', { subscriptionId: result.subscriptionId })
+      },
+    }
+  }
+
+  // browserWatch follows a session's browser for a pane: its state, and with
+  // frames: true the screencast too.
+  async browserWatch(params: BrowserWatchParams, handlers: BrowserHandlers): Promise<BrowserWatch> {
+    const result = await this.request('browser.watch', params, undefined, (r: BrowserWatchResult) => {
+      this.panes.set(r.subscriptionId, handlers)
+    })
+    return {
+      result,
+      unwatch: async () => {
+        if (!this.panes.delete(result.subscriptionId)) return
+        await this.call('browser.unwatch', { subscriptionId: result.subscriptionId })
       },
     }
   }
@@ -208,6 +239,12 @@ export class OmniClient {
 
   // A notification method this build doesn't know is skipped, like an unknown item.
   private notification(method: string, params: { subscriptionId: string }): void {
+    const pane = this.panes.get(params.subscriptionId)
+    if (pane) {
+      if (method === 'browser.state') pane.onState?.((params as unknown as { state: BrowserState }).state)
+      else if (method === 'browser.frame') pane.onFrame?.(params as unknown as BrowserFrameParams)
+      return
+    }
     const watch = this.watches.get(params.subscriptionId)
     if (watch) {
       if (method === 'daemon.session') watch.onSession?.(params as WatchSessionParams)
@@ -239,6 +276,7 @@ export class OmniClient {
     this.pending.clear()
     this.subscriptions.clear()
     this.watches.clear()
+    this.panes.clear()
     for (const listener of this.closeListeners) listener(error)
     this.closeListeners.clear()
   }

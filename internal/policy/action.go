@@ -245,3 +245,35 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	req.Options = []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
 	return req, true
 }
+
+// doingWords say what a step is doing, for a pane that shows it as it happens.
+// They are omni's own and fixed, like the prompt's.
+var doingWords = map[event.ActionClass]string{
+	event.ClassRead:     "Reading a page on %s",
+	event.ClassNavigate: "Going to %s",
+	event.ClassType:     "Typing into a page on %s",
+	event.ClassDownload: "Downloading a file from %s",
+	event.ClassSubmit:   "Submitting something on %s",
+	event.ClassSignIn:   "Signing in on %s",
+	event.ClassSecurity: "Changing a permission or a security setting on %s",
+	event.ClassDelete:   "Deleting data on %s",
+	event.ClassPay:      "Paying on %s",
+	event.ClassCaptcha:  "Solving a CAPTCHA on %s",
+	event.ClassTrade:    "Buying or selling on %s",
+	event.ClassUnknown:  "Doing something on %s that omni couldn't classify",
+}
+
+// Doing is a step in plain words, from its action's fields and omni's fixed words
+// alone, as Prompt is. Asking is a step waiting for a person, which is put the way
+// its prompt puts it.
+func Doing(a event.Action, asking bool) string {
+	origin := a.Origin
+	if !validAction(&a) {
+		origin = "a site omni couldn't read"
+	}
+	class := known(a.Class, classes, event.ClassUnknown)
+	if asking {
+		return fmt.Sprintf(classWords[class], origin)
+	}
+	return fmt.Sprintf(doingWords[class], origin)
+}

@@ -81,6 +81,30 @@ describe('OmniClient', () => {
     expect(seen).toEqual([1])
   })
 
+  it('hands a browser pane its state and frames, and stops after unwatch', async () => {
+    const t = fake()
+    const c = await connect(t)
+    const states: string[] = []
+    const frames: number[] = []
+    const watching = c.browserWatch({ sessionId: 's', frames: true }, {
+      onState: (s) => states.push(s.status),
+      onFrame: (f) => frames.push(f.seq),
+    })
+    const state = { sessionId: 's', status: 'off', tabs: [], back: false, forward: false, takeover: 'none', headed: false, width: 0, height: 0, devServers: [] }
+    t.answer({ subscriptionId: 'sub_1', state })
+    const w = await watching
+    t.push({ method: 'browser.state', params: { subscriptionId: 'sub_1', state: { ...state, status: 'open' } } })
+    t.push({ method: 'browser.frame', params: { subscriptionId: 'sub_1', tab: 1, data: '/9j/', width: 1280, height: 800, seq: 1 } })
+    expect(states).toEqual(['open'])
+    expect(frames).toEqual([1])
+    const done = w.unwatch()
+    t.answer({})
+    await done
+    expect(t.sent.at(-1)?.method).toBe('browser.unwatch')
+    t.push({ method: 'browser.frame', params: { subscriptionId: 'sub_1', tab: 1, data: '/9j/', width: 1280, height: 800, seq: 2 } })
+    expect(frames).toEqual([1])
+  })
+
   it('skips a notification it does not know', async () => {
     const t = fake()
     await connect(t)

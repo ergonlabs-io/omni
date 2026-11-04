@@ -97,6 +97,10 @@ type launches struct {
 	// retiring are projects whose browser is being cleared or removed, which no
 	// session can open meanwhile.
 	retiring map[event.ProjectID]bool
+	// watchers are the panes watching each browser, running or not (BR-31), and
+	// steps the latest step an agent took in each.
+	watchers map[browserKey]map[*Viewer]struct{}
+	steps    map[browserKey]Step
 }
 
 // New returns a Launcher. Nothing is started yet.
@@ -105,6 +109,8 @@ func New(opts Options) *Launcher {
 		running:  map[*Process]bool{},
 		browsers: map[browserKey]*shared{},
 		retiring: map[event.ProjectID]bool{},
+		watchers: map[browserKey]map[*Viewer]struct{}{},
+		steps:    map[browserKey]Step{},
 	}}
 }
 
@@ -375,6 +381,9 @@ func (l *Launcher) Close() {
 			b.idle.Stop()
 		}
 		delete(l.browsers, key)
+	}
+	for key := range l.watchers {
+		l.signal(key)
 	}
 	l.mu.Unlock()
 	var stopping sync.WaitGroup

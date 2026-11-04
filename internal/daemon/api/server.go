@@ -175,6 +175,8 @@ type Settings interface {
 type Config struct {
 	Sessions sessionlog.Store
 	Projects Projects
+	// Browsers is the projects' browsers, for the desktop app's pane. Nil has none.
+	Browsers Browsers
 	// Names says what sessions are called. Nil gives them no address, and nothing
 	// that takes one works.
 	Names Names
@@ -269,6 +271,9 @@ type Server struct {
 	bridgeReads sync.Map // a session's turn to read its inbox, as a *sync.Mutex
 
 	sched *scheduler
+
+	paneOnce  sync.Once
+	paneState *panes
 
 	mu      sync.Mutex
 	conns   map[*conn]struct{}

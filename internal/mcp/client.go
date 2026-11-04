@@ -10,6 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
 const (
@@ -37,6 +39,17 @@ type client struct {
 	mu     sync.Mutex
 	failed error
 	gone   chan struct{}
+
+	// steps tells a pane watching a browser what its steps are doing (BR-31). Nil
+	// for anything but one of omni's browsers.
+	steps func(firstparty.Step)
+}
+
+// step reports a browser step to whoever is watching, if anyone can be.
+func (c *client) step(s firstparty.Step) {
+	if c.steps != nil {
+		c.steps(s)
+	}
 }
 
 // offer is what a client presents to a server.

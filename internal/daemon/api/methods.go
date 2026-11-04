@@ -228,6 +228,7 @@ var methodTable = func() map[string]method {
 		def("mcpAuth.setToken", grantMCPAuth, (*call).mcpAuthSetToken),
 		def("mcpAuth.signOut", grantMCPAuth, (*call).mcpAuthSignOut),
 	}
+	all = append(all, browserMethods()...)
 	table := make(map[string]method, len(all))
 	for _, m := range all {
 		table[m.name] = m

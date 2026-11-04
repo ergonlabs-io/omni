@@ -25,6 +25,20 @@ AssistantMessage?: AssistantMessage
 AuthenticateResult?: AuthenticateResult
 Author?: Author
 BoundServer?: BoundServer
+BrowserFrameParams?: BrowserFrameParams
+BrowserInput?: BrowserInput
+BrowserInputParams?: BrowserInputParams
+BrowserOpenParams?: BrowserOpenParams
+BrowserRef?: BrowserRef
+BrowserResizeParams?: BrowserResizeParams
+BrowserState?: BrowserState
+BrowserStateParams?: BrowserStateParams
+BrowserStep?: BrowserStep
+BrowserTab?: BrowserTab
+BrowserTabParams?: BrowserTabParams
+BrowserURLParams?: BrowserURLParams
+BrowserWatchParams?: BrowserWatchParams
+BrowserWatchResult?: BrowserWatchResult
 CancelParams?: CancelParams
 CancelResult?: CancelResult
 CheckState?: CheckState
@@ -48,6 +62,7 @@ DecideParams?: DecideParams
 Defaults?: Defaults
 DeltaParams?: DeltaParams
 Destination?: Destination
+DevServer?: DevServer
 Diff?: Diff
 Empty?: Empty
 Entry?: Entry
@@ -116,6 +131,7 @@ Part?: Part
 PeerMessage?: PeerMessage
 PendingApproval?: PendingApproval
 PendingMessage?: PendingMessage
+Point?: Point
 PrefixPart?: PrefixPart
 ProcessRef?: ProcessRef
 Project?: Project
@@ -364,6 +380,101 @@ kind: string
 scopes?: (string[] | null)
 state: string
 url: string
+}
+export interface BrowserFrameParams {
+data: string
+height: number
+seq: number
+subscriptionId: string
+tab: number
+width: number
+}
+export interface BrowserInput {
+button?: (string | null)
+clicks?: (number | null)
+dx?: (number | null)
+dy?: (number | null)
+key?: (string | null)
+text?: (string | null)
+type: string
+x?: (number | null)
+y?: (number | null)
+}
+export interface BrowserInputParams {
+events: (BrowserInput[] | null)
+sessionId: string
+}
+export interface BrowserOpenParams {
+sessionId: string
+url?: (string | null)
+}
+export interface BrowserRef {
+sessionId: string
+}
+export interface BrowserResizeParams {
+height: number
+sessionId: string
+width: number
+}
+export interface BrowserState {
+back: boolean
+devServers: (DevServer[] | null)
+forward: boolean
+headed: boolean
+height: number
+holder?: (string | null)
+sessionId: string
+status: string
+step?: (BrowserStep | null)
+tabs: (BrowserTab[] | null)
+takeover: string
+text?: (string | null)
+width: number
+}
+export interface DevServer {
+name?: (string | null)
+port: number
+url: string
+}
+export interface BrowserStep {
+atMs: number
+class: string
+origin: string
+phase: string
+point?: (Point | null)
+text: string
+}
+export interface Point {
+x: number
+y: number
+}
+export interface BrowserTab {
+active: boolean
+agent: boolean
+id: number
+origin?: (string | null)
+title: string
+url: string
+}
+export interface BrowserStateParams {
+state: BrowserState
+subscriptionId: string
+}
+export interface BrowserTabParams {
+sessionId: string
+tab: number
+}
+export interface BrowserURLParams {
+sessionId: string
+url: string
+}
+export interface BrowserWatchParams {
+frames?: (boolean | null)
+sessionId: string
+}
+export interface BrowserWatchResult {
+state: BrowserState
+subscriptionId: string
 }
 export interface CancelParams {
 clientMsgId: string
@@ -1328,6 +1439,20 @@ export interface Methods {
   'artifact.discard': { params: ArtifactRef; result: Empty }
   'artifact.finish': { params: ArtifactFinishParams; result: ArtifactFinishResult }
   'artifact.write': { params: ArtifactWriteParams; result: ArtifactWriteResult }
+  'browser.back': { params: BrowserRef; result: BrowserState }
+  'browser.closeTab': { params: BrowserTabParams; result: BrowserState }
+  'browser.forward': { params: BrowserRef; result: BrowserState }
+  'browser.handBack': { params: BrowserRef; result: BrowserState }
+  'browser.input': { params: BrowserInputParams; result: Empty }
+  'browser.navigate': { params: BrowserURLParams; result: BrowserState }
+  'browser.open': { params: BrowserOpenParams; result: BrowserState }
+  'browser.popOut': { params: BrowserRef; result: Empty }
+  'browser.reload': { params: BrowserRef; result: BrowserState }
+  'browser.resize': { params: BrowserResizeParams; result: Empty }
+  'browser.selectTab': { params: BrowserTabParams; result: BrowserState }
+  'browser.takeover': { params: BrowserRef; result: BrowserState }
+  'browser.unwatch': { params: UnwatchParams; result: Empty }
+  'browser.watch': { params: BrowserWatchParams; result: BrowserWatchResult }
   'daemon.hello': { params: HelloParams; result: HelloResult }
   'daemon.setModel': { params: SetModelParams; result: StatusResult }
   'daemon.settings': { params: Empty; result: SettingsResult }
@@ -1391,6 +1516,8 @@ export interface Methods {
 }
 
 export interface Notifications {
+  'browser.frame': BrowserFrameParams
+  'browser.state': BrowserStateParams
   'daemon.resync': WatchResyncParams
   'daemon.session': WatchSessionParams
   'daemon.sessionRemoved': WatchRemovedParams
