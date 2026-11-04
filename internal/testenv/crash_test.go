@@ -13,6 +13,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 func TestMain(m *testing.M) { os.Exit(Main(m)) }
@@ -91,6 +92,11 @@ func TestDaemonKilledMidSession(t *testing.T) {
 	if !Alive(launchPID) {
 		t.Fatalf("the launch process stopped with the daemon: %q", a.Launch.Output())
 	}
+
+	// A call's items are written after the agent has its answer, by the recorder's
+	// own goroutines, so the log is only whole once each of the four calls has its
+	// final item in it.
+	e.WaitFor("every call to be logged", func() bool { return e.finishedCalls(a.ID) == 4 })
 
 	e.Serve()
 	s := e.WaitForState(a.ID, api.StateIdle)
@@ -217,4 +223,20 @@ func checkEndedOnce(t *testing.T, entries []event.Entry) {
 	if last := entries[len(entries)-1].Item.Body; last.ItemKind() != event.KindNotice || last.(event.Notice).Code != api.NoticeEnded {
 		t.Fatalf("the log ends with %+v, not the session ending", last)
 	}
+}
+
+// finishedCalls counts the model calls in a session's log that have an answer.
+func (e *Env) finishedCalls(id event.SessionID) int {
+	e.t.Helper()
+	entries, err := sessionlog.NewStore(filepath.Join(e.Home, "sessions")).Peek(context.Background(), id, 0)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	done := map[event.ItemID]bool{}
+	for _, entry := range entries {
+		if call, ok := entry.Item.Body.(event.ModelCall); ok && call.Status != 0 {
+			done[entry.Item.ID] = true
+		}
+	}
+	return len(done)
 }
