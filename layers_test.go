@@ -82,6 +82,7 @@ var layers = map[string]layer{
 	"internal/benchharness": layerRuntime,
 	"internal/bridge":       layerRuntime,
 	"internal/daemon":       layerRuntime,
+	"internal/testenv":      layerRuntime, // drives cmd/omni as processes, and imports none of it
 
 	"cmd/omni":       layerCommands,
 	"cmd/omni-bench": layerCommands,
