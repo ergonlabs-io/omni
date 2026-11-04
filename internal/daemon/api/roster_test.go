@@ -288,7 +288,16 @@ func TestAStuckWriterShowsInTheRoster(t *testing.T) {
 	child := startWriterChild(t, h, "held", "stop")
 	c := h.client("owner")
 	grantedWhenFree(t, c, "held", "m1")
-	watch(t, c)
+	// tuneForStuck allows three short probes, which a busy machine can miss with
+	// nothing wrong, so the snapshot may already say stuck. Stopping the writer then
+	// changes nothing in the row, and there'd be nothing to wait for. Wait for it to
+	// answer again, so what arrives after the stop is the stop.
+	snap := watch(t, c)
+	for _, s := range snap.Sessions {
+		if s.ID == "held" && s.StuckWriter != nil {
+			nextRow(t, c, rowOf("held", func(p WatchSessionParams) bool { return p.Session.StuckWriter == nil }))
+		}
+	}
 	child.misbehave(t)
 	p := nextRow(t, c, rowOf("held", func(p WatchSessionParams) bool { return p.Session.StuckWriter != nil }))
 	if p.Session.StuckWriter.PID != child.cmd.Process.Pid {
