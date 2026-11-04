@@ -46,6 +46,12 @@ func wantBody(t *testing.T, r *RequestReader, ref event.BlobRef, want []byte) {
 	}
 }
 
+// requestRef is a ref with the CRC of the record itself, as refs were written
+// before they covered the body.
+func requestRef(name string, n uint64, crc uint32) event.BlobRef {
+	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d:%08x", requestsDir, name, requestSuffix, n, crc))
+}
+
 // headers returns the fields of every good record in a thread's file.
 func headers(t *testing.T, dir string, thread string) []requestRecord {
 	t.Helper()

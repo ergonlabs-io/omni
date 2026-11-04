@@ -575,12 +575,6 @@ func bodyRef(name string, n uint64, crc uint32) event.BlobRef {
 	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d:%s%08x", requestsDir, name, requestSuffix, n, bodySumMarker, crc))
 }
 
-// requestRef is a ref with the CRC of the record itself, as refs were written
-// before they covered the body. Only tests write one now.
-func requestRef(name string, n uint64, crc uint32) event.BlobRef {
-	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d:%08x", requestsDir, name, requestSuffix, n, crc))
-}
-
 const bodySumMarker = "body="
 
 // refSum is what a ref's CRC covers.
