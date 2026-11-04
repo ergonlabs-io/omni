@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
@@ -59,7 +60,11 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if headed() {
 			mode = "--headed"
 		}
-		return []string{"--profile", profile, "--chrome", chrome.Path, mode}, nil
+		args := []string{"--profile", profile, "--chrome", chrome.Path, mode}
+		if !hasGUI() {
+			args = append(args, "--no-gui")
+		}
+		return args, nil
 	}
 }
 
@@ -125,4 +130,17 @@ func pruneBrowsers(home string, projects *project.Store) error {
 		errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
 	}
 	return errors.Join(errs...)
+}
+
+// hasGUI says a window could be shown to the person: not over SSH, and on Linux only
+// with a display. The browser refuses to pop out without one (BR-32). It is a variable
+// so tests can say.
+var hasGUI = func() bool {
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
+		return false
+	}
+	if runtime.GOOS == "linux" {
+		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	}
+	return true
 }

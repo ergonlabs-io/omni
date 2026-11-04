@@ -5,8 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,7 +27,8 @@ type paneTabs struct {
 		Agent  bool   `json:"agent"`
 		Active bool   `json:"active"`
 	} `json:"tabs"`
-	Held bool `json:"held"`
+	Held   bool `json:"held"`
+	Headed bool `json:"headed"`
 }
 
 func paneDo(t *testing.T, v *firstparty.Viewer, args map[string]any) (paneTabs, error) {
@@ -213,7 +219,154 @@ func TestThePaneWatchesNavigatesAndTakesOver(t *testing.T) {
 		raw, err := v.Do(context.Background(), map[string]any{"op": "tabs"})
 		return err == nil && json.Unmarshal(raw, &sized) == nil && sized.Width == 1280
 	})
-	if _, err := paneDo(t, v, map[string]any{"op": "popout"}); err == nil || !strings.Contains(err.Error(), "no window") {
-		t.Errorf("pop out of a headless browser: %v", err)
+}
+
+// A computer with no screen to show Chrome on, as over SSH, can't pop it out (BR-32): the
+// browser says so in a sentence, tells the pane before it asks, and stays headless with
+// its tabs.
+func TestPopOutIsRefusedWithoutAScreen(t *testing.T) {
+	site := newMockSite(t)
+	l := newLiveWith(t, site, filepath.Join(shortDir(t), "profile"), false, "--no-gui")
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
 	}
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	raw, err := v.Do(context.Background(), map[string]any{"op": "tabs"})
+	if err != nil || !strings.Contains(string(raw), "no screen") {
+		t.Errorf("the pane isn't told before it asks: %s %v", raw, err)
+	}
+	if _, err := paneDo(t, v, map[string]any{"op": "popout"}); err == nil || !strings.Contains(err.Error(), "no screen") {
+		t.Errorf("pop out with no screen: %v", err)
+	}
+	tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil || len(tabs.Tabs) != 1 || !strings.HasSuffix(tabs.Tabs[0].URL, "/form") {
+		t.Errorf("the tabs after a refused pop out: %+v %v", tabs, err)
+	}
+}
+
+// Popping out a headless browser opens it again with a window, on the same profile, with
+// the same tabs in the same order and the same one active (BR-32). It needs a window, so
+// it runs only when asked to: OMNI_TEST_HEADED=1. The profile is a temporary one.
+func TestPopOutKeepsTheTabsAndComesBack(t *testing.T) {
+	if os.Getenv("OMNI_TEST_HEADED") == "" {
+		t.Skip("opens a window: set OMNI_TEST_HEADED=1")
+	}
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	read := l.text("browser_read", map[string]any{})
+	if !strings.Contains(read, "Email") {
+		t.Fatalf("read: %s", read)
+	}
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if _, err := paneDo(t, v, map[string]any{"op": "open", "url": site.url("/list")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paneDo(t, v, map[string]any{"op": "open", "url": site.url("/article")}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil || len(before.Tabs) != 3 {
+		t.Fatalf("tabs before: %+v %v", before, err)
+	}
+	// The person picks the middle one, and holds the browser.
+	if before, err = paneDo(t, v, map[string]any{"op": "select", "tab": before.Tabs[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paneDo(t, v, map[string]any{"op": "hold", "on": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := paneDo(t, v, map[string]any{"op": "popout"}); err != nil {
+		t.Fatalf("pop out: %v", err)
+	}
+	after, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil || len(after.Tabs) != 3 {
+		t.Fatalf("tabs after: %+v %v", after, err)
+	}
+	for i := range before.Tabs {
+		a, b := before.Tabs[i], after.Tabs[i]
+		if a.URL != b.URL || a.Active != b.Active || a.Agent != b.Agent {
+			t.Errorf("tab %d was %+v and is %+v", i, a, b)
+		}
+	}
+	if !after.Headed || !after.Held {
+		t.Errorf("a window and the person's takeover are both wanted: %+v", after)
+	}
+	// The agent reads again: its refs went with the old browser, and it is still held.
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "taken over") {
+		t.Errorf("a takeover in progress, across the relaunch: %.200s", out)
+	}
+	if _, err := paneDo(t, v, map[string]any{"op": "hold", "on": false}); err != nil {
+		t.Fatal(err)
+	}
+	if out := l.text("browser_click", map[string]any{"ref": "e1"}); strings.Contains(out, "Now at") {
+		t.Errorf("a ref from before the relaunch worked: %.200s", out)
+	}
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Untrusted content") {
+		t.Errorf("read after: %.200s", out)
+	}
+
+	// The person closes the window, here by quitting its Chrome (by its PID, which is
+	// the temporary profile's own). A pane still watches, so Chrome comes back
+	// headless with the same tabs.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	stream, err := v.Frames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go io.Copy(io.Discard, stream)
+	quitChrome(t, l.profile)
+	waitFor(t, "headless again, with the tabs", func() bool {
+		got, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		return err == nil && !got.Headed && len(got.Tabs) == 3 && got.Tabs[1].Active
+	})
+	// Pop out again, and close the window with nobody watching: Chrome stays stopped
+	// until the browser is used, and then opens headless with the tabs.
+	if _, err := paneDo(t, v, map[string]any{"op": "popout"}); err != nil {
+		t.Fatal(err)
+	}
+	stream.Close()
+	waitFor(t, "no one watching", func() bool { return true })
+	time.Sleep(300 * time.Millisecond)
+	quitChrome(t, l.profile)
+	waitFor(t, "stopped", func() bool {
+		got, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		return err == nil && len(got.Tabs) == 0
+	})
+	got, err := paneDo(t, v, map[string]any{"op": "start"})
+	if err != nil || got.Headed || len(got.Tabs) != 3 || !got.Tabs[1].Active {
+		t.Errorf("used again: %+v %v", got, err)
+	}
+}
+
+// quitChrome ends the main process of the Chrome that has profile, as closing its last
+// window does. It finds it by its profile, which a test made for this.
+func quitChrome(t *testing.T, profile string) {
+	t.Helper()
+	out, err := exec.Command("/bin/ps", "-ww", "-ax", "-o", "pid=,command=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flag := "--user-data-dir=" + profile
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, flag) && !strings.Contains(line, " --type=") {
+			var pid int
+			if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d", &pid); err == nil && pid > 1 {
+				syscall.Kill(pid, syscall.SIGTERM)
+				return
+			}
+		}
+	}
+	t.Fatal("no Chrome with that profile")
 }

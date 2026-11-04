@@ -1097,6 +1097,16 @@
             }
           ]
         },
+        "popOutRefusal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
           "type": "string"
         },

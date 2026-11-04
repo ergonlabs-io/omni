@@ -131,6 +131,12 @@ func (l *live) decided() (refused map[string]egress.Reason, allowed map[string]b
 
 func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
 	t.Helper()
+	return newLiveWith(t, site, profile, headed)
+}
+
+// newLiveWith is newLive with more arguments for the browser server, such as --no-gui.
+func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extra ...string) *live {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("drives a real browser")
 	}
@@ -157,7 +163,7 @@ func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
 		Enabled: func() []string { return []string{browserName} },
 		Driver:  driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest},
 		Prepare: func(firstparty.Definition, firstparty.Scope) ([]string, error) {
-			return []string{"--profile", profile, "--chrome", chrome.Path, mode}, nil
+			return append([]string{"--profile", profile, "--chrome", chrome.Path, mode}, extra...), nil
 		},
 		Egress: l.heard,
 	})

@@ -423,6 +423,7 @@ forward: boolean
 headed: boolean
 height: number
 holder?: (string | null)
+popOutRefusal?: (string | null)
 sessionId: string
 status: string
 step?: (BrowserStep | null)

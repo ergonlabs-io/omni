@@ -169,8 +169,13 @@ type BrowserState struct {
 	Back     bool            `json:"back"`
 	Forward  bool            `json:"forward"`
 	Takeover BrowserTakeover `json:"takeover"`
-	// Headed is a browser with a window, which popOut can show.
+	// Headed is a browser that has a window now. A headless one gets one when popOut
+	// relaunches it with the same tabs, which loses what a page had in progress, such
+	// as a half-filled form.
 	Headed bool `json:"headed"`
+	// PopOutRefusal is why popOut can't show a window here, in a sentence, for
+	// example over SSH. Empty when it can.
+	PopOutRefusal string `json:"popOutRefusal,omitempty"`
 	// Width and Height are the viewport, which frames and input are in.
 	Width  int          `json:"width"`
 	Height int          `json:"height"`
@@ -615,8 +620,10 @@ type serverTabs struct {
 	Forward bool `json:"forward"`
 	Held    bool `json:"held"`
 	Headed  bool `json:"headed"`
-	Width   int  `json:"width"`
-	Height  int  `json:"height"`
+	// PopOutRefusal is the browser's own sentence for no window, if it has one.
+	PopOutRefusal string `json:"popOutRefusal"`
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
 }
 
 func (c *call) browserWatch(p BrowserWatchParams) (BrowserWatchResult, error) {
@@ -815,6 +822,7 @@ func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v Bro
 			out.Tabs = append(out.Tabs, BrowserTab{ID: t.ID, URL: t.URL, Origin: origin, Title: t.Title, Agent: t.Agent, Active: t.Active})
 		}
 		out.Back, out.Forward, out.Headed = tabs.Back, tabs.Forward, tabs.Headed
+		out.PopOutRefusal = tabs.PopOutRefusal
 		out.Width, out.Height = tabs.Width, tabs.Height
 	}
 	if st.Running && st.Step != nil {

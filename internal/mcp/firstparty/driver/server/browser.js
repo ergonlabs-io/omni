@@ -124,7 +124,7 @@ class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
 
 function options(argv) {
-  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '' };
+  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '--profile': out.profile = argv[++i] || ''; break;
@@ -133,6 +133,8 @@ function options(argv) {
       case '--headless': out.headed = false; break;
       case '--loopback-only': out.loopbackOnly = true; break;
       case '--egress': out.egress = argv[++i] || ''; break;
+      // The daemon found no window system to show a window on, as over SSH.
+      case '--no-gui': out.noGUI = true; break;
       default: fatal(`unknown argument ${JSON.stringify(argv[i])}`);
     }
   }
@@ -168,6 +170,15 @@ const state = {
   viewport: { ...VIEWPORT },
   // secret is the launch's, from the pipe, which the egress proxy's password is made from.
   secret: '',
+  // windowed is whether Chrome has a window now. It starts as the daemon chose, and
+  // pop-out (BR-32) makes it so, and closing the window makes it headless again.
+  windowed: opts.headed,
+  // relaunching is Chrome being replaced on purpose, which isn't the browser closing.
+  relaunching: false,
+  // last is the tabs as they were when a window closed, or last settled, in order and
+  // with who opened each: what a relaunch opens again.
+  last: null,
+  closeAt: 0,
 };
 
 // Tabs, as the pane shows them: a stable number each, and who opened it.
@@ -296,7 +307,7 @@ async function browser() {
   try {
     ctx = await chromium.launchPersistentContext(opts.profile, {
       executablePath: opts.chrome,
-      headless: !opts.headed,
+      headless: !state.windowed,
       chromiumSandbox: true,
       args: launchArgs(),
       proxy: proxy(),
@@ -324,6 +335,14 @@ async function browser() {
     changed();
   });
   ctx.on('close', () => {
+    if (state.ctx === ctx && state.relaunching) return;
+    if (state.ctx === ctx && state.windowed && !state.closing) {
+      // The person quit Chrome from its window.
+      state.ctx = null;
+      state.page = null;
+      leftWindow();
+      return;
+    }
     if (state.ctx === ctx) {
       state.ctx = null;
       state.page = null;
@@ -336,8 +355,114 @@ async function browser() {
   for (const p of ctx.pages()) watch(p);
   state.ctx = ctx;
   state.page = ctx.pages()[0] || (await ctx.newPage());
+  if (state.viewport.width !== VIEWPORT.width || state.viewport.height !== VIEWPORT.height) state.page.setViewportSize(state.viewport).catch(() => {});
+  if (state.last) await restoreTabs(ctx).catch((e) => process.stderr.write(`omni.browser: restoring tabs: ${firstLine(e)}\n`));
   changed();
   return ctx;
+}
+
+// ------------------------------------------------------------ pop-out (BR-32) --
+//
+// Chrome is headless unless a person pops it out, and a headless Chrome can't grow a
+// window. Popping out replaces it with one that has a window, on the same profile
+// (so cookies and storage stay) and with the same tabs open. The relaunch goes through
+// browser(), so it meets every check a first launch does: the pipe, no port, the
+// sandbox, and the level's rules. Closing the window goes back the other way.
+
+// snapshot is the open tabs as they are: address, who opened it, and which is active.
+function windowTabs() {
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  if (!open.length) return null;
+  return {
+    tabs: open.map((p) => ({ url: p.url(), owner: tabs.owners.get(p) || 'agent' })),
+    active: Math.max(0, open.indexOf(state.page)),
+  };
+}
+
+// settle keeps what the tabs are, except while a window's tabs are closing one by one:
+// then the last settled state is what the person had.
+function keepTabs() {
+  if (!state.windowed || Date.now() < state.closeAt) return;
+  const s = windowTabs();
+  if (s) state.last = s;
+}
+
+// restoreTabs opens the last tabs again, in order, and makes the same one active. A
+// tab that was about:blank, or at an error page, comes back blank. What a person had
+// typed into a form doesn't come back; that was a page's state, not the profile's.
+async function restoreTabs(ctx) {
+  const last = state.last;
+  state.last = null;
+  if (!last || !last.tabs.length) return;
+  const first = ctx.pages().filter((p) => !p.isClosed());
+  const made = [];
+  for (let i = 0; i < last.tabs.length; i++) {
+    const t = last.tabs[i];
+    const p = i === 0 && first.length ? first[0] : await ctx.newPage();
+    tabs.owners.set(p, t.owner);
+    made.push(p);
+    let url = '';
+    try {
+      url = originOf(t.url) ? checkURL(t.url) : '';
+    } catch {
+      url = '';
+    }
+    if (url) await p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT }).catch(() => {});
+  }
+  for (const p of first.slice(1)) await p.close().catch(() => {});
+  state.page = made[Math.min(last.active, made.length - 1)];
+  await state.page.bringToFront().catch(() => {});
+  keepTabs();
+}
+
+// replace closes Chrome and opens it again with or without a window. The agent's refs
+// and plans go, as when another session takes the browser: the pages are new
+// documents. A takeover in progress stays, with whoever holds it.
+async function replace(windowed) {
+  const old = state.ctx;
+  const was = state.windowed;
+  if (old) {
+    state.last = windowTabs() || state.last;
+    state.relaunching = true;
+    try {
+      await old.close().catch(() => {});
+    } finally {
+      state.relaunching = false;
+    }
+    state.ctx = null;
+    state.page = null;
+  }
+  state.shown = new Map();
+  state.plans.clear();
+  state.windowed = windowed;
+  try {
+    await browser();
+  } catch (e) {
+    if (windowed !== was) {
+      // It didn't come up with a window: put the tabs back without one.
+      state.windowed = was;
+      await browser().catch(() => {});
+    }
+    throw e;
+  }
+}
+
+// leftWindow is the window being closed. The pane, if one watches, still holds the
+// browser: it comes back headless with the tabs. With none, Chrome stays stopped, as
+// the idle rule has it, and the next use of the browser opens it again.
+function leftWindow() {
+  state.windowed = false;
+  state.shown = new Map();
+  state.plans.clear();
+  if (state.closing) return;
+  changed();
+  if (viewers.size) serial(() => browser()).catch(() => {});
+}
+
+// guiMissing refuses a window where there can be none.
+function popOutRefusal() {
+  if (opts.noGUI) return 'This computer has no screen to show Chrome on from here, for example over SSH. Pop-out needs a desktop session.';
+  return '';
 }
 
 function watch(page) {
@@ -347,12 +472,32 @@ function watch(page) {
     if (f !== page.mainFrame()) return;
     if (state.page === page) state.shown = new Map();
     changed();
+    keepTabs();
   });
   page.on('load', changed);
   page.on('domcontentloaded', changed);
   // A dialog would hold every later step up. Nothing a page asks this way is answered.
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   page.on('close', () => {
+    if (state.relaunching) return;
+    // A window closing closes its tabs one after another: wait out the rest.
+    state.closeAt = Date.now() + 400;
+    setTimeout(() => {
+      const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+      if (state.windowed && state.ctx && !open.length && !state.closing && !state.relaunching) {
+        // The window is gone, and Chrome with it, as far as a person can tell.
+        const old = state.ctx;
+        state.ctx = null;
+        state.page = null;
+        state.relaunching = true;
+        old.close().catch(() => {}).finally(() => {
+          state.relaunching = false;
+          leftWindow();
+        });
+      } else {
+        keepTabs();
+      }
+    }, 450).unref();
     changed();
     if (state.page !== page) return;
     const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
@@ -822,7 +967,7 @@ async function plan(tool, args) {
     else if ((tool === 'browser_type' ? args.submit : f.submits) && f.formAction) out.target = f.formAction;
   }
   if (tool === 'browser_request_takeover') {
-    if (!opts.headed) refuse('The person can\'t take over: this browser has no window. Turn on native.browser_headed in omni.conf.');
+    if (!state.windowed) refuse('The person can\'t take over: this browser has no window. Pop it out from the browser pane first.');
     out.takeover = true;
   }
   return out;
@@ -1026,6 +1171,7 @@ let tabsDue = null;
 
 // changed says the tabs or the active page may differ. It's cheap, and coalesced.
 function changed() {
+  keepTabs();
   if (!viewers.size || tabsDue) return;
   tabsDue = setTimeout(async () => {
     tabsDue = null;
@@ -1074,7 +1220,7 @@ async function tabsNow() {
     });
   }
   const h = state.page && !state.page.isClosed() ? await history(state.page) : { back: false, forward: false };
-  return { running: !!state.ctx, tabs: list, back: h.back, forward: h.forward, held: state.held, headed: opts.headed, width: state.viewport.width, height: state.viewport.height };
+  return { running: !!state.ctx, tabs: list, back: h.back, forward: h.forward, held: state.held, headed: state.windowed, popOutRefusal: popOutRefusal(), width: state.viewport.width, height: state.viewport.height };
 }
 
 // screencast follows the active page while anyone is watching, and stops when nobody is.
@@ -1245,9 +1391,16 @@ async function pane(args, lease) {
         await input(Array.isArray(args.events) ? args.events : []);
         return json({ ok: true });
       case 'popout':
-        if (!opts.headed) refuse('This browser has no window to show. Turn on native.browser_headed in omni.conf to see it in Chrome.');
+        if (!state.windowed) {
+          const no = popOutRefusal();
+          if (no) refuse(no);
+          // Whoever holds the browser keeps it, and so does a takeover in progress.
+          await replace(true);
+          changed();
+          return json(await tabsNow());
+        }
         await (await page()).bringToFront();
-        return json({ ok: true });
+        return json(await tabsNow());
     }
     refuse(`There is no pane step ${JSON.stringify(op)}.`);
   } catch (e) {

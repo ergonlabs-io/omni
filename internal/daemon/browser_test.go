@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,6 +32,21 @@ func TestABrowserProfileIsItsProjectsAlone(t *testing.T) {
 	browser := firstparty.Definition{Name: browserServer, Tier: event.TierBrowse}
 	if _, err := prepare(browser, firstparty.Scope{Session: "ses_1"}); !errors.Is(err, errNoProject) {
 		t.Errorf("a session with no project: %v", err)
+	}
+	// With no screen to show a window on, the browser is told, so it refuses to pop out.
+	defer func(was func() bool) { hasGUI = was }(hasGUI)
+	for _, gui := range []bool{true, false} {
+		hasGUI = func() bool { return gui }
+		args, err := prepare(browser, firstparty.Scope{Project: "prj_ABC234"})
+		if err != nil {
+			if strings.Contains(err.Error(), "Chrome") || strings.Contains(err.Error(), "browser") {
+				break // no Chrome here: the flag can't be seen
+			}
+			t.Fatal(err)
+		}
+		if slices.Contains(args, "--no-gui") == gui {
+			t.Errorf("gui %v: %v", gui, args)
+		}
 	}
 	if args, err := prepare(firstparty.Definition{Name: browserServer}, firstparty.Scope{}); args != nil || err != nil {
 		t.Errorf("a server that isn't a browser: %v %v", args, err)
