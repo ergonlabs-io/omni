@@ -448,6 +448,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if req.Fork {
 		meta.ForkOf = n.id
 	}
+	s.sandboxMode(&meta)
 	ignored := ""
 	if req.Worktree {
 		// Never the shared workspace instead: a caller that asked for isolation has
@@ -464,6 +465,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if err != nil {
 		return "", nil, err
 	}
+	s.startedExternal(meta)
 	l, err := s.hub.adopt(ctx, id, log, lease)
 	if err != nil {
 		return "", nil, err

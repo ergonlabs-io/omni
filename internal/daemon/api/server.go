@@ -165,6 +165,10 @@ type Config struct {
 	// before every model call, so a new limit applies at once. An error stops them, as
 	// a budget that can't be read can't be kept to. Nil means there is none.
 	Budget func() (Budget, error)
+	// ExternalSandbox says sandbox.external is on in omni.conf, so a native session
+	// starting now runs its commands with no sandbox of omni's. It is asked as each
+	// one starts, and the answer goes on its record for good. Nil means off.
+	ExternalSandbox func() bool
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
 	Status func() StatusResult
@@ -721,6 +725,22 @@ func (s *Server) Delta(d event.Delta) {
 	s.hub.mu.Unlock()
 	for _, sub := range subs {
 		sub.c.sendDelta(DeltaParams{SubscriptionID: sub.id, Delta: d})
+	}
+}
+
+// sandboxMode puts on a native session's record what will confine its commands,
+// before the record is written. It's the one place sandbox.external comes in.
+func (s *Server) sandboxMode(meta *event.SessionMeta) {
+	if s.cfg.ExternalSandbox != nil && s.cfg.ExternalSandbox() {
+		meta.Sandbox = event.SandboxExternal
+	}
+}
+
+// startedExternal logs a session that started with no sandbox of omni's, once it
+// exists. The session's own log says so on every run: see daemon.Native.
+func (s *Server) startedExternal(meta event.SessionMeta) {
+	if meta.Sandbox == event.SandboxExternal {
+		s.logf("api: session %s started with sandbox.external on: omni won't sandbox its commands, and only this machine's own isolation holds them", meta.ID)
 	}
 }
 

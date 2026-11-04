@@ -250,6 +250,13 @@ func (m Models) SandboxEnv() config.SandboxEnv {
 	return eff.SandboxEnv()
 }
 
+// SandboxExternal is sandbox.external. A config that can't be read says no: it is
+// only ever on because a person's omni.conf says so.
+func (m Models) SandboxExternal() bool {
+	eff, err := m.load()
+	return err == nil && eff.SandboxExternal.V
+}
+
 // MCPLimits is [mcp]. Unlike the rest of this, a config that can't be read is an error:
 // no limits would be every server someone turned off, back on.
 func (m Models) MCPLimits() (map[string]config.MCPLimit, error) {

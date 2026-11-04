@@ -135,19 +135,29 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 // serveNative runs a daemon's API for native over a socket in home, logging to logs.
 func serveNative(t *testing.T, home string, logs io.Writer, native *Native) (*api.Client, sessionlog.Store) {
 	t.Helper()
+	return serveNativeTuned(t, home, logs, native, nil)
+}
+
+// serveNativeTuned is serveNative with tune changing the API's config first.
+func serveNativeTuned(t *testing.T, home string, logs io.Writer, native *Native, tune func(*api.Config)) (*api.Client, sessionlog.Store) {
+	t.Helper()
 	native.Root = filepath.Join(home, "sessions")
 	nativeRoots.Store(t, native.Root)
 	store := sessionlog.NewStore(native.Root)
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
-	srv = api.New(api.Config{
+	cfg := api.Config{
 		Sessions: store,
 		Projects: projects,
 		Names:    NewNames(home, store),
 		Native:   native,
 		Version:  "test",
 		Logger:   log.New(logs, "", 0),
-	})
+	}
+	if tune != nil {
+		tune(&cfg)
+	}
+	srv = api.New(cfg)
 	socket := filepath.Join(home, "s.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {

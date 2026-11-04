@@ -180,3 +180,29 @@ func TestSandboxProbeSaysSomething(t *testing.T) {
 		t.Fatal("a refusal with nothing to say")
 	}
 }
+
+// With sandbox.external a session runs on a host that can't sandbox, so status says
+// ready, and says how, rather than reading as available or unavailable.
+func TestStatusUnderExternalSandbox(t *testing.T) {
+	r := readiness(t, usingLocal+"\n[sandbox]\nexternal = true\n")
+	r.Sandbox = func() error { return errors.New("sandbox unavailable: no user namespaces") }
+	got := r.Status()
+	if !got.Ready || got.Sandbox.State != api.SandboxExternal || !strings.Contains(got.Sandbox.Detail, "isn't sandboxing") {
+		t.Fatalf("%+v", got)
+	}
+	s := NewSettings(t.TempDir(), r).Settings().Sandbox
+	if s.State != api.SandboxExternal || s.Kind != "" || len(s.Rules) == 0 || !strings.Contains(s.Rules[0], "doesn't sandbox") {
+		t.Fatalf("%+v", s)
+	}
+	for _, rule := range s.Rules {
+		if strings.Contains(rule, "no network") {
+			t.Errorf("a rule that doesn't hold: %q", rule)
+		}
+	}
+
+	// Off again, the probe's answer is back.
+	rewrite(t, r.Models, usingLocal)
+	if got := r.Status(); got.Ready || got.Sandbox.State != api.SandboxUnavailable {
+		t.Fatalf("%+v", got)
+	}
+}

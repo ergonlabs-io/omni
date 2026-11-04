@@ -153,6 +153,12 @@ type Options struct {
 	ReadPaths []string
 	// Env is [sandbox.env]: what reaches a command beyond keptEnv. See stripEnv.
 	Env config.SandboxEnv
+	// External runs commands with no sandbox of omni's, for a machine a person has
+	// said is already isolated: sandbox.external. Commands still get the stripped
+	// environment, and CheckRead, CheckWrite and Held still answer by the policy and
+	// the floor, so read and edit keep to the session's folders. Nothing chooses this
+	// because the sandbox failed: New never falls back to it.
+	External bool
 }
 
 // Sandbox confines one session's tools.
@@ -194,6 +200,10 @@ type backend interface {
 func New(opts Options) (*Sandbox, error) {
 	if opts.Policy == nil {
 		return nil, errors.New("sandbox: no policy")
+	}
+	if opts.External {
+		// There's nothing to probe: nothing here confines a command.
+		return build(opts, external{system: systemRoots(runtime.GOOS)})
 	}
 	backend, err := backendFor(runtime.GOOS)
 	if err != nil {
@@ -281,6 +291,12 @@ func (s *Sandbox) toolRoots(extra []string) []string {
 		roots = appendBoth(roots, dir)
 	}
 	return roots
+}
+
+// External says commands run with no sandbox of omni's: see Options.External.
+func (s *Sandbox) External() bool {
+	_, ok := s.backend.(external)
+	return ok
 }
 
 // Scratch is the directory commands get for temporary files. It is a good place
@@ -415,13 +431,19 @@ func (s *Sandbox) probe() error {
 		bytes.TrimSpace(out.Bytes()), remedy(runtime.GOOS))
 }
 
+// externalHint is the way out for a machine that is already isolated. It is only
+// ever said, never done: see Options.External.
+const externalHint = "If this machine is itself a sandbox you trust, such as a container made for this, " +
+	"external = true under [sandbox] in omni.conf runs new sessions' commands with no sandbox of omni's."
+
 func remedy(goos string) string {
 	if goos == "darwin" {
-		return "sandbox-exec can't start inside another sandbox. Run omni outside it."
+		return "sandbox-exec can't start inside another sandbox. Run omni outside it. " + externalHint
 	}
 	return "Install bubblewrap. If it is installed, unprivileged user namespaces are off: on Ubuntu 24.04 " +
 		"set kernel.apparmor_restrict_unprivileged_userns=0, and in a container allow them " +
-		"(docker: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined)."
+		"(docker: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined). " +
+		externalHint
 }
 
 // appendBoth adds a path as written and as resolved, if those differ. Rules

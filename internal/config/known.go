@@ -88,6 +88,7 @@ var knownBudgetPaths = map[string]bool{
 var knownSandboxPaths = map[string]bool{
 	"env.inherit": true,
 	"env.exclude": true,
+	"external":    true,
 }
 
 var knownSandboxWildcards = []string{"env.set"}

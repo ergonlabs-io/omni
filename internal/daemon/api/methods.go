@@ -583,6 +583,7 @@ func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, er
 	if err != nil {
 		return nil, err
 	}
+	c.s.sandboxMode(&meta)
 
 	c.s.createMu.Lock()
 	defer c.s.createMu.Unlock()
@@ -596,6 +597,7 @@ func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, er
 	if err != nil {
 		return nil, err
 	}
+	c.s.startedExternal(meta)
 	l, err := c.s.hub.adopt(c.ctx, id, log, lease)
 	if err != nil {
 		return nil, err
@@ -749,10 +751,12 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkPa
 		ForkOf:    source.ID,
 		Request:   request,
 	}
+	c.s.sandboxMode(&meta)
 	log, lease, err := c.s.cfg.Sessions.Create(c.ctx, meta)
 	if err != nil {
 		return nil, err
 	}
+	c.s.startedExternal(meta)
 	return c.s.hub.adopt(c.ctx, id, log, lease)
 }
 

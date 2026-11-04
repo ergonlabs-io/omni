@@ -58,11 +58,18 @@ func (r *Readiness) Status() api.StatusResult {
 	got.Model = r.model(eff)
 	got.Destination = destination(eff, got.Model.Default)
 	got.Providers = providers(eff, got.Model.Default, r.Models.Helpers)
-	got.Ready = got.Model.Ready && got.Sandbox.State == api.SandboxAvailable
+	got.Ready = got.Model.Ready && (got.Sandbox.State == api.SandboxAvailable || got.Sandbox.State == api.SandboxExternal)
 	return got
 }
 
+// externalDetail is what status says of sandbox.external, for a person.
+const externalDetail = "omni isn't sandboxing new native sessions' commands: sandbox.external in omni.conf says this machine is already isolated, so only that isolation holds them"
+
 func (r *Readiness) sandbox() api.SandboxStatus {
+	// What a new session would run under, so it isn't kept with the probe's answer.
+	if r.Models.SandboxExternal() {
+		return api.SandboxStatus{State: api.SandboxExternal, Detail: externalDetail}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.asked.IsZero() || time.Since(r.asked) > sandboxFreshFor {

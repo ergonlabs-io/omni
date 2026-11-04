@@ -79,7 +79,20 @@ type SessionMeta struct {
 	CreatedAtMs int64       `json:"createdAtMs"`
 	ForkOf      SessionID   `json:"forkOf,omitempty"`  // the session this was forked from
 	Request     string      `json:"request,omitempty"` // a hash of what a client asked for, to know its retry
+	// Sandbox is what confines a native session's commands, set when it starts. Empty
+	// is omni's own sandbox. SandboxExternal is a host a person said is the boundary.
+	Sandbox SandboxMode `json:"sandbox,omitempty"`
 }
+
+// SandboxMode says what confines a native session's commands. Like every enum here
+// it is open: a run confines with omni's own sandbox unless the mode is
+// SandboxExternal, and a report never calls one it doesn't know omni's sandbox.
+type SandboxMode string
+
+// SandboxExternal is a session whose commands run with no sandbox of omni's, because
+// sandbox.external in omni.conf said the machine is already isolated. The env strip
+// and the read and edit checks still apply.
+const SandboxExternal SandboxMode = "external"
 
 // Holder is the process that took a session's lease. It is a claim made when the
 // lease was taken and is left behind by a crash, so only sessionlog's Store.Holder,

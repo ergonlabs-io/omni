@@ -312,6 +312,35 @@ run, so a change applies from a session's next run. `omni serve -c` takes them t
 with commas between a list's items: `-c sandbox.env.inherit=JAVA_HOME,GOPATH`, or
 `-c sandbox.env.set.NAME=value`.
 
+## Machines that are already isolated
+
+Some machines can't run omni's sandbox: a container without user namespaces, or a Mac
+session that is already inside a sandbox. There, native sessions can't run commands,
+and `omni status` says why. If the machine is itself a sandbox you trust, such as a
+container made for this, you can tell omni so:
+
+```toml
+[sandbox]
+external = true
+```
+
+**This turns off omni's sandbox for commands.** A command can then reach anything the
+machine lets it: files outside the session's folders, your keys if they're on that
+machine, and the network. Only the machine's own isolation holds it. Don't set this on
+your own computer.
+
+What still holds: commands get the short list of environment variables above, and
+omni's own `read` and `edit` tools keep to the session's folders and stay away from
+keys and omni's own files.
+
+It's never turned on for you, even when the sandbox fails. Only `omni.conf` can set
+it: not `omni serve -c`, a repo's `.omni.conf`, or an `OMNI_*` variable. It applies to
+sessions that start while it's on, and goes on their record, so a client shows their
+folders as held by the machine (`folderEnforcement: external`) rather than by omni's
+sandbox. Turning it off again puts later runs of those sessions back in the sandbox.
+Each run of such a session starts with a `sandbox_external` notice saying commands
+aren't sandboxed, and the daemon logs every session that starts this way.
+
 ## MCP server limits
 
 Native sessions get their MCP servers from `.mcp.json`, your Claude Code settings and

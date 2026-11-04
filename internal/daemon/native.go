@@ -44,6 +44,10 @@ type Native struct {
 	// SandboxEnv says what reaches a command a session runs. It is asked by every run,
 	// so a change applies from a session's next one. Nil means what the sandbox keeps.
 	SandboxEnv func() config.SandboxEnv
+	// External says sandbox.external is still on in omni.conf. A session whose record
+	// says it started external runs that way only while it is, and otherwise gets
+	// omni's own sandbox, which is never less. Nil means off.
+	External func() bool
 	// Settings says what config gives a session on a model. It is asked by every run,
 	// so a change applies from a session's next one. Nil means Limits and nothing else.
 	Settings func(model string) SessionSettings
@@ -94,6 +98,12 @@ const tasksDir = "tasks"
 // reason a run can't start is loop.NoticeCannotRun.
 const noticeSandbox = loop.NoticeSandbox
 
+// externalText is what a session logs for every run it makes with no sandbox of
+// omni's. It's for a person, so it says what that means rather than what it's called.
+const externalText = "omni is not sandboxing this session's commands. sandbox.external in omni.conf says this machine is already isolated, " +
+	"so only that isolation keeps commands to this session's folders, off the network, and away from your other files. " +
+	"Reading and editing files through omni still keep to the session's folders"
+
 // overrideText is what a session logs for a run that only the override let start.
 const overrideText = "native.allow_real_credentials in omni.conf is letting this run use real provider credentials, which native sessions are otherwise refused"
 
@@ -105,10 +115,18 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 	}
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
 	opts := sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)}
+	opts.External = n.external(s)
 	if n.SandboxEnv != nil {
 		opts.Env = n.SandboxEnv()
 	}
 	return sandbox.New(opts)
+}
+
+// external says a run goes without omni's sandbox. It takes both the session's record,
+// set when it started, and omni.conf as it is now: turning the key off sandboxes even
+// a session that started without, and turning it on changes no session already there.
+func (n *Native) external(s api.NativeSession) bool {
+	return s.Meta.Sandbox == event.SandboxExternal && n.External != nil && n.External()
 }
 
 var _ api.Native = (*Native)(nil)
@@ -298,6 +316,12 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if overridden {
 		// A run that can't say so doesn't happen.
 		if err := appendNotice(ctx, s, "warn", loop.NoticeRealCredentials, overrideText); err != nil {
+			return err
+		}
+	}
+	if e, ok := sb.(interface{ External() bool }); ok && e.External() {
+		// Nor does one that can't say this.
+		if err := appendNotice(ctx, s, "warn", loop.NoticeSandboxExternal, externalText); err != nil {
 			return err
 		}
 	}

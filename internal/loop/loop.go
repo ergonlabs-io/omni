@@ -65,6 +65,7 @@ const (
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeGatewayGone     = "gateway_gone"             // as NoticeCannotRun: its gateway was removed, and nothing went there
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
+	NoticeSandboxExternal = "sandbox_external"         // sandbox.external: omni doesn't sandbox this run's commands
 	NoticeTreeLimit       = "tree_limit"               // the tree's limits stopped this session
 	NoticeBudget          = "budget_exceeded"          // a budget stopped this session
 	NoticeAskUnanswered   = "ask_unanswered"           // the parent's run ended, and left a question

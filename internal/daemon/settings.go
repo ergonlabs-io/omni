@@ -37,6 +37,15 @@ var sandboxRules = []string{
 	"Claude Code and Codex run under their own permission rules, not this sandbox.",
 }
 
+// externalRules are sandboxRules under sandbox.external, which leaves out what only
+// the sandbox does.
+var externalRules = []string{
+	"omni doesn't sandbox new native sessions' commands: sandbox.external in omni.conf says this machine is already isolated, and only that holds them.",
+	"Reading and editing files through omni keep to the session's folders, and keys, SSH and cloud credentials, and omni's own files stay out of their reach.",
+	"Commands get a short list of environment variables, so keys in omni's own environment don't reach them.",
+	"Claude Code and Codex run under their own permission rules.",
+}
+
 // Settings is what a client can see and change about this machine's setup. Choices
 // go in config's app layer, under omni.conf, so a person's own file always wins.
 type Settings struct {
@@ -231,9 +240,13 @@ func (s *Settings) SetModel(p api.SetModelParams) (api.StatusResult, error) {
 // changed by a client.
 func (s *Settings) Settings() api.SettingsResult {
 	sandbox := s.Readiness.sandbox()
+	rules := sandboxRules
+	if sandbox.State == api.SandboxExternal {
+		rules = externalRules
+	}
 	got := api.SettingsResult{
 		Sandbox: api.SandboxSettings{
-			State: sandbox.State, Detail: sandbox.Detail, Kind: sandboxKind(), Rules: slices.Clone(sandboxRules),
+			State: sandbox.State, Detail: sandbox.Detail, Kind: sandboxKind(sandbox.State), Rules: slices.Clone(rules),
 		},
 		Data: s.dataUse(),
 	}
@@ -250,7 +263,10 @@ func (s *Settings) Settings() api.SettingsResult {
 	return got
 }
 
-func sandboxKind() string {
+func sandboxKind(state string) string {
+	if state == api.SandboxExternal {
+		return ""
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return "seatbelt"

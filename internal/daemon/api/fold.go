@@ -380,7 +380,7 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		Name:              meta.Name,
 		ProjectID:         meta.ProjectID,
 		Folders:           folders,
-		FolderEnforcement: folderEnforcement(meta.Kind),
+		FolderEnforcement: folderEnforcement(meta),
 		Kind:              meta.Kind,
 		State:             state,
 		Parent:            meta.Parent,
@@ -464,13 +464,18 @@ func (f *fold) finishedTurn(meta event.SessionMeta, live bool) *LastTurn {
 
 // folderEnforcement says how far a session's folder list can be trusted. A
 // native session's tools refuse to run without a sandbox, so its list is a hard
-// boundary. A wrapped agent's isn't, and saying so is what stops a client
-// showing one as if it were.
-func folderEnforcement(kind event.SessionKind) string {
-	if kind == nativeKind {
-		return EnforcedBySandbox
+// boundary, unless it started in sandbox.external, where only the host holds its
+// commands. A wrapped agent's isn't, and saying so is what stops a client showing
+// one as if it were.
+func folderEnforcement(meta event.SessionMeta) string {
+	switch {
+	case meta.Kind != nativeKind:
+		return EnforcedByAgent
+	case meta.Sandbox != "":
+		// A mode this daemon doesn't know is no claim to omni's sandbox.
+		return EnforcedExternally
 	}
-	return EnforcedByAgent
+	return EnforcedBySandbox
 }
 
 func (f *fold) state(meta event.SessionMeta, live bool, epoch uint64) SessionState {

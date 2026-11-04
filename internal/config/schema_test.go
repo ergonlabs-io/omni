@@ -243,7 +243,12 @@ func TestSchemaIsConsistent(t *testing.T) {
 				t.Errorf("rawSandbox carries %q but knownSandboxPaths omits it", k)
 			}
 			var s rawSandbox
-			if known, err := setRawSandboxField(&s, k, sandboxProbes[k]); !known || err != nil {
+			known, err := setRawSandboxField(&s, k, sandboxProbes[k])
+			if omniConfOnly("sandbox." + k) {
+				if known {
+					t.Errorf("%s can be set from the command line", k)
+				}
+			} else if !known || err != nil {
 				t.Errorf("setRawSandboxField(%q) known=%v err=%v", k, known, err)
 			}
 			if !NativeKey("sandbox." + k) {

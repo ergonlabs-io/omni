@@ -86,6 +86,12 @@ variable.
 | `sandbox.env.exclude` | list of strings | none | Names or globs to drop. It beats `inherit` and omni's list |
 | `sandbox.env.set.<NAME>` | string | none | A variable to give every command. It beats `exclude` |
 
+## `[sandbox]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sandbox.external` | bool | `false` | Native sessions started while it's on run their commands with no sandbox of omni's, for a machine that is already isolated. Set in `omni.conf` only: not with `-c`, from a repo, or by an `OMNI_*` variable. See [Machines that are already isolated](../../configuration/configuration-file/#machines-that-are-already-isolated) |
+
 ## `[mcp.<id>]`
 
 Limits on an MCP server in native sessions, by the server's name. See

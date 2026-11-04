@@ -42,6 +42,8 @@ type rawMCP struct {
 // decide. The lists are nil unless a layer set them, and an empty one means something.
 type rawSandbox struct {
 	Env rawSandboxEnv `toml:"env"`
+	// External says this machine is itself the boundary. See Effective.SandboxExternal.
+	External *bool `toml:"external"`
 }
 
 type rawSandboxEnv struct {

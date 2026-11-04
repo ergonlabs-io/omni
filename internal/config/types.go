@@ -204,6 +204,13 @@ type Effective struct {
 	SandboxInherit Value[[]string]
 	SandboxExclude Value[[]string]
 	SandboxSet     map[string]Value[string]
+	// SandboxExternal is sandbox.external: native sessions started while it is on run
+	// their commands with no sandbox of omni's, because a person has said this machine
+	// is already isolated, such as a container without user namespaces. The env strip
+	// and the read and edit checks still apply. Like NativeRealCredentials it is read
+	// from omni.conf and nowhere else: no repo, environment variable, -c or client can
+	// set it, and nothing turns it on because the sandbox failed.
+	SandboxExternal Value[bool]
 
 	// MCP are the [mcp.<id>] tables, keyed by server name. Read them through MCPLimits.
 	// Global config only.

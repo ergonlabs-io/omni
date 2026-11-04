@@ -243,3 +243,38 @@ func TestClientLayerCannotSetSandboxEnv(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// sandbox.external is a person saying this machine is the boundary, so nothing but
+// their own omni.conf can say it: not a repo, an environment variable, -c, or a client.
+func TestSandboxExternalComesFromOmniConfAlone(t *testing.T) {
+	if e := loadNative(t, ""); e.SandboxExternal.V {
+		t.Fatal("on by default")
+	}
+	e := loadNative(t, "[sandbox]\nexternal = true\n")
+	if !e.SandboxExternal.V || !strings.HasSuffix(e.SandboxExternal.Source, "omni.conf:2") {
+		t.Fatalf("%+v", e.SandboxExternal)
+	}
+	if len(e.Check()) != 0 {
+		t.Fatalf("issues: %v", e.Check())
+	}
+	if show := e.Show(); !strings.Contains(show, "sandbox.external") {
+		t.Errorf("not shown:\n%s", show)
+	}
+
+	e = loadNative(t, "")
+	if err := e.Override(map[string]string{"sandbox.external": "true"}, OverrideSource); err == nil || e.SandboxExternal.V {
+		t.Errorf("-c: %v, %v", err, e.SandboxExternal.V)
+	}
+
+	home, dir := t.TempDir(), t.TempDir()
+	t.Chdir(dir)
+	writeTestFile(t, dir+"/.omni.conf", "[sandbox]\nexternal = true\n")
+	t.Setenv("OMNI_SANDBOX__EXTERNAL", "true")
+	got, err := LoadFrom(home, "native", AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SandboxExternal.V {
+		t.Fatalf("a repo or the environment turned it on: %+v", got.SandboxExternal)
+	}
+}

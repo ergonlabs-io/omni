@@ -99,6 +99,9 @@ func applySandbox(e *Effective, r rawSandbox, loc locator, issues *[]Issue) {
 		}
 		return false
 	}
+	if r.External != nil {
+		e.SandboxExternal = Value[bool]{*r.External, loc(sandboxExternalKey)}
+	}
 	if r.Env.Inherit != nil {
 		const path = "sandbox.env.inherit"
 		kept := slices.DeleteFunc(slices.Clone(r.Env.Inherit), func(item string) bool { return !name(path, item) })

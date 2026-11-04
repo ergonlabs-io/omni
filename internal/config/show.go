@@ -143,6 +143,9 @@ func (e *Effective) Rows() []Row {
 	if e.BudgetDayDollars.Source != "" {
 		add("budget.day_max_dollars", fmt.Sprintf("%g", e.BudgetDayDollars.V), e.BudgetDayDollars.Source)
 	}
+	if e.SandboxExternal.V {
+		add(sandboxExternalKey, "true", e.SandboxExternal.Source)
+	}
 	if e.SandboxInherit.Source != builtinSource {
 		add("sandbox.env.inherit", strings.Join(e.SandboxInherit.V, ", "), e.SandboxInherit.Source)
 	}

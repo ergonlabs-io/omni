@@ -187,6 +187,9 @@ const (
 const (
 	SandboxAvailable   = "available"
 	SandboxUnavailable = "unavailable"
+	// SandboxExternal is sandbox.external in omni.conf: new native sessions run, and
+	// omni doesn't sandbox their commands. Ready can be true with it.
+	SandboxExternal = "external"
 )
 
 // StatusResult says whether a native session would run now, without running one.
@@ -482,6 +485,10 @@ const (
 const (
 	EnforcedBySandbox = "sandbox"
 	EnforcedByAgent   = "agent" // only as strong as the agent's own controls
+	// EnforcedExternally is a native session whose commands omni doesn't confine,
+	// because omni.conf says the machine is already isolated. Its read and edit tools
+	// still keep to the folders, but its commands are only as held as the host is.
+	EnforcedExternally = "external"
 )
 
 // Input is what a client sends a session. On the wire it is {"content": [...]},

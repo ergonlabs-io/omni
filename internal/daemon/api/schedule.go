@@ -947,6 +947,7 @@ func (e *scheduler) open(ctx context.Context, sch schedule.Schedule, id event.Se
 			return nil, err
 		}
 	}
+	s.sandboxMode(&meta)
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
 	if err := s.checkName(id, ""); err != nil {
@@ -956,6 +957,7 @@ func (e *scheduler) open(ctx context.Context, sch schedule.Schedule, id event.Se
 	if err != nil {
 		return nil, err
 	}
+	s.startedExternal(meta)
 	l, err := s.hub.adopt(ctx, id, log, lease)
 	if err != nil {
 		return nil, err

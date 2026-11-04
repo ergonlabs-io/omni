@@ -155,7 +155,12 @@ func printStatus(st api.StatusResult, set api.SettingsResult) {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", cell(p.Name), cell(p.Kind), cell(p.State), active)
 	}
 	w.Flush()
-	fmt.Fprintf(os.Stdout, "\nsandbox   %s (%s)\n", cell(set.Sandbox.State), cell(set.Sandbox.Kind))
+	if set.Sandbox.Kind == "" {
+		// sandbox.external has none, and empty brackets would read as a fault.
+		fmt.Fprintf(os.Stdout, "\nsandbox   %s\n", cell(set.Sandbox.State))
+	} else {
+		fmt.Fprintf(os.Stdout, "\nsandbox   %s (%s)\n", cell(set.Sandbox.State), cell(set.Sandbox.Kind))
+	}
 	if set.Sandbox.Detail != "" {
 		fmt.Fprintf(os.Stdout, "          %s\n", cell(set.Sandbox.Detail))
 	}

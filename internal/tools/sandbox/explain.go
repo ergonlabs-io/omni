@@ -46,6 +46,10 @@ const (
 // Explain implements tools.Sandbox. It looks at a failed command's output and
 // says what the sandbox may have refused and what to do about it.
 func (s *Sandbox) Explain(output string) string {
+	if s.External() {
+		// Nothing here refused the command, so any hint would be wrong.
+		return ""
+	}
 	p, err := s.plan(tools.EscalateNone)
 	if err != nil {
 		return ""

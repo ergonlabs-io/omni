@@ -207,7 +207,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			Root: root, Provider: models.Provider, DefaultModel: models.Default,
 			Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 			Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
-			SandboxEnv: models.SandboxEnv, MCPLimits: models.MCPLimits, Secrets: models.Known,
+			SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, MCPLimits: models.MCPLimits, Secrets: models.Known,
 			MCPAuth: signIns, FirstParty: shipped,
 			Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 		},
@@ -223,6 +223,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Logger:     logger,
 		Policy:     rules.Of,
 		Schedules:  schedule.NewStore(filepath.Join(home, scheduleFile)),
+
+		ExternalSandbox: models.SandboxExternal,
 	})
 	defer srv.Close()
 
