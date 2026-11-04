@@ -30,9 +30,14 @@ import (
 // after messages, which would otherwise repeat in every tail.
 //
 // The CRC covers the header fields and the tail. A reader skips a record that
-// fails it, so damage costs only the records built on that one. A ref carries
-// the CRC of the record it names: a number can be issued again after a record is
-// lost, and the ref must then fail rather than read the newer one.
+// fails it, so damage costs only the records built on that one.
+//
+// A ref carries a CRC of the whole body it names, and a reader checks the body
+// it rebuilds against it. A number can be issued again after a record is lost,
+// and so can the records under it: a reissued top record can match the lost one
+// byte for byte while its base differs. Either way the ref must fail rather than
+// return the wrong body. Refs written before this carry the record's own CRC,
+// which catches only the first case, or no CRC at all, and both still read.
 const (
 	requestsDir   = "requests"
 	requestSuffix = ".delta"
@@ -296,8 +301,7 @@ func (c *requestChain) put(body []byte) (event.BlobRef, error) {
 	}
 	tail := body[keep : len(body)-end]
 
-	crc, err := c.write(rec.n, baseN, keep, end, tail)
-	if err != nil {
+	if err := c.write(rec.n, baseN, keep, end, tail); err != nil {
 		c.recover()
 		return "", err
 	}
@@ -307,33 +311,31 @@ func (c *requestChain) put(body []byte) (event.BlobRef, error) {
 		c.recent = append(c.recent[:0], c.recent[1:]...)
 	}
 	c.recent = append(c.recent, rec)
-	return requestRef(c.name, rec.n, crc), nil
+	return bodyRef(c.name, rec.n, crc32.Checksum(body, requestCRC)), nil
 }
 
-// write appends a record and returns its CRC. A snapshot goes straight to the
-// file rather than through buf, which would then keep a second copy of the body
-// for no gain.
-func (c *requestChain) write(n, base uint64, keep, end int, tail []byte) (uint32, error) {
-	var crc uint32
-	c.buf, crc = appendRequestHeader(c.buf[:0], n, base, keep, end, tail)
+// write appends a record. A snapshot goes straight to the file rather than
+// through buf, which would then keep a second copy of the body for no gain.
+func (c *requestChain) write(n, base uint64, keep, end int, tail []byte) error {
+	c.buf, _ = appendRequestHeader(c.buf[:0], n, base, keep, end, tail)
 	size := len(c.buf) + len(tail) + 1
 	if len(tail) < maxBufferedTail {
 		c.buf = append(append(c.buf, tail...), '\n')
 		tail = nil
 	}
 	if _, err := c.f.Write(c.buf); err != nil {
-		return 0, err
+		return err
 	}
 	if tail != nil {
 		if _, err := c.f.Write(tail); err != nil {
-			return 0, err
+			return err
 		}
 		if _, err := c.f.Write([]byte{'\n'}); err != nil {
-			return 0, err
+			return err
 		}
 	}
 	c.size += int64(size)
-	return crc, nil
+	return nil
 }
 
 // pick finds the recent record that shares the most with body, or nil if none
@@ -474,8 +476,9 @@ func NewRequestReader(sessionDir string) *RequestReader {
 }
 
 // Get returns the body ref names. It returns ErrCorrupt if the record, or one it
-// is built on, is damaged or missing, or if the record there now isn't the one
-// the ref was issued for. A ref from before refs had a CRC can't be checked.
+// is built on, is damaged or missing, or if the body it rebuilds isn't the one
+// the ref was issued for. A ref with a record's CRC is checked against that
+// record only, and one from before refs had a CRC can't be checked.
 func (r *RequestReader) Get(ref event.BlobRef) ([]byte, error) {
 	id, err := parseRequestRef(ref)
 	if err != nil {
@@ -489,12 +492,15 @@ func (r *RequestReader) Get(ref event.BlobRef) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: no record %s", ErrCorrupt, ref)
 	}
-	if id.checked && rec.crc != id.crc {
+	if id.sum == sumRecord && rec.crc != id.crc {
 		return nil, fmt.Errorf("%w: %s: record is now a different one", ErrCorrupt, ref)
 	}
 	body, err := appendRequestRange(make([]byte, 0, rec.size()), records, rec, 0, rec.size())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, ref, err)
+	}
+	if id.sum == sumBody && crc32.Checksum(body, requestCRC) != id.crc {
+		return nil, fmt.Errorf("%w: %s: body is now a different one", ErrCorrupt, ref)
 	}
 	return body, nil
 }
@@ -562,16 +568,36 @@ func appendRequestRange(dst []byte, records map[uint64]requestRecord, r requestR
 	return dst, nil
 }
 
+// bodyRef is a ref to record n that carries the CRC of its whole body:
+// requests/main.delta#12:body=1a2b3c4d. A ref with a record's CRC has only hex
+// digits there, so the two can't be confused.
+func bodyRef(name string, n uint64, crc uint32) event.BlobRef {
+	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d:%s%08x", requestsDir, name, requestSuffix, n, bodySumMarker, crc))
+}
+
+// requestRef is a ref with the CRC of the record itself, as refs were written
+// before they covered the body. Only tests write one now.
 func requestRef(name string, n uint64, crc uint32) event.BlobRef {
 	return event.BlobRef(fmt.Sprintf("%s/%s%s#%d:%08x", requestsDir, name, requestSuffix, n, crc))
 }
 
-// requestID is a parsed ref. checked is false for a ref with no CRC.
+const bodySumMarker = "body="
+
+// refSum is what a ref's CRC covers.
+type refSum int
+
+const (
+	sumNone   refSum = iota // a ref from before refs had a CRC
+	sumRecord               // the named record's header and tail
+	sumBody                 // the whole rebuilt body
+)
+
+// requestID is a parsed ref.
 type requestID struct {
-	name    string
-	n       uint64
-	crc     uint32
-	checked bool
+	name string
+	n    uint64
+	crc  uint32
+	sum  refSum
 }
 
 // parseRequestRef refuses a ref that could name a file outside the requests
@@ -592,11 +618,18 @@ func parseRequestRef(ref event.BlobRef) (requestID, error) {
 		return requestID{}, bad
 	}
 	if checked {
+		id.sum = sumRecord
+		if s, ok := strings.CutPrefix(sum, bodySumMarker); ok {
+			if len(s) != 8 {
+				return requestID{}, bad
+			}
+			sum, id.sum = s, sumBody
+		}
 		crc, err := strconv.ParseUint(sum, 16, 32)
 		if err != nil {
 			return requestID{}, bad
 		}
-		id.crc, id.checked = uint32(crc), true
+		id.crc = uint32(crc)
 	}
 	return id, nil
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -710,10 +711,125 @@ func TestRefsWithABadCRCAreRefused(t *testing.T) {
 	ref := put(t, s, "main", []byte("x"))
 	s.Close()
 	r := NewRequestReader(dir)
-	for _, bad := range []event.BlobRef{ref + "0", "requests/main.delta#1:", "requests/main.delta#1:zz", "requests/main.delta#1:1:2"} {
+	bads := []event.BlobRef{ref + "0", "requests/main.delta#1:", "requests/main.delta#1:zz", "requests/main.delta#1:1:2",
+		"requests/main.delta#1:body=", "requests/main.delta#1:body=1234567", "requests/main.delta#1:body=123456789",
+		"requests/main.delta#1:body=zzzzzzzz", "requests/main.delta#1:body=+1234567", "requests/main.delta#1:Body=12345678",
+		"requests/main.delta#1:body12345678", "requests/main.delta#1:body=1234567:"}
+	for _, bad := range bads {
 		if _, err := r.Get(bad); err == nil {
 			t.Errorf("Get(%q) succeeded", bad)
 		}
+	}
+}
+
+// A ref carries the CRC of the whole body.
+func TestRefCarriesTheBodyCRC(t *testing.T) {
+	s, _ := requestsFor(t)
+	body := []byte(`{"turn":1}`)
+	ref := put(t, s, "main", body)
+	want := fmt.Sprintf("requests/main.delta#1:body=%08x", crc32.Checksum(body, requestCRC))
+	if string(ref) != want {
+		t.Fatalf("ref %s, want %s", ref, want)
+	}
+}
+
+// A body ref whose CRC doesn't match what the record rebuilds to is refused,
+// even though the record itself is whole.
+func TestBodyRefWithTheWrongCRCFails(t *testing.T) {
+	s, dir := requestsFor(t)
+	put(t, s, "main", []byte("x"))
+	s.Close()
+	ref := bodyRef("main", 1, crc32.Checksum([]byte("y"), requestCRC))
+	if got, err := NewRequestReader(dir).Get(ref); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Get(%s) = %q, %v", ref, got, err)
+	}
+}
+
+// Recordings made while refs carried the record's own CRC still read, and
+// still fail once the number is reissued.
+func TestRefWithARecordCRCStillReads(t *testing.T) {
+	s, dir := requestsFor(t)
+	bodies := [][]byte{[]byte(`{"turn":1}`), []byte(`{"turn":1} {"turn":2}`)}
+	for _, b := range bodies {
+		put(t, s, "main", b)
+	}
+	s.Close()
+	r := NewRequestReader(dir)
+	for i, rec := range headers(t, dir, "main") {
+		wantBody(t, r, requestRef("main", rec.n, rec.crc), bodies[i])
+		if _, err := r.Get(requestRef("main", rec.n, rec.crc^1)); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("record %d: a ref with another record's CRC read: %v", rec.n, err)
+		}
+	}
+}
+
+// A record's CRC can start with a hex letter, even "b", and is still read as
+// a record's CRC.
+func TestRecordCRCStartingWithALetterIsARecordCRC(t *testing.T) {
+	for _, sum := range []string{"bff285bb", "b0d00000", "deadbeef"} {
+		id, err := parseRequestRef(event.BlobRef("requests/main.delta#1:" + sum))
+		if err != nil || id.sum != sumRecord {
+			t.Errorf("%s: %+v, %v; want a record's CRC", sum, id, err)
+		}
+	}
+}
+
+// If the last two records of a chain are lost and reissued, the new top record
+// can match the old one byte for byte while the base under it differs. A ref
+// with the record's CRC then reads the wrong body. One with the body's CRC
+// fails.
+func TestReissuedBaseUnderAMatchingTopRecordFails(t *testing.T) {
+	s, dir := requestsFor(t)
+	one := []byte(`{"system":"you are a helpful agent","messages":["turn one"`)
+	two := append(slices.Clone(one), `,"turn two"`...)
+	three := append(slices.Clone(two), `,"turn three"]}`...)
+	put(t, s, "main", one)
+	put(t, s, "main", two)
+	ref := put(t, s, "main", three)
+	s.Close()
+
+	path := filepath.Join(dir, requestsDir, "main"+requestSuffix)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []requestRecord
+	var ends []int
+	for pos := 0; pos < len(data); {
+		rec, n := parseRequest(data[pos:])
+		if n == 0 {
+			t.Fatalf("no record at %d", pos)
+		}
+		pos += n
+		recs, ends = append(recs, rec), append(ends, pos)
+	}
+	if len(recs) != 3 || recs[1].base != 1 || recs[2].base != 2 || recs[2].keep != len(two) {
+		t.Fatalf("records %+v: want a chain of three, each on the one before", recs)
+	}
+	oldTop := slices.Clone(data[ends[1]:ends[2]])
+	legacy := requestRef("main", 3, recs[2].crc)
+
+	// Records 2 and 3 never reached the disk. Record 2 is reissued with a tail
+	// of the same length, and record 3 is reissued exactly as it was.
+	lost := slices.Clone(recs[1].tail)
+	lost[len(lost)-3] ^= 'o' ^ 'O'
+	reissued := data[:ends[0]:ends[0]]
+	reissued, _ = appendRequestHeader(reissued, 2, 1, recs[1].keep, recs[1].end, lost)
+	reissued = append(append(reissued, lost...), '\n')
+	reissued = append(reissued, oldTop...)
+	if err := os.WriteFile(path, reissued, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := headers(t, dir, "main"); len(got) != 3 || got[2].crc != recs[2].crc {
+		t.Fatalf("reissued records %+v: want three, the top one as before", got)
+	}
+
+	r := NewRequestReader(dir)
+	if got, err := r.Get(legacy); err != nil || bytes.Equal(got, three) {
+		t.Fatalf("a record-CRC ref: Get = %q, %v; want the wrong body, unnoticed", got, err)
+	}
+	if got, err := r.Get(ref); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Get(%s) = %q, %v; want ErrCorrupt", ref, got, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package sessionlog
 
 import (
 	"bytes"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -133,7 +134,8 @@ func BenchmarkRebuildDeepChain(b *testing.B) {
 			dir := b.TempDir()
 			refs := writeDeepChain(b, dir, depth, body, 0)
 			r := NewRequestReader(dir)
-			last := refs[len(refs)-1]
+			// Each read checks the body against the ref, as a ref written now asks.
+			last := bodyRef("main", uint64(len(refs)), crc32.Checksum(body, requestCRC))
 			_, stack := rebuildStack(b, r, last)
 			for b.Loop() {
 				if _, err := r.Get(last); err != nil {

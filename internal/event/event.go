@@ -27,7 +27,7 @@ type (
 )
 
 // BlobRef names stored content: by digest, e.g. "sha256:ab12…", or by its place
-// in a session, e.g. "requests/main.delta#12:1a2b3c4d". Refs are opaque to
+// in a session, e.g. "requests/main.delta#12:body=1a2b3c4d". Refs are opaque to
 // everything but the store that issued them.
 type BlobRef string
 
