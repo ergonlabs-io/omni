@@ -115,6 +115,8 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		}
 		decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 		if err != nil {
+			// Stopped while asking, say: the pane mustn't go on showing it waiting.
+			report(firstparty.StepFailed)
 			return tools.Result{}, err
 		}
 		if decision.Decision != event.AllowOnce {
