@@ -57,6 +57,7 @@ type plan struct {
 	unmade    []string // must not come to exist: they lead to a read-only path
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
+	walkFull  bool     // the look for them got through every folder
 	gitKids   []string // the git directories of their worktrees and submodules
 	hooks     []string // the directories core.hooksPath names
 	home      string
@@ -240,8 +241,11 @@ func (p *plan) lockFolder(folder string) {
 // isGitLocked and isHookDir.
 func (p *plan) lockRepos() {
 	var configs []string
+	p.walkFull = true
 	for _, folder := range p.repoRoots {
-		for _, git := range findGitDirs(folder, repoScanDirs) {
+		found, full := walkGitDirs(folder, repoScanDirs)
+		p.walkFull = p.walkFull && full
+		for _, git := range found {
 			p.gitDirs = append(p.gitDirs, git)
 			p.anchors = append(p.anchors, parents(folder, git)...)
 			// A rename can't see into what it moves, so without these an edited copy

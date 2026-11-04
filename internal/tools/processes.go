@@ -208,6 +208,10 @@ func (t *Processes) adopt(tk *task, p *process, out *capture, stdin io.WriteClos
 		if p.stopped.Load() {
 			tk.log.cutOff()
 		}
+		if notice := p.noticed(); notice != "" {
+			// After the output, where whoever reads the task finds it.
+			_, _ = io.WriteString(tk.log, "\n[omni] "+notice+"\n")
+		}
 		tk.log.close()
 		if tk.stdin != nil {
 			tk.stdin.Close()

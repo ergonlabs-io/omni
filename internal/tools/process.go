@@ -47,6 +47,7 @@ type process struct {
 	wrapped bool
 	stream  *os.File
 	cleanup func()
+	notice  func() string
 	drained chan struct{}
 	done    chan struct{} // closed when the group is gone and output is read
 	stopped atomic.Bool
@@ -91,6 +92,7 @@ func startProcess(s spawn) (*process, error) {
 		wrapped: s.Wrapped,
 		stream:  stream,
 		cleanup: s.Cleanup,
+		notice:  s.Notice,
 		drained: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -121,6 +123,15 @@ func startPiped(cmd *exec.Cmd, stderr io.Writer) (*os.File, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// noticed is what the sandbox said once the command ended. Ask only once done
+// has closed, since the cleanup that decides it runs before then.
+func (p *process) noticed() string {
+	if p.notice == nil {
+		return ""
+	}
+	return p.notice()
 }
 
 func (p *process) pump(out io.Writer) {

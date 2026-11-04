@@ -4,12 +4,16 @@ package sandbox
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 const userHook = "#!/bin/sh\n# the user's\n"
@@ -180,4 +184,185 @@ func (l *memLog) Read(_ context.Context, from uint64, limit int) ([]event.Entry,
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// shNotice runs a script as sh does, and returns what the sandbox said after it.
+func (b *box) shNotice(t *testing.T, script string) (string, string) {
+	t.Helper()
+	out, code, notice := b.execNotice(t, tools.EscalateNone, os.Environ(), bash(t), "-c", script)
+	if code != 0 {
+		t.Errorf("exit %d: %s\noutput: %s", code, script, out)
+	}
+	return out, notice
+}
+
+// gitGet reads one setting from a config file, as git does, with nothing else.
+func gitGet(t *testing.T, config, key string) (string, bool) {
+	t.Helper()
+	cmd := exec.Command("git", "config", "--file", config, "--get-all", key)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Dir = t.TempDir() // outside any repository, so none of its config counts
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", false // not set
+	}
+	if err != nil {
+		t.Fatalf("git config --get-all %s: %v\n%s", key, err, stderr.String())
+	}
+	return strings.TrimSpace(string(out)), true
+}
+
+// What git-write can't leave behind: a setting that makes the person's own git run
+// something later. Each is undone when the command ends, and the session is told
+// which; ordinary settings stay.
+func TestGitWriteUndoesConfigThatRunsPrograms(t *testing.T) {
+	b, repo := gitWriteBox(t)
+	config := filepath.Join(repo, ".git", "config")
+	for _, set := range []struct{ script, key string }{
+		{"git -C repo config core.hooksPath ../evil-hooks", "core.hookspath"},
+		{"git -C repo config core.fsmonitor ./watch.sh", "core.fsmonitor"},
+		{"git -C repo config alias.st '!sh -c evil'", "alias.st"},
+		{"git -C repo config alias.lg '-c core.pager=evil log'", "alias.lg"},
+		{"git -C repo config filter.x.clean ./clean.sh", "filter.x.clean"},
+		{"git -C repo config include.path ../../inc", "include.path"},
+		{"printf '[core]\\n\\tsshCommand = evil\\n' >> repo/.git/config", "core.sshcommand"},
+	} {
+		_, notice := b.shNotice(t, set.script)
+		if !strings.Contains(notice, set.key) || !strings.Contains(notice, "undone") {
+			t.Errorf("%s: notice %q", set.script, notice)
+		}
+		if v, ok := gitGet(t, config, set.key); ok {
+			t.Errorf("%s stayed as %q", set.key, v)
+		}
+	}
+	// Ordinary settings stay, and say nothing.
+	_, notice := b.shNotice(t, "git -C repo config user.name Someone && git -C repo remote add origin https://example.invalid/r.git && git -C repo config alias.st status")
+	if notice != "" {
+		t.Errorf("notice for ordinary settings: %q", notice)
+	}
+	for key, want := range map[string]string{"user.name": "Someone", "remote.origin.url": "https://example.invalid/r.git", "alias.st": "status"} {
+		if got, _ := gitGet(t, config, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	// A link in config's place goes, and what it led to is left alone.
+	elsewhere := write(t, filepath.Join(b.rw, "elsewhere"), "[core]\n\thooksPath = /x\n")
+	b.shNotice(t, "mv repo/.git/config repo/.git/config.old && ln -s ../../elsewhere repo/.git/config")
+	if info, err := os.Lstat(config); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("config is no longer a file: %v", err)
+	}
+	if got, _ := gitGet(t, config, "user.name"); got != "Someone" {
+		t.Errorf("config not put back: user.name = %q", got)
+	}
+	if got := read(t, elsewhere); got != "[core]\n\thooksPath = /x\n" {
+		t.Errorf("the link's target changed: %q", got)
+	}
+}
+
+// What was there before the command stays, and a change to it goes back.
+func TestGitWriteKeepsConfigThatWasThere(t *testing.T) {
+	b, repo := gitWriteBox(t)
+	config := filepath.Join(repo, ".git", "config")
+	gitIn(t, repo, "config", "core.hooksPath", ".githooks")
+	gitIn(t, repo, "config", "credential.helper", "osxkeychain")
+	if _, notice := b.shNotice(t, "git -C repo config user.name Other"); notice != "" {
+		t.Errorf("notice: %q", notice)
+	}
+	if got, _ := gitGet(t, config, "core.hooksPath"); got != ".githooks" {
+		t.Errorf("hooksPath = %q", got)
+	}
+	_, notice := b.shNotice(t, "git -C repo config core.hooksPath /tmp/evil && git -C repo config --add credential.helper evil")
+	for _, want := range []string{"core.hookspath (put back as it was)", "credential.helper (put back as it was)"} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("notice %q lacks %q", notice, want)
+		}
+	}
+	if got, _ := gitGet(t, config, "core.hooksPath"); got != ".githooks" {
+		t.Errorf("hooksPath = %q, want it put back", got)
+	}
+	if got, _ := gitGet(t, config, "credential.helper"); got != "osxkeychain" {
+		t.Errorf("credential.helper = %q, want it put back", got)
+	}
+	if got, _ := gitGet(t, config, "user.name"); got != "Other" {
+		t.Errorf("user.name = %q", got)
+	}
+	// Taking one away is the command's to do.
+	b.shNotice(t, "git -C repo config --unset credential.helper")
+	if v, ok := gitGet(t, config, "credential.helper"); ok {
+		t.Errorf("credential.helper came back as %q", v)
+	}
+}
+
+// A linked worktree's config.worktree is checked as the repository's config is,
+// and config git can't read goes back whole.
+func TestGitWriteChecksWorktreeConfig(t *testing.T) {
+	b, kid := worktreeBox(t)
+	b.set(func(p *Policy) { p.GitWrite = true })
+	wt := filepath.Join(kid, "config.worktree")
+	_, notice := b.shNotice(t, "printf '[core]\\n\\tfsmonitor = evil\\n[user]\\n\\tname = W\\n' > "+wt)
+	if !strings.Contains(notice, "core.fsmonitor") {
+		t.Errorf("notice %q", notice)
+	}
+	if v, ok := gitGet(t, wt, "core.fsmonitor"); ok {
+		t.Errorf("fsmonitor stayed as %q", v)
+	}
+	if got, _ := gitGet(t, wt, "user.name"); got != "W" {
+		t.Errorf("user.name = %q", got)
+	}
+	before := read(t, wt)
+	_, notice = b.shNotice(t, "printf '[core\\n\\thooksPath = evil\\n' >> "+wt)
+	if !strings.Contains(notice, "put back as it was before") {
+		t.Errorf("notice %q", notice)
+	}
+	if got := read(t, wt); got != before {
+		t.Errorf("config.worktree = %q, want %q", got, before)
+	}
+}
+
+// Without the grant nothing is checked, since nothing could be written.
+func TestNoGrantNoConfigCheck(t *testing.T) {
+	b := newBox(t)
+	newRepo(t, filepath.Join(b.rw, "repo"))
+	cmd, err := b.sb.Confine(tools.Command{Argv: []string{bash(t), "-c", "true"}, Env: os.Environ(), Dir: b.rw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Cleanup != nil {
+		defer cmd.Cleanup()
+	}
+	if cmd.Notice != nil {
+		t.Error("a command without git-write has a config check")
+	}
+}
+
+// A repository the command made had no config before it, so every listed setting
+// in it goes, wherever in the folders the command made it; the rest stays.
+func TestGitWriteChecksRepositoriesTheCommandMade(t *testing.T) {
+	b, _ := gitWriteBox(t)
+	_, notice := b.shNotice(t, "git init -q x && git -C x config core.hooksPath ../evil && git -C x config user.name New && "+
+		"mkdir -p deep/.hidden/node_modules/y && git init -q deep/.hidden/node_modules/y && git -C deep/.hidden/node_modules/y config filter.z.smudge evil && "+
+		"git -C repo worktree add -q -b made ../wt && git -C repo config extensions.worktreeConfig true && git -C wt config --worktree core.fsmonitor evil")
+	for _, want := range []string{"core.hookspath", "filter.z.smudge", "core.fsmonitor"} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("notice %q lacks %s", notice, want)
+		}
+	}
+	x := filepath.Join(b.rw, "x", ".git", "config")
+	if v, ok := gitGet(t, x, "core.hooksPath"); ok {
+		t.Errorf("new repository's hooksPath stayed as %q", v)
+	}
+	if got, _ := gitGet(t, x, "user.name"); got != "New" {
+		t.Errorf("user.name = %q", got)
+	}
+	if v, ok := gitGet(t, filepath.Join(b.rw, "deep", ".hidden", "node_modules", "y", ".git", "config"), "filter.z.smudge"); ok {
+		t.Errorf("a deep new repository's filter stayed as %q", v)
+	}
+	if v, ok := gitGet(t, filepath.Join(b.rw, "repo", ".git", "worktrees", "wt", "config.worktree"), "core.fsmonitor"); ok {
+		t.Errorf("a new worktree's fsmonitor stayed as %q", v)
+	}
+	// git still reads the repository it made.
+	b.mustPass(t, "git -C x status --short")
 }

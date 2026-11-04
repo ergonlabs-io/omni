@@ -304,13 +304,25 @@ func (b *box) grant(path string, access event.FolderAccess) {
 // exec runs argv in the sandbox from the read-write folder.
 func (b *box) exec(t *testing.T, esc tools.Escalation, env []string, argv ...string) (string, int) {
 	t.Helper()
+	out, code, _ := b.execNotice(t, esc, env, argv...)
+	return out, code
+}
+
+// execNotice is exec, and what the sandbox had to say once the command ended.
+func (b *box) execNotice(t *testing.T, esc tools.Escalation, env []string, argv ...string) (_ string, _ int, notice string) {
+	t.Helper()
 	cmd, err := b.sb.Confine(tools.Command{Argv: argv, Env: env, Dir: b.rw, Escalation: esc})
 	if err != nil {
 		t.Fatalf("Confine: %v", err)
 	}
-	if cmd.Cleanup != nil {
-		defer cmd.Cleanup()
-	}
+	defer func() {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		if cmd.Notice != nil {
+			notice = cmd.Notice()
+		}
+	}()
 	c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
 	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
 	var out bytes.Buffer
@@ -326,7 +338,7 @@ func (b *box) exec(t *testing.T, esc tools.Escalation, env []string, argv ...str
 	} else if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	return out.String(), code
+	return out.String(), code, ""
 }
 
 // sh runs a script with bash, as the bash tool would.

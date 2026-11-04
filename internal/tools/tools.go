@@ -132,6 +132,10 @@ type Command struct {
 	ExtraFiles []*os.File
 	// Cleanup, if set, runs once when the process has ended or failed to start.
 	Cleanup func()
+	// Notice, if set, says what the sandbox did once the command ended, such as
+	// undoing a setting it left, for the session to be told. It is asked after
+	// Cleanup has run, and returns "" for nothing.
+	Notice func() string
 	// Wrapped says Argv[0] stays around as the sandbox's own process, and that the
 	// command goes down with it. It has no use for a signal meant for the command.
 	Wrapped bool

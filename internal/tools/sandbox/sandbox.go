@@ -44,10 +44,18 @@
 // A git_write_grant opens config and config.worktree in the repositories found,
 // and in their worktrees and submodules, for git config, git remote add and git
 // init over a repository. Hooks, commondir, gitdir, .git itself and the hook
-// managers' files stay locked. What it can't close: config names programs git runs
-// outside the sandbox (core.hooksPath, core.fsmonitor, an alias, a filter) and
-// files it reads (include.path), and the next plan locks a hooks directory only
-// once config names it. So the grant is a person's to give.
+// managers' files stay locked. Config can also name programs git runs outside the
+// sandbox (core.hooksPath, core.fsmonitor, an alias, a filter) and files it reads
+// (include.path). So when a command under the grant ends, each of those files is
+// read again, and a setting on package gitconfig's list that the command added or
+// changed is undone, and the session told; one that was there before stays. A file
+// that can't be read as git reads it goes back whole. The folders are looked
+// through again afterwards for repositories the command made, whose listed
+// settings all go, since there was nothing before. edit refuses the same settings.
+// What that leaves: until a command ends, what it set is there for any git run
+// outside the sandbox, and a daemon that dies first undoes nothing. A repository
+// made during a command still has its hooks open to it, as above. So the grant is
+// still a person's to give.
 //
 // That leaves gaps, on both platforms. A repository is missed if the walk runs
 // out first, after repoScanDirs directories in a folder. One made during a command
@@ -108,6 +116,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -339,6 +348,12 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		p.read = appendBoth(p.read, bin)
 	}
 	p.lockRepos()
+	// Config a git_write_grant opens can name what git runs later, as the person:
+	// what the command adds of that is undone when it ends. See package gitconfig.
+	var configs *configWatch
+	if p.gitWrite && !s.External() {
+		configs = p.watchConfigs()
+	}
 	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
 	if err != nil {
 		return tools.Command{}, err
@@ -353,7 +368,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		}
 		return tools.Command{}, err
 	}
-	return tools.Command{
+	out := tools.Command{
 		Argv:       argv,
 		Env:        env,
 		Dir:        cmd.Dir,
@@ -361,7 +376,18 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		ExtraFiles: files,
 		Cleanup:    p.cleanup,
 		Wrapped:    s.backend.wrapper(),
-	}, nil
+	}
+	if configs != nil {
+		var notes []string
+		out.Cleanup = func() {
+			notes = configs.undo()
+			if p.cleanup != nil {
+				p.cleanup()
+			}
+		}
+		out.Notice = func() string { return strings.Join(notes, "; ") }
+	}
+	return out, nil
 }
 
 // argSlack is what fits keeps back of a system's limit, for what a system counts on

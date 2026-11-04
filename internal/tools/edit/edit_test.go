@@ -1374,3 +1374,38 @@ func TestAnEditsDiffHoldsNoSecret(t *testing.T) {
 	}
 	t.Fatal("no diff")
 }
+
+// edit can't give git config a setting that makes git run something, as a command
+// under git-write can't keep one; an ordinary setting, and one already there, go
+// through. The sandbox here allows the write, as a git_write_grant does.
+func TestEditRefusesGitConfigThatRunsPrograms(t *testing.T) {
+	b := newBench(t)
+	const config = "[core]\n\tbare = false\n\thooksPath = .githooks\n"
+	b.file(".git/config", config)
+	for _, add := range []string{
+		"\tfsmonitor = ./watch.sh\n",
+		"[alias]\n\tst = !sh -c evil\n",
+		"[filter \"x\"]\n\tclean = ./clean.sh\n",
+		"[include]\n\tpath = ../inc\n",
+	} {
+		o := b.replace(".git/config", config, config+add)
+		if f := wantCode(t, o, CodeDenied); f != nil && !strings.Contains(f.Message, "makes git run") {
+			t.Errorf("%q: %s", add, f.Message)
+		}
+		b.wantContent(".git/config", config)
+	}
+	// Changing the one already there is a change too.
+	wantCode(t, b.replace(".git/config", "hooksPath = .githooks", "hooksPath = /tmp/h"), CodeDenied)
+	wantCode(t, b.patch("*** Begin Patch\n*** Add File: .git/worktrees/w/config.worktree\n+[core]\n+\tsshCommand = evil\n*** End Patch"), CodeDenied)
+	b.absent(".git/worktrees/w/config.worktree")
+	// Text git can't read is refused, since it can't be checked.
+	wantCode(t, b.replace(".git/config", "bare = false", "bare = \"false"), CodeDenied)
+
+	wantApplied(t, b.replace(".git/config", "bare = false", "bare = false\n[user]\n\tname = Someone\n[remote \"origin\"]\n\turl = https://example.invalid/r.git"))
+	if got := b.content(".git/config"); !strings.Contains(got, "hooksPath = .githooks") || !strings.Contains(got, "name = Someone") {
+		t.Errorf("config:\n%s", got)
+	}
+	// Elsewhere, the same text is just text.
+	b.file("notes/config", config)
+	wantApplied(t, b.replace("notes/config", config, config+"\tfsmonitor = ./watch.sh\n"))
+}

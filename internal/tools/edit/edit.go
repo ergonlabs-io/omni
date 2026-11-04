@@ -13,11 +13,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
 )
 
 const toolName = "edit"
@@ -341,6 +343,9 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 			if f := writesPlaceholder(c); f != nil {
 				return nil, f
 			}
+			if f := writesGitProgram(c, nil); f != nil {
+				return nil, f
+			}
 			p.changes = append(p.changes, c)
 			continue
 		}
@@ -387,6 +392,13 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		}
 		if c.from == "" && c.newHash == tg.snap.hash {
 			return nil, fail(CodeNoChange, tg.rel, "this edit would leave the file as it is; nothing was written")
+		}
+		was := c.old.data
+		if c.from != "" {
+			was = nil // a move's destination is new
+		}
+		if f := writesGitProgram(c, was); f != nil {
+			return nil, f
 		}
 		p.changes = append(p.changes, c)
 	}
@@ -468,6 +480,43 @@ func writesPlaceholder(c *change) *Failure {
 	}
 	return fail(CodeRedactedText, c.rel, "this edit adds %s, which stands in for text kept from you; nothing was applied", tools.RedactedText).
 		hint("Leave what was hidden out of the edit and change only the text around it. If you do mean those characters, write them with bash.")
+}
+
+// gitConfigPath matches what git reads as a repository's config: config and
+// config.worktree anywhere in a .git directory, including its worktrees' and
+// submodules'. Either case, since macOS folds case.
+var gitConfigPath = regexp.MustCompile(`(?i)/\.git/(.*/)?config(\.worktree)?$`)
+
+// writesGitProgram refuses an edit that would give a git config file a setting that
+// makes git run a program or read a file, as package gitconfig lists them, or change
+// one it has. Under a git_write_grant the sandbox lets edit write config, and the
+// person's own git would obey such a setting later, outside any sandbox. One that was
+// there already can stay. A file that can't be read the way git reads it, before or
+// after, is refused too, since it can't be checked.
+func writesGitProgram(c *change, was []byte) *Failure {
+	if !gitConfigPath.MatchString(filepath.ToSlash(c.abs)) {
+		return nil
+	}
+	before, err := gitconfig.Parse(was)
+	if err != nil {
+		return fail(CodeDenied, c.rel, "this git config can't be checked for settings that make git run something, so edit won't change it; nothing was applied").
+			hint("Change config with git config, under a git-write grant.")
+	}
+	after, err := gitconfig.Parse(c.new)
+	if err != nil {
+		return fail(CodeDenied, c.rel, "this edit leaves git config that can't be checked for settings that make git run something (%v); nothing was applied", err).
+			hint("Change config with git config, under a git-write grant.")
+	}
+	changes := gitconfig.Changes(before, after)
+	if len(changes) == 0 {
+		return nil
+	}
+	names := make([]string, len(changes))
+	for i, ch := range changes {
+		names[i] = ch.Name
+	}
+	return fail(CodeDenied, c.rel, "this edit sets %s, which makes git run a program or read a file, and the person's own git would obey it later, outside the sandbox; nothing was applied", strings.Join(names, ", ")).
+		hint("Only the person can set this, outside omni. Ask them, or leave it out.")
 }
 
 // computeUpdate works out an update's new content from the snapshot.

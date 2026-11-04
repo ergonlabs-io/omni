@@ -588,10 +588,15 @@ func gitChildren(git string) []string {
 // parallel, because on macOS reading one directory at a time is what costs. A folder
 // that is a .git, as a child in a worktree has, is the repository's all the same.
 func findGitDirs(folder string, budget int) []string {
+	found, _ := walkGitDirs(folder, budget)
+	return found
+}
+
+// walkGitDirs is findGitDirs, and whether the walk got to the end before the budget did.
+func walkGitDirs(folder string, budget int) (found []string, complete bool) {
 	if strings.EqualFold(filepath.Base(folder), ".git") {
-		return []string{folder}
+		return []string{folder}, true
 	}
-	var found []string
 	level := []string{folder}
 	for len(level) > 0 && budget > 0 {
 		level = level[:min(len(level), budget)]
@@ -603,7 +608,7 @@ func findGitDirs(folder string, budget int) []string {
 			level = append(level, r.dirs...)
 		}
 	}
-	return found
+	return found, len(level) == 0
 }
 
 type dirRead struct{ gits, dirs []string }

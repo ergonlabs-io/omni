@@ -595,6 +595,9 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	if snap.changed {
 		res.Note = strings.TrimPrefix(res.Note+"; "+RedactedNote, "; ")
 	}
+	if notice := p.noticed(); notice != "" {
+		res.Note = strings.TrimPrefix(res.Note+"; "+notice, "; ")
+	}
 	failed := !end.Finished || end.Signal != "" || end.Code != 0
 	if (failed || gitLeftFiles(snap.text)) && env.Sandbox != nil {
 		if hint := env.Sandbox.Explain(snap.text); hint != "" {

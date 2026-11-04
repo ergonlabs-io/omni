@@ -376,3 +376,33 @@ func TestStartProcessClosesExtraFilesAndCleansUp(t *testing.T) {
 		t.Errorf("file left open: %v", err)
 	}
 }
+
+// noticeSandbox has something to say once each command has ended, as the real one
+// does after undoing a git setting.
+type noticeSandbox struct{ Unconfined }
+
+func (noticeSandbox) Confine(c Command) (Command, error) {
+	ended := false
+	c.Cleanup = func() { ended = true }
+	c.Notice = func() string {
+		if !ended {
+			return "asked before the cleanup"
+		}
+		return "core.hookspath was undone"
+	}
+	return c, nil
+}
+
+// What the sandbox did after a command reaches the model: in the note of a command
+// that finished, and at the end of a background task's output.
+func TestTheSandboxsNoticeReachesTheModel(t *testing.T) {
+	b := newBash(t)
+	env, _ := newEnv(t)
+	env.Sandbox = noticeSandbox{}
+	out, res := runBash(t, b, env, bashInput{Command: "echo hi"})
+	if res.IsError || !strings.Contains(out.Note, "core.hookspath was undone") {
+		t.Errorf("result %s", res.Output)
+	}
+	id := background(t, b, env, "echo hi", "")
+	outputOf(t, b, id, "[omni] core.hookspath was undone")
+}
