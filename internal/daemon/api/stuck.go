@@ -160,10 +160,45 @@ func (h *hub) probe(ctx context.Context, id event.SessionID) bool {
 	defer h.done(l)
 	r, ok := l.w.(*remote)
 	if !ok {
+		if err := h.end(ctx, l); err != nil {
+			// The socket stays, so the next sweep tries again.
+			h.logf("api: marking %s ended: %v", id, err)
+			return true
+		}
 		h.forget(id)
 		return true
 	}
 	return r.ping(ctx, h.probeTimeout) == nil
+}
+
+// end marks a wrapped session ended when its launch process has gone and left its
+// socket behind, which only one that was killed or crashed does: a launch process
+// takes the socket down before it lets go of the lease. The caller holds the lease,
+// which is the proof the process has gone. Opening the log to write this repairs a
+// tail the kill tore. Should this daemon be killed before the socket goes, the next
+// one finds the session ended already and writes nothing.
+func (h *hub) end(ctx context.Context, l *live) error {
+	if l.w.view().ended {
+		return nil
+	}
+	meta, err := h.store.Get(ctx, l.id)
+	if err != nil {
+		return err
+	}
+	if meta.Kind == nativeKind {
+		return nil
+	}
+	id, err := randomItemID()
+	if err != nil {
+		return err
+	}
+	item := event.Item{ID: id, Body: event.Notice{Level: "warning", Code: NoticeEnded, Text: "its launch process stopped without closing the session"}}
+	_, err = l.w.once(ctx, item, guardOpen)
+	var e *Error
+	if errors.As(err, &e) && e.Data.Code == CodeSessionBusy {
+		return nil // something ended it meanwhile
+	}
+	return err
 }
 
 // sweep looks at every writer socket once. A stuck writer takes a probe's timeout

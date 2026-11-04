@@ -596,6 +596,13 @@ func TestADeadWritersSocketIsClearedOnlyWithTheLease(t *testing.T) {
 		return errors.Is(err, os.ErrNotExist)
 	}
 	waitUntil(t, "stale sockets cleared", func() bool { return gone("nosuch") && gone("dead") })
+	entries, err := h.store.Peek(context.Background(), "dead", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Item.Body.(event.Notice).Code != NoticeEnded {
+		t.Fatalf("a crashed writer's session holds %+v", entries)
+	}
 
 	// One whose lease is held stays, however dead the socket looks: it can be a
 	// writer between binding and listening.
@@ -720,12 +727,17 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 			} else if err != nil && !errors.Is(err, sessionlog.ErrNoHolder) {
 				t.Fatalf("holder: %v", err)
 			}
+			// The sweep that finds it gone marks the session ended before it lets
+			// it be written again.
 			waitUntil(t, "session comes back", func() bool {
 				got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session
 				return got.StuckWriter == nil
 			})
+			if got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "held"}).Session; got.State != StateEnded || got.LastSeq != 2 {
+				t.Fatalf("session after the kill = %+v", got)
+			}
 			seq := grantedWhenFree(t, c, "held", "m3")
-			if seq != 2 {
+			if seq != 3 {
 				t.Fatalf("seq %d", seq)
 			}
 		})

@@ -22,6 +22,11 @@ const (
 	noticeCompact   = loop.NoticeCompactionRequested
 )
 
+// NoticeEnded says a wrapped session's launch process went without closing the
+// session: it was killed, or it crashed. The daemon writes it, once it holds the
+// lease that proves the process has gone, and nothing writes the session after.
+const NoticeEnded = "session_ended"
+
 // NoticeEntryTooBig is a notice going out in place of an entry too big for a frame.
 // It is only ever on the wire: the log keeps the entry.
 const NoticeEntryTooBig = "entry_too_big"
@@ -197,6 +202,8 @@ func (f *fold) apply(e event.Entry) {
 		case loop.NoticeWaiting:
 			f.waiting = true
 		case noticeCancelled:
+			f.ended = true
+		case NoticeEnded:
 			f.ended = true
 		case noticeResumed:
 			f.ended = false
