@@ -6,14 +6,15 @@ import "strings"
 // that a model can't take fails, and so does every one after it, so a name that isn't
 // here gets text: that covers a local model, and whatever a gateway calls one.
 var imageModels = map[string]struct{ takes, refuses []string }{
-	FamilyAnthropic: {takes: []string{"claude-"}, refuses: []string{"claude-1", "claude-2", "claude-instant"}},
-	FamilyOpenAI:    {takes: []string{"gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4"}, refuses: []string{"o1-mini", "o1-preview", "o3-mini"}},
+	FamilyAnthropic:       {takes: []string{"claude-"}, refuses: []string{"claude-1", "claude-2", "claude-instant"}},
+	FamilyAnthropicVertex: {takes: []string{"claude-"}, refuses: []string{"claude-1", "claude-2", "claude-instant"}},
+	FamilyOpenAI:          {takes: []string{"gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4"}, refuses: []string{"o1-mini", "o1-preview", "o3-mini"}},
 }
 
 // ModelTakesImages is TakesImages for a model whose family isn't to hand. No name
 // is in both lists.
 func ModelTakesImages(model string) bool {
-	return TakesImages(FamilyAnthropic, model) || TakesImages(FamilyOpenAI, model)
+	return TakesImages(FamilyAnthropic, model) || TakesImages(FamilyAnthropicVertex, model) || TakesImages(FamilyOpenAI, model)
 }
 
 // TakesImages reports whether a model is known to take images.

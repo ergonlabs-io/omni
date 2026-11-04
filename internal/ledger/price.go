@@ -171,13 +171,27 @@ func (p *Price) load() error {
 // datedSnapshot matches the date OpenAI adds to the model a response names.
 var datedSnapshot = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
 
+// vertexDate is the @date Vertex adds to a model's ID in place of the hyphen: Vertex's
+// claude-haiku-4-5@20251001 is the first party's claude-haiku-4-5-20251001. Claude on
+// Vertex is priced as the first party prices it.
+var vertexDate = regexp.MustCompile(`@(\d{8})$`)
+
 // lookup finds the price of a model on a date. Only exact names match, since
 // model names nest: gpt-5 is not gpt-5.5, and claude-opus-5 is not
 // claude-opus-5-5. A date before the model's first entry finds nothing.
 func (t *PriceTable) lookup(model string, at time.Time) *Price {
-	ps, ok := t.byModel[model]
-	if !ok {
-		ps = t.byModel[datedSnapshot.ReplaceAllString(model, "")]
+	names := []string{model}
+	if vertexDate.MatchString(model) {
+		names = []string{vertexDate.ReplaceAllString(model, "-$1"), vertexDate.ReplaceAllString(model, "")}
+	}
+	var ps []*Price
+	for _, name := range names {
+		if ps = t.byModel[name]; ps != nil {
+			break
+		}
+		if ps = t.byModel[datedSnapshot.ReplaceAllString(name, "")]; ps != nil {
+			break
+		}
 	}
 	for _, p := range ps {
 		if !at.Before(p.from) {

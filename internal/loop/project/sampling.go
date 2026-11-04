@@ -20,8 +20,12 @@ type SampleMessage struct {
 func Sample(family, model, system string, messages []SampleMessage, maxTokens int) (Request, error) {
 	var b bytes.Buffer
 	switch family {
-	case provider.FamilyAnthropic:
-		fmt.Fprintf(&b, `{"model":%s,"max_tokens":%d,"stream":true,`, str(model), maxTokens)
+	case provider.FamilyAnthropic, provider.FamilyAnthropicVertex:
+		if family == provider.FamilyAnthropicVertex {
+			fmt.Fprintf(&b, `{"anthropic_version":%s,"max_tokens":%d,"stream":true,`, str(provider.VertexAnthropicVersion), maxTokens)
+		} else {
+			fmt.Fprintf(&b, `{"model":%s,"max_tokens":%d,"stream":true,`, str(model), maxTokens)
+		}
 		if system != "" {
 			fmt.Fprintf(&b, `"system":%s,`, str(system))
 		}

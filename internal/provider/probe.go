@@ -108,6 +108,9 @@ func Probe(ctx context.Context, p Provider, model string) ProbeResult {
 
 // probeList fills in what GET /v1/models says, and reports true if that settles it.
 func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
+	if c.noList {
+		return false
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/models", nil)
 	if err != nil {
 		got.Outcome = ProbeNotFound
@@ -306,6 +309,11 @@ func probeBody(family, model string) ([]byte, error) {
 			"model": model, "max_tokens": probeAnthropicTokens, "stream": true,
 			"messages": []map[string]string{{"role": "user", "content": "Say ok."}},
 		})
+	case FamilyAnthropicVertex:
+		return json.Marshal(map[string]any{
+			"anthropic_version": VertexAnthropicVersion, "max_tokens": probeAnthropicTokens, "stream": true,
+			"messages": []map[string]string{{"role": "user", "content": "Say ok."}},
+		})
 	case FamilyOpenAI:
 		return json.Marshal(map[string]any{
 			"model": model, "input": "Say ok.", "max_output_tokens": probeOpenAITokens, "stream": true, "store": false,
@@ -317,6 +325,8 @@ func probeBody(family, model string) ([]byte, error) {
 func transportOf(p Provider) *client {
 	switch a := p.(type) {
 	case *Anthropic:
+		return a.c
+	case *AnthropicVertex:
 		return a.c
 	case *OpenAI:
 		return a.c
@@ -343,6 +353,10 @@ func List(ctx context.Context, p Provider) ListResult {
 	c := transportOf(p)
 	if c == nil {
 		return ListResult{Outcome: ProbeUnknown}
+	}
+	if c.noList {
+		// Nothing to ask, so no key is fetched for it either.
+		return ListResult{Outcome: ProbeOK}
 	}
 	keyed, err := c.withKey(ctx)
 	if err != nil {

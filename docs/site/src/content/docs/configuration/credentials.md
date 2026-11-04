@@ -95,6 +95,36 @@ key, and the call goes again with a new one, if the command prints a different o
 Requests only wait when there is no key at all, and a failure stands for 10 seconds
 rather than being run again for each request.
 
+### Claude on Vertex AI
+
+For a backend with `api_style = "anthropic-vertex"`, the helper prints a Google OAuth
+access token. omni holds no Google credential of its own: it never signs in, reads
+`~/.config/gcloud` or an application default credentials file, or asks the metadata
+server. Sign in with `gcloud` yourself, outside omni, and let the helper ask it for a
+token:
+
+```toml
+[backends.gcp]
+api_style      = "anthropic-vertex"
+vertex_project = "my-project-123"
+api_key_helper = ["/opt/homebrew/bin/gcloud", "auth", "print-access-token"]
+```
+
+Use `command -v gcloud` for the absolute path, since the daemon's `PATH` isn't your
+shell's. To call Vertex as a service account without a key file, impersonate it: your
+own account needs the Service Account Token Creator role on that account, and the
+account needs a role that can call the model, such as Vertex AI User.
+
+```toml
+api_key_helper = ["/opt/homebrew/bin/gcloud", "auth", "print-access-token",
+                  "--impersonate-service-account=omni@my-project-123.iam.gserviceaccount.com"]
+```
+
+A token lasts about an hour, and omni asks for a new one every 5 minutes of use. `gcloud`
+takes a few seconds to start, which the helper's 30 seconds allow for. If the helper
+fails with `exit status 1`, run the same command in a terminal: it is usually a sign-in
+that has expired (`gcloud auth login`).
+
 ## The credentials file
 
 Create it yourself — `omni init` does not, because an empty secrets file

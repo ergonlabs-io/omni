@@ -58,6 +58,9 @@ type Options struct {
 	TLS clientcert.Files
 	// IdleTimeout replaces DefaultIdleTimeout.
 	IdleTimeout time.Duration
+	// VertexProject and VertexLocation are where Claude on Vertex is called. Only
+	// NewAnthropicVertex reads them.
+	VertexProject, VertexLocation string
 }
 
 // KeySource gives keys that change. internal/keyhelper is the real one.
@@ -96,6 +99,12 @@ type client struct {
 	// keys and setKey are for a key each request asks for. See withKey.
 	keys   KeySource
 	setKey func(h http.Header, key string)
+	// prepare replaces url and checkBody for an API whose address depends on the request.
+	// It checks the request, and returns where to send it. It runs before a key is asked
+	// for, so a request it refuses costs no helper run.
+	prepare func(c *client, req Request) (string, error)
+	// noList says the API has no list of models to ask for.
+	noList bool
 }
 
 // newClient validates o and builds the transport. defaultBase is used when o
@@ -248,7 +257,13 @@ func tlsHTTPClient(f clientcert.Files) (*http.Client, error) {
 // makes one attempt. net/http itself resends only what it knows the server
 // never processed.
 func (c *client) stream(parent context.Context, req Request) (Stream, error) {
-	if err := c.checkBody(req); err != nil {
+	target := c.url
+	if c.prepare != nil {
+		var err error
+		if target, err = c.prepare(c, req); err != nil {
+			return nil, err
+		}
+	} else if err := c.checkBody(req); err != nil {
 		return nil, err
 	}
 	// Before the idle timer: a helper's time isn't the model's.
@@ -264,7 +279,7 @@ func (c *client) stream(parent context.Context, req Request) (Stream, error) {
 		cancel()
 	})
 
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(req.Body))
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(req.Body))
 	if err != nil {
 		s.shutdown()
 		return nil, &Error{Family: c.family, Kind: KindInvalidRequest, Message: c.redact(err.Error()), Err: err}
@@ -579,14 +594,18 @@ func (l *liveReader) Read(p []byte) (int, error) {
 // turn is the part of decoding a response that both families share.
 type turn struct {
 	family string
+	priced string // the provider whose usage and prices these are: Claude on Vertex is priced as Anthropic
 	counts *ledger.Counter
 	calls  []ToolCall
 	text   bool   // visible text arrived
 	bad    *Error // a call that must not run, reported at the end of the stream
 }
 
-func newTurn(family string) turn {
-	return turn{family: family, counts: ledger.NewCounter(family)}
+func newTurn(family string) turn { return newTurnCounting(family, family) }
+
+// newTurnCounting is newTurn for a family whose usage is read, and priced, as another's.
+func newTurnCounting(family, counted string) turn {
+	return turn{family: family, priced: counted, counts: ledger.NewCounter(counted)}
 }
 
 func (t *turn) count(f frame) { t.counts.Frame(f.data) }
@@ -656,5 +675,5 @@ func (t *turn) usage() *Usage {
 // report is the response's usage so far.
 func (t *turn) report() Usage {
 	r := t.counts.Response()
-	return Usage{ModelUsage: r.ModelUsage(t.family), ContextTokens: r.Context}
+	return Usage{ModelUsage: r.ModelUsage(t.priced), ContextTokens: r.Context}
 }

@@ -100,8 +100,9 @@ func (s *Session) freeze(ctx context.Context, system string, params []byte, reas
 // take would be frozen into the session and refused on every request, so this is said
 // before there's a prefix, while mending config is enough to mend the session.
 var reasoningEfforts = map[string][]string{
-	provider.FamilyAnthropic: {"low", "medium", "high", "xhigh", "max"},
-	provider.FamilyOpenAI:    {"none", "minimal", "low", "medium", "high", "xhigh"},
+	provider.FamilyAnthropic:       {"low", "medium", "high", "xhigh", "max"},
+	provider.FamilyAnthropicVertex: {"low", "medium", "high", "xhigh", "max"},
+	provider.FamilyOpenAI:          {"none", "minimal", "low", "medium", "high", "xhigh"},
 }
 
 // effort is how both APIs spell a reasoning effort, under different names.
@@ -123,7 +124,7 @@ func (s *Session) params() ([]byte, error) {
 		return nil, fmt.Errorf("reasoning_effort %q isn't one the %s API takes (%s): change it under [models] in omni.conf",
 			want, s.family, strings.Join(reasoningEfforts[s.family], ", "))
 	}
-	if s.family == provider.FamilyAnthropic {
+	if provider.MessagesShaped(s.family) {
 		p.MaxTokens = s.lim.MaxTokens
 		if want != "" {
 			p.OutputConfig = &effort{want}

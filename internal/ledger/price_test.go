@@ -441,3 +441,23 @@ func TestUsageRowsPriceThemselves(t *testing.T) {
 		}
 	}
 }
+
+// Claude on Vertex names a dated model with an @ where the first party has a hyphen, and
+// is priced as the first party prices it: no regional premium, which the user ruled out.
+func TestVertexDatedModelsAreThePricesOfTheFirstParty(t *testing.T) {
+	table := ledger.DefaultPrices()
+	tokens := ledger.Tokens{Uncached: n(1_000_000), CacheRead: n(1_000_000), Output: n(1_000_000)}
+	cost := func(model string) *float64 {
+		return table.Cost(ledger.Row{Provider: "anthropic", Model: model, Time: after, Tokens: tokens}).Effective
+	}
+	// 1 + 0.1 + 5
+	for _, model := range []string{"claude-haiku-4-5-20251001", "claude-haiku-4-5", "claude-haiku-4-5@20251001"} {
+		wantUSD(t, model, cost(model), 6.1)
+	}
+	if cost("claude-opus-5-5") == nil {
+		t.Error("claude-opus-5-5 has no price")
+	}
+	if got := table.Cost(ledger.Row{Model: "claude-nothing@20251001", Time: after, Tokens: tokens}); got.Effective != nil {
+		t.Errorf("an unknown model was priced: %+v", got)
+	}
+}

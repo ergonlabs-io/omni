@@ -275,8 +275,9 @@ func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, err
 	}
 	if summarise {
 		turns = append(turns, f.user([]string{r.summarise}))
-		if _, ok := f.(anthropic); ok {
-			f = anthropic{uncached: cold}
+		if a, ok := f.(anthropic); ok {
+			a.uncached = cold
+			f = a
 		}
 	}
 	body := f.finish(head, turns)
@@ -286,7 +287,7 @@ func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, err
 
 	req := Request{
 		Request:    provider.Request{Model: frozen.Model, Body: body, Thread: p.Thread},
-		PrefixHash: hash(head),
+		PrefixHash: prefixHash(frozen.Family, frozen.Model, head),
 		PrefixLen:  len(head),
 		Parts:      parts,
 		Version:    version,

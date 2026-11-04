@@ -288,7 +288,7 @@ func (s *Session) compactIdle(ctx context.Context, seq uint64) error {
 
 func (s *Session) pressure(entries []event.Entry, turn event.TurnID, used, after int64, warm bool) pressure {
 	write := 1.0
-	if s.family == provider.FamilyAnthropic {
+	if provider.MessagesShaped(s.family) {
 		write = cacheWrite
 	}
 	return pressure{

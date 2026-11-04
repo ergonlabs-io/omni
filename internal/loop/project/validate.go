@@ -30,11 +30,20 @@ func Validate(family string, body []byte) error {
 	if string(top["stream"]) != "true" {
 		return invalid("stream is not set")
 	}
-	if _, ok := top["model"]; !ok {
+	// On Vertex the model is in the address, and the body refuses it.
+	_, hasModel := top["model"]
+	if family == provider.FamilyAnthropicVertex {
+		if hasModel {
+			return invalid("a Vertex body has a model")
+		}
+		if string(top["anthropic_version"]) != `"`+provider.VertexAnthropicVersion+`"` {
+			return invalid("no anthropic_version")
+		}
+	} else if !hasModel {
 		return invalid("no model")
 	}
 	switch family {
-	case provider.FamilyAnthropic:
+	case provider.FamilyAnthropic, provider.FamilyAnthropicVertex:
 		return validateAnthropic(top["messages"])
 	case provider.FamilyOpenAI:
 		return validateOpenAI(top["input"])

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -52,7 +53,7 @@ func Freeze(s Spec) (event.Item, error) {
 	if err != nil {
 		return event.Item{}, err
 	}
-	return event.Item{ID: event.ItemID("prefix:" + hash(head)), Version: event.Version, Body: prefix}, nil
+	return event.Item{ID: event.ItemID("prefix:" + prefixHash(prefix.Family, prefix.Model, head)), Version: event.Version, Body: prefix}, nil
 }
 
 // Advance is the item that moves a session frozen at a version that can't compact
@@ -77,7 +78,7 @@ func Advance(entries []event.Entry) (item event.Item, ok bool, err error) {
 	if err != nil {
 		return event.Item{}, false, err
 	}
-	return event.Item{ID: event.ItemID("prefix:" + hash(head)), Version: event.Version, Body: prefix}, true, nil
+	return event.Item{ID: event.ItemID("prefix:" + prefixHash(prefix.Family, prefix.Model, head)), Version: event.Version, Body: prefix}, true, nil
 }
 
 // checkPrefix refuses a prefix no request could be built from.
@@ -106,6 +107,16 @@ func checkPrefix(p event.ContextPrefix) error {
 		}
 	}
 	return nil
+}
+
+// prefixHash identifies a prefix by the bytes sent for it. Where the body doesn't carry
+// the model, as on Vertex, where it is in the address, the model is hashed with it: a
+// session on another model has another cache, and the mismatch check has to see that.
+func prefixHash(family, model string, head []byte) string {
+	if family == provider.FamilyAnthropicVertex {
+		return hash(append([]byte("model:"+model+"\n"), head...))
+	}
+	return hash(head)
 }
 
 func hash(b []byte) string {

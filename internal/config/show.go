@@ -48,6 +48,15 @@ func (e *Effective) Rows() []Row {
 			style := b.Models[pattern].APIStyle
 			add("backends."+name+".models."+pattern+".api_style", fmt.Sprintf("%q", style.V), style.Source)
 		}
+		if b.VertexProject.Source != "" {
+			add("backends."+name+".vertex_project", fmt.Sprintf("%q", b.VertexProject.V), b.VertexProject.Source)
+			location := b.VertexLocationOf()
+			source := b.VertexLocation.Source
+			if source == "" {
+				source = builtinSource
+			}
+			add("backends."+name+".vertex_location", fmt.Sprintf("%q", location), source)
+		}
 		if b.MaxAttempts.Source != "" {
 			add("backends."+name+".max_attempts", fmt.Sprintf("%d", b.MaxAttempts.V), b.MaxAttempts.Source)
 		}

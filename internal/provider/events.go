@@ -11,7 +11,17 @@ import (
 const (
 	FamilyAnthropic = "anthropic"
 	FamilyOpenAI    = "openai"
+	// FamilyAnthropicVertex is Claude on Google Vertex AI: the Messages API with the
+	// model in the URL and no beta features.
+	FamilyAnthropicVertex = "anthropic-vertex"
 )
+
+// MessagesShaped reports whether a family speaks the Anthropic Messages API's
+// request and response shapes: the same cache breakpoints, usage fields, effort
+// setting and response limit.
+func MessagesShaped(family string) bool {
+	return family == FamilyAnthropic || family == FamilyAnthropicVertex
+}
 
 // The values of StreamEvent.Type. Each has one payload type, JSON-encoded in
 // StreamEvent.Data. Both adapters yield the same events, so a consumer never

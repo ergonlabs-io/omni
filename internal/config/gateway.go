@@ -326,8 +326,10 @@ func CleanGatewayURL(raw string) (string, error) {
 // agent's don't.
 var gatewayRequestSuffixes = []string{"/v1/responses", "/v1/models"}
 
-// ValidAPIStyle reports whether s is a style a backend can have.
-func ValidAPIStyle(s string) bool { return validAPIStyle(s) }
+// ValidAPIStyle reports whether s is a style a gateway can have. A gateway is an address
+// and a key, and anthropic-vertex needs a project and a location too, so it is a
+// [backends] table's style and not a gateway's.
+func ValidAPIStyle(s string) bool { return validAPIStyle(s) && s != APIStyleAnthropicVertex }
 
 // ValidAuthScheme reports whether s says how to send a key. Empty leaves it to the
 // style.

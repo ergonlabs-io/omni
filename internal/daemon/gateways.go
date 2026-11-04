@@ -516,6 +516,9 @@ func styleName(style string) string {
 	if style == provider.FamilyOpenAI {
 		return "OpenAI Responses API"
 	}
+	if style == provider.FamilyAnthropicVertex {
+		return "Claude on Vertex AI"
+	}
 	return "Anthropic Messages API"
 }
 

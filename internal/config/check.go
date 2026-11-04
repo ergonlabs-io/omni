@@ -97,7 +97,7 @@ func checkInflightNames(e *Effective) {
 		}
 		e.checkIssues = append(e.checkIssues, Issue{
 			Path:    "native.provider_max_inflight." + name,
-			Message: fmt.Sprintf("%q is neither a provider (\"anthropic\" or \"openai\") nor a [backends] name%s", name, didYouMeanBackend(name, e.Backends.V)),
+			Message: fmt.Sprintf("%q is neither a provider (\"anthropic\", \"openai\" or \"anthropic-vertex\") nor a [backends] name%s", name, didYouMeanBackend(name, e.Backends.V)),
 			Source:  e.NativeProviderMaxInflight.Source,
 			Level:   LevelWarning,
 		})

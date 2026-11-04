@@ -83,6 +83,11 @@ type Backend struct {
 	// Models are the [backends.<name>.models.<glob>] tables: a model's own API style
 	// where it isn't the backend's. Read them through StyleFor.
 	Models map[string]ModelStyle
+	// VertexProject and VertexLocation say where Claude on Vertex AI is called, for a
+	// backend whose api_style is anthropic-vertex and for no other. The location is
+	// global when the backend sets none. See VertexLocationOf.
+	VertexProject  Value[string]
+	VertexLocation Value[string]
 
 	// CAFile, ClientCertFile and ClientKeyFile are this backend's own TLS trust and
 	// identity, as absolute paths: a PEM CA bundle that adds to the system's roots for
@@ -140,6 +145,8 @@ type rawBackend struct {
 	StreamIdleTimeout *string  `toml:"stream_idle_timeout"`
 	APIKeyHelper      []string `toml:"api_key_helper"`
 	AuthScheme        *string  `toml:"auth_scheme"`
+	VertexProject     *string  `toml:"vertex_project"`
+	VertexLocation    *string  `toml:"vertex_location"`
 	CAFile            *string  `toml:"ca_file"`
 	ClientCertFile    *string  `toml:"client_cert_file"`
 	ClientKeyFile     *string  `toml:"client_key_file"`
@@ -160,6 +167,8 @@ var knownBackendPaths = map[string]bool{
 	"stream_idle_timeout": true,
 	"api_key_helper":      true,
 	"auth_scheme":         true,
+	"vertex_project":      true,
+	"vertex_location":     true,
 	"ca_file":             true,
 	"client_cert_file":    true,
 	"client_key_file":     true,
@@ -245,22 +254,42 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 
 		b := Backend{Name: name, Source: source, Headers: rb.Headers}
 
-		if rb.BaseURL == nil || *rb.BaseURL == "" {
+		// The style comes first: a Vertex backend's address follows from its location,
+		// so its base_url is optional.
+		b.APIStyle = "anthropic"
+		if rb.APIStyle != nil {
+			b.APIStyle = *rb.APIStyle
+		}
+		if !validAPIStyle(b.APIStyle) {
 			*issues = append(*issues, Issue{
-				Path:    path + ".base_url",
-				Message: fmt.Sprintf("backend %q has no base_url", name),
+				Path:    path + ".api_style",
+				Message: fmt.Sprintf("invalid api_style %q (want %s)", b.APIStyle, apiStyleWords),
 				Source:  source,
 				Level:   LevelError,
 			})
 			continue
 		}
-		b.BaseURL = strings.TrimRight(*rb.BaseURL, "/")
-		if iss := validateBaseURL(path+".base_url", b.BaseURL, source); iss != nil {
-			*issues = append(*issues, *iss)
-			continue
-		}
-		if iss := checkBaseURLPath(path+".base_url", b.BaseURL, source); iss != nil {
-			*issues = append(*issues, *iss)
+
+		vertex := b.APIStyle == APIStyleAnthropicVertex
+		if rb.BaseURL == nil || *rb.BaseURL == "" {
+			if !vertex {
+				*issues = append(*issues, Issue{
+					Path:    path + ".base_url",
+					Message: fmt.Sprintf("backend %q has no base_url", name),
+					Source:  source,
+					Level:   LevelError,
+				})
+				continue
+			}
+		} else {
+			b.BaseURL = strings.TrimRight(*rb.BaseURL, "/")
+			if iss := validateBaseURL(path+".base_url", b.BaseURL, source); iss != nil {
+				*issues = append(*issues, *iss)
+				continue
+			}
+			if iss := checkBaseURLPath(path+".base_url", b.BaseURL, source); iss != nil {
+				*issues = append(*issues, *iss)
+			}
 		}
 
 		if rb.APIKeyEnv != nil {
@@ -269,19 +298,7 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 		if rb.Model != nil {
 			b.Model = *rb.Model
 		}
-
-		// Default to the only style omni can currently route natively.
-		b.APIStyle = "anthropic"
-		if rb.APIStyle != nil {
-			b.APIStyle = *rb.APIStyle
-		}
-		if !validAPIStyle(b.APIStyle) {
-			*issues = append(*issues, Issue{
-				Path:    path + ".api_style",
-				Message: fmt.Sprintf("invalid api_style %q (want \"anthropic\" or \"openai\")", b.APIStyle),
-				Source:  source,
-				Level:   LevelError,
-			})
+		if !applyVertex(&b, rb, path, loc, issues) {
 			continue
 		}
 
@@ -298,7 +315,7 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 			continue
 		}
 
-		if !applyBackendModels(&b, rb.Models, path, loc, issues) {
+		if !applyBackendModels(&b, rb.Models, path, loc, issues) || !checkVertexModels(&b, path, loc, issues) {
 			continue
 		}
 		if !applyHelper(&b, rb.APIKeyHelper, path+".api_key_helper", loc, issues) {
@@ -335,7 +352,7 @@ func applyBackendModels(b *Backend, raw map[string]rawBackendModel, path string,
 			continue
 		}
 		if !validAPIStyle(*style) {
-			bad(".api_style", fmt.Sprintf("invalid api_style %q (want \"anthropic\" or \"openai\")", *style))
+			bad(".api_style", fmt.Sprintf("invalid api_style %q (want %s)", *style, apiStyleWords))
 			continue
 		}
 		if b.Models == nil {
@@ -456,7 +473,16 @@ var modelGlobRe = regexp.MustCompile(`^[A-Za-z0-9*?][A-Za-z0-9._:/@+*?-]{0,127}$
 // ValidModelGlob reports whether s can name a model or a pattern of them.
 func ValidModelGlob(s string) bool { return modelGlobRe.MatchString(s) && !looksLikeCredential(s) }
 
-func validAPIStyle(s string) bool { return s == "anthropic" || s == "openai" }
+// APIStyleAnthropicVertex is Claude on Google Vertex AI: the Messages API, reached at a
+// project and a location, and signed in with a token from api_key_helper.
+const APIStyleAnthropicVertex = "anthropic-vertex"
+
+// apiStyleWords says which styles a backend can have, for an error.
+const apiStyleWords = `"anthropic", "openai" or "anthropic-vertex"`
+
+func validAPIStyle(s string) bool {
+	return s == "anthropic" || s == "openai" || s == APIStyleAnthropicVertex
+}
 
 // validateBaseURL rejects a URL omni cannot safely forward to: a backend's
 // base_url, or the agent's upstream. Plaintext http is allowed only for

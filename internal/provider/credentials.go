@@ -109,6 +109,9 @@ func NewBackendFor(eff *config.Effective, b config.Backend, model string, helper
 	switch style {
 	case FamilyAnthropic:
 		return NewAnthropic(o)
+	case FamilyAnthropicVertex:
+		o.VertexProject, o.VertexLocation = b.VertexProject.V, b.VertexLocationOf()
+		return NewAnthropicVertex(o)
 	case FamilyOpenAI:
 		return NewOpenAI(o)
 	}

@@ -65,6 +65,8 @@ func dialectOf(family string) (dialect, error) {
 	switch family {
 	case provider.FamilyAnthropic:
 		return anthropic{}, nil
+	case provider.FamilyAnthropicVertex:
+		return anthropic{vertex: true}, nil
 	case provider.FamilyOpenAI:
 		return openai{}, nil
 	}
@@ -187,15 +189,25 @@ func typeOf(item json.RawMessage) (typ, id, callID string, err error) {
 
 // anthropic is the Messages API. Its cache runs tools, then system, then
 // messages, so the body is laid out in that order.
+//
+// On Vertex it is the same API with the model in the address, so the body has no model
+// and has the API version instead. The model is still a part of the prefix: a change
+// of it is a different cache.
 type anthropic struct {
 	uncached bool // the turns carry no breakpoints
+	vertex   bool
 }
 
 const anthropicMarker = `"cache_control":{"type":"ephemeral"}`
 
-func (anthropic) family() string { return provider.FamilyAnthropic }
+func (a anthropic) family() string {
+	if a.vertex {
+		return provider.FamilyAnthropicVertex
+	}
+	return provider.FamilyAnthropic
+}
 
-func (anthropic) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error) {
+func (a anthropic) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error) {
 	if err := checkPrefix(p); err != nil {
 		return nil, nil, err
 	}
@@ -204,7 +216,7 @@ func (anthropic) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error)
 		return nil, nil, err
 	}
 	// The API version in use rejects temperature, top_p and top_k.
-	if err := refuse(names, "model", "stream", "tools", "mcp_servers", "system", "messages", "temperature", "top_p", "top_k"); err != nil {
+	if err := refuse(names, "model", "stream", "anthropic_version", "tools", "mcp_servers", "system", "messages", "temperature", "top_p", "top_k"); err != nil {
 		return nil, nil, err
 	}
 	if !slices.Contains(names, "max_tokens") {
@@ -214,8 +226,12 @@ func (anthropic) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error)
 	var b bytes.Buffer
 	model := str(p.Model)
 	parts := []event.PrefixPart{part("model", model), part("params", extra)}
-	b.WriteString(`{"model":`)
-	b.Write(model)
+	if a.vertex {
+		b.WriteString(`{"anthropic_version":"` + provider.VertexAnthropicVersion + `"`)
+	} else {
+		b.WriteString(`{"model":`)
+		b.Write(model)
+	}
 	b.WriteString(`,"stream":true,`)
 	b.Write(extra)
 	if len(p.Tools) > 0 {

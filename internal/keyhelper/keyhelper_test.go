@@ -522,3 +522,17 @@ func TestCloseWhileAsking(t *testing.T) {
 		all.Wait()
 	}
 }
+
+// gcloud takes a few seconds to start, and longer when it has to refresh a login. The
+// run's time is generous for that, and a helper that takes a moment still gives its key.
+func TestAHelperThatStartsSlowlyStillGivesItsToken(t *testing.T) {
+	if Timeout < 20*time.Second {
+		t.Fatalf("a run gets %s, which is not enough for gcloud auth print-access-token", Timeout)
+	}
+	path, _ := script(t, "sleep 2\necho "+secret)
+	s, _ := newSet(t, Options{Timeout: Timeout})
+	key, err := s.For("gcp", []string{path}).Key(quickly(t))
+	if err != nil || key != secret {
+		t.Fatalf("%q %v", key, err)
+	}
+}

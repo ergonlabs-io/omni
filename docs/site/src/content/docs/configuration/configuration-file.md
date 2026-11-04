@@ -130,6 +130,38 @@ a model of the other style. Start a new one. `omni config show` lists each overr
 `api_key_helper` is for a gateway with short-lived keys. See
 [API keys and credentials](../credentials/#a-command-that-prints-a-key).
 
+### Claude on Vertex AI
+
+A backend whose `api_style` is `anthropic-vertex` calls Claude on Google Vertex AI
+directly, with no gateway between. It's for native sessions, and it speaks the same
+Messages API as `anthropic`, with the same prompt caching, images and tool calls.
+
+```toml
+[backends.gcp]
+api_style      = "anthropic-vertex"
+vertex_project = "my-project-123"      # required: the Google Cloud project ID
+vertex_location = "global"             # optional: global (the default), us, eu, or a region
+api_key_helper = ["/opt/homebrew/bin/gcloud", "auth", "print-access-token"]
+```
+
+omni builds each request's address from the project, the location and the model, so
+`base_url` isn't needed: `global` is `aiplatform.googleapis.com`, `us` and `eu` are
+`aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com`, and a region
+such as `us-east5` is `us-east5-aiplatform.googleapis.com`. A model's name is the one
+Vertex uses, such as `claude-opus-5-5` or, for older models, `claude-haiku-4-5@20251001`.
+The key is sent as a bearer token. The sign-in is yours: see
+[a command that prints a key](../credentials/#claude-on-vertex-ai) for `gcloud`.
+
+A backend is Vertex whole or not at all, so `anthropic-vertex` can't be a
+`[backends.<name>.models.<glob>]` style of a backend that speaks another. `vertex_project`
+and `vertex_location` are `omni.conf`'s alone, like every backend key.
+
+Vertex doesn't carry everything the Anthropic API does. A request that uses an
+`anthropic-beta` header, an image by URL, the MCP connector, a server tool such as web
+search, or the Files API is refused before it's sent, with an error that names the
+feature. The native loop uses none of them. The ledger prices these models at Anthropic's
+own rates, and adds no premium for a region.
+
 ## Native sessions
 
 `omni serve` runs native sessions itself: `omni chat --new`, and any client's
