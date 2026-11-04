@@ -159,9 +159,8 @@ That's because a file in a repository must not be able to pick a secret and send
 to a URL of its choosing. Instead, you bind a credential to one server's URL
 yourself, outside the repository.
 
-A stdio server that needs a secret still can't be used. The secret would have to
-enter the sandbox, and that waits for the sandbox's
-[independent review](../configuration/configuration-file/#native-sessions-dont-use-real-provider-credentials).
+A stdio server gets a secret the same way: you bind it yourself, to that server's
+exact command in one project. See [Giving a stdio server a secret](#giving-a-stdio-server-a-secret).
 
 ### Signing in to an HTTP server
 
@@ -222,6 +221,59 @@ provider's key is refused, so this is no way around
 for native sessions. The check knows the common shapes of keys, and the keys this
 machine holds.
 
+### Giving a stdio server a secret
+
+```sh
+cd ~/code/my-project
+omni mcp secret github GITHUB_PERSONAL_ACCESS_TOKEN
+```
+
+omni finds the server called `github` the way a session in this folder would, and
+shows you the project and the exact command it runs. Nothing is read until you say
+yes. The secret is read from stdin, or from a prompt that doesn't echo, never from
+the command line, and kept in the system keychain. `--project <dir>` names another
+folder, and `--yes` skips the question when the secret comes from a pipe.
+
+```sh
+omni mcp list                  # stdio servers' secrets are listed by name, with an ID
+omni mcp unset <id> [NAME]     # forget one, or all of that server's
+```
+
+How a secret for a stdio server is used:
+
+- **One command in one project.** It's bound to the project's ID and to every word the
+  server is launched with, its `env` included. Change the command, an argument or a
+  variable and it isn't given. Another repository naming the same command gets
+  nothing, and a project's worktrees share its secrets.
+- **A credential's name.** It goes in a variable named like a credential, with `KEY`,
+  `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `PAT` or `AUTH` in it, so it can't change
+  how a program loads or runs. Names starting `LD_`, `DYLD_`, `NODE_`, `PYTHON`, `NPM_`,
+  `GIT_`, `BASH_` or `OMNI_` are refused too. A value can't have spaces, control
+  characters or any of `" \ < > &` in it.
+- **You approve it.** The approval to start the server names the variables it will get,
+  never their values. Each start asks again.
+- **On stdin, inside the sandbox.** omni starts the server under a short shell that reads
+  the secret from its stdin and exports it, so it's never on a command line, in the
+  process list or given to the sandbox's wrapper. A command of the session's runs in
+  a sandbox of its own and can't read the server's environment.
+- **Taken out of what the server says.** Its replies, errors and dying words have the
+  secret taken out before anything reads them, and the session's other tools redact
+  it too. That catches a server that prints its environment. It can't catch one that
+  encodes the secret on purpose: the server has it.
+- **Only a program the session can't change.** A server isn't started with a secret if
+  its program, a link on the way to it, a folder on `PATH` before it, or a file named
+  in its arguments is somewhere the session can write. A session could otherwise
+  rewrite the server to hand the secret over.
+
+What that last check can't see is what a program loads by itself. `npx some-server`
+looks for the package under the working directory first, and Python imports from it,
+so a session that can write the project could put its own code there. The approval
+says so. Give a secret only to a server you trust, installed outside the project, and
+don't approve a start you didn't expect.
+
+Provider credentials can't be bound here either: a provider's key, or a variable a
+provider's tools read one from, is refused.
+
 ### When a server needs you
 
 A server that wants a sign-in doesn't hang a session or make it retry. The session
@@ -238,7 +290,7 @@ saying so. Run `omni mcp login` again, and omni asks for what you already had pl
 that tool wanted. If a server keeps asking after several sign-ins, omni tells the session
 that signing in again won't help.
 
-### Where tokens are kept
+### Where tokens and secrets are kept
 
 | System | Keychain |
 |---|---|
