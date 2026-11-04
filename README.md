@@ -28,7 +28,10 @@ omni --dry-run claude   # show what would happen; launch nothing
 > **Recording and model routing work today.**
 >
 > The CLI, the configuration system, Tier 1 interception, session recording,
-> and model routing are real and in daily use. The capability adapter and
+> and model routing are real and in daily use. Beyond the proxy, omni also
+> runs a background daemon (`omni serve`) that hosts wrapped Claude Code and
+> Codex sessions and native agent sessions, and the CLI is a client of it. That
+> part is newer and still changing quickly. The capability adapter and
 > full-traffic MITM are designed but **not wired in**. See the
 > [Roadmap](#roadmap) for where each phase stands.
 
