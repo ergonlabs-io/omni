@@ -103,14 +103,15 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		return failure("%v", err)
 	}
 	// rg follows the path it is given, but no link below it, so the path is what says
-	// where what it finds comes from.
+	// where what it finds comes from. A search only reads, so the caches count as the
+	// project's for it, as they do for read.
 	root := env.Workspace
 	if in.Path != "" {
 		if root, err = resolve(env.Workspace, in.Path); err != nil {
 			return failure("%v", err)
 		}
 	}
-	if err := MarkOutside(env, "search", root); err != nil {
+	if err := MarkOutsideRead(env, "search", root); err != nil {
 		return TaintFailed(err)
 	}
 

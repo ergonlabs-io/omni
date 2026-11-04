@@ -462,6 +462,38 @@ func (s *Sandbox) Outside(path string) (bool, error) {
 	return !withinAny(own, real), nil
 }
 
+// Dependency implements tools.Origins: a toolchain's or a package manager's cache, or
+// a dependency folder under any folder the session has, a granted one too. A folder
+// that a link has come to stand on the way to has none.
+func (s *Sandbox) Dependency(path string) (bool, error) {
+	policy, err := s.policy()
+	if err != nil {
+		return false, fmt.Errorf("sandbox: %w", err)
+	}
+	real, err := project.Canonical(path)
+	if err != nil {
+		return false, err
+	}
+	if tools.InCache(tools.Caches(), real) {
+		return true, nil
+	}
+	var folders []string
+	names := project.NewLookup(maxNameLooks)
+	for _, f := range policy.Folders {
+		if f.Access == event.AccessName {
+			continue
+		}
+		at, moved, err := names.Moved(f.Path)
+		if err != nil {
+			return false, fmt.Errorf("sandbox: folder %s: %w", f.Path, tooDear(err))
+		}
+		if !moved {
+			folders = append(folders, at)
+		}
+	}
+	return tools.InDependencies(folders, real), nil
+}
+
 // CheckWrite implements tools.Sandbox.
 func (s *Sandbox) CheckWrite(path string) error {
 	p, err := s.plan(tools.EscalateNone)

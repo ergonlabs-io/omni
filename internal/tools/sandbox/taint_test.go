@@ -136,3 +136,49 @@ func TestTheLogNamesTheProject(t *testing.T) {
 type emptyLog struct{}
 
 func (emptyLog) Read(context.Context, uint64, int) ([]event.Entry, error) { return nil, nil }
+
+// A dependency folder under any folder the session has is a dependency, a granted one
+// too, and so is a toolchain's cache. Nothing else outside the project is, and a link
+// out of one isn't.
+func TestDependenciesAreForReading(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	work := mkdir(t, filepath.Join(root, "work"))
+	granted := mkdir(t, filepath.Join(root, "granted"))
+	cache := mkdir(t, filepath.Join(root, "gomod"))
+	elsewhere := mkdir(t, filepath.Join(root, "elsewhere"))
+	write(t, filepath.Join(granted, "node_modules", "x", "index.js"), "x\n")
+	write(t, filepath.Join(granted, "notes.txt"), "theirs\n")
+	write(t, filepath.Join(cache, "lib.go"), "package lib\n")
+	write(t, filepath.Join(elsewhere, "vendor", "y.go"), "package y\n")
+	write(t, filepath.Join(elsewhere, "secret.txt"), "out\n")
+	if err := os.Symlink(filepath.Join(elsewhere, "secret.txt"), filepath.Join(cache, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	was := tools.Caches
+	tools.Caches = func() []string { return []string{cache} }
+	t.Cleanup(func() { tools.Caches = was })
+	project := []event.Folder{{Path: work, Access: event.AccessRW}}
+	s := &Sandbox{
+		backend: passthrough{},
+		policy: func() (Policy, error) {
+			return Policy{Folders: append(project, event.Folder{Path: granted, Access: event.AccessRO}), Project: project}, nil
+		},
+		home: root,
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(granted, "node_modules", "x", "index.js"): true,
+		filepath.Join(cache, "lib.go"):                          true,
+		filepath.Join(granted, "notes.txt"):                     false,
+		filepath.Join(elsewhere, "vendor", "y.go"):              false,
+		filepath.Join(cache, "link.txt"):                        false,
+	} {
+		got, err := s.Dependency(path)
+		if err != nil || got != want {
+			t.Errorf("%s: dependency %v, %v", path, got, err)
+		}
+		// Still outside the project, for whatever isn't only reading.
+		if out, err := s.Outside(path); err != nil || !out {
+			t.Errorf("%s: outside %v, %v", path, out, err)
+		}
+	}
+}

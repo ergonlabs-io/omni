@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -246,5 +247,141 @@ func TestACheckWithNetworkDoesntRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
 		t.Fatal("it ran")
+	}
+}
+
+// useCaches makes dirs the toolchains' caches for a test.
+func useCaches(t *testing.T, dirs ...string) {
+	t.Helper()
+	was := Caches
+	var real []string
+	for _, d := range dirs {
+		c, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real = append(real, c)
+	}
+	Caches = func() []string { return real }
+	t.Cleanup(func() { Caches = was })
+}
+
+// Reading a toolchain's or a dependency's cache doesn't taint, by the user's ruling. A
+// link out of one does, and so does a search there.
+func TestReadingTheModuleCacheDoesntTaint(t *testing.T) {
+	env, sink := newEnv(t)
+	cache := t.TempDir()
+	useCaches(t, cache)
+	lib := writeFile(t, cache, "example.com/lib@v1.0.0/lib.go", "package lib\n")
+	if _, res := runRead(t, env, readInput{Path: lib}); res.IsError {
+		t.Fatal(string(res.Output))
+	}
+	if got := taints(sink.snapshot()); len(got) != 0 {
+		t.Fatalf("a read of the cache tainted: %v", got)
+	}
+
+	outside := writeFile(t, t.TempDir(), "notes.txt", "outside words\n")
+	link := filepath.Join(cache, "example.com", "lib@v1.0.0", "notes.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, res := runRead(t, env, readInput{Path: link}); res.IsError {
+		t.Fatal(string(res.Output))
+	}
+	if got := taints(sink.snapshot()); len(got) != 1 || got[0] != "file:read" {
+		t.Fatalf("a link out of the cache: %v", got)
+	}
+}
+
+// A search only reads, so the caches are the project's for it too, and a link out of one
+// still taints.
+func TestSearchingTheModuleCacheDoesntTaint(t *testing.T) {
+	useSearchEngine(t)
+	env, sink := newEnv(t)
+	cache := t.TempDir()
+	useCaches(t, cache)
+	writeFile(t, cache, "lib/lib.go", "package lib // words\n")
+	for _, path := range []string{cache, filepath.Join(cache, "lib")} {
+		if out, res := runSearch(t, env, searchInput{Pattern: "words", Path: path}); res.IsError || !strings.Contains(out.Matches, "words") {
+			t.Fatal(string(res.Output))
+		}
+	}
+	if got := taints(sink.snapshot()); len(got) != 0 {
+		t.Fatalf("a search of the cache tainted: %v", got)
+	}
+	outside := t.TempDir()
+	writeFile(t, outside, "notes.txt", "outside words\n")
+	link := filepath.Join(cache, "out")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, res := runSearch(t, env, searchInput{Pattern: "words", Path: link}); res.IsError {
+		t.Fatal(string(res.Output))
+	}
+	if got := taints(sink.snapshot()); len(got) != 1 || got[0] != "file:search" {
+		t.Fatalf("a link out of the cache: %v", got)
+	}
+}
+
+func TestAnUnrelatedOutsideReadStillTaints(t *testing.T) {
+	env, sink := newEnv(t)
+	useCaches(t, t.TempDir())
+	file := writeFile(t, t.TempDir(), "notes.txt", "outside words\n")
+	if _, res := runRead(t, env, readInput{Path: file}); res.IsError {
+		t.Fatal(string(res.Output))
+	}
+	if got := taints(sink.snapshot()); len(got) != 1 || got[0] != "file:read" {
+		t.Fatal(got)
+	}
+}
+
+// A project's own dependency folders count wherever they sit under its folders.
+func TestADependencyFolderIsAFoldersOwn(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(root, "node_modules", "left-pad", "index.js"): true,
+		filepath.Join(root, "a", "vendor", "x", "y.go"):             true,
+		filepath.Join(root, ".venv", "lib", "m.py"):                 true,
+		filepath.Join(root, "src", "main.go"):                       false,
+		filepath.Join(root, "node_modules"):                         true,
+		root:                                                        false,
+		"/elsewhere/node_modules/x.js":                              false,
+	} {
+		if got := InDependencies([]string{root}, path); got != want {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+}
+
+// Each tool's own setting says where its cache is, and a relative one says nothing.
+func TestCachesComeFromEachToolsSettings(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := filepath.Join(home, "mods")
+	npm := filepath.Join(home, "npmcache")
+	for _, d := range []string{mod, npm, filepath.Join(home, "go", "pkg", "mod"), filepath.Join(home, ".cache", "pip")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vars := map[string]string{"HOME": home, "GOMODCACHE": mod, "npm_config_cache": npm, "PIP_CACHE_DIR": "relative/pip"}
+	got := findCaches(func(k string) string { return vars[k] }, "linux")
+	for _, want := range []string{mod, npm, filepath.Join(home, ".cache", "pip")} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s missing from %v", want, got)
+		}
+	}
+	if slices.Contains(got, filepath.Join(home, "go", "pkg", "mod")) {
+		t.Errorf("GOMODCACHE was overridden by the default: %v", got)
+	}
+	for _, c := range got {
+		if c == home || c == "/" {
+			t.Errorf("%s would be everything", c)
+		}
 	}
 }

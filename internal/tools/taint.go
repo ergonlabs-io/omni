@@ -16,6 +16,10 @@ type Origins interface {
 	// attached, which taints by itself. The path may be a symlink: the answer is
 	// about what it leads to.
 	Outside(path string) (bool, error)
+	// Dependency reports whether path leads into a toolchain's or a package manager's
+	// cache (see Caches), or a dependency folder under a folder the session was given.
+	// That is for reading and searching only: see MarkOutsideRead.
+	Dependency(path string) (bool, error)
 }
 
 // Ways a session's own tools bring in outside content. None is a peer's in the usual
@@ -76,6 +80,47 @@ func MarkOutside(env Env, tool, path string) error {
 		return nil
 	}
 	return MarkTaint(env, TaintOutside(tool))
+}
+
+// MarkOutsideRead is MarkOutside for a tool that only reads, read and search, for which
+// the toolchains' and dependencies' caches count as the project's. A path that can't be resolved
+// isn't in one.
+func MarkOutsideRead(env Env, tool, path string) error {
+	out, err := Outside(env, path)
+	if err != nil {
+		return fmt.Errorf("can't tell whether %s is in the project: %w", path, err)
+	}
+	if !out {
+		return nil
+	}
+	if dep, err := Dependency(env, path); err == nil && dep {
+		return nil
+	}
+	return MarkTaint(env, TaintOutside(tool))
+}
+
+// Dependency reports whether a path is in a toolchain's or a dependency's cache, as
+// the session's sandbox has it. A sandbox that can't say has the caches and the
+// workspace's own dependency folders to go by.
+func Dependency(env Env, path string) (bool, error) {
+	if o, ok := env.Sandbox.(Origins); ok {
+		return o.Dependency(path)
+	}
+	real, err := project.Canonical(path)
+	if err != nil {
+		return false, err
+	}
+	if InCache(Caches(), real) {
+		return true, nil
+	}
+	if env.Workspace == "" {
+		return false, nil
+	}
+	root, err := project.Canonical(env.Workspace)
+	if err != nil {
+		return false, err
+	}
+	return InDependencies([]string{root}, real), nil
 }
 
 func within(folder, path string) bool {

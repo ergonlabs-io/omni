@@ -1451,3 +1451,25 @@ func TestAnEditOutsideTheProjectTaints(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// Writing into a toolchain's cache taints, though reading it doesn't.
+func TestAnEditInTheModuleCacheTaints(t *testing.T) {
+	b := newBench(t)
+	cache, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := tools.Caches
+	tools.Caches = func() []string { return []string{cache} }
+	t.Cleanup(func() { tools.Caches = was })
+	lib := filepath.Join(cache, "lib.go")
+	if err := os.WriteFile(lib, []byte("package lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.ledger.Observe(lib, []byte("package lib\n"))
+	o, _ := b.runIn(tools.Unconfined{}, map[string]string{"path": lib, "old_str": "lib", "new_str": "hacked"})
+	wantApplied(t, o)
+	if got := b.sink.taintMarks(); len(got) != 1 || got[0] != "file:edit" {
+		t.Fatalf("%v", got)
+	}
+}
