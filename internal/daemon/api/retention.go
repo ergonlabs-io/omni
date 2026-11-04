@@ -443,7 +443,7 @@ func scrubFiles(dir string, named []string, find [][]byte) (removed, still []str
 // isKept are a session's own files, which say what it is and not what it did.
 func isKept(rel string) bool {
 	switch rel {
-	case "meta.json", "lease", "blobs.refs":
+	case "meta.json", "lease", "blobs.refs", "blobs.lock":
 		return true
 	}
 	return false

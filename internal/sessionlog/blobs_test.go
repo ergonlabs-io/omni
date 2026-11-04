@@ -241,3 +241,31 @@ func TestBlobCrashes(t *testing.T) {
 		t.Errorf("the second collect: %+v, %v", gc, err)
 	}
 }
+
+// Puts and drops at once on one session lose no ref.
+func TestBlobRefsSurviveConcurrentPutsAndDrops(t *testing.T) {
+	b, s := newBlobs(t)
+	create(t, s, "ses_a")
+	drop := putBlob(t, b, "ses_a", "to drop")
+	done := make(chan event.BlobRef, 20)
+	for i := range 20 {
+		go func() {
+			ref, err := b.Put("ses_a", strings.NewReader(strings.Repeat("x", i+1)))
+			if err != nil {
+				t.Error(err)
+			}
+			done <- ref
+		}()
+	}
+	for range 20 {
+		if err := b.Drop("ses_a", drop); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 20 {
+		ref := <-done
+		if _, err := read(b, "ses_a", ref); err != nil {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+}

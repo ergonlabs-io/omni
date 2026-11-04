@@ -27,6 +27,10 @@ const (
 	// blobRefsFile is beside a session's log, and lists the blobs the session refers
 	// to, one ref a line. It goes when the session's directory goes.
 	blobRefsFile = "blobs.refs"
+	// blobRefsLock is what a change to a session's refs is made under. It's a file of
+	// its own because Drop replaces the refs file, and a lock on the one it replaced
+	// would let a Put write to a file nobody reads any more.
+	blobRefsLock = "blobs.lock"
 	blobPrefix   = "sha256:"
 )
 
@@ -162,17 +166,38 @@ func (b *Blobs) Put(session event.SessionID, r io.Reader) (event.BlobRef, error)
 	return ref, nil
 }
 
+// lockRefs takes the lock a session's refs change under, waiting for it.
+func lockRefs(dir string) (func(), error) {
+	fd, err := syscall.Open(filepath.Join(dir, blobRefsLock), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(fd, syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+	return func() { syscall.Close(fd) }, nil
+}
+
 // addRef records that the session in dir refers to ref, if it doesn't already.
 func (b *Blobs) addRef(dir string, ref event.BlobRef) error {
+	unlock, err := lockRefs(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	path := filepath.Join(dir, blobRefsFile)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
 	data, err := io.ReadAll(f)
 	if err != nil {
 		return err
@@ -288,17 +313,14 @@ func (b *Blobs) Drop(session event.SessionID, ref event.BlobRef) error {
 		return err
 	}
 	path := filepath.Join(dir, blobRefsFile)
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	unlock, err := lockRefs(dir)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer unlock()
 	refs, err := readRefs(dir)
 	if err != nil {
 		return err
