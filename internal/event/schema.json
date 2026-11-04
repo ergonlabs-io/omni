@@ -51,6 +51,51 @@
       ],
       "type": "object"
     },
+    "Activity": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Action"
+        },
+        "asked": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "examples": [
+            "done",
+            "failed",
+            "refused",
+            "rejected",
+            "stopped",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolCallId",
+        "tool",
+        "action",
+        "outcome",
+        "text"
+      ],
+      "type": "object"
+    },
     "ApprovalDecision": {
       "properties": {
         "approvalId": {
@@ -412,6 +457,102 @@
       "required": [
         "summarises",
         "summary"
+      ],
+      "type": "object"
+    },
+    "Consequence": {
+      "properties": {
+        "browser": {
+          "type": "string"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "personOnly": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sendsTo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "site": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "undo": {
+          "examples": [
+            "yes",
+            "maybe_not",
+            "no",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "undoText": {
+          "type": "string"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ConsequenceValue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "summary",
+        "site",
+        "browser",
+        "undo",
+        "undoText"
+      ],
+      "type": "object"
+    },
+    "ConsequenceValue": {
+      "properties": {
+        "label": {
+          "examples": [
+            "typed",
+            "address",
+            "typed_before"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
       ],
       "type": "object"
     },
@@ -782,6 +923,21 @@
     },
     "Item": {
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "activity"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Activity"
+          }
+        },
         {
           "if": {
             "properties": {
@@ -1164,6 +1320,7 @@
         },
         "kind": {
           "examples": [
+            "activity",
             "approval_decision",
             "approval_request",
             "assistant_message",
@@ -1937,6 +2094,16 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "consequence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Consequence"
             },
             {
               "type": "null"

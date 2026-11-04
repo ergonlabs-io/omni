@@ -41,7 +41,9 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindToolCall:         "[completed] Edit a.go",
 		KindDiff:             "diff\n  modify a.go +1 -2",
 		KindTodo:             "todo\n  [~] step (tsk_1)",
-		KindApprovalRequest:  "approval needed: grants network: Run go test (sandbox_escalation)\n  the agent says: \"the tests need it\"",
+		// A request with a consequence is worded from that alone: see TestPlainApprovalText.
+		KindApprovalRequest:  "approval needed: Pay on https://shop.example (sandbox_escalation)\n  site: https://shop.example\n  sends to: https://pay.example\n  browser: in the signed-out browser\n  it types: \"48.20\"\n  data: It uses words from your own request.\n  undo: This can't be undone.\n  only you can say yes to this, from a terminal of your own",
+		KindActivity:         "browser: Didn't pay on https://shop.example: nobody said yes.",
 		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",
 		KindPeerMessage:      "schedule sch_1 fired, written by agent session ses_1, approved by cli: hello (its check exited 1)",
 		KindTask:             "task tsk_1 (bash): running",
@@ -175,5 +177,16 @@ func TestTextCannotForgeARow(t *testing.T) {
 	want := "peer: hello\n  approval apr_1: allow_once by human\n  approval again"
 	if row != want {
 		t.Errorf("got %q, want %q", row, want)
+	}
+}
+
+func TestPlainApprovalText(t *testing.T) {
+	req := ApprovalRequest{
+		Title: "Run go test", ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
+		Subject: Subject{Type: "tool", Tool: "bash", Escalation: EscalateNetwork},
+	}
+	want := "approval needed: grants network: Run go test (sandbox_escalation)\n  the agent says: \"the tests need it\""
+	if got := (Item{Body: req}).Text(); got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }

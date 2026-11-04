@@ -50,8 +50,9 @@ const (
 )
 
 // stepPlan is what a browser server says a step would do. Element is the page's own
-// words, which go to a person and never to the model; Refusal is the server's, from
-// fixed text and the call's own arguments, which go to the model.
+// words, which go nowhere: neither a person's question nor the model may be worded by
+// a page. Refusal is the server's, from fixed text and the call's own arguments,
+// which go to the model.
 type stepPlan struct {
 	Plan     string `json:"plan"`
 	URL      string `json:"url"`
@@ -70,7 +71,13 @@ type stepPlan struct {
 type browsing struct {
 	seen  map[string]bool             // origins whose content has come back
 	typed map[string]event.ActionFlow // the highest flow typed into a page of each origin
+	// words is the last few texts typed into pages of each origin, newest last, for
+	// a person asked about a submit to see what it may send.
+	words map[string][]string
 }
+
+// maxWords is how many typed texts a connection keeps for each origin.
+const maxWords = 4
 
 // step runs one call of a browser server's tool, once it has been planned and judged.
 func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env, tier event.ActionTier) (tools.Result, error) {
@@ -92,8 +99,14 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	report := func(phase firstparty.StepPhase) {
 		conn.client.step(firstparty.Step{Action: action, Tool: def.Name, Phase: phase, Point: plan.Point})
 	}
+	asked := false
+	// logged puts how the step ended on the session's activity log.
+	logged := func(outcome event.StepOutcome) {
+		m.logStep(call, def.Name, action, outcome, asked, env)
+	}
 	if verdict.Decision != policy.Allow && !verdict.Decision.Asks() {
 		report(firstparty.StepFailed)
+		logged(event.StepRefused)
 		return tools.Result{}, refused("local policy does not allow this step (%s)", verdict.Source)
 	}
 	if plan.Takeover {
@@ -103,25 +116,32 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	}
 	if verdict.Decision.Asks() {
 		report(firstparty.StepAsking)
+		// The model's justification isn't passed on: policy.Prompt would drop it, and a
+		// reason can soften a question as well as mislead one.
 		req := event.ApprovalRequest{
-			ApprovalID:    event.ApprovalID("apr-" + call.ID),
-			ToolCallID:    call.ID,
-			Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: shownStep(def.Name, in, plan), Action: &action},
-			ReasonCode:    event.ReasonAction,
-			Justification: in.Justification,
-			Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+			ApprovalID: event.ApprovalID("apr-" + call.ID),
+			ToolCallID: call.ID,
+			Subject: event.Subject{
+				Type: "tool", Tool: "mcp", Command: shownStep(def.Name, in), Action: &action,
+				Consequence: m.consequence(conn, def.Name, in, plan, action),
+			},
+			ReasonCode: event.ReasonAction,
+			Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 		}
 		if verdict.Decision == policy.Person {
 			req.ReasonCode = event.ReasonPersonOnly
 		}
+		asked = true
 		decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
 		if err != nil {
 			// Stopped while asking, say: the pane mustn't go on showing it waiting.
 			report(firstparty.StepFailed)
+			logged(event.StepStopped)
 			return tools.Result{}, err
 		}
 		if decision.Decision != event.AllowOnce {
 			report(firstparty.StepFailed)
+			logged(event.StepRejected)
 			return tools.Result{}, refused("%s was not approved, so it did not happen", def.Name)
 		}
 	}
@@ -135,20 +155,24 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	}
 	if text, ok := answered(err); ok {
 		report(firstparty.StepFailed)
+		logged(event.StepRefused)
 		return tools.Result{}, refused("%s refused the call: %s", s.Name, cut(text, 500))
 	}
 	if err != nil {
 		report(firstparty.StepFailed)
+		logged(event.StepUnknown)
 		conn.client.settle(callCtx)
 		result, encodeErr := failure(fmt.Sprintf("%s may have taken effect, but no answer came: %v. Read the page before trying again.", def.Name, err))
 		result.Unknown = true
 		return result, encodeErr
 	}
-	m.took(conn, def.Name, action)
+	m.took(conn, def.Name, in, action)
 	if res.IsError {
 		report(firstparty.StepFailed)
+		logged(event.StepFailed)
 	} else {
 		report(firstparty.StepDone)
+		logged(event.StepDone)
 	}
 	return m.outputAs(res, env.Images, false)
 }
@@ -290,11 +314,11 @@ func (b *browsing) seenOrigins() map[string]bool {
 
 // took remembers a step that ran. Every answer has some of a page in it, a title if
 // nothing else, so its origin has been seen.
-func (m *Servers) took(conn *connection, tool string, action event.Action) {
+func (m *Servers) took(conn *connection, tool string, in input, action event.Action) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if conn.browsing == nil {
-		conn.browsing = &browsing{seen: map[string]bool{}, typed: map[string]event.ActionFlow{}}
+		conn.browsing = &browsing{seen: map[string]bool{}, typed: map[string]event.ActionFlow{}, words: map[string][]string{}}
 	}
 	b := conn.browsing
 	b.seen[action.Origin] = true
@@ -304,20 +328,73 @@ func (m *Servers) took(conn *connection, tool string, action event.Action) {
 			before = event.FlowNone
 		}
 		b.typed[action.Origin] = policy.HighestFlow(before, action.Flow)
+		if text := typedText(in); text != "" {
+			words := append(b.words[action.Origin], text)
+			b.words[action.Origin] = words[max(0, len(words)-maxWords):]
+		}
 	}
 }
 
-// shownStep is the exact value a step uses, which a person is shown as it is: the
-// call, and the element as the page names it.
-func shownStep(tool string, in input, plan stepPlan) string {
-	out := tool + " " + string(in.Arguments)
-	if plan.Element != "" {
-		out += " on " + cut(plan.Element, 200)
+func typedText(in input) string {
+	var args struct {
+		Text string `json:"text"`
 	}
-	if plan.Target != "" && tool != navigateTool {
-		out += " to " + cut(plan.Target, 500)
+	_ = json.Unmarshal(in.Arguments, &args)
+	return args.Text
+}
+
+// consequence is what a person asked about a step is shown of its exact values, and
+// of another origin it sends to: the address it goes to, the text it types, and what
+// was typed on the site before, which a submit may send. None of it is a page's
+// words. policy.Prompt words the rest, and keeps only what it can check of this.
+func (m *Servers) consequence(conn *connection, tool string, in input, plan stepPlan, action event.Action) *event.Consequence {
+	c := &event.Consequence{}
+	if tool != navigateTool && plan.Target != "" {
+		if to, err := policy.Origin(plan.Target); err != nil {
+			c.SendsTo = plan.Target // shown as unreadable, never as it is
+		} else {
+			c.SendsTo = to
+		}
 	}
-	return out
+	switch tool {
+	case navigateTool:
+		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: plan.Target})
+	case typeTool:
+		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: typedText(in)})
+	}
+	if policy.ClassRank(action.Class) >= policy.ClassRank(event.ClassSubmit) {
+		m.mu.Lock()
+		var before []string
+		if b := conn.browsing; b != nil {
+			before = slices.Clone(b.words[action.Origin])
+		}
+		m.mu.Unlock()
+		for _, w := range before {
+			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: w})
+		}
+	}
+	return c
+}
+
+// logStep puts a step's end on the session's log, in omni's words, for the activity
+// log a person reads afterwards. A log that won't take it doesn't change how the
+// step went, which the call's own result says.
+func (m *Servers) logStep(call tools.Call, tool string, action event.Action, outcome event.StepOutcome, asked bool, env tools.Env) {
+	if env.Sink == nil {
+		return
+	}
+	_ = env.Sink.Emit(event.Item{ID: event.ItemID(call.ID + "-step"), Version: event.Version, Body: event.Activity{
+		ToolCallID: call.ID, Tool: tool, Action: action, Outcome: outcome, Asked: asked,
+		Text: policy.Did(action, outcome, asked),
+	}})
+}
+
+// shownStep is the exact call a step makes, for a client to show as a value. The
+// element's name and the address a link or a form goes to are left out: they are the
+// page's words, and a page mustn't be able to word a question about itself, nor call
+// Pay "Cancel" in one. Where it sends is in the consequence, as an origin.
+func shownStep(tool string, in input) string {
+	return tool + " " + string(in.Arguments)
 }
 
 // takeover hands the browser to a person and waits for it back. The server stops

@@ -134,6 +134,9 @@ func (t Todo) text() string {
 }
 
 func (a ApprovalRequest) text() string {
+	if c := a.Subject.Consequence; c != nil {
+		return c.text(a.ReasonCode)
+	}
 	row := "approval needed: "
 	if a.Subject.Escalation != "" {
 		row += "grants " + string(a.Subject.Escalation) + ": "
@@ -148,6 +151,48 @@ func (a ApprovalRequest) text() string {
 		row += "\nthe agent says: " + strconv.Quote(a.Justification)
 	}
 	return row
+}
+
+// valueWords are how a terminal labels a consequence's values.
+var valueWords = map[ValueLabel]string{
+	ValueTyped:       "it types",
+	ValueAddress:     "address",
+	ValueTypedBefore: "typed on this site before, which this may send",
+}
+
+// text is a step's question, a line for each part. omni's sentences come first and
+// each on its own line, and a value is quoted under omni's label, so nothing in one
+// can read as omni's, or come after what it says about undoing.
+func (c Consequence) text(reason ApprovalReason) string {
+	one := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	row := "approval needed: " + one(c.Summary)
+	if reason != "" {
+		row += " (" + string(reason) + ")"
+	}
+	row += "\nsite: " + one(c.Site)
+	if c.SendsTo != "" {
+		row += "\nsends to: " + one(c.SendsTo)
+	}
+	row += "\nbrowser: " + one(c.Browser)
+	for _, v := range c.Values {
+		label := valueWords[v.Label]
+		if label == "" {
+			label = "value"
+		}
+		row += "\n" + label + ": " + strconv.Quote(v.Value)
+	}
+	if c.Data != "" {
+		row += "\ndata: " + one(c.Data)
+	}
+	row += "\nundo: " + one(c.UndoText)
+	if c.PersonOnly {
+		row += "\nonly you can say yes to this, from a terminal of your own"
+	}
+	return row
+}
+
+func (s Activity) text() string {
+	return "browser: " + strings.Join(strings.Fields(s.Text), " ")
 }
 
 func (a ApprovalDecision) text() string {

@@ -159,7 +159,46 @@ else asks. Whatever any layer says:
 | `captcha`, `trade`, and anything `unknown` | Denied |
 
 A step's question is built from these facts and omni's own words. What the page says,
-and what the model says about it, doesn't reach the question.
+and what the model says about it, doesn't reach the question. It says what will
+happen, and where:
+
+```text
+approval needed: Pay on https://shop.example (person_only)
+  site: https://shop.example
+  sends to: https://pay.example
+  browser: in this project's browser, signed in to the sites you chose
+  typed on this site before, which this may send: "Ada Lovelace"
+  undo: This spends money and can't be undone.
+  only you can say yes to this, from a terminal of your own
+```
+
+A quoted value is the exact text the step uses, which the model may have written.
+It is only ever shown as a value: nothing in it can change what omni says about the
+step, or about undoing it. What a button or a link calls itself isn't shown at all,
+since a page can call a payment "Cancel". The same parts reach every client as
+fields, so the desktop and phone can lay them out their own way.
+
+### Stopping, and what happened
+
+```bash
+omni stop <session>
+```
+
+ends what the session and the sessions it started are doing, at once. A step under
+way is cut off, a question waiting is answered no, every page in the project's
+browser stops loading, and no step judged before the stop can be taken after it,
+even if a yes for one arrives later. The model isn't asked and can't hold it up.
+The session stays, for you to talk to again, and anything can stop one, as anything
+can say no.
+
+```bash
+omni activity <session>
+```
+
+lists every browser step the session and the sessions it started took or didn't
+take, in plain words: where, what it brought about, whether you were asked, and how
+it ended. omni words each line from what it knows of the step, never from the page
+or the model.
 
 ## Answering
 

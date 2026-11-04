@@ -353,6 +353,10 @@ func TestStopEndsTheApprovalForEveryClient(t *testing.T) {
 		"cancel": func(c *api.Client, id event.SessionID) {
 			nativeCall[api.CancelResult](t, c, "session.cancel", api.CancelParams{SessionID: id, ClientMsgID: "x"})
 		},
+		// A person's stop (BR-14) is an interrupt, as far as a question waiting goes.
+		"stop": func(c *api.Client, id event.SessionID) {
+			nativeCall[api.StopResult](t, c, "session.stop", api.StopParams{SessionID: id, ClientMsgID: "x"})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, store, _ := nativeDaemon(t, askToEscalate())

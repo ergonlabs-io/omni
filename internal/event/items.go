@@ -35,6 +35,12 @@ type (
 	ActionTier string
 	// ActionFlow is where the data a step carries comes from.
 	ActionFlow string
+	// Undo says whether what a step brings about can be taken back.
+	Undo string
+	// ValueLabel names an exact value a step uses, in omni's terms.
+	ValueLabel string
+	// StepOutcome is how a browser or computer-use step ended.
+	StepOutcome string
 	// ThreadKind says what a model call was for.
 	ThreadKind string
 	// LinkMethod says what evidence a ThreadLink rests on.
@@ -126,6 +132,25 @@ const (
 	FlowCrossOrigin ActionFlow = "cross-origin" // another origin
 	FlowCredential  ActionFlow = "credential"   // a stored password, card or code
 	FlowUnknown     ActionFlow = "unknown"
+
+	// Whether a step can be taken back. Unknown is the worst of them.
+	UndoYes      Undo = "yes"       // it can, or nothing leaves the browser
+	UndoMaybeNot Undo = "maybe_not" // once done, it may not be possible to take back
+	UndoNo       Undo = "no"        // it can't
+	UndoUnknown  Undo = "unknown"
+
+	// What an exact value in a consequence is.
+	ValueTyped       ValueLabel = "typed"        // the text a step types
+	ValueAddress     ValueLabel = "address"      // the address a step goes to
+	ValueTypedBefore ValueLabel = "typed_before" // text typed on this site earlier, which a submit may send
+
+	// How a step ended.
+	StepDone     StepOutcome = "done"
+	StepFailed   StepOutcome = "failed"   // it was tried, and didn't work
+	StepRefused  StepOutcome = "refused"  // omni's rules, or the browser, wouldn't take it
+	StepRejected StepOutcome = "rejected" // a person said no, or nobody said yes
+	StepStopped  StepOutcome = "stopped"  // the turn was stopped first
+	StepUnknown  StepOutcome = "unknown"  // it may have happened: no answer came
 
 	// Why an automatic decision ended a request. A turn's are its notice codes.
 	ReasonSessionStopped  ApprovalReason = "session_stopped" // what was running it died
@@ -306,7 +331,9 @@ type Subject struct {
 	// Action is what a browser or computer-use step would do, in the daemon's terms.
 	// Every field is a daemon fact, and a request that has one takes its title from
 	// it alone: see policy.Prompt.
-	Action         *Action         `json:"action,omitempty"`
+	Action *Action `json:"action,omitempty"`
+	// Consequence is what a step with an Action would bring about, as omni words it.
+	Consequence    *Consequence    `json:"consequence,omitempty"`
 	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
 	// FieldOrder is the order the asker listed ResponseSchema's properties in. An
 	// object doesn't keep one once it has been decoded, in omni or in a client.
@@ -322,6 +349,52 @@ type Action struct {
 	Tier   ActionTier  `json:"tier"`
 	Class  ActionClass `json:"class"`
 	Flow   ActionFlow  `json:"flow"`
+}
+
+// Consequence is what a step would bring about, as a person is asked about it. omni
+// words every sentence here from the step's Action and fixed text (policy.Prompt),
+// and keeps them as fields so that any client can lay them out, or word them in its
+// own voice from the fields beside them. Nothing a page says reaches it, and nothing a
+// model says does either, except as Values: exact values, which a client shows as
+// values, quoted, under its own label for each.
+type Consequence struct {
+	// Summary is what happens and where, in one sentence: "Pay on https://shop.example".
+	Summary string `json:"summary"`
+	// Site is the origin the step acts on, or omni's words for one it couldn't read.
+	Site string `json:"site"`
+	// SendsTo is another origin that what the step sends goes to.
+	SendsTo string `json:"sendsTo,omitempty"`
+	// Browser is which browser, and so whose sign-ins, in omni's words.
+	Browser string `json:"browser"`
+	// Data is where what the step carries comes from, in omni's words.
+	Data string `json:"data,omitempty"`
+	Undo Undo   `json:"undo"`
+	// UndoText is Undo, in omni's words.
+	UndoText string `json:"undoText"`
+	// PersonOnly says only a person at a terminal of their own can say yes.
+	PersonOnly bool `json:"personOnly,omitempty"`
+	// Values are the exact values the step uses, cut to fit.
+	Values []ConsequenceValue `json:"values,omitempty"`
+}
+
+// ConsequenceValue is one exact value a step uses. Label is omni's; Value may be a
+// model's words, which is why a client shows it as a value and never as a sentence.
+type ConsequenceValue struct {
+	Label ValueLabel `json:"label"`
+	Value string     `json:"value"`
+}
+
+// Activity is a browser or computer-use step as it ended, for the activity log a
+// person reads afterwards. Every field is the daemon's own: Text is worded from
+// Action, Outcome and fixed text (policy.Did), never from a page or a model.
+type Activity struct {
+	ToolCallID ToolCallID  `json:"toolCallId"`
+	Tool       string      `json:"tool"`
+	Action     Action      `json:"action"`
+	Outcome    StepOutcome `json:"outcome"`
+	// Asked says a person was asked first.
+	Asked bool   `json:"asked,omitempty"`
+	Text  string `json:"text"`
 }
 
 // ApprovalDecision answers an ApprovalRequest.
@@ -821,3 +894,4 @@ func (MCPServer) ItemKind() Kind        { return KindMCPServer }
 func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
 func (ModelOutput) ItemKind() Kind      { return KindModelOutput }
 func (Tombstone) ItemKind() Kind        { return KindTombstone }
+func (Activity) ItemKind() Kind         { return KindActivity }

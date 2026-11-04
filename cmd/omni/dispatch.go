@@ -204,6 +204,10 @@ func runSubcommand(inv *Invocation) int {
 		return runMCP(inv)
 	case "approve":
 		return runApprove(inv)
+	case "stop":
+		return runStop(inv)
+	case "activity":
+		return runActivity(inv)
 	case "ask":
 		return runAsk(inv)
 	case "schedule":

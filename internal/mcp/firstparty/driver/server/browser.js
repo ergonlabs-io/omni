@@ -1411,6 +1411,26 @@ async function pane(args, lease) {
   return json({ refusal: 'Nothing was done.' });
 }
 
+// stopAll is a person's stop (BR-14). Every plan is forgotten, so no step judged
+// before it can be taken after it, and every page stops loading, which ends a
+// navigation a step began. It takes the browser from nobody, and it runs at once,
+// outside the queue every other call waits in.
+async function stopAll() {
+  const forgot = state.plans.size;
+  state.plans.clear();
+  let pages = 0;
+  if (state.ctx) {
+    for (const p of state.ctx.pages()) {
+      if (p.isClosed()) continue;
+      const cdp = await cdpFor(p).catch(() => null);
+      if (cdp) await cdp.send('Page.stopLoading').catch(() => {});
+      pages++;
+    }
+  }
+  changed();
+  return json({ stopped: true, plans: forgot, pages });
+}
+
 const BUTTONS = new Set(['left', 'right', 'middle']);
 const MAX_EVENTS = 64;
 
@@ -1463,6 +1483,8 @@ async function call(params, lease) {
     });
   }
   if (name === PANE) {
+    // A stop doesn't wait its turn: what it stops may be the step being taken.
+    if (args.op === 'stop') return stopAll();
     return serial(() => pane(args, lease));
   }
   if (name === RESUME) {

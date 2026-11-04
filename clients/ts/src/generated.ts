@@ -2,6 +2,7 @@
 
 export interface Protocol {
 Action?: Action
+Activity?: Activity
 AgentCommandParams?: AgentCommandParams
 AgentCommandResult?: AgentCommandResult
 AgentLinkParams?: AgentLinkParams
@@ -51,6 +52,8 @@ CompactParams?: CompactParams
 CompactResult?: CompactResult
 Compaction?: Compaction
 Conflict?: Conflict
+Consequence?: Consequence
+ConsequenceValue?: ConsequenceValue
 ContextPrefix?: ContextPrefix
 ContextUsage?: ContextUsage
 Cost?: Cost
@@ -186,6 +189,8 @@ Spec?: Spec
 Spending?: Spending
 StatusResult?: StatusResult
 StepUsage?: StepUsage
+StopParams?: StopParams
+StopResult?: StopResult
 StuckWriter?: StuckWriter
 Subject?: Subject
 SubmitParams?: SubmitParams
@@ -225,6 +230,14 @@ class: string
 flow: string
 origin: string
 tier: string
+}
+export interface Activity {
+action: Action
+asked?: (boolean | null)
+outcome: string
+text: string
+tool: string
+toolCallId: string
 }
 export interface AgentCommandParams {
 agent: string
@@ -287,12 +300,28 @@ toolCallId?: (string | null)
 export interface Subject {
 action?: (Action | null)
 command?: (string | null)
+consequence?: (Consequence | null)
 escalation?: (string | null)
 fieldOrder?: (string[] | null)
 responseSchema?: unknown
 source?: (string | null)
 tool?: (string | null)
 type: string
+}
+export interface Consequence {
+browser: string
+data?: (string | null)
+personOnly?: (boolean | null)
+sendsTo?: (string | null)
+site: string
+summary: string
+undo: string
+undoText: string
+values?: (ConsequenceValue[] | null)
+}
+export interface ConsequenceValue {
+label: string
+value: string
 }
 export interface Artifact {
 id: string
@@ -1379,6 +1408,14 @@ calls: number
 costUsd?: (number | null)
 partial?: (boolean | null)
 }
+export interface StopParams {
+clientMsgId: string
+sessionId: string
+}
+export interface StopResult {
+browser: string
+interrupted: (string[] | null)
+}
 export interface SubmitParams {
 clientMsgId: string
 input: Input
@@ -1596,6 +1633,7 @@ export interface Methods {
   'session.resume': { params: ResumeParams; result: SessionResult }
   'session.revert': { params: RevertParams; result: Outcome }
   'session.scrub': { params: ScrubParams; result: ScrubResult }
+  'session.stop': { params: StopParams; result: StopResult }
   'session.submit': { params: SubmitParams; result: SubmitResult }
   'session.subscribe': { params: SubscribeParams; result: SubscribeResult }
   'session.todo': { params: SessionRef; result: TodoResult }

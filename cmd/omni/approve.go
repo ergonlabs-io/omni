@@ -28,6 +28,10 @@ the first answer counts, so one that comes second fails and changes nothing.
 
 Words after "the agent says" are the model's. They prove nothing.
 
+A browser step is shown by what it would do: where, what it sends, in which
+browser, and whether it can be undone. omni words all of it; a quoted value is
+the exact text the step uses, which the model may have written.
+
 A yes to a tainted session's approval can only come from a terminal of your own, in
 the foreground, and not from inside a session. Anything can say no.
 
@@ -169,7 +173,9 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int 
 		fmt.Fprintf(w, "%s  session %s\n", cell(string(p.Request.ApprovalID)), cell(string(p.SessionID)))
 		fmt.Fprintf(w, "  %s\n", strings.ReplaceAll(event.Item{Body: p.Request}.Text(), "\n", "\n  "))
 		s := p.Request.Subject
-		if s.Command != "" {
+		// A step's consequence says what it does in omni's words, with its exact
+		// values; the raw call would only say how.
+		if s.Command != "" && s.Consequence == nil {
 			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
 		}
 		if len(s.ResponseSchema) > 0 {

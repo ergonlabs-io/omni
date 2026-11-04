@@ -51,6 +51,51 @@
       ],
       "type": "object"
     },
+    "Activity": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Action"
+        },
+        "asked": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "examples": [
+            "done",
+            "failed",
+            "refused",
+            "rejected",
+            "stopped",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolCallId",
+        "tool",
+        "action",
+        "outcome",
+        "text"
+      ],
+      "type": "object"
+    },
     "AgentCommandParams": {
       "properties": {
         "agent": {
@@ -1722,6 +1767,102 @@
       "required": [
         "path",
         "why"
+      ],
+      "type": "object"
+    },
+    "Consequence": {
+      "properties": {
+        "browser": {
+          "type": "string"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "personOnly": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sendsTo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "site": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "undo": {
+          "examples": [
+            "yes",
+            "maybe_not",
+            "no",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "undoText": {
+          "type": "string"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ConsequenceValue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "summary",
+        "site",
+        "browser",
+        "undo",
+        "undoText"
+      ],
+      "type": "object"
+    },
+    "ConsequenceValue": {
+      "properties": {
+        "label": {
+          "examples": [
+            "typed",
+            "address",
+            "typed_before"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
       ],
       "type": "object"
     },
@@ -3482,6 +3623,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "activity"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Activity"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "approval_decision"
               }
             },
@@ -3860,6 +4016,7 @@
         },
         "kind": {
           "examples": [
+            "activity",
             "approval_decision",
             "approval_request",
             "assistant_message",
@@ -7066,6 +7223,46 @@
       ],
       "type": "object"
     },
+    "StopParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
+    "StopResult": {
+      "properties": {
+        "browser": {
+          "type": "string"
+        },
+        "interrupted": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "interrupted",
+        "browser"
+      ],
+      "type": "object"
+    },
     "StuckWriter": {
       "properties": {
         "pid": {
@@ -7093,6 +7290,16 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "consequence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Consequence"
             },
             {
               "type": "null"
@@ -7690,6 +7897,7 @@
           "anyOf": [
             {
               "examples": [
+                "activity",
                 "approval_decision",
                 "approval_request",
                 "assistant_message",
@@ -8948,6 +9156,15 @@
         "$ref": "#/$defs/ScrubResult"
       },
       "x-grant": "session.manage"
+    },
+    "session.stop": {
+      "params": {
+        "$ref": "#/$defs/StopParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StopResult"
+      },
+      "x-grant": "session.prompt"
     },
     "session.submit": {
       "params": {

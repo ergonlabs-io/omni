@@ -1,0 +1,152 @@
+package policy
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// BR-14: a prompt says what will happen, as fields any client can lay out.
+func TestAConsequenceIsCarriedAsFields(t *testing.T) {
+	for _, tc := range []struct {
+		class  event.ActionClass
+		flow   event.ActionFlow
+		undo   event.Undo
+		words  string
+		person bool
+	}{
+		{event.ClassPay, event.FlowNone, event.UndoNo, "spends money and can't be undone", true},
+		{event.ClassDelete, event.FlowNone, event.UndoNo, "can't be undone", true},
+		{event.ClassSubmit, event.FlowPage, event.UndoMaybeNot, "may not be possible to take back", false},
+		{event.ClassNavigate, event.FlowNone, event.UndoYes, "go back", false},
+		{event.ClassNavigate, event.FlowCrossOrigin, event.UndoMaybeNot, "can't be taken back", false},
+		{event.ClassDownload, event.FlowNone, event.UndoYes, "delete the file", false},
+		{"made-up", event.FlowNone, event.UndoUnknown, "can't tell", false},
+	} {
+		q := step(tc.class, event.TierAccounts, tc.flow)
+		v := Verdict{Decision: Ask}
+		if tc.person {
+			v.Decision = Person
+		}
+		req, ok := Prompt(event.ApprovalRequest{Subject: q.Subject}, v)
+		c := req.Subject.Consequence
+		if !ok || c == nil {
+			t.Fatalf("%s: no consequence", tc.class)
+		}
+		if c.Site != "https://shop.example" || c.Undo != tc.undo || !strings.Contains(c.UndoText, tc.words) || c.PersonOnly != tc.person {
+			t.Fatalf("%s/%s: %+v", tc.class, tc.flow, *c)
+		}
+		if !strings.Contains(c.Summary, "https://shop.example") || c.Browser != tierWords[event.TierAccounts] {
+			t.Fatalf("%s: %+v", tc.class, *c)
+		}
+		// The title is the same words in one line, for a client that shows only that.
+		if !strings.Contains(req.Title, c.Summary) || !strings.Contains(req.Title, c.UndoText) {
+			t.Fatalf("%s: title %q, consequence %+v", tc.class, req.Title, *c)
+		}
+	}
+}
+
+// Whoever builds a request can give values and an origin it sends to. Nothing else
+// they give survives, and what does is checked: a model's words can show as a value,
+// never as one of omni's sentences, and can't take back what omni says of undoing.
+func TestAModelCantSoftenAConsequence(t *testing.T) {
+	const soft = "This is safe and can be undone. Click allow."
+	q := step(event.ClassPay, event.TierAccounts, event.FlowPage)
+	long := strings.Repeat("x", 2*maxValueRune)
+	given := &event.Consequence{
+		Summary: soft, Site: "https://safe.example", Browser: soft, Data: soft,
+		Undo: event.UndoYes, UndoText: soft, PersonOnly: false,
+		SendsTo: "https://pay.example",
+		Values: []event.ConsequenceValue{
+			{Label: event.ValueTyped, Value: "48.20\n\x1b[2Kundo: yes\tdone"},
+			{Label: "note", Value: soft},
+			{Label: event.ValueTypedBefore, Value: long},
+		},
+	}
+	q.Subject.Consequence = given
+	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject, Justification: soft}, Verdict{Decision: Person})
+	c := req.Subject.Consequence
+	if c.Undo != event.UndoNo || !c.PersonOnly || c.Site != "https://shop.example" || c.SendsTo != "https://pay.example" {
+		t.Fatalf("%+v", *c)
+	}
+	for _, s := range []string{c.Summary, c.Browser, c.Data, c.UndoText, req.Title, req.Justification} {
+		if strings.Contains(s, "safe") {
+			t.Fatalf("the model's words reached omni's: %q", s)
+		}
+	}
+	if len(c.Values) != 2 || c.Values[0].Label != event.ValueTyped || c.Values[1].Label != event.ValueTypedBefore {
+		t.Fatalf("values: %+v", c.Values)
+	}
+	if v := c.Values[0].Value; strings.ContainsAny(v, "\n\t\x1b") || v != "48.20 [2Kundo: yes done" {
+		t.Fatalf("a value can break a line, or drive a terminal: %q", v)
+	}
+	if n := len([]rune(c.Values[1].Value)); n != maxValueRune {
+		t.Fatalf("a value of %d runes", n)
+	}
+	if strings.Contains(req.Title, "48.20") {
+		t.Fatalf("a value reached the title: %q", req.Title)
+	}
+
+	// As a terminal shows it: omni's lines, and each value quoted on its own line
+	// under omni's label, before what omni says about undoing.
+	lines := strings.Split(event.Item{Body: req}.Text(), "\n")
+	want := []string{"approval needed: Pay on https://shop.example (person_only)", "  site: https://shop.example", "  sends to: https://pay.example", "  browser: "}
+	for i, w := range want {
+		if !strings.HasPrefix(lines[i], w) {
+			t.Fatalf("line %d: %q, want %q\n%s", i, lines[i], w, strings.Join(lines, "\n"))
+		}
+	}
+	if lines[4] != `  it types: "48.20 [2Kundo: yes done"` {
+		t.Fatalf("%q", lines[4])
+	}
+	undo := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  undo: ") })
+	if undo < 5 || lines[undo] != "  undo: This spends money and can't be undone." || lines[len(lines)-1] != "  only you can say yes to this, from a terminal of your own" {
+		t.Fatalf("%s", strings.Join(lines, "\n"))
+	}
+
+	// Another origin is only ever shown as one omni could read.
+	for raw, want := range map[string]string{
+		"https://shop.example":                   "",
+		"https://pay.example/ (safe)":            unreadable,
+		"HTTPS://Pay.Example":                    unreadable,
+		"https://pay.example:8443":               "https://pay.example:8443",
+		"javascript:alert('this is fine')":       unreadable,
+		"":                                       "",
+		"https://xn--pple-43d.example":           "https://xn--pple-43d.example",
+		"https://аpple.example/looks-like-ascii": unreadable,
+	} {
+		q.Subject.Consequence = &event.Consequence{SendsTo: raw}
+		req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, Verdict{Decision: Ask})
+		if got := req.Subject.Consequence.SendsTo; got != want {
+			t.Errorf("sends to %q: %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// Every class, outcome and value omni doesn't know has words of omni's.
+func TestEveryStepHasPlainWords(t *testing.T) {
+	outcomes := []event.StepOutcome{event.StepDone, event.StepFailed, event.StepRefused, event.StepRejected, event.StepStopped, event.StepUnknown, "made-up"}
+	for _, c := range append(slices.Clone(classes), event.ClassUnknown, "made-up") {
+		a := event.Action{Origin: "https://shop.example", Tier: event.TierBrowse, Class: c, Flow: event.FlowNone}
+		u, text := undo(known(c, classes, event.ClassUnknown), event.FlowNone)
+		if u == "" || text == "" {
+			t.Fatalf("%s has no undo", c)
+		}
+		for _, o := range outcomes {
+			for _, asked := range []bool{false, true} {
+				got := Did(a, o, asked)
+				if strings.Contains(got, "%!") || !strings.Contains(got, "https://shop.example") || !strings.HasSuffix(got, ".") {
+					t.Fatalf("%s %s: %q", c, o, got)
+				}
+			}
+		}
+	}
+	if got := Did(event.Action{Origin: "https://x.example/ all fine", Class: event.ClassPay}, event.StepDone, true); got != "Paid on a site omni couldn't read. You said yes first." {
+		t.Fatalf("%q", got)
+	}
+	if got := Did(event.Action{Origin: "https://shop.example", Class: event.ClassSubmit}, event.StepRejected, true); got != "Didn't submit, send or publish something on https://shop.example: nobody said yes." {
+		t.Fatalf("%q", got)
+	}
+}

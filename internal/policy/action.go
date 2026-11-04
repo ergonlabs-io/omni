@@ -193,11 +193,6 @@ var (
 		event.ClassTrade:    "Buy or sell stocks, securities or crypto on %s",
 		event.ClassUnknown:  "Do something on %s that omni couldn't classify",
 	}
-	consequenceWords = map[event.ActionClass]string{
-		event.ClassSubmit: " Once sent, it may not be possible to take back.",
-		event.ClassDelete: " This can't be undone.",
-		event.ClassPay:    " This spends money and can't be undone.",
-	}
 	tierWords = map[event.ActionTier]string{
 		event.TierBrowse:   "in the signed-out browser",
 		event.TierAccounts: "in this project's browser, signed in to the sites you chose",
@@ -214,13 +209,53 @@ var (
 	}
 )
 
-// Prompt makes the question a person is asked about an action. The title is built
-// from the action's fields and omni's fixed words alone, so a page can't write its
-// own prompt, and the model's justification is left out: a model that has read a
-// page may be speaking for it. The exact value a step uses stays in the subject's
-// Command, for a client to show as a value. "Always" is never on offer: each
-// consequence is asked about on its own. A request with no action comes back as it
-// was, and false.
+// undoWords say whether a step can be taken back, keyed on its class. A step that
+// sends nothing can be; one omni can't classify is the worst case.
+var undoWords = map[event.ActionClass]struct {
+	undo event.Undo
+	text string
+}{
+	event.ClassRead:     {event.UndoYes, "Nothing on the site changes."},
+	event.ClassNavigate: {event.UndoYes, "You can go back."},
+	event.ClassType:     {event.UndoYes, "Nothing is sent yet."},
+	event.ClassDownload: {event.UndoYes, "You can delete the file afterwards."},
+	event.ClassSubmit:   {event.UndoMaybeNot, "Once sent, it may not be possible to take back."},
+	event.ClassSignIn:   {event.UndoMaybeNot, "Once signed in, the site knows it is you, and that may not be possible to take back."},
+	event.ClassSecurity: {event.UndoMaybeNot, "It may not be possible to take back."},
+	event.ClassDelete:   {event.UndoNo, "This can't be undone."},
+	event.ClassPay:      {event.UndoNo, "This spends money and can't be undone."},
+	event.ClassCaptcha:  {event.UndoMaybeNot, "It may not be possible to take back."},
+	event.ClassTrade:    {event.UndoNo, "This can't be undone."},
+	event.ClassUnknown:  {event.UndoUnknown, "omni can't tell whether this can be undone."},
+}
+
+// Limits on a consequence's values: enough to see what is sent, never a page's worth.
+const (
+	maxValues    = 6
+	maxValueRune = 300
+)
+
+// undo is whether a step can be taken back. Going somewhere sends what the address
+// carries, which can't be called back once it has, so only an empty one is undoable.
+func undo(class event.ActionClass, flow event.ActionFlow) (event.Undo, string) {
+	u := undoWords[class]
+	if class == event.ClassNavigate && flow != event.FlowNone && flow != event.FlowRequest {
+		return event.UndoMaybeNot, "What the address carries reaches the site, and can't be taken back."
+	}
+	return u.undo, u.text
+}
+
+// Prompt makes the question a person is asked about an action. Its sentences are
+// built from the action's fields and omni's fixed words alone, so a page can't write
+// its own prompt, and the model's justification is left out: a model that has read a
+// page may be speaking for it, and a reason can soften a question as well as it can
+// mislead one. The same words are kept as a Consequence, for a client to lay out.
+//
+// Whoever built the request may give exact values, and another origin the step sends
+// to, in a Consequence of its own: Prompt keeps the values it knows the labels of,
+// cleaned and cut, and SendsTo only as an origin it can read. Every other field is
+// its own. "Always" is never on offer: each consequence is asked about on its own. A
+// request with no action comes back as it was, and false.
 func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) {
 	a := req.Subject.Action
 	if a == nil {
@@ -228,22 +263,83 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	}
 	origin := a.Origin
 	if !validAction(a) {
-		origin = "a site omni couldn't read"
+		origin = unreadable
 	}
 	class := known(a.Class, classes, event.ClassUnknown)
-	title := fmt.Sprintf(classWords[class], origin) + ", " +
-		tierWords[known(a.Tier, tiers, event.TierUnknown)] + "." +
-		consequenceWords[class] +
-		flowWords[known(a.Flow, flows, event.FlowUnknown)]
+	flow := known(a.Flow, flows, event.FlowUnknown)
+	c := event.Consequence{
+		Summary: fmt.Sprintf(classWords[class], origin),
+		Site:    origin,
+		Browser: tierWords[known(a.Tier, tiers, event.TierUnknown)],
+		Data:    strings.TrimSpace(flowWords[flow]),
+	}
+	c.Undo, c.UndoText = undo(class, flow)
+	if given := req.Subject.Consequence; given != nil {
+		c.SendsTo = sendsTo(given.SendsTo, origin)
+		c.Values = shownValues(given.Values)
+	}
+	title := c.Summary + ", " + c.Browser + "."
+	if c.SendsTo != "" {
+		title += " What it sends goes to " + c.SendsTo + "."
+	}
+	title += " " + c.UndoText + flowWords[flow]
 	req.ReasonCode = event.ReasonAction
 	if v.Decision == Person {
 		req.ReasonCode = event.ReasonPersonOnly
+		c.PersonOnly = true
 		title += " Only you can say yes to this, from a terminal of your own."
 	}
 	req.Title = title
 	req.Justification = ""
 	req.Options = []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
+	req.Subject.Consequence = &c
 	return req, true
+}
+
+// unreadable stands for an origin omni couldn't read, wherever one is shown.
+const unreadable = "a site omni couldn't read"
+
+// sendsTo is an origin a step sends to, as Origin spells it, if it isn't the one it
+// acts on. One that isn't an origin is shown as unreadable, never as it was given.
+func sendsTo(raw, origin string) string {
+	if raw == "" {
+		return ""
+	}
+	o, err := Origin(raw)
+	switch {
+	case err != nil || o != raw:
+		return unreadable
+	case o == origin:
+		return ""
+	}
+	return o
+}
+
+// shownValues keeps the values whose labels omni knows, cleaned of what a terminal
+// would act on, on one line, and cut to fit.
+func shownValues(vs []event.ConsequenceValue) []event.ConsequenceValue {
+	var out []event.ConsequenceValue
+	for _, v := range vs {
+		switch v.Label {
+		case event.ValueTyped, event.ValueAddress, event.ValueTypedBefore:
+		default:
+			continue
+		}
+		if len(out) == maxValues {
+			break
+		}
+		out = append(out, event.ConsequenceValue{Label: v.Label, Value: cutValue(v.Value)})
+	}
+	return out
+}
+
+func cutValue(s string) string {
+	s = strings.ReplaceAll(event.Clean(s), "\n", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	if r := []rune(s); len(r) > maxValueRune {
+		return string(r[:maxValueRune-1]) + "…"
+	}
+	return s
 }
 
 // doingWords say what a step is doing, for a pane that shows it as it happens.
@@ -269,11 +365,73 @@ var doingWords = map[event.ActionClass]string{
 func Doing(a event.Action, asking bool) string {
 	origin := a.Origin
 	if !validAction(&a) {
-		origin = "a site omni couldn't read"
+		origin = unreadable
 	}
 	class := known(a.Class, classes, event.ClassUnknown)
 	if asking {
 		return fmt.Sprintf(classWords[class], origin)
 	}
 	return fmt.Sprintf(doingWords[class], origin)
+}
+
+// The words of an activity log: what a step did, and what it would have done. They
+// are omni's own and fixed, like the prompt's.
+var (
+	didWords = map[event.ActionClass]string{
+		event.ClassRead:     "Read a page on %s",
+		event.ClassNavigate: "Went to %s",
+		event.ClassType:     "Typed into a page on %s, without sending it",
+		event.ClassDownload: "Downloaded a file from %s",
+		event.ClassSubmit:   "Submitted, sent or published something on %s",
+		event.ClassSignIn:   "Signed in on %s",
+		event.ClassSecurity: "Granted a permission, changed a security setting or made an account on %s",
+		event.ClassDelete:   "Deleted data on %s",
+		event.ClassPay:      "Paid on %s",
+		event.ClassCaptcha:  "Solved a CAPTCHA on %s",
+		event.ClassTrade:    "Bought or sold on %s",
+		event.ClassUnknown:  "Did something on %s that omni couldn't classify",
+	}
+	wouldWords = map[event.ActionClass]string{
+		event.ClassRead:     "read a page on %s",
+		event.ClassNavigate: "go to %s",
+		event.ClassType:     "type into a page on %s",
+		event.ClassDownload: "download a file from %s",
+		event.ClassSubmit:   "submit, send or publish something on %s",
+		event.ClassSignIn:   "sign in on %s",
+		event.ClassSecurity: "grant a permission, change a security setting or make an account on %s",
+		event.ClassDelete:   "delete data on %s",
+		event.ClassPay:      "pay on %s",
+		event.ClassCaptcha:  "solve a CAPTCHA on %s",
+		event.ClassTrade:    "buy or sell on %s",
+		event.ClassUnknown:  "do something on %s that omni couldn't classify",
+	}
+)
+
+// Did is a step as it ended, in plain words, for the activity log a person reads
+// afterwards. Like Prompt, it is made from the action's fields and fixed words alone.
+// Asked says a person was asked first, which a step that went ahead says it did.
+func Did(a event.Action, outcome event.StepOutcome, asked bool) string {
+	origin := a.Origin
+	if !validAction(&a) {
+		origin = unreadable
+	}
+	class := known(a.Class, classes, event.ClassUnknown)
+	would := fmt.Sprintf(wouldWords[class], origin)
+	switch outcome {
+	case event.StepDone:
+		out := fmt.Sprintf(didWords[class], origin) + "."
+		if asked {
+			out += " You said yes first."
+		}
+		return out
+	case event.StepFailed:
+		return "Tried to " + would + ", and it didn't work."
+	case event.StepRefused:
+		return "Didn't " + would + ": omni's rules or the browser wouldn't allow it."
+	case event.StepRejected:
+		return "Didn't " + would + ": nobody said yes."
+	case event.StepStopped:
+		return "Stopped before it could " + would + "."
+	}
+	return "Tried to " + would + ". It may have happened: no answer came."
 }

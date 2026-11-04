@@ -663,6 +663,18 @@ type (
 		TokensBefore int64 `json:"tokensBefore,omitempty"`
 		TokensAfter  int64 `json:"tokensAfter,omitempty"`
 	}
+	// StopParams is a person's stop: see call.sessionStop.
+	StopParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+	}
+	// StopResult says what a stop reached. Interrupted are the sessions whose turn
+	// was told to stop, the one named first. Browser is what became of its project's
+	// browser: stopped, not_running, or none for a session that has no browser.
+	StopResult struct {
+		Interrupted []event.SessionID `json:"interrupted"`
+		Browser     string            `json:"browser"`
+	}
 	// CancelParams ends a session and every session below it.
 	CancelParams struct {
 		SessionID   event.SessionID `json:"sessionId"`
