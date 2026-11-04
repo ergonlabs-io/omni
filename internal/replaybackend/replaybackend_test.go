@@ -329,6 +329,46 @@ func TestLoadErrors(t *testing.T) {
 	}
 }
 
+func TestLoadToleratesATornLastLineOnly(t *testing.T) {
+	req := `{"seq":1,"type":"request","method":"POST","url":"/x","body_file":"001.request.json"}` + "\n"
+	resp := `{"seq":1,"type":"response","status":200,"body_file":"001.response.sse"}` + "\n"
+	write := func(index string) string {
+		dir := t.TempDir()
+		for name, content := range map[string]string{
+			exchangeLogName: index, "001.request.json": `{"n":1}`, "001.response.sse": "data: {}\n\n",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	// The session died partway through writing the next request's line.
+	for _, torn := range []string{`{"seq":2,"type":"requ`, `{"seq":2,"type":"request","method":"PO`, `{`} {
+		b, err := Load(write(req + resp + torn))
+		if err != nil {
+			t.Fatalf("torn last line %q: %v", torn, err)
+		}
+		if _, got := post(t, startBackend(t, b)+"/x", []byte(`{"n":1}`)); string(got) != "data: {}\n\n" {
+			t.Errorf("torn last line: replayed %q", got)
+		}
+	}
+
+	// A whole line that does not parse is damage, last or not, and so is a tear
+	// with lines after it.
+	for name, index := range map[string]string{
+		"damage before the end":   req + `{"seq":2,"type":"requ` + "\n" + resp,
+		"damaged line, newline":   req + resp + `{"seq":2,"type":"requ` + "\n",
+		"damage first":            "garbage\n" + req + resp,
+		"damage then a torn tail": req + "garbage\n" + resp + `{"seq":2`,
+	} {
+		if _, err := Load(write(index)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
 // TestFixturesHoldNothingReal guards the rule that keeps real traffic out of
 // git: bodies are recorded unredacted, and a leaked key can't be taken back.
 func TestFixturesHoldNothingReal(t *testing.T) {

@@ -2,7 +2,10 @@ package record
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,35 +22,38 @@ const (
 	sideChain  event.ThreadID = "side"
 	otherChain event.ThreadID = "other"
 
-	// signalWindow is how much of each end of a body is searched for the fields
-	// that give a side request away. Bodies run to megabytes and this is on the
-	// way out to the model, but the agents put these fields at the ends: Claude
-	// Code last, after messages, and Codex first.
-	signalWindow = 16 << 10
 	// sideMaxTokens is the most a side request asks for: quota probes ask for 1.
 	// A conversation asks for tens of thousands.
 	sideMaxTokens = 4096
 )
 
 // classify says which thread a model call belongs to, from its headers and a
-// glance at its body. Subagents name themselves in a header. Side requests, such
-// as title generation and quota probes, don't: by headers alone they look like
-// the main thread. A call with no clear signal is main.
-func classify(provider string, h http.Header, body []byte) (event.ThreadID, event.ThreadKind) {
+// look at its body. Subagents name themselves in a header, and need no look.
+// Side requests, such as title generation and quota probes, don't: by headers
+// alone they look like the main thread.
+//
+// A body that can't be read as JSON can't be told from either, so it is filed as
+// a side request, which keeps it out of the main chain, and readable is false so
+// the caller flags the call rather than leave the guess unmarked.
+func classify(provider string, h http.Header, body []byte) (thread event.ThreadID, kind event.ThreadKind, readable bool) {
 	if id := h.Get("X-Claude-Code-Agent-Id"); id != "" {
-		return event.ThreadID(id), event.ThreadSubagent
+		return event.ThreadID(id), event.ThreadSubagent, true
 	}
-	thread := mainThread
+	thread = mainThread
 	if window, _, _ := strings.Cut(h.Get("X-Codex-Window-Id"), ":"); window != "" {
 		thread = event.ThreadID(window)
 		if h.Get("X-Codex-Parent-Thread-Id") != "" || h.Get("X-Openai-Subagent") != "" {
-			return thread, event.ThreadSubagent
+			return thread, event.ThreadSubagent, true
 		}
 	}
-	if isSideRequest(provider, body) {
-		return thread, event.ThreadSide
+	side, readable := isSideRequest(provider, body)
+	switch {
+	case !readable:
+		return thread, event.ThreadSide, false
+	case side:
+		return thread, event.ThreadSide, true
 	}
-	return thread, event.ThreadMain
+	return thread, event.ThreadMain, true
 }
 
 // chainFor picks the request chain a model call is stored in.
@@ -58,53 +64,82 @@ func chainFor(call event.ModelCall) event.ThreadID {
 	return call.ThreadID
 }
 
-// isSideRequest reads body shape. A conversation streams, and on Anthropic it
-// also has tools and room to answer. These are byte searches rather than a parse,
-// so a nested key can be mistaken for a top-level one, which at worst calls a
-// side request main.
-func isSideRequest(provider string, body []byte) bool {
-	stream, ok := bodyField(body, "stream")
-	if ok && !bytes.HasPrefix(stream, []byte("true")) {
-		return true
+// requestShape is what a request's top-level fields say about what it is for.
+type requestShape struct {
+	streams   bool  // "stream" is true
+	hasStream bool  // "stream" is there at all
+	maxTokens int   // "max_tokens", or -1 when absent or not a whole number
+	hasTools  bool  // "tools" is a non-empty array
+	err       error // the body could not be read as a JSON object
+}
+
+// readShape walks body's JSON one token at a time, taking only top-level keys:
+// a "stream" or "tools" inside a message, a tool's schema or a string is
+// somebody else's field. It stops as soon as it has every field provider needs,
+// which for Codex is the first key and for Claude Code is the last.
+func readShape(provider string, body []byte) requestShape {
+	shape := requestShape{maxTokens: -1}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil {
+		shape.err = err
+		return shape
+	} else if tok != json.Delim('{') {
+		shape.err = errors.New("the body is not a JSON object")
+		return shape
 	}
-	// A body larger than the windows can hide the field, so its absence says
-	// nothing. Evidence is only ever needed to call a request side.
-	if !ok && len(body) <= 2*signalWindow {
-		return true
-	}
-	if provider != ledger.ProviderAnthropic {
-		return false
-	}
-	if value, ok := bodyField(body, "max_tokens"); ok {
-		digits := value[:len(value)-len(bytes.TrimLeft(value, "0123456789"))]
-		if n, err := strconv.Atoi(string(digits)); err == nil && n <= sideMaxTokens {
-			return true
+	anthropic := provider == ledger.ProviderAnthropic
+	var sawStream, sawMax, sawTools bool
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			shape.err = err
+			return shape
+		}
+		key, _ := tok.(string)
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			shape.err = err
+			return shape
+		}
+		switch key {
+		case "stream":
+			sawStream, shape.hasStream = true, true
+			shape.streams = string(bytes.TrimSpace(value)) == "true"
+		case "max_tokens":
+			sawMax = true
+			if n, err := strconv.Atoi(string(bytes.TrimSpace(value))); err == nil {
+				shape.maxTokens = n
+			}
+		case "tools":
+			sawTools = true
+			shape.hasTools = !slices.Contains([]string{"[]", "null"}, string(bytes.TrimSpace(value)))
+		}
+		if sawStream && (!anthropic || sawMax && sawTools) {
+			return shape
 		}
 	}
-	return !hasTools(body)
-}
-
-// bodyField returns what follows a key's colon, searching the end of the body
-// first. Quotes inside a JSON string are escaped, so a match is always a key.
-func bodyField(body []byte, key string) ([]byte, bool) {
-	quoted := []byte(`"` + key + `"`)
-	tail := body[max(0, len(body)-signalWindow):]
-	if i := bytes.LastIndex(tail, quoted); i >= 0 {
-		return afterColon(tail[i+len(quoted):]), true
+	if _, err := dec.Token(); err != nil {
+		shape.err = err
 	}
-	head := body[:min(len(body), signalWindow)]
-	if i := bytes.Index(head, quoted); i >= 0 {
-		return afterColon(head[i+len(quoted):]), true
+	return shape
+}
+
+// isSideRequest reads body shape. A conversation streams, and on Anthropic it
+// also has tools and room to answer. The second result is false when the body
+// could not be read, in which case the first says nothing.
+func isSideRequest(provider string, body []byte) (side, readable bool) {
+	shape := readShape(provider, body)
+	if shape.err != nil {
+		return false, false
 	}
-	return nil, false
-}
-
-func afterColon(b []byte) []byte {
-	return bytes.TrimLeft(bytes.TrimLeft(bytes.TrimLeft(b, " \t\r\n"), ":"), " \t\r\n")
-}
-
-func hasTools(body []byte) bool {
-	quoted := []byte(`"tools"`)
-	i := bytes.Index(body, quoted)
-	return i >= 0 && !bytes.HasPrefix(afterColon(body[i+len(quoted):]), []byte("[]"))
+	if !shape.streams {
+		return true, true
+	}
+	if provider != ledger.ProviderAnthropic {
+		return false, true
+	}
+	if shape.maxTokens >= 0 && shape.maxTokens <= sideMaxTokens {
+		return true, true
+	}
+	return !shape.hasTools, true
 }

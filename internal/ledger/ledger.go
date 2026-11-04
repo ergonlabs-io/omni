@@ -57,6 +57,9 @@ const (
 	// FlagEstimated: the row's token count comes from a size, not from a
 	// provider, so it is there for comparing, not for billing.
 	FlagEstimated = "estimated"
+	// FlagUnreadableRequest: the request body could not be read as JSON, so
+	// which thread the call belongs to is a guess (it is filed as a side request).
+	FlagUnreadableRequest = "unreadable_request"
 	// FlagBodyNotDurable: the request's body could not be fsynced, so a power
 	// loss may have taken it even though the call is in the log. It is set on
 	// the call's item and never on a row, whose numbers it doesn't touch.
@@ -130,6 +133,7 @@ type Call struct {
 	Model    string // the requested model, where there's no body to read it from
 	Status   int
 	TTFB     time.Duration
+	Flags    []string // what is already known to be wrong with the call, from before its response
 }
 
 // Row combines a call with its parsed response. latency is nil if unknown.
@@ -148,7 +152,7 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 		Tier:           resp.tier(c.Provider),
 		InferenceGeo:   resp.InferenceGeo,
 		TTFBMs:         c.TTFB.Milliseconds(),
-		Flags:          resp.Flags,
+		Flags:          slices.Concat(resp.Flags, c.Flags),
 	}
 	if row.Model == "" {
 		row.Model = row.RequestedModel

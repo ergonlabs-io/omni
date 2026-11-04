@@ -3,6 +3,7 @@ package record
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,8 +16,6 @@ func TestClassify(t *testing.T) {
 		anthropic = ledger.ProviderAnthropic
 		openai    = ledger.ProviderOpenAI
 	)
-	// A real main-thread request carries more after messages than this, which is
-	// what makes the ends worth searching and the middle not.
 	conversation := func(n int) string {
 		return `{"model":"m","messages":[` + strings.Repeat(`{"role":"user","content":"x"},`, n) +
 			`{"role":"user","content":"y"}],"system":[],"tools":[{"name":"Read"}],` +
@@ -26,6 +25,7 @@ func TestClassify(t *testing.T) {
 	codex := http.Header{"X-Codex-Window-Id": {"th-1:7"}}
 	codexChild := http.Header{"X-Codex-Window-Id": {"th-2:0"}, "X-Codex-Parent-Thread-Id": {"th-1"}}
 	large := 1 << 20 / 30
+	pad := strings.Repeat("x", 48<<10)
 
 	tests := []struct {
 		name     string
@@ -56,9 +56,33 @@ func TestClassify(t *testing.T) {
 		{"key text inside a message is not a key", anthropic, nil,
 			`{"model":"m","messages":[{"content":"\"stream\":false, \"max_tokens\":1"}],"tools":[{}],"max_tokens":64000,"stream":true}`,
 			mainThread, event.ThreadMain},
-		{"large body hiding its fields is not evidence", anthropic, nil,
-			`{"tools":[{}],"pad":"` + strings.Repeat("x", 3*signalWindow) + `","stream":true,"pad2":"` + strings.Repeat("x", 3*signalWindow) + `"}`,
+		{"fields past a large middle still count", anthropic, nil,
+			`{"tools":[{}],"pad":"` + pad + `","stream":true,"pad2":"` + pad + `","max_tokens":64000}`,
 			mainThread, event.ThreadMain},
+
+		// Only top-level keys count.
+		{"stream nested in a message is not the stream key", anthropic, nil,
+			`{"messages":[{"role":"user","stream":true}],"tools":[{}],"max_tokens":64000}`,
+			mainThread, event.ThreadSide},
+		{"stream nested in a tool schema", anthropic, nil,
+			`{"tools":[{"name":"t","input_schema":{"properties":{"stream":{"type":"boolean"}}}}],"max_tokens":64000}`,
+			mainThread, event.ThreadSide},
+		{"tools nested in a message is not the tools key", anthropic, nil,
+			`{"messages":[{"content":[{"tools":[{}]}]}],"max_tokens":64000,"stream":true}`,
+			mainThread, event.ThreadSide},
+		{"tools in a string value", anthropic, nil,
+			`{"system":"{\"tools\":[{}]} \"tools\": [{}]","max_tokens":64000,"stream":true}`,
+			mainThread, event.ThreadSide},
+		{"max_tokens nested is not the max_tokens key", anthropic, nil,
+			`{"tools":[{}],"metadata":{"max_tokens":1},"max_tokens":64000,"stream":true}`,
+			mainThread, event.ThreadMain},
+		{"top-level stream and tools after nested decoys", anthropic, nil,
+			`{"messages":[{"stream":false,"tools":[]}],"tools":[{}],"max_tokens":64000,"stream":true}`,
+			mainThread, event.ThreadMain},
+		{"stream false at the top level", anthropic, nil,
+			`{"messages":[{"stream":true}],"tools":[{}],"max_tokens":64000,"stream":false}`,
+			mainThread, event.ThreadSide},
+		{"codex stream nested only", openai, codex, `{"model":"m","input":[{"stream":true}]}`, "th-1", event.ThreadSide},
 
 		{"codex main", openai, codex, `{"model":"m","stream":true,"input":[]}`, "th-1", event.ThreadMain},
 		{"codex subagent", openai, codexChild, `{"model":"m","stream":true,"input":[]}`, "th-2", event.ThreadSubagent},
@@ -67,7 +91,10 @@ func TestClassify(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			thread, kind := classify(tt.provider, tt.header, []byte(tt.body))
+			thread, kind, readable := classify(tt.provider, tt.header, []byte(tt.body))
+			if !readable {
+				t.Errorf("a readable body was reported as unreadable")
+			}
 			if thread != tt.thread || kind != tt.kind {
 				t.Errorf("got %s/%s, want %s/%s", thread, kind, tt.thread, tt.kind)
 			}
@@ -109,5 +136,47 @@ func TestHostileThreadHeaderStaysInTheSession(t *testing.T) {
 	r.Close()
 	if strings.Contains(string(ex.call.BodyRef), "..") {
 		t.Errorf("BodyRef = %s", ex.call.BodyRef)
+	}
+}
+
+func TestUnreadableRequestsAreFlaggedNotGuessed(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":         ``,
+		"truncated":     `{"model":"m","tools":[{}],"stream":tr`,
+		"not an object": `["stream"]`,
+		"garbage":       `not json at all`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, kind, readable := classify(ledger.ProviderAnthropic, nil, []byte(body)); readable || kind != event.ThreadSide {
+				t.Errorf("classify = %s, readable %v", kind, readable)
+			}
+		})
+	}
+	// A subagent names itself in a header, so its body is never opened.
+	h := http.Header{"X-Claude-Code-Agent-Id": {"a1"}}
+	if _, kind, readable := classify(ledger.ProviderAnthropic, h, []byte(`{`)); !readable || kind != event.ThreadSubagent {
+		t.Errorf("subagent classify = %s, readable %v", kind, readable)
+	}
+
+	r := newTestRecorder(t)
+	good := r.Begin("POST", "/v1/messages", nil, []byte(`{"model":"m","tools":[{}],"max_tokens":64000,"stream":true}`))
+	bad := r.Begin("POST", "/v1/messages", nil, []byte(`{"model":"m","tools":[{}],"stream":tr`))
+	for _, ex := range []*Exchange{good, bad} {
+		writeAndClose(t, ex.ResponseWriter(200, http.Header{"Content-Type": {"text/event-stream"}}), "data: {}\n\n")
+	}
+	r.Close()
+
+	rows := readRows(t, r)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	for _, row := range rows {
+		flagged := slices.Contains(row.Flags, ledger.FlagUnreadableRequest)
+		if flagged != (row.Seq == bad.n) {
+			t.Errorf("row %d flags = %v", row.Seq, row.Flags)
+		}
+	}
+	if !slices.Contains(bad.call.Flags, ledger.FlagUnreadableRequest) || len(good.call.Flags) != 0 {
+		t.Errorf("call flags: bad %v, good %v", bad.call.Flags, good.call.Flags)
 	}
 }

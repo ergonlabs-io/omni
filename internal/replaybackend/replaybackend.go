@@ -21,6 +21,7 @@
 package replaybackend
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -197,19 +198,33 @@ func loadDir(dir string) ([]Exchange, error) {
 
 	requests := map[int]indexEvent{}
 	responses := map[int]indexEvent{}
-	dec := json.NewDecoder(f)
+	// A line is one write, so a killed session can leave only the last one torn:
+	// short, with no newline. That line is skipped. Any other line that does not
+	// parse is damage, and an error.
+	lines := bufio.NewReader(f)
 	for {
-		var ev indexEvent
-		if err := dec.Decode(&ev); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
+		line, err := lines.ReadBytes('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%s: %w", exchangeLogName, err)
 		}
-		switch ev.Type {
-		case "request":
-			requests[ev.Seq] = ev
-		case "response":
-			responses[ev.Seq] = ev
+		last := errors.Is(err, io.EOF)
+		if len(bytes.TrimSpace(line)) > 0 {
+			var ev indexEvent
+			if jsonErr := json.Unmarshal(line, &ev); jsonErr != nil {
+				if last {
+					break // torn by a crash
+				}
+				return nil, fmt.Errorf("%s: %w", exchangeLogName, jsonErr)
+			}
+			switch ev.Type {
+			case "request":
+				requests[ev.Seq] = ev
+			case "response":
+				responses[ev.Seq] = ev
+			}
+		}
+		if last {
+			break
 		}
 	}
 

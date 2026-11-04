@@ -305,7 +305,11 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 
 	chain := otherChain
 	if ex.provider != "" {
-		ex.call.ThreadID, ex.call.ThreadKind = classify(ex.provider, header, body)
+		var readable bool
+		ex.call.ThreadID, ex.call.ThreadKind, readable = classify(ex.provider, header, body)
+		if !readable {
+			ex.call.Flags = []string{ledger.FlagUnreadableRequest}
+		}
 		chain = chainFor(ex.call)
 	}
 
@@ -392,6 +396,7 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 	}
 
 	call := ledger.Call{
+		Flags:    e.call.Flags,
 		Seq:      e.n,
 		Session:  filepath.Base(r.dir),
 		Agent:    r.agentName,
