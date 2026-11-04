@@ -328,6 +328,7 @@ label: string
 value: string
 }
 export interface Artifact {
+hasMacros?: (boolean | null)
 id: string
 mediaType?: (string | null)
 name?: (string | null)

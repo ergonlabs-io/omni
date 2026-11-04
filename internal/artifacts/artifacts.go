@@ -158,7 +158,12 @@ func (s *Store) Limits() Limits { return s.limits }
 // Check says what a file like this can do for t, from what a client knows before
 // sending anything. The bytes have the last word, in Finish.
 func (s *Store) Check(name string, size int64, mediaType string, t Target) Verdict {
-	v := verdict(guess(DisplayName(name), mediaType), t)
+	name = DisplayName(name)
+	v := verdict(guess(name, mediaType), t)
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".doc", ".xls", ".ppt", ".pages", ".numbers", ".key":
+		v.Problem = "This document format isn't supported. Attach .docx, .xlsx, or .pptx documents instead."
+	}
 	if v.Usable && v.Kind == KindImage && size > tools.MaxImageBytes {
 		v.Usable, v.ReasonCode = false, ReasonTooLarge
 		v.Problem = fmt.Sprintf("This image is %s, and the limit is %s.", sizeText(size), sizeText(tools.MaxImageBytes))
@@ -318,6 +323,18 @@ func (s *Store) Finish(owner string, id event.ArtifactID, sum string) (event.Art
 		return event.Artifact{}, invalid("the file that arrived doesn't match its SHA-256")
 	}
 	kind, mediaType := sniff(u.head, u.nul)
+	// Only a name that says Office is checked as one. A zip read from the end of any
+	// file would otherwise let an executable or archive in as a document.
+	hasMacros := false
+	if byName[strings.ToLower(filepath.Ext(u.name))] == KindOffice {
+		officeType, macros, err := checkOffice(s.stagedPath(u.id), u.name)
+		if err != nil {
+			u.mu.Unlock()
+			s.drop(u)
+			return event.Artifact{}, err
+		}
+		kind, mediaType, hasMacros = KindOffice, officeType, macros
+	}
 	if v := verdict(kind, u.target); !v.Usable {
 		u.mu.Unlock()
 		s.drop(u)
@@ -332,7 +349,7 @@ func (s *Store) Finish(owner string, id event.ArtifactID, sum string) (event.Art
 	}
 	u.kind = kind
 	u.touched = s.now()
-	u.done = &event.Artifact{ID: u.id, Name: u.name, Size: u.size, MediaType: mediaType, SHA256: actual}
+	u.done = &event.Artifact{ID: u.id, Name: u.name, Size: u.size, MediaType: mediaType, SHA256: actual, HasMacros: hasMacros}
 	defer u.mu.Unlock()
 	return *u.done, nil
 }

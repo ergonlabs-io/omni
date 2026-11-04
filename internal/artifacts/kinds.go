@@ -14,7 +14,8 @@ import (
 type Kind string
 
 const (
-	KindText   Kind = "text" // text and code: anything the read tool can show
+	KindOffice Kind = "office" // OOXML documents, delivered as files
+	KindText   Kind = "text"   // text and code: anything the read tool can show
 	KindImage  Kind = "image"
 	KindPDF    Kind = "pdf"
 	KindBinary Kind = "binary"
@@ -71,7 +72,7 @@ func verdict(kind Kind, t Target) Verdict {
 		return v
 	}
 	switch kind {
-	case KindText:
+	case KindText, KindOffice:
 		v.Usable = true
 	case KindImage:
 		v.Usable = t.Images
@@ -81,7 +82,7 @@ func verdict(kind Kind, t Target) Verdict {
 	case KindPDF:
 		v.ReasonCode, v.Problem = ReasonPDF, "PDFs can't be sent to this model yet."
 	default:
-		v.ReasonCode, v.Problem = ReasonBinary, "Only text and code files can be attached."
+		v.ReasonCode, v.Problem = ReasonBinary, "Attach text, code, or Office documents (.docx, .xlsx, .pptx)."
 	}
 	return v
 }
@@ -94,9 +95,12 @@ var byName = func() map[string]Kind {
 		kinds[ext] = KindImage
 	}
 	for _, ext := range strings.Fields(`.zip .gz .tgz .bz2 .xz .zst .tar .7z .rar .dmg .iso .exe .dll .so .dylib .bin
-		.o .a .class .jar .wasm .doc .docx .xls .xlsx .ppt .pptx .pages .numbers .key
+		.o .a .class .jar .wasm .doc .xls .ppt .pages .numbers .key
 		.mp3 .wav .flac .aac .m4a .mp4 .mov .avi .mkv .webm .sqlite .db`) {
 		kinds[ext] = KindBinary
+	}
+	for _, ext := range strings.Fields(".docx .xlsx .pptx .docm .xlsm .pptm") {
+		kinds[ext] = KindOffice
 	}
 	return kinds
 }()

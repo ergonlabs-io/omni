@@ -197,6 +197,8 @@ type Part struct {
 // no path here: where it came from was never the daemon's to know, and where the
 // copy is follows from Session and ID. In input only ID is set.
 type Artifact struct {
+	// HasMacros marks macro-enabled documents; omni never executes their macros.
+	HasMacros bool       `json:"hasMacros,omitempty"`
 	ID        ArtifactID `json:"id"`
 	Session   SessionID  `json:"session,omitempty"`
 	Name      string     `json:"name,omitempty"`

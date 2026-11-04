@@ -325,6 +325,23 @@ What the gate can't stop:
 - A Claude Code plugin hook that approves a call can get there before the gate.
 - Anything that can read the agent's command line can read the gate's address.
 
+### File attachments
+
+Native sessions accept text and code files and Office Open XML documents (`.docx`,
+`.xlsx`, `.pptx`). Office documents are checked by their ZIP contents and kept as
+read-only files beside the session. The agent receives the file path and uses its
+tools to read it; document contents are never inlined into the prompt.
+
+Macro-enabled documents (`.docm`, `.xlsm`, `.pptm`) are also accepted. Attachment
+metadata includes `hasMacros` when the extension is macro-enabled or a
+`vbaProject.bin` part is present. Omni never runs macros.
+
+The usual attachment limits apply (32 MiB per file). Documents are refused if their
+ZIP directory declares more than 512 MiB inflated, more than 10,000 entries, or any
+entry with a compression ratio greater than 1,000:1. Legacy Office (`.doc`, `.xls`,
+`.ppt`) and Apple (`.pages`, `.numbers`, `.key`) documents are refused; export them
+as `.docx`, `.xlsx`, or `.pptx` first.
+
 ### Person-only
 
 A `person` rule, or a browser step the table above makes person-only, waits for you

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -514,5 +515,43 @@ func TestAnImageIsCheckedAgainstTheDefaultModel(t *testing.T) {
 	v := rpc[ArtifactCheckResult](t, c, "artifact.check", ArtifactCheckParams{Name: "a.png", Size: 10}).Verdict
 	if v == nil || !v.Usable {
 		t.Errorf("%+v", v)
+	}
+}
+
+func TestOfficeAttachmentIsAnnouncedAsAFile(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("office")
+	session := h.session(c, "office")
+	var body bytes.Buffer
+	z := zip.NewWriter(&body)
+	for _, name := range []string{"[Content_Types].xml", "word/document.xml", "word/vbaProject.bin"} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("FAKE-OFFICE-CONTENTS")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a := upload(t, c, "fake.docx", body.Bytes())
+	if !a.HasMacros {
+		t.Fatal("API lost macro metadata")
+	}
+	rpc[SubmitResult](t, c, "session.submit", SubmitParams{SessionID: session.ID, ClientMsgID: "office-message", Input: Input{Content: reference(a.ID)}})
+	messages := userMessages(logged(t, h, session.ID))
+	part := messages[0].Content[0]
+	path := filepath.Join(h.home, "sessions", string(session.ID), "attachments", string(a.ID), "fake.docx")
+	if part.Artifact == nil || !part.Artifact.HasMacros || part.Image != nil || !strings.Contains(part.Text, path) {
+		t.Fatalf("file announcement: %+v", part)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(data, body.Bytes()) {
+		t.Fatalf("file copy: %v", err)
+	}
+	if bytes.Contains(logBytes(t, h, session.ID), []byte("FAKE-OFFICE-CONTENTS")) {
+		t.Fatal("Office contents were inlined")
 	}
 }

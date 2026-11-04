@@ -472,6 +472,16 @@
     },
     "Artifact": {
       "properties": {
+        "hasMacros": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
