@@ -280,9 +280,11 @@ type Session struct {
 	wake   chan struct{} // input may have arrived
 	over   atomic.Bool   // the session was cancelled
 
-	tainted    atomic.Bool   // the log says so, as of the latest look; it never clears
-	taintRead  atomic.Uint64 // where the next look at the log starts
-	tasksNoted atomic.Bool   // a person has been told what taint found already running
+	tainted    atomic.Bool // the log says so, as of the latest look; it never clears
+	taintMu    sync.Mutex
+	taintedBy  []event.TaintKind // the kinds of taint the log has, as of the latest look, under taintMu
+	taintRead  atomic.Uint64     // where the next look at the log starts
+	tasksNoted atomic.Bool       // a person has been told what taint found already running
 
 	noCheckpoints atomic.Bool // this folder can't be kept, so this run stops trying
 	warnedOnce    atomic.Bool // a failed snapshot has been reported
@@ -348,7 +350,8 @@ func New(cfg Config) (*Session, error) {
 		Load:      s.loadServers,
 		Folders:   s.folders,
 		Sampler:   s.sample,
-		Tainted:   s.tainted.Load,
+		Tainted:   func() bool { tainted, _ := s.taintNow(); return tainted },
+		TaintedBy: func() []event.TaintKind { _, by := s.taintNow(); return by },
 		Record:    s.recordItem,
 	})
 	return s, nil

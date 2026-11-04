@@ -308,7 +308,7 @@ func TestTaintLandingDuringACheckStopsWhatItFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := taintFrom(context.Background(), l, "test", "test"); err != nil {
+	if err := taintFrom(context.Background(), l, event.TaintPeer, "test", "test"); err != nil {
 		t.Fatal(err)
 	}
 	h.srv.hub.done(l)

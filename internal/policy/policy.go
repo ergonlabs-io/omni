@@ -5,6 +5,7 @@
 // is about, what has to be true, and the outcome:
 //
 //	tool bash          tainted          ask
+//	tool mcp:*         tainted:peer     deny
 //	tool mcp:docs/find *                allow
 //	peer priya-*       read:api/**      ask
 //	peer priya-*       wake             allow  budget=10wakes/day
@@ -92,6 +93,27 @@ type Query struct {
 	// Tainted says the session has taken in untrusted content. It can only make an
 	// answer stricter: see Check.
 	Tainted bool
+	// TaintedBy is what sort of content tainted it, which rules test as tainted:page,
+	// tainted:peer and tainted:file, and a bare tainted matches any. It is read only
+	// when Tainted is set. A kind omni doesn't know is a peer's, and so is a taint
+	// nobody said the kind of: peer is the kind no rule should relax anything for. As
+	// with Tainted, a rule that tests these can only make an answer stricter.
+	TaintedBy []event.TaintKind
+}
+
+// taintKinds is what a tainted query's taint is, as rules see it.
+func (q Query) taintKinds() []string {
+	var out []string
+	for _, k := range q.TaintedBy {
+		k = event.Taint{By: k}.Known()
+		if !slices.Contains(out, string(k)) {
+			out = append(out, string(k))
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, string(event.TaintPeer))
+	}
+	return out
 }
 
 // Scope is what a message concerns, which a rule writes as type or type:value.
@@ -128,7 +150,9 @@ const (
 func (q Query) facts() []fact {
 	var out []fact
 	if q.Tainted {
-		out = append(out, fact{key: factTainted})
+		for _, k := range q.taintKinds() {
+			out = append(out, fact{factTainted, k})
+		}
 	}
 	switch q.Subject.Type {
 	case SubjectTool:
@@ -159,7 +183,7 @@ func (q Query) facts() []fact {
 // otherwise quietly never match. The vocabulary of a peer rule is open, as message
 // scopes are, and so is an origin's: see checkOrigin.
 var toolFacts = map[string][]string{
-	factTainted:  nil,
+	factTainted:  names(event.TaintKinds),
 	factEscalate: {string(event.EscalateNetwork), string(event.EscalateFull)},
 	factServer:   {ServerUser, ServerProject},
 	factOrigin:   nil,
@@ -286,7 +310,7 @@ func (r *Rules) Check(_ context.Context, q Query) (Verdict, error) {
 		return r.decide(q), nil
 	}
 	clean := q
-	clean.Tainted = false
+	clean.Tainted, clean.TaintedBy = false, nil
 	return Strictest(r.decide(clean), r.decide(q)), nil
 }
 

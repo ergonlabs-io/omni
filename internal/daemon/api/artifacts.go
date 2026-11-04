@@ -11,7 +11,9 @@ import (
 )
 
 // Why a session is tainted. None holds a path or a name: what came in is beside the
-// mark on the log, and this only says that it happened.
+// mark on the log, and this only says that it happened. Each reason has one kind: a
+// file a person attached, a page omni's browser showed, or a peer's words, which is
+// anything a tainted session wrote, the task a parent gave included.
 const (
 	taintAttachedReason = "a person attached a file"
 	taintAttachedSource = "attachment"
@@ -30,8 +32,8 @@ const (
 // once each, so a log shows every way in for as long as it lasts, however many
 // messages take the same one. A crash after this leaves a mark for something that
 // never arrived, which is the safe way round.
-func taintFrom(ctx context.Context, l *live, reason, source string) error {
-	item := event.Item{ID: itemIDFor("taint\x00" + reason + "\x00" + source), Body: event.Taint{Reason: reason, Source: source}}
+func taintFrom(ctx context.Context, l *live, kind event.TaintKind, reason, source string) error {
+	item := event.Item{ID: itemIDFor("taint\x00" + reason + "\x00" + source), Body: event.Taint{Reason: reason, Source: source, By: kind}}
 	_, err := l.w.once(ctx, item, guardNone)
 	return err
 }
@@ -191,7 +193,7 @@ func (c *call) attach(l *live, id event.SessionID, key string, in Input, g guard
 	if err != nil {
 		return Input{}, artifactRefused(err)
 	}
-	taint := event.Item{ID: itemIDFor(key + "\x00taint"), Body: event.Taint{Reason: taintAttachedReason, Source: taintAttachedSource}}
+	taint := event.Item{ID: itemIDFor(key + "\x00taint"), Body: event.Taint{Reason: taintAttachedReason, Source: taintAttachedSource, By: event.TaintFile}}
 	if _, err := l.w.once(c.ctx, taint, g); err != nil {
 		return Input{}, err
 	}

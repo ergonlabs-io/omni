@@ -2002,6 +2002,16 @@
     },
     "Taint": {
       "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "type": "string"
         },

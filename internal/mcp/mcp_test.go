@@ -469,7 +469,7 @@ func TestAServersAnswerTaintsTheSession(t *testing.T) {
 				b.log.mu.Unlock()
 				b.ok(input)
 				got := taintsIn(b)
-				if len(got) != 1 || got[0].Source != "mcp:s" {
+				if len(got) != 1 || got[0].Source != "mcp:s" || got[0].By != event.TaintPeer {
 					t.Fatalf("%+v", got)
 				}
 				mark := slices.IndexFunc(b.log.items, func(i event.Item) bool { return i.Kind() == event.KindTaint })

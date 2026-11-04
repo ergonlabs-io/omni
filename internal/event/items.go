@@ -1,6 +1,9 @@
 package event
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // Every named string type in this file is an open enum: the constants are the
 // values known today, and a reader must tolerate any other.
@@ -664,10 +667,40 @@ type SeqRange struct {
 	To   uint64 `json:"to"`
 }
 
-// Taint marks a session as having taken in untrusted content.
+// Taint marks a session as having taken in untrusted content. Source says where it
+// came in, in the daemon's own words, and By what sort of content it was.
 type Taint struct {
-	Reason string `json:"reason"`
-	Source string `json:"source"`
+	Reason string    `json:"reason"`
+	Source string    `json:"source"`
+	By     TaintKind `json:"by,omitempty"`
+}
+
+// TaintKind is what sort of outside content tainted a session. Only the daemon says,
+// from how the content came in and never from what it says.
+type TaintKind string
+
+const (
+	// TaintPage is a web page that omni's own browser showed the session, whether
+	// through a browser server's answer or by being a browser session.
+	TaintPage TaintKind = "page"
+	// TaintPeer is anything another party wrote: a message, a child's result, the
+	// task a tainted parent gave, an MCP server that isn't omni's browser. Words a
+	// tainted model wrote are a peer's, whatever it read to write them.
+	TaintPeer TaintKind = "peer"
+	// TaintFile is a file a person attached.
+	TaintFile TaintKind = "file"
+)
+
+// TaintKinds is every kind there is.
+var TaintKinds = []TaintKind{TaintPage, TaintPeer, TaintFile}
+
+// Known is the taint's kind, or peer for one the log doesn't say or omni doesn't
+// know, as a log from before kinds has. Peer is the kind nothing is relaxed for.
+func (t Taint) Known() TaintKind {
+	if slices.Contains(TaintKinds, t.By) {
+		return t.By
+	}
+	return TaintPeer
 }
 
 // NoticeForked is a Notice's Code for the first item of a fork's own. Everything

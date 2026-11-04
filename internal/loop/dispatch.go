@@ -113,8 +113,10 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 		_ = s.fail(fmt.Errorf("loop: read the log: %w", err))
 		return
 	}
-	if slices.ContainsFunc(entries, func(e event.Entry) bool { _, ok := e.Item.Body.(event.Taint); return ok }) {
-		s.tainted.Store(true)
+	for _, e := range entries {
+		if t, ok := e.Item.Body.(event.Taint); ok {
+			s.markTaint(t)
+		}
 	}
 	if s.noteStale(turn, entries, calls) != nil || s.noteRunningTasks(turn) != nil {
 		return
@@ -257,30 +259,55 @@ func (s *Session) check(ctx context.Context, q policy.Query) (policy.Verdict, er
 	if err := s.readTaint(ctx); err != nil {
 		return policy.Verdict{}, fmt.Errorf("loop: read the session's taint: %w", err)
 	}
-	q.Session, q.Tainted = s.cfg.Meta.ID, s.tainted.Load()
+	q.Session, q.Tainted, q.TaintedBy = s.cfg.Meta.ID, s.tainted.Load(), s.taintKinds()
 	return s.cfg.Policy.Check(ctx, q)
 }
 
 // readTaint brings the session's taint up to date from what the log has added since
 // the last look. A mark can land while a batch of calls is running, and a stale no is
-// the one wrong answer. Taint never clears, so a yes needs no looking.
+// the one wrong answer. Taint never clears, but a tainted session can still take in a
+// new kind of content, which a stale list would leave out, so it always looks.
 func (s *Session) readTaint(ctx context.Context) error {
-	if s.tainted.Load() {
-		return nil
-	}
 	entries, err := s.cfg.Log.Read(ctx, s.taintRead.Load(), 0)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if _, ok := e.Item.Body.(event.Taint); ok {
-			s.tainted.Store(true)
+		if t, ok := e.Item.Body.(event.Taint); ok {
+			s.markTaint(t)
 		}
 	}
 	if n := len(entries); n > 0 {
 		s.taintRead.Store(entries[n-1].Seq + 1)
 	}
 	return nil
+}
+
+// markTaint notes a taint mark the log has. Marking twice is harmless.
+func (s *Session) markTaint(t event.Taint) {
+	s.taintMu.Lock()
+	defer s.taintMu.Unlock()
+	s.tainted.Store(true)
+	if k := t.Known(); !slices.Contains(s.taintedBy, k) {
+		s.taintedBy = append(s.taintedBy, k)
+	}
+}
+
+// taintKinds is what has tainted the session, as of the latest look.
+func (s *Session) taintKinds() []event.TaintKind {
+	s.taintMu.Lock()
+	defer s.taintMu.Unlock()
+	return slices.Clone(s.taintedBy)
+}
+
+// taintNow is the session's taint as the log has it now, for a browser step working
+// out where its words come from. If the log can't be read it is tainted by who knows
+// what, which is the strict answer.
+func (s *Session) taintNow() (bool, []event.TaintKind) {
+	if err := s.readTaint(s.logCtx); err != nil {
+		return true, nil
+	}
+	return s.tainted.Load(), s.taintKinds()
 }
 
 // noteRunningTasks tells a person, once, what the gate can't reach: commands from

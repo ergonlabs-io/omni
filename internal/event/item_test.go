@@ -88,7 +88,7 @@ func allBodies() []Body {
 			Cost:    &Cost{Amount: 0.04, Currency: "USD", Basis: "list"},
 		},
 		Compaction{Summarises: SeqRange{From: 1, To: 9}, Summary: "short", PrefixEpoch: 1, Keep: []uint64{3}, Model: "m", TokensBefore: 90, TokensAfter: 9, Requested: true},
-		Taint{Reason: "peer", Source: "itm_1"},
+		Taint{Reason: "peer", Source: "itm_1", By: TaintPeer},
 		Notice{Level: "warn", Code: "drift", Text: "drift detected"},
 	}
 }

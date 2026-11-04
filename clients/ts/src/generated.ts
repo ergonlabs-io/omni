@@ -1410,6 +1410,7 @@ tree?: (SessionState[] | null)
 writerEpoch: number
 }
 export interface Taint {
+by?: (string | null)
 reason: string
 source: string
 }

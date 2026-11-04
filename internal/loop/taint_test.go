@@ -6,10 +6,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -353,5 +355,109 @@ func TestTaintDoesNotMoveThePrefix(t *testing.T) {
 	}
 	if len(seen) != 1 {
 		t.Fatalf("prefix moved: %v", seen)
+	}
+}
+
+// taintBy marks the session as a source of this kind would.
+func (b *bench) taintBy(kind event.TaintKind) {
+	b.t.Helper()
+	item := event.Item{ID: event.ItemID("taint-" + string(kind)), Version: event.Version, Body: event.Taint{Reason: "test", Source: "test", By: kind}}
+	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), item); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// heardTaint keeps the taint each query came with.
+type heardTaint struct {
+	policy.Engine
+	mu sync.Mutex
+	by [][]event.TaintKind
+}
+
+func (h *heardTaint) Check(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+	if q.Tainted {
+		h.mu.Lock()
+		h.by = append(h.by, q.TaintedBy)
+		h.mu.Unlock()
+	}
+	return h.Engine.Check(ctx, q)
+}
+
+// A page relaxes nothing outside the browser (D48). Rules that allow bash and edit
+// outright, and for a page's taint by name, still leave both waiting for a person.
+func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
+	const rules = "tool bash tainted:page allow\ntool bash * allow\ntool edit tainted:page allow\ntool edit * allow"
+	for name, c := range map[string]struct {
+		calls []replaybackend.Exchange
+		tool  string
+		ran   func(b *bench) bool
+	}{
+		"bash": {
+			calls: []replaybackend.Exchange{reply(call("c1", "bash", touch))},
+			tool:  "bash",
+			ran:   (*bench).ran,
+		},
+		"edit": {
+			calls: []replaybackend.Exchange{reply(call("c0", "read", `{"path":"a"}`)), reply(call("c1", "edit", `{"path":"a","old_str":"x","new_str":"y"}`))},
+			tool:  "edit",
+			ran:   func(b *bench) bool { return b.content("a") != "x\n" },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, append(c.calls, reply(text("done")))...)
+			b.file("a", "x\n")
+			b.gate = true
+			b.taintBy(event.TaintPage)
+			s := b.session()
+			heard := &heardTaint{Engine: policyOf(t, rules)}
+			s.cfg.Policy = heard
+			stop := b.start(s)
+			b.say("go")
+			req := b.waitForRequest()
+			if c.ran(b) {
+				t.Fatal("it ran before anyone answered")
+			}
+			if req.Subject.Tool != c.tool || !strings.Contains(req.Title, "outside content") {
+				t.Fatalf("%+v", req)
+			}
+			b.decide(req.ApprovalID, event.RejectOnce)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if c.ran(b) {
+				t.Fatal("it ran")
+			}
+			heard.mu.Lock()
+			defer heard.mu.Unlock()
+			if len(heard.by) == 0 || !slices.Equal(heard.by[len(heard.by)-1], []event.TaintKind{event.TaintPage}) {
+				t.Fatalf("policy was told %v", heard.by)
+			}
+		})
+	}
+}
+
+// A kind that comes in later reaches the rules, even though the session was tainted
+// already: a stale list of kinds is as wrong as a stale clean.
+func TestALaterKindOfTaintReachesTheRules(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", touch)), reply(call("c2", "bash", touch)), reply(text("done")))
+	b.gate = true
+	b.taintBy(event.TaintPage)
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash tainted:file deny")
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	b.taintBy(event.TaintFile)
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(requestsOn(b.entries())); n != 1 {
+		t.Fatalf("%d asks: the file's deny didn't reach the second call", n)
+	}
+	if got := finalCall(t, b.entries(), "c2"); got.Status != event.ToolFailed {
+		t.Fatalf("%+v", got)
 	}
 }

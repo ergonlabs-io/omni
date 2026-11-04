@@ -50,7 +50,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindModelCall:        "model m (subagent thread a1)",
 		KindUsage:            "usage (turn): m 1200 in 1200 out, context 1200/1793335128999, 0.04 USD (list), mcp:docs 3 tools 900 bytes, 200 loaded",
 		KindCompaction:       "compacted 1-9: short",
-		KindTaint:            "tainted: peer (itm_1)",
+		KindTaint:            "tainted by a peer: peer (itm_1)",
 		KindNotice:           "warn drift: drift detected",
 		KindFolderGrant:      "granted ro: /src/shop-api",
 		KindNetworkGrant:     "network granted",

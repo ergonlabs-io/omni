@@ -1003,7 +1003,7 @@ func TestWhatNeedsAPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.srv.hub.done(l)
-	if err := taintFrom(context.Background(), l, "test", "test"); err != nil {
+	if err := taintFrom(context.Background(), l, event.TaintPeer, "test", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if !needs(short) {

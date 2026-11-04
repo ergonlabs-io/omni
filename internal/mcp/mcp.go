@@ -114,6 +114,10 @@ type Options struct {
 	// Tainted says whether the session has taken in outside content, which is where a
 	// browser step's words come from then. Nil counts as yes.
 	Tainted func() bool
+	// TaintedBy is the kinds of content that tainted the session. Only a session
+	// tainted by pages alone can have a step's words be a page's: anything else, or
+	// nil, means they could be from anywhere.
+	TaintedBy func() []event.TaintKind
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:
@@ -473,6 +477,10 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 // the rules think of the server, so this comes before the result, and a call that was
 // refused before anything was sent doesn't get here. Once a run is enough to say so.
 // An own server is the exception, and only for words of omni's: see Own.Quotes.
+//
+// What omni's own browser answers with is a page. Any other server is another party
+// whose words could come from anywhere, so they are a peer's, which nothing relaxes:
+// a name proves nothing, as a repo can call its server anything.
 func (m *Servers) heard(s *server, env tools.Env) error {
 	if s.own != nil && s.own.Quotes != nil && !s.own.Quotes() {
 		return nil
@@ -489,7 +497,10 @@ func (m *Servers) heard(s *server, env tools.Env) error {
 	if !first {
 		return nil
 	}
-	body := event.Taint{Reason: "an answer from an MCP server", Source: "mcp:" + s.Name}
+	body := event.Taint{Reason: "an answer from an MCP server", Source: "mcp:" + s.Name, By: event.TaintPeer}
+	if s.browser() {
+		body.Reason, body.By = "a page from omni's browser", event.TaintPage
+	}
 	return env.Sink.Emit(event.Item{ID: event.ItemID("taint:mcp:" + s.Name), Version: event.Version, Body: body})
 }
 
@@ -499,10 +510,16 @@ func (m *Servers) heard(s *server, env tools.Env) error {
 // this the first step of every session would be tainted before it saw a page. What the
 // server answers a step with taints as anything else does.
 func (m *Servers) heardFixed(s *server, env tools.Env) error {
-	if s.launcher != nil && s.launcher.Tier(s.Name) != "" {
+	if s.browser() {
 		return nil
 	}
 	return m.heard(s, env)
+}
+
+// browser reports whether this is omni's own browser server, which only Shipped can
+// make one.
+func (s *server) browser() bool {
+	return s.launcher != nil && s.launcher.Tier(s.Name) != ""
 }
 
 // begin marks a server as busy for a call, until the function it returns is called.

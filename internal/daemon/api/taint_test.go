@@ -56,7 +56,7 @@ func TestAResultThroughTheSpawnCallTaintsTheParent(t *testing.T) {
 	<-got
 
 	entries := logged(t, h, parent.Meta.ID)
-	if marks := taints(entries); len(marks) != 1 || marks[0].Source != string(child.Meta.ID) {
+	if marks := taints(entries); len(marks) != 1 || marks[0].Source != string(child.Meta.ID) || marks[0].By != event.TaintPeer {
 		t.Fatalf("%+v", marks)
 	}
 	mark := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.Kind() == event.KindTaint })
@@ -290,7 +290,7 @@ func TestAWayInIsLoggedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := taints(logged(t, h, parent.Meta.ID)); len(got) != 1 || got[0].Source != string(child.Meta.ID) {
+	if got := taints(logged(t, h, parent.Meta.ID)); len(got) != 1 || got[0].Source != string(child.Meta.ID) || got[0].By != event.TaintPeer {
 		t.Fatalf("%+v", got)
 	}
 }

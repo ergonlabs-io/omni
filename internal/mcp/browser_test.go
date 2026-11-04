@@ -101,9 +101,24 @@ type live struct {
 	gate     *stepGate
 	tainted  atomic.Bool
 	mu       sync.Mutex
-	queries  []policy.Query
+	// by is what tainted the session once tainted is set: a page, unless a test says.
+	by      []event.TaintKind
+	queries []policy.Query
 	// egress is every connection the browser's egress proxy decided.
 	egress []egress.Decision
+}
+
+// taintedBy is what tainted the session, if it is.
+func (l *live) taintedBy() []event.TaintKind {
+	if !l.tainted.Load() {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.by == nil {
+		return []event.TaintKind{event.TaintPage}
+	}
+	return slices.Clone(l.by)
 }
 
 // heard is the egress proxy's observer.
@@ -176,9 +191,10 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 func (l *live) wire(t *testing.T, launcher *firstparty.Launcher) {
 	l.bench = newBench(t, Shipped(launcher)...)
 	l.servers.opts.Tainted = l.tainted.Load
+	l.servers.opts.TaintedBy = l.taintedBy
 	rules := policy.New(policy.Layers{})
 	l.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
-		q.Tainted = l.tainted.Load()
+		q.Tainted, q.TaintedBy = l.tainted.Load(), l.taintedBy()
 		l.mu.Lock()
 		l.queries = append(l.queries, q)
 		l.mu.Unlock()
@@ -337,6 +353,13 @@ func TestTheBrowserServerOffersSevenToolsAndNothingElse(t *testing.T) {
 	l.text("browser_navigate", map[string]any{"url": l.site.url("/form")})
 	if l.taints() != 1 {
 		t.Error("a page's answer didn't taint the session")
+	}
+	l.log.mu.Lock()
+	defer l.log.mu.Unlock()
+	for _, item := range l.log.items {
+		if mark, ok := item.Body.(event.Taint); ok && mark.By != event.TaintPage {
+			t.Errorf("a page's answer is logged as %+v", mark)
+		}
 	}
 }
 

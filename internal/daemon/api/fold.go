@@ -76,26 +76,29 @@ func childLive(state string) bool {
 // The summaries keep these on disk. A new field goes in foldFile too, and any change
 // to what a log adds up to changes checkpointVersion.
 type fold struct {
-	lastSeq  uint64
-	tainted  bool
-	ended    bool
-	running  bool // the log is inside a turn, which needs a process to mean anything
-	waiting  bool // a request is queued for capacity, until its model_call
-	pending  []event.ApprovalRequest
-	decided  map[event.ApprovalID]event.ApprovalDecision
-	inTurn   map[event.ApprovalID]bool // pending requests a turn raised
-	todo     *event.Todo
-	stale    bool // clients were told the list has fallen behind, and it hasn't changed since
-	tasks    []event.Task
-	children []childRef
-	forkedAt uint64 // the seq of the notice that made this a fork, if it is one
-	grants   []event.Entry
-	network  bool                // the latest network_grant's, which no session starts with
-	gitWrite bool                // the latest git_write_grant's
-	context  *int64              // the latest usage's context size, if any said
-	spent    int64               // what its model calls have cost, as loop.Spend counts it
-	spentAt  *int64              // what spent was at its first child, which is where a tree begins
-	days     map[string]spending // what its model calls cost, by the day they ended
+	lastSeq uint64
+	tainted bool
+	// taintedBy is every kind of content that tainted it, each once, in the order
+	// they came. A mark that doesn't say is a peer's: see event.Taint.Known.
+	taintedBy []event.TaintKind
+	ended     bool
+	running   bool // the log is inside a turn, which needs a process to mean anything
+	waiting   bool // a request is queued for capacity, until its model_call
+	pending   []event.ApprovalRequest
+	decided   map[event.ApprovalID]event.ApprovalDecision
+	inTurn    map[event.ApprovalID]bool // pending requests a turn raised
+	todo      *event.Todo
+	stale     bool // clients were told the list has fallen behind, and it hasn't changed since
+	tasks     []event.Task
+	children  []childRef
+	forkedAt  uint64 // the seq of the notice that made this a fork, if it is one
+	grants    []event.Entry
+	network   bool                // the latest network_grant's, which no session starts with
+	gitWrite  bool                // the latest git_write_grant's
+	context   *int64              // the latest usage's context size, if any said
+	spent     int64               // what its model calls have cost, as loop.Spend counts it
+	spentAt   *int64              // what spent was at its first child, which is where a tree begins
+	days      map[string]spending // what its model calls cost, by the day they ended
 
 	activityMs int64     // the latest entry's time
 	prompt     string    // an excerpt of the first human prompt
@@ -109,7 +112,7 @@ type fold struct {
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 8
+const checkpointVersion = 9
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -183,6 +186,9 @@ func (f *fold) apply(e event.Entry) {
 		}
 	case event.Taint:
 		f.tainted = true
+		if k := b.Known(); !slices.Contains(f.taintedBy, k) {
+			f.taintedBy = append(f.taintedBy, k)
+		}
 	case event.FolderGrant:
 		f.grants = append(f.grants, e)
 	case event.NetworkGrant:
@@ -297,6 +303,7 @@ func (f *fold) abandon() {
 type foldFile struct {
 	LastSeq    uint64                                      `json:"lastSeq"`
 	Tainted    bool                                        `json:"tainted,omitempty"`
+	TaintedBy  []event.TaintKind                           `json:"taintedBy,omitempty"`
 	Ended      bool                                        `json:"ended,omitempty"`
 	Running    bool                                        `json:"running,omitempty"`
 	Waiting    bool                                        `json:"waiting,omitempty"`
@@ -336,7 +343,7 @@ func (f *fold) file() foldFile {
 		children[i] = childFile{c.id, c.seq, c.state}
 	}
 	return foldFile{
-		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
+		LastSeq: f.lastSeq, Tainted: f.tainted, TaintedBy: f.taintedBy, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Context: f.context,
 		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
@@ -348,7 +355,7 @@ func (f *fold) file() foldFile {
 
 func (s foldFile) fold() *fold {
 	f := &fold{
-		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running, waiting: s.Waiting,
+		lastSeq: s.LastSeq, tainted: s.Tainted, taintedBy: s.TaintedBy, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, context: s.Context,
 		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,
@@ -374,6 +381,7 @@ func (f *fold) view() *fold {
 	v.decided = maps.Clone(f.decided)
 	v.inTurn = maps.Clone(f.inTurn)
 	v.pending = slices.Clone(f.pending)
+	v.taintedBy = slices.Clone(f.taintedBy)
 	v.tasks = slices.Clone(f.tasks)
 	v.children = slices.Clone(f.children)
 	v.grants = slices.Clone(f.grants)

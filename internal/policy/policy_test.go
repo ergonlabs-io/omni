@@ -258,6 +258,7 @@ func TestParseRefuses(t *testing.T) {
 		{"tool mcp:docs/find tainted allow", "server:user or server:project"},
 		{"tool bash escalate:fulll deny", "can't test"},
 		{"tool bash tainted:x deny", "can't test"},
+		{"tool bash tainted:pa* deny", "can't test"},
 		{"tool bash server:mine deny", "can't test"},
 		{"peer * chat urgent deny", "one kind of message"},
 		{"tool bash * allow budget=1calls/day", "only a peer's allow"},
@@ -461,5 +462,85 @@ func TestOnlyOmnisOwnRuleIsTheTaintGate(t *testing.T) {
 	}
 	if v.Decision != Ask || v.TaintGate() {
 		t.Fatalf("%+v", v)
+	}
+}
+
+func taintedBy(q Query, by ...event.TaintKind) Query {
+	q.Tainted, q.TaintedBy = true, by
+	return q
+}
+
+// Page taint relaxes nothing outside the browser (D48): whoever allows bash and edit,
+// for a page's taint by name or for anything, both still wait for a person, as the
+// floor's own rule.
+func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
+	rules, err := Parse("test", "tool bash tainted:page allow\ntool bash * allow\ntool edit tainted:page allow\ntool edit * allow\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"bash", "edit"} {
+		for name, layers := range map[string]Layers{"defaults": {}, "owner": {User: rules}, "org": {Org: rules}} {
+			v := check(t, New(layers), taintedBy(Query{Subject: event.Subject{Type: SubjectTool, Tool: tool}}, event.TaintPage))
+			if v.Decision != Ask || !v.TaintGate() {
+				t.Errorf("%s under %s: %+v", tool, name, v)
+			}
+		}
+	}
+}
+
+// A rule can tell what tainted a session, and that can only make an answer stricter.
+// A taint nobody said the kind of, or of a kind omni doesn't know, is a peer's.
+func TestRulesCanTellTaintKindsApart(t *testing.T) {
+	rules, err := Parse("test", "tool spawn tainted:peer deny\ntool spawn tainted:file ask\ntool read tainted:page allow\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(Layers{User: rules})
+	spawn := tool("spawn")
+	for name, c := range map[string]struct {
+		q    Query
+		want Decision
+	}{
+		"clean":                  {spawn, Allow},
+		"a page":                 {taintedBy(spawn, event.TaintPage), Allow},
+		"a file":                 {taintedBy(spawn, event.TaintFile), Ask},
+		"a peer":                 {taintedBy(spawn, event.TaintPeer), Deny},
+		"a page and a peer":      {taintedBy(spawn, event.TaintPage, event.TaintPeer), Deny},
+		"nobody says what":       {taintedBy(spawn), Deny},
+		"a kind omni can't name": {taintedBy(spawn, "rumour"), Deny},
+		"read, from a page":      {taintedBy(tool("read"), event.TaintPage), Allow},
+		"read, from a file":      {taintedBy(tool("read"), event.TaintFile), Allow},
+	} {
+		if v := check(t, e, c.q); v.Decision != c.want {
+			t.Errorf("%s: %+v, want %s", name, v, c.want)
+		}
+	}
+	// A bare tainted is still every kind.
+	bare, err := Parse("test", "tool spawn tainted deny\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range event.TaintKinds {
+		if v := check(t, New(Layers{User: bare}), taintedBy(spawn, k)); v.Decision != Deny {
+			t.Errorf("tainted by a %s: %+v", k, v)
+		}
+	}
+}
+
+// A rule for a page's taint can't lower what the session would get clean, or what the
+// floor holds it to.
+func TestATaintKindCantLowerAnAnswer(t *testing.T) {
+	user, err := Parse("test", "tool spawn * deny\ntool spawn tainted:page allow\ntool mcp:docs/find tainted:page server:user allow\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(Layers{User: user})
+	if v := check(t, e, taintedBy(tool("spawn"), event.TaintPage)); v.Decision != Deny {
+		t.Errorf("spawn: %+v", v)
+	}
+	q := taintedBy(tool("mcp:docs/find"), event.TaintPage)
+	q.Server = ServerUser
+	if v := check(t, e, q); v.Decision != Ask || !v.TaintGate() {
+		t.Errorf("mcp: %+v", v)
 	}
 }

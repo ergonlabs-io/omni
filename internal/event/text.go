@@ -227,7 +227,12 @@ func (c Compaction) text() string {
 	return fmt.Sprintf("compacted %d-%d: %s", c.Summarises.From, c.Summarises.To, c.Summary)
 }
 
-func (t Taint) text() string { return fmt.Sprintf("tainted: %s (%s)", t.Reason, t.Source) }
+func (t Taint) text() string {
+	if t.By == "" {
+		return fmt.Sprintf("tainted: %s (%s)", t.Reason, t.Source)
+	}
+	return fmt.Sprintf("tainted by a %s: %s (%s)", t.By, t.Reason, t.Source)
+}
 
 func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code, n.Text) }
 

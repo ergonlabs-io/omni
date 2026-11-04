@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -220,9 +221,10 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 // flow says where the data a step carries comes from. The model's own words are the
 // person's request until the session has taken in outside content. After that they
 // are the page's, if everything this browser has shown came from the origin they go
-// to, and another site's if not. Other taint, a file say, isn't told apart here
-// (BR-09), but a tainted call is asked about whatever its flow. A submit carries what
-// was typed on that origin, and anything sent to another origin is cross-origin.
+// to and nothing but pages tainted the session, and another site's if not: a file or
+// a peer's words are from somewhere that isn't the page. A tainted call is asked about
+// whatever its flow. A submit carries what was typed on that origin, and anything sent
+// to another origin is cross-origin.
 func (m *Servers) flow(conn *connection, tool string, in input, origin string, plan stepPlan) event.ActionFlow {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -231,7 +233,7 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 	if m.opts.Tainted == nil || m.opts.Tainted() {
 		words = event.FlowPage
 		seen := b.seenOrigins()
-		if len(seen) == 0 {
+		if len(seen) == 0 || !m.pagesOnly() {
 			words = event.FlowCrossOrigin
 		}
 		for o := range seen {
@@ -267,6 +269,16 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 		}
 	}
 	return sent
+}
+
+// pagesOnly reports whether pages are all that tainted the session, as far as it can
+// be told.
+func (m *Servers) pagesOnly() bool {
+	if m.opts.TaintedBy == nil {
+		return false
+	}
+	by := m.opts.TaintedBy()
+	return len(by) > 0 && !slices.ContainsFunc(by, func(k event.TaintKind) bool { return k != event.TaintPage })
 }
 
 func (b *browsing) seenOrigins() map[string]bool {

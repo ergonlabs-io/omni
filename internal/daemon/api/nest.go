@@ -348,7 +348,7 @@ func (s *Server) inherit(ctx context.Context, meta event.SessionMeta) error {
 		return err
 	}
 	defer s.hub.done(l)
-	if l.w.view().tainted {
+	if slices.Contains(l.w.view().taintedBy, event.TaintPeer) {
 		return nil
 	}
 	seen := map[event.SessionID]bool{meta.ID: true}
@@ -359,7 +359,7 @@ func (s *Server) inherit(ctx context.Context, meta event.SessionMeta) error {
 			return fmt.Errorf("api: read session %s's tree: %w", meta.ID, err)
 		}
 		if sum.fold.tainted {
-			return taintFrom(ctx, l, taintInheritedReason, taintInheritedSource)
+			return taintFrom(ctx, l, event.TaintPeer, taintInheritedReason, taintInheritedSource)
 		}
 		at = sum.meta.Parent
 	}
@@ -629,9 +629,11 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 		}
 	}
 	// Whatever tainted the parent can be what's asking for this child, so a fresh one
-	// doesn't get to start clean. A fork has the entry already, by copying it.
-	if parent.view().tainted && !w.view().tainted {
-		if err := taintFrom(ctx, l, taintInheritedReason, taintInheritedSource); err != nil {
+	// doesn't get to start clean. A fork has the parent's own marks already, by copying
+	// them, and gets this one as well: its task is a tainted model's words, a peer's.
+	// Every way in is logged, so a browser child of a tainted parent has both marks.
+	if parent.view().tainted {
+		if err := taintFrom(ctx, l, event.TaintPeer, taintInheritedReason, taintInheritedSource); err != nil {
 			return err
 		}
 	}
@@ -639,8 +641,8 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	// from the first word: its result taints its parent whatever it turns out to have
 	// seen. Whether a result of fields the parent set in advance could be exempt is
 	// decision 12, and until it is made nothing is.
-	if meta.Role == event.RoleBrowser && !w.view().tainted {
-		if err := taintFrom(ctx, l, taintBrowserReason, taintBrowserSource); err != nil {
+	if meta.Role == event.RoleBrowser {
+		if err := taintFrom(ctx, l, event.TaintPage, taintBrowserReason, taintBrowserSource); err != nil {
 			return err
 		}
 	}
@@ -953,7 +955,7 @@ func (s *Server) deliver(meta event.SessionMeta, res event.Result, tainted bool)
 		return err
 	}
 	if tainted {
-		if err := taintFrom(s.runs, l, taintResultReason, string(meta.ID)); err != nil {
+		if err := taintFrom(s.runs, l, event.TaintPeer, taintResultReason, string(meta.ID)); err != nil {
 			return err
 		}
 	}

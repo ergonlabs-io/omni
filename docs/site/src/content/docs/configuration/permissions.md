@@ -51,6 +51,7 @@ else a server does has names of its own: `mcp:<server>/:resources`,
 | Condition | Holds when |
 |---|---|
 | `tainted` | the session has taken in untrusted content: an answer from an MCP server, a file you attached, or anything from a session that had. A session a tainted one started is tainted too. It never clears, and a fork keeps it. Reading a file with `read`, and what a command prints, don't count |
+| `tainted:page`, `tainted:peer`, `tainted:file` | what tainted it: a page omni's browser showed, another party's words, or a file you attached. See [What tainted a session](#what-tainted-a-session) |
 | `escalate:network`, `escalate:full` | a command or an MCP server asks to leave its sandbox |
 | `server:user`, `server:project` | the MCP server comes from your own settings, or from a file in a repo |
 | `origin:`, `tier:`, `class:`, `flow:` | a browser step's facts. No browser tool ships yet: see [Browser steps](#browser-steps) |
@@ -222,6 +223,29 @@ still:
 - read another process's memory, where the system allows that
 - change `~/.omni` directly, the policy file and session logs included
 - put something on your `PATH` or in your shell's startup files, and wait for you
+
+#### What tainted a session
+
+Each way something came in is a `taint` item on the session's log, with `by` saying
+what it was:
+
+| `by` | What came in |
+|---|---|
+| `page` | a page from omni's own browser, or being a browser session at all |
+| `file` | a file you attached |
+| `peer` | anyone else's words: a message or result from a tainted session, the task a tainted session started this one with, or an answer from any MCP server that isn't omni's browser |
+
+Words a tainted model wrote are a peer's, whatever it read to write them. A mark that
+doesn't say, from before omni logged this, counts as `peer`, and so does anything omni
+can't place. A session can have several.
+
+Rules can test these, as `tainted:page` and so on, and only to make an answer
+stricter: `tool spawn tainted:peer deny` works, and `tool bash tainted:page allow`
+changes nothing. A page relaxes nothing outside the browser, so a page-tainted
+session's `bash` and `edit` still wait for a person.
+
+A browser step whose session was tainted by anything but pages counts the words it
+types or sends as coming from another site, as they could be a file's or a peer's.
 
 ### Person-only
 

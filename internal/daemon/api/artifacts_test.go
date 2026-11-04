@@ -152,6 +152,9 @@ func TestAttachingAFileBiggerThanAFrame(t *testing.T) {
 	if !got.Tainted {
 		t.Error("session isn't tainted")
 	}
+	if marks := taints(logged(t, h, s.ID)); len(marks) != 1 || marks[0].By != event.TaintFile {
+		t.Errorf("an attachment is logged as %+v", marks)
+	}
 	if got.Title.Text != "what is in this?" {
 		t.Errorf("title = %q", got.Title.Text)
 	}
