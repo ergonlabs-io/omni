@@ -68,7 +68,10 @@ GatewaySaveParams?: GatewaySaveParams
 GatewaySelectParams?: GatewaySelectParams
 GatewayTestParams?: GatewayTestParams
 GatewayTestResult?: GatewayTestResult
+GitWriteGrant?: GitWriteGrant
 GrantFolderParams?: GrantFolderParams
+GrantGitWriteParams?: GrantGitWriteParams
+GrantNetworkParams?: GrantNetworkParams
 HelloParams?: HelloParams
 HelloResult?: HelloResult
 Image?: Image
@@ -104,6 +107,7 @@ ModelListResult?: ModelListResult
 ModelOutput?: ModelOutput
 ModelStatus?: ModelStatus
 ModelUsage?: ModelUsage
+NetworkGrant?: NetworkGrant
 Notice?: Notice
 Outcome?: Outcome
 ParentRef?: ParentRef
@@ -604,6 +608,7 @@ approvalRefused?: (ApprovalRefusal | null)
 createdAtMs: number
 folderEnforcement: string
 folders: (Folder[] | null)
+gitWrite: boolean
 id: string
 inputRefused?: (string | null)
 kind: string
@@ -612,6 +617,7 @@ lastSeq: number
 lastTurn?: (LastTurn | null)
 model?: (string | null)
 name?: (string | null)
+network: boolean
 parent: (ParentRef | null)
 projectId?: (string | null)
 state: string
@@ -707,11 +713,26 @@ problem?: (string | null)
 ran: boolean
 reasonCode?: (string | null)
 }
+export interface GitWriteGrant {
+allow: boolean
+}
 export interface GrantFolderParams {
 access: string
 clientMsgId: string
 path: string
 sessionId: string
+}
+export interface GrantGitWriteParams {
+allow: boolean
+clientMsgId: string
+sessionId: string
+token?: (string | null)
+}
+export interface GrantNetworkParams {
+allow: boolean
+clientMsgId: string
+sessionId: string
+token?: (string | null)
 }
 export interface HelloParams {
 capabilities?: (string[] | null)
@@ -966,6 +987,9 @@ provider: string
 reasoningTokens?: (number | null)
 serviceTier?: (string | null)
 speed?: (string | null)
+}
+export interface NetworkGrant {
+allow: boolean
 }
 export interface Notice {
 code: string
@@ -1336,6 +1360,8 @@ export interface Methods {
   'session.fork': { params: ForkParams; result: ForkResult }
   'session.get': { params: SessionRef; result: SessionResult }
   'session.grantFolder': { params: GrantFolderParams; result: SeqResult }
+  'session.grantGitWrite': { params: GrantGitWriteParams; result: SeqResult }
+  'session.grantNetwork': { params: GrantNetworkParams; result: SeqResult }
   'session.interrupt': { params: InterruptParams; result: Empty }
   'session.killWriter': { params: KillWriterParams; result: KillWriterResult }
   'session.list': { params: ListSessionsParams; result: ListSessionsResult }

@@ -238,6 +238,17 @@ var gitLocked = []string{"hooks", "config", "config.worktree", "commondir"}
 // repository's git directory.
 var gitChildLocked = []string{"hooks", "config", "config.worktree", "commondir", "gitdir"}
 
+// gitConfigNames are the names in those lists that a git_write_grant opens: what
+// git config, git remote add and git init over a repository write. commondir and
+// gitdir stay locked, because they choose which git directory, and so which hooks,
+// git obeys.
+var gitConfigNames = []string{"config", "config.worktree"}
+
+// withoutConfig is a list of locked git names as a git_write_grant leaves it.
+func withoutConfig(names []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(gitConfigNames, n) })
+}
+
 // repoLocked lists what a hook manager runs on a commit, from the top of a
 // repository: the same threat as .git/hooks. .husky comes first and is the only
 // directory, and what a hook goes on to call, a Makefile say, has to stay open.
@@ -254,14 +265,28 @@ var repoLocked = []string{
 // has to get through. Lowercase, since macOS folds case: gitLockedPath and
 // foldCase both allow for that.
 var (
-	gitDirPattern      = `/\.git($|/(` + anyOf(gitLocked) + `)($|/))`
-	gitChildPattern    = `/\.git/(worktrees|modules)/([^/]+/)+(` + anyOf(gitChildLocked) + `)($|/)`
+	gitDirPattern      = gitDirPatternOf(gitLocked)
+	gitChildPattern    = gitChildPatternOf(gitChildLocked)
 	gitWorktreePattern = `/\.git/worktrees/[^/]+/(` + anyOf(gitChildLocked) + `)($|/)`
 	repoPattern        = `/(` + anyOf(repoLocked) + `)($|/)`
+
+	// The same two under a git_write_grant.
+	gitDirConfigOpen   = gitDirPatternOf(withoutConfig(gitLocked))
+	gitChildConfigOpen = gitChildPatternOf(withoutConfig(gitChildLocked))
 )
 
-// gitLockedPath is what CheckWrite refuses without looking for a repository.
-var gitLockedPath = regexp.MustCompile("(?i)" + gitDirPattern + "|" + gitChildPattern + "|" + repoPattern)
+func gitDirPatternOf(names []string) string { return `/\.git($|/(` + anyOf(names) + `)($|/))` }
+
+func gitChildPatternOf(names []string) string {
+	return `/\.git/(worktrees|modules)/([^/]+/)+(` + anyOf(names) + `)($|/)`
+}
+
+// gitLockedPath is what CheckWrite refuses without looking for a repository, and
+// gitLockedPathConfigOpen what it refuses under a git_write_grant.
+var (
+	gitLockedPath           = regexp.MustCompile("(?i)" + gitDirPattern + "|" + gitChildPattern + "|" + repoPattern)
+	gitLockedPathConfigOpen = regexp.MustCompile("(?i)" + gitDirConfigOpen + "|" + gitChildConfigOpen + "|" + repoPattern)
+)
 
 func anyOf(names []string) string {
 	quoted := make([]string, len(names))
@@ -312,7 +337,12 @@ func folderLocks(folder string) []lockedName {
 
 // gitLocks returns the paths locked in a git directory and in the linked
 // worktrees and submodules beneath it, for a backend that has to name each one.
-func gitLocks(gitDirs, children []string) []lockedName {
+// configOpen leaves out what a git_write_grant opens.
+func gitLocks(gitDirs, children []string, configOpen bool) []lockedName {
+	locked, childLocked := gitLocked, gitChildLocked
+	if configOpen {
+		locked, childLocked = withoutConfig(gitLocked), withoutConfig(gitChildLocked)
+	}
 	var locks []lockedName
 	for _, git := range gitDirs {
 		info, err := os.Lstat(git)
@@ -325,12 +355,12 @@ func gitLocks(gitDirs, children []string) []lockedName {
 			locks = append(locks, lockedName{git, false})
 			continue
 		}
-		for _, name := range gitLocked {
+		for _, name := range locked {
 			locks = append(locks, lockedName{filepath.Join(git, name), name == "hooks"})
 		}
 	}
 	for _, child := range children {
-		for _, name := range gitChildLocked {
+		for _, name := range childLocked {
 			if p := filepath.Join(child, name); name == "hooks" || exists(p) {
 				locks = append(locks, lockedName{p, name == "hooks"})
 			}

@@ -19,6 +19,8 @@ func allBodies() []Body {
 	return []Body{
 		UserMessage{Content: []Part{sampleFile}, Source: SourceHuman},
 		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}, Names: []string{"/r/vendor"}},
+		NetworkGrant{Allow: true},
+		GitWriteGrant{Allow: true},
 		MCPSignIn{Server: "docs", URL: "https://mcp.example.com/", Remedy: RemedySignIn, StepUp: true, Text: "needs more access than the sign-in gave"},
 		ContextPrefix{
 			Family: "anthropic", Model: "m", System: "frozen",

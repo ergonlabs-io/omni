@@ -7,7 +7,9 @@ import type {
   Compaction,
   Diff,
   FolderGrant,
+  GitWriteGrant,
   MCPSignIn,
+  NetworkGrant,
   Notice,
   PeerMessage,
   Reasoning,
@@ -40,6 +42,8 @@ export type KnownItem =
   | Tagged<'taint', Taint>
   | Tagged<'notice', Notice>
   | Tagged<'folder_grant', FolderGrant>
+  | Tagged<'network_grant', NetworkGrant>
+  | Tagged<'git_write_grant', GitWriteGrant>
   | Tagged<'mcp_sign_in', MCPSignIn>
 
 // Any kind this build doesn't know, which the protocol says is never fatal.

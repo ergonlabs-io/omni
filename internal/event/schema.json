@@ -740,6 +740,17 @@
       ],
       "type": "object"
     },
+    "GitWriteGrant": {
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "type": "object"
+    },
     "Image": {
       "properties": {
         "mediaType": {
@@ -895,6 +906,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "git_write_grant"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/GitWriteGrant"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "mcp_sign_in"
               }
             },
@@ -934,6 +960,21 @@
           },
           "then": {
             "$ref": "#/$defs/ModelOutput"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "network_grant"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/NetworkGrant"
           }
         },
         {
@@ -1101,9 +1142,11 @@
             "context_prefix",
             "diff",
             "folder_grant",
+            "git_write_grant",
             "mcp_sign_in",
             "model_call",
             "model_output",
+            "network_grant",
             "notice",
             "peer_message",
             "reasoning",
@@ -1475,6 +1518,17 @@
       "required": [
         "provider",
         "model"
+      ],
+      "type": "object"
+    },
+    "NetworkGrant": {
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow"
       ],
       "type": "object"
     },

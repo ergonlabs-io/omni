@@ -408,6 +408,12 @@ type Session struct {
 	// with no token. It is absent while any client can answer. A client that isn't at
 	// a terminal offers only what this leaves open.
 	ApprovalRefused *ApprovalRefusal `json:"approvalRefused,omitempty"`
+	// Network says the session's commands reach the network, by a grant on its log.
+	// A single command can still escalate for it without one.
+	Network bool `json:"network"`
+	// GitWrite says its commands may write git's config in its repositories, by a
+	// grant on its log. Hooks stay locked either way.
+	GitWrite bool `json:"gitWrite"`
 }
 
 // ApprovalRefusal is what a client with no token can't answer, and what a person
@@ -772,6 +778,23 @@ type (
 		ClientMsgID string             `json:"clientMsgId"`
 		Path        string             `json:"path"`
 		Access      event.FolderAccess `json:"access"`
+	}
+	// GrantNetworkParams turns a session's network on or off, for every command from
+	// the next. On a tainted session only a person can turn it on: Token is what
+	// approval.decide takes.
+	GrantNetworkParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+		Allow       bool            `json:"allow"`
+		Token       string          `json:"token,omitempty"`
+	}
+	// GrantGitWriteParams lets a session's commands write git's config, or stops
+	// them, with the same rule for a tainted session.
+	GrantGitWriteParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		ClientMsgID string          `json:"clientMsgId"`
+		Allow       bool            `json:"allow"`
+		Token       string          `json:"token,omitempty"`
 	}
 
 	// ListApprovalsParams narrows approval.list.

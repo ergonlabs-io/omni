@@ -38,6 +38,8 @@ const (
 	KindTaint            Kind = "taint"
 	KindNotice           Kind = "notice"
 	KindFolderGrant      Kind = "folder_grant"
+	KindNetworkGrant     Kind = "network_grant"
+	KindGitWriteGrant    Kind = "git_write_grant"
 	KindMCPSignIn        Kind = "mcp_sign_in"
 	KindContextPrefix    Kind = "context_prefix"
 	KindModelOutput      Kind = "model_output"
@@ -64,6 +66,8 @@ var bodyTypes = map[Kind]bodyType{
 	KindTaint:            bodyOf[Taint](),
 	KindNotice:           bodyOf[Notice](),
 	KindFolderGrant:      bodyOf[FolderGrant](),
+	KindNetworkGrant:     bodyOf[NetworkGrant](),
+	KindGitWriteGrant:    bodyOf[GitWriteGrant](),
 	KindMCPSignIn:        bodyOf[MCPSignIn](),
 	KindContextPrefix:    bodyOf[ContextPrefix](),
 	KindModelOutput:      bodyOf[ModelOutput](),

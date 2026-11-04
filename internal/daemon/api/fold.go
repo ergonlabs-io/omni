@@ -84,6 +84,8 @@ type fold struct {
 	children []childRef
 	forkedAt uint64 // the seq of the notice that made this a fork, if it is one
 	grants   []event.Entry
+	network  bool                // the latest network_grant's, which no session starts with
+	gitWrite bool                // the latest git_write_grant's
 	context  *int64              // the latest usage's context size, if any said
 	spent    int64               // what its model calls have cost, as loop.Spend counts it
 	spentAt  *int64              // what spent was at its first child, which is where a tree begins
@@ -112,7 +114,8 @@ func foldOf(entries []event.Entry) *fold {
 func (f *fold) wants(k event.Kind) bool {
 	switch k {
 	case event.KindApprovalRequest, event.KindApprovalDecision, event.KindTodo, event.KindTask,
-		event.KindChildSession, event.KindTaint, event.KindFolderGrant, event.KindUsage, event.KindNotice:
+		event.KindChildSession, event.KindTaint, event.KindFolderGrant, event.KindNetworkGrant, event.KindGitWriteGrant,
+		event.KindUsage, event.KindNotice:
 		return true
 	case event.KindUserMessage:
 		return f.prompt == ""
@@ -169,6 +172,10 @@ func (f *fold) apply(e event.Entry) {
 		f.tainted = true
 	case event.FolderGrant:
 		f.grants = append(f.grants, e)
+	case event.NetworkGrant:
+		f.network = b.Allow
+	case event.GitWriteGrant:
+		f.gitWrite = b.Allow
 	case event.Usage:
 		if b.Context != nil && b.Context.Used != nil {
 			f.context = b.Context.Used
@@ -287,6 +294,8 @@ type foldFile struct {
 	Children   []childFile                                 `json:"children,omitempty"`
 	ForkedAt   uint64                                      `json:"forkedAt,omitempty"`
 	Grants     []event.Entry                               `json:"grants,omitempty"`
+	Network    bool                                        `json:"network,omitempty"`
+	GitWrite   bool                                        `json:"gitWrite,omitempty"`
 	Context    *int64                                      `json:"context,omitempty"`
 	Spent      int64                                       `json:"spent,omitempty"`
 	SpentAt    *int64                                      `json:"spentAt,omitempty"`
@@ -312,7 +321,7 @@ func (f *fold) file() foldFile {
 	return foldFile{
 		LastSeq: f.lastSeq, Tainted: f.tainted, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
-		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Context: f.context,
+		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Context: f.context,
 		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
@@ -323,7 +332,7 @@ func (s foldFile) fold() *fold {
 	f := &fold{
 		lastSeq: s.LastSeq, tainted: s.Tainted, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
-		forkedAt: s.ForkedAt, grants: s.Grants, context: s.Context,
+		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, context: s.Context,
 		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
@@ -394,6 +403,8 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		LastTurn:         f.finishedTurn(meta, live),
 		InputRefused:     inputRefused(meta.Kind, live),
 		ApprovalRefused:  f.approvalRefused(meta),
+		Network:          f.network,
+		GitWrite:         f.gitWrite,
 	}
 }
 
@@ -401,6 +412,10 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 // says what the daemon would. The approval's own ID stays out of the command: it can
 // come from the agent, and this is something a person pastes into a shell.
 const approvalRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can say yes. Run omni approve there, outside any session."
+
+// grantRefusedReason is why a client with no token can't open a tainted session's
+// network or git config.
+const grantRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can give it more access."
 
 // personOnlyReason is why a person-only question waits for a terminal, whatever the
 // session's taint.

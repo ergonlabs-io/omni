@@ -121,6 +121,9 @@ const (
 	// session it can only say no.
 	guardCleanDecision guard = "clean-decision"
 	guardUpdate        guard = "update" // the item repeats its ID, as a tool call moving along
+	// guardCleanGrant is a sandbox grant from a client with no approval token, so on a
+	// tainted session it can only take access away.
+	guardCleanGrant guard = "clean-grant"
 )
 
 func (g guard) check(f *fold, item event.Item) error {
@@ -161,9 +164,26 @@ func (g guard) check(f *fold, item event.Item) error {
 			return fail(rpcServerError, CodeNotPermitted, "%s", personOnlyReason)
 		}
 		return nil
+	case guardCleanGrant:
+		if f.tainted && opensAccess(item.Body) {
+			return fail(rpcServerError, CodeNotPermitted, "%s", grantRefusedReason)
+		}
+		return nil
 	}
 	// A daemon newer than this writer. Letting it through would drop the check.
 	return invalidParams("unknown guard %q", string(g))
+}
+
+// opensAccess reports a grant that gives a session more than it had. Taking access
+// away needs no token, for the reason plainNo gives.
+func opensAccess(b event.Body) bool {
+	switch g := b.(type) {
+	case event.NetworkGrant:
+		return g.Allow
+	case event.GitWriteGrant:
+		return g.Allow
+	}
+	return true
 }
 
 // plainNo reports a decision that needs no token. The token stops a session saying yes

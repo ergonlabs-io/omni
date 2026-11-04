@@ -102,9 +102,13 @@ func (p *plan) explainHeld(line, lower string, looks *int) string {
 			named = "/" + named
 		}
 		switch {
-		case !deleting && strings.Contains(named, "/.git/") && isGitLocked(named):
+		case !deleting && strings.Contains(named, "/.git/") && p.isGitLocked(named):
+			if !p.gitWrite && isConfigName(named) {
+				return fmt.Sprintf("%s is locked in every command, because git obeys it later, outside the sandbox. "+
+					"A person can give this session a git-write grant, which opens git's config but never its hooks.", token)
+			}
 			return fmt.Sprintf("%s is locked in every command, because git obeys it later, outside the sandbox.", token)
-		case !deleting && (isGitLocked(named) || p.isLocked(token) || p.lockedByName(token)):
+		case !deleting && (p.isGitLocked(named) || p.isLocked(token) || p.lockedByName(token)):
 			return fmt.Sprintf("%s is locked in every command, because git or an editor obeys it later, outside the "+
 				"sandbox. A checkout, pull or merge can't change it, so check git status: this file can be left "+
 				"behind even if the command says it worked. To work on that revision, use a new worktree in the "+
@@ -117,7 +121,7 @@ func (p *plan) explainHeld(line, lower string, looks *int) string {
 				"branch is free now, and on Linux the branch stays checked out there. The user can finish this " +
 				"outside the sandbox with git worktree remove --force, or git worktree prune once the folder is " +
 				"deleted."
-		case deleting && (isGitLocked(named) || p.holdsRepo(token, looks)):
+		case deleting && (p.isGitLocked(named) || p.holdsRepo(token, looks)):
 			return fmt.Sprintf("a command can't delete or move a tree holding a git repository: a move or a "+
 				"replacement could change the hooks and config that git obeys outside the sandbox, and the sandbox "+
 				"can't let a delete through without a move. What wasn't locked was deleted, and what is left can "+
@@ -131,6 +135,11 @@ func (p *plan) explainHeld(line, lower string, looks *int) string {
 		}
 	}
 	return ""
+}
+
+// isConfigName says a path a program named is one of the files a git_write_grant opens.
+func isConfigName(path string) bool {
+	return slices.ContainsFunc(gitConfigNames, func(n string) bool { return strings.EqualFold(filepath.Base(path), n) })
 }
 
 // lockedByName says a relative path is locked in every read-write folder.

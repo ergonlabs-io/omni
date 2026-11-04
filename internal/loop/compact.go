@@ -523,7 +523,7 @@ func cuts(entries []event.Entry, through uint64) []uint64 {
 }
 
 // keepers picks what stays word for word in a span: the latest of the context blocks
-// and folder grants, since they say how things stand now and nothing would restate
+// and of each grant, folder, network and git-write, since they say how things stand now and nothing would restate
 // them, the current todo list, and what users have said, newest first and whole,
 // up to maxKeptBytes. The newest always stays, however long.
 func keepers(entries []event.Entry, through uint64) []uint64 {
@@ -540,6 +540,11 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 		case event.FolderGrant:
 			if !grants[b.Path] {
 				grants[b.Path] = true
+				keep = append(keep, e.Seq)
+			}
+		case event.NetworkGrant, event.GitWriteGrant:
+			if kind := string(b.ItemKind()); !grants[kind] {
+				grants[kind] = true
 				keep = append(keep, e.Seq)
 			}
 		case event.Todo:

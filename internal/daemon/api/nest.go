@@ -650,7 +650,8 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 func withoutGrants(entries []event.Entry) []event.Entry {
 	out := slices.Clone(entries)
 	for i, e := range out {
-		if _, ok := e.Item.Body.(event.FolderGrant); ok {
+		switch e.Item.Body.(type) {
+		case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
 			out[i].Item.Body = event.Notice{Level: "info", Code: noticeGrantLeft, Text: "a grant made to the session this was forked from"}
 		}
 	}

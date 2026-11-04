@@ -425,10 +425,13 @@ func TestKeepersHoldWhatTheSummaryCantRestate(t *testing.T) {
 	message(environmentItem+"9", "new date", event.SourceSystem)
 	message(originalsItem+"9", "stale pointer", event.SourceSystem)
 	message("u3", "latest", event.SourceHuman)
+	c.add(event.NetworkGrant{Allow: true})
+	c.add(event.NetworkGrant{})
+	c.add(event.GitWriteGrant{Allow: true})
 	message("u4", "past the cut", event.SourceHuman)
 
-	got := keepers(c.entries, 11)
-	if want := []uint64{2, 4, 6, 8, 9, 11}; fmt.Sprint(got) != fmt.Sprint(want) {
+	got := keepers(c.entries, 14)
+	if want := []uint64{2, 4, 6, 8, 9, 11, 13, 14}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("kept %v, want %v", got, want)
 	}
 

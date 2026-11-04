@@ -690,6 +690,26 @@ type FolderGrant struct {
 	Names    []string     `json:"names,omitempty"`
 }
 
+// NetworkGrant turns a session's network on or off for every command it runs from
+// here on, without escalating each one. A session starts with none, and the latest
+// grant wins. Like FolderGrant it is an item, so it reaches the next command and the
+// model's tail, and survives a restart, with the frozen prefix left as it was.
+type NetworkGrant struct {
+	Allow bool `json:"allow"`
+}
+
+// GitWriteGrant lets a session's commands write git's own settings in the
+// repositories of its read-write folders: config and config.worktree, which is what
+// git config, git remote add and git init over a repository need. Hooks, commondir,
+// a linked worktree's gitdir and .git itself stay locked. The latest grant wins.
+//
+// git obeys its config outside the sandbox too, and config can name programs git
+// runs, core.hooksPath and core.fsmonitor among them. So this is a person's grant
+// to give, as much as editing the file by hand would be.
+type GitWriteGrant struct {
+	Allow bool `json:"allow"`
+}
+
 // What an MCPSignIn says a person can do about it.
 const (
 	RemedySignIn = "sign-in" // a sign-in through the client
@@ -731,6 +751,8 @@ func (Compaction) ItemKind() Kind       { return KindCompaction }
 func (Taint) ItemKind() Kind            { return KindTaint }
 func (Notice) ItemKind() Kind           { return KindNotice }
 func (FolderGrant) ItemKind() Kind      { return KindFolderGrant }
+func (NetworkGrant) ItemKind() Kind     { return KindNetworkGrant }
+func (GitWriteGrant) ItemKind() Kind    { return KindGitWriteGrant }
 func (MCPSignIn) ItemKind() Kind        { return KindMCPSignIn }
 func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
 func (ModelOutput) ItemKind() Kind      { return KindModelOutput }

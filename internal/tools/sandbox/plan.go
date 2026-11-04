@@ -47,6 +47,7 @@ type plan struct {
 	folders   []access // shortest first, so that the deepest applies last
 	scratch   string
 	network   bool
+	gitWrite  bool // git's config is open in the repositories found: see gitConfigNames
 	hidden    []string
 	locked    []string
 	lockNames []lockedName // locked paths and what kind each is
@@ -70,12 +71,13 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
 	p := &plan{
-		system:  s.backend.systemRoots(),
-		read:    slices.Clone(s.readRoots),
-		scratch: s.scratch,
-		network: policy.Network,
-		hidden:  slices.Clone(s.hidden),
-		home:    s.home,
+		system:   s.backend.systemRoots(),
+		read:     slices.Clone(s.readRoots),
+		scratch:  s.scratch,
+		network:  policy.Network,
+		gitWrite: policy.GitWrite,
+		hidden:   slices.Clone(s.hidden),
+		home:     s.home,
 	}
 	for _, l := range s.locked {
 		p.lockNames = append(p.lockNames, l)
@@ -370,7 +372,7 @@ func (p *plan) checkWrite(path string) error {
 	if err != nil {
 		return err
 	}
-	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || isGitLocked(real) || p.isHookDir(real) {
+	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || p.isGitLocked(real) || p.isHookDir(real) {
 		return fmt.Errorf("%s is %w", path, ErrProtected)
 	}
 	switch writable, found := p.writable(real); {
@@ -384,6 +386,15 @@ func (p *plan) checkWrite(path string) error {
 
 // isGitLocked applies gitPattern, so it needs no repository to have been found.
 func isGitLocked(path string) bool { return gitLockedPath.MatchString(path) }
+
+// isGitLocked is isGitLocked as this plan has it: a git_write_grant takes git's
+// config files out.
+func (p *plan) isGitLocked(path string) bool {
+	if p.gitWrite {
+		return gitLockedPathConfigOpen.MatchString(path)
+	}
+	return isGitLocked(path)
+}
 
 // isHookDir reads the config of each repository around path, so it needs no scan
 // either. It doesn't see a directory that a repository elsewhere names, unless

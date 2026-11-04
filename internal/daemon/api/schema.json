@@ -2499,6 +2499,17 @@
       ],
       "type": "object"
     },
+    "GitWriteGrant": {
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "type": "object"
+    },
     "GrantFolderParams": {
       "properties": {
         "access": {
@@ -2524,6 +2535,64 @@
         "clientMsgId",
         "path",
         "access"
+      ],
+      "type": "object"
+    },
+    "GrantGitWriteParams": {
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        },
+        "clientMsgId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId",
+        "allow"
+      ],
+      "type": "object"
+    },
+    "GrantNetworkParams": {
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        },
+        "clientMsgId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientMsgId",
+        "allow"
       ],
       "type": "object"
     },
@@ -2805,6 +2874,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "git_write_grant"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/GitWriteGrant"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "mcp_sign_in"
               }
             },
@@ -2844,6 +2928,21 @@
           },
           "then": {
             "$ref": "#/$defs/ModelOutput"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "network_grant"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/NetworkGrant"
           }
         },
         {
@@ -3011,9 +3110,11 @@
             "context_prefix",
             "diff",
             "folder_grant",
+            "git_write_grant",
             "mcp_sign_in",
             "model_call",
             "model_output",
+            "network_grant",
             "notice",
             "peer_message",
             "reasoning",
@@ -4080,6 +4181,17 @@
       "required": [
         "provider",
         "model"
+      ],
+      "type": "object"
+    },
+    "NetworkGrant": {
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow"
       ],
       "type": "object"
     },
@@ -5355,6 +5467,9 @@
             }
           ]
         },
+        "gitWrite": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
@@ -5408,6 +5523,9 @@
             }
           ]
         },
+        "network": {
+          "type": "boolean"
+        },
         "parent": {
           "anyOf": [
             {
@@ -5459,7 +5577,9 @@
         "createdAtMs",
         "lastSeq",
         "title",
-        "lastActivityAtMs"
+        "lastActivityAtMs",
+        "network",
+        "gitWrite"
       ],
       "type": "object"
     },
@@ -7458,6 +7578,24 @@
     "session.grantFolder": {
       "params": {
         "$ref": "#/$defs/GrantFolderParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SeqResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.grantGitWrite": {
+      "params": {
+        "$ref": "#/$defs/GrantGitWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SeqResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.grantNetwork": {
+      "params": {
+        "$ref": "#/$defs/GrantNetworkParams"
       },
       "result": {
         "$ref": "#/$defs/SeqResult"

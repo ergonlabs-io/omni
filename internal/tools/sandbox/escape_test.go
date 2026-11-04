@@ -937,6 +937,79 @@ func TestLoggedGrantAppliesWithoutARestart(t *testing.T) {
 	}
 }
 
+// The same for a network grant and a git-write grant, on loopback and a repository,
+// and a source made afresh, as after a restart, sees what the log says.
+func TestLoggedSandboxGrantsApplyWithoutARestart(t *testing.T) {
+	need(t, "git")
+	b := newBox(t)
+	ctx := context.Background()
+	store := sessionlog.NewStore(filepath.Join(b.root, "sessions"))
+	folders := []event.Folder{{Path: b.rw, Access: event.AccessRW}}
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: "ses_x", Kind: "native", Folders: folders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	b.sb.policy = FromLog(log, folders, false, nil)
+	repo := newRepo(t, filepath.Join(b.rw, "repo"))
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	addr := l.Addr().String()
+	add := func(id string, body event.Body) {
+		t.Helper()
+		if _, err := log.Append(ctx, lease.Epoch(), event.Item{ID: event.ItemID(id), Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connects := func() bool {
+		t.Helper()
+		_, code := b.helper(t, tools.EscalateNone, "tcp", addr)
+		return code == 0
+	}
+
+	if connects() {
+		t.Fatal("connected with no grant")
+	}
+	b.mustFail(t, "git -C repo config omni.x 1")
+	add("n1", event.NetworkGrant{Allow: true})
+	if !connects() {
+		t.Error("no connection after the grant")
+	}
+	add("g1", event.GitWriteGrant{Allow: true})
+	b.mustPass(t, "git -C repo config omni.x 1")
+	b.mustFail(t, "echo '# evil' > repo/.git/hooks/pre-commit")
+
+	b.sb.policy = FromLog(log, folders, false, nil)
+	if !connects() {
+		t.Error("a fresh read of the log lost the network grant")
+	}
+	b.mustPass(t, "git -C repo config omni.y 1")
+
+	add("n2", event.NetworkGrant{})
+	add("g2", event.GitWriteGrant{})
+	if connects() {
+		t.Error("connected after the grant was taken back")
+	}
+	b.mustFail(t, "git -C repo config omni.z 1")
+	if got := read(t, filepath.Join(repo, ".git", "hooks", "pre-commit")); got != userHook {
+		t.Errorf("hook changed: %q", got)
+	}
+}
+
 // The daemon's own tools ask Check, and commands get the kernel. A path has to
 // come out the same way from both, so each one here goes through both.
 func TestCheckMatchesWhatCommandsGet(t *testing.T) {

@@ -53,6 +53,8 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindTaint:            "tainted: peer (itm_1)",
 		KindNotice:           "warn drift: drift detected",
 		KindFolderGrant:      "granted ro: /src/shop-api",
+		KindNetworkGrant:     "network granted",
+		KindGitWriteGrant:    "git config writes granted",
 		KindMCPSignIn:        "mcp docs needs more access than the sign-in gave (https://mcp.example.com/): omni mcp login",
 		KindContextPrefix:    "context prefix: m, 1 tools (model switch)",
 		KindModelOutput:      "model output: anthropic, 1 items",
@@ -72,6 +74,8 @@ func TestTextVariants(t *testing.T) {
 		want string
 	}{
 		"other sources show their name": {UserMessage{Source: SourcePeer, Content: []Part{{Type: PartText, Text: "x"}}}, "peer: x"},
+		"network withdrawn":             {NetworkGrant{}, "network withdrawn"},
+		"git writes withdrawn":          {GitWriteGrant{}, "git config writes withdrawn"},
 		"non-text part":                 {AssistantMessage{Content: []Part{{Type: "image"}, {Type: PartText, Text: "see"}}}, "[image]\n  see"},
 		"tool without a title":          {ToolCall{Tool: "bash", Status: ToolPending}, "[pending] bash"},
 		"status from a newer writer":    {ToolCall{Title: "t", Status: "unknown"}, "[unknown] t"},

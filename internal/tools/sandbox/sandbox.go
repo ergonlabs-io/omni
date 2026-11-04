@@ -41,6 +41,14 @@
 // first, and locks the repositories it finds, including under dot-directories,
 // vendor and node_modules. The same walk runs on both platforms.
 //
+// A git_write_grant opens config and config.worktree in the repositories found,
+// and in their worktrees and submodules, for git config, git remote add and git
+// init over a repository. Hooks, commondir, gitdir, .git itself and the hook
+// managers' files stay locked. What it can't close: config names programs git runs
+// outside the sandbox (core.hooksPath, core.fsmonitor, an alias, a filter) and
+// files it reads (include.path), and the next plan locks a hooks directory only
+// once config names it. So the grant is a person's to give.
+//
 // That leaves gaps, on both platforms. A repository is missed if the walk runs
 // out first, after repoScanDirs directories in a folder. One made during a command
 // is open until the next command starts, so that command can write its hooks and
@@ -131,6 +139,9 @@ var ErrUnavailable = errors.New("sandbox unavailable")
 type Policy struct {
 	Folders []event.Folder
 	Network bool
+	// GitWrite opens git's config and config.worktree in the repositories of the
+	// read-write folders. Hooks and everything else in gitLocked stay locked.
+	GitWrite bool
 	// Attached lists directories holding files a person attached, which are the one
 	// thing a session can reach in omni's home: read-only, and only those. Each is
 	// named by a part of the session's own log that only the daemon can write.

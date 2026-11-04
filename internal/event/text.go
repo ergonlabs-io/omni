@@ -233,6 +233,17 @@ func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code,
 
 func (g FolderGrant) text() string { return fmt.Sprintf("granted %s: %s", g.Access, g.Path) }
 
+func (g NetworkGrant) text() string { return "network " + onOff(g.Allow) }
+
+func (g GitWriteGrant) text() string { return "git config writes " + onOff(g.Allow) }
+
+func onOff(on bool) string {
+	if on {
+		return "granted"
+	}
+	return "withdrawn"
+}
+
 func (s MCPSignIn) text() string {
 	row := fmt.Sprintf("mcp %s %s (%s)", s.Server, s.Text, s.URL)
 	switch s.Remedy {

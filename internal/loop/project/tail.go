@@ -170,7 +170,7 @@ func (s *state) hidden(r rules, e event.Entry) bool {
 		return false
 	}
 	switch e.Item.Body.(type) {
-	case event.UserMessage, event.FolderGrant, event.Todo:
+	case event.UserMessage, event.FolderGrant, event.NetworkGrant, event.GitWriteGrant, event.Todo:
 		return !s.keep[e.Seq]
 	}
 	return true
@@ -250,6 +250,12 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 
 		case event.FolderGrant:
 			turns = append(turns, f.user([]string{grantText(body)}))
+
+		case event.NetworkGrant:
+			turns = append(turns, f.user([]string{networkText(body)}))
+
+		case event.GitWriteGrant:
+			turns = append(turns, f.user([]string{gitWriteText(body)}))
 
 		case event.Todo:
 			// The list is otherwise only in the todo calls, which went with the rest.
@@ -463,6 +469,20 @@ func todoText(r rules, t event.Todo) string {
 		text += fmt.Sprintf("\n[%s] %s", step.Status, step.Text)
 	}
 	return text
+}
+
+func networkText(g event.NetworkGrant) string {
+	if g.Allow {
+		return "Network access changed: commands now reach the network without escalating."
+	}
+	return "Network access changed: commands no longer reach the network unless they escalate."
+}
+
+func gitWriteText(g event.GitWriteGrant) string {
+	if g.Allow {
+		return "Git access changed: commands may now write git's config (git config, git remote add, git init over a repository). Hooks stay locked."
+	}
+	return "Git access changed: git's config is locked again."
 }
 
 func grantText(g event.FolderGrant) string {

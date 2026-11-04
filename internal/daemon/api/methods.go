@@ -179,6 +179,8 @@ var methodTable = func() map[string]method {
 		def("session.compact", grantPrompt, (*call).sessionCompact),
 		def("session.cancel", grantManage, (*call).sessionCancel),
 		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
+		def("session.grantNetwork", grantManage, (*call).sessionGrantNetwork),
+		def("session.grantGitWrite", grantManage, (*call).sessionGrantGitWrite),
 		def("session.killWriter", grantManage, (*call).sessionKillWriter),
 		def("session.todo", grantObserve, (*call).sessionTodo),
 		def("session.checkpoints", grantObserve, (*call).sessionCheckpoints),
@@ -1079,6 +1081,48 @@ func (c *call) sessionGrantFolder(p GrantFolderParams) (SeqResult, error) {
 	}
 	defer c.s.hub.done(l)
 	seq, err := c.s.cfg.Projects.GrantFolder(c.ctx, p.SessionID, key, p.Path, p.Access)
+	return SeqResult{seq}, err
+}
+
+func (c *call) sessionGrantNetwork(p GrantNetworkParams) (SeqResult, error) {
+	return c.grantSandbox(p.SessionID, p.ClientMsgID, p.Token, event.NetworkGrant{Allow: p.Allow})
+}
+
+func (c *call) sessionGrantGitWrite(p GrantGitWriteParams) (SeqResult, error) {
+	return c.grantSandbox(p.SessionID, p.ClientMsgID, p.Token, event.GitWriteGrant{Allow: p.Allow})
+}
+
+// grantSandbox logs a grant that the session's sandbox reads before its next
+// command, as it does a folder grant. Only a native session has that sandbox: a
+// wrapped agent's is its own. A grant that opens something on a tainted session
+// needs a token, as a yes to its approvals does, checked in the step that appends
+// it so a mark landing just now counts.
+func (c *call) grantSandbox(id event.SessionID, clientMsgID, token string, grant event.Body) (SeqResult, error) {
+	key, err := c.key(clientMsgID)
+	if err != nil {
+		return SeqResult{}, err
+	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
+	if err != nil {
+		return SeqResult{}, err
+	}
+	if meta.Kind != nativeKind {
+		return SeqResult{}, fail(rpcServerError, CodeNotNative, "only a native session runs commands in omni's sandbox: a wrapped agent's network and git access are its own")
+	}
+	g := guardNone
+	if token == "" || !c.holdsToken(token) {
+		g = guardCleanGrant
+		// A child only hears of a parent's taint when it looks, so look.
+		if err := c.s.inherit(c.ctx, meta); err != nil {
+			return SeqResult{}, err
+		}
+	}
+	l, err := c.s.hub.use(c.ctx, id)
+	if err != nil {
+		return SeqResult{}, err
+	}
+	defer c.s.hub.done(l)
+	seq, err := l.w.once(c.ctx, event.Item{ID: itemIDFor(key), Body: grant}, g)
 	return SeqResult{seq}, err
 }
 

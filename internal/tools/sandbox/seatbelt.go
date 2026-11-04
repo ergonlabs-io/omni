@@ -152,8 +152,12 @@ func renderSeatbelt(p *plan) (string, []string) {
 		fmt.Fprintf(&b.rules, "(deny file-write* (literal %s) %s)\n", lock, lockScope(path, lock, p.unlocked, unlocks))
 	}
 	// The pattern only inside repositories found: one made later stays writable.
-	b.oneRule("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDirPattern)), ")))", p.gitDirs, "(subpath %s)")
-	b.oneRule("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitChildPattern)), ")))", p.gitKids, "(subpath %s)")
+	gitDir, gitKid := gitDirPattern, gitChildPattern
+	if p.gitWrite {
+		gitDir, gitKid = gitDirConfigOpen, gitChildConfigOpen
+	}
+	b.oneRule("GIT", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitDir)), ")))", p.gitDirs, "(subpath %s)")
+	b.oneRule("GITKID", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(gitKid)), ")))", p.gitKids, "(subpath %s)")
 	// What git worktree remove has to clear. Only these names, and only unlinking:
 	// nothing can come back, and the directory itself stays, as an anchor.
 	b.oneRule("GITWT", fmt.Sprintf(`(allow file-write-unlink (require-all (regex #"%s") (require-any`, foldCase(gitWorktreePattern)), ")))", p.emptiable(), "(subpath %s)")

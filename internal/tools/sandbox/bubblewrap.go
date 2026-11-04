@@ -308,7 +308,7 @@ func isLink(path string) bool {
 // hold is asked to put something at a locked path that doesn't exist; the paths
 // it held are returned, even with an error, for the caller to give back.
 func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, error) {
-	p.addLocks(gitLocks(p.gitDirs, p.gitKids))
+	p.addLocks(gitLocks(p.gitDirs, p.gitKids, p.gitWrite))
 	p.addLocks(repoLocks(p.gitDirs, p.hooks))
 	p.anchors = append(p.anchors, p.gitDirs...)
 	var base []string
