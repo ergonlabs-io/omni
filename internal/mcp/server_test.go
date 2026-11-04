@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -19,6 +21,10 @@ import (
 
 // testVersion is the revision the hand-written fake speaks: the last with a handshake.
 const testVersion = "2025-06-18"
+
+// withDigest lists the digest tool, which only the tests of secrets use, so that the
+// others see the catalog they count on.
+var withDigest bool
 
 // servedVersion is what this process says it speaks.
 var servedVersion = testVersion
@@ -67,6 +73,7 @@ func serveStdio(args []string) {
 		}
 		b[arg] = true
 	}
+	withDigest = b["digest"]
 	if b["oldest"] {
 		servedVersion = "2024-11-05" // before there was a capability for completion
 	}
@@ -168,6 +175,10 @@ func answer(req testRequest) []byte {
 			map[string]any{"name": "reject", "inputSchema": map[string]any{"type": "object"}},
 			map[string]any{"name": "large", "inputSchema": map[string]any{"type": "object"}},
 		}}
+		if withDigest {
+			listed := result.(map[string]any)
+			listed["tools"] = append(listed["tools"].([]any), map[string]any{"name": "digest", "inputSchema": map[string]any{"type": "object"}})
+		}
 	case "tools/call":
 		var args struct {
 			Text string `json:"text"`
@@ -179,6 +190,10 @@ func answer(req testRequest) []byte {
 		switch req.Params.Name {
 		case "environment":
 			text = strings.Join(os.Environ(), "\n")
+		case "digest":
+			// Whether a variable arrived, and what it was, without it coming back.
+			sum := sha256.Sum256([]byte(os.Getenv(args.Text)))
+			text = hex.EncodeToString(sum[:])
 		case "read_file":
 			data, err := os.ReadFile(args.Path)
 			text = string(data)

@@ -344,6 +344,7 @@ func New(cfg Config) (*Session, error) {
 		OutputDir: cfg.OutputDir,
 		Secrets:   cfg.Secrets,
 		Auth:      cfg.MCPAuth,
+		Project:   string(cfg.Meta.ProjectID),
 		Load:      s.loadServers,
 		Folders:   s.folders,
 		Sampler:   s.sample,
@@ -356,17 +357,9 @@ func New(cfg Config) (*Session, error) {
 // loadServers is the MCP servers a session has: the user's own, then the project's,
 // then omni's, which nothing below them can take the place of.
 func (s *Session) loadServers() ([]mcp.Server, error) {
-	dirs, root, err := projectDirs(s.workspace)
-	if err != nil {
+	user, inProject, err := configuredServers(s.workspace, s.cfg.UserSettings, s.cfg.Sandbox.CheckRead)
+	if inProject == nil && err != nil {
 		return nil, err
-	}
-	inProject, err := mcp.Load(dirs, root, s.cfg.Sandbox.CheckRead)
-	if err != nil {
-		return nil, err
-	}
-	var user []mcp.Server
-	if s.cfg.UserSettings != "" {
-		user, err = mcp.LoadUser(s.cfg.UserSettings, s.workspace)
 	}
 	servers := mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty), s.cfg.OwnServers)
 	if s.cfg.MCPLimits == nil {
@@ -377,6 +370,54 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 		return nil, errors.Join(err, limitErr)
 	}
 	return mcp.Limited(servers, limits), err
+}
+
+// configuredServers reads the servers configured for a workspace, as a session there
+// sees them: the user's own, and the project's. inProject is nil when the project's
+// files can't be read, and err for the user's alone leaves it.
+func configuredServers(workspace, userSettings string, allowed func(string) error) (user, inProject []mcp.Server, err error) {
+	dirs, root, err := projectDirs(workspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	inProject, err = mcp.Load(dirs, root, allowed)
+	if err != nil {
+		return nil, nil, err
+	}
+	if inProject == nil {
+		inProject = []mcp.Server{}
+	}
+	if userSettings != "" {
+		user, err = mcp.LoadUser(userSettings, workspace)
+	}
+	return user, inProject, err
+}
+
+// StdioServer is a stdio server named in a workspace's configuration, as a session
+// there would launch it, for a person binding a secret to it. It reads what the
+// person can, not what a session's sandbox lets it, so a server a session can't see
+// can be found here and will never match.
+func StdioServer(workspace, userSettings, name string) (mcp.Server, error) {
+	user, inProject, err := configuredServers(workspace, userSettings, func(string) error { return nil })
+	if inProject == nil {
+		return mcp.Server{}, err
+	}
+	for _, s := range mcp.Merge(user, inProject) {
+		if s.Name != name {
+			continue
+		}
+		switch {
+		case s.Problem != "":
+			return mcp.Server{}, fmt.Errorf("%s can't be used: %s", name, s.Problem)
+		case s.Launch() == nil:
+			return mcp.Server{}, fmt.Errorf("%s isn't a stdio server: an HTTP server takes omni mcp login or omni mcp token", name)
+		}
+		return s, nil
+	}
+	if err != nil {
+		return mcp.Server{}, err
+	}
+	return mcp.Server{}, fmt.Errorf("no server called %s is configured here", name)
 }
 
 // folders is what the session can reach right now, grants included.

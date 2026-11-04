@@ -215,6 +215,9 @@ type Config struct {
 	// MCPAuth is where a person signs in to HTTP MCP servers. Without it the
 	// mcpAuth methods say so.
 	MCPAuth MCPAuth
+	// MCPCommands finds the stdio servers a person binds secrets to. Without it the
+	// methods for those say so.
+	MCPCommands MCPCommands
 	// Policy makes the rules a wrapped session's messages go under, from its record and
 	// its log. Without it they go under none, which allows nothing.
 	Policy func(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error)

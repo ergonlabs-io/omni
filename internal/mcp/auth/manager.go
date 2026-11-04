@@ -1,4 +1,5 @@
-// Package auth holds the credentials for HTTP MCP servers.
+// Package auth holds the credentials for MCP servers: sign-ins and tokens for HTTP
+// servers, and secrets for stdio servers (see stdio.go for the rules those add).
 //
 // A server's URL comes from a file in a repository, so the file must never be able
 // to pick a secret and send it somewhere. Here a person binds a credential to one
@@ -110,8 +111,11 @@ type Options struct {
 	KnownKeys func() []string
 	// SignInTimeout is how long a person has in the browser.
 	SignInTimeout time.Duration
-	Now           func() time.Time
-	Logf          func(format string, args ...any)
+	// Seen is told each value a stdio server is given or bound, so that what a
+	// session's tools say can be redacted of it. Nil means nobody is.
+	Seen func(value string)
+	Now  func() time.Time
+	Logf func(format string, args ...any)
 }
 
 // DefaultClientMetadataURL is omni's client metadata document.

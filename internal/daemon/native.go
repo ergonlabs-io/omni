@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -149,10 +148,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 	if n.Account != nil {
 		account, limit = n.Account(p.Family())
 	}
-	settings := ""
-	if home, err := os.UserHomeDir(); err == nil {
-		settings = filepath.Join(home, ".claude.json")
-	}
+	settings := userSettings()
 	tuned := SessionSettings{Limits: n.Limits}
 	if n.Settings != nil {
 		tuned = n.Settings(s.Meta.Model)

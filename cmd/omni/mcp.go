@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"text/tabwriter"
@@ -21,24 +22,34 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 )
 
-const mcpHelp = `omni mcp — sign in to HTTP MCP servers
+const mcpHelp = `omni mcp — credentials for MCP servers
 
 USAGE
     omni mcp login <url> [--client-id <id>] [--scope <scope>]... [--no-browser]
     omni mcp token <url>
+    omni mcp secret <server> <NAME> [--project <dir>] [--yes]
     omni mcp list [--json]
     omni mcp logout <url>
+    omni mcp unset <id> [NAME]
 
-  login   sign in through your browser. You're shown which host it goes to
-          before anything opens.
-  token   give a token for a server without OAuth. It's read from stdin, or
-          from a prompt that doesn't echo, and never from the command line.
-  list    show what's bound. No command shows a token.
-  logout  forget a server's credential, and revoke it where that's offered.
+  login   sign in to an HTTP server through your browser. You're shown which
+          host it goes to before anything opens.
+  token   give a token for an HTTP server without OAuth. It's read from stdin,
+          or from a prompt that doesn't echo, and never from the command line.
+  secret  give a stdio server a secret as the variable NAME, read the same way.
+          You're shown the command it's bound to first.
+  list    show what's bound. No command shows a token or a secret.
+  logout  forget an HTTP server's credential, and revoke it where that's offered.
+  unset   forget a stdio server's secret, by the ID list shows, or all of its
+          secrets with no NAME.
 
-A credential is kept in the system keychain and bound to that exact URL. It's used
-only for that URL, and a session never sees it. Provider keys and provider sign-ins
-can't be bound.
+Everything is kept in the system keychain. An HTTP server's credential is bound to
+that exact URL, used only for it, and a session never sees it. A stdio server's
+secret is bound to one project and that server's exact command: change either and
+it isn't given. It is given to the server inside the sandbox, on its stdin, and
+taken out of what the server says, but the server has it, so give one only to a
+server you trust, installed where a session can't change it. Provider keys and
+provider sign-ins can't be bound.
 `
 
 // signInPoll is how often login asks how a sign-in is going.
@@ -69,6 +80,10 @@ func runMCP(inv *Invocation) int {
 		return runMCPList(args[1:])
 	case "logout":
 		return runMCPLogout(args[1:])
+	case "secret":
+		return runMCPSecret(args[1:])
+	case "unset":
+		return runMCPUnset(args[1:])
 	}
 	errorf("unknown mcp command %q\n", args[0])
 	fmt.Fprint(os.Stderr, mcpHelp)
@@ -278,16 +293,32 @@ func runMCPList(args []string) int {
 				return report(err)
 			}
 		}
+		for _, c := range out.Commands {
+			if err := enc.Encode(c); err != nil {
+				return report(err)
+			}
+		}
 		return exitOK
 	}
-	if len(out.Bindings) == 0 {
-		fmt.Fprintln(os.Stderr, "nothing is bound yet: omni mcp login <url>")
+	if len(out.Bindings) == 0 && len(out.Commands) == 0 {
+		fmt.Fprintln(os.Stderr, "nothing is bound yet: omni mcp login <url>, or omni mcp secret <server> <NAME>")
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "URL\tKIND\tSTATE\tHOST\tEXPIRES")
-	for _, b := range out.Bindings {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", cell(b.URL), cell(b.Kind), cell(b.State), cell(b.AuthorizationHost), cell(b.Expires))
+	if len(out.Bindings) > 0 {
+		fmt.Fprintln(w, "URL\tKIND\tSTATE\tHOST\tEXPIRES")
+		for _, b := range out.Bindings {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", cell(b.URL), cell(b.Kind), cell(b.State), cell(b.AuthorizationHost), cell(b.Expires))
+		}
+	}
+	if len(out.Commands) > 0 {
+		if len(out.Bindings) > 0 {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintln(w, "ID\tPROJECT\tSERVER\tNAMES\tCOMMAND")
+		for _, c := range out.Commands {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", cell(c.ID), cell(c.Project), cell(c.Server), cell(strings.Join(c.Names, ",")), cell(strings.Join(c.Command, " ")))
+		}
 	}
 	w.Flush()
 	return exitOK
@@ -320,5 +351,110 @@ func runMCPLogout(args []string) int {
 	default:
 		fmt.Fprintln(os.Stderr, "Forgotten here. The server offers no revocation, so any token stays valid until it expires")
 	}
+	return exitOK
+}
+
+func runMCPSecret(args []string) int {
+	var server, name, dir string
+	yes := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--yes":
+			yes = true
+		case arg == "--project":
+			if i+1 == len(args) {
+				return mcpUsage("--project needs a folder")
+			}
+			i++
+			dir = args[i]
+		case strings.HasPrefix(arg, "-"):
+			return mcpUsage("unknown secret argument %q", arg)
+		case server == "":
+			server = arg
+		case name == "":
+			name = arg
+		default:
+			return mcpUsage("secret takes a server's name and a variable's name, and reads the secret from stdin")
+		}
+	}
+	if server == "" || name == "" {
+		return mcpUsage("secret takes a server's name and a variable's name, and reads the secret from stdin")
+	}
+	if dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return report(err)
+		}
+		dir = wd
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return report(err)
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	var found api.MCPCommand
+	if err := d.call(ctx, "mcpAuth.findCommand", api.MCPCommandRef{Path: dir, Server: server}, &found); err != nil {
+		return report(err)
+	}
+	fmt.Fprintf(os.Stderr, "Give MCP server %s a secret as %s\n", cell(found.Server), cell(name))
+	fmt.Fprintf(os.Stderr, "  project  %s\n", cell(found.ProjectName))
+	fmt.Fprintf(os.Stderr, "  command  %s\n", cell(strings.Join(found.Command, " ")))
+	if len(found.Names) > 0 {
+		fmt.Fprintf(os.Stderr, "  bound    %s\n", cell(strings.Join(found.Names, ", ")))
+	}
+	fmt.Fprintln(os.Stderr, "Sessions in this project that start exactly this command will give it the secret,")
+	fmt.Fprintln(os.Stderr, "inside the sandbox. The server can do anything with it that the secret allows.")
+	if !yes && !confirmSignIn("Continue? [y/N] ") {
+		return report(&failure{code: exitUsage, msg: "nothing bound: that needs a yes from a person at a terminal, or --yes"})
+	}
+	value, err := readToken()
+	if err != nil {
+		errorf("the secret can't be read: %v\n", err)
+		return exitUnavailable
+	}
+	if strings.TrimSpace(value) == "" {
+		errorf("no secret was given\n")
+		return exitUsage
+	}
+	var bound auth.BoundCommand
+	params := api.MCPEnvParams{Path: dir, Server: server, Command: found.Command, Name: name, Value: value}
+	if err := d.call(ctx, "mcpAuth.setEnv", params, &bound); err != nil {
+		return report(err)
+	}
+	fmt.Fprintf(os.Stderr, "Secret bound to %s as %s (id %s)\n", cell(found.Server), cell(name), cell(bound.ID))
+	return exitOK
+}
+
+func runMCPUnset(args []string) int {
+	if len(args) < 1 || len(args) > 2 || strings.HasPrefix(args[0], "-") {
+		return mcpUsage("unset takes the ID omni mcp list shows, and optionally a variable's name")
+	}
+	p := api.MCPUnsetEnvParams{ID: args[0]}
+	if len(args) == 2 {
+		p.Name = args[1]
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	d, err := connect(ctx)
+	if err != nil {
+		return report(err)
+	}
+	defer d.close()
+	if err := d.call(ctx, "mcpAuth.unsetEnv", p, nil); err != nil {
+		var refused *api.Error
+		if errors.As(err, &refused) {
+			return report(&failure{code: exitUsage, msg: refused.Message})
+		}
+		return report(err)
+	}
+	fmt.Fprintln(os.Stderr, "Forgotten")
 	return exitOK
 }

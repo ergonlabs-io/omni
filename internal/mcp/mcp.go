@@ -25,7 +25,10 @@
 //     setting that looks like a credential makes a server unusable. An HTTP server
 //     can get one other way: a person binds a sign-in or a token to its exact URL,
 //     outside the repository (see package auth), and the approval to connect says it
-//     will be used. A stdio server can't.
+//     will be used. A stdio server can get a secret a person bound to its exact
+//     command in its project, which it's given on stdin inside the sandbox, only if
+//     the session can't rewrite its program, and with the secret taken out of all
+//     it says (see secrets.go).
 //   - Every tool call is approved, and a server's hints about a tool count for
 //     nothing: read-only is a claim, by the party it would benefit. A call may
 //     always have had an effect, so one interrupted partway is reported as unknown.
@@ -66,6 +69,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -94,8 +98,12 @@ type Options struct {
 	Folders func() []event.Folder
 	// Sampler answers a server's sampling requests. Without it they're refused.
 	Sampler Sampler
-	// Auth is the daemon's sign-ins for HTTP servers. Nil means there are none.
+	// Auth is the daemon's sign-ins for HTTP servers. Nil means there are none. If it
+	// is a StdioAuth too, it has the secrets bound to stdio servers.
 	Auth Auth
+	// Project is the session's project's ID, which a stdio server's secrets are
+	// bound to. Empty means none can be used.
+	Project string
 	// Secrets is what a server's answers are redacted of. Nil means the daemon's
 	// environment and the shapes of credentials.
 	Secrets *tools.Secrets
@@ -655,11 +663,20 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if s.URL != "" {
 		in.Escalate = tools.EscalateNetwork
 	}
-	if err := approveStart(ctx, call, s.Server, in, env, m.opts.Auth); err != nil {
+	secrets, err := m.secretsFor(s.Server)
+	if err != nil {
 		return nil, err
 	}
+	if err := approveStart(ctx, call, s.Server, in, env, m.opts.Auth, m.secretNote(secrets)); err != nil {
+		return nil, err
+	}
+	if len(secrets) > 0 {
+		if err := m.cantRewrite(s.Server); err != nil {
+			return nil, err
+		}
+	}
 	wrap, trap := m.authTransport(s.Server)
-	conn, err := start(ctx, s.Server, in.Escalate, env, m.offerTo(s), wrap)
+	conn, err = start(ctx, s.Server, in.Escalate, env, m.offerTo(s), wrap, secrets)
 	if needs := trap.take(); needs != nil && err != nil {
 		return nil, m.signInNeeded(s, needs, env)
 	}
@@ -693,7 +710,7 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 
 // start connects to a server that has been approved, and asks what it offers. Its
 // time limit covers everything, as a server that won't talk has to end here.
-func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, offer offer, wrap func(http.RoundTripper) http.RoundTripper) (*connection, error) {
+func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env, offer offer, wrap func(http.RoundTripper) http.RoundTripper, secrets []auth.EnvSecret) (*connection, error) {
 	ctx, stop := context.WithTimeout(ctx, s.startLimit())
 	defer stop()
 	var c *client
@@ -705,7 +722,7 @@ func start(ctx context.Context, s Server, access tools.Escalation, env tools.Env
 	} else if s.URL != "" {
 		c, err = connectHTTP(ctx, s, offer, wrap)
 	} else {
-		c, err = connectStdio(ctx, env, s, access, offer)
+		c, err = connectStdio(ctx, env, s, access, offer, secrets)
 	}
 	if err != nil {
 		return nil, err
@@ -738,7 +755,7 @@ func (c *connection) report(env tools.Env, m *Servers) error {
 
 // approveStart asks to run a server. Everything shown is checked or fixed here, so
 // an approver sees what will happen, and only Justification is the model's.
-func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth) error {
+func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth, secretNote string) error {
 	if s.launcher != nil || s.own != nil {
 		return approveShipped(ctx, call, s, in, env)
 	}
@@ -761,6 +778,7 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		if in.Escalate != tools.EscalateNone {
 			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate))
 		}
+		title += secretNote
 	}
 	// Nothing a rule says can start one, but it can refuse what one is asking for, or
 	// want a person for it.

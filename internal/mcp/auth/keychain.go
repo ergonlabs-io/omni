@@ -216,22 +216,28 @@ type bindingMeta struct {
 type contents struct {
 	Bindings map[string]*binding
 	Clients  map[string]clientInfo // by issuer
+	Commands map[string]*commandBinding
 }
 
 func newContents() contents {
-	return contents{Bindings: map[string]*binding{}, Clients: map[string]clientInfo{}}
+	return contents{Bindings: map[string]*binding{}, Clients: map[string]clientInfo{}, Commands: map[string]*commandBinding{}}
 }
 
 func (c contents) clone() contents {
-	out := contents{Bindings: map[string]*binding{}, Clients: maps.Clone(c.Clients)}
+	out := contents{Bindings: map[string]*binding{}, Clients: maps.Clone(c.Clients), Commands: map[string]*commandBinding{}}
 	for k, b := range c.Bindings {
 		copied := *b
 		out.Bindings[k] = &copied
 	}
+	for k, b := range c.Commands {
+		out.Commands[k] = b.clone()
+	}
 	return out
 }
 
-func (c contents) empty() bool { return len(c.Bindings) == 0 && len(c.Clients) == 0 }
+func (c contents) empty() bool {
+	return len(c.Bindings) == 0 && len(c.Clients) == 0 && len(c.Commands) == 0
+}
 
 // The serialised forms. These are the only structs with a credential in a plain
 // string, and they exist only on the way to and from the keychain.
@@ -246,10 +252,16 @@ type storedBinding struct {
 	Client          storedClient
 }
 
+type storedCommand struct {
+	commandMeta
+	Values map[string]string
+}
+
 type stored struct {
 	Version  int
 	Bindings map[string]storedBinding
 	Clients  map[string]storedClient
+	Commands map[string]storedCommand `json:",omitempty"`
 }
 
 func toStored(c clientInfo) storedClient {
@@ -324,6 +336,13 @@ func (v vault) load() (contents, error) {
 	for k, c := range s.Clients {
 		out.Clients[k] = fromStored(c)
 	}
+	for k, c := range s.Commands {
+		b := &commandBinding{commandMeta: c.commandMeta, values: map[string]Secret{}}
+		for name, value := range c.Values {
+			b.values[name] = NewSecret(value)
+		}
+		out.Commands[k] = b
+	}
 	return out, nil
 }
 
@@ -349,6 +368,16 @@ func (v vault) save(c contents) error {
 	}
 	for k, info := range c.Clients {
 		s.Clients[k] = toStored(info)
+	}
+	if len(c.Commands) > 0 {
+		s.Commands = map[string]storedCommand{}
+	}
+	for k, b := range c.Commands {
+		values := map[string]string{}
+		for name, value := range b.values {
+			values[name] = value.Reveal()
+		}
+		s.Commands[k] = storedCommand{b.commandMeta, values}
 	}
 	data, err := json.Marshal(s)
 	if err != nil {

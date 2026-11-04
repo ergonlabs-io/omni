@@ -24,6 +24,7 @@ ArtifactWriteResult?: ArtifactWriteResult
 AssistantMessage?: AssistantMessage
 AuthenticateResult?: AuthenticateResult
 Author?: Author
+BoundCommand?: BoundCommand
 BoundServer?: BoundServer
 BrowserFrameParams?: BrowserFrameParams
 BrowserInput?: BrowserInput
@@ -112,12 +113,16 @@ ListTasksParams?: ListTasksParams
 ListTasksResult?: ListTasksResult
 Location?: Location
 MCPBeginParams?: MCPBeginParams
+MCPCommand?: MCPCommand
+MCPCommandRef?: MCPCommandRef
+MCPEnvParams?: MCPEnvParams
 MCPListResult?: MCPListResult
 MCPServer?: MCPServer
 MCPServerRef?: MCPServerRef
 MCPSignIn?: MCPSignIn
 MCPSignInRef?: MCPSignInRef
 MCPTokenParams?: MCPTokenParams
+MCPUnsetEnvParams?: MCPUnsetEnvParams
 ModelCall?: ModelCall
 ModelInfo?: ModelInfo
 ModelListResult?: ModelListResult
@@ -372,6 +377,13 @@ client?: (string | null)
 kind: string
 session?: (string | null)
 tainted?: (boolean | null)
+}
+export interface BoundCommand {
+command: (string[] | null)
+id: string
+names: (string[] | null)
+project: string
+server: string
 }
 export interface BoundServer {
 authorizationHost?: (string | null)
@@ -1018,8 +1030,27 @@ clientId?: (string | null)
 scopes?: (string[] | null)
 url: string
 }
+export interface MCPCommand {
+command: (string[] | null)
+names: (string[] | null)
+project: string
+projectName: string
+server: string
+}
+export interface MCPCommandRef {
+path: string
+server: string
+}
+export interface MCPEnvParams {
+command: (string[] | null)
+name: string
+path: string
+server: string
+value: string
+}
 export interface MCPListResult {
 bindings: (BoundServer[] | null)
+commands: (BoundCommand[] | null)
 }
 export interface MCPServer {
 process?: (ProcessRef | null)
@@ -1046,6 +1077,10 @@ signIn: string
 export interface MCPTokenParams {
 token: string
 url: string
+}
+export interface MCPUnsetEnvParams {
+id: string
+name?: (string | null)
 }
 export interface ModelCall {
 bodyRef: string
@@ -1482,11 +1517,14 @@ export interface Methods {
   'inbox.list': { params: ListInboxParams; result: ListInboxResult }
   'mcpAuth.begin': { params: MCPBeginParams; result: SignInPrompt }
   'mcpAuth.cancel': { params: MCPSignInRef; result: Empty }
+  'mcpAuth.findCommand': { params: MCPCommandRef; result: MCPCommand }
   'mcpAuth.list': { params: Empty; result: MCPListResult }
   'mcpAuth.open': { params: MCPSignInRef; result: SignInOpened }
+  'mcpAuth.setEnv': { params: MCPEnvParams; result: BoundCommand }
   'mcpAuth.setToken': { params: MCPTokenParams; result: Empty }
   'mcpAuth.signOut': { params: MCPServerRef; result: SignOutResult }
   'mcpAuth.status': { params: MCPSignInRef; result: SignInProgress }
+  'mcpAuth.unsetEnv': { params: MCPUnsetEnvParams; result: Empty }
   'model.list': { params: Empty; result: ModelListResult }
   'project.clearBrowser': { params: ProjectRef; result: Empty }
   'project.create': { params: CreateProjectParams; result: ProjectResult }

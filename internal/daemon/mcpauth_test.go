@@ -65,7 +65,7 @@ type signInDaemon struct {
 type lookupAllowed struct{}
 
 func (lookupAllowed) Check(_ context.Context, q policy.Query) (policy.Verdict, error) {
-	if q.Subject.Tool == "mcp" || q.Subject.Tool == "mcp:docs/lookup" {
+	if q.Subject.Tool == "mcp" || q.Subject.Tool == "mcp:docs/lookup" || strings.HasPrefix(q.Subject.Tool, "mcp:vault/") {
 		return policy.Verdict{Decision: policy.Allow, Source: "test"}, nil
 	}
 	return policy.Verdict{Decision: policy.Ask, Source: "test"}, nil
@@ -92,9 +92,10 @@ func newSignInDaemon(t *testing.T, script ...replaybackend.Exchange) *signInDaem
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	srv = api.New(api.Config{
-		Sessions: store,
-		Projects: projects,
-		MCPAuth:  m,
+		Sessions:    store,
+		Projects:    projects,
+		MCPAuth:     m,
+		MCPCommands: StdioCommands{Projects: projects.projects},
 		Native: &Native{
 			Root: root,
 			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
@@ -329,7 +330,7 @@ func TestHeldKeysFindProviderKeysOnly(t *testing.T) {
 }
 
 func TestDaemonSignInsDontReachARealKeychainInTests(t *testing.T) {
-	m := NewMCPAuth(t.TempDir(), log.New(os.Stderr, "", 0))
+	m := NewMCPAuth(t.TempDir(), log.New(os.Stderr, "", 0), nil)
 	defer m.Close()
 	if err := m.SetToken("https://mcp.example.com/mcp", "a-fine-looking-token"); err == nil {
 		t.Fatal("a test reached a keychain")

@@ -13,6 +13,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -28,8 +29,10 @@ var serverEnv = []string{"PATH", "USER", "LOGNAME", "SHELL", "TZ", "LANG", "LC_A
 // env inside the sandbox, because a variable handed to the sandbox's own wrapper
 // would run before confinement does: LD_PRELOAD is one. The sandbox would drop them
 // in any case.
-func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escalation, offer offer) (*client, error) {
-	cmd := tools.Command{Argv: argv(s), Dir: env.Workspace, Escalation: esc}
+//
+// secrets are what a person bound to exactly this command. See withSecrets.
+func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escalation, offer offer, secrets []auth.EnvSecret) (*client, error) {
+	cmd := tools.Command{Argv: withSecrets(argv(s), secrets), Dir: env.Workspace, Escalation: esc}
 	for _, name := range serverEnv {
 		if value, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+value)
@@ -39,12 +42,21 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 	if err != nil {
 		return nil, err
 	}
+	if err := giveSecrets(svc, secrets); err != nil {
+		svc.Stop(stopGrace)
+		return nil, err
+	}
 	stopServer, err := recordServer(svc, s, offer.record)
 	if err != nil {
 		svc.Stop(stopGrace)
 		return nil, err
 	}
-	pipe := servicePipe{svc}
+	var pipe io.ReadWriteCloser = servicePipe{svc}
+	scrub := func(text string) string { return text }
+	if len(secrets) > 0 {
+		pipe = &scrubbedPipe{servicePipe: servicePipe{svc}, secrets: secrets}
+		scrub = func(text string) string { return redactSecrets(text, secrets) }
+	}
 	// A line past the limit ends the connection: there's no way back into step
 	// after one.
 	transport := &taskTransport{
@@ -56,7 +68,7 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 		if !svc.Ended() {
 			return nil
 		}
-		if text := strings.TrimSpace(svc.Stderr()); text != "" {
+		if text := strings.TrimSpace(scrub(svc.Stderr())); text != "" {
 			return fmt.Errorf("the server exited, and its last output was: %s", text)
 		}
 		return errors.New("the server exited")
@@ -77,6 +89,15 @@ func (p servicePipe) Read(b []byte) (int, error) {
 
 func (p servicePipe) Write(b []byte) (int, error) { return p.svc.Write(b) }
 func (p servicePipe) Close() error                { return p.svc.CloseStdin() }
+
+// Launch is how a stdio server is started, inside the sandbox, which is what a secret
+// for one is bound to. It is empty for any other server.
+func (s Server) Launch() []string {
+	if s.URL != "" || s.Command == "" || s.launcher != nil || s.own != nil || s.dial != nil {
+		return nil
+	}
+	return argv(s)
+}
 
 // argv is what runs inside the sandbox, which is what an approval shows.
 func argv(s Server) []string {
@@ -119,4 +140,108 @@ func recordServer(svc *tools.Service, s Server, record func(event.Item) error) (
 			_ = record(item)
 		})
 	}, nil
+}
+
+// secretPrelude names the shell that a server with secrets is started under, which is
+// what $0 is in it, so that it says what it is in a process list.
+const secretPrelude = "omni-mcp-secrets"
+
+// withSecrets starts a server under a shell that reads each secret from stdin, one
+// line each, exports it, and then becomes the server, which has the rest of stdin.
+// So a value is never on a command line, where a process list shows it and where an
+// approval and the log have the command, and never in what the sandbox's wrapper is
+// given, as that runs outside confinement and drops such names anyway. The names
+// were checked when they were bound, and are all that's in the script.
+func withSecrets(argv []string, secrets []auth.EnvSecret) []string {
+	if len(secrets) == 0 {
+		return argv
+	}
+	var script strings.Builder
+	for _, e := range secrets {
+		fmt.Fprintf(&script, "IFS= read -r %s || exit 70; export %s; ", e.Name, e.Name)
+	}
+	script.WriteString(`exec "$@"`)
+	return append([]string{"/bin/sh", "-c", script.String(), secretPrelude}, argv...)
+}
+
+// giveSecrets writes what withSecrets reads. It goes before anything else is sent,
+// and a pipe holds it until the shell gets to it.
+func giveSecrets(svc *tools.Service, secrets []auth.EnvSecret) error {
+	if len(secrets) == 0 {
+		return nil
+	}
+	var lines strings.Builder
+	for _, e := range secrets {
+		lines.WriteString(e.Value.Reveal())
+		lines.WriteByte('\n')
+	}
+	if _, err := svc.Write([]byte(lines.String())); err != nil {
+		return errors.New("the server's secrets couldn't be given to it, so it isn't running")
+	}
+	return nil
+}
+
+// removedSecret is what a secret is replaced by in what a server says.
+const removedSecret = "[secret removed]"
+
+// redactSecrets takes every secret out of a text.
+func redactSecrets(text string, secrets []auth.EnvSecret) string {
+	for _, e := range secrets {
+		if v := e.Value.Reveal(); v != "" {
+			text = strings.ReplaceAll(text, v, removedSecret)
+		}
+	}
+	return text
+}
+
+// scrubbedPipe is a server's stdout with its secrets taken out, before the SDK or
+// anything else reads a byte of it. A server has the values, so this can't stop one
+// encoding a value on purpose. It stops the ordinary failure: a server that prints
+// its environment, or an error that quotes its configuration, putting a secret in a
+// result, which is the model's context and the session's log. An ending that could
+// be the start of a secret is held back until the next read says whether it is, so a
+// line split across reads is caught, and nothing longer than a secret waits.
+type scrubbedPipe struct {
+	servicePipe
+	secrets []auth.EnvSecret
+
+	held []byte
+	out  []byte
+	err  error
+}
+
+func (p *scrubbedPipe) Read(b []byte) (int, error) { return p.readFrom(p.servicePipe, b) }
+
+func (p *scrubbedPipe) readFrom(r io.Reader, b []byte) (int, error) {
+	buf := make([]byte, 32<<10)
+	for len(p.out) == 0 {
+		if p.err != nil {
+			return 0, p.err
+		}
+		n, err := r.Read(buf)
+		p.held = append(p.held, buf[:n]...)
+		p.err = err
+		data := []byte(redactSecrets(string(p.held), p.secrets))
+		keep := 0
+		if err == nil {
+			for _, e := range p.secrets {
+				keep = max(keep, partialSuffix(data, e.Value.Reveal()))
+			}
+		}
+		p.out = append(p.out, data[:len(data)-keep]...)
+		p.held = append(p.held[:0], data[len(data)-keep:]...)
+	}
+	n := copy(b, p.out)
+	p.out = p.out[n:]
+	return n, nil
+}
+
+// partialSuffix is how long the end of data is that matches the start of secret.
+func partialSuffix(data []byte, secret string) int {
+	for k := min(len(secret)-1, len(data)); k > 0; k-- {
+		if strings.HasSuffix(string(data[len(data)-k:]), secret[:k]) {
+			return k
+		}
+	}
+	return 0
 }

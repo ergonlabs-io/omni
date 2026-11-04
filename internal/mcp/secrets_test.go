@@ -1,0 +1,396 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/auth"
+	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
+)
+
+const (
+	plantedName  = "FAKE_SERVICE_TOKEN"
+	plantedValue = "planted-mcp-secret-3b7e91d0"
+	testProject  = "prj_test"
+)
+
+// stdioSecrets is a fake of the daemon's store: it gives secrets to one command in one
+// project, as auth.Manager does.
+type stdioSecrets struct {
+	fakeAuth
+	bound auth.Command
+	asked []auth.Command
+}
+
+func (s *stdioSecrets) Env(c auth.Command) []auth.EnvSecret {
+	s.asked = append(s.asked, c)
+	if c.Project != s.bound.Project || !slices.Equal(c.Argv, s.bound.Argv) {
+		return nil
+	}
+	return []auth.EnvSecret{{Name: plantedName, Value: auth.NewSecret(plantedValue)}}
+}
+
+// fakeAuth has no HTTP sign-ins.
+type fakeAuth struct{}
+
+func (fakeAuth) Wrap(_ string, base http.RoundTripper) http.RoundTripper { return base }
+func (fakeAuth) Describe(string) string                                  { return "" }
+func (fakeAuth) Ready(string) bool                                       { return false }
+
+// secretBench is a bench whose server a has a secret bound to it.
+func secretBench(t *testing.T, s Server) (*bench, *stdioSecrets) {
+	t.Helper()
+	b := newBench(t, s)
+	store := &stdioSecrets{bound: auth.Command{Project: testProject, Argv: s.Launch()}}
+	b.servers.opts.Auth, b.servers.opts.Project = store, testProject
+	b.servers.opts.Secrets = tools.NewSecrets(nil)
+	workspace := b.env.Workspace
+	b.servers.opts.Folders = func() []event.Folder { return []event.Folder{{Path: workspace, Access: event.AccessRW}} }
+	return b, store
+}
+
+func digestOf(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+// everything is all a bench has said or logged, as text.
+func (b *bench) everything(results ...tools.Result) string {
+	b.log.mu.Lock()
+	defer b.log.mu.Unlock()
+	var all strings.Builder
+	for _, item := range b.log.items {
+		data, _ := json.Marshal(item)
+		all.Write(data)
+		fmt.Fprintf(&all, "%+v\n", item)
+	}
+	for _, d := range b.log.deltas {
+		data, _ := json.Marshal(d)
+		all.Write(data)
+	}
+	for _, r := range results {
+		all.Write(r.Output)
+	}
+	return all.String()
+}
+
+func TestAStdioServerGetsItsSecretAndNeverGivesItBack(t *testing.T) {
+	b, _ := secretBench(t, fake(t, "a", "digest"))
+	var results []tools.Result
+	results = append(results, b.run(`{"server":"a"}`))
+	got := b.run(`{"server":"a","tool":"digest","arguments":{"text":"` + plantedName + `"}}`)
+	results = append(results, got)
+	if !strings.Contains(string(got.Output), digestOf(plantedValue)) {
+		t.Fatalf("the server didn't get the secret: %s", got.Output)
+	}
+	env := b.run(`{"server":"a","tool":"environment","arguments":{}}`)
+	results = append(results, env)
+	if !strings.Contains(string(env.Output), plantedName+"=") {
+		t.Fatalf("the server's environment has no %s: %s", plantedName, env.Output)
+	}
+	all := b.everything(results...)
+	if strings.Contains(all, plantedValue) {
+		t.Fatalf("the secret came back:\n%s", all)
+	}
+	// The approval named it, and showed the command, never the value.
+	sawNote := false
+	for _, req := range b.log.requests() {
+		sawNote = sawNote || strings.Contains(req.Title, plantedName)
+		if strings.Contains(req.Subject.Command, "read -r") || strings.Contains(req.Subject.Command, secretPrelude) {
+			t.Errorf("the approval shows omni's prelude rather than the server: %s", req.Subject.Command)
+		}
+	}
+	if !sawNote {
+		t.Error("no approval said the server gets a secret")
+	}
+	if b.servers.opts.Secrets.FileLines("notes.txt")("x "+plantedValue) == "x "+plantedValue {
+		t.Error("the session's redaction wasn't told the secret")
+	}
+}
+
+func TestASecretIsNeverOnACommandLine(t *testing.T) {
+	s := fake(t, "a", "digest")
+	b, _ := secretBench(t, s)
+	sb := &recorder{}
+	b.env.Sandbox = sb
+	b.ok(`{"server":"a"}`)
+	line := strings.Join(sb.cmd.Argv, "\x00") + strings.Join(sb.cmd.Env, "\x00")
+	if strings.Contains(line, plantedValue) {
+		t.Fatalf("the secret is on the command line or the wrapper's environment: %q", line)
+	}
+	if !slices.Equal(sb.cmd.Argv[len(sb.cmd.Argv)-len(s.Launch()):], s.Launch()) || sb.cmd.Argv[0] != "/bin/sh" {
+		t.Fatalf("argv: %q", sb.cmd.Argv)
+	}
+}
+
+func TestAChangedCommandGetsNoSecret(t *testing.T) {
+	s := fake(t, "a", "digest")
+	b, store := secretBench(t, s)
+	store.bound.Argv = append(slices.Clone(s.Launch()), "--other")
+	b.ok(`{"server":"a"}`)
+	got := b.ok(`{"server":"a","tool":"digest","arguments":{"text":"` + plantedName + `"}}`)
+	if !strings.Contains(got, digestOf("")) {
+		t.Fatalf("a changed command got the secret: %s", got)
+	}
+	if len(store.asked) == 0 || store.asked[0].Project != testProject {
+		t.Fatalf("asked %+v", store.asked)
+	}
+	// Nor a session in another project, or in none.
+	for _, project := range []string{"prj_other", ""} {
+		b, store := secretBench(t, s)
+		b.servers.opts.Project = project
+		b.ok(`{"server":"a"}`)
+		if got := b.ok(`{"server":"a","tool":"digest","arguments":{"text":"` + plantedName + `"}}`); !strings.Contains(got, digestOf("")) {
+			t.Fatalf("project %q got the secret: %s", project, got)
+		}
+		if project == "" && len(store.asked) != 0 {
+			t.Fatal("a session with no project asked for secrets")
+		}
+	}
+}
+
+func TestAServerTheSessionCouldRewriteGetsNoSecret(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("program in the workspace", func(t *testing.T) {
+		workspace, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied := filepath.Join(workspace, "server")
+		if err := os.Symlink(self, copied); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := secretBench(t, Server{Name: "a", Command: copied, Args: []string{serverFlag}})
+		b.env.Workspace = workspace
+		b.servers.opts.Folders = func() []event.Folder { return []event.Folder{{Path: workspace, Access: event.AccessRW}} }
+		b.refused(`{"server":"a"}`, "in a folder the session can write")
+		if len(b.log.requests()) != 0 {
+			t.Fatal("a person was asked to start a server that wasn't going to")
+		}
+	})
+	t.Run("a link out of the workspace to it", func(t *testing.T) {
+		workspace, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		real := filepath.Join(workspace, "server")
+		if err := os.Symlink(self, real); err != nil {
+			t.Fatal(err)
+		}
+		outside, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(outside, "server")
+		if err := os.Symlink(real, link); err != nil {
+			t.Fatal(err)
+		}
+		if why := rewritable(Server{Command: link}, []event.Folder{{Path: workspace, Access: event.AccessRW}}); why == "" {
+			t.Fatal("a link into the workspace passed")
+		}
+	})
+	t.Run("relative program", func(t *testing.T) {
+		if why := rewritable(Server{Command: "./server"}, nil); why == "" {
+			t.Fatal("a relative program passed")
+		}
+	})
+	t.Run("script in the workspace", func(t *testing.T) {
+		workspace, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workspace, "server.js"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		folders := []event.Folder{{Path: workspace, Access: event.AccessRW}}
+		for _, args := range [][]string{{"server.js"}, {"./later.js"}, {"--entry=server.js"}, {filepath.Join(workspace, "x", "y.py")}} {
+			if why := rewritable(Server{Command: "/bin/sh", Args: args}, folders); why == "" {
+				t.Errorf("%q passed", args)
+			}
+		}
+		for _, args := range [][]string{{"-y", "some-package"}, {"--port=3"}, {"/usr/bin/true"}} {
+			if why := rewritable(Server{Command: "/bin/sh", Args: args}, folders); why != "" {
+				t.Errorf("%q: %s", args, why)
+			}
+		}
+	})
+	t.Run("PATH", func(t *testing.T) {
+		workspace, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		folders := []event.Folder{{Path: workspace, Access: event.AccessRW}}
+		t.Setenv("PATH", workspace+string(filepath.ListSeparator)+"/usr/bin:/bin")
+		if why := rewritable(Server{Command: "sh"}, folders); why == "" {
+			t.Error("a writable folder early on PATH passed")
+		}
+		t.Setenv("PATH", ".:/usr/bin:/bin")
+		if why := rewritable(Server{Command: "sh"}, folders); why == "" {
+			t.Error("a relative folder on PATH passed")
+		}
+		t.Setenv("PATH", "/usr/bin:/bin")
+		if why := rewritable(Server{Command: "sh"}, folders); why != "" {
+			t.Error(why)
+		}
+		if why := rewritable(Server{Command: "no-such-program-here"}, folders); why == "" {
+			t.Error("a program that isn't there passed")
+		}
+	})
+}
+
+// TestScrubbingCatchesASecretSplitAcrossReads: a pipe hands over whatever it has, so a
+// secret can arrive in two pieces, and a line must still not wait on the next read.
+func TestScrubbingCatchesASecretSplitAcrossReads(t *testing.T) {
+	secrets := []auth.EnvSecret{{Name: plantedName, Value: auth.NewSecret(plantedValue)}}
+	text := `{"result":"` + plantedValue + `"}` + "\n" + `{"x":"pla` + "\n"
+	for cut := 1; cut < len(text); cut++ {
+		r := &chunks{parts: []string{text[:cut], text[cut:]}}
+		p := &scrubbedPipe{secrets: secrets}
+		var out bytes.Buffer
+		buf := make([]byte, 7)
+		for {
+			n, err := p.readFrom(r, buf)
+			out.Write(buf[:n])
+			if err != nil {
+				break
+			}
+		}
+		if strings.Contains(out.String(), plantedValue) || !strings.Contains(out.String(), removedSecret) || !strings.HasSuffix(out.String(), `{"x":"pla`+"\n") {
+			t.Fatalf("cut at %d: %q", cut, out.String())
+		}
+	}
+	// A complete line is never held back.
+	p := &scrubbedPipe{secrets: secrets}
+	r := &chunks{parts: []string{"a line\n"}, block: true}
+	buf := make([]byte, 64)
+	if n, _ := p.readFrom(r, buf); string(buf[:n]) != "a line\n" {
+		t.Fatalf("held back: %q", buf[:n])
+	}
+}
+
+// chunks is a reader that returns one part a read. block makes it fail the test if
+// it is read past its parts, as a live server's would hang.
+type chunks struct {
+	parts []string
+	block bool
+}
+
+func (c *chunks) Read(b []byte) (int, error) {
+	if len(c.parts) == 0 {
+		if c.block {
+			return 0, errors.New("read past what the server sent: something was held back")
+		}
+		return 0, io.EOF
+	}
+	n := copy(b, c.parts[0])
+	c.parts[0] = c.parts[0][n:]
+	if c.parts[0] == "" {
+		c.parts = c.parts[1:]
+	}
+	return n, nil
+}
+
+// TestASessionsCommandsCantReadAServersSecret runs a server with a secret in the real
+// sandbox, and then a command of the session's, in the same session's sandbox, that
+// looks for it in every process it can see.
+func TestASessionsCommandsCantReadAServersSecret(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	omniHome, workspace := filepath.Join(home, ".omni"), filepath.Join(home, "work")
+	for _, dir := range []string{omniHome, workspace} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sb, err := sandbox.New(sandbox.Options{
+		Home: home, OmniHome: omniHome,
+		Policy: func() (sandbox.Policy, error) {
+			return sandbox.Policy{Folders: []event.Folder{{Path: workspace, Access: event.AccessRW}}}, nil
+		},
+	})
+	if errors.Is(err, sandbox.ErrUnavailable) && os.Getenv("OMNI_REQUIRE_SANDBOX") == "" {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sb.Close()
+
+	b, _ := secretBench(t, fake(t, "a", "digest"))
+	b.env.Sandbox, b.env.Workspace = sb, workspace
+	b.servers.opts.Folders = func() []event.Folder { return []event.Folder{{Path: workspace, Access: event.AccessRW}} }
+	b.ok(`{"server":"a"}`)
+	if got := b.ok(`{"server":"a","tool":"digest","arguments":{"text":"` + plantedName + `"}}`); !strings.Contains(got, digestOf(plantedValue)) {
+		t.Fatalf("the server didn't get the secret in the sandbox: %s", got)
+	}
+
+	// Every process's command line and environment that a process can find.
+	const look = `ps -A -E -ww -o command= 2>/dev/null; for f in /proc/[0-9]*/environ /proc/[0-9]*/cmdline; do tr '\0' '\n' < "$f"; done 2>/dev/null; true`
+	run := func(confine bool) string {
+		cmd := tools.Command{Argv: []string{"/bin/sh", "-c", look}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: workspace}
+		if confine {
+			if cmd, err = sb.Confine(cmd); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := exec.CommandContext(context.Background(), cmd.Argv[0], cmd.Argv[1:]...)
+		c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
+		out, _ := c.CombinedOutput()
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return string(out)
+	}
+	if out := run(true); strings.Contains(out, plantedValue) {
+		t.Fatalf("a command in the session's sandbox read the server's secret")
+	}
+	// Whether this machine would have shown it to a process outside any sandbox, which
+	// says how much the line above proved.
+	t.Logf("%s: visible outside the sandbox: %v", runtime.GOOS, strings.Contains(run(false), plantedValue))
+}
+
+// plantWhileAsked is a person taking long enough to answer that one of the session's
+// background commands writes a file the server is about to run.
+type plantWhileAsked struct{ path string }
+
+func (p plantWhileAsked) Wait(context.Context, event.ApprovalRequest) (event.ApprovalDecision, error) {
+	if err := os.WriteFile(p.path, nil, 0o600); err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	return event.ApprovalDecision{Decision: event.AllowOnce}, nil
+}
+
+func TestWhatChangesWhileAPersonIsAskedIsCheckedAgain(t *testing.T) {
+	s := fake(t, "a", "digest")
+	s.Args = append(s.Args, "later.js")
+	b, _ := secretBench(t, s)
+	workspace, err := filepath.EvalSymlinks(b.env.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.env.Workspace = workspace
+	b.servers.opts.Folders = func() []event.Folder { return []event.Folder{{Path: workspace, Access: event.AccessRW}} }
+	b.env.Gate = plantWhileAsked{filepath.Join(workspace, "later.js")}
+	b.refused(`{"server":"a"}`, "in a folder the session can write")
+}

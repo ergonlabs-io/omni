@@ -177,7 +177,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	defer models.Helpers.Close()
 	projects.DefaultModel = models.Default
 	root := filepath.Join(home, "sessions")
-	signIns := NewMCPAuth(home, logger)
+	signIns := NewMCPAuth(home, logger, secrets)
 	defer signIns.Close()
 	// A platform with no pinned driver gets none, and a server that needs it says so
 	// when it is launched.
@@ -221,6 +221,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	srv = api.New(api.Config{
 		MCPAuth:     signIns,
+		MCPCommands: StdioCommands{Projects: projects.projects},
 		Browsers:    NewPanes(shipped, native, projects.projects),
 		Sessions:    sessions,
 		SummaryFile: filepath.Join(p.Dir, summaryFile),
