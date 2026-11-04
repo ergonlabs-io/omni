@@ -280,4 +280,3 @@ func grepTree(t *testing.T, dir, s string) string {
 	})
 	return found
 }
-

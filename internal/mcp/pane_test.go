@@ -217,4 +217,3 @@ func TestThePaneWatchesNavigatesAndTakesOver(t *testing.T) {
 		t.Errorf("pop out of a headless browser: %v", err)
 	}
 }
-
