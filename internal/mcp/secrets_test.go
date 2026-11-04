@@ -323,10 +323,22 @@ func TestASessionsCommandsCantReadAServersSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The sandbox opens a program it's asked to run, and under the prelude that's the
+	// shell, so the server's own folder is given as a session's would have to be.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		t.Fatal(err)
+	}
 	sb, err := sandbox.New(sandbox.Options{
 		Home: home, OmniHome: omniHome,
 		Policy: func() (sandbox.Policy, error) {
-			return sandbox.Policy{Folders: []event.Folder{{Path: workspace, Access: event.AccessRW}}}, nil
+			return sandbox.Policy{Folders: []event.Folder{
+				{Path: workspace, Access: event.AccessRW},
+				{Path: filepath.Dir(self), Access: event.AccessRO},
+			}}, nil
 		},
 	})
 	if errors.Is(err, sandbox.ErrUnavailable) && os.Getenv("OMNI_REQUIRE_SANDBOX") == "" {

@@ -255,7 +255,9 @@ How a secret for a stdio server is used:
 - **On stdin, inside the sandbox.** omni starts the server under a short shell that reads
   the secret from its stdin and exports it, so it's never on a command line, in the
   process list or given to the sandbox's wrapper. A command of the session's runs in
-  a sandbox of its own and can't read the server's environment.
+  a sandbox of its own and can't read the server's environment. As with a server whose
+  entry sets `env`, the sandbox then opens the shell rather than the server's program,
+  so the program has to be somewhere the session can read, such as `/usr` or `/opt`.
 - **Taken out of what the server says.** Its replies, errors and dying words have the
   secret taken out before anything reads them, and the session's other tools redact
   it too. That catches a server that prints its environment. It can't catch one that
