@@ -277,3 +277,16 @@ func TestScheduleToolsArentOnTheBridge(t *testing.T) {
 		}
 	}
 }
+
+// BR-11. A wrapped agent keeps its own browser (D53): nothing the bridge carries, or
+// could be asked for, is a browser or computer-use tool.
+func TestTheBridgeCarriesNoBrowser(t *testing.T) {
+	for _, name := range Tools() {
+		l := strings.ToLower(name)
+		for _, word := range []string{"browser", "navigate", "click", "screenshot", "computer", "page"} {
+			if strings.Contains(l, word) {
+				t.Errorf("the bridge carries %q", name)
+			}
+		}
+	}
+}

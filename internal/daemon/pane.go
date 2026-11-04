@@ -60,7 +60,7 @@ func (p *Panes) View(_ context.Context, meta event.SessionMeta) (api.BrowserView
 	if p.launcher == nil {
 		return nil, fmt.Errorf("this daemon has no browser")
 	}
-	l := p.launcher.ForSession(meta.ProjectID, meta.ID)
+	l := withoutBrowser(p.launcher.ForSession(meta.ProjectID, meta.ID), meta)
 	if p.realModel(meta) {
 		l = l.OnRealModel()
 	}

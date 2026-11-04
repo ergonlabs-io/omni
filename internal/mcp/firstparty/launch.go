@@ -96,6 +96,8 @@ type Launcher struct {
 	// realModel is a run on a hosted model, which needs that level as well as each
 	// server's own.
 	realModel bool
+	// noBrowser, if set, is why this view has no browser (BR-11).
+	noBrowser string
 	// scope is who this view launches for. The daemon sets it per session.
 	scope Scope
 	*launches
@@ -152,6 +154,30 @@ func (l *Launcher) OnRealModel() *Launcher {
 	return &view
 }
 
+// ErrBrowserOff is a browser a session isn't given, whatever any setting says: one in a
+// session with the bridge on, or one woken by a peer, where what a page says could
+// reach a session that has a shell or the owner's trust (BR-11).
+var ErrBrowserOff = errors.New("a browser isn't available to this session")
+
+type browserOffError string
+
+func (e browserOffError) Error() string {
+	return "a browser isn't available to this session: " + string(e)
+}
+func (e browserOffError) Is(target error) bool { return target == ErrBrowserOff }
+
+// NoBrowser is the Launcher as a session that can't have a browser has it: no browser
+// is enabled, launched, leased or watched, and why is said as reason. It shares
+// launches, and Close, with l. A view made from it stays without. Nil stays nil.
+func (l *Launcher) NoBrowser(reason string) *Launcher {
+	if l == nil {
+		return nil
+	}
+	view := *l
+	view.noBrowser = reason
+	return &view
+}
+
 // Enabled names the servers that can be launched now, in catalog order. A definition
 // that doesn't say all a launch relies on isn't one of them, and nor is one whose level
 // enablement refuses.
@@ -172,6 +198,9 @@ func (l *Launcher) Enabled() []string {
 // refused says why enablement doesn't allow a server here, or nil if it does. It
 // reads no config: see package enablement.
 func (l *Launcher) refused(d Definition) error {
+	if d.Tier != "" && l.noBrowser != "" {
+		return browserOffError(l.noBrowser)
+	}
 	if err := enablement.Check(d.Level); err != nil {
 		return err
 	}

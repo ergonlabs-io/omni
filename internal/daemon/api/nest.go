@@ -487,6 +487,14 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if req.Browser {
 		meta.Role = event.RoleBrowser
 	}
+	// What is taken from a session in a wake fork is taken from everything it starts,
+	// and a browser child is the one thing it can't ask for (BR-11).
+	if parent.Role == event.RoleWake {
+		if req.Browser {
+			return "", nil, errors.New("a session started by a wake has no browser, so it can't start a browser child")
+		}
+		meta.Role = event.RoleWake
+	}
 	s.sandboxMode(&meta)
 	ignored := ""
 	if req.Worktree {

@@ -106,6 +106,11 @@ func (l *Launcher) Open(ctx context.Context, name string) (*Lease, error) {
 		}
 		return &Lease{p: p, release: p.Stop}, nil
 	}
+	// A browser already running for the project is nobody's to use that a launch
+	// would refuse, so this asks before the lease does.
+	if l.noBrowser != "" {
+		return nil, browserOffError(l.noBrowser)
+	}
 	return l.lease(ctx, name)
 }
 

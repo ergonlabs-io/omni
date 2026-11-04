@@ -301,3 +301,40 @@ func TestAPaneIsRefusedWhatItsSessionIs(t *testing.T) {
 		t.Error("viewed a server that isn't a browser")
 	}
 }
+
+// BR-11. A view with no browser is refused one every way a session reaches it, even
+// while the project's browser is running for another session, and the other view is
+// unharmed.
+func TestAViewWithNoBrowserIsRefusedEveryWay(t *testing.T) {
+	r := newBrowserRig(t, time.Hour)
+	held := r.must(t, "prj_a", "ses_owner")
+	held.Close()
+	off := r.l.ForSession("prj_a", "ses_off").NoBrowser("bridge is on")
+	if got := off.Enabled(); len(got) != 0 {
+		t.Errorf("enabled: %v", got)
+	}
+	if _, err := off.Open(context.Background(), name); !errors.Is(err, firstparty.ErrBrowserOff) || !strings.Contains(err.Error(), "bridge is on") {
+		t.Errorf("open: %v", err)
+	}
+	if _, err := off.Launch(context.Background(), name); !errors.Is(err, firstparty.ErrBrowserOff) {
+		t.Errorf("launch: %v", err)
+	}
+	v, err := off.View(name)
+	if err == nil {
+		defer v.Close()
+		if err := v.Refused(); !errors.Is(err, firstparty.ErrBrowserOff) {
+			t.Errorf("a pane's refusal: %v", err)
+		}
+		if err := v.Start(context.Background()); !errors.Is(err, firstparty.ErrBrowserOff) {
+			t.Errorf("a pane: %v", err)
+		}
+	}
+	// Narrowing again, or taking the model's side, doesn't bring it back.
+	if _, err := off.OnRealModel().Open(context.Background(), name); !errors.Is(err, firstparty.ErrBrowserOff) {
+		t.Errorf("on a real model: %v", err)
+	}
+	if got := r.l.ForSession("prj_a", "ses_owner").Enabled(); len(got) != 1 {
+		t.Errorf("the other session lost it: %v", got)
+	}
+	r.must(t, "prj_a", "ses_owner")
+}

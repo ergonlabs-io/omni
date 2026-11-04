@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -378,4 +379,37 @@ func TestAPlainChildHasNoRole(t *testing.T) {
 	if child.Meta.Role != "" {
 		t.Errorf("the child's role is %q", child.Meta.Role)
 	}
+}
+
+// BR-11. A session a wake started can't ask for a browser child, and what it starts
+// instead is kept from browsers too.
+func TestAWakeForkCantStartABrowserChildAndItsChildrenInheritTheRole(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	parent := h.session(c, "s")
+	// A wake fork, as C3's wake will make it: the role is set at the start.
+	l, lease, err := h.store.Create(context.Background(), event.SessionMeta{ID: "ses_wake", Kind: nativeKind, Role: event.RoleWake, ProjectID: parent.ProjectID, Folders: parent.Folders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	say(t, c, "ses_wake", "m", "go")
+	run := started(t, &n.fakeNative)
+
+	if _, err := run.Nest.Spawn(context.Background(), loop.Spawn{Call: "browser", Task: "read a page", Model: "m", Browser: true}); err == nil || !strings.Contains(err.Error(), "no browser") {
+		t.Fatalf("a wake fork started a browser child: %v", err)
+	}
+	child, got := spawned(t, n, run, "plain")
+	defer func() { n.release("ses_wake") }()
+	if child.Meta.Role != event.RoleWake {
+		t.Errorf("a child of a wake fork has role %q", child.Meta.Role)
+	}
+	n.release(child.Meta.ID)
+	<-got
 }

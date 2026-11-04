@@ -102,6 +102,12 @@ type SessionRole string
 // commands and edits, and its work comes back to its parent as tainted.
 const RoleBrowser SessionRole = "browser"
 
+// RoleWake is a fork started by a wake: a session a peer's message, or anything else
+// a person didn't write, started on a fork of an owner's session (D31). It has no
+// browser (BR-11), and nor do its children, which inherit the role. Nothing starts
+// one yet; whatever does must set this at the start.
+const RoleWake SessionRole = "wake"
+
 // SandboxMode says what confines a native session's commands. Like every enum here
 // it is open: a run confines with omni's own sandbox unless the mode is
 // SandboxExternal, and a report never calls one it doesn't know omni's sandbox.

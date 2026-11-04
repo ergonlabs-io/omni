@@ -250,3 +250,45 @@ func TestStartingPrunesProfilesWithNoProject(t *testing.T) {
 		t.Errorf("no browser folder: %v", err)
 	}
 }
+
+// BR-11. A wake fork, and a wrapped session whatever its bridge, is offered no browser
+// and can't open one, with the same omni.conf that gives a plain native session one.
+func TestAWakeForkAndAWrappedSessionHaveNoBrowser(t *testing.T) {
+	def := browserCatalog()[0]
+	def.Tier = event.TierBrowse
+	launcher := firstparty.New(firstparty.Options{
+		Dir: shortDir(t), Catalog: []firstparty.Definition{def},
+		Enabled: func() []string { return []string{browserServer} },
+		Prepare: func(firstparty.Definition, firstparty.Scope) ([]string, error) {
+			return nil, errors.New("not launched")
+		},
+	})
+	defer launcher.Close()
+	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
+	plain := event.SessionMeta{ID: "ses_1", ProjectID: "prj_A", Kind: "native"}
+	if got := n.config(api.NativeSession{Meta: plain}, familyOnly{}, false, nil, nil, nil, "").FirstParty.Enabled(); len(got) != 1 {
+		t.Fatalf("a plain session lost it: %v", got)
+	}
+	for name, meta := range map[string]event.SessionMeta{
+		"wake":     {ID: "ses_2", ProjectID: "prj_A", Kind: "native", Role: event.RoleWake, ForkOf: "ses_1"},
+		"claude":   {ID: "ses_3", ProjectID: "prj_A", Kind: "wrapped:claude"},
+		"codex":    {ID: "ses_4", ProjectID: "prj_A", Kind: "wrapped:codex"},
+		"wrapped?": {ID: "ses_5", ProjectID: "prj_A", Kind: "wrapped:other"},
+	} {
+		run := n.config(api.NativeSession{Meta: meta}, familyOnly{}, false, nil, nil, nil, "").FirstParty
+		if got := run.Enabled(); len(got) != 0 {
+			t.Errorf("%s: offered %v", name, got)
+		}
+		if _, err := run.Open(context.Background(), browserServer); !errors.Is(err, firstparty.ErrBrowserOff) {
+			t.Errorf("%s: opened: %v", name, err)
+		}
+		if p := (&Panes{launcher: launcher}); true {
+			v, err := p.View(context.Background(), meta)
+			if err == nil {
+				if err := v.Refused(); !errors.Is(err, firstparty.ErrBrowserOff) {
+					t.Errorf("%s: its pane: %v", name, err)
+				}
+			}
+		}
+	}
+}

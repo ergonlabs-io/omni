@@ -193,6 +193,9 @@ func (v *Viewer) Start(ctx context.Context) error {
 func (v *Viewer) start(ctx context.Context) (*Process, error) {
 	l := v.l
 	key := v.key
+	if l.noBrowser != "" {
+		return nil, browserOffError(l.noBrowser)
+	}
 	l.mu.Lock()
 	for {
 		if l.closed {

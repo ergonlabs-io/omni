@@ -156,7 +156,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 	if n.Settings != nil {
 		tuned = n.Settings(s.Meta.Model)
 	}
-	shipped := n.FirstParty.ForSession(s.Meta.ProjectID, s.Meta.ID)
+	shipped := withoutBrowser(n.FirstParty.ForSession(s.Meta.ProjectID, s.Meta.ID), s.Meta)
 	if realModel {
 		shipped = shipped.OnRealModel()
 	}
