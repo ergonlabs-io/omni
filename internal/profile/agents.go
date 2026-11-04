@@ -35,6 +35,7 @@ func init() {
 		StatusArgs: []string{"login", "status"},
 		AddServer:  codexAddServer,
 		Limit:      codexLimit,
+		Gate:       codexGate,
 		// OPENAI_BASE_URL is observed, not assumed — and it is not enough.
 		// Codex reads it, but under ChatGPT auth it redirects only the
 		// ancillary endpoints (plugins, analytics, MCP, settings). The model

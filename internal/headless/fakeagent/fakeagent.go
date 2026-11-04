@@ -318,6 +318,14 @@ func codex(in io.Reader, out io.Writer) int {
 				message(turn, "hi: "+msg)
 				end(turn, "completed", "")
 			}
+		case "hooks/list":
+			params, _ := m["params"].(map[string]any)
+			cwds, _ := params["cwds"].([]any)
+			cwd := ""
+			if len(cwds) > 0 {
+				cwd, _ = cwds[0].(string)
+			}
+			reply(id, map[string]any{"data": []any{map[string]any{"cwd": cwd, "hooks": codexHooks(os.Args[1:]), "warnings": []any{}, "errors": []any{}}}})
 		case nil:
 			// a response or a notification such as initialized
 		default:

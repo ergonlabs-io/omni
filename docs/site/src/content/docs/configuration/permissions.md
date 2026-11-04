@@ -247,6 +247,45 @@ session's `bash` and `edit` still wait for a person.
 A browser step whose session was tainted by anything but pages counts the words it
 types or sends as coming from another site, as they could be a file's or a peer's.
 
+#### Claude Code and Codex with the bridge on
+
+A Claude Code or Codex session with the bridge on carries omni's gate in front of every
+tool it calls, as a pre-tool hook added on the command line. Nothing is written to your
+settings, and the agent's own permissions, sandbox and settings still decide everything
+the gate lets through.
+
+- Tools that only read the machine, such as `Read`, `Grep` and the todo list, go on as
+  before. So does starting a subagent, whose own calls come back through the gate.
+- Everything else waits for your yes once the session is tainted: commands, edits,
+  MCP tools, web fetches and searches, `SendMessage` and scheduled prompts. So does a
+  tool omni hasn't heard of. Claude Code's remote subagents and teammates are refused
+  outright in a tainted session, because they run outside the gate.
+- A web fetch or search and anything an MCP server answers taint the session before
+  the agent sees it, including a subagent's.
+- If omni's daemon isn't running, nobody can be asked, so a tainted session runs
+  nothing and a clean one only reads.
+- A call nobody answers is refused after 58 minutes, before the agent's hook gives up.
+
+omni refuses to start such a session, and says why, rather than start it without the
+gate: when you pass Claude Code `--bare` or a `--settings` of your own, when Claude Code's
+managed settings turn hooks off, allow only their own, or keep hooks from calling
+`127.0.0.1`, when you pass Codex `-c` settings for `hooks` or `features.hooks`,
+`--disable hooks` or `--dangerously-bypass-hook-trust`, when Codex itself, asked
+before the start, doesn't list omni's hook as enabled and trusted, and when omni's
+hook, run through your shell the way Codex runs it, doesn't answer cleanly. Codex runs
+hooks with `$SHELL -lc`, so a shell startup file that prints anything would hide the
+gate's answer from it. `disableAllHooks` in
+your own Claude Code settings and `features.hooks = false` in your Codex config are
+overridden for that session.
+
+What the gate can't stop:
+
+- Codex's `write_stdin` runs no hook, so a shell opened before the session was tainted
+  can take commands after it with no gate call.
+- Codex lets a tool run if the hook process is killed before it answers.
+- A Claude Code plugin hook that approves a call can get there before the gate.
+- Anything that can read the agent's command line can read the gate's address.
+
 ### Person-only
 
 A `person` rule, or a browser step the table above makes person-only, waits for you

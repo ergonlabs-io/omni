@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/bridge"
@@ -28,7 +29,7 @@ type bridgeLaunch struct {
 // that a person has to have turned it on for the project, in omni's own records, which
 // no repository can write.
 func planBridge(home string, agent *profile.Profile, plan daemon.WrappedPlan) *bridgeLaunch {
-	if bridge.Gate() != nil || !plan.Bridge || agent.AddServer == nil {
+	if bridge.Gate() != nil || !plan.Bridge || agent.AddServer == nil || agent.Gate == nil {
 		return nil
 	}
 	return &bridgeLaunch{home: home, agent: agent}
@@ -174,5 +175,38 @@ func runBridge(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return exitSoftware
 	}
+	return exitOK
+}
+
+// runGate is `omni gate <url>`, the command a Codex hook runs. No person runs it, so
+// it isn't in the help. It always exits 0: Codex blocks a call on a deny it can read,
+// and lets it run on anything else, so whatever happens here, a signal or a panic
+// included, ends in a deny unless the gate itself said allow.
+func runGate(args []string) int {
+	var once sync.Once
+	write := func(b []byte) {
+		once.Do(func() {
+			if len(b) > 0 {
+				os.Stdout.Write(b)
+			}
+		})
+	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	go func() {
+		<-signals
+		write(gate.DenyReply())
+		os.Exit(exitOK)
+	}()
+	defer func() {
+		if recover() != nil {
+			write(gate.DenyReply())
+		}
+	}()
+	if len(args) != 1 {
+		write(gate.DenyReply())
+		return exitOK
+	}
+	write(gate.Hook(context.Background(), args[0], os.Stdin, gate.CommandDeadline))
 	return exitOK
 }

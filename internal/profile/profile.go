@@ -165,7 +165,7 @@ func (p *Profile) Locate(configured string) (string, error) {
 // Reserved names can never be agent names; they always resolve as subcommands.
 // See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
-	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "revert", "todo", "approve", "ask", "inbox", "tasks", "schedule", "device", "run", "serve", "mcp", "bridge",
+	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "revert", "todo", "approve", "ask", "inbox", "tasks", "schedule", "device", "run", "serve", "mcp", "bridge", "gate",
 	"status", "agents", "models", "gateway",
 }
 

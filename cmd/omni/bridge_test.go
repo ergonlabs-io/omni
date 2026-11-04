@@ -32,7 +32,11 @@ func openGateIfAsked() {
 }
 
 // recordingAgent writes down how it was started, and stays until told to go.
+// Asked for Codex's app-server, as the gate's preflight does, it is the fake Codex.
 const recordingAgent = `#!/bin/sh
+for a in "$@"; do
+	if [ "$a" = app-server ]; then FAKE_AGENT=codex exec "$FAKE_AGENT_BIN" "$@"; fi
+done
 printf '%s\n' "$@" > "$WRAPPED_DIR/args"
 env > "$WRAPPED_DIR/env"
 touch "$WRAPPED_DIR/started"
@@ -112,7 +116,7 @@ func launchFake(t *testing.T, program, home, cwd, dir, userHome string, env []st
 	t.Helper()
 	cmd := exec.Command(program, args...)
 	cmd.Dir = cwd
-	cmd.Env = append(append(os.Environ(), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir, "HOME="+userHome), env...)
+	cmd.Env = append(append(os.Environ(), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir, "HOME="+userHome, "FAKE_AGENT_BIN="+os.Args[0]), env...)
 	r := &fakeAgentRun{t: t, dir: dir, cmd: cmd, done: make(chan error, 1)}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -376,7 +380,12 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 	cwd := t.TempDir()
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
+	// The gate's four come first: see TestCodexWithTheBridgeIsGated.
 	args := r.args()
+	if len(args) < 10 || args[1] != "features.hooks=true" || !strings.HasPrefix(args[3], "hooks=") {
+		t.Fatalf("%q", args)
+	}
+	args = args[4:]
 	if len(args) < 6 || args[0] != "-c" || args[2] != "-c" || args[len(args)-2] != "exec" || args[len(args)-1] != "hello" {
 		t.Fatalf("%q", args)
 	}
