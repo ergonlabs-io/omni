@@ -424,8 +424,8 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 const approvalRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can say yes. Run omni approve there, outside any session."
 
 // grantRefusedReason is why a client with no token can't open a tainted session's
-// network or git config.
-const grantRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can give it more access."
+// network or git config, or widen its folders.
+const grantRefusedReason = "This session took in something from outside, so only a person at a terminal of their own can give it more access."
 
 // personOnlyReason is why a person-only question waits for a terminal, whatever the
 // session's taint.

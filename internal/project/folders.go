@@ -463,3 +463,20 @@ func Inherit(source event.SessionMeta, entries []event.Entry) []event.Folder {
 	}
 	return out
 }
+
+// Widens reports whether g gives a session holding folders anything it lacks: a
+// place none of them reaches, anything on a name they hold, or write anywhere a
+// folder of its own at g's path doesn't already give it. That last one counts write
+// under a folder that has it already, as a new folder there would keep write if
+// that folder were later made read-only. The read-only places and names a repo's
+// rules add to g only take away, so g is the grant after NarrowGrant.
+func Widens(folders []event.Folder, g event.FolderGrant) bool {
+	if slices.ContainsFunc(folders, func(f event.Folder) bool { return f.Path == g.Path && f.Access == event.AccessName }) {
+		return true
+	}
+	held, ok := longest(folders, g.Path)
+	if !ok {
+		return true
+	}
+	return g.Access == event.AccessRW && (held.Access != event.AccessRW || held.Path != g.Path)
+}

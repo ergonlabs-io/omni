@@ -990,3 +990,36 @@ func TestALookupPaysForADirectoryOnceAndStops(t *testing.T) {
 		t.Fatalf("a spent Lookup answered: %v", err)
 	}
 }
+
+// A grant widens a session's folders when it reaches a new place, gives write where a
+// folder of its own at that path doesn't, or touches a held name. Giving read where
+// there is read, or taking write away, doesn't.
+func TestWidens(t *testing.T) {
+	have := []event.Folder{
+		{Path: "/w", Access: event.AccessRW},
+		{Path: "/w/docs", Access: event.AccessRO},
+		{Path: "/r", Access: event.AccessRO},
+		{Path: "/w/link", Access: event.AccessName},
+	}
+	for _, c := range []struct {
+		path   string
+		access event.FolderAccess
+		want   bool
+	}{
+		{"/elsewhere", event.AccessRO, true},
+		{"/r", event.AccessRW, true},
+		{"/r/inner", event.AccessRW, true},
+		{"/w/docs", event.AccessRW, true},
+		{"/w/sub", event.AccessRW, true},
+		{"/w/link", event.AccessRO, true},
+		{"/w", event.AccessRW, false},
+		{"/w", event.AccessRO, false},
+		{"/w/sub", event.AccessRO, false},
+		{"/r", event.AccessRO, false},
+		{"/r/inner", event.AccessRO, false},
+	} {
+		if got := Widens(have, event.FolderGrant{Path: c.path, Access: c.access}); got != c.want {
+			t.Errorf("%s %s: widens %v, want %v", c.access, c.path, got, c.want)
+		}
+	}
+}

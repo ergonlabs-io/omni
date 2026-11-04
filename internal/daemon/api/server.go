@@ -65,7 +65,24 @@ type Projects interface {
 	ClearBrowser(id event.ProjectID) error
 	PlanSession(meta event.SessionMeta, path string) (event.SessionMeta, string, error)
 	StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error)
-	GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error)
+	// PlanFolderGrant works out the grant session.grantFolder writes, without writing
+	// it, so the write can be checked against the session's taint in one step.
+	PlanFolderGrant(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (FolderGrantPlan, error)
+}
+
+// FolderGrantPlan is a folder grant worked out and not yet written.
+type FolderGrantPlan struct {
+	// Seq is the grant's seq when the log already has its key: a retry, which gets
+	// the first answer and writes nothing.
+	Seq uint64
+	// Grant is the item to write, with the repo's rules applied, and Notice any
+	// repo_rule_ignored notice to write before it.
+	Grant  event.Item
+	Notice *event.Item
+	// Widens says Grant gives more than the folders it was planned against, and After
+	// is the seq of the last folder grant among those, 0 for none.
+	Widens bool
+	After  uint64
 }
 
 // Names is what the protocol needs from the daemon's names for things. It is an

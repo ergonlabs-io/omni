@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -124,9 +125,28 @@ const (
 	// guardCleanGrant is a sandbox grant from a client with no approval token, so on a
 	// tainted session it can only take access away.
 	guardCleanGrant guard = "clean-grant"
+	// guardCleanFolderGrant, with the seq of the last folder grant it was planned
+	// against, is a folder grant from a client with no token that takes nothing new.
+	// On a tainted session it goes in only if no folder grant has come since, as one
+	// that narrowed could make it give something after all.
+	guardCleanFolderGrant guard = "clean-folder-grant:"
 )
 
+func folderGrantGuard(after uint64) guard {
+	return guardCleanFolderGrant + guard(strconv.FormatUint(after, 10))
+}
+
 func (g guard) check(f *fold, item event.Item) error {
+	if after, ok := strings.CutPrefix(string(g), string(guardCleanFolderGrant)); ok {
+		seq, err := strconv.ParseUint(after, 10, 64)
+		if err != nil {
+			return invalidParams("unknown guard %q", string(g))
+		}
+		if f.tainted && lastFolderGrant(f) != seq {
+			return fail(rpcServerError, CodeNotPermitted, "%s", grantRefusedReason)
+		}
+		return nil
+	}
 	switch g {
 	case guardNone, guardUpdate:
 		return nil
@@ -172,6 +192,14 @@ func (g guard) check(f *fold, item event.Item) error {
 	}
 	// A daemon newer than this writer. Letting it through would drop the check.
 	return invalidParams("unknown guard %q", string(g))
+}
+
+// lastFolderGrant is the seq of a session's last folder grant, 0 for none.
+func lastFolderGrant(f *fold) uint64 {
+	if len(f.grants) == 0 {
+		return 0
+	}
+	return f.grants[len(f.grants)-1].Seq
 }
 
 // opensAccess reports a grant that gives a session more than it had. Taking access

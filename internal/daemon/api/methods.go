@@ -1111,19 +1111,46 @@ func (c *call) sessionCancel(p CancelParams) (CancelResult, error) {
 	return CancelResult{Cancelled: cancelled}, nil
 }
 
+// sessionGrantFolder logs a folder grant. One that widens a tainted session's folders
+// needs a token, as a network grant does, and so does any grant that was planned
+// against folder grants a later one has changed, since the plan no longer says what
+// it gives. Both are checked in the step that appends it.
 func (c *call) sessionGrantFolder(p GrantFolderParams) (SeqResult, error) {
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SeqResult{}, err
 	}
-	// Holding the session here is what the live lookup behind GrantFolder finds,
-	// so the grant goes through the writer and is ordered with everything else.
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
+	if err != nil {
+		return SeqResult{}, err
+	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
 	if err != nil {
 		return SeqResult{}, err
 	}
 	defer c.s.hub.done(l)
-	seq, err := c.s.cfg.Projects.GrantFolder(c.ctx, p.SessionID, key, p.Path, p.Access)
+	plan, err := c.s.cfg.Projects.PlanFolderGrant(c.ctx, p.SessionID, key, p.Path, p.Access)
+	if err != nil || plan.Seq != 0 {
+		return SeqResult{plan.Seq}, err
+	}
+	g := guardNone
+	if p.Token == "" || !c.holdsToken(p.Token) {
+		g = folderGrantGuard(plan.After)
+		if plan.Widens {
+			g = guardCleanGrant
+		}
+		// A child only hears of a parent's taint when it looks, so look.
+		if err := c.s.inherit(c.ctx, meta); err != nil {
+			return SeqResult{}, err
+		}
+	}
+	// The notice takes the grant's guard, so a refused grant leaves none.
+	if plan.Notice != nil {
+		if _, err := l.w.once(c.ctx, *plan.Notice, g); err != nil {
+			return SeqResult{}, err
+		}
+	}
+	seq, err := l.w.once(c.ctx, plan.Grant, g)
 	return SeqResult{seq}, err
 }
 

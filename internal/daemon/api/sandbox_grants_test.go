@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -104,5 +105,96 @@ func TestAForkCopiesNoSandboxGrants(t *testing.T) {
 		if n, ok := e.Item.Body.(event.Notice); !ok || n.Code != noticeGrantLeft {
 			t.Errorf("%d: %+v", e.Seq, e.Item.Body)
 		}
+	}
+}
+
+// A folder grant follows the same rule on a tainted session: adding a folder, or
+// write where there was none, needs a person, and narrowing needs nothing.
+func TestATaintedSessionsFolderGrantNeedsAToken(t *testing.T) {
+	h, _ := terminalHarness(t)
+	c := h.client("anyone")
+	s := h.session(c, "s")
+	work := s.Folders[0].Path
+	if s.Folders[0].Access != event.AccessRW {
+		t.Fatalf("session folders %+v", s.Folders)
+	}
+	sub := work + "/sub"
+	taint(t, h, s.ID)
+	before := len(logged(t, h, s.ID))
+
+	grant := func(msgID, path string, access event.FolderAccess, token string) GrantFolderParams {
+		return GrantFolderParams{SessionID: s.ID, ClientMsgID: msgID, Path: path, Access: access, Token: token}
+	}
+	e := refused(t, c, "session.grantFolder", grant("new", "/opt/data", event.AccessRO, ""), CodeNotPermitted)
+	if e.Message != grantRefusedReason {
+		t.Errorf("refused with %q", e.Message)
+	}
+	// Write inside a folder that has it is a folder of its own, which would keep
+	// write if the outer one lost it.
+	refused(t, c, "session.grantFolder", grant("sub", sub, event.AccessRW, ""), CodeNotPermitted)
+	if n := len(logged(t, h, s.ID)); n != before {
+		t.Fatalf("a refused grant reached the log: %d entries, then %d", before, n)
+	}
+
+	// Narrowing, and giving read where there is read, need nothing.
+	rpc[SeqResult](t, c, "session.grantFolder", grant("ro", work, event.AccessRO, ""))
+	rpc[SeqResult](t, c, "session.grantFolder", grant("sub-ro", sub, event.AccessRO, ""))
+	refused(t, c, "session.grantFolder", grant("rw", work, event.AccessRW, ""), CodeNotPermitted)
+	// A token that isn't one counts as none.
+	refused(t, c, "session.grantFolder", grant("rw", work, event.AccessRW, "1.x"), CodeNotPermitted)
+
+	token := tokenOf(t, c)
+	rpc[SeqResult](t, c, "session.grantFolder", grant("rw2", work, event.AccessRW, token))
+	rpc[SeqResult](t, c, "session.grantFolder", grant("new2", "/opt/data", event.AccessRO, token))
+	got := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID}).Session
+	want := map[string]event.FolderAccess{work: event.AccessRW, sub: event.AccessRO, "/opt/data": event.AccessRO}
+	for _, f := range got.Folders {
+		if a, ok := want[f.Path]; ok && a == f.Access {
+			delete(want, f.Path)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("folders %+v, missing %v", got.Folders, want)
+	}
+}
+
+// A clean session takes any folder grant from any client, as before.
+func TestACleanSessionsFolderGrantNeedsNoToken(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "s")
+	work := s.Folders[0].Path
+	for i, p := range []GrantFolderParams{
+		{Path: "/opt/data", Access: event.AccessRO},
+		{Path: work, Access: event.AccessRO},
+		{Path: work, Access: event.AccessRW},
+		{Path: "/opt/data", Access: event.AccessRW},
+	} {
+		p.SessionID, p.ClientMsgID = s.ID, string(rune('a'+i))
+		rpc[SeqResult](t, c, "session.grantFolder", p)
+	}
+}
+
+// The check of a grant that takes nothing new is against the folder grants it was
+// planned with: on a tainted session, one that came since refuses it, as it may have
+// narrowed what this grant was measured against.
+func TestAFolderGrantPlannedBeforeAnotherIsRefusedOnATaintedSession(t *testing.T) {
+	grant := event.Item{ID: "g", Body: event.FolderGrant{Path: "/w", Access: event.AccessRO}}
+	f := &fold{grants: []event.Entry{{Seq: 4, Item: grant}}}
+	for _, after := range []uint64{0, 4} {
+		if err := folderGrantGuard(after).check(f, grant); err != nil {
+			t.Errorf("clean, after %d: %v", after, err)
+		}
+	}
+	f.tainted = true
+	if err := folderGrantGuard(4).check(f, grant); err != nil {
+		t.Errorf("tainted, nothing since: %v", err)
+	}
+	var e *Error
+	if err := folderGrantGuard(0).check(f, grant); !errors.As(err, &e) || e.Data.Code != CodeNotPermitted {
+		t.Errorf("tainted, a grant since: %v", err)
+	}
+	if err := guard(string(guardCleanFolderGrant)+"x").check(f, grant); err == nil {
+		t.Error("a malformed guard went through")
 	}
 }

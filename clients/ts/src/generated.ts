@@ -722,6 +722,7 @@ access: string
 clientMsgId: string
 path: string
 sessionId: string
+token?: (string | null)
 }
 export interface GrantGitWriteParams {
 allow: boolean

@@ -42,7 +42,6 @@ const testTimeout = 60 * time.Second
 type fakeProjects struct {
 	store    *project.Store
 	sessions sessionlog.Store
-	live     func(event.SessionID) sessionlog.Writer
 	planning func(path string) // runs where the daemon would read the repo
 }
 
@@ -90,8 +89,35 @@ func (f *fakeProjects) PlanSession(meta event.SessionMeta, path string) (event.S
 func (f *fakeProjects) StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error) {
 	return f.sessions.Create(ctx, meta)
 }
-func (f *fakeProjects) GrantFolder(ctx context.Context, id event.SessionID, key, path string, access event.FolderAccess) (uint64, error) {
-	return f.live(id).Submit(ctx, key, event.Item{Body: event.FolderGrant{Path: path, Access: access}})
+
+// PlanFolderGrant plans against the session's folders and grants as the daemon's
+// does, without reading a repo, and leaves a retry to the writer's key check.
+func (f *fakeProjects) PlanFolderGrant(ctx context.Context, id event.SessionID, key, path string, access event.FolderAccess) (FolderGrantPlan, error) {
+	meta, err := f.sessions.Get(ctx, id)
+	if err != nil {
+		return FolderGrantPlan{}, err
+	}
+	var grants []event.Entry
+	err = f.sessions.Walk(ctx, id, 0, func(l sessionlog.Line) error {
+		if l.Kind != event.KindFolderGrant {
+			return nil
+		}
+		e, err := l.Entry()
+		grants = append(grants, e)
+		return err
+	})
+	if err != nil {
+		return FolderGrantPlan{}, err
+	}
+	grant := event.FolderGrant{Path: path, Access: access}
+	plan := FolderGrantPlan{
+		Grant:  event.Item{ID: itemIDFor(key), Body: grant},
+		Widens: project.Widens(project.WithGrants(meta.Folders, grants), grant),
+	}
+	if len(grants) > 0 {
+		plan.After = grants[len(grants)-1].Seq
+	}
+	return plan, nil
 }
 
 type harness struct {
@@ -157,7 +183,6 @@ func (h *harness) start() {
 	}
 	h.artifacts = store
 	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Artifacts: store, Writers: filepath.Join(h.home, "w"), Roster: filepath.Join(h.home, "roster"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0), SummaryFile: h.summaryFile, Status: h.status})
-	fake.live = srv.Live
 	if h.tune != nil {
 		h.tune(srv)
 	}

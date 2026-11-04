@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -187,25 +188,42 @@ func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, ign
 	return log, lease, nil
 }
 
-// GrantFolder gives a session a folder and returns the seq of the grant. It goes
-// to the log and nowhere else: not the session's meta, which a prefix could be
-// built from, and not the project, which other sessions copy from. The repo's own
-// rules narrow it as they would a session starting there, so the access logged
-// can be less than the access asked for.
+// GrantFolder gives a session a folder and returns the seq of the grant, with no
+// regard to the session's taint: the protocol's session.grantFolder plans with
+// PlanFolderGrant and writes the plan itself, checked against the taint.
 // It reads repos, so it mustn't run under anything other sessions wait for.
 func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error) {
+	plan, err := s.PlanFolderGrant(ctx, id, clientKey, path, access)
+	if err != nil || plan.Seq != 0 {
+		return plan.Seq, err
+	}
+	if plan.Notice != nil {
+		if _, err := s.append(ctx, id, clientKey+"/notice", *plan.Notice); err != nil {
+			return 0, err
+		}
+	}
+	return s.append(ctx, id, clientKey, plan.Grant)
+}
+
+// PlanFolderGrant works out the grant that gives a session a folder. It goes to
+// the log and nowhere else: not the session's meta, which a prefix could be built
+// from, and not the project, which other sessions copy from. The repo's own rules
+// narrow it as they would a session starting there, so the access logged can be
+// less than the access asked for.
+// It reads repos, so it mustn't run under anything other sessions wait for.
+func (s *Projects) PlanFolderGrant(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (api.FolderGrantPlan, error) {
 	if clientKey == "" {
-		return 0, errors.New("daemon: session.grantFolder needs a client key")
+		return api.FolderGrantPlan{}, errors.New("daemon: session.grantFolder needs a client key")
 	}
 	if access != event.AccessRW && access != event.AccessRO {
-		return 0, fmt.Errorf("%w access %q", project.ErrInvalid, access)
+		return api.FolderGrantPlan{}, fmt.Errorf("%w access %q", project.ErrInvalid, access)
 	}
 	if !filepath.IsAbs(path) {
-		return 0, fmt.Errorf("%w folder %q: not an absolute path", project.ErrInvalid, path)
+		return api.FolderGrantPlan{}, fmt.Errorf("%w folder %q: not an absolute path", project.ErrInvalid, path)
 	}
 	path, err := project.Canonical(path)
 	if err != nil {
-		return 0, err
+		return api.FolderGrantPlan{}, err
 	}
 	// The item ID comes from the key, so a retry can be recognised in the log
 	// however long ago the first attempt was.
@@ -213,7 +231,7 @@ func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKe
 	itemID := event.ItemID(sessionlog.ClientItemPrefix + "grant_" + hex.EncodeToString(sum[:16]))
 	meta, err := s.sessions.Get(ctx, id)
 	if err != nil {
-		return 0, err
+		return api.FolderGrantPlan{}, err
 	}
 	var grants []event.Entry
 	var granted uint64
@@ -231,28 +249,33 @@ func (s *Projects) GrantFolder(ctx context.Context, id event.SessionID, clientKe
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return api.FolderGrantPlan{}, err
 	}
 	// Found before the repo is read, because the repo may have changed since, and
 	// a retry gets the first grant whatever it says now.
 	if granted != 0 {
-		return granted, nil
+		return api.FolderGrantPlan{Seq: granted}, nil
 	}
-	grant, ignored, err := project.NarrowGrant(project.WithGrants(meta.Folders, grants), event.FolderGrant{Path: path, Access: access})
+	have := project.WithGrants(meta.Folders, grants)
+	grant, ignored, err := project.NarrowGrant(have, event.FolderGrant{Path: path, Access: access})
 	if err != nil {
-		return 0, err
+		return api.FolderGrantPlan{}, err
+	}
+	plan := api.FolderGrantPlan{
+		Grant:  event.Item{ID: itemID, Body: grant},
+		Widens: project.Widens(have, grant),
+	}
+	if len(grants) > 0 {
+		plan.After = grants[len(grants)-1].Seq
 	}
 	if ignored != "" {
 		noticeID, err := randomItemID()
 		if err != nil {
-			return 0, err
+			return api.FolderGrantPlan{}, err
 		}
-		notice := event.Item{ID: noticeID, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: ignored}}
-		if _, err := s.append(ctx, id, clientKey+"/notice", notice); err != nil {
-			return 0, err
-		}
+		plan.Notice = &event.Item{ID: noticeID, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: ignored}}
 	}
-	return s.append(ctx, id, clientKey, event.Item{ID: itemID, Body: grant})
+	return plan, nil
 }
 
 // append writes an item through the session's writer, or if nothing is running it,

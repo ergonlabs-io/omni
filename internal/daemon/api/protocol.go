@@ -774,12 +774,15 @@ type (
 		Folders   []event.Folder    `json:"folders,omitempty"`
 		Defaults  *project.Defaults `json:"defaults,omitempty"`
 	}
-	// GrantFolderParams gives a session a folder.
+	// GrantFolderParams gives a session a folder. On a tainted session only a person
+	// can add a folder or give write where there was none: Token is what
+	// approval.decide takes. Narrowing needs none.
 	GrantFolderParams struct {
 		SessionID   event.SessionID    `json:"sessionId"`
 		ClientMsgID string             `json:"clientMsgId"`
 		Path        string             `json:"path"`
 		Access      event.FolderAccess `json:"access"`
+		Token       string             `json:"token,omitempty"`
 	}
 	// GrantNetworkParams turns a session's network on or off, for every command from
 	// the next. On a tainted session only a person can turn it on: Token is what
