@@ -74,6 +74,7 @@ var layers = map[string]layer{
 	"internal/schedule":      layerServices,
 	"internal/tools":         layerServices,
 
+	"internal/gate":     layerAgents,
 	"internal/headless": layerAgents,
 	"internal/launcher": layerAgents,
 	"internal/loop":     layerAgents,

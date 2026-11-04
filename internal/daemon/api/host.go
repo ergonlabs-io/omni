@@ -141,6 +141,64 @@ func (h *Host) Drive() { h.w.takeOver() }
 // Tainted says the session has taken in untrusted content, as of now.
 func (h *Host) Tainted() bool { return h.w.view().tainted }
 
+// Mark taints the session, as the daemon's own marks do: the item's ID comes from
+// the reason and source, so asking again for the same ones logs nothing more.
+func (h *Host) Mark(ctx context.Context, reason, source string) error {
+	item := event.Item{ID: itemIDFor("taint\x00" + reason + "\x00" + source), Body: event.Taint{Reason: reason, Source: source}}
+	_, err := h.w.once(ctx, item, guardNone)
+	return err
+}
+
+// Ask puts an approval request on the session's log and waits for its answer, which
+// a client gives through the daemon, and the first answer is the one that counts.
+// When ctx ends first, the request is ended as nobody's yes, so it doesn't stay
+// waiting with nothing behind it, and the answer that stood is returned with ctx's
+// error.
+func (h *Host) Ask(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error) {
+	entry, err := h.w.Append(ctx, 0, event.Item{ID: event.ItemID("approval:" + req.ApprovalID), Body: req})
+	if err != nil {
+		return event.ApprovalDecision{}, err
+	}
+	d, err := h.waitFor(ctx, req.ApprovalID, entry.Seq)
+	if err == nil {
+		return d, nil
+	}
+	end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = h.w.Append(end, 0, event.Item{ID: event.ItemID("expired:" + req.ApprovalID), Body: event.Expired(req.ApprovalID, event.ReasonSessionStopped)})
+	h.w.mu.Lock()
+	d = h.w.fold.decided[req.ApprovalID]
+	h.w.mu.Unlock()
+	return d, err
+}
+
+// waitFor follows the log from the request on for its answer.
+func (h *Host) waitFor(ctx context.Context, id event.ApprovalID, from uint64) (event.ApprovalDecision, error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	for {
+		sub, err := h.w.Subscribe(ctx, from)
+		if err != nil {
+			return event.ApprovalDecision{}, err
+		}
+		for e := range sub.Entries() {
+			from = e.Seq + 1
+			if d, ok := e.Item.Body.(event.ApprovalDecision); ok && d.ApprovalID == id {
+				return d, nil
+			}
+		}
+		if err := sub.Err(); !errors.Is(err, sessionlog.ErrGap) {
+			if ctx.Err() != nil {
+				return event.ApprovalDecision{}, ctx.Err()
+			}
+			if err == nil {
+				err = errors.New("the session's log closed")
+			}
+			return event.ApprovalDecision{}, err
+		}
+	}
+}
+
 // Serve answers on ln until Close, which also closes ln, and removes a Unix socket.
 func (h *Host) Serve(ln net.Listener) {
 	h.wg.Go(func() { _ = h.http.Serve(ln) })

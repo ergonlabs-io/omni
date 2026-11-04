@@ -222,7 +222,19 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		diag = os.Stderr
 	}
 
-	args := append(limits, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))...) // user's args stay verbatim
+	guard, err := reach.guard(ctx, taint.host.Load(), binPath, env, inv.AgentArgs)
+	if err != nil {
+		errorf("%v", err)
+		errorf("  the bridge is on for this project, and omni doesn't start a session with it and no gate")
+		return exitUnavailable
+	}
+	defer guard.close()
+	own, err := profile.JoinSettings(append(limits, guard.flags()...))
+	if err != nil {
+		errorf("%v", err)
+		return exitSoftware
+	}
+	args := append(own, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))...) // user's args stay verbatim
 	if h != nil {
 		return h.run(ctx, p, binPath, args, env, taint.host.Load())
 	}

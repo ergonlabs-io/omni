@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -10,6 +11,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/bridge"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/gate"
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
@@ -68,6 +70,77 @@ func (b *bridgeLaunch) args(agentArgs []string) []string {
 		return agentArgs
 	}
 	return append(added, agentArgs...)
+}
+
+// guarded is the taint gate a launch with the bridge carries.
+type guarded struct {
+	server *gate.Server
+	args   []string
+}
+
+// guard puts the taint gate in front of every tool the agent calls, for a session
+// with the bridge on (D26). This process serves it, next to the session's writer
+// (D30), so it reads the session's taint where it is written. Anything that keeps the
+// gate from being sure to run refuses the launch: the person turned the bridge on,
+// and a bridge without its gate is what must never start. A session without the
+// bridge gets none of this, so it is no different from before.
+func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string, env, agentArgs []string) (*guarded, error) {
+	if b == nil || b.ticket == nil || b.agent.Gate == nil {
+		return nil, nil
+	}
+	if host == nil {
+		return nil, errors.New("omni's taint gate can't be used: this session has no writer to read its taint from")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("omni's taint gate can't be used: %w", err)
+	}
+	home := b.home
+	srv, err := gate.Listen(&gate.Config{
+		Agent:    b.agent.Name,
+		Session:  host,
+		DaemonUp: func() bool { return daemon.Ready(home) },
+		Own:      b.ticket.Server,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("omni's taint gate can't be used: %w", err)
+	}
+	g := &guarded{server: srv}
+	launch, err := b.agent.Gate(profile.GateSpec{URL: srv.URL(), Origin: srv.Origin(), Self: self, Args: agentArgs})
+	if err != nil {
+		g.close()
+		return nil, err
+	}
+	g.args = launch.Args
+	if launch.Preflight != nil {
+		cwd, _ := os.Getwd()
+		args, warnings, err := launch.Preflight(ctx, profile.PreflightRun{Binary: binPath, Env: env, Dir: cwd})
+		if err != nil {
+			g.close()
+			return nil, err
+		}
+		for _, w := range warnings {
+			errorf("warning: %s", w)
+		}
+		g.args = args
+	}
+	return g, nil
+}
+
+func (g *guarded) flags() []string {
+	if g == nil {
+		return nil
+	}
+	return g.args
+}
+
+func (g *guarded) close() {
+	if g == nil {
+		return
+	}
+	if err := g.server.Close(); err != nil {
+		errorf("warning: closing the taint gate: %v", err)
+	}
 }
 
 func (b *bridgeLaunch) close() {

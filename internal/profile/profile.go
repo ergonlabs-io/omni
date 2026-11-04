@@ -86,6 +86,12 @@ type Profile struct {
 	// told none of it.
 	Limit func(Reach) (Limits, error)
 
+	// Gate returns what puts omni's taint gate in front of every tool call this
+	// launch makes, without touching the person's own configuration, or refuses with
+	// a GateRefused. Nil means the agent has no hook to carry it, so it goes without
+	// the bridge.
+	Gate func(GateSpec) (GateLaunch, error)
+
 	// Shim optionally writes a temporary config file for agents that cannot be
 	// steered by environment alone, returning extra env and a cleanup func.
 	// Nil for env-steerable agents.

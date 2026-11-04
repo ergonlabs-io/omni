@@ -1,0 +1,301 @@
+// Package gate is the taint gate for wrapped agents: the answer to a Claude Code or
+// Codex PreToolUse hook, served by the launch process (D26, D30).
+//
+// Every tool call comes here, as the hook matches every tool. A table says which
+// tools only read what is on the machine. The rest wait for a person's yes once the
+// session is tainted, and when nobody could give one, because the daemon is down,
+// they are refused. The answer is allow or deny and never ask, which fails open at
+// Codex's hook. Allow says nothing more than "omni has no objection": the agent's own
+// permissions, sandbox and settings still decide, so a person's config stays theirs.
+//
+// Nothing in a call can open the gate. A call's name picks the row, and the only
+// thing read from its input is what makes a spawn refused. What a model or a page
+// wrote can make an answer stricter and never looser.
+package gate
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// Timeouts, in the order they have to stay in. The agent's hook gives up at
+// HookTimeout, and a hook that times out lets the tool run on both agents unless the
+// gate said no first. So the Codex hook command answers by CommandDeadline, and the
+// gate itself by Deadline, which leaves the command time to pass the answer on.
+const (
+	HookTimeout     = 3600 * time.Second
+	CommandDeadline = 3540 * time.Second
+	Deadline        = 3500 * time.Second
+)
+
+// Session is what the gate needs from the session it guards: its launch process's
+// writer.
+type Session interface {
+	// Tainted says the session has taken in untrusted content, as of now.
+	Tainted() bool
+	// Mark taints the session, once per reason and source however often it's asked.
+	Mark(ctx context.Context, reason, source string) error
+	// Ask puts a request on the session's log and waits for its answer. When ctx ends
+	// first, the request is ended as nobody's yes.
+	Ask(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error)
+}
+
+// Config is one gate.
+type Config struct {
+	// Agent is the profile name, claude or codex, which picks the tool table.
+	Agent string
+	// Session is the session the gate guards.
+	Session Session
+	// DaemonUp says whether a person could be asked now. Nil means never.
+	DaemonUp func() bool
+	// Own is the MCP server name of omni's bridge in this launch.
+	Own string
+	// Deadline bounds one call, approval and all. Zero means the package's Deadline.
+	Deadline time.Duration
+}
+
+// Call is one hook call, as both agents send it. session_id, agent_id and the like
+// aren't read: the gate is this launch's, and a child's calls come with its parent's
+// session (SP-08).
+type Call struct {
+	Event string          `json:"hook_event_name"`
+	Tool  string          `json:"tool_name"`
+	Input json.RawMessage `json:"tool_input"`
+}
+
+// Answer is the gate's decision on a call.
+type Answer struct {
+	Allow bool
+	// Reason goes to the model with a deny. It's omni's own words, never a call's.
+	Reason string
+}
+
+func deny(why string) Answer { return Answer{Reason: "omni: " + why} }
+
+// Decide answers a call. It is the whole of the gate's policy.
+func (c *Config) Decide(ctx context.Context, call Call) Answer {
+	if call.Tool == "" {
+		return deny("this call names no tool")
+	}
+	if call.Event != "" && call.Event != "PreToolUse" {
+		return deny("omni's gate only answers PreToolUse")
+	}
+	t := classify(c.Agent, call.Tool, c.Own)
+	tainted := c.Session.Tainted()
+	up := func() bool { return c.DaemonUp != nil && c.DaemonUp() }
+
+	if t.kind == spawn && tainted && c.Agent == Claude {
+		if why := claudeSpawnRefused(call.Input); why != "" {
+			return deny("this session has taken in untrusted content, and " + why)
+		}
+	}
+	switch {
+	case t.kind != gated && !tainted:
+		return Answer{Allow: true}
+	case !up():
+		if tainted {
+			return deny("this session has taken in untrusted content, and omni's daemon isn't running to ask a person, so nothing runs")
+		}
+		return deny("omni's daemon isn't running, so only tools that read are allowed")
+	case t.kind != gated:
+		return Answer{Allow: true}
+	case tainted:
+		if a := c.ask(ctx, call); !a.Allow {
+			return a
+		}
+	}
+	if t.taints {
+		// Before the content can reach the model. A mark that can't be written lets
+		// nothing in.
+		if err := c.Session.Mark(ctx, "tool", t.source); err != nil {
+			return deny("this call would bring in untrusted content, and omni couldn't mark the session")
+		}
+	}
+	return Answer{Allow: true}
+}
+
+// ask puts a tainted session's call to a person.
+func (c *Config) ask(ctx context.Context, call Call) Answer {
+	id, err := approvalID()
+	if err != nil {
+		return deny("omni couldn't ask a person about this call")
+	}
+	limit := c.Deadline
+	if limit <= 0 {
+		limit = Deadline
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	d, err := c.Session.Ask(ctx, event.ApprovalRequest{
+		ApprovalID: id,
+		Subject:    event.Subject{Type: "tool", Tool: call.Tool, Command: summary(call.Input)},
+		Title:      "Allow this call in a tainted session?",
+		ReasonCode: event.ReasonPolicy,
+		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	})
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return deny("this session has taken in untrusted content, and nobody answered in time")
+	case err != nil:
+		return deny("this session has taken in untrusted content, and omni couldn't ask a person")
+	case d.Decision == event.AllowOnce:
+		return Answer{Allow: true}
+	}
+	return deny("this session has taken in untrusted content, and a person didn't allow this call")
+}
+
+func approvalID() (event.ApprovalID, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return event.ApprovalID("gate-" + hex.EncodeToString(b)), nil
+}
+
+// summaryLimit is how much of a call a person is shown.
+const summaryLimit = 4000
+
+// summary is the part of a call a person needs to see to decide: the command, the
+// file, the address. It is the model's text, shown as what would run, which is how a
+// native session's approval shows a command too.
+func summary(input json.RawMessage) string {
+	var fields map[string]any
+	if json.Unmarshal(input, &fields) == nil {
+		for _, key := range []string{"command", "file_path", "notebook_path", "url", "query", "patch"} {
+			if s, ok := fields[key].(string); ok && s != "" {
+				return clip(s)
+			}
+		}
+	}
+	return clip(string(input))
+}
+
+func clip(s string) string {
+	if len(s) <= summaryLimit {
+		return s
+	}
+	cut := summaryLimit
+	for cut > 0 && !utf8Start(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
+
+// maxCall is the most a hook call can be. Claude sends a whole file with Write.
+const maxCall = 64 << 20
+
+// Reply is the hook's answer, which both agents read: an allow says nothing, so the
+// agent's own permissions go on to decide.
+func Reply(a Answer) []byte {
+	if a.Allow {
+		return []byte("{}")
+	}
+	reason := a.Reason
+	if strings.TrimSpace(reason) == "" {
+		reason = "omni: denied"
+	}
+	data, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName":            "PreToolUse",
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": reason,
+	}})
+	return data
+}
+
+// Server serves a gate over HTTP on loopback, at a path with a secret in it.
+type Server struct {
+	cfg  *Config
+	ln   net.Listener
+	http *http.Server
+	path string
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// Listen starts a gate on 127.0.0.1 at a port of its own.
+func Listen(cfg *Config) (*Server, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("gate: %w", err)
+	}
+	secret := make([]byte, 16)
+	if _, err := rand.Read(secret); err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("gate: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Server{cfg: cfg, ln: ln, path: "/gate/" + hex.EncodeToString(secret), ctx: ctx, cancel: cancel}
+	s.http = &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 10 * time.Second}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		_ = s.http.Serve(ln)
+	}()
+	return s, nil
+}
+
+// URL is where the hook calls. The secret in it keeps a guess from reaching the gate,
+// though anything that can read the agent's command line can read it.
+func (s *Server) URL() string { return "http://" + s.ln.Addr().String() + s.path }
+
+// Origin is the URL's scheme, host and port.
+func (s *Server) Origin() string { return "http://" + s.ln.Addr().String() }
+
+// Close stops the gate. A call still waiting gets a deny.
+func (s *Server) Close() error {
+	s.cancel()
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	err := s.http.Shutdown(ctx)
+	s.wg.Wait()
+	return err
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != s.path {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	answer := s.answer(ctx, r.Body)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(Reply(answer))
+}
+
+func (s *Server) answer(ctx context.Context, body io.Reader) Answer {
+	data, err := io.ReadAll(io.LimitReader(body, maxCall+1))
+	if err != nil {
+		return deny("omni couldn't read this call")
+	}
+	if len(data) > maxCall {
+		return deny("this call is too large for omni's gate to read")
+	}
+	var call Call
+	if err := json.Unmarshal(data, &call); err != nil {
+		return deny("omni couldn't read this call")
+	}
+	return s.cfg.Decide(ctx, call)
+}

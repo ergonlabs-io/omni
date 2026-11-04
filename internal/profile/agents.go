@@ -23,6 +23,7 @@ func init() {
 		TrustEnv:  []string{"NODE_EXTRA_CA_CERTS"},
 		AddServer: claudeAddServer,
 		Limit:     claudeLimit,
+		Gate:      claudeGate,
 	})
 
 	register(&Profile{
