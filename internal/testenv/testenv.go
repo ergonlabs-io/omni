@@ -313,6 +313,30 @@ func (e *Env) Serve() *Proc {
 	return p
 }
 
+// ServeWith starts `omni serve` with extra environment, such as a step to crash at,
+// and waits for it to answer.
+func (e *Env) ServeWith(extra ...string) *Proc {
+	e.t.Helper()
+	p := e.start(e.Home, e.env(extra...), "serve")
+	e.WaitFor("the daemon to answer", func() bool { return daemon.Ready(e.Home) })
+	return p
+}
+
+// Run runs omni with args to the end, with stdin as its input, and returns what it
+// wrote to stdout and stderr together.
+func (e *Env) Run(stdin string, args ...string) (string, error) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), Wait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, e.bin, args...)
+	cmd.Dir = e.Home
+	cmd.Env = e.env()
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
 // DaemonPID is the pid in the daemon's lock file, or 0. It is the daemon's own
 // say-so, so it can be one that has since died.
 func (e *Env) DaemonPID() int {

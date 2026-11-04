@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 	if path := os.Getenv(beOmniEnv); path != "" {
 		followLeash(path)
 		openGateIfAsked()
+		crashIfAsked()
 		os.Exit(run(os.Args[1:]))
 	}
 	os.Exit(runSuite(m))
