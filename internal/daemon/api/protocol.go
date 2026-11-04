@@ -467,6 +467,55 @@ type StuckWriter struct {
 	PID int `json:"pid"`
 }
 
+// GCParams asks to remove what has been kept past retention.
+type GCParams struct {
+	// OlderThanDays is used in place of sessions.retention_days for this run. Zero
+	// means the setting.
+	OlderThanDays int `json:"olderThanDays,omitempty"`
+	// DryRun says what would go, and removes nothing.
+	DryRun bool `json:"dryRun,omitempty"`
+}
+
+// GCResult says what sessions.gc removed. Removed has the top of each tree that
+// went, its children with it. Skipped has the trees old enough to go that had to
+// stay, and why.
+type GCResult struct {
+	CutoffMs    int64             `json:"cutoffMs"`
+	Removed     []event.SessionID `json:"removed"`
+	Skipped     []GCSkip          `json:"skipped"`
+	Checkpoints int               `json:"checkpoints"` // checkpoint stores removed
+	Blobs       int               `json:"blobs"`       // blobs no session referred to
+	BlobBytes   int64             `json:"blobBytes"`
+}
+
+// GCSkip is a tree sessions.gc left, and why.
+type GCSkip struct {
+	SessionID event.SessionID `json:"sessionId"`
+	Reason    string          `json:"reason"`
+}
+
+// ScrubParams asks to remove a secret from everything kept of a session. It never
+// reaches a log or the daemon's own log.
+type ScrubParams struct {
+	SessionID event.SessionID `json:"sessionId"`
+	Secret    string          `json:"secret"`
+}
+
+// ScrubResult says what session.scrub did. Tombstoned has the entries that kept
+// their seq and lost their content. NoRoom has entries that held it and were too
+// small for a tombstone. Removed and StillHeld are files, relative to the session's
+// directory: the first are gone, and the second still hold it and weren't safe to
+// delete. CheckpointsRemoved says the session's checkpoint store went, so revert has
+// nothing to go back to.
+type ScrubResult struct {
+	Tombstoned         []uint64 `json:"tombstoned"`
+	NoRoom             []uint64 `json:"noRoom"`
+	Removed            []string `json:"removed"`
+	StillHeld          []string `json:"stillHeld"`
+	Blobs              int      `json:"blobs"`
+	CheckpointsRemoved bool     `json:"checkpointsRemoved"`
+}
+
 // KillWriterParams asks to end a stuck writer. PID is the one the session showed,
 // so a kill can't land on whatever replaced it since.
 type KillWriterParams struct {

@@ -30,6 +30,8 @@ USAGE
     omni sessions rename <session> <name>
     omni sessions compact <session>
     omni sessions delete <session> --yes
+    omni sessions gc [--older-than <days>] [--yes]
+    omni sessions scrub <session> --yes < secret
     omni sessions kill-writer <session> [--yes]
     omni sessions request <session> <exchange>
 
@@ -54,6 +56,10 @@ delete stops a native session, then removes its log and those of the sessions
 below it, for good. It refuses while a wrapped agent is running one or a client
 is following one. Their addresses answer "gone" from then on, and their names
 can't be used again.
+
+gc removes the sessions nothing has written to for longer than
+sessions.retention_days in omni.conf, 30 by default. scrub removes a secret
+from everything omni keeps of one session. Run either with --help for more.
 
 A session whose writer has stopped answering shows its PID under STUCK, and its
 state is unknown. Nothing ends it for you: it may be in a debugger or a suspended
@@ -125,6 +131,10 @@ func runSessions(inv *Invocation) int {
 			return runCompact(inv.SubcommandArgs[1:])
 		case "delete":
 			return runDelete(inv.SubcommandArgs[1:])
+		case "gc":
+			return runGC(inv.SubcommandArgs[1:])
+		case "scrub":
+			return runScrub(inv.SubcommandArgs[1:])
 		case "kill-writer":
 			return runKillWriter(inv.SubcommandArgs[1:])
 		case "request":

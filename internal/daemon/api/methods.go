@@ -188,6 +188,8 @@ var methodTable = func() map[string]method {
 		def("session.revert", grantManage, (*call).sessionRevert),
 		def("session.rename", grantManage, (*call).sessionRename),
 		def("session.delete", grantManage, (*call).sessionDelete),
+		def("session.scrub", grantManage, (*call).sessionScrub),
+		def("sessions.gc", grantManage, (*call).sessionsGC),
 		def("session.resolve", grantObserve, (*call).sessionResolve),
 
 		def("artifact.check", grantObserve, (*call).artifactCheck),
@@ -1391,8 +1393,13 @@ func (c *call) sessionDelete(p SessionRef) (Empty, error) {
 	if err != nil {
 		return Empty{}, err
 	}
-	tree := subtree(meta, all)
+	return Empty{}, c.removeTree(names, subtree(meta, all))
+}
 
+// removeTree deletes a tree of sessions, top first in tree, for good. Nothing may be
+// running or following any of them: a hold on each, taken before anything changes,
+// is what proves it, and without every hold nothing changes.
+func (c *call) removeTree(names Names, tree []event.SessionMeta) error {
 	holds := make([]sessionlog.Hold, 0, len(tree))
 	defer func() {
 		for _, h := range holds {
@@ -1403,27 +1410,28 @@ func (c *call) sessionDelete(p SessionRef) (Empty, error) {
 	for _, m := range tree {
 		h, err := c.s.cfg.Sessions.Hold(c.ctx, m.ID)
 		if errors.Is(err, sessionlog.ErrLeaseHeld) {
-			return Empty{}, fail(rpcServerError, CodeSessionBusy, "session %s is in use: stop whatever is running or following it", m.ID)
+			return fail(rpcServerError, CodeSessionBusy, "session %s is in use: stop whatever is running or following it", m.ID)
 		}
 		if err != nil {
-			return Empty{}, err
+			return err
 		}
 		holds = append(holds, h)
 		buried[m.ID] = m.ProjectID
 	}
 	if err := names.Bury(buried); err != nil {
-		return Empty{}, err
+		return err
 	}
 	// Children first, so that dying part way never leaves a child with no parent to
 	// find it from.
 	for i, h := range slices.Backward(holds) {
 		if err := h.Delete(); err != nil {
-			return Empty{}, err
+			return err
 		}
 		c.s.hub.forget(tree[i].ID)
 		c.s.roster.touch(tree[i].ID)
+		sessionlog.CrashPoint("gc.deleted")
 	}
-	return Empty{}, nil
+	return nil
 }
 
 // subtree is a session and everything below it, each after its parent.

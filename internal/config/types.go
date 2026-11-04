@@ -223,6 +223,10 @@ type Effective struct {
 	BudgetSessionDollars Value[float64]
 	BudgetDayTokens      Value[int64]
 	BudgetDayDollars     Value[float64]
+	// SessionsRetentionDays is how long what a session wrote is kept after it last
+	// changed: what `omni sessions gc` removes past, and how old a checkpoint can get.
+	// Global config only.
+	SessionsRetentionDays Value[int]
 
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.

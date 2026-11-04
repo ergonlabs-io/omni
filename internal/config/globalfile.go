@@ -191,9 +191,22 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownBudgetPaths))
 				}
 			}
+		case "sessions":
+			sub, ok := topVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			leaves := map[string]interface{}{}
+			flattenLeaves("", sub, leaves)
+			for _, p := range sortedLeaves(leaves) {
+				if !knownSessionsPaths[p] {
+					full := "sessions." + p
+					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownSessionsPaths))
+				}
+			}
 		default:
 			issues = append(issues, unknownKeyIssue(topKey, topKey, fl.src(topKey),
-				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true, "mcp": true, "budget": true}))
+				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true, "mcp": true, "budget": true, "sessions": true}))
 		}
 	}
 	return issues

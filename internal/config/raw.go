@@ -16,6 +16,13 @@ type rawGlobal struct {
 	Sandbox  rawSandbox            `toml:"sandbox"`
 	MCP      map[string]rawMCP     `toml:"mcp"`
 	Budget   rawBudget             `toml:"budget"`
+	Sessions rawSessions           `toml:"sessions"`
+}
+
+// rawSessions mirrors omni.conf's [sessions] table. Like [budget] it is global only:
+// how long this machine keeps what sessions wrote is not a repo's to decide.
+type rawSessions struct {
+	RetentionDays *int `toml:"retention_days"`
 }
 
 // rawBudget mirrors omni.conf's [budget] table. Like [native] it is global only: a repo

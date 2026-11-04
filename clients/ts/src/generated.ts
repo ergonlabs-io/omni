@@ -75,6 +75,9 @@ Folder?: Folder
 FolderGrant?: FolderGrant
 ForkParams?: ForkParams
 ForkResult?: ForkResult
+GCParams?: GCParams
+GCResult?: GCResult
+GCSkip?: GCSkip
 GapParams?: GapParams
 Gateway?: Gateway
 GatewayCertsParams?: GatewayCertsParams
@@ -165,6 +168,8 @@ ScheduleFiring?: ScheduleFiring
 ScheduleRef?: ScheduleRef
 ScheduleResult?: ScheduleResult
 SchemaUsage?: SchemaUsage
+ScrubParams?: ScrubParams
+ScrubResult?: ScrubResult
 SeqRange?: SeqRange
 SeqResult?: SeqResult
 Session?: Session
@@ -197,6 +202,7 @@ Todo?: Todo
 TodoResult?: TodoResult
 TodoRow?: TodoRow
 TodoStep?: TodoStep
+Tombstone?: Tombstone
 ToolCall?: ToolCall
 ToolDefinition?: ToolDefinition
 UnfollowedParams?: UnfollowedParams
@@ -769,6 +775,22 @@ export interface Title {
 source: string
 text: string
 }
+export interface GCParams {
+dryRun?: (boolean | null)
+olderThanDays?: (number | null)
+}
+export interface GCResult {
+blobBytes: number
+blobs: number
+checkpoints: number
+cutoffMs: number
+removed: (string[] | null)
+skipped: (GCSkip[] | null)
+}
+export interface GCSkip {
+reason: string
+sessionId: string
+}
 export interface GapParams {
 lastSeq: number
 sessionId: string
@@ -1279,6 +1301,18 @@ nameBytes: number
 source: string
 tools: number
 }
+export interface ScrubParams {
+secret: string
+sessionId: string
+}
+export interface ScrubResult {
+blobs: number
+checkpointsRemoved: boolean
+noRoom: (number[] | null)
+removed: (string[] | null)
+stillHeld: (string[] | null)
+tombstoned: (number[] | null)
+}
 export interface SeqResult {
 seq: number
 }
@@ -1396,6 +1430,10 @@ task?: (Task | null)
 taskId?: (string | null)
 text: string
 usage: StepUsage
+}
+export interface Tombstone {
+hash?: (string | null)
+of?: (string | null)
 }
 export interface ToolCall {
 completedAtMs?: (number | null)
@@ -1556,10 +1594,12 @@ export interface Methods {
   'session.resolve': { params: ResolveAddressParams; result: SessionResult }
   'session.resume': { params: ResumeParams; result: SessionResult }
   'session.revert': { params: RevertParams; result: Outcome }
+  'session.scrub': { params: ScrubParams; result: ScrubResult }
   'session.submit': { params: SubmitParams; result: SubmitResult }
   'session.subscribe': { params: SubscribeParams; result: SubscribeResult }
   'session.todo': { params: SessionRef; result: TodoResult }
   'session.unsubscribe': { params: UnsubscribeParams; result: Empty }
+  'sessions.gc': { params: GCParams; result: GCResult }
   'task.cancel': { params: TaskRef; result: Empty }
   'task.get': { params: TaskRef; result: TaskResult }
   'task.list': { params: ListTasksParams; result: ListTasksResult }

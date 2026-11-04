@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -36,6 +38,9 @@ func (n *Native) openCheckpoints(meta event.SessionMeta, sb tools.Sandbox) (*che
 		return nil, err
 	}
 	opts := checkpoint.Options{Dir: filepath.Join(dir, checkpointsDir), Root: workspace}
+	if n.Retention != nil {
+		opts.Retention.MaxAge = n.Retention()
+	}
 	if held, ok := sb.(interface{ Held() ([]string, error) }); ok {
 		opts.Held = held.Held
 	}
@@ -56,9 +61,31 @@ func (n *Native) keepCheckpoints(ctx context.Context, s api.NativeSession, sb to
 
 // sweepCheckpoints removes the stores of sessions that aren't running to prune their
 // own. It goes by when each last changed, so a session used today keeps its store.
-func sweepCheckpoints(root string) error {
-	_, err := checkpoint.Sweep(root, checkpointsDir, time.Now().Add(-checkpoint.DefaultRetention.MaxAge))
+// retention is sessions.retention_days, the same number Prune and sessions.gc use.
+func sweepCheckpoints(root string, retention time.Duration) error {
+	_, err := checkpoint.Sweep(root, checkpointsDir, time.Now().Add(-retention))
 	return err
+}
+
+var _ api.CheckpointStores = (*Native)(nil)
+
+// RemoveCheckpoints implements api.CheckpointStores. Nothing can be adding to the
+// store: the caller holds the session.
+func (n *Native) RemoveCheckpoints(meta event.SessionMeta) (bool, error) {
+	dir, err := sessionlog.Dir(n.Root, meta.ID)
+	if err != nil {
+		return false, err
+	}
+	store := filepath.Join(dir, checkpointsDir)
+	if _, err := os.Lstat(store); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return true, checkpoint.Remove(store)
+}
+
+// SweepCheckpoints implements api.CheckpointStores.
+func (n *Native) SweepCheckpoints(cutoff time.Time) (int, error) {
+	return checkpoint.Sweep(n.Root, checkpointsDir, cutoff)
 }
 
 // Checkpoints implements api.Reverter. Nothing is walked, so it takes no sandbox.

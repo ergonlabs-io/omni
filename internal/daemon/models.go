@@ -272,6 +272,16 @@ func (m Models) SandboxEnv() config.SandboxEnv {
 
 // SandboxExternal is sandbox.external. A config that can't be read says no: it is
 // only ever on because a person's omni.conf says so.
+// Retention is sessions.retention_days. A config that can't be read gives the
+// default, which only ever keeps more than a setting that won't read could say.
+func (m Models) Retention() time.Duration {
+	eff, err := m.load()
+	if err != nil || eff.SessionsRetentionDays.V < 1 {
+		return api.DefaultRetention
+	}
+	return time.Duration(eff.SessionsRetentionDays.V) * 24 * time.Hour
+}
+
 func (m Models) SandboxExternal() bool {
 	eff, err := m.load()
 	return err == nil && eff.SandboxExternal.V

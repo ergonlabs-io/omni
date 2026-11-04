@@ -82,6 +82,11 @@ var knownBudgetPaths = map[string]bool{
 	"day_max_dollars":     true,
 }
 
+// knownSessionsPaths are the recognized keys of omni.conf's [sessions] table.
+var knownSessionsPaths = map[string]bool{
+	"retention_days": true,
+}
+
 // knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and
 // knownSandboxWildcards the ones whose leaves are variables' names, which
 // applySandbox validates.

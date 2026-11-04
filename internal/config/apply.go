@@ -161,6 +161,14 @@ func inflightOK(n int, path string, loc locator, issues *[]Issue) bool {
 }
 
 // atLeast refuses a limit below low. A bad value leaves the default in place.
+// applySessions overlays [sessions] onto e. A retention out of range keeps the
+// default, which is the safe side: it only ever says to keep more.
+func applySessions(e *Effective, r rawSessions, loc locator, issues *[]Issue) {
+	if r.RetentionDays != nil && atLeast(*r.RetentionDays, 1, "sessions.retention_days", loc, issues) {
+		e.SessionsRetentionDays = Value[int]{*r.RetentionDays, loc("sessions.retention_days")}
+	}
+}
+
 func atLeast[N int | int64](n, low N, path string, loc locator, issues *[]Issue) bool {
 	if n >= low {
 		return true

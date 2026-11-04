@@ -131,6 +131,7 @@ func (e *Effective) Rows() []Row {
 			add(base+"tool_timeout", r.ToolTimeout.V.String(), r.ToolTimeout.Source)
 		}
 	}
+	add("sessions.retention_days", fmt.Sprintf("%d", e.SessionsRetentionDays.V), e.SessionsRetentionDays.Source)
 	if e.BudgetSessionTokens.Source != "" {
 		add("budget.session_max_tokens", fmt.Sprintf("%d", e.BudgetSessionTokens.V), e.BudgetSessionTokens.Source)
 	}

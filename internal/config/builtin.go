@@ -19,7 +19,10 @@ const (
 // What a native session runs with until config says otherwise. These restate the
 // loop's defaults, which a test in internal/daemon holds them to.
 const (
-	defaultMaxSteps         = 200
+	defaultMaxSteps = 200
+	// defaultRetentionDays is checkpoint.DefaultRetention's age, so that a setting
+	// nobody made changes nothing.
+	defaultRetentionDays    = 30
 	defaultCompactAtPercent = 90
 	defaultMaxSkills        = 100
 	defaultMaxSkillBytes    = 8 << 10
@@ -60,6 +63,7 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeTreeMaxMinutes = Value[int]{defaultTreeMaxMinutes, builtinSource}
 	e.NativeTreeMaxTasks = Value[int]{defaultTreeMaxTasks, builtinSource}
 	e.NativeMaxSteps = Value[int]{defaultMaxSteps, builtinSource}
+	e.SessionsRetentionDays = Value[int]{defaultRetentionDays, builtinSource}
 	e.NativeCompactAtPercent = Value[int]{defaultCompactAtPercent, builtinSource}
 	e.NativeMaxSkills = Value[int]{defaultMaxSkills, builtinSource}
 	e.NativeMaxSkillBytes = Value[int]{defaultMaxSkillBytes, builtinSource}

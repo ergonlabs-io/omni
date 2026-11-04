@@ -47,6 +47,9 @@ type Native struct {
 	// says it started external runs that way only while it is, and otherwise gets
 	// omni's own sandbox, which is never less. Nil means off.
 	External func() bool
+	// Retention is sessions.retention_days, which bounds how old a checkpoint gets.
+	// Nil means the checkpoint store's default.
+	Retention func() time.Duration
 	// Settings says what config gives a session on a model. It is asked by every run,
 	// so a change applies from a session's next one. Nil means Limits and nothing else.
 	Settings func(model string) SessionSettings

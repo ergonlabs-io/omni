@@ -244,6 +244,18 @@ type Config struct {
 	Policy func(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error)
 	// Schedules keeps schedules. Without it there are none, and the methods say so.
 	Schedules *schedule.Store
+	// SessionFiles is the directory each session's files are under, the store's root.
+	// session.scrub looks there for bodies and output. Empty means it looks only at logs.
+	SessionFiles string
+	// Blobs is the store of content shared between sessions. Nil means sessions.gc and
+	// session.scrub leave blobs alone.
+	Blobs *sessionlog.Blobs
+	// Checkpoints removes native sessions' checkpoint stores for sessions.gc and
+	// session.scrub. Nil leaves them alone.
+	Checkpoints CheckpointStores
+	// Retention is sessions.retention_days, asked each time. Nil, or zero, means
+	// DefaultRetention.
+	Retention func() time.Duration
 	// Now replaces the clock. Nil means the real one.
 	Now func() time.Time
 }

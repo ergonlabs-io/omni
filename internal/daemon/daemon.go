@@ -69,6 +69,8 @@ const (
 	summaryFile = "summaries.json"
 	// oldRosterDir is where older daemons kept a fold of each session. It is removed.
 	oldRosterDir = "roster"
+	// blobsDir is the store of content shared between sessions, as 11 §5 lays out.
+	blobsDir = "blobs"
 	// scheduleFile keeps schedules, which nothing can rebuild, so it goes in the home
 	// with what a person has set up, and on the sandbox's floor with it.
 	scheduleFile = "schedules.json"
@@ -198,7 +200,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	go func() {
-		if err := sweepCheckpoints(root); err != nil {
+		if err := sweepCheckpoints(root, models.Retention()); err != nil {
 			logger.Printf("removing old checkpoints: %v", err)
 		}
 	}()
@@ -215,7 +217,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Root: root, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
-		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, MCPLimits: models.MCPLimits, Secrets: models.Known,
+		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.Retention, MCPLimits: models.MCPLimits, Secrets: models.Known,
 		MCPAuth: signIns, FirstParty: shipped,
 		Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 	}
@@ -240,6 +242,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Logger:      logger,
 		Policy:      rules.Of,
 		Schedules:   schedule.NewStore(filepath.Join(home, scheduleFile)),
+
+		SessionFiles: root,
+		Blobs:        sessionlog.NewBlobs(filepath.Join(home, blobsDir), root),
+		Checkpoints:  native,
+		Retention:    models.Retention,
 
 		ExternalSandbox: models.SandboxExternal,
 	})

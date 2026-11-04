@@ -2571,6 +2571,98 @@
       ],
       "type": "object"
     },
+    "GCParams": {
+      "properties": {
+        "dryRun": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "olderThanDays": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "GCResult": {
+      "properties": {
+        "blobBytes": {
+          "type": "integer"
+        },
+        "blobs": {
+          "type": "integer"
+        },
+        "checkpoints": {
+          "type": "integer"
+        },
+        "cutoffMs": {
+          "type": "integer"
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skipped": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/GCSkip"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cutoffMs",
+        "removed",
+        "skipped",
+        "checkpoints",
+        "blobs",
+        "blobBytes"
+      ],
+      "type": "object"
+    },
+    "GCSkip": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "reason"
+      ],
+      "type": "object"
+    },
     "GapParams": {
       "properties": {
         "lastSeq": {
@@ -3705,6 +3797,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "tombstone"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Tombstone"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "tool_call"
               }
             },
@@ -3774,6 +3881,7 @@
             "taint",
             "task",
             "todo",
+            "tombstone",
             "tool_call",
             "usage",
             "user_message"
@@ -6223,6 +6331,94 @@
       ],
       "type": "object"
     },
+    "ScrubParams": {
+      "properties": {
+        "secret": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "secret"
+      ],
+      "type": "object"
+    },
+    "ScrubResult": {
+      "properties": {
+        "blobs": {
+          "type": "integer"
+        },
+        "checkpointsRemoved": {
+          "type": "boolean"
+        },
+        "noRoom": {
+          "anyOf": [
+            {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stillHeld": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tombstoned": {
+          "anyOf": [
+            {
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tombstoned",
+        "noRoom",
+        "removed",
+        "stillHeld",
+        "blobs",
+        "checkpointsRemoved"
+      ],
+      "type": "object"
+    },
     "SeqRange": {
       "properties": {
         "from": {
@@ -7468,6 +7664,60 @@
       ],
       "type": "object"
     },
+    "Tombstone": {
+      "properties": {
+        "hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "of": {
+          "anyOf": [
+            {
+              "examples": [
+                "approval_decision",
+                "approval_request",
+                "assistant_message",
+                "child_session",
+                "compaction",
+                "context_prefix",
+                "diff",
+                "folder_grant",
+                "git_write_grant",
+                "mcp_server",
+                "mcp_sign_in",
+                "model_call",
+                "model_output",
+                "network_grant",
+                "notice",
+                "peer_message",
+                "reasoning",
+                "result",
+                "taint",
+                "task",
+                "todo",
+                "tombstone",
+                "tool_call",
+                "usage",
+                "user_message"
+              ],
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "ToolCall": {
       "properties": {
         "completedAtMs": {
@@ -8680,6 +8930,15 @@
       },
       "x-grant": "session.manage"
     },
+    "session.scrub": {
+      "params": {
+        "$ref": "#/$defs/ScrubParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScrubResult"
+      },
+      "x-grant": "session.manage"
+    },
     "session.submit": {
       "params": {
         "$ref": "#/$defs/SubmitParams"
@@ -8715,6 +8974,15 @@
         "$ref": "#/$defs/Empty"
       },
       "x-grant": "session.observe"
+    },
+    "sessions.gc": {
+      "params": {
+        "$ref": "#/$defs/GCParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GCResult"
+      },
+      "x-grant": "session.manage"
     },
     "task.cancel": {
       "params": {
