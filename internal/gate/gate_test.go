@@ -349,3 +349,49 @@ func TestClosingTheGateDeniesWhatsWaiting(t *testing.T) {
 		t.Fatal("the waiting call was left hanging")
 	}
 }
+
+// BR-21. A vendor's browser and computer-use tools are denied outright in a session
+// with the bridge on, clean or tainted, daemon up or down, and whatever a person
+// would say, for both agents. Their cousins that aren't screens are untouched.
+func TestVendorBrowserAndComputerToolsAreOff(t *testing.T) {
+	claude := []string{
+		"mcp__claude-in-chrome__navigate", "mcp__claude-in-chrome__computer", "mcp__claude-in-chrome__read_page",
+		"mcp__computer-use__screenshot", "mcp__computer-use__left_click", "mcp__Claude_Browser__navigate",
+		"mcp__claude_in_chrome__tabs_context_mcp", "mcp__omni-browser__open", "mcp__playwright__browser_click",
+		"mcp__chrome-devtools__take_snapshot",
+	}
+	codex := []string{
+		"mcp__computer_use__screenshot", "mcp__browser_use__navigate", "computer_use", "browser", "browser_use",
+		"mcp__codex_chrome__open",
+	}
+	for agent, names := range map[string][]string{Claude: claude, Codex: codex} {
+		for _, name := range names {
+			for _, tainted := range []bool{false, true} {
+				for _, up := range []bool{false, true} {
+					s := &fakeSession{tainted: tainted, answer: event.AllowOnce}
+					a := gateFor(agent, s, up).Decide(context.Background(), call(name, ""))
+					if a.Allow || len(s.asked) != 0 || len(s.marks) != 0 || !strings.HasPrefix(a.Reason, "omni: browser and computer-use tools are off") {
+						t.Errorf("%s %s tainted=%v up=%v: %+v asked=%d marks=%v", agent, name, tainted, up, a, len(s.asked), s.marks)
+					}
+				}
+			}
+		}
+	}
+	// What isn't a screen goes through the table as it did, and the bridge's own server
+	// is its own.
+	for _, c := range []struct {
+		agent, name string
+		allow       bool
+	}{
+		{Claude, "mcp__docs__find", true},
+		{Claude, "Bash", true},
+		{Claude, "mcp__omni-bridge1__send_message", true},
+		{Codex, "mcp__demo__echo", true},
+		{Codex, "update_plan", true},
+	} {
+		s := &fakeSession{}
+		if a := gateFor(c.agent, s, true).Decide(context.Background(), call(c.name, "")); a.Allow != c.allow {
+			t.Errorf("%s %s: %+v", c.agent, c.name, a)
+		}
+	}
+}

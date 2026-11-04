@@ -100,6 +100,9 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 			return deny("this session has taken in untrusted content, and " + why)
 		}
 	}
+	if t.kind == off {
+		return deny("browser and computer-use tools are off while the bridge is on")
+	}
 	switch {
 	case t.kind != gated && !tainted:
 		return Answer{Allow: true}

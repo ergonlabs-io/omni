@@ -25,6 +25,9 @@ const (
 	// child's calls come back through this gate with the parent's session, and the
 	// spawn itself needs nothing more, apart from the inputs claudeSpawnRefused names.
 	spawn
+	// off is a vendor browser or computer-use tool. It is never allowed while the
+	// bridge is on, tainted or not, and whatever a person would say (BR-21).
+	off
 )
 
 // tool is the table's answer for one name.
@@ -137,7 +140,13 @@ func classify(agent, name, own string) tool {
 		if own != "" && server == own {
 			return tool{kind: gated}
 		}
+		if drivesScreen(name) {
+			return tool{kind: off, taints: true, source: "browser:" + server}
+		}
 		return tool{kind: gated, taints: true, source: "mcp:" + server}
+	}
+	if drivesScreen(name) {
+		return tool{kind: off, taints: true, source: "browser"}
 	}
 	var table map[string]tool
 	switch agent {
@@ -192,4 +201,30 @@ func claudeSpawnRefused(input json.RawMessage) string {
 		return "a teammate runs outside omni's gate"
 	}
 	return ""
+}
+
+// screenWords are what a vendor's browser and computer-use tools are called by, once
+// case and separators are dropped: Claude in Chrome (mcp__claude-in-chrome__*) and
+// computer use (mcp__computer-use__*) arrive as MCP servers, and Codex's browser and
+// computer-use plugins by names of the same kind. They are network tools that read
+// pages and screens, which are untrusted content, and that act in the person's own
+// signed-in apps, so they are off in a session with the bridge on (BR-21, D53). A name
+// that only looks like one is off too: that is the stricter side of a guess.
+var screenWords = []string{"browser", "chrome", "computeruse", "computer", "playwright", "puppeteer"}
+
+// drivesScreen says a tool's name is a browser or computer-use tool's.
+func drivesScreen(name string) bool {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r != '-' && r != '_' && r != '.' && r != ' ' {
+			b.WriteRune(r)
+		}
+	}
+	n := b.String()
+	for _, w := range screenWords {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	return false
 }

@@ -60,6 +60,15 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 	if got := hook("Bash"); got != "" {
 		t.Fatalf("an allow prints nothing: %q", got)
 	}
+	// BR-21: a vendor's browser and computer use are off, in a clean session too.
+	for _, tool := range []string{"mcp__computer_use__screenshot", "mcp__browser_use__navigate"} {
+		if got := hook(tool); !denied(got) || !strings.Contains(got, "browser and computer-use tools are off") {
+			t.Fatalf("%s: %q", tool, got)
+		}
+	}
+	if onlySession(t, home).Tainted {
+		t.Fatal("a refused call tainted the session")
+	}
 	if got := hook("mcp__demo__echo"); got != "" {
 		t.Fatalf("%q", got)
 	}
