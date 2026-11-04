@@ -902,6 +902,10 @@ process?: (ProcessRef | null)
 server: string
 state: string
 }
+export interface ProcessRef {
+pgid: number
+start: string
+}
 export interface MCPServerRef {
 url: string
 }
@@ -1023,10 +1027,6 @@ schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)
 type: string
 urgent?: (boolean | null)
-}
-export interface ProcessRef {
-pgid: number
-start: string
 }
 export interface ProjectRef {
 projectId: string
