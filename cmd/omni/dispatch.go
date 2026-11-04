@@ -134,7 +134,7 @@ func runAgent(inv *Invocation) int {
 	if inv.Has("--dry-run") {
 		return dryRun(inv, p, eff, binPath, routing)
 	}
-	return launch(inv, p, eff, binPath, routing)
+	return launch(inv, p, eff, binPath, routing, nil)
 }
 
 // applySettings applies -c, the highest layer. A bad value is an error here, as the

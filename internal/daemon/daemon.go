@@ -233,6 +233,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		APIStyle:    models.APIStyle,
 		Status:      readiness.Status,
 		Settings:    settings,
+		Wrapped:     &Headless{Settings: settings, Logf: logger.Printf},
 		Writers:     p.Writers,
 		Version:     Version,
 		Names:       names,

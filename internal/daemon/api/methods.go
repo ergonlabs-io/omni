@@ -571,6 +571,10 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 			return SessionResult{}, err
 		}
 	}
+	if p.Agent != "" && p.Agent != string(nativeKind) {
+		return c.createWrapped(key, p)
+	}
+	p.Agent = "" // so "native" and nothing are the same request
 
 	id := sessionIDFor(key)
 	l, err := c.startOrFind(id, p)
@@ -593,6 +597,74 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 	}
 	s, err := c.sessionByID(id)
 	return SessionResult{s}, err
+}
+
+// createWrapped starts Claude Code or Codex for a client, with no terminal (D67). Its
+// launch process is the session's writer (D30), and this waits until it can be
+// reached, and then gives it the input as session.submit would. The key makes the
+// ID, as for a native session, and a retry finds the session the first attempt
+// started rather than start another.
+func (c *call) createWrapped(key string, p CreateSessionParams) (SessionResult, error) {
+	if c.s.cfg.Wrapped == nil {
+		return SessionResult{}, fail(rpcServerError, CodeNotNative, "this daemon can't start %s", p.Agent)
+	}
+	if p.Model != "" {
+		return SessionResult{}, invalidParams("%s picks its own model, so session.create can't name one with it", p.Agent)
+	}
+	if p.ProjectID != "" && p.Path != "" {
+		return SessionResult{}, invalidParams("a session with an agent takes one of projectId and path")
+	}
+	id := sessionIDFor(key)
+	q := p
+	q.ClientMsgID = ""
+	request, err := fingerprint(q)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	l, err := c.startWrapped(id, request, p)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	defer c.s.hub.done(l)
+	if p.Input != nil {
+		in, err := c.attach(l, id, key, *p.Input, guardNone)
+		if err != nil {
+			return SessionResult{}, err
+		}
+		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), in), guardNone); err != nil {
+			return SessionResult{}, err
+		}
+	}
+	s, err := c.sessionByID(id)
+	return SessionResult{s}, err
+}
+
+// startWrapped finds the session a key started, or starts it. Starts are one at a
+// time, as they take an agent's start-up, which is too long to keep native sessions
+// waiting under createMu.
+func (c *call) startWrapped(id event.SessionID, request string, p CreateSessionParams) (*live, error) {
+	c.s.wrappedMu.Lock()
+	defer c.s.wrappedMu.Unlock()
+	if l, err := c.find(id, request); l != nil || err != nil {
+		return l, err
+	}
+	if err := c.s.checkName(id, p.Name); err != nil {
+		return nil, err
+	}
+	start := WrappedStart{Session: id, Request: request, Agent: p.Agent, ProjectID: p.ProjectID, Path: p.Path}
+	if err := c.s.cfg.Wrapped.Start(c.ctx, start); err != nil {
+		return nil, err
+	}
+	l, err := c.s.hub.use(c.ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.s.cfg.Names != nil && p.Name != "" {
+		if err := c.s.cfg.Names.Name(id, p.Name); err != nil {
+			c.s.logf("api: name %s: %v", id, err)
+		}
+	}
+	return l, nil
 }
 
 func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, error) {
@@ -931,7 +1003,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	if why := inputRefused(meta.Kind, c.s.alive(meta, nil)); why != "" {
+	if why := inputRefused(meta, c.s.alive(meta, nil)); why != "" {
 		return SubmitResult{}, fail(rpcServerError, CodeNotNative, "%s", why)
 	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
@@ -972,8 +1044,8 @@ func (c *call) sessionInterrupt(p InterruptParams) (Empty, error) {
 	if err != nil {
 		return Empty{}, err
 	}
-	if meta.Kind != nativeKind {
-		return Empty{}, fail(rpcServerError, CodeNotNative, "%s", stopRefused(c.s.alive(meta, nil)))
+	if why := stopRefused(meta, c.s.alive(meta, nil)); meta.Kind != nativeKind && why != "" {
+		return Empty{}, fail(rpcServerError, CodeNotNative, "%s", why)
 	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
 	if err != nil {
@@ -1119,8 +1191,8 @@ func (c *call) sessionCancel(p CancelParams) (CancelResult, error) {
 	if err != nil {
 		return CancelResult{}, err
 	}
-	if meta.Kind != nativeKind && c.s.alive(meta, nil) {
-		return CancelResult{}, fail(rpcServerError, CodeNotNative, "%s", stopRefused(true))
+	if meta.Kind != nativeKind && !meta.Headless && c.s.alive(meta, nil) {
+		return CancelResult{}, fail(rpcServerError, CodeNotNative, "%s", stopRefused(meta, true))
 	}
 	cancelled, err := c.s.cancelTree(c.ctx, p.SessionID, key)
 	if err != nil {

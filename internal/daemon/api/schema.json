@@ -1914,6 +1914,16 @@
     },
     "CreateSessionParams": {
       "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "clientMsgId": {
           "type": "string"
         },

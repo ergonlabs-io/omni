@@ -132,6 +132,12 @@ func (h *Host) Session() event.SessionID { return h.id }
 // that hashes to key. Call it before Serve.
 func (h *Host) OfferBridge(key string) { h.bridgeKey = key }
 
+// Drive says this process runs the session's turns, as a headless launch does, so a
+// turn open on the log is going on and what it asks can be answered. A terminal
+// launch doesn't say so: its agent writes no turns, and a turn a native run left
+// open stays abandoned.
+func (h *Host) Drive() { h.w.takeOver() }
+
 // Tainted says the session has taken in untrusted content, as of now.
 func (h *Host) Tainted() bool { return h.w.view().tainted }
 

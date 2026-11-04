@@ -232,11 +232,11 @@ func TestAWrappedSessionRefusesAMessageItCouldNeverRead(t *testing.T) {
 		default:
 		}
 	}
-	check(inputRefused("wrapped:claude", true))
+	check(inputRefused(event.SessionMeta{Kind: "wrapped:claude"}, true))
 
 	w.exit()
 	waitUntil(t, "writer dropped", func() bool { return h.srv.Live(w.id) == nil })
-	check(inputRefused("wrapped:claude", false))
+	check(inputRefused(event.SessionMeta{Kind: "wrapped:claude"}, false))
 	lease, err := h.store.Acquire(context.Background(), w.id)
 	if err != nil {
 		t.Fatalf("the refusal took the lease: %v", err)
@@ -267,7 +267,7 @@ func TestAWrappedSessionRefusesAStopThatCouldNeverReachIt(t *testing.T) {
 		"interrupt": refused(t, c, "session.interrupt", interrupt, CodeNotNative),
 		"cancel":    refused(t, c, "session.cancel", cancel, CodeNotNative),
 	} {
-		if e.Message != stopRefused(true) {
+		if e.Message != stopRefused(event.SessionMeta{Kind: "wrapped:claude"}, true) {
 			t.Fatalf("%s refused with %q", name, e.Message)
 		}
 	}
@@ -280,7 +280,7 @@ func TestAWrappedSessionRefusesAStopThatCouldNeverReachIt(t *testing.T) {
 
 	w.exit()
 	waitUntil(t, "writer dropped", func() bool { return h.srv.Live(w.id) == nil })
-	if e := refused(t, c, "session.interrupt", interrupt, CodeNotNative); e.Message != stopRefused(false) {
+	if e := refused(t, c, "session.interrupt", interrupt, CodeNotNative); e.Message != stopRefused(event.SessionMeta{Kind: "wrapped:claude"}, false) {
 		t.Fatalf("refused with %q", e.Message)
 	}
 	if seq := lastSeq(); seq != 1 {

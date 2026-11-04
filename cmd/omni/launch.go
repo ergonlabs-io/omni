@@ -32,7 +32,10 @@ import (
 // redirected through it. Everything that can fail is validated by the caller
 // before we get here — failing after the child has started is much worse than
 // failing in 5ms (internal-docs/09-cli-design.md §9).
-func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string, routing codexRouting) int {
+//
+// h is nil for a terminal. A session a client started has one, and runs the agent in
+// its headless mode instead of a PTY, on the same proxy and log.
+func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string, routing codexRouting, h *headlessRun) int {
 	verbose := inv.Has("--verbose") || inv.Has("-v")
 
 	upstream := p.Upstream
@@ -98,13 +101,17 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	var limits []string
 	home, err := config.Home()
 	if err != nil {
+		if h != nil {
+			errorf("cannot resolve omni home: %v", err)
+			return exitConfig
+		}
 		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
 	} else {
 		plan := planSession(home)
 		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)
 		reach = planBridge(home, p, plan)
 		sessions := filepath.Join(home, "sessions")
-		opts := []record.Option{record.WithSessionMeta(plan.Fill), record.WithLogHost(hostWriter(home, plan.Notices, reach, &taint))}
+		opts := []record.Option{record.WithSessionMeta(h.fill(plan.Fill)), record.WithLogHost(hostWriter(home, plan.Notices, reach, &taint))}
 		if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
 			rec, err = record.New(sessions, p.Name, version, append(opts, record.WithRedaction(eff.Redact.V))...)
 			if err != nil {
@@ -124,8 +131,15 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 				}()
 			}
 		}
-		// After the session, which is what makes the home exist on a first run.
-		defer startDaemonFor(home)()
+		// After the session, which is what makes the home exist on a first run. A
+		// headless session was started by the daemon, which is there.
+		if h == nil {
+			defer startDaemonFor(home)()
+		}
+	}
+	if h != nil && !taint.served.Load() {
+		errorf("this session can't be reached: see the warnings above")
+		return exitUnavailable
 	}
 	if rec != nil {
 		defer func() {
@@ -208,9 +222,13 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		diag = os.Stderr
 	}
 
+	args := append(limits, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))...) // user's args stay verbatim
+	if h != nil {
+		return h.run(ctx, p, binPath, args, env, taint.host.Load())
+	}
 	res, err := launcher.Run(ctx, launcher.Spec{
 		Path:        binPath,
-		Args:        append(limits, reach.args(routing.agentArgs(srv.URL(), inv.AgentArgs))...), // user's args stay verbatim
+		Args:        args,
 		Env:         env,
 		Diagnostics: diag,
 	})
@@ -322,6 +340,7 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *t
 		}
 		reach.offer(host)
 		host.Serve(ln)
+		taint.served.Store(true)
 		return host
 	}
 }
@@ -331,6 +350,9 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *t
 type taintWatch struct {
 	host atomic.Pointer[api.Host]
 	said sync.Once
+	// served says the daemon can reach the session, which a headless one is nothing
+	// without.
+	served atomic.Bool
 }
 
 func (t *taintWatch) tainted() bool {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
+	"github.com/ergonlabs-io/omni/internal/headless/fakeagent"
 )
 
 // beOmniEnv makes this test binary behave as omni, and holds the path of the leash
@@ -29,6 +30,11 @@ import (
 const beOmniEnv = "OMNI_TEST_BE_OMNI"
 
 func TestMain(m *testing.M) {
+	// A fake claude or codex, which a test's script runs. It's checked first because
+	// it runs under an omni that has beOmniEnv set too.
+	if os.Getenv(fakeagent.Env) != "" {
+		os.Exit(fakeagent.Main())
+	}
 	if path := os.Getenv(beOmniEnv); path != "" {
 		followLeash(path)
 		openGateIfAsked()

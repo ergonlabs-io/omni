@@ -554,6 +554,11 @@ type (
 		Model       string          `json:"model,omitempty"`
 		Name        string          `json:"name,omitempty"`
 		Input       *Input          `json:"input,omitempty"`
+		// Agent is who runs the session: empty or "native" for omni's own loop, or
+		// "claude" or "codex" for that agent, on the person's own login, with no
+		// terminal. Such an agent has to be linked and signed in (agent.status), and
+		// picks its own model, so Model is refused with it.
+		Agent string `json:"agent,omitempty"`
 	}
 	// ResumeParams reopens an ended session, and carries on a turn that stopped.
 	ResumeParams struct {

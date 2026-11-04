@@ -422,7 +422,7 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		Title:            f.title(meta),
 		LastActivityAtMs: max(meta.CreatedAtMs, f.activityMs),
 		LastTurn:         f.finishedTurn(meta, live),
-		InputRefused:     inputRefused(meta.Kind, live),
+		InputRefused:     inputRefused(meta, live),
 		ApprovalRefused:  f.approvalRefused(meta),
 		Network:          f.network,
 		GitWrite:         f.gitWrite,
@@ -454,12 +454,15 @@ func (f *fold) approvalRefused(meta event.SessionMeta) *ApprovalRefusal {
 	}
 }
 
-// inputRefused is why a session can't take a message. Only a wrapped one can't: its
-// agent reads the terminal it runs in, and what's on the log never reaches that, so
-// taking the message would look like sending it. live is as for session.
-func inputRefused(kind event.SessionKind, live bool) string {
+// inputRefused is why a session can't take a message. Only a wrapped one can't, and
+// only one a person started in a terminal: its agent reads that terminal, and what's
+// on the log never reaches it, so taking the message would look like sending it. A
+// headless one reads the log. live is as for session.
+func inputRefused(meta event.SessionMeta, live bool) string {
 	switch {
-	case kind == nativeKind:
+	case meta.Kind == nativeKind:
+		return ""
+	case live && meta.Headless:
 		return ""
 	case live:
 		return "This session runs in a terminal, and omni can't pass it a message. Type it there instead."
@@ -468,10 +471,14 @@ func inputRefused(kind event.SessionKind, live bool) string {
 }
 
 // stopRefused is why a wrapped session can't be interrupted, or cancelled while its
-// agent runs: nothing on the log reaches the agent, so saying so would look like
-// stopping it. live is as for session.
-func stopRefused(live bool) string {
-	if live {
+// agent runs: nothing on the log reaches an agent in a terminal, so saying so would
+// look like stopping it. A headless one reads the log, and can be. live is as for
+// session.
+func stopRefused(meta event.SessionMeta, live bool) string {
+	switch {
+	case live && meta.Headless:
+		return ""
+	case live:
 		return "This session runs in a terminal, and omni can't stop it. Stop it there instead."
 	}
 	return "No process is answering for this session, so there's nothing to interrupt."

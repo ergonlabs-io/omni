@@ -171,6 +171,24 @@ type Settings interface {
 	AgentCommand(AgentCommandParams) (AgentCommandResult, error)
 }
 
+// Wrapped starts Claude Code and Codex sessions for clients. It is an interface
+// because the daemon runs the agents' binaries, and imports this package.
+type Wrapped interface {
+	// Start starts a session's launch process, which is its single writer, and
+	// returns once the session can be reached. Nothing is sent to the agent.
+	Start(ctx context.Context, s WrappedStart) error
+}
+
+// WrappedStart is one session to start: its ID, the fingerprint of what a client
+// asked for, so a retry finds it, the agent, and where, as one of a project or a path.
+type WrappedStart struct {
+	Session   event.SessionID
+	Request   string
+	Agent     string
+	ProjectID event.ProjectID
+	Path      string
+}
+
 // Config is what a Server is built from.
 type Config struct {
 	Sessions sessionlog.Store
@@ -203,6 +221,9 @@ type Config struct {
 	Status func() StatusResult
 	// Settings answers for this machine's setup. Without it those methods fail.
 	Settings Settings
+	// Wrapped starts Claude Code and Codex for session.create. Without it a session
+	// that names an agent is refused.
+	Wrapped Wrapped
 	// Artifacts keeps attached files. Without it a file is refused.
 	Artifacts *artifacts.Store
 	Writers   string // where launch processes put their sockets; empty for none
@@ -256,6 +277,8 @@ type Server struct {
 	// session.fork on the daemon waits for it, so nothing that reads a repo runs
 	// under it.
 	createMu sync.Mutex
+	// wrappedMu is createMu for sessions with an agent, whose start takes longer.
+	wrappedMu sync.Mutex
 
 	sweepEvery time.Duration
 	killGrace  time.Duration

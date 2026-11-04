@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
 
@@ -28,6 +29,10 @@ func main() {
 }
 
 func run(argv []string) int {
+	// A client's session, which the daemon starts. It isn't a command a person runs.
+	if len(argv) > 0 && argv[0] == daemon.HeadlessArg {
+		return runHeadless(argv[1:])
+	}
 	inv, err := ParseArgs(argv)
 	if err != nil {
 		errorf("%v", err)

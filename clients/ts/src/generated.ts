@@ -608,6 +608,7 @@ timeZone?: (string | null)
 wake?: (string | null)
 }
 export interface CreateSessionParams {
+agent?: (string | null)
 clientMsgId: string
 input?: (Input | null)
 model?: (string | null)
