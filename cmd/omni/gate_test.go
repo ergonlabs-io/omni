@@ -101,10 +101,9 @@ func TestClaudeWithTheBridgeIsGated(t *testing.T) {
 	if got := hookCall(t, url, "WebFetch", `{"url":"https://example.com"}`); got != "{}" {
 		t.Fatalf("a clean session's fetch: %s", got)
 	}
+	// The daemon reads a wrapped log through the launch process, a moment behind it.
+	waitUntil(t, "what a fetch brings in to taint the session", func() bool { return onlySession(t, home).Tainted })
 	s := onlySession(t, home)
-	if !s.Tainted {
-		t.Fatal("what a fetch brings in taints the session")
-	}
 	if got := hookCall(t, url, "Read", `{"file_path":"/etc/hosts"}`); got != "{}" {
 		t.Fatalf("reading goes on: %s", got)
 	}

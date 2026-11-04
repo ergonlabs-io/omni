@@ -58,9 +58,7 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 	if got := hook("mcp__demo__echo"); got != "" {
 		t.Fatalf("%q", got)
 	}
-	if !onlySession(t, home).Tainted {
-		t.Fatal("an MCP answer taints")
-	}
+	waitUntil(t, "an MCP answer to taint the session", func() bool { return onlySession(t, home).Tainted })
 	if got := hook("update_plan"); got != "" {
 		t.Fatalf("%q", got)
 	}
