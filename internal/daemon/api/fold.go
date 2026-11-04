@@ -68,7 +68,7 @@ func childLive(state string) bool {
 // without reading the log itself. It is a pure function of the entries, so a
 // writer keeps one up to date and anyone else can build one from the files.
 //
-// The roster and the summaries keep these on disk. A new field goes in foldFile too, and any change
+// The summaries keep these on disk. A new field goes in foldFile too, and any change
 // to what a log adds up to changes checkpointVersion.
 type fold struct {
 	lastSeq  uint64
@@ -101,6 +101,10 @@ type fold struct {
 	recovery loop.Recovery // whether a daemon starting must clear the session up
 	mail     inbox.Tally   // the messages waiting for the session to read them
 }
+
+// checkpointVersion marks what a saved fold means. Change it whenever fold.apply
+// starts reading a log differently, because a saved fold holds the old reading.
+const checkpointVersion = 8
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80

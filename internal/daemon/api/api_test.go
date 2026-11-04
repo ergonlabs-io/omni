@@ -182,7 +182,7 @@ func (h *harness) start() {
 		h.t.Fatal(err)
 	}
 	h.artifacts = store
-	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Artifacts: store, Writers: filepath.Join(h.home, "w"), Roster: filepath.Join(h.home, "roster"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0), SummaryFile: h.summaryFile, Status: h.status})
+	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Artifacts: store, Writers: filepath.Join(h.home, "w"), Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0), SummaryFile: h.summaryFile, Status: h.status})
 	if h.tune != nil {
 		h.tune(srv)
 	}

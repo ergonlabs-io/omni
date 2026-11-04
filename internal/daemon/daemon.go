@@ -67,6 +67,8 @@ const (
 	// summaryFile is what the daemon knows about sessions between runs. It can
 	// always be rebuilt from the logs, so it sits with the other run state.
 	summaryFile = "summaries.json"
+	// oldRosterDir is where older daemons kept a fold of each session. It is removed.
+	oldRosterDir = "roster"
 	// scheduleFile keeps schedules, which nothing can rebuild, so it goes in the home
 	// with what a person has set up, and on the sandbox's floor with it.
 	scheduleFile = "schedules.json"
@@ -200,6 +202,13 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			logger.Printf("removing old checkpoints: %v", err)
 		}
 	}()
+	// An older daemon kept a second fold of every session in roster/. The
+	// summaries hold the same and cover every session, so it is never read.
+	go func() {
+		if err := os.RemoveAll(filepath.Join(home, oldRosterDir)); err != nil {
+			logger.Printf("removing the old roster: %v", err)
+		}
+	}()
 	settings := NewSettings(home, readiness)
 	settings.Logf = logger.Printf
 	native := &Native{
@@ -224,7 +233,6 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Status:      readiness.Status,
 		Settings:    settings,
 		Writers:     p.Writers,
-		Roster:      filepath.Join(home, "roster"),
 		Version:     Version,
 		Names:       names,
 		Logger:      logger,

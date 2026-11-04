@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -427,6 +426,13 @@ func (c *counting) Peek(ctx context.Context, id event.SessionID, from uint64) ([
 	return entries, err
 }
 
+func (c *counting) Scan(ctx context.Context, id event.SessionID, at sessionlog.Cursor, fn func(sessionlog.Line) error) (sessionlog.Cursor, bool, error) {
+	return c.Store.Scan(ctx, id, at, func(l sessionlog.Line) error {
+		c.entries.Add(1)
+		return fn(l)
+	})
+}
+
 func (c *counting) Tail(ctx context.Context, id event.SessionID, at sessionlog.Cursor, fn func(event.Entry)) (sessionlog.Cursor, bool, error) {
 	return c.Store.Tail(ctx, id, at, func(e event.Entry) {
 		c.entries.Add(1)
@@ -469,6 +475,7 @@ func TestCostDoesNotGrowWithLogSize(t *testing.T) {
 	h := newHarness(t)
 	store := &counting{Store: h.store}
 	h.store = store
+	h.summaryFile = filepath.Join(h.home, "summaries.json")
 	h.tune = tuneRoster
 	h.restart()
 	for i := range sessions {
@@ -518,96 +525,16 @@ func TestCostDoesNotGrowWithLogSize(t *testing.T) {
 	}
 }
 
-func TestACheckpointIsOnlyEverACheaperRead(t *testing.T) {
-	setup := func(t *testing.T) (*harness, string, Session) {
-		h := newHarness(t)
-		longSession(t, h.store, "ses_long", 20)
-		c := h.client("c")
-		want := watch(t, c).Sessions[0]
-		c.Close()
-		h.restart()
-		path := filepath.Join(h.home, "roster", "ses_long.json")
-		if _, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		}
-		return h, path, want
-	}
-	load := func(t *testing.T, path string) map[string]any {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var c map[string]any
-		if err := json.Unmarshal(data, &c); err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	store := func(t *testing.T, path string, c map[string]any) {
-		data, err := json.Marshal(c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, spoil := range map[string]func(t *testing.T, path string){
-		"gone":     func(t *testing.T, path string) { os.Remove(path) },
-		"not json": func(t *testing.T, path string) { os.WriteFile(path, []byte("{"), 0o600) },
-		"another version": func(t *testing.T, path string) {
-			c := load(t, path)
-			c["version"] = checkpointVersion + 1
-			c["fold"].(map[string]any)["prompt"] = "stale"
-			store(t, path, c)
-		},
-		"another session of that name": func(t *testing.T, path string) {
-			c := load(t, path)
-			c["createdAtMs"] = 1
-			c["fold"].(map[string]any)["prompt"] = "stale"
-			store(t, path, c)
-		},
-		"a place past what the log has": func(t *testing.T, path string) {
-			c := load(t, path)
-			c["at"].(map[string]any)["offset"] = 1 << 30
-			c["fold"].(map[string]any)["prompt"] = "stale"
-			store(t, path, c)
-		},
-		"a place in another segment": func(t *testing.T, path string) {
-			c := load(t, path)
-			c["at"].(map[string]any)["segment"] = 9
-			c["fold"].(map[string]any)["prompt"] = "stale"
-			store(t, path, c)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, path, want := setup(t)
-			spoil(t, path)
-			if got := watch(t, h.client("c")).Sessions[0]; !reflect.DeepEqual(got, want) {
-				t.Errorf("session = %+v, want %+v", got, want)
-			}
-		})
-	}
-}
-
-func TestOnlyAFsyncedPlaceIsSaved(t *testing.T) {
-	h := newHarness(t)
-	r := h.srv.roster
-	e := &rosterEntry{meta: event.SessionMeta{ID: "s"}, fold: foldOf(nil), at: sessionlog.Cursor{Segment: 1, Offset: 10, Seq: 1}}
-	r.save(e)
-	if _, err := os.Stat(r.checkpointPath("s")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a place a crash could cut was saved: %v", err)
-	}
-	e.durable = true
-	r.save(e)
-	if _, err := os.Stat(r.checkpointPath("s")); err != nil {
-		t.Error(err)
-	}
-}
-
+// A bad log is what the queries say it is, since the roster is their summaries: one
+// that was read before stays as last known, and one never read isn't there.
 func TestABadLogLeavesTheRestOfTheRoster(t *testing.T) {
 	h := newHarness(t)
 	longSession(t, h.store, "ses_good", 5)
+	longSession(t, h.store, "ses_known", 5)
+	c := h.client("c")
+	if got := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}); len(got.Sessions) != 2 {
+		t.Fatalf("list = %+v", got)
+	}
 	longSession(t, h.store, "ses_bad", 5)
 	path := filepath.Join(h.home, "sessions", "ses_bad", "log", "000001.seg")
 	data, err := os.ReadFile(path)
@@ -618,23 +545,26 @@ func TestABadLogLeavesTheRestOfTheRoster(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := watch(t, h.client("c"))
+	damage(t, h, "ses_known")
+
+	r := watch(t, c)
 	if len(r.Sessions) != 2 {
 		t.Fatalf("sessions = %+v", r.Sessions)
 	}
 	for _, s := range r.Sessions {
-		if s.ID == "ses_good" && s.LastSeq != 5 {
+		if s.LastSeq != 5 || s.ID == "ses_bad" {
 			t.Errorf("session = %+v", s)
 		}
-		if s.ID == "ses_bad" && s.LastSeq >= 5 {
-			t.Errorf("session = %+v", s)
-		}
+	}
+	list := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{})
+	if !reflect.DeepEqual(list.Sessions, r.Sessions) {
+		t.Errorf("list = %+v\nroster = %+v", list.Sessions, r.Sessions)
 	}
 }
 
 // A fold has to survive the disk whole. A field added to one and not the other is
 // what this is for: it would quietly reset on every restart.
-func TestAFoldSurvivesACheckpoint(t *testing.T) {
+func TestAFoldSurvivesTheDisk(t *testing.T) {
 	if got, want := reflect.TypeFor[foldFile]().NumField(), reflect.TypeFor[fold]().NumField(); got != want {
 		t.Fatalf("foldFile has %d fields and fold has %d: add the new one to both, and change checkpointVersion", got, want)
 	}

@@ -292,6 +292,27 @@ func TestRunClearsWhatADeadDaemonLaunched(t *testing.T) {
 	}
 }
 
+// An older daemon kept a fold of every session under roster/. The summaries cover the
+// same, so nothing reads it, and a start removes it.
+func TestAnOldRosterIsRemoved(t *testing.T) {
+	home := testHome(t)
+	old := filepath.Join(home, oldRosterDir)
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "ses_a.json"), []byte(`{"version":8}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stop := start(t, home)
+	waitFor(t, func() bool {
+		_, err := os.Lstat(old)
+		return os.IsNotExist(err)
+	})
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestServersDirSymlinkIsRefused(t *testing.T) {
 	home, elsewhere := testHome(t), testHome(t)
 	p := PathsFor(home)

@@ -112,7 +112,6 @@ func newSignInDaemon(t *testing.T, script ...replaybackend.Exchange) *signInDaem
 		Version:     "test",
 		Logger:      logger,
 		SummaryFile: filepath.Join(home, "summaries"),
-		Roster:      filepath.Join(home, "roster"),
 	})
 	socket := filepath.Join(home, "s.sock")
 	ln, err := net.Listen("unix", socket)

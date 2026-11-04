@@ -206,13 +206,9 @@ type Config struct {
 	// Artifacts keeps attached files. Without it a file is refused.
 	Artifacts *artifacts.Store
 	Writers   string // where launch processes put their sockets; empty for none
-	// Roster is where the daemon keeps its place in each session's log, so that a
-	// restart doesn't read them all again. It is a cache, and anything in it can be
-	// deleted. Empty keeps none.
-	Roster  string
-	Version string // the daemon's build
-	Device  string // this machine's name, where there's no Names to say
-	Logger  *log.Logger
+	Version   string // the daemon's build
+	Device    string // this machine's name, where there's no Names to say
+	Logger    *log.Logger
 	// SummaryFile is where session summaries are kept between runs. They can
 	// always be rebuilt, so with none set they just start empty.
 	SummaryFile string

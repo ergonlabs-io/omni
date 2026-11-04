@@ -60,7 +60,8 @@ func (s *summary) clone() *summary {
 // question. A session's log is read only past the position its summary got to, and
 // only if a stat says there is something there. So a query costs a few stats per
 // session, whatever the logs' size, and sees a session another process is writing
-// as of the moment it runs.
+// as of the moment it runs. They are the daemon's only fold of a session it hasn't
+// open: queries answer from them, and the roster pushes them to watchers.
 type summaries struct {
 	store  sessionlog.Store
 	path   string
@@ -69,13 +70,15 @@ type summaries struct {
 	loaded  sync.Once
 	walking sync.Mutex // one walk at a time
 
-	mu      sync.Mutex
-	byID    map[event.SessionID]*summary
-	kept    map[event.SessionID]*summary // the latest of each a crash can't undo
-	foreign map[event.SessionID]bool     // directories that aren't sessions of this log
-	sorted  []*summary                   // oldest first, and never changed in place
-	stale   bool                         // sorted is out of date
-	dirty   bool                         // there is something to save
+	mu       sync.Mutex
+	byID     map[event.SessionID]*summary
+	kept     map[event.SessionID]*summary // the latest of each a crash can't undo
+	foreign  map[event.SessionID]bool     // directories that aren't sessions of this log
+	failed   map[event.SessionID]bool     // logs that couldn't be read, which has been said
+	failures atomic.Int64                 // len(failed), to be read without the lock
+	sorted   []*summary                   // oldest first, and never changed in place
+	stale    bool                         // sorted is out of date
+	dirty    bool                         // there is something to save
 
 	cancel  context.CancelFunc // set by start
 	done    chan struct{}
@@ -90,6 +93,7 @@ func newSummaries(store sessionlog.Store, path string, logger *log.Logger) *summ
 		byID:    map[event.SessionID]*summary{},
 		kept:    map[event.SessionID]*summary{},
 		foreign: map[event.SessionID]bool{},
+		failed:  map[event.SessionID]bool{},
 	}
 }
 
@@ -164,7 +168,9 @@ func (t *summaries) all(ctx context.Context) ([]*summary, error) {
 				if i >= len(ids) {
 					return
 				}
-				if _, err := t.latest(ctx, ids[i]); err != nil && !skippable(err) && ctx.Err() == nil {
+				_, err := t.latest(ctx, ids[i])
+				failed := err != nil && !skippable(err) && ctx.Err() == nil
+				if t.failing(ids[i], failed) {
 					t.logf("api: summary of %s: %v", ids[i], err)
 				}
 			}
@@ -180,17 +186,44 @@ func (t *summaries) all(ctx context.Context) ([]*summary, error) {
 
 func skippable(err error) bool { return errors.Is(err, sessionlog.ErrNotFound) }
 
+// failing notes whether a session's log could be read, and reports a failure that
+// is new. The roster walks every session every few seconds, and a damaged log
+// should say so once and not each time.
+func (t *summaries) failing(id event.SessionID, failed bool) bool {
+	if !failed && t.failures.Load() == 0 {
+		return false // the usual case, which a walk shouldn't queue on the lock for
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	defer func() { t.failures.Store(int64(len(t.failed))) }()
+	if !failed {
+		delete(t.failed, id)
+		return false
+	}
+	if t.failed[id] {
+		return false
+	}
+	t.failed[id] = true
+	return true
+}
+
 // forgetGone drops the summaries of sessions no longer on disk.
 func (t *summaries) forgetGone(ids []event.SessionID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.byID) == 0 {
+	if len(t.byID) == 0 && len(t.failed) == 0 {
 		return
 	}
 	present := make(map[event.SessionID]bool, len(ids))
 	for _, id := range ids {
 		present[id] = true
 	}
+	for id := range t.failed {
+		if !present[id] {
+			delete(t.failed, id)
+		}
+	}
+	t.failures.Store(int64(len(t.failed)))
 	for id := range t.byID {
 		if !present[id] {
 			delete(t.byID, id)
