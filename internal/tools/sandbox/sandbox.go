@@ -160,6 +160,9 @@ type Policy struct {
 	// programs from, but never write: a pinned engine the daemon staged and checked,
 	// for the document worker. A session's own policy never names any.
 	Programs []string
+	// Project is the folders the session started with, which is what a file has to be
+	// in to be the project's: a folder granted later is somewhere else. See Outside.
+	Project []event.Folder
 }
 
 // Options configure a Sandbox.
@@ -393,6 +396,8 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		ExtraFiles: files,
 		Cleanup:    p.cleanup,
 		Wrapped:    s.backend.wrapper(),
+		// With no sandbox of omni's, nothing here closes the network.
+		Network: p.network || s.External(),
 	}
 	if configs != nil {
 		var notes []string

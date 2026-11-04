@@ -11,6 +11,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
+	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
 
 func bashCall(id, command string) replaybackend.Exchange {
@@ -159,4 +161,74 @@ func TestATurnStartedByAnEventWaitsForAPerson(t *testing.T) {
 	tr.refusedYes(t, id, waiting[0].Request.ApprovalID)
 	tr.reject(t, id, waiting[0].Request.ApprovalID)
 	tr.waitFor(t, id, afterTurns(3))
+}
+
+// grantedNetwork is a session's commands with the network its log grants, as the
+// sandbox gives them, with nothing else confined.
+type grantedNetwork struct {
+	unconfined
+	policy func() (sandbox.Policy, error)
+}
+
+func (g grantedNetwork) Confine(c tools.Command) (tools.Command, error) {
+	p, err := g.policy()
+	if err != nil {
+		return tools.Command{}, err
+	}
+	c.Network = p.Network || c.Escalation != tools.EscalateNone
+	return c, nil
+}
+
+// A person gives a session the network, and its next command marks it: clients see
+// it, the log says how, and the command after that waits for a person.
+func TestANetworkGrantTaintsAtTheNextCommand(t *testing.T) {
+	confine := func(s api.NativeSession) (Confinement, error) {
+		return grantedNetwork{unconfined{t.TempDir()}, sandbox.FromLog(s.Log, s.Meta.Folders, false, nil)}, nil
+	}
+	tr := treeDaemon(t, api.DefaultTreeLimits(), confine, func(body string) replaybackend.Exchange {
+		switch {
+		case answeredCall(body, "gated"):
+			return text("that didn't happen")
+		case answeredCall(body, "net"):
+			if strings.Contains(body, "zz-second-zz") {
+				return bashCall("gated", "touch ran")
+			}
+			return text("fetched it")
+		case strings.Contains(body, "zz-first-zz"):
+			return bashCall("net", "echo fetched")
+		}
+		return text("hello")
+	})
+	workspace := folder(t)
+	id := tr.start(t, workspace, "hello")
+	tr.waitFor(t, id, afterTurns(1))
+	nativeCall[api.SeqResult](t, tr.c, "session.grantNetwork", api.GrantNetworkParams{SessionID: id, ClientMsgID: "net", Allow: true})
+	if nativeCall[api.SessionResult](t, tr.c, "session.get", api.SessionRef{SessionID: id}).Session.Tainted {
+		t.Fatal("a grant alone tainted it")
+	}
+	tr.say(t, id, "fetch", "zz-first-zz")
+	tr.waitFor(t, id, afterTurns(2))
+	if !nativeCall[api.SessionResult](t, tr.c, "session.get", api.SessionRef{SessionID: id}).Session.Tainted {
+		t.Fatal("clients aren't shown the taint")
+	}
+	var marks []event.Taint
+	for _, e := range tr.entries(t, id) {
+		if m, ok := e.Item.Body.(event.Taint); ok {
+			marks = append(marks, m)
+		}
+	}
+	if len(marks) != 1 || marks[0].Source != "bash:network" {
+		t.Fatalf("%+v", marks)
+	}
+	tr.say(t, id, "again", "zz-second-zz")
+	tr.waitFor(t, id, waitsForApproval)
+	waiting := tr.whatsWaiting(t, id)
+	if len(waiting) != 1 || !strings.Contains(waiting[0].Request.Title, "outside content") {
+		t.Fatalf("%+v", waiting)
+	}
+	tr.reject(t, id, waiting[0].Request.ApprovalID)
+	tr.waitFor(t, id, afterTurns(3))
+	if _, err := os.Stat(filepath.Join(workspace, "ran")); err == nil {
+		t.Fatal("it ran")
+	}
 }

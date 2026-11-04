@@ -124,6 +124,11 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if err := checkOpened(env.Sandbox, path, f); err != nil {
 		return failure("%v", err)
 	}
+	// A file from outside the project isn't the person's, so it taints, before any of
+	// it is read. Asked once the file is open, so it is about the file in hand.
+	if err := MarkOutside(env, "read", path); err != nil {
+		return TaintFailed(err)
+	}
 
 	var src io.Reader = f
 	var whole []byte

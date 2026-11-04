@@ -1409,3 +1409,45 @@ func TestEditRefusesGitConfigThatRunsPrograms(t *testing.T) {
 	b.file("notes/config", config)
 	wantApplied(t, b.replace("notes/config", config, config+"\tfsmonitor = ./watch.sh\n"))
 }
+
+// taintMarks lists the taint marks the tool left, by source.
+func (s *sink) taintMarks() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, it := range s.items {
+		if t, ok := it.Body.(event.Taint); ok {
+			out = append(out, t.Source)
+		}
+	}
+	return out
+}
+
+// A folder granted outside the project can be written, and an edit there shows what
+// is in it, even when it is refused, so it taints like a read there does.
+func TestAnEditOutsideTheProjectTaints(t *testing.T) {
+	b := newBench(t)
+	b.file("mine.txt", "mine\n")
+	o, _ := b.runIn(tools.Unconfined{}, map[string]string{"path": "mine.txt", "old_str": "mine", "new_str": "ours"})
+	wantApplied(t, o)
+	if got := b.sink.taintMarks(); len(got) != 0 {
+		t.Fatalf("an edit in the project tainted: %v", got)
+	}
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := filepath.Join(outside, "theirs.txt")
+	if err := os.WriteFile(theirs, []byte("outside words\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.ledger.Observe(theirs, []byte("outside words\n"))
+	// A refusal quotes the closest line.
+	o, _ = b.runIn(tools.Unconfined{}, map[string]string{"path": theirs, "old_str": "outside wordz", "new_str": "x"})
+	if o.Status != StatusRejected {
+		t.Fatalf("%+v", o)
+	}
+	if got := b.sink.taintMarks(); len(got) != 1 || got[0] != "file:edit" {
+		t.Fatalf("%v", got)
+	}
+}

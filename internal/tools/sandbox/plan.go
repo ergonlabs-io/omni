@@ -423,6 +423,45 @@ func (s *Sandbox) CheckRead(path string) error {
 	return p.checkRead(path)
 }
 
+var _ tools.Origins = (*Sandbox)(nil)
+
+// Outside implements tools.Origins. The project is the folders the session started
+// with, and its scratch, where its own commands leave things. A file a person attached
+// isn't outside either: it taints by being attached. Everything else the sandbox lets
+// a tool read is, the system's files and toolchains included. A folder of the
+// project's that a link has come to stand on the way to isn't the project any more.
+func (s *Sandbox) Outside(path string) (bool, error) {
+	policy, err := s.policy()
+	if err != nil {
+		return false, fmt.Errorf("sandbox: %w", err)
+	}
+	real, err := project.Canonical(path)
+	if err != nil {
+		return false, err
+	}
+	var own []string
+	for _, dir := range policy.Attached {
+		own = appendBoth(own, dir)
+	}
+	if s.scratch != "" {
+		own = appendBoth(own, s.scratch)
+	}
+	names := project.NewLookup(maxNameLooks)
+	for _, f := range policy.Project {
+		if f.Access == event.AccessName {
+			continue
+		}
+		at, moved, err := names.Moved(f.Path)
+		if err != nil {
+			return false, fmt.Errorf("sandbox: folder %s: %w", f.Path, tooDear(err))
+		}
+		if !moved {
+			own = append(own, at)
+		}
+	}
+	return !withinAny(own, real), nil
+}
+
 // CheckWrite implements tools.Sandbox.
 func (s *Sandbox) CheckWrite(path string) error {
 	p, err := s.plan(tools.EscalateNone)

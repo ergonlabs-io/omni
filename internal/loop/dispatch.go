@@ -39,6 +39,9 @@ func (c *callSink) Emit(item event.Item) error {
 	if (isCall || isRequest) && c.dropped {
 		return nil
 	}
+	if t, ok := item.Body.(event.Taint); ok {
+		return c.s.markOnce(c.turn, item.ID, t)
+	}
 	// The tag is omni's: a background child's requests carry its task, whatever the
 	// tool or the model put there.
 	if isRequest {
@@ -283,11 +286,37 @@ func (s *Session) readTaint(ctx context.Context) error {
 	return nil
 }
 
+// markOnce writes a tool's taint mark, unless the log already has one for that way
+// in, so a log says each way in once however often it is taken, run after run. A
+// mark that can't be written is an error, and the tool shows nothing.
+func (s *Session) markOnce(turn event.TurnID, id event.ItemID, t event.Taint) error {
+	s.marking.Lock()
+	defer s.marking.Unlock()
+	if err := s.readTaint(s.logCtx); err != nil {
+		return err
+	}
+	s.taintMu.Lock()
+	marked := s.taintFrom[t.Source]
+	s.taintMu.Unlock()
+	if marked {
+		return nil
+	}
+	if _, err := s.add(turn, id, t); err != nil {
+		return err
+	}
+	s.markTaint(t)
+	return nil
+}
+
 // markTaint notes a taint mark the log has. Marking twice is harmless.
 func (s *Session) markTaint(t event.Taint) {
 	s.taintMu.Lock()
 	defer s.taintMu.Unlock()
 	s.tainted.Store(true)
+	if s.taintFrom == nil {
+		s.taintFrom = map[string]bool{}
+	}
+	s.taintFrom[t.Source] = true
 	if k := t.Known(); !slices.Contains(s.taintedBy, k) {
 		s.taintedBy = append(s.taintedBy, k)
 	}

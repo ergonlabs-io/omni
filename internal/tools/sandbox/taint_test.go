@@ -1,0 +1,138 @@
+//go:build unix
+
+package sandbox
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// A command's network is what the plan it was confined by gives it, which is what
+// taints a session: its grant, an escalation, or no sandbox of omni's at all.
+func TestAConfinedCommandSaysWhetherItHasTheNetwork(t *testing.T) {
+	dir := canonical(t, t.TempDir())
+	for name, c := range map[string]struct {
+		granted, external bool
+		esc               tools.Escalation
+		want              bool
+	}{
+		"no grant":           {},
+		"a network grant":    {granted: true, want: true},
+		"escalated":          {esc: tools.EscalateNetwork, want: true},
+		"escalated in full":  {esc: tools.EscalateFull, want: true},
+		"no sandbox of ours": {external: true, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &Sandbox{
+				backend: passthrough{},
+				policy: func() (Policy, error) {
+					return Policy{Folders: []event.Folder{{Path: dir, Access: event.AccessRW}}, Network: c.granted}, nil
+				},
+				home:     dir,
+				omniHome: filepath.Join(dir, ".omni"),
+			}
+			if c.external {
+				s.backend = external{}
+			}
+			cmd, err := s.Confine(tools.Command{Argv: []string{"/bin/true"}, Dir: dir, Escalation: c.esc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Cleanup != nil {
+				cmd.Cleanup()
+			}
+			if cmd.Network != c.want {
+				t.Fatalf("network %v", cmd.Network)
+			}
+		})
+	}
+}
+
+// The project is the folders a session started with, its scratch, and what a person
+// attached. A folder granted later, the system, and a link out of the project aren't.
+func TestOutsideIsAnythingButTheProject(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	work := mkdir(t, filepath.Join(root, "work"))
+	docs := mkdir(t, filepath.Join(root, "docs"))
+	granted := mkdir(t, filepath.Join(root, "granted"))
+	scratch := mkdir(t, filepath.Join(root, "scratch"))
+	attached := mkdir(t, filepath.Join(root, "omni", "uploads", "a1"))
+	write(t, filepath.Join(work, "main.go"), "package main\n")
+	write(t, filepath.Join(docs, "a.md"), "docs\n")
+	write(t, filepath.Join(granted, "b.txt"), "theirs\n")
+	write(t, filepath.Join(scratch, "out.txt"), "output\n")
+	write(t, filepath.Join(attached, "c.pdf"), "attached\n")
+	if err := os.Symlink(filepath.Join(granted, "b.txt"), filepath.Join(work, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	project := []event.Folder{{Path: work, Access: event.AccessRW}, {Path: docs, Access: event.AccessRO}}
+	s := &Sandbox{
+		backend: passthrough{},
+		policy: func() (Policy, error) {
+			return Policy{
+				Folders:  append(project, event.Folder{Path: granted, Access: event.AccessRO}),
+				Project:  project,
+				Attached: []string{attached},
+			}, nil
+		},
+		home:    root,
+		scratch: scratch,
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(work, "main.go"):    false,
+		filepath.Join(work, "new.go"):     false,
+		filepath.Join(docs, "a.md"):       false,
+		filepath.Join(scratch, "out.txt"): false,
+		filepath.Join(attached, "c.pdf"):  false,
+		filepath.Join(granted, "b.txt"):   true,
+		filepath.Join(work, "link.txt"):   true,
+		"/etc/hosts":                      true,
+		filepath.Join(root, "elsewhere"):  true,
+	} {
+		got, err := s.Outside(path)
+		if err != nil || got != want {
+			t.Errorf("%s: outside %v, %v", path, got, err)
+		}
+	}
+}
+
+// A project folder that a link has come to stand on the way to isn't the project.
+func TestAProjectFolderThatMovedIsOutside(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	elsewhere := mkdir(t, filepath.Join(root, "elsewhere"))
+	write(t, filepath.Join(elsewhere, "x.txt"), "x\n")
+	work := filepath.Join(root, "work")
+	if err := os.Symlink(elsewhere, work); err != nil {
+		t.Fatal(err)
+	}
+	s := &Sandbox{
+		backend: passthrough{},
+		policy: func() (Policy, error) {
+			return Policy{Project: []event.Folder{{Path: work, Access: event.AccessRW}}}, nil
+		},
+		home: root,
+	}
+	if got, err := s.Outside(filepath.Join(work, "x.txt")); err != nil || !got {
+		t.Fatal(got, err)
+	}
+}
+
+func TestTheLogNamesTheProject(t *testing.T) {
+	folders := []event.Folder{{Path: "/work", Access: event.AccessRW}}
+	p, err := FromLog(emptyLog{}, folders, false, nil)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Project) != 1 || p.Project[0] != folders[0] {
+		t.Fatalf("%+v", p.Project)
+	}
+}
+
+type emptyLog struct{}
+
+func (emptyLog) Read(context.Context, uint64, int) ([]event.Entry, error) { return nil, nil }

@@ -52,6 +52,14 @@ func RunCheck(ctx context.Context, c CheckCommand) (CheckResult, error) {
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("sandbox refused the check: %w", err)
 	}
+	// What a check prints goes in untainted, which holds only for what the session can
+	// reach without the network.
+	if cmd.Network {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return CheckResult{}, errors.New("a check runs without network, and this session's commands have it, so it didn't run")
+	}
 	sum := sha256.New()
 	out := newCapture(c.MaxOutput, "")
 	out.redact, out.sum = c.Secrets.output(), sum

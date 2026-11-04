@@ -283,6 +283,8 @@ type Session struct {
 	tainted    atomic.Bool // the log says so, as of the latest look; it never clears
 	taintMu    sync.Mutex
 	taintedBy  []event.TaintKind // the kinds of taint the log has, as of the latest look, under taintMu
+	taintFrom  map[string]bool   // the ways in the log has marked, by source, under taintMu
+	marking    sync.Mutex        // one tool's mark at a time, so a way in is marked once
 	taintRead  atomic.Uint64     // where the next look at the log starts
 	tasksNoted atomic.Bool       // a person has been told what taint found already running
 

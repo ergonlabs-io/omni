@@ -131,6 +131,7 @@ type bench struct {
 	mcpAuth   mcp.Auth
 	mcpLimits func() (map[string]config.MCPLimit, error)
 	secrets   *tools.Secrets
+	sandbox   tools.Sandbox // nil is tools.Unconfined
 
 	checkpoints *checkpoint.Store
 }
@@ -218,6 +219,10 @@ func (b *bench) session() *Session {
 	if b.gate {
 		gate = Gate{Log: log}
 	}
+	var sb tools.Sandbox = tools.Unconfined{}
+	if b.sandbox != nil {
+		sb = b.sandbox
+	}
 	s, err := New(Config{
 		Meta:      b.meta(),
 		Log:       log,
@@ -225,7 +230,7 @@ func (b *bench) session() *Session {
 		Provider:  b.provider(),
 		Capacity:  b.account,
 		Requests:  requests,
-		Sandbox:   tools.Unconfined{},
+		Sandbox:   sb,
 		ImageRoot: b.imageRoot,
 		Gate:      gate,
 		Limits:    b.limits,

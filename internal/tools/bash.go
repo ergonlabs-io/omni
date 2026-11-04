@@ -212,6 +212,17 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		}
 		return failure("sandbox would run this with %q access, not the %q that was approved, so the command did not run", cmd.Escalation, in.Escalate)
 	}
+	// What a command with network prints could be anything from anywhere, and so could
+	// what it leaves for later, so the session is marked before it starts. That covers a
+	// command that fails or times out partway, and its output in the background.
+	if cmd.Network {
+		if err := MarkTaint(env, TaintNetwork); err != nil {
+			if cmd.Cleanup != nil {
+				cmd.Cleanup()
+			}
+			return TaintFailed(err)
+		}
+	}
 	if in.Background {
 		return b.background(ctx, call, in, cmd, watch, env, report)
 	}

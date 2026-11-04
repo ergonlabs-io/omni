@@ -312,6 +312,10 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		if f != nil {
 			return nil, f
 		}
+		// A refusal can quote the file, so one from outside the project taints first.
+		if err := tools.MarkOutside(env, toolName, abs); err != nil {
+			return nil, fail(CodeDenied, rel, "this session's taint could not be recorded, so nothing was read or written: %v", err)
+		}
 		snap, f := readSnapshot(abs, rel)
 		if f != nil {
 			return nil, f

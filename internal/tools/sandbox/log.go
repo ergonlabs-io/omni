@@ -77,6 +77,7 @@ func FromLog(log LogReader, folders []event.Folder, network bool, reach func(eve
 					Network:  network,
 					GitWrite: gitWrite,
 					Attached: slices.Clone(attached),
+					Project:  slices.Clone(folders),
 				}, nil
 			}
 		}

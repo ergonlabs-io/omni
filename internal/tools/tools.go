@@ -101,7 +101,9 @@ type Sandbox interface {
 	Explain(output string) string
 }
 
-// Unconfined is a Sandbox that allows everything.
+// Unconfined is a Sandbox that allows everything. It is for tests and benchmarks, and
+// says nothing of the network, so a command it runs doesn't taint: a test that wants
+// one that does sets Network itself.
 type Unconfined struct{}
 
 func (Unconfined) Confine(cmd Command) (Command, error) { return cmd, nil }
@@ -139,6 +141,9 @@ type Command struct {
 	// Wrapped says Argv[0] stays around as the sandbox's own process, and that the
 	// command goes down with it. It has no use for a signal meant for the command.
 	Wrapped bool
+	// Network says the command can reach the network. Only a Sandbox says so, from
+	// the same plan it confined the command with, so what was decided is what runs.
+	Network bool
 }
 
 var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")
