@@ -714,7 +714,7 @@ func renderSegment(entries []event.Entry, from, to uint64) []byte {
 		seen[e.Item.ID] = true
 		item := final[e.Item.ID]
 		switch body := item.Body.(type) {
-		case event.ModelCall, event.ModelOutput, event.Usage, event.ContextPrefix:
+		case event.ModelCall, event.ModelOutput, event.Usage, event.ContextPrefix, event.MCPServer:
 		case event.UserMessage:
 			fmt.Fprintf(&b, "[%d] user (%s)\n%s\n\n", e.Seq, body.Source, joinText(body.Content))
 		case event.AssistantMessage:

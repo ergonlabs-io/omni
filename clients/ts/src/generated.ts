@@ -97,6 +97,7 @@ ListTasksResult?: ListTasksResult
 Location?: Location
 MCPBeginParams?: MCPBeginParams
 MCPListResult?: MCPListResult
+MCPServer?: MCPServer
 MCPServerRef?: MCPServerRef
 MCPSignIn?: MCPSignIn
 MCPSignInRef?: MCPSignInRef
@@ -895,6 +896,11 @@ url: string
 }
 export interface MCPListResult {
 bindings: (BoundServer[] | null)
+}
+export interface MCPServer {
+process?: (ProcessRef | null)
+server: string
+state: string
 }
 export interface MCPServerRef {
 url: string

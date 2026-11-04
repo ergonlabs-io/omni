@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"sync"
 	"time"
 
@@ -43,6 +44,7 @@ type offer struct {
 	options *sdk.ClientOptions
 	roots   []*sdk.Root
 	follow  func(rpc requester) follower
+	record  func(event.Item) error // the session's log, for what outlives a call
 }
 
 // connect opens a connection over a transport that is ready to use, and takes over

@@ -921,6 +921,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "mcp_server"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/MCPServer"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "mcp_sign_in"
               }
             },
@@ -1143,6 +1158,7 @@
             "diff",
             "folder_grant",
             "git_write_grant",
+            "mcp_server",
             "mcp_sign_in",
             "model_call",
             "model_output",
@@ -1190,6 +1206,31 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "MCPServer": {
+      "properties": {
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcessRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "state"
       ],
       "type": "object"
     },

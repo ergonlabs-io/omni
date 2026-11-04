@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -37,6 +39,11 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 	if err != nil {
 		return nil, err
 	}
+	stopServer, err := recordServer(svc, s, offer.record)
+	if err != nil {
+		svc.Stop(stopGrace)
+		return nil, err
+	}
 	pipe := servicePipe{svc}
 	// A line past the limit ends the connection: there's no way back into step
 	// after one.
@@ -45,7 +52,7 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 		follow:    offer.follow,
 		caps:      offer.options.Capabilities,
 	}
-	return connect(ctx, transport, offer, func() { svc.Stop(stopGrace) }, func() error {
+	return connect(ctx, transport, offer, stopServer, func() error {
 		if !svc.Ended() {
 			return nil
 		}
@@ -81,4 +88,35 @@ func argv(s Server) []string {
 		}
 	}
 	return append(append(out, s.Command), s.Args...)
+}
+
+// recordServer puts a running server on the log, and returns what stops it. A server
+// belongs to no call, so nothing else would tell a new run of the session that it
+// was left running, in its sandbox and with the access it was approved. The record
+// is closed only once the process is gone: a server that would not stop is left
+// open for the next run to try again.
+func recordServer(svc *tools.Service, s Server, record func(event.Item) error) (stop func(), err error) {
+	if record == nil {
+		return func() { svc.Stop(stopGrace) }, nil
+	}
+	ref, err := svc.Process()
+	if err != nil {
+		return nil, fmt.Errorf("the server could not be identified, so it is not running: %w", err)
+	}
+	item := event.Item{ID: event.ItemID("mcp-server:" + s.Name + ":" + randomID()), Version: event.Version,
+		Body: event.MCPServer{Server: s.Name, State: event.ServerRunning, Process: &ref}}
+	if err := record(item); err != nil {
+		return nil, fmt.Errorf("the server could not be logged, so it is not running: %w", err)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			svc.Stop(stopGrace)
+			if !svc.Ended() {
+				return
+			}
+			item.Body = event.MCPServer{Server: s.Name, State: event.ServerStopped, Process: &ref}
+			_ = record(item)
+		})
+	}, nil
 }

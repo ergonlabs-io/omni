@@ -733,6 +733,23 @@ type MCPSignIn struct {
 	Text   string `json:"text"`
 }
 
+// The states of an MCPServer.
+const (
+	ServerRunning = "running"
+	ServerStopped = "stopped"
+)
+
+// MCPServer says a stdio MCP server is running for this session, and how to find its
+// process again if the daemon dies, so that a new run of the session can stop it.
+// A server belongs to no call, so this is not one: it never reaches a model, and is
+// not a tool call to a client. Only the daemon writes one. A later item with the
+// same ID says the server has stopped.
+type MCPServer struct {
+	Server  string      `json:"server"`
+	State   string      `json:"state"`
+	Process *ProcessRef `json:"process,omitempty"`
+}
+
 func (UserMessage) ItemKind() Kind      { return KindUserMessage }
 func (AssistantMessage) ItemKind() Kind { return KindAssistantMessage }
 func (Reasoning) ItemKind() Kind        { return KindReasoning }
@@ -754,5 +771,6 @@ func (FolderGrant) ItemKind() Kind      { return KindFolderGrant }
 func (NetworkGrant) ItemKind() Kind     { return KindNetworkGrant }
 func (GitWriteGrant) ItemKind() Kind    { return KindGitWriteGrant }
 func (MCPSignIn) ItemKind() Kind        { return KindMCPSignIn }
+func (MCPServer) ItemKind() Kind        { return KindMCPServer }
 func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
 func (ModelOutput) ItemKind() Kind      { return KindModelOutput }

@@ -8,6 +8,7 @@ import type {
   Diff,
   FolderGrant,
   GitWriteGrant,
+  MCPServer,
   MCPSignIn,
   NetworkGrant,
   Notice,
@@ -45,6 +46,7 @@ export type KnownItem =
   | Tagged<'network_grant', NetworkGrant>
   | Tagged<'git_write_grant', GitWriteGrant>
   | Tagged<'mcp_sign_in', MCPSignIn>
+  | Tagged<'mcp_server', MCPServer>
 
 // Any kind this build doesn't know, which the protocol says is never fatal.
 export type UnknownItem = { kind: string; id: string; [field: string]: unknown }

@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -80,6 +82,11 @@ func serveStdio(args []string) {
 	for {
 		line, err := in.ReadBytes('\n')
 		if err != nil {
+			if b["ignore-eof"] {
+				// A server that takes no notice of stdin closing, and of being asked nicely.
+				signal.Ignore(syscall.SIGTERM, syscall.SIGHUP)
+				time.Sleep(time.Hour)
+			}
 			return
 		}
 		var req testRequest

@@ -6,6 +6,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 const (
@@ -63,6 +65,10 @@ func StartService(env Env, cmd Command) (*Service, error) {
 	}()
 	return &Service{p: p, stdin: write, stdout: read, stderr: stderr}, nil
 }
+
+// Process says how to find the service again if whoever started it dies, which is
+// what StopOrphan needs to end it then.
+func (s *Service) Process() (event.ProcessRef, error) { return Identify(s.p.pgid) }
 
 // Write sends to the service's stdin.
 func (s *Service) Write(b []byte) (int, error) { return s.stdin.Write(b) }

@@ -41,6 +41,7 @@ const (
 	KindNetworkGrant     Kind = "network_grant"
 	KindGitWriteGrant    Kind = "git_write_grant"
 	KindMCPSignIn        Kind = "mcp_sign_in"
+	KindMCPServer        Kind = "mcp_server"
 	KindContextPrefix    Kind = "context_prefix"
 	KindModelOutput      Kind = "model_output"
 )
@@ -69,6 +70,7 @@ var bodyTypes = map[Kind]bodyType{
 	KindNetworkGrant:     bodyOf[NetworkGrant](),
 	KindGitWriteGrant:    bodyOf[GitWriteGrant](),
 	KindMCPSignIn:        bodyOf[MCPSignIn](),
+	KindMCPServer:        bodyOf[MCPServer](),
 	KindContextPrefix:    bodyOf[ContextPrefix](),
 	KindModelOutput:      bodyOf[ModelOutput](),
 }

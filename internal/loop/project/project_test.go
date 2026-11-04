@@ -1120,3 +1120,41 @@ func TestAnAttachedFilesNoteProjectsAsText(t *testing.T) {
 		}
 	}
 }
+
+// A server the daemon started is on the log, but the model made no call to it, so
+// no request, in either style, mentions it or repairs anything for it, open or
+// closed.
+func TestAMCPServerRecordNeverReachesAProviderRequest(t *testing.T) {
+	ref := &event.ProcessRef{PGID: 4242, Start: "s"}
+	for _, family := range families {
+		t.Run(family, func(t *testing.T) {
+			build := func(withServer bool) Request {
+				c := newConversation(t, family)
+				c.user("u1", "read a.go")
+				if withServer {
+					c.body("mcp-server:docs:1", event.MCPServer{Server: "docs-server", State: event.ServerRunning, Process: ref})
+				}
+				c.respond("r1", "ok", "c1")
+				c.tool("c1", event.ToolCompleted, `{"text":"done"}`)
+				if withServer {
+					c.body("mcp-server:docs:1", event.MCPServer{Server: "docs-server", State: event.ServerStopped, Process: ref})
+					c.body("mcp-server:docs:2", event.MCPServer{Server: "docs-server", State: event.ServerRunning, Process: ref})
+				}
+				c.user("u2", "next")
+				return c.project()
+			}
+			without, with := build(false), build(true)
+			if string(with.Body) != string(without.Body) {
+				t.Fatalf("the request changed:\n%s\n%s", with.Body, without.Body)
+			}
+			if len(with.Repairs) != 0 {
+				t.Fatalf("repairs: %+v", with.Repairs)
+			}
+			for _, leak := range []string{"docs-server", "mcp-server", "4242"} {
+				if strings.Contains(string(with.Body), leak) {
+					t.Fatalf("%q reached the provider", leak)
+				}
+			}
+		})
+	}
+}

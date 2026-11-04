@@ -348,6 +348,7 @@ func New(cfg Config) (*Session, error) {
 		Folders:   s.folders,
 		Sampler:   s.sample,
 		Tainted:   s.tainted.Load,
+		Record:    s.recordItem,
 	})
 	return s, nil
 }
@@ -861,6 +862,12 @@ func (s *Session) add(turn event.TurnID, id event.ItemID, body event.Body) (even
 		return event.Entry{}, s.fail(fmt.Errorf("loop: write %s: %w", id, err))
 	}
 	return e, nil
+}
+
+// recordItem logs an item that belongs to the session and not to any turn.
+func (s *Session) recordItem(item event.Item) error {
+	_, err := s.add("", item.ID, item.Body)
+	return err
 }
 
 // notify logs a notice for clients. The ID has nothing to say, and is never

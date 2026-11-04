@@ -99,6 +99,10 @@ type Options struct {
 	// Secrets is what a server's answers are redacted of. Nil means the daemon's
 	// environment and the shapes of credentials.
 	Secrets *tools.Secrets
+	// Record puts an item on the session's log outside any call. A stdio server is
+	// recorded with it for as long as it runs, so that a new run of the session can
+	// stop one a dead run left. Nil means servers are not recorded.
+	Record func(event.Item) error
 	// Tainted says whether the session has taken in outside content, which is where a
 	// browser step's words come from then. Nil counts as yes.
 	Tainted func() bool

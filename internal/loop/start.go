@@ -263,6 +263,12 @@ func (s *Session) recover(o *opening, resume bool) error {
 
 	// What a fork copied is running in its source, if anywhere, and isn't this
 	// session's to stop: opening has dropped the processes of those.
+	for _, server := range o.openServers() {
+		if err := s.endServer(server.id, server.server); err != nil {
+			return err
+		}
+	}
+
 	for _, open := range o.openCalls() {
 		c, id, turn := open.call, open.call.ToolCallID, open.turn
 		state := s.orphan(c)
@@ -329,6 +335,27 @@ func (s *Session) recover(o *opening, resume bool) error {
 		return err
 	}
 	return nil
+}
+
+// endServer stops an MCP server a dead run left, with the checks a command gets, and
+// closes its record. A server that could not be stopped keeps its record, so that the
+// next run tries again. The model is told nothing: a server belongs to no call.
+func (s *Session) endServer(id event.ItemID, server event.MCPServer) error {
+	state := tools.OrphanGone
+	if server.Process != nil {
+		state = tools.StopOrphan(*server.Process, s.lim.Grace)
+	}
+	switch state {
+	case tools.OrphanStuck:
+		_, err := s.notify("", "warn", NoticeOutcomeUnknown, fmt.Sprintf("MCP server %s was left running as process group %d, and could not be stopped.", server.Server, server.Process.PGID))
+		return err
+	case tools.OrphanUnproven:
+		_, err := s.notify("", "warn", NoticeOutcomeUnknown, fmt.Sprintf("MCP server %s has gone, but something in process group %d is still running. It was left alone, as it can't be shown to be the server.", server.Server, server.Process.PGID))
+		return err
+	}
+	server.State = event.ServerStopped
+	_, err := s.add("", id, server)
+	return err
 }
 
 // orphan stops whatever a call left running and says what became of it, which is

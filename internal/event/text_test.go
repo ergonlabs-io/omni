@@ -56,6 +56,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindNetworkGrant:     "network granted",
 		KindGitWriteGrant:    "git config writes granted",
 		KindMCPSignIn:        "mcp docs needs more access than the sign-in gave (https://mcp.example.com/): omni mcp login",
+		KindMCPServer:        "mcp server docs running",
 		KindContextPrefix:    "context prefix: m, 1 tools (model switch)",
 		KindModelOutput:      "model output: anthropic, 1 items",
 	}

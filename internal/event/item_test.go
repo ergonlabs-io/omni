@@ -22,6 +22,7 @@ func allBodies() []Body {
 		NetworkGrant{Allow: true},
 		GitWriteGrant{Allow: true},
 		MCPSignIn{Server: "docs", URL: "https://mcp.example.com/", Remedy: RemedySignIn, StepUp: true, Text: "needs more access than the sign-in gave"},
+		MCPServer{Server: "docs", State: ServerRunning, Process: &ProcessRef{PGID: 4242, Start: "s"}},
 		ContextPrefix{
 			Family: "anthropic", Model: "m", System: "frozen",
 			Tools:  []ToolDefinition{{Name: "read", Description: "Read a file", InputSchema: json.RawMessage(`{"type":"object"}`)}},

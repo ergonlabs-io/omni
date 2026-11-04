@@ -255,6 +255,8 @@ func (s MCPSignIn) text() string {
 	return row
 }
 
+func (s MCPServer) text() string { return fmt.Sprintf("mcp server %s %s", s.Server, s.State) }
+
 func (p ContextPrefix) text() string {
 	row := fmt.Sprintf("context prefix: %s, %d tools", p.Model, len(p.Tools))
 	if p.Reason != "" {

@@ -52,7 +52,7 @@ func (m *Servers) options(s *server) *sdk.ClientOptions {
 
 // offerTo is everything a new connection to a server gets.
 func (m *Servers) offerTo(s *server) offer {
-	return offer{m.options(s), m.roots(), func(rpc requester) follower { return follower{m, s, rpc} }}
+	return offer{m.options(s), m.roots(), func(rpc requester) follower { return follower{m, s, rpc} }, m.opts.Record}
 }
 
 // capabilities is what omni tells a server it can do. Form elicitation alone, as URL

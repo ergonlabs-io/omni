@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -98,6 +99,16 @@ type opening struct {
 	processes map[event.ToolCallID]*event.ProcessRef // the latest call's, for the tasks it started
 	tasks     map[event.TaskID]openTask
 	taskOrder []event.TaskID
+
+	// The MCP servers recorded as running and not yet as stopped, in the order they
+	// were first seen. A fork drops their processes for the same reason as a call's.
+	servers map[event.ItemID]openServer
+}
+
+type openServer struct {
+	id     event.ItemID
+	server event.MCPServer
+	first  uint64
 }
 
 type openCall struct {
@@ -123,6 +134,7 @@ func newOpening() *opening {
 		calls:     map[event.ToolCallID]openCall{},
 		processes: map[event.ToolCallID]*event.ProcessRef{},
 		tasks:     map[event.TaskID]openTask{},
+		servers:   map[event.ItemID]openServer{},
 	}
 }
 
@@ -176,6 +188,16 @@ func (o *opening) add(e event.Entry) {
 			first = c.first
 		}
 		o.calls[b.ToolCallID] = openCall{call: b, turn: e.TurnID, first: first}
+	case event.MCPServer:
+		if b.State != event.ServerRunning {
+			delete(o.servers, e.Item.ID)
+			break
+		}
+		first := e.Seq
+		if v, ok := o.servers[e.Item.ID]; ok {
+			first = v.first
+		}
+		o.servers[e.Item.ID] = openServer{id: e.Item.ID, server: b, first: first}
 	case event.Task:
 		if _, seen := o.tasks[b.TaskID]; !seen {
 			o.taskOrder = append(o.taskOrder, b.TaskID)
@@ -200,6 +222,10 @@ func (o *opening) notice(e event.Entry, n event.Notice) {
 			o.calls[id] = c
 		}
 		clear(o.processes)
+		for id, v := range o.servers {
+			v.server.Process = nil
+			o.servers[id] = v
+		}
 		for id, t := range o.tasks {
 			t.forked = true
 			o.tasks[id] = t
@@ -237,6 +263,17 @@ func (o *opening) openCalls() []openCall {
 		}
 		return 0
 	})
+	return out
+}
+
+// openServers is the MCP servers still recorded as running, in the order they were
+// first seen.
+func (o *opening) openServers() []openServer {
+	out := make([]openServer, 0, len(o.servers))
+	for _, v := range o.servers {
+		out = append(out, v)
+	}
+	slices.SortFunc(out, func(a, b openServer) int { return cmp.Compare(a.first, b.first) })
 	return out
 }
 
