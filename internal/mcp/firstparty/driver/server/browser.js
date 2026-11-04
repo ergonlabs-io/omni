@@ -45,10 +45,9 @@ const PLAN_TTL = 15 * 60 * 1000;
 const PLANS_MAX = 32;
 const VIEWPORT = { width: 1280, height: 800 };
 const HIDDEN = '[hidden by omni]';
-// Nothing listens here, and nothing resolves it: at the loopback-only level every
-// request that isn't for this computer goes to it and fails. Chrome sends loopback
-// around a proxy by itself.
-const NO_PROXY = 'http://omni-no-network.invalid:9';
+// The user name the daemon's egress proxy takes. Its password comes from the secret
+// (see package egress), so it never travels anywhere the secret doesn't.
+const EGRESS_USER = 'omni';
 
 // The order a step's consequences rank in, lowest first, as the daemon's policy has it.
 const CLASSES = ['read', 'navigate', 'type', 'download', 'submit', 'signin', 'security', 'delete', 'pay', 'captcha', 'trade'];
@@ -125,7 +124,7 @@ class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
 
 function options(argv) {
-  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false };
+  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '' };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '--profile': out.profile = argv[++i] || ''; break;
@@ -133,10 +132,14 @@ function options(argv) {
       case '--headed': out.headed = true; break;
       case '--headless': out.headed = false; break;
       case '--loopback-only': out.loopbackOnly = true; break;
+      case '--egress': out.egress = argv[++i] || ''; break;
       default: fatal(`unknown argument ${JSON.stringify(argv[i])}`);
     }
   }
   if (!path.isAbsolute(out.profile) || !path.isAbsolute(out.chrome)) fatal('--profile and --chrome must be absolute paths');
+  // Every connection the browser makes goes through the daemon's egress proxy, which
+  // holds it to its level at the network layer. A browser with none doesn't start.
+  if (!/^127\.0\.0\.1:\d{1,5}$/.test(out.egress)) fatal('--egress must be the daemon\'s proxy on 127.0.0.1');
   return out;
 }
 
@@ -163,6 +166,8 @@ const state = {
   // viewport is every page's size: VIEWPORT, or the pane's while one watches, so the
   // page fills it as a browser's would (BR-31).
   viewport: { ...VIEWPORT },
+  // secret is the launch's, from the pipe, which the egress proxy's password is made from.
+  secret: '',
 };
 
 // Tabs, as the pane shows them: a stable number each, and who opened it.
@@ -230,17 +235,28 @@ function checkLock(dir) {
 }
 
 function launchArgs() {
-  const args = [];
+  const args = [
+    // UDP can't go through the proxy, so WebRTC gets none, and QUIC isn't tried.
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--disable-quic',
+    '--dns-prefetch-disable',
+  ];
   if (opts.loopbackOnly) {
-    args.push(
-      `--proxy-server=${NO_PROXY}`,
-      // The rules hold IP addresses too, so loopback's are named.
-      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1',
-      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-      '--dns-prefetch-disable',
-    );
+    // A second wall behind the proxy: Chrome itself resolves nothing but loopback.
+    // The rules hold IP addresses too, so loopback's are named.
+    args.push('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1');
   }
   return args;
+}
+
+// proxy is the daemon's egress proxy as Playwright takes it. <-loopback> takes away
+// Chrome's own exception for loopback, so this computer's sites go through the proxy
+// too. Playwright answers the proxy's challenge for pages and popups. What it doesn't
+// answer for, such as a service worker or Chrome's own background requests, gets
+// nothing through, which is the direction to fail in.
+function proxy() {
+  const password = crypto.createHmac('sha256', state.secret).update('omni egress proxy').digest('hex');
+  return { server: `http://${opts.egress}`, bypass: '<-loopback>', username: EGRESS_USER, password };
 }
 
 // commandLine is the browser's own, as the system has it: the process with this
@@ -256,7 +272,8 @@ function commandLine(profile) {
 }
 
 // checkPipe refuses a browser that could be reached by anything but this process: one
-// with a debugging port, or none of the pipe, or no sandbox of its own.
+// with a debugging port, or none of the pipe, or no sandbox of its own. It also
+// refuses one that could go around the daemon's egress proxy.
 function checkPipe(profile) {
   const line = commandLine(profile);
   if (line === null) return 'omni couldn\'t find its command line';
@@ -264,6 +281,10 @@ function checkPipe(profile) {
   if (/ --remote-debugging-(port|address)/.test(line)) return 'it has a debugging port';
   if (/ --no-sandbox( |$)/.test(line)) return 'it has no sandbox';
   if (fs.existsSync(path.join(profile, 'DevToolsActivePort'))) return 'it wrote a debugging port file';
+  // Nothing may go around the daemon's egress proxy, this computer included.
+  const proxied = new RegExp(` --proxy-server=http://${opts.egress.replace(/\./g, '\\.')}( |$)`);
+  if (!proxied.test(line) || line.split(' --proxy-server=').length !== 2) return 'it isn\'t going through omni\'s egress proxy';
+  if (!/ --proxy-bypass-list=<-loopback>( |$)/.test(line)) return 'it sends some sites around omni\'s egress proxy';
   return '';
 }
 
@@ -278,6 +299,7 @@ async function browser() {
       headless: !opts.headed,
       chromiumSandbox: true,
       args: launchArgs(),
+      proxy: proxy(),
       viewport: VIEWPORT,
       acceptDownloads: false,
       serviceWorkers: 'block',
@@ -1448,6 +1470,7 @@ function main() {
     const secret = buffered.slice(0, i);
     buffered = '';
     if (!/^[0-9a-f]{64}$/.test(secret)) fatal('that isn\'t a secret');
+    state.secret = secret;
     server = serve(secret);
   });
   // The far end closing, however that came about, is the end.

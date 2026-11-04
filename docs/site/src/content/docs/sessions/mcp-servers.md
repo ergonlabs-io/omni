@@ -335,6 +335,14 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   the page, are left out before the model gets it, and a long page is cut short. Treat
   what's left as untrusted all the same: a page can still try to talk the model into
   something.
+- **Every connection goes through omni.** The browser reaches the network only
+  through a proxy the daemon runs for it, which answers that browser alone. The proxy
+  decides each connection on its own: a redirect, a page's own requests and a service
+  worker's are checked the same as the page you opened. It looks names up itself and
+  connects to the address it checked, so a name can't switch to another address in
+  between. Anything it can't place is refused, and a refused request gets no answer.
+  When the browser can reach public sites, it will still refuse your own computer,
+  private networks and cloud metadata addresses.
 - **Pictures stay in omni's home.** A screenshot is kept where commands can't read it,
   never in the session's folders.
 - **One session at a time.** Until each project gets a browser of its own, a second

@@ -61,7 +61,7 @@ var (
 	taintTracking   = Control{What: "tracking of which sessions have read something untrusted", in: "internal/daemon/api"}
 	taintGate       = Control{What: "asking you before a session that read something untrusted acts", in: "internal/loop/dispatch.go"}
 	actionRules     = Control{What: "rules that judge each browser action by what it could do", in: "internal/policy/action.go"}
-	egress          = Control{What: "limits on which addresses the browser can reach"}
+	egress          = Control{What: "limits on which addresses the browser can reach", in: "internal/egress"}
 	captures        = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
 	retention       = Control{What: "deleting old session records on a schedule"}
 

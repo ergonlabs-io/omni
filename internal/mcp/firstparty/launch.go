@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
@@ -64,6 +66,13 @@ type Options struct {
 	// ForSession, never anything a repository or model said. An error stops the
 	// launch. Nil adds nothing.
 	Prepare func(Definition, Scope) ([]string, error)
+	// Egress hears every connection a browser's egress proxy decides, allowed or
+	// refused. It must not block. Nil hears nothing.
+	Egress func(egress.Decision)
+	// Resolve and Dial stand in for DNS and the network in a browser's egress proxy,
+	// for tests. Nil is the real ones.
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	Dial    func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
 	// BrowserIdle is how long a project's browser stays up once no session holds it,
 	// so that it outlives a turn and a session. Zero is DefaultBrowserIdle.
 	BrowserIdle time.Duration
@@ -224,7 +233,7 @@ func (l *Launcher) Launch(ctx context.Context, name string) (*Process, error) {
 	return p, nil
 }
 
-func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
+func (l *Launcher) start(def Definition, dir, socket string) (_ *Process, err error) {
 	program, args, err := l.program(def, dir)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", def.Name, err)
@@ -232,6 +241,20 @@ func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
 	secret, err := random(32)
 	if err != nil {
 		return nil, err
+	}
+	// A browser goes out through a proxy of its own, which the daemon runs and which
+	// holds it to its level, connection by connection (BR-07).
+	var proxy *egress.Proxy
+	if def.Tier != "" {
+		if proxy, err = l.egress(def, secret); err != nil {
+			return nil, fmt.Errorf("%s: %w", def.Name, err)
+		}
+		defer func() {
+			if err != nil {
+				proxy.Close()
+			}
+		}()
+		args = append(args, "--egress", proxy.Addr())
 	}
 	// Binding here means a server can't lose the path to anyone, and connecting works
 	// from now on: a request queues until it accepts.
@@ -256,7 +279,7 @@ func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
 	}
 	defer read.Close()
 
-	p := &Process{name: def.Name, dir: dir, socket: socket, secret: secret, pipe: write, done: make(chan struct{}), release: l.forget}
+	p := &Process{name: def.Name, dir: dir, socket: socket, secret: secret, pipe: write, done: make(chan struct{}), release: l.forget, proxy: proxy}
 	p.cmd, err = startProgram(program, args, []*os.File{read, listener}, &p.stderr)
 	if err != nil {
 		write.Close()
@@ -264,9 +287,10 @@ func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
 	}
 	go p.wait()
 	// The pipe has room for a line, so this can't wait on the server.
-	if _, err := io.WriteString(write, secret+"\n"); err != nil {
+	if _, werr := io.WriteString(write, secret+"\n"); werr != nil {
+		// Stop closes the proxy along with the rest.
 		p.Stop()
-		return nil, fmt.Errorf("%s: %w", def.Name, err)
+		return nil, fmt.Errorf("%s: %w", def.Name, werr)
 	}
 	return p, nil
 }
@@ -406,6 +430,9 @@ type Process struct {
 	done    chan struct{}
 	release func(*Process)
 
+	// proxy is a browser's egress proxy, which goes when it does. Nil for others.
+	proxy *egress.Proxy
+
 	stopping sync.Once
 	mu       sync.Mutex
 	stopped  bool
@@ -471,6 +498,9 @@ func (p *Process) Stop() {
 		// not have noticed.
 		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 		<-p.done
+		if p.proxy != nil {
+			p.proxy.Close()
+		}
 		os.RemoveAll(p.dir)
 		p.release(p)
 	})
@@ -496,4 +526,28 @@ func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return string(t.kept)
+}
+
+// Reach is how far a browser at a level may go, through its egress proxy: this
+// computer at the mock level, and public sites from public sites up. A level that
+// drives a browser omni doesn't launch, or none, reaches nothing, so a definition
+// that says too little fails closed.
+func Reach(level enablement.Level) egress.Reach {
+	switch level {
+	case enablement.Mock:
+		return egress.ReachLoopback
+	case enablement.PublicSites, enablement.SignedIn, enablement.RealModel:
+		return egress.ReachPublic
+	}
+	return egress.ReachNone
+}
+
+// egress starts the proxy a launch of a browser goes out through. Its password comes
+// from the launch's secret, which the server alone also has.
+func (l *Launcher) egress(def Definition, secret string) (*egress.Proxy, error) {
+	reach := Reach(def.Level)
+	if reach == egress.ReachNone {
+		return nil, fmt.Errorf("a browser at level %s has no egress omni can hold it to", def.Level)
+	}
+	return egress.Start(egress.Policy{Reach: reach, Resolve: l.opts.Resolve, Dial: l.opts.Dial, Observe: l.opts.Egress}, egress.Password(secret))
 }

@@ -22,6 +22,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
@@ -101,6 +102,31 @@ type live struct {
 	tainted  atomic.Bool
 	mu       sync.Mutex
 	queries  []policy.Query
+	// egress is every connection the browser's egress proxy decided.
+	egress []egress.Decision
+}
+
+// heard is the egress proxy's observer.
+func (l *live) heard(d egress.Decision) {
+	l.mu.Lock()
+	l.egress = append(l.egress, d)
+	l.mu.Unlock()
+}
+
+// refusedHosts are the hosts the proxy refused, with why, and allowedHosts the ones
+// it let through.
+func (l *live) decided() (refused map[string]egress.Reason, allowed map[string]bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	refused, allowed = map[string]egress.Reason{}, map[string]bool{}
+	for _, d := range l.egress {
+		if d.Allowed() {
+			allowed[d.Host] = true
+		} else {
+			refused[d.Host] = d.Reason
+		}
+	}
+	return refused, allowed
 }
 
 func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
@@ -133,6 +159,7 @@ func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
 		Prepare: func(firstparty.Definition, firstparty.Scope) ([]string, error) {
 			return []string{"--profile", profile, "--chrome", chrome.Path, mode}, nil
 		},
+		Egress: l.heard,
 	})
 	t.Cleanup(l.launcher.Close)
 	l.wire(t, l.launcher)
@@ -660,6 +687,101 @@ func TestTheBrowserReachesOnlyThisComputer(t *testing.T) {
 	if !strings.Contains(read, "REACH-DONE") || strings.Contains(read, "REACHED") {
 		t.Errorf("a page reached past this computer:\n%s", read)
 	}
+	// Each of those was held at the network layer, by the daemon's proxy, and not
+	// only by Chrome's own flags: the proxy saw them and refused them. The mock site
+	// on loopback went through the proxy too, as nothing goes around it.
+	refused, allowed := l.decided()
+	for _, host := range []string{"blocked.invalid", "192.0.2.1", "example.invalid"} {
+		if refused[host] != egress.ReasonNotLoopback {
+			t.Errorf("%s: refused for %q", host, refused[host])
+		}
+	}
+	if !allowed["127.0.0.1"] {
+		t.Errorf("the mock site didn't go through the proxy: %v", allowed)
+	}
+}
+
+func TestAServiceWorkerGoesThroughTheProxyToo(t *testing.T) {
+	site := newMockSite(t)
+	profile := filepath.Join(shortDir(t), "profile")
+	l := newLive(t, site, profile, false)
+	// The server blocks a page from registering a service worker, but Playwright's
+	// block is a script in the page, and a project's profile lasts. So the case to
+	// hold is a worker already in the profile: one is put there first, by Playwright
+	// with no block and no proxy, and the server's browser then opens the profile.
+	seedServiceWorker(t, site, profile)
+	// The worker makes the page itself, so what follows is all the worker's.
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/sw-use")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var read string
+	for time.Now().Before(deadline) {
+		if read = l.text("browser_read", map[string]any{"full": true}); strings.Contains(read, "SW:") {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	// The worker ran, and each of its requests went to the proxy and got nothing
+	// from a site, even the one to the mock site on loopback: Playwright answers the
+	// proxy's challenge for pages, not for a service worker, so the proxy refuses
+	// them all before its policy is even asked. The same-origin one sees the
+	// proxy's 407; the others are opaque or fail.
+	m := regexp.MustCompile(`SW:(\w+),(\w+),(\w+)`).FindStringSubmatch(read)
+	if m == nil || m[1] != "407" || !slices.Contains([]string{"0", "rejected"}, m[2]) || !slices.Contains([]string{"0", "rejected"}, m[3]) {
+		t.Fatalf("the service worker's fetches:\n%s", read)
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("the worker reached the mock site: %v", hits)
+	}
+	refused, allowed := l.decided()
+	for _, host := range []string{"sw-target.invalid", "192.0.2.7"} {
+		if refused[host] != egress.ReasonAuth || allowed[host] {
+			t.Errorf("%s: refused for %q", host, refused[host])
+		}
+	}
+	if refused["127.0.0.1"] != egress.ReasonAuth {
+		t.Errorf("the worker's request to the mock site: %q", refused["127.0.0.1"])
+	}
+}
+
+// seedServiceWorker registers the mock site's service worker in a profile, with the
+// driver's own Playwright and nothing of the server's: no block and no proxy. It
+// reaches the mock site on loopback only.
+func seedServiceWorker(t *testing.T, site *mockSite, profile string) {
+	t.Helper()
+	made, err := liveBundle()
+	if err != nil {
+		t.Skip(err)
+	}
+	chrome, err := driver.FindChrome()
+	if err != nil {
+		t.Skip(err)
+	}
+	root, manifest, _ := strings.Cut(made, "\n")
+	bundle := driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest}.Dir()
+	script := filepath.Join(shortDir(t), "seed.js")
+	if err := os.WriteFile(script, []byte(`'use strict';
+const { chromium } = require(process.argv[2]);
+(async () => {
+  const ctx = await chromium.launchPersistentContext(process.argv[4], {
+    executablePath: process.argv[3], headless: true, serviceWorkers: 'allow',
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+  });
+  const page = ctx.pages()[0] || (await ctx.newPage());
+  await page.goto(process.argv[5]);
+  await page.waitForFunction(() => document.title === 'SEEDED', null, { timeout: 15000 });
+  await ctx.close();
+})().catch((e) => { console.error(String(e)); process.exit(1); });
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(filepath.Join(bundle, driver.NodePath), script,
+		filepath.Join(bundle, "node_modules", "playwright-core"), chrome.Path, profile, site.url("/sw-seed"))
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + shortDir(t)}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("seeding a service worker: %v\n%s", err, out)
+	}
 }
 
 func TestReadsAreBoundedAndScreenshotsStayOutOfTheSession(t *testing.T) {
@@ -892,6 +1014,34 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 	case "/flip":
 		b.WriteString(page("Flip", `<main><h1>Settings</h1><button id="b" onclick="fetch('/hit',{method:'POST',body:'target='+this.textContent})">Save</button>
 <script>setInterval(async()=>{if((await (await fetch('/flipped')).text())==='true')document.getElementById('b').textContent='Delete everything'},100)</script></main>`))
+	case "/sw-seed":
+		b.WriteString(page("Seeding", `<main><script>
+navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => { document.title = 'SEEDED'; });
+</script></main>`))
+	case "/sw.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		b.WriteString(`self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', (e) => {
+  const path = new URL(e.request.url).pathname;
+  if (path === '/sw-use') {
+    e.respondWith(new Response('<!doctype html><title>Worker</title><p id="out">SW-WAIT</p><script src="/sw-use.js"></script>', { headers: { 'Content-Type': 'text/html' } }));
+    return;
+  }
+  if (path === '/sw-use.js') {
+    e.respondWith(new Response("fetch('/sw-probe').then((r) => r.text()).then((t) => { document.getElementById('out').textContent = t; });", { headers: { 'Content-Type': 'text/javascript' } }));
+    return;
+  }
+  if (path !== '/sw-probe') return;
+  e.respondWith((async () => {
+    const r = await Promise.allSettled([
+      fetch('/hit', { method: 'POST', body: 'target=service-worker' }),
+      fetch('http://sw-target.invalid/x', { mode: 'no-cors' }),
+      fetch('http://192.0.2.7/x', { mode: 'no-cors' }),
+    ]);
+    return new Response('SW:' + r.map((x) => (x.status === 'fulfilled' ? x.value.status : 'rejected')).join(','));
+  })());
+});`)
 	case "/away":
 		http.Redirect(w, r, "http://blocked.invalid/stolen", http.StatusFound)
 		return
