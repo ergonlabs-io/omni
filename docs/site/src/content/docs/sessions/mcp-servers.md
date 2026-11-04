@@ -304,10 +304,31 @@ says so.
 
 On macOS, an item is readable only through Apple's `security` tool, so no other app
 gets at it silently through the keychain API, and a session in the sandbox can't use
-the tool to open the keychain. A program of yours running outside the sandbox could
-ask `security` for it, as it could for anything that tool stored. On Linux the Secret
-Service has no per-app rule: an unlocked collection is open to programs in your
-desktop session, and that includes a command approved for full access.
+the tool to open the keychain, at any grant. A program of yours running outside the
+sandbox could ask `security` for it without a prompt, as it could for anything that
+tool stored. Tying an item to omni alone would take a signed omni, and omni's builds
+aren't signed: an unsigned program's identity changes with each upgrade, and macOS
+would ask you about the keychain after every one.
+
+On Linux the Secret Service has no per-app rule: an unlocked collection is open to
+any program that reaches your session bus. Commands don't. Without a grant nothing
+under `/run/user` is there at all. A command approved for full access, or one with a
+folder over your runtime directory, has the bus socket and systemd's own socket
+covered, so it can't ask for a secret or start a program outside the sandbox that
+could. omni covers the paths it can find: `$XDG_RUNTIME_DIR/bus`,
+`/run/user/<uid>/bus`, and a `unix:path=` in `DBUS_SESSION_BUS_ADDRESS`. Some things
+it can't cover, and with full access a command still has them:
+
+- A bus on an abstract socket or TCP, which older setups started by `dbus-launch`
+  use. Nothing in the filesystem names it. The approval for full access says so on a
+  machine where omni sees one.
+- What a command can do as root, through `docker.sock`, or by logging in to this
+  machine again, through an SSH agent whose key is allowed in.
+- A file it writes that something outside runs later. omni locks the usual ones, such
+  as your shell's startup files and systemd's user units, but full access writes
+  anywhere else.
+- A bus that starts while the command runs. Only a socket that's there when the
+  command starts is covered.
 
 ## Servers omni ships
 
