@@ -59,9 +59,11 @@ const (
 	CodeNameTaken      = "name_taken"
 	CodeFolderTaken    = "folder_taken"
 	CodeTooBroad       = "folder_too_broad"
-	CodeSignInFailed   = "sign_in_failed"
-	CodeSettingLocked  = "setting_locked"
-	CodeAgentNotReady  = "agent_not_ready"
+	// CodeProjectNotEmpty is a project that can't be removed while it has sessions.
+	CodeProjectNotEmpty = "project_not_empty"
+	CodeSignInFailed    = "sign_in_failed"
+	CodeSettingLocked   = "setting_locked"
+	CodeAgentNotReady   = "agent_not_ready"
 	// CodeNotNative is something only a native session can do, asked of a wrapped one.
 	// session.submit is one, as nothing carries a person's message to a wrapped agent,
 	// and so are session.interrupt and session.cancel, as nothing tells it to stop.

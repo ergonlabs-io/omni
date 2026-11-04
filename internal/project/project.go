@@ -51,6 +51,8 @@ var (
 	// anything above it. It would hold every folder below it, each of which would
 	// then resolve to it instead of getting a project of its own.
 	ErrTooBroad = errors.New("project: folder too broad to create a project for silently")
+	// ErrHasSessions is a project that can't be removed while sessions belong to it.
+	ErrHasSessions = errors.New("project: has sessions")
 	// ErrInvalid marks a refusal of what the caller passed, as opposed to a
 	// failure of the store.
 	ErrInvalid = errors.New("project: invalid")
@@ -384,6 +386,26 @@ func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
 		return Project{}, err
 	}
 	return r.Project, nil
+}
+
+// Remove deletes a project's record. Its name and aliases are free again, and its
+// folders resolve to no project, so the next session started in one gets a new project
+// with a new ID. Removing one that is already gone is ErrNotFound.
+func (s *Store) Remove(id event.ProjectID) error {
+	path, err := s.file(id)
+	if err != nil {
+		return err
+	}
+	release, err := s.exclusive()
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return err
 }
 
 // exclusive keeps every other writer out until the function it returns is called.

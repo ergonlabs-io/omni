@@ -1,0 +1,234 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/capacity"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/project"
+)
+
+func TestABrowserProfileIsItsProjectsAlone(t *testing.T) {
+	home := t.TempDir()
+	got, err := browserProfile(home, "prj_ABC234")
+	if err != nil || got != filepath.Join(home, "browser", "prj_ABC234") {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, id := range []event.ProjectID{"", "shared", "..", "prj_A/../prj_B", "prj_", "prj_A B", "prj_A\x00"} {
+		if got, err := browserProfile(home, id); err == nil {
+			t.Errorf("%q gave %q", id, got)
+		}
+	}
+
+	prepare := prepareBrowser(home, func() bool { return false })
+	browser := firstparty.Definition{Name: browserServer, Tier: event.TierBrowse}
+	if _, err := prepare(browser, firstparty.Scope{Session: "ses_1"}); !errors.Is(err, errNoProject) {
+		t.Errorf("a session with no project: %v", err)
+	}
+	if args, err := prepare(firstparty.Definition{Name: browserServer}, firstparty.Scope{}); args != nil || err != nil {
+		t.Errorf("a server that isn't a browser: %v %v", args, err)
+	}
+}
+
+// What a session holds, and nothing a repository or model says, is what picks the
+// profile: the daemon's launcher view for the session carries its project.
+func TestASessionsBrowserIsForItsProject(t *testing.T) {
+	var got []firstparty.Scope
+	def := browserCatalog()[0]
+	def.Tier = event.TierBrowse
+	launcher := firstparty.New(firstparty.Options{
+		Dir: shortDir(t), Catalog: []firstparty.Definition{def},
+		Enabled: func() []string { return []string{browserServer} },
+		Prepare: func(_ firstparty.Definition, s firstparty.Scope) ([]string, error) {
+			got = append(got, s)
+			return nil, errors.New("not launched")
+		},
+	})
+	defer launcher.Close()
+	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
+	session := api.NativeSession{Meta: event.SessionMeta{ID: "ses_1", ProjectID: "prj_A"}}
+	if _, err := n.config(session, familyOnly{}, false, nil, nil, nil, "").FirstParty.Open(context.Background(), browserServer); err == nil || !strings.Contains(err.Error(), "not launched") {
+		t.Fatalf("launched: %v", err)
+	}
+	if len(got) != 1 || got[0] != (firstparty.Scope{Project: "prj_A", Session: "ses_1"}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestWorktreesRenamesAndMovesKeepTheProfile(t *testing.T) {
+	repo := gitRepo(t)
+	committed(t, repo, "")
+	linked := filepath.Join(folder(t), "linked")
+	git(t, repo, "worktree", "add", "-q", "-b", "side", linked)
+
+	s, home := newProjects(t)
+	main, _, err := s.PlanSession(event.SessionMeta{ID: "ses_1"}, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, _, err := s.PlanSession(event.SessionMeta{ID: "ses_2"}, linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main.ProjectID == "" || side.ProjectID != main.ProjectID {
+		t.Fatalf("a worktree is another project: %q %q", main.ProjectID, side.ProjectID)
+	}
+	before, err := browserProfile(home, main.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The project's record is real now; rename it and move its folder.
+	p, err := s.projects.ResolveOrCreate(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := folder(t)
+	name := "renamed"
+	if _, err := s.UpdateProject(p.ID, project.Update{Name: &name, Folders: []event.Folder{rw(moved)}}); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := s.PlanSession(event.SessionMeta{ID: "ses_3"}, moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := browserProfile(home, again.ProjectID)
+	if err != nil || after != before {
+		t.Fatalf("moved and renamed: %q, was %q (%v)", after, before, err)
+	}
+}
+
+// mockProfile is a profile with a mock cookie in it, as Chrome lays one out.
+func mockProfile(t *testing.T, home string, id event.ProjectID) string {
+	t.Helper()
+	dir, err := browserProfile(home, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "Default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Default", "Cookies"), []byte("mock cookie"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// shortDir is a directory with room for a socket's path in it.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "br30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func gone(t *testing.T, path string) bool {
+	t.Helper()
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func TestClearingAProfileKeepsTheProject(t *testing.T) {
+	s, home := newProjects(t)
+	p, err := s.CreateProject("c/1", "shop", []event.Folder{rw(folder(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := mockProfile(t, home, p.ID)
+	if err := s.ClearBrowser(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(t, profile) {
+		t.Error("the profile is still there")
+	}
+	if _, err := s.GetProject(p.ID); err != nil {
+		t.Errorf("the project went too: %v", err)
+	}
+	if err := s.ClearBrowser("prj_MISSING"); !errors.Is(err, project.ErrNotFound) {
+		t.Errorf("no such project: %v", err)
+	}
+}
+
+func TestRemovingAProjectRemovesItsProfile(t *testing.T) {
+	s, home := newProjects(t)
+	dir := folder(t)
+	p, err := s.CreateProject("c/1", "shop", []event.Folder{rw(dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateProject("c/2", "other", []event.Folder{rw(folder(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := mockProfile(t, home, p.ID)
+	kept := mockProfile(t, home, other.ID)
+
+	// Not while a session belongs to it.
+	startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: p.ID}, "")
+	err = s.RemoveProject(context.Background(), p.ID)
+	if !errors.Is(err, project.ErrHasSessions) || !strings.Contains(err.Error(), "delete them first") {
+		t.Fatalf("removed with a session: %v", err)
+	}
+	if gone(t, profile) {
+		t.Fatal("a refused removal took the profile")
+	}
+	hold, err := s.sessions.Hold(context.Background(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hold.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	hold.Release()
+
+	if err := s.RemoveProject(context.Background(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(t, profile) {
+		t.Error("the profile outlived its project")
+	}
+	if gone(t, kept) {
+		t.Error("another project's profile went")
+	}
+	if _, err := s.GetProject(p.ID); !errors.Is(err, project.ErrNotFound) {
+		t.Errorf("the project is still there: %v", err)
+	}
+	// Its folder starts a new project, with a new ID and so an empty profile.
+	fresh, _, err := s.PlanSession(event.SessionMeta{ID: "ses_2"}, dir)
+	if err != nil || fresh.ProjectID == p.ID {
+		t.Errorf("%q %v", fresh.ProjectID, err)
+	}
+}
+
+func TestStartingPrunesProfilesWithNoProject(t *testing.T) {
+	s, home := newProjects(t)
+	p, err := s.CreateProject("c/1", "shop", []event.Folder{rw(folder(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := mockProfile(t, home, p.ID)
+	orphan := mockProfile(t, home, "prj_GONE")
+	shared := filepath.Join(home, "browser", "shared")
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneBrowsers(home, s.projects); err != nil {
+		t.Fatal(err)
+	}
+	if gone(t, kept) || !gone(t, orphan) || !gone(t, shared) {
+		t.Errorf("kept %v, orphan gone %v, shared gone %v", !gone(t, kept), gone(t, orphan), gone(t, shared))
+	}
+	if err := pruneBrowsers(t.TempDir(), s.projects); err != nil {
+		t.Errorf("no browser folder: %v", err)
+	}
+}

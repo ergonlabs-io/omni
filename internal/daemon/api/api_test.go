@@ -26,6 +26,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -64,6 +65,13 @@ func (f *fakeProjects) CreateProject(key, name string, folders []event.Folder) (
 }
 func (f *fakeProjects) UpdateProject(id event.ProjectID, u project.Update) (project.Project, error) {
 	return f.store.Update(id, u)
+}
+func (f *fakeProjects) RemoveProject(_ context.Context, id event.ProjectID) error {
+	return f.store.Remove(id)
+}
+func (f *fakeProjects) ClearBrowser(id event.ProjectID) error {
+	_, err := f.store.Get(id)
+	return err
 }
 func (f *fakeProjects) PlanSession(meta event.SessionMeta, path string) (event.SessionMeta, string, error) {
 	if f.planning != nil {
@@ -2071,6 +2079,32 @@ func TestProjects(t *testing.T) {
 		t.Errorf("update = %+v", updated)
 	}
 	refused(t, c, "project.update", UpdateProjectParams{ProjectID: "prj_missing"}, CodeNotFound)
+}
+
+func TestProjectRemoveAndClearBrowser(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	dir := filepath.Join(h.home, "shop")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	made := rpc[ProjectResult](t, c, "project.create", CreateProjectParams{ClientMsgID: "p", Name: "x", Folders: []event.Folder{{Path: dir, Access: event.AccessRW}}}).Project
+	rpc[Empty](t, c, "project.clearBrowser", ProjectRef{ProjectID: made.ID})
+	rpc[Empty](t, c, "project.remove", ProjectRef{ProjectID: made.ID})
+	refused(t, c, "project.get", ProjectRef{ProjectID: made.ID}, CodeNotFound)
+	refused(t, c, "project.remove", ProjectRef{ProjectID: made.ID}, CodeNotFound)
+	refused(t, c, "project.clearBrowser", ProjectRef{ProjectID: made.ID}, CodeNotFound)
+}
+
+func TestABusyBrowserAndAProjectWithSessionsSaySo(t *testing.T) {
+	for err, code := range map[error]string{
+		fmt.Errorf("%w: prj_1 still has 2 sessions", project.ErrHasSessions): CodeProjectNotEmpty,
+		fmt.Errorf("clearing: %w", firstparty.ErrBrowserBusy):                CodeSessionBusy,
+	} {
+		if got := errorOf(err); got.Data.Code != code || !strings.Contains(got.Message, err.Error()) {
+			t.Errorf("%v: %+v", err, got)
+		}
+	}
 }
 
 func TestProjectUpdateCanClearFolders(t *testing.T) {

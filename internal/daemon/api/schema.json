@@ -7431,6 +7431,15 @@
       },
       "x-grant": "session.observe"
     },
+    "project.clearBrowser": {
+      "params": {
+        "$ref": "#/$defs/ProjectRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.manage"
+    },
     "project.create": {
       "params": {
         "$ref": "#/$defs/CreateProjectParams"
@@ -7457,6 +7466,15 @@
         "$ref": "#/$defs/ListProjectsResult"
       },
       "x-grant": "session.observe"
+    },
+    "project.remove": {
+      "params": {
+        "$ref": "#/$defs/ProjectRef"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.manage"
     },
     "project.resolve": {
       "params": {

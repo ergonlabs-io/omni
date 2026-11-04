@@ -67,26 +67,27 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 	return nil
 }
 
-// connectShipped launches a server and connects to it, and closing the connection
-// stops it: one server is one connection. It goes through the same guard as any other
-// server, because being omni's own doesn't make what comes out of it, which is mostly
-// a web page, any less untrusted. It has no older transport to fall back on. The
-// secret goes no further than the header in this one client.
+// connectShipped opens a server and connects to it, and closing the connection gives
+// it up. One of its own stops with it. A browser is its project's, and stays up for
+// the project once this session lets it go. It goes through the same guard as any
+// other server, because being omni's own doesn't make what comes out of it, which is
+// mostly a web page, any less untrusted. It has no older transport to fall back on.
+// The secret goes no further than the header in this one client.
 func connectShipped(ctx context.Context, s Server, offer offer) (*client, error) {
-	process, err := s.launcher.Launch(ctx, s.Name)
+	lease, err := s.launcher.Open(ctx, s.Name)
 	if err != nil {
 		return nil, err
 	}
 	reach := s
-	reach.URL, reach.Headers = firstparty.URL, map[string]string{"Authorization": process.Authorization()}
-	httpClient, err := newHTTPClient(reach, offer, func(http.RoundTripper) http.RoundTripper { return process.Transport() })
+	reach.URL, reach.Headers = firstparty.URL, lease.Headers()
+	httpClient, err := newHTTPClient(reach, offer, func(http.RoundTripper) http.RoundTripper { return lease.Transport() })
 	if err != nil {
-		process.Stop()
+		lease.Close()
 		return nil, err
 	}
 	transport := &sdk.StreamableClientTransport{Endpoint: firstparty.URL, HTTPClient: httpClient, MaxEventSize: maxMessage}
 	return connect(ctx, transport, offer, func() {
 		httpClient.CloseIdleConnections()
-		process.Stop()
-	}, process.Failure)
+		lease.Close()
+	}, lease.Failure)
 }

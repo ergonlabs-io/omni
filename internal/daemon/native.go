@@ -157,7 +157,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 	if n.Settings != nil {
 		tuned = n.Settings(s.Meta.Model)
 	}
-	shipped := n.FirstParty
+	shipped := n.FirstParty.ForSession(s.Meta.ProjectID, s.Meta.ID)
 	if realModel {
 		shipped = shipped.OnRealModel()
 	}

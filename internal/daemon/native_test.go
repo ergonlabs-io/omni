@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -519,7 +520,9 @@ func (familyOnly) Family() string { return "fake" }
 func TestASessionGetsTheDaemonsLauncher(t *testing.T) {
 	launcher := firstparty.New(firstparty.Options{})
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
-	if got := n.config(api.NativeSession{}, familyOnly{}, false, nil, nil, nil, "").FirstParty; got != launcher {
+	// A view of it, for the session's project: see TestASessionsBrowserIsForItsProject.
+	got := n.config(api.NativeSession{}, familyOnly{}, false, nil, nil, nil, "").FirstParty
+	if got == nil || !slices.Equal(got.Enabled(), launcher.Enabled()) {
 		t.Fatalf("got %v", got)
 	}
 }

@@ -150,7 +150,21 @@ const state = {
   closing: false,
   shown: new Map(), // ref -> what the last read showed of it
   plans: new Map(),
+  lease: null, // the session holding the browser, by its lease's token
 };
+
+// adopt starts afresh for a session that has just taken the browser over. The daemon
+// owns one browser per project and lends it to one session at a time, with a token
+// on each request. Refs, plans and a pause are the last session's: a new one has to
+// read the page itself before it can act on it, and nobody is left to hand a pause
+// back. The page, and the profile's cookies, stay: they are the project's.
+function adopt(lease) {
+  if (lease === state.lease) return;
+  state.lease = lease;
+  state.shown = new Map();
+  state.plans.clear();
+  state.paused = false;
+}
 
 // One step at a time: there is one browser, and a person approves steps one by one.
 let queue = Promise.resolve();
@@ -937,12 +951,13 @@ function check(def, args) {
 
 // ---------------------------------------------------------------- protocol --
 
-async function call(params) {
+async function call(params, lease) {
   const name = params && params.name;
   const args = (params && params.arguments) || {};
   const meta = (params && params._meta) || {};
   if (name === PLAN) {
     return serial(async () => {
+      adopt(lease);
       try {
         const p = await plan(args.tool, args.arguments || {});
         const id = remember(p);
@@ -955,6 +970,7 @@ async function call(params) {
   }
   if (name === RESUME) {
     return serial(async () => {
+      adopt(lease);
       state.paused = false;
       state.shown = new Map();
       const p = state.page;
@@ -964,6 +980,7 @@ async function call(params) {
   const def = TOOLS.find((t) => t.name === name);
   if (!def) return text(`There is no tool called ${JSON.stringify(name)}.`, true);
   return serial(async () => {
+    adopt(lease);
     try {
       const p = await approved(String(meta['omni.plan'] || ''), name, args);
       return await act(name, args, p);
@@ -979,7 +996,7 @@ function json(v) {
   return text(JSON.stringify(v));
 }
 
-async function handle(msg) {
+async function handle(msg, lease) {
   const { id, method, params } = msg;
   switch (method) {
     case 'initialize': {
@@ -995,7 +1012,7 @@ async function handle(msg) {
     case 'tools/list':
       return { tools: TOOLS };
     case 'tools/call':
-      return call(params);
+      return call(params, lease);
   }
   const err = new Error(`no method ${method}`);
   err.code = -32601;
@@ -1045,6 +1062,8 @@ function serve(secret) {
       res.end();
       return;
     }
+    // At most one, as the daemon sends it. A request with none is a session's too.
+    const lease = String(req.headers['omni-lease'] || '');
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
@@ -1068,7 +1087,7 @@ function serve(secret) {
         return;
       }
       try {
-        send(res, 200, { jsonrpc: '2.0', id: msg.id, result: await handle(msg) });
+        send(res, 200, { jsonrpc: '2.0', id: msg.id, result: await handle(msg, lease) });
       } catch (e) {
         send(res, 200, { jsonrpc: '2.0', id: msg.id, error: { code: e.code || -32603, message: e.code ? e.message : 'internal error' } });
       }

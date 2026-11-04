@@ -1,25 +1,55 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"regexp"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
-// browserProfile is the browser's profile until BR-30 gives each project its own
-// (D57): one folder in the omni home, chosen here, which no repository or model can
-// name. Chrome opens a profile once, so until then one session at a time has the
-// browser, and another is told it's busy.
-const browserProfile = "browser/shared"
+// browserDir holds a browser profile per project (D57), in the omni home, which
+// the sandbox's floor hides from every command at every level.
+const browserDir = "browser"
+
+// projectID is what a project's ID looks like (see project.newID). A profile's folder
+// is named by it, so anything else is refused rather than joined into a path.
+var projectID = regexp.MustCompile(`^prj_[A-Za-z0-9]{1,64}$`)
+
+// errNoProject is a session that belongs to no project, which therefore has no
+// browser: there is no profile it could be given.
+var errNoProject = errors.New("this session belongs to no project, so it has no browser")
+
+// browserProfile is a project's profile: ~/.omni/browser/<prj_id>. Only the daemon
+// chooses it, from the session's project, so no repository file or model can name
+// one. A project's ID outlives a rename or a move, and every worktree of a repository
+// resolves to the same project, so they all share it.
+func browserProfile(home string, id event.ProjectID) (string, error) {
+	if id == "" {
+		return "", errNoProject
+	}
+	if !projectID.MatchString(string(id)) {
+		return "", fmt.Errorf("%q isn't a project ID, so it has no browser profile", id)
+	}
+	return filepath.Join(home, browserDir, string(id)), nil
+}
 
 // prepareBrowser is what the daemon chooses for a launch of a browser server: the
-// Chrome or Edge it drives, checked against the driver's pin, its profile, and
-// whether it has a window. Other servers get nothing.
-func prepareBrowser(home string, headed func() bool) func(firstparty.Definition) ([]string, error) {
-	return func(def firstparty.Definition) ([]string, error) {
+// Chrome or Edge it drives, checked against the driver's pin, its project's profile,
+// and whether it has a window. Other servers get nothing.
+func prepareBrowser(home string, headed func() bool) func(firstparty.Definition, firstparty.Scope) ([]string, error) {
+	return func(def firstparty.Definition, scope firstparty.Scope) ([]string, error) {
 		if def.Tier == "" {
 			return nil, nil
+		}
+		profile, err := browserProfile(home, scope.Project)
+		if err != nil {
+			return nil, err
 		}
 		chrome, err := driver.FindChrome()
 		if err != nil {
@@ -29,6 +59,70 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition)
 		if headed() {
 			mode = "--headed"
 		}
-		return []string{"--profile", filepath.Join(home, filepath.FromSlash(browserProfile)), "--chrome", chrome.Path, mode}, nil
+		return []string{"--profile", profile, "--chrome", chrome.Path, mode}, nil
 	}
+}
+
+// Browsers are the daemon's project browsers, as the protocol's project methods
+// need them: one to clear, or to go with its project.
+type Browsers struct {
+	home     string
+	launcher *firstparty.Launcher
+}
+
+// Clear stops a project's browser and deletes its profile, with every sign-in and
+// cookie in it. A session using the browser has to stop first.
+func (b Browsers) Clear(id event.ProjectID) error {
+	profile, err := browserProfile(b.home, id)
+	if err != nil {
+		return fmt.Errorf("%w %v", project.ErrInvalid, err)
+	}
+	return b.launcher.Retire(id, func() error { return os.RemoveAll(profile) })
+}
+
+// Retire stops a project's browser, deletes its profile, and then runs then, which
+// removes the project. The profile goes first: a removal that fails part way leaves
+// a project with an empty profile, never a profile with no project.
+func (b Browsers) Retire(id event.ProjectID, then func() error) error {
+	profile, err := browserProfile(b.home, id)
+	if err != nil {
+		return fmt.Errorf("%w %v", project.ErrInvalid, err)
+	}
+	return b.launcher.Retire(id, func() error {
+		if err := os.RemoveAll(profile); err != nil {
+			return err
+		}
+		return then()
+	})
+}
+
+// pruneBrowsers deletes every profile whose project is gone, and anything else in
+// the browser folder, such as BR-06's one shared profile. It runs as the daemon
+// starts, before any browser can, so what a removal left behind goes then.
+func pruneBrowsers(home string, projects *project.Store) error {
+	dir := filepath.Join(home, browserDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		id := event.ProjectID(e.Name())
+		if projectID.MatchString(string(id)) && e.IsDir() {
+			_, err := projects.Get(id)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, project.ErrNotFound) {
+				// Unsure is kept: a profile is only ever deleted for a project known to be gone.
+				errs = append(errs, err)
+				continue
+			}
+		}
+		errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+	}
+	return errors.Join(errs...)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -129,12 +130,18 @@ func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
 		Dir: run, Root: filepath.Join(root, "servers"), Catalog: firstparty.Catalog(),
 		Enabled: func() []string { return []string{browserName} },
 		Driver:  driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest},
-		Prepare: func(firstparty.Definition) ([]string, error) {
+		Prepare: func(firstparty.Definition, firstparty.Scope) ([]string, error) {
 			return []string{"--profile", profile, "--chrome", chrome.Path, mode}, nil
 		},
 	})
 	t.Cleanup(l.launcher.Close)
-	l.bench = newBench(t, Shipped(l.launcher)...)
+	l.wire(t, l.launcher)
+	return l
+}
+
+// wire gives l a session of its own, on launcher.
+func (l *live) wire(t *testing.T, launcher *firstparty.Launcher) {
+	l.bench = newBench(t, Shipped(launcher)...)
 	l.servers.opts.Tainted = l.tainted.Load
 	rules := policy.New(policy.Layers{})
 	l.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
@@ -146,7 +153,13 @@ func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
 	}
 	l.env.Gate = l.gate
 	l.env.Images = &tools.ImageStore{Root: t.TempDir(), Session: "s"}
-	return l
+}
+
+// next is another session in the same project, on the same browser.
+func (l *live) next(t *testing.T, session event.SessionID) *live {
+	n := &live{site: l.site, profile: l.profile, launcher: l.launcher, gate: &stepGate{answer: event.AllowOnce}}
+	n.wire(t, l.launcher.ForSession("", session))
+	return n
 }
 
 // browse runs one of the browser's tools.
@@ -367,7 +380,12 @@ func pipeOnly(t *testing.T, headed bool) {
 	if _, err := os.Stat(filepath.Join(l.profile, "DevToolsActivePort")); err == nil {
 		t.Error("a DevToolsActivePort file")
 	}
+	// The browser is the project's, and outlives the session that started it.
 	l.servers.Close()
+	if len(chromes(t, l.profile)) == 0 {
+		t.Fatal("the browser stopped with a session")
+	}
+	l.launcher.Close()
 	deadline := time.Now().Add(10 * time.Second)
 	for len(chromes(t, l.profile)) > 0 && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
@@ -457,6 +475,40 @@ func mb(t *testing.T, pids []string) float64 {
 		total += v
 	}
 	return total
+}
+
+// A project's browser goes from one session to the next with its page, as the
+// project's, but nothing of the last session's: its refs, plans and pause are gone,
+// so the next one reads before it acts. Meanwhile, another session is refused.
+func TestTheNextSessionGetsTheBrowserAndNotTheLastOnesRefs(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	email := ref(t, l.text("browser_read", map[string]any{}), "textbox", "Email")
+	running := chromes(t, l.profile)
+
+	waiting := l.next(t, "ses_2")
+	if out := waiting.text("browser_read", map[string]any{}); !strings.Contains(out, "in use by session") {
+		t.Fatalf("a second session wasn't refused: %s", out)
+	}
+
+	l.servers.Close()
+	next := l.next(t, "ses_3")
+	if out := next.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); !strings.Contains(out, "There is no "+email+" in the last read") {
+		t.Fatalf("acted on the last session's ref: %s", out)
+	}
+	read := next.text("browser_read", map[string]any{})
+	if !strings.Contains(read, "Email") {
+		t.Fatalf("not the same page: %s", read)
+	}
+	if out := next.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "person@example.invalid"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("type after reading: %s", out)
+	}
+	if now := chromes(t, l.profile); !maps.Equal(now, running) {
+		t.Errorf("a second browser: %v, was %v", now, running)
+	}
 }
 
 func TestEveryStepIsJudgedAsAnAction(t *testing.T) {
@@ -651,7 +703,9 @@ func TestAProfileInUseIsBusyAndAStaleLockIsCleared(t *testing.T) {
 	if out := two.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "busy") {
 		t.Fatalf("second: %s", out)
 	}
-	one.servers.Close()
+	// The browser is its daemon's: it stops when that daemon does, not when a session
+	// lets it go.
+	one.launcher.Close()
 	deadline := time.Now().Add(10 * time.Second)
 	for len(chromes(t, profile)) > 0 && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)

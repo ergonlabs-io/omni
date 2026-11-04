@@ -28,6 +28,8 @@ type Projects struct {
 	// DefaultModel is the model of a new session that nothing else names one for.
 	// May be nil.
 	DefaultModel func() string
+	// Browsers are the projects' browsers and profiles.
+	Browsers Browsers
 }
 
 // NewProjects returns the operations for an omni home. live may be nil.
@@ -39,6 +41,7 @@ func NewProjects(home string, live func(event.SessionID) sessionlog.Writer) *Pro
 		projects: project.NewStore(home),
 		sessions: sessionlog.NewStore(filepath.Join(home, "sessions")),
 		live:     live,
+		Browsers: Browsers{home: home},
 	}
 }
 
@@ -91,6 +94,32 @@ func (s *Projects) CreateProject(clientKey, name string, folders []event.Folder)
 // has its own copy of the folders.
 func (s *Projects) UpdateProject(id event.ProjectID, u project.Update) (project.Project, error) {
 	return s.projects.Update(id, u)
+}
+
+// RemoveProject deletes a project once no session belongs to it, and its browser
+// profile before it. A session stores its project's ID, so deleting the project under
+// one would leave it naming nothing.
+func (s *Projects) RemoveProject(ctx context.Context, id event.ProjectID) error {
+	if _, err := s.projects.Get(id); err != nil {
+		return err
+	}
+	left, err := s.sessions.List(ctx, event.SessionFilter{ProjectID: id})
+	if err != nil {
+		return err
+	}
+	if n := len(left); n > 0 {
+		return fmt.Errorf("%w: %s still has %d sessions, so it can't be removed: delete them first", project.ErrHasSessions, id, n)
+	}
+	return s.Browsers.Retire(id, func() error { return s.projects.Remove(id) })
+}
+
+// ClearBrowser deletes a project's browser profile, and keeps the project. Its
+// browser starts again, signed out of everything, when a session next uses it.
+func (s *Projects) ClearBrowser(id event.ProjectID) error {
+	if _, err := s.projects.Get(id); err != nil {
+		return err
+	}
+	return s.Browsers.Clear(id)
 }
 
 // PlanSession works out the session to start: in meta.ProjectID or, if that is

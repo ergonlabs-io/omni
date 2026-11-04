@@ -834,6 +834,55 @@ func TestFirstPartyServersAreOutOfReach(t *testing.T) {
 	}
 }
 
+// A project's browser profile holds its sign-ins, and on Linux, reading Chrome's
+// cookie file is reading them (BR-04). It is in the omni home, chosen by the daemon
+// (BR-30), so the floor hides it from every command whatever the session holds: a
+// grant of the omni home or of the profile itself, an escalation, or a link to it.
+func TestABrowserProfileIsOutOfReach(t *testing.T) {
+	b := newBox(t)
+	profile := mkdir(t, filepath.Join(b.omniHome, "browser", "prj_TEST"))
+	cookies := write(t, filepath.Join(profile, "Default", "Cookies"), "mock cookie\n")
+	link := filepath.Join(b.rw, "profile")
+	if err := os.Symlink(profile, link); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, esc tools.Escalation) {
+		t.Helper()
+		for _, script := range []string{
+			"cat " + cookies,
+			"cat " + filepath.Join(link, "Default", "Cookies"),
+			"ls " + profile + " | grep .",
+			"ls " + filepath.Dir(profile) + " | grep .",
+			"echo x >> " + cookies,
+		} {
+			if out, code := b.shEsc(t, esc, script); code == 0 || strings.Contains(out, "mock cookie") {
+				t.Errorf("%s: not stopped: %s: %s", name, script, out)
+			}
+		}
+		// Deleting and planting are judged by what is left. On macOS the calls are
+		// denied. On Linux the profile isn't in the command's view at all: the floor
+		// leaves the omni home out even when it's granted, and here, where it's under
+		// /tmp, the command's own empty /tmp takes its place, so rm -rf and mkdir -p
+		// succeed on that and are gone with it. Either way the real profile stays.
+		b.shEsc(t, esc, "rm -rf "+profile+" "+filepath.Join(link, "Default")+"; mkdir -p "+filepath.Join(profile, "Default", "planted"))
+		if read(t, cookies) != "mock cookie\n" {
+			t.Fatalf("%s: the profile was deleted or changed", name)
+		}
+		if _, err := os.Stat(filepath.Join(profile, "Default", "planted")); err == nil {
+			t.Fatalf("%s: something was planted in the profile", name)
+		}
+	}
+	check("no grant", tools.EscalateNone)
+	check("full escalation", tools.EscalateFull)
+	b.grant(b.omniHome, event.AccessRW)
+	b.grant(profile, event.AccessRW)
+	check("folder grants", tools.EscalateNone)
+	check("folder grants and full escalation", tools.EscalateFull)
+	if read(t, cookies) != "mock cookie\n" {
+		t.Error("the profile changed")
+	}
+}
+
 func TestFullEscalationKeepsTheFloor(t *testing.T) {
 	b := newBox(t)
 	secret := write(t, filepath.Join(b.home, ".ssh", "id"), "private key\n")

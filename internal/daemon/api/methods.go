@@ -200,6 +200,8 @@ var methodTable = func() map[string]method {
 		def("project.resolve", grantObserve, (*call).projectResolve),
 		def("project.create", grantManage, (*call).projectCreate),
 		def("project.update", grantManage, (*call).projectUpdate),
+		def("project.remove", grantManage, (*call).projectRemove),
+		def("project.clearBrowser", grantManage, (*call).projectClearBrowser),
 
 		def("approval.list", grantApproval, (*call).approvalList),
 		def("approval.decide", grantApproval, (*call).approvalDecide),
@@ -1360,6 +1362,19 @@ func (c *call) projectUpdate(p UpdateProjectParams) (ProjectResult, error) {
 		Defaults: p.Defaults,
 	})
 	return ProjectResult{updated}, err
+}
+
+// projectRemove deletes a project and its browser profile. Its sessions have to be
+// deleted first: each stores the project's ID, and none should be left naming one
+// that is gone.
+func (c *call) projectRemove(p ProjectRef) (Empty, error) {
+	return Empty{}, c.s.cfg.Projects.RemoveProject(c.ctx, p.ProjectID)
+}
+
+// projectClearBrowser deletes a project's browser profile, signing it out of
+// everything. A session using the browser has to stop first.
+func (c *call) projectClearBrowser(p ProjectRef) (Empty, error) {
+	return Empty{}, c.s.cfg.Projects.ClearBrowser(p.ProjectID)
 }
 
 // eachSession calls fn on the sessions in scope until it returns true: one if id

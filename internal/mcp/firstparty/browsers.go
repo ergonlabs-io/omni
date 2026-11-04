@@ -1,0 +1,302 @@
+package firstparty
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// DefaultBrowserIdle is how long a project's browser stays up with no session
+// holding it.
+const DefaultBrowserIdle = 10 * time.Minute
+
+// LeaseHeader carries a lease's token on every request a session sends its browser.
+// A browser that sees a new one starts afresh: refs, plans and a pause belong to the
+// session that made them (see server/browser.js).
+const LeaseHeader = "Omni-Lease"
+
+// A project has one browser for each browser server, which the daemon owns. Chrome
+// opens a profile once, and the profile is the project's (D57), so sessions in a
+// project take turns: one holds the browser at a time, and another is told so. The
+// browser outlives whoever held it, for DefaultBrowserIdle, so that a turn, a session
+// or a pane (BR-31) can come back to it.
+type browserKey struct {
+	name    string
+	project event.ProjectID
+}
+
+// shared is one project's browser.
+type shared struct {
+	p *Process
+	// holder is the session holding it, and holds how many leases it has. Empty
+	// and zero, it's free.
+	holder event.SessionID
+	holds  int
+	// token is the holder's, on every request it sends. A new holder gets a new one.
+	token string
+	// starting is closed once a launch in progress has finished, either way.
+	starting chan struct{}
+	// idle stops it once it has been free for long enough.
+	idle *time.Timer
+}
+
+// Lease is a connection's hold on a server: its own, or its project's browser. It
+// reaches the server with Headers and Transport, and Close gives it up.
+type Lease struct {
+	p       *Process
+	token   string
+	release func()
+	once    sync.Once
+}
+
+// Headers are what every request to the server carries: the secret, and for a
+// browser the lease's token.
+func (c *Lease) Headers() map[string]string {
+	h := map[string]string{"Authorization": c.p.Authorization()}
+	if c.token != "" {
+		h[LeaseHeader] = c.token
+	}
+	return h
+}
+
+// Transport reaches the server and nothing else. See Process.Transport.
+func (c *Lease) Transport() *http.Transport { return c.p.Transport() }
+
+// Failure says why the server stopped by itself. See Process.Failure.
+func (c *Lease) Failure() error { return c.p.Failure() }
+
+// Close gives the lease up. A server of its own stops. A browser stays up for the
+// project, and the next session in it can hold it. It can be called any number of
+// times.
+func (c *Lease) Close() { c.once.Do(c.release) }
+
+// Open is how a session reaches one of omni's servers. A browser is its project's,
+// held by this session until the lease is closed. Any other server is launched for
+// this lease alone and stops with it.
+func (l *Launcher) Open(ctx context.Context, name string) (*Lease, error) {
+	if l.Tier(name) == "" {
+		p, err := l.Launch(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		return &Lease{p: p, release: p.Stop}, nil
+	}
+	return l.lease(ctx, name)
+}
+
+// ErrBrowserBusy is a project's browser that another session holds, or that is being
+// cleared. What it says is a sentence for a person or a model.
+var ErrBrowserBusy = errors.New("this project's browser is busy")
+
+type busyError string
+
+func (e busyError) Error() string        { return string(e) }
+func (e busyError) Is(target error) bool { return target == ErrBrowserBusy }
+
+// busy is the sentence a second session in a project hears.
+func busy(holder event.SessionID) error {
+	return busyError(fmt.Sprintf("This project's browser is in use by session %s. A project has one browser, and one session at a time can use it: try again once that session has stopped.", holder))
+}
+
+func (l *Launcher) lease(ctx context.Context, name string) (*Lease, error) {
+	key := browserKey{name: name, project: l.scope.Project}
+	me := l.scope.Session
+	fresh, err := random(16)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	for {
+		if l.closed {
+			l.mu.Unlock()
+			return nil, errors.New("omni is stopping")
+		}
+		if l.retiring[key.project] {
+			l.mu.Unlock()
+			return nil, busyError("This project's browser is being cleared. Try again in a moment.")
+		}
+		b := l.browsers[key]
+		if b == nil {
+			b = &shared{}
+			l.browsers[key] = b
+		}
+		if b.holds > 0 && b.holder != me {
+			l.mu.Unlock()
+			return nil, busy(b.holder)
+		}
+		if b.starting != nil {
+			// The same session, opening twice at once: wait for the first.
+			wait := b.starting
+			l.mu.Unlock()
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			l.mu.Lock()
+			continue
+		}
+		if b.holds == 0 {
+			b.token = fresh
+		}
+		b.holder = me
+		b.holds++
+		token := b.token
+		if b.idle != nil {
+			b.idle.Stop()
+			b.idle = nil
+		}
+		if b.p != nil && !b.p.exited() {
+			p := b.p
+			l.mu.Unlock()
+			return &Lease{p: p, token: token, release: func() { l.release(key, b) }}, nil
+		}
+		// Not running, or it stopped by itself: start it, without the lock, as
+		// launching takes a while. Holding it already keeps every other session out.
+		dead := b.p
+		b.p = nil
+		b.starting = make(chan struct{})
+		l.mu.Unlock()
+		if dead != nil {
+			dead.Stop()
+		}
+		p, err := l.Launch(ctx, name)
+		l.mu.Lock()
+		close(b.starting)
+		b.starting = nil
+		if err == nil && l.browsers[key] != b {
+			// Close came in the meantime.
+			l.mu.Unlock()
+			p.Stop()
+			return nil, errors.New("omni is stopping")
+		}
+		if err != nil {
+			l.mu.Unlock()
+			l.release(key, b)
+			return nil, err
+		}
+		b.p = p
+		l.mu.Unlock()
+		return &Lease{p: p, token: token, release: func() { l.release(key, b) }}, nil
+	}
+}
+
+// release gives up one hold. The last one leaves the browser up for a while, or
+// forgets an entry with nothing running.
+func (l *Launcher) release(key browserKey, b *shared) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b.holds > 0 {
+		b.holds--
+	}
+	if b.holds > 0 {
+		return
+	}
+	b.holder = ""
+	if l.browsers[key] != b {
+		return
+	}
+	if b.p == nil && b.starting == nil {
+		delete(l.browsers, key)
+		return
+	}
+	idle := l.opts.BrowserIdle
+	if idle <= 0 {
+		idle = DefaultBrowserIdle
+	}
+	if b.idle != nil {
+		b.idle.Stop()
+	}
+	b.idle = time.AfterFunc(idle, func() { l.stopIdle(key, b) })
+}
+
+func (l *Launcher) stopIdle(key browserKey, b *shared) {
+	l.mu.Lock()
+	if l.browsers[key] != b || b.holds > 0 || b.starting != nil {
+		l.mu.Unlock()
+		return
+	}
+	delete(l.browsers, key)
+	p := b.p
+	l.mu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
+}
+
+// Browsing says whether a project's browser is running, and which session holds it,
+// empty when none does.
+func (l *Launcher) Browsing(project event.ProjectID) (running bool, holder event.SessionID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for key, b := range l.browsers {
+		if key.project != project {
+			continue
+		}
+		if b.p != nil && !b.p.exited() || b.starting != nil {
+			running = true
+		}
+		if b.holds > 0 {
+			holder = b.holder
+		}
+	}
+	return running, holder
+}
+
+// Retire stops a project's browser and runs clear, such as deleting its profile,
+// while no session can open it. It refuses while a session holds it: that session
+// has to stop first.
+func (l *Launcher) Retire(project event.ProjectID, clear func() error) error {
+	if l == nil {
+		return clear()
+	}
+	l.mu.Lock()
+	if l.retiring[project] {
+		l.mu.Unlock()
+		return busyError("This project's browser is already being cleared.")
+	}
+	for key, b := range l.browsers {
+		if key.project == project && (b.holds > 0 || b.starting != nil) {
+			l.mu.Unlock()
+			return busy(b.holder)
+		}
+	}
+	l.retiring[project] = true
+	var stopping []*Process
+	for key, b := range l.browsers {
+		if key.project != project {
+			continue
+		}
+		if b.idle != nil {
+			b.idle.Stop()
+		}
+		if b.p != nil {
+			stopping = append(stopping, b.p)
+		}
+		delete(l.browsers, key)
+	}
+	l.mu.Unlock()
+	for _, p := range stopping {
+		p.Stop()
+	}
+	err := clear()
+	l.mu.Lock()
+	delete(l.retiring, project)
+	l.mu.Unlock()
+	return err
+}
+
+// exited reports whether the process has gone, by itself or because it was told to.
+func (p *Process) exited() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}

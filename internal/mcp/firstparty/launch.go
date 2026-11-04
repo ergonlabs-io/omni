@@ -60,8 +60,19 @@ type Options struct {
 	Driver driver.Bundle
 	// Prepare is what a launch adds after a definition's own arguments: what only the
 	// daemon chooses, at the moment of launching, such as which browser to drive and
-	// its profile. An error stops the launch. Nil adds nothing.
-	Prepare func(Definition) ([]string, error)
+	// its profile. Scope is who the launch is for, as the daemon set it with
+	// ForSession, never anything a repository or model said. An error stops the
+	// launch. Nil adds nothing.
+	Prepare func(Definition, Scope) ([]string, error)
+	// BrowserIdle is how long a project's browser stays up once no session holds it,
+	// so that it outlives a turn and a session. Zero is DefaultBrowserIdle.
+	BrowserIdle time.Duration
+}
+
+// Scope is who a launch is for: the session, and the project it belongs to.
+type Scope struct {
+	Project event.ProjectID
+	Session event.SessionID
 }
 
 // Launcher starts first-party servers. One launch is one server, with its own socket
@@ -71,6 +82,8 @@ type Launcher struct {
 	// realModel is a run on a hosted model, which needs that level as well as each
 	// server's own.
 	realModel bool
+	// scope is who this view launches for. The daemon sets it per session.
+	scope Scope
 	*launches
 }
 
@@ -79,11 +92,32 @@ type launches struct {
 	mu      sync.Mutex
 	running map[*Process]bool
 	closed  bool
+	// browsers are the browsers running now, one per project and server.
+	browsers map[browserKey]*shared
+	// retiring are projects whose browser is being cleared or removed, which no
+	// session can open meanwhile.
+	retiring map[event.ProjectID]bool
 }
 
 // New returns a Launcher. Nothing is started yet.
 func New(opts Options) *Launcher {
-	return &Launcher{opts: opts, launches: &launches{running: map[*Process]bool{}}}
+	return &Launcher{opts: opts, launches: &launches{
+		running:  map[*Process]bool{},
+		browsers: map[browserKey]*shared{},
+		retiring: map[event.ProjectID]bool{},
+	}}
+}
+
+// ForSession is the Launcher as one session has it: what it launches is for that
+// session, in that project. It shares launches, browsers and Close with l. Nil stays
+// nil.
+func (l *Launcher) ForSession(project event.ProjectID, session event.SessionID) *Launcher {
+	if l == nil {
+		return nil
+	}
+	view := *l
+	view.scope = Scope{Project: project, Session: session}
+	return &view
 }
 
 // OnRealModel is the Launcher as a run on a hosted model has it: no server is
@@ -137,8 +171,10 @@ func (l *Launcher) Tier(name string) event.ActionTier {
 	return l.opts.Catalog[i].Tier
 }
 
-// Launch starts a server. It is ready when this returns, in that a request sent to its
-// socket waits for it. A file that isn't what this build shipped never runs.
+// Launch starts a server of its own, for whoever calls it. It is ready when this
+// returns, in that a request sent to its socket waits for it. A file that isn't what
+// this build shipped never runs. A session reaches a server through Open, which
+// shares a browser between the sessions of a project.
 func (l *Launcher) Launch(ctx context.Context, name string) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -234,7 +270,7 @@ func (l *Launcher) start(def Definition, dir, socket string) (*Process, error) {
 func (l *Launcher) program(def Definition, dir string) (string, []string, error) {
 	args := slices.Clone(def.Args)
 	if l.opts.Prepare != nil {
-		more, err := l.opts.Prepare(def)
+		more, err := l.opts.Prepare(def, l.scope)
 		if err != nil {
 			return "", nil, err
 		}
@@ -333,6 +369,12 @@ func (l *Launcher) Close() {
 	var running []*Process
 	for p := range l.running {
 		running = append(running, p)
+	}
+	for key, b := range l.browsers {
+		if b.idle != nil {
+			b.idle.Stop()
+		}
+		delete(l.browsers, key)
 	}
 	l.mu.Unlock()
 	var stopping sync.WaitGroup

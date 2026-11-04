@@ -57,6 +57,12 @@ type Projects interface {
 	ResolveProject(path string) (*project.Project, error)
 	CreateProject(clientKey, name string, folders []event.Folder) (project.Project, error)
 	UpdateProject(id event.ProjectID, u project.Update) (project.Project, error)
+	// RemoveProject deletes a project that has no sessions left, with its browser
+	// profile.
+	RemoveProject(ctx context.Context, id event.ProjectID) error
+	// ClearBrowser deletes a project's browser profile, with every sign-in in it,
+	// and keeps the project.
+	ClearBrowser(id event.ProjectID) error
 	PlanSession(meta event.SessionMeta, path string) (event.SessionMeta, string, error)
 	StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error)
 	GrantFolder(ctx context.Context, id event.SessionID, clientKey, path string, access event.FolderAccess) (uint64, error)

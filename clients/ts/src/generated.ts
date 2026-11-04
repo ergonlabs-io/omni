@@ -1343,9 +1343,11 @@ export interface Methods {
   'mcpAuth.signOut': { params: MCPServerRef; result: SignOutResult }
   'mcpAuth.status': { params: MCPSignInRef; result: SignInProgress }
   'model.list': { params: Empty; result: ModelListResult }
+  'project.clearBrowser': { params: ProjectRef; result: Empty }
   'project.create': { params: CreateProjectParams; result: ProjectResult }
   'project.get': { params: ProjectRef; result: ProjectResult }
   'project.list': { params: ListProjectsParams; result: ListProjectsResult }
+  'project.remove': { params: ProjectRef; result: Empty }
   'project.resolve': { params: ResolveParams; result: ResolveResult }
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
   'schedule.create': { params: CreateScheduleParams; result: ScheduleResult }

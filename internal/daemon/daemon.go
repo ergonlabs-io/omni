@@ -183,6 +183,10 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver,
 		Prepare: prepareBrowser(home, models.BrowserHeaded)})
 	defer shipped.Close()
+	projects.Browsers.launcher = shipped
+	if err := pruneBrowsers(home, projects.projects); err != nil {
+		logger.Printf("removing the browser profiles of removed projects: %v", err)
+	}
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
