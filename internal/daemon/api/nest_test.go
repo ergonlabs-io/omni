@@ -316,3 +316,66 @@ func TestAFreshChildOfACleanParentIsClean(t *testing.T) {
 		t.Error("the child is tainted")
 	}
 }
+
+// spawnedBrowser is spawned for a browser child.
+func spawnedBrowser(t *testing.T, n *heldNative, s NativeSession, call event.ToolCallID) (NativeSession, chan event.Result) {
+	t.Helper()
+	got := make(chan event.Result, 1)
+	go func() {
+		res, err := s.Nest.Spawn(context.Background(), loop.Spawn{Call: call, Task: "read a page", Model: "m", Browser: true})
+		if err != nil {
+			t.Errorf("spawn: %v", err)
+			return
+		}
+		got <- res
+	}()
+	return started(t, &n.fakeNative), got
+}
+
+// A browser child is marked for what it is by the daemon, starts tainted although
+// its parent is clean, and its result taints the parent: every return is read as a
+// page would be until decision 12 says otherwise.
+func TestABrowserChildTaintsItsParentWithItsResult(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	parent := h.session(c, "s")
+	say(t, c, parent.ID, "m", "go")
+	run := started(t, &n.fakeNative)
+	child, got := spawnedBrowser(t, n, run, "call")
+	defer func() { n.release(parent.ID) }()
+
+	if child.Meta.Role != event.RoleBrowser {
+		t.Errorf("the child's role is %q", child.Meta.Role)
+	}
+	if s := rpc[SessionResult](t, c, "session.get", SessionRef{child.Meta.ID}).Session; !s.Tainted {
+		t.Error("the browser child isn't tainted")
+	}
+	if s := rpc[SessionResult](t, c, "session.get", SessionRef{parent.ID}).Session; s.Tainted {
+		t.Error("the parent is tainted before the child has returned anything")
+	}
+	n.release(child.Meta.ID)
+	<-got
+	if s := rpc[SessionResult](t, c, "session.get", SessionRef{parent.ID}).Session; !s.Tainted {
+		t.Error("the browser child's result didn't taint its parent")
+	}
+}
+
+// A plain child of a clean parent has no role.
+func TestAPlainChildHasNoRole(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	parent := h.session(c, "s")
+	say(t, c, parent.ID, "m", "go")
+	run := started(t, &n.fakeNative)
+	child, got := spawned(t, n, run, "call")
+	defer func() {
+		n.release(child.Meta.ID)
+		<-got
+		n.release(parent.ID)
+	}()
+	if child.Meta.Role != "" {
+		t.Errorf("the child's role is %q", child.Meta.Role)
+	}
+}

@@ -82,7 +82,20 @@ type SessionMeta struct {
 	// Sandbox is what confines a native session's commands, set when it starts. Empty
 	// is omni's own sandbox. SandboxExternal is a host a person said is the boundary.
 	Sandbox SandboxMode `json:"sandbox,omitempty"`
+	// Role is what the daemon started a session to be, when it is more than a plain
+	// session. Only the daemon sets it, at the start, and it never changes, so policy
+	// can go by it: nothing a model or a page says reaches it.
+	Role SessionRole `json:"role,omitempty"`
 }
+
+// SessionRole says what a session was started for. Like every enum here it is open,
+// and a reader that doesn't know one treats the session as a plain one, so a role
+// may only ever take things away.
+type SessionRole string
+
+// RoleBrowser is a child that reads and drives pages (BR-10). Policy denies it
+// commands and edits, and its work comes back to its parent as tainted.
+const RoleBrowser SessionRole = "browser"
 
 // SandboxMode says what confines a native session's commands. Like every enum here
 // it is open: a run confines with omni's own sandbox unless the mode is

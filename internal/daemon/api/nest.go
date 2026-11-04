@@ -448,6 +448,9 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if req.Fork {
 		meta.ForkOf = n.id
 	}
+	if req.Browser {
+		meta.Role = event.RoleBrowser
+	}
 	s.sandboxMode(&meta)
 	ignored := ""
 	if req.Worktree {
@@ -629,6 +632,15 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	// doesn't get to start clean. A fork has the entry already, by copying it.
 	if parent.view().tainted && !w.view().tainted {
 		if err := taintFrom(ctx, l, taintInheritedReason, taintInheritedSource); err != nil {
+			return err
+		}
+	}
+	// A browser child reads pages, so what it sends back is read as a page would be,
+	// from the first word: its result taints its parent whatever it turns out to have
+	// seen. Whether a result of fields the parent set in advance could be exempt is
+	// decision 12, and until it is made nothing is.
+	if meta.Role == event.RoleBrowser && !w.view().tainted {
+		if err := taintFrom(ctx, l, taintBrowserReason, taintBrowserSource); err != nil {
 			return err
 		}
 	}

@@ -39,7 +39,7 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 
 // Of makes the rules from a session's record and log, for one this daemon doesn't run.
 func (f PolicyFiles) Of(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error) {
-	var l policy.Layers
+	l := policy.Layers{Role: meta.Role}
 	var err error
 	if l.Org, err = policy.Load(f.Org); err != nil {
 		return nil, fmt.Errorf("organization policy: %w", err)

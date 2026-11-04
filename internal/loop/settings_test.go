@@ -136,3 +136,20 @@ func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
 		})
 	}
 }
+
+// The schema is in every frozen prefix and doesn't change for a browser child: the
+// flag is read from a call without being advertised, and the schema's bytes stay put.
+func TestSpawnBrowserIsReadAndNotAdvertised(t *testing.T) {
+	for input, want := range map[string]bool{`{"task":"t"}`: false, `{"task":"t","browser":true}`: true} {
+		nest := &spawnNest{}
+		b := newBench(t, serve(anthropicStream(call("c1", "spawn", input))), serve(anthropicStream(text("done"))))
+		b.nest = nest
+		requestAfter(t, b)
+		if len(nest.got) != 1 || nest.got[0].Browser != want {
+			t.Fatalf("%s: got %+v", input, nest.got)
+		}
+	}
+	if strings.Contains(spawnSchema, "browser") {
+		t.Error("the spawn schema advertises browser, which changes every prefix")
+	}
+}

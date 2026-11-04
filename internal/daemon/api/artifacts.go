@@ -19,6 +19,9 @@ const (
 	taintInheritedReason = "the session that started this one is tainted"
 	taintInheritedSource = "parent"
 
+	taintBrowserReason = "a browser session reads pages"
+	taintBrowserSource = "browser"
+
 	taintMessageReason = "a message from a tainted session"
 	taintResultReason  = "the result of a tainted child session"
 )

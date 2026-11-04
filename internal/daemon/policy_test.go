@@ -220,3 +220,21 @@ func TestAForkKeepsTheRulesAboveIt(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+// A browser child's rules come from the role its record holds, so a policy file that
+// allows everything still leaves it without a shell, and its sibling with one.
+func TestPolicyFilesGiveABrowserChildNoShell(t *testing.T) {
+	dir := t.TempDir()
+	user := filepath.Join(dir, "user")
+	writePolicyFile(t, user, "tool bash * allow\ntool edit * allow\n")
+	files := PolicyFiles{Org: filepath.Join(dir, "org"), User: user}
+	for role, want := range map[event.SessionRole]policy.Decision{"": policy.Allow, event.RoleBrowser: policy.Deny} {
+		e, err := files.Of(context.Background(), event.SessionMeta{Role: role}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := decideBash(t, e); got != want {
+			t.Errorf("role %q: bash is %s, want %s", role, got, want)
+		}
+	}
+}

@@ -31,6 +31,9 @@ type Spawn struct {
 	// Wake makes it a background child: Spawn doesn't wait for it, and this says what it
 	// sends that starts a turn here. Empty means Spawn waits.
 	Wake string
+	// Browser makes it a browser child (event.RoleBrowser): it can't run commands or
+	// edit, and what it sends back taints this session.
+	Browser bool
 }
 
 // Nest is the daemon's side of a session's tree. It is an interface because the
@@ -274,6 +277,10 @@ type spawnInput struct {
 	Worktree   bool   `json:"worktree"`
 	Background bool   `json:"background"`
 	Wake       string `json:"wake"`
+	// Browser is not in the schema, whose bytes are in every frozen prefix. A model
+	// is told of it where it learns about browsers, and a call that sets it gets a
+	// child the daemon confines.
+	Browser bool `json:"browser"`
 }
 
 // wake is what the input asks a child to wake this session with.
@@ -317,7 +324,7 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 		if model == "" {
 			model = t.s.model
 		}
-		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree, Wake: wake})
+		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree, Wake: wake, Browser: in.Browser})
 		return t.s.heardFrom(ctx, call.ID, res, err, env)
 	})
 }

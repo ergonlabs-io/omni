@@ -248,6 +248,9 @@ type Layers struct {
 	// Repo has one list per repo. A repo is untrusted input, so these only ever take
 	// away from what the others decided (D36).
 	Repo [][]Rule
+	// Role is what the session was started as. A role only narrows, like a repo, and
+	// an unknown one adds nothing.
+	Role event.SessionRole
 }
 
 // Rules is an Engine over a fixed set of layers.
@@ -262,7 +265,7 @@ var _ Engine = (*Rules)(nil)
 func New(l Layers) *Rules {
 	return &Rules{
 		deciding:  [][]Rule{l.Org, l.User, defaults},
-		narrowing: slices.Concat(l.Repo, [][]Rule{floor}, actionFloor),
+		narrowing: slices.Concat(l.Repo, [][]Rule{floor}, actionFloor, roleFloor(l.Role)),
 	}
 }
 

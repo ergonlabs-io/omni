@@ -808,6 +808,7 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkPa
 		Model:     model,
 		ForkOf:    source.ID,
 		Request:   request,
+		Role:      source.Role, // a fork of a browser session is one
 	}
 	c.s.sandboxMode(&meta)
 	log, lease, err := c.s.cfg.Sessions.Create(c.ctx, meta)
