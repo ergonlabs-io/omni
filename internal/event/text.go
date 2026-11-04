@@ -269,4 +269,11 @@ func (o ModelOutput) text() string {
 	return fmt.Sprintf("model output: %s, %d items", o.Family, len(o.Items))
 }
 
+func (t Tombstone) text() string {
+	if t.Of == "" {
+		return "removed"
+	}
+	return "removed " + string(t.Of)
+}
+
 func (u Unknown) text() string { return "[" + string(u.Type) + "]" }

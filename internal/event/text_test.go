@@ -59,6 +59,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindMCPServer:        "mcp server docs running",
 		KindContextPrefix:    "context prefix: m, 1 tools (model switch)",
 		KindModelOutput:      "model output: anthropic, 1 items",
+		KindTombstone:        "removed tool_call",
 	}
 	for _, body := range allBodies() {
 		got := Item{Body: body}.Text()

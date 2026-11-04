@@ -44,6 +44,7 @@ const (
 	KindMCPServer        Kind = "mcp_server"
 	KindContextPrefix    Kind = "context_prefix"
 	KindModelOutput      Kind = "model_output"
+	KindTombstone        Kind = "tombstone"
 )
 
 // bodyTypes is the one place kinds are registered. Anything not listed
@@ -73,6 +74,7 @@ var bodyTypes = map[Kind]bodyType{
 	KindMCPServer:        bodyOf[MCPServer](),
 	KindContextPrefix:    bodyOf[ContextPrefix](),
 	KindModelOutput:      bodyOf[ModelOutput](),
+	KindTombstone:        bodyOf[Tombstone](),
 }
 
 type bodyType struct {

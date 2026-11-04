@@ -540,6 +540,19 @@ type ModelOutput struct {
 	Items  []json.RawMessage `json:"items"`
 }
 
+// Tombstone is what is left of an entry whose content was removed, such as one a
+// secret got into. It is written over the entry where it stands, so the entry
+// keeps its seq, its envelope and its item's ID, and nothing that counts or
+// points at entries moves. Of is the kind it was, and Hash the entry's whole line
+// as it was, as "sha256:" and hex, for anyone who kept a copy to check it against.
+// Either can be absent when the entry was too small to hold it: the session's
+// record of its tombstones always has both. A reader that folds by item ID sees a
+// tombstone as the item's latest state and shows nothing of what it was.
+type Tombstone struct {
+	Of   Kind   `json:"of,omitempty"`
+	Hash string `json:"hash,omitempty"`
+}
+
 // ThreadLink ties a child thread to the thread and tool call that spawned it.
 type ThreadLink struct {
 	ParentSession SessionID      `json:"parentSession"`
@@ -774,3 +787,4 @@ func (MCPSignIn) ItemKind() Kind        { return KindMCPSignIn }
 func (MCPServer) ItemKind() Kind        { return KindMCPServer }
 func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
 func (ModelOutput) ItemKind() Kind      { return KindModelOutput }
+func (Tombstone) ItemKind() Kind        { return KindTombstone }

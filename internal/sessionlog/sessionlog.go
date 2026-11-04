@@ -139,6 +139,9 @@ type Store interface {
 	// such as an older build, or that has only just taken it.
 	Holder(ctx context.Context, id event.SessionID) (event.Holder, error)
 	List(ctx context.Context, f event.SessionFilter) ([]event.SessionMeta, error)
+	// Tombstones returns the session's record of the entries a Hold tombstoned, oldest
+	// first.
+	Tombstones(ctx context.Context, id event.SessionID) ([]Tombstoned, error)
 }
 
 // Cursor is a place in a session's files, just past the entry with seq Seq. The zero
@@ -158,6 +161,10 @@ type Hold interface {
 	// Release lets go, leaving the epoch where it was. It does nothing after a Lease
 	// or another Release.
 	Release() error
+	// Tombstone drops the content of the entries with these seqs, and keeps their seqs,
+	// their places and a hash of each. It is for what must not stay, such as a secret
+	// that got into a tool's output. The record of what it did is Store.Tombstones.
+	Tombstone(seqs []uint64, reason string) (TombstoneResult, error)
 	// Delete removes the session for good and lets go. It stops being a session the
 	// moment its meta goes, so a crash after that leaves only files nothing lists,
 	// which a Create of the same ID would take over.

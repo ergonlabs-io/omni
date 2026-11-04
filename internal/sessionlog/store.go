@@ -140,7 +140,24 @@ func (s *fileStore) Open(ctx context.Context, id event.SessionID) (Log, error) {
 	if _, err := ownSession(dir); err != nil {
 		return nil, err
 	}
+	if err := s.finishTombstones(filepath.Join(dir, "log")); err != nil {
+		return nil, err
+	}
 	return openLog(filepath.Join(dir, "log"), id, s.opts)
+}
+
+// finishTombstones carries out tombstones a crash left half done, so a writer never
+// writes after a segment that still has what was being removed.
+func (s *fileStore) finishTombstones(log string) error {
+	if _, err := os.Stat(filepath.Join(log, tombstonePending)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	lock, err := lockFile(filepath.Join(log, "lock"), ErrLocked)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(lock)
+	return finishTombstones(log, s.opts.sync)
 }
 
 // Acquire takes the session's lease at the next epoch. The bump is durable

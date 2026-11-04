@@ -29,6 +29,7 @@ func allBodies() []Body {
 			Params: json.RawMessage(`{"max_tokens":1}`), CacheKey: "ses_1", ProjectionVersion: 1, Reason: "model switch",
 		},
 		ModelOutput{Family: "anthropic", Items: []json.RawMessage{json.RawMessage(`{"type":"text","text":"ok"}`)}},
+		Tombstone{Of: KindToolCall, Hash: "sha256:00"},
 		AssistantMessage{Content: []Part{sampleFile}, Phase: PhaseFinalAnswer},
 		Reasoning{Summary: "thinking"},
 		ToolCall{

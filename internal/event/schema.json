@@ -1101,6 +1101,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "tombstone"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Tombstone"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "tool_call"
               }
             },
@@ -1170,6 +1185,7 @@
             "taint",
             "task",
             "todo",
+            "tombstone",
             "tool_call",
             "usage",
             "user_message"
@@ -2186,6 +2202,60 @@
         "text",
         "status"
       ],
+      "type": "object"
+    },
+    "Tombstone": {
+      "properties": {
+        "hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "of": {
+          "anyOf": [
+            {
+              "examples": [
+                "approval_decision",
+                "approval_request",
+                "assistant_message",
+                "child_session",
+                "compaction",
+                "context_prefix",
+                "diff",
+                "folder_grant",
+                "git_write_grant",
+                "mcp_server",
+                "mcp_sign_in",
+                "model_call",
+                "model_output",
+                "network_grant",
+                "notice",
+                "peer_message",
+                "reasoning",
+                "result",
+                "taint",
+                "task",
+                "todo",
+                "tombstone",
+                "tool_call",
+                "usage",
+                "user_message"
+              ],
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "ToolCall": {
