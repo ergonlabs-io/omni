@@ -118,6 +118,15 @@ a repo can't set them, and neither can `OMNI_*`.
 | `budget.day_max_tokens` | integer | none | Tokens every native session together can spend in a local calendar day |
 | `budget.day_max_dollars` | number | none | The same in dollars, at list price |
 
+## `[sessions]`
+
+How long omni keeps what sessions wrote. See
+[Retention](../../configuration/configuration-file/#retention). Global only.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sessions.retention_days` | integer | `30` | Days after a session last changed before `omni sessions gc` removes it. A native session's checkpoints are kept no longer |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

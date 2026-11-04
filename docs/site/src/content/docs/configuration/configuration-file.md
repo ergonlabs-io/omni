@@ -421,6 +421,24 @@ If a limit can't be measured, it stops the session rather than letting it spend:
 `[budget]` is global: a repo has no say in what your account spends. `OMNI_*` can't reach it.
 `-c` takes all four keys on `omni serve`, as in `omni -c budget.day_max_dollars=10 serve`.
 
+## Retention
+
+`[sessions]` says how long omni keeps what sessions wrote:
+
+```toml
+[sessions]
+retention_days = 30   # the default
+```
+
+It is one number for everything that ages out. `omni sessions gc` removes the sessions
+nothing has written to for longer, and a native session's checkpoints never get older.
+Nothing is removed for you: until you run `omni sessions gc --yes`, only checkpoints age
+out. gc leaves a session, and says why, while anything in its tree is running, followed
+or waiting for an answer, or was left by an agent that stopped without ending it.
+
+`[sessions]` is global, and a repo can't set it. A value under 1 is refused, and the
+default stands.
+
 ## Per-agent config
 
 Per-agent settings go in an `[agents.<name>]` table:
