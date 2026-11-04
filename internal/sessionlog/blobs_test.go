@@ -269,3 +269,20 @@ func TestBlobRefsSurviveConcurrentPutsAndDrops(t *testing.T) {
 		}
 	}
 }
+
+// A ref line can carry more after a space, for a later build, and still reads.
+func TestBlobRefLinesCanGrow(t *testing.T) {
+	b, s := newBlobs(t)
+	create(t, s, "ses_a")
+	ref := putBlob(t, b, "ses_a", "a capture")
+	path := filepath.Join(s.root, "ses_a", blobRefsFile)
+	if err := os.WriteFile(path, []byte(string(ref)+" capture 1730000000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read(b, "ses_a", ref); err != nil || got != "a capture" {
+		t.Errorf("%q, %v", got, err)
+	}
+	if gc, err := b.Collect(ctx, 0); err != nil || gc.Removed != 0 {
+		t.Errorf("%+v, %v", gc, err)
+	}
+}

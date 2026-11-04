@@ -222,7 +222,8 @@ func (b *Blobs) addRef(dir string, ref event.BlobRef) error {
 
 func hasRef(data []byte, ref event.BlobRef) bool {
 	for line := range bytes.Lines(data) {
-		if string(bytes.TrimSuffix(line, []byte("\n"))) == string(ref) {
+		field, _, _ := bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte(" "))
+		if string(field) == string(ref) {
 			return true
 		}
 	}
@@ -251,7 +252,10 @@ func readRefs(dir string) ([]event.BlobRef, error) {
 		if !bytes.HasSuffix(line, []byte("\n")) {
 			break // cut short by a crash, and the Put never returned
 		}
-		ref := event.BlobRef(bytes.TrimSuffix(line, []byte("\n")))
+		// A line is a ref, then perhaps more, after a space, that a later build added:
+		// what it is, say, for a retention of its own. This one reads the ref.
+		field, _, _ := bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte(" "))
+		ref := event.BlobRef(field)
 		if _, err := parseBlobRef(ref); err != nil {
 			return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, filepath.Join(dir, blobRefsFile), err)
 		}
@@ -321,14 +325,18 @@ func (b *Blobs) Drop(session event.SessionID, ref event.BlobRef) error {
 		return err
 	}
 	defer unlock()
-	refs, err := readRefs(dir)
+	if _, err := readRefs(dir); err != nil {
+		return err // damaged: it's not for a drop to decide what it meant
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	var kept bytes.Buffer
-	for _, r := range refs {
-		if r != ref {
-			kept.WriteString(string(r) + "\n")
+	for line := range bytes.Lines(data) {
+		field, _, _ := bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte(" "))
+		if bytes.HasSuffix(line, []byte("\n")) && string(field) != string(ref) {
+			kept.Write(line) // whole, with whatever a later build put after the ref
 		}
 	}
 	tmp, err := os.CreateTemp(dir, blobRefsFile+".*")
