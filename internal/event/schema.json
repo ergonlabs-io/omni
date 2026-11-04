@@ -2397,6 +2397,7 @@
           "anyOf": [
             {
               "examples": [
+                "activity",
                 "approval_decision",
                 "approval_request",
                 "assistant_message",
