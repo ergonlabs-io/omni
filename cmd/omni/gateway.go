@@ -19,6 +19,8 @@ USAGE
     omni gateway add <name> --url <url> [flags]
     omni gateway change <name> --url <url> [flags]
     omni gateway key <name>
+    omni gateway certs <name> [--ca <file>] [--cert <file> --cert-key <file>]
+    omni gateway certs <name> [--no-ca] [--no-cert]
     omni gateway test <name> [--model <model>]
     omni gateway use <name> [--model <model>]
     omni gateway use --none
@@ -33,6 +35,14 @@ it at the terminal, or read it from stdin. It's never an argument, which other
 programs can see. A key doesn't follow a gateway to another server: "change" to a new
 address drops it, so run "key" again.
 
+"certs" gives a gateway its own CA bundle, for a company that runs its own
+certificate authority, and a client certificate and key, for one that asks for
+mutual TLS. This command reads the files and sends what's in them: the daemon keeps
+a copy in ~/.omni, which no session can read, and never sends it back. The CA is
+trusted for this gateway alone. A key with a passphrase isn't taken. Run "certs"
+again with the new files to rotate them: open sessions present the new certificate
+on their next connection. Like a key, they don't follow a gateway to another server.
+
 "remove", "use --none" and a new address stop open sessions too: nothing more goes
 to the gateway, and a session's next message is refused and says why.
 
@@ -46,7 +56,12 @@ FLAGS
     --model <model>        a model, if the gateway can't list them; can repeat
     --key-helper <path>    a program that prints a short-lived key, instead of a key
     --helper-arg <arg>     an argument for it; can repeat
-    --no-key               a server on this machine that takes no key
+    --no-key               no key: a server on this machine, or a gateway that
+                           takes only a client certificate
+    --ca <file>            a PEM bundle of CA certificates to trust for this gateway
+    --cert <file>          a PEM client certificate, then any intermediates
+    --cert-key <file>      its PEM private key, with no passphrase
+    --no-ca, --no-cert     take the CA bundle, or the client certificate, away
     --json                 the daemon's answer, on one line
 
 While omni is holding real credentials, a gateway that takes a key stays saved and
@@ -62,6 +77,11 @@ type gatewayFlags struct {
 	asJSON  bool
 	words   []string
 	helping bool
+	ca      string
+	cert    string
+	certKey string
+	noCA    bool
+	noCert  bool
 }
 
 func parseGatewayFlags(raw []string) (*gatewayFlags, error) {
@@ -92,6 +112,16 @@ func parseGatewayFlags(raw []string) (*gatewayFlags, error) {
 			f.none = true
 		case "--no-key":
 			f.noKey = true
+		case "--no-ca":
+			f.noCA = true
+		case "--no-cert":
+			f.noCert = true
+		case "--ca":
+			f.ca, err = next()
+		case "--cert":
+			f.cert, err = next()
+		case "--cert-key":
+			f.certKey, err = next()
 		case "--url":
 			f.save.URL, err = next()
 		case "--style":
@@ -156,6 +186,8 @@ func runGateway(inv *Invocation) int {
 		return saveGateway(f, names[0], true)
 	case "key":
 		return setGatewayKey(f, names[0])
+	case "certs":
+		return setGatewayCerts(f, names[0])
 	case "test":
 		return testGateway(f, names[0])
 	case "use":
@@ -240,6 +272,68 @@ func setGatewayKey(f *gatewayFlags, name string) int {
 	}
 	fmt.Fprintf(os.Stdout, "saved the key for %s\n", cell(got.Name))
 	return exitOK
+}
+
+// setGatewayCerts reads the files a person named, here, and sends what's in them. The
+// daemon never opens a path a client chose.
+func setGatewayCerts(f *gatewayFlags, name string) int {
+	p := api.GatewayCertsParams{Name: name, RemoveCA: f.noCA, RemoveClientCert: f.noCert}
+	if (f.cert == "") != (f.certKey == "") {
+		return usageError(gatewayHelp, "--cert and --cert-key go together")
+	}
+	if f.ca == "" && f.cert == "" && !f.noCA && !f.noCert {
+		return usageError(gatewayHelp, "gateway certs needs --ca, --cert and --cert-key, --no-ca or --no-cert")
+	}
+	for _, file := range []struct {
+		path string
+		into *string
+		what string
+	}{{f.ca, &p.CA, "the CA bundle"}, {f.cert, &p.ClientCert, "the client certificate"}, {f.certKey, &p.ClientKey, "the key"}} {
+		if file.path == "" {
+			continue
+		}
+		data, err := readCertFile(file.path)
+		if err != nil {
+			errorf("%s can't be read: %v\n", file.what, err)
+			return exitUnavailable
+		}
+		*file.into = data
+	}
+	var got api.Gateway
+	if err := setupCall("gateway.setCerts", p, &got); err != nil {
+		return report(err)
+	}
+	if f.asJSON {
+		return printJSON(got)
+	}
+	var has []string
+	if got.CA {
+		has = append(has, "its own CA bundle")
+	}
+	if got.ClientCert {
+		has = append(has, "a client certificate")
+	}
+	if len(has) == 0 {
+		has = append(has, "no certificates of its own")
+	}
+	fmt.Fprintf(os.Stdout, "%s has %s. Check it with: omni gateway test %s\n", cell(got.Name), strings.Join(has, " and "), cell(got.Name))
+	return exitOK
+}
+
+func readCertFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > 1<<20 {
+		return "", fmt.Errorf("it's too big to be one")
+	}
+	return string(data), nil
 }
 
 func readKey() (string, error) {

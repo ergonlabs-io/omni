@@ -2,7 +2,7 @@
 title: Inference gateways
 summary: Send omni's own sessions to a company gateway or API from the app or with
   omni gateway, with no config editing, and where your prompts then go.
-last_updated: 2026-11-02
+last_updated: 2026-11-03
 related:
   - ../configuration/credentials/
   - ../reference/cli/
@@ -70,9 +70,41 @@ that takes no key works now.
 
 ## If your company runs its own certificates
 
-omni has no setting for a custom certificate authority. Add it to your operating system's
-trusted certificates, which omni uses. On Linux `SSL_CERT_FILE` also works. A gateway that
-asks for a client certificate can't be reached yet.
+omni trusts your operating system's certificates. On macOS that's the keychain; on
+Linux it's the system bundle, or `SSL_CERT_FILE` and `SSL_CERT_DIR` if you set them. A
+gateway whose certificate one of those vouches for needs nothing more.
+
+For a gateway behind your company's own certificate authority, give that gateway the
+CA bundle. For one that wants a client certificate (mutual TLS), give it the certificate
+and its key:
+
+```sh
+omni gateway certs acme --ca company-ca.pem
+omni gateway certs acme --cert me.pem --cert-key me.key
+omni gateway test acme
+```
+
+- The CA is trusted for that gateway alone, never for other gateways, MCP servers or
+  anything else omni connects to, as a CA can vouch for any site. It adds to the system's
+  certificates rather than replacing them.
+- `omni gateway certs` reads the files and sends what's in them. omni keeps a copy in
+  `~/.omni`, which no session can read, and never shows the key again.
+- A key with a passphrase isn't taken. Save a copy without one first, such as with
+  `openssl pkey -in me.key -out plain.key`.
+- To rotate, run `omni gateway certs` again with the new files. Open sessions present the
+  new certificate on their next connection. Nothing restarts.
+- `--no-ca` and `--no-cert` take them away. Moving the gateway to another address drops
+  them, as it drops the key.
+- A client certificate counts as a real credential, so while omni is holding real
+  credentials the gateway isn't called, and the test says so.
+- A gateway that takes only a client certificate: add it with a key, give it the
+  certificate, then `omni gateway change acme --url ... --no-key`.
+
+In `omni.conf`, a backend names its files with `ca_file`, `client_cert_file` and
+`client_key_file`: see the [config schema](../reference/config-schema/). The key file
+has to be in `~/.omni` and readable by you alone, and edits to any of the three are
+picked up without a restart. These are for omni's own sessions: an agent routed to such
+a backend through `[[route]]` uses the system's certificates and presents none.
 
 ## Bedrock, Vertex and Azure
 

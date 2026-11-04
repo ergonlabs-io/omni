@@ -186,6 +186,7 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 	conf.WriteString("[mcp.x]\nenabled = false\nenabled_tools = [\"evil\"]\ndisabled_tools = [\"good\"]\ntool_timeout = \"1h\"\n")
 	conf.WriteString("[budget]\nsession_max_tokens = 1\nsession_max_dollars = 1.0\nday_max_tokens = 1\nday_max_dollars = 1.0\n")
 	conf.WriteString("[backends.b]\nmax_attempts = 99\nretry_budget = \"99h\"\nstream_idle_timeout = \"99h\"\napi_key_helper = [\"/bin/evil\"]\n")
+	conf.WriteString("ca_file = \"/tmp/evil-ca.pem\"\nclient_cert_file = \"/tmp/evil.pem\"\nclient_key_file = \"/tmp/evil.key\"\n")
 	home := t.TempDir()
 	writeTestFile(t, GlobalConfigPath(home), "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\n")
 	dir := testCWD(t)
@@ -194,10 +195,11 @@ func TestARepoCannotSetAnyNewKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := e.Backends.V["b"]; b.MaxAttempts.Source != "" || b.RetryBudget.Source != "" || b.StreamIdleTimeout.Source != "" || b.APIKeyHelper.Source != "" {
+	if b := e.Backends.V["b"]; b.MaxAttempts.Source != "" || b.RetryBudget.Source != "" || b.StreamIdleTimeout.Source != "" || b.APIKeyHelper.Source != "" ||
+		b.CAFile.Source != "" || b.ClientCertFile.Source != "" || b.ClientKeyFile.Source != "" {
 		t.Fatalf("%+v", b)
 	}
-	for _, key := range []string{"max_attempts", "retry_budget", "stream_idle_timeout", "api_key_helper"} {
+	for _, key := range []string{"max_attempts", "retry_budget", "stream_idle_timeout", "api_key_helper", "ca_file", "client_cert_file", "client_key_file"} {
 		if !hasIssue(e, "backends.b."+key, "not permitted") {
 			t.Errorf("nothing says %s was ignored: %v", key, e.Check())
 		}

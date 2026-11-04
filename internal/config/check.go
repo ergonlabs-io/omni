@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/clientcert"
 )
 
 // CodexChatGPTUpstream is Codex's default endpoint for ChatGPT logins.
@@ -23,6 +25,8 @@ var credentialPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{6,}`),
 	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`),
 	regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._-]{16,}`),
+	// A PEM private key, pasted where a path to one goes.
+	regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
 }
 
 // looksLikeCredential reports whether s matches a known credential shape.
@@ -52,6 +56,7 @@ func runChecks(e *Effective) {
 	checkRoutes(e)
 	checkBackendCredentials(e)
 	checkBackendKeys(e)
+	checkBackendTLS(e)
 	checkChatGPTRouting(e)
 	checkNative(e)
 	checkModels(e)
@@ -208,6 +213,9 @@ func scanCredentials(e *Effective) {
 		for hk, hv := range b.Headers {
 			check("backends."+name+".headers."+hk, b.Source, hv)
 		}
+		check("backends."+name+".ca_file", b.CAFile.Source, b.CAFile.V)
+		check("backends."+name+".client_cert_file", b.ClientCertFile.Source, b.ClientCertFile.V)
+		check("backends."+name+".client_key_file", b.ClientKeyFile.Source, b.ClientKeyFile.V)
 	}
 }
 
@@ -238,7 +246,7 @@ func checkBackendCredentials(e *Effective) {
 	}
 	for _, name := range sortedBackendNames(e.Backends.V) {
 		b := e.Backends.V[name]
-		if b.APIKeyEnv != "" || b.APIKeyHelper.Source != "" || b.Policy(upstream) != AuthNone {
+		if b.APIKeyEnv != "" || b.APIKeyHelper.Source != "" || b.HasClientCert() || b.Policy(upstream) != AuthNone {
 			continue
 		}
 		if u, err := url.Parse(b.BaseURL); err == nil && isLoopbackAddr(u.Host) {
@@ -278,6 +286,41 @@ func checkBackendKeys(e *Effective) {
 				b.APIKeyEnv, e.CredentialsPathForMessage(), name,
 			),
 			Source: b.Source,
+			Level:  LevelWarning,
+		})
+	}
+}
+
+// checkBackendTLS reads each backend's certificate files as a request would, and says
+// now what would stop one: a file that can't be read, a key outside omni's home or
+// that others can read, or a CA bundle with no CA in it. It also says that a route
+// to such a backend goes without them, as a launch's proxy doesn't use them.
+func checkBackendTLS(e *Effective) {
+	for _, name := range sortedBackendNames(e.Backends.V) {
+		b := e.Backends.V[name]
+		files := b.TLSFiles(e.home)
+		if !files.Set() {
+			continue
+		}
+		if _, err := clientcert.Config(files); err != nil {
+			e.checkIssues = append(e.checkIssues, Issue{
+				Path:    "backends." + name,
+				Message: fmt.Sprintf("backend %q can't use its certificates: %v", name, err),
+				Source:  b.Source,
+				Level:   LevelError,
+			})
+		}
+	}
+	for i, r := range e.Routes.V {
+		b, ok := e.Backends.V[r.Backend]
+		if !ok || !b.TLSFiles(e.home).Set() {
+			continue
+		}
+		e.checkIssues = append(e.checkIssues, Issue{
+			Path: fmt.Sprintf("route[%d]", i),
+			Message: fmt.Sprintf("backend %q has ca_file or a client certificate, which only omni's own sessions use: "+
+				"an agent routed there goes without them, so use the system's trusted certificates for it instead", r.Backend),
+			Source: r.Source,
 			Level:  LevelWarning,
 		})
 	}

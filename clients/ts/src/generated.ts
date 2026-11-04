@@ -76,6 +76,7 @@ ForkParams?: ForkParams
 ForkResult?: ForkResult
 GapParams?: GapParams
 Gateway?: Gateway
+GatewayCertsParams?: GatewayCertsParams
 GatewayKeyParams?: GatewayKeyParams
 GatewayListResult?: GatewayListResult
 GatewayRef?: GatewayRef
@@ -763,6 +764,8 @@ subscriptionId: string
 export interface Gateway {
 apiStyle: string
 authScheme?: (string | null)
+ca: boolean
+clientCert: boolean
 credential: string
 destination?: (Destination | null)
 detail?: (string | null)
@@ -779,6 +782,14 @@ name: string
 selected: boolean
 state: string
 url: string
+}
+export interface GatewayCertsParams {
+ca?: (string | null)
+clientCert?: (string | null)
+clientKey?: (string | null)
+name: string
+removeCa?: (boolean | null)
+removeClientCert?: (boolean | null)
 }
 export interface GatewayKeyParams {
 key: string
@@ -1465,6 +1476,7 @@ export interface Methods {
   'gateway.remove': { params: GatewayRef; result: StatusResult }
   'gateway.save': { params: GatewaySaveParams; result: Gateway }
   'gateway.select': { params: GatewaySelectParams; result: StatusResult }
+  'gateway.setCerts': { params: GatewayCertsParams; result: Gateway }
   'gateway.setKey': { params: GatewayKeyParams; result: Gateway }
   'gateway.test': { params: GatewayTestParams; result: GatewayTestResult }
   'inbox.list': { params: ListInboxParams; result: ListInboxResult }

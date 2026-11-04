@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/clientcert"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/profile"
@@ -71,6 +73,7 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		default:
 			g.Credential = api.CredentialNone
 		}
+		g.CA, g.ClientCert = b.CAFile.V != "", b.HasClientCert()
 		g.Destination = backendDestination(b)
 		if st, ok := stored[name]; ok && b.Gateway {
 			g.Headers, g.Models, g.Listed = config.HeaderLines(st.Headers), orEmpty(st.Models), orEmpty(st.Listed)
@@ -139,6 +142,13 @@ func (s *Settings) SaveGateway(p api.GatewaySaveParams) (api.Gateway, error) {
 	}
 	if !config.SameOrigin(old.BaseURL, g.BaseURL) {
 		s.Readiness.Models.Helpers.Forget(p.Name)
+		// A CA vouches for whatever it signed, and a certificate was given for that
+		// server: neither follows a gateway to another, as a key doesn't.
+		if err := config.RemoveGatewayCerts(s.Home, p.Name); err != nil {
+			return api.Gateway{}, err
+		}
+	} else {
+		g.CA, g.ClientCert = old.CA, old.ClientCert
 	}
 	stored[p.Name] = g
 	if err := config.SaveGateways(s.Home, stored); err != nil {
@@ -171,6 +181,92 @@ func (s *Settings) SetGatewayKey(p api.GatewayKeyParams) (api.Gateway, error) {
 	}
 	return s.listed(p.Name), nil
 }
+
+// SetGatewayCerts gives a gateway its own CA bundle or client certificate, or takes one
+// away. The daemon checks what it was given and writes it to files of its own naming in
+// omni's home, so a client never has the daemon read a file of the client's choosing,
+// and what a file held never comes back, in an answer or an error. Nothing is called.
+func (s *Settings) SetGatewayCerts(p api.GatewayCertsParams) (api.Gateway, error) {
+	bad := func(format string, args ...any) (api.Gateway, error) {
+		return api.Gateway{}, fmt.Errorf("%w: "+format, append([]any{api.ErrBadSetting}, args...)...)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	gatewayMoving.Lock()
+	defer gatewayMoving.Unlock()
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil {
+		return api.Gateway{}, err
+	}
+	g, ok := stored[p.Name]
+	if !ok {
+		return bad("there's no gateway called %s", p.Name)
+	}
+	wantPair := p.ClientCert != "" || p.ClientKey != ""
+	switch {
+	case p.CA != "" && p.RemoveCA:
+		return bad("give a CA bundle or take it away, not both")
+	case wantPair && p.RemoveClientCert:
+		return bad("give a client certificate or take it away, not both")
+	case wantPair && (p.ClientCert == "" || p.ClientKey == ""):
+		return bad("a client certificate and its key come together")
+	case p.CA == "" && !wantPair && !p.RemoveCA && !p.RemoveClientCert:
+		return bad("give a CA bundle, a client certificate and its key, or something to take away")
+	case len(p.CA) > maxCertPEM || len(p.ClientCert) > maxCertPEM || len(p.ClientKey) > maxCertPEM:
+		return bad("that's too big to be a certificate")
+	}
+	if p.CA != "" {
+		if _, err := clientcert.CACerts([]byte(p.CA)); err != nil {
+			return bad("the CA bundle %v", err)
+		}
+	}
+	if wantPair {
+		if _, err := clientcert.CheckPair([]byte(p.ClientCert), []byte(p.ClientKey)); err != nil {
+			return bad("%v", err)
+		}
+	}
+	// Files before the flags that point at them, so a failure leaves the gateway as it
+	// was. A flag goes before its files, so nothing points at a file that's gone.
+	if p.CA != "" {
+		if err := config.SaveGatewayCert(s.Home, p.Name, config.GatewayCAFile, []byte(p.CA)); err != nil {
+			return api.Gateway{}, err
+		}
+		g.CA = true
+	}
+	if wantPair {
+		// The key and certificate are swapped together as far as two files can be: a
+		// handshake that reads one of each fails, and the next reads both.
+		if err := config.SaveGatewayCert(s.Home, p.Name, config.GatewayKeyFile, []byte(p.ClientKey)); err != nil {
+			return api.Gateway{}, err
+		}
+		if err := config.SaveGatewayCert(s.Home, p.Name, config.GatewayCertFile, []byte(p.ClientCert)); err != nil {
+			return api.Gateway{}, err
+		}
+		g.ClientCert = true
+	}
+	g.CA = g.CA && !p.RemoveCA
+	g.ClientCert = g.ClientCert && !p.RemoveClientCert
+	stored[p.Name] = g
+	if err := config.SaveGateways(s.Home, stored); err != nil {
+		return api.Gateway{}, err
+	}
+	var gone []string
+	if p.RemoveCA {
+		gone = append(gone, config.GatewayCAFile)
+	}
+	if p.RemoveClientCert {
+		gone = append(gone, config.GatewayCertFile, config.GatewayKeyFile)
+	}
+	if len(gone) > 0 {
+		if err := config.RemoveGatewayCerts(s.Home, p.Name, gone...); err != nil {
+			return api.Gateway{}, err
+		}
+	}
+	return s.listed(p.Name), nil
+}
+
+// maxCertPEM bounds a CA bundle, a certificate chain or a key a client sends.
+const maxCertPEM = 1 << 20
 
 // checkGateway turns a save into what's stored. An error is written to be shown, and
 // doesn't repeat a URL that held a key.
@@ -259,8 +355,10 @@ func (s *Settings) checkGateway(p api.GatewaySaveParams, eff *config.Effective, 
 			return bad(errors.New("say which key helper to use with this address"))
 		}
 	case api.CredentialNone:
-		if !onLoopback(clean) {
-			return bad(errors.New("a gateway on another machine needs a key or a key helper"))
+		// A client certificate can be all a gateway takes. It's given after the gateway
+		// is saved, so one with a key is changed to none once it has one.
+		if !onLoopback(clean) && !(sameServer && old.ClientCert) {
+			return bad(errors.New("a gateway on another machine needs a key, a key helper or a client certificate. To use only a client certificate, save it with a key, give it the certificate, then change it to no key"))
 		}
 	default:
 		return bad(fmt.Errorf("%q isn't a way to get a key", p.Credential))
@@ -366,9 +464,17 @@ func probeWords(b config.Backend, family string, r provider.ProbeResult) string 
 	case provider.ProbeTimeout:
 		return fmt.Sprintf("%s didn't answer in time. Check the URL, and that this machine can reach it.", host)
 	case provider.ProbeCertificate:
-		return fmt.Sprintf("This machine doesn't trust %s's certificate, so omni sent nothing more. If your company runs its own certificate authority, add it to this machine's trusted certificates. omni has no setting of its own for one.", host)
+		if b.CAFile.V != "" {
+			return fmt.Sprintf("omni doesn't trust %s's certificate, so it sent nothing more. Neither this machine's trusted certificates nor the CA bundle given for %s vouch for it: check the bundle is your company's CA, the one that signed the gateway's certificate, and that the certificate names %s.", host, b.Name, hostOnly(host))
+		}
+		return fmt.Sprintf("This machine doesn't trust %s's certificate, so omni sent nothing more. If your company runs its own certificate authority, give this gateway its CA bundle (omni gateway certs %s --ca FILE), or add it to this machine's trusted certificates.", host, b.Name)
 	case provider.ProbeClientCert:
-		return fmt.Sprintf("%s asks for a client certificate, and omni can't present one yet.", host)
+		if b.HasClientCert() {
+			return fmt.Sprintf("%s refused the client certificate omni presented. Check it's the one the gateway expects, that it hasn't expired, and that its key is the one made with it.", host)
+		}
+		return fmt.Sprintf("%s asks for a client certificate. Give this gateway one with omni gateway certs %s --cert FILE --cert-key FILE.", host, b.Name)
+	case provider.ProbeClientCertFile:
+		return fmt.Sprintf("omni couldn't present a client certificate to %s, so it sent nothing: %s.", host, strings.TrimSuffix(r.Detail, "."))
 	case provider.ProbeNotFound:
 		return fmt.Sprintf("Nothing answered at %s. Check the URL: it's the address before /v1.", b.BaseURL)
 	case provider.ProbeRedirected:
@@ -440,6 +546,11 @@ func (s *Settings) RemoveGateway(p api.GatewayRef) (api.StatusResult, error) {
 	}
 	if g.APIKeyEnv != "" {
 		if err := config.RemoveCredential(s.Home, g.APIKeyEnv); err != nil {
+			return api.StatusResult{}, err
+		}
+	}
+	if config.CheckGatewayName(p.Name) == nil {
+		if err := config.RemoveGatewayCerts(s.Home, p.Name); err != nil {
 			return api.StatusResult{}, err
 		}
 	}
@@ -567,6 +678,14 @@ func backendDestination(b config.Backend) *api.Destination {
 	}
 	d.Text = fmt.Sprintf("Prompts, the files sessions read and what commands print go to %s (%s). Whoever runs it can read them and decides where they go next.", b.Name, d.Host)
 	return d
+}
+
+// hostOnly is a host:port without its port.
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
 }
 
 func hostOf(raw string) string {

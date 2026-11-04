@@ -131,6 +131,9 @@ Global only. A backend is a destination a routing rule can target.
 | `models.<glob>.api_style` | `anthropic` \| `openai` | the backend's | The API style one model speaks on this backend. |
 | `model` | string | — | What to ask this backend for, absent a rule's own. |
 | `headers` | table | — | Extra headers on every request to this backend. |
+| `ca_file` | path | — | A PEM bundle of CA certificates, trusted for this backend alone, on top of the system's. Native sessions only. |
+| `client_cert_file` | path | — | A PEM client certificate, for a backend that wants mutual TLS. Native sessions only. |
+| `client_key_file` | path | — | Its PEM private key: no passphrase, mode `600`, and inside `~/.omni`. |
 
 ```toml
 [backends.openrouter]

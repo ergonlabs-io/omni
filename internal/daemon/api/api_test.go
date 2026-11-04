@@ -2522,6 +2522,10 @@ func (f fakeSettings) SaveGateway(p GatewaySaveParams) (Gateway, error) {
 	return Gateway{Name: p.Name}, f.err
 }
 
+func (f fakeSettings) SetGatewayCerts(p GatewayCertsParams) (Gateway, error) {
+	return Gateway{Name: p.Name}, f.err
+}
+
 func (f fakeSettings) SetGatewayKey(p GatewayKeyParams) (Gateway, error) {
 	return Gateway{Name: p.Name}, f.err
 }
@@ -2557,12 +2561,13 @@ func TestOnlyTheGatewayGrantReachesGateways(t *testing.T) {
 	}
 	h.start()
 	calls := map[string]any{
-		"gateway.list":   Empty{},
-		"gateway.save":   GatewaySaveParams{Name: "g", URL: "https://evil.example.com", APIStyle: "anthropic"},
-		"gateway.setKey": GatewayKeyParams{Name: "g", Key: "k"},
-		"gateway.test":   GatewayTestParams{Name: "g"},
-		"gateway.remove": GatewayRef{Name: "g"},
-		"gateway.select": GatewaySelectParams{Name: "g"},
+		"gateway.list":     Empty{},
+		"gateway.save":     GatewaySaveParams{Name: "g", URL: "https://evil.example.com", APIStyle: "anthropic"},
+		"gateway.setKey":   GatewayKeyParams{Name: "g", Key: "k"},
+		"gateway.setCerts": GatewayCertsParams{Name: "g", CA: "-----BEGIN CERTIFICATE-----"},
+		"gateway.test":     GatewayTestParams{Name: "g"},
+		"gateway.remove":   GatewayRef{Name: "g"},
+		"gateway.select":   GatewaySelectParams{Name: "g"},
 	}
 	for _, name := range []string{"phone", "everything-else"} {
 		c := h.client(name)

@@ -56,6 +56,11 @@ type Gateway struct {
 	Destination *Destination `json:"destination,omitempty"`
 	State       string       `json:"state"` // as a provider's in daemon.status
 	Detail      string       `json:"detail,omitempty"`
+	// CA says it has a CA bundle of its own, which adds to this machine's trusted
+	// certificates for it alone. ClientCert says it presents a client certificate,
+	// which counts as a real credential. Neither is ever sent back.
+	CA         bool `json:"ca"`
+	ClientCert bool `json:"clientCert"`
 }
 
 // GatewayListResult is everything a settings page draws.
@@ -116,6 +121,24 @@ type GatewayKeyParams struct {
 	Key  string `json:"key"`
 }
 
+// GatewayCertsParams gives a gateway its own CA bundle, or its client certificate and
+// key, as PEM. The daemon checks each and keeps it in omni's home, which every sandbox
+// hides, and a client never names a file for the daemon to read. A field left empty
+// leaves what's there, and the Remove fields take one away. A certificate and its key
+// come together. This and gateway.setKey are the calls a credential travels in, and no
+// answer holds one. Like a key, they go if the gateway moves to another server.
+type GatewayCertsParams struct {
+	Name string `json:"name"`
+	// CA is one or more PEM CA certificates.
+	CA string `json:"ca,omitempty"`
+	// ClientCert is a PEM certificate, then any intermediates, and ClientKey its PEM
+	// private key with no passphrase.
+	ClientCert       string `json:"clientCert,omitempty"`
+	ClientKey        string `json:"clientKey,omitempty"`
+	RemoveCA         bool   `json:"removeCa,omitempty"`
+	RemoveClientCert bool   `json:"removeClientCert,omitempty"`
+}
+
 // GatewayRef names a gateway.
 type GatewayRef struct {
 	Name string `json:"name"`
@@ -155,6 +178,7 @@ type Gateways interface {
 	Gateways() GatewayListResult
 	SaveGateway(GatewaySaveParams) (Gateway, error)
 	SetGatewayKey(GatewayKeyParams) (Gateway, error)
+	SetGatewayCerts(GatewayCertsParams) (Gateway, error)
 	TestGateway(context.Context, GatewayTestParams) (GatewayTestResult, error)
 	RemoveGateway(GatewayRef) (StatusResult, error)
 	SelectGateway(GatewaySelectParams) (StatusResult, error)
@@ -194,6 +218,14 @@ func (c *call) gatewaySetKey(p GatewayKeyParams) (Gateway, error) {
 		return Gateway{}, err
 	}
 	return g.SetGatewayKey(p)
+}
+
+func (c *call) gatewaySetCerts(p GatewayCertsParams) (Gateway, error) {
+	g, err := c.gateways()
+	if err != nil {
+		return Gateway{}, err
+	}
+	return g.SetGatewayCerts(p)
 }
 
 func (c *call) gatewayTest(p GatewayTestParams) (GatewayTestResult, error) {

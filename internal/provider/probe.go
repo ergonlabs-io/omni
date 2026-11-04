@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/clientcert"
 	"github.com/ergonlabs-io/omni/internal/config"
 )
 
@@ -24,18 +25,21 @@ const (
 	ProbeUnreachable ProbeOutcome = "unreachable"    // no such host, or nothing answering
 	ProbeTimeout     ProbeOutcome = "timeout"        // it took too long
 	ProbeCertificate ProbeOutcome = "untrusted_cert" // this machine doesn't trust its certificate
-	ProbeClientCert  ProbeOutcome = "client_cert"    // it wants a client certificate
-	ProbeNotFound    ProbeOutcome = "not_found"      // nothing at that URL
-	ProbeRedirected  ProbeOutcome = "redirected"     // it sent us somewhere else
-	ProbeWrongStyle  ProbeOutcome = "wrong_style"    // it answers, and not in this API's shape
-	ProbeBadKey      ProbeOutcome = "bad_key"        // the key was refused
-	ProbeKeyHelper   ProbeOutcome = "key_helper"     // the helper gave no key
-	ProbeBilling     ProbeOutcome = "billing"        // out of credit
-	ProbeBusy        ProbeOutcome = "busy"           // too fast, or too loaded
-	ProbeNoModels    ProbeOutcome = "no_models"      // it lists none, and none was named
-	ProbeNoSuchModel ProbeOutcome = "no_such_model"  // it doesn't have that model
-	ProbeServerError ProbeOutcome = "server_error"   // it failed
-	ProbeUnknown     ProbeOutcome = "unknown"        // a failure with no plainer name
+	ProbeClientCert  ProbeOutcome = "client_cert"    // it wants a client certificate, or refused ours
+	// ProbeClientCertFile is a client certificate omni was to present and couldn't
+	// read. Detail says why, in clientcert's words.
+	ProbeClientCertFile ProbeOutcome = "client_cert_unreadable"
+	ProbeNotFound       ProbeOutcome = "not_found"     // nothing at that URL
+	ProbeRedirected     ProbeOutcome = "redirected"    // it sent us somewhere else
+	ProbeWrongStyle     ProbeOutcome = "wrong_style"   // it answers, and not in this API's shape
+	ProbeBadKey         ProbeOutcome = "bad_key"       // the key was refused
+	ProbeKeyHelper      ProbeOutcome = "key_helper"    // the helper gave no key
+	ProbeBilling        ProbeOutcome = "billing"       // out of credit
+	ProbeBusy           ProbeOutcome = "busy"          // too fast, or too loaded
+	ProbeNoModels       ProbeOutcome = "no_models"     // it lists none, and none was named
+	ProbeNoSuchModel    ProbeOutcome = "no_such_model" // it doesn't have that model
+	ProbeServerError    ProbeOutcome = "server_error"  // it failed
+	ProbeUnknown        ProbeOutcome = "unknown"       // a failure with no plainer name
 )
 
 // probeTokens is the size of the test call's answer. OpenAI's API refuses under 16.
@@ -58,7 +62,8 @@ type ProbeResult struct {
 	Model   string   // the model the call was made with
 	Models  []string // what the gateway listed that can be a model's name
 	Listed  bool     // it answered a list of models, even an empty one
-	// Detail is keyhelper's words for why it gave no key. It holds no key. Nothing
+	// Detail is keyhelper's words for why it gave no key, or clientcert's for why it
+	// couldn't read a client certificate. It holds no key or file's contents. Nothing
 	// a server sent is ever here, as an error body can repeat what it was sent.
 	Detail string
 }
@@ -114,6 +119,7 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		got.Outcome = transportOutcome(ctx, err)
+		got.Detail = clientCertWords(err)
 		return true
 	}
 	defer resp.Body.Close()
@@ -200,6 +206,17 @@ func (c *client) probeCall(ctx context.Context, p Provider, got *ProbeResult) {
 	}
 	got.Status = e.Status
 	got.Outcome = callOutcome(ctx, e, got.Listed)
+	got.Detail = clientCertWords(e)
+}
+
+// clientCertWords are clientcert's words for why the client certificate couldn't be
+// read, if that's what err is. They name files and never hold what's in them.
+func clientCertWords(err error) string {
+	var ce *clientcert.Error
+	if errors.As(err, &ce) {
+		return ce.Message
+	}
+	return ""
 }
 
 func callOutcome(ctx context.Context, e *Error, listed bool) ProbeOutcome {
@@ -244,7 +261,10 @@ func transportOutcome(ctx context.Context, err error) ProbeOutcome {
 	var verify *tls.CertificateVerificationError
 	var alert tls.AlertError
 	var remote *net.OpError
+	var unreadable *clientcert.Error
 	switch {
+	case errors.As(err, &unreadable):
+		return ProbeClientCertFile
 	case errors.As(err, &unknownCA), errors.As(err, &hostname), errors.As(err, &invalid), errors.As(err, &verify):
 		return ProbeCertificate
 	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
@@ -253,16 +273,28 @@ func transportOutcome(ctx context.Context, err error) ProbeOutcome {
 		return alertText(alert.Error())
 	case errors.As(err, &remote) && strings.Contains(remote.Err.Error(), "tls: "):
 		return alertText(remote.Err.Error())
+	case strings.Contains(err.Error(), "remote error: tls: "):
+		return alertText(err.Error())
 	}
 	return ProbeUnreachable
+}
+
+// clientCertAlerts are the alerts a server sends about a client's certificate. Under
+// TLS 1.3 one arrives after the client thinks the handshake is done, as a remote error
+// on the first read. A failure to verify the server's own certificate is found here,
+// and is never an alert from the other end.
+var clientCertAlerts = []string{
+	"certificate required", "bad certificate", "handshake failure", "unknown certificate authority",
+	"certificate unknown", "certificate expired", "certificate revoked", "unsupported certificate",
 }
 
 // alertText reads a TLS alert, which net/http wraps in a plain error when it comes
 // from the other end.
 func alertText(text string) ProbeOutcome {
-	if strings.Contains(text, "certificate required") || strings.Contains(text, "bad certificate") ||
-		strings.Contains(text, "handshake failure") {
-		return ProbeClientCert
+	for _, alert := range clientCertAlerts {
+		if strings.Contains(text, alert) {
+			return ProbeClientCert
+		}
 	}
 	return ProbeUnreachable
 }

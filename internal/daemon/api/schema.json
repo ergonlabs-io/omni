@@ -2549,6 +2549,12 @@
             }
           ]
         },
+        "ca": {
+          "type": "boolean"
+        },
+        "clientCert": {
+          "type": "boolean"
+        },
         "credential": {
           "type": "string"
         },
@@ -2677,7 +2683,70 @@
         "listed",
         "editable",
         "selected",
-        "state"
+        "state",
+        "ca",
+        "clientCert"
+      ],
+      "type": "object"
+    },
+    "GatewayCertsParams": {
+      "properties": {
+        "ca": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clientCert": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clientKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "removeCa": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removeClientCert": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -8021,6 +8090,15 @@
       },
       "result": {
         "$ref": "#/$defs/StatusResult"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "gateway.setCerts": {
+      "params": {
+        "$ref": "#/$defs/GatewayCertsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Gateway"
       },
       "x-grant": "gateway.manage"
     },

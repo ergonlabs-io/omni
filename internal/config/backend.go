@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/clientcert"
 	"github.com/ergonlabs-io/omni/internal/glob"
 	"github.com/ergonlabs-io/omni/internal/suggest"
 )
@@ -82,7 +83,26 @@ type Backend struct {
 	// Models are the [backends.<name>.models.<glob>] tables: a model's own API style
 	// where it isn't the backend's. Read them through StyleFor.
 	Models map[string]ModelStyle
+
+	// CAFile, ClientCertFile and ClientKeyFile are this backend's own TLS trust and
+	// identity, as absolute paths: a PEM CA bundle that adds to the system's roots for
+	// this backend alone, and a client certificate with its key, which has to be in
+	// omni's home. Native sessions only: a launch's proxy doesn't use them. Read them
+	// through TLSFiles. See internal/clientcert.
+	CAFile         Value[string]
+	ClientCertFile Value[string]
+	ClientKeyFile  Value[string]
 }
+
+// TLSFiles is what internal/clientcert reads for this backend. home is omni's, where
+// a client key has to be.
+func (b Backend) TLSFiles(home string) clientcert.Files {
+	return clientcert.Files{CA: b.CAFile.V, Cert: b.ClientCertFile.V, Key: b.ClientKeyFile.V, KeyRoot: home}
+}
+
+// HasClientCert reports whether this backend presents a client certificate, which is
+// a credential like a key.
+func (b Backend) HasClientCert() bool { return b.ClientCertFile.V != "" || b.ClientKeyFile.V != "" }
 
 // ModelStyle is one [backends.<name>.models.<glob>] table.
 type ModelStyle struct {
@@ -120,6 +140,9 @@ type rawBackend struct {
 	StreamIdleTimeout *string  `toml:"stream_idle_timeout"`
 	APIKeyHelper      []string `toml:"api_key_helper"`
 	AuthScheme        *string  `toml:"auth_scheme"`
+	CAFile            *string  `toml:"ca_file"`
+	ClientCertFile    *string  `toml:"client_cert_file"`
+	ClientKeyFile     *string  `toml:"client_key_file"`
 
 	Models map[string]rawBackendModel `toml:"models"`
 }
@@ -137,6 +160,9 @@ var knownBackendPaths = map[string]bool{
 	"stream_idle_timeout": true,
 	"api_key_helper":      true,
 	"auth_scheme":         true,
+	"ca_file":             true,
+	"client_cert_file":    true,
+	"client_key_file":     true,
 }
 
 var knownBackendWildcards = []string{"headers"}
@@ -278,6 +304,9 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 		if !applyHelper(&b, rb.APIKeyHelper, path+".api_key_helper", loc, issues) {
 			continue
 		}
+		if !applyTLS(&b, rb, path, loc, issues) {
+			continue
+		}
 		applyBackendLimits(&b, rb, path, loc, issues)
 
 		merged[name] = b
@@ -335,6 +364,38 @@ func applyHelper(b *Backend, command []string, path string, loc locator, issues 
 	}
 	b.APIKeyHelper = Value[[]string]{command, loc(path)}
 	return true
+}
+
+// applyTLS reads a backend's certificate files. A bad one drops the backend: without
+// its CA it would fail on every call, and without its certificate a gateway that asks
+// for one refuses it, and either way the person would meet that as something else.
+// What the files hold is read when a request needs them, so a rotated file counts.
+func applyTLS(b *Backend, r rawBackend, path string, loc locator, issues *[]Issue) bool {
+	ok := true
+	set := func(raw *string, key string, v *Value[string]) {
+		if raw == nil {
+			return
+		}
+		if !filepath.IsAbs(*raw) {
+			*issues = append(*issues, Issue{Path: path + "." + key, Message: fmt.Sprintf("%s is an absolute path: the daemon's folder isn't your shell's", key), Source: loc(path + "." + key), Level: LevelError})
+			ok = false
+			return
+		}
+		*v = Value[string]{filepath.Clean(*raw), loc(path + "." + key)}
+	}
+	set(r.CAFile, "ca_file", &b.CAFile)
+	set(r.ClientCertFile, "client_cert_file", &b.ClientCertFile)
+	set(r.ClientKeyFile, "client_key_file", &b.ClientKeyFile)
+	if ok && (b.ClientCertFile.V == "") != (b.ClientKeyFile.V == "") {
+		*issues = append(*issues, Issue{
+			Path:    path + ".client_cert_file",
+			Message: fmt.Sprintf("backend %q names one of client_cert_file and client_key_file: a client certificate needs both", b.Name),
+			Source:  loc(path),
+			Level:   LevelError,
+		})
+		ok = false
+	}
+	return ok
 }
 
 // applyBackendLimits overlays what r sets of a backend's limits. A bad value leaves

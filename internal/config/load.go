@@ -56,6 +56,7 @@ func Load(agent string, defaults AgentDefaults) (*Effective, error) {
 func LoadFrom(home, agent string, defaults AgentDefaults) (*Effective, error) {
 	e := builtinDefaults(agent)
 	e.agentDefaults = defaults
+	e.home = home
 
 	// Credentials first: they are not a layer and set nothing, but the
 	// checks below ask whether each backend's key resolves, and an answer

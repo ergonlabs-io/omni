@@ -43,6 +43,7 @@ const (
 // fails the test, so a new one has to be given a layer on the way in. Entries
 // with no package yet are there so their first commit needs no decision here.
 var layers = map[string]layer{
+	"internal/clientcert": layerCore,
 	"internal/config":     layerCore,
 	"internal/enablement": layerCore,
 	"internal/event":      layerCore,

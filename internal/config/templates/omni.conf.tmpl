@@ -220,6 +220,19 @@ redact = true
 # Native sessions only: a launch's proxy always sends a bearer token.
 #
 # auth_scheme = "bearer"
+#
+# A gateway behind your company's own certificate authority, or one that wants a
+# client certificate (mutual TLS). Absolute paths, PEM, native sessions only: a
+# launch's proxy uses this machine's trusted certificates and presents none.
+# ca_file adds to the system's trusted certificates for this backend alone, never
+# for anything else omni connects to. The key has no passphrase, only you can read
+# it (chmod 600), and it has to be in ~/.omni, which no session can read. All three
+# are read again when they change, so a rotated certificate needs no restart. A
+# client certificate counts as a real credential, so it's held like a key.
+#
+# ca_file          = "/Users/me/certs/company-ca.pem"
+# client_cert_file = "/Users/me/.omni/certs/gateway.pem"
+# client_key_file  = "/Users/me/.omni/certs/gateway.key"
 
 
 # --- per-agent -------------------------------------------------------------

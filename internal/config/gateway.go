@@ -57,6 +57,61 @@ type Gateway struct {
 	// backend's per-model API styles.
 	Models []string `toml:"typed_models,omitempty"`  // typed by a person
 	Listed []string `toml:"listed_models,omitempty"` // what the gateway last listed
+	// CA and ClientCert say the gateway has its own CA bundle, and a client certificate
+	// and key. The files are at GatewayCertPath, named after the gateway, so this file
+	// can't point one at anything else.
+	CA         bool `toml:"ca,omitempty"`
+	ClientCert bool `toml:"client_cert,omitempty"`
+}
+
+// The files a gateway's certificates are kept in, under GatewayCertDir.
+const (
+	GatewayCAFile   = "ca.pem"
+	GatewayCertFile = "client.pem"
+	GatewayKeyFile  = "client.key"
+)
+
+// gatewayCertsDir holds a folder of certificates for each gateway, under the omni home,
+// which every sandbox hides.
+const gatewayCertsDir = "certs/gateways"
+
+// GatewayCertDir is where a gateway's certificates are kept.
+func GatewayCertDir(home, name string) string {
+	return filepath.Join(home, filepath.FromSlash(gatewayCertsDir), name)
+}
+
+// GatewayCertPath is one of a gateway's certificate files.
+func GatewayCertPath(home, name, file string) string {
+	return filepath.Join(GatewayCertDir(home, name), file)
+}
+
+// SaveGatewayCert writes one of a gateway's certificate files, which only its owner can
+// read, in one step.
+func SaveGatewayCert(home, name, file string, data []byte) error {
+	if err := CheckGatewayName(name); err != nil {
+		return err
+	}
+	return replaceFile(GatewayCertPath(home, name, file), data)
+}
+
+// RemoveGatewayCerts removes some of a gateway's certificate files, or all of them and
+// their folder if none is named. A file that isn't there is no error.
+func RemoveGatewayCerts(home, name string, files ...string) error {
+	if err := CheckGatewayName(name); err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		if err := os.RemoveAll(GatewayCertDir(home, name)); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+		return nil
+	}
+	for _, f := range files {
+		if err := os.Remove(GatewayCertPath(home, name, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("config: %w", err)
+		}
+	}
+	return nil
 }
 
 type rawGateways struct {
@@ -160,7 +215,7 @@ func loadGatewayLayer(e *Effective, home string) {
 			})
 			continue
 		}
-		raw[name] = g.backend()
+		raw[name] = g.backend(home, name)
 	}
 	var issues []Issue
 	applyBackends(e, raw, func(string) string { return path }, &issues)
@@ -185,11 +240,19 @@ func (g Gateway) holdsCredential() bool {
 	return slices.ContainsFunc(append(values, slices.Collect(maps.Values(g.Headers))...), looksLikeCredential)
 }
 
-func (g Gateway) backend() rawBackend {
-	return rawBackend{
+func (g Gateway) backend(home, name string) rawBackend {
+	r := rawBackend{
 		BaseURL: &g.BaseURL, APIStyle: &g.APIStyle, Headers: g.Headers, APIKeyHelper: g.APIKeyHelper,
 		AuthScheme: nonEmpty(g.AuthScheme), APIKeyEnv: nonEmpty(g.APIKeyEnv), Model: nonEmpty(g.Model),
 	}
+	if g.CA {
+		r.CAFile = nonEmpty(GatewayCertPath(home, name, GatewayCAFile))
+	}
+	if g.ClientCert {
+		r.ClientCertFile = nonEmpty(GatewayCertPath(home, name, GatewayCertFile))
+		r.ClientKeyFile = nonEmpty(GatewayCertPath(home, name, GatewayKeyFile))
+	}
+	return r
 }
 
 func nonEmpty(s string) *string {

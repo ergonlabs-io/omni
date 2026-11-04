@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/clientcert"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
@@ -51,6 +53,9 @@ type Options struct {
 	// HTTPClient replaces the default client. Its Timeout must be zero, since
 	// that would cap the whole stream.
 	HTTPClient *http.Client
+	// TLS is the backend's own CA bundle and client certificate, used for it alone.
+	// It can't be given with HTTPClient.
+	TLS clientcert.Files
 	// IdleTimeout replaces DefaultIdleTimeout.
 	IdleTimeout time.Duration
 }
@@ -112,7 +117,7 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 	if secret == "" {
 		secret = o.BearerToken
 	}
-	if secret == "" && o.Keys == nil && !loopback {
+	if secret == "" && o.Keys == nil && !loopback && !o.TLS.ClientCert() {
 		return nil, fmt.Errorf("%s: no credential for %s", family, base)
 	}
 
@@ -126,9 +131,17 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 	}
 
 	hc := o.HTTPClient
-	if hc == nil {
+	switch {
+	case o.TLS.Set() && hc != nil:
+		return nil, fmt.Errorf("%s: certificates and an HTTP client of the caller's own can't both be given", family)
+	case o.TLS.Set():
+		var err error
+		if hc, err = tlsHTTPClient(o.TLS); err != nil {
+			return nil, err
+		}
+	case hc == nil:
 		hc = defaultHTTPClient()
-	} else {
+	default:
 		c := *hc
 		c.CheckRedirect = noRedirect
 		hc = &c
@@ -174,11 +187,62 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // which would cap a whole stream. Compression stays off because a gzip reader
 // holds frames back, and the pings are what notice a dead socket.
 var defaultHTTPClient = sync.OnceValue(func() *http.Client {
+	return &http.Client{Transport: newTransport(nil), CheckRedirect: noRedirect}
+})
+
+func newTransport(tc *tls.Config) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DisableCompression = true
 	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
-	return &http.Client{Transport: t, CheckRedirect: noRedirect}
-})
+	if tc != nil {
+		t.TLSClientConfig = tc
+	}
+	return t
+}
+
+// tlsClients are the clients of backends that have certificates of their own, one for
+// each set of files, so a backend's connections are reused as the default client's are.
+// Each is kept with what its CA bundle held, and replaced when that changes: a bundle is
+// read once for a client, and a rotated one counts from the next adapter built. A client
+// certificate is read again at each handshake, so that needs nothing here.
+var tlsClients struct {
+	sync.Mutex
+	m map[clientcert.Files]tlsClient
+}
+
+type tlsClient struct {
+	ca string // clientcert.Fingerprint when it was built
+	c  *http.Client
+}
+
+// maxTLSClients bounds what's kept. A person has a few backends, and a backend that
+// changed its files leaves its old entry behind.
+const maxTLSClients = 64
+
+func tlsHTTPClient(f clientcert.Files) (*http.Client, error) {
+	ca := clientcert.Fingerprint(f)
+	tlsClients.Lock()
+	defer tlsClients.Unlock()
+	if got, ok := tlsClients.m[f]; ok && got.ca == ca {
+		return got.c, nil
+	}
+	tc, err := clientcert.Config(f)
+	if err != nil {
+		return nil, err
+	}
+	if old, ok := tlsClients.m[f]; ok {
+		old.c.CloseIdleConnections()
+	}
+	if tlsClients.m == nil || len(tlsClients.m) >= maxTLSClients {
+		for _, old := range tlsClients.m {
+			old.c.CloseIdleConnections()
+		}
+		tlsClients.m = map[clientcert.Files]tlsClient{}
+	}
+	c := &http.Client{Transport: newTransport(tc), CheckRedirect: noRedirect}
+	tlsClients.m[f] = tlsClient{ca: ca, c: c}
+	return c, nil
+}
 
 // stream sends req.Body as it is and returns the response as a Stream. It
 // makes one attempt. net/http itself resends only what it knows the server

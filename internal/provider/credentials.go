@@ -85,7 +85,8 @@ func NewBackendFor(eff *config.Effective, b config.Backend, model string, helper
 	if model != "" {
 		style, _ = b.StyleFor(model)
 	}
-	o := Options{BaseURL: b.BaseURL, Headers: b.Headers, IdleTimeout: b.StreamIdleTimeout.V, AuthScheme: b.AuthScheme}
+	o := Options{BaseURL: b.BaseURL, Headers: b.Headers, IdleTimeout: b.StreamIdleTimeout.V, AuthScheme: b.AuthScheme,
+		TLS: b.TLSFiles(eff.OmniHome())}
 	if len(b.APIKeyHelper.V) > 0 {
 		if helpers == nil {
 			return nil, fmt.Errorf("backend %s uses api_key_helper, which only the daemon runs", b.Name)

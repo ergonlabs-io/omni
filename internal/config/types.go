@@ -246,7 +246,13 @@ type Effective struct {
 	// configuration layer, it has no provenance to report, and nothing that
 	// renders an Effective may reach it. Read it through SecretFor.
 	creds Credentials
+	// home is the omni home this was loaded from, where a client key has to be. Empty
+	// for an Effective that wasn't built by LoadFrom, which refuses any key.
+	home string
 }
+
+// OmniHome is the omni home this configuration was loaded from.
+func (e *Effective) OmniHome() string { return e.home }
 
 // SecretFor resolves the credential a backend's api_key_env names, and
 // reports where it came from.

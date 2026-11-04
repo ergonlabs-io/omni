@@ -160,6 +160,7 @@ var methodTable = func() map[string]method {
 		def("gateway.list", grantGateway, (*call).gatewayList),
 		def("gateway.save", grantGateway, (*call).gatewaySave),
 		def("gateway.setKey", grantGateway, (*call).gatewaySetKey),
+		def("gateway.setCerts", grantGateway, (*call).gatewaySetCerts),
 		def("gateway.test", grantGateway, (*call).gatewayTest),
 		def("gateway.remove", grantGateway, (*call).gatewayRemove),
 		def("gateway.select", grantGateway, (*call).gatewaySelect),
