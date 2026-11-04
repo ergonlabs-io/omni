@@ -433,6 +433,7 @@ func (s *Server) Close() error {
 	}
 	s.wg.Wait()
 	s.swept.Wait()
+	s.endTakeovers()
 	s.hub.hangUp()
 	s.sums.stop()
 	return err

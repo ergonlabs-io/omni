@@ -1,0 +1,183 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// A project's browser keeps what its sites set, sign-ins included, in its profile
+// (D57). A person can see which sites it holds something for, and take one away,
+// without clearing the whole profile (BR-12). Only sites are shown: never a cookie's
+// name or value, which are the sign-in itself (D50).
+
+// BrowserSignIns is what a project's browser holds, site by site.
+type BrowserSignIns struct {
+	Sites []BrowserSite `json:"sites"`
+	// OSKeyed says the profile's cookies are encrypted with a key the OS keeps, the
+	// macOS Keychain or a Secret Service keyring, rather than Chromium's fixed one.
+	OSKeyed bool `json:"osKeyed"`
+	// AtRest is how they are kept on disk, in a sentence to show.
+	AtRest string `json:"atRest"`
+}
+
+// BrowserSite is one site the browser holds cookies for: a registrable domain, such
+// as example.co.uk, or localhost or an address.
+type BrowserSite struct {
+	Site    string `json:"site"`
+	Cookies int    `json:"cookies"`
+	// Until is when the last of them expires, in Unix seconds, or 0 when they all end
+	// with the browser.
+	Until int64 `json:"until"`
+}
+
+type BrowserSignOutParams struct {
+	SessionID event.SessionID `json:"sessionId,omitempty"`
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
+	Site      string          `json:"site"`
+}
+
+type BrowserSignOutResult struct {
+	Site    string `json:"site"`
+	Removed int    `json:"removed"`
+}
+
+// siteName is a site as a person names one, before it's checked against the public
+// suffix list.
+var siteName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+// siteOf is the site a cookie's domain belongs to: its registrable domain, or the
+// host itself for localhost, an address, or a name with no public suffix.
+func siteOf(domain string) string {
+	host := strings.ToLower(strings.TrimPrefix(domain, "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return "localhost"
+	}
+	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return host
+	}
+	if site, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		return site
+	}
+	return host
+}
+
+// checkSite is a site a person asked to sign out of, as the browser takes it, or an
+// error that says why not. A public suffix on its own, such as co.uk, isn't one.
+func checkSite(raw string) (string, error) {
+	site := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if site == "" || len(site) > 253 {
+		return "", invalidParams("site is required")
+	}
+	if _, err := netip.ParseAddr(site); err == nil {
+		return site, nil
+	}
+	if !siteName.MatchString(site) {
+		return "", invalidParams("%q isn't a site: name one such as example.com", raw)
+	}
+	if _, err := publicsuffix.EffectiveTLDPlusOne(site); err != nil && site != "localhost" {
+		return "", invalidParams("%q isn't a site on its own: name one such as example.com", raw)
+	}
+	if site != siteOf(site) {
+		return "", invalidParams("%q isn't a site on its own: name the site, such as %s", raw, siteOf(site))
+	}
+	return site, nil
+}
+
+// atRestSentence says how a profile's cookies are kept on disk, on this computer.
+func atRestSentence(osKeyed bool) string {
+	if !osKeyed {
+		return "This browser is for practice sites on this computer, so its cookies are kept under Chromium's fixed key, " +
+			"which anything that can read the profile can undo. It never holds a real sign-in."
+	}
+	if runtime.GOOS == "darwin" {
+		return "Its cookies are encrypted with a key kept in your macOS login Keychain."
+	}
+	return "Its cookies are encrypted with a key kept in your keyring (Secret Service)."
+}
+
+// browserSignIns lists the sites a project's browser holds cookies for. It starts the
+// browser if it isn't running, as the cookies are in the profile it opens.
+func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
+	_, v, err := c.view(p)
+	if err != nil {
+		return BrowserSignIns{}, err
+	}
+	defer v.Close()
+	raw, err := v.Do(c.ctx, map[string]any{"op": "signins"})
+	if err != nil {
+		return BrowserSignIns{}, refusedStep(err)
+	}
+	var got struct {
+		Cookies []struct {
+			Domain  string  `json:"domain"`
+			Expires float64 `json:"expires"`
+		} `json:"cookies"`
+		OSKeys bool `json:"osKeys"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return BrowserSignIns{}, fmt.Errorf("the browser's sign-ins couldn't be read: %w", err)
+	}
+	by := map[string]*BrowserSite{}
+	for _, ck := range got.Cookies {
+		site := siteOf(ck.Domain)
+		if site == "" {
+			continue
+		}
+		s := by[site]
+		if s == nil {
+			s = &BrowserSite{Site: site}
+			by[site] = s
+		}
+		s.Cookies++
+		if until := int64(ck.Expires); until > s.Until {
+			s.Until = until
+		}
+	}
+	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: got.OSKeys, AtRest: atRestSentence(got.OSKeys)}
+	for _, s := range by {
+		out.Sites = append(out.Sites, *s)
+	}
+	slices.SortFunc(out.Sites, func(a, b BrowserSite) int { return strings.Compare(a.Site, b.Site) })
+	return out, nil
+}
+
+// browserSignOut takes a site away from a project's browser: its cookies, for it and
+// every name under it, and what its usual addresses and open pages keep in storage.
+// Every other site stays signed in. Taking away is always allowed: it can only sign
+// the person out.
+func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, error) {
+	site, err := checkSite(p.Site)
+	if err != nil {
+		return BrowserSignOutResult{}, err
+	}
+	meta, v, err := c.view(BrowserRef{SessionID: p.SessionID, ProjectID: p.ProjectID})
+	if err != nil {
+		return BrowserSignOutResult{}, err
+	}
+	defer v.Close()
+	raw, err := v.Do(c.ctx, map[string]any{"op": "signout", "site": site})
+	if err != nil {
+		return BrowserSignOutResult{}, refusedStep(err)
+	}
+	var got struct {
+		Removed int `json:"removed"`
+		Left    int `json:"left"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return BrowserSignOutResult{}, fmt.Errorf("the browser's answer couldn't be read: %w", err)
+	}
+	if got.Left > 0 {
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of %s's cookies couldn't be removed. Clear the project's browser to remove everything.", site)
+	}
+	c.s.panes().poke(meta.ProjectID)
+	return BrowserSignOutResult{Site: site, Removed: got.Removed}, nil
+}

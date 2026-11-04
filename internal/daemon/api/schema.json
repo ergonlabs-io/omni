@@ -1113,8 +1113,25 @@
     },
     "BrowserOpenParams": {
       "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "url": {
           "anyOf": [
@@ -1127,20 +1144,33 @@
           ]
         }
       },
-      "required": [
-        "sessionId"
-      ],
+      "required": [],
       "type": "object"
     },
     "BrowserRef": {
       "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "required": [
-        "sessionId"
-      ],
+      "required": [],
       "type": "object"
     },
     "BrowserResizeParams": {
@@ -1159,6 +1189,100 @@
         "sessionId",
         "width",
         "height"
+      ],
+      "type": "object"
+    },
+    "BrowserSignIns": {
+      "properties": {
+        "atRest": {
+          "type": "string"
+        },
+        "osKeyed": {
+          "type": "boolean"
+        },
+        "sites": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BrowserSite"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sites",
+        "osKeyed",
+        "atRest"
+      ],
+      "type": "object"
+    },
+    "BrowserSignOutParams": {
+      "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "site": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "site"
+      ],
+      "type": "object"
+    },
+    "BrowserSignOutResult": {
+      "properties": {
+        "removed": {
+          "type": "integer"
+        },
+        "site": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "BrowserSite": {
+      "properties": {
+        "cookies": {
+          "type": "integer"
+        },
+        "site": {
+          "type": "string"
+        },
+        "until": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "site",
+        "cookies",
+        "until"
       ],
       "type": "object"
     },
@@ -1389,15 +1513,31 @@
     },
     "BrowserURLParams": {
       "properties": {
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "url": {
           "type": "string"
         }
       },
       "required": [
-        "sessionId",
         "url"
       ],
       "type": "object"
@@ -8846,6 +8986,24 @@
       },
       "result": {
         "$ref": "#/$defs/BrowserState"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.signIns": {
+      "params": {
+        "$ref": "#/$defs/BrowserRef"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserSignIns"
+      },
+      "x-grant": "browser.view"
+    },
+    "browser.signOut": {
+      "params": {
+        "$ref": "#/$defs/BrowserSignOutParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserSignOutResult"
       },
       "x-grant": "browser.view"
     },

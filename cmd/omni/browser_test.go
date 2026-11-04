@@ -1,0 +1,145 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+)
+
+// fakeBrowserDaemon answers the browser commands' calls and records them.
+type fakeBrowserDaemon struct {
+	calls   []string
+	already api.BrowserTakeover // who had the browser before signin
+	fail    map[string]error
+}
+
+func (f *fakeBrowserDaemon) call(_ context.Context, method string, params, out any) error {
+	raw, _ := json.Marshal(params)
+	f.calls = append(f.calls, method+" "+string(raw))
+	if err := f.fail[method]; err != nil {
+		return err
+	}
+	if st, ok := out.(*api.BrowserState); ok && method == "browser.open" {
+		st.Takeover = f.already
+		if st.Takeover == "" {
+			st.Takeover = api.TakeoverNone
+		}
+	}
+	return nil
+}
+
+func (f *fakeBrowserDaemon) methods() string {
+	var out []string
+	for _, c := range f.calls {
+		m, _, _ := strings.Cut(c, " ")
+		out = append(out, m)
+	}
+	return strings.Join(out, ",")
+}
+
+var shopProject = browserTargeted{ref: api.BrowserRef{ProjectID: "prj_x"}, name: "project shop"}
+
+// The person signs in at the window, and only their Enter hands the browser back.
+func TestSignInHandsBackOnlyWhenThePersonSaysSo(t *testing.T) {
+	d := &fakeBrowserDaemon{}
+	var out bytes.Buffer
+	if err := browserSignIn(context.Background(), d, shopProject, "http://localhost:3000/login", strings.NewReader("\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.methods(); got != "browser.open,browser.takeover,browser.popOut,browser.navigate,browser.handBack" {
+		t.Fatalf("calls: %s", got)
+	}
+	if !strings.Contains(d.calls[3], `"projectId":"prj_x"`) || !strings.Contains(d.calls[3], "localhost:3000/login") {
+		t.Fatalf("navigate: %s", d.calls[3])
+	}
+	if !strings.Contains(out.String(), "project shop") || !strings.Contains(out.String(), "Handed back") {
+		t.Fatal(out.String())
+	}
+
+	// No line, as when the terminal is closed or input isn't one: it stays the person's.
+	d = &fakeBrowserDaemon{}
+	out.Reset()
+	if err := browserSignIn(context.Background(), d, shopProject, "", strings.NewReader(""), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.methods(); strings.Contains(got, "handBack") {
+		t.Fatalf("handed back without being told: %s", got)
+	}
+	if !strings.Contains(out.String(), "stays yours") {
+		t.Fatal(out.String())
+	}
+
+	// Nor does leaving with a signal.
+	d = &fakeBrowserDaemon{}
+	ctx, cancel := context.WithCancel(context.Background())
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	if err := browserSignIn(ctx, d, shopProject, "", pr, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(d.methods(), "handBack") {
+		t.Fatalf("a signal handed back: %s", d.methods())
+	}
+}
+
+// A window that can't be shown hands back what the command took, and only that.
+func TestSignInUndoesOnlyItsOwnTakeover(t *testing.T) {
+	noScreen := errors.New("There is no screen here to show the browser on.")
+	d := &fakeBrowserDaemon{fail: map[string]error{"browser.popOut": noScreen}}
+	err := browserSignIn(context.Background(), d, shopProject, "", strings.NewReader("\n"), io.Discard)
+	if !errors.Is(err, noScreen) || d.methods() != "browser.open,browser.takeover,browser.popOut,browser.handBack" {
+		t.Fatalf("%v: %s", err, d.methods())
+	}
+	d = &fakeBrowserDaemon{already: api.TakeoverLeft, fail: map[string]error{"browser.popOut": noScreen}}
+	err = browserSignIn(context.Background(), d, shopProject, "", strings.NewReader("\n"), io.Discard)
+	if !errors.Is(err, noScreen) || strings.Contains(d.methods(), "handBack") || !strings.Contains(err.Error(), "omni browser done") {
+		t.Fatalf("%v: %s", err, d.methods())
+	}
+}
+
+func TestBrowserArguments(t *testing.T) {
+	for _, bad := range [][]string{
+		{"signout"}, {"signout", "a.com", "b.com"}, {"done", "x"}, {"signins", "--frob"}, {"signin", "a", "b"},
+		{"signin", "--session"}, {"frob"}, {"done", "--json"},
+	} {
+		if _, err := parseBrowserArgs(bad[0], bad[1:]); err == nil {
+			t.Errorf("%v: accepted", bad)
+		}
+	}
+	cmd, err := parseBrowserArgs("signin", []string{"http://localhost:1/", "--session", "ses_1"})
+	if err != nil || cmd.url != "http://localhost:1/" || cmd.session != "ses_1" {
+		t.Fatalf("%+v %v", cmd, err)
+	}
+	cmd, err = parseBrowserArgs("signins", []string{"--json", "--session=ses_2"})
+	if err != nil || !cmd.json || cmd.session != "ses_2" {
+		t.Fatalf("%+v %v", cmd, err)
+	}
+}
+
+func TestSignInsAreSitesNeverCookies(t *testing.T) {
+	var out bytes.Buffer
+	printSignIns(&out, api.BrowserSignIns{
+		Sites:  []api.BrowserSite{{Site: "example.co.uk", Cookies: 3, Until: 1900000000}, {Site: "localhost", Cookies: 1}},
+		AtRest: "Its cookies are encrypted with a key kept in your macOS login Keychain.",
+	}, time.UTC)
+	want := "SITE           COOKIES  KEPT UNTIL\n" +
+		"example.co.uk  3        2030-03-17\n" +
+		"localhost      1        the browser closes\n" +
+		"Its cookies are encrypted with a key kept in your macOS login Keychain.\n"
+	if out.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+	out.Reset()
+	printSignIns(&out, api.BrowserSignIns{Sites: []api.BrowserSite{}, AtRest: "x"}, time.UTC)
+	if !strings.HasPrefix(out.String(), "The browser keeps nothing") {
+		t.Fatal(out.String())
+	}
+}

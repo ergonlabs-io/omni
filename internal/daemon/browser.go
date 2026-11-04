@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
@@ -69,9 +70,38 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if !hasGUI() {
 			args = append(args, "--no-gui")
 		}
-		return args, nil
+		keys, err := atRest(def.Level)
+		if err != nil {
+			return nil, err
+		}
+		return append(args, keys...), nil
 	}
 }
+
+// atRest is how a browser at a level keeps its cookies on disk (BR-12). Practice sites
+// on this computer keep Playwright's defaults: a mock keychain and Chromium's fixed
+// key, which is no protection, for cookies that are a test's. Anything above that may
+// hold a real sign-in (D50), so the OS keys them: the login Keychain on macOS, and a
+// Secret Service keyring on Linux. With no keyring on Linux it doesn't start, rather
+// than fall back to the fixed key.
+func atRest(level enablement.Level) ([]string, error) {
+	if level <= enablement.Mock {
+		return nil, nil
+	}
+	if runtime.GOOS == "linux" && !hasKeyring() {
+		return nil, errNoKeyring
+	}
+	return []string{"--os-keys"}, nil
+}
+
+// errNoKeyring is a Linux session with nowhere to keep a key for sign-ins.
+var errNoKeyring = errors.New("omni keeps browser sign-ins only under a key your computer holds, and this Linux session " +
+	"has no keyring (Secret Service) running, so the browser won't start for real websites")
+
+// hasKeyring says a Secret Service could answer: there is a session bus to ask it on.
+// Chrome asks it itself, and a launch with --os-keys refuses a fixed-key fallback. It
+// is a variable so tests can say.
+var hasKeyring = func() bool { return os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" }
 
 // Browsers are the daemon's project browsers, as the protocol's project methods
 // need them: one to clear, or to go with its project.

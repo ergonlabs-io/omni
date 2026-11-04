@@ -45,6 +45,15 @@ const PLAN_TTL = 15 * 60 * 1000;
 const PLANS_MAX = 32;
 const VIEWPORT = { width: 1280, height: 800 };
 const HIDDEN = '[hidden by omni]';
+// What Playwright adds that keys a profile's cookies with a fixed, public key.
+const KEYCHAIN_DEFAULTS = ['--use-mock-keychain', '--password-store=basic'];
+// TYPED is what stands for something the person typed while they had the browser.
+const TYPED = '[typed by the person]';
+// TYPED_MAX bounds how many of the person's typed texts are kept to hide.
+const TYPED_MAX = 64;
+// TYPED_EVERY is how often what fields hold is looked at while the person has the
+// browser, so text typed and submitted in a window omni can't see is still caught.
+const TYPED_EVERY = 400;
 // The user name the daemon's egress proxy takes. Its password comes from the secret
 // (see package egress), so it never travels anywhere the secret doesn't.
 const EGRESS_USER = 'omni';
@@ -124,7 +133,7 @@ class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
 
 function options(argv) {
-  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false };
+  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false, osKeys: false };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '--profile': out.profile = argv[++i] || ''; break;
@@ -135,6 +144,9 @@ function options(argv) {
       case '--egress': out.egress = argv[++i] || ''; break;
       // The daemon found no window system to show a window on, as over SSH.
       case '--no-gui': out.noGUI = true; break;
+      // Cookies at rest are encrypted with a key the OS keeps (BR-12): the macOS
+      // Keychain, or a Secret Service keyring on Linux, rather than Chromium's fixed one.
+      case '--os-keys': out.osKeys = true; break;
       default: fatal(`unknown argument ${JSON.stringify(argv[i])}`);
     }
   }
@@ -163,6 +175,16 @@ const state = {
   // leaves it alone, and only the daemon's omni_pane hand-back ends it. While it
   // holds, no step is planned or taken, so the model gets nothing from the page.
   held: false,
+  // typed is what the person typed while they held the browser (BR-12), newest last,
+  // which nothing the model gets afterwards shows: not a read, not a picture of a field
+  // or of text, not an address. It lives in this process only and is never written.
+  typed: [],
+  // fields is what each field held while the person had the browser: the value it had
+  // when they took over, and the latest, by frame and the field's number in it.
+  fields: null,
+  // keys is what the person typed through the pane, as it came, until hand-back.
+  keys: [],
+  fieldsDue: null,
   // actor is who is acting now, for marking the tabs each one opens.
   actor: 'agent',
   // viewport is every page's size: VIEWPORT, or the pane's while one watches, so the
@@ -252,6 +274,8 @@ function launchArgs() {
     '--disable-quic',
     '--dns-prefetch-disable',
   ];
+  // Without these Chrome would fall back to a store with a fixed key, which is no key.
+  if (opts.osKeys && process.platform === 'linux') args.push('--password-store=gnome-libsecret');
   if (opts.loopbackOnly) {
     // A second wall behind the proxy: Chrome itself resolves nothing but loopback.
     // The rules hold IP addresses too, so loopback's are named.
@@ -292,6 +316,8 @@ function checkPipe(profile) {
   if (/ --remote-debugging-(port|address)/.test(line)) return 'it has a debugging port';
   if (/ --no-sandbox( |$)/.test(line)) return 'it has no sandbox';
   if (fs.existsSync(path.join(profile, 'DevToolsActivePort'))) return 'it wrote a debugging port file';
+  // Sign-ins at rest: above the practice level, nothing may key them with a fixed key.
+  if (opts.osKeys && (/ --use-mock-keychain( |$)/.test(line) || / --password-store=basic( |$)/.test(line))) return 'it would keep sign-ins under a fixed key';
   // Nothing may go around the daemon's egress proxy, this computer included.
   const proxied = new RegExp(` --proxy-server=http://${opts.egress.replace(/\./g, '\\.')}( |$)`);
   if (!proxied.test(line) || line.split(' --proxy-server=').length !== 2) return 'it isn\'t going through omni\'s egress proxy';
@@ -312,6 +338,9 @@ async function browser() {
       args: launchArgs(),
       proxy: proxy(),
       viewport: VIEWPORT,
+      // Playwright passes a mock keychain and Chromium's fixed-key store. Those stay for
+      // practice sites, whose cookies are a test's. Above that level the OS keys them.
+      ignoreDefaultArgs: opts.osKeys ? KEYCHAIN_DEFAULTS : undefined,
       acceptDownloads: false,
       serviceWorkers: 'block',
       timeout: LAUNCH_TIMEOUT,
@@ -348,7 +377,8 @@ async function browser() {
       state.page = null;
       state.shown = new Map();
       state.plans.clear();
-      state.held = false;
+      // A takeover outlives Chrome closing: only the daemon's hand-back ends it, so the
+      // agent can't get the browser back by its stopping (BR-12).
       changed();
     }
   });
@@ -551,7 +581,7 @@ function checkURL(raw) {
 // source. It sees what the page's own scripts can, and a page that rewrites the DOM's
 // methods can fool it, which is why what it strips is a mitigation.
 function inPage(el, req) {
-  const [op, token] = req;
+  const [op, token, typed] = req;
   const win = window;
   const doc = document;
 
@@ -684,14 +714,33 @@ function inPage(el, req) {
     }
     case 'mask': {
       const marked = [];
+      // Text the person typed is masked too, in a field or anywhere it shows again.
+      const has = (t) => !!t && (typed || []).some((s) => t.includes(s));
       walk((e) => {
-        if (secret(e)) {
+        if (secret(e) || has(e.value === undefined ? '' : String(e.value)) || has(ownText(e).map((n) => n.data).join(''))) {
           e.setAttribute(token, '');
           marked.push(e);
         }
         return false;
       });
       return marked.length;
+    }
+    case 'values': {
+      // What each field holds now, by a number the field keeps for this takeover.
+      const ids = win[token] || (win[token] = new WeakMap());
+      if (win[token + 'n'] === undefined) win[token + 'n'] = 0;
+      const out = [];
+      walk((e) => {
+        const tag = e.tagName;
+        const type = (e.getAttribute('type') || '').toLowerCase();
+        const field = (tag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(type)) || tag === 'TEXTAREA';
+        const value = field ? String(e.value || '') : e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable) ? String(e.innerText || '') : '';
+        if (!value || out.length >= 200) return false;
+        if (!ids.has(e)) ids.set(e, win[token + 'n']++);
+        out.push([ids.get(e), value.slice(0, 4096)]);
+        return false;
+      });
+      return out;
     }
     case 'unmask': {
       for (const e of doc.querySelectorAll(`[${token}]`)) e.removeAttribute(token);
@@ -735,8 +784,122 @@ function inPage(el, req) {
   return null;
 }
 
-function inFrame(frame, op, token) {
-  return frame.evaluate(`(${inPage.toString()})(null, ${JSON.stringify([op, token])})`);
+function inFrame(frame, op, token, typed) {
+  return frame.evaluate(`(${inPage.toString()})(null, ${JSON.stringify([op, token, typed || []])})`);
+}
+
+// ------------------------------------------------- what the person typed (BR-12) --
+//
+// While a person holds the browser, no step runs, so the model sees nothing. After
+// they hand it back, what they typed may still be on the page: in a field they left,
+// in "signed in as ..." or in an address. typed keeps those texts, and everything the
+// model gets afterwards goes without them. A secret field's value goes anyway.
+//
+// The daemon sees what goes through the pane. What is typed in Chrome's own window
+// it doesn't, so the fields of every page are looked at while the person holds the
+// browser, and each field's last value counts if it changed.
+
+// typedForms is every typed text, with the forms an address gives it.
+function typedForms() {
+  const out = new Set();
+  for (const t of state.typed) {
+    for (const v of [t, t.trim(), encodeURIComponent(t.trim()), encodeURIComponent(t.trim()).replace(/%20/g, '+')]) {
+      if (v.length >= 3) out.add(v);
+    }
+  }
+  // Longest first, so a text inside another doesn't leave the rest showing.
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+// hideTyped takes the person's typed texts out of text the model or a log may get.
+function hideTyped(text, instead) {
+  if (typeof text !== 'string' || !state.typed.length) return text;
+  let out = text;
+  for (const s of typedForms()) out = out.split(s).join(instead || TYPED);
+  return out;
+}
+
+function addTyped(t) {
+  const v = String(t || '');
+  if (v.trim().length < 3) return;
+  state.typed = state.typed.filter((x) => x !== v);
+  state.typed.push(v);
+  while (state.typed.length > TYPED_MAX) state.typed.shift();
+}
+
+const frameIDs = new WeakMap();
+let nextFrame = 1;
+
+// lookAtFields notes what every field of every page holds, while the person holds
+// the browser. It reads values only, and keeps them in memory.
+async function lookAtFields() {
+  const f = state.fields;
+  if (!f || f.looking || !state.ctx) return;
+  f.looking = true;
+  try {
+    for (const p of state.ctx.pages()) {
+      if (p.isClosed()) continue;
+      for (const frame of p.frames()) {
+        if (!frameIDs.has(frame)) frameIDs.set(frame, nextFrame++);
+        const id = frameIDs.get(frame);
+        const values = await inFrame(frame, 'values', f.token).catch(() => null);
+        if (!Array.isArray(values)) continue;
+        for (const [n, v] of values) {
+          const key = `${id}:${n}`;
+          if (!f.was.has(key)) f.was.set(key, f.first ? v : '');
+          f.now.set(key, v);
+        }
+      }
+    }
+    f.first = false;
+  } finally {
+    f.looking = false;
+  }
+}
+
+// holdOn starts noting the fields: what they hold now is the page's, not the person's.
+async function holdOn() {
+  if (state.fields) return;
+  state.fields = { token: `__omni_${crypto.randomBytes(8).toString('hex')}`, was: new Map(), now: new Map(), first: true, looking: false };
+  state.keys = [];
+  await lookAtFields();
+  state.fieldsDue = setInterval(() => lookAtFields().catch(() => {}), TYPED_EVERY);
+}
+
+// holdOff keeps what the person typed, from the fields and from the pane's keys.
+async function holdOff() {
+  const f = state.fields;
+  if (!f) return;
+  clearInterval(state.fieldsDue);
+  state.fieldsDue = null;
+  await lookAtFields().catch(() => {});
+  state.fields = null;
+  for (const [key, v] of f.now) if (v !== f.was.get(key)) addTyped(v);
+  let run = '';
+  for (const k of state.keys) {
+    if (k === '\n') {
+      addTyped(run);
+      run = '';
+    } else if (k === '\b') run = run.slice(0, -1);
+    else run += k;
+  }
+  addTyped(run);
+  state.keys = [];
+}
+
+// heard keeps the text of the person's own key events, to hide after hand-back.
+function heard(events) {
+  for (const e of events) {
+    if (!e || typeof e !== 'object') continue;
+    if (e.type === 'text') state.keys.push(...String(e.text || '').slice(0, 4096));
+    else if (e.type === 'keydown') {
+      const k = String(e.key || '');
+      if (k.length === 1) state.keys.push(k);
+      else if (k === 'Backspace') state.keys.push('\b');
+      else if (k === 'Enter' || k === 'Tab') state.keys.push('\n');
+    }
+  }
+  if (state.keys.length > 16384) state.keys.splice(0, state.keys.length - 16384);
 }
 
 // snapshot is the page's accessibility tree, cut down: no text a person can't see, no
@@ -744,7 +907,7 @@ function inFrame(frame, op, token) {
 async function snapshot(p) {
   const token = `__omni_${crypto.randomBytes(8).toString('hex')}`;
   const frames = p.frames();
-  const secrets = new Set();
+  const secrets = new Set(typedForms());
   for (const f of frames) {
     try {
       const r = await inFrame(f, 'mark', token);
@@ -1102,7 +1265,7 @@ async function act(tool, args, p) {
     case 'browser_screenshot': {
       const token = `data-omni-${crypto.randomBytes(6).toString('hex')}`;
       const frames = pg.frames();
-      for (const f of frames) await inFrame(f, 'mask', token).catch(() => {});
+      for (const f of frames) await inFrame(f, 'mask', token, typedForms()).catch(() => {});
       let image;
       try {
         image = await pg.screenshot({
@@ -1115,7 +1278,7 @@ async function act(tool, args, p) {
       return {
         content: [
           { type: 'image', data: image.toString('base64'), mimeType: 'image/jpeg' },
-          { type: 'text', text: `${header(pg)}\nThe visible part of the page, ${state.viewport.width}x${state.viewport.height}. Password, card and code fields are blacked out.` },
+          { type: 'text', text: `${header(pg)}\nThe visible part of the page, ${state.viewport.width}x${state.viewport.height}. Password, card and code fields, and what the person typed, are blacked out.` },
         ],
       };
     }
@@ -1383,13 +1546,24 @@ async function pane(args, lease) {
         // A person takes the browser, or hands it back. Neither touches the agent's
         // refs, plans or its own pause: the agent was only made to wait.
         state.held = args.on === true;
+        if (state.held) await holdOn();
+        else await holdOff();
         if (state.held && state.page) await state.page.bringToFront().catch(() => {});
         changed();
         return json(await tabsNow());
       case 'input':
         if (!state.held) refuse('Input goes to the browser only while you have taken it over.');
+        heard(Array.isArray(args.events) ? args.events.slice(0, MAX_EVENTS) : []);
         await input(Array.isArray(args.events) ? args.events : []);
         return json({ ok: true });
+      case 'signins':
+        // What the profile is signed in to, by cookie domain: never a cookie's name or
+        // value. The daemon groups them into sites.
+        await browser();
+        return json({ cookies: (await state.ctx.cookies()).map((c) => ({ domain: c.domain, expires: c.expires })), osKeys: opts.osKeys });
+      case 'signout':
+        await browser();
+        return json(await signOut(String(args.site || '')));
       case 'popout':
         if (!state.windowed) {
           const no = popOutRefusal();
@@ -1409,6 +1583,40 @@ async function pane(args, lease) {
     return json({ refusal: 'That didn\'t work in the browser.' });
   }
   return json({ refusal: 'Nothing was done.' });
+}
+
+// SITE is a site as the daemon names one: a registrable domain, localhost or an
+// address, in lower case.
+const SITE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+
+// signOut forgets a site in this profile: its cookies, for it and every name under it,
+// and what its open pages and its usual addresses keep in storage. Other sites stay.
+async function signOut(site) {
+  if (!SITE.test(site)) refuse('That isn\'t a site omni can sign out of.');
+  const esc = site.replace(/\./g, '\\.');
+  const under = new RegExp(`^\\.?([^.]+\\.)*${esc}$`);
+  const before = (await state.ctx.cookies()).filter((c) => under.test(c.domain)).length;
+  await state.ctx.clearCookies({ domain: under });
+  const origins = new Set();
+  for (const scheme of ['https', 'http']) for (const host of [site, `www.${site}`]) origins.add(`${scheme}://${host}`);
+  const open = state.ctx.pages().filter((x) => !x.isClosed());
+  for (const pg of open) {
+    try {
+      const u = new URL(pg.url());
+      if (under.test(u.hostname)) origins.add(u.origin);
+    } catch {
+      // Not an address with an origin.
+    }
+  }
+  const pg = open[0] || state.page;
+  if (pg) {
+    const cdp = await cdpFor(pg).catch(() => null);
+    for (const origin of origins) {
+      if (cdp) await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,indexeddb,cache_storage,service_workers,websql,file_systems,shared_storage' }).catch(() => {});
+    }
+  }
+  const left = (await state.ctx.cookies()).filter((c) => under.test(c.domain)).length;
+  return { site, removed: before - left, left };
 }
 
 // stopAll is a person's stop (BR-14). Every plan is forgotten, so no step judged
@@ -1473,7 +1681,9 @@ async function call(params, lease) {
       try {
         const p = await plan(args.tool, args.arguments || {});
         const id = remember(p);
-        const out = { plan: id, url: p.url, target: p.target, class: p.class, element: p.element, takeover: p.takeover };
+        // An address or an element's words may hold what the person typed: they go to a
+        // person's question and the log, so they go without it.
+        const out = { plan: id, url: hideTyped(p.url, 'typed-by-the-person'), target: hideTyped(p.target, 'typed-by-the-person'), class: p.class, element: hideTyped(p.element), takeover: p.takeover };
         if (p.point) out.point = p.point;
         return json(out);
       } catch (e) {
@@ -1493,7 +1703,7 @@ async function call(params, lease) {
       state.paused = false;
       state.shown = new Map();
       const p = state.page;
-      return text(p ? await where(p) : 'The browser is closed.');
+      return text(hideTyped(p ? await where(p) : 'The browser is closed.'));
     });
   }
   const def = TOOLS.find((t) => t.name === name);
@@ -1503,7 +1713,7 @@ async function call(params, lease) {
     state.actor = 'agent';
     try {
       const p = await approved(String(meta['omni.plan'] || ''), name, args);
-      return await act(name, args, p);
+      return withoutTyped(await act(name, args, p));
     } catch (e) {
       if (e instanceof Refusal) return text(e.message, true);
       process.stderr.write(`omni.browser: ${name}: ${firstLine(e)}\n`);
@@ -1514,6 +1724,12 @@ async function call(params, lease) {
 
 function json(v) {
   return text(JSON.stringify(v));
+}
+
+// withoutTyped is a step's answer, as the model may have it.
+function withoutTyped(res) {
+  if (!res || !Array.isArray(res.content)) return res;
+  return { ...res, content: res.content.map((c) => (c && c.type === 'text' ? { ...c, text: hideTyped(c.text) } : c)) };
 }
 
 async function handle(msg, lease) {

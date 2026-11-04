@@ -65,7 +65,11 @@ var (
 	captures        = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
 	retention       = Control{What: "deleting old session records on a schedule"}
 
-	takeover       = Control{What: "a way for you to take the browser over and sign in yourself"}
+	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}
+	// keyedSignIns is built (internal/daemon/browser.go's atRest, the driver's --os-keys)
+	// but not yet measured on a real Keychain or keyring, which no test may touch. A
+	// person measures it on a mock site and says where, here, before it counts.
+	keyedSignIns   = Control{What: "sign-ins kept under a key your computer holds, listed and removed site by site"}
 	personApproval = Control{What: "approvals that only you can give, never a program in the session", in: "internal/daemon/api/approvaltoken.go"}
 	personOnly     = Control{What: "actions only you can take, such as signing in or paying", in: "internal/policy/action.go"}
 
@@ -103,7 +107,7 @@ var rules = map[Level]rule{
 		name:     "signed_in",
 		title:    "the browser on websites you're signed in to",
 		after:    []Level{PublicSites},
-		needs:    []*Control{&takeover, &personApproval, &personOnly},
+		needs:    []*Control{&takeover, &keyedSignIns, &personApproval, &personOnly},
 		meantime: "Until then omni's browser never has your sign-ins.",
 	},
 	RealModel: {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,6 +28,8 @@ type fakeBrowsers struct {
 	frames  *io.PipeWriter
 	wake    []chan struct{}
 	views   int
+	// cookies is what the profile holds, as the server lists it.
+	cookies string
 }
 
 func (f *fakeBrowsers) View(context.Context, event.SessionMeta) (BrowserView, error) {
@@ -79,6 +82,11 @@ func (v *fakeView) Do(_ context.Context, args map[string]any) (json.RawMessage, 
 		}
 	case "navigate", "open", "start":
 		f.running = true
+	case "signins":
+		f.running = true
+		return json.RawMessage(f.cookies), nil
+	case "signout":
+		return json.RawMessage(`{"removed":2,"left":0}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -125,17 +133,30 @@ func TestInputGoesThroughOnlyFromTheWindowThatTookOver(t *testing.T) {
 	}
 	refused(t, b, "browser.input", keys, CodeNotTakenOver)
 	refused(t, b, "browser.takeover", BrowserRef{SessionID: s.ID}, CodeSessionBusy)
-	refused(t, b, "browser.handBack", BrowserRef{SessionID: s.ID}, CodeNotTakenOver)
 	rpc[Empty](t, a, "browser.input", keys)
 
-	// The window that took over going away hands it back.
+	// The window that took over going away leaves the browser held: handing back is
+	// said, never a side effect (BR-12). Nobody's input goes through meanwhile.
 	a.Close()
-	waitUntil(t, "the browser was handed back", func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return !f.held
+	waitUntil(t, "the takeover was left", func() bool {
+		return rpc[BrowserState](t, b, "browser.open", BrowserOpenParams{SessionID: s.ID}).Takeover == TakeoverLeft
 	})
+	f.mu.Lock()
+	held := f.held
+	f.mu.Unlock()
+	if !held {
+		t.Fatal("the browser was handed back when the window went")
+	}
 	refused(t, b, "browser.input", keys, CodeNotTakenOver)
+	// Another of the person's windows picks it up, and then its input goes through.
+	if st := rpc[BrowserState](t, b, "browser.takeover", BrowserRef{SessionID: s.ID}); st.Takeover != TakeoverYou {
+		t.Fatalf("picking up a left takeover: %+v", st)
+	}
+	rpc[Empty](t, b, "browser.input", keys)
+	if st := rpc[BrowserState](t, b, "browser.handBack", BrowserRef{SessionID: s.ID}); st.Takeover != TakeoverNone {
+		t.Fatalf("hand back: %+v", st)
+	}
+	refused(t, b, "browser.handBack", BrowserRef{SessionID: s.ID}, CodeNotTakenOver)
 
 	// What was typed went to the browser and nowhere else: not the daemon's log, and not
 	// the session's.
@@ -279,4 +300,119 @@ func grepTree(t *testing.T, dir, s string) string {
 		return nil
 	})
 	return found
+}
+
+// The person signs in from one client and hands back from another, such as the CLI
+// after signing in at Chrome's own window (BR-12). Taint is what it was: neither the
+// takeover nor the hand-back writes to the session's log.
+func TestATakeoverIsHandedBackFromTheCLIAndLeavesTaintAlone(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	pane := h.client("desktop")
+	s := h.session(pane, "m1")
+	rpc[BrowserState](t, pane, "browser.navigate", BrowserURLParams{SessionID: s.ID, URL: "http://localhost:5173/"})
+	taint(t, h, s.ID)
+	before := history(t, h, s.ID)
+	if !isTainted(t, h, s.ID) {
+		t.Fatal("the session should start tainted")
+	}
+
+	rpc[BrowserState](t, pane, "browser.takeover", BrowserRef{SessionID: s.ID})
+	rpc[Empty](t, pane, "browser.input", BrowserInputParams{SessionID: s.ID, Events: []BrowserInput{{Type: "text", Text: "hunter2-signin-77"}}})
+
+	cli := h.client("cli")
+	if st := rpc[BrowserState](t, cli, "browser.open", BrowserOpenParams{SessionID: s.ID}); st.Takeover != TakeoverOther {
+		t.Fatalf("the CLI sees: %+v", st)
+	}
+	// The CLI can't type into it: only the window that took it over can.
+	refused(t, cli, "browser.input", BrowserInputParams{SessionID: s.ID, Events: []BrowserInput{{Type: "text", Text: "x"}}}, CodeNotTakenOver)
+	if st := rpc[BrowserState](t, cli, "browser.handBack", BrowserRef{SessionID: s.ID}); st.Takeover != TakeoverNone {
+		t.Fatalf("hand back from the CLI: %+v", st)
+	}
+	f.mu.Lock()
+	held := f.held
+	f.mu.Unlock()
+	if held {
+		t.Fatal("the browser is still held after the hand-back")
+	}
+	refused(t, pane, "browser.input", BrowserInputParams{SessionID: s.ID, Events: []BrowserInput{{Type: "text", Text: "x"}}}, CodeNotTakenOver)
+
+	after := history(t, h, s.ID)
+	if len(after) != len(before) {
+		t.Fatalf("the takeover wrote %d entries to the session's log", len(after)-len(before))
+	}
+	if !isTainted(t, h, s.ID) {
+		t.Fatal("the hand-back cleaned the session's taint")
+	}
+	if strings.Contains(h.logged(), "hunter2-signin") {
+		t.Error("typed input is in the daemon's log")
+	}
+	if found := grepTree(t, h.home, "hunter2-signin"); found != "" {
+		t.Errorf("typed input is on disk, in %s", found)
+	}
+}
+
+// A person with no session in mind, as at the CLI, names the project.
+func TestAProjectsBrowserIsReachedWithoutASession(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("cli")
+	s := h.session(c, "m1")
+	refused(t, c, "browser.takeover", BrowserRef{}, CodeInvalidParams)
+	if st := rpc[BrowserState](t, c, "browser.takeover", BrowserRef{ProjectID: s.ProjectID}); st.Takeover != TakeoverYou {
+		t.Fatalf("takeover by project: %+v", st)
+	}
+	// The session's view of the same project sees the same takeover.
+	other := h.client("desktop")
+	if st := rpc[BrowserState](t, other, "browser.open", BrowserOpenParams{SessionID: s.ID}); st.Takeover != TakeoverOther {
+		t.Fatalf("the session's pane sees: %+v", st)
+	}
+	rpc[BrowserState](t, other, "browser.handBack", BrowserRef{SessionID: s.ID})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held {
+		t.Fatal("still held")
+	}
+}
+
+// Sign-ins are listed by site, never by cookie, and taken away one site at a time.
+func TestSignInsAreListedAndRemovedBySite(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	f.cookies = `{"osKeys":false,"cookies":[` +
+		`{"domain":".shop.example.co.uk","expires":1900000000},{"domain":"example.co.uk","expires":-1},` +
+		`{"domain":"localhost","expires":-1},{"domain":"127.0.0.1","expires":1800000000},` +
+		`{"domain":".a.b.example.com","expires":1700000000}]}`
+	got := rpc[BrowserSignIns](t, c, "browser.signIns", BrowserRef{ProjectID: s.ProjectID})
+	want := []BrowserSite{
+		{Site: "127.0.0.1", Cookies: 1, Until: 1800000000},
+		{Site: "example.co.uk", Cookies: 2, Until: 1900000000},
+		{Site: "example.com", Cookies: 1, Until: 1700000000},
+		{Site: "localhost", Cookies: 1},
+	}
+	if fmt.Sprint(got.Sites) != fmt.Sprint(want) || got.OSKeyed || !strings.Contains(got.AtRest, "fixed key") {
+		t.Fatalf("sign-ins: %+v", got)
+	}
+
+	for _, bad := range []string{"", "co.uk", "com", "shop.example.co.uk", "exa mple.com", "*.example.com", "example.com/x"} {
+		refused(t, c, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: bad}, CodeInvalidParams)
+	}
+	out := rpc[BrowserSignOutResult](t, c, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: "Example.CO.uk"})
+	if out.Site != "example.co.uk" || out.Removed != 2 {
+		t.Fatalf("sign out: %+v", out)
+	}
+	var asked []string
+	for _, did := range f.asked() {
+		if did["op"] == "signout" {
+			asked = append(asked, fmt.Sprint(did["site"]))
+		}
+	}
+	if fmt.Sprint(asked) != "[example.co.uk]" {
+		t.Fatalf("the browser was asked to sign out of %v", asked)
+	}
+
+	// A phone can't see them or take one away.
+	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve, grantApproval, grantSchedulePause} }
+	phone := h.client("phone")
+	refused(t, phone, "browser.signIns", BrowserRef{SessionID: s.ID}, CodeNotPermitted)
+	refused(t, phone, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: "localhost"}, CodeNotPermitted)
 }

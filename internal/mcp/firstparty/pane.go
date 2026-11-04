@@ -252,14 +252,15 @@ func (r Refusal) Error() string { return string(r) }
 
 // Do runs one of a person's own steps, such as {"op":"navigate","url":...}, and
 // returns the server's answer: an object, which is the browser's tabs for most. A
-// browser that isn't running is started for "start", "open" and "navigate".
+// browser that isn't running is started for "start", "open" and "navigate", and to
+// list or remove its sign-ins, which are in the profile it opens.
 func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()
 	p := v.running()
 	if p == nil {
 		switch args["op"] {
-		case "start", "open", "navigate":
+		case "start", "open", "navigate", "signins", "signout":
 			var err error
 			if p, err = v.start(ctx); err != nil {
 				return nil, err

@@ -33,6 +33,10 @@ BrowserInputParams?: BrowserInputParams
 BrowserOpenParams?: BrowserOpenParams
 BrowserRef?: BrowserRef
 BrowserResizeParams?: BrowserResizeParams
+BrowserSignIns?: BrowserSignIns
+BrowserSignOutParams?: BrowserSignOutParams
+BrowserSignOutResult?: BrowserSignOutResult
+BrowserSite?: BrowserSite
 BrowserState?: BrowserState
 BrowserStateParams?: BrowserStateParams
 BrowserStep?: BrowserStep
@@ -458,16 +462,37 @@ events: (BrowserInput[] | null)
 sessionId: string
 }
 export interface BrowserOpenParams {
-sessionId: string
+projectId?: (string | null)
+sessionId?: (string | null)
 url?: (string | null)
 }
 export interface BrowserRef {
-sessionId: string
+projectId?: (string | null)
+sessionId?: (string | null)
 }
 export interface BrowserResizeParams {
 height: number
 sessionId: string
 width: number
+}
+export interface BrowserSignIns {
+atRest: string
+osKeyed: boolean
+sites: (BrowserSite[] | null)
+}
+export interface BrowserSite {
+cookies: number
+site: string
+until: number
+}
+export interface BrowserSignOutParams {
+projectId?: (string | null)
+sessionId?: (string | null)
+site: string
+}
+export interface BrowserSignOutResult {
+removed: number
+site: string
 }
 export interface BrowserState {
 back: boolean
@@ -519,7 +544,8 @@ sessionId: string
 tab: number
 }
 export interface BrowserURLParams {
-sessionId: string
+projectId?: (string | null)
+sessionId?: (string | null)
 url: string
 }
 export interface BrowserWatchParams {
@@ -1612,6 +1638,8 @@ export interface Methods {
   'browser.reload': { params: BrowserRef; result: BrowserState }
   'browser.resize': { params: BrowserResizeParams; result: Empty }
   'browser.selectTab': { params: BrowserTabParams; result: BrowserState }
+  'browser.signIns': { params: BrowserRef; result: BrowserSignIns }
+  'browser.signOut': { params: BrowserSignOutParams; result: BrowserSignOutResult }
   'browser.takeover': { params: BrowserRef; result: BrowserState }
   'browser.unwatch': { params: UnwatchParams; result: Empty }
   'browser.watch': { params: BrowserWatchParams; result: BrowserWatchResult }

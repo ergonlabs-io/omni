@@ -75,9 +75,13 @@ type BrowserView interface {
 
 var _ BrowserView = (*firstparty.Viewer)(nil)
 
-// BrowserRef names the session whose browser a call is about.
+// BrowserRef names the session whose browser a call is about, or the project, for a
+// person who has no session in mind, as from the CLI. A session wins when both are
+// given. With only a project, the session's own rules are the project's: the
+// organization's, yours, and the project folders'.
 type BrowserRef struct {
-	SessionID event.SessionID `json:"sessionId"`
+	SessionID event.SessionID `json:"sessionId,omitempty"`
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
 }
 
 type BrowserWatchParams struct {
@@ -92,12 +96,14 @@ type BrowserWatchResult struct {
 }
 
 type BrowserURLParams struct {
-	SessionID event.SessionID `json:"sessionId"`
+	SessionID event.SessionID `json:"sessionId,omitempty"`
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
 	URL       string          `json:"url"`
 }
 
 type BrowserOpenParams struct {
-	SessionID event.SessionID `json:"sessionId"`
+	SessionID event.SessionID `json:"sessionId,omitempty"`
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
 	// URL is what the new tab opens. Without one the browser starts, with whatever
 	// tabs it had.
 	URL string `json:"url,omitempty"`
@@ -154,6 +160,10 @@ const (
 	TakeoverNone  BrowserTakeover = "none"
 	TakeoverYou   BrowserTakeover = "you"   // this connection: input goes through
 	TakeoverOther BrowserTakeover = "other" // another window or client
+	// TakeoverLeft is a takeover whose window or terminal has gone. The browser stays
+	// the person's until one of their clients hands it back, or takes it over again:
+	// handing back is never a side effect (BR-12).
+	TakeoverLeft BrowserTakeover = "left"
 )
 
 // BrowserState is everything a pane shows. Tabs' titles and addresses are the pages'
@@ -248,17 +258,23 @@ func browserMethods() []method {
 		def("browser.input", grantBrowser, (*call).browserInput),
 		def("browser.popOut", grantBrowser, (*call).browserPopOut),
 		def("browser.resize", grantBrowser, (*call).browserResize),
+		def("browser.signIns", grantBrowser, (*call).browserSignIns),
+		def("browser.signOut", grantBrowser, (*call).browserSignOut),
 	}
 }
 
 // ------------------------------------------------------------------ takeover --
 
-// takeover is a person holding a project's browser, from one connection. It's the
-// daemon's state: the server refuses every agent step meanwhile, and a new session
-// taking its turn doesn't end it. Only a hand-back does, or that connection going.
+// takeover is a person holding a project's browser. It's the daemon's state: the
+// server refuses every agent step meanwhile, and a new session taking its turn doesn't
+// end it. Input goes through only from the connection that took it over. Only a
+// hand-back ends it, from any of the person's clients, or the browser closing: the
+// connection going leaves it held, with nobody's input (c is nil), because a window
+// that crashed or a terminal that was closed didn't say "I'm done" (BR-12).
 type takeover struct {
 	c    *conn
 	view BrowserView
+	done chan struct{} // closed on hand-back
 }
 
 // panes is what the server keeps for browser panes.
@@ -284,46 +300,96 @@ func (p *panes) poke(project event.ProjectID) {
 	}
 }
 
-func (p *panes) holder(project event.ProjectID) *conn {
+// holder is who has taken a project's browser over: taken says someone has, and c is
+// the connection their input comes from, nil once it has gone.
+func (p *panes) holder(project event.ProjectID) (c *conn, taken bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if t := p.takeovers[project]; t != nil {
-		return t.c
+		return t.c, true
 	}
-	return nil
+	return nil, false
 }
 
-// dropTakeovers hands back whatever c had taken over, as it has gone.
+// keepHeld holds the browser again whenever it starts while taken over: a browser
+// server that died and was started again knows nothing of the takeover, and the agent
+// mustn't get it back that way. It ends with the takeover.
+func (s *Server) keepHeld(t *takeover) {
+	for {
+		select {
+		case <-t.done:
+			return
+		case <-t.view.Changed():
+		}
+		if !t.view.Status().Running {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		raw, err := t.view.Do(ctx, map[string]any{"op": "tabs"})
+		var now serverTabs
+		if err == nil && json.Unmarshal(raw, &now) == nil && now.Running && !now.Held {
+			select {
+			case <-t.done:
+			default:
+				_, _ = t.view.Do(ctx, map[string]any{"op": "hold", "on": true})
+			}
+		}
+		cancel()
+	}
+}
+
+// dropTakeovers leaves whatever c had taken over held, by nobody, as it has gone. The
+// agent goes on waiting: only a hand-back gives it the browser again.
 func (s *Server) dropTakeovers(c *conn) {
 	p := s.panes()
 	p.mu.Lock()
-	var gone []*takeover
-	var projects []event.ProjectID
+	var left []event.ProjectID
 	for project, t := range p.takeovers {
 		if t.c == c {
-			gone = append(gone, t)
-			projects = append(projects, project)
-			delete(p.takeovers, project)
+			t.c = nil
+			left = append(left, project)
 		}
 	}
 	p.mu.Unlock()
-	for i, t := range gone {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, _ = t.view.Do(ctx, map[string]any{"op": "hold", "on": false})
-		cancel()
+	for _, project := range left {
+		p.poke(project)
+	}
+}
+
+// endTakeovers lets go of every takeover as the daemon stops. The browsers stop with
+// it, held: nothing hands them back on the way down.
+func (s *Server) endTakeovers() {
+	p := s.panes()
+	p.mu.Lock()
+	all := p.takeovers
+	p.takeovers = map[event.ProjectID]*takeover{}
+	p.mu.Unlock()
+	for _, t := range all {
+		close(t.done)
 		t.view.Close()
-		p.poke(projects[i])
 	}
 }
 
 // ------------------------------------------------------------------ methods --
 
 // browserSession is the session a pane call is about, and its project's browser.
-func (c *call) browserSession(id event.SessionID) (event.SessionMeta, error) {
+// With no session, it's the project's: a record of no session, in the project, with
+// its folders, which is what the project's rules are made from.
+func (c *call) browserSession(ref BrowserRef) (event.SessionMeta, error) {
 	if c.s.cfg.Browsers == nil {
 		return event.SessionMeta{}, fail(rpcServerError, CodeBrowserRefused, "This daemon has no browser.")
 	}
-	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
+	if ref.SessionID == "" {
+		if ref.ProjectID == "" {
+			return event.SessionMeta{}, invalidParams("sessionId or projectId is required")
+		}
+		prj, err := c.s.cfg.Projects.GetProject(ref.ProjectID)
+		if err != nil {
+			return event.SessionMeta{}, err
+		}
+		return event.SessionMeta{ProjectID: prj.ID, Folders: prj.Folders}, nil
+	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, ref.SessionID)
 	if err != nil {
 		return event.SessionMeta{}, err
 	}
@@ -334,8 +400,8 @@ func (c *call) browserSession(id event.SessionID) (event.SessionMeta, error) {
 }
 
 // view is a short-lived hold on a session's browser, for one call.
-func (c *call) view(id event.SessionID) (event.SessionMeta, BrowserView, error) {
-	meta, err := c.browserSession(id)
+func (c *call) view(ref BrowserRef) (event.SessionMeta, BrowserView, error) {
+	meta, err := c.browserSession(ref)
 	if err != nil {
 		return meta, nil, err
 	}
@@ -365,8 +431,8 @@ func refusedStep(err error) error {
 }
 
 // step runs one of a person's own steps and answers with the browser's state.
-func (c *call) step(id event.SessionID, args map[string]any) (BrowserState, error) {
-	meta, v, err := c.view(id)
+func (c *call) step(ref BrowserRef, args map[string]any) (BrowserState, error) {
+	meta, v, err := c.view(ref)
 	if err != nil {
 		return BrowserState{}, err
 	}
@@ -379,40 +445,42 @@ func (c *call) step(id event.SessionID, args map[string]any) (BrowserState, erro
 }
 
 func (c *call) browserOpen(p BrowserOpenParams) (BrowserState, error) {
+	ref := BrowserRef{SessionID: p.SessionID, ProjectID: p.ProjectID}
 	if p.URL == "" {
-		return c.step(p.SessionID, map[string]any{"op": "start"})
+		return c.step(ref, map[string]any{"op": "start"})
 	}
-	if err := c.checkAddress(p.SessionID, p.URL); err != nil {
+	if err := c.checkAddress(ref, p.URL); err != nil {
 		return BrowserState{}, err
 	}
-	return c.step(p.SessionID, map[string]any{"op": "open", "url": p.URL})
+	return c.step(ref, map[string]any{"op": "open", "url": p.URL})
 }
 
 func (c *call) browserNavigate(p BrowserURLParams) (BrowserState, error) {
-	if err := c.checkAddress(p.SessionID, p.URL); err != nil {
+	ref := BrowserRef{SessionID: p.SessionID, ProjectID: p.ProjectID}
+	if err := c.checkAddress(ref, p.URL); err != nil {
 		return BrowserState{}, err
 	}
-	return c.step(p.SessionID, map[string]any{"op": "navigate", "url": p.URL})
+	return c.step(ref, map[string]any{"op": "navigate", "url": p.URL})
 }
 
 func (c *call) browserBack(p BrowserRef) (BrowserState, error) {
-	return c.step(p.SessionID, map[string]any{"op": "back"})
+	return c.step(p, map[string]any{"op": "back"})
 }
 
 func (c *call) browserForward(p BrowserRef) (BrowserState, error) {
-	return c.step(p.SessionID, map[string]any{"op": "forward"})
+	return c.step(p, map[string]any{"op": "forward"})
 }
 
 func (c *call) browserReload(p BrowserRef) (BrowserState, error) {
-	return c.step(p.SessionID, map[string]any{"op": "reload"})
+	return c.step(p, map[string]any{"op": "reload"})
 }
 
 func (c *call) browserSelectTab(p BrowserTabParams) (BrowserState, error) {
-	return c.step(p.SessionID, map[string]any{"op": "select", "tab": p.Tab})
+	return c.step(BrowserRef{SessionID: p.SessionID}, map[string]any{"op": "select", "tab": p.Tab})
 }
 
 func (c *call) browserCloseTab(p BrowserTabParams) (BrowserState, error) {
-	return c.step(p.SessionID, map[string]any{"op": "close", "tab": p.Tab})
+	return c.step(BrowserRef{SessionID: p.SessionID}, map[string]any{"op": "close", "tab": p.Tab})
 }
 
 // browserResize gives the page the pane's size. It changes no ref, so the agent's
@@ -421,12 +489,12 @@ func (c *call) browserResize(p BrowserResizeParams) (Empty, error) {
 	if p.Width <= 0 || p.Height <= 0 || p.Width > 10000 || p.Height > 10000 {
 		return Empty{}, invalidParams("width and height must be positive")
 	}
-	_, err := c.step(p.SessionID, map[string]any{"op": "viewport", "width": p.Width, "height": p.Height})
+	_, err := c.step(BrowserRef{SessionID: p.SessionID}, map[string]any{"op": "viewport", "width": p.Width, "height": p.Height})
 	return Empty{}, err
 }
 
 func (c *call) browserPopOut(p BrowserRef) (Empty, error) {
-	_, err := c.step(p.SessionID, map[string]any{"op": "popout"})
+	_, err := c.step(p, map[string]any{"op": "popout"})
 	return Empty{}, err
 }
 
@@ -435,7 +503,7 @@ func (c *call) browserPopOut(p BrowserRef) (Empty, error) {
 // denies it to the person too. One that would ask doesn't, as the person asking is
 // the one who'd be asked. The browser holds it to its level itself, as it does the
 // agent's.
-func (c *call) checkAddress(id event.SessionID, raw string) error {
+func (c *call) checkAddress(ref BrowserRef, raw string) error {
 	if len(raw) > 8192 {
 		return invalidParams("url is too long")
 	}
@@ -446,17 +514,19 @@ func (c *call) checkAddress(id event.SessionID, raw string) error {
 	if c.s.cfg.Policy == nil {
 		return nil
 	}
-	meta, err := c.browserSession(id)
+	meta, err := c.browserSession(ref)
 	if err != nil {
 		return err
 	}
-	w, err := c.s.cfg.Sessions.Watch(c.ctx, id)
-	if err != nil {
-		return err
-	}
-	entries, err := w.Read(c.ctx)
-	if err != nil {
-		return err
+	var entries []event.Entry
+	if meta.ID != "" {
+		w, err := c.s.cfg.Sessions.Watch(c.ctx, meta.ID)
+		if err != nil {
+			return err
+		}
+		if entries, err = w.Read(c.ctx); err != nil {
+			return err
+		}
 	}
 	engine, err := c.s.cfg.Policy(c.ctx, meta, entries)
 	if err != nil {
@@ -464,7 +534,7 @@ func (c *call) checkAddress(id event.SessionID, raw string) error {
 	}
 	action := event.Action{Origin: origin, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowRequest}
 	v, err := engine.Check(c.ctx, policy.Query{
-		Session: id,
+		Session: meta.ID,
 		Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + browserServer + "/browser_navigate", Action: &action},
 	})
 	if err != nil {
@@ -479,22 +549,30 @@ func (c *call) checkAddress(id event.SessionID, raw string) error {
 // browserTakeover gives this connection the browser: the agent's steps are refused,
 // and this connection's input goes through, until it hands back or goes.
 func (c *call) browserTakeover(p BrowserRef) (BrowserState, error) {
-	meta, v, err := c.view(p.SessionID)
+	meta, v, err := c.view(p)
 	if err != nil {
 		return BrowserState{}, err
 	}
 	panes := c.s.panes()
 	panes.mu.Lock()
 	if t := panes.takeovers[meta.ProjectID]; t != nil {
+		switch t.c {
+		case c.c:
+		case nil:
+			// Left by a window that has gone: the person picks it up here.
+			t.c = c.c
+		default:
+			panes.mu.Unlock()
+			v.Close()
+			return BrowserState{}, fail(rpcServerError, CodeSessionBusy, "Someone has already taken this browser over from another window.")
+		}
 		panes.mu.Unlock()
 		v.Close()
-		if t.c == c.c {
-			return c.s.browserState(c.ctx, meta, t.view, c.c, nil), nil
-		}
-		return BrowserState{}, fail(rpcServerError, CodeSessionBusy, "Someone has already taken this browser over from another window.")
+		panes.poke(meta.ProjectID)
+		return c.s.browserState(c.ctx, meta, t.view, c.c, nil), nil
 	}
 	// Claimed before the browser hears, so two can't both win.
-	t := &takeover{c: c.c, view: v}
+	t := &takeover{c: c.c, view: v, done: make(chan struct{})}
 	panes.takeovers[meta.ProjectID] = t
 	panes.mu.Unlock()
 	if _, err := v.Do(c.ctx, map[string]any{"op": "hold", "on": true}); err != nil {
@@ -506,31 +584,38 @@ func (c *call) browserTakeover(p BrowserRef) (BrowserState, error) {
 		v.Close()
 		return BrowserState{}, refusedStep(err)
 	}
+	go c.s.keepHeld(t)
 	panes.poke(meta.ProjectID)
 	return c.s.browserState(c.ctx, meta, v, c.c, nil), nil
 }
 
-// browserHandBack ends this connection's takeover. Taint is as it was: what the
-// agent reads next taints it as any read would.
+// browserHandBack ends a takeover, from any of the person's clients: the pane that
+// took it, another window, or the CLI once they have signed in at Chrome's own window.
+// It is the only way back for the agent. Taint is as it was: nothing here writes to a
+// session's log, and what the agent reads next taints it as any read would. What the
+// person typed stays out of everything the model gets afterwards (the server's
+// typed list).
 func (c *call) browserHandBack(p BrowserRef) (BrowserState, error) {
-	meta, err := c.browserSession(p.SessionID)
+	meta, err := c.browserSession(p)
 	if err != nil {
 		return BrowserState{}, err
 	}
 	panes := c.s.panes()
 	panes.mu.Lock()
 	t := panes.takeovers[meta.ProjectID]
-	if t == nil || t.c != c.c {
+	if t == nil {
 		panes.mu.Unlock()
-		return BrowserState{}, fail(rpcServerError, CodeNotTakenOver, "This window hasn't taken the browser over.")
+		return BrowserState{}, fail(rpcServerError, CodeNotTakenOver, "Nobody has taken this browser over.")
 	}
 	delete(panes.takeovers, meta.ProjectID)
+	close(t.done)
 	panes.mu.Unlock()
 	_, err = t.view.Do(c.ctx, map[string]any{"op": "hold", "on": false})
 	state := c.s.browserState(c.ctx, meta, t.view, c.c, nil)
 	t.view.Close()
 	panes.poke(meta.ProjectID)
-	if err != nil {
+	if err != nil && !errors.Is(err, firstparty.ErrNotRunning) {
+		// The browser closing ended the hold already; anything else is said.
 		return BrowserState{}, refusedStep(err)
 	}
 	return state, nil
@@ -539,7 +624,7 @@ func (c *call) browserHandBack(p BrowserRef) (BrowserState, error) {
 // browserInput sends a person's own events to the browser, and only from the
 // connection that took it over. Nothing here logs them.
 func (c *call) browserInput(p BrowserInputParams) (Empty, error) {
-	meta, err := c.browserSession(p.SessionID)
+	meta, err := c.browserSession(BrowserRef{SessionID: p.SessionID})
 	if err != nil {
 		return Empty{}, err
 	}
@@ -547,7 +632,7 @@ func (c *call) browserInput(p BrowserInputParams) (Empty, error) {
 	panes.mu.Lock()
 	t := panes.takeovers[meta.ProjectID]
 	panes.mu.Unlock()
-	if t == nil || t.c != c.c {
+	if t == nil || t.c == nil || t.c != c.c {
 		return Empty{}, fail(rpcServerError, CodeNotTakenOver, "Input goes to the browser only while you have taken it over.")
 	}
 	if len(p.Events) == 0 {
@@ -627,7 +712,7 @@ type serverTabs struct {
 }
 
 func (c *call) browserWatch(p BrowserWatchParams) (BrowserWatchResult, error) {
-	meta, err := c.browserSession(p.SessionID)
+	meta, err := c.browserSession(BrowserRef{SessionID: p.SessionID})
 	if err != nil {
 		return BrowserWatchResult{}, err
 	}
@@ -836,10 +921,14 @@ func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v Bro
 			AtMs:   step.At.UnixMilli(),
 		}
 	}
-	if holder := s.panes().holder(meta.ProjectID); holder != nil {
-		out.Takeover = TakeoverOther
-		if holder == c {
+	if holder, taken := s.panes().holder(meta.ProjectID); taken {
+		switch holder {
+		case c:
 			out.Takeover = TakeoverYou
+		case nil:
+			out.Takeover = TakeoverLeft
+		default:
+			out.Takeover = TakeoverOther
 		}
 	}
 	if out.Status != BrowserOpen {
