@@ -142,6 +142,7 @@ func TestUndoneFileReadsTheSameToGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(git, "config", "--file", path, "--list")
+	cmd.Dir = dir // outside any repository, so git reads only the file named
 	cmd.Env = []string{"HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
