@@ -280,7 +280,7 @@ func TestEngineErrorsAreOmnisOwnSentences(t *testing.T) {
 		"code":  "The text to change isn't in the document.",
 	} {
 		t.Run(mode, func(t *testing.T) {
-			_, err := do(t, r.client(t, mode), docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "x", Replace: "y"}}})
+			_, err := do(t, r.client(t, mode), docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "x", Replace: "y"}}, Hash: fileHash(t, doc)})
 			var e *docs.Error
 			if !errors.As(err, &e) {
 				t.Fatalf("got %v", err)
@@ -348,6 +348,8 @@ func TestRequestsAreCheckedBeforeAnythingRuns(t *testing.T) {
 		{Op: docs.OpRender, Input: "/x/a.pptx", MaxPages: 1000},
 		{Op: "delete", Input: "/x/a.docx"},
 		{Op: docs.OpRead, Input: "/x/a.docx", Engine: "libreoffice"},
+		{Op: docs.OpEdit, Input: "/x/a.docx", Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "a", Replace: "b"}}},
+		{Op: docs.OpView, Input: "/x/a.docx", Offset: -1},
 	} {
 		if _, err := c.Do(context.Background(), req); !docs.IsKind(err, docs.Invalid) {
 			t.Errorf("%+v: %v", req, err)

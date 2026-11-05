@@ -71,6 +71,9 @@ func TestRealEngine(t *testing.T) {
 	ctx := context.Background()
 	run := func(t *testing.T, req docs.Request) *docs.Result {
 		t.Helper()
+		if req.Op == docs.OpEdit && req.Hash == "" {
+			req.Hash = fileHash(t, req.Input)
+		}
 		start := time.Now()
 		res, err := do(t, c, req)
 		if err != nil {
@@ -242,10 +245,10 @@ func TestRealEngine(t *testing.T) {
 
 	t.Run("errors are omni's sentences", func(t *testing.T) {
 		doc := r.write(t, "e.pptx", base("pptx").zip(t))
-		_, err := c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.DeleteSlide, Slide: 9}}})
+		_, err := c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.DeleteSlide, Slide: 9}}, Hash: fileHash(t, doc)})
 		wantKind(t, err, docs.Invalid, "isn't in the document")
 		doc = r.write(t, "e.docx", base("docx").zip(t))
-		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "not there at all", Replace: "x"}}})
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "not there at all", Replace: "x"}}, Hash: fileHash(t, doc)})
 		wantKind(t, err, docs.Invalid, "The text to change isn't in the document.")
 		_, err = c.Do(ctx, docs.Request{Op: docs.OpRender, Input: doc, Pages: []int{40}})
 		wantKind(t, err, docs.Invalid, "isn't in the document")
@@ -280,4 +283,10 @@ func flatten(t *testing.T, data []byte) []byte {
 		all = append(all, d...)
 	}
 	return all
+}
+
+// fileHash is a file's hash as a view names it, for an edit to name.
+func fileHash(t *testing.T, path string) string {
+	t.Helper()
+	return docs.HashOf(mustRead(t, path))
 }

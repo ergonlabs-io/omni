@@ -305,8 +305,19 @@ func badEncoding(head []byte) bool {
 
 func isXML(name, ct string) bool {
 	n := strings.ToLower(name)
-	return strings.HasSuffix(n, ".xml") || strings.HasSuffix(n, ".rels") || strings.HasSuffix(n, ".vml") ||
-		strings.Contains(strings.ToLower(ct), "xml")
+	return strings.HasSuffix(n, ".xml") || strings.HasSuffix(n, ".rels") || strings.HasSuffix(n, ".vml") || xmlType(ct)
+}
+
+// xmlType is a media type that says XML: application/xml, text/xml, or one
+// ending in +xml. Office's own binary parts, such as a workbook's printer
+// settings, have types that mention "openxmlformats" without being XML.
+func xmlType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	_, sub, ok := strings.Cut(ct, "/")
+	return ok && (sub == "xml" || strings.HasSuffix(sub, "+xml"))
 }
 
 func isMacro(name, ct string) bool {

@@ -121,7 +121,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	var staged string
-	if req.Op != OpInventory {
+	if req.Op != OpInventory && req.Op != OpView {
 		if staged, err = c.stageEngine(); err != nil {
 			return nil, err
 		}
@@ -153,11 +153,15 @@ func (c *Client) validate(req Request) (Format, error) {
 		return "", errorf(Invalid, "Only a workbook can be recalculated.")
 	case req.Op == OpEdit && len(req.Edits) == 0:
 		return "", errorf(Invalid, "An edit needs at least one change.")
+	case req.Op == OpEdit && req.Hash == "":
+		return "", errorf(Invalid, "An edit names the hash of the view it was made from. Read the document first, then make the edit with that view's hash.")
+	case req.Offset < 0:
+		return "", errorf(Invalid, "A view's offset is 0 or more.")
 	case req.MaxPages < 0 || req.MaxPages > maxPages:
 		return "", errorf(Invalid, "A render can draw at most %d pages.", maxPages)
 	}
 	switch req.Op {
-	case OpInventory, OpRead, OpEdit, OpRender, OpRecalculate, OpSave:
+	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave:
 	default:
 		return "", errorf(Invalid, "A document call can't %q.", req.Op)
 	}

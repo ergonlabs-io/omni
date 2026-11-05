@@ -74,9 +74,14 @@ const (
 	// OpInventory lists the package's parts, macros and external relationships.
 	// omni's own code does it: no engine runs.
 	OpInventory Op = "inventory"
+	// OpView returns a page of the document's view: its text with anchors,
+	// what a person can't see labelled, and its active content listed first.
+	// omni's own code does it, in the worker: no engine runs.
+	OpView Op = "view"
 	// OpRead returns the document's text: paragraphs, sheets and cells, or slides.
 	OpRead Op = "read"
-	// OpEdit applies Edits in order and saves the result.
+	// OpEdit applies Edits in order and saves the result. It names the Hash
+	// of the view it was made from, and is refused if the file has changed.
 	OpEdit Op = "edit"
 	// OpRender draws pages or slides as PNG files.
 	OpRender Op = "render"
@@ -133,6 +138,11 @@ type Request struct {
 	// Input is the document, an absolute path the session can read.
 	Input string `json:"input"`
 	Edits []Edit `json:"edits,omitempty"`
+	// Hash is the file's hash as a view gave it. An edit must name it, and is
+	// refused if the file no longer has it.
+	Hash string `json:"hash,omitempty"`
+	// Offset is the first item of a view's page, from 0.
+	Offset int `json:"offset,omitempty"`
 	// Pages to render, from 1. None means from the first, up to MaxPages.
 	Pages    []int `json:"pages,omitempty"`
 	MaxPages int   `json:"maxPages,omitempty"`
@@ -145,7 +155,10 @@ type Request struct {
 // Result is what a call found or made. Files are in Dir, which the caller owns
 // and removes; nothing else a call writes survives it.
 type Result struct {
-	Format     Format     `json:"format"`
+	Format Format `json:"format"`
+	// Hash is the SHA-256 of the file the call read, as "sha256:<hex>".
+	Hash       string     `json:"hash"`
+	View       *View      `json:"view,omitempty"`
 	Package    *Package   `json:"package,omitempty"`
 	Paragraphs []TextItem `json:"paragraphs,omitempty"`
 	Sheets     []Sheet    `json:"sheets,omitempty"`
@@ -156,6 +169,8 @@ type Result struct {
 	Applied    []Applied  `json:"applied,omitempty"`
 	// Saved is the document an Edit or a Save wrote, a path in Dir.
 	Saved string `json:"saved,omitempty"`
+	// SavedHash is the hash of Saved, which a next edit of it names.
+	SavedHash string `json:"savedHash,omitempty"`
 	// Dir holds the call's output files.
 	Dir string `json:"-"`
 	// PeakRSS is the most resident memory the call's processes were seen to
@@ -256,6 +271,8 @@ const (
 	Failed Kind = "failed"
 	// Unavailable: no worker could run here.
 	Unavailable Kind = "unavailable"
+	// Stale: an edit named a hash the file no longer has. Nothing was changed.
+	Stale Kind = "stale"
 )
 
 // Error is a call that didn't work. Its message is omni's own sentence.

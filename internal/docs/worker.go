@@ -105,6 +105,12 @@ func work(stdin io.Reader) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	hash := HashOf(data)
+	// An edit is checked against the bytes the engine will be given, so the
+	// file can't change between the check and the edit.
+	if j.Request.Op == OpEdit && !sameHash(j.Request.Hash, hash) {
+		return nil, staleError(j.Request.Input)
+	}
 	checked := filepath.Join(j.Dir, checkedName+"."+string(j.Format))
 	f, err := os.OpenFile(checked, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -112,7 +118,6 @@ func work(stdin io.Reader) (*Result, error) {
 	}
 	w := bufio.NewWriter(f)
 	pkg, err := checkPackage(data, j.Format, w)
-	data = nil
 	if err == nil {
 		err = w.Flush()
 	}
@@ -123,10 +128,22 @@ func work(stdin io.Reader) (*Result, error) {
 		os.Remove(checked)
 		return nil, err
 	}
-	res := &Result{Format: j.Format, Package: pkg}
-	if j.Request.Op == OpInventory {
+	res := &Result{Format: j.Format, Hash: hash, Package: pkg}
+	switch j.Request.Op {
+	case OpInventory:
+		return res, nil
+	case OpView:
+		// The view reads the bytes that passed the check, never the file again.
+		parts, err := newPartReader(data)
+		if err != nil {
+			return nil, err
+		}
+		if res.View, err = buildView(j.Request.Input, j.Format, hash, pkg, parts, j.Request.Offset); err != nil {
+			return nil, err
+		}
 		return res, nil
 	}
+	data = nil
 	out := filepath.Join(j.Dir, outDir)
 	if err := os.Mkdir(out, 0o700); err != nil {
 		return nil, errorf(Failed, "The document worker couldn't make its output directory.")
@@ -148,10 +165,11 @@ func work(stdin io.Reader) (*Result, error) {
 		if !okOutput(out, filepath.Base(saved)) {
 			return nil, errorf(Failed, "The document engine said it saved the document but wrote nothing.")
 		}
-		if err := checkSaved(saved, j.Format, pkg); err != nil {
+		savedHash, err := checkSaved(saved, j.Format, pkg)
+		if err != nil {
 			return nil, err
 		}
-		res.Saved = saved
+		res.Saved, res.SavedHash = saved, savedHash
 	}
 	return res, nil
 }
@@ -195,25 +213,30 @@ func okOutput(dir, name string) bool {
 
 // checkSaved holds what the engine saved to the same rules as what it was
 // given, and to one more: every macro comes back byte for byte.
-func checkSaved(path string, format Format, before *Package) error {
+func checkSaved(path string, format Format, before *Package) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return errorf(Failed, "The document worker couldn't read back what the engine saved.")
+		return "", errorf(Failed, "The document worker couldn't read back what the engine saved.")
 	}
 	after, err := checkPackage(data, format, io.Discard)
 	if err != nil {
 		var e *Error
 		if errors.As(err, &e) {
-			return errorf(Failed, "What the document engine saved doesn't pass omni's checks, so it was discarded: %s", e.Sentence)
+			return "", errorf(Failed, "What the document engine saved doesn't pass omni's checks, so it was discarded: %s", e.Sentence)
 		}
-		return err
+		return "", err
 	}
 	for _, m := range before.Macros {
 		if !slices.ContainsFunc(after.Macros, func(a Macro) bool { return a.SHA256 == m.SHA256 }) {
-			return errorf(Failed, "The document engine didn't keep the document's macros as they were, so the result was discarded.")
+			return "", errorf(Failed, "The document engine didn't keep the document's macros as they were, so the result was discarded.")
 		}
 	}
-	return nil
+	return HashOf(data), nil
+}
+
+// staleError is what an edit against an old view gets back.
+func staleError(input string) *Error {
+	return errorf(Stale, "%s has changed since the view this edit names was made, so nothing was changed. Read the document again and make the edit against the new view.", filepath.Base(input))
 }
 
 // runEngine runs the engine on the checked copy and reads its one line.
