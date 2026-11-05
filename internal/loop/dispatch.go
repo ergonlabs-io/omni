@@ -369,22 +369,30 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) erro
 	if _, cannotRun := p.tool.(unavailable); cannotRun {
 		return nil
 	}
-	subject := event.Subject{Type: policy.SubjectTool, Tool: p.call.Name, Command: string(p.call.Input)}
+	return AuthorizeCall(ctx, p.call, env)
+}
+
+// AuthorizeCall is policy's say on a call of a tool, and a person's where policy asks
+// for one, through env's gate. Another front that runs a native tool's work, such as a
+// wrapped agent's bridge, calls this with the native tool's name, so that the same
+// rules answer it.
+func AuthorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
+	subject := event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}
 	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
 	if err != nil {
 		return err
 	}
-	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", p.call.Name, verdict.Source)
+	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", call.Name, verdict.Source)
 	if verdict.TaintGate() {
-		title = fmt.Sprintf("This session has taken in outside content, so a person has to say yes before it uses %s.", p.call.Name)
+		title = fmt.Sprintf("This session has taken in outside content, so a person has to say yes before it uses %s.", call.Name)
 	}
 	req := event.ApprovalRequest{
-		ApprovalID: event.ApprovalID("apr-" + p.call.ID + "-policy"),
-		ToolCallID: p.call.ID,
+		ApprovalID: event.ApprovalID("apr-" + call.ID + "-policy"),
+		ToolCallID: call.ID,
 		Subject:    subject,
 		Title:      title,
 	}
-	return permit(ctx, env, verdict, event.ItemID(p.call.ID+"-approval-policy"), req, "the "+p.call.Name+" call")
+	return permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-policy"), req, "the "+call.Name+" call")
 }
 
 // permit acts on a verdict. what names the action in the error that stops it, which

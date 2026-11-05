@@ -129,6 +129,13 @@ func (r *remote) follow() {
 	}
 }
 
+// changes is closed the next time the fold moves on.
+func (r *remote) changes() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.moved
+}
+
 // unread is how many messages are waiting for this session to read them.
 func (r *remote) unread() int {
 	r.mu.Lock()

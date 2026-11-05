@@ -309,6 +309,9 @@ type Server struct {
 	// bridgeGate says whether the bridge may run, as bridge.Gate does.
 	bridgeGate  func() error
 	bridgeReads sync.Map // a session's turn to read its inbox, as a *sync.Mutex
+	// launchTrees holds the launch processes whose children end with them, by *remote:
+	// see endWithLaunch.
+	launchTrees sync.Map
 
 	sched *scheduler
 

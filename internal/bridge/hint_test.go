@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +29,12 @@ func (waiting) Send(context.Context, event.ToolCallID, json.RawMessage, loop.Mes
 func (waiting) Read(context.Context) ([]string, error) { return nil, nil }
 func (w waiting) Waiting(context.Context) (int, error) { return w.n, nil }
 func (waiting) Peers(context.Context) ([]Peer, error)  { return nil, nil }
+func (waiting) Spawn(context.Context, event.ToolCallID, json.RawMessage, SpawnInput) (Child, error) {
+	return Child{}, errors.New("no children here")
+}
+func (waiting) Child(context.Context, string, time.Duration) (Child, error) {
+	return Child{}, errors.New("no children here")
+}
 
 func invoke(t *testing.T, s Session, name, args string) *sdk.CallToolResult {
 	t.Helper()
@@ -83,12 +90,12 @@ func TestEveryResultSaysWhatIsWaiting(t *testing.T) {
 // that only says it isn't available yet is not let through unasked.
 func TestTheLaunchAllowsWhatWorks(t *testing.T) {
 	got := Tools()
-	for _, want := range []string{"read_inbox", "list_peers", "send_message", "ask"} {
+	for _, want := range []string{"read_inbox", "list_peers", "send_message", "ask", "spawn_session", "session_result"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s isn't allowed", want)
 		}
 	}
-	for _, not := range []string{"subscribe", "share_artifact", "spawn_session"} {
+	for _, not := range []string{"subscribe", "share_artifact", "request_review"} {
 		if slices.Contains(got, not) {
 			t.Errorf("%s is allowed and does nothing", not)
 		}

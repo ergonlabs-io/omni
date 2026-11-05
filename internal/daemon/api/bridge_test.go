@@ -122,10 +122,17 @@ type wrappedAgent struct {
 // agent starts a wrapped session with the bridge, as `omni claude` would.
 func (b *bridged) agent(name string) *wrappedAgent {
 	b.h.t.Helper()
+	return b.agentWith(name, event.SessionMeta{})
+}
+
+// agentWith is agent with more of the session's record, such as its folders.
+func (b *bridged) agentWith(name string, meta event.SessionMeta) *wrappedAgent {
+	b.h.t.Helper()
 	t := b.h.t
 	id := event.SessionID("ses_" + strings.ToUpper(name))
 	ctx := context.Background()
-	log, lease, err := b.h.store.Create(ctx, event.SessionMeta{ID: id, Kind: "wrapped:claude"})
+	meta.ID, meta.Kind = id, "wrapped:claude"
+	log, lease, err := b.h.store.Create(ctx, meta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +355,7 @@ func TestEveryCallIsLogged(t *testing.T) {
 	b := newBridged(t)
 	a := b.agent("wrapper")
 	a.call("list_peers", map[string]any{})
-	a.call("spawn_session", map[string]any{"task": "x"})
+	a.call("subscribe", map[string]any{"topic": "x"})
 	a.call("send_message", map[string]any{"to": "laptop/shop/orders", "text": "no rule allows this"})
 
 	calls := map[string]event.ToolCall{}
@@ -360,7 +367,7 @@ func TestEveryCallIsLogged(t *testing.T) {
 		calls[c.Tool] = c
 	}
 	for tool, want := range map[string]event.ToolStatus{
-		"list_peers": event.ToolCompleted, "spawn_session": event.ToolFailed, "send_message": event.ToolFailed,
+		"list_peers": event.ToolCompleted, "subscribe": event.ToolFailed, "send_message": event.ToolFailed,
 	} {
 		if !begun[tool] || calls[tool].Status != want || calls[tool].CompletedAtMs == nil {
 			t.Errorf("%s: begun %v, %+v", tool, begun[tool], calls[tool])
@@ -687,7 +694,7 @@ func TestToolsWithNoFeatureSaySoPlainly(t *testing.T) {
 			t.Errorf("%s isn't listed: %v", want, names)
 		}
 	}
-	for _, tool := range []string{"share_artifact", "subscribe", "request_review", "spawn_session", "session_result"} {
+	for _, tool := range []string{"share_artifact", "subscribe", "request_review"} {
 		r := a.call(tool, map[string]any{"anything": true})
 		if !r.Result.IsError || !strings.Contains(r.text(), "isn't available yet") {
 			t.Errorf("%s: %+v", tool, r)

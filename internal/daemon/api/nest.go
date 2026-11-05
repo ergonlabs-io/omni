@@ -460,11 +460,13 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 		return "", nil, err
 	}
 	defer s.hub.done(pl)
-	pw, err := localWriter(ctx, pl.w)
-	if err != nil {
-		return "", nil, err
+	// A wrapped parent's log is its launch process's to write, and what it is can't be
+	// carried on by a native model or given a checkout of omni's: its child starts
+	// fresh, where it already works, and is no browser of its own (see bridgespawn.go).
+	if parent.Kind != nativeKind && (req.Fork || req.Worktree || req.Browser) {
+		return "", nil, errors.New("a wrapped session's child starts fresh in its parent's folders: it can't be a fork, a worktree or a browser")
 	}
-	history, err := pw.Read(ctx, 0, 0)
+	history, err := entriesOf(ctx, pl.w)
 	if err != nil {
 		return "", nil, err
 	}
@@ -500,6 +502,10 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if req.Worktree {
 		// Never the shared workspace instead: a caller that asked for isolation has
 		// to be able to rely on having it, or know that it doesn't.
+		pw, err := localWriter(ctx, pl.w)
+		if err != nil {
+			return "", nil, err
+		}
 		wt, err := s.cfg.Native.Worktree(ctx, s.nativeSession(ctx, parent, pw), id)
 		if err != nil {
 			return "", nil, fmt.Errorf("the child was not started: its worktree could not be made: %w", err)
@@ -530,7 +536,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 		_, _ = l.w.once(s.runs, noticeItem("unlinked", noticeCancelled, "its parent ended before it could start"), guardNone)
 		return "", nil, err
 	}
-	if err := s.startChild(ctx, l, pw, meta, req, history, ignored); err != nil {
+	if err := s.startChild(ctx, l, pl.w, meta, req, history, ignored); err != nil {
 		s.childEnded(l, meta, err)
 		return "", nil, err
 	}
@@ -646,7 +652,7 @@ func (n *nest) TurnStopped(ctx context.Context) error {
 }
 
 // startChild gives a linked child its context and its task.
-func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta event.SessionMeta, req loop.Spawn, history []event.Entry, ignored string) error {
+func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, meta event.SessionMeta, req loop.Spawn, history []event.Entry, ignored string) error {
 	w, err := localWriter(ctx, l.w)
 	if err != nil {
 		return err
@@ -654,7 +660,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent *writer, meta e
 	task := req.Task
 	if req.Fork {
 		kept := history[:loop.ForkPoint(history, req.Call)]
-		text := fmt.Sprintf("forked from %s at seq %d", parent.id, len(kept))
+		text := fmt.Sprintf("forked from %s at seq %d", meta.ForkOf, len(kept))
 		if err := w.copyIn(ctx, withoutGrants(kept), nil, noticeItem("forked", noticeForked, text)); err != nil {
 			return err
 		}
@@ -994,17 +1000,13 @@ func (s *Server) deliver(meta event.SessionMeta, res event.Result, tainted bool)
 		return err
 	}
 	defer s.hub.done(l)
-	w, err := localWriter(s.runs, l.w)
-	if err != nil {
-		return err
-	}
 	if tainted {
 		if err := taintFrom(s.runs, l, event.TaintPeer, taintResultReason, string(meta.ID)); err != nil {
 			return err
 		}
 	}
 	item := event.Item{ID: event.ItemID("result:" + string(meta.ID)), Body: res}
-	_, err = w.once(s.runs, item, guardNone)
+	_, err = l.w.once(s.runs, item, guardNone)
 	return err
 }
 
@@ -1015,17 +1017,26 @@ func (s *Server) reported(meta event.SessionMeta, res event.Result) error {
 		return err
 	}
 	defer s.hub.done(l)
-	w, err := localWriter(s.runs, l.w)
-	if err != nil {
-		return err
-	}
-	return s.setChildState(w, meta.Parent.ToolCallID, meta.ID, res.Status)
+	return s.setChildState(l.w, meta.Parent.ToolCallID, meta.ID, res.Status)
 }
 
-func (s *Server) setChildState(w *writer, call event.ToolCallID, child event.SessionID, state string) error {
+// setChildState moves a child's link along, on whichever process writes its parent.
+func (s *Server) setChildState(w sessionWriter, call event.ToolCallID, child event.SessionID, state string) error {
 	body := event.ChildSession{SessionID: child, ToolCallID: call, State: state}
-	_, err := w.Append(s.runs, 0, event.Item{ID: linkItem(call), Body: body})
+	_, err := w.once(s.runs, event.Item{ID: linkItem(call), Body: body}, guardUpdate)
 	return err
+}
+
+// entriesOf reads a session's log, from whichever process writes it.
+func entriesOf(ctx context.Context, w sessionWriter) ([]event.Entry, error) {
+	if r, ok := w.(*remote); ok {
+		return r.entries(ctx)
+	}
+	lw, err := localWriter(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	return lw.Read(ctx, 0, 0)
 }
 
 // tellUnanswered lets a child go that was waiting on a question its parent heard and

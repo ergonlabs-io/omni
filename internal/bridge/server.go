@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -77,7 +78,31 @@ type Session interface {
 	Waiting(ctx context.Context) (int, error)
 	// Peers lists who this session can message.
 	Peers(ctx context.Context) ([]Peer, error)
+	// Spawn starts a native child of this session, through the same steps and limits as
+	// a native session's spawn, and returns once it is running: nothing waits for it.
+	Spawn(ctx context.Context, call event.ToolCallID, args json.RawMessage, in SpawnInput) (Child, error)
+	// Child says what has become of a child of this session, waiting up to wait for it
+	// to end if it hasn't.
+	Child(ctx context.Context, session string, wait time.Duration) (Child, error)
 }
+
+// SpawnInput is what a wrapped agent asks of a child.
+type SpawnInput struct {
+	Task  string `json:"task"`
+	Model string `json:"model,omitempty"`
+}
+
+// Child is a child session as a wrapped agent hears of it.
+type Child struct {
+	Session   event.SessionID `json:"session"`
+	Status    string          `json:"status"`
+	Summary   string          `json:"summary,omitempty"`
+	Artifacts []string        `json:"artifacts,omitempty"`
+}
+
+// MaxResultWait is the longest session_result waits. A call that waits holds up the
+// agent's other omni calls, which one relay serves one at a time.
+const MaxResultWait = 5 * time.Minute
 
 // tool is one thing an agent can call. Adding one is adding an entry to tools. A tool
 // with no run is one whose feature doesn't exist yet, and refused says so to the agent
@@ -107,6 +132,12 @@ const (
 		`"text":{"type":"string"},` +
 		`"topic":{"type":"string"},` +
 		`"urgent":{"type":"boolean","description":"Ask to interrupt the recipient, which they may refuse."}}}`
+	spawnSchema = `{"type":"object","additionalProperties":false,"required":["task"],"properties":{` +
+		`"task":{"type":"string","description":"The child's whole assignment. It starts with no context but this."},` +
+		`"model":{"type":"string","description":"The model it runs on. omni's own default if left out."}}}`
+	resultSchema = `{"type":"object","additionalProperties":false,"required":["session"],"properties":{` +
+		`"session":{"type":"string","description":"The session spawn_session returned."},` +
+		`"wait_seconds":{"type":"integer","minimum":0,"maximum":300,"description":"How long to wait for it to finish. 0, the default, answers at once."}}}`
 	noSchema = `{"type":"object","additionalProperties":false}`
 	// anySchema is for a tool that refuses whatever it is given.
 	anySchema = `{"type":"object"}`
@@ -159,16 +190,18 @@ var tools = []tool{
 		refused:     "request_review isn't available yet: omni has no review requests. Nothing was sent. Ask for a review with send_message instead.",
 	},
 	{
-		name:        "spawn_session",
-		description: notYet,
-		schema:      anySchema,
-		refused:     "spawn_session isn't available yet: a wrapped agent can't start omni sessions. Nothing was started.",
+		name: "spawn_session",
+		description: "Start an omni child session to do a task in this session's folders, on omni's own agent. " +
+			"It runs in the background, within this session's tree limits, and this returns at once with its ID. " +
+			"Its questions and its result come to your inbox; session_result also reads the result. message reaches it with send_message.",
+		schema: spawnSchema,
+		run:    spawn,
 	},
 	{
 		name:        "session_result",
-		description: notYet,
-		schema:      anySchema,
-		refused:     "session_result isn't available yet: a wrapped agent can't start omni sessions, so there is none to ask about.",
+		description: "Say how a child session started with spawn_session is doing, with its result once it has finished. It can wait a while for it.",
+		schema:      resultSchema,
+		run:         sessionResult,
 	},
 }
 
@@ -343,5 +376,44 @@ func listPeers(ctx context.Context, s Session, c call) (string, error) {
 	out, err := json.Marshal(struct {
 		Peers []Peer `json:"peers"`
 	}{peers})
+	return string(out), err
+}
+
+func spawn(ctx context.Context, s Session, c call) (string, error) {
+	var in SpawnInput
+	if err := decode(c.args, &in); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(in.Task) == "" {
+		return "", errors.New("task is empty")
+	}
+	child, err := s.Spawn(ctx, c.id, c.args, in)
+	if err != nil {
+		return "", err
+	}
+	child.Summary = "It runs by itself. What it asks and how it ends come to your inbox: read_inbox, and answer a question with send_message to this ID. session_result reads how it ended."
+	out, err := json.Marshal(child)
+	return string(out), err
+}
+
+func sessionResult(ctx context.Context, s Session, c call) (string, error) {
+	var in struct {
+		Session string `json:"session"`
+		Wait    int    `json:"wait_seconds"`
+	}
+	if err := decode(c.args, &in); err != nil {
+		return "", err
+	}
+	switch {
+	case in.Session == "":
+		return "", errors.New("session is empty")
+	case in.Wait < 0 || time.Duration(in.Wait)*time.Second > MaxResultWait:
+		return "", fmt.Errorf("wait_seconds is from 0 to %d", int(MaxResultWait/time.Second))
+	}
+	child, err := s.Child(ctx, in.Session, time.Duration(in.Wait)*time.Second)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(child)
 	return string(out), err
 }
