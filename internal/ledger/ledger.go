@@ -123,20 +123,31 @@ type Row struct {
 	// Step is the todo step that was in progress when the call was sent, and is
 	// empty if none was. Only a native session's rows say.
 	Step string `json:"step,omitempty"`
+
+	// CacheMissCause explains an observed zero-read call; "first" is informational.
+	// CacheHistory documents provider evidence, precedence and offset coordinates.
+	CacheMissCause  string `json:"cache_miss_cause,omitempty"`
+	CacheMissOffset *int   `json:"cache_miss_offset,omitempty"`
+	CacheMissPart   string `json:"cache_miss_part,omitempty"`
 }
 
 // Call is what's known about a model call apart from its response body.
 type Call struct {
-	Seq      int
-	Session  string
-	Agent    string
-	Provider string
-	Start    time.Time
-	Request  []byte // the request body, for the requested model
-	Model    string // the requested model, where there's no body to read it from
-	Status   int
-	TTFB     time.Duration
-	Flags    []string // what is already known to be wrong with the call, from before its response
+	Seq         int
+	Session     string
+	Agent       string
+	Provider    string
+	Start       time.Time
+	Request     []byte // the request body, for the requested model
+	Model       string // the requested model, where there's no body to read it from
+	Status      int
+	TTFB        time.Duration
+	Flags       []string // what is already known to be wrong with the call, from before its response
+	Queued      time.Duration
+	Sent        time.Time // actual send time; Start remains the recording's original arrival time
+	PrefixHash  string
+	PrefixParts []event.PrefixPart
+	cache       *cacheCall
 }
 
 // Row combines a call with its parsed response. latency is nil if unknown.
@@ -164,6 +175,7 @@ func (c Call) Row(resp Response, latency *time.Duration) Row {
 		ms := latency.Milliseconds()
 		row.LatencyMs = &ms
 	}
+	c.explainCache(&row)
 	return row
 }
 

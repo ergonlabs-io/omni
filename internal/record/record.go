@@ -70,6 +70,7 @@ type Recorder struct {
 	seq          int
 	agentVersion string
 	usage        usageTotals
+	cache        ledger.CacheHistory
 	closed       bool
 	storeClosed  bool // jobs has been closed
 	queuedBytes  int  // request body bytes waiting in jobs
@@ -290,10 +291,10 @@ type Exchange struct {
 	start time.Time
 
 	// provider is the wire format of a model call, or "" for other traffic.
-	// request is held only for a model call, and only so that decoding it can
-	// wait for the background goroutine: it's far too big to do on the way out.
-	provider string
-	request  []byte
+	// ledgerCall holds the request so its decoding can wait for the background
+	// goroutine: it is far too big to do on the way out.
+	provider   string
+	ledgerCall ledger.Call
 
 	// withheld means this exchange's bodies stay off disk. See
 	// [Recorder.withholdBody].
@@ -349,13 +350,13 @@ func (r *Recorder) Begin(method, url string, header http.Header, body []byte) *E
 	r.mu.Lock()
 	r.seq++
 	n := r.seq
-	r.mu.Unlock()
 
 	start := r.now()
 	ex := &Exchange{r: r, n: n, start: start, provider: ledger.ProviderFor(method, url), ready: make(chan struct{})}
 	if ex.provider != "" {
-		ex.request = body
+		ex.ledgerCall = r.cache.Track(ledger.Call{Seq: n, Session: filepath.Base(r.dir), Agent: r.agentName, Provider: ex.provider, Start: start, Request: body})
 	}
+	r.mu.Unlock()
 	ex.withheld = r.withholdBody(ex.provider, url, body)
 
 	chain := otherChain
@@ -500,17 +501,9 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 		}
 	}
 
-	call := ledger.Call{
-		Flags:    e.call.Flags,
-		Seq:      e.n,
-		Session:  filepath.Base(r.dir),
-		Agent:    r.agentName,
-		Provider: e.provider,
-		Start:    e.start,
-		Request:  e.request,
-		Status:   status,
-		TTFB:     at.Sub(e.start),
-	}
+	call := e.ledgerCall
+	call.Flags, call.Status, call.TTFB = e.call.Flags, status, at.Sub(e.start)
+	call.ResponseStarted()
 	var parse func(io.Reader) ledger.Response
 	if e.provider != "" {
 		parse = func(body io.Reader) ledger.Response { return ledger.Parse(body, e.provider, status) }
@@ -537,16 +530,31 @@ func (e *Exchange) ResponseWriter(status int, header http.Header) io.WriteCloser
 	}, r.now, e.n)
 }
 
+// CapacityWait records a limiter wait separately from the original request's
+// arrival timestamp and headers. It is called before sending upstream, once.
+// A separate additive index event also survives a response that never arrives.
+func (e *Exchange) CapacityWait(wait time.Duration) {
+	if e.provider == "" {
+		return
+	}
+	e.ledgerCall.Queued = time.Duration(wait.Milliseconds()) * time.Millisecond
+	e.ledgerCall.Sent = e.r.now()
+	line := exchangeEvent{Seq: e.n, Type: "capacity", Time: e.ledgerCall.Sent, QueueMs: wait.Milliseconds()}
+	if !e.r.enqueue(0, func() { e.r.appendEvent(line) }) {
+		e.r.appendEvent(line)
+	}
+}
+
 // finishCall records the usage of a model call whose response has ended, and
 // returns its row.
 func (r *Recorder) finishCall(call ledger.Call, res sinkResult) ledger.Row {
 	r.addUsage(res.parsed.Tokens)
 
 	latency := res.ended.Sub(call.Start)
-	row := call.Row(res.parsed, &latency)
 	if res.dropped {
-		row.Flags = append(row.Flags, ledger.FlagDroppedFrames)
+		call.Flags = append(call.Flags[:len(call.Flags):len(call.Flags)], ledger.FlagDroppedFrames)
 	}
+	row := call.Row(res.parsed, &latency)
 	r.appendRow(row)
 	return row
 }
@@ -766,6 +774,7 @@ type exchangeEvent struct {
 	BodyFile string        `json:"body_file,omitempty"`
 	BodyRef  event.BlobRef `json:"body_ref,omitempty"`
 	Withheld bool          `json:"body_withheld,omitempty"`
+	QueueMs  int64         `json:"queue_ms,omitempty"`
 }
 
 func writeJSONFile(path string, v any) error {

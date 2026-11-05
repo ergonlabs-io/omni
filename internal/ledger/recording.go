@@ -64,17 +64,26 @@ func FromRecording(dir string) ([]Row, error) {
 			c.request = ev
 		case "response":
 			c.response = ev
+		case "capacity":
+			c.capacity = ev
 		}
 	}
 
 	requests := sessionlog.NewRequestReader(abs)
 	var rows []Row
-	for seq, c := range calls {
+	var history CacheHistory
+	seqs := make([]int, 0, len(calls))
+	for seq := range calls {
+		seqs = append(seqs, seq)
+	}
+	slices.Sort(seqs)
+	for _, seq := range seqs {
+		c := calls[seq]
 		provider := ProviderFor(c.request.Method, c.request.URL)
 		if provider == "" {
 			continue
 		}
-		rows = append(rows, c.row(abs, requests, Call{
+		rows = append(rows, c.row(abs, requests, &history, Call{
 			Seq:      seq,
 			Session:  filepath.Base(abs),
 			Agent:    meta.Agent,
@@ -82,6 +91,8 @@ func FromRecording(dir string) ([]Row, error) {
 			Start:    c.request.Time,
 			Status:   c.response.Status,
 			TTFB:     time.Duration(c.response.TTFBMs) * time.Millisecond,
+			Queued:   time.Duration(c.capacity.QueueMs) * time.Millisecond,
+			Sent:     c.capacity.Time,
 		}))
 	}
 	slices.SortFunc(rows, func(a, b Row) int { return a.Seq - b.Seq })
@@ -99,12 +110,14 @@ const NativeAgent = "omni"
 // its model_call and usage items are already durable, so a second copy could only
 // disagree with them. A row costs the same as a recorded one because the item
 // holds what [Counter] read off the same frames.
+// An optional request reader supplies bytes for exact cache prefix offsets;
+// otherwise attribution uses the log's prefix hashes and leaves offsets unknown.
 //
 // A call that left no usage item has no Provider, since only that item names it.
 // TTFBMs is 0 because the log doesn't hold it, and LatencyMs runs from when the
 // call was logged to when it settled. Calls with no ProjectionVersion are a
 // wrapped session's, and their rows come from the bytes.
-func FromLog(entries []event.Entry) []Row {
+func FromLog(entries []event.Entry, requests ...*sessionlog.RequestReader) []Row {
 	var calls []*loggedCall
 	byItem := map[event.ItemID]*loggedCall{}
 	step := ""
@@ -145,8 +158,13 @@ func FromLog(entries []event.Entry) []Row {
 		}
 	}
 	rows := make([]Row, len(calls))
+	var history CacheHistory
 	for i, c := range calls {
-		rows[i] = c.row(i + 1)
+		var request []byte
+		if len(requests) > 0 && requests[0] != nil && c.call.BodyRef != "" {
+			request, _ = requests[0].Get(c.call.BodyRef)
+		}
+		rows[i] = c.row(i+1, &history, request)
 	}
 	return rows
 }
@@ -161,14 +179,18 @@ type loggedCall struct {
 	usage   *event.ModelUsage
 }
 
-func (c *loggedCall) row(seq int) Row {
+func (c *loggedCall) row(seq int, history *CacheHistory, request []byte) Row {
 	call := Call{
-		Seq:     seq,
-		Session: c.session,
-		Agent:   NativeAgent,
-		Start:   time.UnixMilli(c.sent),
-		Model:   c.call.Model,
-		Status:  c.call.Status,
+		Seq:         seq,
+		Session:     c.session,
+		Agent:       NativeAgent,
+		Start:       time.UnixMilli(c.sent),
+		Model:       c.call.Model,
+		Status:      c.call.Status,
+		Queued:      time.Duration(c.call.QueueMs) * time.Millisecond,
+		Request:     request,
+		PrefixHash:  c.call.PrefixHash,
+		PrefixParts: c.call.PrefixParts,
 	}
 	var latency *time.Duration
 	if c.settled != nil {
@@ -188,7 +210,7 @@ func (c *loggedCall) row(seq int) Row {
 	case call.Status < http.StatusBadRequest:
 		usage.Flags = []string{FlagIncomplete}
 	}
-	row := call.UsageRow(usage, latency)
+	row := history.Track(call).UsageRow(usage, latency)
 	row.Step = c.step
 	return row
 }
@@ -206,11 +228,12 @@ type indexEvent struct {
 	// BodyRef names a request stored as a delta. Older recordings have a
 	// BodyFile instead.
 	BodyRef event.BlobRef `json:"body_ref"`
+	QueueMs int64         `json:"queue_ms"`
 }
 
-type recordedCall struct{ request, response indexEvent }
+type recordedCall struct{ request, response, capacity indexEvent }
 
-func (c *recordedCall) row(dir string, requests *sessionlog.RequestReader, call Call) Row {
+func (c *recordedCall) row(dir string, requests *sessionlog.RequestReader, history *CacheHistory, call Call) Row {
 	// Base keeps a damaged index from reading outside the session, as parsing a
 	// ref does for BodyRef.
 	if c.request.BodyRef != "" {
@@ -220,6 +243,7 @@ func (c *recordedCall) row(dir string, requests *sessionlog.RequestReader, call 
 	} else if b, err := os.ReadFile(filepath.Join(dir, filepath.Base(c.request.BodyFile))); err == nil {
 		call.Request = b
 	}
+	call = history.Track(call)
 
 	missing := func() Row {
 		var resp Response

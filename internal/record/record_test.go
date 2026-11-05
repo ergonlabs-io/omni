@@ -942,3 +942,51 @@ func TestRequestsPastTheQueueAreFlaggedDropped(t *testing.T) {
 		t.Errorf("a dropped request has ref %q", ref)
 	}
 }
+
+func TestCacheCausesMatchRebuiltRows(t *testing.T) {
+	r := newTestRecorder(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	r.now = func() time.Time { return now }
+	const request = `{"model":"synthetic","tools":[{"name":"a"}],"system":[{"text":"alpha","cache_control":{"type":"ephemeral"}}]}`
+	const response = `{"usage":{"cache_read_input_tokens":0,"cache_creation_input_tokens":2048,"output_tokens":1}}`
+	for i := range 4 {
+		body := request
+		if i >= 1 {
+			body = strings.ReplaceAll(body, "alpha", "bravo")
+		}
+		if i >= 2 {
+			body = strings.ReplaceAll(body, `"a"`, `"b"`)
+		}
+		ex := r.Begin("POST", "/v1/messages", http.Header{}, []byte(body))
+		if i == 3 {
+			now = now.Add(6 * time.Minute)
+			ex.CapacityWait(6 * time.Minute)
+		}
+		writeAndClose(t, ex.ResponseWriter(200, http.Header{}), response)
+		// The next send uses a different timestamp without racing the sink's clock.
+		r.wg.Wait()
+		now = now.Add(time.Second)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rows := readRows(t, r)
+	slices.SortFunc(rows, func(a, b ledger.Row) int { return a.Seq - b.Seq })
+	rebuilt, err := ledger.FromRecording(r.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, cause := range []string{"first", "prefix_changed", "tools_changed", "queued"} {
+		if rows[i].CacheMissCause != cause || rebuilt[i].CacheMissCause != cause {
+			t.Fatalf("row %d live=%+v rebuilt=%+v", i, rows[i], rebuilt[i])
+		}
+		if rows[i].CacheMissOffset != nil && (rebuilt[i].CacheMissOffset == nil || *rows[i].CacheMissOffset != *rebuilt[i].CacheMissOffset) {
+			t.Fatal("offsets differ")
+		}
+	}
+	// Existing request times are unchanged; a separate event carries the wait.
+	ev := eventFor(t, r.Dir(), "capacity", 4)
+	if ev.QueueMs != 360000 || !ev.Time.After(rows[3].Time) {
+		t.Fatalf("capacity=%+v row=%+v", ev, rows[3])
+	}
+}

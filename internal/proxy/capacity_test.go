@@ -1,11 +1,15 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -267,5 +271,48 @@ func TestCapacityWithNoFilesDoesNotStopTheProxy(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status %d", resp.StatusCode)
 		}
+	}
+}
+
+type delayedCapacity struct{}
+
+func (delayedCapacity) Enter(context.Context) func() {
+	time.Sleep(20 * time.Millisecond)
+	return func() {}
+}
+func (delayedCapacity) Limited(time.Time) {}
+
+func TestCapacityWaitReachesRecorder(t *testing.T) {
+	rec := newRecorder(t)
+	handler := RecordingMiddleware(rec)(CapacityMiddleware(delayedCapacity{})(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Omni-Queue-Ms") != "" {
+			t.Error("internal timing leaked into headers")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	handler(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"synthetic","messages":[]}`)))
+	if err := rec.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(rec.Dir(), "exchanges.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		var ev struct {
+			Type    string `json:"type"`
+			QueueMs int64  `json:"queue_ms"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.Type == "capacity" {
+			found = true
+			if ev.QueueMs < 20 {
+				t.Fatalf("wait=%d", ev.QueueMs)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing capacity event")
 	}
 }

@@ -1,0 +1,354 @@
+{
+  "provider": "anthropic",
+  "calls": [
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "one",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "alpha",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 0,
+      "queue_ms": 0,
+      "cause": "first"
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "one",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "bravo",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "prefix_changed",
+      "offset": 102,
+      "part": "system"
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "one",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "bravo",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "tools_changed",
+      "offset": 89,
+      "part": "tools"
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "two",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "bravo",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "prefix_changed",
+      "offset": 149,
+      "part": "messages"
+    },
+    {
+      "request": {
+        "model": "synthetic-v2",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "two",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "bravo",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "model_changed"
+    },
+    {
+      "request": {
+        "model": "synthetic-v2",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "two",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "bravo",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 300001,
+      "queue_ms": 0,
+      "cause": "ttl_gap"
+    },
+    {
+      "request": {
+        "model": "synthetic-v2",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "two",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "bravo",
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "type": "text"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 64,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 2048,
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 600000,
+      "queue_ms": 300001,
+      "cause": "queued"
+    }
+  ]
+}

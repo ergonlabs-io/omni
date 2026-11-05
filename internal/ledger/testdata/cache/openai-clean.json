@@ -1,0 +1,132 @@
+{
+  "provider": "openai",
+  "calls": [
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "alpha",
+        "input": [
+          {
+            "role": "user",
+            "content": "tail 0"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 1000,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "gap_ms": 1000
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "alpha",
+        "input": [
+          {
+            "role": "user",
+            "content": "tail 1"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048
+        }
+      },
+      "gap_ms": 1000
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "alpha",
+        "input": [
+          {
+            "role": "user",
+            "content": "tail 2"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 1024
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "alpha",
+        "input": [
+          {
+            "role": "user",
+            "content": "tail 3"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 1024
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000
+    }
+  ]
+}

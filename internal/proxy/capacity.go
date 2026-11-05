@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/capacity"
 )
 
 // Capacity is a provider account's limit on model requests in flight, shared with
@@ -35,8 +37,10 @@ func CapacityMiddleware(c Capacity) RawMiddleware {
 				next(w, r)
 				return
 			}
+			began := time.Now()
 			leave := c.Enter(r.Context())
 			defer leave()
+			capacity.RecordWait(r.Context(), time.Since(began))
 			next(w, r)
 		}
 	}

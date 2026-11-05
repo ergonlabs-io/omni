@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/record"
 )
 
@@ -67,6 +68,7 @@ func RecordingMiddleware(rec *record.Recorder) RawMiddleware {
 			}
 
 			ex := rec.Begin(r.Method, r.URL.String(), r.Header, body)
+			r = r.WithContext(capacity.ObserveWait(r.Context(), ex.CapacityWait))
 			rw := &recordingResponseWriter{ResponseWriter: w, ex: ex}
 			defer rw.Close() // must run even if next panics (e.g. client disconnect mid-stream)
 			next(rw, r)

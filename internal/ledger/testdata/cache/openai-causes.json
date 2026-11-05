@@ -1,0 +1,256 @@
+{
+  "provider": "openai",
+  "calls": [
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "alpha",
+        "input": [
+          {
+            "role": "user",
+            "content": "one"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 0,
+      "queue_ms": 0,
+      "cause": "first"
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "a",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "bravo",
+        "input": [
+          {
+            "role": "user",
+            "content": "one"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "prefix_changed",
+      "offset": 110,
+      "part": "system"
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "bravo",
+        "input": [
+          {
+            "role": "user",
+            "content": "one"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "tools_changed",
+      "offset": 40,
+      "part": "tools"
+    },
+    {
+      "request": {
+        "model": "synthetic",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "bravo",
+        "input": [
+          {
+            "role": "user",
+            "content": "two"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "prefix_changed",
+      "offset": 129,
+      "part": "messages"
+    },
+    {
+      "request": {
+        "model": "synthetic-v2",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "bravo",
+        "input": [
+          {
+            "role": "user",
+            "content": "two"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 1000,
+      "queue_ms": 0,
+      "cause": "model_changed"
+    },
+    {
+      "request": {
+        "model": "synthetic-v2",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "bravo",
+        "input": [
+          {
+            "role": "user",
+            "content": "two"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 3600001,
+      "queue_ms": 0,
+      "cause": "ttl_gap"
+    },
+    {
+      "request": {
+        "model": "synthetic-v2",
+        "tools": [
+          {
+            "name": "b",
+            "description": "Synthetic tool",
+            "type": "function",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "instructions": "bravo",
+        "input": [
+          {
+            "role": "user",
+            "content": "two"
+          }
+        ]
+      },
+      "response": {
+        "usage": {
+          "input_tokens": 2048,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 1
+        }
+      },
+      "gap_ms": 7200000,
+      "queue_ms": 3600001,
+      "cause": "queued"
+    }
+  ]
+}
