@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/suggest"
 )
@@ -75,10 +76,11 @@ type Profile struct {
 	StatusArgs []string
 	Status     func(output string) SignIn
 
-	// AddServer returns the arguments that add one stdio MCP server to this launch of
-	// the agent, without touching the user's own configuration. Nil means the agent has
-	// no way to, so it goes without the bridge.
-	AddServer func(MCPServer) ([]string, error)
+	// AddServer returns the arguments that add stdio MCP servers to this launch of the
+	// agent, without touching the user's own configuration. Servers added together go
+	// in one set of flags, as a flag given twice may only keep its last value. Nil means
+	// the agent has no way to, so it goes without the bridge and omni's browser.
+	AddServer func(...MCPServer) ([]string, error)
 
 	// Limit returns the arguments that give this launch a session's folders and keep
 	// its tools out of the paths it must not reach, without touching the user's own
@@ -132,6 +134,9 @@ type MCPServer struct {
 	// Launch is what the person typed after the agent's name, so that a launch adds to
 	// their flags and never takes the place of one.
 	Launch []string
+	// CallTimeout is how long the agent should wait on one of the server's calls,
+	// for a server whose calls can wait on a person. Zero leaves the agent's own.
+	CallTimeout time.Duration
 }
 
 // SupportsTier2 reports whether full-MITM interception is possible for this

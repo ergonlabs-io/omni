@@ -60,7 +60,9 @@ func (p *Panes) View(_ context.Context, meta event.SessionMeta) (api.BrowserView
 	if p.launcher == nil {
 		return nil, fmt.Errorf("this daemon has no browser")
 	}
-	l := withoutBrowser(p.launcher.ForSession(meta.ProjectID, meta.ID), meta)
+	// A wrapped session's pane stays without one, even when its launch offered the
+	// browser: the pane is asked about the session's record, which can't say so.
+	l := withoutBrowser(p.launcher.ForSession(meta.ProjectID, meta.ID), meta, false)
 	if p.realModel(meta) {
 		l = l.OnRealModel()
 	}

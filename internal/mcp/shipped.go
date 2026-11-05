@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -95,4 +96,35 @@ func connectShipped(ctx context.Context, s Server, offer offer) (*client, error)
 	}
 	c.steps = lease.Step
 	return c, nil
+}
+
+// ServerTools starts a server if it isn't running and returns the tools it offers,
+// for a client that serves them on to an agent of its own, as a wrapped session's
+// browser does (BR-33). Starting it goes through what any start does, and the tools
+// are the ones a call can reach: the same list Run checks a call against.
+func (m *Servers) ServerTools(ctx context.Context, call tools.Call, name string, env tools.Env) ([]tools.ToolSpec, error) {
+	m.load()
+	m.mu.Lock()
+	s := m.all[name]
+	m.mu.Unlock()
+	if s == nil {
+		return nil, refused("there is no MCP server called %q", name)
+	}
+	conn, err := m.connection(ctx, call, s, input{Server: name}, env)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []tools.ToolSpec
+	for _, t := range conn.catalog.tools {
+		// A browser's planning tools are the daemon's, and never anyone else's to call.
+		if s.browser() && (t.Name == planTool || t.Name == resumeTool || strings.HasPrefix(t.Name, "omni_")) {
+			continue
+		}
+		if s.offers(t.Name) {
+			out = append(out, tools.ToolSpec{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+		}
+	}
+	return out, nil
 }

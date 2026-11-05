@@ -155,6 +155,26 @@ func (r *remote) reach(ctx context.Context, seq uint64) error {
 	}
 }
 
+// decision waits for the answer to an approval, as the mirror sees it.
+func (r *remote) decision(ctx context.Context, id event.ApprovalID) (event.ApprovalDecision, error) {
+	for {
+		r.mu.Lock()
+		d, ok := r.fold.decided[id]
+		moved := r.moved
+		r.mu.Unlock()
+		if ok {
+			return d, nil
+		}
+		select {
+		case <-moved:
+		case <-r.lost:
+			return event.ApprovalDecision{}, sessionlog.ErrClosed
+		case <-ctx.Done():
+			return event.ApprovalDecision{}, ctx.Err()
+		}
+	}
+}
+
 // drop is the writer going away. Whoever is keeping this hears it on lost.
 func (r *remote) drop() {
 	r.lostOnce.Do(func() { close(r.lost) })

@@ -112,9 +112,10 @@ var rules = map[Level]rule{
 	},
 	RealModel: {
 		name:  "real_model",
-		title: "a hosted AI model driving the browser",
+		title: "a hosted AI model driving the browser in a native session",
 		needs: []*Control{&sandboxReview, &browserReview},
-		meantime: "Until then only a model running on this computer, or a scripted one, can use omni's browser. " +
+		meantime: "Until then only a model running on this computer, or a scripted one, can use omni's browser in a native session. " +
+			"Claude Code or Codex launched with --browser can use it on your own plan. " +
 			"native.allow_real_credentials in omni.conf doesn't change this.",
 	},
 	RealChrome: {

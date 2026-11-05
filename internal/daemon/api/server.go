@@ -239,6 +239,9 @@ type Config struct {
 	// MCPCommands finds the stdio servers a person binds secrets to. Without it the
 	// methods for those say so.
 	MCPCommands MCPCommands
+	// WrappedBrowser is omni's browser for a wrapped session the person launched with
+	// it (BR-33). Nil means no wrapped session has one.
+	WrappedBrowser WrappedBrowser
 	// Policy makes the rules a wrapped session's messages go under, from its record and
 	// its log. Without it they go under none, which allows nothing.
 	Policy func(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error)
@@ -314,10 +317,12 @@ type Server struct {
 
 	mu      sync.Mutex
 	conns   map[*conn]struct{}
-	bridges []*http.Server                       // guarded by mu
-	running map[event.SessionID]bool             // sessions Native is running
-	tasks   map[event.SessionID]*tools.Processes // the background commands of those
-	stops   map[event.SessionID]*runStop
+	bridges []*http.Server // guarded by mu
+	// wrappedBrowsers are the browsers of wrapped sessions launched with one (BR-33).
+	wrappedBrowsers map[event.SessionID]*wrappedBrowser
+	running         map[event.SessionID]bool             // sessions Native is running
+	tasks           map[event.SessionID]*tools.Processes // the background commands of those
+	stops           map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.
 	children map[event.SessionID]*childRun
 	// spawns is a tree's turn to start a child, as a chan struct{}: see oneSpawn.
@@ -437,6 +442,7 @@ func (s *Server) Close() error {
 	s.wg.Wait()
 	s.swept.Wait()
 	s.endTakeovers()
+	s.closeWrappedBrowsers()
 	s.hub.hangUp()
 	s.sums.stop()
 	return err

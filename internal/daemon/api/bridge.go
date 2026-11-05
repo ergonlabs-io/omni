@@ -83,6 +83,14 @@ func (s *Server) ServeBridge(ln net.Listener) error {
 // every other way of being wrong gets the same answer and nothing goes further. Nothing
 // here takes a lease or writes anything, whoever is asking.
 func (s *Server) serveBridge(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, browserPath) {
+		if s.bridgeGate() != nil {
+			firstparty.Refuse(w)
+			return
+		}
+		s.serveWrappedBrowser(w, r)
+		return
+	}
 	name, ok := strings.CutPrefix(r.URL.Path, bridgePath)
 	id := event.SessionID(name)
 	if !ok || s.bridgeGate() != nil {

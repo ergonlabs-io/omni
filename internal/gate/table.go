@@ -26,8 +26,12 @@ const (
 	// spawn itself needs nothing more, apart from the inputs claudeSpawnRefused names.
 	spawn
 	// off is a vendor browser or computer-use tool. It is never allowed while the
-	// bridge is on, tainted or not, and whatever a person would say (BR-21).
+	// bridge is on, tainted or not, and whatever a person would say (BR-21). Without
+	// the bridge it is a gated tool that taints.
 	off
+	// ownBrowser is omni's own browser in this launch (BR-33), whose server holds its
+	// own controls: see Decide.
+	ownBrowser
 )
 
 // tool is the table's answer for one name.
@@ -134,11 +138,16 @@ var codexCollaboration = []string{
 }
 
 // classify looks a tool up. own is the MCP server that is omni's bridge, whose
-// answers are omni's own words and messages that carry their sender's taint.
-func classify(agent, name, own string) tool {
+// answers are omni's own words and messages that carry their sender's taint, and
+// browser is omni's browser. Both are checked before a name can look like a vendor
+// browser's.
+func classify(agent, name, own, browser string) tool {
 	if server, ok := mcpServer(name); ok {
 		if own != "" && server == own {
 			return tool{kind: gated}
+		}
+		if browser != "" && sameServer(server, browser) {
+			return tool{kind: ownBrowser}
 		}
 		if drivesScreen(name) {
 			return tool{kind: off, taints: true, source: "browser:" + server}
@@ -166,6 +175,14 @@ func classify(agent, name, own string) tool {
 		}
 	}
 	return tool{kind: gated}
+}
+
+// sameServer says a hook's server name is this launch's server called name. Codex
+// sends a server's name with each - as _ (seen on 0.163.0), and Claude Code as it is.
+// The random part of the name is what a repository can't know, so treating the two
+// spellings as one gives nothing away.
+func sameServer(sent, name string) bool {
+	return sent == name || sent == strings.ReplaceAll(name, "-", "_")
 }
 
 // mcpServer is the server an mcp__<server>__<tool> name points at. A server name can

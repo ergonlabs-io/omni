@@ -109,10 +109,14 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	} else {
 		plan := planSession(home)
 		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)
-		reach, err = planBridge(home, p, &plan, inv, eff.Env.V)
+		reach, err = planBridge(home, p, &plan, inv, eff, h != nil)
 		if err != nil {
 			errorf("%v", err)
-			errorf("  drop what it names, or leave --bridge off and turn the bridge off for this project")
+			if browserAsked(inv) && bridgeAsked(inv, plan) == "" {
+				errorf("  drop what it names, or leave --browser off")
+			} else {
+				errorf("  drop what it names, or leave --bridge off and turn the bridge off for this project")
+			}
 			return exitUsage
 		}
 		sessions := filepath.Join(home, "sessions")
@@ -144,7 +148,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	}
 	if err := reach.refused(); err != nil {
 		errorf("%v", err)
-		errorf("  the bridge is on for this session, and omni doesn't start one without it")
+		errorf("  you turned the bridge or omni's browser on for this session, and omni doesn't start one without it")
 		return exitUnavailable
 	}
 	if h != nil && !taint.served.Load() {

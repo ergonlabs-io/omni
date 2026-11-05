@@ -59,8 +59,12 @@ type Config struct {
 	Session Session
 	// DaemonUp says whether a person could be asked now. Nil means never.
 	DaemonUp func() bool
-	// Own is the MCP server name of omni's bridge in this launch.
+	// Own is the MCP server name of omni's bridge in this launch, or "" when the bridge
+	// is off.
 	Own string
+	// Browser is the MCP server name of omni's browser in this launch, or "" when the
+	// person didn't turn it on (BR-33).
+	Browser string
 	// Deadline bounds one call, approval and all. Zero means the package's Deadline.
 	Deadline time.Duration
 }
@@ -91,7 +95,7 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 	if call.Event != "" && call.Event != "PreToolUse" {
 		return deny("omni's gate only answers PreToolUse")
 	}
-	t := classify(c.Agent, call.Tool, c.Own)
+	t := classify(c.Agent, call.Tool, c.Own, c.Browser)
 	tainted := c.Session.Tainted()
 	up := func() bool { return c.DaemonUp != nil && c.DaemonUp() }
 
@@ -101,7 +105,26 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		}
 	}
 	if t.kind == off {
-		return deny("browser and computer-use tools are off while the bridge is on")
+		if c.Own == "" {
+			// Without the bridge, the agent keeps its own browser tools (D53, D73):
+			// they reach the network and read pages, so they are gated and taint.
+			t = tool{kind: gated, taints: true, source: t.source}
+		} else if c.Browser != "" {
+			return deny("the agent's own browser and computer-use tools are off while the bridge is on; omni's browser is on for this session, so use that")
+		} else {
+			return deny("browser and computer-use tools are off while the bridge is on")
+		}
+	}
+	if t.kind == ownBrowser {
+		// omni's browser judges each step itself, asks a person through omni when its
+		// rules say so, and marks the session with what a page said before the agent
+		// sees it. Asking here as well would be a second question about the same
+		// step, worded by nothing that knows what it does. It lives in the daemon, so
+		// with the daemon down there is nothing to reach.
+		if !up() {
+			return deny("omni's daemon isn't running, so omni's browser can't be reached")
+		}
+		return Answer{Allow: true}
 	}
 	switch {
 	case t.kind != gated && !tainted:

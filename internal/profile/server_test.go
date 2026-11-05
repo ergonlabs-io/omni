@@ -175,3 +175,64 @@ func TestCodexDoesntReplaceAPersonsInstructions(t *testing.T) {
 		t.Errorf("omni's go in beside the person's own: %q", args)
 	}
 }
+
+// BR-33. The bridge and omni's browser go in together, in one set of flags: each
+// flag once, as a flag given twice may keep only its last value, and the person's
+// own --append-system-prompt still wins.
+func TestClaudeAddsTwoServersInOneSetOfFlags(t *testing.T) {
+	dir := t.TempDir()
+	bridge := MCPServer{Name: "omni-ab", Command: "/bin/omni", Args: []string{"bridge", "/t"}, Dir: dir, Tools: []string{"read_inbox"}, Instructions: "inbox"}
+	browser := MCPServer{Name: "omni-ab-browser", Command: "/bin/omni", Args: []string{"bridge", "--browser", "/t"}, Dir: dir,
+		Tools: []string{"browser_navigate", "browser_click"}, Instructions: "browser", CallTimeout: 3500e9}
+	args, err := Lookup("claude").AddServer(bridge, browser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"--mcp-config=" + filepath.Join(dir, "mcp.json"),
+		"--allowedTools=mcp__omni-ab__read_inbox,mcp__omni-ab-browser__browser_navigate,mcp__omni-ab-browser__browser_click",
+		"--append-system-prompt=inbox\n\nbrowser",
+	}
+	if !slices.Equal(args, want) {
+		t.Fatalf("%q", args)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"omni-ab"`) || !strings.Contains(string(data), `"omni-ab-browser"`) || !strings.Contains(string(data), `"--browser"`) {
+		t.Fatalf("%s", data)
+	}
+	browser.Launch, bridge.Launch = []string{"--append-system-prompt", "mine"}, []string{"--append-system-prompt", "mine"}
+	args, err = Lookup("claude").AddServer(bridge, browser)
+	if err != nil || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--append-system-prompt") }) {
+		t.Fatalf("%q %v", args, err)
+	}
+}
+
+// Codex gives up on an MCP call after a minute, and a browser step can wait on a
+// person for longer, so the browser's server says how long to wait.
+func TestCodexWaitsOnABrowserStepAsLongAsAPersonCan(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	args, err := Lookup("codex").AddServer(
+		MCPServer{Name: "omni-ab", Command: "/bin/omni", Args: []string{"bridge", "/t"}},
+		MCPServer{Name: "omni-ab-browser", Command: "/bin/omni", Args: []string{"bridge", "--browser", "/t"}, Tools: []string{"browser_click"}, Instructions: "browser", CallTimeout: 3500e9},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		`mcp_servers.omni-ab-browser.tools.browser_click.approval_mode="approve"`,
+		"mcp_servers.omni-ab-browser.tool_timeout_sec=3500",
+		"mcp_servers.omni-ab-browser.startup_timeout_sec=60",
+		`developer_instructions="browser"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %s in %q", want, args)
+		}
+	}
+	if strings.Contains(joined, "mcp_servers.omni-ab.tool_timeout_sec") {
+		t.Errorf("the bridge's calls got the browser's timeout: %q", args)
+	}
+}

@@ -395,3 +395,61 @@ func TestVendorBrowserAndComputerToolsAreOff(t *testing.T) {
 		}
 	}
 }
+
+// BR-33. omni's own browser in this launch is its own row, checked before any name
+// can look like a vendor's: the browser server judges each step and asks a person
+// itself, so the gate lets it through, clean or tainted, asks nobody and marks
+// nothing, and denies it only when the daemon it lives in is down. The vendor's own
+// browser tools stay off while the bridge is on, and say which browser to use.
+func TestOmnisBrowserIsTheBrowsersToJudge(t *testing.T) {
+	const browser = "omni-bridge1-browser"
+	for _, agent := range []string{Claude, Codex} {
+		for _, tainted := range []bool{false, true} {
+			for _, up := range []bool{false, true} {
+				s := &fakeSession{tainted: tainted, answer: event.AllowOnce}
+				g := gateFor(agent, s, up)
+				g.Browser = browser
+				a := g.Decide(context.Background(), call("mcp__"+browser+"__browser_click", `{"ref":"e1"}`))
+				if a.Allow != up || len(s.asked) != 0 || len(s.marks) != 0 {
+					t.Errorf("%s tainted=%v up=%v: %+v asked=%d marks=%v", agent, tainted, up, a, len(s.asked), s.marks)
+				}
+				vendor := g.Decide(context.Background(), call("mcp__claude-in-chrome__navigate", ""))
+				if vendor.Allow || !strings.Contains(vendor.Reason, "omni's browser is on for this session") {
+					t.Errorf("%s: the vendor's browser with the bridge on: %+v", agent, vendor)
+				}
+			}
+		}
+		// Codex sends the name with each - as _.
+		codex := &fakeSession{}
+		g0 := gateFor(agent, codex, true)
+		g0.Browser = browser
+		if a := g0.Decide(context.Background(), call("mcp__omni_bridge1_browser__browser_navigate", "")); !a.Allow || len(codex.marks) != 0 {
+			t.Errorf("%s: Codex's spelling of the name: %+v marks=%v", agent, a, codex.marks)
+		}
+		// A server a repository declared can't take its place by looking like it.
+		s := &fakeSession{tainted: true}
+		g := gateFor(agent, s, true)
+		g.Browser = browser
+		if a := g.Decide(context.Background(), call("mcp__omni-bridge1-browser2__browser_click", "")); a.Allow {
+			t.Errorf("%s: a look-alike went through: %+v", agent, a)
+		}
+	}
+}
+
+// Without the bridge, a launch with omni's browser keeps the agent's own browser
+// tools (D53, D73): they are network tools that read pages, so a tainted session's
+// call waits for a person and what they return taints.
+func TestWithoutTheBridgeTheAgentsOwnBrowserIsGated(t *testing.T) {
+	for _, agent := range []string{Claude, Codex} {
+		clean := &fakeSession{}
+		g := &Config{Agent: agent, Session: clean, DaemonUp: func() bool { return true }, Browser: "omni-ab-browser", Deadline: 200 * time.Millisecond}
+		if a := g.Decide(context.Background(), call("mcp__claude-in-chrome__navigate", "")); !a.Allow || len(clean.marks) != 1 {
+			t.Errorf("%s clean: %+v marks=%v", agent, a, clean.marks)
+		}
+		tainted := &fakeSession{tainted: true, answer: event.RejectOnce}
+		g.Session = tainted
+		if a := g.Decide(context.Background(), call("mcp__computer-use__screenshot", "")); a.Allow || len(tainted.asked) != 1 {
+			t.Errorf("%s tainted: %+v asked=%d", agent, a, len(tainted.asked))
+		}
+	}
+}

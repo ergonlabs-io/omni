@@ -52,6 +52,10 @@ type WriterInfo struct {
 	// with no bridge. Anyone who can reach this socket can read it, and it can only
 	// check a secret, so the secret itself is never on this socket.
 	BridgeKey string `json:"bridgeKey,omitempty"`
+	// BrowserKey is the same for omni's browser, and empty unless the person turned it
+	// on as they launched this session (BR-33). It is this process's word, as BridgeKey
+	// is: nothing in the session's log or record can set it.
+	BrowserKey string `json:"browserKey,omitempty"`
 }
 
 type writerSubmit struct {
@@ -82,8 +86,9 @@ type Host struct {
 	sessionlog.Log
 	id event.SessionID
 	w  *writer
-	// bridgeKey is set before Serve, and nothing changes it after that.
-	bridgeKey string
+	// bridgeKey and browserKey are set before Serve, and nothing changes them after
+	// that.
+	bridgeKey, browserKey string
 
 	http *http.Server
 	wg   sync.WaitGroup
@@ -131,6 +136,11 @@ func (h *Host) Session() event.SessionID { return h.id }
 // OfferBridge says this session reads its messages through the bridge, with a secret
 // that hashes to key. Call it before Serve.
 func (h *Host) OfferBridge(key string) { h.bridgeKey = key }
+
+// OfferBrowser says the person turned omni's browser on for this session as they
+// launched it, and that its relay shows a secret that hashes to key. Call it before
+// Serve.
+func (h *Host) OfferBrowser(key string) { h.browserKey = key }
 
 // Drive says this process runs the session's turns, as a headless launch does, so a
 // turn open on the log is going on and what it asks can be answered. A terminal
@@ -303,7 +313,7 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if p.Protocol != WriterProtocol {
 			return nil, nil, fail(rpcServerError, CodeVersionMismatch, "this writer speaks protocol %d, and the daemon speaks %d", WriterProtocol, p.Protocol)
 		}
-		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: os.Getpid(), Epoch: w.epoch(), Head: w.ping(), BridgeKey: c.h.bridgeKey}, nil, nil
+		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: os.Getpid(), Epoch: w.epoch(), Head: w.ping(), BridgeKey: c.h.bridgeKey, BrowserKey: c.h.browserKey}, nil, nil
 	case methodWriterPing:
 		return writerSeq{w.ping()}, nil, nil
 	case methodWriterSubmit:

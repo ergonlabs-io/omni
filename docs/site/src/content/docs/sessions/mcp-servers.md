@@ -383,8 +383,9 @@ read the daemon's memory.
 ### The browser
 
 `omni.browser` gives a native session a browser of its own. For now it reaches only
-practice sites on your own computer, `localhost` and `127.0.0.1`, and it works only
-with a model on your computer too. It drives the Chrome or Edge you have installed, in
+practice sites on your own computer, `localhost` and `127.0.0.1`, and in a native
+session it works only with a model on your computer too. Claude Code and Codex can use
+it on your own plan: see [below](#the-browser-in-claude-code-and-codex). It drives the Chrome or Edge you have installed, in
 a profile of omni's under `~/.omni/browser`, so it has none of your own sign-ins.
 
 ```toml
@@ -434,6 +435,46 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   doesn't get the browser's captures either.
 - **One session at a time.** Until each project gets a browser of its own, a second
   session that wants the browser is told it's busy.
+
+### The browser in Claude Code and Codex
+
+You can let a Claude Code or Codex session drive omni's browser too, for one launch:
+
+```sh
+omni --browser claude
+omni --browser codex
+```
+
+The agent keeps its own browser tools, if it has any, and gets omni's as an MCP server
+beside them. It's off unless you type `--browser`: no project setting, config file,
+environment variable, repository file or model can turn it on, and a session a client
+or another session starts never has it. `omni.browser` has to be in
+`native.first_party_servers`, as above.
+
+- **What pages show goes to the agent's provider.** What the browser reads, finds and
+  screenshots comes back to the agent as tool results, so it's sent to Anthropic or
+  OpenAI as part of the conversation, under your own plan, the same as the agent's own
+  browser tools' results are. omni keeps its copy apart and deletes it on time, but it
+  can't take back what the agent has sent.
+- **You answer in omni, never in the agent.** Every control above holds whoever calls
+  the browser. A step that needs you is put to you in omni, with what it would do,
+  where and with what, and only you can say yes, with `omni approve` from a terminal of
+  your own. The agent's own permission prompt never decides a step: its bypass and
+  auto modes, and tools you allow by name, only let the call reach omni, where it
+  waits for you. omni allows the browser's tools in the agent by name for that reason,
+  so you aren't asked twice. A program the agent runs can only say no.
+- **Reading a page taints the session.** After that, omni's gate holds the agent's
+  commands, edits and other tools until you say yes, as with the bridge.
+- **It launches the way the bridge does.** omni refuses `--browser` with permission
+  checks skipped or full access, keeps interactive shells and web search off for the
+  whole session, and puts its gate in front of every tool, or doesn't start. It's
+  refused in a recorded session too, as a recording would keep what pages showed for
+  longer than a week: add `--no-record`. `--dry-run` says whether it would be on, and
+  why not.
+- **With the bridge on as well,** the agent's own browser and computer-use tools are
+  off, as they are for any session with the bridge, and omni's browser is the one it
+  uses. Without the bridge, the agent's own browser tools stay, and once the session
+  is tainted they wait for you like any other tool that reaches the network.
 
 ## Limits
 

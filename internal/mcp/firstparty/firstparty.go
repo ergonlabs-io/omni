@@ -107,7 +107,7 @@ func (d Definition) valid() bool {
 var catalog = []Definition{{
 	// The browser, signed out. At the mock level it reaches this computer and nothing
 	// else, and it holds itself to that: see the server's --loopback-only.
-	Name:   Prefix + "browser",
+	Name:   BrowserName,
 	Script: driver.BrowserScript,
 	Args:   []string{"--loopback-only"},
 	Level:  enablement.Mock,
@@ -116,6 +116,18 @@ var catalog = []Definition{{
 
 // Catalog is every server this build ships.
 func Catalog() []Definition { return slices.Clone(catalog) }
+
+// BrowserName is what omni's browser is called in the catalog.
+const BrowserName = Prefix + "browser"
+
+// BrowserTools are the tools omni's browser offers an agent, by exact name: the list in
+// the pinned server, which a test keeps this to. A wrapped agent is let call these
+// without asking (BR-33), because what decides about a step is the browser's own
+// question to a person, in omni.
+var BrowserTools = []string{
+	"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type",
+	"browser_screenshot", "browser_request_takeover",
+}
 
 // Reserved reports whether a name is omni's alone. A server's name is compared by
 // byte, but a person reads it by eye, so case makes no difference here.

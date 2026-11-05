@@ -123,22 +123,34 @@ func CodexChatGPTArgs(proxyURL string) []string {
 // a message never waits on a person and the server's other tools stay as Codex asks
 // about them. The instructions go in as developer_instructions, after the person's own
 // from their config file where it has them, as -c would otherwise replace those.
-func codexAddServer(s MCPServer) ([]string, error) {
-	command, err := json.Marshal(s.Command)
-	if err != nil {
-		return nil, err
+func codexAddServer(servers ...MCPServer) ([]string, error) {
+	var out, said []string
+	for _, s := range servers {
+		command, err := json.Marshal(s.Command)
+		if err != nil {
+			return nil, err
+		}
+		args, err := json.Marshal(s.Args)
+		if err != nil {
+			return nil, err
+		}
+		key := "mcp_servers." + s.Name
+		out = append(out, "-c", key+".command="+string(command), "-c", key+".args="+string(args))
+		for _, t := range s.Tools {
+			out = append(out, "-c", key+".tools."+t+`.approval_mode="approve"`)
+		}
+		if s.CallTimeout > 0 {
+			// Codex gives up on a call after a minute by default, and a call that waits
+			// on a person can take longer. Starting can start a browser, too.
+			out = append(out, "-c", fmt.Sprintf("%s.tool_timeout_sec=%d", key, int(s.CallTimeout.Seconds())),
+				"-c", key+".startup_timeout_sec=60")
+		}
+		if s.Instructions != "" {
+			said = append(said, s.Instructions)
+		}
 	}
-	args, err := json.Marshal(s.Args)
-	if err != nil {
-		return nil, err
-	}
-	key := "mcp_servers." + s.Name
-	out := []string{"-c", key + ".command=" + string(command), "-c", key + ".args=" + string(args)}
-	for _, t := range s.Tools {
-		out = append(out, "-c", key+".tools."+t+`.approval_mode="approve"`)
-	}
-	if s.Instructions != "" && !codexSetsInstructions(s.Launch) {
-		text := s.Instructions
+	if len(said) > 0 && len(servers) > 0 && !codexSetsInstructions(servers[0].Launch) {
+		text := strings.Join(said, "\n\n")
 		if mine := codexOwnInstructions(); mine != "" {
 			text = mine + "\n\n" + text
 		}

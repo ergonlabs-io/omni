@@ -21,6 +21,9 @@ const (
 	maxLine = 4 << 20
 	// callTimeout bounds one call. Nothing the bridge does waits on a model.
 	callTimeout = 2 * time.Minute
+	// browserTimeout bounds one call to omni's browser, which can wait on a person's
+	// answer. It is the taint gate's own bound, which a person's answer has too.
+	browserTimeout = 3500 * time.Second
 
 	// serverError is the start of JSON-RPC's range for a server's own errors.
 	serverError = -32000
@@ -29,13 +32,29 @@ const (
 // Path is where a session's requests go on the bridge socket.
 func Path(t Ticket) string { return firstparty.URL + "/" + string(t.Session) }
 
+// BrowserPath is where a session's requests to omni's browser go on the same socket
+// (BR-33). The daemon serves it only to a launch whose person turned the browser on.
+func BrowserPath(t Ticket) string {
+	return "http://" + firstparty.Host + "/browser/" + string(t.Session)
+}
+
 // Relay is the agent's end of the bridge. It passes each line on in to the daemon's
 // socket, and what comes back on out, until in ends. All of the meaning is in the
 // daemon, so a call that can't get through fails as that call, and the agent carries
 // on: a daemon can come back while it runs.
 func Relay(ctx context.Context, t Ticket, in io.Reader, out io.Writer) error {
+	return relay(ctx, t, Path(t), callTimeout, in, out)
+}
+
+// RelayBrowser is Relay for omni's browser: the same, to the browser's path, with
+// room for a step to wait on a person.
+func RelayBrowser(ctx context.Context, t Ticket, in io.Reader, out io.Writer) error {
+	return relay(ctx, t, BrowserPath(t), browserTimeout, in, out)
+}
+
+func relay(ctx context.Context, t Ticket, to string, timeout time.Duration, in io.Reader, out io.Writer) error {
 	client := &http.Client{
-		Timeout: callTimeout,
+		Timeout: timeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", t.Socket)
@@ -49,7 +68,7 @@ func Relay(ctx context.Context, t Ticket, in io.Reader, out io.Writer) error {
 		if len(line) == 0 {
 			continue
 		}
-		reply, err := post(ctx, client, t, line)
+		reply, err := post(ctx, client, t, to, line)
 		if err != nil {
 			reply = failed(line, err)
 		}
@@ -63,8 +82,8 @@ func Relay(ctx context.Context, t Ticket, in io.Reader, out io.Writer) error {
 	return lines.Err()
 }
 
-func post(ctx context.Context, client *http.Client, t Ticket, line []byte) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, Path(t), bytes.NewReader(line))
+func post(ctx context.Context, client *http.Client, t Ticket, to string, line []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to, bytes.NewReader(line))
 	if err != nil {
 		return nil, err
 	}

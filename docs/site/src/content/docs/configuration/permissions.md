@@ -286,10 +286,10 @@ session's `bash` and `edit` still wait for a person.
 A browser step whose session was tainted by anything but pages counts the words it
 types or sends as coming from another site, as they could be a file's or a peer's.
 
-#### Claude Code and Codex with the bridge on
+#### Claude Code and Codex with the bridge or the browser on
 
-A Claude Code or Codex session with the bridge on carries omni's gate in front of every
-tool it calls, as a pre-tool hook added on the command line. Nothing is written to your
+A Claude Code or Codex session with the bridge on, or launched with `--browser`, carries
+omni's gate in front of every tool it calls, as a pre-tool hook added on the command line. Nothing is written to your
 settings, and the agent's own permissions, sandbox and settings still decide everything
 the gate lets through.
 
@@ -304,6 +304,9 @@ the gate lets through.
 - If omni's daemon isn't running, nobody can be asked, so a tainted session runs
   nothing and a clean one only reads.
 - A call nobody answers is refused after 58 minutes, before the agent's hook gives up.
+- omni's own browser, with `--browser`, is the one exception: it judges each step
+  itself and asks you in omni, so the gate doesn't ask about it again. What it shows
+  taints the session before the agent sees it.
 
 omni refuses to start such a session, and says why, rather than start it without the
 gate: when you pass Claude Code `--bare` or a `--settings` of your own, when Claude Code's

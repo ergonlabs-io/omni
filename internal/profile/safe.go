@@ -36,7 +36,7 @@ func claudeSafe(spec SafeSpec) ([]string, error) {
 	for _, a := range spec.Args {
 		switch a {
 		case "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode=bypassPermissions":
-			return nil, refuseSafe(a + " skips Claude Code's permission checks, and omni won't give a session that can do that a way to message others")
+			return nil, refuseSafe(a + " skips Claude Code's permission checks, which omni's gate relies on")
 		}
 	}
 	var bypass bool
