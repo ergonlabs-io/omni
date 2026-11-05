@@ -335,6 +335,14 @@ func limitRun(p *profile.Profile, home string, plan *daemon.WrappedPlan, userEnv
 		errorf("warning: %s", gap)
 		plan.Notice("read_only_not_kept", gap)
 	}
+	for _, gap := range limits.Reachable {
+		errorf("warning: %s", gap)
+		plan.Notice("run_dir_not_denied", gap)
+	}
+	for _, note := range limits.Notes {
+		errorf("%s", note)
+		plan.Info("sandbox_chosen", note)
+	}
 	if slices.ContainsFunc(limits.Args, typedSettings) && slices.ContainsFunc(agentArgs, typedSettings) {
 		errorf("warning: your --settings replaces the ones that give %s this session's folders and keep its tools out of omni's run directory", p.Name)
 	}

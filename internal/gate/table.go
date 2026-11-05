@@ -140,10 +140,11 @@ var codexCollaboration = []string{
 // classify looks a tool up. own is the MCP server that is omni's bridge, whose
 // answers are omni's own words and messages that carry their sender's taint, and
 // browser is omni's browser. Both are checked before a name can look like a vendor
-// browser's.
+// browser's. Codex spells own with each - as _, and only Codex's calls are matched
+// that way: Claude Code keeps the name as it is.
 func classify(agent, name, own, browser string) tool {
 	if server, ok := mcpServer(name); ok {
-		if own != "" && server == own {
+		if own != "" && (server == own || agent == Codex && sameServer(server, own)) {
 			return tool{kind: gated}
 		}
 		if browser != "" && sameServer(server, browser) {

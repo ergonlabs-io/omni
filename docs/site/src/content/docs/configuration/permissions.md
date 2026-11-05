@@ -365,7 +365,7 @@ session's approvals, in any session. Anyone can still say no.
 |---|---|
 | Native | Hidden, with any grant or escalation. This holds for all of `~/.omni` and for omni's home if `OMNI_HOME` moves it, on macOS and Linux. |
 | Claude Code | Its file tools are refused `~/.omni/run`, and so are the file commands it recognizes in Bash. If you have turned on its sandbox, Bash is refused too. Without that sandbox, any other program Bash runs can reach it. If you pass your own `--settings` to `omni claude`, it replaces omni's, and omni warns you. |
-| Codex | omni leaves Codex's sandbox as you set it, because the way Codex denies a path replaces your sandbox settings. With its network off, its sandbox stops a command connecting to the daemon's socket. Commands can still read files there, and with its network on they can connect too. `danger-full-access` stops nothing. |
+| Codex | omni gives Codex a permission profile that refuses its commands `~/.omni/run`. A profile is the whole of Codex's sandbox, so omni builds it from yours: the mode you typed (`--sandbox`, `-c sandbox_mode=…` or `--approve-for-me`), else the one in your config, else the one the trust you gave the folder sets; your own `default_permissions` profile, which omni's extends; and, in workspace-write, your `sandbox_workspace_write` network setting, `writable_roots` and `/tmp` exclusions. When omni can't tell the mode, it uses workspace-write and says so. Commands can't read files there. With its network off, they can't connect to the daemon's socket either, and with its network on they can. omni adds no profile when Codex's sandbox is off (`danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or a `:danger-full-access` profile), when you pass your own `-c default_permissions`, which would replace omni's, or when it can't read your config, and it says the directory is in reach. A typed `--sandbox` replaces the profile too, so omni warns you: `-c sandbox_mode=…` keeps both. |
 | Other agents | Whatever their own sandbox does. |
 
 The bridge's relay isn't affected. The agent starts it as an MCP server, outside these
@@ -377,12 +377,13 @@ read.
 `omni claude` and `omni codex` start the agent with the session's folders. How far
 a read-only folder stays read-only is up to the agent, so omni says at the start of
 the session, on the terminal and in its log, wherever the agent can't keep one.
-omni never changes the agent's sandbox setting.
+omni never changes the agent's sandbox mode. For Codex it carries your mode into the
+profile that keeps `~/.omni/run` out of reach (see above).
 
 | Agent | Read-write folders | Read-only folders |
 |---|---|---|
 | Claude Code | Given with `--add-dir`. | Given with `--add-dir`, and its file tools are refused edits there. Commands it runs can still change them unless you have turned on its sandbox, and omni says so. |
-| Codex | Given with `--add-dir`, which its sandbox makes writable along with the folder it starts in. | Nothing makes them writable, so its sandbox keeps them read-only. omni says when it can't: for one inside a folder Codex may change, or holding one, and whenever its sandbox is off through `--sandbox danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or its config. omni doesn't read Codex's permission profiles, and says so if your config uses one. |
+| Codex | Given with `--add-dir`, which its sandbox makes writable along with the folder it starts in. | Nothing makes them writable, so its sandbox keeps them read-only. omni says when it can't: for one inside a folder Codex may change, or holding one, and whenever its sandbox is off through `--sandbox danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or its config. omni can't tell what a permission profile of your own makes writable, and says so if your config uses one. |
 
 Neither is a hard boundary. Claude Code can read outside its folders once you
 allow it, and Codex's sandbox lets commands read the whole disk. Only a native

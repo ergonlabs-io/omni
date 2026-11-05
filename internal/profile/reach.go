@@ -32,6 +32,12 @@ type Limits struct {
 	// Gaps say, in plain words, which read-only folders the agent can't keep
 	// read-only and why. They are for the person, at the start of the session.
 	Gaps []string
+	// Reachable says, in plain words, what of Deny the agent's tools can still reach
+	// and why. It is for the person, at the start of the session.
+	Reachable []string
+	// Notes say what omni chose for the agent where the person's own settings didn't
+	// say. They are for the person too, at the start of the session.
+	Notes []string
 }
 
 // writes says whether a folder is one the session may change.

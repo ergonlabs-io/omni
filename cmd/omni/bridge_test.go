@@ -380,8 +380,9 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 	cwd := t.TempDir()
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
-	// D25's three come first, then the gate's four: see TestCodexWithTheBridgeIsGated.
-	args := r.args()
+	// The permission profile comes first, then D25's three, then the gate's four: see
+	// TestCodexWithTheBridgeIsGated.
+	profile, args := codexProfile(t, r.args())
 	if len(args) < 6 || strings.Join(args[:6], " ") != `-c features.unified_exec=false -c features.unified_exec_tty=false -c web_search="disabled"` {
 		t.Fatalf("%q", args)
 	}
@@ -409,6 +410,12 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(args, " "), ticket.Secret) {
 		t.Fatal("the secret is on the command line")
+	}
+	// The ticket is in the directory Codex's commands are refused, and the relay that
+	// reads it isn't one of them: Codex starts its MCP servers outside its sandbox.
+	run := daemon.PathsFor(home).Dir
+	if !strings.Contains(profile, `"`+run+`"="none"`) || !strings.HasPrefix(serverArgs[1], run+string(filepath.Separator)) {
+		t.Fatalf("ticket %s, profile %s", serverArgs[1], profile)
 	}
 	r.stop()
 	checkUserConfig(t, userHome)

@@ -235,8 +235,12 @@ func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
 	if len(got) != 1 || !strings.HasPrefix(got[0], "--settings=") || !strings.Contains(got[0], filepath.Join(home, "run")) {
 		t.Fatalf("%q", got)
 	}
-	if got := limitRun(profileNamed(t, "codex"), home, &plan, map[string]string{"CODEX_HOME": t.TempDir()}, nil); len(got) != 0 {
-		t.Fatalf("codex got %q", got)
+	if profile, rest := codexProfile(t, limitRun(profileNamed(t, "codex"), home, &plan, map[string]string{"CODEX_HOME": t.TempDir()}, nil)); len(rest) != 0 || !strings.Contains(profile, filepath.Join(home, "run")) {
+		t.Fatalf("codex got %q, then %q", profile, rest)
+	}
+	// Codex's config said no mode, so omni chose one, and the session's log says so.
+	if len(plan.Notices) != 1 || !strings.Contains(fmt.Sprint(plan.Notices[0].Body), "workspace-write") {
+		t.Fatalf("notices %+v", plan.Notices)
 	}
 	if got := limitRun(profileNamed(t, "claude"), "", &plan, nil, nil); len(got) != 0 {
 		t.Fatalf("with no home: %q", got)

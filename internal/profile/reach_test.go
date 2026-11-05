@@ -150,10 +150,36 @@ func TestCodexSaysWhatItCantKeepReadOnly(t *testing.T) {
 	}
 }
 
-// Nothing here changes the sandbox the person chose, whichever it is.
+// The sandbox stays the one the person chose: omni adds a permission profile that
+// denies its run directory, built from their own mode, and nothing else. The details
+// are in TestCodexProfileCarriesThePersonsSandbox.
 func TestCodexIsLeftAsThePersonSetIt(t *testing.T) {
 	f := folders(t, event.AccessRW, event.AccessRW, event.AccessRO)
-	for _, arg := range codexLimits(t, Reach{Dir: f[0].Path, Folders: f, Deny: []string{"/h/run"}}).Args {
+	for _, mode := range []string{"read-only", "workspace-write"} {
+		home := codexHomeWith(t, map[string]string{"config.toml": `sandbox_mode = "` + mode + `"`})
+		l := codexLimits(t, Reach{Dir: f[0].Path, Folders: f, Deny: []string{"/h/run"}, Env: map[string]string{"CODEX_HOME": home}})
+		var rest []string
+		for i := 0; i < len(l.Args); i++ {
+			if l.Args[i] == "-c" && i+1 < len(l.Args) {
+				rest = append(rest, l.Args[i+1])
+				i++
+			} else if !strings.HasPrefix(l.Args[i], "--add-dir=") {
+				t.Errorf("%s: a codex launch is given %q", mode, l.Args[i])
+			}
+		}
+		if len(rest) != 2 || !strings.HasPrefix(rest[0], "default_permissions=") || !strings.HasPrefix(rest[1], "permissions.") {
+			t.Errorf("%s: %q", mode, rest)
+		}
+		want := map[string]string{"read-only": ":read-only", "workspace-write": ":workspace"}[mode]
+		if _, p := profileOf(t, l.Args); p["extends"] != want {
+			t.Errorf("%s: extends %v", mode, p["extends"])
+		}
+		if len(l.Notes) != 0 || len(l.Reachable) != 0 {
+			t.Errorf("%s: notes %q, reachable %q", mode, l.Notes, l.Reachable)
+		}
+	}
+	// With nothing to deny, nothing is added.
+	for _, arg := range codexLimits(t, Reach{Dir: f[0].Path, Folders: f}).Args {
 		if !strings.HasPrefix(arg, "--add-dir=") {
 			t.Errorf("a codex launch is given %q", arg)
 		}

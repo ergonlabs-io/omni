@@ -26,8 +26,8 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 	cwd := t.TempDir()
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
-	args := r.args()
-	// D25's three come first: interactive shells off, and web search.
+	_, args := codexProfile(t, r.args())
+	// D25's three come next: interactive shells off, and web search.
 	if len(args) < 6 || args[1] != "features.unified_exec=false" || args[3] != "features.unified_exec_tty=false" || args[5] != `web_search="disabled"` {
 		t.Fatalf("%q", args)
 	}
@@ -93,4 +93,15 @@ func TestACodexLaunchThatCantBeGatedDoesntStart(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) { refusedLaunch(t, "codex", args) })
 	}
+}
+
+// codexProfile splits off the permission profile that goes first on a Codex launch,
+// which keeps its commands out of omni's run directory, and returns it and the rest.
+func codexProfile(t *testing.T, args []string) (string, []string) {
+	t.Helper()
+	if len(args) < 4 || args[0] != "-c" || !strings.HasPrefix(args[1], `default_permissions="omni_launch`) ||
+		args[2] != "-c" || !strings.HasPrefix(args[3], "permissions.omni_launch") {
+		t.Fatalf("no permission profile first: %q", args)
+	}
+	return args[3], args[4:]
 }

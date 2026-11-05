@@ -2,9 +2,7 @@ package profile
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,12 +206,25 @@ func codexSetsInstructions(args []string) bool {
 // workspace-write sandbox makes writable along with the folder it starts in. Codex
 // reads the whole disk under that sandbox, so a read-only folder needs no flag: it
 // stays read-only because nothing makes it writable. That fails where a read-only
-// folder shares files with a writable one, and wherever the sandbox is off. Codex's
-// per-path permission profiles could say more, but they are a beta that its own
-// sandbox_mode silently overrides, so omni leaves them alone. Nothing here changes
-// the sandbox the person chose. The = keeps each flag to its one value.
+// folder shares files with a writable one, and wherever the sandbox is off.
+//
+// What's denied goes in a permission profile, Codex's only way to keep a path from its
+// commands. A profile is the whole sandbox, so omni builds it from the person's own:
+// the mode, their own profile if they have one, the network and the folders
+// sandbox_workspace_write adds or holds back (see codexSandbox). With the sandbox off,
+// omni leaves it off and says the deny can't apply. The = keeps each flag to its one
+// value.
 func codexLimit(r Reach) (Limits, error) {
 	var l Limits
+	sandbox := readCodexSandbox(r)
+	deny, extra, why := codexDenyArgs(sandbox, r.Deny)
+	l.Args = append(l.Args, deny...)
+	if extra != "" {
+		l.Notes = append(l.Notes, extra)
+	}
+	if why != "" {
+		l.Reachable = append(l.Reachable, fmt.Sprintf("Codex's commands can reach %s: %s", listed(r.Deny), why))
+	}
 	writable := []string{r.Dir}
 	for _, f := range r.Folders {
 		if !writes(f) {
@@ -235,7 +246,7 @@ func codexLimit(r Reach) (Limits, error) {
 			apart = append(apart, f.Path)
 		}
 	}
-	if why := codexSandboxOff(r); why != "" {
+	if why := sandbox.off(); why != "" {
 		if all := append(shared, apart...); len(all) > 0 {
 			l.Gaps = append(l.Gaps, fmt.Sprintf("Codex can't be relied on to keep %s read-only: %s", listed(all), why))
 		}
@@ -249,77 +260,22 @@ func codexLimit(r Reach) (Limits, error) {
 }
 
 // codexSandboxOff says why Codex's sandbox won't hold a folder read-only on this
-// launch, or "" if it will, going by its arguments and then its config. Codex starts
-// read-only or workspace-write unless told otherwise, and both hold one.
-func codexSandboxOff(r Reach) string {
-	mode, profile, typed := "", "", false
-	for i := 0; i < len(r.Args); i++ {
-		arg := r.Args[i]
-		value := func(long, short string) (string, bool) {
-			switch {
-			case arg == long || arg == short:
-				if i+1 < len(r.Args) {
-					i++
-					return r.Args[i], true
-				}
-			case strings.HasPrefix(arg, long+"="):
-				return arg[len(long)+1:], true
-			case len(arg) > 2 && strings.HasPrefix(arg, short) && !strings.HasPrefix(arg, "--"):
-				return arg[2:], true
-			}
-			return "", false
-		}
-		if arg == "--dangerously-bypass-approvals-and-sandbox" || arg == "--yolo" {
-			return "it was started with its sandbox off"
-		}
-		if v, ok := value("--sandbox", "-s"); ok {
-			mode, typed = v, true
-		} else if v, ok := value("--config", "-c"); ok {
-			if k, v, ok := strings.Cut(v, "="); ok && strings.TrimSpace(k) == "sandbox_mode" {
-				mode, typed = strings.Trim(strings.TrimSpace(v), `"'`), true
-			}
-		} else if v, ok := value("--profile", "-p"); ok {
-			profile = v
-		}
-	}
-	if typed {
-		if mode == "danger-full-access" {
-			return "it was started with its sandbox off"
-		}
-		return ""
-	}
-	home := CodexHome(r.Env)
-	if home == "" {
-		return ""
-	}
-	// Codex 0.163's --profile layers <name>.config.toml over config.toml.
-	files := []string{filepath.Join(home, "config.toml")}
-	if profile != "" {
-		files = append(files, filepath.Join(home, profile+".config.toml"))
-	}
-	var permissions string
-	for _, file := range files {
-		var conf struct {
-			SandboxMode        string `toml:"sandbox_mode"`
-			DefaultPermissions string `toml:"default_permissions"`
-		}
-		if _, err := toml.DecodeFile(file, &conf); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			return "omni couldn't read Codex's config to see whether its sandbox is on"
-		}
-		if conf.SandboxMode != "" {
-			mode = conf.SandboxMode
-		}
-		if conf.DefaultPermissions != "" {
-			permissions = conf.DefaultPermissions
-		}
-	}
+// launch, or "" if it will.
+func codexSandboxOff(r Reach) string { return readCodexSandbox(r).off() }
+
+// off says why this sandbox won't hold a folder read-only, or "" if it will. Codex
+// starts read-only or workspace-write unless told otherwise, and both hold one.
+func (s codexSandbox) off() string {
 	switch {
-	case mode == "danger-full-access":
+	case s.bypass, s.mode == codexFull && !s.fromConfig:
+		return "it was started with its sandbox off"
+	case s.sandboxFlag:
+		return ""
+	case s.unreadable:
+		return "omni couldn't read Codex's config to see whether its sandbox is on"
+	case s.mode == codexFull:
 		return "Codex's config turns its sandbox off"
-	case mode == "" && permissions != "":
+	case s.extends != "" && s.mode == "":
 		return "Codex's config uses a permission profile, which omni doesn't read"
 	}
 	return ""

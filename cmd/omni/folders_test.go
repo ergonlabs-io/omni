@@ -107,7 +107,8 @@ func TestWrappedSessionsStartWithTheProjectsFolders(t *testing.T) {
 					t.Errorf("warnings %q", gaps)
 				}
 			case "codex":
-				if !slices.Equal(args, []string{"--add-dir=" + shared}) {
+				profile, rest := codexProfile(t, args)
+				if !slices.Equal(rest, []string{"--add-dir=" + shared}) || !strings.Contains(profile, filepath.Join(home, "run")) {
 					t.Errorf("args %q", args)
 				}
 				// docs is apart from what Codex may write, so its sandbox keeps it.

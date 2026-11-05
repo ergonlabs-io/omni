@@ -149,6 +149,18 @@ func TestReadingFromOutsideTaints(t *testing.T) {
 		{Codex, "mcp__demo__echo", "tool/mcp:demo"},
 		{Codex, "read_mcp_resource", "tool/mcp"},
 		{Claude, "mcp__omni-bridge1__read_inbox", ""},
+		// Codex sends the bridge's name with each - as _, as it does the browser's.
+		{Codex, "mcp__omni_bridge1__read_inbox", ""},
+		{Codex, "mcp__omni-bridge1__read_inbox", ""},
+		// Claude Code sends names as they are, so that spelling is someone else's.
+		{Claude, "mcp__omni_bridge1__read_inbox", "tool/mcp:omni_bridge1"},
+		// Nothing that only looks like it is the bridge.
+		{Codex, "mcp__omni_bridge12__read_inbox", "tool/mcp:omni_bridge12"},
+		{Codex, "mcp__omni_bridge__read_inbox", "tool/mcp:omni_bridge"},
+		{Codex, "mcp__omni_bridge1_x__read_inbox", "tool/mcp:omni_bridge1_x"},
+		{Codex, "mcp__omni__bridge1__read_inbox", "tool/mcp:omni"},
+		{Codex, "mcp__omni.bridge1__read_inbox", "tool/mcp:omni.bridge1"},
+		{Codex, "mcp__OMNI_BRIDGE1__read_inbox", "tool/mcp:OMNI_BRIDGE1"},
 		{Claude, "Bash", ""},
 		{Claude, "Read", ""},
 	}
