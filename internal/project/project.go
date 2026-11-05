@@ -74,6 +74,9 @@ type Defaults struct {
 	Policy string `json:"policy,omitempty"`
 	Budget string `json:"budget,omitempty"`
 	Bridge bool   `json:"bridge"`
+	// Nudge lets omni type a short reminder into an idle wrapped agent's terminal when a
+	// message is waiting for it. Off by default: the owner is notified either way.
+	Nudge bool `json:"nudge"`
 }
 
 // Update changes a project. A nil field is left as it is. Folders replaces the

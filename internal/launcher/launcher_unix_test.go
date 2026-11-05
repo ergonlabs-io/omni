@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -262,3 +264,70 @@ func TestExitResult_NonExitError(t *testing.T) {
 		t.Fatalf("exitResult error does not wrap the original: %v", err)
 	}
 }
+
+func TestRun_InputTapSeesTheUserAndNotTheInjectedWrite(t *testing.T) {
+	sh := findShell(t)
+
+	in, inw := io.Pipe()
+	var tapped bytes.Buffer
+	var tapMu sync.Mutex
+	started := make(chan struct{})
+	var write func([]byte) error
+
+	var out syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run(context.Background(), Spec{
+			Path:   sh,
+			Args:   []string{"-c", `read a; read b; echo "joined:$a-$b"`},
+			Stdin:  in,
+			Stdout: &out,
+			Input:  func(b []byte) { tapMu.Lock(); tapped.Write(b); tapMu.Unlock() },
+			Started: func(w func([]byte) error) {
+				write = w
+				close(started)
+			},
+		})
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Started never called")
+	}
+	if err := write([]byte("nudge\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inw.Write([]byte("typed\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("child never finished")
+	}
+	if !strings.Contains(out.String(), "joined:nudge-typed") {
+		t.Fatalf("child saw %q", out.String())
+	}
+	tapMu.Lock()
+	defer tapMu.Unlock()
+	if tapped.String() != "typed\n" {
+		t.Fatalf("tap saw %q, want only what the user typed", tapped.String())
+	}
+}
+
+// syncBuffer is a bytes.Buffer that can be written and read from two goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }

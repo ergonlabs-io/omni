@@ -100,6 +100,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	defer func() { reach.close() }()
 	var taint taintWatch
 	var limits []string
+	var nudgeBy string
 	home, err := config.Home()
 	if err != nil {
 		if h != nil {
@@ -110,6 +111,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	} else {
 		plan := planSession(home)
 		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)
+		nudgeBy = nudgeAsked(inv, plan)
 		reach, err = planBridge(home, p, &plan, inv, eff, h != nil)
 		if err != nil {
 			errorf("%v", err)
@@ -176,8 +178,17 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}()
 	}
 
+	// A terminal session tells its owner when a message waits for it (D23), and
+	// reminds the agent as well if a person opted in.
+	var idle *idleDelivery
+	if h == nil {
+		idle = planIdle(taint.host.Load(), p, inv.AgentArgs, nudgeBy)
+		defer idle.close()
+	}
+
 	// First, so that a request a route sends elsewhere has been through it.
 	extra := []proxy.RawMiddleware{proxy.ServerToolsMiddleware(taint.tainted, taint.stripped)}
+	extra = append(extra, idle.middleware()...)
 	if router != nil {
 		extra = append(extra, proxy.RoutingMiddleware(router))
 	}
@@ -245,7 +256,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitUnavailable
 	}
 	defer guard.close()
-	own, err := profile.JoinSettings(append(append(limits, reach.restrictions()...), guard.flags()...))
+	own, err := profile.JoinSettings(append(append(append(limits, reach.restrictions()...), guard.flags()...), idle.flags()...))
 	if err != nil {
 		errorf("%v", err)
 		return exitSoftware
@@ -265,6 +276,8 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		Args:        args,
 		Env:         env,
 		Diagnostics: diag,
+		Input:       idle.input(),
+		Started:     idle.started(ctx),
 	})
 	if err != nil {
 		errorf("running %s: %v", p.Name, err)

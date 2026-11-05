@@ -102,7 +102,7 @@ func claudeManagedAllows(url string) error {
 				return refuse("managed settings in %s turn Claude Code's hooks off", file)
 			case m.AllowManagedHooksOnly != nil && *m.AllowManagedHooksOnly:
 				return refuse("managed settings in %s allow only their own hooks", file)
-			case m.AllowedHTTPHookURLs != nil && !slices.ContainsFunc(*m.AllowedHTTPHookURLs, func(p string) bool { return urlMatches(p, url) }):
+			case m.AllowedHTTPHookURLs != nil && url != "" && !slices.ContainsFunc(*m.AllowedHTTPHookURLs, func(p string) bool { return urlMatches(p, url) }):
 				return refuse("managed settings in %s don't allow hooks to call %s", file, "127.0.0.1")
 			}
 		}

@@ -200,6 +200,8 @@ func runSubcommand(inv *Invocation) int {
 		return runBridge(inv.SubcommandArgs)
 	case "gate":
 		return runGate(inv.SubcommandArgs)
+	case "idle-hook":
+		return runIdleHook(inv.SubcommandArgs)
 	case "mcp":
 		return runMCP(inv)
 	case "approve":

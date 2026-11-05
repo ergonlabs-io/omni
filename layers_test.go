@@ -81,6 +81,7 @@ var layers = map[string]layer{
 	"internal/launcher": layerAgents,
 	"internal/loop":     layerAgents,
 	"internal/mcp":      layerAgents,
+	"internal/nudge":    layerAgents,
 	"internal/profile":  layerAgents,
 	"internal/proxy":    layerAgents,
 	"internal/skills":   layerAgents,

@@ -103,6 +103,15 @@ type Spec struct {
 	// only when a verbose flag is set (internal-docs/09-cli-design.md §3);
 	// Run must never be pointed at stdout here.
 	Diagnostics io.Writer
+
+	// Input, if set, is called with every chunk read from Stdin before it goes to the
+	// child. It only watches, and it must not block.
+	Input func([]byte)
+	// Started, if set, is called once the child is running, with a way to type into its
+	// terminal that doesn't pass Input. Each call is one write, and never lands in the
+	// middle of a chunk of the person's input. The function is no good after Run
+	// returns.
+	Started func(write func([]byte) error)
 }
 
 // Result is the outcome of a completed child process.

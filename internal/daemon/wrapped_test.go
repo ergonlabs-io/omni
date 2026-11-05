@@ -91,3 +91,25 @@ func TestPlanWrappedGoesOnWithoutAProject(t *testing.T) {
 		}
 	})
 }
+
+func TestPlanWrappedNudgeIsOffUnlessTheProjectRecordSaysSo(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "shop-api")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := project.NewStore(home)
+	p, err := store.ResolveOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if PlanWrapped(home, dir).Nudge {
+		t.Fatal("a new project nudges")
+	}
+	if _, err := store.Update(p.ID, project.Update{Defaults: &project.Defaults{Nudge: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if !PlanWrapped(home, dir).Nudge {
+		t.Fatal("the project's opt-in was not read")
+	}
+}

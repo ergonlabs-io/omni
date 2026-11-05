@@ -20,6 +20,8 @@ type WrappedPlan struct {
 	// Bridge says a person has turned the bridge on for this project. It has no say
 	// without the gate.
 	Bridge bool
+	// Nudge says a person has turned nudging on for this project (D23).
+	Nudge bool
 
 	projectID event.ProjectID
 	folders   []event.Folder
@@ -37,7 +39,7 @@ func PlanWrapped(home, path string) WrappedPlan {
 		w.Notice("no_project", w.Warning)
 		return w
 	}
-	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID)}
+	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID), Nudge: s.nudgeOn(meta.ProjectID)}
 	if ignored != "" {
 		w.Notice("repo_rule_ignored", ignored)
 	}
@@ -49,6 +51,13 @@ func PlanWrapped(home, path string) WrappedPlan {
 func (s *Projects) bridgeOn(id event.ProjectID) bool {
 	p, err := s.projects.Get(id)
 	return err == nil && p.Defaults.Bridge
+}
+
+// nudgeOn says whether a project has nudging turned on. One that can't be read
+// doesn't.
+func (s *Projects) nudgeOn(id event.ProjectID) bool {
+	p, err := s.projects.Get(id)
+	return err == nil && p.Defaults.Nudge
 }
 
 func noProject(err error, path string) string {

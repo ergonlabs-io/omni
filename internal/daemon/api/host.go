@@ -151,6 +151,12 @@ func (h *Host) Drive() { h.w.takeOver() }
 // Tainted says the session has taken in untrusted content, as of now.
 func (h *Host) Tainted() bool { return h.w.view().tainted }
 
+// Notify puts a notice on the session's log, once per ID however often it's asked.
+func (h *Host) Notify(ctx context.Context, id event.ItemID, n event.Notice) error {
+	_, err := h.w.once(ctx, event.Item{ID: id, Body: n}, guardNone)
+	return err
+}
+
 // Mark taints the session, as the daemon's own marks do: the item's ID comes from
 // the reason and source, so asking again for the same ones logs nothing more.
 func (h *Host) Mark(ctx context.Context, reason, source string) error {

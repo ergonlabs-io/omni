@@ -94,6 +94,12 @@ type Profile struct {
 	// the bridge.
 	Gate func(GateSpec) (GateLaunch, error)
 
+	// Idle returns the settings that make this agent report when its turns start, end
+	// and wait for a permission, to omni, without touching the person's own
+	// configuration, or refuses with a GateRefused. Nil means the agent has no hooks
+	// omni trusts for this, so it is never nudged and its owner is only notified.
+	Idle func(IdleSpec) (IdleLaunch, error)
+
 	// Safe checks this launch can have the bridge, and returns the flags that hold off
 	// interactive shells and web search for the whole session (D25), or refuses with a
 	// SafeRefused when the person typed, or configured, a way around the gate: skipping
@@ -186,7 +192,7 @@ func (p *Profile) Locate(configured string) (string, error) {
 // Reserved names can never be agent names; they always resolve as subcommands.
 // See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
-	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "revert", "todo", "approve", "ask", "inbox", "tasks", "schedule", "device", "run", "serve", "mcp", "bridge", "gate",
+	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "revert", "todo", "approve", "ask", "inbox", "tasks", "schedule", "device", "run", "serve", "mcp", "bridge", "gate", "idle-hook",
 	"status", "agents", "models", "gateway", "stop", "activity",
 }
 

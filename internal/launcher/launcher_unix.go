@@ -82,6 +82,7 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 
 	copyDone := make(chan struct{})
 	var wg sync.WaitGroup
+	var inMu sync.Mutex // one write to the child's input at a time
 
 	// child PTY -> caller stdout. This is the direction we actually wait
 	// for: draining the child's final output (including any cleanup
@@ -114,8 +115,16 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 				logf("recovered from panic copying child input: %v", r)
 			}
 		}()
-		_, _ = io.Copy(ptmx, stdin)
+		copyInput(ptmx, stdin, &inMu, spec.Input)
 	}()
+	if spec.Started != nil {
+		spec.Started(func(b []byte) error {
+			inMu.Lock()
+			defer inMu.Unlock()
+			_, err := ptmx.Write(b)
+			return err
+		})
+	}
 
 	if interactive {
 		winch := make(chan os.Signal, 1)
@@ -187,6 +196,29 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	guard.restore()
 
 	return exitResult(waitErr)
+}
+
+// copyInput copies the caller's input to the child, a chunk per write under mu, and
+// shows each chunk to tap first.
+func copyInput(dst io.Writer, src io.Reader, mu *sync.Mutex, tap func([]byte)) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if tap != nil {
+				tap(buf[:n])
+			}
+			mu.Lock()
+			_, werr := dst.Write(buf[:n])
+			mu.Unlock()
+			if werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 // asTerminalFile reports whether r is an *os.File backed by a real terminal.

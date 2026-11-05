@@ -24,6 +24,7 @@ func init() {
 		AddServer: claudeAddServer,
 		Limit:     claudeLimit,
 		Gate:      claudeGate,
+		Idle:      claudeIdle,
 		Safe:      claudeSafe,
 	})
 

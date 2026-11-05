@@ -90,6 +90,10 @@ FLAGS
                                 you can say yes, from a terminal of your own.
                                 Refused as --bridge is; needs omni.browser in
                                 native.first_party_servers, and no recording
+    --nudge                     when a message is waiting for an idle agent, type
+                                a short reminder into its terminal, as well as
+                                telling you. Only while you aren't typing and no
+                                permission prompt is open. Claude Code only
     --record-only               shorthand for --mode record --record
     --model-map <from=to>       one-off model rewrite; repeatable
     -c <key=value>              override one config key for this run;

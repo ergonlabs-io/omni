@@ -719,6 +719,7 @@ export interface Defaults {
 bridge: boolean
 budget?: (string | null)
 model?: (string | null)
+nudge: boolean
 policy?: (string | null)
 }
 export interface DeltaParams {
