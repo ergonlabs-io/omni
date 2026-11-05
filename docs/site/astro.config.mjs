@@ -75,6 +75,7 @@ export default defineConfig({
 					label: 'Sessions',
 					items: [
 						{ label: 'Recorded sessions', slug: 'sessions/recorded-sessions' },
+						{ label: 'Editors with ACP', slug: 'sessions/editors-acp' },
 						{ label: 'Redaction', slug: 'sessions/redaction' },
 						{ label: 'MCP servers', slug: 'sessions/mcp-servers' },
 						{ label: 'Skills', slug: 'sessions/skills' },

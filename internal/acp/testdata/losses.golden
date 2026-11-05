@@ -1,0 +1,231 @@
+ACP v1 projection losses (schema-audited native fields)
+
+entry.epoch
+entry.emittedAtMs
+entry.turnId
+item.id
+item.v
+
+activity (entire kind)
+activity.action.class
+activity.action.flow
+activity.action.origin
+activity.action.tier
+activity.asked
+activity.outcome
+activity.text
+activity.tool
+activity.toolCallId
+approval_decision (entire kind)
+approval_decision.approvalId
+approval_decision.by
+approval_decision.decision
+approval_decision.isAutomatic
+approval_decision.reasonCode
+approval_decision.response
+approval_request.approvalId
+approval_request.expiresAtMs
+approval_request.taskId
+assistant_message.content[].artifact.hasMacros
+assistant_message.content[].artifact.id
+assistant_message.content[].artifact.mediaType
+assistant_message.content[].artifact.name
+assistant_message.content[].artifact.session
+assistant_message.content[].artifact.sha256
+assistant_message.content[].artifact.size
+assistant_message.content[].image.capture
+assistant_message.content[].image.mediaType
+assistant_message.content[].image.session
+assistant_message.content[].image.sha256
+assistant_message.content[].image.size
+assistant_message.phase
+child_session (entire kind)
+child_session.artifacts[]
+child_session.sessionId
+child_session.state
+child_session.toolCallId
+compaction (entire kind)
+compaction.keep[]
+compaction.model
+compaction.prefixEpoch
+compaction.requested
+compaction.summarises.from
+compaction.summarises.to
+compaction.summary
+compaction.tokensAfter
+compaction.tokensBefore
+context_prefix (entire kind)
+context_prefix.cacheKey
+context_prefix.family
+context_prefix.model
+context_prefix.params
+context_prefix.projectionVersion
+context_prefix.reason
+context_prefix.system
+context_prefix.tools[].description
+context_prefix.tools[].inputSchema
+context_prefix.tools[].name
+diff.changes[].added
+diff.changes[].newHash
+diff.changes[].oldHash
+diff.changes[].removed
+folder_grant (entire kind)
+folder_grant.access
+folder_grant.names[]
+folder_grant.path
+folder_grant.readOnly[]
+git_write_grant (entire kind)
+git_write_grant.allow
+mcp_server (entire kind)
+mcp_server.process.pgid
+mcp_server.process.start
+mcp_server.server
+mcp_server.state
+mcp_sign_in (entire kind)
+mcp_sign_in.remedy
+mcp_sign_in.server
+mcp_sign_in.stepUp
+mcp_sign_in.text
+mcp_sign_in.url
+model_call (entire kind)
+model_call.bodyRef
+model_call.flags[]
+model_call.gateway
+model_call.link.agentName
+model_call.link.childThread
+model_call.link.confidence
+model_call.link.linkMethod
+model_call.link.parentSession
+model_call.link.parentThread
+model_call.link.resolvedAtSeq
+model_call.link.spawnCallId
+model_call.link.spawnTool
+model_call.link.subagentType
+model_call.model
+model_call.prefixHash
+model_call.prefixParts[].hash
+model_call.prefixParts[].name
+model_call.projectionVersion
+model_call.queueMs
+model_call.responseRef
+model_call.status
+model_call.threadId
+model_call.threadKind
+model_output (entire kind)
+model_output.family
+model_output.items[]
+network_grant (entire kind)
+network_grant.allow
+notice.level
+peer_message (entire kind)
+peer_message.authority
+peer_message.body
+peer_message.from
+peer_message.quiet
+peer_message.schedule.approvedBy
+peer_message.schedule.check.exitCode
+peer_message.schedule.check.output
+peer_message.schedule.check.outputBytes
+peer_message.schedule.id
+peer_message.schedule.lateMs
+peer_message.schedule.slotMs
+peer_message.schedule.writtenBy
+peer_message.schedule.writtenByAgent
+peer_message.senderTainted
+peer_message.type
+peer_message.urgent
+result (entire kind)
+result.artifacts[]
+result.sessionId
+result.status
+result.summary
+result.toolCallId
+taint (entire kind)
+taint.by
+taint.reason
+taint.source
+task (entire kind)
+task.exitCode
+task.sessionId
+task.signal
+task.state
+task.taskId
+task.taskKind
+todo.steps[].taskId
+tombstone (entire kind)
+tombstone.hash
+tombstone.of
+tool_call.capture.session
+tool_call.capture.sha256
+tool_call.capture.size
+tool_call.completedAtMs
+tool_call.images[].capture
+tool_call.images[].mediaType
+tool_call.images[].session
+tool_call.images[].sha256
+tool_call.images[].size
+tool_call.process.pgid
+tool_call.process.start
+tool_call.startedAtMs
+tool_call.tool
+usage (entire kind)
+usage.context.size
+usage.context.used
+usage.cost.amount
+usage.cost.basis
+usage.cost.currency
+usage.models[].cacheReadTokens
+usage.models[].cacheWrite12hTokens
+usage.models[].cacheWrite1hTokens
+usage.models[].cacheWrite30mTokens
+usage.models[].cacheWrite5mTokens
+usage.models[].cacheWriteTokens
+usage.models[].flags[]
+usage.models[].inferenceGeo
+usage.models[].inputTokens
+usage.models[].model
+usage.models[].outputTokens
+usage.models[].provider
+usage.models[].reasoningTokens
+usage.models[].serviceTier
+usage.models[].speed
+usage.schemas[].catalogBytes
+usage.schemas[].loadedBytes
+usage.schemas[].nameBytes
+usage.schemas[].source
+usage.schemas[].tools
+usage.scope
+user_message.content[].artifact.hasMacros
+user_message.content[].artifact.id
+user_message.content[].artifact.mediaType
+user_message.content[].artifact.name
+user_message.content[].artifact.session
+user_message.content[].artifact.sha256
+user_message.content[].artifact.size
+user_message.content[].image.capture
+user_message.content[].image.mediaType
+user_message.content[].image.session
+user_message.content[].image.sha256
+user_message.content[].image.size
+user_message.source
+
+Semantic losses and unsupported inputs:
+- Unknown/vendor kinds and new fields are dropped; use omni attach --json for the complete log.
+- ACP has no native item identity, replacement, tombstone, lease epoch, timestamp or turn grouping. Non-tool replacement messages cannot retract earlier ACP chunks.
+- Only text parts without artifact/image references become message chunks. Artifact notes, image bytes and unknown part types are omitted. Non-text prompt blocks are rejected.
+- Message source/phase distinctions have no ACP chunk equivalent. Thinking is only the provider's logged summary, not hidden reasoning.
+- Native patches are retained as text with paths and change kind. Complete oldText/newText is absent from the log; ACP diff content cannot be truthfully constructed. Hashes and line counts are omitted.
+- Unlinked diffs get a deterministic diff:<seq> tool ID. Move/copy/binary semantics remain patch text, not a native ACP diff operation.
+- Unknown tool kinds become other. Cancelled/unknown/future tool statuses become failed; ACP cannot distinguish cancellation from uncertain execution. Unknown todo statuses become pending; priority is medium because omni has no plan priority.
+- Todo task links, background tasks, children, peers and the session tree have no ACP projection.
+- Approval IDs are used to answer the daemon, not exposed as a native ACP approval identity. Expiry and task association are omitted. Subject fields survive in rawInput and a human-readable title, not native ACP policy UI.
+- Approval title/justification may be replaced by omni's consequence text. Reason codes survive as title text. Unknown approval options are omitted.
+- Structured elicitation schemas and field order have no ACP answer equivalent. Only reject_once is offered for ask subjects; use omni approve --response for answers.
+- Historical/already-decided approvals are not actionable permission requests. Approval decisions, by/automatic/reason/response auditing have no ACP v1 update equivalent. Pending requests at a reconnect cursor are reconstructed from log plus daemon snapshot.
+- Wrapped sessions of every kind, including headless agents, are readable/listed only; prompts, interrupts and permission answers are refused.
+- Notices are control-only. Turn completion maps to end_turn, interruption to cancelled, and recognized response_stopped suffixes to max_tokens/max_turn_requests/refusal. Other failures/truncations return an RPC error because a structured stop reason is missing from the log. Other notice text/levels/codes are omitted.
+- Model calls/output, signatures, context prefixes, compactions, ledger, token counts, costs, grants, MCP configuration/sign-in, browser activity/capture metadata and taint have no ACP projection. No capture or image bytes are fetched.
+- Ephemeral deltas have no seq and are ignored; only durable content is streamed.
+- Editor MCP servers are rejected; fs/terminal capabilities confer no omni authority and are unused. Omni exposes no ACP commands, so no available_commands_update is emitted.
+- ACP v2 has no implemented capabilities; requests for higher versions are checked and negotiate down to v1.
+- The omniCursor extension checkpoints whole entries, not individual content blocks. Only the last chunk carries a cursor. A partially received entry may replay its uncheckpointed chunks; the log has no sub-entry acknowledgement.

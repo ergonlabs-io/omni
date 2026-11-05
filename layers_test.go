@@ -86,6 +86,7 @@ var layers = map[string]layer{
 	"internal/proxy":    layerAgents,
 	"internal/skills":   layerAgents,
 
+	"internal/acp":          layerRuntime, // editor client of the daemon API
 	"internal/benchharness": layerRuntime,
 	"internal/bridge":       layerRuntime,
 	"internal/daemon":       layerRuntime,

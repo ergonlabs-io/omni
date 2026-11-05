@@ -58,6 +58,7 @@ SUBCOMMANDS
     stop         stop what a session is doing, without asking its model
     activity     what a session's browser steps did, in plain words
     browser      sign in to a site in a project's browser, and see its sign-ins
+    acp          serve editors over ACP v1 on stdin and stdout
     ask          put a question to a session, and print its answer
     inbox        list the messages sessions haven't read yet
     tasks        list background commands and child sessions, with cost

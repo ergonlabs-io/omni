@@ -212,6 +212,8 @@ func runSubcommand(inv *Invocation) int {
 		return runActivity(inv)
 	case "browser":
 		return runBrowser(inv)
+	case "acp":
+		return runACP(inv)
 	case "ask":
 		return runAsk(inv)
 	case "schedule":
