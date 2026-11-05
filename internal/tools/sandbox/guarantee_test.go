@@ -82,8 +82,9 @@ func TestUDPIsOffWithoutAGrant(t *testing.T) {
 	if n := seen.Load(); n != 0 {
 		t.Errorf("%d datagrams got out with no grant", n)
 	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "udp", addr); code != 0 {
-		t.Errorf("escalation: %s", out)
+	// Nor with one: network is the egress proxy's, which takes TCP only.
+	if out, code := b.helper(t, tools.EscalateNetwork, "udp", addr); code == 0 {
+		t.Errorf("datagram came back with an escalation: %s", out)
 	}
 }
 
@@ -96,8 +97,9 @@ func TestDNSIsOffWithoutAGrant(t *testing.T) {
 	if n := seen.Load(); n != 0 {
 		t.Errorf("%d queries got out with no grant", n)
 	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "dns", addr); code != 0 {
-		t.Errorf("escalation: %s", out)
+	// Nor with one: the proxy looks names up, once the rules allow them.
+	if out, code := b.helper(t, tools.EscalateNetwork, "dns", addr); code == 0 {
+		t.Errorf("name resolved with an escalation: %s", out)
 	}
 }
 

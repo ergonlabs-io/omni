@@ -1,0 +1,16 @@
+; Added when a command has network through the session's egress proxy. The one
+; place it may connect to is the proxy's port on loopback, which follows this as
+; a rule of its own. It may listen on loopback only, so nothing off this machine
+; can connect in. It has no DNS of its own: the mDNSResponder socket and service
+; stay shut, and the proxy looks a name up once the rules have allowed it.
+(allow system-socket)
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow mach-lookup
+  (global-name
+    "com.apple.SystemConfiguration.configd"
+    "com.apple.trustd"
+    "com.apple.trustd.agent"
+    "com.apple.SecurityServer"
+    "com.apple.ocspd"
+    "com.apple.networkd"))

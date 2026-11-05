@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/policy"
@@ -727,6 +729,15 @@ func TestServerInTheSandbox(t *testing.T) {
 		Policy: func() (sandbox.Policy, error) {
 			return sandbox.Policy{Folders: []event.Folder{{Path: workspace, Access: event.AccessRW}}}, nil
 		},
+		// Network is the egress proxy's. Nothing here resolves or dials for real.
+		Egress: &sandbox.Egress{
+			Rules:   egress.NewRules(),
+			Tainted: func(context.Context) (bool, error) { return false, nil },
+			Resolve: func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("no DNS in this test") },
+			Dial: func(context.Context, netip.AddrPort) (net.Conn, error) {
+				return nil, errors.New("no network in this test")
+			},
+		},
 	})
 	if errors.Is(err, sandbox.ErrUnavailable) && os.Getenv("OMNI_REQUIRE_SANDBOX") == "" {
 		t.Skip(err)
@@ -765,9 +776,13 @@ func TestServerInTheSandbox(t *testing.T) {
 		t.Fatalf("the server reached the network: %s", res.Output)
 	}
 
+	// Approved network is the session's egress proxy, and nothing direct.
 	b.ok(`{"server":"a","escalate":"network","justification":"to test"}`)
-	if res := b.run(dial); res.IsError {
-		t.Fatalf("approved network didn't work: %s", res.Output)
+	if env := text(t, b.ok(`{"server":"a","tool":"environment","arguments":{}}`)); !strings.Contains(env, "HTTPS_PROXY=http://127.0.0.1:") {
+		t.Fatalf("approved network has no proxy:\n%s", env)
+	}
+	if res := b.run(dial); !res.IsError {
+		t.Fatalf("the server reached the network around the proxy: %s", res.Output)
 	}
 }
 

@@ -120,6 +120,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionbus"
@@ -191,6 +192,10 @@ type Options struct {
 	// ~/.gitconfig. They see the system, the policy's folders and scratch, and
 	// ReadPaths. The document worker runs bare, as it runs nothing of the user's.
 	Bare bool
+	// Egress holds a command with network to the session's rules, host by host: see
+	// Egress. Nil means a command can have network only by escalating in full, and
+	// one that would have it otherwise doesn't run.
+	Egress *Egress
 }
 
 // Sandbox confines one session's tools.
@@ -209,6 +214,11 @@ type Sandbox struct {
 	buses     []string // see sessionbus.Reach.Paths
 
 	placeholders map[string]int // places, unless a test gives it its own
+
+	proxy      *egress.Proxy // nil with no Options.Egress
+	rules      *egress.Rules
+	egressSock string // the proxy's Unix socket, on Linux
+	bridge     string // this program, which bridges into a Linux namespace
 }
 
 var _ tools.Sandbox = (*Sandbox)(nil)
@@ -245,6 +255,12 @@ func New(opts Options) (*Sandbox, error) {
 	s, err := build(opts, backend)
 	if err != nil {
 		return nil, err
+	}
+	if opts.Egress != nil {
+		if err := s.startEgress(opts.Egress); err != nil {
+			s.Close()
+			return nil, err
+		}
 	}
 	if err := s.probe(); err != nil {
 		s.Close()
@@ -345,6 +361,7 @@ func (s *Sandbox) Scratch() string { return s.scratch }
 
 // Close removes the scratch directory, if this Sandbox made it.
 func (s *Sandbox) Close() error {
+	s.closeEgress()
 	if !s.ownedDir {
 		return nil
 	}
@@ -367,6 +384,9 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		// The program a tool chose to run, wherever it is installed.
 		p.read = appendBoth(p.read, bin)
 	}
+	if p.proxied && s.bridge != "" && p.checkRead(s.bridge) != nil {
+		p.read = appendBoth(p.read, s.bridge)
+	}
 	p.lockRepos()
 	// Config a git_write_grant opens can name what git runs later, as the person:
 	// what the command adds of that is undone when it ends. See package gitconfig.
@@ -379,6 +399,13 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		return tools.Command{}, err
 	}
 	env := s.stripEnv(cmd.Env)
+	port := 0
+	if p.proxied {
+		port = s.proxyPort()
+	}
+	if !s.External() {
+		env = withProxy(env, port)
+	}
 	if err := fits(argv, env, s.backend.argSpace()); err != nil {
 		for _, f := range files {
 			f.Close()
@@ -398,6 +425,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		Wrapped:    s.backend.wrapper(),
 		// With no sandbox of omni's, nothing here closes the network.
 		Network: p.network || s.External(),
+		Proxied: p.proxied && !s.External(),
 	}
 	if configs != nil {
 		var notes []string

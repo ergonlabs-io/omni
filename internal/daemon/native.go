@@ -5,12 +5,14 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp"
@@ -73,6 +75,11 @@ type Native struct {
 	// Policy makes the rules a session runs under. It is asked by every run, so an
 	// edited file applies from a session's next one. Nil means omni's defaults.
 	Policy func(context.Context, api.NativeSession) (policy.Engine, error)
+
+	// egress holds each session's answers about hosts for its commands, across its
+	// runs, for as long as the daemon is up.
+	egressMu sync.Mutex
+	egress   map[event.SessionID]*egress.Rules
 }
 
 // SessionSettings is what config gives one session.
@@ -118,10 +125,57 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
 	opts := sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)}
 	opts.External = n.external(s)
+	if !opts.External {
+		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log)}
+	}
 	if n.SandboxEnv != nil {
 		opts.Env = n.SandboxEnv()
 	}
 	return sandbox.New(opts)
+}
+
+// egressRules are a session's rules for its commands' hosts, made on first use.
+func (n *Native) egressRules(id event.SessionID) *egress.Rules {
+	n.egressMu.Lock()
+	defer n.egressMu.Unlock()
+	if n.egress == nil {
+		n.egress = map[event.SessionID]*egress.Rules{}
+	}
+	r := n.egress[id]
+	if r == nil {
+		r = egress.NewRules()
+		n.egress[id] = r
+	}
+	return r
+}
+
+// taintOf reads a session's taint from its log as of now, from where it last
+// looked. Taint never clears, so once it has seen a mark it reads no further. The
+// egress proxy asks for every connection.
+func taintOf(log sandbox.LogReader) func(context.Context) (bool, error) {
+	var (
+		mu      sync.Mutex
+		next    uint64
+		tainted bool
+	)
+	return func(ctx context.Context) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if tainted {
+			return true, nil
+		}
+		entries, err := log.Read(ctx, next, 0)
+		if err != nil {
+			return false, err
+		}
+		for _, e := range entries {
+			next = e.Seq + 1
+			if _, ok := e.Item.Body.(event.Taint); ok {
+				tainted = true
+			}
+		}
+		return tainted, nil
+	}
 }
 
 // external says a run goes without omni's sandbox. It takes both the session's record,

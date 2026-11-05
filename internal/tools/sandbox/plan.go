@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,6 +49,10 @@ type plan struct {
 	folders   []access // shortest first, so that the deepest applies last
 	scratch   string
 	network   bool
+	proxied   bool   // network goes through the sandbox's egress proxy, and only there
+	proxyPort int    // the proxy's port on loopback, on macOS
+	proxySock string // the proxy's Unix socket, and bridge the program that reaches it, on Linux
+	bridge    string
 	gitWrite  bool // git's config is open in the repositories found: see gitConfigNames
 	hidden    []string
 	locked    []string
@@ -160,6 +166,18 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		p.folders = append(p.folders, access{"/", true})
 	default:
 		return nil, fmt.Errorf("sandbox: unknown escalation %q", esc)
+	}
+	// Short of the whole machine, network is the egress proxy's: see Egress.
+	if p.network && esc != tools.EscalateFull {
+		if s.proxy == nil && !s.External() {
+			return nil, errors.New("sandbox: this session has no egress proxy, so a command with network can't run")
+		}
+		if s.proxy != nil {
+			p.proxied = true
+			_, port, _ := net.SplitHostPort(s.proxy.Addr())
+			p.proxyPort, _ = strconv.Atoi(port)
+			p.proxySock, p.bridge = s.egressSock, s.bridge
+		}
 	}
 	slices.SortStableFunc(p.folders, func(a, b access) int { return cmp.Compare(len(a.path), len(b.path)) })
 	return p, nil

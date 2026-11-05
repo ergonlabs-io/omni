@@ -235,7 +235,49 @@ list, messages and starting children go on as before, and a child starts out tai
 so its calls wait too.
 
 Commands already running when a session becomes tainted keep running with the access
-they had. A warning on the session names them, and only a person can stop them.
+they had, except for the network: their next connection follows the tainted rules
+below. A warning on the session names them, and only a person can stop them.
+
+### Network for commands
+
+A native session's command that has network, from a network grant or an approved
+`escalate:network`, reaches it through a proxy omni runs for that session, and only
+through it. omni tells the command where it is in `HTTP_PROXY`, `HTTPS_PROXY` and
+`ALL_PROXY`. A program that ignores them gets nowhere: the sandbox lets the command
+connect to that proxy and nothing else. It has no DNS of its own and can't send UDP, and
+it can listen on loopback only.
+
+Until the session is tainted, these hosts are open on port 443, and nothing else:
+
+| Service | Hosts |
+|---|---|
+| npm | `registry.npmjs.org` |
+| PyPI | `pypi.org`, `files.pythonhosted.org` |
+| Go module proxy | `proxy.golang.org` |
+| crates.io | `crates.io`, `index.crates.io`, `static.crates.io` |
+| GitHub | `github.com` |
+
+They are exact names. `sum.golang.org`, `api.github.com`, `objects.githubusercontent.com`
+and every other host, including another port of one of these, are refused, and the
+command is told why. When the `bash` call ends, omni asks you whether to let the
+session's commands reach each host it was refused. Say yes and running the command
+again gets through, for the rest of the session. What comes back from that host is
+outside content, so a yes marks the session as tainted (`bash:egress`). Say no and the
+host stays refused for the session. Answers last until the daemon restarts.
+
+Once a session is tainted, nothing is open without your yes, the hosts above included.
+The proxy reads the session's taint for every connection, so this holds for a command
+that started before the taint, from its next connection. Reaching one of the hosts above
+before then doesn't taint a session.
+
+Whatever is open, the proxy decides a host's name before it looks it up, so a name
+nothing opens never reaches DNS. An address that is this computer, a private network or
+a cloud's metadata service is refused after the lookup, whatever said yes to the name.
+The proxy doesn't look inside connections: a host that is open can be sent anything.
+
+`escalate:full` is the whole machine, and goes around the proxy. A stdio MCP server
+started with network goes through it, and the hosts it's refused are asked about when
+the session's next `bash` call ends.
 
 A wrapped agent's requests lose any tool that runs at the provider, such as web search,
 as soon as its session is tainted. Requests omni can't read, such as compressed ones,

@@ -70,6 +70,8 @@ func (s *Sandbox) Explain(output string) string {
 			note("the sandbox could not start the command, so it did not run. This isn't the command's fault; the session's sandbox needs fixing.")
 		case !p.network && containsAny(lower, netBlocked) && !containsAny(lower, unixSocket):
 			note(`network is off in this session. If the command needs it, call bash again with "escalate":"network" and a justification.`)
+		case p.proxied && containsAny(lower, netBlocked) && !containsAny(lower, unixSocket):
+			note("this session's network is omni's egress proxy, named in HTTP_PROXY, HTTPS_PROXY and ALL_PROXY, and nothing else. A program that connects or looks a name up by itself gets nowhere.")
 		case containsAny(lower, fsBlocked):
 			if held := p.explainHeld(line, lower, &looks); held != "" {
 				note(held)

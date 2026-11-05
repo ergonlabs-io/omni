@@ -127,8 +127,9 @@ may have run.
 
 A **stdio server** runs in the session's sandbox, under the same rules as a command.
 It can read the session's folders and the system, write the read-write folders, and
-reach no network unless that was approved. The paths the sandbox always keeps shut
-stay shut. It stops when the session does.
+reach no network unless that was approved, and then only the hosts a command could:
+see [Network for commands](/configuration/permissions/#network-for-commands). The
+paths the sandbox always keeps shut stay shut. It stops when the session does.
 
 An **HTTP server** is reached by omni itself, outside the sandbox, so connecting is
 approved as network access to that URL. Anything the model sends it leaves this

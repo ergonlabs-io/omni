@@ -616,16 +616,30 @@ func TestNetworkIsOffWithoutAGrant(t *testing.T) {
 	if out, code := b.helper(t, tools.EscalateNone, "tcp", addr); code == 0 {
 		t.Errorf("connected with no grant: %s", out)
 	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "tcp", addr); code != 0 {
+	if out, code := b.helper(t, tools.EscalateNone, "connect", "registry.npmjs.org:443"); code == 0 {
+		t.Errorf("reached a registry with no grant: %s", out)
+	}
+	// Network is the egress proxy's: a registry through it, and nothing direct.
+	if out, code := b.helper(t, tools.EscalateNetwork, "connect", "registry.npmjs.org:443"); code != 0 {
 		t.Errorf("escalation: %s", out)
 	}
+	if out, code := b.helper(t, tools.EscalateNetwork, "tcp", addr); code == 0 {
+		t.Errorf("connected directly with an escalation: %s", out)
+	}
 	b.set(func(p *Policy) { p.Network = true })
-	if out, code := b.helper(t, tools.EscalateNone, "tcp", addr); code != 0 {
+	if out, code := b.helper(t, tools.EscalateNone, "connect", "registry.npmjs.org:443"); code != 0 {
 		t.Errorf("connect with a grant: %s", out)
 	}
-	b.set(func(p *Policy) { p.Network = false })
 	if out, code := b.helper(t, tools.EscalateNone, "tcp", addr); code == 0 {
+		t.Errorf("connected directly with a grant: %s", out)
+	}
+	b.set(func(p *Policy) { p.Network = false })
+	if out, code := b.helper(t, tools.EscalateNone, "connect", "registry.npmjs.org:443"); code == 0 {
 		t.Errorf("connected after the grant ended: %s", out)
+	}
+	// Full is the whole machine, as the approval says.
+	if out, code := b.helper(t, tools.EscalateFull, "tcp", addr); code != 0 {
+		t.Errorf("full: %s", out)
 	}
 }
 
@@ -654,12 +668,13 @@ func TestUnixSocketsAtEachLevel(t *testing.T) {
 			t.Errorf("%s: reached %v, want %v: %s", name, got, want, out)
 		}
 	}
-	// With no network, Linux leaves a socket in one of the session's folders open.
+	// Linux leaves a socket in one of the session's folders open, with or without
+	// network, which is the egress proxy's and in a namespace of the command's own.
 	check("no grant", tools.EscalateNone, linux)
-	check("network escalation", tools.EscalateNetwork, false)
+	check("network escalation", tools.EscalateNetwork, linux)
 	check("full escalation", tools.EscalateFull, linux)
 	b.set(func(p *Policy) { p.Network = true })
-	check("network grant", tools.EscalateNone, false)
+	check("network grant", tools.EscalateNone, linux)
 }
 
 func TestDaemonSocketIsOutOfReach(t *testing.T) {
@@ -1003,21 +1018,6 @@ func TestLoggedSandboxGrantsApplyWithoutARestart(t *testing.T) {
 	b.sb.policy = FromLog(log, folders, false, nil)
 	repo := newRepo(t, filepath.Join(b.rw, "repo"))
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			c.Close()
-		}
-	}()
-	addr := l.Addr().String()
 	add := func(id string, body event.Body) {
 		t.Helper()
 		if _, err := log.Append(ctx, lease.Epoch(), event.Item{ID: event.ItemID(id), Body: body}); err != nil {
@@ -1026,7 +1026,7 @@ func TestLoggedSandboxGrantsApplyWithoutARestart(t *testing.T) {
 	}
 	connects := func() bool {
 		t.Helper()
-		_, code := b.helper(t, tools.EscalateNone, "tcp", addr)
+		_, code := b.helper(t, tools.EscalateNone, "connect", "registry.npmjs.org:443")
 		return code == 0
 	}
 

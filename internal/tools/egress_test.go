@@ -1,0 +1,122 @@
+//go:build unix
+
+package tools
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+)
+
+// proxied is a sandbox whose commands' network goes through an egress proxy, which
+// has refused the hosts in refused for want of a person's answer.
+type proxied struct {
+	Unconfined
+	mu      sync.Mutex
+	refused []string
+	answers map[string]bool
+}
+
+func (p *proxied) Confine(cmd Command) (Command, error) {
+	cmd.Network, cmd.Proxied = true, true
+	return cmd, nil
+}
+
+func (p *proxied) Waiting() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.refused
+	p.refused = nil
+	return w
+}
+
+func (p *proxied) Answer(hostport string, yes bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.answers == nil {
+		p.answers = map[string]bool{}
+	}
+	p.answers[hostport] = yes
+}
+
+// A command through the proxy doesn't mark the session for starting: a registry
+// before taint isn't outside content by the user's rules. A host a person opens is,
+// so the mark goes on before the host is opened.
+func TestAProxiedCommandMarksOnlyWhenAPersonOpensAHost(t *testing.T) {
+	env, sink := newEnv(t)
+	sb := &proxied{}
+	env.Sandbox = sb
+	var asked []event.ApprovalRequest
+	env.Gate = gateFunc(func(r event.ApprovalRequest) (event.ApprovalDecision, error) {
+		asked = append(asked, r)
+		option := event.AllowOnce
+		if strings.Contains(r.Title, "shut.example") {
+			option = event.RejectOnce
+		}
+		return event.ApprovalDecision{ApprovalID: r.ApprovalID, Decision: option, By: "test"}, nil
+	})
+	out, _ := runBash(t, newBash(t), env, bashInput{Command: "echo installed"})
+	if got := taints(sink.snapshot()); len(got) != 0 || len(asked) != 0 {
+		t.Fatalf("marked %v, asked %d", got, len(asked))
+	}
+	if out.Note != "" {
+		t.Errorf("note %q", out.Note)
+	}
+
+	sb.refused = []string{"example.com:443", "shut.example:443"}
+	out, res := runBash(t, newBash(t), env, bashInput{Command: "echo fetched; exit 6"})
+	if len(asked) != 2 {
+		t.Fatalf("asked %d times", len(asked))
+	}
+	for _, r := range asked {
+		if r.ReasonCode != event.ReasonSandboxEscalation || r.Subject.Escalation != EscalateNetwork || r.Subject.Command != "echo fetched; exit 6" {
+			t.Errorf("request %+v", r)
+		}
+	}
+	if !strings.Contains(asked[0].Title, "example.com:443") || !strings.Contains(asked[0].Title, "tainted") {
+		t.Errorf("title %q", asked[0].Title)
+	}
+	if !sb.answers["example.com:443"] || sb.answers["shut.example:443"] {
+		t.Errorf("answers %v", sb.answers)
+	}
+	if got := taints(sink.snapshot()); !slices.Equal(got, []string{"bash:egress"}) {
+		t.Errorf("marks %v", got)
+	}
+	if !strings.Contains(out.Note, "running the command again will get through") || !strings.Contains(out.Note, "said no to shut.example:443") {
+		t.Errorf("note %q", out.Note)
+	}
+	if !res.IsError || out.ExitCode == nil || *out.ExitCode != 6 || out.Output != "fetched\n" {
+		t.Errorf("the command's own result changed: %+v", out)
+	}
+}
+
+func TestEgressWithNobodyToAsk(t *testing.T) {
+	env, sink := newEnv(t)
+	env.Sandbox = &proxied{refused: []string{"example.com:443"}}
+	env.Gate = nil
+	out, _ := runBash(t, newBash(t), env, bashInput{Command: "true"})
+	if !strings.Contains(out.Note, "nobody to ask") {
+		t.Errorf("note %q", out.Note)
+	}
+	if got := taints(sink.snapshot()); len(got) != 0 {
+		t.Errorf("marks %v", got)
+	}
+}
+
+func TestEgressAsksAFewAtATime(t *testing.T) {
+	env, _ := newEnv(t)
+	sb := &proxied{refused: []string{"a.example:443", "b.example:443", "c.example:443", "d.example:443", "e.example:443", "f.example:443"}}
+	env.Sandbox = sb
+	n := 0
+	env.Gate = gateFunc(func(r event.ApprovalRequest) (event.ApprovalDecision, error) {
+		n++
+		return event.ApprovalDecision{ApprovalID: r.ApprovalID, Decision: event.RejectOnce, By: "test"}, nil
+	})
+	out, _ := runBash(t, newBash(t), env, bashInput{Command: "true"})
+	if n != maxEgressAsks || !strings.Contains(out.Note, "e.example:443, f.example:443") {
+		t.Errorf("asked %d: %q", n, out.Note)
+	}
+}

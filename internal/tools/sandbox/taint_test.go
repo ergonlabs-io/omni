@@ -19,11 +19,11 @@ func TestAConfinedCommandSaysWhetherItHasTheNetwork(t *testing.T) {
 	for name, c := range map[string]struct {
 		granted, external bool
 		esc               tools.Escalation
-		want              bool
+		want, proxied     bool
 	}{
 		"no grant":           {},
-		"a network grant":    {granted: true, want: true},
-		"escalated":          {esc: tools.EscalateNetwork, want: true},
+		"a network grant":    {granted: true, want: true, proxied: true},
+		"escalated":          {esc: tools.EscalateNetwork, want: true, proxied: true},
 		"escalated in full":  {esc: tools.EscalateFull, want: true},
 		"no sandbox of ours": {external: true, want: true},
 	} {
@@ -38,6 +38,8 @@ func TestAConfinedCommandSaysWhetherItHasTheNetwork(t *testing.T) {
 			}
 			if c.external {
 				s.backend = external{}
+			} else {
+				giveProxy(t, s)
 			}
 			cmd, err := s.Confine(tools.Command{Argv: []string{"/bin/true"}, Dir: dir, Escalation: c.esc})
 			if err != nil {
@@ -46,8 +48,8 @@ func TestAConfinedCommandSaysWhetherItHasTheNetwork(t *testing.T) {
 			if cmd.Cleanup != nil {
 				cmd.Cleanup()
 			}
-			if cmd.Network != c.want {
-				t.Fatalf("network %v", cmd.Network)
+			if cmd.Network != c.want || cmd.Proxied != c.proxied {
+				t.Fatalf("network %v, through the proxy %v", cmd.Network, cmd.Proxied)
 			}
 		})
 	}

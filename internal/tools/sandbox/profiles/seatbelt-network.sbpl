@@ -1,5 +1,6 @@
-; Added when the session has network. IP only: a Unix socket is how a command
-; would reach the daemon or another service on this machine, so those stay shut.
+; Added when a command escalates in full, which is the whole machine. IP only:
+; a Unix socket is how a command would reach the daemon or another service on
+; this machine, so those stay shut.
 (allow system-socket)
 (allow network-bind (local ip))
 (allow network-inbound (local ip))

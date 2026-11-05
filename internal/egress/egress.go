@@ -1,5 +1,8 @@
-// Package egress is the daemon's egress proxy for omni's browser: every connection
-// the browser makes goes through it, and it decides each one at the network layer.
+// Package egress is the daemon's egress proxy, for omni's browser and for the
+// commands of a native session that have network: every connection either makes
+// goes through it, and it decides each one at the network layer. A browser launch's
+// proxy holds it to a Reach. A session's holds its commands to Rules as well, which
+// decide a host before it is looked up: see Rules and Listen.
 //
 // A check on the URL a model asked for isn't enough. A page redirects, its scripts
 // fetch, a service worker or another worker fetches on its own, and a name the check
@@ -25,8 +28,9 @@
 //
 // The proxy listens on loopback, since Chrome reaches a proxy over TCP only, and it
 // answers only the launch it was started for: each request must carry the user name
-// [User] and the password [Password] derives from that launch's secret. A command
-// with a network grant can connect to the port, but without the secret it gets a 407.
+// [User] and the password [Password] derives from that launch's secret. A sandboxed
+// command can reach only its own session's proxy, and anything else on this machine
+// that connects to the port gets a 407 without the secret.
 //
 // What it can't see: it decides by host and address, not by what is sent. A host it
 // allows can receive anything. It doesn't look inside TLS.
@@ -85,6 +89,9 @@ const (
 	ReasonDNS          Reason = "dns"           // the name didn't resolve
 	ReasonPrivateRange Reason = "private_range" // it resolved to an address the Reach doesn't allow
 	ReasonAuth         Reason = "auth"          // not the launch's credentials
+	ReasonAsk          Reason = "ask"           // nothing opens this host yet, and a person can
+	ReasonRefused      Reason = "refused"       // a person said no to this host
+	ReasonTaint        Reason = "taint"         // whether the session is tainted couldn't be read
 )
 
 // Decision is one connection, as the proxy decided it.
@@ -115,6 +122,17 @@ type Policy struct {
 	// Dial connects to an address the proxy has checked. Nil is a plain TCP dial.
 	// Tests give their own, so that nothing reaches the network.
 	Dial func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	// Authorize decides a host, as asked for, before it is looked up, so a name
+	// nothing opens never reaches DNS. It runs after the deny list and the Reach's
+	// own checks on the name, and before the address checks, so it can't open what
+	// those refuse: deny beats allow. Nil allows every host the Reach does. It is
+	// asked for every connection, so what it reads, such as a session's taint, is
+	// read as of that connection.
+	Authorize func(ctx context.Context, host string, port int) Reason
+	// Tell answers a refusal with a 403 that says why, for a command, which can
+	// show it to whoever reads its output. Unset, a refused request gets no answer,
+	// as a page must not read one.
+	Tell bool
 	// Observe hears every decision, allowed or not, as it is made. It must not block.
 	// It is where a later task can learn which origins a page reached (a taint
 	// source) or tell a person what was refused. Nil hears nothing.
@@ -201,7 +219,7 @@ func (p *Policy) check(ctx context.Context, host string, port int) (netip.Addr, 
 	if port < 1 || port > 65535 {
 		return netip.Addr{}, ReasonPort
 	}
-	if host == "" || strings.ContainsAny(host, "/\\@ %") {
+	if !validHost(host) {
 		return netip.Addr{}, ReasonHost
 	}
 	if p.denied(host) {
@@ -212,6 +230,9 @@ func (p *Policy) check(ctx context.Context, host string, port int) (netip.Addr, 
 	switch p.Reach {
 	case ReachLoopback:
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") || (isIP && literal == loopbackAddr) {
+			if reason := p.authorize(ctx, host, port); reason != "" {
+				return netip.Addr{}, reason
+			}
 			return loopbackAddr, ""
 		}
 		return netip.Addr{}, ReasonNotLoopback
@@ -223,6 +244,9 @@ func (p *Policy) check(ctx context.Context, host string, port int) (netip.Addr, 
 			if !Public(literal) {
 				return netip.Addr{}, ReasonPrivateRange
 			}
+			if reason := p.authorize(ctx, host, port); reason != "" {
+				return netip.Addr{}, reason
+			}
 			return literal, ""
 		}
 		if host == "localhost" || !strings.Contains(host, ".") {
@@ -232,6 +256,11 @@ func (p *Policy) check(ctx context.Context, host string, port int) (netip.Addr, 
 			if strings.HasSuffix(host, s) {
 				return netip.Addr{}, ReasonPrivateName
 			}
+		}
+		// The name is decided before anything looks it up: a lookup is itself a
+		// message, to whoever answers for the name.
+		if reason := p.authorize(ctx, host, port); reason != "" {
+			return netip.Addr{}, reason
 		}
 		addrs, err := p.resolve(ctx, host)
 		if err != nil || len(addrs) == 0 {
@@ -247,6 +276,34 @@ func (p *Policy) check(ctx context.Context, host string, port int) (netip.Addr, 
 		return addrs[0].Unmap(), ""
 	}
 	return netip.Addr{}, ReasonNoReach
+}
+
+func (p *Policy) authorize(ctx context.Context, host string, port int) Reason {
+	if p.Authorize == nil {
+		return ""
+	}
+	return p.Authorize(ctx, host, port)
+}
+
+// maxHost is the longest a name can be in DNS.
+const maxHost = 253
+
+// validHost says a host is an address, or a name spelled the way DNS spells one,
+// already in lower case. Nothing else is decided, looked up or shown to a person.
+func validHost(host string) bool {
+	if host == "" || len(host) > maxHost {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return !strings.Contains(host, "%")
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '.' || c == '_') {
+			return false
+		}
+	}
+	return !strings.HasPrefix(host, ".") && !strings.Contains(host, "..")
 }
 
 func (p *Policy) denied(host string) bool {

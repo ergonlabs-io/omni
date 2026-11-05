@@ -91,15 +91,20 @@ func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]stri
 		p.cleanup()
 		return nil, nil, err
 	}
-	// Only the host's namespace holds abstract sockets, so with no network this has
-	// nothing to do. Under full the machine is in reach anyway, as the approval says.
-	filter, err := seccompFile(b.arch, p.network, p.network && !wholeMachine(p))
+	// Only the host's namespace holds abstract sockets, and only full keeps it, where
+	// the machine is in reach anyway, as the approval says. Everything else has a
+	// namespace of its own, and the bridge needs a Unix socket to reach the proxy.
+	filter, err := seccompFile(b.arch, p.network, false)
 	if err != nil {
 		p.cleanup()
 		return nil, nil, err
 	}
 	out := append([]string{b.path}, args...)
 	out = append(out, "--seccomp", fmt.Sprint(seccompFD), "--")
+	if p.proxied {
+		// The bridge runs above the command, inside everything the command is in.
+		out = append(out, p.bridge, BridgeArg, bridgeSock, fmt.Sprintf("127.0.0.1:%d", bridgePort), "--")
+	}
 	return append(out, argv...), []*os.File{filter}, nil
 }
 
@@ -324,10 +329,11 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		base = slices.Concat(base[:i], []string{"--bind", "/", "/", "--proc", "/proc", "--dev", "/dev"})
 	}
 	args := base
-	if !p.network {
+	// Only full keeps the host's network. With the egress proxy the namespace is the
+	// command's own, with loopback and no route out, and no resolver either: the
+	// proxy looks a name up once the rules allow it.
+	if !p.network || p.proxied {
 		args = append(args, "--unshare-net")
-	} else if !full {
-		args = append(args, "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve")
 	}
 
 	// bubblewrap won't mount on a link, and one in a tree already mounted needs
@@ -405,6 +411,12 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 	// With no mask in reach nothing above mounted these. Again is harmless.
 	for _, dir := range p.attached {
 		args = append(args, "--ro-bind-try", dir, dir)
+	}
+	// The proxy's socket, alone, at the top of the sandbox's own root, which nothing
+	// outside it can be mounted over. Where it is outside, under omni's home, stays
+	// hidden with the rest, and so do other sessions' sockets.
+	if p.proxied {
+		args = append(args, "--ro-bind", p.proxySock, bridgeSock)
 	}
 	return append(append(args, busMasks(p)...), "--chdir", dir), held, nil
 }

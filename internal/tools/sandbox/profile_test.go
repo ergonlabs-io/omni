@@ -736,6 +736,7 @@ func TestEscalationPlansWhatAnApprovalStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	giveProxy(t, s)
 	rootWrite := func(p *plan) bool {
 		return slices.ContainsFunc(p.folders, func(a access) bool { return a.path == "/" && a.write })
 	}
@@ -751,8 +752,8 @@ func TestEscalationPlansWhatAnApprovalStates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.network != c.network || rootWrite(p) != c.full {
-			t.Errorf("%q: network %v, writes everywhere %v", c.level, p.network, rootWrite(p))
+		if p.network != c.network || rootWrite(p) != c.full || p.proxied != (c.network && !c.full) {
+			t.Errorf("%q: network %v, through the proxy %v, writes everywhere %v", c.level, p.network, p.proxied, rootWrite(p))
 		}
 		cmd, err := s.Confine(tools.Command{Argv: []string{"x"}, Dir: s.Scratch(), Escalation: c.level})
 		if err != nil {

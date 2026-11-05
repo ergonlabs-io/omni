@@ -109,7 +109,7 @@ func helper(op, arg string) error {
 		from, to, _ := strings.Cut(arg, "\n")
 		return os.Rename(from, to)
 	}
-	return errors.New("unknown op")
+	return egressHelper(op, arg)
 }
 
 // udpRoundTrip counts only if an answer comes back: a datagram can be sent
@@ -147,6 +147,7 @@ type box struct {
 	root, home, omniHome string
 	rw, ro, outside      string
 	sb                   *Sandbox
+	net                  *fakeNet
 
 	mu     sync.Mutex
 	policy Policy
@@ -267,12 +268,14 @@ func newBoxOver(t *testing.T, seed func(*box)) *box {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.net = newFakeNet(t)
 	sb, err := New(Options{
 		Policy:    b.current,
 		Home:      b.home,
 		OmniHome:  b.omniHome,
 		Scratch:   mkdir(t, filepath.Join(root, "scratch")),
 		ReadPaths: []string{filepath.Dir(canonical(t, exe))},
+		Egress:    b.net.egress(),
 	})
 	if errors.Is(err, ErrUnavailable) {
 		unmet(t, "no sandbox here: %v", err)

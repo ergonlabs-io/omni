@@ -150,6 +150,24 @@ type Command struct {
 	// Network says the command can reach the network. Only a Sandbox says so, from
 	// the same plan it confined the command with, so what was decided is what runs.
 	Network bool
+	// Proxied says that network is only the sandbox's egress proxy, which decides
+	// each connection by the session's rules and its taint at the time. A host a
+	// person opens is outside content, so the session is marked when they open it,
+	// rather than when such a command starts. See Egress.
+	Proxied bool
+}
+
+// Egress is a Sandbox whose commands reach the network host by host, through a
+// proxy that refuses a host nothing has opened and keeps it for a person to answer.
+// A refused command is told so, and running it again after a yes gets through.
+type Egress interface {
+	// Waiting takes the hosts refused for want of a person's answer since it was
+	// last asked, as host:port, oldest first. Each is a name or an address the proxy
+	// has checked is spelled as one.
+	Waiting() []string
+	// Answer opens a host:port to the session's commands for the rest of the
+	// session, or shuts it.
+	Answer(hostport string, yes bool)
 }
 
 var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")

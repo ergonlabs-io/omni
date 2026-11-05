@@ -1,0 +1,451 @@
+//go:build unix
+
+package sandbox
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/egress"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// fakeNet is the network a box's proxy sees: a resolver that answers from a table
+// and a dialer that takes every address to one upstream on loopback, which says
+// where it was meant to be. Nothing reaches real DNS or leaves this machine.
+type fakeNet struct {
+	rules    *egress.Rules
+	tainted  atomic.Bool
+	upstream string
+
+	mu      sync.Mutex
+	lookups []string
+	dials   []string
+}
+
+// The names the fake resolver knows. The public addresses are never dialed: every
+// dial goes to the upstream.
+var fakeDNS = map[string][]netip.Addr{
+	"registry.npmjs.org":   {netip.MustParseAddr("5.6.7.8")},
+	"pypi.org":             {netip.MustParseAddr("5.6.7.9")},
+	"github.com":           {netip.MustParseAddr("5.6.7.10")},
+	"example.com":          {netip.MustParseAddr("5.6.7.11")},
+	"private.example.org":  {netip.MustParseAddr("10.1.2.3")},
+	"metadata.example.org": {netip.MustParseAddr("169.254.169.254")},
+}
+
+func newFakeNet(t *testing.T) *fakeNet {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				// The dialer says first where the connection was meant for.
+				r := bufio.NewReader(c)
+				to, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				fmt.Fprintf(c, "upstream %s", to)
+				_, _ = io.Copy(c, r)
+			}()
+		}
+	}()
+	return &fakeNet{rules: egress.NewRules(), upstream: l.Addr().String()}
+}
+
+func (f *fakeNet) egress() *Egress {
+	return &Egress{
+		Rules:   f.rules,
+		Tainted: func(context.Context) (bool, error) { return f.tainted.Load(), nil },
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			f.mu.Lock()
+			f.lookups = append(f.lookups, host)
+			f.mu.Unlock()
+			if a, ok := fakeDNS[host]; ok {
+				return a, nil
+			}
+			return nil, errors.New("no such host")
+		},
+		Dial: func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+			f.mu.Lock()
+			f.dials = append(f.dials, addr.String())
+			f.mu.Unlock()
+			c, err := (&net.Dialer{}).DialContext(ctx, "tcp", f.upstream)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := fmt.Fprintf(c, "%s\n", addr); err != nil {
+				c.Close()
+				return nil, err
+			}
+			return c, nil
+		},
+	}
+}
+
+func (f *fakeNet) lookedUp(host string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.lookups, host)
+}
+
+// egressHelper is what the helper does through the proxy a command is given.
+func egressHelper(op, arg string) error {
+	switch op {
+	case "connect":
+		return viaHTTP(arg)
+	case "socks":
+		return viaSOCKS(arg)
+	case "plain-http":
+		return plainHTTP(arg)
+	case "env":
+		for _, k := range proxyEnv {
+			if v, ok := os.LookupEnv(k); ok {
+				fmt.Printf("%s=%s\n", k, v)
+			}
+		}
+		return nil
+	case "connect-twice":
+		// Connect, say so, wait for the go-ahead, and connect again: a command that
+		// was running when its session became tainted.
+		target, dir, _ := strings.Cut(arg, "\n")
+		if err := viaHTTP(target); err != nil {
+			return fmt.Errorf("first: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "first"), nil, 0o644); err != nil {
+			return err
+		}
+		for range 200 {
+			if _, err := os.Stat(filepath.Join(dir, "go")); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err := viaHTTP(target); err != nil {
+			return fmt.Errorf("second: %w", err)
+		}
+		return nil
+	}
+	return errors.New("unknown op")
+}
+
+// viaHTTP opens a tunnel through HTTPS_PROXY and reads what the upstream says.
+func viaHTTP(target string) error {
+	u, err := url.Parse(os.Getenv("HTTPS_PROXY"))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("no HTTPS_PROXY: %q", os.Getenv("HTTPS_PROXY"))
+	}
+	c, err := net.DialTimeout("tcp", u.Host, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+	r := bufio.NewReader(c)
+	resp, err := http.ReadResponse(r, &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	fmt.Print(line)
+	return nil
+}
+
+// plainHTTP asks for http://target/ through HTTP_PROXY.
+func plainHTTP(target string) error {
+	u, err := url.Parse(os.Getenv("HTTP_PROXY"))
+	if err != nil || u.Host == "" {
+		return errors.New("no HTTP_PROXY")
+	}
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}, Timeout: 10 * time.Second}
+	resp, err := client.Get("http://" + target + "/")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+// viaSOCKS connects through ALL_PROXY with SOCKS5, the name sent for the proxy to
+// resolve.
+func viaSOCKS(target string) error {
+	u, err := url.Parse(os.Getenv("ALL_PROXY"))
+	if err != nil || u.Scheme != "socks5h" {
+		return fmt.Errorf("no socks5h ALL_PROXY: %q", os.Getenv("ALL_PROXY"))
+	}
+	host, portText, err := net.SplitHostPort(target)
+	if err != nil {
+		return err
+	}
+	port, _ := strconv.Atoi(portText)
+	c, err := net.DialTimeout("tcp", u.Host, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
+		return err
+	}
+	var hello [2]byte
+	if _, err := io.ReadFull(c, hello[:]); err != nil || hello[1] != 0 {
+		return fmt.Errorf("greeting: %v %v", hello, err)
+	}
+	req := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
+	req = binary.BigEndian.AppendUint16(req, uint16(port))
+	if _, err := c.Write(req); err != nil {
+		return err
+	}
+	var reply [10]byte
+	if _, err := io.ReadFull(c, reply[:]); err != nil {
+		return err
+	}
+	if reply[1] != 0 {
+		return fmt.Errorf("SOCKS reply %d", reply[1])
+	}
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return err
+	}
+	fmt.Print(line)
+	return nil
+}
+
+func wantReached(t *testing.T, out string, code int, what string) {
+	t.Helper()
+	if code != 0 || !strings.Contains(out, "upstream ") {
+		t.Errorf("%s: didn't get through: %s", what, out)
+	}
+}
+
+func wantRefused(t *testing.T, out string, code int, what string) {
+	t.Helper()
+	if code == 0 || strings.Contains(out, "upstream ") {
+		t.Errorf("%s: got through: %s", what, out)
+	}
+}
+
+// A command with network reaches a registry, is refused anything else and told
+// why, and gets through on a retry once a person says yes. The name it was refused
+// was never looked up.
+func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
+	b := newBox(t)
+	out, code := b.helper(t, tools.EscalateNetwork, "connect", "registry.npmjs.org:443")
+	wantReached(t, out, code, "npm")
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "example.com:443")
+	wantRefused(t, out, code, "a host nothing opened")
+	if !strings.Contains(out, "403") || !strings.Contains(out, "example.com:443") {
+		t.Errorf("the command wasn't told why: %s", out)
+	}
+	if b.net.lookedUp("example.com") {
+		t.Error("a host nothing opened was looked up")
+	}
+	if got := b.sb.Waiting(); !slices.Equal(got, []string{"example.com:443"}) {
+		t.Fatalf("waiting for a person: %v", got)
+	}
+	b.sb.Answer("example.com:443", true)
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "example.com:443")
+	wantReached(t, out, code, "after a yes")
+	// A port is a host of its own.
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "example.com:80")
+	wantRefused(t, out, code, "another port of a host opened on 443")
+	// And plain http goes the same way.
+	out, code = b.helper(t, tools.EscalateNetwork, "plain-http", "pypi.org")
+	wantRefused(t, out, code, "a registry over plain http")
+	// A network grant is held to the same rules as an escalation.
+	b.set(func(p *Policy) { p.Network = true })
+	out, code = b.helper(t, tools.EscalateNone, "socks", "github.com:443")
+	wantReached(t, out, code, "github over SOCKS with a grant")
+	out, code = b.helper(t, tools.EscalateNone, "socks", "pypi.org:443")
+	wantReached(t, out, code, "PyPI over SOCKS")
+	out, code = b.helper(t, tools.EscalateNone, "socks", "example.org:443")
+	wantRefused(t, out, code, "a host nothing opened, over SOCKS")
+	b.sb.Answer("example.com:80", false)
+	out, code = b.helper(t, tools.EscalateNone, "connect", "example.com:80")
+	if wantRefused(t, out, code, "a host a person said no to"); !strings.Contains(out, "said no") {
+		t.Errorf("not told a person said no: %s", out)
+	}
+}
+
+// Opening a host opens a name: an address it resolves to that is this computer, a
+// private network or a cloud's metadata is refused, after it is looked up.
+func TestEgressRefusesPrivateAddressesAfterDNS(t *testing.T) {
+	b := newBox(t)
+	for _, host := range []string{"private.example.org", "metadata.example.org"} {
+		b.sb.Answer(host+":443", true)
+		out, code := b.helper(t, tools.EscalateNetwork, "connect", host+":443")
+		wantRefused(t, out, code, host)
+		if !b.net.lookedUp(host) {
+			t.Errorf("%s wasn't looked up, so this proves nothing", host)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:443", "10.0.0.1:443", "[::1]:443", "169.254.169.254:80"} {
+		b.sb.Answer(addr, true)
+		out, code := b.helper(t, tools.EscalateNetwork, "connect", addr)
+		wantRefused(t, out, code, addr)
+	}
+	b.net.mu.Lock()
+	defer b.net.mu.Unlock()
+	if len(b.net.dials) != 0 {
+		t.Errorf("dialed %v", b.net.dials)
+	}
+}
+
+// Once the session is tainted a registry needs a yes too, and a command that was
+// running before is held to that from its next connection.
+func TestEgressFollowsTaintPerConnection(t *testing.T) {
+	b := newBox(t)
+	flags := mkdir(t, filepath.Join(b.rw, "flags"))
+	done := make(chan struct{})
+	var out string
+	var code int
+	go func() {
+		defer close(done)
+		out, code = b.helper(t, tools.EscalateNetwork, "connect-twice", "registry.npmjs.org:443\n"+flags)
+	}()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(flags, "first")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			<-done
+			t.Fatalf("the first connection never got through: %s", out)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	b.net.tainted.Store(true)
+	write(t, filepath.Join(flags, "go"), "")
+	<-done
+	if code == 0 || !strings.Contains(out, "second:") {
+		t.Errorf("the second connection, after taint, got through: %s", out)
+	}
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "github.com:443")
+	wantRefused(t, out, code, "a registry once tainted")
+	b.sb.Answer("github.com:443", true)
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "github.com:443")
+	wantReached(t, out, code, "a registry a person opened while tainted")
+}
+
+// A command with network reaches the proxy and nothing else: not the upstream on
+// loopback the proxy itself dials, not a name server, nothing over UDP.
+func TestEgressRawSocketsGetNowhere(t *testing.T) {
+	b := newBox(t)
+	udp, seen := udpServer(t, func(p []byte) []byte { return p })
+	dns, asked := udpServer(t, dnsAnswer)
+	check := func(name string, esc tools.Escalation) {
+		t.Helper()
+		if out, code := b.helper(t, esc, "tcp", b.net.upstream); code == 0 {
+			t.Errorf("%s: raw TCP to loopback: %s", name, out)
+		}
+		if out, code := b.helper(t, esc, "udp", udp); code == 0 {
+			t.Errorf("%s: UDP: %s", name, out)
+		}
+		if out, code := b.helper(t, esc, "dns", dns); code == 0 {
+			t.Errorf("%s: DNS: %s", name, out)
+		}
+	}
+	check("escalation", tools.EscalateNetwork)
+	b.set(func(p *Policy) { p.Network = true })
+	check("grant", tools.EscalateNone)
+	if n := seen.Load() + asked.Load(); n != 0 {
+		t.Errorf("%d datagrams got out", n)
+	}
+}
+
+// A command with no network isn't told of a proxy and can't reach one, and a
+// command with network can't reach another sandbox's.
+func TestEgressOnlyItsOwnProxy(t *testing.T) {
+	a, other := newBox(t), newBox(t)
+	out, code := a.helper(t, tools.EscalateNone, "env", "x")
+	if code != 0 || out != "helper: ok\n" {
+		t.Errorf("a command with no network was told of a proxy: %s", out)
+	}
+	if out, code := a.helper(t, tools.EscalateNone, "tcp", a.sb.proxy.Addr()); code == 0 {
+		t.Errorf("reached the proxy with no network: %s", out)
+	}
+	if out, code := a.helper(t, tools.EscalateNetwork, "tcp", other.sb.proxy.Addr()); code == 0 {
+		t.Errorf("reached another sandbox's proxy port: %s", out)
+	}
+	if runtime.GOOS == "linux" {
+		if out, code := a.helper(t, tools.EscalateNetwork, "unix", other.sb.egressSock); code == 0 {
+			t.Errorf("reached another sandbox's proxy socket: %s", out)
+		}
+		if out, code := a.helper(t, tools.EscalateNetwork, "unix", a.sb.egressSock); code == 0 {
+			t.Errorf("reached its own proxy socket where omni's home has it: %s", out)
+		}
+		if out, code := a.helper(t, tools.EscalateNetwork, "unix", bridgeSock); code != 0 {
+			t.Errorf("the bridge's socket: %s", out)
+		}
+		if out, code := a.helper(t, tools.EscalateNone, "unix", bridgeSock); code == 0 {
+			t.Errorf("reached the bridge's socket with no network: %s", out)
+		}
+	}
+	// Full is the whole machine, and no proxy.
+	out, code = a.helper(t, tools.EscalateFull, "env", "x")
+	if code != 0 || out != "helper: ok\n" {
+		t.Errorf("full was given a proxy: %s", out)
+	}
+}
+
+// The bridge keeps the command's exit and its output, and ends with it.
+func TestEgressCommandRunsAsBefore(t *testing.T) {
+	b := newBox(t)
+	out, code := b.shEsc(t, tools.EscalateNetwork, "echo out; echo err >&2; exit 7")
+	if code != 7 || !strings.Contains(out, "out\n") || !strings.Contains(out, "err\n") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	out, code = b.shEsc(t, tools.EscalateNetwork, "kill -TERM $$")
+	if code == 0 {
+		t.Errorf("a command killed by a signal exited 0: %s", out)
+	}
+}
+
+// giveProxy starts an egress proxy for a sandbox a test built by hand.
+func giveProxy(t *testing.T, s *Sandbox) {
+	t.Helper()
+	if err := s.startEgress(newFakeNet(t).egress()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.closeEgress)
+}

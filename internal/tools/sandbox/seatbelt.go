@@ -16,6 +16,8 @@ var (
 	seatbeltBase string
 	//go:embed profiles/seatbelt-network.sbpl
 	seatbeltNetwork string
+	//go:embed profiles/seatbelt-egress.sbpl
+	seatbeltEgress string
 	//go:embed profiles/seatbelt-floor.sbpl
 	seatbeltFloor string
 )
@@ -136,7 +138,13 @@ func renderSeatbelt(p *plan) (string, []string) {
 	}
 	b.each("SCRATCH", `(allow file-read* file-write* (subpath %s))`, []string{p.scratch})
 
-	if p.network {
+	switch {
+	case p.proxied:
+		b.rules.WriteString(seatbeltEgress)
+		// A number, so nothing can be written into the profile through it.
+		fmt.Fprintf(&b.rules, "(allow network-outbound (remote tcp \"localhost:%d\"))\n", p.proxyPort)
+	case p.network:
+		// Only under full, which is the whole machine.
 		b.rules.WriteString(seatbeltNetwork)
 	}
 

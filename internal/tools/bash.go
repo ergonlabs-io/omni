@@ -155,15 +155,32 @@ func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 	err := decode(call.Input, &in)
 	if err == nil && in.Task != "" {
 		info := CallInfo{Kind: event.ToolKindExecute, Title: title("task " + string(in.Task))}
-		return Report(call, env, info, func() (Result, error) { return b.talk(ctx, in) })
+		return Report(call, env, info, func() (Result, error) {
+			return thenAskEgress(ctx, call, "", env)(b.talk(ctx, in))
+		})
 	}
 	info := CallInfo{Kind: event.ToolKindExecute, Title: title(in.Command)}
 	return reportProcess(call, env, info, func(started func(event.ProcessRef) error) (Result, error) {
 		if err != nil {
 			return failure("%v", err)
 		}
-		return b.run(ctx, call, in, env, started)
+		return thenAskEgress(ctx, call, in.Command, env)(b.run(ctx, call, in, env, started))
 	})
+}
+
+// thenAskEgress follows a call with the questions its commands, or a background
+// one's, left for a person: see askEgress.
+func thenAskEgress(ctx context.Context, call Call, command string, env Env) func(Result, error) (Result, error) {
+	return func(res Result, err error) (Result, error) {
+		if err != nil {
+			return res, err
+		}
+		note, err := askEgress(ctx, call, command, env)
+		if err != nil {
+			return res, err
+		}
+		return withNote(res, note)
+	}
 }
 
 func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report func(event.ProcessRef) error) (Result, error) {
@@ -214,8 +231,10 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	}
 	// What a command with network prints could be anything from anywhere, and so could
 	// what it leaves for later, so the session is marked before it starts. That covers a
-	// command that fails or times out partway, and its output in the background.
-	if cmd.Network {
+	// command that fails or times out partway, and its output in the background. With
+	// the egress proxy it can reach a registry before taint, and anything else only
+	// once a person opens it, which marks the session then: see askEgress.
+	if cmd.Network && !cmd.Proxied {
 		if err := MarkTaint(env, TaintNetwork); err != nil {
 			if cmd.Cleanup != nil {
 				cmd.Cleanup()
@@ -505,6 +524,10 @@ func EscalationReach(esc Escalation) string {
 	return escalationReach(runtime.GOOS, esc, busOpen)
 }
 
+// egressReach is what network is short of full: see sandbox.Egress.
+const egressReach = "network for this command, through omni's egress proxy, with the same folders: the package registries " +
+	"while the session isn't tainted, and any other host only once a person opens it. "
+
 // escalationReach says what a level opens on goos. It is what an approver reads,
 // so it has to be what the sandbox does there. Linux binds / under full, which
 // brings every Unix socket on the machine with it but the session bus, which the
@@ -513,8 +536,10 @@ func EscalationReach(esc Escalation) string {
 func escalationReach(goos string, esc Escalation, busOpen bool) string {
 	const floor = "Protected paths stay closed."
 	switch {
+	case esc == EscalateNetwork && goos == "linux":
+		return egressReach + "Unix sockets outside the session's folders stay closed. " + floor
 	case esc == EscalateNetwork:
-		return "network for this command, with the same folders. Unix sockets stay closed. " + floor
+		return egressReach + "Unix sockets stay closed. " + floor
 	case esc == EscalateFull && goos == "linux" && busOpen:
 		return "network, write access to the whole machine, and every Unix socket, " +
 			"such as docker.sock, which can mean root, and the session bus, " +

@@ -25,7 +25,9 @@ func TestSocketFamiliesLinux(t *testing.T) {
 	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "2"); code != 0 {
 		t.Errorf("AF_INET with network: %s", out)
 	}
-	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "1"); code == 0 {
+	// The namespace is the command's own, so a Unix socket reaches no more than with
+	// no network, and the bridge needs one to reach the proxy.
+	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "1"); code != 0 {
 		t.Errorf("AF_UNIX with network: %s", out)
 	}
 	if out, code := b.helper(t, tools.EscalateNetwork, "socket", "40"); code == 0 {
@@ -37,7 +39,7 @@ func TestSocketFamiliesLinux(t *testing.T) {
 }
 
 // An abstract socket has a name and no path, so no mount can hide it. It belongs
-// to a network namespace, and a network grant keeps the host's.
+// to a network namespace, and only full keeps the host's.
 func TestAbstractSocketsLinux(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
 	b := newBox(t)
