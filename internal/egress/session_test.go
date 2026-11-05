@@ -35,7 +35,7 @@ func TestRulesDecide(t *testing.T) {
 		{"crates.io", 443, false, ""},
 		{"static.crates.io", 443, false, ""},
 		{"index.crates.io", 443, false, ""},
-		{"github.com", 443, false, ""},
+		{"github.com", 443, false, ""}, // and Authorize marks the session first
 		// Exact names, on 443 only.
 		{"github.com", 80, false, egress.ReasonAsk},
 		{"api.github.com", 443, false, egress.ReasonAsk},
@@ -90,6 +90,8 @@ type session struct {
 	tainted  atomic.Bool
 	reads    atomic.Int32
 	taintErr atomic.Bool
+	markErr  atomic.Bool
+	marks    atomic.Int32
 	proxy    *egress.Proxy
 }
 
@@ -98,6 +100,7 @@ func newSession(t *testing.T, unixPath string) *session {
 	s := &session{w: newWorld(t), rules: egress.NewRules()}
 	s.w.site("registry.npmjs.org", "5.6.7.8", hello("npm"))
 	s.w.site("example.com", "5.6.7.9", hello("example"))
+	s.w.site("github.com", "5.6.7.10", hello("github"))
 	s.w.name("private.example.org", "10.0.0.7")
 	p := s.w.policy(egress.ReachPublic)
 	p.Tell = true
@@ -108,6 +111,16 @@ func newSession(t *testing.T, unixPath string) *session {
 			return false, errors.New("the log can't be read")
 		}
 		return s.tainted.Load(), nil
+	}, func(_ context.Context, host string) error {
+		if s.markErr.Load() {
+			return errors.New("the log can't be written")
+		}
+		if host != "github.com" {
+			t.Errorf("marked for %s", host)
+		}
+		s.marks.Add(1)
+		s.tainted.Store(true)
+		return nil
 	})
 	proxy, err := egress.Listen(p, unixPath)
 	if err != nil {
@@ -311,3 +324,37 @@ func TestOddHostsAreRefused(t *testing.T) {
 }
 
 func removeFile(path string) error { return os.Remove(path) }
+
+// A registry leaves the session as it was. github.com marks it before the connection
+// goes through, and from then on the tainted rules hold, registries included.
+func TestGitHubTaintsBeforeTheConnection(t *testing.T) {
+	s := newSession(t, "")
+	if code, _ := tunnel(t, dialProxy(t, "tcp", s.proxy.Addr()), "registry.npmjs.org:443"); code != 200 || s.tainted.Load() || s.marks.Load() != 0 {
+		t.Fatalf("registry: %d, tainted %v", code, s.tainted.Load())
+	}
+	s.markErr.Store(true)
+	if code, _ := tunnel(t, dialProxy(t, "tcp", s.proxy.Addr()), "github.com:443"); code != http.StatusForbidden {
+		t.Errorf("github.com with no mark recorded: %d", code)
+	}
+	if n := len(s.w.dials()); n != 1 {
+		t.Errorf("dialed %d times, want the registry only", n)
+	}
+	s.markErr.Store(false)
+	if code, body := tunnel(t, dialProxy(t, "tcp", s.proxy.Addr()), "github.com:443"); code != 200 || body != "github" {
+		t.Fatalf("github.com: %d %q", code, body)
+	}
+	if !s.tainted.Load() || s.marks.Load() != 1 {
+		t.Fatalf("github.com didn't mark the session: %d marks", s.marks.Load())
+	}
+	for _, target := range []string{"github.com:443", "registry.npmjs.org:443"} {
+		if code, _ := tunnel(t, dialProxy(t, "tcp", s.proxy.Addr()), target); code != http.StatusForbidden {
+			t.Errorf("%s after github.com tainted the session: %d", target, code)
+		}
+	}
+	if got := s.rules.Waiting(); !slices.Equal(got, []string{"github.com:443", "registry.npmjs.org:443"}) {
+		t.Errorf("waiting %v", got)
+	}
+	if s.marks.Load() != 1 {
+		t.Errorf("marked %d times", s.marks.Load())
+	}
+}

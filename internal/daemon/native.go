@@ -126,7 +126,7 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 	opts := sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)}
 	opts.External = n.external(s)
 	if !opts.External {
-		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log)}
+		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}
 	}
 	if n.SandboxEnv != nil {
 		opts.Env = n.SandboxEnv()
@@ -147,6 +147,16 @@ func (n *Native) egressRules(id event.SessionID) *egress.Rules {
 		n.egress[id] = r
 	}
 	return r
+}
+
+// markTaint puts a taint mark on a session's log for a command's connection to a
+// host that taints, before the proxy lets it through.
+func markTaint(s api.NativeSession) func(context.Context, string) error {
+	return func(ctx context.Context, host string) error {
+		t := tools.TaintTainting(host)
+		_, err := s.Log.Append(ctx, s.Lease.Epoch(), event.Item{ID: event.ItemID("taint:" + t.Source), Version: event.Version, Body: t})
+		return err
+	}
 }
 
 // taintOf reads a session's taint from its log as of now, from where it last

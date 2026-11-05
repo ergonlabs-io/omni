@@ -232,8 +232,8 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	// What a command with network prints could be anything from anywhere, and so could
 	// what it leaves for later, so the session is marked before it starts. That covers a
 	// command that fails or times out partway, and its output in the background. With
-	// the egress proxy it can reach a registry before taint, and anything else only
-	// once a person opens it, which marks the session then: see askEgress.
+	// the egress proxy it can reach a registry before taint, and github.com or anything
+	// else only once the session is marked for it: see egress.Tainting and askEgress.
 	if cmd.Network && !cmd.Proxied {
 		if err := MarkTaint(env, TaintNetwork); err != nil {
 			if cmd.Cleanup != nil {
@@ -526,7 +526,7 @@ func EscalationReach(esc Escalation) string {
 
 // egressReach is what network is short of full: see sandbox.Egress.
 const egressReach = "network for this command, through omni's egress proxy, with the same folders: the package registries " +
-	"while the session isn't tainted, and any other host only once a person opens it. "
+	"while the session isn't tainted, and github.com, which taints the session, and any other host only once a person opens it. "
 
 // escalationReach says what a level opens on goos. It is what an approver reads,
 // so it has to be what the sandbox does there. Linux binds / under full, which

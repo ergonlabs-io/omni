@@ -249,25 +249,29 @@ it can listen on loopback only.
 
 Until the session is tainted, these hosts are open on port 443, and nothing else:
 
-| Service | Hosts |
-|---|---|
-| npm | `registry.npmjs.org` |
-| PyPI | `pypi.org`, `files.pythonhosted.org` |
-| Go module proxy | `proxy.golang.org` |
-| crates.io | `crates.io`, `index.crates.io`, `static.crates.io` |
-| GitHub | `github.com` |
+| Service | Hosts | Taints the session |
+|---|---|---|
+| npm | `registry.npmjs.org` | no |
+| PyPI | `pypi.org`, `files.pythonhosted.org` | no |
+| Go module proxy | `proxy.golang.org` | no |
+| crates.io | `crates.io`, `index.crates.io`, `static.crates.io` | no |
+| GitHub | `github.com` | yes |
 
-They are exact names. `sum.golang.org`, `api.github.com`, `objects.githubusercontent.com`
-and every other host, including another port of one of these, are refused, and the
-command is told why. When the `bash` call ends, omni asks you whether to let the
-session's commands reach each host it was refused. Say yes and running the command
-again gets through, for the rest of the session. What comes back from that host is
-outside content, so a yes marks the session as tainted (`bash:egress`). Say no and the
-host stays refused for the session. Answers last until the daemon restarts.
+They are exact names. Anyone can publish to github.com, so a command's first connection
+there marks the session as tainted (`bash:egress:github.com`) before it goes through, and
+from then on the tainted rules below hold, for github.com too.
+
+`sum.golang.org`, `api.github.com`, `objects.githubusercontent.com` and every other host,
+including another port of one of these, are refused, and the command is told why. When
+the `bash` call ends, omni asks you whether to let the session's commands reach each
+host it was refused. Say yes and running the command again gets through, for the rest of
+the session. What comes back from that host is outside content, so a yes marks the
+session as tainted (`bash:egress`). Say no and the host stays refused for the session.
+Answers last until the daemon restarts.
 
 Once a session is tainted, nothing is open without your yes, the hosts above included.
 The proxy reads the session's taint for every connection, so this holds for a command
-that started before the taint, from its next connection. Reaching one of the hosts above
+that started before the taint, from its next connection. Reaching a package registry
 before then doesn't taint a session.
 
 Whatever is open, the proxy decides a host's name before it looks it up, so a name

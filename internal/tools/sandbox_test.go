@@ -292,7 +292,7 @@ func TestEscalationReachOnEachPlatform(t *testing.T) {
 		want    []string
 		not     []string
 	}{
-		{"linux", EscalateNetwork, false, []string{"egress proxy", "registries", "Unix sockets outside the session's folders stay closed", "Protected paths"}, []string{"docker.sock"}},
+		{"linux", EscalateNetwork, false, []string{"egress proxy", "registries", "github.com, which taints", "Unix sockets outside the session's folders stay closed", "Protected paths"}, []string{"docker.sock"}},
 		{"darwin", EscalateNetwork, false, []string{"egress proxy", "registries", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
 		{"linux", EscalateFull, false, []string{"network", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
 		{"linux", EscalateFull, true, []string{"network", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths"}, []string{"stays closed"}},

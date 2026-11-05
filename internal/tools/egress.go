@@ -19,6 +19,12 @@ const maxEgressAsks = 4
 // mark it.
 var TaintEgress = event.Taint{Reason: "a person let the session's commands reach a host", Source: "bash:egress", By: event.TaintPeer}
 
+// TaintTainting marks a session whose command connected to one of the hosts open
+// before taint that anyone can publish to, such as github.com: see egress.Tainting.
+func TaintTainting(host string) event.Taint {
+	return event.Taint{Reason: "a command connected to " + host + ", where anyone can publish", Source: "bash:egress:" + host, By: event.TaintPeer}
+}
+
 // askEgress puts the hosts the sandbox's proxy refused, for want of a person's
 // answer, to a person, one question each, and says what came of it for the model.
 // A yes marks the session first, and opens the host for the rest of the session.

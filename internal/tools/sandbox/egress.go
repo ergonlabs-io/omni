@@ -44,6 +44,9 @@ type Egress struct {
 	// Tainted reads the session's taint as of now. Required. An error refuses the
 	// connection.
 	Tainted func(ctx context.Context) (bool, error)
+	// Mark taints the session, for a connection to one of egress.Tainting, before it
+	// is let through. Nil, or an error, refuses that connection.
+	Mark func(ctx context.Context, host string) error
 	// Resolve and Dial are the proxy's. Nil is the system's. Tests give their own,
 	// so that nothing reaches real DNS or the network.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -80,7 +83,7 @@ func (s *Sandbox) startEgress(e *Egress) error {
 	}
 	policy := egress.Policy{
 		Reach:     egress.ReachPublic,
-		Authorize: e.Rules.Authorize(e.Tainted),
+		Authorize: e.Rules.Authorize(e.Tainted, e.Mark),
 		Tell:      true,
 		Resolve:   e.Resolve,
 		Dial:      e.Dial,

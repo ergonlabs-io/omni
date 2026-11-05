@@ -492,7 +492,7 @@ func Explain(d Decision) string {
 	why := map[Reason]string{
 		ReasonAsk:          "nothing lets this session's commands reach it yet. omni will ask a person when the command ends, and if they say yes, running it again will get through",
 		ReasonRefused:      "a person said no to it for this session",
-		ReasonTaint:        "omni couldn't read whether the session is tainted",
+		ReasonTaint:        "omni couldn't read or record whether the session is tainted",
 		ReasonDenied:       "it is on the deny list",
 		ReasonPrivateName:  "it names something on this computer or a private network",
 		ReasonPrivateRange: "it is, or resolves to, an address on this computer or a private network",

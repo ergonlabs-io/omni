@@ -6,11 +6,11 @@ import (
 	"sync"
 )
 
-// Registries are the hosts a session's commands reach on port 443 with nobody
-// asked, for as long as the session isn't tainted: npm, PyPI, the Go module proxy,
-// crates.io and github.com. Each is an exact name, not a suffix. A name a service
-// also uses that isn't here, such as sum.golang.org or a github.com subdomain, asks
-// like any other host.
+// Registries are the package registries a session's commands reach on port 443
+// with nobody asked, for as long as the session isn't tainted: npm, PyPI, the Go
+// module proxy and crates.io. Reaching one doesn't taint the session. Each is an
+// exact name, not a suffix. A name a service also uses that isn't here, such as
+// sum.golang.org, asks like any other host.
 var Registries = []string{
 	"registry.npmjs.org",     // npm
 	"pypi.org",               // PyPI's index
@@ -19,7 +19,15 @@ var Registries = []string{
 	"crates.io",              // crates.io
 	"index.crates.io",        // crates.io's index
 	"static.crates.io",       // crates.io's packages
-	"github.com",             // github.com
+}
+
+// Tainting are hosts open on port 443 before taint like Registries, except that
+// anyone can put anything there, so a connection to one marks the session tainted
+// before it is let through. After that the tainted rules hold, for it as for
+// everything: the next connection needs a person's yes. Exact names: a subdomain
+// asks like any other host.
+var Tainting = []string{
+	"github.com",
 }
 
 // maxWaiting bounds the hosts waiting to be put to a person, so a command trying
@@ -59,7 +67,7 @@ func (r *Rules) Decide(host string, port int, tainted bool) Reason {
 		return ReasonRefused
 	case r.open[hp]:
 		return ""
-	case !tainted && port == 443 && slices.Contains(Registries, host):
+	case !tainted && port == 443 && (slices.Contains(Registries, host) || slices.Contains(Tainting, host)):
 		return ""
 	}
 	if !slices.Contains(r.waiting, hp) && len(r.waiting) < maxWaiting {
@@ -92,16 +100,33 @@ func (r *Rules) Answer(hostport string, yes bool) {
 	r.waiting = slices.DeleteFunc(r.waiting, func(w string) bool { return w == hostport })
 }
 
+// marks says whether a connection Decide let through has to mark the session first:
+// one to a Tainting host in a clean session that a person hasn't opened. A host a
+// person opened was marked when they did.
+func (r *Rules) marks(host string, port int, tainted bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !tainted && port == 443 && slices.Contains(Tainting, host) && !r.open[hostPort(host, port)]
+}
+
 // Authorize is a Policy.Authorize that holds a session to its rules, reading its
 // taint for every connection, so a command started before the session was tainted
-// follows the tainted rules from its next connection. If the taint can't be read,
-// nothing goes.
-func (r *Rules) Authorize(tainted func(ctx context.Context) (bool, error)) func(ctx context.Context, host string, port int) Reason {
+// follows the tainted rules from its next connection. mark taints the session for a
+// connection to a Tainting host, before it is let through; nil, or a mark that
+// fails, refuses it. If the taint can't be read, nothing goes.
+func (r *Rules) Authorize(tainted func(ctx context.Context) (bool, error), mark func(ctx context.Context, host string) error) func(ctx context.Context, host string, port int) Reason {
 	return func(ctx context.Context, host string, port int) Reason {
 		t, err := tainted(ctx)
 		if err != nil {
 			return ReasonTaint
 		}
-		return r.Decide(host, port, t)
+		reason := r.Decide(host, port, t)
+		if reason != "" || !r.marks(host, port, t) {
+			return reason
+		}
+		if mark == nil || mark(ctx, host) != nil {
+			return ReasonTaint
+		}
+		return ""
 	}
 }

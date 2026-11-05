@@ -39,6 +39,7 @@ type fakeNet struct {
 	mu      sync.Mutex
 	lookups []string
 	dials   []string
+	marked  []string
 }
 
 // The names the fake resolver knows. The public addresses are never dialed: every
@@ -85,6 +86,17 @@ func (f *fakeNet) egress() *Egress {
 	return &Egress{
 		Rules:   f.rules,
 		Tainted: func(context.Context) (bool, error) { return f.tainted.Load(), nil },
+		Mark: func(_ context.Context, host string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			// The mark is in before the dial, or the dial says otherwise.
+			if len(f.dials) != 0 && f.dials[len(f.dials)-1] == "5.6.7.10:443" {
+				return errors.New("github.com was dialed before the mark")
+			}
+			f.marked = append(f.marked, host)
+			f.tainted.Store(true)
+			return nil
+		},
 		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
 			f.mu.Lock()
 			f.lookups = append(f.lookups, host)
@@ -294,10 +306,8 @@ func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
 	wantRefused(t, out, code, "a registry over plain http")
 	// A network grant is held to the same rules as an escalation.
 	b.set(func(p *Policy) { p.Network = true })
-	out, code = b.helper(t, tools.EscalateNone, "socks", "github.com:443")
-	wantReached(t, out, code, "github over SOCKS with a grant")
 	out, code = b.helper(t, tools.EscalateNone, "socks", "pypi.org:443")
-	wantReached(t, out, code, "PyPI over SOCKS")
+	wantReached(t, out, code, "PyPI over SOCKS with a grant")
 	out, code = b.helper(t, tools.EscalateNone, "socks", "example.org:443")
 	wantRefused(t, out, code, "a host nothing opened, over SOCKS")
 	b.sb.Answer("example.com:80", false)
@@ -360,11 +370,38 @@ func TestEgressFollowsTaintPerConnection(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "second:") {
 		t.Errorf("the second connection, after taint, got through: %s", out)
 	}
-	out, code = b.helper(t, tools.EscalateNetwork, "connect", "github.com:443")
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "pypi.org:443")
 	wantRefused(t, out, code, "a registry once tainted")
-	b.sb.Answer("github.com:443", true)
-	out, code = b.helper(t, tools.EscalateNetwork, "connect", "github.com:443")
+	b.sb.Answer("pypi.org:443", true)
+	out, code = b.helper(t, tools.EscalateNetwork, "connect", "pypi.org:443")
 	wantReached(t, out, code, "a registry a person opened while tainted")
+}
+
+// A registry leaves the session untainted. github.com taints it before the
+// connection goes through, over HTTP and SOCKS alike, and then a registry is
+// refused and waits for a person.
+func TestEgressGitHubTaints(t *testing.T) {
+	for _, op := range []string{"connect", "socks"} {
+		b := newBox(t)
+		out, code := b.helper(t, tools.EscalateNetwork, op, "registry.npmjs.org:443")
+		wantReached(t, out, code, op+": npm")
+		if b.net.tainted.Load() {
+			t.Fatalf("%s: a registry tainted the session", op)
+		}
+		out, code = b.helper(t, tools.EscalateNetwork, op, "github.com:443")
+		wantReached(t, out, code, op+": github.com")
+		b.net.mu.Lock()
+		marked := slices.Clone(b.net.marked)
+		b.net.mu.Unlock()
+		if !b.net.tainted.Load() || !slices.Equal(marked, []string{"github.com"}) {
+			t.Fatalf("%s: github.com marked %v", op, marked)
+		}
+		out, code = b.helper(t, tools.EscalateNetwork, op, "registry.npmjs.org:443")
+		wantRefused(t, out, code, op+": npm after github.com")
+		if got := b.sb.Waiting(); !slices.Equal(got, []string{"registry.npmjs.org:443"}) {
+			t.Errorf("%s: waiting %v", op, got)
+		}
+	}
 }
 
 // A command with network reaches the proxy and nothing else: not the upstream on
