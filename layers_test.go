@@ -61,6 +61,7 @@ var layers = map[string]layer{
 	"internal/artifacts":     layerServices,
 	"internal/capacity":      layerServices,
 	"internal/checkpoint":    layerServices,
+	"internal/drift":         layerServices,
 	"internal/egress":        layerServices,
 	"internal/eval":          layerServices,
 	"internal/inbox":         layerServices,

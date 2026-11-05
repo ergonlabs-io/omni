@@ -86,6 +86,7 @@ type Recorder struct {
 	requests *sessionlog.Requests
 	host     LogHost
 	fill     func(*event.SessionMeta)
+	observe  func(string, http.Header, []byte) []event.Item
 
 	startTime time.Time
 
@@ -115,6 +116,13 @@ type storeJob func()
 
 // Option configures a Recorder at construction time.
 type Option func(*Recorder)
+
+// WithRequestObserver observes main-thread model requests on the request store's
+// goroutine, in arrival order. It must not retain or modify the body or headers.
+// Returned items follow the request's model_call item in the session log.
+func WithRequestObserver(observe func(string, http.Header, []byte) []event.Item) Option {
+	return func(r *Recorder) { r.observe = observe }
+}
 
 // WithRedaction controls credential redaction: of recorded headers, of query
 // parameters in recorded URLs, and of OAuth exchanges' bodies.
@@ -436,7 +444,11 @@ func (r *Recorder) storeRequest(ex *Exchange, ev exchangeEvent, body []byte, cha
 	if ex.provider != "" {
 		call := ex.call
 		call.BodyRef = ref
-		r.logCall(ex.n, call, body)
+		var follow []event.Item
+		if r.observe != nil && call.ThreadKind == event.ThreadMain {
+			follow = r.observe(ex.provider, http.Header(ev.Header), body)
+		}
+		r.logCall(ex.n, call, body, follow...)
 	}
 	ex.ref = ref
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/drift"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/launcher"
 	"github.com/ergonlabs-io/omni/internal/profile"
@@ -121,6 +122,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}
 		sessions := filepath.Join(home, "sessions")
 		opts := []record.Option{record.WithSessionMeta(h.fill(plan.Fill)), record.WithLogHost(hostWriter(home, plan.Notices, reach, &taint))}
+		opts = append(opts, drift.Launch(home, p.Name, binPath, os.Stderr))
 		if eff.Mode.V != config.ModeOff && eff.RecordEnabled.V {
 			rec, err = record.New(sessions, p.Name, version, append(opts, record.WithRedaction(eff.Redact.V))...)
 			if err != nil {
