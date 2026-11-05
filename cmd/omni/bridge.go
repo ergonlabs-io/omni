@@ -226,6 +226,8 @@ func (b *bridgeLaunch) args(agentArgs []string) ([]string, error) {
 		servers = append(servers, profile.MCPServer{
 			Name: b.ticket.Server, Command: self, Args: []string{"bridge", b.ticket.Path}, Dir: b.ticket.Dir,
 			Tools: bridge.Tools(), Instructions: bridge.LaunchInstructions(b.ticket.Server), Launch: agentArgs,
+			// A message the rules ask about waits on a person's answer.
+			CallTimeout: gate.Deadline,
 		})
 	}
 	if b.browser {

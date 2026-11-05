@@ -19,11 +19,10 @@ const (
 	// maxLine bounds one request or reply. It is well past what a message can be, so
 	// that what refuses a big message is the check that can say why.
 	maxLine = 4 << 20
-	// callTimeout bounds one call. Nothing the bridge does waits on a model.
-	callTimeout = 2 * time.Minute
-	// browserTimeout bounds one call to omni's browser, which can wait on a person's
-	// answer. It is the taint gate's own bound, which a person's answer has too.
-	browserTimeout = 3500 * time.Second
+	// callTimeout bounds one call. Nothing the bridge does waits on a model, but a
+	// message the rules ask about waits on a person's answer, as a step in omni's
+	// browser can. It is the taint gate's own bound, which a person's answer has too.
+	callTimeout = 3500 * time.Second
 
 	// serverError is the start of JSON-RPC's range for a server's own errors.
 	serverError = -32000
@@ -43,18 +42,17 @@ func BrowserPath(t Ticket) string {
 // daemon, so a call that can't get through fails as that call, and the agent carries
 // on: a daemon can come back while it runs.
 func Relay(ctx context.Context, t Ticket, in io.Reader, out io.Writer) error {
-	return relay(ctx, t, Path(t), callTimeout, in, out)
+	return relay(ctx, t, Path(t), in, out)
 }
 
-// RelayBrowser is Relay for omni's browser: the same, to the browser's path, with
-// room for a step to wait on a person.
+// RelayBrowser is Relay for omni's browser: the same, to the browser's path.
 func RelayBrowser(ctx context.Context, t Ticket, in io.Reader, out io.Writer) error {
-	return relay(ctx, t, BrowserPath(t), browserTimeout, in, out)
+	return relay(ctx, t, BrowserPath(t), in, out)
 }
 
-func relay(ctx context.Context, t Ticket, to string, timeout time.Duration, in io.Reader, out io.Writer) error {
+func relay(ctx context.Context, t Ticket, to string, in io.Reader, out io.Writer) error {
 	client := &http.Client{
-		Timeout: timeout,
+		Timeout: callTimeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", t.Socket)

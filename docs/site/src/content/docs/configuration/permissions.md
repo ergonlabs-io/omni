@@ -88,6 +88,13 @@ ends, and carries no permission with it.
 `budget=10wakes/day` can go after a peer's `allow`, as an amount per `hour`, `day`
 or `week`. Nothing counts budgets yet, so an `allow` with one asks you each time.
 
+A Claude Code or Codex session sends through the bridge under the same rules. When
+a rule asks, or allows within a budget, omni asks you in its own approvals, not in
+the agent's conversation, and the agent's call waits for your answer. The agent runs
+as you, so only a yes from a terminal of your own counts, the way `omni approve` gives
+one. A program the agent runs can only say no. If the agent gives up on the call or
+its session ends first, the question is withdrawn and the message isn't sent.
+
 ## What happens with no rule
 
 | | |

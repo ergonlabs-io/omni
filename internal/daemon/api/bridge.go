@@ -112,7 +112,7 @@ func (s *Server) serveBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBridgeRequest)
-	bridge.Handler(&bridgeSession{s: s, id: id, line: line}).ServeHTTP(w, r)
+	bridge.Handler(&bridgeSession{s: s, id: id, line: line, request: r.Context()}).ServeHTTP(w, r)
 }
 
 // bridgeSession is a wrapped session as its bridge calls see it. Who it is was proved
@@ -121,6 +121,9 @@ type bridgeSession struct {
 	s    *Server
 	id   event.SessionID
 	line *remote
+	// request ends when the agent's relay hangs up, which the MCP server's own context
+	// for a call doesn't hear of.
+	request context.Context
 }
 
 var _ bridge.Session = (*bridgeSession)(nil)
@@ -157,17 +160,25 @@ func (b *bridgeSession) write(ctx context.Context, call event.ToolCallID, body e
 }
 
 // Send implements bridge.Session. It takes the steps the message tool does, Find, policy
-// and Post, as this is that handler with a different front. A wrapped session has no
-// gate of its own here, so a rule that asks is a message not sent, and one nobody could
-// answer never waits.
+// and Post, as this is that handler with a different front. A message the rules ask
+// about, or allow within a budget, is a question on the session's log, and the call
+// waits for the answer: a client answers it through omni, and the message goes only on
+// a yes. The call going first, by the agent giving up or its launch going, ends the
+// question as a no.
 func (b *bridgeSession) Send(ctx context.Context, id event.ToolCallID, args json.RawMessage, in loop.MessageInput) (string, loop.Posted, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if b.request != nil {
+		defer context.AfterFunc(b.request, cancel)()
+	}
 	check, err := b.policy(ctx)
 	if err != nil {
 		return "", loop.Posted{}, err
 	}
 	mail := b.mail()
 	call := tools.Call{ID: id, Name: "message", Input: args}
-	envelope, peer, err := loop.PrepareMessage(ctx, mail, b.id, call, in, tools.Env{Policy: check})
+	env := tools.Env{Policy: personSends(check), Sink: lineSink{line: b.line}, Gate: lineGate{line: b.line}}
+	envelope, peer, err := loop.PrepareMessage(ctx, mail, b.id, call, in, env)
 	if err != nil {
 		return "", loop.Posted{}, err
 	}
@@ -197,6 +208,28 @@ func (b *bridgeSession) policy(ctx context.Context) (tools.Policy, error) {
 		q.Session, q.Tainted = b.id, b.line.view().tainted
 		return engine.Check(ctx, q)
 	}, nil
+}
+
+// personSends makes every question about a wrapped session's message a person's, so a
+// yes takes the approval token, which a process in the session can't have. A wrapped
+// agent runs as the person, with no sandbox of omni's around it, so it can reach the
+// daemon and would otherwise answer its own question. An allow with a budget is asked
+// about too, as nothing counts a budget yet (see permit in the loop), and so is a send
+// with no rules at all, which a daemon with none hasn't allowed.
+func personSends(check tools.Policy) tools.Policy {
+	return func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+		v := policy.Verdict{Decision: policy.Ask}
+		if check != nil {
+			var err error
+			if v, err = check(ctx, q); err != nil {
+				return v, err
+			}
+		}
+		if v.Decision == policy.Ask || v.Decision == policy.Allow && len(v.Budgets) > 0 {
+			v.Decision = policy.Person
+		}
+		return v, nil
+	}
 }
 
 // Waiting implements bridge.Session.

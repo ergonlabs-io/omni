@@ -75,7 +75,8 @@ func (r *ruleList) engine(_ context.Context, _ event.SessionMeta, _ []event.Entr
 	return policy.New(policy.Layers{User: rules}), nil
 }
 
-func newBridged(t *testing.T) *bridged {
+// newBridged starts it, with whatever else tune sets on the server.
+func newBridged(t *testing.T, tune ...func(*Server)) *bridged {
 	t.Helper()
 	b := &bridged{n: newHeldNative(), open: &gateSwitch{}, rules: &ruleList{}}
 	b.names = someNames{addresses: map[string]event.SessionID{}, gone: "laptop/shop/old"}
@@ -89,6 +90,9 @@ func newBridged(t *testing.T) *bridged {
 	h.tune = func(s *Server) {
 		s.cfg.Names, s.cfg.Policy = b.names, b.rules.engine
 		s.bridgeGate = b.open.check
+		for _, fn := range tune {
+			fn(s)
+		}
 	}
 	h.start()
 	b.h = h
@@ -377,8 +381,7 @@ func TestPolicyDecidesAsItDoesForTheMessageTool(t *testing.T) {
 	}{
 		"nothing allows it": {"", "does not allow"},
 		"a rule denies it":  {"peer laptop/shop/orders * deny", "does not allow"},
-		// A wrapped session has nobody here to ask, so asking is not sending.
-		"a rule asks":          {"peer laptop/shop/orders * ask", "nobody to ask"},
+		// A rule that asks waits for a person: see bridgeapproval_test.go.
 		"another type allowed": {"peer laptop/shop/orders ask allow", "does not allow"},
 	} {
 		t.Run(name, func(t *testing.T) {

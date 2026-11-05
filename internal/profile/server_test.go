@@ -233,6 +233,6 @@ func TestCodexWaitsOnABrowserStepAsLongAsAPersonCan(t *testing.T) {
 		}
 	}
 	if strings.Contains(joined, "mcp_servers.omni-ab.tool_timeout_sec") {
-		t.Errorf("the bridge's calls got the browser's timeout: %q", args)
+		t.Errorf("a server that names no timeout got another's: %q", args)
 	}
 }

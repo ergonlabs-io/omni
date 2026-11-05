@@ -142,6 +142,10 @@ func TestBrowserWithCodexInFullAuto(t *testing.T) {
 	if strings.Count(got, "developer_instructions=") != 1 {
 		t.Errorf("the instructions aren't said once: %s", got)
 	}
+	// A message the rules ask about waits on the person too.
+	if strings.Count(got, ".tool_timeout_sec=3500") != 2 {
+		t.Errorf("the bridge and the browser don't both wait as long as a person can: %s", got)
+	}
 	r.stop()
 }
 
