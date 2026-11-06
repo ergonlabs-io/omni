@@ -421,41 +421,83 @@ when a run first needs its servers, so a change applies from a session's next ru
 `-c mcp.github.enabled_tools=search,read`. Wrapped `claude` and `codex` sessions keep to
 their own settings.
 
-## Budgets
+## Budgets and circuit breakers
 
-`[budget]` says what native sessions may spend. Each key is its own limit, and none is set
-unless you set it:
+`[budget]` says what sessions may spend, native and wrapped. Each key is its own limit,
+and none is set unless you set it:
 
 ```toml
 [budget]
-session_max_tokens  = 2000000   # one session and everything below it
+session_max_tokens  = 2000000   # one session: a native tree, or one run of claude or codex
 session_max_dollars = 5.0
-day_max_tokens      = 20000000  # every native session, until local midnight
+day_max_tokens      = 20000000  # every session on this machine, until local midnight
 day_max_dollars     = 25.0
+session_max_minutes = 120       # how long one run of claude or codex may go
 ```
 
 omni checks these before every model call, so spending stays within one call of a limit,
-and a change applies at once. A session past a limit stops, with a `budget_exceeded` notice
-in its log that names the key. It takes up again from its next message once you raise the
-limit. Unlike the limits on a tree, a budget stops the session you're talking to, and
-counts all it has ever spent. Sessions running at once can each make a last call past a
+and a change applies at once. Sessions running at once can each make a last call past a
 day's limit, because a call's cost isn't known until it ends.
 
-Tokens count as `tree_max_tokens` does, with a cached read as a tenth. Dollars are list
-prices from the table built into omni, so on a subscription they're an estimate.
+What each cap does:
 
-If a limit can't be measured, it stops the session rather than letting it spend:
+| Cap | Native session | Wrapped `claude` or `codex` |
+|---|---|---|
+| `session_max_tokens`, `session_max_dollars` | The session and every session below it, for as long as it lasts | This run of the agent, its own subagents included, from when omni started it. The next run starts from zero |
+| `day_max_tokens`, `day_max_dollars` | Every session on this machine, native and wrapped, on the local calendar day. A day starts at local midnight, and a call counts on the day it ended | The same |
+| `session_max_minutes` | Not used: a turn is bounded by `native.max_steps`, and children by the tree's `tree_max_minutes` | Minutes since omni started the agent, whether or not it is making calls |
+| Loop detection (always on) | Not used: each step of a native turn sends a longer request than the last | The same request sent 5 times in 10 minutes, each time after an answer, is a loop: the fifth is refused. What changes on every call (`metadata`, `user`, `prompt_cache_key`, `client_metadata`, `safety_identifier`, `stream_options`, and Claude Code's billing hash) is left out of the comparison. A request sent again after an error is a retry, and doesn't count |
 
-- With a dollar limit set, a session on a model omni has no price for makes no calls. That
-  includes a local model under a name of its own, so use a token limit there.
-- A call that came back from a model with no price stops the dollar limits that cover
-  it, and a call that reported no tokens stops the token limits. A day's limit clears at
-  midnight, and you can take the key out at any time.
-- If `omni.conf` can't be read, or a limit is 0 or less, every native session stops until
-  that's fixed. `omni config check` reports the bad value.
+Tokens count as `tree_max_tokens` does, with a cached read as a tenth, for both kinds of
+session. Dollars are list prices from the table built into omni, so on a subscription
+they're an estimate. Every call is counted once: wrapped agents' proxies and the daemon
+write what each call spent to one day ledger in omni's run directory, and a native
+session's tree limits never count a wrapped agent's calls.
+
+### When a cap trips
+
+A trip is sticky: every later model call of that session is refused until you clear it,
+and the log gets a `breaker_tripped` notice (`budget_exceeded` for a native session) that
+names the cap, its limit and what had been reached.
+
+- **A wrapped agent** gets an error in its provider's own shape, an HTTP 400 that Claude
+  Code and Codex show and don't retry. Nothing is sent to the model. omni flushes the
+  recording, and if no one clears the trip within a minute, it stops the agent: the
+  agent gets SIGTERM, then a kill, and the log gets a `breaker_stopped` notice. Everything
+  the agent did up to the trip stays: its recording, its log and its files.
+- **A native session** stops at its next model call, with everything it did kept. It
+  goes on from its next message once there is room.
+
+`omni breaker` lists the sessions a breaker stopped. Only a person can clear a trip, from
+a terminal:
+
+```sh
+omni breaker clear <session> --allow 500000   # a one-off allowance on top of the limit
+omni breaker clear <session> --limit 10       # a new limit, here $10, for the rest of the session
+```
+
+The amount is in the cap's unit: tokens, dollars, minutes, or identical requests. For
+the loop, `--allow` starts its count again. A clearance is for that one session (a
+native one's whole tree) and is gone when it ends; `omni.conf` is unchanged. The log
+gets a `breaker_cleared` notice saying who cleared it and how. Raising the limit in
+`omni.conf` lifts a native session's trip too, and a day's trip clears at midnight.
+
+If a limit can't be measured, it trips rather than letting the session spend:
+
+- With a dollar limit set, a call to a model omni has no price for is refused. That
+  includes a local model under a name of its own, so use a token limit there. Its tokens
+  still count towards the token limits.
+- A call that came back from a model with no price trips the dollar limits that cover
+  it, and an answer that reported no tokens trips the token limits. A failed call that
+  reported nothing costs nothing.
+- If `omni.conf` can't be read, or a limit is 0 or less, every native session stops and
+  no wrapped agent starts until that's fixed. `omni config check` reports the bad value.
+
+A wrapped agent that streams over a WebSocket rather than HTTP isn't metered per call.
 
 `[budget]` is global: a repo has no say in what your account spends. `OMNI_*` can't reach it.
-`-c` takes all four keys on `omni serve`, as in `omni -c budget.day_max_dollars=10 serve`.
+`-c` takes every key, on `omni serve` and on a wrapped agent, as in
+`omni -c budget.day_max_dollars=10 serve` or `omni -c budget.session_max_minutes=30 claude`.
 
 ## Retention
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
@@ -55,6 +57,13 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	router, err := resolveRouter(eff, p)
 	if err != nil {
 		errorf("%v", err)
+		return exitConfig
+	}
+	// A limit that can't be read can't be kept to, and a session that would start
+	// with none of the limits a person set is the one they set them against.
+	budget := eff.Budget()
+	if budget.Broken != "" {
+		errorf("%s in omni.conf can't be a limit, so omni doesn't start a session until it's fixed", budget.Broken)
 		return exitConfig
 	}
 	if router != nil && verbose {
@@ -101,10 +110,15 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	var taint taintWatch
 	var limits []string
 	var nudgeBy string
+	var sessionDir string
 	home, err := config.Home()
 	if err != nil {
 		if h != nil {
 			errorf("cannot resolve omni home: %v", err)
+			return exitConfig
+		}
+		if breakerLimits(budget).Any() {
+			errorf("cannot resolve omni home, so the limits in [budget] can't be kept to: %v", err)
 			return exitConfig
 		}
 		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
@@ -132,11 +146,15 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 				rec = nil
 			}
 		}
+		if rec != nil {
+			sessionDir = rec.Dir()
+		}
 		if rec == nil {
 			presence, err := record.NewPresence(sessions, p.Name, opts...)
 			if err != nil {
 				warnNoDaemon(err)
 			} else {
+				sessionDir = presence.Dir()
 				defer func() {
 					if cerr := presence.Close(); cerr != nil {
 						errorf("warning: closing session: %v", cerr)
@@ -192,6 +210,11 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	if router != nil {
 		extra = append(extra, proxy.RoutingMiddleware(router))
 	}
+	brk := planBreaker(home, sessionDir, budget, &taint, rec)
+	if store := brk.store; store != nil {
+		defer func() { _ = store.Forget(brk.id) }()
+	}
+	extra = append(extra, proxy.BreakerMiddleware(brk.Breaker))
 
 	// ListenAddr is left unset: proxy.New binds 127.0.0.1 on an ephemeral
 	// port, which was the only address config was ever allowed to name.
@@ -243,6 +266,23 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// A trip no person clears in time is final: the agent is stopped, by cancelling the
+	// context it runs under, which the launcher turns into SIGTERM to the child it
+	// started and then a kill. Its recording and log are closed as for any exit.
+	ctx, stopAgent := context.WithCancel(ctx)
+	defer stopAgent()
+	var final atomic.Pointer[breaker.Trip]
+	go brk.Watch(ctx, breakerTick, breakerStopAfter, func(t breaker.Trip) {
+		final.Store(&t)
+		brk.log(event.Notice{Level: "error", Code: event.NoticeBreakerStopped,
+			Text: fmt.Sprintf("omni stopped %s, as no person cleared %s within %s", p.Name, t.Cap, breakerStopAfter), Breaker: t.Notice().Breaker})
+		stopAgent()
+	})
+	defer func() {
+		if t := final.Load(); t != nil {
+			errorf("stopped %s: %s", p.Name, proxy.TrippedMessage(*t))
+		}
+	}()
 
 	var diag *os.File
 	if verbose {
@@ -577,4 +617,73 @@ func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}
 	}
 	return exitOK
+}
+
+// breakerTick is how often a wrapped session's breaker looks for a person's clearance
+// and its wall clock, and breakerStopAfter how long a trip stands before it is final.
+// Tests shorten them.
+var (
+	breakerTick      = time.Second
+	breakerStopAfter = breaker.StopAfter
+)
+
+// sessionBreaker is a wrapped session's circuit breaker and what it reports to.
+type sessionBreaker struct {
+	*breaker.Breaker
+	id    string
+	store *breaker.Store
+	taint *taintWatch
+}
+
+// breakerLimits is [budget] as a breaker keeps it.
+func breakerLimits(b config.Budget) breaker.Limits {
+	return breaker.Limits{
+		SessionTokens:  b.SessionTokens,
+		SessionDollars: b.SessionDollars,
+		DayTokens:      b.DayTokens,
+		DayDollars:     b.DayDollars,
+		SessionMinutes: b.SessionMinutes,
+	}
+}
+
+// planBreaker gives a wrapped session its breaker. Its caps are for this process: a
+// wrapped agent's own tree can't be seen into, so the session's limits cover what this
+// run of it spends, and its children's calls with it, as they come through the same
+// proxy. With no home there is nowhere to share a day's spending or a trip, so only
+// loop detection runs, in memory: launch refuses that case when [budget] is set.
+func planBreaker(home, sessionDir string, budget config.Budget, taint *taintWatch, rec *record.Recorder) *sessionBreaker {
+	sb := &sessionBreaker{taint: taint, id: filepath.Base(sessionDir)}
+	if sessionDir == "" {
+		sb.id = fmt.Sprintf("pid-%d", os.Getpid())
+	}
+	cfg := breaker.Config{Session: sb.id, Kind: breaker.KindWrapped, Limits: breakerLimits(budget), PID: os.Getpid()}
+	if home != "" {
+		paths := daemon.PathsFor(home)
+		cfg.Day, cfg.Store = breaker.OpenDay(paths.Spend), breaker.OpenStore(paths.Breakers)
+		sb.store = cfg.Store
+	}
+	cfg.OnTrip = func(t breaker.Trip) {
+		sb.log(t.Notice())
+		if rec != nil {
+			if err := rec.Flush(); err != nil {
+				errorf("warning: flushing the recording at a trip: %v", err)
+			}
+		}
+	}
+	cfg.OnClear = func(c breaker.Clearance, t breaker.Trip) { sb.log(c.Notice(t)) }
+	sb.Breaker = breaker.New(cfg)
+	return sb
+}
+
+// log puts a notice on the session's log. With no host there is no log to put it on,
+// and the agent shows the error it got all the same.
+func (sb *sessionBreaker) log(n event.Notice) {
+	h := sb.taint.host.Load()
+	if h == nil {
+		return
+	}
+	item := event.Item{ID: event.ItemID("breaker-" + rand.Text()), Version: event.Version, Body: n}
+	if _, err := h.Append(context.Background(), 0, item); err != nil {
+		errorf("warning: session log: %v", err)
+	}
 }

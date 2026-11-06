@@ -34,6 +34,7 @@ package record
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -289,6 +290,30 @@ func (r *Recorder) SetAgentVersion(v string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.agentVersion = v
+}
+
+// Flush makes what the recording holds so far durable and brings its summary up to
+// date, without ending it. A circuit breaker calls it when it trips, so what a session
+// did up to the trip is on disk whatever happens to the process next. Responses still
+// arriving go on being recorded.
+func (r *Recorder) Flush() error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	m := r.meta(nil)
+	r.mu.Unlock()
+	var errs []error
+	r.logMu.Lock()
+	for _, f := range []*os.File{r.log, r.rows} {
+		if f != nil {
+			errs = append(errs, f.Sync())
+		}
+	}
+	r.logMu.Unlock()
+	errs = append(errs, writeJSONFile(filepath.Join(r.dir, ledger.SummaryFile), m))
+	return errors.Join(errs...)
 }
 
 // Exchange represents one in-flight request/response pair being recorded.

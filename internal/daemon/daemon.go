@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
+	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/bridge"
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -95,6 +96,12 @@ type Paths struct {
 	// Capacity is where model accounts' slots and pauses are shared, between native
 	// sessions and every wrapped session's proxy, 0700.
 	Capacity string
+
+	// Spend is the day ledger, what every session spent, a file a day, 0700. Breakers
+	// is each tripped session's trip and the clearances a person gave it, 0700. Both
+	// are in the run directory, which sandboxes keep agents out of.
+	Spend    string
+	Breakers string
 }
 
 // PathsFor returns the daemon's paths under home.
@@ -112,6 +119,9 @@ func PathsFor(home string) Paths {
 		Tickets: filepath.Join(dir, "bridge"),
 
 		Capacity: filepath.Join(dir, "capacity"),
+
+		Spend:    filepath.Join(dir, "spend"),
+		Breakers: filepath.Join(dir, "breakers"),
 	}
 }
 
@@ -230,6 +240,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		WrappedBrowser: wrappedBrowser(shipped),
 		Sessions:       sessions,
 		SummaryFile:    filepath.Join(p.Dir, summaryFile),
+		Spend:          breaker.OpenDay(p.Spend),
+		Breakers:       breaker.OpenStore(p.Breakers),
 		Projects:       projects,
 		Native:         native,
 		Artifacts:      attached,

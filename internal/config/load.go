@@ -167,8 +167,12 @@ func ParseOverrides(pairs []string) (map[string]string, error) {
 	return out, nil
 }
 
-// NativeKey reports whether an override key is one only native sessions read. A
-// launched agent never looks at these, and the daemon looks at nothing else.
+// BudgetKey reports whether a -c path is in [budget], which wrapped agents keep to as
+// well as the daemon.
+func BudgetKey(path string) bool { return strings.HasPrefix(path, "budget.") }
+
+// NativeKey reports whether an override key is one the daemon reads. A launched agent
+// never looks at these, [budget] aside, and the daemon looks at nothing else.
 func NativeKey(path string) bool {
 	if strings.HasPrefix(path, "native.") || strings.HasPrefix(path, "models.") || strings.HasPrefix(path, "sandbox.") || strings.HasPrefix(path, "mcp.") || strings.HasPrefix(path, "budget.") {
 		return true

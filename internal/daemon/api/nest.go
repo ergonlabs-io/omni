@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/ledger"
@@ -168,8 +170,21 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 		}
 		return nil
 	}
+	// What a person allowed past a trip, from the CLI, goes for the whole tree, as its
+	// budget does. A child's trip is its top's.
+	if s.cfg.Breakers != nil {
+		clears, err := s.cfg.Breakers.Clearances(string(root.ID))
+		if err != nil {
+			return err
+		}
+		l := breaker.Limits{SessionTokens: budget.SessionTokens, SessionDollars: budget.SessionDollars, DayTokens: budget.DayTokens, DayDollars: budget.DayDollars}.With(clears)
+		budget.SessionTokens, budget.SessionDollars, budget.DayTokens, budget.DayDollars = l.SessionTokens, l.SessionDollars, l.DayTokens, l.DayDollars
+	}
 	if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
-		return unpricedModel(meta.Model)
+		if budget.SessionDollars > 0 {
+			return unpricedModel(meta.Model, breaker.CapSessionDollars, budget.SessionDollars)
+		}
+		return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
 	}
 	if err := overBudget(scopeSession, use.whole, budget.SessionTokens, budget.SessionDollars); err != nil {
 		return err
@@ -315,7 +330,81 @@ func (n *nest) Admit(ctx context.Context) error {
 	if err := n.s.inherit(ctx, meta); err != nil {
 		return err
 	}
-	return n.s.admit(ctx, meta, admitCall)
+	err = n.s.admit(ctx, meta, admitCall)
+	n.s.breakerSaw(ctx, meta, err)
+	return err
+}
+
+// breakerSaw keeps a native tree's trip where the CLI finds it, under its top
+// session. A budget's no is a trip; the next yes after one is a person having
+// cleared it, which goes on the log of the session it lets go on.
+func (s *Server) breakerSaw(ctx context.Context, meta event.SessionMeta, err error) {
+	store := s.cfg.Breakers
+	if store == nil || ctx.Err() != nil {
+		return
+	}
+	root := string(s.treeOf(ctx, meta))
+	var limit *loop.LimitError
+	if errors.As(err, &limit) && limit.Breaker != nil {
+		if cur, _ := store.Tripped(root); cur != nil && cur.Cap == limit.Breaker.Cap {
+			return
+		}
+		b := limit.Breaker
+		t := breaker.Trip{Session: root, Kind: breaker.KindNative, Cap: b.Cap, Unit: b.Unit, Limit: b.Limit, Value: b.Value,
+			Text: limit.Text, At: s.now(), PID: os.Getpid()}
+		if werr := store.Trip(t); werr != nil {
+			s.logf("session %s: record its trip: %v", meta.ID, werr)
+		}
+		return
+	}
+	if err != nil {
+		return
+	}
+	trip, terr := store.Tripped(root)
+	if terr != nil || trip == nil {
+		return
+	}
+	if werr := store.Untrip(root); werr != nil {
+		s.logf("session %s: lift its trip: %v", meta.ID, werr)
+		return
+	}
+	clears, _ := store.Clearances(root)
+	notice := event.Notice{Level: "info", Code: event.NoticeBreakerCleared,
+		Text:    fmt.Sprintf("%s has room again: raised in omni.conf, or a new day", trip.Cap),
+		Breaker: &event.Breaker{Cap: trip.Cap, Unit: trip.Unit, Limit: trip.Limit, Value: trip.Value}}
+	for i := len(clears) - 1; i >= 0; i-- {
+		if clears[i].Cap == trip.Cap {
+			notice = clears[i].Notice(*trip)
+			break
+		}
+	}
+	l, err := s.hub.use(ctx, meta.ID)
+	if err != nil {
+		s.logf("session %s: log its cleared trip: %v", meta.ID, err)
+		return
+	}
+	defer s.hub.done(l)
+	item := event.Item{ID: itemIDFor("breaker-cleared\x00" + root + "\x00" + trip.At.String()), Body: notice}
+	if _, err := l.w.once(ctx, item, guardNone); err != nil {
+		s.logf("session %s: log its cleared trip: %v", meta.ID, err)
+	}
+}
+
+// Charged implements loop.Charger: a native call's spending goes in the day ledger,
+// for wrapped agents' proxies to count.
+func (n *nest) Charged(ctx context.Context, u event.Usage) {
+	day := n.s.cfg.Spend
+	if day == nil {
+		return
+	}
+	now := n.s.now()
+	spend := usageSpend(u, now)
+	if spend == (spending{}) {
+		return
+	}
+	if err := day.Add(breaker.Entry{At: now, Session: string(n.id), Kind: breaker.KindNative, Spend: ledger.Spend(spend)}); err != nil {
+		n.s.logf("session %s: add a call to the day's spending: %v", n.id, err)
+	}
 }
 
 // Parked implements loop.Nest. The parent hears it once per request, in omni's words: a

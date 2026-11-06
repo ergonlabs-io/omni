@@ -16,6 +16,7 @@ var sampleFile = Part{Type: PartText, Text: "a note", Image: &Image{MediaType: "
 
 func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
+	limit := 2.5
 	return []Body{
 		UserMessage{Content: []Part{sampleFile}, Source: SourceHuman},
 		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}, Names: []string{"/r/vendor"}},
@@ -99,7 +100,9 @@ func allBodies() []Body {
 		},
 		Compaction{Summarises: SeqRange{From: 1, To: 9}, Summary: "short", PrefixEpoch: 1, Keep: []uint64{3}, Model: "m", TokensBefore: 90, TokensAfter: 9, Requested: true},
 		Taint{Reason: "peer", Source: "itm_1", By: TaintPeer},
-		Notice{Level: "warn", Code: "drift", Text: "drift detected"},
+		Notice{Level: "warn", Code: "drift", Text: "drift detected", Breaker: &Breaker{
+			Cap: "session_max_tokens", Unit: "tokens", Limit: 100, Value: &limit, NewLimit: &limit, Allow: &limit, By: "someone",
+		}},
 	}
 }
 

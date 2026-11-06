@@ -11,6 +11,9 @@ type Budget struct {
 	SessionDollars float64
 	DayTokens      int64
 	DayDollars     float64
+	// SessionMinutes is how long a wrapped agent may run. A native session is held to
+	// its tree's limits and native.max_steps instead.
+	SessionMinutes int64
 	// Broken names a key that holds something that can't be a limit. What it was meant
 	// to allow can't be told, so nothing runs until that's fixed.
 	Broken string
@@ -23,6 +26,7 @@ func (e *Effective) Budget() Budget {
 		SessionDollars: e.BudgetSessionDollars.V,
 		DayTokens:      e.BudgetDayTokens.V,
 		DayDollars:     e.BudgetDayDollars.V,
+		SessionMinutes: e.BudgetSessionMinutes.V,
 	}
 	switch {
 	case e.BudgetSessionTokens.Source != "" && b.SessionTokens < 1:
@@ -33,6 +37,8 @@ func (e *Effective) Budget() Budget {
 		b.Broken = "budget.day_max_tokens"
 	case e.BudgetDayDollars.Source != "" && !dollarsOK(b.DayDollars):
 		b.Broken = "budget.day_max_dollars"
+	case e.BudgetSessionMinutes.Source != "" && b.SessionMinutes < 1:
+		b.Broken = "budget.session_max_minutes"
 	}
 	return b
 }
@@ -47,7 +53,7 @@ func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
 	refuse := func(path, shown string) {
 		*issues = append(*issues, Issue{
 			Path:    path,
-			Message: fmt.Sprintf("%s can't be a budget (want more than 0), so native sessions stop until it's fixed", shown),
+			Message: fmt.Sprintf("%s can't be a budget (want more than 0), so sessions stop until it's fixed", shown),
 			Source:  loc(path),
 			Level:   LevelError,
 		})
@@ -74,4 +80,5 @@ func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
 	dollars(r.SessionMaxDollars, "budget.session_max_dollars", &e.BudgetSessionDollars)
 	tokens(r.DayMaxTokens, "budget.day_max_tokens", &e.BudgetDayTokens)
 	dollars(r.DayMaxDollars, "budget.day_max_dollars", &e.BudgetDayDollars)
+	tokens(r.SessionMaxMinutes, "budget.session_max_minutes", &e.BudgetSessionMinutes)
 }

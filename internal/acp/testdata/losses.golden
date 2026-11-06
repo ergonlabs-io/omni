@@ -116,6 +116,13 @@ model_output.family
 model_output.items[]
 network_grant (entire kind)
 network_grant.allow
+notice.breaker.allow
+notice.breaker.by
+notice.breaker.cap
+notice.breaker.limit
+notice.breaker.new_limit
+notice.breaker.unit
+notice.breaker.value
 notice.level
 peer_message (entire kind)
 peer_message.authority

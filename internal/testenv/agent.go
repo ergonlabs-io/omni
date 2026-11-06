@@ -16,7 +16,8 @@ import (
 
 // fakeAgent stands in for Claude Code. It says where it is, makes one model call
 // each time a file appears in its mailbox, so a test can have it call at a moment
-// of its choosing, and leaves when told to, or when its lifetime is up.
+// of its choosing, each a step on from the last as a real agent's are, and leaves
+// when told to, or when its lifetime is up.
 var fakeAgent = fmt.Sprintf(`#!/bin/sh
 case "$1" in
 --version) echo 1.0; exit ;;
@@ -28,7 +29,7 @@ i=0
 while [ ! -e "$AGENT_DIR/stop" ] && [ $i -lt %d ]; do
 	if [ -e "$AGENT_DIR/call$n" ]; then
 		curl -s -o /dev/null -X POST -H 'content-type: application/json' \
-			-d '{"model":"fake-model","messages":[]}' "$ANTHROPIC_BASE_URL/v1/messages"
+			-d "{\"model\":\"fake-model\",\"messages\":[{\"role\":\"user\",\"content\":\"step $n\"}]}" "$ANTHROPIC_BASE_URL/v1/messages"
 		touch "$AGENT_DIR/called$n"
 		n=$((n + 1))
 	fi

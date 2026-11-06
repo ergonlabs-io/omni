@@ -82,6 +82,7 @@ var budgetProbes = map[string]string{
 	"session_max_dollars": "1.5",
 	"day_max_tokens":      "12",
 	"day_max_dollars":     "2.5",
+	"session_max_minutes": "13",
 }
 
 // sandboxProbes are probes for [sandbox]. The value is what -c takes.

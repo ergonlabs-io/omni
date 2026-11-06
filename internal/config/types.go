@@ -223,6 +223,8 @@ type Effective struct {
 	BudgetSessionDollars Value[float64]
 	BudgetDayTokens      Value[int64]
 	BudgetDayDollars     Value[float64]
+	// BudgetSessionMinutes is how long a wrapped agent may run, from when omni started it.
+	BudgetSessionMinutes Value[int64]
 	// SessionsRetentionDays is how long what a session wrote is kept after it last
 	// changed: what `omni sessions gc` removes past, and how old a checkpoint can get.
 	// Global config only.

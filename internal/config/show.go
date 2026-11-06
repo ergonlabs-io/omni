@@ -154,6 +154,9 @@ func (e *Effective) Rows() []Row {
 	if e.BudgetDayDollars.Source != "" {
 		add("budget.day_max_dollars", fmt.Sprintf("%g", e.BudgetDayDollars.V), e.BudgetDayDollars.Source)
 	}
+	if e.BudgetSessionMinutes.Source != "" {
+		add("budget.session_max_minutes", fmt.Sprintf("%d", e.BudgetSessionMinutes.V), e.BudgetSessionMinutes.Source)
+	}
 	if e.SandboxExternal.V {
 		add(sandboxExternalKey, "true", e.SandboxExternal.Source)
 	}

@@ -107,16 +107,17 @@ Limits on an MCP server in native sessions, by the server's name. See
 
 ## `[budget]`
 
-What native sessions may spend. See
-[Budgets](../../configuration/configuration-file/#budgets). None of these has a default,
-a repo can't set them, and neither can `OMNI_*`.
+What sessions may spend, native and wrapped. See
+[Budgets and circuit breakers](../../configuration/configuration-file/#budgets-and-circuit-breakers).
+None of these has a default, a repo can't set them, and neither can `OMNI_*`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `budget.session_max_tokens` | integer | none | Tokens a session and everything below it can spend, with a cached read as a tenth |
+| `budget.session_max_tokens` | integer | none | Tokens a native session and everything below it, or one run of a wrapped agent, can spend, with a cached read as a tenth |
 | `budget.session_max_dollars` | number | none | The same in dollars, at list price |
-| `budget.day_max_tokens` | integer | none | Tokens every native session together can spend in a local calendar day |
+| `budget.day_max_tokens` | integer | none | Tokens every session on this machine together can spend in a local calendar day |
 | `budget.day_max_dollars` | number | none | The same in dollars, at list price |
+| `budget.session_max_minutes` | integer | none | Minutes one run of a wrapped agent may go, from when omni started it |
 
 ## `[sessions]`
 

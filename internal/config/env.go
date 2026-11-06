@@ -238,8 +238,9 @@ func setRawMCPField(m *rawMCP, path, v string) (known bool, err error) {
 // doesn't reach these.
 func setRawBudgetField(b *rawBudget, path, v string) (known bool, err error) {
 	tokens := map[string]**int64{
-		"session_max_tokens": &b.SessionMaxTokens,
-		"day_max_tokens":     &b.DayMaxTokens,
+		"session_max_tokens":  &b.SessionMaxTokens,
+		"day_max_tokens":      &b.DayMaxTokens,
+		"session_max_minutes": &b.SessionMaxMinutes,
 	}
 	if p, ok := tokens[path]; ok {
 		i, e := strconv.ParseInt(v, 10, 64)

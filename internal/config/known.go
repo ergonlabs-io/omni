@@ -80,6 +80,7 @@ var knownBudgetPaths = map[string]bool{
 	"session_max_dollars": true,
 	"day_max_tokens":      true,
 	"day_max_dollars":     true,
+	"session_max_minutes": true,
 }
 
 // knownSessionsPaths are the recognized keys of omni.conf's [sessions] table.

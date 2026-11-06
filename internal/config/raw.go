@@ -33,6 +33,7 @@ type rawBudget struct {
 	SessionMaxDollars *float64 `toml:"session_max_dollars"`
 	DayMaxTokens      *int64   `toml:"day_max_tokens"`
 	DayMaxDollars     *float64 `toml:"day_max_dollars"`
+	SessionMaxMinutes *int64   `toml:"session_max_minutes"`
 }
 
 // rawMCP mirrors one [mcp.<id>] table. Like [native] it is global only: this is a

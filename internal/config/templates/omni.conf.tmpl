@@ -89,14 +89,18 @@ redact = true
 
 # --- budget ----------------------------------------------------------------
 #
-# What native sessions may spend. Each key is its own limit, and none is set unless
-# you set it. A session stops with a notice in its log before the call that would
-# start over a limit, so spending stays within one model call of it, and it takes up
-# again once you raise the limit. A running daemon reads these before every call.
+# What sessions may spend. Each key is its own limit, and none is set unless you set
+# it. A session stops before the call that would start over a limit, so spending stays
+# within one model call of it. A running daemon reads these before every call.
 #
-# A session's limit covers the session and every session below it, for as long as it
-# lasts. A day's covers every native session, and starts again at local midnight.
-# Tokens count as tree_max_tokens does: a cached read is a tenth of a token.
+# For a native session, a session's limit covers the session and every session below
+# it, for as long as it lasts. For a wrapped claude or codex, it covers that one run of
+# the agent: omni's proxy refuses the agent's next model call with an error the agent
+# shows, and stops the agent a minute later unless you clear the trip with
+# `omni breaker clear`. A day's limit covers every session, native and wrapped, and
+# starts again at local midnight. session_max_minutes is for wrapped agents, counted
+# from when omni started one. Tokens count as tree_max_tokens does: a cached read is
+# a tenth of a token.
 #
 # Dollars are list prices from the table built into omni. A model that table has no
 # price for can't be measured, so with a dollar limit set a session on one doesn't run:
@@ -107,6 +111,7 @@ redact = true
 # session_max_dollars = 5.0
 # day_max_tokens      = 20000000
 # day_max_dollars     = 25.0
+# session_max_minutes = 120
 
 # --- MCP servers -----------------------------------------------------------
 #

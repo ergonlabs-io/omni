@@ -15,6 +15,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
+	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/bridge"
 	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -230,6 +231,12 @@ type Config struct {
 	Version   string // the daemon's build
 	Device    string // this machine's name, where there's no Names to say
 	Logger    *log.Logger
+	// Spend is the day ledger every session's spending goes in, wrapped agents' from
+	// their proxies and native sessions' from here. Breakers is where trips and the
+	// clearances a person gives are kept. Nil keeps neither: a day then counts native
+	// sessions alone, and a trip is only lifted by raising the limit in omni.conf.
+	Spend    *breaker.Day
+	Breakers *breaker.Store
 	// SummaryFile is where session summaries are kept between runs. They can
 	// always be rebuilt, so with none set they just start empty.
 	SummaryFile string

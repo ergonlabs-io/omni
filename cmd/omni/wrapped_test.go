@@ -110,7 +110,16 @@ func wrappedHome(t *testing.T, home string) (dir string, calls *atomic.Int64) {
 // startWrapped runs `omni claude` in cwd, with extra arguments for omni before it.
 func startWrapped(t *testing.T, home, cwd string, env []string, omniArgs ...string) *wrappedRun {
 	t.Helper()
+	return startWrappedWith(t, home, cwd, "", env, omniArgs...)
+}
+
+// startWrappedWith is startWrapped with a [budget] in omni.conf, if budget isn't "".
+func startWrappedWith(t *testing.T, home, cwd, budget string, env []string, omniArgs ...string) *wrappedRun {
+	t.Helper()
 	dir, calls := wrappedHome(t, home)
+	if budget != "" {
+		budgetHome(t, home, budget)
+	}
 	cmd := exec.Command(os.Args[0], append(omniArgs, "claude")...)
 	cmd.Dir = cwd
 	cmd.Env = append(append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir), env...)

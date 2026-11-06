@@ -61,7 +61,7 @@ func runAgent(inv *Invocation) int {
 	}
 	for key := range settings {
 		// It would do nothing here, and look as though it had.
-		if config.NativeKey(key) {
+		if config.NativeKey(key) && !config.BudgetKey(key) {
 			errorf("%s applies to native sessions, not to %s: give it to `omni serve`", key, p.Name)
 			return exitUsage
 		}
@@ -210,6 +210,8 @@ func runSubcommand(inv *Invocation) int {
 		return runApprove(inv)
 	case "stop":
 		return runStop(inv)
+	case "breaker":
+		return runBreaker(inv)
 	case "activity":
 		return runActivity(inv)
 	case "browser":

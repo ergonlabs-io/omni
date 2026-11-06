@@ -39,6 +39,7 @@ func TestMain(m *testing.M) {
 		followLeash(path)
 		openGateIfAsked()
 		crashIfAsked()
+		shortBreakerIfAsked()
 		os.Exit(run(os.Args[1:]))
 	}
 	os.Exit(runSuite(m))

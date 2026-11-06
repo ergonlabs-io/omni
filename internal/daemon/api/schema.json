@@ -965,6 +965,65 @@
       ],
       "type": "object"
     },
+    "Breaker": {
+      "properties": {
+        "allow": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cap": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "new_limit": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cap",
+        "unit",
+        "limit"
+      ],
+      "type": "object"
+    },
     "BrowserFrameParams": {
       "properties": {
         "data": {
@@ -5683,6 +5742,16 @@
     },
     "Notice": {
       "properties": {
+        "breaker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Breaker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "code": {
           "type": "string"
         },

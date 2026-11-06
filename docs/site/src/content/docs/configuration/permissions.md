@@ -207,6 +207,26 @@ take, in plain words: where, what it brought about, whether you were asked, and 
 it ended. omni words each line from what it knows of the step, never from the page
 or the model.
 
+### Circuit breakers
+
+A circuit breaker stops a session at a limit in `[budget]`, or a wrapped agent that sends
+the same request over and over, before it spends more. What each cap covers is in
+[Budgets and circuit breakers](../configuration-file/#budgets-and-circuit-breakers).
+A wrapped agent's next model call is refused with an error it shows, and omni stops the
+agent a minute later; a native session stops at its next model call. Either way the
+log, the recording and the files stay.
+
+```bash
+omni breaker
+omni breaker clear <session> --allow <n>
+```
+
+lists the tripped sessions, and lets one go on. Clearing is saying yes to more
+spending, so it is a person's: it needs a terminal, and trips and clearances are kept
+in `~/.omni/run`, which the table below keeps sessions out of. That isn't airtight, for
+the reasons that table gives. Raising the limit in `omni.conf` lifts a native session's
+trip as well, and nothing a session sends can lift one.
+
 ## Answering
 
 ```bash

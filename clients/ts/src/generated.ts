@@ -27,6 +27,7 @@ AuthenticateResult?: AuthenticateResult
 Author?: Author
 BoundCommand?: BoundCommand
 BoundServer?: BoundServer
+Breaker?: Breaker
 BrowserFrameParams?: BrowserFrameParams
 BrowserInput?: BrowserInput
 BrowserInputParams?: BrowserInputParams
@@ -441,6 +442,15 @@ kind: string
 scopes?: (string[] | null)
 state: string
 url: string
+}
+export interface Breaker {
+allow?: (number | null)
+by?: (string | null)
+cap: string
+limit: number
+new_limit?: (number | null)
+unit: string
+value?: (number | null)
 }
 export interface BrowserFrameParams {
 data: string
@@ -1289,6 +1299,7 @@ export interface NetworkGrant {
 allow: boolean
 }
 export interface Notice {
+breaker?: (Breaker | null)
 code: string
 level: string
 text: string

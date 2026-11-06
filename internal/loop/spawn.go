@@ -10,6 +10,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -77,6 +78,15 @@ const LimitBudget = "budget"
 type LimitError struct {
 	Limit string // which one
 	Text  string
+	// Breaker says which cap of a person's budget it was, its limit and what had been
+	// reached, for the notice. Nil for a tree's own limits.
+	Breaker *event.Breaker
+}
+
+// Charger is a Nest that hears what each model call used, as its usage is logged:
+// the daemon adds it to the day every session's spending is counted in.
+type Charger interface {
+	Charged(ctx context.Context, u event.Usage)
 }
 
 func (e *LimitError) Error() string { return e.Text }
@@ -90,16 +100,9 @@ func Spend(u event.Usage) int64 {
 	}
 	var total int64
 	for _, m := range u.Models {
-		total += count(m.InputTokens) + count(m.OutputTokens) + count(m.CacheWriteTokens) + count(m.CacheReadTokens)/10
+		total += ledger.BudgetTokens(m)
 	}
 	return total
-}
-
-func count(n *int64) int64 {
-	if n == nil {
-		return 0
-	}
-	return *n
 }
 
 // holdEvent is a turn nobody here asked for being refused. The messages stay in the
@@ -157,7 +160,8 @@ func (s *Session) refused(turn event.TurnID, err error) ending {
 		if limit.Limit == LimitBudget {
 			code = NoticeBudget
 		}
-		if _, werr := s.notify(turn, "error", code, err.Error()); werr != nil {
+		note := event.Notice{Level: "error", Code: code, Text: err.Error(), Breaker: limit.Breaker}
+		if _, werr := s.add(turn, event.ItemID("note:"+randomID()), note); werr != nil {
 			return failedTurn("%v", werr)
 		}
 	}

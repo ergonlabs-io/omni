@@ -815,6 +815,34 @@ type Notice struct {
 	Level string `json:"level"`
 	Code  string `json:"code"`
 	Text  string `json:"text"`
+	// Breaker is set on a notice about a circuit breaker: one tripping, or a person
+	// clearing one.
+	Breaker *Breaker `json:"breaker,omitempty"`
+}
+
+// The Codes of notices about circuit breakers.
+const (
+	NoticeBreakerTripped = "breaker_tripped"
+	NoticeBreakerCleared = "breaker_cleared"
+	// NoticeBreakerStopped is omni stopping a wrapped agent whose trip no person
+	// cleared in time.
+	NoticeBreakerStopped = "breaker_stopped"
+)
+
+// Breaker is what a circuit breaker notice is about: which cap, its limit, and what
+// had been reached. Limit and Value are in Unit: tokens, dollars, minutes or repeats.
+type Breaker struct {
+	Cap   string  `json:"cap"`
+	Unit  string  `json:"unit"`
+	Limit float64 `json:"limit"`
+	// Value is what had been reached. It is nil when it can't be known, as a dollar
+	// cap's can't once a call went to a model with no price.
+	Value *float64 `json:"value,omitempty"`
+	// NewLimit and Allow say how a person cleared the cap: a limit for the rest of the
+	// session, or a one-off allowance on top of the limit there was.
+	NewLimit *float64 `json:"new_limit,omitempty"`
+	Allow    *float64 `json:"allow,omitempty"`
+	By       string   `json:"by,omitempty"`
 }
 
 // FolderGrant gives a running session one more folder, or changes its access
