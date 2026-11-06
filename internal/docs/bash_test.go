@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,8 +33,18 @@ func TestOmniDocWorksFromACommandInTheSandbox(t *testing.T) {
 	}
 	defer sb.Close()
 	put(t, r.project, "report.docx", richDocx().zip(t))
-	self, err := os.Executable()
+	exe, err := os.Executable()
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Run a copy from the project: Linux's sandbox gives a command its own /tmp,
+	// where the test binary Go built isn't, though omni's own install path is seen.
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join(r.project, ".omni-doc-test")
+	if err := os.WriteFile(self, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	b := &tools.Bash{Processes: &tools.Processes{Grace: 200 * time.Millisecond}}
