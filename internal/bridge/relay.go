@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
@@ -26,7 +27,16 @@ const (
 
 	// serverError is the start of JSON-RPC's range for a server's own errors.
 	serverError = -32000
+
+	// ToolsChangedHeader on a reply says the server's tools have changed since the
+	// agent last listed them, as omni's browser's do once it starts after failing to.
+	// The relay tells the agent with list_changed, which the server's tools capability
+	// says it sends, and an agent that doesn't follow it lists them when it next does.
+	ToolsChangedHeader = "Omni-Tools-Changed"
 )
+
+// toolsChanged is MCP's notification that the server's tools have changed.
+var toolsChanged = []byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`)
 
 // Path is where a session's requests go on the bridge socket.
 func Path(t Ticket) string { return firstparty.URL + "/" + string(t.Session) }
@@ -66,43 +76,49 @@ func relay(ctx context.Context, t Ticket, to string, in io.Reader, out io.Writer
 		if len(line) == 0 {
 			continue
 		}
-		reply, err := post(ctx, client, t, to, line)
+		reply, changed, err := post(ctx, client, t, to, line)
 		if err != nil {
 			reply = failed(line, err)
 		}
-		if len(reply) == 0 {
-			continue
+		if len(reply) > 0 {
+			if _, err := out.Write(append(reply, '\n')); err != nil {
+				return err
+			}
 		}
-		if _, err := out.Write(append(reply, '\n')); err != nil {
-			return err
+		// After the reply, so the agent has its answer before it lists them again.
+		if changed {
+			if _, err := out.Write(append(slices.Clone(toolsChanged), '\n')); err != nil {
+				return err
+			}
 		}
 	}
 	return lines.Err()
 }
 
-func post(ctx context.Context, client *http.Client, t Ticket, to string, line []byte) ([]byte, error) {
+// post sends one line and returns the reply, and whether the server's tools changed.
+func post(ctx context.Context, client *http.Client, t Ticket, to string, line []byte) ([]byte, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to, bytes.NewReader(line))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+t.Secret)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("the omni daemon isn't answering, so this didn't happen")
+		return nil, false, errors.New("the omni daemon isn't answering, so this didn't happen")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLine))
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, errors.New("the omni daemon doesn't recognize this session's ticket")
+		return nil, false, errors.New("the omni daemon doesn't recognize this session's ticket")
 	case resp.StatusCode >= http.StatusBadRequest:
-		return nil, fmt.Errorf("the omni daemon refused this: %s", bytes.TrimSpace(body))
+		return nil, false, fmt.Errorf("the omni daemon refused this: %s", bytes.TrimSpace(body))
 	}
-	return bytes.TrimSpace(body), nil
+	return bytes.TrimSpace(body), resp.Header.Get(ToolsChangedHeader) != "", nil
 }
 
 // failed is a call's failure as a reply. A notification gets no reply, however it went.

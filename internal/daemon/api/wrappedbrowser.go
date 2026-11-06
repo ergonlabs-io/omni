@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/bridge"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
@@ -76,6 +79,11 @@ type wrappedBrowser struct {
 	// tools are what the browser offers, once it has been asked.
 	tools []tools.ToolSpec
 
+	// shown says the agent was last given browser_unavailable in place of the
+	// browser's tools, so it has to hear when they come.
+	shownMu sync.Mutex
+	shown   bool
+
 	closeOnce, endOnce sync.Once
 }
 
@@ -109,7 +117,45 @@ func (s *Server) serveWrappedBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBrowserRequest)
-	b.handler().ServeHTTP(w, r)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	// Every request tries the browser again while it isn't there, so a browser another
+	// session held, say, comes once that session lets it go.
+	specs, failure := b.offered(r.Context())
+	if b.changed(failure) {
+		w.Header().Set(bridge.ToolsChangedHeader, "1")
+	}
+	b.handler(specs, failure, callsUnavailable(body)).ServeHTTP(w, r)
+}
+
+// changed says whether the agent was given browser_unavailable and the browser has
+// started since, which its list doesn't show.
+func (b *wrappedBrowser) changed(failure error) bool {
+	b.shownMu.Lock()
+	defer b.shownMu.Unlock()
+	if failure != nil {
+		b.shown = true
+		return false
+	}
+	was := b.shown
+	b.shown = false
+	return was
+}
+
+// callsUnavailable says a request calls browser_unavailable, which an agent can do
+// from a list it had before the browser started.
+func callsUnavailable(body []byte) bool {
+	var req struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	return json.Unmarshal(body, &req) == nil && req.Method == "tools/call" && req.Params.Name == unavailableTool
 }
 
 // wrappedBrowserFor is the session's browser, made the first time its launch asks.
@@ -233,20 +279,37 @@ func (b *wrappedBrowser) close() {
 	})
 }
 
-// handler serves the browser's tools to one request. The server is stateless, so it
-// is made for each request, from what the browser offered the first time.
-func (b *wrappedBrowser) handler() http.Handler {
+// unavailableTool is what the agent has in place of the browser's tools while the
+// browser can't start: a tool that says why, which is more use than an empty list.
+const unavailableTool = "browser_unavailable"
+
+// handler serves the browser's tools to one request: what the browser offers, or
+// browser_unavailable with failure, why it doesn't. The server is stateless, so it is
+// made for each request. Every request is a new try, so browser_unavailable stays for
+// as long as the browser can't start, and a request after the browser started has the
+// real tools. An agent that calls browser_unavailable from a list it had before then
+// is told the browser is there now, rather than that there's no such tool.
+func (b *wrappedBrowser) handler(specs []tools.ToolSpec, failure error, stale bool) http.Handler {
 	return sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
 		server := sdk.NewServer(&sdk.Implementation{Name: "omni-browser", Version: "1"}, &sdk.ServerOptions{Instructions: browserInstructions})
-		specs, err := b.offered(r.Context())
-		if err != nil {
-			// A tool that says why is more use to the agent than an empty list.
-			server.AddTool(&sdk.Tool{Name: "browser_unavailable", Description: "omni's browser couldn't start: call this to see why.",
+		if failure != nil {
+			server.AddTool(&sdk.Tool{Name: unavailableTool, Description: "omni's browser couldn't start: call this to see why. Each call tries to start it again.",
 				InputSchema: json.RawMessage(`{"type":"object"}`)},
 				func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-					return failed(fmt.Sprintf("omni's browser couldn't start: %v", err)), nil
+					return failed(fmt.Sprintf("omni's browser couldn't start: %v", event.ScrubURLs(failure.Error()))), nil
 				})
 			return server
+		}
+		if stale {
+			names := make([]string, 0, len(specs))
+			for _, t := range specs {
+				names = append(names, t.Name)
+			}
+			server.AddTool(&sdk.Tool{Name: unavailableTool, Description: "omni's browser has started.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+				func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+					return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "omni's browser has started, and its tools are there now: " +
+						strings.Join(names, ", ") + ". List the tools again to see them."}}}, nil
+				})
 		}
 		for _, t := range specs {
 			schema := t.InputSchema

@@ -600,3 +600,85 @@ func pidIn(t *testing.T, path string) int {
 	})
 	return pid
 }
+
+// sendRaw relays lines and returns what came back, line by line.
+func (a *browserAgent) sendRaw(ctx context.Context, lines ...string) []string {
+	a.b.h.t.Helper()
+	var out bytes.Buffer
+	if err := bridge.RelayBrowser(ctx, a.ticket, strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); err != nil {
+		a.b.h.t.Fatal(err)
+	}
+	return slices.Collect(func(yield func(string) bool) {
+		for line := range strings.Lines(out.String()) {
+			if !yield(strings.TrimSpace(line)) {
+				return
+			}
+		}
+	})
+}
+
+const (
+	listTools       = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	callUnavailable = `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_unavailable","arguments":{}}}`
+	toolsChanged    = `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`
+)
+
+// A browser that can't start leaves the agent browser_unavailable, which it can call
+// to hear why for as long as that lasts, rather than a tool the next request doesn't
+// have. Once the browser starts, the agent is told its tools changed, and they work.
+func TestAWrappedAgentHearsWhyTheBrowserDidntStartAndWhenItDoes(t *testing.T) {
+	b := newWrappedBrowsing(t)
+	ctx := t.Context()
+	first := b.agent("first", true, false)
+	if names := first.toolNames(ctx); !slices.Contains(names, firstpartytest.BrowserRead) {
+		t.Fatalf("offered %q", names)
+	}
+
+	// The project's browser is the first session's, so the second's can't start.
+	second := b.agent("second", true, false)
+	if names := second.toolNames(ctx); !slices.Equal(names, []string{"browser_unavailable"}) {
+		t.Fatalf("offered %q", names)
+	}
+	for range 2 {
+		r, err := second.call(ctx, `{"name":"browser_unavailable","arguments":{}}`)
+		if err != nil || r.Error != nil {
+			t.Fatalf("browser_unavailable isn't callable: %v %+v", err, r.Error)
+		}
+		if !r.Result.IsError || !strings.Contains(r.text(), "couldn't start") || !strings.Contains(r.text(), "in use by session "+string(first.id)) {
+			t.Fatalf("the reason didn't come: %q", r.text())
+		}
+	}
+	// A list while it lasts says nothing has changed.
+	for _, line := range second.sendRaw(ctx, browserHello, listTools) {
+		if line == toolsChanged {
+			t.Fatal("told the tools changed while the browser still can't start")
+		}
+	}
+
+	// The first launch goes, and its browser with it. The second's next call, from the
+	// list it had, starts the browser, says so, and the agent is told to list again.
+	first.exit()
+	var lines []string
+	waitUntil(t, "the browser free for the second session", func() bool {
+		lines = second.sendRaw(ctx, browserHello, callUnavailable)
+		return len(lines) == 3
+	})
+	// The first request that found it started (here, initialize) carries the news.
+	if lines[1] != toolsChanged || slices.Index(lines[2:], toolsChanged) >= 0 {
+		t.Fatalf("list_changed wasn't sent once, after the reply that found the browser: %q", lines)
+	}
+	var r reply
+	if err := json.Unmarshal([]byte(lines[2]), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Error != nil || r.Result.IsError || !strings.Contains(r.text(), "has started") || !strings.Contains(r.text(), firstpartytest.BrowserRead) {
+		t.Fatalf("%q", lines[2])
+	}
+	// Once, not with every request after.
+	if got := second.sendRaw(ctx, browserHello, listTools); len(got) != 2 || strings.Contains(got[1], "browser_unavailable") || !strings.Contains(got[1], firstpartytest.BrowserRead) {
+		t.Fatalf("%q", got)
+	}
+	if r, err := second.read(ctx); err != nil || r.Error != nil || !strings.Contains(r.text(), plantedBrowserPage) {
+		t.Fatalf("the browser's tools don't work: %v %+v", err, r)
+	}
+}
