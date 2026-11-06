@@ -130,3 +130,30 @@ func TestDryRunSaysWhetherTheBridgeIsOn(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+// A dry run shows the permission profile a launch would give Codex, and says when the
+// run directory can't be kept from its commands, without starting anything.
+func TestDryRunShowsTheSandboxCodexWouldGet(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	cwd := t.TempDir()
+	run := daemon.PathsFor(home).Dir
+	out, err := runOmni(t, home, cwd, dir, userHome, "--dry-run", "codex", "-c", "sandbox_mode=read-only")
+	if err != nil || !strings.Contains(out, "sandbox args: [-c default_permissions=") ||
+		!strings.Contains(out, `extends=":read-only"`) || !strings.Contains(out, run) {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if strings.Contains(out, "sandbox warning") {
+		t.Fatalf("a profile that applies has no warning: %s", out)
+	}
+	for _, typed := range [][]string{{"--dangerously-bypass-approvals-and-sandbox"}, {"-s", "workspace-write"}} {
+		out, err := runOmni(t, home, cwd, dir, userHome, append([]string{"--dry-run", "codex"}, typed...)...)
+		if err != nil || !strings.Contains(out, "sandbox warning: Codex's commands can reach "+run) {
+			t.Errorf("%q: %v: %s", typed, err, out)
+		}
+	}
+	out, err = runOmni(t, home, cwd, dir, userHome, "--dry-run", "codex", "--dangerously-bypass-approvals-and-sandbox")
+	if err != nil || strings.Contains(out, "default_permissions") {
+		t.Fatalf("no profile is added with the sandbox off: %v: %s", err, out)
+	}
+}

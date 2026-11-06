@@ -317,16 +317,7 @@ func limitRun(p *profile.Profile, home string, plan *daemon.WrappedPlan, userEnv
 	if p.Limit == nil || home == "" {
 		return nil
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		cwd = ""
-	}
-	run := daemon.PathsFor(home).Dir
-	deny := []string{run}
-	if real, err := filepath.EvalSymlinks(run); err == nil && real != run {
-		deny = append(deny, real)
-	}
-	limits, err := p.Limit(profile.Reach{Dir: cwd, Folders: plan.Folders(), Deny: deny, Args: agentArgs, Env: userEnv})
+	limits, err := runLimits(p, home, plan.Folders(), userEnv, agentArgs)
 	if err != nil {
 		errorf("warning: %s wasn't given this session's folders, and its tools can reach omni's run directory: %v", p.Name, err)
 		return nil
@@ -365,6 +356,48 @@ func planSession(home string) daemon.WrappedPlan {
 		errorf("warning: %s", plan.Warning)
 	}
 	return plan
+}
+
+// runLimits asks the agent's profile for the flags that give it folders and keep its
+// tools out of the daemon's run directory, under the symlink and the path it names.
+func runLimits(p *profile.Profile, home string, folders []event.Folder, userEnv map[string]string, agentArgs []string) (profile.Limits, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
+	run := daemon.PathsFor(home).Dir
+	deny := []string{run}
+	if real, err := filepath.EvalSymlinks(run); err == nil && real != run {
+		deny = append(deny, real)
+	}
+	return p.Limit(profile.Reach{Dir: cwd, Folders: folders, Deny: deny, Args: agentArgs, Env: userEnv})
+}
+
+// printLimits shows a dry run what limitRun would add and say. The session's own
+// folders come from its project at launch, which a dry run doesn't create, so they
+// aren't in what it shows.
+func printLimits(out io.Writer, p *profile.Profile, eff *config.Effective, agentArgs []string) {
+	if p.Limit == nil {
+		return
+	}
+	home, err := config.Home()
+	if err != nil {
+		return
+	}
+	limits, err := runLimits(p, home, nil, eff.Env.V, agentArgs)
+	if err != nil {
+		fmt.Fprintf(out, "sandbox: %s's tools could reach omni's run directory: %v\n", p.Name, err)
+		return
+	}
+	if len(limits.Args) > 0 {
+		fmt.Fprintf(out, "sandbox args: %v (before yours; the session's folders are added at launch)\n", limits.Args)
+	}
+	for _, gap := range append(limits.Gaps, limits.Reachable...) {
+		fmt.Fprintf(out, "sandbox warning: %s\n", gap)
+	}
+	for _, note := range limits.Notes {
+		fmt.Fprintf(out, "sandbox: %s\n", note)
+	}
 }
 
 // hostWriter makes this process the session's writer, for the daemon to reach, and
@@ -504,6 +537,7 @@ func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	if routing.warning != "" {
 		fmt.Fprintf(out, "chatgpt routing: %s\n", routing.warning)
 	}
+	printLimits(out, p, eff, inv.AgentArgs)
 	fmt.Fprintf(out, "with env:\n")
 	for _, e := range p.Env("http://127.0.0.1:<ephemeral>", "") {
 		fmt.Fprintf(out, "  %s\n", e)
