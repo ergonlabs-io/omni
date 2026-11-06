@@ -132,7 +132,8 @@
                 "turn_completed",
                 "turn_interrupted",
                 "turn_failed",
-                "tree_limit"
+                "tree_limit",
+                "plan_expired"
               ],
               "type": "string"
             },
@@ -211,7 +212,8 @@
                 "turn_completed",
                 "turn_interrupted",
                 "turn_failed",
-                "tree_limit"
+                "tree_limit",
+                "plan_expired"
               ],
               "type": "string"
             },

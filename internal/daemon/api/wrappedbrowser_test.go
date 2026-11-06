@@ -682,3 +682,53 @@ func TestAWrappedAgentHearsWhyTheBrowserDidntStartAndWhenItDoes(t *testing.T) {
 		t.Fatalf("the browser's tools don't work: %v %+v", err, r)
 	}
 }
+
+// A browser step's question lasts no longer than the plan it is about. The clock here
+// jumps on by twenty minutes with no time passing for any timer, as a laptop's does
+// across a sleep: the question closes as expired, the agent is told to try again, and
+// a person's yes after that is refused as expired, not as a step that has changed.
+func TestABrowserQuestionExpiresWithItsPlanAcrossASleep(t *testing.T) {
+	b := newWrappedBrowsing(t)
+	b.rules.set("tool * class:read ask")
+	a := b.agent("asleep", true, false)
+	ctx := t.Context()
+
+	done := waitingCall(func() (reply, error) { return a.read(ctx) })
+	c := b.h.client("person")
+	req := b.asked(c, a.id)
+	// Nothing expires while the plan is good, however long the wait in real time.
+	b.f.advance(13 * time.Minute)
+	time.Sleep(1500 * time.Millisecond)
+	stillWaiting(t, c, a.id)
+
+	b.f.advance(20 * time.Minute)
+	r := ended(t, done)
+	text := r.text()
+	if !r.Result.IsError || !strings.Contains(text, "expired") || !strings.Contains(text, "Try the step again") || strings.Contains(text, "as it stands") {
+		t.Fatalf("%+v", r)
+	}
+	var expired bool
+	for _, e := range a.entries() {
+		switch body := e.Item.Body.(type) {
+		case event.ApprovalDecision:
+			expired = body.ApprovalID == req.ApprovalID && body.IsAutomatic && body.ReasonCode == event.ReasonPlanExpired && body.Decision == event.RejectOnce
+		case event.Activity:
+			if body.Outcome != event.StepRejected {
+				t.Fatalf("the step went on: %+v", body)
+			}
+		}
+	}
+	if !expired {
+		t.Fatal("the question didn't close as expired on the log")
+	}
+	if len(b.pending(c, a.id)) != 0 {
+		t.Fatal("the question is still listed")
+	}
+
+	// The person comes back and says yes, with the token: too late, and told so.
+	yes := DecideParams{SessionID: a.id, ApprovalID: req.ApprovalID, ClientMsgID: "late", Decision: event.AllowOnce, Token: tokenOf(t, c)}
+	e := refused(t, c, "approval.decide", yes, CodeAlreadyDecided)
+	if !strings.Contains(e.Message, "expired") || strings.Contains(e.Message, "as it stands") {
+		t.Fatalf("a late yes was refused with %q", e.Message)
+	}
+}

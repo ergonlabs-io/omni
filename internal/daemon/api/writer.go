@@ -162,6 +162,10 @@ func (g guard) check(f *fold, item event.Item) error {
 		}
 		if winner, done := f.decided[d.ApprovalID]; done {
 			err := fail(rpcServerError, CodeAlreadyDecided, "already answered: %s by %s", winner.Decision, winner.By)
+			if winner.IsAutomatic && winner.ReasonCode == event.ReasonPlanExpired {
+				// A late yes: the step it would allow can't be taken now, whatever is said.
+				err = fail(rpcServerError, CodeAlreadyDecided, "this question expired before it was answered, as a browser step's approval lasts no longer than its plan, so nothing was done; the agent was told to try the step again, which asks again")
+			}
 			err.Data.Decision = &winner
 			return err
 		}

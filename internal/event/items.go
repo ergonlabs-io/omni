@@ -157,7 +157,8 @@ const (
 	ReasonTurnCompleted   ApprovalReason = "turn_completed"
 	ReasonTurnInterrupted ApprovalReason = "turn_interrupted"
 	ReasonTurnFailed      ApprovalReason = "turn_failed"
-	ReasonTreeLimit       ApprovalReason = "tree_limit" // a child's tree ran out of time or budget first
+	ReasonTreeLimit       ApprovalReason = "tree_limit"   // a child's tree ran out of time or budget first
+	ReasonPlanExpired     ApprovalReason = "plan_expired" // a browser step's plan expired before anyone answered
 
 	ThreadMain     ThreadKind = "main"
 	ThreadSubagent ThreadKind = "subagent"

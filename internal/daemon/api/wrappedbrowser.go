@@ -209,6 +209,7 @@ func (s *Server) wrappedBrowserFor(ctx context.Context, id event.SessionID) (*wr
 		Project:   string(meta.ProjectID),
 		Tainted:   func() bool { return line.view().tainted },
 		TaintedBy: func() []event.TaintKind { return line.view().taintedBy },
+		Now:       s.now,
 	})
 
 	s.mu.Lock()

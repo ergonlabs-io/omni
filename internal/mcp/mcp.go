@@ -118,6 +118,9 @@ type Options struct {
 	// tainted by pages alone can have a step's words be a page's: anything else, or
 	// nil, means they could be from anywhere.
 	TaintedBy func() []event.TaintKind
+	// Now is the time, as the wall clock has it, which a sleeping computer moves on
+	// too. Nil is time.Now. A browser step's question expires by it.
+	Now func() time.Time
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:

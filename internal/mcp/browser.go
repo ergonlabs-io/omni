@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -85,6 +86,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	if err != nil {
 		return tools.Result{}, err
 	}
+	planned := m.now()
 	action, err := m.action(conn, def.Name, in, plan, tier)
 	if err != nil {
 		return tools.Result{}, err
@@ -132,7 +134,12 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 			req.ReasonCode = event.ReasonPersonOnly
 		}
 		asked = true
-		decision, err := ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
+		decision, err := m.askStep(ctx, event.ItemID(call.ID+"-approval"), req, env, planned)
+		if errors.Is(err, errPlanExpired) {
+			report(firstparty.StepFailed)
+			logged(event.StepRejected)
+			return tools.Result{}, expiredStep(def.Name)
+		}
 		if err != nil {
 			// Stopped while asking, say: the pane mustn't go on showing it waiting.
 			report(firstparty.StepFailed)
