@@ -215,7 +215,15 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// One document worker client for every session's guard, so the engine is
 	// staged once. With no engine installed it still compares files, and says
 	// what it couldn't check.
-	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home})
+	// An engine a daemon that crashed left staged is removed before this one
+	// stages its own. That one copy is shared by the guard and every session's
+	// `omni doc`, and removed when the daemon stops.
+	if err := docs.RemoveStale(home); err != nil {
+		logger.Printf("removing a staged document engine a stopped daemon left: %v", err)
+	}
+	documentStage := docs.NewStage(documentEngine, home)
+	defer documentStage.Close()
+	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage})
 	defer documents.Close()
 	projects.Browsers.launcher = shipped
 	if err := pruneBrowsers(home, projects.projects); err != nil {
@@ -245,7 +253,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	settings.Logf = logger.Printf
 	settings.Projects = projects.projects
 	native := &Native{
-		Root: root, OmniHome: home, DocumentEngine: documentEngine, Provider: models.Provider, DefaultModel: models.Default,
+		Root: root, OmniHome: home, DocumentEngine: documentEngine, DocumentStage: documentStage, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
 		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimits, Secrets: models.Known,

@@ -10,13 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
-	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -63,6 +61,11 @@ type Options struct {
 	MaxRSS  int64
 	HeapMiB int
 
+	// Stage is the staged engine to use, shared with the other clients given it,
+	// and closed by whoever made it. Nil is a copy of this client's own, made on
+	// the first call that needs it and removed by Close.
+	Stage *Stage
+
 	// engine replaces the staged Node and script, for tests: it gets the staged
 	// directory (empty with none) and the call's, and returns argv and env.
 	engine func(staged, call string) ([]string, []string)
@@ -72,10 +75,8 @@ type Options struct {
 type Client struct {
 	opts Options
 
-	mu     sync.Mutex
-	staged string // the checked copy of the engine, once staged
-	stage  string // the directory holding it, removed by Close
-	closed bool
+	stage *Stage
+	owned bool // the stage is this client's own, and Close removes it
 }
 
 // New returns a Client. Nothing runs and nothing is staged yet.
@@ -89,20 +90,19 @@ func New(opts Options) *Client {
 	if opts.HeapMiB == 0 {
 		opts.HeapMiB = DefaultHeapMiB
 	}
-	return &Client{opts: opts}
+	c := &Client{opts: opts, stage: opts.Stage}
+	if c.stage == nil {
+		c.stage, c.owned = NewStage(opts.Engine, opts.OmniHome), true
+	}
+	return c
 }
 
-// Close removes the staged engine. Calls after it fail.
+// Close removes the staged engine, if this client made it. Calls after it fail.
 func (c *Client) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closed = true
-	if c.stage == "" {
+	if !c.owned {
 		return nil
 	}
-	err := os.RemoveAll(c.stage)
-	c.stage, c.staged = "", ""
-	return err
+	return c.stage.Close()
 }
 
 // RemoveOutput removes what a call left: its directory, outputs included.
@@ -183,47 +183,18 @@ func (c *Client) validate(req Request) (Format, error) {
 	return format, nil
 }
 
-// stageEngine copies the engine where the sandbox lets a call run it, checking
-// every byte, once for the Client's life. It goes in omni's home, on the floor,
-// so no command of the session's can change it, and the sandbox gives the worker
-// it to read and run only.
+// stageEngine is the checked copy of the engine, where the sandbox lets a call
+// run it: made on first use, once for the Stage's life. It goes in omni's home,
+// on the floor, so no command of the session's can change it, and the sandbox
+// gives the worker it to read and run only.
 func (c *Client) stageEngine() (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
+	if c.opts.engine != nil && c.opts.Engine.Root == "" && c.stage.closed() {
 		return "", errorf(Unavailable, "The document worker has stopped.")
 	}
-	if c.staged != "" || c.opts.engine != nil && c.opts.Engine.Root == "" {
-		return c.staged, nil
+	if c.opts.engine != nil && c.opts.Engine.Root == "" {
+		return "", nil
 	}
-	if !nodebundle.ValidHash(c.opts.Engine.Manifest) || c.opts.Engine.Root == "" {
-		return "", errorf(Unavailable, "The document engine isn't installed.")
-	}
-	if err := c.opts.Engine.Verify(); err != nil {
-		if errors.Is(err, documentengine.ErrNotInstalled) {
-			return "", errorf(Unavailable, "The document engine isn't installed.")
-		}
-		return "", errorf(Unavailable, "The document engine isn't the one this build of omni pins, so it won't run.")
-	}
-	parent := filepath.Join(c.opts.OmniHome, "run")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", errorf(Unavailable, "The document engine couldn't be staged.")
-	}
-	dir, err := os.MkdirTemp(parent, "docs-")
-	if err != nil {
-		return "", errorf(Unavailable, "The document engine couldn't be staged.")
-	}
-	eng, err := c.opts.Engine.Stage(filepath.Join(dir, "engine"))
-	if err != nil {
-		os.RemoveAll(dir)
-		return "", errorf(Unavailable, "The document engine isn't the one this build of omni pins, so it won't run.")
-	}
-	if err := os.WriteFile(filepath.Join(eng.Dir, scriptName), engineScript, 0o400); err != nil {
-		os.RemoveAll(dir)
-		return "", errorf(Unavailable, "The document engine couldn't be staged.")
-	}
-	c.stage, c.staged = dir, eng.Dir
-	return c.staged, nil
+	return c.stage.Dir()
 }
 
 // engineArgv is how the worker runs the staged engine: the pinned Node, under

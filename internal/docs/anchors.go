@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // An edit names its place by a view's anchor (DOC-05), and the worker turns that
@@ -23,6 +25,21 @@ import (
 // counting only those outside text boxes, and a paragraph in a text box, a
 // header, a footnote or a comment can't be edited by anchor.
 //
+// Where else the two part, and what is done (DOC-12; each has a test in
+// anchor_causes_test.go):
+//   - A table cell, and a block content control, is a story of its own. A cell
+//     that only continues the one above (vMerge) isn't one, and the cells after
+//     it count without it; its paragraphs can't be edited by anchor.
+//   - A field, an equation and an inline content control are one object in the
+//     engine's paragraph, with no text. The engine's text leaves them out and
+//     text in them can't be edited; text beside them can.
+//   - The engine's text keeps deleted and moved-away text, which the view's plain
+//     text leaves out. The comparison uses the engine's, the find the plain one.
+//   - Text in a tracked insertion or a move is the engine's to protect: refused,
+//     and the refusal says so.
+//   - A block of mc:AlternateContent isn't in the engine at all; its paragraphs
+//     are refused and the ones after it count without it.
+//
 // Decks: s3 is the third slide, and s3.sp5 the shape whose id is 5, which the
 // engine finds on that slide by its name and text.
 
@@ -35,12 +52,42 @@ var (
 // wordPara is one paragraph of the body as both numberings see it.
 type wordPara struct {
 	view int // the view's number: every paragraph in document order
-	// story and engine are the engine's: the body, or a table cell's own story
-	// (body:t0:r1c2 is the first table's second row, third cell, from 0), and the
-	// paragraph's number in it, from 1. engine is 0 for one in a text box.
+	// story and engine are the engine's: the body, a table cell's own story
+	// (body:t0:r1c2 is the first table's second row, third cell, from 0), or a
+	// content control's (body:sdt0), and the paragraph's number in it, from 1.
+	// engine is 0 for a paragraph the engine has no number for; why says where
+	// it is.
 	story  string
 	engine int
-	text   strings.Builder
+	why    string
+	// text is the paragraph as the engine reads it, which is what the worker
+	// compares: deleted text stays in, and a field, an equation or an inline
+	// content control is one object whose text is not there.
+	text strings.Builder
+	// plain is the paragraph as a person reads it, without deleted text. A
+	// find is looked for here.
+	plain strings.Builder
+	// locks are the stretches of plain the engine can't edit: inside a field, an
+	// equation, an inline content control or a tracked insertion or move.
+	locks []lockedText
+}
+
+type lockedText struct {
+	from, to int
+	why      string
+}
+
+// lockedBy says why the engine can't edit find, which is in the paragraph's
+// plain text, or "" if it can.
+func (p *wordPara) lockedBy(find string) string {
+	plain := p.plain.String()
+	at := strings.Index(plain, find)
+	for _, l := range p.locks {
+		if at < l.to && at+len(find) > l.from {
+			return l.why
+		}
+	}
+	return ""
 }
 
 // resolveAnchors fills in what the engine needs to find each edit's place, from
@@ -74,12 +121,15 @@ func resolveAnchors(format Format, parts *partReader, edits []Edit) ([]Edit, err
 			}
 			p := paras[n-1]
 			if p.engine == 0 {
-				return nil, errorf(Invalid, "%s is in a text box, which can't be edited this way.", e.At)
+				return nil, errorf(Invalid, "%s is in %s, which can't be edited this way.", e.At, p.why)
 			}
 			e.Story, e.Para, e.PlaceText = p.story, p.engine, p.text.String()
 			if e.Op != InsertParagraph {
-				if err := once(e.Find, e.PlaceText, e.At); err != nil {
+				if err := once(e.Find, p.plain.String(), e.At); err != nil {
 					return nil, err
+				}
+				if why := p.lockedBy(e.Find); why != "" {
+					return nil, errorf(Invalid, "%s is in %s in %s, which can't be edited this way. Edit text outside it, or give text that doesn't reach into it.", quote(e.Find, 80), why, e.At)
 				}
 			}
 		case PowerPoint:
@@ -105,6 +155,16 @@ func resolveAnchors(format Format, parts *partReader, edits []Edit) ([]Edit, err
 		}
 	}
 	return out, nil
+}
+
+// letters is a text by its letters and digits alone, as the engine compares it.
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // once says whether find is in text exactly once.
@@ -135,8 +195,9 @@ func wordParagraphs(parts *partReader) ([]*wordPara, error) {
 		return nil, errorf(Unreadable, "This Word document has no body.")
 	}
 	type story struct {
-		name          string
-		paras, tables int
+		name               string
+		paras, tables, sdt int
+		skip               string // why the engine has no story for this cell
 	}
 	type table struct {
 		story    string
@@ -148,10 +209,16 @@ func wordParagraphs(parts *partReader) ([]*wordPara, error) {
 	var (
 		paras   []*wordPara
 		open    []*wordPara // paragraphs started and not yet ended
+		stack   []string    // the open elements, by local name
 		stories = []*story{{name: "body"}}
 		tables  []*table
-		boxes   int // how deep in text boxes
+		boxes   int    // how deep in text boxes
+		alt     []bool // open mc:Choice elements: true for one that holds blocks
 		inText  bool
+		inDel   bool // in delText
+		// What the text now being read is inside, for what the engine reads there.
+		field, fldSimple, math, inlineSdt, tracked int
+		isSdt                                      []string // each open sdt: "block", "inline" or "row"
 	)
 	bad := errorf(Unreadable, "A part of this document isn't valid XML.")
 	cur := func() *wordPara {
@@ -159,6 +226,46 @@ func wordParagraphs(parts *partReader) ([]*wordPara, error) {
 			return nil
 		}
 		return open[len(open)-1]
+	}
+	// lock says what the text being read is inside, if the engine can't edit it.
+	lock := func() string {
+		switch {
+		case field > 0 || fldSimple > 0:
+			return "a field"
+		case math > 0:
+			return "an equation"
+		case inlineSdt > 0:
+			return "a content control"
+		case tracked > 0:
+			return "a tracked change"
+		}
+		return ""
+	}
+	// toEngine says whether the engine's paragraph text has what is being read.
+	toEngine := func() bool {
+		return field == 0 && fldSimple == 0 && math == 0 && inlineSdt == 0
+	}
+	write := func(s string, deleted bool) {
+		p := cur()
+		if p == nil {
+			return
+		}
+		if toEngine() {
+			p.text.WriteString(s)
+		}
+		if deleted {
+			return
+		}
+		if why := lock(); why != "" {
+			p.locks = append(p.locks, lockedText{p.plain.Len(), p.plain.Len() + len(s), why})
+		}
+		p.plain.WriteString(s)
+	}
+	parent := func() string {
+		if len(stack) < 2 {
+			return ""
+		}
+		return stack[len(stack)-2]
 	}
 	for {
 		tok, err := dec.Token()
@@ -170,74 +277,153 @@ func wordParagraphs(parts *partReader) ([]*wordPara, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			stack = append(stack, t.Name.Local)
+			outside := boxes == 0 && (len(alt) == 0 || !slices.Contains(alt, true))
 			switch t.Name.Local {
 			case "Fallback":
+				stack = stack[:len(stack)-1]
 				if err := dec.Skip(); err != nil {
 					return nil, bad
 				}
+			case "Choice":
+				// A choice that holds blocks, not a run's drawing, is a block of
+				// alternate content, which the engine doesn't read.
+				alt = append(alt, len(open) == 0)
 			case "txbxContent":
 				boxes++
 			case "tbl":
-				if boxes == 0 {
+				if outside {
 					s := stories[len(stories)-1]
 					tables = append(tables, &table{story: s.name, index: s.tables, row: -1})
 					s.tables++
 				}
 			case "tr":
-				if boxes == 0 && len(tables) > 0 {
+				if outside && len(tables) > 0 {
 					tb := tables[len(tables)-1]
 					tb.row, tb.col = tb.row+1, -1
 				}
 			case "tc":
-				if boxes == 0 && len(tables) > 0 {
+				if outside && len(tables) > 0 {
 					tb := tables[len(tables)-1]
 					tb.col++
 					stories = append(stories, &story{name: fmt.Sprintf("%s:t%d:r%dc%d", tb.story, tb.index, tb.row, tb.col)})
 				}
+			case "vMerge":
+				// A cell that continues the one above has no story, and doesn't
+				// count in its row.
+				if v := attrOf(t, "val"); (v == "" || v == "continue") && outside && len(tables) > 0 && len(stack) > 2 && stack[len(stack)-2] == "tcPr" && stack[len(stack)-3] == "tc" {
+					if s := stories[len(stories)-1]; s.skip == "" && len(stories) > 1 {
+						s.skip = "a merged cell that continues the one above"
+						tables[len(tables)-1].col--
+					}
+				}
+			case "sdt":
+				kind := "inline"
+				switch {
+				case len(open) > 0:
+				case parent() == "tbl" || parent() == "tr":
+					kind = "row"
+				case outside:
+					kind = "block"
+					s := stories[len(stories)-1]
+					stories = append(stories, &story{name: fmt.Sprintf("%s:sdt%d", s.name, s.sdt)})
+					s.sdt++
+				}
+				if kind == "inline" {
+					inlineSdt++
+				}
+				isSdt = append(isSdt, kind)
 			case "p":
 				p := &wordPara{view: len(paras) + 1}
-				if boxes == 0 {
-					s := stories[len(stories)-1]
+				switch s := stories[len(stories)-1]; {
+				case boxes > 0:
+					p.why = "a text box"
+				case slices.Contains(alt, true):
+					p.why = "alternate content, which the engine doesn't read"
+				case s.skip != "":
+					p.why = s.skip
+				default:
 					s.paras++
 					p.story, p.engine = s.name, s.paras
 				}
 				paras = append(paras, p)
 				open = append(open, p)
-			case "t":
-				inText = true
+			case "ins", "moveTo":
+				if len(open) > 0 {
+					tracked++
+				}
+			case "fldSimple":
+				fldSimple++
+			case "fldChar":
+				switch attrOf(t, "fldCharType") {
+				case "begin":
+					field++
+				case "end":
+					field = max(0, field-1)
+				}
+			case "oMath":
+				math++
+			case "t", "delText":
+				inText, inDel = true, t.Name.Local == "delText"
 			case "tab":
 				if p := cur(); p != nil {
-					p.text.WriteByte('\t')
+					write("\t", false)
 				}
 			case "br", "cr":
 				if p := cur(); p != nil {
-					p.text.WriteByte('\n')
+					write("\n", false)
 				}
 			}
 		case xml.EndElement:
-			switch t.Name.Local {
+			name := t.Name.Local
+			if len(stack) > 0 && stack[len(stack)-1] == name {
+				stack = stack[:len(stack)-1]
+			}
+			switch name {
+			case "Choice":
+				if len(alt) > 0 {
+					alt = alt[:len(alt)-1]
+				}
 			case "txbxContent":
 				boxes--
 			case "tbl":
-				if boxes == 0 && len(tables) > 0 {
+				if boxes == 0 && !slices.Contains(alt, true) && len(tables) > 0 {
 					tables = tables[:len(tables)-1]
 				}
 			case "tc":
-				if boxes == 0 && len(stories) > 1 {
+				if boxes == 0 && !slices.Contains(alt, true) && len(stories) > 1 {
 					stories = stories[:len(stories)-1]
+				}
+			case "sdt":
+				if len(isSdt) > 0 {
+					switch isSdt[len(isSdt)-1] {
+					case "inline":
+						inlineSdt--
+					case "block":
+						stories = stories[:len(stories)-1]
+					}
+					isSdt = isSdt[:len(isSdt)-1]
 				}
 			case "p":
 				if len(open) > 0 {
 					open = open[:len(open)-1]
 				}
-			case "t":
-				inText = false
+			case "ins", "moveTo":
+				if len(open) > 0 && tracked > 0 {
+					tracked--
+				}
+			case "fldSimple":
+				fldSimple = max(0, fldSimple-1)
+			case "oMath":
+				math = max(0, math-1)
+			case "t", "delText":
+				inText, inDel = false, false
 			}
 		case xml.CharData:
 			// A text box's paragraphs are their own; the paragraph that holds
 			// the box doesn't take their text.
-			if p := cur(); inText && p != nil {
-				p.text.Write(t)
+			if inText {
+				write(string(t), inDel)
 			}
 		}
 	}
@@ -293,19 +479,38 @@ func deckShape(parts *partReader, n int, id string) (name, text string, err erro
 	if shape == nil || shape.child("txBody") == nil {
 		return "", "", errorf(Invalid, "s%d.sp%s holds no text that can be replaced this way.", n, id)
 	}
-	var paras []string
-	for _, p := range shape.child("txBody").children("p") {
-		var b strings.Builder
-		p.walk(func(x *node) bool {
-			switch x.name {
-			case "t":
-				b.WriteString(x.text)
-			case "br":
-				b.WriteString("\v")
-			}
-			return true
-		})
-		paras = append(paras, b.String())
+	textOf := func(shape *node) string {
+		var paras []string
+		for _, p := range shape.child("txBody").children("p") {
+			var b strings.Builder
+			p.walk(func(x *node) bool {
+				switch x.name {
+				case "t":
+					b.WriteString(x.text)
+				case "br":
+					b.WriteString("\v")
+				}
+				return true
+			})
+			paras = append(paras, b.String())
+		}
+		return strings.Join(paras, "\n")
 	}
-	return found.attr("name"), strings.Join(paras, "\n"), nil
+	mine := textOf(shape)
+	// The engine finds the shape by its name and its text. Another with both the
+	// same can't be told from this one, and an edit could land on either.
+	twins := 0
+	slide.walk(func(k *node) bool {
+		if (k.name == "sp" || k.name == "graphicFrame") && k.child("txBody") != nil {
+			if nv := firstDesc(k, "cNvPr"); nv != nil && nv.attr("name") == found.attr("name") && letters(textOf(k)) == letters(mine) {
+				twins++
+			}
+		}
+		return true
+	})
+	if twins > 1 {
+		return "", "", errorf(Invalid, "Slide %d has %d shapes named %s with the same text, so s%d.sp%s can't be told from the others. Change one of them in the file first, or edit another shape.", n, twins, quote(found.attr("name"), 60), n, id)
+	}
+	paras := mine
+	return found.attr("name"), paras, nil
 }

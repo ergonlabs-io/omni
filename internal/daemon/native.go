@@ -39,6 +39,9 @@ type Native struct {
 	// none installed, `omni doc` reads and compares documents but can't edit,
 	// render or open them in the engine.
 	DocumentEngine documentengine.Bundle
+	// DocumentStage is the daemon's one staged copy of the engine, shared by every
+	// session's `omni doc`. Nil gives each session a copy of its own.
+	DocumentStage *docs.Stage
 	// Provider picks the model API for a session. overridden says config lifted the
 	// hold on real credentials to allow it, which the session has to log.
 	Provider func(event.SessionMeta) (p provider.Provider, overridden bool, err error)
@@ -154,6 +157,7 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 	policy := sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)
 	client := docs.New(docs.Options{
 		Engine:   n.DocumentEngine,
+		Stage:    n.DocumentStage,
 		OmniHome: n.OmniHome,
 		Folders: func() []event.Folder {
 			p, err := policy()

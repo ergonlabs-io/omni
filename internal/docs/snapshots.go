@@ -38,16 +38,10 @@ func (c *Client) DiffSnapshots(ctx context.Context, path string, before, after [
 		}
 	}
 	opts := c.opts
+	opts.Stage = c.stage
 	opts.Folders = func() []event.Folder { return []event.Folder{{Path: dir, Access: event.AccessRO}} }
 	worker := New(opts)
 	defer worker.Close()
-	if format, _ := FormatOf(path); format == Word {
-		staged, stageErr := c.stageEngine()
-		if stageErr != nil && !IsKind(stageErr, Unavailable) {
-			return nil, stageErr
-		}
-		worker.staged = staged
-	}
 	res, err := worker.Do(ctx, req)
 	if err != nil {
 		return nil, err
