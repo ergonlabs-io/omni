@@ -162,9 +162,9 @@ func inflightOK(n int, path string, loc locator, issues *[]Issue) bool {
 
 // atLeast refuses a limit below low. A bad value leaves the default in place.
 // applySessions overlays [sessions] onto e. A retention out of range keeps the
-// default, which is the safe side: it only ever says to keep more.
+// default. 0 is a choice: old sessions are never deleted on their own.
 func applySessions(e *Effective, r rawSessions, loc locator, issues *[]Issue) {
-	if r.RetentionDays != nil && atLeast(*r.RetentionDays, 1, "sessions.retention_days", loc, issues) {
+	if r.RetentionDays != nil && atLeast(*r.RetentionDays, 0, "sessions.retention_days", loc, issues) {
 		e.SessionsRetentionDays = Value[int]{*r.RetentionDays, loc("sessions.retention_days")}
 	}
 	// A capture retention out of range keeps the default too, which here is the

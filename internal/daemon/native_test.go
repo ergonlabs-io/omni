@@ -142,6 +142,14 @@ func serveNative(t *testing.T, home string, logs io.Writer, native *Native) (*ap
 // serveNativeTuned is serveNative with tune changing the API's config first.
 func serveNativeTuned(t *testing.T, home string, logs io.Writer, native *Native, tune func(*api.Config)) (*api.Client, sessionlog.Store) {
 	t.Helper()
+	c, store, _ := serveNativeServer(t, home, logs, native, tune)
+	return c, store
+}
+
+// serveNativeServer is serveNativeTuned, with the server, for what the daemon does on
+// its own rather than for a client.
+func serveNativeServer(t *testing.T, home string, logs io.Writer, native *Native, tune func(*api.Config)) (*api.Client, sessionlog.Store, *api.Server) {
+	t.Helper()
 	native.Root = filepath.Join(home, "sessions")
 	nativeRoots.Store(t, native.Root)
 	store := sessionlog.NewStore(native.Root)
@@ -178,7 +186,7 @@ func serveNativeTuned(t *testing.T, home string, logs io.Writer, native *Native,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	return client, store
+	return client, store, srv
 }
 
 // unconfined stands in for a session's sandbox: this test is about the protocol,

@@ -29,12 +29,16 @@ type CaptureSweep struct {
 }
 
 func (s *Server) captureRetention() time.Duration {
+	keep := DefaultCaptureRetention
 	if s.cfg.CaptureRetention != nil {
 		if r := s.cfg.CaptureRetention(); r >= 0 {
-			return min(r, s.retention())
+			keep = r
 		}
 	}
-	return min(DefaultCaptureRetention, s.retention())
+	if r, on := s.retention(); on {
+		keep = min(keep, r)
+	}
+	return keep
 }
 
 // SweepCaptures removes every capture older than the capture retention, and the

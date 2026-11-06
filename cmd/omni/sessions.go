@@ -57,8 +57,9 @@ below it, for good. It refuses while a wrapped agent is running one or a client
 is following one. Their addresses answer "gone" from then on, and their names
 can't be used again.
 
-gc removes the sessions nothing has written to for longer than
-sessions.retention_days in omni.conf, 30 by default. scrub removes a secret
+The daemon removes the sessions nothing has written to for longer than
+sessions.retention_days in omni.conf, 90 by default, on its own, every hour; 0
+turns that off. gc does the same now, or sooner with --older-than. scrub removes a secret
 from everything omni keeps of one session. Run either with --help for more.
 
 A session whose writer has stopped answering shows its PID under STUCK, and its

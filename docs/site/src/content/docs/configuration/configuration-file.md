@@ -533,25 +533,38 @@ list prices, so give the key a spending limit in your provider's console as well
 
 ```toml
 [sessions]
-retention_days = 30          # the default
+retention_days = 90          # the default
 capture_retention_days = 7   # the default
 ```
 
-It is one number for everything that ages out. `omni sessions gc` removes the sessions
-nothing has written to for longer, and a native session's checkpoints never get older.
-Nothing is removed for you: until you run `omni sessions gc --yes`, only checkpoints age
-out. gc leaves a session, and says why, while anything in its tree is running, followed
-or waiting for an answer, or was left by an agent that stopped without ending it.
+omni deletes old sessions on its own. When the daemon starts, and every hour after, it
+deletes each session nothing has written to for `retention_days`, with the sessions
+below it: its log, its recordings and stored requests, and its checkpoints.
+Its address answers "gone" from then on. Stored content no remaining session refers to
+goes too. omni says so once, the first time you run it.
+
+A session stays, however old, while anything in its tree is running, followed by a
+client such as the desktop app, or waiting for an answer, or if it was left by an agent
+that stopped without ending it, which recovery may need. It goes at the first hourly
+run after that changes. `omni sessions gc` does the same as the daemon, at once, and
+`--older-than` removes sooner; without `--yes` it lists what would go.
+
+With `retention_days = 0` nothing is deleted for its age on its own, and
+`omni sessions gc` needs `--older-than`. An `omni.conf` that can't be read is taken the
+same way until it's mended: omni doesn't delete by a default you may have changed.
+
+A native session's checkpoints, the copies of working files kept to undo with, go after
+30 days, or after `retention_days` if that is shorter.
 
 `capture_retention_days` is how long omni keeps what its browser showed a session: page
 text, snapshots and screenshots, and the stored requests that carried them to the model.
 The daemon removes them once they are older, every hour, whatever you run, and
 `omni sessions gc` does too. The session itself stays for `retention_days`. With 0, a
-session's captures go as soon as nothing runs it. It's never longer than
-`retention_days`.
+session's captures go as soon as nothing runs it. It's never longer than a
+`retention_days` above 0.
 
-`[sessions]` is global, and a repo can't set it. A `retention_days` under 1, or a
-`capture_retention_days` under 0, is refused, and the default stands.
+`[sessions]` is global, and a repo can't set it. A `retention_days` or
+`capture_retention_days` under 0 is refused, and the default stands.
 
 ## Per-agent config
 

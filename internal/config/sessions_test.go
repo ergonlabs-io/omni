@@ -5,9 +5,10 @@ import (
 	"testing"
 )
 
-func TestRetentionDefaultsToThirtyDays(t *testing.T) {
+// D77: old sessions go after 90 days unless a person says otherwise.
+func TestRetentionDefaultsToNinetyDays(t *testing.T) {
 	e := budgetFile(t, "")
-	if e.SessionsRetentionDays.V != 30 || e.SessionsRetentionDays.Source != builtinSource {
+	if e.SessionsRetentionDays.V != 90 || e.SessionsRetentionDays.Source != builtinSource {
 		t.Errorf("%+v", e.SessionsRetentionDays)
 	}
 }
@@ -25,11 +26,16 @@ func TestRetentionLoadsAndShowsWhereItCameFrom(t *testing.T) {
 	}
 }
 
-// A retention that would keep nothing is refused, and the default stands.
-func TestRetentionOutOfRangeKeepsTheDefault(t *testing.T) {
-	for _, body := range []string{"[sessions]\nretention_days = 0\n", "[sessions]\nretention_days = -3\n"} {
+// Zero is a choice, and turns deleting on a schedule off. Less is refused, and the
+// default stands.
+func TestRetentionTakesZeroAndRefusesLess(t *testing.T) {
+	e := budgetFile(t, "[sessions]\nretention_days = 0\n")
+	if e.HasErrors() || e.SessionsRetentionDays.V != 0 {
+		t.Fatalf("%+v, %v", e.SessionsRetentionDays, e.Check())
+	}
+	for _, body := range []string{"[sessions]\nretention_days = -3\n", "[sessions]\nretention_days = -1\n"} {
 		e := budgetFile(t, body)
-		if !e.HasErrors() || e.SessionsRetentionDays.V != 30 {
+		if !e.HasErrors() || e.SessionsRetentionDays.V != 90 {
 			t.Errorf("%q: %+v, %v", body, e.SessionsRetentionDays, e.Check())
 		}
 	}

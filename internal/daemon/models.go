@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/apikeys"
+	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -291,16 +292,38 @@ func (m Models) SandboxEnv() config.SandboxEnv {
 	return eff.SandboxEnv()
 }
 
-// SandboxExternal is sandbox.external. A config that can't be read says no: it is
-// only ever on because a person's omni.conf says so.
-// Retention is sessions.retention_days. A config that can't be read gives the
-// default, which only ever keeps more than a setting that won't read could say.
+// Retention is sessions.retention_days, and 0 when nothing is to be deleted for
+// its age on its own. A config that can't be read gives 0 too: deleting can't be
+// undone, so it waits for a setting that reads, rather than going by a default
+// the person may have changed.
 func (m Models) Retention() time.Duration {
 	eff, err := m.load()
 	if err != nil || eff.SessionsRetentionDays.V < 1 {
-		return api.DefaultRetention
+		return 0
 	}
 	return time.Duration(eff.SessionsRetentionDays.V) * 24 * time.Hour
+}
+
+// RetentionDays is sessions.retention_days as omni.conf says, or why it can't be
+// read.
+func (m Models) RetentionDays() (int, error) {
+	eff, err := m.load()
+	if err != nil {
+		return 0, err
+	}
+	return eff.SessionsRetentionDays.V, nil
+}
+
+// CheckpointRetention is how old a native session's checkpoint can get: the
+// checkpoint store's own 30 days, or sessions.retention_days if that is shorter.
+// Checkpoints are copies of working files, kept to undo with, and a longer
+// retention for session records isn't a reason to keep more of them.
+func (m Models) CheckpointRetention() time.Duration {
+	keep := checkpoint.DefaultRetention.MaxAge
+	if r := m.Retention(); r > 0 {
+		keep = min(keep, r)
+	}
+	return keep
 }
 
 // CaptureRetention is sessions.capture_retention_days. A config that can't be read
@@ -313,6 +336,8 @@ func (m Models) CaptureRetention() time.Duration {
 	return time.Duration(eff.SessionsCaptureRetentionDays.V) * 24 * time.Hour
 }
 
+// SandboxExternal is sandbox.external. A config that can't be read says no: it is
+// only ever on because a person's omni.conf says so.
 func (m Models) SandboxExternal() bool {
 	eff, err := m.load()
 	return err == nil && eff.SandboxExternal.V

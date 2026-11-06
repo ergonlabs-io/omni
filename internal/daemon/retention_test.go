@@ -25,6 +25,8 @@ const fakeSecret = "omni-fake" + "-planted-secret-7c2e91"
 
 type retentionDaemon struct {
 	c     *api.Client
+	srv   *api.Server
+	home  string
 	store sessionlog.Store
 	root  string
 	blobs *sessionlog.Blobs
@@ -33,20 +35,27 @@ type retentionDaemon struct {
 
 func newRetentionDaemon(t *testing.T) retentionDaemon {
 	t.Helper()
+	return newRetentionDaemonKeeping(t, func() time.Duration { return 30 * 24 * time.Hour })
+}
+
+// newRetentionDaemonKeeping is a daemon whose sessions.retention_days is retention,
+// or the default if that is nil.
+func newRetentionDaemonKeeping(t *testing.T, retention func() time.Duration) retentionDaemon {
+	t.Helper()
 	home, err := os.MkdirTemp("", "omni-retention")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
 	root := filepath.Join(home, "sessions")
-	d := retentionDaemon{root: root, blobs: sessionlog.NewBlobs(filepath.Join(home, "blobs"), root), clock: &atomic.Int64{}}
+	d := retentionDaemon{home: home, root: root, blobs: sessionlog.NewBlobs(filepath.Join(home, "blobs"), root), clock: &atomic.Int64{}}
 	d.clock.Store(time.Now().UnixMilli())
 	native := &Native{}
-	d.c, d.store = serveNativeTuned(t, home, os.Stderr, native, func(cfg *api.Config) {
+	d.c, d.store, d.srv = serveNativeServer(t, home, os.Stderr, native, func(cfg *api.Config) {
 		cfg.SessionFiles = root
 		cfg.Blobs = d.blobs
 		cfg.Checkpoints = native
-		cfg.Retention = func() time.Duration { return 30 * 24 * time.Hour }
+		cfg.Retention = retention
 		cfg.Now = func() time.Time { return time.UnixMilli(d.clock.Load()) }
 	})
 	return d

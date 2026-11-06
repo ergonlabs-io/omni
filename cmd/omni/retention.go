@@ -24,9 +24,14 @@ USAGE
     omni sessions gc [--older-than <days>] [--yes] [--json]
 
 Removes every session that nothing has written to for longer than
-sessions.retention_days in omni.conf (30 by default), with the sessions below
+sessions.retention_days in omni.conf (90 by default), with the sessions below
 it, then the checkpoint stores as old, then stored content no session refers to
 any more. Without --yes it only says what it would remove.
+
+The daemon does the same on its own when it starts and every hour, so this is
+for removing sooner, with --older-than, or for seeing what will go. With
+sessions.retention_days at 0 the daemon removes nothing, and gc needs
+--older-than.
 
 A tree of sessions goes whole or not at all. One is kept, and says why, if
 anything in it is running, followed, waiting for an answer, or was left by a

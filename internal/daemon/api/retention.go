@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,8 +21,10 @@ import (
 
 const (
 	// DefaultRetention is how long a session is kept after it last changed, when
-	// nothing says otherwise. It is checkpoint.DefaultRetention's age.
-	DefaultRetention = 30 * 24 * time.Hour
+	// nothing says otherwise: config.DefaultRetentionDays (D77).
+	DefaultRetention = 90 * 24 * time.Hour
+	// sessionSweepEvery is how often the daemon deletes old sessions on its own.
+	sessionSweepEvery = time.Hour
 	// blobGrace is how young an unreferenced blob gc leaves alone. Puts and collects
 	// share a lock, so this is a margin, not what keeps a blob being put.
 	blobGrace = time.Hour
@@ -39,13 +42,49 @@ type CheckpointStores interface {
 	SweepCheckpoints(cutoff time.Time) (int, error)
 }
 
-func (s *Server) retention() time.Duration {
-	if s.cfg.Retention != nil {
-		if r := s.cfg.Retention(); r > 0 {
-			return r
+// retention is how long a session is kept after it last changed, and false when
+// nothing is deleted for its age unless someone names one: sessions.retention_days
+// is 0, or omni.conf can't be read.
+func (s *Server) retention() (time.Duration, bool) {
+	if s.cfg.Retention == nil {
+		return DefaultRetention, true
+	}
+	r := s.cfg.Retention()
+	return r, r > 0
+}
+
+// SweepSessions is sessions.gc as the daemon runs it on its own, at start and every
+// hour: the same rules, the same steps and the same record of what went. A session
+// that runs, that a client follows, or that is in a tree with one that hasn't
+// finished stays. With sessions.retention_days at 0 it does nothing.
+func (s *Server) SweepSessions(ctx context.Context) (GCResult, error) {
+	if _, on := s.retention(); !on {
+		return GCResult{Removed: []event.SessionID{}, Skipped: []GCSkip{}}, nil
+	}
+	c := &call{ctx: ctx, s: s, method: "sessions.gc"}
+	return c.sessionsGC(GCParams{})
+}
+
+// SweepSessionsEvery runs SweepSessions now and every hour until ctx ends, and says
+// what each run removed or couldn't.
+func (s *Server) SweepSessionsEvery(ctx context.Context, logf func(string, ...any)) {
+	tick := time.NewTicker(sessionSweepEvery)
+	defer tick.Stop()
+	for {
+		got, err := s.SweepSessions(ctx)
+		if err != nil && ctx.Err() == nil {
+			logf("removing old sessions: %v", err)
+		}
+		if len(got.Removed) > 0 {
+			logf("removed %d sessions nothing had touched since %s, with the sessions below them",
+				len(got.Removed), time.UnixMilli(got.CutoffMs).UTC().Format(time.DateOnly))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 		}
 	}
-	return DefaultRetention
 }
 
 // sessionsGC removes every tree of sessions that has been left alone for longer than
@@ -63,10 +102,15 @@ func (c *call) sessionsGC(p GCParams) (GCResult, error) {
 	if err != nil {
 		return GCResult{}, err
 	}
-	age := c.s.retention()
+	age, on := c.s.retention()
 	if p.OlderThanDays > 0 {
-		age = time.Duration(p.OlderThanDays) * 24 * time.Hour
+		age, on = time.Duration(p.OlderThanDays)*24*time.Hour, true
 	}
+	if !on {
+		return GCResult{}, invalidParams("sessions.retention_days is 0, or omni.conf can't be read, so nothing is old enough to go: say how old with olderThanDays")
+	}
+	c.s.gcMu.Lock()
+	defer c.s.gcMu.Unlock()
 	cutoff := c.s.now().Add(-age)
 	out := GCResult{CutoffMs: cutoff.UnixMilli(), Removed: []event.SessionID{}, Skipped: []GCSkip{}}
 

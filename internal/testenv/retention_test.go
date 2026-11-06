@@ -133,6 +133,20 @@ func TestScrubSurvivesADaemonKilledAtEveryStep(t *testing.T) {
 
 // oldTree makes a parent and a child last touched long ago, with a blob the child
 // put, also long ago.
+// keepSessions turns off the daemon's own removal of old sessions, so that a test
+// decides when gc runs.
+func (e *Env) keepSessions() {
+	e.t.Helper()
+	f, err := os.OpenFile(filepath.Join(e.Home, "omni.conf"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("\n[sessions]\nretention_days = 0\n"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *Env) oldTree(parent, child event.SessionID) {
 	e.t.Helper()
 	root := filepath.Join(e.Home, "sessions")
@@ -179,6 +193,9 @@ func TestGCSurvivesADaemonKilledAtEveryStep(t *testing.T) {
 	for _, point := range []string{"delete.unlisted", "gc.deleted", "blobs.removed"} {
 		t.Run(point, func(t *testing.T) {
 			e := New(t)
+			// The daemon would remove the old tree on its own as it starts, under this
+			// test's checks: here only the gc the test runs removes anything.
+			e.keepSessions()
 			e.oldTree("ses_parent", "ses_child")
 			e.leakySession("ses_recent")
 			recentBlob, err := sessionlog.NewBlobs(filepath.Join(e.Home, "blobs"), filepath.Join(e.Home, "sessions")).Put("ses_recent", strings.NewReader("new content"))
@@ -187,7 +204,7 @@ func TestGCSurvivesADaemonKilledAtEveryStep(t *testing.T) {
 			}
 
 			daemon := e.ServeWith(crashAt + "=" + point)
-			out, err := e.Run("", "sessions", "gc", "--yes")
+			out, err := e.Run("", "sessions", "gc", "--older-than", "30", "--yes")
 			if err == nil {
 				t.Fatalf("gc finished, so the daemon didn't crash at %s: %s", point, out)
 			}
@@ -199,7 +216,7 @@ func TestGCSurvivesADaemonKilledAtEveryStep(t *testing.T) {
 			}
 			e.CheckLog("ses_recent")
 
-			out, err = e.Run("", "sessions", "gc", "--yes")
+			out, err = e.Run("", "sessions", "gc", "--older-than", "30", "--yes")
 			if err != nil {
 				t.Fatalf("gc again: %v\n%s", err, out)
 			}
@@ -215,7 +232,7 @@ func TestGCSurvivesADaemonKilledAtEveryStep(t *testing.T) {
 					os.Chtimes(p, long, long)
 					return nil
 				})
-				if out, err := e.Run("", "sessions", "gc", "--yes"); err != nil {
+				if out, err := e.Run("", "sessions", "gc", "--older-than", "30", "--yes"); err != nil {
 					t.Fatalf("gc once it's old: %v\n%s", err, out)
 				}
 			}

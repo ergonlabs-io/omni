@@ -229,13 +229,13 @@ type Effective struct {
 	BudgetChannelDayMessages Value[int64]
 	BudgetChannelDayTokens   Value[int64]
 	// SessionsRetentionDays is how long what a session wrote is kept after it last
-	// changed: what `omni sessions gc` removes past, and how old a checkpoint can get.
-	// Global config only.
+	// changed: what the daemon deletes past, on its own, and `omni sessions gc` too.
+	// 0 means never on its own. Global config only.
 	SessionsRetentionDays Value[int]
 	// SessionsCaptureRetentionDays is how long a capture is kept after it was taken:
 	// page text and pictures of pages from omni's browser, and the stored requests
 	// that carried them to a model. 0 removes a session's captures as soon as nothing
-	// runs it. It is never longer than SessionsRetentionDays. Global config only.
+	// runs it. It is never longer than a SessionsRetentionDays above 0. Global config only.
 	SessionsCaptureRetentionDays Value[int]
 
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through

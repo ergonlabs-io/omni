@@ -258,6 +258,7 @@ func runInit() int {
 	for _, path := range created {
 		fmt.Fprintf(os.Stdout, "created %s\n", path)
 	}
+	tellRetention(home, os.Stdout)
 	// Init does not tighten a directory that already existed, so say so
 	// rather than leave a loose home looking like a successful bootstrap.
 	warnPermissions(home)

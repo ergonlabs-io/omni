@@ -69,8 +69,10 @@ var (
 	// with the captures only once nothing runs or follows the session. A session held
 	// past capture_retention_days keeps the page there until it's let go.
 	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
-	// retention is not built: retention_days is applied only when a person runs
-	// `omni sessions gc --yes`. Nothing removes old session records on a schedule.
+	// retention is built: the daemon deletes sessions nothing has touched for
+	// retention_days (90 by default) at start and every hour, by sessions.gc's rules
+	// (internal/daemon/api/retention.go, SweepSessions). It isn't marked here yet:
+	// pointing it at its code is what turns real websites on, which is its own change.
 	retention = Control{What: "deleting old session records on a schedule"}
 
 	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}

@@ -123,6 +123,9 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}
 		errorf("warning: cannot resolve omni home, this session won't be recorded or listed: %v", err)
 	} else {
+		if h == nil {
+			tellRetentionOnTerminal(home)
+		}
 		plan := planSession(home)
 		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)
 		nudgeBy = nudgeAsked(inv, plan)

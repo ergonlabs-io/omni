@@ -263,11 +263,13 @@ type Config struct {
 	// Checkpoints removes native sessions' checkpoint stores for sessions.gc and
 	// session.scrub. Nil leaves them alone.
 	Checkpoints CheckpointStores
-	// Retention is sessions.retention_days, asked each time. Nil, or zero, means
-	// DefaultRetention.
+	// Retention is sessions.retention_days, asked each time. Nil means
+	// DefaultRetention. Zero means nothing is deleted for its age on its own, and
+	// sessions.gc needs an age.
 	Retention func() time.Duration
 	// CaptureRetention is sessions.capture_retention_days, asked each time. Nil, or
-	// below zero, means DefaultCaptureRetention. It is never longer than Retention.
+	// below zero, means DefaultCaptureRetention. It is never longer than a Retention
+	// above zero.
 	CaptureRetention func() time.Duration
 	// Now replaces the clock. Nil means the real one.
 	Now func() time.Time
@@ -306,6 +308,8 @@ type Server struct {
 	mailMu    sync.Mutex
 	mailLogs  map[string][]breaker.ChannelEntry
 	mailTrips map[string]breaker.Trip
+	// gcMu has one sessions.gc run at a time, the daemon's own or a person's.
+	gcMu sync.Mutex
 	// wrappedMu is createMu for sessions with an agent, whose start takes longer.
 	wrappedMu sync.Mutex
 

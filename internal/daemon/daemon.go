@@ -230,7 +230,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	go func() {
-		if err := sweepCheckpoints(root, models.Retention()); err != nil {
+		if err := sweepCheckpoints(root, models.CheckpointRetention()); err != nil {
 			logger.Printf("removing old checkpoints: %v", err)
 		}
 	}()
@@ -248,7 +248,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Root: root, OmniHome: home, DocumentEngine: documentEngine, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
-		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.Retention, MCPLimits: models.MCPLimits, Secrets: models.Known,
+		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimits, Secrets: models.Known,
 		MCPAuth: signIns, FirstParty: shipped, Documents: &DocumentGuard{Docs: documents},
 		Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 	}
@@ -292,6 +292,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	go func() { accepted <- srv.Serve(ln) }()
 	// A browser's captures are kept for days, not until someone runs gc (BR-15).
 	go sweepCaptures(ctx, srv, logger.Printf)
+	// And old sessions after sessions.retention_days, at start and every hour (D77).
+	go srv.SweepSessionsEvery(ctx, logger.Printf)
 	// With the gate shut there is no socket to find.
 	if bridge.Gate() == nil {
 		reach, _, err := listen(p.Bridge)

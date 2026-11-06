@@ -20,9 +20,9 @@ const (
 // loop's defaults, which a test in internal/daemon holds them to.
 const (
 	defaultMaxSteps = 200
-	// defaultRetentionDays is checkpoint.DefaultRetention's age, so that a setting
-	// nobody made changes nothing.
-	defaultRetentionDays = 30
+	// DefaultRetentionDays is how long the daemon keeps a session nothing has touched
+	// before it deletes it on its own (D77).
+	DefaultRetentionDays = 90
 	// DefaultCaptureRetentionDays is how long a browser's captures are kept when
 	// nothing says otherwise: a stated default, short on purpose (D46).
 	DefaultCaptureRetentionDays = 7
@@ -66,7 +66,7 @@ func builtinDefaults(agent string) *Effective {
 	e.NativeTreeMaxMinutes = Value[int]{defaultTreeMaxMinutes, builtinSource}
 	e.NativeTreeMaxTasks = Value[int]{defaultTreeMaxTasks, builtinSource}
 	e.NativeMaxSteps = Value[int]{defaultMaxSteps, builtinSource}
-	e.SessionsRetentionDays = Value[int]{defaultRetentionDays, builtinSource}
+	e.SessionsRetentionDays = Value[int]{DefaultRetentionDays, builtinSource}
 	e.SessionsCaptureRetentionDays = Value[int]{DefaultCaptureRetentionDays, builtinSource}
 	e.NativeCompactAtPercent = Value[int]{defaultCompactAtPercent, builtinSource}
 	e.NativeMaxSkills = Value[int]{defaultMaxSkills, builtinSource}

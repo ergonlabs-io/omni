@@ -88,6 +88,7 @@ func connect(ctx context.Context) (*daemonConn, error) {
 		return nil, &failure{code: exitConfig, msg: fmt.Sprintf("%s does not exist", home),
 			hints: []string{"sessions live under the omni home, and there isn't one yet", "create it with: omni init"}}
 	}
+	tellRetentionOnTerminal(home)
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, &failure{code: exitSoftware, msg: fmt.Sprintf("cannot locate the omni binary: %v", err)}
