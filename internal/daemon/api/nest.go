@@ -789,6 +789,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 		return err
 	}
 	input := event.Item{ID: "task", Body: event.UserMessage{
+		Hop:     deliveryHop(history, ""),
 		Content: []event.Part{{Type: event.PartText, Text: task}},
 		Source:  event.SourceParent,
 	}}

@@ -6399,6 +6399,16 @@
         "from": {
           "type": "string"
         },
+        "hop": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "quiet": {
           "anyOf": [
             {
@@ -6473,6 +6483,16 @@
         },
         "from": {
           "type": "string"
+        },
+        "hop": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "schedule": {
           "anyOf": [
@@ -9253,6 +9273,16 @@
                 "$ref": "#/$defs/Part"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hop": {
+          "anyOf": [
+            {
+              "type": "integer"
             },
             {
               "type": "null"

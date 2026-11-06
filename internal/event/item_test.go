@@ -18,7 +18,7 @@ func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
 	limit := 2.5
 	return []Body{
-		UserMessage{Content: []Part{sampleFile}, Source: SourceHuman},
+		UserMessage{Hop: 1, Content: []Part{sampleFile}, Source: SourceHuman},
 		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}, Names: []string{"/r/vendor"}},
 		NetworkGrant{Allow: true},
 		GitWriteGrant{Allow: true},
@@ -70,7 +70,7 @@ func allBodies() []Body {
 			Kind: "dropped", Feature: "comments", Count: 1, Items: []string{`comment on "Sheet1!B2"`}, Recalculate: true, Text: "It has 1 fewer comments than before this turn.",
 		}}}}},
 		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true, ReasonCode: ReasonSessionStopped, Response: json.RawMessage(`{"name":"Ada"}`)},
-		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read", Urgent: true, Quiet: true, SenderTainted: true, Schedule: &ScheduleFiring{ID: "sch_1", SlotMs: 1, LateMs: 2, WrittenBy: "ses_1", WrittenByAgent: true, ApprovedBy: "cli", Check: &ScheduleCheck{ExitCode: 1, Output: "o", OutputBytes: 1}}},
+		PeerMessage{Hop: 1, From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read", Urgent: true, Quiet: true, SenderTainted: true, Schedule: &ScheduleFiring{ID: "sch_1", SlotMs: 1, LateMs: 2, WrittenBy: "ses_1", WrittenByAgent: true, ApprovedBy: "cli", Check: &ScheduleCheck{ExitCode: 1, Output: "o", OutputBytes: 1}}},
 		Task{TaskID: "tsk_1", TaskKind: "bash", State: "running", SessionID: "ses_2", ExitCode: new(3), Signal: "terminated"},
 		ChildSession{SessionID: "ses_2", ToolCallID: "tc_1", State: "running", Artifacts: []string{"branch:b"}},
 		Result{Summary: "done", Artifacts: []string{"art_1"}, Status: "completed", SessionID: "ses_1", ToolCallID: "call_1"},

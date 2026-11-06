@@ -302,6 +302,10 @@ type Server struct {
 	// session.fork on the daemon waits for it, so nothing that reads a repo runs
 	// under it.
 	createMu sync.Mutex
+	// mailMu serializes peer admissions, including their persistent channel accounting.
+	mailMu    sync.Mutex
+	mailLogs  map[string][]breaker.ChannelEntry
+	mailTrips map[string]breaker.Trip
 	// wrappedMu is createMu for sessions with an agent, whose start takes longer.
 	wrappedMu sync.Mutex
 

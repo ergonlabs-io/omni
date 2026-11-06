@@ -14,6 +14,10 @@ type Budget struct {
 	// SessionMinutes is how long a wrapped agent may run. A native session is held to
 	// its tree's limits and native.max_steps instead.
 	SessionMinutes int64
+	// Message and channel limits are enforced on peer delivery, with defaults when unset.
+	MessageMaxHops     int64
+	ChannelDayMessages int64
+	ChannelDayTokens   int64
 	// Broken names a key that holds something that can't be a limit. What it was meant
 	// to allow can't be told, so nothing runs until that's fixed.
 	Broken string
@@ -22,13 +26,22 @@ type Budget struct {
 // Budget resolves [budget].
 func (e *Effective) Budget() Budget {
 	b := Budget{
-		SessionTokens:  e.BudgetSessionTokens.V,
-		SessionDollars: e.BudgetSessionDollars.V,
-		DayTokens:      e.BudgetDayTokens.V,
-		DayDollars:     e.BudgetDayDollars.V,
-		SessionMinutes: e.BudgetSessionMinutes.V,
+		SessionTokens:      e.BudgetSessionTokens.V,
+		SessionDollars:     e.BudgetSessionDollars.V,
+		DayTokens:          e.BudgetDayTokens.V,
+		DayDollars:         e.BudgetDayDollars.V,
+		SessionMinutes:     e.BudgetSessionMinutes.V,
+		MessageMaxHops:     e.BudgetMessageMaxHops.V,
+		ChannelDayMessages: e.BudgetChannelDayMessages.V,
+		ChannelDayTokens:   e.BudgetChannelDayTokens.V,
 	}
 	switch {
+	case e.BudgetMessageMaxHops.Source != "" && b.MessageMaxHops < 1:
+		b.Broken = "budget.message_max_hops"
+	case e.BudgetChannelDayMessages.Source != "" && b.ChannelDayMessages < 1:
+		b.Broken = "budget.channel_day_max_messages"
+	case e.BudgetChannelDayTokens.Source != "" && b.ChannelDayTokens < 1:
+		b.Broken = "budget.channel_day_max_tokens"
 	case e.BudgetSessionTokens.Source != "" && b.SessionTokens < 1:
 		b.Broken = "budget.session_max_tokens"
 	case e.BudgetSessionDollars.Source != "" && !dollarsOK(b.SessionDollars):
@@ -80,6 +93,9 @@ func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
 	dollars(r.SessionMaxDollars, "budget.session_max_dollars", &e.BudgetSessionDollars)
 	tokens(r.DayMaxTokens, "budget.day_max_tokens", &e.BudgetDayTokens)
 	dollars(r.DayMaxDollars, "budget.day_max_dollars", &e.BudgetDayDollars)
+	tokens(r.MessageMaxHops, "budget.message_max_hops", &e.BudgetMessageMaxHops)
+	tokens(r.ChannelDayMaxMessages, "budget.channel_day_max_messages", &e.BudgetChannelDayMessages)
+	tokens(r.ChannelDayMaxTokens, "budget.channel_day_max_tokens", &e.BudgetChannelDayTokens)
 	tokens(r.SessionMaxMinutes, "budget.session_max_minutes", &e.BudgetSessionMinutes)
 }
 

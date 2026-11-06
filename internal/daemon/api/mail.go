@@ -167,9 +167,15 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
+	hop, err := s.admitMail(ctx, from, l, env, body)
+	if err != nil {
+		return loop.Posted{}, err
+	}
 	// As late as it can be read, for a sender that took something in along the way.
 	message := event.PeerMessage{
-		From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent, Quiet: quiet,
+		Hop: hop, From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent, Quiet: quiet,
 		SenderTainted: from.w.view().tainted,
 	}
 	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
@@ -249,7 +255,7 @@ func (c *call) inboxList(p ListInboxParams) (ListInboxResult, error) {
 		}
 		for _, m := range inbox.Pending(entries) {
 			out.Messages = append(out.Messages, PendingMessage{
-				SessionID: meta.ID, From: m.From, Type: m.Type, Authority: m.Authority,
+				Hop: m.Hop, SessionID: meta.ID, From: m.From, Type: m.Type, Authority: m.Authority,
 				Urgent: m.Urgent, Tainted: m.Tainted, Schedule: m.Schedule, Text: m.Envelope.Text(),
 			})
 		}

@@ -2078,6 +2078,16 @@
         "from": {
           "type": "string"
         },
+        "hop": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "quiet": {
           "anyOf": [
             {
@@ -2897,6 +2907,16 @@
                 "$ref": "#/$defs/Part"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hop": {
+          "anyOf": [
+            {
+              "type": "integer"
             },
             {
               "type": "null"

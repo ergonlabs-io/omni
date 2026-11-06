@@ -33,7 +33,10 @@ the same request over and over. A wrapped agent's model calls are refused with a
 error it shows, and omni stops the agent a minute later unless you clear the trip.
 A native session stops at its next model call and keeps everything it did.
 
-<n> is in the cap's unit: tokens, dollars, minutes, or identical requests. For the
+<n> is in the cap's unit: tokens, dollars, minutes, messages, or repeats.
+Channel trips use channel-… IDs from this list. Their message/token allowances last
+for the current day; message_loop --allow starts observation again. Channel trips
+keep their logs and stay blocked across midnight until a person clears them. For the
 loop cap, --allow starts its count again. A new limit or allowance is for that one
 session and is gone when it ends; omni.conf is unchanged. Clearing goes on the
 session's log, with who cleared it.
@@ -195,19 +198,24 @@ func clearTrip(store *breaker.Store, c breaker.Clearance, out io.Writer) error {
 	if c.Cap == "" {
 		c.Cap = t.Cap
 	}
-	if c.Cap == breaker.CapLoop && c.Limit != nil && *c.Limit < 2 {
+	if (c.Cap == breaker.CapLoop || c.Cap == breaker.CapMessageLoop) && c.Limit != nil && *c.Limit < 2 {
 		return &failure{code: exitUsage, msg: "the loop cap's limit is a number of identical requests, 2 or more"}
 	}
 	c.ID, c.At, c.By = rand.Text(), time.Now(), whoAmI()
 	if err := store.Clear(c); err != nil {
 		return err
 	}
-	what := "a one-off allowance of " + breaker.Amount(breaker.UnitOf(c.Cap), *c.Allow)
+	what := ""
+	if c.Allow != nil {
+		what = "a one-off allowance of " + breaker.Amount(breaker.UnitOf(c.Cap), *c.Allow)
+	}
 	if c.Limit != nil {
 		what = "a new limit of " + breaker.Amount(breaker.UnitOf(c.Cap), *c.Limit)
 	}
 	fmt.Fprintf(out, "cleared %s for %s with %s\n", c.Cap, c.Session, what)
-	if t.Kind == breaker.KindNative {
+	if t.Kind == breaker.KindChannel {
+		fmt.Fprintln(out, "the next channel delivery applies the clearance, if that leaves it room")
+	} else if t.Kind == breaker.KindNative {
 		fmt.Fprintln(out, "the session goes on from its next message")
 	} else {
 		fmt.Fprintln(out, "the agent's next model call goes through, if that leaves it room")

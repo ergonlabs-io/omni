@@ -2,7 +2,7 @@
 title: Config schema
 summary: Every configuration key — type, default, where it may be set, its
   environment variable, and whether it is applied yet.
-last_updated: 2026-08-31
+last_updated: 2026-11-06
 related:
   - ../configuration/configuration-file/
   - ../configuration/environment-variables/
@@ -109,7 +109,8 @@ Limits on an MCP server in native sessions, by the server's name. See
 
 What sessions may spend, native and wrapped. See
 [Budgets and circuit breakers](../../configuration/configuration-file/#budgets-and-circuit-breakers).
-None of these has a default, a repo can't set them, and neither can `OMNI_*`.
+These are global settings in `~/.omni/omni.conf`: a repo can't set them, and neither can `OMNI_*`.
+Model-spending caps are unset by default; peer-delivery caps have the defaults below.
 `omni key cap` and the app's settings can set `budget.day_max_dollars` in omni's own
 settings, under `omni.conf`, which wins.
 
@@ -120,6 +121,11 @@ settings, under `omni.conf`, which wins.
 | `budget.day_max_tokens` | integer | none | Tokens every session on this machine together can spend in a local calendar day |
 | `budget.day_max_dollars` | number | none | The same in dollars, at list price |
 | `budget.session_max_minutes` | integer | none | Minutes one run of a wrapped agent may go, from when omni started it |
+| `budget.message_max_hops` | positive integer | `32` | Maximum daemon-assigned hop of a peer message; a human-started chain starts at 0 |
+| `budget.channel_day_max_messages` | positive integer | `1000` | Messages admitted per pair of sessions per local calendar day, both directions and all topics together |
+| `budget.channel_day_max_tokens` | positive integer | `1000000` | Channel payload budget per local calendar day; charges one token per encoded UTF-8 byte as a conservative upper bound |
+
+See [Peer message limits](../../configuration/configuration-file/#peer-message-limits) for causal tracking, loop detection, retained logs and person-only clearing. Zero or negative values fail closed.
 
 ## `[sessions]`
 

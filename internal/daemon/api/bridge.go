@@ -257,7 +257,7 @@ func (b *bridgeSession) Read(ctx context.Context) ([]string, error) {
 		item := event.Item{
 			ID:      inbox.DeliveryID(m.ID),
 			Version: event.Version,
-			Body:    event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: text}}, Source: event.SourcePeer},
+			Body:    event.UserMessage{Hop: m.Hop, Content: []event.Part{{Type: event.PartText, Text: text}}, Source: event.SourcePeer},
 		}
 		if _, err := b.line.once(ctx, item, guardNone); err != nil {
 			// What is logged as delivered has to reach the agent, and the rest stays

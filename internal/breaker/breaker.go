@@ -22,35 +22,41 @@ import (
 
 // The caps, by the [budget] key that sets each. CapLoop has no key: it is always on.
 const (
-	CapSessionTokens  = "session_max_tokens"
-	CapSessionDollars = "session_max_dollars"
-	CapDayTokens      = "day_max_tokens"
-	CapDayDollars     = "day_max_dollars"
-	CapSessionMinutes = "session_max_minutes"
-	CapLoop           = "identical_requests"
+	CapSessionTokens   = "session_max_tokens"
+	CapSessionDollars  = "session_max_dollars"
+	CapDayTokens       = "day_max_tokens"
+	CapDayDollars      = "day_max_dollars"
+	CapSessionMinutes  = "session_max_minutes"
+	CapChannelMessages = "channel_day_max_messages"
+	CapChannelTokens   = "channel_day_max_tokens"
+	CapMessageLoop     = "message_loop"
+	CapLoop            = "identical_requests"
 )
 
 // Caps lists every cap, in the order they are checked.
-var Caps = []string{CapSessionMinutes, CapSessionTokens, CapSessionDollars, CapDayTokens, CapDayDollars, CapLoop}
+var Caps = []string{CapSessionMinutes, CapSessionTokens, CapSessionDollars, CapDayTokens, CapDayDollars, CapLoop, CapChannelMessages, CapChannelTokens, CapMessageLoop}
 
 // The units a cap's limit and value are in.
 const (
-	UnitTokens  = "tokens"
-	UnitDollars = "dollars"
-	UnitMinutes = "minutes"
-	UnitRepeats = "repeats"
+	UnitMessages = "messages"
+	UnitTokens   = "tokens"
+	UnitDollars  = "dollars"
+	UnitMinutes  = "minutes"
+	UnitRepeats  = "repeats"
 )
 
 // UnitOf says what a cap counts in.
 func UnitOf(cap string) string {
 	switch cap {
-	case CapSessionTokens, CapDayTokens:
+	case CapChannelMessages:
+		return UnitMessages
+	case CapSessionTokens, CapDayTokens, CapChannelTokens:
 		return UnitTokens
 	case CapSessionDollars, CapDayDollars:
 		return UnitDollars
 	case CapSessionMinutes:
 		return UnitMinutes
-	case CapLoop:
+	case CapLoop, CapMessageLoop:
 		return UnitRepeats
 	}
 	return ""
@@ -74,6 +80,7 @@ const StopAfter = time.Minute
 const (
 	KindWrapped = "wrapped"
 	KindNative  = "native"
+	KindChannel = "channel"
 )
 
 // Limits are what a person said a session may do. A zero limit is one nobody set.
@@ -196,6 +203,8 @@ func (c Clearance) Notice(t Trip) event.Notice {
 // Amount says a figure in a cap's unit.
 func Amount(unit string, v float64) string {
 	switch unit {
+	case UnitMessages:
+		return strconv.FormatFloat(v, 'f', 0, 64) + " messages"
 	case UnitDollars:
 		return "$" + strconv.FormatFloat(v, 'f', -1, 64)
 	case UnitTokens:

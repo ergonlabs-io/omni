@@ -140,6 +140,7 @@ peer_message (entire kind)
 peer_message.authority
 peer_message.body
 peer_message.from
+peer_message.hop
 peer_message.quiet
 peer_message.schedule.approvedBy
 peer_message.schedule.check.exitCode
@@ -226,6 +227,7 @@ user_message.content[].image.mediaType
 user_message.content[].image.session
 user_message.content[].image.sha256
 user_message.content[].image.size
+user_message.hop
 user_message.source
 
 Semantic losses and unsupported inputs:

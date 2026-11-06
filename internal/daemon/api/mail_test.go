@@ -38,10 +38,16 @@ func peerMessages(t *testing.T, s NativeSession) []event.PeerMessage {
 }
 
 // family is a parent with one child, both running.
-func family(t *testing.T) (n *heldNative, h *harness, parent, child NativeSession) {
+func family(t *testing.T, tune ...func(*Server)) (n *heldNative, h *harness, parent, child NativeSession) {
 	t.Helper()
 	n = newHeldNative()
-	h = newNativeHarness(t, n)
+	h = unstartedHarness(t, n)
+	h.tune = func(s *Server) {
+		for _, fn := range tune {
+			fn(s)
+		}
+	}
+	h.start()
 	c := h.client("a")
 	s := h.session(c, "s")
 	say(t, c, s.ID, "m1", "go")
@@ -795,7 +801,7 @@ func TestInboxListsWhatHasntBeenRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := PendingMessage{
-		SessionID: stranger.Meta.ID, From: string(child.Meta.ID), Type: string(inbox.Chat),
+		Hop: 1, SessionID: stranger.Meta.ID, From: string(child.Meta.ID), Type: string(inbox.Chat),
 		Authority: inbox.AuthoritySession, Tainted: true, Text: "are you there",
 	}
 	got := rpc[ListInboxResult](t, c, "inbox.list", ListInboxParams{}).Messages

@@ -29,11 +29,14 @@ type rawSessions struct {
 // rawBudget mirrors omni.conf's [budget] table. Like [native] it is global only: a repo
 // has no say in what an account spends.
 type rawBudget struct {
-	SessionMaxTokens  *int64   `toml:"session_max_tokens"`
-	SessionMaxDollars *float64 `toml:"session_max_dollars"`
-	DayMaxTokens      *int64   `toml:"day_max_tokens"`
-	DayMaxDollars     *float64 `toml:"day_max_dollars"`
-	SessionMaxMinutes *int64   `toml:"session_max_minutes"`
+	MessageMaxHops        *int64   `toml:"message_max_hops"`
+	ChannelDayMaxMessages *int64   `toml:"channel_day_max_messages"`
+	ChannelDayMaxTokens   *int64   `toml:"channel_day_max_tokens"`
+	SessionMaxTokens      *int64   `toml:"session_max_tokens"`
+	SessionMaxDollars     *float64 `toml:"session_max_dollars"`
+	DayMaxTokens          *int64   `toml:"day_max_tokens"`
+	DayMaxDollars         *float64 `toml:"day_max_dollars"`
+	SessionMaxMinutes     *int64   `toml:"session_max_minutes"`
 }
 
 // rawMCP mirrors one [mcp.<id>] table. Like [native] it is global only: this is a

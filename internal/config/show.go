@@ -154,6 +154,18 @@ func (e *Effective) Rows() []Row {
 	if e.BudgetDayDollars.Source != "" {
 		add("budget.day_max_dollars", fmt.Sprintf("%g", e.BudgetDayDollars.V), e.BudgetDayDollars.Source)
 	}
+	for _, v := range []struct {
+		path  string
+		value Value[int64]
+	}{
+		{"budget.message_max_hops", e.BudgetMessageMaxHops},
+		{"budget.channel_day_max_messages", e.BudgetChannelDayMessages},
+		{"budget.channel_day_max_tokens", e.BudgetChannelDayTokens},
+	} {
+		if v.value.Source != "" {
+			add(v.path, fmt.Sprint(v.value.V), v.value.Source)
+		}
+	}
 	if e.BudgetSessionMinutes.Source != "" {
 		add("budget.session_max_minutes", fmt.Sprintf("%d", e.BudgetSessionMinutes.V), e.BudgetSessionMinutes.Source)
 	}

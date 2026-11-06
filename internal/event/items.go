@@ -210,6 +210,8 @@ type Artifact struct {
 
 // UserMessage is input to a session.
 type UserMessage struct {
+	// Hop is the daemon-owned depth of peer or parent input; absent means zero.
+	Hop     int64         `json:"hop,omitempty"`
 	Content []Part        `json:"content"`
 	Source  MessageSource `json:"source"`
 }
@@ -486,6 +488,8 @@ func Expired(id ApprovalID, why ApprovalReason) ApprovalDecision {
 // daemon, never claimed by the peer, and so is Urgent: that it may interrupt the
 // turn it finds running. A request for that in Body counts for nothing here.
 type PeerMessage struct {
+	// Hop is daemon-owned causal depth, independent of anything in Body.
+	Hop       int64           `json:"hop,omitempty"`
 	From      string          `json:"from"`
 	Type      string          `json:"type"`
 	Body      json.RawMessage `json:"body"`

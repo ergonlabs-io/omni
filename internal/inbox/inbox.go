@@ -204,6 +204,8 @@ func ValidWake(wake string) bool {
 
 // Message is a peer_message on a log.
 type Message struct {
+	Hop int64 // daemon-owned causal depth
+
 	ID        event.ItemID
 	Seq       uint64
 	From      string
@@ -217,7 +219,7 @@ type Message struct {
 }
 
 func read(e event.Entry, p event.PeerMessage) Message {
-	m := Message{ID: e.Item.ID, Seq: e.Seq, From: p.From, Type: p.Type, Authority: p.Authority, Urgent: p.Urgent, Quiet: p.Quiet, Tainted: p.SenderTainted, Schedule: p.Schedule}
+	m := Message{Hop: p.Hop, ID: e.Item.ID, Seq: e.Seq, From: p.From, Type: p.Type, Authority: p.Authority, Urgent: p.Urgent, Quiet: p.Quiet, Tainted: p.SenderTainted, Schedule: p.Schedule}
 	// One that can't be read still has to reach someone: it is only text, either way.
 	if err := json.Unmarshal(p.Body, &m.Envelope); err != nil || len(m.Envelope.Parts) == 0 {
 		m.Envelope = Envelope{Parts: []Part{{Text: string(p.Body)}}}

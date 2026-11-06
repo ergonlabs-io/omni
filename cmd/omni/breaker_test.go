@@ -190,3 +190,38 @@ func TestClearingASessionWithNoTrip(t *testing.T) {
 	}
 	_ = context.Background
 }
+
+func TestChannelTripClearingUsesPersonOnlyCLI(t *testing.T) {
+	home := socketHome(t)
+	store := breaker.OpenStore(daemon.PathsFor(home).Breakers)
+	id := breaker.ChannelID("fake-a", "fake-b")
+	trip := breaker.Trip{Session: id, Kind: breaker.KindChannel, Cap: breaker.CapChannelMessages, Unit: breaker.UnitMessages, Limit: 2, At: time.Now()}
+	if err := store.Trip(trip); err != nil {
+		t.Fatal(err)
+	}
+	// Even a channel's trip cannot be cleared from piped agent input.
+	pipe, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+	old := os.Stdin
+	os.Stdin = pipe
+	defer func() { os.Stdin = old }()
+	inv := &Invocation{Subcommand: "breaker", SubcommandArgs: []string{"clear", id, "--allow", "1"}}
+	if code := runBreaker(inv); code != exitUsage {
+		t.Fatalf("nonterminal clear returned %d", code)
+	}
+	if clears, err := store.Clearances(id); err != nil || len(clears) != 0 {
+		t.Fatalf("agent cleared channel: %+v %v", clears, err)
+	}
+	// The same existing person-authorized clearing path accepts channel IDs and limits.
+	limit := 4.0
+	if err := clearTrip(store, breaker.Clearance{Session: id, Limit: &limit}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	clears, err := store.Clearances(id)
+	if err != nil || len(clears) != 1 || clears[0].By == "" || clears[0].Cap != trip.Cap {
+		t.Fatalf("clearances %+v: %v", clears, err)
+	}
+}

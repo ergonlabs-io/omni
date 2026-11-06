@@ -135,7 +135,7 @@ func (s *Session) deliver(ctx context.Context, entries []event.Entry) (bool, err
 }
 
 func delivery(m inbox.Message) event.UserMessage {
-	return event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, Fence())}}, Source: event.SourcePeer}
+	return event.UserMessage{Hop: m.Hop, Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, Fence())}}, Source: event.SourcePeer}
 }
 
 // Fence is a new line to fence one delivery with, for inbox.Render.

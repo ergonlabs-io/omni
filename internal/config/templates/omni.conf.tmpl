@@ -89,8 +89,11 @@ redact = true
 
 # --- budget ----------------------------------------------------------------
 #
-# What sessions may spend. Each key is its own limit, and none is set unless you set
-# it. A session stops before the call that would start over a limit, so spending stays
+# What sessions may spend. Model-spending caps are unset unless you set them.
+# Peer delivery defaults to 32 hops, 1000 messages and 1000000 tokens per channel/day.
+# A channel is a pair of sessions; one encoded UTF-8 byte is charged as one token.
+# Channel trips keep their logs and require a person to clear them, even after midnight.
+# Each key is its own limit. A session stops before the call that would start over a limit, so spending stays
 # within one model call of it. A running daemon reads these before every call.
 #
 # For a native session, a session's limit covers the session and every session below
@@ -111,6 +114,9 @@ redact = true
 # session_max_dollars = 5.0
 # day_max_tokens      = 20000000
 # day_max_dollars     = 25.0
+# message_max_hops = 32
+# channel_day_max_messages = 1000
+# channel_day_max_tokens = 1000000
 # session_max_minutes = 120
 
 # --- MCP servers -----------------------------------------------------------

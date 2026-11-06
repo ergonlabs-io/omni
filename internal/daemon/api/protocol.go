@@ -968,6 +968,7 @@ type (
 	// PendingMessage is a message a session has received and not read. Text is what
 	// the sender wrote, so it proves nothing. The rest is the daemon's word.
 	PendingMessage struct {
+		Hop       int64           `json:"hop,omitempty"`
 		SessionID event.SessionID `json:"sessionId"`
 		From      string          `json:"from"`
 		Type      string          `json:"type"`

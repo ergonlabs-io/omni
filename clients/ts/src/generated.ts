@@ -1121,6 +1121,7 @@ messages: (PendingMessage[] | null)
 export interface PendingMessage {
 authority: string
 from: string
+hop?: (number | null)
 schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)
 sessionId: string
@@ -1406,6 +1407,7 @@ export interface PeerMessage {
 authority: string
 body: unknown
 from: string
+hop?: (number | null)
 quiet?: (boolean | null)
 schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)
@@ -1701,6 +1703,7 @@ scope: string
 }
 export interface UserMessage {
 content: (Part[] | null)
+hop?: (number | null)
 source: string
 }
 export interface VersionResult {

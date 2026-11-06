@@ -20,6 +20,10 @@ type Budget struct {
 	DayDollars     float64
 	// SessionMinutes is for wrapped agents, whose proxy keeps it. admit doesn't read it.
 	SessionMinutes int64
+	// Message and channel limits are enforced on peer delivery, with defaults when unset.
+	MessageMaxHops     int64
+	ChannelDayMessages int64
+	ChannelDayTokens   int64
 	// Broken names a key that can't be read as a limit.
 	Broken string
 }

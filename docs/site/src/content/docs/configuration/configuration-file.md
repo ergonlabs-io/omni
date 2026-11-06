@@ -2,7 +2,7 @@
 title: Configuration file
 summary: The ~/.omni tree, omni.conf's TOML keys, the six precedence layers,
   and how to find out which layer set a value.
-last_updated: 2026-08-31
+last_updated: 2026-11-06
 related:
   - ../getting-started/installation/
   - ../reference/cli/
@@ -442,7 +442,8 @@ their own settings.
 ## Budgets and circuit breakers
 
 `[budget]` says what sessions may spend, native and wrapped. Each key is its own limit,
-and none is set unless you set it:
+and model-spending limits are unset unless you set them. Peer-delivery limits have
+[defaults](#peer-message-limits):
 
 ```toml
 [budget]
@@ -647,3 +648,71 @@ Every key, its default, and whether it is applied yet is listed in the
 When something is surprising, `omni config show` annotates each effective
 value with the layer that set it. With six layers, "why is omni doing
 that?" is the question, and provenance is the whole answer.
+
+## Peer message limits
+
+Native agents and wrapped Claude Code or Codex sessions share the same daemon delivery
+guards for direct messages, questions, answers and results. Set these global limits in
+`~/.omni/omni.conf` (or override them for a daemon run with `omni serve -c`). A repository,
+agent configuration, environment variable or message cannot change them. Every value
+must be a positive integer; invalid configuration stops delivery.
+
+```toml
+[budget]
+message_max_hops = 32
+channel_day_max_messages = 1000
+channel_day_max_tokens = 1000000
+```
+
+The daemon records `hop` on the `peer_message` delivery, outside the sender's envelope.
+A message started by a person has hop 0. A response or forward adds one to its incoming
+hop. Peer inbox deliveries and parent task input preserve that depth; a zero hop may
+be omitted in serialized logs for compatibility with older entries. To prevent an agent
+resetting the chain by omitting `reply_to`, omni conservatively
+uses the highest hop received since the sender's latest human input, including unread
+messages. Explicit replies also retain the ancestry of the referenced message, even
+across human input. Claims in message text, metadata or supplied IDs have no authority.
+Hop 32 is allowed by default; hop 33 is refused, the sender hears why, and both sessions'
+logs and the daemon log record the refusal. New human input starts a fresh implicit
+chain; it does not clear a channel trip.
+
+A channel here is the unordered pair of session IDs. This version has no separately
+named channels. Both directions, all message types and all topics share one daily
+allowance, so renaming a session or switching topics cannot evade it. The daemon admits
+at most 1,000 messages and 1,000,000 tokens per channel per local calendar day by default.
+Because peers do not provide trustworthy tokenizer counts, each encoded UTF-8 byte of
+the envelope is charged as one token, a conservative upper bound rather than model
+usage. A message that would exceed either allowance is refused before delivery.
+Retries with the same sender, message ID and contents count once. Admission reserves
+budget before the recipient write; a failed recipient write keeps that reservation.
+
+Loop detection is always on: the fifth repeated round trip (the tenth alternating
+message) within ten minutes trips the channel. Each session may repeat different words
+from its peer; both sides must keep repeating their own words. Comparison ignores case,
+whitespace, timestamps, UUIDs, hex IDs, common message/session/request ID prefixes and
+explicit `id`, `message_id` or `request_id` values. Substantive changes, including normal
+numeric progress, break the repetition. The trip records both session IDs. Conversations
+making progress still have the hop and daily limits.
+
+Channel trips use the existing breaker store and appear in `omni breaker` with kind
+`channel` and a `channel-…` ID. The channel's append-only audit log retains admitted
+payloads, refused payloads, hop counts and clearances in the protected breaker directory,
+regardless of recording settings. Both session logs also retain trip and clearance
+notices. Trips survive daemon restarts and midnight: daily counts roll over, but a trip
+never clears itself, even if the configured limit is raised.
+
+Only a person at a terminal can clear one, through the same CLI as other breakers:
+
+```sh
+omni breaker
+omni breaker clear <channel-id> --allow 100
+omni breaker clear <channel-id> --limit 2000
+```
+
+For a message or token cap, a new limit replaces that day's cap and an allowance adds
+to it for that day. It must leave room for the next message. For `message_loop`,
+`--allow 1` starts loop observation again; `--limit N` also changes the number of repeated
+round trips required (at least two) for that channel. Clearances are recorded with who
+gave them and take effect on the next attempted delivery. Agents have no clearing tool
+or API and their sandboxes keep them out of the breaker directory. If the store cannot
+be read or written, delivery fails closed and existing logs are preserved.
