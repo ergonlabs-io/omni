@@ -18,8 +18,9 @@ import (
 const DefaultCaptureRetention = 7 * 24 * time.Hour
 
 // capturesExpired marks a session some of whose captures have gone, so the stored
-// requests that carried them to its model have to go too, once nothing runs it. It
-// is in the captures folder, so it goes when the session does.
+// requests that carried them to its model have to go too. It is in the captures
+// folder, so it goes when the session does, and a crash between the two leaves it
+// for the next sweep.
 const capturesExpired = ".expired"
 
 // CaptureSweep is what one sweep of captures removed.
@@ -44,14 +45,13 @@ func (s *Server) captureRetention() time.Duration {
 // SweepCaptures removes every capture older than the capture retention, and the
 // stored requests of each session that had one, as they carried it to the model.
 //
-// A capture goes whatever the session is doing: its model is told it has gone, and
-// can read the page again. A session's stored requests go only once nothing runs or
-// follows it, as a writer adds to them; until then the session is marked, and the
-// next sweep finishes. With a retention of 0 a session's captures go as soon as
-// nothing runs it, and not before.
-//
-// A session can't resume from the requests that are gone: its next request is built
-// from the log as always, with each capture that went in omni's words instead.
+// Both go whatever the session is doing: running, followed by a client or neither.
+// Its model is told the page has gone, and can read it again. A writer in the daemon
+// that has the session's requests open lets go of them (sessionlog.RemoveRequests)
+// and starts again from its next request, which is built from the log as always,
+// with each capture that went in omni's words instead. Anything that reads a removed
+// request later is told it was removed, and why. With a retention of 0 a session's
+// captures go as soon as nothing runs it, and not before.
 func (s *Server) SweepCaptures(ctx context.Context) (CaptureSweep, error) {
 	var out CaptureSweep
 	if s.cfg.SessionFiles == "" {
@@ -137,17 +137,7 @@ func (s *Server) sweepSession(ctx context.Context, id event.SessionID, cutoff ti
 	if !marked {
 		return removed, false, nil
 	}
-	if hold == nil {
-		hold, err = s.cfg.Sessions.Hold(ctx, id)
-		if errors.Is(err, sessionlog.ErrLeaseHeld) {
-			return removed, false, nil // the next sweep, once nothing runs it
-		}
-		if err != nil {
-			return removed, false, err
-		}
-		defer hold.Release()
-	}
-	if err := os.RemoveAll(filepath.Join(dir, "requests")); err != nil {
+	if err := sessionlog.RemoveRequests(dir, tools.CaptureRequestsGone); err != nil {
 		return removed, false, err
 	}
 	if err := os.Remove(filepath.Join(captures, capturesExpired)); err != nil && !errors.Is(err, fs.ErrNotExist) {

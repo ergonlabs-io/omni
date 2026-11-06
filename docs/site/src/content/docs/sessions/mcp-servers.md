@@ -370,17 +370,16 @@ Where each level stands:
 | Level | Today | Waiting for |
 |---|---|---|
 | Practice sites on this computer | Allowed | Nothing |
-| Real websites | Refused | Captures that are gone on time everywhere omni keeps a copy. See below |
+| Real websites | Refused | Its two safeguards, captures and the removal of old records, are built and wait to be switched on in an update to omni. `omni status` lists them until then. See below |
 | Websites you're signed in to | Refused | Everything real websites wait for, sign-ins kept under a key your computer holds, and the independent security review of omni's browser, as a site's cookies are as good as a password |
 | A hosted model driving the browser in a native session | Refused | The independent security review of omni's browser |
 | Your own Chrome, and your other apps | Refused | All of the above, and reviews and safeguards of their own |
 
-Real websites wait for one thing that is only partly there. A page's capture is
-removed on time, but a native session's stored requests, which carried it to the
-model, are removed only once nothing runs or follows the session, so a session left
-open for longer than `sessions.capture_retention_days` keeps the page there until it's
-let go. The other thing they waited for, old session records removed on a schedule,
-is there: see [Retention](../../configuration/configuration-file/#retention).
+The two things real websites waited for are now there. A page's capture is removed on
+time with every stored request that carried it, even while the session is open, and
+old session records are removed on a schedule: see
+[Retention](../../configuration/configuration-file/#retention). The level is turned on
+in an update to omni, not by a setting.
 
 Each start is its own launch:
 
@@ -442,10 +441,11 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   a screenshot are captures. They are kept beside the session's log in omni's home,
   where commands can't read them, never in the session's folders, and the log holds a
   note in their place. After `sessions.capture_retention_days` (7 by default) they go,
-  and so do the session's stored requests, which carried them to the model, once
-  nothing runs or follows the session. The session
-  stays: its model is told the page is gone and can read it again. This is the one
-  exception to omni keeping every request: what a page showed isn't kept for good.
+  and so do the session's stored requests, which carried them to the model, even
+  while the session runs or a client follows it. The session stays: its model is told
+  the page is gone and can read it again, and anything that reads one of those
+  requests later is told it was removed with the page. This is the one exception to
+  omni keeping every request: what a page showed isn't kept for good.
 - **Addresses are kept without their data.** Wherever omni writes down an address the
   browser went to, the query string and anything after `#` are left out, as tokens and
   codes travel there. The model's own words keep what it wrote.

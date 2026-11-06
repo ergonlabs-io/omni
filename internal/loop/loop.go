@@ -1091,3 +1091,49 @@ func (s *Session) loadCapture(c event.Capture) ([]byte, bool) {
 	}
 	return tools.LoadCapture(s.cfg.ImageRoot, s.cfg.Meta.ID, c)
 }
+
+// shown is the captures one request was built with, page text and pictures, by
+// digest.
+type shown []string
+
+// loaders are loadImage and loadCapture, noting each capture they hand over.
+func (s *Session) loaders(seen *shown) (func(event.Image) ([]byte, bool), func(event.Capture) ([]byte, bool)) {
+	image := func(img event.Image) ([]byte, bool) {
+		data, ok := s.loadImage(img)
+		if ok && img.Capture {
+			*seen = append(*seen, img.SHA256)
+		}
+		return data, ok
+	}
+	capture := func(c event.Capture) ([]byte, bool) {
+		data, ok := s.loadCapture(c)
+		if ok {
+			*seen = append(*seen, c.SHA256)
+		}
+		return data, ok
+	}
+	return image, capture
+}
+
+// RequestRemover is a RequestStore that can remove what it holds, as the daemon's
+// capture sweep does.
+type RequestRemover interface {
+	RemoveAll(why string) error
+}
+
+// outlived removes the session's stored requests if a capture the last one was built
+// with has gone since. The sweep that removed the capture removed the stored
+// requests with it, but a request built before that and stored after would keep the
+// page past its time.
+func (s *Session) outlived(seen shown) error {
+	r, ok := s.cfg.Requests.(RequestRemover)
+	if !ok || len(seen) == 0 {
+		return nil
+	}
+	for _, sha := range seen {
+		if !tools.CaptureKept(s.cfg.ImageRoot, s.cfg.Meta.ID, sha) {
+			return r.RemoveAll(tools.CaptureRequestsGone)
+		}
+	}
+	return nil
+}

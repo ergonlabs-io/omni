@@ -64,10 +64,11 @@ var (
 	egress          = Control{What: "limits on which addresses the browser can reach", in: "internal/egress"}
 	// captures is built (internal/tools/captures.go, internal/daemon/api/captures.go)
 	// and kept apart from the log, the session's folders, its commands and every client
-	// but the local owner. It doesn't count yet because a copy of each page outlives
-	// it: a native session's stored requests carry the page to the model, and they go
-	// with the captures only once nothing runs or follows the session. A session held
-	// past capture_retention_days keeps the page there until it's let go.
+	// but the local owner. When one expires, the stored requests that carried it go
+	// too, under a running or followed session's writer (sessionlog.RemoveRequests),
+	// and a request stored after is caught by the loop (loop.outlived). It isn't
+	// marked here yet: pointing it at its code is what turns real websites on, which is
+	// its own change.
 	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
 	// retention is built: the daemon deletes sessions nothing has touched for
 	// retention_days (90 by default) at start and every hour, by sessions.gc's rules

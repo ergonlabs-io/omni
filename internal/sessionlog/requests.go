@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -71,6 +74,27 @@ const (
 
 var requestCRC = crc32.MakeTable(crc32.Castagnoli)
 
+// ErrRequestRemoved is what reading a stored request gives once a session's stored
+// requests have been removed (RemoveRequests). Its message says why.
+var ErrRequestRemoved = errors.New("sessionlog: this stored request was removed")
+
+// requestsRemoved is the file beside requests/ that says its requests were removed,
+// why, and where each thread's numbering got to, so that no number is issued twice.
+const requestsRemoved = "requests.removed"
+
+type removedRecord struct {
+	AtMs   int64             `json:"atMs"`
+	Why    string            `json:"why"`
+	Floors map[string]uint64 `json:"floors"` // per chain, the highest number that could have been issued
+}
+
+// openStores is every request store in this process, by its directory, so that one
+// session's stored requests can be removed under a writer that has them open.
+var openStores = struct {
+	sync.Mutex
+	dirs map[string]map[*Requests]struct{}
+}{dirs: map[string]map[*Requests]struct{}{}}
+
 // Requests stores one session's request bodies as prefix deltas, per thread. It
 // is safe for concurrent use.
 type Requests struct {
@@ -84,18 +108,153 @@ type Requests struct {
 	durable map[string]*chainDurability
 	clock   uint64
 	closed  bool
+	// removed is, per chain, the highest number a removal took: Sync has nothing
+	// to make durable at or below it.
+	removed map[string]uint64
 }
 
 // OpenRequests returns the request store of the session in sessionDir. Nothing
 // is created until the first request.
 func OpenRequests(sessionDir string) *Requests {
-	return &Requests{
-		dir:     filepath.Join(sessionDir, requestsDir),
+	s := &Requests{
+		dir:     filepath.Clean(filepath.Join(sessionDir, requestsDir)),
 		sync:    (*os.File).Sync,
 		warn:    log.Printf,
 		chains:  map[string]*requestChain{},
 		durable: map[string]*chainDurability{},
+		removed: map[string]uint64{},
 	}
+	openStores.Lock()
+	defer openStores.Unlock()
+	if openStores.dirs[s.dir] == nil {
+		openStores.dirs[s.dir] = map[*Requests]struct{}{}
+	}
+	openStores.dirs[s.dir][s] = struct{}{}
+	return s
+}
+
+// RemoveRequests removes the stored requests of the session in sessionDir, and says
+// why to whoever reads one later. It works under a writer in this process that has
+// them open, as a running or followed session's does: the writer lets go of its
+// chains and of the bodies it kept to compare against, and the next request of each
+// thread starts a new chain from a snapshot, numbered on from the last, so a ref to a
+// removed record finds that it was removed rather than another body. A writer in
+// another process isn't reached: what it adds to a chain it has open goes into a file
+// that is no longer there.
+func RemoveRequests(sessionDir, why string) error {
+	dir := filepath.Clean(filepath.Join(sessionDir, requestsDir))
+	openStores.Lock()
+	defer openStores.Unlock()
+	var stores []*Requests
+	for s := range openStores.dirs[dir] {
+		stores = append(stores, s)
+	}
+	for _, s := range stores {
+		s.mu.Lock()
+	}
+	defer func() {
+		for _, s := range stores {
+			s.mu.Unlock()
+		}
+	}()
+
+	rec, err := readRemoved(sessionDir)
+	if err != nil {
+		return err
+	}
+	floors := map[string]uint64{}
+	for name, n := range rec.Floors {
+		floors[name] = n
+	}
+	// An open chain knows its last number.
+	var errs []error
+	open := map[string]bool{}
+	for _, s := range stores {
+		for name, c := range s.chains {
+			n, err := c.closeAt()
+			errs = append(errs, err)
+			floors[name] = max(floors[name], n)
+			open[name] = true
+			delete(s.chains, name)
+		}
+	}
+	// Any other's numbers are at most its floor and the count of its records since,
+	// and a record takes more than a byte, so the file's size bounds them without
+	// reading it.
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), requestSuffix)
+		if !ok || open[name] {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		floors[name] = max(floors[name], rec.Floors[name]+uint64(info.Size()))
+	}
+	for _, s := range stores {
+		for name, n := range floors {
+			s.removed[name] = max(s.removed[name], n)
+			delete(s.durable, name)
+		}
+	}
+	// The record goes first: a crash between the two leaves requests that say they
+	// were removed, and the next removal finishes.
+	rec = removedRecord{AtMs: time.Now().UnixMilli(), Why: why, Floors: floors}
+	if err := writeRemoved(sessionDir, rec); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := syncDir(sessionDir, (*os.File).Sync); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// RemoveAll is RemoveRequests for this store's session.
+func (s *Requests) RemoveAll(why string) error {
+	return RemoveRequests(filepath.Dir(s.dir), why)
+}
+
+// readRemoved is the record of a session's removed requests, empty if there is none.
+func readRemoved(sessionDir string) (removedRecord, error) {
+	data, err := os.ReadFile(filepath.Join(sessionDir, requestsRemoved))
+	if errors.Is(err, fs.ErrNotExist) {
+		return removedRecord{}, nil
+	}
+	if err != nil {
+		return removedRecord{}, err
+	}
+	var rec removedRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		// Numbering on from nothing could issue a number twice. A body's CRC
+		// still catches that in every ref written since refs carried one.
+		return removedRecord{Why: "the record of why is damaged"}, nil
+	}
+	return rec, nil
+}
+
+func writeRemoved(sessionDir string, rec removedRecord) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(sessionDir, ".requests-removed-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(sessionDir, requestsRemoved))
 }
 
 // PutRequest stores body in thread's chain and returns a reference to it. The
@@ -147,6 +306,10 @@ func (s *Requests) Sync(ref event.BlobRef) error {
 	}
 	name, n := id.name, id.n
 	s.mu.Lock()
+	if n <= s.removed[name] {
+		s.mu.Unlock()
+		return nil // removed: there is nothing left to keep
+	}
 	d := s.durable[name]
 	if d == nil {
 		d = &chainDurability{}
@@ -163,6 +326,12 @@ func (s *Requests) Sync(ref event.BlobRef) error {
 		return nil
 	}
 	if err := s.syncChain(name, d.named); err != nil {
+		s.mu.Lock()
+		gone := n <= s.removed[name]
+		s.mu.Unlock()
+		if gone {
+			return nil // removed while this was syncing it
+		}
 		d.err = fmt.Errorf("sessionlog: %s: %w", ref, err)
 		return d.err
 	}
@@ -193,6 +362,14 @@ func (s *Requests) syncChain(name string, named bool) error {
 
 // Close closes every chain. A later PutRequest gets ErrClosed.
 func (s *Requests) Close() error {
+	openStores.Lock()
+	if stores := openStores.dirs[s.dir]; stores != nil {
+		delete(stores, s)
+		if len(stores) == 0 {
+			delete(openStores.dirs, s.dir)
+		}
+	}
+	openStores.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
@@ -278,7 +455,17 @@ func (s *Requests) openChain(name string) (*requestChain, error) {
 		f.Close()
 		return nil, err
 	}
-	c := &requestChain{name: name, f: f}
+	c := &requestChain{name: name, f: f, n: s.removed[name]}
+	if len(data) == 0 {
+		// A chain whose requests were removed numbers on from them, whichever
+		// process removed them.
+		rec, err := readRemoved(filepath.Dir(s.dir))
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		c.n = max(c.n, rec.Floors[name])
+	}
 	good := scanRequests(data, func(r requestRecord) { c.n = max(c.n, r.n) })
 	c.size = int64(good)
 	if good < len(data) {
@@ -370,11 +557,20 @@ func (c *requestChain) recover() {
 }
 
 func (c *requestChain) close() error {
+	_, err := c.closeAt()
+	return err
+}
+
+// closeAt closes the chain and says the last number it issued.
+func (c *requestChain) closeAt() (uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f := c.f
 	c.f, c.recent, c.buf = nil, nil, nil
-	return f.Close()
+	if f == nil {
+		return c.n, nil
+	}
+	return c.n, f.Close()
 }
 
 func appendRequestHeader(dst []byte, n, base uint64, keep, end int, tail []byte) ([]byte, uint32) {
@@ -484,6 +680,16 @@ func (r *RequestReader) Get(ref event.BlobRef) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	body, err := r.get(ref, id)
+	if err != nil {
+		if rec, rerr := readRemoved(filepath.Dir(r.dir)); rerr == nil && rec.AtMs != 0 && id.n <= rec.Floors[id.name] {
+			return nil, fmt.Errorf("%w on %s: %s", ErrRequestRemoved, time.UnixMilli(rec.AtMs).Format(time.DateTime), rec.Why)
+		}
+	}
+	return body, err
+}
+
+func (r *RequestReader) get(ref event.BlobRef, id requestID) ([]byte, error) {
 	records, err := r.load(id.name)
 	if err != nil {
 		return nil, err

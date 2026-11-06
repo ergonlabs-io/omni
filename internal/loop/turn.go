@@ -226,7 +226,9 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	if err != nil {
 		return failedTurn("%v", err), false
 	}
-	req, err := project.Build(ctx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: s.loadImage, Captures: s.loadCapture})
+	var seen shown
+	images, captures := s.loaders(&seen)
+	req, err := project.Build(ctx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: images, Captures: captures})
 	switch {
 	case ctx.Err() != nil:
 		return interrupted, false
@@ -234,7 +236,7 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 		return failedTurn("build the request: %v", err), false
 	}
 
-	res, end, ok := s.call(ctx, turn, n, req)
+	res, end, ok := s.call(ctx, turn, n, req, seen)
 	if !ok {
 		// Send it again if that made room. This step's slot stays empty.
 		if end.overflow && s.compact(ctx, turn, compactOverflow) {
@@ -325,10 +327,13 @@ type response struct {
 // call sends a request until it works or there's no point. Each attempt is its own
 // model_call, because a failed one costs money too. Sending again is safe however
 // far the last attempt got, since nothing runs but what a finished response lists.
-func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req project.Request) (*response, ending, bool) {
+func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req project.Request, seen shown) (*response, ending, bool) {
 	ref, err := s.cfg.Requests.PutRequest(req.Thread, req.Body)
 	if err == nil {
 		err = s.cfg.Requests.Sync(ref)
+	}
+	if err == nil {
+		err = s.outlived(seen)
 	}
 	if err != nil {
 		return nil, failedTurn("%v", s.fail(fmt.Errorf("loop: store request: %w", err))), false

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -18,7 +20,8 @@ import (
 // goes to the local owner who asks for it, and nowhere else: not to a paired phone,
 // a peer or anything else without the capture grant, and not into the daemon's own
 // log. After the capture retention it is gone from the captures and from the stored
-// requests that carried it to the model. No browser, site or model is involved.
+// requests that carried it to the model, while the session runs too. No browser, site
+// or model is involved.
 
 const plantedCapture = "PLANTED-c4a7e02b"
 
@@ -210,27 +213,70 @@ func TestNoCaptureRetentionRemovesThemOnceNothingRunsTheSession(t *testing.T) {
 	}
 }
 
-// A capture past its retention goes even while the session runs. Its stored requests
-// wait for the session to stop, and go at the next sweep.
-func TestARunningSessionLosesItsOldCapturesAndLaterItsRequests(t *testing.T) {
-	c := newCaptured(t)
-	held, err := c.store.Acquire(t.Context(), c.id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.clock = time.Now().Add(8 * 24 * time.Hour)
-	if got, err := c.srv.SweepCaptures(t.Context()); err != nil || got.Captures != 2 || got.Requests != 0 {
-		t.Fatalf("while held: %+v %v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(c.dir, "requests")); err != nil {
-		t.Fatal("the requests went under a writer")
-	}
-	held.Release()
-	if got, err := c.srv.SweepCaptures(t.Context()); err != nil || got.Requests != 1 {
-		t.Fatalf("%+v %v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(c.dir, "requests")); !os.IsNotExist(err) {
-		t.Fatalf("the stored requests are still there: %v", err)
+// A capture past its retention goes even while the session runs or a client follows
+// it, and so do the stored requests that carried it, under the writer that has them
+// open. The writer goes on, and anything that reads an old request is told the page
+// was removed.
+func TestARunningSessionLosesItsOldCapturesAndItsRequestsTogether(t *testing.T) {
+	for name, hold := range map[string]func(c *captured) func(){
+		"running": func(c *captured) func() {
+			held, err := c.store.Acquire(t.Context(), c.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() { held.Release() }
+		},
+		"followed": func(c *captured) func() {
+			follower := c.client("phone")
+			rpc[SubscribeResult](t, follower, "session.subscribe", SubscribeParams{SessionID: c.id})
+			if _, err := c.store.Acquire(t.Context(), c.id); !errors.Is(err, sessionlog.ErrLeaseHeld) {
+				t.Fatalf("the follower doesn't hold it: %v", err)
+			}
+			return func() { follower.Close() }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCaptured(t)
+			// The writer, with its chain open and the page in it.
+			writer := sessionlog.OpenRequests(c.dir)
+			defer writer.Close()
+			old, err := writer.PutRequest("main", []byte(`{"messages":[{"role":"tool","content":"Your account number is `+plantedCapture+`"}]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := hold(c)
+			defer release()
+
+			c.clock = time.Now().Add(8 * 24 * time.Hour)
+			if got, err := c.srv.SweepCaptures(t.Context()); err != nil || got.Captures != 2 || got.Requests != 1 {
+				t.Fatalf("while held: %+v %v", got, err)
+			}
+			var all []byte
+			filepathWalk(t, c.dir, func(data []byte) { all = append(all, data...) })
+			if bytes.Contains(all, []byte("Your account number")) {
+				t.Fatal("the page's text is still in the session's files")
+			}
+			_, err = sessionlog.NewRequestReader(c.dir).Get(old)
+			if !errors.Is(err, sessionlog.ErrRequestRemoved) || !strings.Contains(err.Error(), "a page omni's browser showed") {
+				t.Fatalf("reading the old request: %v", err)
+			}
+
+			// The writer goes on, from a new chain.
+			next, err := writer.PutRequest("main", []byte(`{"messages":[{"role":"tool","content":"`+project.CaptureGone+`"}]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Sync(next); err != nil {
+				t.Fatal(err)
+			}
+			if body, err := sessionlog.NewRequestReader(c.dir).Get(next); err != nil || !bytes.Contains(body, []byte("no longer kept")) {
+				t.Fatalf("the next request: %q %v", body, err)
+			}
+			// Nothing is left for a later sweep.
+			if got, err := c.srv.SweepCaptures(t.Context()); err != nil || got.Captures != 0 || got.Requests != 0 {
+				t.Fatalf("the next sweep: %+v %v", got, err)
+			}
+		})
 	}
 }
 

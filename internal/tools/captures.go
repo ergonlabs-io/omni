@@ -62,6 +62,24 @@ func keepFile(root string, id event.SessionID, dir, name string, data []byte) er
 	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
+// CaptureRequestsGone is why a session's stored requests were removed when one of its
+// captures was: they carried the page to the model, and go with it.
+const CaptureRequestsGone = "it carried a page omni's browser showed, and those are removed after sessions.capture_retention_days"
+
+// CaptureKept says whether a session's capture, page text or picture, is still kept
+// under the sessions directory root.
+func CaptureKept(root string, session event.SessionID, sha256 string) bool {
+	if !digestPattern.MatchString(sha256) {
+		return false
+	}
+	dir, err := sessionlog.Dir(root, session)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir, CapturesDir, sha256))
+	return err == nil
+}
+
 // LoadCapture reads a capture the log names, under the sessions directory root, for
 // the session asking. Only the session that took a capture gets it back: a fork's
 // copied entries name the session they came from, and a fork doesn't inherit what
