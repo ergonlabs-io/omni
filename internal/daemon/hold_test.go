@@ -14,6 +14,7 @@ import (
 const (
 	fakeKey    = "sk-fake-not-a-real-key"
 	holdReason = "independent review"
+	addReason  = "omni key add"
 	allowReal  = "allow_real_credentials = true\n"
 )
 
@@ -38,7 +39,9 @@ func refused(t *testing.T, m Models, model string) {
 	if err == nil || p != nil || overridden {
 		t.Fatalf("not refused: %v %v %v", p, overridden, err)
 	}
-	if !strings.Contains(err.Error(), holdReason) {
+	// A provider's own API asks for a key added to omni. Anything else is still
+	// held, and says so.
+	if !strings.Contains(err.Error(), holdReason) && !strings.Contains(err.Error(), addReason) {
 		t.Errorf("doesn't say why: %q", err)
 	}
 	if strings.Contains(err.Error(), fakeKey) {

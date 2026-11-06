@@ -581,7 +581,7 @@ func TestSetModelSaysWhenTheChoiceCantRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Ready || got.Model.ReasonCode != api.ReasonHeld || got.Model.Default != "claude-test" {
+	if got.Ready || got.Model.ReasonCode != api.ReasonNoCredential || got.Model.Default != "claude-test" {
 		t.Fatalf("%+v", got)
 	}
 }

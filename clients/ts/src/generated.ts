@@ -46,6 +46,9 @@ BrowserTabParams?: BrowserTabParams
 BrowserURLParams?: BrowserURLParams
 BrowserWatchParams?: BrowserWatchParams
 BrowserWatchResult?: BrowserWatchResult
+BudgetCaps?: BudgetCaps
+BudgetDayCapParams?: BudgetDayCapParams
+BudgetLimits?: BudgetLimits
 CancelParams?: CancelParams
 CancelResult?: CancelResult
 Capture?: Capture
@@ -110,6 +113,12 @@ HelloResult?: HelloResult
 Image?: Image
 Input?: Input
 InterruptParams?: InterruptParams
+KeyAddParams?: KeyAddParams
+KeyAddResult?: KeyAddResult
+KeyListResult?: KeyListResult
+KeyProject?: KeyProject
+KeyRef?: KeyRef
+KeyScopeParams?: KeyScopeParams
 KillWriterParams?: KillWriterParams
 KillWriterResult?: KillWriterResult
 LastTurn?: LastTurn
@@ -162,6 +171,7 @@ ProcessRef?: ProcessRef
 Project?: Project
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
+ProviderKey?: ProviderKey
 ProviderStatus?: ProviderStatus
 ReadCaptureParams?: ReadCaptureParams
 ReadCaptureResult?: ReadCaptureResult
@@ -572,6 +582,22 @@ sessionId: string
 export interface BrowserWatchResult {
 state: BrowserState
 subscriptionId: string
+}
+export interface BudgetCaps {
+limits: BudgetLimits
+lines: (string[] | null)
+locked?: (string | null)
+}
+export interface BudgetLimits {
+broken?: (string | null)
+dayMaxDollars?: (number | null)
+dayMaxTokens?: (number | null)
+sessionMaxDollars?: (number | null)
+sessionMaxMinutes?: (number | null)
+sessionMaxTokens?: (number | null)
+}
+export interface BudgetDayCapParams {
+dayMaxDollars: number
 }
 export interface CancelParams {
 clientMsgId: string
@@ -1022,6 +1048,44 @@ export interface InterruptParams {
 clientMsgId?: (string | null)
 sessionId: string
 turnId?: (string | null)
+}
+export interface KeyAddParams {
+allProjects?: (boolean | null)
+here?: (string | null)
+key: string
+projects?: (string[] | null)
+provider: string
+}
+export interface KeyAddResult {
+budget: BudgetCaps
+first: boolean
+key: ProviderKey
+}
+export interface ProviderKey {
+added: boolean
+addedAt?: (string | null)
+allProjects: boolean
+projects: (KeyProject[] | null)
+provider: string
+}
+export interface KeyProject {
+id: string
+name?: (string | null)
+}
+export interface KeyListResult {
+budget: BudgetCaps
+kept: string
+keys: (ProviderKey[] | null)
+problem?: (string | null)
+}
+export interface KeyRef {
+provider: string
+}
+export interface KeyScopeParams {
+allProjects?: (boolean | null)
+here?: (string | null)
+projects?: (string[] | null)
+provider: string
 }
 export interface KillWriterParams {
 pid: number
@@ -1697,6 +1761,7 @@ export interface Methods {
   'browser.takeover': { params: BrowserRef; result: BrowserState }
   'browser.unwatch': { params: UnwatchParams; result: Empty }
   'browser.watch': { params: BrowserWatchParams; result: BrowserWatchResult }
+  'budget.setDayCap': { params: BudgetDayCapParams; result: BudgetCaps }
   'daemon.hello': { params: HelloParams; result: HelloResult }
   'daemon.setModel': { params: SetModelParams; result: StatusResult }
   'daemon.settings': { params: Empty; result: SettingsResult }
@@ -1713,6 +1778,10 @@ export interface Methods {
   'gateway.setKey': { params: GatewayKeyParams; result: Gateway }
   'gateway.test': { params: GatewayTestParams; result: GatewayTestResult }
   'inbox.list': { params: ListInboxParams; result: ListInboxResult }
+  'key.add': { params: KeyAddParams; result: KeyAddResult }
+  'key.list': { params: Empty; result: KeyListResult }
+  'key.remove': { params: KeyRef; result: KeyListResult }
+  'key.scope': { params: KeyScopeParams; result: ProviderKey }
   'mcpAuth.begin': { params: MCPBeginParams; result: SignInPrompt }
   'mcpAuth.cancel': { params: MCPSignInRef; result: Empty }
   'mcpAuth.findCommand': { params: MCPCommandRef; result: MCPCommand }

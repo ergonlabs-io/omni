@@ -49,6 +49,7 @@ var layers = map[string]layer{
 	"internal/enablement":   layerCore,
 	"internal/event":        layerCore,
 	"internal/glob":         layerCore,
+	"internal/keychain":     layerCore, // the OS keychain, for MCP sign-ins and provider keys
 	"internal/sessionbus":   layerCore,
 	"internal/sessionlog":   layerCore,
 	"internal/suggest":      layerCore,
@@ -58,6 +59,7 @@ var layers = map[string]layer{
 	"internal/peerproto": layerProtocol,
 	"internal/relay":     layerProtocol,
 
+	"internal/apikeys":       layerServices,
 	"internal/address":       layerServices,
 	"internal/artifacts":     layerServices,
 	"internal/breaker":       layerServices,

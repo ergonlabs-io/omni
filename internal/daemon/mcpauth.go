@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/apikeys"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -20,12 +21,19 @@ import (
 // the keychain waits until a server, or a person, needs it. Each stdio secret it
 // hands out or is given goes to secrets, so that what sessions' tools say is
 // redacted of it.
-func NewMCPAuth(home string, logger *log.Logger, secrets *tools.Secrets) *auth.Manager {
+func NewMCPAuth(home string, logger *log.Logger, secrets *tools.Secrets, keys *apikeys.Store) *auth.Manager {
 	opts := auth.Options{
 		Keychain:          auth.OSKeychain(),
 		ClientMetadataURL: auth.DefaultClientMetadataURL,
-		KnownKeys:         func() []string { return heldKeys(home) },
-		Logf:              logger.Printf,
+		// A key a person added to omni is a provider key too, and can't be bound.
+		KnownKeys: func() []string {
+			held := heldKeys(home)
+			if keys != nil {
+				held = append(held, keys.Values()...)
+			}
+			return held
+		},
+		Logf: logger.Printf,
 	}
 	if secrets != nil {
 		opts.Seen = func(value string) { secrets.Add(value) }

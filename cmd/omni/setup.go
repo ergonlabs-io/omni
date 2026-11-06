@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -52,8 +53,9 @@ set there has to be changed there.
 
 "refresh" asks each provider, or one, for the models it offers: one request to its
 models list, and no model call. Listing omni does nothing else to reach a provider,
-so a list stays as it was until you refresh it. While omni holds real credentials, a
-provider that takes a key isn't asked. Claude Code and Codex are listed as agents
+so a list stays as it was until you refresh it. A provider's own API is asked once
+you've added a key for it (omni key add), and a backend or gateway that takes a key
+isn't asked while omni holds real credentials. Claude Code and Codex are listed as agents
 once linked (omni agents), and start their own sessions rather than set the default.
 
 FLAGS
@@ -100,12 +102,14 @@ func usageError(help, format string, args ...any) int {
 	return exitUsage
 }
 
-func printJSON(v any) int {
+func printJSON(v any) int { return printJSONTo(os.Stdout, v) }
+
+func printJSONTo(w io.Writer, v any) int {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return report(err)
 	}
-	fmt.Fprintf(os.Stdout, "%s\n", data)
+	fmt.Fprintf(w, "%s\n", data)
 	return exitOK
 }
 

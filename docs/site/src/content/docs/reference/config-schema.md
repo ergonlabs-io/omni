@@ -61,7 +61,7 @@ Global only. A repo can't set these. See
 |---|---|---|---|
 | `native.model` | string | none | The model of a session that names none, and whose project doesn't |
 | `native.backend` | string | none | A `[backends]` name for native sessions to call. It must be at a loopback address, with no `api_key_env`, unless `native.allow_real_credentials` is on |
-| `native.allow_real_credentials` | bool | `false` | Lets native sessions use real provider credentials, and logs each run that does. Without it they're refused, because the sandbox hasn't had an independent review. See [Native sessions](../../configuration/configuration-file/#native-sessions) |
+| `native.allow_real_credentials` | bool | `false` | Lets native sessions use a key from the daemon's environment, `~/.omni/credentials` or a backend, and logs each run that does. A key you add with `omni key add` doesn't need it. See [Native sessions](../../configuration/configuration-file/#native-sessions) |
 | `native.first_party_servers` | list of strings | none | Servers omni ships to turn on: `omni.browser` is the one so far. Only `omni.conf` can set it. See [Servers omni ships](../../sessions/mcp-servers/#servers-omni-ships) |
 | `native.browser_headed` | bool | `false` | Shows omni's browser in a window, which you can watch and take over, instead of running it with none. Only `omni.conf` can set it. See [The browser](../../sessions/mcp-servers/#the-browser) |
 | `native.max_inflight` | integer | `8` | How many model requests one provider account takes at once, across every native session. See [Model capacity](../../configuration/configuration-file/#model-capacity) |
@@ -110,6 +110,8 @@ Limits on an MCP server in native sessions, by the server's name. See
 What sessions may spend, native and wrapped. See
 [Budgets and circuit breakers](../../configuration/configuration-file/#budgets-and-circuit-breakers).
 None of these has a default, a repo can't set them, and neither can `OMNI_*`.
+`omni key cap` and the app's settings can set `budget.day_max_dollars` in omni's own
+settings, under `omni.conf`, which wins.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

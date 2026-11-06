@@ -70,6 +70,7 @@ SUBCOMMANDS
     agents       show Claude Code and Codex, and link them to omni
     models       list models, and set the default
     gateway      connect omni to an inference gateway
+    key          add your own API key for native sessions, and a spend cap
     device       show this device's name, or set it once
 
   Reserved, not yet implemented — these exit with an error:

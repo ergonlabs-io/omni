@@ -175,22 +175,53 @@ func listHold(name string) string {
 		"omni.conf yourself.", name)
 }
 
-// listFamily lists a provider's own API. Every one takes a key, so while real
-// credentials are held it isn't asked, and its key isn't read.
+// familyListHold is why a provider's own API wasn't asked for its models: no key
+// was added for it.
+func familyListHold(family string) string {
+	return fmt.Sprintf("omni didn't ask %s for its models, because no key was added for it. It offers the models config names "+
+		"meanwhile. Add a key with: omni key add %s, or in the app's settings.", familyLabel(family), family)
+}
+
+// addedKey is the key a person added for family, if any, for listing its models.
+func (s *Settings) addedKey(family string) (string, bool, error) {
+	if s.Readiness == nil || s.Readiness.Models.Keys == nil {
+		return "", false, nil
+	}
+	key, ok, err := s.Readiness.Models.Keys.Any(family)
+	if ok && s.Readiness.Models.Secrets != nil {
+		s.Readiness.Models.Secrets.Add(key)
+	}
+	return key, ok, err
+}
+
+// listFamily lists a provider's own API. Every one takes a key: the one a person
+// added, or under native.allow_real_credentials one from the environment. With
+// neither it isn't asked.
 func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family string) {
 	base := s.catalog.baseOf(family)
 	origin := familyOrigin(family, base)
-	if !eff.NativeRealCredentials.V {
-		s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld, problem: listHold(familyLabel(family))})
+	var prov provider.Provider
+	var err error
+	switch key, added, keyErr := s.addedKey(family); {
+	case keyErr != nil:
+		s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListNoCredential, problem: keyErr.Error()})
 		return
+	case added:
+		// Listing models sends the key to its own provider and runs no session, so any
+		// key a person added will do, whichever projects it covers.
+		prov, err = provider.WithKey(family, key, base)
+	case !eff.NativeRealCredentials.V:
+		s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListNoCredential, problem: familyListHold(family)})
+		return
+	default:
+		prov, err = provider.NewAt(eff, family, base)
+		if err == nil && s.Logf != nil {
+			s.Logf("%s: listing models with a real credential, under native.allow_real_credentials", family)
+		}
 	}
-	prov, err := provider.NewAt(eff, family, base)
 	if err != nil {
 		s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListNoCredential, problem: err.Error()})
 		return
-	}
-	if s.Logf != nil {
-		s.Logf("%s: listing models with a real credential, under native.allow_real_credentials", family)
 	}
 	s.list(ctx, family, origin, prov, config.Backend{Name: familyLabel(family), BaseURL: base}, func(model string) bool {
 		// A provider's own list has embeddings, images and speech in it too. Only what

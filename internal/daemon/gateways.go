@@ -49,7 +49,7 @@ func (s *Settings) Gateways() api.GatewayListResult {
 	}
 	model := s.Readiness.Models.Default()
 	states := map[string]api.ProviderStatus{}
-	for _, p := range providers(eff, model, s.Readiness.Models.Helpers) {
+	for _, p := range providers(eff, model, s.Readiness.Models) {
 		states[p.Name] = p
 	}
 	for _, name := range slices.Sorted(maps.Keys(eff.Backends.V)) {

@@ -330,7 +330,7 @@ func TestHeldKeysFindProviderKeysOnly(t *testing.T) {
 }
 
 func TestDaemonSignInsDontReachARealKeychainInTests(t *testing.T) {
-	m := NewMCPAuth(t.TempDir(), log.New(os.Stderr, "", 0), nil)
+	m := NewMCPAuth(t.TempDir(), log.New(os.Stderr, "", 0), nil, nil)
 	defer m.Close()
 	if err := m.SetToken("https://mcp.example.com/mcp", "a-fine-looking-token"); err == nil {
 		t.Fatal("a test reached a keychain")

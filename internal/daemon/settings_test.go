@@ -74,7 +74,7 @@ func TestAnOverrideCannotLiftTheCredentialHold(t *testing.T) {
 func TestSessionKeysCannotReachARealCredential(t *testing.T) {
 	m := modelsWith(t, "[native]\nsubagent_model = \"gpt-5\"\n[models.\"*\"]\ncontext_window = 1000\n")
 	_, _, err := m.Provider(event.SessionMeta{Model: "gpt-5"})
-	if err == nil || !strings.Contains(err.Error(), "sandbox") {
+	if err == nil || !strings.Contains(err.Error(), "omni key add") {
 		t.Fatalf("the hold should stand, got %v", err)
 	}
 }

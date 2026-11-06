@@ -218,9 +218,10 @@ names later.
 
 Provider credentials can't be bound. A provider's URL, a provider's sign-in page or a
 provider's key is refused, so this is no way around
-[the same rule](../configuration/configuration-file/#native-sessions-dont-use-real-provider-credentials)
-for native sessions. The check knows the common shapes of keys, and the keys this
-machine holds.
+[the rule](../configuration/configuration-file/#native-sessions-run-on-a-key-you-add)
+that native sessions call a provider only with a key you added. The check knows the
+common shapes of keys, and the keys this machine holds, including those you added
+with `omni key add`.
 
 ### Giving a stdio server a secret
 

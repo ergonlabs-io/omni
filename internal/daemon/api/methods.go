@@ -167,6 +167,13 @@ var methodTable = func() map[string]method {
 		def("gateway.refresh", grantGateway, (*call).gatewayRefresh),
 		def("gateway.remove", grantGateway, (*call).gatewayRemove),
 		def("gateway.select", grantGateway, (*call).gatewaySelect),
+		// A provider key, and the spend cap shown with the first one, are handed over
+		// as a gateway's key is, so they take its grant.
+		def("key.list", grantConfigure, (*call).keyList),
+		def("key.add", grantGateway, (*call).keyAdd),
+		def("key.scope", grantGateway, (*call).keyScope),
+		def("key.remove", grantGateway, (*call).keyRemove),
+		def("budget.setDayCap", grantGateway, (*call).budgetSetDayCap),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 

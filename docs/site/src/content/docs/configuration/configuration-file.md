@@ -230,28 +230,46 @@ A 429 pauses that account for every session, for as long as `Retry-After` says, 
 the requests waiting afterwards go a few at a time. A new limit applies from a
 session's next run.
 
-### Native sessions don't use real provider credentials
+### Native sessions run on a key you add
 
-The sandbox native sessions run in hasn't had an independent review yet, so until it
-has, omni won't give one a real provider's credentials. A native session runs only
-on a `native.backend` whose `base_url` host is a loopback address, with no
-`api_key_env`:
+A native session calls Anthropic's or OpenAI's API with a key you added to omni, and
+no other:
+
+```sh
+omni key add anthropic
+```
+
+That asks for the key at the terminal, keeps it in your OS keychain, and enables it
+for the project you're in. See
+[Your own API key](../credentials/#your-own-api-key-for-native-sessions) for where it's
+kept, which projects it covers and how to remove it. The desktop app does the same
+from its settings.
+
+The model's name picks the API: `claude*` is Anthropic's, and `gpt*`, `codex*`,
+`o1*`, `o3*` and `o4*` are OpenAI's. A subscription sign-in is never used: not
+`ANTHROPIC_AUTH_TOKEN`, and not a Claude or ChatGPT sign-in pasted in as a key.
+
+A server on this machine needs no key. A `native.backend` whose `base_url` host is a
+loopback address, with no `api_key_env`, runs as it is:
 
 ```toml
+[native]
+backend = "local"
+
 [backends.local]
 base_url  = "http://127.0.0.1:11434"
 api_style = "openai"
 ```
 
-Anything else gets a `session_cannot_run` notice saying why, wherever the key would
-have come from. That covers:
+Every other key is still refused, with a `session_cannot_run` notice saying why:
 
-- A model with no `native.backend`, which would call Anthropic's or OpenAI's API
-  with a key from the daemon's environment or `~/.omni/credentials`.
-- A `native.backend` that isn't on a loopback address.
-- A `native.backend` with `api_key_env` or `api_key_helper`, even on a loopback
-  address, because omni can't tell a key that's real from one that isn't, or what
-  the server does with it. A helper isn't run.
+- A key in the daemon's environment or `~/.omni/credentials`, such as
+  `ANTHROPIC_API_KEY`. It may be there for something else, and was never given to omni
+  for this. Add it with `omni key add` instead.
+- A `native.backend` that isn't on a loopback address, or that has `api_key_env` or
+  `api_key_helper`, even on a loopback address, because omni can't tell a key that's
+  real from one that isn't, or what the server does with it. A helper isn't run.
+- A gateway that takes a key or a client certificate.
 
 Only an address counts as loopback: `127.0.0.1`, `[::1]` and the like. A name
 doesn't, not even `localhost`, so write the address.
@@ -259,7 +277,8 @@ doesn't, not even `localhost`, so write the address.
 Agents you run through omni aren't affected: `omni claude` and `omni codex` use
 your credentials as before.
 
-`native.allow_real_credentials` lifts this, for testing a provider on purpose:
+`native.allow_real_credentials` lets those other keys through too, for testing a
+provider or a gateway on purpose:
 
 ```toml
 [native]
@@ -268,16 +287,15 @@ allow_real_credentials = true  # off by default. Leave it off.
 
 It can only be set in `~/.omni/omni.conf`. A repo's `.omni.conf`, an environment
 variable and a client can't set it. Each run it lets through logs a
-`real_credentials_allowed` notice in the session first, and the sandbox is still
-unreviewed, so a model given a key this way runs at your own risk.
+`real_credentials_allowed` notice in the session first. A key in the environment
+can reach more than omni: use `omni key add` unless you're testing.
 
 It lifts this hold and nothing else. In particular it never lets a hosted model use
 omni's browser: see [Servers omni ships](../../sessions/mcp-servers/#servers-omni-ships).
 
-With it on, the model's name picks the API when there's no `native.backend`:
-`claude*` is Anthropic's, and `gpt*`, `codex*`, `o1*`, `o3*` and `o4*` are OpenAI's.
-The key comes from `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or
-`OPENAI_API_KEY`, in the daemon's environment or in `~/.omni/credentials`.
+With it on and no key added for the provider, the key comes from `ANTHROPIC_API_KEY`
+or `OPENAI_API_KEY`, in the daemon's environment or in `~/.omni/credentials`. A key you
+added with `omni key add` wins over both, for the projects it covers.
 
 ### Where the keys apply
 
@@ -494,6 +512,15 @@ If a limit can't be measured, it trips rather than letting the session spend:
   no wrapped agent starts until that's fixed. `omni config check` reports the bad value.
 
 A wrapped agent that streams over a WebSocket rather than HTTP isn't metered per call.
+
+### Setting a cap when you add a key
+
+The first key you add, with `omni key add` or in the app, shows what `[budget]` allows
+and offers a daily cap in dollars. That cap is `budget.day_max_dollars`, kept in
+omni's own settings (`~/.omni/settings.d/app.toml`), not in `omni.conf`. Change it
+later with `omni key cap 10`, or take it away with `omni key cap none`. If `omni.conf`
+sets `budget.day_max_dollars`, that wins, and omni says to change it there. Prices are
+list prices, so give the key a spending limit in your provider's console as well.
 
 `[budget]` is global: a repo has no say in what your account spends. `OMNI_*` can't reach it.
 `-c` takes every key, on `omni serve` and on a wrapped agent, as in

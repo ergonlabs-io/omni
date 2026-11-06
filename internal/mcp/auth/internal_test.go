@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/keychain"
 )
 
 // ScratchKeychain is the macOS keychain, in one file a test made.
-func ScratchKeychain(tool, path string) Keychain { return &macKeychain{tool: tool, path: path} }
+func ScratchKeychain(tool, path string) Keychain { return keychain.Mac(tool, path, service) }
 
 // FakeTool is a macOS keychain whose tool is a script that records its arguments and
 // stdin, prints what it was given as an error, and fails.
@@ -22,39 +24,7 @@ func FakeTool(t *testing.T, dir, args, stdin string) Keychain {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return &macKeychain{tool: script}
-}
-
-func TestFakeSecretServiceRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "secret-tool")
-	body := `#!/bin/sh
-store="` + dir + `/item-$5"
-case "$1" in
-store) file="` + dir + `/item-$6"; cat > "$file" ;;
-lookup) file="` + dir + `/item-$5"; [ -f "$file" ] || exit 1; cat "$file" ;;
-clear) file="` + dir + `/item-$5"; [ -f "$file" ] || exit 1; rm -f "$file" ;;
-esac
-`
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	k := &secretService{tool: script}
-	if _, err := k.Get("x"); err != ErrNoItem {
-		t.Fatalf("%v", err)
-	}
-	if err := k.Put("x", "value"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := k.Get("x"); err != nil || got != "value" {
-		t.Fatalf("%q, %v", got, err)
-	}
-	if err := k.Delete("x"); err != nil {
-		t.Fatal(err)
-	}
-	if err := k.Delete("x"); err != ErrNoItem {
-		t.Fatalf("%v", err)
-	}
+	return keychain.Mac(script, "", service)
 }
 
 func TestClassifyAddresses(t *testing.T) {

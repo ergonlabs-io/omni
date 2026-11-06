@@ -22,12 +22,16 @@ const AppConfigName = "settings.d/app.toml"
 var modelNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
 
 // AppSettings is everything a client can set. This layer holds a model, a declared
-// backend's name, and which agents were linked, and nothing else: no URL, no key, and
-// not native.allow_real_credentials, which stays in a file a person edited on purpose.
+// backend's name, which agents were linked, and a day's spend cap, and nothing else:
+// no URL, no key, and not native.allow_real_credentials, which stays in a file a
+// person edited on purpose.
 type AppSettings struct {
 	Model   string
 	Backend string
 	Linked  []string // agents a person chose to use in omni, sorted
+	// DayMaxDollars is budget.day_max_dollars, offered when a person adds their first
+	// provider key. Zero is none. omni.conf's wins.
+	DayMaxDollars float64
 }
 
 // rawApp is the file. Keys it doesn't have are ignored rather than reported: the
@@ -40,6 +44,9 @@ type rawApp struct {
 	Agents struct {
 		Linked []string `toml:"linked,omitempty"`
 	} `toml:"agents"`
+	Budget struct {
+		DayMaxDollars float64 `toml:"day_max_dollars,omitempty"`
+	} `toml:"budget"`
 }
 
 // AppConfigPath returns the path of the app layer under home.
@@ -63,7 +70,7 @@ func LoadApp(home string) (AppSettings, error) {
 	}
 	linked := slices.Clone(r.Agents.Linked)
 	slices.Sort(linked)
-	return AppSettings{Model: r.Native.Model, Backend: r.Native.Backend, Linked: slices.Compact(linked)}, nil
+	return AppSettings{Model: r.Native.Model, Backend: r.Native.Backend, Linked: slices.Compact(linked), DayMaxDollars: r.Budget.DayMaxDollars}, nil
 }
 
 // SaveApp replaces the app layer in one step, and refuses a model no name could be.
@@ -71,9 +78,13 @@ func SaveApp(home string, s AppSettings) error {
 	if s.Model != "" && !ValidModelName(s.Model) {
 		return fmt.Errorf("config: %q can't be a model's name", s.Model)
 	}
+	if s.DayMaxDollars != 0 && !dollarsOK(s.DayMaxDollars) {
+		return fmt.Errorf("config: %v can't be a day's spend cap", s.DayMaxDollars)
+	}
 	var r rawApp
 	r.Native.Model, r.Native.Backend = s.Model, s.Backend
 	r.Agents.Linked = s.Linked
+	r.Budget.DayMaxDollars = s.DayMaxDollars
 	var b bytes.Buffer
 	b.WriteString("# Written by omni for its clients. What omni.conf sets wins over this file.\n")
 	if err := toml.NewEncoder(&b).Encode(r); err != nil {
@@ -115,6 +126,12 @@ func loadAppLayer(e *Effective, home string) {
 	}
 	if s.Backend != "" {
 		e.NativeBackend = Value[string]{s.Backend, path}
+	}
+	// SaveApp writes only a cap that can be one. A file edited by hand to hold
+	// anything else is a cap nobody can read, so it's kept, and Budget reports it,
+	// as omni.conf's would be.
+	if s.DayMaxDollars != 0 {
+		e.BudgetDayDollars = Value[float64]{s.DayMaxDollars, path}
 	}
 }
 

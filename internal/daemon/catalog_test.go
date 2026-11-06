@@ -224,7 +224,12 @@ func TestTheHoldStopsARefresh(t *testing.T) {
 	}
 	for _, name := range []string{provider.FamilyAnthropic, "acme", "h"} {
 		p := group(t, got, name)
-		if p.List != api.ModelsConfig || p.ReasonCode != api.ListHeld || (name != "h" && p.State != api.ProviderHeld) || !strings.Contains(p.Problem, "allow_real_credentials") {
+		// A provider's own API waits for a key added to omni, not for the override.
+		code, words := api.ListHeld, "allow_real_credentials"
+		if name == provider.FamilyAnthropic {
+			code, words = api.ListNoCredential, "omni key add"
+		}
+		if p.List != api.ModelsConfig || p.ReasonCode != code || (name != "h" && p.State != api.ProviderHeld) || !strings.Contains(p.Problem, words) {
 			t.Fatalf("%+v", p)
 		}
 	}

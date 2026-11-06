@@ -60,14 +60,34 @@ func TestEnvironmentBeatsTheCredentialsFile(t *testing.T) {
 	}
 }
 
-func TestAnthropicFallsBackToOAuthToken(t *testing.T) {
+// A subscription's sign-in token is never what a native session runs on.
+func TestAnthropicNeverFallsBackToASubscriptionToken(t *testing.T) {
 	eff := effective(t, "ANTHROPIC_AUTH_TOKEN=from-file\n")
+	t.Setenv(AnthropicTokenEnv, "from-env-token")
 	p, err := New(eff, FamilyAnthropic)
+	if err == nil || p != nil {
+		t.Fatalf("a subscription token was used: %v %v", p, err)
+	}
+	if strings.Contains(err.Error(), "from-file") || strings.Contains(err.Error(), "from-env-token") {
+		t.Errorf("the token is in the error: %v", err)
+	}
+}
+
+func TestWithKeySendsTheKeyAsAnAPIKey(t *testing.T) {
+	a, err := WithKey(FamilyAnthropic, "fake-added-key-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := p.(*Anthropic).c.headers.Get("Authorization"); got != "Bearer from-file" {
-		t.Errorf("Authorization = %q", got)
+	h := a.(*Anthropic).c.headers
+	if h.Get("x-api-key") != "fake-added-key-1" || h.Get("Authorization") != "" || h.Get("anthropic-beta") != "" {
+		t.Errorf("headers = %v", h)
+	}
+	o, err := WithKey(FamilyOpenAI, "fake-added-key-2", "")
+	if err != nil || o.(*OpenAI).c.secret != "fake-added-key-2" {
+		t.Fatalf("%v %v", o, err)
+	}
+	if _, err := WithKey(FamilyAnthropic, "", ""); err == nil {
+		t.Error("no key built an adapter")
 	}
 }
 

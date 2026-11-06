@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/apikeys"
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/bridge"
@@ -141,6 +142,13 @@ func Run(ctx context.Context, home string, logger *log.Logger) error {
 	return run(ctx, home, logger, socketCheckInterval)
 }
 
+// newKeys is the provider keys a daemon keeps, in this machine's keychain. A test
+// gives it a keychain in memory, as none may touch a real one.
+var newKeys = apikeys.New
+
+// familyBases moves providers' own APIs, for a test. It's nil outside one.
+var familyBases map[string]string
+
 func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.Duration) error {
 	home, err := filepath.Abs(home)
 	if err != nil {
@@ -184,14 +192,18 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	secrets := tools.NewSecrets(os.Environ())
+	keys := newKeys(home, func(key string) { secrets.Add(key) })
 	models := Models{
-		Home: home, Overrides: Overrides, Secrets: secrets,
+		Home: home, Overrides: Overrides, Secrets: secrets, Keys: keys, bases: familyBases,
 		Helpers: keyhelper.New(keyhelper.Options{Logf: logger.Printf, Seen: func(key string) { secrets.Add(key) }}),
 	}
 	defer models.Helpers.Close()
+	// The redactors learn the keys a person added before any session could print one.
+	// Reading them is the keychain's business, and can wait on it.
+	go keys.Values()
 	projects.DefaultModel = models.Default
 	root := filepath.Join(home, "sessions")
-	signIns := NewMCPAuth(home, logger, secrets)
+	signIns := NewMCPAuth(home, logger, secrets, keys)
 	defer signIns.Close()
 	// A platform with no pinned driver gets none, and a server that needs it says so
 	// when it is launched.
@@ -231,6 +243,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}()
 	settings := NewSettings(home, readiness)
 	settings.Logf = logger.Printf
+	settings.Projects = projects.projects
 	native := &Native{
 		Root: root, OmniHome: home, DocumentEngine: documentEngine, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },

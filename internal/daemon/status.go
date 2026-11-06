@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -9,7 +10,6 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/enablement"
-	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -57,7 +57,7 @@ func (r *Readiness) Status() api.StatusResult {
 	}
 	got.Model = r.model(eff)
 	got.Destination = destination(eff, got.Model.Default)
-	got.Providers = providers(eff, got.Model.Default, r.Models.Helpers)
+	got.Providers = providers(eff, got.Model.Default, r.Models)
 	got.Ready = got.Model.Ready && (got.Sandbox.State == api.SandboxAvailable || got.Sandbox.State == api.SandboxExternal)
 	return got
 }
@@ -90,7 +90,19 @@ func (r *Readiness) model(eff *config.Effective) api.ModelStatus {
 		status.Problem = "no default model: set native.model in omni.conf, or name one when you create a session"
 		return status
 	}
-	if hold := credentialHold(eff, model); hold != nil && !eff.NativeRealCredentials.V {
+	hold := credentialHold(eff, model)
+	if family, ok := provider.FamilyOf(model); ok && hold != nil && eff.NativeBackend.V == "" {
+		if _, added := r.Models.addedEntry(family); added {
+			status.Ready = true
+			return status
+		}
+		if !eff.NativeRealCredentials.V {
+			status.ReasonCode = api.ReasonNoCredential
+			status.Problem = hold.Error()
+			return status
+		}
+	}
+	if hold != nil && !eff.NativeRealCredentials.V {
 		status.ReasonCode = api.ReasonHeld
 		status.Problem = hold.Error()
 		return status
@@ -147,14 +159,23 @@ func needsCredential(eff *config.Effective, name string) bool {
 
 // providers lists every way config offers of reaching a model: each provider's own
 // API, then each backend. The state of one is what a session using it would meet.
-func providers(eff *config.Effective, model string, helpers *keyhelper.Set) []api.ProviderStatus {
+func providers(eff *config.Effective, model string, m Models) []api.ProviderStatus {
+	helpers := m.Helpers
 	active := activeProvider(eff, model)
 	held := !eff.NativeRealCredentials.V
 	list := []api.ProviderStatus{}
 	for _, family := range []string{provider.FamilyAnthropic, provider.FamilyOpenAI} {
 		p := api.ProviderStatus{Name: family, Kind: "family", Active: family == active}
 		_, err := provider.New(eff, family)
+		e, added := m.addedEntry(family)
 		switch {
+		case added:
+			p.State = api.ProviderReady
+			if !e.Scope.All {
+				p.Detail = fmt.Sprintf("on the key you added, in the %s it's enabled for", projectCount(len(e.Scope.Projects)))
+			}
+		case held && err != nil:
+			p.State, p.Detail = api.ProviderNoCredential, familyHold(family).Error()
 		case err != nil:
 			p.State, p.Detail = api.ProviderNoCredential, err.Error()
 		case held:
@@ -181,4 +202,11 @@ func providers(eff *config.Effective, model string, helpers *keyhelper.Set) []ap
 		list = append(list, p)
 	}
 	return list
+}
+
+func projectCount(n int) string {
+	if n == 1 {
+		return "1 project"
+	}
+	return fmt.Sprintf("%d projects", n)
 }

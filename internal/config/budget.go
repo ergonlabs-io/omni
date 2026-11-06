@@ -82,3 +82,32 @@ func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
 	dollars(r.DayMaxDollars, "budget.day_max_dollars", &e.BudgetDayDollars)
 	tokens(r.SessionMaxMinutes, "budget.session_max_minutes", &e.BudgetSessionMinutes)
 }
+
+// Lines say what each cap does, for a person deciding whether to set one.
+func (b Budget) Lines() []string {
+	var lines []string
+	if b.Broken != "" {
+		lines = append(lines, fmt.Sprintf("%s can't be read as a cap, so no native session runs until it's fixed.", b.Broken))
+	}
+	if b.DayDollars > 0 {
+		lines = append(lines, fmt.Sprintf("Every session together stops for the day once it has spent $%.2f at list price.", b.DayDollars))
+	}
+	if b.DayTokens > 0 {
+		lines = append(lines, fmt.Sprintf("Every session together stops for the day after %d tokens.", b.DayTokens))
+	}
+	if b.SessionDollars > 0 {
+		lines = append(lines, fmt.Sprintf("A session, with any it starts, stops once it has spent $%.2f at list price.", b.SessionDollars))
+	}
+	if b.SessionTokens > 0 {
+		lines = append(lines, fmt.Sprintf("A session, with any it starts, stops after %d tokens.", b.SessionTokens))
+	}
+	if b.SessionMinutes > 0 {
+		lines = append(lines, fmt.Sprintf("Claude Code and Codex sessions stop after %d minutes.", b.SessionMinutes))
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "No spend cap is set: native sessions can spend as much as your provider account allows. "+
+			"A day's cap in dollars stops every session once it's reached, until the next day.")
+	}
+	return append(lines, "A cap is a circuit breaker: the session that reaches it stops, keeps its work, and says why. "+
+		"Prices are list prices, so set a limit with your provider too.")
+}

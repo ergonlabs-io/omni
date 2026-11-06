@@ -56,20 +56,35 @@ func New(eff *config.Effective, family string) (Provider, error) {
 func NewAt(eff *config.Effective, family, base string) (Provider, error) {
 	switch family {
 	case FamilyAnthropic:
-		o := Options{BaseURL: base}
-		if key, _, ok := eff.SecretFor(AnthropicKeyEnv); ok {
-			o.APIKey = key
-		} else if token, _, ok := eff.SecretFor(AnthropicTokenEnv); ok {
-			o.BearerToken = token
-		} else {
+		// Only an API key. $ANTHROPIC_AUTH_TOKEN is a subscription's sign-in, which a
+		// native session never runs on: a subscription stays with the agent it was
+		// sold for.
+		key, _, ok := eff.SecretFor(AnthropicKeyEnv)
+		if !ok {
 			return nil, missingCredential(eff, family, AnthropicKeyEnv)
 		}
-		return NewAnthropic(o)
+		return NewAnthropic(Options{APIKey: key, BaseURL: base})
 	case FamilyOpenAI:
 		key, _, ok := eff.SecretFor(OpenAIKeyEnv)
 		if !ok {
 			return nil, missingCredential(eff, family, OpenAIKeyEnv)
 		}
+		return NewOpenAI(Options{APIKey: key, BaseURL: base})
+	}
+	return nil, fmt.Errorf("provider: unknown family %q", family)
+}
+
+// WithKey builds the adapter for a family's own API on a key a person added to omni.
+// The key goes in a request header and nowhere else. An empty base is the family's
+// own address, which only a test changes.
+func WithKey(family, key, base string) (Provider, error) {
+	if key == "" {
+		return nil, fmt.Errorf("provider: no key for %s", family)
+	}
+	switch family {
+	case FamilyAnthropic:
+		return NewAnthropic(Options{APIKey: key, BaseURL: base})
+	case FamilyOpenAI:
 		return NewOpenAI(Options{APIKey: key, BaseURL: base})
 	}
 	return nil, fmt.Errorf("provider: unknown family %q", family)

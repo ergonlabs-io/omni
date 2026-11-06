@@ -34,7 +34,7 @@ func TestStatusSaysWhyASessionWouldNotRun(t *testing.T) {
 	}{
 		"nothing set":        {"", api.ReasonNoModel, ""},
 		"broken config":      {"[native]\nallow_real_credentials = \"yes\"\n", api.ReasonConfig, ""},
-		"a real model":       {"[native]\nmodel = \"claude-test\"\n", api.ReasonHeld, "claude-test"},
+		"a real model":       {"[native]\nmodel = \"claude-test\"\n", api.ReasonNoCredential, "claude-test"},
 		"remote":             {"[native]\nbackend = \"far\"\nmodel = \"m\"\n" + `[backends.far]` + "\nbase_url = \"https://api.example.com\"\napi_style = \"openai\"\n", api.ReasonHeld, "m"},
 		"no such backend":    {"[native]\nbackend = \"gone\"\nmodel = \"m\"\n", api.ReasonProvider, "m"},
 		"an unknown model":   {"[native]\nmodel = \"mystery\"\n", api.ReasonProvider, "mystery"},

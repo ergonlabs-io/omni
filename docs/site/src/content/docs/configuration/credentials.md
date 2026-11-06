@@ -1,8 +1,9 @@
 ---
 title: API keys and credentials
-summary: Why keys never go in omni.conf, the ~/.omni/credentials file, its
-  0600 requirement, and how it differs from exporting a variable.
-last_updated: 2026-09-02
+summary: Adding your own API key for native sessions, where omni keeps it and how
+  to remove it; why keys never go in omni.conf; the ~/.omni/credentials file for
+  routing backends.
+last_updated: 2026-11-06
 related:
   - ../configuration/configuration-file/
   - ../interception/model-routing/
@@ -10,6 +11,95 @@ related:
 ---
 
 # API keys and credentials
+
+## Your own API key, for native sessions
+
+omni's own sessions call Anthropic's or OpenAI's API with a key you add to omni. Make
+an API key in the provider's console (a Claude or ChatGPT subscription sign-in isn't
+taken), give it a spending limit there, and add it:
+
+```sh
+omni key add anthropic      # or: omni key add openai
+```
+
+omni asks for the key at the terminal and doesn't show what you type. It never takes
+a key as an argument, which other programs on your machine can see, or from a pipe,
+so it has to be run in a terminal. The desktop app adds a key from its settings
+instead.
+
+### Where it's kept
+
+In your OS keychain, under **omni provider API keys**: the macOS login keychain, or on
+Linux the Secret Service (GNOME Keyring, KWallet or similar) through `secret-tool`,
+which you may need to install (`libsecret-tools` on Debian and Ubuntu, `libsecret` on
+Fedora and Arch). If there's no keychain, omni says so and keeps the key nowhere else.
+
+`~/.omni/provider-keys.json` records which providers have a key, when each was added
+and which projects it covers. It holds no key.
+
+The daemon reads the key when a native session needs it, and sends it to that
+provider's API in a request header. It never goes in omni's log, `omni.conf`,
+`omni config show`, a recording, a session's log, an error message, or the
+environment of a command a session runs. A command's sandbox can't reach the keychain
+or omni's home, and if the key turns up in a command's output anyway, as from a file
+you left it in, it's taken out before the session keeps it. omni can't show it back
+to you: `omni key` lists providers, not keys.
+
+### Which projects it covers
+
+A key covers the projects you enable it for, and no others. When you add one, omni
+asks whether it's for the project of the folder you're in, the default, or for every
+project:
+
+```
+Use it for [1] the project of /Users/you/src/shop (the default) or [2] every project?
+```
+
+A native session in a project the key doesn't cover is refused, and says how to
+enable it. To change what it covers:
+
+```sh
+omni key enable anthropic                  # add this folder's project
+omni key disable anthropic                 # take it away
+omni key enable anthropic --all-projects   # every project, now and later
+omni key disable anthropic --all-projects  # back to the projects you name
+```
+
+`omni key add anthropic --all-projects` skips the question. `omni key` lists each
+provider and what its key covers.
+
+### A spend cap
+
+The first key you add shows what [`[budget]`](../configuration-file/#budgets-and-circuit-breakers)
+allows, and offers a daily cap in dollars: once native and wrapped sessions on this
+machine have spent that much in a day, at list price, the session that reaches it
+stops, keeps its work, and says why, until the next day or until you clear it with
+`omni breaker clear`. Set or change it any time:
+
+```sh
+omni key cap 10      # $10 a day
+omni key cap none    # no cap
+```
+
+A cap in `omni.conf` wins over this one.
+
+### Removing it
+
+```sh
+omni key remove anthropic
+```
+
+That takes the key out of the keychain and the list. A session that's in the middle
+of a turn finishes it; its next turn finds no key. Adding a key again replaces the
+old one. You can also delete the item named **omni provider API keys** in Keychain
+Access or Seahorse: a session that needs it then says to add it again.
+
+### Keys omni doesn't use for this
+
+A native session doesn't use `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from your
+environment or the credentials file below, because a key there may be for something
+else. Run `omni key add` with it instead. See
+[Native sessions](../configuration-file/#native-sessions-run-on-a-key-you-add).
 
 Routing sends your requests to a backend that is not your agent's provider,
 so omni has to authenticate to that backend itself. It needs a key — and
@@ -39,7 +129,12 @@ omni: config: refusing to load: backends.openrouter.api_key_env: value looks
 is the first thing people paste into a bug report. It is the wrong container
 for a secret, and a rule that only warned would be a rule everyone ignored.
 
-## Two places a key can come from
+## Keys for routing backends
+
+The rest of this page is about routing: a key omni uses to reach a backend other than
+your agent's provider.
+
+### Two places a key can come from
 
 omni looks up `api_key_env` in two places, in this order:
 
@@ -54,8 +149,7 @@ override the stored key for one run:
 OPENROUTER_API_KEY=sk-or-v1-other omni claude    # just this once
 ```
 
-Native sessions don't get either. See
-[Native sessions](../configuration-file/#native-sessions).
+Native sessions don't use either: they run on [a key you add](#your-own-api-key-for-native-sessions).
 
 ## A command that prints a key
 
@@ -68,7 +162,8 @@ base_url       = "https://gateway.example.com"
 api_key_helper = ["/usr/local/bin/gateway-key", "--profile", "work"]
 ```
 
-This is for native sessions, so it's refused with every other real key for now:
+This is for native sessions, so it's refused like a key from the environment unless
+`native.allow_real_credentials` is on:
 see [Native sessions](../configuration-file/#native-sessions). A routing rule can't
 target such a backend.
 

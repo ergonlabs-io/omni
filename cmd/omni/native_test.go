@@ -244,7 +244,7 @@ func TestSessionIsRefusedARealCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout, "session_cannot_run") || !strings.Contains(stdout, "independent review") {
+	if !strings.Contains(stdout, "session_cannot_run") || !strings.Contains(stdout, "omni key add") {
 		t.Fatalf("stdout: %q", stdout)
 	}
 	if strings.Contains(stdout, "sk-fake") {

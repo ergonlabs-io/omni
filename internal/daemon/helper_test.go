@@ -138,7 +138,7 @@ func TestStatusDoesntRunAHelper(t *testing.T) {
 			if name == "overridden" && !status.Ready {
 				t.Fatalf("%+v", status)
 			}
-			for _, p := range providers(eff, "m", m.Helpers) {
+			for _, p := range providers(eff, "m", m) {
 				if p.Name == "b" && name == "held" && p.State != api.ProviderHeld {
 					t.Fatalf("%+v", p)
 				}

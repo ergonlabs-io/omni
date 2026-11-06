@@ -190,6 +190,8 @@ func runSubcommand(inv *Invocation) int {
 		return runModels(inv)
 	case "gateway":
 		return runGateway(inv)
+	case "key":
+		return runKey(inv)
 	case "attach":
 		return runAttach(inv)
 	case "revert":

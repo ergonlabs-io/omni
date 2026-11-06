@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/apikeys"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -33,6 +34,13 @@ type Models struct {
 	Helpers *keyhelper.Set
 	// Secrets is what redactors look for. The helpers add to it as they get keys.
 	Secrets *tools.Secrets
+	// Keys are the provider keys a person added to omni, in the OS keychain. A key
+	// goes to its provider's API for a session in a project it covers, and nowhere
+	// else. Nil is none.
+	Keys *apikeys.Store
+
+	// bases moves a family's own API, for a test. Config has no way to.
+	bases map[string]string
 }
 
 // gatewayMoving keeps a gateway's address and its key together. A move drops the key and
@@ -98,6 +106,19 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 		return nil, false, errors.New("this session has no model: set native.model in omni.conf, or name one when you create it")
 	}
 	hold := credentialHold(eff, meta.Model)
+	if hold != nil && eff.NativeBackend.V == "" {
+		// A provider's own API, on a key a person added to omni. That is the key a
+		// session uses, whatever else is about: a variable that happens to be set was
+		// never given to omni.
+		family, _ := provider.FamilyOf(meta.Model)
+		p, err := m.addedKey(family, meta.ProjectID)
+		switch {
+		case err == nil:
+			return p, false, nil
+		case !errors.Is(err, apikeys.ErrNoKey):
+			return nil, false, err
+		}
+	}
 	if hold != nil && !eff.NativeRealCredentials.V {
 		return nil, false, hold
 	}
@@ -307,6 +328,35 @@ func (m Models) MCPLimits() (map[string]config.MCPLimit, error) {
 	return eff.MCPLimits(), nil
 }
 
+// addedKey is the API of family on the key a person added for it, for a session in
+// project. It's apikeys.ErrNoKey if there is none. What else it returns as an error
+// is for the person, and says what to do.
+func (m Models) addedKey(family string, project event.ProjectID) (provider.Provider, error) {
+	if m.Keys == nil {
+		return nil, apikeys.ErrNoKey
+	}
+	key, _, err := m.Keys.For(family, project)
+	switch {
+	case errors.Is(err, apikeys.ErrNotEnabled):
+		return nil, fmt.Errorf("your %s key isn't enabled for this project, so nothing was sent. "+
+			"Enable it here with: omni key enable %s, or in the app's settings", family, family)
+	case err != nil:
+		return nil, err
+	}
+	if m.Secrets != nil {
+		m.Secrets.Add(key)
+	}
+	return provider.WithKey(family, key, m.bases[family])
+}
+
+// addedEntry says whether a person added a key for family, reading no keychain.
+func (m Models) addedEntry(family string) (apikeys.Entry, bool) {
+	if m.Keys == nil {
+		return apikeys.Entry{}, false
+	}
+	return m.Keys.Has(family)
+}
+
 // holdFix is how to run a native session while the hold is on.
 const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
 	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env or api_key_helper"
@@ -336,8 +386,13 @@ func credentialHold(eff *config.Effective, model string) error {
 	return backendHold(b)
 }
 
+// familyHold is a provider's own API with no key added to omni. A key in the
+// environment or ~/.omni/credentials doesn't count: it may be there for something
+// else, and was never given to omni for this.
 func familyHold(family string) error {
-	return fmt.Errorf("native sessions can't call the %s API: %s", family, holdFix)
+	return fmt.Errorf("native sessions call the %s API only on a key you added to omni, and there isn't one. "+
+		"Add one with: omni key add %s, or in the app's settings. "+
+		"omni doesn't use a key from the environment or ~/.omni/credentials for this", family, family)
 }
 
 func backendHold(b config.Backend) error {

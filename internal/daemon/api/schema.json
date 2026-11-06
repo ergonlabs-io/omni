@@ -1639,6 +1639,118 @@
       ],
       "type": "object"
     },
+    "BudgetCaps": {
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/BudgetLimits"
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "limits",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "BudgetDayCapParams": {
+      "properties": {
+        "dayMaxDollars": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "dayMaxDollars"
+      ],
+      "type": "object"
+    },
+    "BudgetLimits": {
+      "properties": {
+        "broken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dayMaxDollars": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dayMaxTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionMaxDollars": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionMaxMinutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionMaxTokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "CancelParams": {
       "properties": {
         "clientMsgId": {
@@ -4531,6 +4643,188 @@
       ],
       "type": "object"
     },
+    "KeyAddParams": {
+      "properties": {
+        "allProjects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "here": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "projects": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "key"
+      ],
+      "type": "object"
+    },
+    "KeyAddResult": {
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/BudgetCaps"
+        },
+        "first": {
+          "type": "boolean"
+        },
+        "key": {
+          "$ref": "#/$defs/ProviderKey"
+        }
+      },
+      "required": [
+        "key",
+        "first",
+        "budget"
+      ],
+      "type": "object"
+    },
+    "KeyListResult": {
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/BudgetCaps"
+        },
+        "kept": {
+          "type": "string"
+        },
+        "keys": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProviderKey"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "keys",
+        "kept",
+        "budget"
+      ],
+      "type": "object"
+    },
+    "KeyProject": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "KeyRef": {
+      "properties": {
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "type": "object"
+    },
+    "KeyScopeParams": {
+      "properties": {
+        "allProjects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "here": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projects": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "type": "object"
+    },
     "KillWriterParams": {
       "properties": {
         "pid": {
@@ -6344,6 +6638,49 @@
       },
       "required": [
         "project"
+      ],
+      "type": "object"
+    },
+    "ProviderKey": {
+      "properties": {
+        "added": {
+          "type": "boolean"
+        },
+        "addedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allProjects": {
+          "type": "boolean"
+        },
+        "projects": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/KeyProject"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "added",
+        "allProjects",
+        "projects"
       ],
       "type": "object"
     },
@@ -9352,6 +9689,15 @@
       },
       "x-grant": "browser.view"
     },
+    "budget.setDayCap": {
+      "params": {
+        "$ref": "#/$defs/BudgetDayCapParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BudgetCaps"
+      },
+      "x-grant": "gateway.manage"
+    },
     "daemon.hello": {
       "params": {
         "$ref": "#/$defs/HelloParams"
@@ -9493,6 +9839,42 @@
         "$ref": "#/$defs/ListInboxResult"
       },
       "x-grant": "session.observe"
+    },
+    "key.add": {
+      "params": {
+        "$ref": "#/$defs/KeyAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/KeyAddResult"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "key.list": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/KeyListResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "key.remove": {
+      "params": {
+        "$ref": "#/$defs/KeyRef"
+      },
+      "result": {
+        "$ref": "#/$defs/KeyListResult"
+      },
+      "x-grant": "gateway.manage"
+    },
+    "key.scope": {
+      "params": {
+        "$ref": "#/$defs/KeyScopeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProviderKey"
+      },
+      "x-grant": "gateway.manage"
     },
     "mcpAuth.begin": {
       "params": {

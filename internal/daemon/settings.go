@@ -16,6 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/profile"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -57,6 +58,8 @@ type Settings struct {
 	Self string
 	// Logf, if set, is the daemon's log. No key reaches it.
 	Logf func(format string, args ...any)
+	// Projects names the projects a provider key covers. May be nil.
+	Projects *project.Store
 
 	// mu makes reading the app layer, changing it and writing it back one step.
 	mu sync.Mutex
@@ -165,7 +168,7 @@ func (s *Settings) Models() api.ModelListResult {
 	got.Locked = eff.NativeModel.V != "" && config.SetByPerson(s.Home, eff.NativeModel)
 
 	states := map[string]api.ProviderStatus{}
-	for _, p := range providers(eff, got.Default, s.Readiness.Models.Helpers) {
+	for _, p := range providers(eff, got.Default, s.Readiness.Models) {
 		states[p.Name] = p
 	}
 	stateOf := func(name string) api.ProviderStatus {
