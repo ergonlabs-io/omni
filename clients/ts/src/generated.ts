@@ -80,6 +80,9 @@ Diff?: Diff
 DocumentCheck?: DocumentCheck
 DocumentFile?: DocumentFile
 DocumentFinding?: DocumentFinding
+DocumentPage?: DocumentPage
+DocumentPagesParams?: DocumentPagesParams
+DocumentPagesResult?: DocumentPagesResult
 Empty?: Empty
 Entry?: Entry
 EntryParams?: EntryParams
@@ -807,6 +810,28 @@ items?: (string[] | null)
 kind: string
 recalculate?: (boolean | null)
 text: string
+}
+export interface DocumentPage {
+height: number
+page: number
+png: (string | null)
+warnings?: (string[] | null)
+width: number
+}
+export interface DocumentPagesParams {
+pages?: (number[] | null)
+path: string
+sessionId: string
+side: string
+turnId: string
+}
+export interface DocumentPagesResult {
+absent?: (boolean | null)
+approximate: string
+hash?: (string | null)
+left?: (number | null)
+pageCount?: (number | null)
+pages?: (DocumentPage[] | null)
 }
 export interface Empty {
 
@@ -1773,6 +1798,7 @@ export interface Methods {
   'daemon.unwatch': { params: UnwatchParams; result: Empty }
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
+  'document.pages': { params: DocumentPagesParams; result: DocumentPagesResult }
   'gateway.list': { params: Empty; result: GatewayListResult }
   'gateway.refresh': { params: GatewayRef; result: GatewayRefreshResult }
   'gateway.remove': { params: GatewayRef; result: StatusResult }

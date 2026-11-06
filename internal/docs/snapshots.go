@@ -52,3 +52,69 @@ func (c *Client) DiffSnapshots(ctx context.Context, path string, before, after [
 	}
 	return res.Diff, nil
 }
+
+// maxSnapshotPages bounds one snapshot render: a pane asks for the pages a turn
+// changed, a few at a time, and each comes back in one reply.
+const maxSnapshotPages = 8
+
+// RenderedPage is one drawn page of a snapshot, as PNG bytes.
+type RenderedPage struct {
+	Page     int
+	Width    int
+	Height   int
+	Warnings []string
+	PNG      []byte
+}
+
+// Rendered is a snapshot's drawn pages, and how many it has in all.
+type Rendered struct {
+	Hash      string
+	PageCount int
+	Pages     []RenderedPage
+}
+
+// RenderSnapshot draws pages of checkpoint bytes, from 1, or the first ones with
+// none named, in a sandbox that can read only its private copy. Like
+// DiffSnapshots, nothing here parses the document: the worker does. A preview is
+// approximate, and Warnings say what the engine couldn't draw.
+func (c *Client) RenderSnapshot(ctx context.Context, path string, data []byte, pages []int) (*Rendered, error) {
+	if len(pages) > maxSnapshotPages {
+		return nil, errorf(Invalid, "A snapshot render draws at most %d pages at a time.", maxSnapshotPages)
+	}
+	for _, p := range pages {
+		if p < 1 {
+			return nil, errorf(Invalid, "Pages are numbered from 1.")
+		}
+	}
+	dir, err := os.MkdirTemp("", "omni-doc-render-")
+	if err != nil {
+		return nil, errorf(Failed, "The document render couldn't make its copy.")
+	}
+	defer os.RemoveAll(dir)
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return nil, errorf(Failed, "The document render couldn't make its copy.")
+	}
+	input := filepath.Join(dir, "snapshot"+filepath.Ext(path))
+	if err := os.WriteFile(input, data, 0o600); err != nil {
+		return nil, errorf(Failed, "The document render couldn't make its copy.")
+	}
+	opts := c.opts
+	opts.Stage = c.stage
+	opts.Folders = func() []event.Folder { return []event.Folder{{Path: dir, Access: event.AccessRO}} }
+	worker := New(opts)
+	defer worker.Close()
+	res, err := worker.Do(ctx, Request{Op: OpRender, Input: input, Pages: pages, MaxPages: maxSnapshotPages})
+	if err != nil {
+		return nil, err
+	}
+	defer res.RemoveOutput()
+	out := &Rendered{Hash: res.Hash, PageCount: res.PageCount}
+	for _, p := range res.Pages {
+		png, err := os.ReadFile(filepath.Join(res.Dir, outDir, filepath.Base(p.File)))
+		if err != nil {
+			return nil, errorf(Failed, "A drawn page couldn't be read back.")
+		}
+		out.Pages = append(out.Pages, RenderedPage{Page: p.Page, Width: p.Width, Height: p.Height, Warnings: p.Warnings, PNG: png})
+	}
+	return out, nil
+}

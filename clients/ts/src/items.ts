@@ -6,6 +6,7 @@ import type {
   ChildSession,
   Compaction,
   Diff,
+  DocumentCheck,
   FolderGrant,
   GitWriteGrant,
   MCPServer,
@@ -31,6 +32,7 @@ export type KnownItem =
   | Tagged<'reasoning', Reasoning>
   | Tagged<'tool_call', ToolCall>
   | Tagged<'diff', Diff>
+  | Tagged<'document_check', DocumentCheck>
   | Tagged<'todo', Todo>
   | Tagged<'approval_request', ApprovalRequest>
   | Tagged<'approval_decision', ApprovalDecision>

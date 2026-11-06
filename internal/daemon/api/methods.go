@@ -247,6 +247,7 @@ var methodTable = func() map[string]method {
 		def("mcpAuth.unsetEnv", grantMCPAuth, (*call).mcpAuthUnsetEnv),
 	}
 	all = append(all, browserMethods()...)
+	all = append(all, documentMethods()...)
 	table := make(map[string]method, len(all))
 	for _, m := range all {
 		table[m.name] = m

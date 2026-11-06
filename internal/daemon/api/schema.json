@@ -2865,6 +2865,150 @@
       ],
       "type": "object"
     },
+    "DocumentPage": {
+      "properties": {
+        "height": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "png": {
+          "anyOf": [
+            {
+              "contentEncoding": "base64",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page",
+        "width",
+        "height",
+        "png"
+      ],
+      "type": "object"
+    },
+    "DocumentPagesParams": {
+      "properties": {
+        "pages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "path",
+        "side"
+      ],
+      "type": "object"
+    },
+    "DocumentPagesResult": {
+      "properties": {
+        "absent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approximate": {
+          "type": "string"
+        },
+        "hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageCount": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pages": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DocumentPage"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approximate"
+      ],
+      "type": "object"
+    },
     "Empty": {
       "properties": {},
       "required": [],
@@ -9800,6 +9944,15 @@
         "$ref": "#/$defs/WatchResult"
       },
       "x-grant": "session.observe"
+    },
+    "document.pages": {
+      "params": {
+        "$ref": "#/$defs/DocumentPagesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DocumentPagesResult"
+      },
+      "x-grant": "document.view"
     },
     "gateway.list": {
       "params": {
