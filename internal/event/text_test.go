@@ -43,6 +43,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindTodo:             "todo\n  [~] step (tsk_1)",
 		// A request with a consequence is worded from that alone: see TestPlainApprovalText.
 		KindApprovalRequest:  "approval needed: Pay on https://shop.example (sandbox_escalation)\n  site: https://shop.example\n  sends to: https://pay.example\n  browser: in the signed-out browser\n  it types: \"48.20\"\n  data: It uses words from your own request.\n  undo: This can't be undone.\n  only you can say yes to this, from a terminal of your own",
+		KindDocumentCheck:    "document check\n  book.xlsx:\n    It has 1 fewer comments than before this turn.",
 		KindActivity:         "browser: Didn't pay on https://shop.example: nobody said yes.",
 		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",
 		KindPeerMessage:      "schedule sch_1 fired, written by agent session ses_1, approved by cli: hello (its check exited 1)",

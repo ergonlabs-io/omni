@@ -66,6 +66,9 @@ func allBodies() []Body {
 			ToolCallID: "tc_1", Tool: "browser_click", Outcome: StepRejected, Asked: true, Text: "Didn't pay on https://shop.example: nobody said yes.",
 			Action: Action{Origin: "https://shop.example", Tier: TierBrowse, Class: ClassPay, Flow: FlowNone},
 		},
+		DocumentCheck{Turn: "turn_1", Files: []DocumentFile{{Path: "book.xlsx", Opens: true, New: true, Formulas: 3, Findings: []DocumentFinding{{
+			Kind: "dropped", Feature: "comments", Count: 1, Items: []string{`comment on "Sheet1!B2"`}, Recalculate: true, Text: "It has 1 fewer comments than before this turn.",
+		}}}}},
 		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true, ReasonCode: ReasonSessionStopped, Response: json.RawMessage(`{"name":"Ada"}`)},
 		PeerMessage{From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read", Urgent: true, Quiet: true, SenderTainted: true, Schedule: &ScheduleFiring{ID: "sch_1", SlotMs: 1, LateMs: 2, WrittenBy: "ses_1", WrittenByAgent: true, ApprovedBy: "cli", Check: &ScheduleCheck{ExitCode: 1, Output: "o", OutputBytes: 1}}},
 		Task{TaskID: "tsk_1", TaskKind: "bash", State: "running", SessionID: "ses_2", ExitCode: new(3), Signal: "terminated"},

@@ -144,6 +144,7 @@ const (
 	originalsItem    = "context:originals:"
 	mcpItem          = "context:mcp:"
 	revertItem       = "context:revert:"
+	documentsItem    = "context:documents:"
 )
 
 // noMCP is what the model is told when servers it was told about have gone.
@@ -178,6 +179,10 @@ func (s *Session) refreshFrom(ctx context.Context, turn event.TurnID, o *opening
 	}
 
 	if err := s.tellReverts(turn, o.reverted, o.blocks[revertItem], suffix); err != nil {
+		return err
+	}
+
+	if err := s.tellDocuments(turn, o.documents, suffix); err != nil {
 		return err
 	}
 

@@ -75,6 +75,8 @@ type Native struct {
 	MCPAuth mcp.Auth
 	// FirstParty launches omni's own MCP servers. Nil means sessions have none.
 	FirstParty *firstparty.Launcher
+	// Documents checks the Office files each turn changes. Nil checks nothing.
+	Documents loop.DocumentGuard
 	// MCPLimits is [mcp]. It is asked by every run, so a change applies from a
 	// session's next one. Nil means nobody has said anything.
 	MCPLimits func() (map[string]config.MCPLimit, error)
@@ -322,6 +324,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		SubagentModel:   tuned.SubagentModel,
 		MCPAuth:         n.MCPAuth,
 		FirstParty:      shipped,
+		DocGuard:        n.Documents,
 		MCPLimits:       n.MCPLimits,
 		OwnServers:      s.Own,
 	}

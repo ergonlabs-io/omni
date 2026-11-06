@@ -97,6 +97,9 @@ func fakeEngine() int {
 		w.Close()
 		f.Close()
 		fmt.Println(`{"ok":true,"saved":true}`)
+	case "check":
+		// What a check's engine answers, as the test gives it.
+		fmt.Println(os.Getenv("FAKE_REPLY"))
 	case "escape-page":
 		fmt.Println(`{"ok":true,"pages":[{"page":1,"file":"../checked.docx"}]}`)
 	case "sleep":

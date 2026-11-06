@@ -104,7 +104,7 @@ Semantic losses and unsupported inputs:
 - Historical/already-decided approvals are not actionable permission requests. Approval decisions, by/automatic/reason/response auditing have no ACP v1 update equivalent. Pending requests at a reconnect cursor are reconstructed from log plus daemon snapshot.
 - Wrapped sessions of every kind, including headless agents, are readable/listed only; prompts, interrupts and permission answers are refused.
 - Notices are control-only. Turn completion maps to end_turn, interruption to cancelled, and recognized response_stopped suffixes to max_tokens/max_turn_requests/refusal. Other failures/truncations return an RPC error because a structured stop reason is missing from the log. Other notice text/levels/codes are omitted.
-- Model calls/output, signatures, context prefixes, compactions, ledger, token counts, costs, grants, MCP configuration/sign-in, browser activity/capture metadata and taint have no ACP projection. No capture or image bytes are fetched.
+- Model calls/output, signatures, context prefixes, compactions, ledger, token counts, costs, grants, MCP configuration/sign-in, browser activity/capture metadata, document checks and taint have no ACP projection. No capture or image bytes are fetched.
 - Ephemeral deltas have no seq and are ignored; only durable content is streamed.
 - Editor MCP servers are rejected; fs/terminal capabilities confer no omni authority and are unused. Omni exposes no ACP commands, so no available_commands_update is emitted.
 - ACP v2 has no implemented capabilities; requests for higher versions are checked and negotiate down to v1.

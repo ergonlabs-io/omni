@@ -122,8 +122,13 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 	}
 	var staged string
 	if req.Op != OpInventory && req.Op != OpView {
-		if staged, err = c.stageEngine(); err != nil && !(req.Op == OpInspect && IsKind(err, Unavailable)) {
-			return nil, err
+		if staged, err = c.stageEngine(); err != nil {
+			// An inspect or a check still reads the document without an engine,
+			// and says what it couldn't do.
+			if (req.Op != OpInspect && req.Op != OpCheck) || !IsKind(err, Unavailable) {
+				return nil, err
+			}
+			staged = ""
 		}
 	}
 	call, err := os.MkdirTemp("", "omni-doc-")
@@ -155,13 +160,17 @@ func (c *Client) validate(req Request) (Format, error) {
 		return "", errorf(Invalid, "An edit needs at least one change.")
 	case req.Op == OpEdit && req.Hash == "":
 		return "", errorf(Invalid, "An edit names the hash of the view it was made from. Read the document first, then make the edit with that view's hash.")
+	case req.Before != "" && req.Op != OpCheck:
+		return "", errorf(Invalid, "Only a check compares a document with an earlier one.")
+	case req.Before != "" && !filepath.IsAbs(req.Before):
+		return "", errorf(Invalid, "A document is named by its absolute path.")
 	case req.Offset < 0:
 		return "", errorf(Invalid, "A view's offset is 0 or more.")
 	case req.MaxPages < 0 || req.MaxPages > maxPages:
 		return "", errorf(Invalid, "A render can draw at most %d pages.", maxPages)
 	}
 	switch req.Op {
-	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave, OpInspect:
+	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave, OpInspect, OpCheck:
 	default:
 		return "", errorf(Invalid, "A document call can't %q.", req.Op)
 	}
@@ -251,6 +260,14 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 				continue
 			}
 			folders = append(folders, event.Folder{Path: f.Path, Access: event.AccessRO})
+		}
+	}
+	if req.Op == OpCheck {
+		// The copies the daemon made for a check, to read and no more: what the
+		// turn left, and what was there before it.
+		folders = append(folders, event.Folder{Path: filepath.Dir(req.Input), Access: event.AccessRO})
+		if req.Before != "" {
+			folders = append(folders, event.Folder{Path: filepath.Dir(req.Before), Access: event.AccessRO})
 		}
 	}
 	policy := sandbox.Policy{Folders: folders}

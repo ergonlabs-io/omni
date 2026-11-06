@@ -61,6 +61,8 @@ type engineRequest struct {
 	Sheet    string      `json:"sheet,omitempty"`
 	Range    string      `json:"range,omitempty"`
 	Cells    []CellRange `json:"cells,omitempty"`
+	// MaxCells bounds a check's recalculation.
+	MaxCells int `json:"maxCells,omitempty"`
 }
 
 // engineReply is what engine.mjs prints.
@@ -76,6 +78,11 @@ type engineReply struct {
 	PageCount  int        `json:"pageCount"`
 	Applied    []Applied  `json:"applied"`
 	Saved      bool       `json:"saved"`
+	// A check's recalculation: each formula cell as both engines computed it,
+	// or TooLarge with the workbook's CellCount.
+	Formulas  []engineFormula `json:"formulas"`
+	TooLarge  bool            `json:"tooLarge"`
+	CellCount int             `json:"cellCount"`
 }
 
 // Worker runs one job: what omni's binary does when given Arg. It answers on
@@ -106,6 +113,9 @@ func work(stdin io.Reader) (*Result, error) {
 		return nil, err
 	}
 	hash := HashOf(data)
+	if j.Request.Op == OpCheck {
+		return checkWork(j, data, hash)
+	}
 	// An edit is checked against the bytes the engine will be given, so the
 	// file can't change between the check and the edit.
 	if j.Request.Op == OpEdit && !sameHash(j.Request.Hash, hash) {
@@ -265,6 +275,9 @@ func runEngine(j job, checked, out string) (*engineReply, error) {
 		Op: j.Request.Op, Engine: j.Request.Engine, Format: j.Format, Input: checked, Out: out,
 		Edits: j.Request.Edits, Pages: j.Request.Pages, MaxPages: j.Request.MaxPages,
 		Sheet: j.Request.Sheet, Range: j.Request.Range, Cells: j.Request.Cells,
+	}
+	if j.Request.Op == OpCheck {
+		req.MaxCells = maxGuardCells
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

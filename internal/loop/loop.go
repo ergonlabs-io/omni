@@ -231,6 +231,9 @@ type Config struct {
 	// Checkpoints keeps the working tree so that a turn can be shown and undone. Nil
 	// means nothing is kept.
 	Checkpoints *checkpoint.Store
+	// DocGuard checks the Office files a turn changed, through Checkpoints, and
+	// the model is told what it found before its next step. Nil checks nothing.
+	DocGuard DocumentGuard
 	// MCPAuth is the daemon's sign-ins for HTTP MCP servers, if it has any.
 	MCPAuth mcp.Auth
 	// FirstParty launches omni's own MCP servers. Nil means a session has none.
@@ -291,8 +294,9 @@ type Session struct {
 	taintRead  atomic.Uint64     // where the next look at the log starts
 	tasksNoted atomic.Bool       // a person has been told what taint found already running
 
-	noCheckpoints atomic.Bool // this folder can't be kept, so this run stops trying
-	warnedOnce    atomic.Bool // a failed snapshot has been reported
+	noCheckpoints atomic.Bool    // this folder can't be kept, so this run stops trying
+	documents     sync.WaitGroup // document checks still running
+	warnedOnce    atomic.Bool    // a failed snapshot has been reported
 
 	mu     sync.Mutex
 	turn   *activeTurn
@@ -670,6 +674,9 @@ func (s *Session) Run(ctx context.Context) (err error) {
 	var following sync.WaitGroup
 	following.Go(func() { s.follow(follow, o.last+1) })
 	defer func() {
+		// A check still running belongs to this run: its finding goes on the log
+		// before the run lets go of it.
+		s.documents.Wait()
 		stopFollowing()
 		following.Wait()
 		err = errors.Join(err, s.shutdown())

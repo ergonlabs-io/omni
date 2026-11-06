@@ -420,6 +420,44 @@ type Activity struct {
 	Text  string `json:"text"`
 }
 
+// DocumentCheck is what omni's guard found in the Office files a turn changed,
+// however they were changed: whether each still opens, what it lost that it had
+// before the turn, and whether its formulas' saved values are right. The guard
+// only reports; it never changes a file. Every sentence is omni's own; Items may
+// carry a document's words (a sheet or table name), quoted and cut.
+type DocumentCheck struct {
+	// Turn is the turn whose changes were checked.
+	Turn  TurnID         `json:"turn"`
+	Files []DocumentFile `json:"files"`
+}
+
+// DocumentFile is one file's check.
+type DocumentFile struct {
+	// Path is relative to the session's working tree.
+	Path string `json:"path"`
+	// Opens says it passed omni's own check and reopened in the document engine.
+	Opens bool `json:"opens"`
+	// New says there was no file before the turn to compare it with.
+	New bool `json:"new,omitempty"`
+	// Formulas is how many formula cells two engines recalculated.
+	Formulas int               `json:"formulas,omitempty"`
+	Findings []DocumentFinding `json:"findings,omitempty"`
+}
+
+// DocumentFinding is one thing a check caught.
+type DocumentFinding struct {
+	// Kind is what was caught: not_opened, dropped, lost_parts, added_macros,
+	// added_links, empty_values, stale_values, disagreement or not_checked.
+	Kind string `json:"kind"`
+	// Feature is what was dropped, such as "comments" or "tables".
+	Feature string   `json:"feature,omitempty"`
+	Count   int      `json:"count,omitempty"`
+	Items   []string `json:"items,omitempty"`
+	// Recalculate says recalculating the workbook would put it right.
+	Recalculate bool   `json:"recalculate,omitempty"`
+	Text        string `json:"text"`
+}
+
 // ApprovalDecision answers an ApprovalRequest.
 type ApprovalDecision struct {
 	ApprovalID  ApprovalID     `json:"approvalId"`
@@ -948,3 +986,4 @@ func (ContextPrefix) ItemKind() Kind    { return KindContextPrefix }
 func (ModelOutput) ItemKind() Kind      { return KindModelOutput }
 func (Tombstone) ItemKind() Kind        { return KindTombstone }
 func (Activity) ItemKind() Kind         { return KindActivity }
+func (DocumentCheck) ItemKind() Kind    { return KindDocumentCheck }

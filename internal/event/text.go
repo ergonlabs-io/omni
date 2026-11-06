@@ -195,6 +195,24 @@ func (s Activity) text() string {
 	return "browser: " + strings.Join(strings.Fields(s.Text), " ")
 }
 
+func (d DocumentCheck) text() string {
+	one := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	var b strings.Builder
+	b.WriteString("document check")
+	for _, f := range d.Files {
+		switch {
+		case len(f.Findings) == 0:
+			fmt.Fprintf(&b, "\n%s: no problems found", one(f.Path))
+		default:
+			fmt.Fprintf(&b, "\n%s:", one(f.Path))
+			for _, x := range f.Findings {
+				b.WriteString("\n  " + one(x.Text))
+			}
+		}
+	}
+	return b.String()
+}
+
 func (a ApprovalDecision) text() string {
 	row := fmt.Sprintf("approval %s: %s by %s", a.ApprovalID, a.Decision, a.By)
 	switch {

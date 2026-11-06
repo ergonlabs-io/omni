@@ -120,6 +120,14 @@ async function betteroffice(req, bytes) {
         await writeFile(`${req.out}/document.${fmt}`, await doc.export());
         out.saved = true;
         break;
+      case 'check':
+        // Opening it is the first check. A workbook is then recalculated by a
+        // second engine, since BetterOffice keeps a saved value for a function
+        // it can't calculate and says nothing (DOC-01).
+        if (fmt === 'xlsx') Object.assign(out, await recalcBoth(doc, req.maxCells || 200000));
+        else if (fmt === 'pptx') slidesOf(doc);
+        else doc.overview();
+        break;
       default:
         fail('UNKNOWN_OP');
     }
@@ -138,6 +146,90 @@ function cells(wb, sheet, range) {
     offset = r.nextOffset;
   }
   return found;
+}
+
+function paged(read) {
+  const items = [];
+  let offset = 0;
+  while (offset != null) {
+    const r = read(offset);
+    items.push(...(r.items ?? r.cells ?? []));
+    offset = r.nextOffset;
+  }
+  return items;
+}
+
+// recalcBoth gives each formula cell's value as BetterOffice computed it on
+// opening, and as IronCalc computes it from the same cells and names.
+async function recalcBoth(wb, maxCells) {
+  const sheets = paged((offset) => wb.outline({ offset, limit: 100 })).filter((s) => s.kind === 'worksheet' || s.kind == null);
+  const all = [];
+  let count = 0;
+  for (const s of sheets) {
+    if (!s.usedRange) { all.push([]); continue; }
+    const cells = [];
+    let offset = 0;
+    while (offset != null) {
+      const r = wb.readCells({ sheet: s.name, range: s.usedRange, offset, limit: 100 });
+      for (const c of r.cells) {
+        if (c.formula == null && (!c.value || c.value.kind === 'empty')) continue;
+        cells.push(c);
+        if (++count > maxCells) return { tooLarge: true, cellCount: count };
+      }
+      offset = r.nextOffset;
+    }
+    all.push(cells);
+  }
+  const ic = await import('@ironcalc/wasm');
+  ic.initSync({ module: await readFile(new URL('wasm_bg.wasm', import.meta.resolve('@ironcalc/wasm'))) });
+  const m = new ic.Model('workbook', 'en', 'UTC', 'en');
+  m.pauseEvaluation();
+  sheets.forEach((s, i) => { if (i > 0) m.newSheet(); m.renameSheet(i, s.name); });
+  let names = [];
+  try { names = paged((offset) => wb.listDefinedNames({ offset, limit: 100 })); } catch { names = []; }
+  for (const n of names) {
+    try { m.newDefinedName(n.name, n.scope ?? null, String(n.refersTo).replace(/^=/, '')); } catch { /* IronCalc can't take it; cells using it disagree */ }
+  }
+  const pos = (a1) => { const x = /^([A-Z]+)(\d+)$/.exec(a1); return x ? [+x[2], ic.columnNumberFromName(x[1])] : null; };
+  all.forEach((cells, i) => {
+    for (const c of cells) {
+      const p = pos(c.a1);
+      if (!p) continue;
+      let input;
+      if (c.formula != null) input = '=' + String(c.formula).replace(/^=/, '');
+      else if (c.value.kind === 'number') input = String(c.value.value);
+      else if (c.value.kind === 'bool') input = c.value.value ? 'TRUE' : 'FALSE';
+      else if (c.value.kind === 'error') input = String(c.value.value);
+      else input = "'" + String(c.value.value ?? '');
+      try { m.setUserInput(i, p[0], p[1], input); } catch { /* left empty: it will disagree */ }
+    }
+  });
+  m.resumeEvaluation();
+  m.evaluate();
+  const formulas = [];
+  all.forEach((cells, i) => {
+    const fs = cells.filter((c) => c.formula != null);
+    if (!fs.length) return;
+    let r0 = Infinity, r1 = 0, c0 = Infinity, c1 = 0;
+    for (const c of fs) { const p = pos(c.a1); if (!p) continue; r0 = Math.min(r0, p[0]); r1 = Math.max(r1, p[0]); c0 = Math.min(c0, p[1]); c1 = Math.max(c1, p[1]); }
+    // Every digit IronCalc has, whatever format the cell had.
+    if (r1 >= r0) m.updateRangeStyle({ sheet: i, row: r0, column: c0, width: c1 - c0 + 1, height: r1 - r0 + 1 }, 'num_fmt', '0.00000000000000E+00');
+    for (const c of fs) {
+      const p = pos(c.a1);
+      let icv = null;
+      if (p) {
+        const t = m.getCellType(i, p[0], p[1]);
+        const text = m.getFormattedCellValue(i, p[0], p[1]);
+        if (t === 1) icv = text === '' ? null : { kind: 'number', value: Number(text) };
+        else if (t === 2) icv = { kind: 'text', value: text };
+        else if (t === 4) icv = { kind: 'bool', value: text === 'TRUE' };
+        else if (t === 16) icv = { kind: 'error', value: text };
+      }
+      formulas.push({ sheet: sheets[i].name, cell: c.a1, formula: String(c.formula), bo: scalar(c.computed ?? c.value), ic: icv });
+    }
+  });
+  m.free();
+  return { formulas, cellCount: count };
 }
 
 async function png(dir, n, r) {

@@ -18,6 +18,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 )
@@ -35,6 +36,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == secretServerFlag {
 		serveSecretServer()
 		return
+	}
+	// This binary is the document worker for the guard's tests, as omni's is.
+	if len(os.Args) > 1 && os.Args[1] == docs.Arg {
+		os.Exit(docs.Worker(os.Stdin, os.Stdout))
 	}
 	os.Exit(m.Run())
 }

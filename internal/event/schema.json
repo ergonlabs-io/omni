@@ -819,6 +819,137 @@
       ],
       "type": "object"
     },
+    "DocumentCheck": {
+      "properties": {
+        "files": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DocumentFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn",
+        "files"
+      ],
+      "type": "object"
+    },
+    "DocumentFile": {
+      "properties": {
+        "findings": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DocumentFinding"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "formulas": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opens": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "opens"
+      ],
+      "type": "object"
+    },
+    "DocumentFinding": {
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "feature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "recalculate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
     "Entry": {
       "properties": {
         "emittedAtMs": {
@@ -1153,6 +1284,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "document_check"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/DocumentCheck"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "folder_grant"
               }
             },
@@ -1434,6 +1580,7 @@
             "compaction",
             "context_prefix",
             "diff",
+            "document_check",
             "folder_grant",
             "git_write_grant",
             "mcp_server",
@@ -2521,6 +2668,7 @@
                 "compaction",
                 "context_prefix",
                 "diff",
+                "document_check",
                 "folder_grant",
                 "git_write_grant",
                 "mcp_server",

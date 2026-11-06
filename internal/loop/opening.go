@@ -90,6 +90,9 @@ type opening struct {
 	blocks   map[string]string // prior, by the prefixes refresh logs under
 	skills   string            // lastNotice of NoticeSkills
 	reverted *event.Entry      // the latest NoticeReverted
+	// documents are the document checks with findings since the model was last
+	// told of any.
+	documents []event.DocumentCheck
 
 	// What recover closes. Only calls still open are kept, with the latest of each and
 	// where it was first seen, which is where it was started: a call that has ended
@@ -159,7 +162,12 @@ func (o *opening) add(e event.Entry) {
 	switch b := e.Item.Body.(type) {
 	case event.ContextPrefix:
 		o.prefix = &b
+	case event.DocumentCheck:
+		o.documents = append(o.documents, b)
 	case event.UserMessage:
+		if strings.HasPrefix(string(e.Item.ID), documentsItem) {
+			o.documents = nil
+		}
 		for _, p := range refreshed {
 			if strings.HasPrefix(string(e.Item.ID), p) && len(b.Content) > 0 {
 				o.blocks[p] = b.Content[0].Text

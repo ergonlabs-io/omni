@@ -89,6 +89,10 @@ const (
 	OpRecalculate Op = "recalculate"
 	// OpSave opens the document and saves it unchanged.
 	OpSave Op = "save"
+	// OpCheck is the guard's check of a document a turn changed: it compares the
+	// document with Before, reopens it in the engine and, for a workbook,
+	// recalculates it with two engines. It reports and never changes the file.
+	OpCheck Op = "check"
 )
 
 // EditOp is one kind of edit.
@@ -173,6 +177,9 @@ type Request struct {
 	Sheet string      `json:"sheet,omitempty"`
 	Range string      `json:"range,omitempty"`
 	Cells []CellRange `json:"cells,omitempty"`
+	// Before is the document as it was before the change a Check is of: an
+	// absolute path the call can read, or empty for a document that is new.
+	Before string `json:"before,omitempty"`
 }
 
 // Result is what a call found or made. Files are in Dir, which the caller owns
@@ -190,8 +197,10 @@ type Result struct {
 	Pages      []Page     `json:"pages,omitempty"`
 	PageCount  int        `json:"pageCount,omitempty"`
 	Applied    []Applied  `json:"applied,omitempty"`
-	// Check is what an OpInspect found.
+	// Inspect is what an OpInspect found.
 	Inspect *Inspection `json:"inspect,omitempty"`
+	// Check is what a Check found.
+	Check *Check `json:"check,omitempty"`
 	// Saved is the document an Edit or a Save wrote, a path in Dir.
 	Saved string `json:"saved,omitempty"`
 	// SavedHash is the hash of Saved, which a next edit of it names.

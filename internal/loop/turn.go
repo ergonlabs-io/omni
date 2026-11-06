@@ -57,6 +57,9 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 		cancel()
 	}
 	s.priority = s.priorityOf(entries)
+	// What the last turn's document checks found is the model's before this turn's
+	// first step, so it never works on a file whose check it hasn't seen.
+	s.waitDocuments(turnCtx)
 
 	end := s.steps(turnCtx, id, stepsTaken(entries, id)+1)
 	if err := s.failure(); err != nil {
@@ -82,6 +85,11 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 		}
 	}
 	if err := s.turnDiff(id); err != nil {
+		return err
+	}
+	// The guard runs beside the turn's end, not before it: a person isn't kept
+	// waiting for it, and the next turn waits for it before the model goes on.
+	if err := s.checkDocuments(id); err != nil {
 		return err
 	}
 	// Everything the turn did is on the log by now, and each write was fsynced, so

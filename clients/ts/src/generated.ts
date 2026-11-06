@@ -74,6 +74,9 @@ DeltaParams?: DeltaParams
 Destination?: Destination
 DevServer?: DevServer
 Diff?: Diff
+DocumentCheck?: DocumentCheck
+DocumentFile?: DocumentFile
+DocumentFinding?: DocumentFinding
 Empty?: Empty
 Entry?: Entry
 EntryParams?: EntryParams
@@ -758,6 +761,25 @@ oldHash?: (string | null)
 patch?: (string | null)
 path: string
 removed?: (number | null)
+}
+export interface DocumentCheck {
+files: (DocumentFile[] | null)
+turn: string
+}
+export interface DocumentFile {
+findings?: (DocumentFinding[] | null)
+formulas?: (number | null)
+new?: (boolean | null)
+opens: boolean
+path: string
+}
+export interface DocumentFinding {
+count?: (number | null)
+feature?: (string | null)
+items?: (string[] | null)
+kind: string
+recalculate?: (boolean | null)
+text: string
 }
 export interface Empty {
 

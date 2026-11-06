@@ -134,6 +134,7 @@ type bench struct {
 	sandbox   tools.Sandbox // nil is tools.Unconfined
 
 	checkpoints *checkpoint.Store
+	documents   DocumentGuard
 }
 
 func newBench(t *testing.T, script ...replaybackend.Exchange) *bench {
@@ -243,6 +244,7 @@ func (b *bench) session() *Session {
 		SubagentModel:   b.subagent,
 		Nest:            b.nest,
 		Checkpoints:     b.checkpoints,
+		DocGuard:        b.documents,
 		Now:             func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {

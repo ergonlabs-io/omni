@@ -28,6 +28,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
@@ -199,6 +200,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
 		Prepare: prepareBrowser(home, models.BrowserHeaded)})
 	defer shipped.Close()
+	// One document worker client for every session's guard, so the engine is
+	// staged once. With no engine installed it still compares files, and says
+	// what it couldn't check.
+	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home})
+	defer documents.Close()
 	projects.Browsers.launcher = shipped
 	if err := pruneBrowsers(home, projects.projects); err != nil {
 		logger.Printf("removing the browser profiles of removed projects: %v", err)
@@ -230,7 +236,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
 		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.Retention, MCPLimits: models.MCPLimits, Secrets: models.Known,
-		MCPAuth: signIns, FirstParty: shipped,
+		MCPAuth: signIns, FirstParty: shipped, Documents: &DocumentGuard{Docs: documents},
 		Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
 	}
 	srv = api.New(api.Config{

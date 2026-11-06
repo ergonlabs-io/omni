@@ -46,6 +46,7 @@ const (
 	KindModelOutput      Kind = "model_output"
 	KindTombstone        Kind = "tombstone"
 	KindActivity         Kind = "activity"
+	KindDocumentCheck    Kind = "document_check"
 )
 
 // bodyTypes is the one place kinds are registered. Anything not listed
@@ -77,6 +78,7 @@ var bodyTypes = map[Kind]bodyType{
 	KindModelOutput:      bodyOf[ModelOutput](),
 	KindTombstone:        bodyOf[Tombstone](),
 	KindActivity:         bodyOf[Activity](),
+	KindDocumentCheck:    bodyOf[DocumentCheck](),
 }
 
 type bodyType struct {
