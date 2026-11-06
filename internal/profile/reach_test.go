@@ -174,7 +174,8 @@ func TestCodexIsLeftAsThePersonSetIt(t *testing.T) {
 		if _, p := profileOf(t, l.Args); p["extends"] != want {
 			t.Errorf("%s: extends %v", mode, p["extends"])
 		}
-		if len(l.Notes) != 0 || len(l.Reachable) != 0 {
+		wantNotes := map[string]int{"read-only": 1, "workspace-write": 0}[mode]
+		if len(l.Notes) != wantNotes || len(l.Reachable) != 0 {
 			t.Errorf("%s: notes %q, reachable %q", mode, l.Notes, l.Reachable)
 		}
 	}
@@ -241,5 +242,39 @@ func TestWithin(t *testing.T) {
 		if got := within(c.path, c.dir); got != c.want {
 			t.Errorf("within(%q, %q) = %v", c.path, c.dir, got)
 		}
+	}
+}
+
+// Codex refuses to start when --add-dir meets a read-only sandbox (seen on 0.163), so
+// a read-only launch gives no --add-dir, and says the session's folders stay read-only.
+func TestCodexReadOnlyIsGivenNoWritableFolders(t *testing.T) {
+	f := folders(t, event.AccessRW, event.AccessRW)
+	for _, tc := range []struct {
+		name   string
+		config string
+		args   []string
+	}{
+		{"config", `sandbox_mode = "read-only"`, nil},
+		{"typed -c", "", []string{"-c", "sandbox_mode=read-only"}},
+	} {
+		home := codexHomeWith(t, map[string]string{"config.toml": tc.config})
+		l := codexLimits(t, Reach{Dir: f[0].Path, Folders: f, Deny: []string{"/h/run"}, Args: tc.args, Env: map[string]string{"CODEX_HOME": home}})
+		for _, arg := range l.Args {
+			if strings.HasPrefix(arg, "--add-dir") {
+				t.Errorf("%s: a read-only codex is given %q", tc.name, arg)
+			}
+		}
+		if _, p := profileOf(t, l.Args); p["extends"] != ":read-only" {
+			t.Errorf("%s: extends %v", tc.name, p["extends"])
+		}
+		if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], f[1].Path) || !strings.Contains(l.Notes[0], "read-only") {
+			t.Errorf("%s: notes %q", tc.name, l.Notes)
+		}
+	}
+	// Workspace-write still gets the folder.
+	home := codexHomeWith(t, map[string]string{"config.toml": `sandbox_mode = "workspace-write"`})
+	l := codexLimits(t, Reach{Dir: f[0].Path, Folders: f, Deny: []string{"/h/run"}, Env: map[string]string{"CODEX_HOME": home}})
+	if !slices.Contains(l.Args, "--add-dir="+f[1].Path) {
+		t.Errorf("workspace-write: %q", l.Args)
 	}
 }

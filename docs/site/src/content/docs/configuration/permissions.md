@@ -429,7 +429,7 @@ profile that keeps `~/.omni/run` out of reach (see above).
 | Agent | Read-write folders | Read-only folders |
 |---|---|---|
 | Claude Code | Given with `--add-dir`. | Given with `--add-dir`, and its file tools are refused edits there. Commands it runs can still change them unless you have turned on its sandbox, and omni says so. |
-| Codex | Given with `--add-dir`, which its sandbox makes writable along with the folder it starts in. | Nothing makes them writable, so its sandbox keeps them read-only. omni says when it can't: for one inside a folder Codex may change, or holding one, and whenever its sandbox is off through `--sandbox danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or its config. omni can't tell what a permission profile of your own makes writable, and says so if your config uses one. |
+| Codex | Given with `--add-dir`, which its sandbox makes writable along with the folder it starts in. When Codex runs read-only, it gets no `--add-dir`, which it would refuse to start with, and omni says the folders stay read-only. | Nothing makes them writable, so its sandbox keeps them read-only. omni says when it can't: for one inside a folder Codex may change, or holding one, and whenever its sandbox is off through `--sandbox danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or its config. omni can't tell what a permission profile of your own makes writable, and says so if your config uses one. |
 
 Neither is a hard boundary. Claude Code can read outside its folders once you
 allow it, and Codex's sandbox lets commands read the whole disk. Only a native

@@ -225,15 +225,27 @@ func codexLimit(r Reach) (Limits, error) {
 	if why != "" {
 		l.Reachable = append(l.Reachable, fmt.Sprintf("Codex's commands can reach %s: %s", listed(r.Deny), why))
 	}
+	// Codex refuses to start when --add-dir meets a read-only sandbox, so a read-only
+	// launch keeps the session's folders read-only, and says so.
+	readOnly := sandbox.mode == codexReadOnly && sandbox.extends == ""
 	writable := []string{r.Dir}
+	var kept []string
 	for _, f := range r.Folders {
 		if !writes(f) {
 			continue
 		}
 		writable = append(writable, f.Path)
 		if f.Path != r.Dir && isDir(f.Path) {
+			if readOnly {
+				kept = append(kept, f.Path)
+				continue
+			}
 			l.Args = append(l.Args, "--add-dir="+f.Path)
 		}
+	}
+	if len(kept) > 0 {
+		l.Notes = append(l.Notes, fmt.Sprintf("Codex runs read-only here, so it can't change %s, "+
+			"which this session may change. Start it in workspace-write to let it", listed(kept)))
 	}
 	var shared, apart []string
 	for _, f := range r.Folders {
