@@ -92,3 +92,13 @@ func (g *DocumentGuard) checkOne(ctx context.Context, dir string, f checkpoint.T
 func notChecked(text string) event.DocumentFinding {
 	return event.DocumentFinding{Kind: string(docs.NotChecked), Text: text}
 }
+
+// Diff is the checkpoint store's Office comparison. Snapshots are parsed only
+// by the worker, and the returned patch fits the turn's remaining budget.
+func (g *DocumentGuard) Diff(ctx context.Context, path string, before, after []byte, limit int) (string, int, int, int, error) {
+	d, err := g.Docs.DiffSnapshots(ctx, path, before, after, limit)
+	if err != nil {
+		return "", 0, 0, 0, err
+	}
+	return d.Patch, d.Added, d.Removed, d.Omitted, nil
+}

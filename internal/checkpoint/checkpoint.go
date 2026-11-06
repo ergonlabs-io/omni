@@ -91,6 +91,10 @@ type Record struct {
 
 // Options configure a Store.
 type Options struct {
+	// DocumentDiff compares Office snapshots through a sandboxed worker. It
+	// must bound its patch to limit bytes. Nil keeps the binary fallback.
+	DocumentDiff func(ctx context.Context, path string, before, after []byte, limit int) (patch string, added, removed, omitted int, err error)
+
 	// Dir is where the store lives. It must be somewhere no sandbox opens.
 	Dir string
 	// Root is the working tree.

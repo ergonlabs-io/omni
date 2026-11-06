@@ -784,6 +784,7 @@ added?: (number | null)
 change: string
 newHash?: (string | null)
 oldHash?: (string | null)
+omitted?: (number | null)
 patch?: (string | null)
 path: string
 removed?: (number | null)

@@ -445,6 +445,9 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 			return err
 		}
 	}
+	if cfg.Checkpoints != nil {
+		cfg.Documents.(*docs.Service).TurnDiff = cfg.Checkpoints.TurnDiff
+	}
 	session, err := loop.New(cfg)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)

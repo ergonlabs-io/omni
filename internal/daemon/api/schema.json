@@ -3021,6 +3021,16 @@
             }
           ]
         },
+        "omitted": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "patch": {
           "anyOf": [
             {

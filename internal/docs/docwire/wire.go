@@ -38,6 +38,7 @@ const maxFrame = 8 << 20
 // CLIRequest is one `omni doc` command, as the daemon gets it. Paths are as they
 // were typed; Cwd is where the command ran, inside the sandbox.
 type CLIRequest struct {
+	Turn  string            `json:"turn,omitempty"`
 	Verb  string            `json:"verb"`
 	Cwd   string            `json:"cwd"`
 	Files []string          `json:"files"`

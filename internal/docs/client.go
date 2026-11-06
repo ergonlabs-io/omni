@@ -121,11 +121,11 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	var staged string
-	if req.Op != OpInventory && req.Op != OpView {
+	if req.Op != OpInventory && req.Op != OpView && (req.Op != OpDiff || format == Word) {
 		if staged, err = c.stageEngine(); err != nil {
-			// An inspect or a check still reads the document without an engine,
-			// and says what it couldn't do.
-			if (req.Op != OpInspect && req.Op != OpCheck) || !IsKind(err, Unavailable) {
+			// Inspect, check and diff still read the document without an engine,
+			// and say what they could not check or locate.
+			if (req.Op != OpInspect && req.Op != OpCheck && req.Op != OpDiff) || !IsKind(err, Unavailable) {
 				return nil, err
 			}
 			staged = ""
@@ -160,17 +160,23 @@ func (c *Client) validate(req Request) (Format, error) {
 		return "", errorf(Invalid, "An edit needs at least one change.")
 	case req.Op == OpEdit && req.Hash == "":
 		return "", errorf(Invalid, "An edit names the hash of the view it was made from. Read the document first, then make the edit with that view's hash.")
-	case req.Before != "" && req.Op != OpCheck:
-		return "", errorf(Invalid, "Only a check compares a document with an earlier one.")
+	case req.Before != "" && req.Op != OpCheck && req.Op != OpDiff:
+		return "", errorf(Invalid, "Only a check or diff compares a document with an earlier one.")
 	case req.Before != "" && !filepath.IsAbs(req.Before):
 		return "", errorf(Invalid, "A document is named by its absolute path.")
+	case req.Op == OpDiff && req.Before != "" && func() bool { f, ok := FormatOf(req.Before); return !ok || f != format }():
+		return "", errorf(Invalid, "A document diff compares the same Office format.")
+	case req.Op == OpDiff && (req.MaxDiffBytes < 0 || req.MaxDiffBytes > MaxSemanticDiffBytes):
+		return "", errorf(Invalid, "A document diff is bounded to %d bytes.", MaxSemanticDiffBytes)
+	case req.DiffDeleted && (req.Op != OpDiff || req.Before == ""):
+		return "", errorf(Invalid, "A deleted document diff needs its earlier snapshot.")
 	case req.Offset < 0:
 		return "", errorf(Invalid, "A view's offset is 0 or more.")
 	case req.MaxPages < 0 || req.MaxPages > maxPages:
 		return "", errorf(Invalid, "A render can draw at most %d pages.", maxPages)
 	}
 	switch req.Op {
-	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave, OpInspect, OpCheck:
+	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave, OpInspect, OpCheck, OpDiff:
 	default:
 		return "", errorf(Invalid, "A document call can't %q.", req.Op)
 	}

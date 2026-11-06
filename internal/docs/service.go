@@ -24,6 +24,8 @@ import (
 // before the reply leaves.
 type Service struct {
 	Client *Client
+	// TurnDiff is the session's checkpoint store, never a caller-selected store.
+	TurnDiff func(context.Context, event.TurnID) ([]event.FileChange, error)
 	// Fetched says whether the session had brought in content from the network,
 	// by a command or its browser, at or before t. A file it changed since then
 	// may be something it fetched. Nil means it never has.
@@ -623,6 +625,9 @@ func (s *Service) wholeView(ctx context.Context, file string) (*View, error) {
 }
 
 func (s *Service) diff(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, bool, error) {
+	if req.Turn != "" {
+		return s.turnDiff(ctx, req, env)
+	}
 	files, err := s.files(req, env, 2)
 	if err != nil {
 		return "", false, err
@@ -632,23 +637,62 @@ func (s *Service) diff(ctx context.Context, req docwire.CLIRequest, env tools.En
 			return "", false, err
 		}
 	}
-	a, err := s.wholeView(ctx, files[0])
+	res, err := s.Client.Do(ctx, Request{Op: OpDiff, Input: files[1], Before: files[0]})
 	if err != nil {
 		return "", false, err
 	}
-	b, err := s.wholeView(ctx, files[1])
-	if err != nil {
-		return "", false, err
+	defer res.RemoveOutput()
+	if res.Diff == nil {
+		return "", false, errorf(Failed, "The document diff gave no answer.")
 	}
-	d, err := diffViews(filepath.Base(files[0]), filepath.Base(files[1]), a, b)
-	if err != nil {
-		return "", false, err
-	}
+	d := res.Diff
 	if req.JSON {
 		out, err := jsonText(d)
-		return out, len(d.Hunks) > 0, err
+		return out, d.Total > 0, err
 	}
-	return d.text(), len(d.Hunks) > 0, nil
+	return d.Patch, d.Total > 0, nil
+}
+
+func (s *Service) turnDiff(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, bool, error) {
+	if len(req.Files) != 0 {
+		return "", false, usage("omni doc diff --turn takes no document paths")
+	}
+	turn := event.TurnID(req.Turn)
+	if req.Turn == "current" {
+		turn = env.Turn
+	}
+	if turn == "" || s.TurnDiff == nil {
+		return "", false, errorf(Unavailable, "This command has no turn checkpoints to compare.")
+	}
+	// Checkpoints don't preserve quarantine xattrs or a snapshot's origin time.
+	// Treat their content as potentially downloaded before showing any of it.
+	if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
+		return "", false, errorf(Failed, "The turn diff's taint couldn't be recorded, so nothing is shown.")
+	}
+	changes, err := s.TurnDiff(ctx, turn)
+	if err != nil {
+		return "", false, err
+	}
+	var b strings.Builder
+	for i, c := range changes {
+		path := filepath.Join(env.Workspace, c.Path)
+		if err := env.Sandbox.CheckRead(path); err != nil {
+			return "", false, errorf(Invalid, "A file in this turn's diff is no longer readable by this session.")
+		}
+		changes[i].Patch = env.Secrets.Patch(c.Path, c.Patch)
+		fmt.Fprintf(&b, "%s %s\n%s", c.Change, quote(c.Path, 240), changes[i].Patch)
+		if c.Omitted > 0 && !strings.Contains(changes[i].Patch, "changes omitted") {
+			fmt.Fprintf(&b, "%d changes omitted.\n", c.Omitted)
+		}
+	}
+	if req.JSON {
+		out, err := jsonText(changes)
+		return out, len(changes) > 0, err
+	}
+	if len(changes) == 0 {
+		b.WriteString("This turn has no file changes.\n")
+	}
+	return b.String(), len(changes) > 0, nil
 }
 
 func (s *Service) check(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, bool, error) {

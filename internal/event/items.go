@@ -310,6 +310,8 @@ type FileChange struct {
 	Patch   string     `json:"patch,omitempty"`
 	Added   int        `json:"added,omitempty"`
 	Removed int        `json:"removed,omitempty"`
+	// Omitted counts semantic changes excluded by the Office diff budget.
+	Omitted int `json:"omitted,omitempty"`
 }
 
 // Todo is the session's whole todo list, replaced each time.

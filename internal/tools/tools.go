@@ -64,6 +64,8 @@ type Result struct {
 // Env is what a tool runs against. Tools report through Sink and never touch
 // the log directly.
 type Env struct {
+	// Turn is the command's active turn, for its own checkpoint diff.
+	Turn      event.TurnID
 	Workspace string
 	Sandbox   Sandbox
 	Sink      event.Sink

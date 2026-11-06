@@ -457,9 +457,48 @@ async function docxCore(req, bytes) {
   return out;
 }
 
+// A read-only page map for semantic diffs. All document text still comes from
+// omni's labelled view; the engine supplies physical preview pages only.
+async function diffLocations(bytes) {
+  const { exportDocxStructuredWithPages } = await import('@betteroffice/docx');
+  const { BUNDLED_FONTS, loadBundledFontBytes } = await import('@betteroffice/fonts');
+  const faces = BUNDLED_FONTS.filter((f) => !f.script);
+  const fonts = [];
+  const fontChains = {};
+  for (const f of faces) {
+    const key = f.file;
+    fonts.push({ key, data: Buffer.from(await loadBundledFontBytes(f)).toString('base64') });
+    for (const family of [f.family, f.metricCompatWith].filter(Boolean)) {
+      fontChains[`${family.toLowerCase()}|${f.weight === 700}|${f.style === 'italic'}`] = [key];
+      if (f.weight === 400 && f.style === 'normal') fontChains[family.toLowerCase()] = [key];
+    }
+  }
+  const result = await exportDocxStructuredWithPages(bytes, {
+    revisionView: 'markup', stories: ['body', 'headers', 'footers', 'footnotes', 'endnotes', 'comments'],
+    maxBlocks: 100000, maxBytes: 32 << 20, maxFragments: 200000, maxLayoutBytes: 32 << 20,
+  }, { fonts, fontChains, defaultChain: [faces.find((f) => f.metricCompatWith === 'Calibri' && f.weight === 400 && f.style === 'normal')?.file ?? faces[0].file] });
+  const pages = new Map();
+  for (const f of result.layout.fragments) {
+    const ps = pages.get(f.blockId) ?? new Set(); ps.add(f.pageIndex + 1); pages.set(f.blockId, ps);
+  }
+  const locations = [];
+  const textOf = (xs) => (xs ?? []).map((x) => x.text ?? (x.inlines ? textOf(x.inlines) : '')).join('');
+  const visit = (x, part) => {
+    if (!x || typeof x !== 'object') return;
+    if (x.paragraph) locations.push({ part, text: textOf(x.paragraph.inlines), pages: [...(pages.get(x.id) ?? [])].sort((a,b) => a-b) });
+    for (const [k,v] of Object.entries(x)) {
+      if (k === 'paragraph') continue;
+      if (Array.isArray(v)) v.forEach((y) => visit(y, part));
+      else if (v && typeof v === 'object') visit(v, part);
+    }
+  };
+  for (const story of result.structured.stories) visit(story.blocks, story.part ?? 'word/document.xml');
+  return { locations };
+}
+
 const req = await stdin();
 const bytes = await readFile(req.input);
-const result = req.engine === 'docx-core' ? await docxCore(req, bytes) : await betteroffice(req, bytes);
+const result = req.op === 'diff_locations' ? await diffLocations(bytes) : req.engine === 'docx-core' ? await docxCore(req, bytes) : await betteroffice(req, bytes);
 // Exit once the answer is written: exiting straight after a large write to a
 // pipe cuts it off.
 process.stdout.write(JSON.stringify({ ok: true, rss: process.memoryUsage().rss, ...result }) + '\n', () => process.exit(0));

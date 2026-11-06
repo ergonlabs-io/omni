@@ -38,6 +38,11 @@ func (n *Native) openCheckpoints(meta event.SessionMeta, sb tools.Sandbox) (*che
 		return nil, err
 	}
 	opts := checkpoint.Options{Dir: filepath.Join(dir, checkpointsDir), Root: workspace}
+	if differ, ok := n.Documents.(interface {
+		Diff(context.Context, string, []byte, []byte, int) (string, int, int, int, error)
+	}); ok {
+		opts.DocumentDiff = differ.Diff
+	}
 	if n.Retention != nil {
 		opts.Retention.MaxAge = n.Retention()
 	}

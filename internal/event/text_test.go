@@ -84,6 +84,7 @@ func TestTextVariants(t *testing.T) {
 		"non-text part":                 {AssistantMessage{Content: []Part{{Type: "image"}, {Type: PartText, Text: "see"}}}, "[image]\n  see"},
 		"tool without a title":          {ToolCall{Tool: "bash", Status: ToolPending}, "[pending] bash"},
 		"status from a newer writer":    {ToolCall{Title: "t", Status: "unknown"}, "[unknown] t"},
+		"Office omission count":         {Diff{Changes: []FileChange{{Path: "a.docx", Change: ChangeModify, Omitted: 12}}}, "diff\n  modify a.docx (12 changes omitted)"},
 		"binary change has no counts":   {Diff{Changes: []FileChange{{Path: "a.png", Change: ChangeBinary}}}, "diff\n  binary a.png"},
 		"todo marks": {Todo{Steps: []TodoStep{
 			{Text: "a", Status: StepPending}, {Text: "b", Status: StepCompleted}, {Text: "c", Status: "later"},

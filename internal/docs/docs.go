@@ -74,6 +74,8 @@ const (
 	// OpInventory lists the package's parts, macros and external relationships.
 	// omni's own code does it: no engine runs.
 	OpInventory Op = "inventory"
+	// OpDiff compares checked snapshots by their views inside the worker.
+	OpDiff Op = "diff"
 	// OpView returns a page of the document's view: its text with anchors,
 	// what a person can't see labelled, and its active content listed first.
 	// omni's own code does it, in the worker: no engine runs.
@@ -180,12 +182,17 @@ type Request struct {
 	// Before is the document as it was before the change a Check is of: an
 	// absolute path the call can read, or empty for a document that is new.
 	Before string `json:"before,omitempty"`
+	// DiffDeleted compares Before to an absent document; Input still names its format.
+	DiffDeleted bool `json:"diffDeleted,omitempty"`
+	// MaxDiffBytes bounds a semantic diff, including its omission summary.
+	MaxDiffBytes int `json:"maxDiffBytes,omitempty"`
 }
 
 // Result is what a call found or made. Files are in Dir, which the caller owns
 // and removes; nothing else a call writes survives it.
 type Result struct {
-	Format Format `json:"format"`
+	Format Format        `json:"format"`
+	Diff   *SemanticDiff `json:"diff,omitempty"`
 	// Hash is the SHA-256 of the file the call read, as "sha256:<hex>".
 	Hash       string     `json:"hash"`
 	View       *View      `json:"view,omitempty"`

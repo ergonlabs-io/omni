@@ -43,7 +43,7 @@ func allBodies() []Body {
 		},
 		Diff{ToolCallID: "tc_1", Changes: []FileChange{{
 			Path: "a.go", Change: ChangeModify, OldHash: "sha256:aa", NewHash: "sha256:bb",
-			Patch: "@@ -1 +1 @@", Added: 1, Removed: 2,
+			Patch: "@@ -1 +1 @@", Added: 1, Removed: 2, Omitted: 3,
 		}}},
 		Todo{Steps: []TodoStep{{Text: "step", Status: StepInProgress, TaskID: "tsk_1"}}},
 		ApprovalRequest{

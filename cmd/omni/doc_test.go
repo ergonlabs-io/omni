@@ -71,3 +71,17 @@ func TestDocArgs(t *testing.T) {
 		t.Error("bad JSON was taken")
 	}
 }
+
+func TestDocDiffTurnArgs(t *testing.T) {
+	for _, turn := range []string{"current", "turn_synthetic"} {
+		a, err := parseDocArgs([]string{"diff", "--turn", turn, "--json"})
+		if err != nil || a.req.Turn != turn || !a.req.JSON || len(a.req.Files) != 0 {
+			t.Fatalf("turn: %+v %v", a, err)
+		}
+	}
+	for _, args := range [][]string{{"diff", "--turn", ""}, {"diff", "--turn", "current", "file.docx"}, {"read", "a.docx", "--turn", "current"}} {
+		if _, err := parseDocArgs(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}

@@ -67,17 +67,18 @@ type engineRequest struct {
 
 // engineReply is what engine.mjs prints.
 type engineReply struct {
-	OK         bool       `json:"ok"`
-	Code       string     `json:"code"`
-	RSS        int64      `json:"rss"`
-	Paragraphs []TextItem `json:"paragraphs"`
-	Sheets     []Sheet    `json:"sheets"`
-	Cells      []Cell     `json:"cells"`
-	Slides     []Slide    `json:"slides"`
-	Pages      []Page     `json:"pages"`
-	PageCount  int        `json:"pageCount"`
-	Applied    []Applied  `json:"applied"`
-	Saved      bool       `json:"saved"`
+	Locations  []wordLocation `json:"locations,omitempty"`
+	OK         bool           `json:"ok"`
+	Code       string         `json:"code"`
+	RSS        int64          `json:"rss"`
+	Paragraphs []TextItem     `json:"paragraphs"`
+	Sheets     []Sheet        `json:"sheets"`
+	Cells      []Cell         `json:"cells"`
+	Slides     []Slide        `json:"slides"`
+	Pages      []Page         `json:"pages"`
+	PageCount  int            `json:"pageCount"`
+	Applied    []Applied      `json:"applied"`
+	Saved      bool           `json:"saved"`
 	// A check's recalculation: each formula cell as both engines computed it,
 	// or TooLarge with the workbook's CellCount.
 	Formulas  []engineFormula `json:"formulas"`
@@ -107,6 +108,9 @@ func work(stdin io.Reader) (*Result, error) {
 	var j job
 	if err := json.NewDecoder(io.LimitReader(stdin, maxJob)).Decode(&j); err != nil {
 		return nil, errorf(Failed, "The document worker was given a job it couldn't read.")
+	}
+	if j.Request.Op == OpDiff {
+		return diffWork(j)
 	}
 	data, err := readInput(j.Request.Input)
 	if err != nil {

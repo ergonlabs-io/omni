@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -68,7 +69,7 @@ func (s *Store) TurnDiff(ctx context.Context, turn event.TurnID) ([]event.FileCh
 		if old == new {
 			continue
 		}
-		c, err := s.fileChange(rel, old, new, &budget)
+		c, err := s.fileChange(ctx, rel, old, new, &budget)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +86,7 @@ func fileAt(tree map[string]entry, rel string) entry {
 	return entry{}
 }
 
-func (s *Store) fileChange(rel string, old, new entry, budget *int) (event.FileChange, error) {
+func (s *Store) fileChange(ctx context.Context, rel string, old, new entry, budget *int) (event.FileChange, error) {
 	c := event.FileChange{Path: rel, Change: event.ChangeModify}
 	var before, after []byte
 	var err error
@@ -108,6 +109,26 @@ func (s *Store) fileChange(rel string, old, new entry, budget *int) (event.FileC
 		c.NewHash = contentHash(after)
 	}
 	if old.isLink() || new.isLink() {
+		return c, nil
+	}
+	if s.opts.DocumentDiff != nil && officePath(rel) {
+		limit := min(maxPatchBytes, *budget)
+		patch, added, removed, omitted, diffErr := s.opts.DocumentDiff(ctx, rel, before, after, limit)
+		c.Added, c.Removed, c.Omitted = added, removed, omitted
+		if diffErr != nil {
+			if ctx.Err() != nil {
+				return c, ctx.Err()
+			}
+			// Worker errors never carry the document or engine's own output.
+			patch = "Office diff unavailable; content changes were not compared.\n"
+		}
+		if len(patch) > limit {
+			c.Omitted = max(c.Omitted, added+removed)
+		}
+		if len(patch) <= limit {
+			c.Patch = patch
+			*budget -= len(patch)
+		}
 		return c, nil
 	}
 	if isBinary(before) || isBinary(after) {
@@ -218,4 +239,12 @@ func lineHunks(a, b []string) []hunk {
 		hunks = append(hunks, h)
 	}
 	return slices.Clip(hunks)
+}
+
+func officePath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm":
+		return true
+	}
+	return false
 }

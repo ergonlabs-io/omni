@@ -108,6 +108,9 @@ func (d Diff) text() string {
 		if c.Added != 0 || c.Removed != 0 {
 			fmt.Fprintf(&b, " +%d -%d", c.Added, c.Removed)
 		}
+		if c.Omitted > 0 {
+			fmt.Fprintf(&b, " (%d changes omitted)", c.Omitted)
+		}
 	}
 	return b.String()
 }

@@ -21,6 +21,7 @@ USAGE
     omni doc edit <file> --hash <hash> --edits <file|-> [--out <file>] [--json]
     omni doc render <file> [--pages <list>] [--out <dir>] [--json]
     omni doc diff <before> <after> [--json]
+    omni doc diff --turn <id|current> [--json]
     omni doc check <file> [--json]
 
 EXAMPLES
@@ -30,6 +31,7 @@ EXAMPLES
     omni doc edit deck.pptx --hash sha256:... --edits edits.json
     omni doc render deck.pptx --pages 1,3        draw slides 1 and 3 as PNG files
     omni doc diff old.docx report.docx           what changed, item by item
+    omni doc diff --turn current                 what completed calls in this turn changed
     omni doc check model.xlsx                    opens? formulas cached and calculating?
 
 It works only in a command an omni session runs, on the files that session can
@@ -64,6 +66,7 @@ every formula calculated. The file is saved over the original only if it still h
 the hash, checked again as it is saved; otherwise read it again.
 
 FLAGS
+    --turn <id|current> compare checkpoint snapshots of a turn (diff)
     --offset <n>      the view's page that starts at item n (read)
     --hash <hash>     the hash of the view the edits were made from (edit)
     --edit '<json>'   one edit; repeatable (edit)
@@ -148,7 +151,7 @@ func parseDocArgs(args []string) (*docArgs, error) {
 		"read":   {"--offset", "--json"},
 		"edit":   {"--hash", "--edit", "--edits", "--out", "--json"},
 		"render": {"--pages", "--out", "--json"},
-		"diff":   {"--json"},
+		"diff":   {"--json", "--turn"},
 		"check":  {"--json"},
 	}[verb]
 	rest := args[1:]
@@ -189,6 +192,11 @@ func parseDocArgs(args []string) (*docArgs, error) {
 			value = rest[i]
 		}
 		switch name {
+		case "--turn":
+			if value == "" {
+				return nil, fmt.Errorf("--turn needs a turn id or current")
+			}
+			a.req.Turn = value
 		case "--offset":
 			n, err := strconv.Atoi(value)
 			if err != nil || n < 0 {
@@ -218,7 +226,13 @@ func parseDocArgs(args []string) (*docArgs, error) {
 	if want == 0 {
 		want = 1
 	}
+	if verb == "diff" && a.req.Turn != "" {
+		want = 0
+	}
 	if len(a.req.Files) != want {
+		if want == 0 {
+			return nil, fmt.Errorf("omni doc diff --turn takes no document paths")
+		}
 		if want == 2 {
 			return nil, fmt.Errorf("omni doc diff takes two documents, and got %d", len(a.req.Files))
 		}
