@@ -364,6 +364,23 @@ level isn't offered, and a session on a hosted model is offered none at all. No
 setting changes this, `native.allow_real_credentials` included: the safeguards come
 with updates to omni. `omni status` lists each level, and what it's waiting for.
 
+Where each level stands:
+
+| Level | Today | Waiting for |
+|---|---|---|
+| Practice sites on this computer | Allowed | Nothing |
+| Real websites | Refused | Captures that are gone on time everywhere omni keeps a copy, and old session records removed on a schedule. See below |
+| Websites you're signed in to | Refused | Everything real websites wait for, sign-ins kept under a key your computer holds, and the independent security review of omni's browser, as a site's cookies are as good as a password |
+| A hosted model driving the browser in a native session | Refused | The independent security review of omni's browser |
+| Your own Chrome, and your other apps | Refused | All of the above, and reviews and safeguards of their own |
+
+Real websites wait for two things that are only partly there. A page's capture is
+removed on time, but a native session's stored requests, which carried it to the
+model, are removed only once nothing runs or follows the session, so a session left
+open for longer than `sessions.capture_retention_days` keeps the page there until it's
+let go. And old sessions are removed only when you run `omni sessions gc --yes`, not
+on a schedule.
+
 Each start is its own launch:
 
 - **The file is checked.** omni's build has a hash for it. The file is hashed as it's
@@ -424,7 +441,8 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   a screenshot are captures. They are kept beside the session's log in omni's home,
   where commands can't read them, never in the session's folders, and the log holds a
   note in their place. After `sessions.capture_retention_days` (7 by default) they go,
-  and so do the session's stored requests, which carried them to the model. The session
+  and so do the session's stored requests, which carried them to the model, once
+  nothing runs or follows the session. The session
   stays: its model is told the page is gone and can read it again. This is the one
   exception to omni keeping every request: what a page showed isn't kept for good.
 - **Addresses are kept without their data.** Wherever omni writes down an address the

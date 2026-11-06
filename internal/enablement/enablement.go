@@ -62,8 +62,16 @@ var (
 	taintGate       = Control{What: "asking you before a session that read something untrusted acts", in: "internal/loop/dispatch.go"}
 	actionRules     = Control{What: "rules that judge each browser action by what it could do", in: "internal/policy/action.go"}
 	egress          = Control{What: "limits on which addresses the browser can reach", in: "internal/egress"}
-	captures        = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
-	retention       = Control{What: "deleting old session records on a schedule"}
+	// captures is built (internal/tools/captures.go, internal/daemon/api/captures.go)
+	// and kept apart from the log, the session's folders, its commands and every client
+	// but the local owner. It doesn't count yet because a copy of each page outlives
+	// it: a native session's stored requests carry the page to the model, and they go
+	// with the captures only once nothing runs or follows the session. A session held
+	// past capture_retention_days keeps the page there until it's let go.
+	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
+	// retention is not built: retention_days is applied only when a person runs
+	// `omni sessions gc --yes`. Nothing removes old session records on a schedule.
+	retention = Control{What: "deleting old session records on a schedule"}
 
 	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}
 	// keyedSignIns is built (internal/daemon/browser.go's atRest, the driver's --os-keys)
@@ -104,10 +112,12 @@ var rules = map[Level]rule{
 		meantime: "Until then omni's browser works only on practice sites on this computer.",
 	},
 	SignedIn: {
-		name:     "signed_in",
-		title:    "the browser on websites you're signed in to",
-		after:    []Level{PublicSites},
-		needs:    []*Control{&takeover, &keyedSignIns, &personApproval, &personOnly},
+		name:  "signed_in",
+		title: "the browser on websites you're signed in to",
+		after: []Level{PublicSites},
+		// A site's cookies are real credentials in all but name, so a profile signed in
+		// to one waits for the independent review of omni's browser as well.
+		needs:    []*Control{&takeover, &keyedSignIns, &personApproval, &personOnly, &browserReview},
 		meantime: "Until then omni's browser never has your sign-ins.",
 	},
 	RealModel: {

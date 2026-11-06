@@ -91,18 +91,21 @@ func TestBuildingTheControlsLiftsALevel(t *testing.T) {
 	if Check(SignedIn) == nil {
 		t.Fatal("signed in allowed with only public sites' controls")
 	}
-	build(SignedIn)
-	if err := Check(SignedIn); err != nil {
-		t.Fatal(err)
-	}
 	if Check(RealModel) == nil || Check(RealChrome) == nil {
 		t.Fatal("a level allowed with none of its own controls")
 	}
 	build(RealChrome)
 	if Check(RealChrome) == nil {
-		t.Fatal("real chrome allowed before a real model")
+		t.Fatal("real chrome allowed before signed-in sites and a real model")
 	}
-	build(RealModel)
+	build(SignedIn)
+	if err := Check(SignedIn); err != nil {
+		t.Fatal(err)
+	}
+	// Signed-in sites wait for the browser review, which is all a real model waited for.
+	if err := Check(RealModel); err != nil {
+		t.Fatal(err)
+	}
 	if err := Check(RealChrome); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +114,45 @@ func TestBuildingTheControlsLiftsALevel(t *testing.T) {
 	}
 	build(ComputerUse)
 	if err := Check(ComputerUse); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A site's cookies are real credentials in all but name, so a profile signed in to one
+// waits for the independent review of omni's browser, as a real model does. With every
+// other control signed-in sites rely on built, they're refused until the review closes.
+func TestSignedInSitesWaitForTheBrowserReview(t *testing.T) {
+	saved := map[*Control]Control{}
+	for _, c := range controls() {
+		saved[c] = *c
+	}
+	t.Cleanup(func() {
+		for c, was := range saved {
+			*c = was
+		}
+	})
+	if !slices.Contains(rules[SignedIn].needs, &browserReview) {
+		t.Fatal("signed-in sites don't name the browser review")
+	}
+	if browserReview.Exists() {
+		t.Fatal("the browser review has closed: this test no longer shows signed-in sites waiting for it")
+	}
+	for _, l := range []Level{PublicSites, SignedIn} {
+		for _, c := range rules[l].needs {
+			if c != &browserReview && !c.Exists() {
+				c.in = "built in this test"
+			}
+		}
+	}
+	err := Check(SignedIn)
+	if err == nil {
+		t.Fatal("signed-in sites allowed before the browser review")
+	}
+	if missing := Missing(SignedIn); len(missing) != 1 || missing[0].What != browserReview.What || !strings.Contains(err.Error(), browserReview.What) {
+		t.Fatalf("missing %+v: %v", missing, err)
+	}
+	browserReview.reviewed = "a day in this test"
+	if err := Check(SignedIn); err != nil {
 		t.Fatal(err)
 	}
 }

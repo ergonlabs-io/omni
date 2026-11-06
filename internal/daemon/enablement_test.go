@@ -107,3 +107,35 @@ func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
 		t.Fatalf("a local model's run: %v", got)
 	}
 }
+
+// The first launch needs real websites, signed-in sites and a real model. daemon.status
+// says, for each, that it's refused and what it waits for: real websites for captures
+// that go on time and records removed on a schedule, and the other two for the
+// independent review of omni's browser too.
+func TestStatusSaysWhatTheLaunchLevelsWaitFor(t *testing.T) {
+	got := map[string]api.LevelStatus{}
+	for _, l := range readiness(t, usingLocal).Status().Browser {
+		got[l.Level] = l
+	}
+	const (
+		captures  = "keeping screenshots and page captures apart from the rest, and deleting them soon"
+		retention = "deleting old session records on a schedule"
+		review    = "an independent security review of omni's browser"
+	)
+	for level, want := range map[enablement.Level][]string{
+		enablement.PublicSites: {captures, retention},
+		enablement.SignedIn:    {captures, retention, review},
+		enablement.RealModel:   {review},
+	} {
+		l, ok := got[level.String()]
+		if !ok || l.Allowed || l.ReasonCode != api.LevelControlsMissing {
+			t.Errorf("%s: %+v", level, l)
+			continue
+		}
+		for _, w := range want {
+			if !slices.Contains(l.Missing, w) || !strings.Contains(l.Problem, w) {
+				t.Errorf("%s doesn't say it waits for %q: %+v", level, w, l)
+			}
+		}
+	}
+}

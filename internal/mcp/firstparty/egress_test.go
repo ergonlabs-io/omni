@@ -2,10 +2,12 @@ package firstparty_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -144,4 +146,66 @@ func TestABrowserWithNoReachDoesNotLaunch(t *testing.T) {
 		t.Error("a browser omni can't hold to any reach launched")
 	}
 	r.empty(t)
+}
+
+// A browser at the public-sites level reaches a public-looking site through its egress
+// rules, and one at the mock level doesn't. The site is a mock on this computer: the
+// name resolves through the test's table to a public address, and a dial to that
+// address reaches the mock. Nothing goes near real DNS or the network.
+func TestThePublicSitesLevelReachesAPublicLookingSite(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "a shop")
+	}))
+	t.Cleanup(site.Close)
+	public := netip.MustParseAddr("198.41.0.4")
+	policy := func(level enablement.Level) egress.Policy {
+		return egress.Policy{
+			Reach: firstparty.Reach(level),
+			Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+				if host == "shop.example.com" {
+					return []netip.Addr{public}, nil
+				}
+				return nil, errors.New("no such host")
+			},
+			Dial: func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+				if ap.Addr() != public {
+					t.Errorf("dialed %s, which no mock site answers", ap)
+					return nil, errors.New("not in the test's world")
+				}
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", strings.TrimPrefix(site.URL, "http://"))
+			},
+		}
+	}
+	get := func(level enablement.Level) (*http.Response, error) {
+		const secret = "test-secret-not-real"
+		proxy, err := egress.Start(policy(level), egress.Password(secret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { proxy.Close() })
+		u, _ := url.Parse(proxy.URL())
+		u.User = url.UserPassword(egress.User, egress.Password(secret))
+		c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
+		return c.Get("http://shop.example.com/")
+	}
+
+	resp, err := get(enablement.PublicSites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "a shop" {
+		t.Fatalf("public sites: %d %q", resp.StatusCode, body)
+	}
+
+	resp, err = get(enablement.Mock)
+	if err == nil {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && string(body) == "a shop" {
+			t.Fatal("the mock level reached a public site")
+		}
+	}
 }

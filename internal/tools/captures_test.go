@@ -81,3 +81,28 @@ func TestACaptureIsLoggedAsANote(t *testing.T) {
 		}
 	}
 }
+
+// A capture is the user's alone on disk: the file 0600, in a folder 0700, beside the
+// session's log and outside anything a model may be shown from another session.
+func TestACaptureIsKeptPrivately(t *testing.T) {
+	root := t.TempDir()
+	ref, err := (&CaptureStore{Root: root, Session: "ses_a"}).Keep([]byte(`"page"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := (&ImageStore{Root: root, Session: "ses_a"}).Captures().Keep(pngBytes(t, 2, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "ses_a", CapturesDir)
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("the captures folder: %v %v", info.Mode(), err)
+	}
+	for _, name := range []string{ref.SHA256, img.SHA256} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", name, info.Mode(), err)
+		}
+	}
+}
