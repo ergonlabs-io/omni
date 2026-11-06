@@ -68,6 +68,7 @@ context_prefix.tools[].name
 diff.changes[].added
 diff.changes[].newHash
 diff.changes[].oldHash
+diff.changes[].omitted
 diff.changes[].removed
 document_check (entire kind)
 document_check.files[].findings[].count

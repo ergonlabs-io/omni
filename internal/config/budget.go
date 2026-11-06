@@ -23,6 +23,30 @@ type Budget struct {
 	Broken string
 }
 
+// ModelSpend is the part of [budget] that limits model spending, with no peer
+// delivery limits: what a client shows when a person adds a key. Its fields match
+// the daemon API's BudgetLimits, so one converts to the other.
+type ModelSpend struct {
+	SessionTokens  int64
+	SessionDollars float64
+	DayTokens      int64
+	DayDollars     float64
+	SessionMinutes int64
+	Broken         string
+}
+
+// ModelSpend returns b's model-spending limits.
+func (b Budget) ModelSpend() ModelSpend {
+	return ModelSpend{
+		SessionTokens:  b.SessionTokens,
+		SessionDollars: b.SessionDollars,
+		DayTokens:      b.DayTokens,
+		DayDollars:     b.DayDollars,
+		SessionMinutes: b.SessionMinutes,
+		Broken:         b.Broken,
+	}
+}
+
 // Budget resolves [budget].
 func (e *Effective) Budget() Budget {
 	b := Budget{

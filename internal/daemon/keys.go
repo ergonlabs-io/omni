@@ -211,14 +211,7 @@ func (s *Settings) budgetCaps() api.BudgetCaps {
 		return out
 	}
 	b := eff.Budget()
-	out.Limits = api.BudgetLimits{
-		SessionTokens:  b.SessionTokens,
-		SessionDollars: b.SessionDollars,
-		DayTokens:      b.DayTokens,
-		DayDollars:     b.DayDollars,
-		SessionMinutes: b.SessionMinutes,
-		Broken:         b.Broken,
-	}
+	out.Limits = api.BudgetLimits(b.ModelSpend())
 	if src := eff.BudgetDayDollars.Source; src != "" && src != config.AppConfigPath(s.Home) {
 		out.Locked = "budget.day_max_dollars is set in " + src + ", which wins over omni's own settings: change it there"
 	}
