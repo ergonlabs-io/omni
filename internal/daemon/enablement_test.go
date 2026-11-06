@@ -22,6 +22,9 @@ func browserCatalog() []firstparty.Definition {
 	return []firstparty.Definition{{Name: browserServer, Program: "browser-test", SHA256: strings.Repeat("0", 64), Level: enablement.Mock}}
 }
 
+// allowedNow are the levels the code allows today: practice sites and real websites.
+var allowedNow = map[string]bool{enablement.Mock.String(): true, enablement.PublicSites.String(): true}
+
 func TestStatusListsEveryBrowserLevel(t *testing.T) {
 	got := readiness(t, usingLocal).Status()
 	if !got.Ready {
@@ -34,9 +37,9 @@ func TestStatusListsEveryBrowserLevel(t *testing.T) {
 		if l.Level != enablement.Levels[i].String() || l.Title == "" {
 			t.Errorf("%+v", l)
 		}
-		if l.Level == enablement.Mock.String() {
-			if !l.Allowed || l.Problem != "" || len(l.Missing) != 0 {
-				t.Errorf("practice sites: %+v", l)
+		if allowedNow[l.Level] {
+			if !l.Allowed || l.Problem != "" || len(l.Missing) != 0 || l.ReasonCode != "" {
+				t.Errorf("%s: %+v", l.Level, l)
 			}
 			continue
 		}
@@ -79,7 +82,7 @@ func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
 		t.Fatalf("the override changed the browser:\n%+v\n%+v", a, b)
 	}
 	for _, l := range lifted.Status().Browser {
-		if l.Allowed != (l.Level == enablement.Mock.String()) {
+		if l.Allowed != allowedNow[l.Level] {
 			t.Errorf("%+v", l)
 		}
 	}
@@ -109,33 +112,41 @@ func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
 }
 
 // The first launch needs real websites, signed-in sites and a real model. daemon.status
-// says, for each, that it's refused and what it waits for: real websites for captures
-// that go on time and records removed on a schedule, and the other two for the
-// independent review of omni's browser too.
+// says real websites are allowed, now that captures go on time and records are removed
+// on a schedule. Signed-in sites and a real model are refused, each saying what it
+// waits for: signed-in sites for keyed sign-ins and the independent review of omni's
+// browser, and a real model for that review.
 func TestStatusSaysWhatTheLaunchLevelsWaitFor(t *testing.T) {
 	got := map[string]api.LevelStatus{}
 	for _, l := range readiness(t, usingLocal).Status().Browser {
 		got[l.Level] = l
 	}
+	if l := got[enablement.PublicSites.String()]; !l.Allowed || l.ReasonCode != "" || l.Problem != "" || len(l.Missing) != 0 {
+		t.Errorf("public sites: %+v", l)
+	}
 	const (
-		captures  = "keeping screenshots and page captures apart from the rest, and deleting them soon"
-		retention = "deleting old session records on a schedule"
-		review    = "an independent security review of omni's browser"
+		keyed  = "sign-ins kept under a key your computer holds, listed and removed site by site"
+		review = "an independent security review of omni's browser"
 	)
 	for level, want := range map[enablement.Level][]string{
-		enablement.PublicSites: {captures, retention},
-		enablement.SignedIn:    {captures, retention, review},
-		enablement.RealModel:   {review},
+		enablement.SignedIn:  {keyed, review},
+		enablement.RealModel: {review},
 	} {
 		l, ok := got[level.String()]
 		if !ok || l.Allowed || l.ReasonCode != api.LevelControlsMissing {
 			t.Errorf("%s: %+v", level, l)
 			continue
 		}
+		if !slices.Equal(l.Missing, want) {
+			t.Errorf("%s waits for %q, want %q", level, l.Missing, want)
+		}
 		for _, w := range want {
-			if !slices.Contains(l.Missing, w) || !strings.Contains(l.Problem, w) {
-				t.Errorf("%s doesn't say it waits for %q: %+v", level, w, l)
+			if !strings.Contains(l.Problem, w) {
+				t.Errorf("%s doesn't say it waits for %q: %q", level, w, l.Problem)
 			}
+		}
+		if !strings.Contains(l.Problem, "no setting turns this on") {
+			t.Errorf("%s doesn't say nothing lifts it: %q", level, l.Problem)
 		}
 	}
 }

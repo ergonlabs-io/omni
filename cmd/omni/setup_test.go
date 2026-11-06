@@ -136,7 +136,7 @@ func TestStatusCommand(t *testing.T) {
 		t.Fatalf("%v %s", err, stderr)
 	}
 	for _, want := range []string{"not ready", "no default model", "sandbox", "recording off", "0 sessions",
-		"browser   the browser on practice sites on this computer: allowed", "the browser on real websites: not yet", "No setting turns them on"} {
+		"browser   the browser on practice sites on this computer: allowed", "the browser on real websites: allowed", "the browser on websites you're signed in to: not yet", "No setting turns them on"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("%q missing from %q", want, stdout)
 		}

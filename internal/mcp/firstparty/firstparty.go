@@ -105,12 +105,13 @@ func (d Definition) valid() bool {
 // catalog is every server omni ships. An entry here is what makes one exist, and
 // package enablement keeps it off until the controls its Level relies on are in place.
 var catalog = []Definition{{
-	// The browser, signed out. At the mock level it reaches this computer and nothing
-	// else, and it holds itself to that: see the server's --loopback-only.
+	// The browser, signed out, on real websites. What it reaches is its egress
+	// proxy's to decide, at public reach: public addresses on ports 80 and 443, and
+	// never this computer, a private network or a cloud's metadata service. It has no
+	// --loopback-only, which would hold it to this computer as the mock level is.
 	Name:   BrowserName,
 	Script: driver.BrowserScript,
-	Args:   []string{"--loopback-only"},
-	Level:  enablement.Mock,
+	Level:  enablement.PublicSites,
 	Tier:   event.TierBrowse,
 }}
 

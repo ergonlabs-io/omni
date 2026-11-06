@@ -455,7 +455,7 @@ func TestOnlyWhatEnablementAllowsStarts(t *testing.T) {
 		real  bool
 	}{
 		"no level":         {level: 0},
-		"public sites":     {level: enablement.PublicSites},
+		"signed-in sites":  {level: enablement.SignedIn},
 		"computer use":     {level: enablement.ComputerUse},
 		"on a real model":  {level: enablement.Mock, real: true},
 		"public, and real": {level: enablement.PublicSites, real: true},
@@ -479,8 +479,14 @@ func TestOnlyWhatEnablementAllowsStarts(t *testing.T) {
 	}
 	r.empty(t)
 
-	// The same server, at the level it's allowed, starts, and a view on a real model
-	// shares what it started.
+	// The same server, at a level it's allowed, starts, and a view on a real model
+	// shares what it started. Real websites are allowed, so a server at that level is
+	// on offer too.
+	public := mock
+	public.Level = enablement.PublicSites
+	if got := r.launcher(t, public).Enabled(); !slices.Equal(got, []string{name}) {
+		t.Fatalf("public sites: %v", got)
+	}
 	l := r.launcher(t, mock)
 	if got := l.Enabled(); !slices.Equal(got, []string{name}) {
 		t.Fatalf("mock: %v", got)

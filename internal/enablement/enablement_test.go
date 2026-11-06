@@ -24,12 +24,13 @@ func controls() []*Control {
 	return out
 }
 
-func TestOnlyPracticeSitesAreAllowedNow(t *testing.T) {
+// Practice sites and real websites are allowed now; every level above waits.
+func TestPracticeSitesAndRealWebsitesAreAllowedNow(t *testing.T) {
 	for _, l := range Levels {
 		err := Check(l)
-		if l == Mock {
+		if l == Mock || l == PublicSites {
 			if err != nil || len(Missing(l)) != 0 {
-				t.Errorf("mock refused: %v", err)
+				t.Errorf("%s refused: %v", l, err)
 			}
 			continue
 		}
@@ -44,6 +45,37 @@ func TestOnlyPracticeSitesAreAllowedNow(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "no setting turns this on") {
 			t.Errorf("%s doesn't say nothing lifts it: %s", l, err)
+		}
+	}
+}
+
+// Real websites rest on captures and retention, and each points at the code that is
+// it. Signed-in sites still wait for keyed sign-ins and the browser review, and a real
+// model for the browser review, and nothing else.
+func TestRealWebsitesAreAllowedAndTheLevelsAboveWaitForWhatTheyNeed(t *testing.T) {
+	if captures.in != "internal/daemon/api/captures.go" || retention.in != "internal/daemon/api/retention.go" {
+		t.Fatalf("captures in %q, retention in %q", captures.in, retention.in)
+	}
+	if err := Check(PublicSites); err != nil {
+		t.Fatal(err)
+	}
+	for l, want := range map[Level][]Control{
+		SignedIn:  {keyedSignIns, browserReview},
+		RealModel: {browserReview},
+	} {
+		got := Missing(l)
+		if len(got) != len(want) {
+			t.Errorf("%s waits for %+v", l, got)
+			continue
+		}
+		err := Check(l)
+		for i, c := range want {
+			if got[i].What != c.What {
+				t.Errorf("%s waits for %q, want %q", l, got[i].What, c.What)
+			}
+			if err == nil || !strings.Contains(err.Error(), c.What) {
+				t.Errorf("%s doesn't say it waits for %q: %v", l, c.What, err)
+			}
 		}
 	}
 }

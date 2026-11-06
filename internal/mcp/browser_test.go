@@ -23,6 +23,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/egress"
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
@@ -37,6 +38,21 @@ import (
 // driver may drive: without either they are skipped, and say so.
 
 const browserName = "omni.browser"
+
+// practiceCatalog is omni's catalog with its browser at the mock level, as these tests
+// need it: their sites are mocks on loopback, which the shipped browser's public reach
+// refuses. It is the shipped browser in every other way, held to this computer by its
+// proxy and by --loopback-only.
+func practiceCatalog() []firstparty.Definition {
+	defs := firstparty.Catalog()
+	for i := range defs {
+		if defs[i].Name == browserName {
+			defs[i].Level = enablement.Mock
+			defs[i].Args = append(slices.Clone(defs[i].Args), "--loopback-only")
+		}
+	}
+	return defs
+}
 
 // liveBundle is a bundle of the driver as built, with this build's server in it, so
 // the tests run what is in the repository and not what was last pinned. Its own
@@ -179,7 +195,7 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 	}
 	l := &live{site: site, profile: profile, gate: &stepGate{answer: event.AllowOnce}}
 	l.launcher = firstparty.New(firstparty.Options{
-		Dir: run, Root: filepath.Join(root, "servers"), Catalog: firstparty.Catalog(),
+		Dir: run, Root: filepath.Join(root, "servers"), Catalog: practiceCatalog(),
 		Enabled: func() []string { return []string{browserName} },
 		Driver:  driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest},
 		Prepare: func(firstparty.Definition, firstparty.Scope) ([]string, error) {

@@ -62,19 +62,16 @@ var (
 	taintGate       = Control{What: "asking you before a session that read something untrusted acts", in: "internal/loop/dispatch.go"}
 	actionRules     = Control{What: "rules that judge each browser action by what it could do", in: "internal/policy/action.go"}
 	egress          = Control{What: "limits on which addresses the browser can reach", in: "internal/egress"}
-	// captures is built (internal/tools/captures.go, internal/daemon/api/captures.go)
-	// and kept apart from the log, the session's folders, its commands and every client
-	// but the local owner. When one expires, the stored requests that carried it go
-	// too, under a running or followed session's writer (sessionlog.RemoveRequests),
-	// and a request stored after is caught by the loop (loop.outlived). It isn't
-	// marked here yet: pointing it at its code is what turns real websites on, which is
-	// its own change.
-	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon"}
-	// retention is built: the daemon deletes sessions nothing has touched for
-	// retention_days (90 by default) at start and every hour, by sessions.gc's rules
-	// (internal/daemon/api/retention.go, SweepSessions). It isn't marked here yet:
-	// pointing it at its code is what turns real websites on, which is its own change.
-	retention = Control{What: "deleting old session records on a schedule"}
+	// captures are stored apart (internal/tools/captures.go): not in the log, the
+	// session's folders, its commands' reach or any client but the local owner's. The
+	// daemon's sweep, here, deletes each one on capture_retention_days, and the stored
+	// requests that carried it go at the same sweep, even under a running or followed
+	// session's writer (sessionlog.RemoveRequests). A request stored after is caught by
+	// the loop (loop.outlived).
+	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon", in: "internal/daemon/api/captures.go"}
+	// retention: the daemon deletes sessions nothing has touched for retention_days (90
+	// by default) at start and every hour, by sessions.gc's rules (SweepSessions).
+	retention = Control{What: "deleting old session records on a schedule", in: "internal/daemon/api/retention.go"}
 
 	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}
 	// keyedSignIns is built (internal/daemon/browser.go's atRest, the driver's --os-keys)

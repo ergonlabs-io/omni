@@ -88,8 +88,10 @@ FLAGS
                                 with permission checks skipped or full access;
                                 interactive shells and web search stay off
     --browser                   let this session drive omni's browser as well
-                                as its own browser tools, on practice sites on
-                                this computer. Pages it shows reach the agent's
+                                as its own browser tools, on real websites, as
+                                omni's egress rules allow, signed out. It never
+                                reaches this computer or a private network.
+                                Pages it shows reach the agent's
                                 provider as tool results, under your own plan.
                                 Steps that need you are asked in omni, and only
                                 you can say yes, from a terminal of your own.

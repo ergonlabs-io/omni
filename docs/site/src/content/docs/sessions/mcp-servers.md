@@ -370,16 +370,27 @@ Where each level stands:
 | Level | Today | Waiting for |
 |---|---|---|
 | Practice sites on this computer | Allowed | Nothing |
-| Real websites | Refused | Its two safeguards, captures and the removal of old records, are built and wait to be switched on in an update to omni. `omni status` lists them until then. See below |
-| Websites you're signed in to | Refused | Everything real websites wait for, sign-ins kept under a key your computer holds, and the independent security review of omni's browser, as a site's cookies are as good as a password |
+| Real websites | Allowed | Nothing. Its safeguards are all in place: see below |
+| Websites you're signed in to | Refused | Sign-ins kept under a key your computer holds, and the independent security review of omni's browser, as a site's cookies are as good as a password |
 | A hosted model driving the browser in a native session | Refused | The independent security review of omni's browser |
 | Your own Chrome, and your other apps | Refused | All of the above, and reviews and safeguards of their own |
 
-The two things real websites waited for are now there. A page's capture is removed on
-time with every stored request that carried it, even while the session is open, and
-old session records are removed on a schedule: see
-[Retention](../../configuration/configuration-file/#retention). The level is turned on
-in an update to omni, not by a setting.
+Real websites rest on seven safeguards, and omni has all of them: your rules, taint
+tracking, the gate that asks you before a tainted session acts, rules that judge each
+browser step by what it could do, limits on which addresses the browser can reach,
+captures kept apart and removed on time, and old session records removed on a
+schedule. A page's capture goes after a week with every stored request that carried
+it, even while the session is open, and session records go after 90 days: see
+[Retention](../../configuration/configuration-file/#retention).
+
+What still waits, and why:
+
+- **Your sign-ins.** omni's browser is signed out. A profile signed in to a site waits
+  for omni to show that sign-ins are kept under a key your computer holds, listed and
+  removed site by site, and for the independent security review of omni's browser.
+- **A hosted model in a native session.** Until the browser review, a native session
+  drives the browser only with a model on your computer, or a scripted one. Claude
+  Code and Codex can use it on your own plan with `--browser`.
 
 Each start is its own launch:
 
@@ -400,9 +411,10 @@ read the daemon's memory.
 
 ### The browser
 
-`omni.browser` gives a native session a browser of its own. For now it reaches only
-practice sites on your own computer, `localhost` and `127.0.0.1`, and in a native
-session it works only with a model on your computer too. Claude Code and Codex can use
+`omni.browser` gives a native session a browser of its own. It reaches real websites,
+signed out: public addresses on ports 80 and 443, as its proxy decides each connection.
+It never reaches your own computer, a private network or a cloud's metadata address.
+In a native session it works only with a model on your computer. Claude Code and Codex can use
 it on your own plan: see [below](#the-browser-in-claude-code-and-codex). It drives the Chrome or Edge you have installed, in
 a profile of omni's under `~/.omni/browser`, so it has none of your own sign-ins.
 
@@ -435,8 +447,13 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   worker's are checked the same as the page you opened. It looks names up itself and
   connects to the address it checked, so a name can't switch to another address in
   between. Anything it can't place is refused, and a refused request gets no answer.
-  When the browser can reach public sites, it will still refuse your own computer,
-  private networks and cloud metadata addresses.
+  It refuses your own computer (`localhost`, `127.0.0.1` and names such as
+  `.local` or `.internal`), private networks, cloud metadata addresses, a name that
+  resolves to any of those even once, and any port but 80 and 443.
+- **Its cookies are kept under your computer's key.** A real website sets cookies, so
+  the profile's are encrypted with a key in your macOS login Keychain, or your keyring
+  (Secret Service) on Linux. On Linux with no keyring running, the browser doesn't
+  start.
 - **What the browser shows is kept apart, for a week.** A page's text, a snapshot and
   a screenshot are captures. They are kept beside the session's log in omni's home,
   where commands can't read them, never in the session's folders, and the log holds a

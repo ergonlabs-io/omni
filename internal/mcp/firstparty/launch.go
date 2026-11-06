@@ -78,6 +78,10 @@ type Options struct {
 	// for tests. Nil is the real ones.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dial    func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	// Deny are hosts a browser's egress proxy never reaches, at any level, as
+	// egress.Policy has them: on top of what the level's reach refuses, never instead.
+	// The daemon names none today. Nil denies nothing more.
+	Deny []string
 	// BrowserIdle is how long a project's browser stays up once no session holds it,
 	// so that it outlives a turn and a session. Zero is DefaultBrowserIdle.
 	BrowserIdle time.Duration
@@ -609,5 +613,5 @@ func (l *Launcher) egress(def Definition, secret string) (*egress.Proxy, error) 
 	if reach == egress.ReachNone {
 		return nil, fmt.Errorf("a browser at level %s has no egress omni can hold it to", def.Level)
 	}
-	return egress.Start(egress.Policy{Reach: reach, Resolve: l.opts.Resolve, Dial: l.opts.Dial, Observe: l.opts.Egress}, egress.Password(secret))
+	return egress.Start(egress.Policy{Reach: reach, Deny: l.opts.Deny, Resolve: l.opts.Resolve, Dial: l.opts.Dial, Observe: l.opts.Egress}, egress.Password(secret))
 }
