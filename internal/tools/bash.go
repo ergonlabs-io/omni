@@ -245,6 +245,10 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	if in.Background {
 		return b.background(ctx, call, in, cmd, watch, env, report)
 	}
+	// `omni doc` reaches the session for as long as this call lasts, and no longer:
+	// a command that outlives it in the background gets no answer.
+	stopDocs := serveDocuments(ctx, &cmd, env)
+	defer stopDocs()
 	out := newCapture(maxBashOutput, b.OutputDir)
 	out.redact = env.Secrets.output()
 	started := time.Now()

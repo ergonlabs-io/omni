@@ -60,6 +60,7 @@ SUBCOMMANDS
     breaker      see and clear the circuit breakers that stopped a session
     activity     what a session's browser steps did, in plain words
     browser      sign in to a site in a project's browser, and see its sign-ins
+    doc          read and edit Office files, from a session's commands
     acp          serve editors over ACP v1 on stdin and stdout
     ask          put a question to a session, and print its answer
     inbox        list the messages sessions haven't read yet

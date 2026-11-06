@@ -146,13 +146,124 @@ async function png(dir, n, r) {
   return { page: n, file: name, width: r.width, height: r.height, warnings: r.warnings ?? [] };
 }
 
+// letters is a place's text by its letters and digits alone, as the worker
+// compares it (samePlace in anchors.go).
+const letters = (s) => [...(s || '')].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
+
+// isoNow is the time a tracked change or comment is dated, to the second.
+const isoNow = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+
+function hasStory(doc, story) {
+  let offset = 0;
+  for (let pages = 0; offset != null && pages < 1000; pages++) {
+    const o = doc.overview({ offset, limit: 100 });
+    if (o.stories.some((s) => s.story === story)) return true;
+    offset = o.nextOffset;
+  }
+  return false;
+}
+
+// bodyParagraph finds the engine's paragraph the worker named, and checks it
+// holds the text the worker read there.
+function bodyParagraph(doc, e) {
+  const story = e.story || 'body';
+  if (!hasStory(doc, story)) fail('ANCHOR_MISMATCH');
+  const page = doc.list({ story, offset: Math.max(0, e.para - 1), limit: 1 });
+  const p = page.items.find((x) => x.paragraph === e.para);
+  if (!p) fail('ANCHOR_MISMATCH');
+  const read = doc.read(p.ref);
+  if (letters(read.text) !== letters(e.placeText)) fail('ANCHOR_MISMATCH');
+  return read;
+}
+
+// onceIn is where find is in text, which must be once.
+function onceIn(text, find) {
+  const at = text.indexOf(find);
+  if (at < 0) fail('NOT_FOUND');
+  if (text.indexOf(find, at + 1) >= 0) fail('AMBIGUOUS_MATCH');
+  return at;
+}
+
+// anchoredDocx is an edit scoped to one body paragraph.
+async function anchoredDocx(doc, e) {
+  const p = bodyParagraph(doc, e);
+  const author = e.author || 'omni';
+  if (e.op === 'replace_text') {
+    const start = onceIn(p.text, e.find);
+    const prop = doc.propose({ author, edits: [{ ref: p.ref, revision: p.revision, oldText: e.find, newText: e.replace ?? '', start }] });
+    const r = await doc.accept(prop.id, e.tracked ? { tracked: true, date: isoNow() } : undefined);
+    return { op: e.op, changes: r.changes };
+  }
+  if (e.op === 'insert_paragraph') {
+    const version = doc.overview({ limit: 1 }).version;
+    const para = { text: e.text ?? '' };
+    if (e.style) para.style = e.style;
+    await doc.edit({ version, edits: [{ op: 'insert_paragraphs', after: p.ref, paragraphs: [para], runFormat: e.style ? 'style' : 'anchor' }] });
+    return { op: e.op, changes: 1 };
+  }
+  if (e.op === 'add_comment') {
+    const start = onceIn(p.text, e.find);
+    let match = null;
+    let cursor;
+    for (let pages = 0; !match && pages < 1000; pages++) {
+      const g = doc.grep({ query: e.find, caseSensitive: true, story: p.story, limit: 100, ...(cursor ? { cursor } : {}) });
+      match = g.matches.find((m) => m.ref === p.ref && m.start === start) ?? null;
+      if (!g.nextCursor) break;
+      cursor = g.nextCursor;
+    }
+    if (!match) fail('ANCHOR_MISMATCH');
+    const version = doc.overview({ limit: 1 }).version;
+    await doc.edit({ version, edits: [{ op: 'add_comment', match: match.match, author, text: e.text ?? '', date: isoNow() }] });
+    return { op: e.op, changes: 1 };
+  }
+  fail('UNSUPPORTED');
+}
+
+// anchoredPptx is a deck edit that names a slide, or a shape on one.
+function anchoredPptx(doc, e) {
+  const slides = slidesOf(doc);
+  const version = doc.outline({ limit: 1 }).version;
+  const at = (n) => { if (!(n >= 1 && n <= slides.length)) fail('SLIDE_OUT_OF_RANGE'); return slides[n - 1]; };
+  let edit;
+  if (e.op === 'replace_text') {
+    const slide = at(e.slide);
+    let shapes = slide.shapes.filter((x) => (x.text?.text ?? '').includes(e.find));
+    if (e.shape !== undefined && e.shape !== '' || e.placeText) {
+      shapes = slide.shapes.filter((x) => x.name === e.shape && letters(x.text?.text) === letters(e.placeText));
+      if (shapes.length !== 1) fail('ANCHOR_MISMATCH');
+    }
+    if (!shapes.length) fail('NOT_FOUND');
+    if (shapes.length > 1) fail('AMBIGUOUS_MATCH');
+    onceIn(shapes[0].text?.text ?? '', e.find);
+    edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shapes[0].id };
+  } else if (e.op === 'add_slide') {
+    const to = e.to ?? 0;
+    if (!(to >= 0 && to <= slides.length)) fail('SLIDE_OUT_OF_RANGE');
+    edit = { op: 'add_slide', index: to + 1 };
+    if (e.layout) edit.layout = e.layout;
+    else if (to > 0 && slides[to - 1].layoutId) edit.layout = slides[to - 1].layoutId;
+  } else if (e.op === 'delete_slide') {
+    edit = { op: 'delete_slide', slide: at(e.slide).id };
+  } else if (e.op === 'move_slide') {
+    const slide = at(e.slide);
+    if (!e.to) edit = { op: 'move_slide', slide: slide.id, index: 1 };
+    else edit = { op: 'move_slide', slide: slide.id, after: at(e.to).id };
+  } else {
+    fail('UNSUPPORTED');
+  }
+  const r = doc.edit({ version, edits: [edit] });
+  return { op: e.op, changes: r.applied ? 1 : 0 };
+}
+
 async function editBO(doc, fmt, e) {
+  if (fmt === 'docx' && e.at) return anchoredDocx(doc, e);
+  if (fmt === 'pptx' && (e.at || e.op === 'add_slide' || (e.op === 'move_slide' && !e.to))) return anchoredPptx(doc, e);
   if (fmt === 'docx') {
     if (e.op === 'replace_text') {
       const hits = doc.grep({ query: e.find, caseSensitive: true, limit: 1 }).matches;
       if (!hits.length) fail('NOT_FOUND');
       const p = doc.propose({ author: 'omni', edits: [{ match: hits[0].match, newText: e.replace }] });
-      const r = await doc.accept(p.id, e.tracked ? { tracked: true } : undefined);
+      const r = await doc.accept(p.id, e.tracked ? { tracked: true, date: isoNow() } : undefined);
       return { op: e.op, changes: r.changes };
     }
     if (e.op === 'insert_paragraph') {
@@ -162,6 +273,28 @@ async function editBO(doc, fmt, e) {
       await doc.edit({ version, edits: [{ op: 'insert_paragraphs', after: hits[0].ref, paragraphs: [{ text: e.text, ...(e.style ? { style: e.style } : {}) }], runFormat: 'anchor' }] });
       return { op: e.op, changes: 1 };
     }
+  }
+  if (fmt === 'xlsx' && e.op === 'recalculate') {
+    // BetterOffice saves a sheet it hasn't changed as it was, cached values and
+    // all, missing ones included. Changing one formula and putting it back makes
+    // it calculate and write every formula of the sheet, so each sheet with one
+    // gets that, and ends as it began but for the values.
+    let touched = 0;
+    for (const s of doc.outline({ limit: 100 }).items) {
+      if (!s.usedRange) continue;
+      let f = null;
+      for (let offset = 0; offset != null && !f;) {
+        const r = doc.readCells({ sheet: s.name, range: s.usedRange, offset, limit: 100 });
+        f = r.cells.find((c) => c.formula) ?? null;
+        offset = r.nextOffset;
+      }
+      if (!f) continue;
+      for (const formula of ['=0', '=' + f.formula]) {
+        doc.writeRanges({ version: doc.outline({ limit: 1 }).version, edits: [{ sheet: s.name, range: f.a1, formulas: [[formula]] }] });
+      }
+      touched++;
+    }
+    return { op: e.op, changes: touched };
   }
   if (fmt === 'xlsx' && e.op === 'set_cells') {
     const version = doc.outline({ limit: 1 }).version;
@@ -235,5 +368,6 @@ async function docxCore(req, bytes) {
 const req = await stdin();
 const bytes = await readFile(req.input);
 const result = req.engine === 'docx-core' ? await docxCore(req, bytes) : await betteroffice(req, bytes);
-process.stdout.write(JSON.stringify({ ok: true, rss: process.memoryUsage().rss, ...result }) + '\n');
-process.exit(0);
+// Exit once the answer is written: exiting straight after a large write to a
+// pipe cuts it off.
+process.stdout.write(JSON.stringify({ ok: true, rss: process.memoryUsage().rss, ...result }) + '\n', () => process.exit(0));

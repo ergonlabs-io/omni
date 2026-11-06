@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -77,6 +78,16 @@ type Env struct {
 	// Secrets is what this daemon knows to be secret by value. Nil means what is in its
 	// environment, and no more.
 	Secrets *Secrets
+	// Documents serves `omni doc` to the commands bash runs. Nil means a command
+	// gets no way to reach it, and `omni doc` says it needs a session.
+	Documents Documents
+}
+
+// Documents answers one `omni doc` call from a command, on conn, as the session
+// env describes. The call's result reaches the model only through the command's
+// output, so whatever taints the session is marked here, before conn is answered.
+type Documents interface {
+	Serve(ctx context.Context, conn io.ReadWriter, env Env)
 }
 
 // Check puts a query to the session's policy. With none, nothing has been allowed,

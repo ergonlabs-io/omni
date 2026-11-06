@@ -209,6 +209,9 @@ type Config struct {
 	// Sandbox confines the session's tools, and is required: without one they
 	// refuse to run.
 	Sandbox tools.Sandbox
+	// Documents serves `omni doc` to the session's commands. Nil means they have
+	// none, and `omni doc` in them says so.
+	Documents tools.Documents
 	// UserSettings is the user's Claude Code settings file, for MCP servers they've
 	// configured for themselves. Empty means there are none.
 	UserSettings string

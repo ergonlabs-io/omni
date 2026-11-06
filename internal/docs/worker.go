@@ -142,6 +142,18 @@ func work(stdin io.Reader) (*Result, error) {
 			return nil, err
 		}
 		return res, nil
+	case OpInspect:
+		return checkDocument(j, res, data, checked)
+	}
+	if j.Request.Op == OpEdit {
+		// Each edit's anchor becomes a place the engine can find and check.
+		parts, err := newPartReader(data)
+		if err != nil {
+			return nil, err
+		}
+		if j.Request.Edits, err = resolveAnchors(j.Format, parts, j.Request.Edits); err != nil {
+			return nil, err
+		}
 	}
 	data = nil
 	out := filepath.Join(j.Dir, outDir)
@@ -164,6 +176,11 @@ func work(stdin io.Reader) (*Result, error) {
 		saved := filepath.Join(out, "document."+string(j.Format))
 		if !okOutput(out, filepath.Base(saved)) {
 			return nil, errorf(Failed, "The document engine said it saved the document but wrote nothing.")
+		}
+		if j.Request.Op == OpEdit {
+			if err := mendSaved(saved, j.Format, j.Request.Edits); err != nil {
+				return nil, err
+			}
 		}
 		savedHash, err := checkSaved(saved, j.Format, pkg)
 		if err != nil {

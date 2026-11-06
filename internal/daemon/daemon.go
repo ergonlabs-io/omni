@@ -226,7 +226,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	settings := NewSettings(home, readiness)
 	settings.Logf = logger.Printf
 	native := &Native{
-		Root: root, Provider: models.Provider, DefaultModel: models.Default,
+		Root: root, OmniHome: home, DocumentEngine: documentEngine, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
 		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.Retention, MCPLimits: models.MCPLimits, Secrets: models.Known,

@@ -210,6 +210,8 @@ func runSubcommand(inv *Invocation) int {
 		return runApprove(inv)
 	case "stop":
 		return runStop(inv)
+	case "doc":
+		return runDoc(inv)
 	case "breaker":
 		return runBreaker(inv)
 	case "activity":

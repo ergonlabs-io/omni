@@ -25,9 +25,21 @@ const noInstructions = "This project has no instruction files any more."
 // counts. Most projects that have both keep them the same.
 var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}
 
-func environment(workspace, date string) string {
-	return fmt.Sprintf("Date: %s\nWorking directory: %s\nPlatform: %s/%s", date, workspace, runtime.GOOS, runtime.GOARCH)
+func environment(workspace, date string, documents bool) string {
+	env := fmt.Sprintf("Date: %s\nWorking directory: %s\nPlatform: %s/%s", date, workspace, runtime.GOOS, runtime.GOARCH)
+	if documents {
+		env += "\n" + documentsNote
+	}
+	return env
 }
+
+// documentsNote steers the model to `omni doc` for Office files. It sits in the
+// tail with the environment, so it costs the frozen prefix nothing, and it is
+// there only for a session whose commands can reach `omni doc`. DOC-01 caught the
+// python libraries dropping comments, tables and protections, and leaving every
+// formula's cached value empty.
+const documentsNote = "Office files (.docx, .xlsx, .pptx): read, edit, render, diff and check them with `omni doc` in bash (see `omni doc --help`). " +
+	"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty."
 
 type instructions struct {
 	text      string

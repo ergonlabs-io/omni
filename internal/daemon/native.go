@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,11 +13,13 @@ import (
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/schedule"
@@ -29,6 +32,13 @@ import (
 type Native struct {
 	// Root is the sessions directory, which a session's files live under.
 	Root string
+	// OmniHome is omni's home, where the document worker stages its engine.
+	// Empty means the default.
+	OmniHome string
+	// DocumentEngine is the installed document engine that `omni doc` uses. With
+	// none installed, `omni doc` reads and compares documents but can't edit,
+	// render or open them in the engine.
+	DocumentEngine documentengine.Bundle
 	// Provider picks the model API for a session. overridden says config lifted the
 	// hold on real credentials to allow it, which the session has to log.
 	Provider func(event.SessionMeta) (p provider.Provider, overridden bool, err error)
@@ -134,6 +144,66 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 	return sandbox.New(opts)
 }
 
+// documents serves `omni doc` to a run's commands. Its worker reads what the
+// session's commands can read, as the log has it at each call, and nothing else.
+// Renders go in the run's scratch, which its commands can read.
+func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
+	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
+	policy := sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)
+	client := docs.New(docs.Options{
+		Engine:   n.DocumentEngine,
+		OmniHome: n.OmniHome,
+		Folders: func() []event.Folder {
+			p, err := policy()
+			if err != nil {
+				return nil
+			}
+			return p.Folders
+		},
+	})
+	svc := &docs.Service{Client: client, Fetched: fetchedBy(s.Log)}
+	if sb != nil {
+		svc.Renders = filepath.Join(sb.Scratch(), "renders")
+	}
+	return svc
+}
+
+// fetchedBy says whether a session had brought in content from the network by
+// a given time: the first mark its log has from a command with network, a host a
+// command reached, its browser or an MCP server. Marks never clear, so once it
+// has found one it reads no further.
+func fetchedBy(log sandbox.LogReader) func(context.Context, time.Time) (bool, error) {
+	var (
+		mu    sync.Mutex
+		next  uint64
+		first int64 // ms; 0 until found
+	)
+	return func(ctx context.Context, t time.Time) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if first == 0 {
+			entries, err := log.Read(ctx, next, 0)
+			if err != nil {
+				return false, err
+			}
+			for _, e := range entries {
+				next = e.Seq + 1
+				if m, ok := e.Item.Body.(event.Taint); ok && fetching(m) {
+					first = max(e.EmittedAtMs, 1)
+					break
+				}
+			}
+		}
+		return first != 0 && t.UnixMilli() >= first, nil
+	}
+}
+
+// fetching is a taint mark for content a session fetched over the network.
+func fetching(t event.Taint) bool {
+	return t.By == event.TaintPage || t.Source == tools.TaintNetwork.Source ||
+		strings.HasPrefix(t.Source, "bash:egress") || strings.HasPrefix(t.Source, "mcp:") || strings.HasPrefix(t.Source, "browser")
+}
+
 // egressRules are a session's rules for its commands' hosts, made on first use.
 func (n *Native) egressRules(id event.SessionID) *egress.Rules {
 	n.egressMu.Lock()
@@ -210,7 +280,7 @@ func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provi
 // config is what one session runs with. realModel is a run that only
 // native.allow_real_credentials let start: its first-party servers need enablement to
 // allow a real model too, which no setting does.
-func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool, sb tools.Sandbox, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
+func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool, sb Confinement, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
 	account, limit := p.Family(), 0
 	if n.Account != nil {
 		account, limit = n.Account(p.Family())
@@ -241,6 +311,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		Secrets:         secrets,
 		ImageRoot:       n.Root,
 		Sandbox:         sb,
+		Documents:       n.documents(s, sb),
 		Gate:            loop.Gate{Log: s.Log},
 		Policy:          engine,
 		Nest:            s.Nest,
@@ -362,6 +433,8 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
 	cfg := n.config(s, p, overridden, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
+	// The engine is staged on the first call that needs it, and removed here.
+	defer cfg.Documents.(*docs.Service).Close()
 	cfg.Processes, cfg.TaskDir = s.Tasks, filepath.Join(dir, tasksDir)
 	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.
 	if cfg.Checkpoints, err = n.keepCheckpoints(ctx, s, sb); err != nil {

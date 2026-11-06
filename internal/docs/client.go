@@ -122,7 +122,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 	}
 	var staged string
 	if req.Op != OpInventory && req.Op != OpView {
-		if staged, err = c.stageEngine(); err != nil {
+		if staged, err = c.stageEngine(); err != nil && !(req.Op == OpInspect && IsKind(err, Unavailable)) {
 			return nil, err
 		}
 	}
@@ -161,7 +161,7 @@ func (c *Client) validate(req Request) (Format, error) {
 		return "", errorf(Invalid, "A render can draw at most %d pages.", maxPages)
 	}
 	switch req.Op {
-	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave:
+	case OpInventory, OpView, OpRead, OpEdit, OpRender, OpRecalculate, OpSave, OpInspect:
 	default:
 		return "", errorf(Invalid, "A document call can't %q.", req.Op)
 	}

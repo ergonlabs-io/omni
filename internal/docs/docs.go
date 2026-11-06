@@ -106,6 +106,13 @@ const (
 	DeleteSlide EditOp = "delete_slide"
 	// MoveSlide moves slide number Slide after slide number To.
 	MoveSlide EditOp = "move_slide"
+	// AddComment comments on Find in the paragraph At names (Word), with Text.
+	AddComment EditOp = "add_comment"
+	// AddSlide adds an empty slide after slide number To, or first with To 0, in
+	// the layout of the slide it follows, or Layout.
+	AddSlide EditOp = "add_slide"
+	// Recalculate calculates every formula in a workbook and saves the values.
+	Recalculate EditOp = "recalculate"
 )
 
 // An Edit is one change, in omni's words rather than any engine's.
@@ -123,6 +130,22 @@ type Edit struct {
 	Formulas [][]string `json:"formulas,omitempty"`
 	Slide    int        `json:"slide,omitempty"`
 	To       int        `json:"to,omitempty"`
+	// At is the anchor of a view the edit is scoped to: a paragraph (p12), a
+	// shape (s3.sp5) or slide (s3), or cells (Sheet1!B2:C3). An edit that names
+	// one changes nothing outside it. See resolveAnchors.
+	At string `json:"at,omitempty"`
+	// Author signs a tracked change or a comment. Empty is "omni".
+	Author string `json:"author,omitempty"`
+	// Layout is the layout an added slide takes, by name.
+	Layout string `json:"layout,omitempty"`
+
+	// What the worker found At to be, for the engine to find the same place
+	// and check it is the same: the engine's own paragraph number in the body,
+	// or a shape's name, with the text the worker read there.
+	Story     string `json:"story,omitempty"`
+	Para      int    `json:"para,omitempty"`
+	Shape     string `json:"shape,omitempty"`
+	PlaceText string `json:"placeText,omitempty"`
 }
 
 // CellRange names cells on a sheet, as A1 or A1:C9.
@@ -167,6 +190,8 @@ type Result struct {
 	Pages      []Page     `json:"pages,omitempty"`
 	PageCount  int        `json:"pageCount,omitempty"`
 	Applied    []Applied  `json:"applied,omitempty"`
+	// Check is what an OpInspect found.
+	Inspect *Inspection `json:"inspect,omitempty"`
 	// Saved is the document an Edit or a Save wrote, a path in Dir.
 	Saved string `json:"saved,omitempty"`
 	// SavedHash is the hash of Saved, which a next edit of it names.
@@ -304,6 +329,10 @@ func engineSentence(op Op, code string) *Error {
 	case code == "INVALID_XML" || code == "MALFORMED" || code == "PARSE_ERROR" || code == "INVALID_PACKAGE":
 		e.Kind = Unreadable
 		e.Sentence = "The document engine couldn't read this document."
+	case code == "ANCHOR_MISMATCH":
+		e.Sentence = "The document engine reads that anchor's place differently from the view, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
+	case code == "AMBIGUOUS_MATCH":
+		e.Sentence = "The text to change is there more than once, so nothing was changed. Give more of it, so that it is there once."
 	case code == "NOT_FOUND" || code == "UNKNOWN_MATCH":
 		e.Sentence = "The text to change isn't in the document."
 	case strings.HasSuffix(code, "_OUT_OF_RANGE") || strings.HasPrefix(code, "UNKNOWN_"):

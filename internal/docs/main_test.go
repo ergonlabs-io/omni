@@ -15,9 +15,29 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/docs"
+	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
-const fakeEngineArg = "__fake-engine"
+const (
+	fakeEngineArg = "__fake-engine"
+	// docClientArg makes this binary `omni doc` as a command in a session runs it:
+	// what it prints is what the model would read.
+	docClientArg = "__doc-client"
+)
+
+func docClient(verb string, files []string) int {
+	cwd, _ := os.Getwd()
+	reply, err := docwire.Call(docwire.CLIRequest{Verb: verb, Files: files, Cwd: cwd})
+	if err != nil {
+		fmt.Println("no answer:", err)
+		return 69
+	}
+	fmt.Print(reply.Stdout)
+	if reply.Error != "" {
+		fmt.Println("omni:", reply.Error)
+	}
+	return reply.Exit
+}
 
 // TestMain lets this test binary be the worker, as omni's binary is, and a fake
 // engine that does what a compromised one would.
@@ -28,6 +48,8 @@ func TestMain(m *testing.M) {
 			os.Exit(docs.Worker(os.Stdin, os.Stdout))
 		case fakeEngineArg:
 			os.Exit(fakeEngine())
+		case docClientArg:
+			os.Exit(docClient(os.Args[2], os.Args[3:]))
 		}
 	}
 	os.Exit(m.Run())

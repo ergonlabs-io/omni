@@ -1,0 +1,768 @@
+package docs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// Service answers `omni doc` for one session's commands: it is the session's
+// tools.Documents. Every path is the session's to reach, by its sandbox's own
+// checks, every document is opened by the sandboxed worker, and what a document
+// shows the model taints the session by where the file came from (D74), marked
+// before the reply leaves.
+type Service struct {
+	Client *Client
+	// Fetched says whether the session had brought in content from the network,
+	// by a command or its browser, at or before t. A file it changed since then
+	// may be something it fetched. Nil means it never has.
+	Fetched func(ctx context.Context, t time.Time) (bool, error)
+	// Renders is where `omni doc render` draws when it isn't told where: a
+	// directory the session's commands can read. Empty means it must be told.
+	Renders string
+	// Xattr reads a file's extended attribute, for the marks a browser or a mail
+	// client leaves on what it saved. Nil is the system's.
+	Xattr func(path, name string) (bool, error)
+}
+
+// Close removes the staged engine.
+func (s *Service) Close() error { return s.Client.Close() }
+
+var _ tools.Documents = (*Service)(nil)
+
+// Serve answers one call.
+func (s *Service) Serve(ctx context.Context, conn io.ReadWriter, env tools.Env) {
+	var req docwire.CLIRequest
+	if err := docwire.ReadFrame(conn, &req); err != nil {
+		return
+	}
+	reply := s.Handle(ctx, req, env)
+	_ = docwire.WriteFrame(conn, reply)
+}
+
+// Handle answers a request.
+func (s *Service) Handle(ctx context.Context, req docwire.CLIRequest, env tools.Env) docwire.CLIReply {
+	var (
+		out string
+		err error
+	)
+	switch req.Verb {
+	case "read":
+		out, err = s.read(ctx, req, env)
+	case "edit":
+		out, err = s.edit(ctx, req, env)
+	case "render":
+		out, err = s.render(ctx, req, env)
+	case "diff":
+		var differ bool
+		out, differ, err = s.diff(ctx, req, env)
+		if err == nil && differ {
+			return docwire.CLIReply{Exit: docwire.ExitFailed, Stdout: out}
+		}
+	case "check":
+		var found bool
+		out, found, err = s.check(ctx, req, env)
+		if err == nil && found {
+			return docwire.CLIReply{Exit: docwire.ExitFailed, Stdout: out}
+		}
+	default:
+		return docwire.CLIReply{Exit: docwire.ExitUsage, Error: fmt.Sprintf("there is no omni doc %s", quote(req.Verb, 40))}
+	}
+	if err != nil {
+		exit := docwire.ExitFailed
+		if req.Verb == "diff" || req.Verb == "check" {
+			exit = docwire.ExitTrouble
+		}
+		var e *Error
+		switch {
+		case errors.As(err, &e) && e.Kind == Unavailable:
+			exit = docwire.ExitUnavailable
+		case errors.As(err, &e) && e.Kind == Invalid && strings.HasPrefix(e.Code, "usage"):
+			exit = docwire.ExitUsage
+		}
+		return docwire.CLIReply{Exit: exit, Error: sentence(err)}
+	}
+	return docwire.CLIReply{Exit: docwire.ExitOK, Stdout: out}
+}
+
+// sentence is what a failure says. A context's end is said plainly.
+func sentence(err error) string {
+	var e *Error
+	switch {
+	case errors.As(err, &e):
+		return e.Sentence
+	case errors.Is(err, context.Canceled):
+		return "the session's call ended, so the document call was stopped"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the document call ran out of time"
+	}
+	return "the document call failed"
+}
+
+func usage(format string, args ...any) *Error {
+	e := errorf(Invalid, format, args...)
+	e.Code = "usage"
+	return e
+}
+
+// files are a request's paths, each made absolute against where the command
+// ran and held to what the session can read.
+func (s *Service) files(req docwire.CLIRequest, env tools.Env, want int) ([]string, error) {
+	if len(req.Files) != want {
+		if want == 1 {
+			return nil, usage("omni doc %s takes one document", req.Verb)
+		}
+		return nil, usage("omni doc %s takes two documents", req.Verb)
+	}
+	var out []string
+	for _, f := range req.Files {
+		p, err := s.place(req.Cwd, f, env)
+		if err != nil {
+			return nil, err
+		}
+		if err := env.Sandbox.CheckRead(p); err != nil {
+			return nil, errorf(Invalid, "%s isn't a file this session can read.", f)
+		}
+		if _, ok := FormatOf(p); !ok {
+			return nil, errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms).", filepath.Base(p))
+		}
+		info, err := os.Stat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, errorf(Invalid, "%s isn't a file.", f)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// place is a path as typed, made absolute against the command's directory.
+func (s *Service) place(cwd, p string, env tools.Env) (string, error) {
+	if p == "" {
+		return "", usage("a document's path is empty")
+	}
+	if !filepath.IsAbs(p) {
+		if cwd == "" || !filepath.IsAbs(cwd) {
+			cwd = env.Workspace
+		}
+		p = filepath.Join(cwd, p)
+	}
+	return filepath.Clean(p), nil
+}
+
+// Taint marks for documents, one per way a document comes in from outside.
+var (
+	TaintDownloaded = event.Taint{Reason: "a document that was downloaded or came by email", Source: "doc:downloaded", By: event.TaintPeer}
+	TaintFetched    = event.Taint{Reason: "a document the session fetched itself", Source: "doc:fetched", By: event.TaintPeer}
+)
+
+// quarantine are the extended attributes a browser or a mail client sets on a
+// file it saved: macOS's quarantine mark, and the origin freedesktop browsers
+// record.
+var quarantine = []string{"com.apple.quarantine", "user.xdg.origin.url", "user.xdg.referrer.url"}
+
+// markOrigin taints the session for a document from outside (D74), before
+// anything of it is shown: a file outside the project, one a browser or a mail
+// client saved, and one the session changed after it had fetched something. A
+// file the person keeps in the project, and one the session made, are clean. A
+// file counts as changed at the later of its modification and change times, so
+// a download that kept the server's date still counts from when it came.
+func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) error {
+	fail := func(err error) error {
+		return errorf(Failed, "This session's taint couldn't be recorded, so nothing of %s is shown: %v", filepath.Base(path), err)
+	}
+	outside, err := tools.Outside(env, path)
+	if err != nil {
+		return fail(err)
+	}
+	if outside {
+		if err := tools.MarkTaint(env, tools.TaintOutside("doc")); err != nil {
+			return fail(err)
+		}
+	}
+	xattr := s.Xattr
+	if xattr == nil {
+		xattr = hasXattr
+	}
+	for _, name := range quarantine {
+		has, err := xattr(path, name)
+		if err != nil {
+			return fail(err)
+		}
+		if has {
+			if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
+				return fail(err)
+			}
+			break
+		}
+	}
+	if s.Fetched != nil {
+		info, err := os.Stat(path)
+		if err != nil {
+			return fail(err)
+		}
+		fetched, err := s.Fetched(ctx, changed(info))
+		if err != nil {
+			return fail(err)
+		}
+		if fetched {
+			if err := tools.MarkTaint(env, TaintFetched); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) read(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, error) {
+	files, err := s.files(req, env, 1)
+	if err != nil {
+		return "", err
+	}
+	if req.Offset < 0 {
+		return "", usage("--offset is 0 or more")
+	}
+	if err := s.markOrigin(ctx, env, files[0]); err != nil {
+		return "", err
+	}
+	res, err := s.Client.Do(ctx, Request{Op: OpView, Input: files[0], Offset: req.Offset})
+	if err != nil {
+		return "", err
+	}
+	defer res.RemoveOutput()
+	if req.JSON {
+		return jsonText(res.View)
+	}
+	return res.View.Text, nil
+}
+
+func jsonText(v any) (string, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", errorf(Failed, "the answer couldn't be written as JSON")
+	}
+	return string(b) + "\n", nil
+}
+
+// cliEdit is an edit as `omni doc edit` takes it, in the words the help uses.
+type cliEdit struct {
+	Op       string          `json:"op"`
+	At       string          `json:"at"`
+	After    string          `json:"after"`
+	Find     string          `json:"find"`
+	With     *string         `json:"with"`
+	Text     *string         `json:"text"`
+	Style    string          `json:"style"`
+	Tracked  bool            `json:"tracked"`
+	Author   string          `json:"author"`
+	Layout   string          `json:"layout"`
+	Value    json.RawMessage `json:"value"`
+	Values   [][]any         `json:"values"`
+	Formula  string          `json:"formula"`
+	Formulas [][]string      `json:"formulas"`
+}
+
+// toEdits turns what the command gave into the worker's edits.
+func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
+	if len(raw) == 0 {
+		return nil, false, usage("omni doc edit needs at least one edit: --edit '<json>' or --edits <file>")
+	}
+	var out []Edit
+	recalc := false
+	for i, r := range raw {
+		var c cliEdit
+		dec := json.NewDecoder(strings.NewReader(string(r)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&c); err != nil {
+			return nil, false, usage("edit %d isn't an edit omni doc knows: %v", i+1, err)
+		}
+		bad := func(format string, args ...any) error {
+			return usage("edit %d: "+format, append([]any{i + 1}, args...)...)
+		}
+		e := Edit{Op: "", At: c.At, Find: c.Find, Tracked: c.Tracked, Author: c.Author, Style: c.Style, Layout: c.Layout}
+		switch c.Op {
+		case "replace":
+			if c.At == "" || c.Find == "" || c.With == nil {
+				return nil, false, bad(`replace takes "at", "find" and "with"`)
+			}
+			if format == Excel {
+				return nil, false, bad(`a workbook's cells are written with set, not replace`)
+			}
+			e.Op, e.Replace = ReplaceText, *c.With
+			if c.Tracked && format != Word {
+				return nil, false, bad("only a Word document keeps tracked changes")
+			}
+		case "insert":
+			if format != Word || c.After == "" || c.Text == nil {
+				return nil, false, bad(`insert adds a paragraph to a Word document, and takes "after" and "text"`)
+			}
+			e.Op, e.At, e.Text = InsertParagraph, c.After, *c.Text
+		case "comment":
+			if format != Word || c.At == "" || c.Find == "" || c.Text == nil {
+				return nil, false, bad(`comment is for a Word document, and takes "at", "find" and "text"`)
+			}
+			e.Op, e.Text = AddComment, *c.Text
+		case "set":
+			if format != Excel || c.At == "" {
+				return nil, false, bad(`set writes a workbook's cells, and takes "at"`)
+			}
+			sheet, rng, err := splitCells(c.At)
+			if err != nil {
+				return nil, false, bad("%v", err)
+			}
+			e.Op, e.Sheet, e.Range, e.At = SetCells, sheet, rng, ""
+			given := 0
+			if c.Value != nil {
+				var v any
+				if err := json.Unmarshal(c.Value, &v); err != nil {
+					return nil, false, bad("value isn't JSON")
+				}
+				e.Values = [][]any{{v}}
+				given++
+			}
+			if c.Values != nil {
+				e.Values = c.Values
+				given++
+			}
+			if c.Formula != "" {
+				e.Formulas = [][]string{{c.Formula}}
+				given++
+			}
+			if c.Formulas != nil {
+				e.Formulas = c.Formulas
+				given++
+			}
+			if given != 1 {
+				return nil, false, bad(`set takes one of "value", "values", "formula" or "formulas"`)
+			}
+			rows, cols := rangeSize(rng)
+			got := len(e.Values)
+			width := 0
+			if e.Formulas != nil {
+				got = len(e.Formulas)
+				for _, r := range e.Formulas {
+					width = max(width, len(r))
+					for _, f := range r {
+						if !strings.HasPrefix(f, "=") {
+							return nil, false, bad("a formula starts with =, and %s doesn't", quote(f, 40))
+						}
+					}
+				}
+			} else {
+				for _, r := range e.Values {
+					width = max(width, len(r))
+				}
+			}
+			if got != rows || width != cols {
+				return nil, false, bad("%s is %d by %d cells, and the edit gives %d by %d", c.At, rows, cols, got, width)
+			}
+		case "add-slide":
+			if format != PowerPoint || c.After == "" {
+				return nil, false, bad(`add-slide is for a deck, and takes "after": a slide such as s3, or "start"`)
+			}
+			n, err := slideNumber(c.After, true)
+			if err != nil {
+				return nil, false, bad("%v", err)
+			}
+			e.Op, e.At, e.To = AddSlide, "", n
+		case "delete-slide", "move-slide":
+			if format != PowerPoint || c.At == "" {
+				return nil, false, bad(`%s is for a deck, and takes "at": a slide such as s3`, c.Op)
+			}
+			n, err := slideNumber(c.At, false)
+			if err != nil {
+				return nil, false, bad("%v", err)
+			}
+			e.Op, e.At, e.Slide = DeleteSlide, "", n
+			if c.Op == "move-slide" {
+				if c.After == "" {
+					return nil, false, bad(`move-slide takes "after": a slide such as s5, or "start"`)
+				}
+				to, err := slideNumber(c.After, true)
+				if err != nil {
+					return nil, false, bad("%v", err)
+				}
+				e.Op, e.To = MoveSlide, to
+			}
+		case "recalculate":
+			if format != Excel || len(raw) != 1 {
+				return nil, false, bad("recalculate is for a workbook, on its own")
+			}
+			e.Op, recalc = Recalculate, true
+		default:
+			return nil, false, bad("there is no %s edit: see omni doc --help", quote(c.Op, 40))
+		}
+		out = append(out, e)
+	}
+	return out, recalc, nil
+}
+
+// slideNumber is a slide's number from its anchor, or 0 for "start".
+func slideNumber(at string, start bool) (int, error) {
+	if start && at == "start" {
+		return 0, nil
+	}
+	m := slideAnchor.FindStringSubmatch(at)
+	if m == nil {
+		return 0, fmt.Errorf("%s isn't a slide: name one as s3", quote(at, 40))
+	}
+	var n int
+	fmt.Sscan(m[1], &n)
+	return n, nil
+}
+
+// edit applies a request's edits to a document. The result is saved over the
+// file, or to --out, and only if the file still has the hash the edits name,
+// checked again at the moment the result goes in its place.
+func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, error) {
+	files, err := s.files(req, env, 1)
+	if err != nil {
+		return "", err
+	}
+	file := files[0]
+	if req.Hash == "" {
+		return "", usage("omni doc edit needs --hash: the hash of the view the edits were made from. Read the document first")
+	}
+	format, _ := FormatOf(file)
+	edits, recalc, err := toEdits(format, req.Edits)
+	if err != nil {
+		return "", err
+	}
+	target := file
+	if req.Out != "" {
+		if target, err = s.place(req.Cwd, req.Out, env); err != nil {
+			return "", err
+		}
+		if f, ok := FormatOf(target); !ok || f != format {
+			return "", usage("--out must be a %s file, as %s is", format, filepath.Base(file))
+		}
+	}
+	if err := env.Sandbox.CheckWrite(target); err != nil {
+		name := req.Out
+		if name == "" {
+			name = filepath.Base(file)
+		}
+		return "", errorf(Invalid, "%s isn't somewhere this session can write.", name)
+	}
+	res, err := s.Client.Do(ctx, Request{Op: OpEdit, Input: file, Hash: req.Hash, Edits: edits})
+	if err != nil {
+		return "", err
+	}
+	defer res.RemoveOutput()
+	if res.Saved == "" {
+		return "", errorf(Failed, "The document engine saved nothing, so nothing was changed.")
+	}
+	if err := s.install(res.Saved, target, file, req.Hash); err != nil {
+		return "", err
+	}
+	if req.JSON {
+		return jsonText(map[string]any{"saved": target, "hash": res.SavedHash, "applied": res.Applied})
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Saved %s, which now has the hash %s. Edit it again with that hash, or read it again first.\n", filepath.Base(target), res.SavedHash)
+	if recalc {
+		b.WriteString("Every formula was calculated again.\n")
+	}
+	for i, a := range res.Applied {
+		place := edits[i].At
+		if place == "" {
+			switch {
+			case edits[i].Sheet != "":
+				place = sheetRef(edits[i].Sheet) + "!" + edits[i].Range
+			case edits[i].Slide > 0:
+				place = fmt.Sprintf("s%d", edits[i].Slide)
+			}
+		}
+		if place != "" {
+			place = " at " + place
+		}
+		fmt.Fprintf(&b, "  %s%s: %d %s\n", a.Op, place, a.Changes, map[bool]string{true: "change", false: "changes"}[a.Changes == 1])
+	}
+	return b.String(), nil
+}
+
+// install puts a saved document in its place: over the original only if the
+// original still has the hash the edit named, checked now, and either way by a
+// rename within the target's directory, so nothing ever sees half a file.
+func (s *Service) install(saved, target, original, hash string) error {
+	data, err := os.ReadFile(saved)
+	if err != nil {
+		return errorf(Failed, "The document worker's result couldn't be read, so nothing was changed.")
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(target); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".omni-*")
+	if err != nil {
+		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.Write(data)
+	if err := tmp.Close(); werr == nil {
+		werr = err
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp.Name(), mode)
+	}
+	if werr != nil {
+		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
+	}
+	if target == original {
+		cur, err := hashFile(original)
+		if err != nil || !sameHash(hash, cur) {
+			return staleError(original)
+		}
+	}
+	if err := os.Rename(tmp.Name(), target); err != nil {
+		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
+	}
+	return nil
+}
+
+func hashFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return HashOf(data), nil
+}
+
+func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, error) {
+	files, err := s.files(req, env, 1)
+	if err != nil {
+		return "", err
+	}
+	file := files[0]
+	dir := req.Out
+	if dir != "" {
+		if dir, err = s.place(req.Cwd, dir, env); err != nil {
+			return "", err
+		}
+	} else if s.Renders == "" {
+		return "", usage("omni doc render needs --out <dir> here")
+	}
+	if err := s.markOrigin(ctx, env, file); err != nil {
+		return "", err
+	}
+	res, err := s.Client.Do(ctx, Request{Op: OpRender, Input: file, Pages: req.Pages, MaxPages: maxPages})
+	if err != nil {
+		return "", err
+	}
+	defer res.RemoveOutput()
+	if dir == "" {
+		dir = filepath.Join(s.Renders, strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))+"-"+strings.TrimPrefix(res.Hash, "sha256:")[:12])
+	}
+	if err := env.Sandbox.CheckWrite(filepath.Join(dir, "page.png")); err != nil {
+		return "", errorf(Invalid, "%s isn't somewhere this session can write.", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", errorf(Failed, "%s couldn't be made.", dir)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s (%s): %d of %d pages, drawn as PNG. A preview is approximate: it isn't Office's own drawing.\n", filepath.Base(file), res.Hash, len(res.Pages), res.PageCount)
+	for _, p := range res.Pages {
+		data, err := os.ReadFile(filepath.Join(res.Dir, outDir, p.File))
+		if err != nil {
+			return "", errorf(Failed, "A drawn page couldn't be read back.")
+		}
+		dest := filepath.Join(dir, p.File)
+		if err := os.WriteFile(dest, data, 0o644); err != nil {
+			return "", errorf(Failed, "%s couldn't be written.", dest)
+		}
+		fmt.Fprintf(&b, "  page %d: %s (%dx%d)", p.Page, dest, p.Width, p.Height)
+		if len(p.Warnings) > 0 {
+			fmt.Fprintf(&b, ", not drawn: %s", oneLine(strings.Join(p.Warnings, "; "), 200))
+		}
+		b.WriteByte('\n')
+	}
+	if req.JSON {
+		return jsonText(map[string]any{"hash": res.Hash, "pageCount": res.PageCount, "dir": dir, "pages": res.Pages})
+	}
+	return b.String(), nil
+}
+
+// maxDiffPages bounds how much of each document a diff reads.
+const maxDiffPages = 50
+
+// wholeView reads every page of a document's view.
+func (s *Service) wholeView(ctx context.Context, file string) (*View, error) {
+	var all *View
+	offset := 0
+	for page := 0; ; page++ {
+		if page == maxDiffPages {
+			return nil, errorf(Limit, "%s is too long to compare: its view runs past %d pages.", filepath.Base(file), maxDiffPages)
+		}
+		res, err := s.Client.Do(ctx, Request{Op: OpView, Input: file, Offset: offset})
+		if err != nil {
+			return nil, err
+		}
+		res.RemoveOutput()
+		v := res.View
+		if all == nil {
+			all = &View{Hash: v.Hash, Total: v.Total, Labelled: v.Labelled}
+		} else if v.Hash != all.Hash {
+			return nil, errorf(Stale, "%s changed while it was being compared. Compare it again.", filepath.Base(file))
+		}
+		all.Items = append(all.Items, v.Items...)
+		if v.Next == 0 {
+			return all, nil
+		}
+		offset = v.Next
+	}
+}
+
+func (s *Service) diff(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, bool, error) {
+	files, err := s.files(req, env, 2)
+	if err != nil {
+		return "", false, err
+	}
+	for _, f := range files {
+		if err := s.markOrigin(ctx, env, f); err != nil {
+			return "", false, err
+		}
+	}
+	a, err := s.wholeView(ctx, files[0])
+	if err != nil {
+		return "", false, err
+	}
+	b, err := s.wholeView(ctx, files[1])
+	if err != nil {
+		return "", false, err
+	}
+	d, err := diffViews(filepath.Base(files[0]), filepath.Base(files[1]), a, b)
+	if err != nil {
+		return "", false, err
+	}
+	if req.JSON {
+		out, err := jsonText(d)
+		return out, len(d.Hunks) > 0, err
+	}
+	return d.text(), len(d.Hunks) > 0, nil
+}
+
+func (s *Service) check(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, bool, error) {
+	files, err := s.files(req, env, 1)
+	if err != nil {
+		return "", false, err
+	}
+	if err := s.markOrigin(ctx, env, files[0]); err != nil {
+		return "", false, err
+	}
+	res, err := s.Client.Do(ctx, Request{Op: OpInspect, Input: files[0]})
+	if err != nil {
+		return "", false, err
+	}
+	defer res.RemoveOutput()
+	r := res.Inspect
+	if r == nil {
+		return "", false, errorf(Failed, "The document worker gave no answer.")
+	}
+	found := r.NUncached > 0 || r.NDisagree > 0 || (!r.Opens && r.Unchecked == "")
+	if req.JSON {
+		out, err := jsonText(map[string]any{"hash": res.Hash, "check": r, "macros": res.Package.Macros, "external": res.Package.External})
+		return out, found, err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s, %s\n", filepath.Base(files[0]), res.Hash)
+	switch {
+	case r.Unchecked != "":
+		fmt.Fprintf(&b, "Not checked whether it opens: %s.\n", r.Unchecked)
+	case r.Opens:
+		b.WriteString("It opens in the document engine.\n")
+	default:
+		b.WriteString("Problem: the document engine couldn't open it.\n")
+	}
+	if n := len(res.Package.Macros); n > 0 {
+		fmt.Fprintf(&b, "It has %d macro parts, which omni never runs.\n", n)
+	}
+	if n := len(res.Package.External); n > 0 {
+		fmt.Fprintf(&b, "It links to %d things outside it, which Office may fetch when a person opens it.\n", n)
+	}
+	if r.Labelled > 0 {
+		fmt.Fprintf(&b, "%d items hold text a person reading it wouldn't see: omni doc read labels them.\n", r.Labelled)
+	}
+	if format, _ := FormatOf(files[0]); format == Excel {
+		fmt.Fprintf(&b, "It has %d formulas.\n", r.Formulas)
+		if r.NUncached > 0 {
+			fmt.Fprintf(&b, "Problem: %d formulas have no cached value, so anything that reads the file without calculating sees them empty: %s. Fix it with omni doc edit and {\"op\":\"recalculate\"}.\n", r.NUncached, strings.Join(r.Uncached, ", "))
+		}
+		if r.NDisagree > 0 {
+			fmt.Fprintf(&b, "Problem: for %d of the %d formulas recalculated, the cached value isn't what the document engine calculates. The file or the engine may be wrong; the engine is known to miss some date and lookup functions:\n", r.NDisagree, r.Recomputed)
+			for _, d := range r.Disagree {
+				fmt.Fprintf(&b, "  %s %s: the file has %s, the engine calculates %s\n", d.Cell, oneLine(d.Formula, 120), oneLine(d.Cached, 60), oneLine(d.Calculated, 60))
+			}
+		} else if r.Recomputed > 0 {
+			fmt.Fprintf(&b, "For all %d formulas recalculated, the cached value is what the document engine calculates.\n", r.Recomputed)
+		}
+		if r.Unsupported != "" {
+			fmt.Fprintf(&b, "Note: %s.\n", r.Unsupported)
+		}
+	}
+	if !found {
+		b.WriteString("No problems found.\n")
+	}
+	return b.String(), found, nil
+}
+
+// splitCells reads Sheet1!B2:C3 or 'My Sheet'!B2 as a sheet and a range.
+func splitCells(at string) (string, string, error) {
+	i := strings.LastIndexByte(at, '!')
+	if i <= 0 || i == len(at)-1 {
+		return "", "", fmt.Errorf("%s isn't cells on a sheet: name them as Sheet1!B2 or 'My Sheet'!B2:C3", quote(at, 60))
+	}
+	sheet, rng := at[:i], strings.ToUpper(at[i+1:])
+	if strings.HasPrefix(sheet, "'") {
+		if len(sheet) < 3 || !strings.HasSuffix(sheet, "'") {
+			return "", "", fmt.Errorf("%s has a sheet name with no closing quote", quote(at, 60))
+		}
+		sheet = strings.ReplaceAll(sheet[1:len(sheet)-1], "''", "'")
+	}
+	if !cellRange.MatchString(rng) {
+		return "", "", fmt.Errorf("%s isn't a cell or a range of cells such as B2 or B2:C3", quote(rng, 40))
+	}
+	return sheet, rng, nil
+}
+
+// rangeSize is how many rows and columns a range spans.
+func rangeSize(rng string) (rows, cols int) {
+	a, b, ok := strings.Cut(rng, ":")
+	if !ok {
+		return 1, 1
+	}
+	ca, ra := splitRef(a)
+	cb, rb := splitRef(b)
+	return abs(rb-ra) + 1, abs(cb-ca) + 1
+}
+
+func splitRef(ref string) (col, row int) {
+	i := 0
+	for i < len(ref) && ref[i] >= 'A' && ref[i] <= 'Z' {
+		col = col*26 + int(ref[i]-'A'+1)
+		i++
+	}
+	for ; i < len(ref); i++ {
+		row = row*10 + int(ref[i]-'0')
+	}
+	return col, row
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// cellRange is a cell or a range of cells, in capitals.
+var cellRange = regexp.MustCompile(`^[A-Z]{1,3}[1-9][0-9]{0,6}(:[A-Z]{1,3}[1-9][0-9]{0,6})?$`)

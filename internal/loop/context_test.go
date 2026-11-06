@@ -203,3 +203,17 @@ func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
 		t.Fatalf("%q, %v", got.text, err)
 	}
 }
+
+// A session whose commands can reach omni doc is steered to it for Office files,
+// in the tail, where it costs the frozen prefix nothing.
+func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
+	with, without := environment("/w", "2026-11-05", true), environment("/w", "2026-11-05", false)
+	for _, want := range []string{"omni doc", "python-docx", "openpyxl", "python-pptx"} {
+		if !strings.Contains(with, want) {
+			t.Errorf("the environment doesn't say %q: %s", want, with)
+		}
+	}
+	if strings.Contains(without, "omni doc") {
+		t.Errorf("a session with no documents is told of omni doc: %s", without)
+	}
+}
