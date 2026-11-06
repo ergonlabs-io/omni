@@ -1,0 +1,10 @@
+                    COST      INPUT      WRITE       READ     OUTPUT     HIT
+TOTAL           unpriced         17       2000          0          9    0.0%
+  unpriced: fixture-unpriced
+  tokens: input 17, write 2000, read 0, output 9
+  miss first            unpriced (1 call)
+unpriced (claude)
+                unpriced         17       2000          0          9    0.0%
+  unpriced: fixture-unpriced
+  tokens: input 17, write 2000, read 0, output 9
+  miss first            unpriced (1 call)

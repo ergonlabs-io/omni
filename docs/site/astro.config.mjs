@@ -85,6 +85,7 @@ export default defineConfig({
 					label: 'Reference',
 					items: [
 						{ label: 'CLI', slug: 'reference/cli' },
+						{ label: 'Model cost reports', slug: 'reference/report' },
 						{ label: 'Config schema', slug: 'reference/config-schema' },
 						{ label: 'Troubleshooting', slug: 'reference/troubleshooting' },
 					],

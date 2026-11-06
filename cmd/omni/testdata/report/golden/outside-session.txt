@@ -1,0 +1,4 @@
+                    COST      INPUT      WRITE       READ     OUTPUT     HIT
+TOTAL           $18.0000     999999          0          0     999999    0.0%
+outside (claude)
+                $18.0000     999999          0          0     999999    0.0%

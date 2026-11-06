@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "since": null,
+  "until": "2026-11-05T00:00:00Z",
+  "newest": "2026-11-04T11:07:00Z",
+  "price_version": "2026-10-30",
+  "total": {
+    "calls": 3,
+    "cost_usd": 0.031799999999999995,
+    "cost_complete": true,
+    "tokens": {
+      "input": 300,
+      "cache_write": 8000,
+      "cache_read": 0,
+      "output": 60
+    },
+    "tokens_complete": true,
+    "cache_hit_rate": 0,
+    "unpriced": [],
+    "miss_causes": [
+      {
+        "cause": "ttl_gap",
+        "calls": 1,
+        "extra_cost_usd": 0.01752,
+        "unpriced_calls": 0
+      },
+      {
+        "cause": "prefix_changed",
+        "calls": 1,
+        "extra_cost_usd": 0.007169999999999999,
+        "unpriced_calls": 0
+      },
+      {
+        "cause": "first",
+        "calls": 1,
+        "extra_cost_usd": 0.0037199999999999998,
+        "unpriced_calls": 0
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "id": "misses",
+      "agent": "codex",
+      "calls": 3,
+      "cost_usd": 0.031799999999999995,
+      "cost_complete": true,
+      "tokens": {
+        "input": 300,
+        "cache_write": 8000,
+        "cache_read": 0,
+        "output": 60
+      },
+      "tokens_complete": true,
+      "cache_hit_rate": 0,
+      "unpriced": [],
+      "miss_causes": [
+        {
+          "cause": "ttl_gap",
+          "calls": 1,
+          "extra_cost_usd": 0.01752,
+          "unpriced_calls": 0
+        },
+        {
+          "cause": "prefix_changed",
+          "calls": 1,
+          "extra_cost_usd": 0.007169999999999999,
+          "unpriced_calls": 0
+        },
+        {
+          "cause": "first",
+          "calls": 1,
+          "extra_cost_usd": 0.0037199999999999998,
+          "unpriced_calls": 0
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -178,6 +178,8 @@ func runSubcommand(inv *Invocation) int {
 		return code
 	case "serve":
 		return runServe(inv)
+	case "report":
+		return runReport(inv)
 	case "sessions":
 		return runSessions(inv)
 	case "status":

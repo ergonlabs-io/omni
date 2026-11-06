@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "since": "2026-11-25T00:00:00Z",
+  "until": "2026-12-02T00:00:00Z",
+  "newest": "2026-12-01T12:00:00Z",
+  "price_version": "2026-10-30",
+  "total": {
+    "calls": 1,
+    "cost_usd": 0.0050999999999999995,
+    "cost_complete": true,
+    "tokens": {
+      "input": 1000,
+      "cache_write": 0,
+      "cache_read": 2000,
+      "output": 100
+    },
+    "tokens_complete": true,
+    "cache_hit_rate": 0.6666666666666666,
+    "unpriced": [],
+    "miss_causes": []
+  },
+  "sessions": [
+    {
+      "id": "stale",
+      "agent": "claude",
+      "calls": 1,
+      "cost_usd": 0.0050999999999999995,
+      "cost_complete": true,
+      "tokens": {
+        "input": 1000,
+        "cache_write": 0,
+        "cache_read": 2000,
+        "output": 100
+      },
+      "tokens_complete": true,
+      "cache_hit_rate": 0.6666666666666666,
+      "unpriced": [],
+      "miss_causes": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "stale_price",
+      "message": "price for claude-sonnet-4-6 (effective 2026-02-17) was verified 2026-10-30, more than 30 days before newest data",
+      "model": "claude-sonnet-4-6",
+      "effective": "2026-02-17",
+      "verified": "2026-10-30"
+    }
+  ]
+}

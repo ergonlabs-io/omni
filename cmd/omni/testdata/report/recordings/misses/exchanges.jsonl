@@ -1,0 +1,6 @@
+{"seq":1,"type":"request","time":"2026-11-04T11:00:00Z","method":"POST","url":"/v1/messages","body_file":"001.request.json"}
+{"seq":1,"type":"response","status":200,"body_file":"001.response.json"}
+{"seq":2,"type":"request","time":"2026-11-04T11:06:00Z","method":"POST","url":"/v1/messages","body_file":"002.request.json"}
+{"seq":2,"type":"response","status":200,"body_file":"002.response.json"}
+{"seq":3,"type":"request","time":"2026-11-04T11:07:00Z","method":"POST","url":"/v1/messages","body_file":"003.request.json"}
+{"seq":3,"type":"response","status":200,"body_file":"003.response.json"}

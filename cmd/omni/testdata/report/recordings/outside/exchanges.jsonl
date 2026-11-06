@@ -1,0 +1,2 @@
+{"seq":1,"type":"request","time":"2026-10-01T12:00:00Z","method":"POST","url":"/v1/messages","body_file":"001.request.json"}
+{"seq":1,"type":"response","status":200,"body_file":"001.response.json"}

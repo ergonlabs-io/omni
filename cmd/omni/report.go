@@ -1,0 +1,505 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+const reportHelp = `omni report — model costs and prompt cache misses
+
+USAGE
+    omni report [--since <duration> | --session <id>] [--json]
+
+FLAGS
+    --since <duration>  calls in the last 7d by default; also 24h, 30m
+    --session <id>      all calls of one session ID or unambiguous ID prefix
+    --json              one versioned object; see the report CLI reference
+
+Reads local recordings and native logs without changing them or starting the
+daemon. --since and --session cannot be combined. Input excludes cache writes
+and reads; hit rate is reads / (input + writes + reads). Dollars use the ledger's
+dated list prices; subscriptions and negotiated rates may differ. A + marks a
+known cost floor; unpriced models retain their tokens. Miss dollars compare
+actual cost with the same input as cache reads, including informational first
+calls. Warnings go to stderr, or the JSON warnings array. Usage errors exit 2.
+`
+
+const reportUsage = 2
+
+type reportArgs struct {
+	since   time.Duration
+	session string
+	json    bool
+}
+
+// reportDocument is the stable version-1 JSON object emitted by omni report.
+// Times are UTC RFC3339; since is null for --session, newest is null without
+// calls. cost_usd is the known USD subtotal, null when no calls can be priced;
+// cost_complete=false means a floor. Tokens are observed, disjoint billing
+// classes (input is uncached); tokens_complete=false means counts are missing.
+// cache_hit_rate is a fraction, null without a known nonzero input denominator.
+// All collections are arrays, including when empty. Sessions sort by descending
+// known cost (unpriced last), then ID. Causes sort by descending known extra
+// cost (unpriced last), then cause. Unpriced groups sort by model, then tier.
+// Warnings are stable code/message objects with optional session/model/dates.
+// New optional fields may be added without changing schema_version.
+type reportDocument struct {
+	SchemaVersion int             `json:"schema_version"`
+	Since         *time.Time      `json:"since"`
+	Until         time.Time       `json:"until"`
+	Newest        *time.Time      `json:"newest"`
+	PriceVersion  string          `json:"price_version"`
+	Total         reportTotals    `json:"total"`
+	Sessions      []reportSession `json:"sessions"`
+	Warnings      []reportWarning `json:"warnings"`
+}
+
+type reportTokens struct {
+	Input      int64 `json:"input"`
+	CacheWrite int64 `json:"cache_write"`
+	CacheRead  int64 `json:"cache_read"`
+	Output     int64 `json:"output"`
+}
+
+type reportTotals struct {
+	Calls          int              `json:"calls"`
+	CostUSD        *float64         `json:"cost_usd"`
+	CostComplete   bool             `json:"cost_complete"`
+	Tokens         reportTokens     `json:"tokens"`
+	TokensComplete bool             `json:"tokens_complete"`
+	CacheHitRate   *float64         `json:"cache_hit_rate"`
+	Unpriced       []reportUnpriced `json:"unpriced"`
+	MissCauses     []reportMiss     `json:"miss_causes"`
+}
+
+type reportSession struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+	reportTotals
+}
+
+type reportUnpriced struct {
+	Model  string       `json:"model"`
+	Tier   string       `json:"tier"`
+	Calls  int          `json:"calls"`
+	Tokens reportTokens `json:"tokens"`
+}
+
+type reportMiss struct {
+	Cause         string   `json:"cause"`
+	Calls         int      `json:"calls"`
+	ExtraCostUSD  *float64 `json:"extra_cost_usd"`
+	UnpricedCalls int      `json:"unpriced_calls"`
+}
+
+type reportWarning struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Session   string `json:"session,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effective string `json:"effective,omitempty"`
+	Verified  string `json:"verified,omitempty"`
+}
+
+func parseReportArgs(args []string) (reportArgs, error) {
+	a := reportArgs{since: 7 * 24 * time.Hour}
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		name, value, equals := strings.Cut(args[i], "=")
+		if name == "--json" && !equals {
+			a.json = true
+			continue
+		}
+		if name != "--since" && name != "--session" {
+			return a, fmt.Errorf("unknown report argument %q", args[i])
+		}
+		if seen[name] {
+			return a, fmt.Errorf("%s may only be given once", name)
+		}
+		seen[name] = true
+		if !equals {
+			i++
+			if i == len(args) {
+				return a, fmt.Errorf("%s requires a value", name)
+			}
+			value = args[i]
+		}
+		if value == "" || strings.HasPrefix(value, "--") {
+			return a, fmt.Errorf("%s requires a value", name)
+		}
+		if name == "--session" {
+			a.session = value
+			continue
+		}
+		var err error
+		if strings.HasSuffix(value, "d") {
+			// Days are whole 24-hour periods, with no calendar/DST arithmetic.
+			days, e := strconv.ParseUint(strings.TrimSuffix(value, "d"), 10, 32)
+			if e != nil || days == 0 || days > uint64((1<<63-1)/(24*time.Hour)) {
+				err = fmt.Errorf("invalid days")
+			} else {
+				a.since = time.Duration(days) * 24 * time.Hour
+			}
+		} else {
+			a.since, err = time.ParseDuration(value)
+		}
+		if err != nil || a.since <= 0 {
+			return a, fmt.Errorf("invalid --since %q: use a positive duration such as 7d, 24h or 30m", value)
+		}
+	}
+	if seen["--since"] && seen["--session"] {
+		return a, errors.New("--since and --session cannot be combined")
+	}
+	return a, nil
+}
+
+func runReport(inv *Invocation) int {
+	for _, arg := range inv.SubcommandArgs {
+		if arg == "--help" || arg == "-h" {
+			fmt.Fprint(os.Stdout, reportHelp)
+			return exitOK
+		}
+	}
+	a, err := parseReportArgs(inv.SubcommandArgs)
+	if err != nil {
+		errorf("%v\n", err)
+		fmt.Fprint(os.Stderr, reportHelp)
+		return reportUsage
+	}
+	home, err := config.Home()
+	if err != nil {
+		return report(err)
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	doc, err := buildReport(ctx, filepath.Join(home, "sessions"), a, time.Now().UTC(), ledger.DefaultPrices())
+	if err != nil {
+		return report(err)
+	}
+	if err := printReport(os.Stdout, os.Stderr, doc, a.json); err != nil {
+		return report(err)
+	}
+	return exitOK
+}
+
+func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, prices *ledger.PriceTable) (reportDocument, error) {
+	doc := reportDocument{SchemaVersion: 1, Until: now.UTC(), PriceVersion: prices.Version,
+		Sessions: []reportSession{}, Warnings: []reportWarning{}}
+	if a.session == "" {
+		since := doc.Until.Add(-a.since)
+		doc.Since = &since
+	}
+	store := sessionlog.NewStore(root)
+	ids, err := store.IDs(ctx)
+	if err != nil {
+		return doc, err
+	}
+	if a.session != "" {
+		var matches []event.SessionID
+		for _, id := range ids {
+			if string(id) == a.session {
+				matches = []event.SessionID{id}
+				break
+			}
+			if strings.HasPrefix(string(id), a.session) {
+				matches = append(matches, id)
+			}
+		}
+		if len(matches) == 0 {
+			return doc, &failure{code: exitNoInput, msg: fmt.Sprintf("no recorded session %q", a.session)}
+		}
+		if len(matches) > 1 {
+			return doc, &failure{code: reportUsage, msg: fmt.Sprintf("session %q is ambiguous; give more of its ID", a.session)}
+		}
+		ids = matches
+	}
+	var all []ledger.Row
+	missingRecording := false
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return doc, err
+		}
+		dir, err := sessionlog.Dir(root, id)
+		if err != nil {
+			return doc, err
+		}
+		meta, metaErr := store.Get(ctx, id)
+		var rows []ledger.Row
+		agent := strings.TrimPrefix(string(meta.Kind), "wrapped:")
+		if metaErr == nil && meta.Kind == "native" {
+			entries, err := store.Peek(ctx, id, 0)
+			if err != nil {
+				return doc, fmt.Errorf("session %s: %w", id, err)
+			}
+			rows = ledger.FromLog(entries, sessionlog.NewRequestReader(dir))
+			agent = ledger.NativeAgent
+		} else {
+			if metaErr != nil && !errors.Is(metaErr, sessionlog.ErrNotFound) {
+				return doc, metaErr
+			}
+			_, indexErr := os.Stat(filepath.Join(dir, recordedExchangeLog))
+			_, usageErr := os.Stat(filepath.Join(dir, ledger.RowsFile))
+			if errors.Is(indexErr, os.ErrNotExist) && errors.Is(usageErr, os.ErrNotExist) {
+				missingRecording = true
+				doc.Sessions = append(doc.Sessions, reportSession{ID: string(id), Agent: agent, reportTotals: reportTotals{
+					Unpriced: []reportUnpriced{}, MissCauses: []reportMiss{},
+				}})
+				doc.Warnings = append(doc.Warnings, reportWarning{Code: "no_recording", Session: string(id),
+					Message: fmt.Sprintf("session %s has no recording; its cost is unknown", id)})
+				continue
+			}
+			rows, err = ledger.ReadRecording(dir)
+			if err != nil {
+				return doc, err
+			}
+		}
+		selected := []ledger.Row{}
+		for _, row := range rows {
+			if doc.Since != nil && row.Time.Before(*doc.Since) || row.Time.After(doc.Until) {
+				continue
+			}
+			if row.Time.IsZero() && doc.Since != nil {
+				continue
+			}
+			selected = append(selected, row)
+			if row.Agent != "" {
+				agent = row.Agent
+			}
+			if doc.Newest == nil || row.Time.After(*doc.Newest) {
+				at := row.Time.UTC()
+				doc.Newest = &at
+			}
+		}
+		if len(selected) == 0 && a.session == "" {
+			continue
+		}
+		doc.Sessions = append(doc.Sessions, reportSession{ID: string(id), Agent: agent, reportTotals: totalReport(prices, selected)})
+		all = append(all, selected...)
+	}
+	doc.Total = totalReport(prices, all)
+	if missingRecording {
+		doc.Total.CostComplete = false
+		doc.Total.TokensComplete = false
+		doc.Total.CacheHitRate = nil
+		if len(all) == 0 {
+			doc.Total.CostUSD = nil
+		}
+	}
+	if doc.Newest != nil {
+		for _, stale := range prices.StalePrices(all, *doc.Newest) {
+			doc.Warnings = append(doc.Warnings, reportWarning{Code: "stale_price", Model: stale.Model,
+				Effective: stale.Effective, Verified: stale.Verified,
+				Message: fmt.Sprintf("price for %s (effective %s) was verified %s, more than 30 days before newest data", stale.Model, stale.Effective, stale.Verified)})
+		}
+	}
+	slices.SortFunc(doc.Sessions, func(a, b reportSession) int {
+		return cmp.Or(compareReportCost(a.CostUSD, b.CostUSD), cmp.Compare(a.ID, b.ID))
+	})
+	return doc, nil
+}
+
+func observedTokens(row ledger.Row) reportTokens {
+	value := func(p *int64) int64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	writes := max(value(row.CacheWrite), value(row.CacheWrite5m)+value(row.CacheWrite1h)+value(row.CacheWrite30m)+value(row.CacheWrite12h))
+	return reportTokens{value(row.Uncached), writes, value(row.CacheRead), value(row.Output)}
+}
+
+func (t *reportTokens) add(b reportTokens) {
+	t.Input += b.Input
+	t.CacheWrite += b.CacheWrite
+	t.CacheRead += b.CacheRead
+	t.Output += b.Output
+}
+
+func totalReport(prices *ledger.PriceTable, rows []ledger.Row) reportTotals {
+	s := prices.Session(rows)
+	out := reportTotals{Calls: len(rows), CostComplete: s.Exact(), TokensComplete: true,
+		Unpriced: []reportUnpriced{}, MissCauses: []reportMiss{}}
+	if s.Priced > 0 || s.Unpriced == 0 {
+		out.CostUSD = &s.Effective
+	}
+	unpriced := map[[2]string]*reportUnpriced{}
+	misses := map[string]*reportMiss{}
+	inputKnown := true
+	for _, row := range rows {
+		tokens := observedTokens(row)
+		out.Tokens.add(tokens)
+		cost := prices.Cost(row)
+		if row.Uncached == nil || row.CacheRead == nil ||
+			(row.Provider == ledger.ProviderAnthropic && row.CacheWrite == nil && row.CacheWrite5m == nil && row.CacheWrite1h == nil) ||
+			slices.Contains(row.Flags, ledger.FlagIncomplete) || slices.Contains(row.Flags, ledger.FlagMalformed) || slices.Contains(row.Flags, ledger.FlagDroppedFrames) {
+			inputKnown = false
+		}
+		if !inputKnown || row.Output == nil || len(row.Flags) > 0 || slices.Contains(cost.Flags, ledger.CostPartial) {
+			out.TokensComplete = false
+		}
+		if cost.Effective == nil && !(row.Status >= 400 && row.Tokens == (ledger.Tokens{})) {
+			key := [2]string{row.Model, row.Tier}
+			if unpriced[key] == nil {
+				unpriced[key] = &reportUnpriced{Model: row.Model, Tier: row.Tier}
+			}
+			u := unpriced[key]
+			u.Calls++
+			u.Tokens.add(tokens)
+		}
+		if extra, miss := prices.CacheMissCost(row); miss {
+			cause := cmp.Or(row.CacheMissCause, "unexplained")
+			if misses[cause] == nil {
+				misses[cause] = &reportMiss{Cause: cause}
+			}
+			m := misses[cause]
+			m.Calls++
+			if extra == nil {
+				m.UnpricedCalls++
+			} else {
+				if m.ExtraCostUSD == nil {
+					m.ExtraCostUSD = new(float64)
+				}
+				*m.ExtraCostUSD += *extra
+			}
+		}
+	}
+	if input := out.Tokens.Input + out.Tokens.CacheWrite + out.Tokens.CacheRead; inputKnown && input > 0 {
+		rate := float64(out.Tokens.CacheRead) / float64(input)
+		out.CacheHitRate = &rate
+	}
+	for _, u := range unpriced {
+		out.Unpriced = append(out.Unpriced, *u)
+	}
+	slices.SortFunc(out.Unpriced, func(a, b reportUnpriced) int {
+		return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.Tier, b.Tier))
+	})
+	for _, m := range misses {
+		out.MissCauses = append(out.MissCauses, *m)
+	}
+	slices.SortFunc(out.MissCauses, func(a, b reportMiss) int {
+		return cmp.Or(compareReportCost(a.ExtraCostUSD, b.ExtraCostUSD), cmp.Compare(a.Cause, b.Cause))
+	})
+	return out
+}
+
+func compareReportCost(a, b *float64) int {
+	if a == nil && b == nil {
+		return 0
+	}
+	if a == nil {
+		return 1
+	}
+	if b == nil {
+		return -1
+	}
+	return cmp.Compare(*b, *a)
+}
+
+func printReport(out, diagnostics io.Writer, doc reportDocument, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(doc)
+	}
+	for _, warning := range doc.Warnings {
+		writeReportText(diagnostics, "omni: "+warning.Message)
+	}
+	// Each session uses a heading and one fixed-width numeric row. IDs and
+	// models wrap separately, so a long ID cannot widen every numeric column.
+	fmt.Fprintln(out, "                    COST      INPUT      WRITE       READ     OUTPUT     HIT")
+	printReportTotals(out, "TOTAL", doc.Total)
+	for _, s := range doc.Sessions {
+		writeReportText(out, fmt.Sprintf("%s (%s)", cell(s.ID), cell(s.Agent)))
+		printReportTotals(out, "", s.reportTotals)
+	}
+	return nil
+}
+
+func printReportTotals(w io.Writer, label string, t reportTotals) {
+	cost := reportDollars(t.CostUSD, !t.CostComplete)
+	hit := "-"
+	if t.CacheHitRate != nil {
+		hit = fmt.Sprintf("%.1f%%", *t.CacheHitRate*100)
+	}
+	fmt.Fprintf(w, "%-12s %11s %10s %10s %10s %10s %7s\n", label, cost,
+		reportCount(t.Tokens.Input), reportCount(t.Tokens.CacheWrite), reportCount(t.Tokens.CacheRead), reportCount(t.Tokens.Output), hit)
+	if !t.TokensComplete {
+		fmt.Fprintln(w, "  Tokens are observed counts; some usage is unknown.")
+	}
+	for _, u := range t.Unpriced {
+		writeReportText(w, fmt.Sprintf("  unpriced: %s%s", cell(u.Model), tierLabel(u.Tier)))
+		fmt.Fprintf(w, "  tokens: input %s, write %s, read %s, output %s\n", reportCount(u.Tokens.Input), reportCount(u.Tokens.CacheWrite), reportCount(u.Tokens.CacheRead), reportCount(u.Tokens.Output))
+	}
+	for i, m := range t.MissCauses {
+		if i == 3 {
+			fmt.Fprintln(w, "  More miss causes in --json.")
+			break
+		}
+		calls := "calls"
+		if m.Calls == 1 {
+			calls = "call"
+		}
+		writeReportText(w, fmt.Sprintf("  miss %-16s %s (%d %s)", cell(m.Cause), reportDollars(m.ExtraCostUSD, m.UnpricedCalls > 0), m.Calls, calls))
+	}
+}
+
+func tierLabel(tier string) string {
+	if tier == "" {
+		return ""
+	}
+	return " (tier " + cell(tier) + ")"
+}
+
+func reportDollars(cost *float64, partial bool) string {
+	if cost == nil {
+		return "unpriced"
+	}
+	s := fmt.Sprintf("$%.4f", *cost)
+	if len(s) > 10 {
+		s = fmt.Sprintf("$%.4g", *cost)
+	}
+	if partial {
+		s += "+"
+	}
+	return s
+}
+
+func reportCount(n int64) string {
+	if n < 1_000_000_000 {
+		return strconv.FormatInt(n, 10)
+	}
+	return fmt.Sprintf("%.2g", float64(n))
+}
+
+func writeReportText(w io.Writer, s string) {
+	runes := []rune(s)
+	for len(runes) > 78 {
+		cut := 78
+		for i := 78; i > 2; i-- {
+			if runes[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+		fmt.Fprintln(w, string(runes[:cut]))
+		rest := strings.TrimLeft(string(runes[cut:]), " ")
+		runes = []rune("  " + rest)
+	}
+	fmt.Fprintln(w, string(runes))
+}
