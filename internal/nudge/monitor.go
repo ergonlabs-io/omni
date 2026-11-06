@@ -12,6 +12,7 @@
 package nudge
 
 import (
+	"bytes"
 	"sync"
 	"time"
 )
@@ -108,9 +109,10 @@ func (m *Monitor) Hook(event string) {
 	}
 }
 
-// Input takes in bytes the person typed, before they go to the agent.
+// Input takes in bytes the person typed, before they go to the agent. What the
+// terminal sends by itself, with no key pressed, isn't typing: see typed.
 func (m *Monitor) Input(b []byte) {
-	if len(b) == 0 {
+	if !typed(b) {
 		return
 	}
 	m.mu.Lock()
@@ -173,4 +175,54 @@ func (m *Monitor) Check() Verdict {
 		return Verdict{Reason: "you are typing"}
 	}
 	return Verdict{OK: true}
+}
+
+// typed says whether b holds anything but what a terminal sends by itself: focus
+// in and out, which an agent that turns on focus reporting gets whenever the person
+// switches windows (to answer omni approve, say), and replies to the agent's own
+// queries (OSC colours and titles, device attributes, mode and keyboard reports).
+// Only sequences no key sends are left out, so anything else, a sequence cut in two
+// included, still counts: a missed draft would be typed over, and a nudge held back
+// only waits.
+func typed(b []byte) bool {
+	for len(b) > 0 {
+		n := terminalReport(b)
+		if n == 0 {
+			return true
+		}
+		b = b[n:]
+	}
+	return false
+}
+
+// terminalReport is the length of the terminal-sent sequence b starts with, or 0.
+func terminalReport(b []byte) int {
+	switch {
+	case bytes.HasPrefix(b, []byte("\x1b[I")), bytes.HasPrefix(b, []byte("\x1b[O")):
+		return 3
+	case bytes.HasPrefix(b, []byte("\x1b]")):
+		// OSC, ended by BEL or ST.
+		for i := 2; i < len(b); i++ {
+			if b[i] == 0x07 {
+				return i + 1
+			}
+			if b[i] == 0x1b && i+1 < len(b) && b[i+1] == '\\' {
+				return i + 2
+			}
+		}
+		return 0
+	case bytes.HasPrefix(b, []byte("\x1b[?")):
+		// A private CSI reply: parameters, an optional $, then c, y or u.
+		for i := 3; i < len(b); i++ {
+			c := b[i]
+			switch {
+			case c >= '0' && c <= '9', c == ';', c == '$' && i+1 < len(b) && b[i+1] == 'y':
+				continue
+			case c == 'c', c == 'y' && b[i-1] == '$', c == 'u':
+				return i + 1
+			}
+			return 0
+		}
+	}
+	return 0
 }

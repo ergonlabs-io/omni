@@ -156,3 +156,29 @@ func TestUnknownHookEventsChangeNothing(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 }
+
+// What a terminal sends by itself, such as focus moving to the window where the person
+// answers omni approve, isn't typing. Anything a key could send still is.
+func TestTerminalReportsAreNotTyping(t *testing.T) {
+	for _, report := range []string{
+		"\x1b[O", "\x1b[I", "\x1b[O\x1b[I",
+		"\x1b]11;rgb:1e1e/1e1e/1e1e\x07", "\x1b]10;rgb:ffff/ffff/ffff\x1b\\",
+		"\x1b[?62;22c", "\x1b[?2026;2$y", "\x1b[?0u",
+	} {
+		c := newClock()
+		m := idleMonitor(c)
+		m.Input([]byte(report))
+		if v := m.Check(); !v.OK {
+			t.Errorf("%q: %+v", report, v)
+		}
+	}
+	for _, key := range []string{
+		"a", "\x1b[O" + "x", "\x1b[A", "\x1bOP", "\x1b[1;2R", "\x1b]11;rgb:1e1e", "\x1b[?62", "\x1b", "\x1bP", "\x15",
+	} {
+		c := newClock()
+		m := idleMonitor(c)
+		m.Input([]byte(key))
+		c.add(time.Hour)
+		wantSkip(t, m, "typed")
+	}
+}
