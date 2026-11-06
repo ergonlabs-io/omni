@@ -277,6 +277,48 @@ func (l *Launcher) settle(key browserKey, b *shared) {
 	b.idle = time.AfterFunc(idle, func() { l.stopIdle(key, b) })
 }
 
+// Shut stops this view's project's browser now, rather than once it has been idle for
+// a while, unless another session holds it. It is for a session whose launch has
+// ended, which comes back to nothing, so nothing of it is worth keeping up: a browser
+// left running holds the project's profile, and nobody is in charge of it. Call it
+// once the session's leases are closed. A pane watching the browser doesn't keep it
+// up.
+func (l *Launcher) Shut(name string) {
+	if l == nil || l.Tier(name) == "" {
+		return
+	}
+	key := browserKey{name: name, project: l.scope.Project}
+	l.mu.Lock()
+	b := l.browsers[key]
+	if b == nil || (b.holds > 0 && b.holder != l.scope.Session) {
+		l.mu.Unlock()
+		return
+	}
+	for b.starting != nil {
+		// A launch in progress for this session finishes first, and then goes.
+		wait := b.starting
+		l.mu.Unlock()
+		<-wait
+		l.mu.Lock()
+		if l.browsers[key] != b || (b.holds > 0 && b.holder != l.scope.Session) {
+			l.mu.Unlock()
+			return
+		}
+	}
+	if b.idle != nil {
+		b.idle.Stop()
+		b.idle = nil
+	}
+	delete(l.browsers, key)
+	delete(l.steps, key)
+	p := b.p
+	l.signal(key)
+	l.mu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
+}
+
 func (l *Launcher) stopIdle(key browserKey, b *shared) {
 	l.mu.Lock()
 	if l.browsers[key] != b || b.holds > 0 || b.starting != nil || len(l.watchers[key]) > 0 {

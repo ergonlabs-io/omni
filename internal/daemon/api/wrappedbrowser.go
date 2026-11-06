@@ -66,6 +66,9 @@ type wrappedBrowser struct {
 	// name is the browser's name in the catalog, which the agent never sees.
 	name    string
 	servers *mcp.Servers
+	// launcher is the session's view of omni's servers, which stops the project's
+	// browser once the launch has gone.
+	launcher *firstparty.Launcher
 
 	// calls go one at a time: a browser does one step at a time, and an approval
 	// waiting holds the next step back.
@@ -73,7 +76,7 @@ type wrappedBrowser struct {
 	// tools are what the browser offers, once it has been asked.
 	tools []tools.ToolSpec
 
-	closeOnce sync.Once
+	closeOnce, endOnce sync.Once
 }
 
 // serveWrappedBrowser lets a request through only with the browser secret of the
@@ -154,7 +157,7 @@ func (s *Server) wrappedBrowserFor(ctx context.Context, id event.SessionID) (*wr
 		s.hub.done(l)
 		return nil, errors.New("omni's browser isn't turned on: add it to native.first_party_servers in ~/.omni/omni.conf")
 	}
-	b := &wrappedBrowser{s: s, id: id, l: l, line: line, name: name}
+	b := &wrappedBrowser{s: s, id: id, l: l, line: line, name: name, launcher: launcher}
 	b.servers = mcp.New(mcp.Options{
 		Load:      func() ([]mcp.Server, error) { return shipped, nil },
 		Project:   string(meta.ProjectID),
@@ -185,11 +188,11 @@ func (s *Server) wrappedBrowserFor(ctx context.Context, id event.SessionID) (*wr
 	s.wrappedBrowsers[id] = b
 	s.mu.Unlock()
 	if old != nil {
-		old.close()
+		old.end()
 	}
 	go func() {
 		<-line.lost
-		b.close()
+		b.end()
 	}()
 	return b, nil
 }
@@ -201,10 +204,23 @@ func (s *Server) closeWrappedBrowsers() {
 	s.wrappedBrowsers = nil
 	s.mu.Unlock()
 	for _, b := range all {
-		b.close()
+		b.end()
 	}
 }
 
+// end is the launch's browser going with the launch, or with the daemon: its
+// connection, and then the browser itself, which nothing will come back to. A native
+// session's browser stays up for its project for a while, but a launch that has ended
+// is gone for good, and a browser left up holds the project's profile with nobody in
+// charge of it.
+func (b *wrappedBrowser) end() {
+	b.endOnce.Do(func() {
+		b.close()
+		b.launcher.Shut(b.name)
+	})
+}
+
+// close gives up the connection alone, which leaves the browser to its project.
 func (b *wrappedBrowser) close() {
 	b.closeOnce.Do(func() {
 		b.servers.Close()

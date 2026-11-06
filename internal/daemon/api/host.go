@@ -89,6 +89,9 @@ type Host struct {
 	// bridgeKey and browserKey are set before Serve, and nothing changes them after
 	// that.
 	bridgeKey, browserKey string
+	// pid is the process this says it is, which tests set to one they can end. Zero is
+	// this one.
+	pid int
 
 	http *http.Server
 	wg   sync.WaitGroup
@@ -128,6 +131,13 @@ func NewHostFrom(ctx context.Context, id event.SessionID, log sessionlog.Log, le
 		ReadHeaderTimeout: headerTimeout,
 	}
 	return h, nil
+}
+
+func (h *Host) processID() int {
+	if h.pid != 0 {
+		return h.pid
+	}
+	return os.Getpid()
 }
 
 // Session is who this writes.
@@ -319,7 +329,7 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if p.Protocol != WriterProtocol {
 			return nil, nil, fail(rpcServerError, CodeVersionMismatch, "this writer speaks protocol %d, and the daemon speaks %d", WriterProtocol, p.Protocol)
 		}
-		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: os.Getpid(), Epoch: w.epoch(), Head: w.ping(), BridgeKey: c.h.bridgeKey, BrowserKey: c.h.browserKey}, nil, nil
+		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: c.h.processID(), Epoch: w.epoch(), Head: w.ping(), BridgeKey: c.h.bridgeKey, BrowserKey: c.h.browserKey}, nil, nil
 	case methodWriterPing:
 		return writerSeq{w.ping()}, nil, nil
 	case methodWriterSubmit:

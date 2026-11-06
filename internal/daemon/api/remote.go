@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -23,6 +25,10 @@ const (
 	// it the item is still in, and only the view is behind.
 	settleTimeout = time.Second
 )
+
+// launchPoll is how often the daemon looks for the launch process behind a writer
+// connection. A variable for tests.
+var launchPoll = time.Second
 
 var _ sessionWriter = (*remote)(nil)
 
@@ -94,6 +100,7 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 		return nil, err
 	}
 	go r.follow()
+	go r.watch()
 	adopt, cancel := context.WithTimeout(ctx, adoptTimeout)
 	defer cancel()
 	if err := r.reach(adopt, head.Seq); err != nil {
@@ -126,6 +133,37 @@ func (r *remote) follow() {
 		r.moved = make(chan struct{})
 		r.mu.Unlock()
 		r.changed(r.id)
+	}
+}
+
+// watch hangs up once the launch process has gone, whether or not its connections have
+// closed. A connection can outlive its process: a descriptor something else kept
+// open, or a process stopped somewhere between the two, and then the writer would
+// count as there for as long as that lasted, with what was kept for it, such as its
+// browser, kept up too. The process is the one the writer named and started when it
+// did, so a later process given its PID doesn't count. A writer in this process, or on
+// a platform whose process table can't be read, is followed by its connections alone.
+func (r *remote) watch() {
+	pid := r.info.PID
+	if pid <= 0 || pid == os.Getpid() {
+		return
+	}
+	first, err := peer.Get(pid)
+	if err != nil {
+		return
+	}
+	tick := time.NewTicker(launchPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.lost:
+			return
+		case <-tick.C:
+		}
+		if now, err := peer.Get(pid); err != nil || now.Start != first.Start {
+			r.hangUp()
+			return
+		}
 	}
 }
 

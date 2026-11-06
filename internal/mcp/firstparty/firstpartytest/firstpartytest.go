@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -70,6 +71,8 @@ type Report struct {
 //
 //	started=PATH   write its pid to that file first, to show that it ran
 //	child=PATH     start a long-lived child, and write its pid there
+//	detached=PATH  the same, in a process group of its own, as Chrome is started
+//	ignore-term    ignore SIGTERM, and so does a child started after it
 //	exit           say something and exit at once
 //	stubborn       ignore being told to stop
 //	redirect       answer everything with a redirect, sent with the secret's say-so
@@ -88,6 +91,17 @@ func ServeFake(args []string) {
 				fatal(err)
 			}
 			_ = os.WriteFile(value, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+		case "detached":
+			// As a browser driver starts Chrome: in a process group of its own.
+			cmd := exec.Command("/bin/sleep", "300")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Start(); err != nil {
+				fatal(err)
+			}
+			_ = os.WriteFile(value, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+		case "ignore-term":
+			// As the Node driver was seen to.
+			signal.Ignore(syscall.SIGTERM)
 		case "exit":
 			fmt.Fprintln(os.Stderr, "this server has no business running")
 			os.Exit(3)

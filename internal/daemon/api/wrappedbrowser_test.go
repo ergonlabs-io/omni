@@ -7,10 +7,13 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,10 +44,11 @@ func TestMain(m *testing.M) {
 // wrappedBrowsing is a daemon whose launcher has the fake browser, a person at a terminal,
 // and the bridge socket.
 type wrappedBrowsing struct {
-	h      *harness
-	f      *fakePeers
-	socket string
-	rules  *ruleList
+	h        *harness
+	f        *fakePeers
+	socket   string
+	rules    *ruleList
+	launcher *firstparty.Launcher
 	// launched is what the daemon was told of each session asking.
 	launched chan bool
 
@@ -61,6 +65,13 @@ func (b *wrappedBrowsing) refuse(err error) {
 
 func newWrappedBrowsing(t *testing.T) *wrappedBrowsing {
 	t.Helper()
+	return newWrappedBrowsingWith(t)
+}
+
+// newWrappedBrowsingWith is newWrappedBrowsing with more said to the fake browser
+// server: see firstpartytest.ServeFake.
+func newWrappedBrowsingWith(t *testing.T, fake ...string) *wrappedBrowsing {
+	t.Helper()
 	// A Unix socket's path has to be short, and t.TempDir's isn't.
 	home, err := os.MkdirTemp("/tmp", "omni")
 	if err != nil {
@@ -73,13 +84,13 @@ func newWrappedBrowsing(t *testing.T) *wrappedBrowsing {
 			t.Fatal(err)
 		}
 	}
-	def := firstpartytest.Install(t, root, firstparty.BrowserName, "browser="+plantedBrowserPage)
+	def := firstpartytest.Install(t, root, firstparty.BrowserName, append([]string{"browser=" + plantedBrowserPage}, fake...)...)
 	def.Tier = event.TierBrowse
 	launcher := firstparty.New(firstparty.Options{Dir: dir, Root: root, Catalog: []firstparty.Definition{def},
 		Enabled: func() []string { return []string{firstparty.BrowserName} }})
 	t.Cleanup(launcher.Close)
 
-	b := &wrappedBrowsing{rules: &ruleList{}, launched: make(chan bool, 16)}
+	b := &wrappedBrowsing{rules: &ruleList{}, launched: make(chan bool, 16), launcher: launcher}
 	h, f := nativeTerminalHarnessTuned(t, func(s *Server) {
 		s.cfg.Policy = b.rules.engine
 		s.cfg.SessionFiles = filepath.Join(s.cfg.Writers, "..", "sessions")
@@ -136,6 +147,12 @@ type browserAgent struct {
 
 // agent starts a wrapped session. browser and messages say what its launch offers.
 func (b *wrappedBrowsing) agent(name string, browser, messages bool) *browserAgent {
+	b.h.t.Helper()
+	return b.agentAs(name, browser, messages, 0)
+}
+
+// agentAs is agent, for a launch process that says it is pid. Zero is this one.
+func (b *wrappedBrowsing) agentAs(name string, browser, messages bool, pid int) *browserAgent {
 	t := b.h.t
 	t.Helper()
 	id := event.SessionID("ses_" + strings.ToUpper(name))
@@ -163,6 +180,7 @@ func (b *wrappedBrowsing) agent(name string, browser, messages bool) *browserAge
 	if messages {
 		host.OfferBridge(issued.Key)
 	}
+	host.pid = pid
 	b.h.listen(host, id)
 	w := &wrapped{id: id, host: host, lease: lease}
 	t.Cleanup(w.exit)
@@ -477,4 +495,108 @@ func TestTheDaemonsRefusalHolds(t *testing.T) {
 	if len(replies) != 1 || replies[0].Error == nil || !strings.Contains(replies[0].Error.Message, "wake") {
 		t.Fatalf("%+v", replies)
 	}
+}
+
+// toolNames lists the browser's tools as the agent sees them.
+func (a *browserAgent) toolNames(ctx context.Context) []string {
+	a.b.h.t.Helper()
+	replies, err := a.send(ctx, browserHello, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if err != nil {
+		a.b.h.t.Fatal(err)
+	}
+	if len(replies) != 2 {
+		a.b.h.t.Fatalf("%+v", replies)
+	}
+	var names []string
+	for _, tool := range replies[1].Result.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+// startLaunch is a process standing in for a launch process, which the test ends by
+// its PID. It is the only process the test signals by hand.
+func startLaunch(t *testing.T) *exec.Cmd {
+	t.Helper()
+	launch := exec.Command("/bin/sleep", "300")
+	if err := launch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = launch.Process.Kill()
+		_ = launch.Wait()
+	})
+	return launch
+}
+
+// A launch killed outright, whose connection to the daemon stays open, as one did in
+// the live checks: the daemon notices the process has gone, and the browser server,
+// and the Chrome it started in a group of its own, both ignoring SIGTERM, are gone
+// within seconds. Nothing is left holding the project's browser, so the next launch
+// in the project has one.
+func TestAWrappedBrowserGoesWithItsLaunch(t *testing.T) {
+	home, err := os.MkdirTemp("/tmp", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	started, detached := filepath.Join(home, "server"), filepath.Join(home, "chrome")
+	b := newWrappedBrowsingWith(t, "started="+started, "ignore-term", "detached="+detached, "stubborn")
+	launch := startLaunch(t)
+	a := b.agentAs("gone", true, false, launch.Process.Pid)
+	ctx := t.Context()
+
+	if names := a.toolNames(ctx); !slices.Contains(names, firstpartytest.BrowserRead) {
+		t.Fatalf("offered %q", names)
+	}
+	server, chrome := pidIn(t, started), pidIn(t, detached)
+	t.Cleanup(func() {
+		// Only if the test failed and left them: by PID, as they are the fake's.
+		for _, pid := range []int{server, chrome} {
+			if firstpartytest.Alive(pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	if running, holder := b.launcher.Browsing("prj_A"); !running || holder != a.id {
+		t.Fatalf("running %v, held by %q", running, holder)
+	}
+
+	if err := launch.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = launch.Wait()
+	killed := time.Now()
+	for firstpartytest.Alive(server) || firstpartytest.Alive(chrome) {
+		if time.Since(killed) > 10*time.Second {
+			t.Fatalf("still running 10s after the launch went: server %v, chrome %v", firstpartytest.Alive(server), firstpartytest.Alive(chrome))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Logf("the browser went %v after its launch", time.Since(killed).Round(10*time.Millisecond))
+	if running, holder := b.launcher.Browsing("prj_A"); running || holder != "" {
+		t.Fatalf("the project's browser is left: running %v, held by %q", running, holder)
+	}
+
+	next := b.agent("next", true, false)
+	if names := next.toolNames(ctx); !slices.Contains(names, firstpartytest.BrowserRead) {
+		t.Fatalf("the project's next browser didn't start: offered %q", names)
+	}
+	if running, holder := b.launcher.Browsing("prj_A"); !running || holder != next.id {
+		t.Fatalf("running %v, held by %q", running, holder)
+	}
+}
+
+func pidIn(t *testing.T, path string) int {
+	t.Helper()
+	var pid int
+	waitUntil(t, "the pid in "+path, func() bool {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(string(data))
+		return err == nil
+	})
+	return pid
 }

@@ -521,6 +521,34 @@ func TestAServerThatWontStopIsStopped(t *testing.T) {
 	r.empty(t)
 }
 
+// A browser driver that ignores SIGTERM, and a Chrome it started in a process group of
+// its own that ignores it too, both go, and within a few seconds: the pipe, then
+// SIGTERM, then SIGKILL, to each group.
+func TestStopReachesWhatTheServerStartedInAGroupOfItsOwn(t *testing.T) {
+	r := newRig(t)
+	started := filepath.Join(r.home, "started")
+	detached := filepath.Join(r.home, "detached")
+	l := r.launcher(t, firstpartytest.Install(t, r.root, name, "started="+started, "ignore-term", "detached="+detached, "stubborn"))
+	p := r.launch(t, l)
+	server, chrome := readPid(t, started), readPid(t, detached)
+	// Only what this test started is ever signalled by hand, and only if it's left.
+	t.Cleanup(func() {
+		if firstpartytest.Alive(chrome) {
+			_ = syscall.Kill(chrome, syscall.SIGKILL)
+		}
+	})
+	began := time.Now()
+	p.Stop()
+	if took := time.Since(began); took > 8*time.Second {
+		t.Errorf("stopping took %v", took)
+	}
+	if firstpartytest.Alive(server) {
+		t.Error("the server is still running")
+	}
+	eventually(t, "the detached child gone", func() bool { return !firstpartytest.Alive(chrome) })
+	r.empty(t)
+}
+
 // Nothing gets to clean up after a kill -9, and a server left running would be a
 // browser with nobody in charge of it.
 func TestAServerGoesWhenTheDaemonDies(t *testing.T) {

@@ -535,15 +535,29 @@ func (p *Process) Stop() {
 		p.mu.Lock()
 		p.stopped = true
 		p.mu.Unlock()
+		// What it started is found while the server is still their parent. See stop.go.
+		leader := p.cmd.Process.Pid
+		kin := familyOf(leader)
 		p.pipe.Close()
 		select {
 		case <-p.done:
 		case <-time.After(stopGrace):
 		}
-		// The group first, whether or not its leader went quietly: what it started may
-		// not have noticed.
-		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+		// The rest goes whether or not the leader went quietly: what it started may not
+		// have noticed. SIGTERM first, and SIGKILL for whatever is still there after it.
+		kin.grow()
+		kin.signal(leader, syscall.SIGTERM)
+		if !kin.gone(p.done, termGrace) {
+			kin.grow()
+			kin.signal(leader, syscall.SIGKILL)
+		}
 		<-p.done
+		// Anything left can only be what was started between the last look and the
+		// kill: one more look, and it goes too.
+		kin.grow()
+		if len(kin) > 0 {
+			kin.signal(leader, syscall.SIGKILL)
+		}
 		if p.proxy != nil {
 			p.proxy.Close()
 		}
