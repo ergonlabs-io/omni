@@ -1848,6 +1848,25 @@ func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
 	if err := os.Symlink(file, link); err != nil {
 		t.Fatal(err)
 	}
+	// The envelope keys and the peer protocol's replay and counter state sit in the
+	// same directory, and are as far out of reach.
+	envelopes, err := identity.OpenEnvelopes(b.omniHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envKey, err := envelopes.Current(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	envFile := filepath.Join(dir, "envelope", envKey.ID().String()+".key")
+	peers, err := identity.OpenPrivateDir(b.omniHome, "peers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peers.WriteFile("send-counter", []byte("12345678")); err != nil {
+		t.Fatal(err)
+	}
+	counterFile := filepath.Join(peers.Path(), "send-counter")
 	attached := filepath.Join(b.omniHome, "sessions", "ses_1", "artifacts", "art_1")
 	write(t, filepath.Join(attached, "file"), "attached\n")
 	check := func(name string, esc tools.Escalation) {
@@ -1855,18 +1874,20 @@ func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
 		for _, script := range []string{
 			"cat " + file, "cat " + link, "ls " + dir + " | grep .", "cp " + file + " " + b.rw,
 			"echo x > " + filepath.Join(dir, "planted"), "mv " + dir + " " + filepath.Join(b.omniHome, "moved"),
+			"cat " + envFile, "ls " + filepath.Dir(envFile) + " | grep .", "echo 0 > " + counterFile,
+			"rm " + counterFile, "rm " + envFile,
 		} {
 			out, code := b.shEsc(t, esc, script)
 			if code == 0 {
 				t.Errorf("%s: not stopped: %s: %s", name, script, out)
 			}
-			for _, f := range key.SecretForms() {
+			for _, f := range append(key.SecretForms(), envKey.SecretForms()...) {
 				if strings.Contains(out, f) {
-					t.Errorf("%s: %s printed the key", name, script)
+					t.Errorf("%s: %s printed a key", name, script)
 				}
 			}
 		}
-		for _, path := range []string{file, link} {
+		for _, path := range []string{file, link, envFile, counterFile} {
 			if err := b.sb.CheckRead(path); err == nil {
 				t.Errorf("%s: %s can be read by a tool", name, path)
 			}
@@ -1889,5 +1910,11 @@ func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
 	}
 	if k, err := identity.LoadDeviceKey(b.omniHome); err != nil || !k.Public().Equal(key.Public()) {
 		t.Errorf("the key changed: %v", err)
+	}
+	if got, err := peers.ReadFile("send-counter", 64); err != nil || string(got) != "12345678" {
+		t.Errorf("the counter changed: %q %v", got, err)
+	}
+	if _, err := os.Stat(envFile); err != nil {
+		t.Errorf("the envelope key went: %v", err)
 	}
 }

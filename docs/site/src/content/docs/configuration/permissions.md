@@ -427,8 +427,9 @@ session's approvals, in any session. Anyone can still say no.
 
 ### How far sessions can reach omni's own files
 
-The same goes for `~/.omni/identity`, which holds this device's private key: the
-table's limits keep sessions out of it as they do `~/.omni/run`.
+The same goes for `~/.omni/identity`, which holds this device's private key, its
+envelope keys, and the counters and records that stop peer messages being replayed:
+the table's limits keep sessions out of it as they do `~/.omni/run`.
 
 | Session | `~/.omni/run` and `~/.omni/identity` |
 |---|---|

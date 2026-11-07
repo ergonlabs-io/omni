@@ -84,6 +84,17 @@ func TestRotateKeyAsksAndKeepsTheOldOne(t *testing.T) {
 	if err != nil || !strings.Contains(out, "fingerprint: "+second.Fingerprint()+"\nprevious: "+first.Fingerprint()+" retired ") {
 		t.Errorf("%v: %s", err, out)
 	}
+	// The rotation carries a statement both keys signed, for peers to re-pin on.
+	out, _, err = omni(t, env, "whoami", "--json")
+	var w struct {
+		Previous []identity.Rotation `json:"previous"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &w) != nil || len(w.Previous) != 1 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if st, ok, err := w.Previous[0].Statement(); err != nil || !ok || st.Verify(first.Public()) != nil || !st.NewPub.Equal(second.Public()) {
+		t.Errorf("succession: %v %v", ok, err)
+	}
 	if _, stderr, err := omni(t, env, "device", "rotate-key"); err == nil || !strings.Contains(stderr, "or --yes") {
 		t.Errorf("%v %s", err, stderr)
 	}

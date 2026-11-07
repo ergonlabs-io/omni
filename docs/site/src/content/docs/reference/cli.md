@@ -124,13 +124,49 @@ standard base64 without padding. It is not the fingerprint `ssh-keygen` would pr
 the same key, which hashes an SSH key blob. There is a `previous` line for each key the
 device had before, oldest first. `--json` prints `device`, `named`, `algorithm`
 (`ed25519`), `fingerprint`, `public_key` (standard base64) and `previous`, a list of
-`fingerprint`, `public_key`, `retired_at` and `replaced_by`.
+`fingerprint`, `public_key`, `retired_at`, `replaced_by` and `succession`.
 
 `omni device rotate-key` makes a new key and keeps the old one's public half and
 fingerprint, with the time, in `~/.omni/identity/rotations`. It asks first, at a
 terminal; `--yes` skips the question. If it fails partway, the device keeps a key
-that works: the old one, or the new one. Peers that pinned the old key will need to
-pin the new one. The old private key is not kept.
+that works: the old one, or the new one. The old private key is not kept. With each
+rotation omni records a succession statement, the old key's fingerprint, the new
+public key and the time, signed by both keys (`succession` in `whoami --json`, in
+standard base64). A peer that pinned the old key, and hasn't revoked it, re-pins to
+the new one on that statement. Messages the old key signed before the rotation are
+still taken while they may be in flight. Rotations from before statements existed
+have none, and peers pin the new key by pairing again. A rotation also makes a new
+envelope key (below), since the old ones were kept beside the key being retired.
+
+### Envelope keys and messages between devices
+
+Messages between devices are sealed end to end, so a relay carrying them can see
+which device one is for and nothing else: not who sent it, nor what it says. Each
+device also has an *envelope key* that peers seal messages to. It is a hybrid
+post-quantum key, ML-KEM-768 combined with X25519 (X-Wing, used through HPKE with
+HKDF-SHA256 and ChaCha20-Poly1305), so a message stays sealed unless both are broken.
+That is the only kind of key omni seals to or opens with. A new one is
+made every week and is valid to seal to for two weeks. The device's Ed25519 key signs
+each one. Each envelope key is kept in `~/.omni/identity/envelope/` until the last
+message sealed to it can no longer arrive: the two weeks, plus the 7 days a message
+may wait for delivery, plus 5 minutes for clock differences. Then it is deleted, so
+that what was sealed to it can't be opened even by whoever later takes the device.
+
+The hybrid key makes each envelope bigger. The cleartext header is 1,167 bytes, of
+which 1,120 are the key exchange. The message inside is padded so that its size shows
+only roughly how long it is: up to 4 KiB it is rounded up to a multiple of 256 bytes,
+and past that to the next power of two, up to 1 MiB. Then there is a 16-byte tag. So
+the smallest envelope is 1,439 bytes, and a 3,000-byte message travels as about 4.5 KB. A key
+bundle, which a device publishes for each envelope key, is about 1,300 bytes.
+
+The state that stops a message being replayed or delivered twice is kept in
+`~/.omni/identity/peers/`: a sequence counter for each peer this device sends to,
+and a record of what each peer has sent. The files there follow the same rules as the
+device key: 0600 files in a 0700 directory, refused if anyone else could change them,
+and out of every session's reach. They are part of what makes a device itself, so
+don't copy `~/.omni/identity` to another machine. A restored backup running alongside
+the device it was taken from reuses that device's sequence numbers. Peers notice and
+refuse everything from that key until it is paired again.
 
 ## Exit codes
 

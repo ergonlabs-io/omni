@@ -204,6 +204,14 @@ func TestRotationKeepsARecordOfTheOldKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Each rotation has a statement, signed by both keys, that the next replaced it.
+	for i, pair := range [][2]*Key{{first, second}, {second, third}} {
+		st, ok, err := rs[i].Statement()
+		if err != nil || !ok || st.Verify(pair[0].Public()) != nil || !st.NewPub.Equal(pair[1].Public()) || !st.TS.Equal(rs[i].RetiredAt) {
+			t.Errorf("rotation %d: statement %v %v", i, ok, err)
+		}
+		rs[i].Succession = ""
+	}
 	want := []Rotation{
 		{RetiredAt: at, PublicKey: base64.StdEncoding.EncodeToString(first.Public()), Fingerprint: first.Fingerprint(), ReplacedBy: second.Fingerprint()},
 		{RetiredAt: at.Add(time.Hour), PublicKey: base64.StdEncoding.EncodeToString(second.Public()), Fingerprint: second.Fingerprint(), ReplacedBy: third.Fingerprint()},

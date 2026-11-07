@@ -26,9 +26,10 @@ again with a different name is refused. Until it's set, the device goes by its
 host name.
 
 rotate-key replaces this device's Ed25519 key with a new one. The old key's
-public half and fingerprint are kept, with the time, and omni whoami lists
-them. Peers that pinned the old key will need to pin the new one. It asks
-first; --yes doesn't.
+public half and fingerprint are kept, with the time and a succession
+statement signed by both keys, and omni whoami lists them. Peers that pinned
+the old key re-pin to the new one on that statement. It also makes a new
+envelope key, the key peers seal messages to. It asks first; --yes doesn't.
 `
 
 const whoamiHelp = `omni whoami — who this device is to its peers
@@ -49,8 +50,9 @@ Until the device is named, device says "not named yet, going by <host>".
 There is a previous line for each key the device had before, oldest first.
 
 --json prints {"device", "named", "algorithm", "fingerprint", "public_key",
-"previous": [{"fingerprint", "public_key", "retired_at", "replaced_by"}]},
-with public keys in standard base64.
+"previous": [{"fingerprint", "public_key", "retired_at", "replaced_by",
+"succession"}]}, with public keys and succession statements in standard
+base64. Rotations from before statements existed have no succession.
 `
 
 // confirmRotation asks before a rotation. Tests stand in for it.
@@ -118,7 +120,7 @@ func runRotateKey(args []string) int {
 	}
 	if !yes {
 		fmt.Fprintf(os.Stderr, "This replaces the device key %s with a new one.\n"+
-			"Peers that pinned it will need to pin the new one.\n", current.Fingerprint())
+			"Peers that pinned it re-pin to the new one on a statement both keys sign.\n", current.Fingerprint())
 		if !confirmRotation("Rotate the key? [y/N] ") {
 			return report(&failure{code: exitUsage, msg: "the key wasn't rotated: that needs a yes from a person at a terminal, or --yes"})
 		}

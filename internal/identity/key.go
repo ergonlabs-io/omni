@@ -108,8 +108,10 @@ func (k Key) SecretForms() []string {
 // Fingerprint names a public key in a form a person can compare: "SHA256:" and the
 // SHA-256 of the key's 32 raw bytes, in standard base64 without padding. It hashes
 // the bare key, not an SSH key blob, so it doesn't equal ssh-keygen's for the same key.
-func Fingerprint(pub ed25519.PublicKey) string {
-	sum := sha256.Sum256(pub)
+func Fingerprint(pub ed25519.PublicKey) string { return fingerprintOf(sha256.Sum256(pub)) }
+
+// fingerprintOf spells an IdentityHash the way Fingerprint does.
+func fingerprintOf(sum [32]byte) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
@@ -243,6 +245,10 @@ type Rotation struct {
 	PublicKey   string    `json:"public_key"` // standard base64 of the 32 raw bytes
 	Fingerprint string    `json:"fingerprint"`
 	ReplacedBy  string    `json:"replaced_by"` // the next key's fingerprint
+	// Succession is the statement, signed by both keys, that the next key replaced
+	// this one, in standard base64 of Succession.Marshal. Peers that pinned this key
+	// re-pin to the next on it. Rotations made before statements existed have none.
+	Succession string `json:"succession,omitempty"`
 }
 
 // DeviceKey returns this device's key, and makes one the first time. However many
@@ -271,7 +277,9 @@ func LoadDeviceKey(home string) (*Key, error) {
 }
 
 // RotateDeviceKey replaces this device's key with a new one, and keeps the old one's
-// public half in the rotation record. The record is written first, then the key is
+// public half in the rotation record with a Succession statement both keys signed.
+// It makes a new envelope key first, since the old ones sat beside the key being
+// retired. The record is written next, then the key is
 // swapped whole, so a failure at any point leaves a usable key: the old one, or the
 // new one. A record of a rotation that never took effect names the key still in use,
 // and Rotations leaves it out.
@@ -290,11 +298,22 @@ func RotateDeviceKey(home string, now time.Time) (old, replacement *Key, err err
 		if err != nil {
 			return nil, err
 		}
+		// A failure after this leaves an envelope key made early, which is harmless:
+		// it is signed by whichever identity key is in place when a bundle is made.
+		envelopes, err := OpenEnvelopes(home)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := envelopes.Rotate(now); err != nil {
+			return nil, err
+		}
+		succession := NewSuccession(old, replacement, now)
 		after := append(effective(before, old.Fingerprint()), Rotation{
-			RetiredAt:   now.UTC().Truncate(time.Second),
+			RetiredAt:   succession.TS,
 			PublicKey:   base64.StdEncoding.EncodeToString(old.Public()),
 			Fingerprint: old.Fingerprint(),
 			ReplacedBy:  replacement.Fingerprint(),
+			Succession:  base64.StdEncoding.EncodeToString(succession.Marshal()),
 		})
 		if err := writeRotations(s.Dir, after); err != nil {
 			return nil, err
@@ -406,27 +425,13 @@ func withLock(home string, fn func(FileStore) (*Key, error)) (*Key, error) {
 	if err := ensureDir(dir); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("lock the device key: %w", err)
-	}
-	defer f.Close()
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("lock the device key: %w", err)
-	}
-	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	if left, _ := filepath.Glob(filepath.Join(dir, tmpPrefix+"*")); len(left) > 0 {
-		for _, path := range left {
-			os.Remove(path)
-		}
-	}
-	return fn(FileStore{Dir: dir})
+	var k *Key
+	err := lockDir(dir, func() error {
+		var err error
+		k, err = fn(FileStore{Dir: dir})
+		return err
+	})
+	return k, err
 }
 
 // ensureDir makes the key directory 0700 if it isn't there, and checks it if it is.
