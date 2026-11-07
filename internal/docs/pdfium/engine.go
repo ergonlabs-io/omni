@@ -1,0 +1,743 @@
+package pdfium
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"math"
+	"strings"
+	"time"
+
+	gopdfium "github.com/klippa-app/go-pdfium"
+	"github.com/klippa-app/go-pdfium/enums"
+	pdferrors "github.com/klippa-app/go-pdfium/errors"
+	"github.com/klippa-app/go-pdfium/references"
+	"github.com/klippa-app/go-pdfium/requests"
+	"github.com/klippa-app/go-pdfium/webassembly"
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/experimental"
+)
+
+// Kind is what went wrong, in omni's terms.
+type Kind int
+
+const (
+	// Failed is anything else: the engine refused, and said nothing more useful.
+	Failed Kind = iota
+	// Unreadable is a file the engine can't read as a PDF.
+	Unreadable
+	// Password is a PDF that needs a password to open.
+	Password
+	// Encryption is a PDF encrypted in a way the engine can't open.
+	Encryption
+	// Page is a page the document doesn't have.
+	Page
+	// Memory is the engine running out of the memory it is allowed.
+	Memory
+	// Trap is the engine stopping on a WebAssembly trap. The engine that
+	// trapped is never used again.
+	Trap
+	// NotPinned is a module that isn't the one this build pins.
+	NotPinned
+)
+
+var kindNames = [...]string{"failed", "unreadable", "password", "encryption", "page", "memory", "trap", "not pinned"}
+
+func (k Kind) String() string {
+	if int(k) < len(kindNames) {
+		return kindNames[k]
+	}
+	return "failed"
+}
+
+// Error is an engine error. Its text is only its Kind: what the engine said
+// stays in it, for tests, and never reaches anyone else.
+type Error struct {
+	Kind Kind
+	raw  error
+}
+
+func (e *Error) Error() string { return "pdfium: " + e.Kind.String() }
+
+// KindOf is err's Kind, or Failed.
+func KindOf(err error) Kind {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Kind
+	}
+	return Failed
+}
+
+// Raw is what the engine said, for tests.
+func Raw(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.raw != nil {
+		return e.raw.Error()
+	}
+	return ""
+}
+
+// Config is an Engine's limits and cache.
+type Config struct {
+	// CacheDir holds wazero's compiled form of the module, so that only the
+	// first call compiles it (about 3 s and 340 MB; a cached start is about
+	// 0.2 s and 60 MB). Empty compiles every time. A cache that can't be
+	// used, such as one that is read-only and doesn't hold this module, is
+	// passed over and the module is compiled.
+	CacheDir string
+	// MemoryMiB caps the module's memory. A document that needs more, such as
+	// a stream that inflates past it, stops inside the engine with Memory.
+	// The process holds about twice this. Zero is DefaultMemoryMiB.
+	MemoryMiB int
+}
+
+// DefaultMemoryMiB is the module's memory when Config gives none.
+const DefaultMemoryMiB = 512
+
+// Engine is one PDFium instance. It isn't safe for concurrent use.
+type Engine struct {
+	pool   gopdfium.Pool
+	inst   gopdfium.Pdfium
+	cache  wazero.CompilationCache
+	memory int
+	broken error
+	// peak is the most memory the module has held, in bytes, which tells a
+	// trap from running out of memory.
+	peak *uint64
+}
+
+// Start checks the module against the pin, compiles it (or loads it from the
+// cache) and starts an instance with nothing mounted, no output and memory
+// capped.
+func Start(cfg Config) (*Engine, error) {
+	module, err := Module()
+	if err != nil {
+		return nil, &Error{Kind: NotPinned, raw: err}
+	}
+	if cfg.MemoryMiB <= 0 {
+		cfg.MemoryMiB = DefaultMemoryMiB
+	}
+	// 64 KiB pages, and a 32-bit module can have no more than 65536 of them.
+	pages := uint32(min(cfg.MemoryMiB*16, 65536))
+	runtime := func(cache wazero.CompilationCache) wazero.RuntimeConfig {
+		// The module lowers setjmp and longjmp to WebAssembly exceptions, so
+		// without that feature every call fails.
+		rc := wazero.NewRuntimeConfig().
+			WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesExceptionHandling).
+			WithMemoryLimitPages(pages)
+		if cache != nil {
+			rc = rc.WithCompilationCache(cache)
+		}
+		return rc
+	}
+	e := &Engine{memory: cfg.MemoryMiB, peak: new(uint64)}
+	ctx := experimental.WithMemoryAllocator(context.Background(), allocator{peak: e.peak, limit: uint64(pages) << 16})
+	if cfg.CacheDir != "" {
+		if c, err := wazero.NewCompilationCacheWithDir(cfg.CacheDir); err == nil {
+			e.cache = c
+		}
+	}
+	init := func(cache wazero.CompilationCache) (gopdfium.Pool, error) {
+		return webassembly.InitWithWASM(webassembly.Config{
+			Context: ctx,
+			MinIdle: 1, MaxIdle: 1, MaxTotal: 1,
+			WASM: module,
+			// Nothing of the machine's files: documents come in as bytes.
+			FSConfig:      wazero.NewFSConfig(),
+			RuntimeConfig: runtime(cache),
+			// The worker's stdout is its answer; the engine says nothing on it.
+			Stdout: io.Discard,
+			Stderr: io.Discard,
+		})
+	}
+	e.pool, err = init(e.cache)
+	if err != nil && e.cache != nil {
+		e.cache.Close(context.Background())
+		e.cache = nil
+		e.pool, err = init(nil)
+	}
+	if err != nil {
+		e.Close()
+		return nil, &Error{Kind: Failed, raw: err}
+	}
+	if e.inst, err = e.pool.GetInstance(30 * time.Second); err != nil {
+		e.Close()
+		return nil, &Error{Kind: Failed, raw: err}
+	}
+	return e, nil
+}
+
+// MemoryMiB is the engine's memory cap.
+func (e *Engine) MemoryMiB() int { return e.memory }
+
+// Broken reports whether the engine trapped and can't be used again.
+func (e *Engine) Broken() bool { return e.broken != nil }
+
+// Close stops the engine. It can be called more than once.
+func (e *Engine) Close() {
+	if e.inst != nil {
+		func() {
+			defer func() { _ = recover() }()
+			e.inst.Close()
+		}()
+		e.inst = nil
+	}
+	if e.pool != nil {
+		func() {
+			defer func() { _ = recover() }()
+			e.pool.Close()
+		}()
+		e.pool = nil
+	}
+	if e.cache != nil {
+		e.cache.Close(context.Background())
+		e.cache = nil
+	}
+}
+
+// guard runs one engine call. A panic in the wrapper is a trap, and an error
+// that is a trap breaks the engine for good: its memory may be anything now.
+func (e *Engine) guard(f func() error) (err error) {
+	if e.broken != nil {
+		return &Error{Kind: Trap, raw: e.broken}
+	}
+	if e.inst == nil {
+		return &Error{Kind: Failed, raw: errors.New("engine closed")}
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = classify(fmt.Errorf("panic: %v", r))
+			if k := KindOf(err); k != Memory {
+				err = &Error{Kind: Trap, raw: fmt.Errorf("panic: %v", r)}
+			}
+		}
+		if k := KindOf(err); err != nil && (k == Trap || k == Memory) {
+			// PDFium aborts when an allocation fails, which traps as unreachable:
+			// a trap near the cap is the cap.
+			if k == Trap && *e.peak >= uint64(e.memory)<<20*3/4 {
+				var trapped *Error
+				errors.As(err, &trapped)
+				err = &Error{Kind: Memory, raw: trapped.raw}
+			}
+			e.broken = err
+		}
+	}()
+	if err := f(); err != nil {
+		return classify(err)
+	}
+	return nil
+}
+
+// allocator backs the module's memory and keeps the most it held, which tells
+// a trap from running out of memory. It reserves the cap at the start, so the
+// memory never moves and growing it never holds two copies: pages the module
+// never touches are never resident.
+type allocator struct {
+	peak  *uint64
+	limit uint64
+}
+
+func (a allocator) Allocate(capacity, most uint64) experimental.LinearMemory {
+	return &linear{buf: make([]byte, 0, max(capacity, min(most, a.limit))), peak: a.peak}
+}
+
+type linear struct {
+	buf  []byte
+	peak *uint64
+}
+
+func (l *linear) Reallocate(size uint64) []byte {
+	if size > uint64(cap(l.buf)) {
+		grown := make([]byte, size)
+		copy(grown, l.buf)
+		l.buf = grown
+	}
+	l.buf = l.buf[:size]
+	*l.peak = max(*l.peak, size)
+	return l.buf
+}
+
+func (l *linear) Free() { l.buf = nil }
+
+// classify names an error from go-pdfium or wazero.
+func classify(err error) error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	switch {
+	case errors.Is(err, pdferrors.ErrPassword):
+		return &Error{Kind: Password, raw: err}
+	case errors.Is(err, pdferrors.ErrSecurity):
+		return &Error{Kind: Encryption, raw: err}
+	case errors.Is(err, pdferrors.ErrFormat), errors.Is(err, pdferrors.ErrFile):
+		return &Error{Kind: Unreadable, raw: err}
+	case errors.Is(err, pdferrors.ErrPage):
+		return &Error{Kind: Page, raw: err}
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "out of memory"), strings.Contains(msg, "could not allocate"),
+		strings.Contains(msg, "memory limit"), strings.Contains(msg, "could not create a bitmap"),
+		strings.Contains(msg, "too large"), strings.Contains(msg, "malloc"):
+		return &Error{Kind: Memory, raw: err}
+	case strings.Contains(msg, "wasm error"), strings.Contains(msg, "wasm stack trace"),
+		strings.Contains(msg, "module closed"), strings.Contains(msg, "panic"),
+		strings.Contains(msg, "unreachable"):
+		// An abort in the module is how PDFium stops when an allocation fails
+		// and it can't go on: the trap says unreachable either way.
+		return &Error{Kind: Trap, raw: err}
+	}
+	return &Error{Kind: Failed, raw: err}
+}
+
+// Document is an open PDF.
+type Document struct {
+	e     *Engine
+	ref   references.FPDF_DOCUMENT
+	Pages int
+}
+
+// Open opens a PDF from its bytes. An encrypted PDF opens with password,
+// which may be empty: most encrypted PDFs need none to read.
+func (e *Engine) Open(data []byte, password string) (*Document, error) {
+	d := &Document{e: e}
+	err := e.guard(func() error {
+		req := &requests.OpenDocument{File: &data}
+		if password != "" {
+			req.Password = &password
+		}
+		r, err := e.inst.OpenDocument(req)
+		if err != nil {
+			return err
+		}
+		d.ref = r.Document
+		n, err := e.inst.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: d.ref})
+		if err != nil {
+			return err
+		}
+		d.Pages = n.PageCount
+		return nil
+	})
+	if err != nil {
+		if d.ref != "" {
+			d.Close()
+		}
+		return nil, err
+	}
+	return d, nil
+}
+
+// Close closes the document. It is safe on a broken engine.
+func (d *Document) Close() {
+	if d.ref == "" || d.e.broken != nil || d.e.inst == nil {
+		return
+	}
+	_ = d.e.guard(func() error {
+		_, err := d.e.inst.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: d.ref})
+		return err
+	})
+	d.ref = ""
+}
+
+// Info is what the document says about itself.
+type Info struct {
+	Pages int
+	// Version is the PDF version, as 17 for 1.7; 0 when the file doesn't say.
+	Version int
+	// Encrypted is a document that has encryption, opened here without a password.
+	Encrypted bool
+	// SecurityRevision is the standard security handler's revision, or -1.
+	SecurityRevision int
+	// Form is "", "AcroForm", "XFA" or "XFA foreground".
+	Form string
+	// XFA names the XFA packets. They are never run.
+	XFA []string
+	// Signatures is how many signature fields the document has. They are not
+	// verified here.
+	Signatures int
+}
+
+// Info reads what the document says about itself.
+func (d *Document) Info() (Info, error) {
+	in := Info{Pages: d.Pages, SecurityRevision: -1}
+	inst := d.e.inst
+	err := d.e.guard(func() error {
+		if v, err := inst.FPDF_GetFileVersion(&requests.FPDF_GetFileVersion{Document: d.ref}); err == nil {
+			in.Version = v.FileVersion
+		}
+		if r, err := inst.FPDF_GetSecurityHandlerRevision(&requests.FPDF_GetSecurityHandlerRevision{Document: d.ref}); err == nil {
+			in.SecurityRevision = r.SecurityHandlerRevision
+			in.Encrypted = r.SecurityHandlerRevision >= 0
+		}
+		if f, err := inst.FPDF_GetFormType(&requests.FPDF_GetFormType{Document: d.ref}); err == nil {
+			in.Form = map[enums.FPDF_FORMTYPE]string{
+				enums.FPDF_FORMTYPE_ACRO_FORM:      "AcroForm",
+				enums.FPDF_FORMTYPE_XFA_FULL:       "XFA",
+				enums.FPDF_FORMTYPE_XFA_FOREGROUND: "XFA foreground",
+			}[f.FormType]
+		}
+		if c, err := inst.FPDF_GetXFAPacketCount(&requests.FPDF_GetXFAPacketCount{Document: d.ref}); err == nil {
+			for i := 0; i < min(c.Count, MaxListed); i++ {
+				if n, err := inst.FPDF_GetXFAPacketName(&requests.FPDF_GetXFAPacketName{Document: d.ref, Index: i}); err == nil {
+					in.XFA = append(in.XFA, clip(n.Name))
+				}
+			}
+		}
+		if s, err := inst.FPDF_GetSignatureCount(&requests.FPDF_GetSignatureCount{Document: d.ref}); err == nil {
+			in.Signatures = s.Count
+		}
+		return nil
+	})
+	return in, err
+}
+
+// MaxListed bounds each list Active and Info make.
+const MaxListed = 200
+
+// maxName bounds a name or target the document gives.
+const maxName = 1000
+
+func clip(s string) string {
+	if len(s) > maxName {
+		s = s[:maxName]
+		for len(s) > 0 && s[len(s)-1]&0xC0 == 0x80 {
+			s = s[:len(s)-1]
+		}
+		if len(s) > 0 && s[len(s)-1] >= 0x80 {
+			s = s[:len(s)-1]
+		}
+	}
+	return s
+}
+
+// Script is a document-level JavaScript action, by name, hash and size. Its
+// text never leaves the engine's caller.
+type Script struct {
+	Name   string
+	SHA256 string
+	Size   int
+}
+
+// Action is something the document does when a person follows or opens
+// something. In-document jumps aren't listed.
+type Action struct {
+	// Page is where it is, from 1; 0 is the document's outline.
+	Page int
+	// Where is "link", "outline", "page open" or "page close".
+	Where string
+	// Kind is "uri", "launch", "remote document", "embedded document" or
+	// "other", which is any action PDFium doesn't name, JavaScript included.
+	Kind string
+	// Target is the URI or file it names, if any.
+	Target string
+}
+
+// Active is the document's active and embedded content, listed, never run or
+// extracted.
+type Active struct {
+	JavaScript  []Script
+	Actions     []Action
+	Attachments []string
+	// Annotations counts annotations that act or embed, by kind: "file
+	// attachment", "media", "form field".
+	Annotations map[string]int
+	// PagesChecked is how many pages' links and annotations were looked at.
+	PagesChecked int
+	// More is set when a list was cut at MaxListed.
+	More bool
+}
+
+// Active lists the document's active content, looking at no more than
+// maxPages pages' links and annotations.
+func (d *Document) Active(maxPages int) (Active, error) {
+	a := Active{Annotations: map[string]int{}}
+	inst := d.e.inst
+	add := func(act Action) {
+		if len(a.Actions) >= MaxListed {
+			a.More = true
+			return
+		}
+		a.Actions = append(a.Actions, act)
+	}
+	action := func(ref references.FPDF_ACTION, page int, where string) {
+		t, err := inst.FPDFAction_GetType(&requests.FPDFAction_GetType{Action: ref})
+		if err != nil {
+			return
+		}
+		act := Action{Page: page, Where: where}
+		switch t.Type {
+		case enums.FPDF_ACTION_ACTION_GOTO:
+			return
+		case enums.FPDF_ACTION_ACTION_URI:
+			act.Kind = "uri"
+			if u, err := inst.FPDFAction_GetURIPath(&requests.FPDFAction_GetURIPath{Document: d.ref, Action: ref}); err == nil && u.URIPath != nil {
+				act.Target = clip(*u.URIPath)
+			}
+		case enums.FPDF_ACTION_ACTION_LAUNCH, enums.FPDF_ACTION_ACTION_REMOTEGOTO, enums.FPDF_ACTION_ACTION_EMBEDDEDGOTO:
+			act.Kind = map[enums.FPDF_ACTION_ACTION]string{
+				enums.FPDF_ACTION_ACTION_LAUNCH:       "launch",
+				enums.FPDF_ACTION_ACTION_REMOTEGOTO:   "remote document",
+				enums.FPDF_ACTION_ACTION_EMBEDDEDGOTO: "embedded document",
+			}[t.Type]
+			if f, err := inst.FPDFAction_GetFilePath(&requests.FPDFAction_GetFilePath{Action: ref}); err == nil && f.FilePath != nil {
+				act.Target = clip(*f.FilePath)
+			}
+		default:
+			act.Kind = "other"
+		}
+		add(act)
+	}
+	err := d.e.guard(func() error {
+		if c, err := inst.FPDFDoc_GetJavaScriptActionCount(&requests.FPDFDoc_GetJavaScriptActionCount{Document: d.ref}); err == nil {
+			for i := 0; i < c.JavaScriptActionCount; i++ {
+				if i >= MaxListed {
+					a.More = true
+					break
+				}
+				js, err := inst.FPDFDoc_GetJavaScriptAction(&requests.FPDFDoc_GetJavaScriptAction{Document: d.ref, Index: i})
+				if err != nil {
+					continue
+				}
+				s := Script{}
+				if n, err := inst.FPDFJavaScriptAction_GetName(&requests.FPDFJavaScriptAction_GetName{JavaScriptAction: js.JavaScriptAction}); err == nil {
+					s.Name = clip(n.Name)
+				}
+				if sc, err := inst.FPDFJavaScriptAction_GetScript(&requests.FPDFJavaScriptAction_GetScript{JavaScriptAction: js.JavaScriptAction}); err == nil {
+					sum := sha256.Sum256([]byte(sc.Script))
+					s.SHA256, s.Size = hex.EncodeToString(sum[:]), len(sc.Script)
+				}
+				inst.FPDFDoc_CloseJavaScriptAction(&requests.FPDFDoc_CloseJavaScriptAction{JavaScriptAction: js.JavaScriptAction})
+				a.JavaScript = append(a.JavaScript, s)
+			}
+		}
+		if c, err := inst.FPDFDoc_GetAttachmentCount(&requests.FPDFDoc_GetAttachmentCount{Document: d.ref}); err == nil {
+			for i := 0; i < c.AttachmentCount; i++ {
+				if i >= MaxListed {
+					a.More = true
+					break
+				}
+				at, err := inst.FPDFDoc_GetAttachment(&requests.FPDFDoc_GetAttachment{Document: d.ref, Index: i})
+				if err != nil {
+					continue
+				}
+				name := ""
+				if n, err := inst.FPDFAttachment_GetName(&requests.FPDFAttachment_GetName{Attachment: at.Attachment}); err == nil {
+					name = clip(n.Name)
+				}
+				a.Attachments = append(a.Attachments, name)
+			}
+		}
+		// The outline, breadth first and bounded: a loop in it ends at the bound.
+		var queue []*references.FPDF_BOOKMARK
+		queue = append(queue, nil)
+		for seen := 0; len(queue) > 0 && seen < 4*MaxListed; {
+			parent := queue[0]
+			queue = queue[1:]
+			c, err := inst.FPDFBookmark_GetFirstChild(&requests.FPDFBookmark_GetFirstChild{Document: d.ref, Bookmark: parent})
+			if err != nil || c.Bookmark == nil {
+				continue
+			}
+			for b := c.Bookmark; b != nil && seen < 4*MaxListed; seen++ {
+				if act, err := inst.FPDFBookmark_GetAction(&requests.FPDFBookmark_GetAction{Bookmark: *b}); err == nil && act.Action != nil {
+					action(*act.Action, 0, "outline")
+				}
+				queue = append(queue, b)
+				n, err := inst.FPDFBookmark_GetNextSibling(&requests.FPDFBookmark_GetNextSibling{Document: d.ref, Bookmark: *b})
+				if err != nil {
+					break
+				}
+				b = n.Bookmark
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return a, err
+	}
+	for i := 0; i < min(d.Pages, maxPages); i++ {
+		if err := d.e.guard(func() error { return d.pageActive(i, &a, action) }); err != nil {
+			if k := KindOf(err); k == Trap || k == Memory {
+				return a, err
+			}
+		}
+		a.PagesChecked = i + 1
+	}
+	return a, nil
+}
+
+func (d *Document) pageActive(i int, a *Active, action func(references.FPDF_ACTION, int, string)) error {
+	inst := d.e.inst
+	lp, err := inst.FPDF_LoadPage(&requests.FPDF_LoadPage{Document: d.ref, Index: i})
+	if err != nil {
+		return err
+	}
+	defer inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: lp.Page})
+	pg := requests.Page{ByReference: &lp.Page}
+	for _, t := range []struct {
+		aa    enums.FPDF_PAGE_AACTION
+		where string
+	}{{enums.FPDF_PAGE_AACTION_OPEN, "page open"}, {enums.FPDF_PAGE_AACTION_CLOSE, "page close"}} {
+		if r, err := inst.FPDF_GetPageAAction(&requests.FPDF_GetPageAAction{Page: pg, AAType: t.aa}); err == nil && r.Action != nil {
+			action(*r.Action, i+1, t.where)
+		}
+	}
+	for pos, n := 0, 0; n < MaxListed; n++ {
+		l, err := inst.FPDFLink_Enumerate(&requests.FPDFLink_Enumerate{Page: pg, StartPos: pos})
+		if err != nil || l.Link == nil {
+			break
+		}
+		if act, err := inst.FPDFLink_GetAction(&requests.FPDFLink_GetAction{Link: *l.Link}); err == nil && act.Action != nil {
+			action(*act.Action, i+1, "link")
+		}
+		if l.NextStartPos == nil || *l.NextStartPos <= pos {
+			break
+		}
+		pos = *l.NextStartPos
+	}
+	c, err := inst.FPDFPage_GetAnnotCount(&requests.FPDFPage_GetAnnotCount{Page: pg})
+	if err != nil {
+		return nil
+	}
+	for k := 0; k < min(c.Count, 10*MaxListed); k++ {
+		an, err := inst.FPDFPage_GetAnnot(&requests.FPDFPage_GetAnnot{Page: pg, Index: k})
+		if err != nil {
+			continue
+		}
+		if s, err := inst.FPDFAnnot_GetSubtype(&requests.FPDFAnnot_GetSubtype{Annotation: an.Annotation}); err == nil {
+			switch s.Subtype {
+			case enums.FPDF_ANNOT_SUBTYPE_FILEATTACHMENT:
+				a.Annotations["file attachment"]++
+			case enums.FPDF_ANNOT_SUBTYPE_SOUND, enums.FPDF_ANNOT_SUBTYPE_MOVIE, enums.FPDF_ANNOT_SUBTYPE_SCREEN,
+				enums.FPDF_ANNOT_SUBTYPE_RICHMEDIA, enums.FPDF_ANNOT_SUBTYPE_THREED:
+				a.Annotations["media"]++
+			case enums.FPDF_ANNOT_SUBTYPE_WIDGET, enums.FPDF_ANNOT_SUBTYPE_XFAWIDGET:
+				a.Annotations["form field"]++
+			}
+		}
+		inst.FPDFPage_CloseAnnot(&requests.FPDFPage_CloseAnnot{Annotation: an.Annotation})
+	}
+	return nil
+}
+
+// MaxPageText bounds the text taken from one page, in bytes.
+const MaxPageText = 1 << 20
+
+// PageText is one page's text as PDFium reads it, in its order.
+type PageText struct {
+	// Width and Height are the page's size in points.
+	Width, Height float64
+	Text          string
+	// Cut is how many bytes of text past MaxPageText were left out.
+	Cut int
+}
+
+// Text reads page i, from 0.
+func (d *Document) Text(i int) (PageText, error) {
+	var pt PageText
+	inst := d.e.inst
+	err := d.e.guard(func() error {
+		if i < 0 || i >= d.Pages {
+			return &Error{Kind: Page}
+		}
+		lp, err := inst.FPDF_LoadPage(&requests.FPDF_LoadPage{Document: d.ref, Index: i})
+		if err != nil {
+			return err
+		}
+		defer inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: lp.Page})
+		pg := requests.Page{ByReference: &lp.Page}
+		if w, err := inst.FPDF_GetPageWidthF(&requests.FPDF_GetPageWidthF{Page: pg}); err == nil {
+			pt.Width = float64(w.PageWidth)
+		}
+		if h, err := inst.FPDF_GetPageHeightF(&requests.FPDF_GetPageHeightF{Page: pg}); err == nil {
+			pt.Height = float64(h.PageHeight)
+		}
+		tp, err := inst.FPDFText_LoadPage(&requests.FPDFText_LoadPage{Page: pg})
+		if err != nil {
+			return err
+		}
+		defer inst.FPDFText_ClosePage(&requests.FPDFText_ClosePage{TextPage: tp.TextPage})
+		n, err := inst.FPDFText_CountChars(&requests.FPDFText_CountChars{TextPage: tp.TextPage})
+		if err != nil || n.Count <= 0 {
+			return err
+		}
+		// A character is at most 4 bytes of UTF-8: read no more than the cap holds.
+		count := min(n.Count, MaxPageText/2)
+		t, err := inst.FPDFText_GetText(&requests.FPDFText_GetText{TextPage: tp.TextPage, StartIndex: 0, Count: count})
+		if err != nil {
+			return err
+		}
+		text := strings.ReplaceAll(strings.ReplaceAll(t.Text, "\r\n", "\n"), "\r", "\n")
+		text = strings.TrimRight(text, "\x00")
+		if len(text) > MaxPageText {
+			cut := clipTo(text, MaxPageText)
+			pt.Cut = len(text) - len(cut)
+			text = cut
+		}
+		if count < n.Count {
+			pt.Cut += n.Count - count
+		}
+		pt.Text = text
+		return nil
+	})
+	return pt, err
+}
+
+func clipTo(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && s[len(s)-1]&0xC0 == 0x80 {
+		s = s[:len(s)-1]
+	}
+	if len(s) > 0 && s[len(s)-1] >= 0x80 {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// Render draws page i, from 0, at dpi, or at the largest resolution under it
+// that keeps the image within maxPixels. done releases the image's memory,
+// which is the engine's: call it before the next call.
+func (d *Document) Render(i, dpi, maxPixels int) (img image.Image, done func(), err error) {
+	inst := d.e.inst
+	err = d.e.guard(func() error {
+		if i < 0 || i >= d.Pages {
+			return &Error{Kind: Page}
+		}
+		pg := requests.Page{ByIndex: &requests.PageByIndex{Document: d.ref, Index: i}}
+		w, err := inst.FPDF_GetPageWidthF(&requests.FPDF_GetPageWidthF{Page: pg})
+		if err != nil {
+			return err
+		}
+		h, err := inst.FPDF_GetPageHeightF(&requests.FPDF_GetPageHeightF{Page: pg})
+		if err != nil {
+			return err
+		}
+		pw, ph := math.Abs(float64(w.PageWidth)), math.Abs(float64(h.PageHeight))
+		if pw < 1 || ph < 1 {
+			pw, ph = max(pw, 1), max(ph, 1)
+		}
+		scale := float64(dpi) / 72
+		if px := pw * ph * scale * scale; px > float64(maxPixels) {
+			scale *= math.Sqrt(float64(maxPixels) / px)
+		}
+		width, height := max(1, int(pw*scale)), max(1, int(ph*scale))
+		r, err := inst.RenderPageInPixels(&requests.RenderPageInPixels{Page: pg, Width: width, Height: height})
+		if err != nil {
+			return err
+		}
+		img, done = r.Result.RenderedImage, r.Cleanup
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return img, done, nil
+}

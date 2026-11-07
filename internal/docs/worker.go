@@ -41,6 +41,8 @@ type job struct {
 	// placeholder engineInput; Env is all of its environment.
 	Engine []string `json:"engine,omitempty"`
 	Env    []string `json:"env,omitempty"`
+	// PDF is set for a call on a PDF.
+	PDF *pdfJob `json:"pdf,omitempty"`
 }
 
 type reply struct {
@@ -111,6 +113,9 @@ func work(stdin io.Reader) (*Result, error) {
 	}
 	if j.Request.Op == OpDiff {
 		return diffWork(j)
+	}
+	if j.Format == PDF {
+		return pdfWork(j)
 	}
 	data, err := readInput(j.Request.Input)
 	if err != nil {

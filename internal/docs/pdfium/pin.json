@@ -1,0 +1,23 @@
+{
+  "comment": "The PDFium WebAssembly module omni runs, pinned. Change it only as README.md beside it says.",
+  "module": {
+    "name": "pdfium.wasm",
+    "sha256": "e6f77e01dce34de05ad62515114152da580b64c23871e3e3e2afef3f7bb88ade",
+    "size": 5828543
+  },
+  "archive": {
+    "name": "pdfium.wasm.gz",
+    "sha256": "ebf3de0f7e9edc15dd4576d8977a89f3bb9a6a33b7c9409694b7d7a60fe0b89b",
+    "size": 2583848
+  },
+  "source": {
+    "go_module": "github.com/klippa-app/go-pdfium",
+    "go_module_version": "v1.21.4",
+    "go_module_path": "internal/pdfium_wasm/pdfium.wasm",
+    "build": "https://github.com/jerbob92/pdfium-binaries/tree/wasm-standalone",
+    "build_patches_at": "e33a1ef (2026-08-23)",
+    "build_config": "release, AGG renderer, no V8 and no XFA",
+    "licence": "PDFium: Apache-2.0 AND BSD-3-Clause; go-pdfium: MIT",
+    "built_from_source_by_omni": false
+  }
+}

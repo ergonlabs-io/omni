@@ -151,6 +151,11 @@ type document struct {
 	notices []string // more active content the format's parser found
 	items   []ViewItem
 	chunked []ViewItem // items, with long ones cut into pieces
+
+	// A PDF's: what it holds besides text, how many pages it has, and how
+	// many of them the view holds.
+	pdf              *PDFInfo
+	pdfPages, inView int
 }
 
 // page cuts the view at offset into a page within MaxViewUnits and
@@ -197,7 +202,7 @@ func (d *document) page(offset int) (*View, error) {
 
 func (d *document) header(v *View, end, next int) string {
 	var b strings.Builder
-	kind := map[Format]string{Word: "Word document", Excel: "workbook", PowerPoint: "deck"}[d.format]
+	kind := map[Format]string{Word: "Word document", Excel: "workbook", PowerPoint: "deck", PDF: "PDF"}[d.format]
 	fmt.Fprintf(&b, "%s, a %s, %s\n", quote(d.name, maxLine/2), kind, d.hash)
 	switch {
 	case v.Total == 0:
@@ -206,6 +211,10 @@ func (d *document) header(v *View, end, next int) string {
 		fmt.Fprintf(&b, "Items %d to %d of %d. The next page starts at offset %d.\n", v.Offset+1, end, v.Total, next)
 	default:
 		fmt.Fprintf(&b, "Items %d to %d of %d, the last page.\n", v.Offset+1, end, v.Total)
+	}
+	if d.format == PDF {
+		d.pdfHeader(&b, v)
+		return b.String()
 	}
 	ext := d.pkg.External
 	if len(ext) == 0 {

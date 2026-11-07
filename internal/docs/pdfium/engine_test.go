@@ -1,0 +1,273 @@
+package pdfium_test
+
+import (
+	"bytes"
+	"compress/gzip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/docs/pdfium"
+	"github.com/ergonlabs-io/omni/internal/docs/pdfium/pdftest"
+)
+
+// cache is one compile cache for the package's tests, so that only the first
+// engine pays to compile the module.
+var cache string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "pdfium-test-")
+	if err != nil {
+		panic(err)
+	}
+	cache = dir
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func start(t *testing.T, mib int) *pdfium.Engine {
+	t.Helper()
+	e, err := pdfium.Start(pdfium.Config{CacheDir: cache, MemoryMiB: mib})
+	if err != nil {
+		t.Fatalf("start: %v (%s)", err, pdfium.Raw(err))
+	}
+	t.Cleanup(e.Close)
+	return e
+}
+
+func open(t *testing.T, e *pdfium.Engine, data []byte) *pdfium.Document {
+	t.Helper()
+	d, err := e.Open(data, "")
+	if err != nil {
+		t.Fatalf("open: %v (%s)", err, pdfium.Raw(err))
+	}
+	t.Cleanup(d.Close)
+	return d
+}
+
+func text(t *testing.T, d *pdfium.Document, i int) string {
+	t.Helper()
+	p, err := d.Text(i)
+	if err != nil {
+		t.Fatalf("text of page %d: %v (%s)", i+1, err, pdfium.Raw(err))
+	}
+	return p.Text
+}
+
+func TestModuleIsPinned(t *testing.T) {
+	m, err := pdfium.Module()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(m)) != pdfium.Pinned().Module.Size || !bytes.HasPrefix(m, []byte("\x00asm")) {
+		t.Fatalf("module is %d bytes", len(m))
+	}
+}
+
+// TestModuleIsGoPdfiums checks the pinned module is byte for byte the one the
+// go-pdfium release in go.mod ships, when that module is in the local cache.
+func TestModuleIsGoPdfiums(t *testing.T) {
+	p := pdfium.Pinned().Source
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", p.GoModule).Output()
+	dir := strings.TrimSpace(string(out))
+	if err != nil || dir == "" {
+		t.Skip("go-pdfium isn't in the module cache here")
+	}
+	upstream, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p.GoModulePath)))
+	if err != nil {
+		t.Skip("go-pdfium's module isn't readable here")
+	}
+	m, err := pdfium.Module()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(m, upstream) {
+		t.Fatalf("the pinned module isn't go-pdfium %s's", p.GoModuleVersion)
+	}
+	if !strings.Contains(string(out), p.GoModuleVersion) {
+		t.Fatalf("go.mod's go-pdfium is at %s, not the pin's %s", dir, p.GoModuleVersion)
+	}
+}
+
+func TestTamperedModuleIsRefused(t *testing.T) {
+	m, _ := pdfium.Module()
+	m = bytes.Clone(m)
+	m[len(m)/2] ^= 1
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write(m)
+	w.Close()
+	if _, err := pdfium.Unpack(gz.Bytes(), pdfium.Pinned()); err != pdfium.ErrNotPinned {
+		t.Fatalf("a changed module unpacked: %v", err)
+	}
+	p := pdfium.Pinned()
+	p.Archive.SHA256 = strings.Repeat("0", 64)
+	if _, err := pdfium.Unpack(pdfium.Archive(), p); err != pdfium.ErrNotPinned {
+		t.Fatalf("an archive with the wrong hash unpacked: %v", err)
+	}
+}
+
+func TestText(t *testing.T) {
+	e := start(t, 0)
+	cases := []struct {
+		name   string
+		data   []byte
+		want   string
+		forbid string
+	}{
+		{"plain", pdftest.Page(pdftest.Line("Quarterly report for the board", 700), ""), "Quarterly report for the board", ""},
+		{"incremental update", pdftest.IncrementalUpdate(), "AMOUNT DUE 900", "AMOUNT DUE 100"},
+		{"broken xref", pdftest.BrokenXref(), "REPAIRED BODY TEXT", ""},
+		{"page tree loop", pdftest.PageTreeLoop(), "LOOP PAGE", ""},
+		{"invisible layer", pdftest.InvisibleLayer(), "INVOICE STATUS", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := open(t, e, c.data)
+			got := text(t, d, 0)
+			if !strings.Contains(got, c.want) || c.forbid != "" && strings.Contains(got, c.forbid) {
+				t.Fatalf("text %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPages(t *testing.T) {
+	e := start(t, 0)
+	d := open(t, e, pdftest.Pages("first page", "second page", "third page"))
+	if d.Pages != 3 || !strings.Contains(text(t, d, 2), "third page") {
+		t.Fatalf("pages %d", d.Pages)
+	}
+	if _, err := d.Text(3); pdfium.KindOf(err) != pdfium.Page {
+		t.Fatalf("page 4 of 3: %v", err)
+	}
+	many := open(t, e, pdftest.ManyKids(200000))
+	if many.Pages != 200000 || !strings.Contains(text(t, many, 199999), "MANY PAGES") {
+		t.Fatalf("pages %d", many.Pages)
+	}
+}
+
+func TestPasswords(t *testing.T) {
+	e := start(t, 0)
+	d := open(t, e, pdftest.Encrypted("OPENS WITHOUT A PASSWORD", "", "owner"))
+	if got := text(t, d, 0); !strings.Contains(got, "OPENS WITHOUT A PASSWORD") {
+		t.Fatalf("text %q", got)
+	}
+	if in, err := d.Info(); err != nil || !in.Encrypted || in.SecurityRevision != 2 {
+		t.Fatalf("info %+v %v", in, err)
+	}
+	locked := pdftest.Encrypted("BEHIND A PASSWORD", "user", "owner")
+	if _, err := e.Open(locked, ""); pdfium.KindOf(err) != pdfium.Password {
+		t.Fatalf("opened with no password: %v (%s)", err, pdfium.Raw(err))
+	}
+	if _, err := e.Open(locked, "wrong"); pdfium.KindOf(err) != pdfium.Password {
+		t.Fatalf("opened with the wrong password: %v", err)
+	}
+	d2, err := e.Open(locked, "user")
+	if err != nil {
+		t.Fatalf("the right password: %v", err)
+	}
+	defer d2.Close()
+	if got := text(t, d2, 0); !strings.Contains(got, "BEHIND A PASSWORD") {
+		t.Fatalf("text %q", got)
+	}
+}
+
+func TestNotAPDF(t *testing.T) {
+	e := start(t, 0)
+	if _, err := e.Open([]byte("this is not a PDF at all"), ""); pdfium.KindOf(err) != pdfium.Unreadable {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestActiveIsListed(t *testing.T) {
+	e := start(t, 0)
+	d := open(t, e, pdftest.Script())
+	a, err := d.Active(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.JavaScript) != 1 || a.JavaScript[0].Name != "greet" || a.JavaScript[0].Size == 0 || len(a.JavaScript[0].SHA256) != 64 {
+		t.Fatalf("javascript %+v", a.JavaScript)
+	}
+	if len(a.Attachments) != 1 || a.Attachments[0] != "a.txt" {
+		t.Fatalf("attachments %+v", a.Attachments)
+	}
+	var kinds []string
+	for _, act := range a.Actions {
+		kinds = append(kinds, act.Kind+" "+act.Target)
+	}
+	if strings.Join(kinds, ", ") != "uri https://example.invalid/track, launch calc.exe" {
+		t.Fatalf("actions %q", kinds)
+	}
+	in, err := d.Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.XFA) != 1 || in.XFA[0] != "xdp" {
+		t.Fatalf("info %+v", in)
+	}
+	if a.PagesChecked != 1 {
+		t.Fatalf("checked %d pages", a.PagesChecked)
+	}
+}
+
+func TestRender(t *testing.T) {
+	e := start(t, 0)
+	d := open(t, e, pdftest.Page(pdftest.Line("RENDER ME", 700), ""))
+	img, done, err := d.Render(0, 72, 16_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if b := img.Bounds(); b.Dx() != 612 || b.Dy() != 792 {
+		t.Fatalf("bounds %v", b)
+	}
+	img2, done2, err := d.Render(0, 300, 1_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done2()
+	if b := img2.Bounds(); b.Dx()*b.Dy() > 1_000_000 || b.Dx() < 800 {
+		t.Fatalf("a capped render is %v", b)
+	}
+}
+
+// TestFlateBomb is the spike's 400 MB bomb: it stops inside the engine, which
+// is then never used again, and a new engine reads ordinary files.
+func TestFlateBomb(t *testing.T) {
+	if testing.Short() {
+		t.Skip("inflates hundreds of megabytes")
+	}
+	e := start(t, 0)
+	d := open(t, e, pdftest.FlateBomb(400))
+	t0 := time.Now()
+	_, err := d.Text(0)
+	if k := pdfium.KindOf(err); k != pdfium.Memory {
+		t.Fatalf("the bomb read: %v (%s)", err, pdfium.Raw(err))
+	}
+	t.Logf("stopped in %s: %v (%.200s)", time.Since(t0), err, pdfium.Raw(err))
+	if !e.Broken() {
+		t.Fatal("the engine is still in use after a trap")
+	}
+	if _, err := e.Open(pdftest.Pages("after"), ""); pdfium.KindOf(err) != pdfium.Trap {
+		t.Fatalf("a broken engine opened a file: %v", err)
+	}
+	fresh := start(t, 256)
+	if got := text(t, open(t, fresh, pdftest.Pages("after the bomb")), 0); !strings.Contains(got, "after the bomb") {
+		t.Fatalf("text %q", got)
+	}
+}
+
+func TestNestedForms(t *testing.T) {
+	e := start(t, 0)
+	d := open(t, e, pdftest.NestedForms(2000))
+	// PDFium stops at its own depth: the text comes back empty, not a crash.
+	if _, err := d.Text(0); err != nil {
+		t.Fatalf("nested forms: %v (%s)", err, pdfium.Raw(err))
+	}
+}

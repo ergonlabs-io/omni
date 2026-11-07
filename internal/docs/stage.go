@@ -32,6 +32,13 @@ type Stage struct {
 	dir      string // the directory holding the copy, removed by Close
 	staged   string // the engine inside it
 	isClosed bool
+
+	// The PDF engine's compiled form, made once by a priming call: pdfDir holds
+	// it and is removed by Close; pdfTried says not to try again after a failure.
+	pdfMu    sync.Mutex
+	pdfDir   string
+	pdfCache string
+	pdfTried bool
 }
 
 // NewStage returns a Stage. Nothing is staged until a call needs it.
@@ -88,15 +95,57 @@ func (s *Stage) closed() bool {
 
 // Close removes the staged copy. Calls after it fail.
 func (s *Stage) Close() error {
+	s.pdfMu.Lock()
+	var err error
+	if s.pdfDir != "" {
+		err = os.RemoveAll(s.pdfDir)
+		s.pdfDir, s.pdfCache = "", ""
+	}
+	s.pdfTried = true
+	s.pdfMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.isClosed = true
 	if s.dir == "" {
-		return nil
+		return err
 	}
-	err := os.RemoveAll(s.dir)
+	if rerr := os.RemoveAll(s.dir); err == nil {
+		err = rerr
+	}
 	s.dir, s.staged = "", ""
 	return err
+}
+
+// pdfCacheDir is the PDF engine's compile cache, made now by prime if it
+// hasn't been: a directory in omni's home, on the sandbox's floor, that the
+// worker can read and never write. Empty is no cache, and the worker compiles
+// the engine itself, which is slower and uses more memory but works. A failed
+// priming isn't tried again for the Stage's life.
+func (s *Stage) pdfCacheDir(prime func(into string) error) string {
+	if s.closed() {
+		return ""
+	}
+	s.pdfMu.Lock()
+	defer s.pdfMu.Unlock()
+	if s.pdfCache != "" || s.pdfTried {
+		return s.pdfCache
+	}
+	s.pdfTried = true
+	parent := filepath.Join(s.omniHome, "run")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return ""
+	}
+	dir, err := os.MkdirTemp(parent, fmt.Sprintf("%s%d-", stagePrefix, os.Getpid()))
+	if err != nil {
+		return ""
+	}
+	cache := filepath.Join(dir, "pdfium")
+	if err := prime(cache); err != nil {
+		os.RemoveAll(dir)
+		return ""
+	}
+	s.pdfDir, s.pdfCache = dir, cache
+	return cache
 }
 
 // RemoveStale removes the staged engines a daemon that crashed left under the

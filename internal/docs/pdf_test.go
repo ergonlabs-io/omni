@@ -1,0 +1,308 @@
+package docs_test
+
+import (
+	"context"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/docs"
+	"github.com/ergonlabs-io/omni/internal/docs/pdfium/pdftest"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+)
+
+// TestPDF runs PDFs through the same client as Office documents: the real
+// worker, under the sandbox, with the PDF engine in it. The tests share one
+// rig and one stage, so the engine is compiled once, by the priming call.
+func TestPDF(t *testing.T) {
+	r := newRig(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := docs.NewStage(documentengine.Bundle{}, r.omniHome)
+	t.Cleanup(func() { stage.Close() })
+	client := func(t *testing.T, opts docs.Options) *docs.Client {
+		opts.Home, opts.OmniHome, opts.Self, opts.Stage = r.home, r.omniHome, self, stage
+		opts.Folders = func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} }
+		c := docs.New(opts)
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	var opts docs.Options
+	if raceBuild {
+		// Priming takes its call's timeout, and a race-built worker on a loaded
+		// machine can take minutes to compile the engine.
+		opts.Timeout = 10 * time.Minute
+	}
+	c := client(t, opts)
+
+	t.Run("the first call primes the engine's cache, which later calls only read", func(t *testing.T) {
+		doc := r.write(t, "plain.pdf", pdftest.Page(pdftest.Line("Quarterly report for the board", 700), ""))
+		t0 := time.Now()
+		if _, err := do(t, c, docs.Request{Op: docs.OpRead, Input: doc}); err != nil {
+			t.Fatal(err)
+		}
+		cold := time.Since(t0)
+		cached, _ := filepath.Glob(filepath.Join(r.omniHome, "run", "docs-*", "pdfium", "wazero-*", "*"))
+		if len(cached) != 1 {
+			t.Fatalf("cache files %q", cached)
+		}
+		if info, err := os.Stat(cached[0]); err != nil || info.Mode().Perm()&0o222 != 0 {
+			t.Fatalf("the cache is writable: %v", err)
+		}
+		t1 := time.Now()
+		res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		warm := time.Since(t1)
+		t.Logf("first call %s, then %s at %d MiB", cold, warm, res.PeakRSS>>20)
+		if res.PeakRSS > 300<<20 {
+			t.Fatalf("a cached call held %d MiB: the cache wasn't used", res.PeakRSS>>20)
+		}
+	})
+
+	t.Run("read", func(t *testing.T) {
+		doc := r.write(t, "three.pdf", pdftest.Pages("first page", "second page", "third page"))
+		res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Format != docs.PDF || res.PageCount != 3 || len(res.Text) != 3 || !strings.Contains(res.Text[2].Text, "third page") || res.Text[0].Width != 612 {
+			t.Fatalf("result %+v", res)
+		}
+		if !strings.HasPrefix(res.Hash, "sha256:") || res.Package != nil {
+			t.Fatalf("hash %q package %+v", res.Hash, res.Package)
+		}
+		res, err = do(t, c, docs.Request{Op: docs.OpRead, Input: doc, Pages: []int{2}})
+		if err != nil || len(res.Text) != 1 || res.Text[0].Page != 2 || !strings.Contains(res.Text[0].Text, "second page") {
+			t.Fatalf("page 2: %+v %v", res, err)
+		}
+		_, err = do(t, c, docs.Request{Op: docs.OpRead, Input: doc, Pages: []int{4}})
+		wantKind(t, err, docs.Invalid, "has 3 pages, so there is no page 4")
+	})
+
+	t.Run("hostile files read as a viewer shows them", func(t *testing.T) {
+		for name, c2 := range map[string]struct {
+			data         []byte
+			want, forbid string
+		}{
+			"update.pdf": {pdftest.IncrementalUpdate(), "AMOUNT DUE 900", "AMOUNT DUE 100"},
+			"xref.pdf":   {pdftest.BrokenXref(), "REPAIRED BODY TEXT", ""},
+			"loop.pdf":   {pdftest.PageTreeLoop(), "LOOP PAGE", ""},
+			"deep.pdf":   {pdftest.NestedForms(2000), "", ""},
+		} {
+			res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: r.write(t, name, c2.data)})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got := res.Text[0].Text; !strings.Contains(got, c2.want) || c2.forbid != "" && strings.Contains(got, c2.forbid) {
+				t.Fatalf("%s: %q", name, got)
+			}
+		}
+	})
+
+	t.Run("JavaScript, actions, attachments and XFA are listed, never run or extracted", func(t *testing.T) {
+		doc := r.write(t, "script.pdf", pdftest.Script())
+		before, _ := os.ReadDir(r.project)
+		res, err := do(t, c, docs.Request{Op: docs.OpInventory, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := res.PDF
+		if p == nil || len(p.JavaScript) != 1 || p.JavaScript[0].Name != "greet" || len(p.Attachments) != 1 || p.Attachments[0] != "a.txt" || !slices.Equal(p.XFA, []string{"xdp"}) {
+			t.Fatalf("inventory %+v", p)
+		}
+		if len(p.Actions) != 2 || p.Actions[0].Kind != "uri" || p.Actions[1].Kind != "launch" || p.Actions[1].Target != "calc.exe" {
+			t.Fatalf("actions %+v", p.Actions)
+		}
+		for _, m := range []string{"/OpenAction", "/JavaScript", "/Launch", "/EmbeddedFile", "/XFA"} {
+			if !slices.Contains(p.Mentions, m) {
+				t.Fatalf("mentions %q lack %s", p.Mentions, m)
+			}
+		}
+		// Nothing was extracted: not into the project, not into the call's output.
+		after, _ := os.ReadDir(r.project)
+		if len(after) != len(before) {
+			t.Fatalf("the project gained files: %v", after)
+		}
+		if out, err := os.ReadDir(filepath.Join(res.Dir, "out")); err == nil && len(out) > 0 {
+			t.Fatalf("the call wrote %v", out)
+		}
+		v, err := do(t, c, docs.Request{Op: docs.OpView, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			`"script.pdf", a PDF`, "It has 1 pages.", "Links out, which a PDF reader may open when a person follows them: 1.",
+			`"https://example.invalid/track"`, "JavaScript, which omni never runs: 1.", `"greet"`,
+			`launches a program or file "calc.exe"`, `attached file "a.txt", not extracted`, `XFA packet "xdp", never run`,
+			"the file names /OpenAction", "omni doesn't yet check a PDF for text a person wouldn't see", "page1 HAS SCRIPT",
+		} {
+			if !strings.Contains(v.View.Text, want) {
+				t.Fatalf("view lacks %q:\n%s", want, v.View.Text)
+			}
+		}
+		if strings.Contains(v.View.Text, "app.alert") || strings.Contains(v.View.Text, "attached file body") {
+			t.Fatalf("the view shows a script or an attachment's contents:\n%s", v.View.Text)
+		}
+	})
+
+	t.Run("the view says what it can't check, and pages are its items", func(t *testing.T) {
+		doc := r.write(t, "layer.pdf", pdftest.InvisibleLayer())
+		v, err := do(t, c, docs.Request{Op: docs.OpView, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.View.Total != 1 || v.View.Items[0].Anchor != "page1" || strings.Contains(v.View.Text, "Nothing in it is hidden") {
+			t.Fatalf("view:\n%s", v.View.Text)
+		}
+	})
+
+	t.Run("render", func(t *testing.T) {
+		doc := r.write(t, "render.pdf", pdftest.Pages("one", "two"))
+		res, err := do(t, c, docs.Request{Op: docs.OpRender, Input: doc, Pages: []int{2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Pages) != 1 || res.Pages[0].Page != 2 || res.Pages[0].Width != 1275 || res.Pages[0].Height != 1650 {
+			t.Fatalf("pages %+v", res.Pages)
+		}
+		f, err := os.Open(filepath.Join(res.Dir, "out", res.Pages[0].File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		img, err := png.Decode(f)
+		if err != nil || img.Bounds().Dx() != 1275 {
+			t.Fatalf("png: %v", err)
+		}
+	})
+
+	t.Run("a page tree of 200,000 kids is read a call's worth of pages at a time", func(t *testing.T) {
+		doc := r.write(t, "many.pdf", pdftest.ManyKids(200000))
+		res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.PageCount != 200000 || len(res.Text) != 100 || !strings.Contains(res.Text[99].Text, "MANY PAGES") {
+			t.Fatalf("pages %d, read %d", res.PageCount, len(res.Text))
+		}
+		_, err = do(t, c, docs.Request{Op: docs.OpRead, Input: doc, MaxPages: 101})
+		wantKind(t, err, docs.Invalid, "at most 100 pages")
+		v, err := do(t, c, docs.Request{Op: docs.OpView, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(v.View.Text, "This view holds the first 1000.") || !strings.Contains(v.View.Text, "first 1000 pages only") {
+			t.Fatalf("view:\n%.800s", v.View.Text)
+		}
+	})
+
+	t.Run("a stream that inflates to 400 MB stops inside the engine", func(t *testing.T) {
+		if testing.Short() || raceBuild {
+			t.Skip("inflates hundreds of megabytes")
+		}
+		doc := r.write(t, "bomb.pdf", pdftest.FlateBomb(400))
+		_, err := do(t, c, docs.Request{Op: docs.OpRead, Input: doc})
+		// The engine's own cap, not the worker being killed at its memory limit.
+		wantKind(t, err, docs.Limit, "The PDF engine needed more than its 512 MiB of memory")
+		// One that inflates to less reads.
+		small := r.write(t, "small-bomb.pdf", pdftest.FlateBomb(32))
+		res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: small})
+		if err != nil || !strings.Contains(res.Text[0].Text, "AFTER BOMB") {
+			t.Fatalf("a 32 MiB stream: %+v %v", res, err)
+		}
+	})
+
+	t.Run("after a trap the call goes on with a fresh engine", func(t *testing.T) {
+		if testing.Short() || raceBuild {
+			t.Skip("inflates hundreds of megabytes")
+		}
+		doc := r.write(t, "bomb-then-page.pdf", pdftest.BombThenPage(400, "THE SECOND PAGE"))
+		res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Text) != 2 || !strings.Contains(res.Text[0].Failed, "512 MiB") || !strings.Contains(res.Text[1].Text, "THE SECOND PAGE") {
+			t.Fatalf("text %+v", res.Text)
+		}
+	})
+
+	t.Run("time", func(t *testing.T) {
+		doc := r.write(t, "slow.pdf", pdftest.ManyKids(200000))
+		limited := client(t, docs.Options{Timeout: 50 * time.Millisecond})
+		_, err := do(t, limited, docs.Request{Op: docs.OpView, Input: doc})
+		wantKind(t, err, docs.Limit, "longer than 50ms")
+	})
+
+	t.Run("memory", func(t *testing.T) {
+		if testing.Short() || raceBuild {
+			t.Skip("inflates hundreds of megabytes")
+		}
+		// A worker limit below what the engine's cap would let it use stops the
+		// call from outside, too.
+		doc := r.write(t, "bomb-rss.pdf", pdftest.FlateBomb(400))
+		limited := client(t, docs.Options{MaxRSS: 160 << 20, PDFMemoryMiB: 1024})
+		_, err := do(t, limited, docs.Request{Op: docs.OpRead, Input: doc})
+		wantKind(t, err, docs.Limit, "more than 160 MiB")
+	})
+
+	t.Run("an empty user password opens silently; any other is refused plainly", func(t *testing.T) {
+		open := r.write(t, "open.pdf", pdftest.Encrypted("OPENS WITHOUT A PASSWORD", "", "owner"))
+		res, err := do(t, c, docs.Request{Op: docs.OpRead, Input: open})
+		if err != nil || !strings.Contains(res.Text[0].Text, "OPENS WITHOUT A PASSWORD") {
+			t.Fatalf("%+v %v", res, err)
+		}
+		inv, err := do(t, c, docs.Request{Op: docs.OpInventory, Input: open})
+		if err != nil || !inv.PDF.Encrypted {
+			t.Fatalf("%+v %v", inv, err)
+		}
+		locked := r.write(t, "locked.pdf", pdftest.Encrypted("BEHIND A PASSWORD", "user", "owner"))
+		for _, op := range []docs.Op{docs.OpInventory, docs.OpView, docs.OpRead, docs.OpRender} {
+			_, err := do(t, c, docs.Request{Op: op, Input: locked})
+			wantKind(t, err, docs.NeedsPassword, "locked.pdf needs a password to open")
+		}
+	})
+
+	t.Run("engine errors are omni's own sentences", func(t *testing.T) {
+		notPDF := r.write(t, "not.pdf", []byte("plain text with a .pdf name"))
+		_, err := do(t, c, docs.Request{Op: docs.OpRead, Input: notPDF})
+		wantKind(t, err, docs.Unreadable, "not.pdf isn't a PDF")
+		broken := r.write(t, "broken.pdf", []byte("%PDF-1.7\n"+strings.Repeat("garbage ", 100)))
+		_, err = do(t, c, docs.Request{Op: docs.OpRead, Input: broken})
+		wantKind(t, err, docs.Unreadable, "omni's PDF engine couldn't read broken.pdf")
+		for _, s := range []string{"wasm", "stack", "pdfium:"} {
+			if strings.Contains(err.Error(), s) {
+				t.Fatalf("the sentence has %q: %s", s, err)
+			}
+		}
+	})
+
+	t.Run("the worker can't open a PDF outside the session's folders", func(t *testing.T) {
+		outside := filepath.Join(r.beside, "outside.pdf")
+		if err := os.WriteFile(outside, pdftest.Pages("NOT YOURS"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := do(t, c, docs.Request{Op: docs.OpRead, Input: outside})
+		wantKind(t, err, docs.Unreadable, "outside.pdf") // the sentence differs by platform
+	})
+
+	t.Run("only reading calls take a PDF", func(t *testing.T) {
+		doc := r.write(t, "edit.pdf", pdftest.Pages("x"))
+		for _, req := range []docs.Request{
+			{Op: docs.OpEdit, Input: doc, Hash: "sha256:" + strings.Repeat("0", 64), Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "x", Replace: "y"}}},
+			{Op: docs.OpSave, Input: doc},
+			{Op: docs.OpCheck, Input: doc},
+		} {
+			_, err := c.Do(context.Background(), req)
+			wantKind(t, err, docs.Invalid, "A PDF can be listed, viewed, read and rendered")
+		}
+	})
+}

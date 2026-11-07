@@ -60,6 +60,9 @@ type Options struct {
 	Timeout time.Duration
 	MaxRSS  int64
 	HeapMiB int
+	// PDFMemoryMiB caps the PDF engine's WebAssembly memory. The worker holds
+	// about twice it, so zero is half of MaxRSS, and at most 512 MiB.
+	PDFMemoryMiB int
 
 	// Stage is the staged engine to use, shared with the other clients given it,
 	// and closed by whoever made it. Nil is a copy of this client's own, made on
@@ -89,6 +92,9 @@ func New(opts Options) *Client {
 	}
 	if opts.HeapMiB == 0 {
 		opts.HeapMiB = DefaultHeapMiB
+	}
+	if opts.PDFMemoryMiB == 0 {
+		opts.PDFMemoryMiB = int(min(DefaultPDFMemoryMiB, opts.MaxRSS>>21))
 	}
 	c := &Client{opts: opts, stage: opts.Stage}
 	if c.stage == nil {
@@ -120,6 +126,9 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if format == PDF {
+		return c.doPDF(ctx, req)
+	}
 	var staged string
 	if req.Op != OpInventory && req.Op != OpView && (req.Op != OpDiff || format == Word) {
 		if staged, err = c.stageEngine(); err != nil {
@@ -135,7 +144,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, errorf(Unavailable, "The document worker couldn't make a directory for this call.")
 	}
-	res, err := c.run(ctx, req, format, staged, call)
+	res, err := c.run(ctx, req, format, staged, call, nil)
 	if err != nil {
 		os.RemoveAll(call)
 		return nil, err
@@ -145,11 +154,16 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 
 func (c *Client) validate(req Request) (Format, error) {
 	format, ok := FormatOf(req.Input)
+	if !ok && isPDF(req.Input) {
+		format, ok = PDF, true
+	}
 	switch {
 	case !filepath.IsAbs(req.Input):
 		return "", errorf(Invalid, "A document is named by its absolute path.")
 	case !ok:
-		return "", errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms).", filepath.Base(req.Input))
+		return "", errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms), or a PDF.", filepath.Base(req.Input))
+	case format == PDF:
+		return format, validatePDF(req)
 	case req.Engine != BetterOffice && req.Engine != DocxCore:
 		return "", errorf(Invalid, "There is no document engine called %q.", req.Engine)
 	case req.Engine == DocxCore && (format != Word || req.Op == OpRender || req.Op == OpRecalculate):
@@ -225,7 +239,7 @@ func (c *Client) engineArgv(staged, call string) ([]string, []string) {
 
 // run is one call in a sandbox of its own: the session's folders to read, the
 // staged engine to read and run, the call's directory to write, and no network.
-func (c *Client) run(ctx context.Context, req Request, format Format, staged, call string) (*Result, error) {
+func (c *Client) run(ctx context.Context, req Request, format Format, staged, call string, pdf *pdfJob) (*Result, error) {
 	call, err := filepath.EvalSymlinks(call)
 	if err != nil {
 		return nil, errorf(Unavailable, "The document worker couldn't make a directory for this call.")
@@ -251,6 +265,11 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 	if staged != "" {
 		policy.Programs = []string{staged}
 	}
+	if pdf != nil && pdf.Cache != "" && !pdf.Prime {
+		// The compiled engine, to read and run, never to write: what the worker
+		// runs is what the daemon's priming call made.
+		policy.Programs = append(policy.Programs, pdf.Cache)
+	}
 	sb, err := sandbox.New(sandbox.Options{
 		Policy:   func() (sandbox.Policy, error) { return policy, nil },
 		Home:     c.opts.Home,
@@ -272,7 +291,7 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 		}
 	}
 	argv, env := c.engineArgv(staged, call)
-	j := job{Request: req, Format: format, Dir: call, Engine: argv, Env: env}
+	j := job{Request: req, Format: format, Dir: call, Engine: argv, Env: env, PDF: pdf}
 	body, err := json.Marshal(j)
 	if err != nil {
 		return nil, errorf(Failed, "The document worker failed.")
@@ -284,7 +303,11 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 	if cmd.Cleanup != nil {
 		defer cmd.Cleanup()
 	}
-	reply, peak, err := c.exec(ctx, cmd, body)
+	limits := c.limits()
+	if pdf != nil && pdf.Prime {
+		limits = primeLimits(limits)
+	}
+	reply, peak, err := c.exec(ctx, cmd, body, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +327,7 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 
 // exec starts the confined worker in a process group of its own, gives it the
 // job, and watches its time and the group's memory until it answers.
-func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte) (*reply, int64, error) {
+func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim limits) (*reply, int64, error) {
 	p := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
 	p.Env, p.Dir, p.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
 	p.Stdin = bytes.NewReader(body)
@@ -327,7 +350,7 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte) (*rep
 		syscall.Kill(-pgid, syscall.SIGKILL)
 		<-done
 	}
-	timer := time.NewTimer(c.opts.Timeout)
+	timer := time.NewTimer(lim.timeout)
 	defer timer.Stop()
 	tick := time.NewTicker(sample)
 	defer tick.Stop()
@@ -350,13 +373,13 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte) (*rep
 			return nil, peak, ctx.Err()
 		case <-timer.C:
 			kill()
-			return nil, peak, errorf(Limit, "The document took longer than %s, so it was stopped.", c.opts.Timeout)
+			return nil, peak, errorf(Limit, "The document took longer than %s, so it was stopped.", lim.timeout)
 		case <-tick.C:
 			rss := groupRSS(pgid)
 			peak = max(peak, rss)
-			if rss > c.opts.MaxRSS {
+			if rss > lim.maxRSS {
 				kill()
-				return nil, peak, errorf(Limit, "The document needed more than %d MiB of memory, so it was stopped.", c.opts.MaxRSS>>20)
+				return nil, peak, errorf(Limit, "The document needed more than %d MiB of memory, so it was stopped.", lim.maxRSS>>20)
 			}
 		}
 	}

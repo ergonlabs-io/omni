@@ -1,5 +1,5 @@
-// Package docs is omni's document worker: the one place an Office document is
-// parsed, and the interface omni owns over the engines that do it.
+// Package docs is omni's document worker: the one place an Office document or
+// a PDF is parsed, and the interface omni owns over the engines that do it.
 //
 // Documents are untrusted input, and the engines are young (BetterOffice) or
 // have a history of parser bugs, so nothing here parses a document in the
@@ -21,6 +21,11 @@
 // daemon names, which is the sandbox's scratch), and no network. Node runs under
 // its own permission model as well, which allows less again. A call is stopped
 // past its time, or when the process group's resident memory passes its limit.
+//
+// A PDF goes through the same client and the same sandboxed worker, but no
+// Node engine: PDFium, compiled to WebAssembly, runs inside the worker itself
+// (package pdfium), with its memory capped and nothing of the machine mounted.
+// See PDF.
 //
 // What comes back is omni's: a Result, or an *Error with a sentence omni wrote.
 // Nothing an engine printed reaches the caller, since it can carry the
@@ -203,7 +208,11 @@ type Result struct {
 	Slides     []Slide    `json:"slides,omitempty"`
 	Pages      []Page     `json:"pages,omitempty"`
 	PageCount  int        `json:"pageCount,omitempty"`
-	Applied    []Applied  `json:"applied,omitempty"`
+	// PDF is what an inventory or view found in a PDF besides its text.
+	PDF *PDFInfo `json:"pdf,omitempty"`
+	// Text is a read PDF's pages.
+	Text    []PageText `json:"text,omitempty"`
+	Applied []Applied  `json:"applied,omitempty"`
 	// Inspect is what an OpInspect found.
 	Inspect *Inspection `json:"inspect,omitempty"`
 	// Check is what a Check found.
