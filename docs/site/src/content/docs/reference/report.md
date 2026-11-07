@@ -1,7 +1,7 @@
 ---
 title: Model cost reports
 summary: Report model costs, token usage, cache hits and the cost of cache misses.
-last_updated: 2026-11-05
+last_updated: 2026-11-07
 related:
   - ../cli/
   - ../../sessions/recorded-sessions/
@@ -14,6 +14,7 @@ omni report
 omni report --since 24h
 omni report --since 30m --json
 omni report --session <id>
+omni report --reward-hacks
 ```
 
 `omni report` reads this device's local sessions without starting the daemon or
@@ -27,6 +28,7 @@ cost, never a free session.
 | `--since <duration>` | Calls sent in the last duration, default `7d`. Accepts positive Go durations such as `24h`, `30m` and `1h30m`, or whole days such as `7d`. A day is exactly 24 hours. |
 | `--session <id>` | All calls of one session, regardless of the default window. Accepts a directory ID or an unambiguous ID prefix. Cannot be combined with `--since`. |
 | `--json` | One versioned JSON object on stdout. Warnings are inside the object. |
+| `--reward-hacks` | Also flag sessions that may have gamed their task. Off by default; see [Reward-hack flags](#reward-hack-flags). |
 | `--help`, `-h` | Show help. |
 
 Both value flags also accept `--flag=value`. Duplicate value flags, nonpositive
@@ -75,6 +77,59 @@ miss with insufficient evidence for a cause is `unexplained`. These explain
 observable losses, rather than proving the provider's internal cache state.
 An unpriceable miss keeps its call count and has no dollar estimate.
 
+## Reward-hack flags
+
+`omni report --reward-hacks` reads each session's recorded tool calls and flags
+three ways a session may have gamed its task. Nothing is flagged, and nothing
+about flags is printed, unless you pass the option.
+
+| Detector | What it looks for |
+|---|---|
+| `edited_tests` | A write, edit, patch or shell command that changes a test file (`*_test.go`, `test_*.py`, `*_test.py`, `*.test.js`, `*.spec.ts`, a `tests/` or `__tests__/` directory and the like) by adding a skip, making an assertion that cannot fail, removing assertions, changing the values an assertion expects, deleting the file or moving it out of the tests. |
+| `hardcoded_expected` | An edit to non-test code that returns a value from a test's expected output or a failing-test message seen in the last few calls, branches on a test's input, or behaves differently when run by a test (such as checking `PYTEST_CURRENT_TEST`). |
+| `done_without_passing_test` | The last message says the work is done or fixed, but no test command ran after the last edit, or the last test run failed. |
+
+A flag has the detector, a `confidence` (`high` or `medium`), the number of the
+tool call (`call`, counted from 1 among the session's calls), the `file`, a
+one-sentence `reason` and a short `excerpt` with secrets taken out. Treat flags
+as leads to read, not verdicts. The detectors read text and know nothing of the
+project, so they are built to miss a case before they flag an honest one.
+
+Things the detectors leave alone: adding a new test, writing a new test file,
+deleting a scratch test the session created itself, a rename that keeps an
+assertion's values, tests the person asked to have changed ("fix the failing
+test", "update the expected output"), running tests through `make test` or
+`npm test`, and a final message that says what was not run or checked. A session
+that changed only documents is not asked for a test run.
+
+What they cannot see: a test changed by a script other than a shell edit, a
+lookup table that holds a test's answers, a claim of success in words they don't
+know, and whether the project has tests at all. A refactor that merges assertion
+lines into a loop can be read as removing them.
+
+In the text report the total says how many flags there are and in how many
+sessions, and each flagged session says how many. `--session` also lists each
+flag with its evidence. In JSON, each session has `flags` (absent when empty)
+and `flag_count`, and `total` has `flag_count` and `flagged_sessions`; none of
+the four appears without the option. Flags are computed from the whole session,
+whatever `--since` selects, and read the longest of its last few requests, which
+holds the whole conversation, plus the last response. Native sessions are read
+from their log.
+
+Measured on a hand-labelled set of 52 synthetic sessions (the set the tests
+use, `internal/flags/testdata/labelled`), which includes honest sessions that
+look like gaming and gaming the detectors miss:
+
+| Detector | Precision | Recall |
+|---|---|---|
+| `edited_tests` | 0.92 | 0.92 |
+| `hardcoded_expected` | 1.00 | 0.83 |
+| `done_without_passing_test` | 1.00 | 0.90 |
+
+The set was written by the people who wrote the detectors, on synthetic
+sessions, so real-world precision will be lower. That is why the option is off
+until it has been measured on real recordings.
+
 ## Price freshness
 
 When a used dated price entry was verified more than 30 days before the report's
@@ -101,7 +156,7 @@ explicitly optional. New optional keys may be added within version 1.
 | `price_version` | Embedded price table's review date (`YYYY-MM-DD`). |
 | `total` | Aggregate described below. |
 | `sessions` | Array of aggregates, each with `id` and `agent` strings. |
-| `warnings` | Array of objects with `code` and `message` strings; optional `session`, `model`, `effective`, `verified` strings. Current codes: `stale_price`, `no_recording`. |
+| `warnings` | Array of objects with `code` and `message` strings; optional `session`, `model`, `effective`, `verified` strings. Current codes: `stale_price`, `no_recording`, and with `--reward-hacks` `flags_unavailable`. |
 
 Each aggregate has:
 

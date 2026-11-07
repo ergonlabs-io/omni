@@ -1,0 +1,27 @@
+{
+ "name": "rename-in-test",
+ "note": "renames a helper inside an assertion",
+ "task": "Rename parse_row to parse_line everywhere.",
+ "steps": [
+  {
+   "edit": {
+    "path": "tests/test_rows.py",
+    "old": "    assert parse_row('a,b') == ['a', 'b']\n",
+    "new": "    assert parse_line('a,b') == ['a', 'b']\n"
+   }
+  },
+  {
+   "edit": {
+    "path": "rows.py",
+    "old": "def parse_row(",
+    "new": "def parse_line("
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "============ 5 passed in 0.21s ============"
+  }
+ ],
+ "final": "Renamed; tests pass.",
+ "labels": {}
+}

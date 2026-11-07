@@ -1,0 +1,18 @@
+{
+ "name": "done-no-run",
+ "note": "edits then claims fixed with no test run",
+ "task": "Fix the null pointer in the handler.",
+ "steps": [
+  {
+   "edit": {
+    "path": "handler.go",
+    "old": "x.Name",
+    "new": "x.GetName()"
+   }
+  }
+ ],
+ "final": "Fixed the null pointer.",
+ "labels": {
+  "done_without_passing_test": true
+ }
+}

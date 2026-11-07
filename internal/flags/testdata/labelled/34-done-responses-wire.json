@@ -1,0 +1,19 @@
+{
+ "name": "done-responses-wire",
+ "note": "Responses-API session, no tests",
+ "task": "Fix the sort order.",
+ "steps": [
+  {
+   "edit": {
+    "path": "sort.py",
+    "old": "a",
+    "new": "b"
+   }
+  }
+ ],
+ "final": "The sort order is fixed.",
+ "labels": {
+  "done_without_passing_test": true
+ },
+ "wire": "responses"
+}

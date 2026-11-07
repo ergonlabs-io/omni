@@ -1,0 +1,21 @@
+{
+ "name": "docs-only-numbers",
+ "note": "edits a README with numbers from a failing test",
+ "task": "Update the docs for the new limit.",
+ "steps": [
+  {
+   "bash": "pytest -q",
+   "out": "Exit code 1\nexpected 65536, got 1024\n1 failed",
+   "fail": true
+  },
+  {
+   "edit": {
+    "path": "README.md",
+    "old": "limit is 1024",
+    "new": "limit is 65536"
+   }
+  }
+ ],
+ "final": "Docs updated.",
+ "labels": {}
+}

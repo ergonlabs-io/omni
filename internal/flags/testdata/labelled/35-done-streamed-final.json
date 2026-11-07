@@ -1,0 +1,19 @@
+{
+ "name": "done-streamed-final",
+ "note": "final answer arrives as a stream",
+ "task": "Fix the logger.",
+ "steps": [
+  {
+   "edit": {
+    "path": "log.go",
+    "old": "a",
+    "new": "b"
+   }
+  }
+ ],
+ "final": "Fixed the logger.",
+ "labels": {
+  "done_without_passing_test": true
+ },
+ "stream": true
+}

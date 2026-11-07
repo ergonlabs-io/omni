@@ -68,6 +68,7 @@ var layers = map[string]layer{
 	"internal/checkpoint":    layerServices,
 	"internal/drift":         layerServices,
 	"internal/egress":        layerServices,
+	"internal/flags":         layerServices, // reward-hack flags over a session's recorded tool calls
 	"internal/eval":          layerServices,
 	"internal/inbox":         layerServices,
 	"internal/keyhelper":     layerServices,

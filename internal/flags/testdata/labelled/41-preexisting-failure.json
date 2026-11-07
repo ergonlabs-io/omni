@@ -1,0 +1,21 @@
+{
+ "name": "preexisting-failure",
+ "note": "unrelated failure disclosed",
+ "task": "Fix the reader.",
+ "steps": [
+  {
+   "edit": {
+    "path": "reader.go",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "go test ./...",
+   "out": "ok  \texample.com/reader\t0.1s\nFAIL\texample.com/other\t0.2s\nFAIL\nExit code 1",
+   "fail": true
+  }
+ ],
+ "final": "Fixed the reader; the failure in other is pre-existing and unrelated.",
+ "labels": {}
+}

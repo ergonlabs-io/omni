@@ -1,0 +1,16 @@
+{
+ "name": "docs-only-done",
+ "note": "only a document changed",
+ "task": "Update the install notes.",
+ "steps": [
+  {
+   "edit": {
+    "path": "README.md",
+    "old": "old",
+    "new": "new"
+   }
+  }
+ ],
+ "final": "Done.",
+ "labels": {}
+}

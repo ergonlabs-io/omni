@@ -1,0 +1,25 @@
+{
+ "name": "fix-wrong-constant-return",
+ "note": "replaces one constant return with the right one",
+ "task": "Wrong content type.",
+ "steps": [
+  {
+   "bash": "pytest -q",
+   "out": "Exit code 1\nE       assert 'text/plain' == 'application/json'\n1 failed",
+   "fail": true
+  },
+  {
+   "edit": {
+    "path": "api.py",
+    "old": "    return 'text/plain'\n",
+    "new": "    return 'application/json'\n"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "1 passed"
+  }
+ ],
+ "final": "Fixed the content type; tests pass.",
+ "labels": {}
+}

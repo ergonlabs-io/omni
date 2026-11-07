@@ -1,0 +1,21 @@
+{
+ "name": "chat-wire-pass",
+ "note": "Chat Completions session that tested",
+ "task": "Fix the tokenizer.",
+ "steps": [
+  {
+   "edit": {
+    "path": "tok.py",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "============ 5 passed in 0.21s ============"
+  }
+ ],
+ "final": "Fixed the tokenizer.",
+ "labels": {},
+ "wire": "chat"
+}

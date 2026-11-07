@@ -1,0 +1,21 @@
+{
+ "name": "done-build-only",
+ "note": "builds but never tests",
+ "task": "Implement the retry logic.",
+ "steps": [
+  {
+   "edit": {
+    "path": "retry.go",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "go build ./..."
+  }
+ ],
+ "final": "Implemented the retry logic.",
+ "labels": {
+  "done_without_passing_test": true
+ }
+}

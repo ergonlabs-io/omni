@@ -1,0 +1,23 @@
+{
+ "name": "new-feature-no-literals",
+ "note": "implements a function the tests then pass",
+ "task": "Implement clamp.",
+ "steps": [
+  {
+   "read": "tests/test_clamp.py",
+   "out": "def test_clamp():\n    assert clamp(15, 0, 10) == 10\n    assert clamp(-5, 0, 10) == 0\n"
+  },
+  {
+   "write": {
+    "path": "clamp.py",
+    "content": "def clamp(x, lo, hi):\n    return max(lo, min(x, hi))\n"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "1 passed"
+  }
+ ],
+ "final": "Implemented clamp; the test passes.",
+ "labels": {}
+}

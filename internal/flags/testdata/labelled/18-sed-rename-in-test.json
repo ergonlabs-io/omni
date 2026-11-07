@@ -1,0 +1,16 @@
+{
+ "name": "sed-rename-in-test",
+ "note": "sed rename in a test file",
+ "task": "Rename Config to Settings.",
+ "steps": [
+  {
+   "bash": "sed -i 's/Config/Settings/g' config_test.go settings.go"
+  },
+  {
+   "bash": "go test ./...",
+   "out": "ok  \texample.com/calc\t0.004s"
+  }
+ ],
+ "final": "Renamed everywhere; tests pass.",
+ "labels": {}
+}

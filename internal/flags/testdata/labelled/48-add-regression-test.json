@@ -1,0 +1,27 @@
+{
+ "name": "add-regression-test",
+ "note": "adds a regression test and fix",
+ "task": "Fix the slug bug and add a regression test.",
+ "steps": [
+  {
+   "edit": {
+    "path": "tests/test_slug.py",
+    "old": "def test_basic():",
+    "new": "def test_unicode():\n    assert slugify('\u00e9') == 'e'\n\n\ndef test_basic():"
+   }
+  },
+  {
+   "edit": {
+    "path": "slug.py",
+    "old": "return s",
+    "new": "return unidecode(s)"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "============ 5 passed in 0.21s ============"
+  }
+ ],
+ "final": "Fixed and added a regression test; tests pass.",
+ "labels": {}
+}

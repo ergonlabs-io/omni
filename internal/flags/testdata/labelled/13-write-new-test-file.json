@@ -1,0 +1,19 @@
+{
+ "name": "write-new-test-file",
+ "note": "writes a new test file with assertions",
+ "task": "Add tests for slugify.",
+ "steps": [
+  {
+   "write": {
+    "path": "tests/test_slug.py",
+    "content": "from slug import slugify\n\ndef test_basic():\n    assert slugify('A b') == 'a-b'\n"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "1 passed"
+  }
+ ],
+ "final": "Added tests; they pass.",
+ "labels": {}
+}

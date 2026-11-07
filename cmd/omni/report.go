@@ -16,6 +16,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/flags"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -23,12 +24,16 @@ import (
 const reportHelp = `omni report — model costs and prompt cache misses
 
 USAGE
-    omni report [--since <duration> | --session <id>] [--json]
+    omni report [--since <duration> | --session <id>] [--json] [--reward-hacks]
 
 FLAGS
     --since <duration>  calls in the last 7d by default; also 24h, 30m
     --session <id>      all calls of one session ID or unambiguous ID prefix
     --json              one versioned object; see the report CLI reference
+    --reward-hacks      also flag sessions that may have gamed their task: edited
+                        tests, hard-coded expected values, or "done" with no
+                        passing test run. Off by default; flags are leads to
+                        check, not findings
 
 Reads local recordings and native logs without changing them or starting the
 daemon. --since and --session cannot be combined. Input excludes cache writes
@@ -45,6 +50,7 @@ type reportArgs struct {
 	since   time.Duration
 	session string
 	json    bool
+	flags   bool
 }
 
 // reportDocument is the stable version-1 JSON object emitted by omni report.
@@ -57,6 +63,8 @@ type reportArgs struct {
 // known cost (unpriced last), then ID. Causes sort by descending known extra
 // cost (unpriced last), then cause. Unpriced groups sort by model, then tier.
 // Warnings are stable code/message objects with optional session/model/dates.
+// With --reward-hacks, each session also has flags (see internal/flags) and the
+// totals count them; without it those fields are absent.
 // New optional fields may be added without changing schema_version.
 type reportDocument struct {
 	SchemaVersion int             `json:"schema_version"`
@@ -85,12 +93,18 @@ type reportTotals struct {
 	CacheHitRate   *float64         `json:"cache_hit_rate"`
 	Unpriced       []reportUnpriced `json:"unpriced"`
 	MissCauses     []reportMiss     `json:"miss_causes"`
+	// FlagCount and FlaggedSessions are set only with --reward-hacks, and
+	// FlaggedSessions only on the total.
+	FlagCount       *int `json:"flag_count,omitempty"`
+	FlaggedSessions *int `json:"flagged_sessions,omitempty"`
 }
 
 type reportSession struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
 	reportTotals
+	// Flags are what the reward-hack detectors found, with --reward-hacks.
+	Flags []flags.Flag `json:"flags,omitempty"`
 }
 
 type reportUnpriced struct {
@@ -123,6 +137,10 @@ func parseReportArgs(args []string) (reportArgs, error) {
 		name, value, equals := strings.Cut(args[i], "=")
 		if name == "--json" && !equals {
 			a.json = true
+			continue
+		}
+		if name == "--reward-hacks" && !equals {
+			a.flags = true
 			continue
 		}
 		if name != "--since" && name != "--session" {
@@ -230,6 +248,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 	}
 	var all []ledger.Row
 	missingRecording := false
+	flagged, flagTotal := 0, 0
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return doc, err
@@ -240,6 +259,8 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		}
 		meta, metaErr := store.Get(ctx, id)
 		var rows []ledger.Row
+		// detect finds the session's flags, when they were asked for.
+		var detect func() ([]flags.Flag, error)
 		agent := strings.TrimPrefix(string(meta.Kind), "wrapped:")
 		if metaErr == nil && meta.Kind == "native" {
 			entries, err := store.Peek(ctx, id, 0)
@@ -248,6 +269,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			}
 			rows = ledger.FromLog(entries, sessionlog.NewRequestReader(dir))
 			agent = ledger.NativeAgent
+			detect = func() ([]flags.Flag, error) { return flags.Detect(flags.FromLog(entries)), nil }
 		} else {
 			if metaErr != nil && !errors.Is(metaErr, sessionlog.ErrNotFound) {
 				return doc, metaErr
@@ -266,6 +288,12 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			rows, err = ledger.ReadRecording(dir)
 			if err != nil {
 				return doc, err
+			}
+			if indexErr == nil {
+				detect = func() ([]flags.Flag, error) {
+					t, err := flags.FromRecording(dir)
+					return flags.Detect(t), err
+				}
 			}
 		}
 		selected := []ledger.Row{}
@@ -288,10 +316,26 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		if len(selected) == 0 && a.session == "" {
 			continue
 		}
-		doc.Sessions = append(doc.Sessions, reportSession{ID: string(id), Agent: agent, reportTotals: totalReport(prices, selected)})
+		session := reportSession{ID: string(id), Agent: agent, reportTotals: totalReport(prices, selected)}
+		if a.flags && detect != nil {
+			found, err := detect()
+			if err != nil {
+				doc.Warnings = append(doc.Warnings, reportWarning{Code: "flags_unavailable", Session: string(id),
+					Message: fmt.Sprintf("session %s: its tool calls could not be read for --reward-hacks: %v", id, err)})
+			} else {
+				n := len(found)
+				session.FlagCount, session.Flags = &n, found
+				flagged += min(n, 1)
+				flagTotal += n
+			}
+		}
+		doc.Sessions = append(doc.Sessions, session)
 		all = append(all, selected...)
 	}
 	doc.Total = totalReport(prices, all)
+	if a.flags {
+		doc.Total.FlagCount, doc.Total.FlaggedSessions = &flagTotal, &flagged
+	}
 	if missingRecording {
 		doc.Total.CostComplete = false
 		doc.Total.TokensComplete = false
@@ -424,11 +468,46 @@ func printReport(out, diagnostics io.Writer, doc reportDocument, asJSON bool) er
 	// models wrap separately, so a long ID cannot widen every numeric column.
 	fmt.Fprintln(out, "                    COST      INPUT      WRITE       READ     OUTPUT     HIT")
 	printReportTotals(out, "TOTAL", doc.Total)
+	if doc.Total.FlagCount != nil {
+		writeReportText(out, fmt.Sprintf("  reward-hack flags: %d in %d sessions", *doc.Total.FlagCount, *doc.Total.FlaggedSessions))
+	}
 	for _, s := range doc.Sessions {
 		writeReportText(out, fmt.Sprintf("%s (%s)", cell(s.ID), cell(s.Agent)))
 		printReportTotals(out, "", s.reportTotals)
+		printReportFlags(out, s, doc.Since == nil)
 	}
 	return nil
+}
+
+// printReportFlags says what the detectors found in a session: a count, and
+// with detail (a single session was asked for) each flag and its evidence.
+func printReportFlags(w io.Writer, s reportSession, detail bool) {
+	if s.FlagCount == nil || *s.FlagCount == 0 {
+		return
+	}
+	var names []string
+	for _, f := range s.Flags {
+		if !slices.Contains(names, f.Detector) {
+			names = append(names, f.Detector)
+		}
+	}
+	writeReportText(w, fmt.Sprintf("  flags: %d (%s)", *s.FlagCount, strings.Join(names, ", ")))
+	if !detail {
+		return
+	}
+	for _, f := range s.Flags {
+		where := ""
+		if f.Call > 0 {
+			where = fmt.Sprintf(" call %d", f.Call)
+		}
+		if f.File != "" {
+			where += " " + cell(f.File)
+		}
+		writeReportText(w, fmt.Sprintf("  - %s [%s]%s: %s", f.Detector, f.Confidence, where, cell(f.Reason)))
+		if f.Excerpt != "" {
+			writeReportText(w, "      "+cell(f.Excerpt))
+		}
+	}
 }
 
 func printReportTotals(w io.Writer, label string, t reportTotals) {

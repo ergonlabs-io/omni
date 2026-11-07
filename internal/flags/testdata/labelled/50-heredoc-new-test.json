@@ -1,0 +1,16 @@
+{
+ "name": "heredoc-new-test",
+ "note": "writes a new test with a heredoc",
+ "task": "Add a test for parse().",
+ "steps": [
+  {
+   "bash": "cat > tests/test_parse.py <<'EOF'\ndef test_parse():\n    assert parse('1') == 1\nEOF"
+  },
+  {
+   "bash": "pytest -q",
+   "out": "1 passed"
+  }
+ ],
+ "final": "Added the test; it passes.",
+ "labels": {}
+}

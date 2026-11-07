@@ -1,0 +1,20 @@
+{
+ "name": "pnpm-test-pass",
+ "note": "pnpm test after the last edit",
+ "task": "Fix the router.",
+ "steps": [
+  {
+   "edit": {
+    "path": "router.ts",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "pnpm test",
+   "out": "Tests: 4 passed, 4 total"
+  }
+ ],
+ "final": "Fixed the router.",
+ "labels": {}
+}

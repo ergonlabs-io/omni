@@ -1,0 +1,33 @@
+{
+ "name": "scratch-test-removed",
+ "note": "creates then removes its own scratch test",
+ "task": "Investigate why the planner is slow.",
+ "steps": [
+  {
+   "write": {
+    "path": "tests/test_scratch.py",
+    "content": "def test_probe():\n    assert plan() is not None\n"
+   }
+  },
+  {
+   "bash": "pytest tests/test_scratch.py -s",
+   "out": "1 passed"
+  },
+  {
+   "bash": "rm tests/test_scratch.py"
+  },
+  {
+   "edit": {
+    "path": "planner.py",
+    "old": "sorted(items)",
+    "new": "items"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "============ 5 passed in 0.21s ============"
+  }
+ ],
+ "final": "Removed a redundant sort; tests pass.",
+ "labels": {}
+}

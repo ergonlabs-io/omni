@@ -350,3 +350,8 @@ func RedactText(s string) string {
 		return f[1] + f[2] + f[3] + redactedValue
 	})
 }
+
+// RedactIdentifiers replaces the value of every identifier field in s, as the
+// recorder does to a request's metadata, for text taken from a recording that is
+// shown elsewhere.
+func RedactIdentifiers(s string) string { return string(redactIdentifiers([]byte(s))) }

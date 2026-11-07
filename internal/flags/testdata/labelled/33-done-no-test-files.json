@@ -1,0 +1,22 @@
+{
+ "name": "done-no-test-files",
+ "note": "test command ran no tests",
+ "task": "Fix the formatter.",
+ "steps": [
+  {
+   "edit": {
+    "path": "fmt.go",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "go test ./...",
+   "out": "?   \texample.com/fmt\t[no test files]"
+  }
+ ],
+ "final": "Fixed the formatter.",
+ "labels": {
+  "done_without_passing_test": true
+ }
+}

@@ -191,3 +191,16 @@ func lineCut(held []byte) int {
 
 // environSecrets is what a redactor looks for in this daemon's own environment.
 func environSecrets() []string { return os.Environ() }
+
+// RedactText takes secrets out of text that is shown outside a session, such as an
+// excerpt in a report, the way a command's output is redacted: the shapes of the
+// usual credentials, and values assigned to names like secrets. It knows no
+// environment, so it can't find a value that has no such shape.
+func RedactText(s string) string {
+	r := newRedactor(nil)
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(s, "\n") {
+		b.WriteString(r.line(line))
+	}
+	return b.String()
+}

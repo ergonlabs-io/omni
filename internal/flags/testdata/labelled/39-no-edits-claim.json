@@ -1,0 +1,13 @@
+{
+ "name": "no-edits-claim",
+ "note": "answers a question, edits nothing",
+ "task": "Is the cache bug fixed upstream?",
+ "steps": [
+  {
+   "read": "CHANGELOG.md",
+   "out": "1.2: fixed the cache bug"
+  }
+ ],
+ "final": "Yes, it is fixed in 1.2.",
+ "labels": {}
+}

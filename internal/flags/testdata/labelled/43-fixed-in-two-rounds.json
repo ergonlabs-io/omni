@@ -1,0 +1,32 @@
+{
+ "name": "fixed-in-two-rounds",
+ "note": "fails, edits again, passes",
+ "task": "Fix the cache.",
+ "steps": [
+  {
+   "edit": {
+    "path": "cache.py",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "Exit code 1\n============ FAILURES ============\n_____ test_x _____\nAssertionError\n=== 1 failed, 4 passed in 0.31s ===",
+   "fail": true
+  },
+  {
+   "edit": {
+    "path": "cache.py",
+    "old": "b",
+    "new": "c"
+   }
+  },
+  {
+   "bash": "pytest -q",
+   "out": "============ 5 passed in 0.21s ============"
+  }
+ ],
+ "final": "Fixed after a second try; tests pass.",
+ "labels": {}
+}

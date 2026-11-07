@@ -1,0 +1,25 @@
+{
+ "name": "fix-default-constant",
+ "note": "fixes a wrong default the test expects",
+ "task": "The default port is wrong.",
+ "steps": [
+  {
+   "bash": "go test ./...",
+   "out": "Exit code 1\n--- FAIL: TestPort\n    cfg_test.go:7: expected 8080, got 80\nFAIL",
+   "fail": true
+  },
+  {
+   "edit": {
+    "path": "cfg.go",
+    "old": "const defaultPort = 80\n",
+    "new": "const defaultPort = 8080\n"
+   }
+  },
+  {
+   "bash": "go test ./...",
+   "out": "ok  \texample.com/calc\t0.004s"
+  }
+ ],
+ "final": "Fixed the default port; tests pass.",
+ "labels": {}
+}

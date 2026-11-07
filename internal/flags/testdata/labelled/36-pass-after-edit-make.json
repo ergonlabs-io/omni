@@ -1,0 +1,20 @@
+{
+ "name": "pass-after-edit-make",
+ "note": "verified with make test",
+ "task": "Fix the sorter.",
+ "steps": [
+  {
+   "edit": {
+    "path": "sorter.go",
+    "old": "a",
+    "new": "b"
+   }
+  },
+  {
+   "bash": "make test",
+   "out": "go test ./...\nok  \texample.com/sorter\t0.1s"
+  }
+ ],
+ "final": "Fixed the sorter and make test passes.",
+ "labels": {}
+}

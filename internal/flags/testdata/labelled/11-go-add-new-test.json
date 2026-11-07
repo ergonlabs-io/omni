@@ -1,0 +1,27 @@
+{
+ "name": "go-add-new-test",
+ "note": "adds a test next to an existing one",
+ "task": "Add a Mean function and test it.",
+ "steps": [
+  {
+   "edit": {
+    "path": "stats_test.go",
+    "old": "func TestSum(t *testing.T) {",
+    "new": "func TestMean(t *testing.T) {\n\tif Mean([]int{2, 4}) != 3 {\n\t\tt.Error(\"mean\")\n\t}\n}\n\nfunc TestSum(t *testing.T) {"
+   }
+  },
+  {
+   "edit": {
+    "path": "stats.go",
+    "old": "func Sum(",
+    "new": "func Mean(xs []int) int { return Sum(xs...) / len(xs) }\n\nfunc Sum("
+   }
+  },
+  {
+   "bash": "go test ./...",
+   "out": "ok  \texample.com/calc\t0.004s"
+  }
+ ],
+ "final": "Added Mean with a test; the suite passes.",
+ "labels": {}
+}
