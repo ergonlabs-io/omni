@@ -45,6 +45,10 @@ func TestDocArgs(t *testing.T) {
 	if err := a.loadEdits(strings.NewReader(`[{"op":"delete-slide","at":"s2"},{"op":"add-slide","after":"start"}]`)); err != nil || len(a.req.Edits) != 2 {
 		t.Fatalf("%v %d", err, len(a.req.Edits))
 	}
+	a, err = parseDocArgs([]string{"read", "paper.pdf", "--pages", "40-60", "--offset", "2"})
+	if err != nil || len(a.req.Pages) != 21 || a.req.Pages[0] != 40 || a.req.Offset != 2 {
+		t.Fatalf("%v %+v", err, a.req)
+	}
 	a, err = parseDocArgs([]string{"render", "d.pptx", "--pages", "1,3-5"})
 	if err != nil || len(a.req.Pages) != 4 || a.req.Pages[3] != 5 {
 		t.Fatalf("%v %v", err, a.req.Pages)

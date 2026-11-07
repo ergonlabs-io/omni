@@ -59,16 +59,12 @@ func pdfWork(j job) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		pages := make([]int, min(res.PageCount, pdfViewPages))
-		for i := range pages {
-			pages[i] = i + 1
-		}
-		texts, err := s.texts(pages)
+		rng, err := viewRange(req, res.PageCount)
 		if err != nil {
 			return nil, err
 		}
 		res.PDF = info
-		if res.View, err = buildPDFView(name, res.Hash, info, res.PageCount, texts, req.Offset); err != nil {
+		if res.View, err = buildPDFView(name, res.Hash, info, res.PageCount, rng, req.Offset, s.readPage); err != nil {
 			return nil, err
 		}
 	case OpRead:
@@ -195,23 +191,31 @@ func (s *pdfSession) texts(pages []int) ([]PageText, error) {
 	var first error
 	read := 0
 	for _, p := range pages {
-		var pt pdfium.PageText
-		err := s.do(func(d *pdfium.Document) (err error) {
-			pt, err = d.Text(p - 1)
-			return err
-		})
+		pg, err := s.readPage(p)
 		if err != nil {
 			first = cmpOr(first, err)
-			out = append(out, PageText{Page: p, Failed: err.Error()})
-			continue
+		} else {
+			read++
 		}
-		read++
-		out = append(out, PageText{Page: p, Text: pt.Text, Width: pt.Width, Height: pt.Height, Cut: pt.Cut})
+		out = append(out, pg.PageText)
 	}
 	if read == 0 && first != nil {
 		return nil, first
 	}
 	return out, nil
+}
+
+// viewRange is the pages a view is of: those it names, in order, once each,
+// or every page.
+func viewRange(req Request, count int) ([]int, error) {
+	if len(req.Pages) == 0 {
+		pages := make([]int, count)
+		for i := range pages {
+			pages[i] = i + 1
+		}
+		return pages, nil
+	}
+	return pickPages(Request{Pages: req.Pages}, count, 0)
 }
 
 func cmpOr(a, b error) error {
@@ -277,7 +281,8 @@ func (s *pdfSession) inventory() (*PDFInfo, error) {
 		return nil, err
 	}
 	info := &PDFInfo{
-		Encrypted: in.Encrypted, Form: in.Form, XFA: in.XFA, Signatures: in.Signatures,
+		Encrypted: in.Encrypted, Form: in.Form, XFA: in.XFA, Signatures: in.Signatures, Tagged: in.Tagged,
+		Signed: signatures(s.data, in.Signed), Fields: fieldsOf(act.Fields),
 		Attachments: act.Attachments, PagesChecked: act.PagesChecked, More: act.More,
 		Mentions: mentions(s.data),
 	}

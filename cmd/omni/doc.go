@@ -13,10 +13,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
-const docHelp = `omni doc — read and edit Word, Excel and PowerPoint files from a session's commands
+const docHelp = `omni doc — read and edit Word, Excel and PowerPoint files, and read PDFs, from a session's commands
 
 USAGE
     omni doc read <file> [--offset <n>] [--json]
+    omni doc read <file.pdf> [--pages <list>] [--offset <n>] [--json]
     omni doc edit <file> --hash <hash> --edit '<json>'... [--out <file>] [--json]
     omni doc edit <file> --hash <hash> --edits <file|-> [--out <file>] [--json]
     omni doc render <file> [--pages <list>] [--out <dir>] [--json]
@@ -27,6 +28,7 @@ USAGE
 EXAMPLES
     omni doc read report.docx                    a page of its view, with anchors and its hash
     omni doc read model.xlsx --offset 100        the page that starts at item 100
+    omni doc read paper.pdf --pages 40-60        a PDF's pages 40 to 60, a view at a time
     omni doc edit report.docx --hash sha256:... --edit '{"op":"replace","at":"p12","find":"2025","with":"2026"}'
     omni doc edit deck.pptx --hash sha256:... --edits edits.json
     omni doc render deck.pptx --pages 1,3        draw slides 1 and 3 as PNG files
@@ -38,12 +40,20 @@ It works only in a command an omni session runs, on the files that session can
 reach, and it opens every document in omni's sandboxed document worker. Use it for
 .docx, .xlsx and .pptx files instead of saving them with python-docx, openpyxl or
 python-pptx, which drop comments, tables and protections and leave every formula's
-value empty.
+value empty. Read a PDF with it instead of pdftotext or pypdf: it says what the file
+holds besides text, and which pages' text can't be trusted.
 
 read shows a document as text: Word as paragraphs (p1, p2...), a workbook as rows
 of cells, a deck as slides (s1) and their shapes (s1.sp4). What a person can't see,
 such as hidden or white text, comments and speaker notes, is quoted after a
 [label]. The first line names the file's hash, which an edit must give.
+
+A PDF is read a page at a time (page1, page2...), and only the pages a view shows
+are read. Its header lists the facts: pages, tagging, encryption, signatures (never
+verified), form fields and their values, XFA, JavaScript, actions, attached files
+and links out, and says what --pages the next view starts at. A page whose text may
+not be what it shows, such as a scan's OCR layer or a font with no Unicode map, is
+quoted after an [unreliable text] label: render it to see it.
 
 EDITS
     {"op":"replace","at":"p12","find":"old","with":"new"}       Word: keeps the text's formatting
@@ -67,13 +77,15 @@ the hash, checked again as it is saved; otherwise read it again.
 
 FLAGS
     --turn <id|current> compare checkpoint snapshots of a turn (diff)
-    --offset <n>      the view's page that starts at item n (read)
+    --offset <n>      the view's page that starts at item n (read); for a PDF, counted
+                      from the first page --pages names
     --hash <hash>     the hash of the view the edits were made from (edit)
     --edit '<json>'   one edit; repeatable (edit)
     --edits <file>    a JSON list of edits, or - for stdin (edit)
     --out <path>      save to this file instead (edit), or draw into this directory
                       (render; default: a directory in the session's scratch)
-    --pages <list>    pages or slides to draw, such as 1,3-5 (render; default: up to 100)
+    --pages <list>    pages or slides to draw, such as 1,3-5 (render; default: up to 100),
+                      or a PDF's pages to read (read; default: from page 1)
     --json            print omni's answer as JSON
 
 EXIT STATUS
@@ -148,7 +160,7 @@ func parseDocArgs(args []string) (*docArgs, error) {
 	}
 	a.req.Verb = verb
 	takes := map[string][]string{
-		"read":   {"--offset", "--json"},
+		"read":   {"--offset", "--pages", "--json"},
 		"edit":   {"--hash", "--edit", "--edits", "--out", "--json"},
 		"render": {"--pages", "--out", "--json"},
 		"diff":   {"--json", "--turn"},

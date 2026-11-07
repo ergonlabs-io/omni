@@ -271,3 +271,64 @@ func TestNestedForms(t *testing.T) {
 		t.Fatalf("nested forms: %v (%s)", err, pdfium.Raw(err))
 	}
 }
+
+// Read gives each character with what the rules that judge it need, and the
+// page's objects in painting order.
+func TestReadCharsAndObjects(t *testing.T) {
+	e := start(t, 0)
+	d := open(t, e, pdftest.Page("0.5 g "+pdftest.Text("Hi", 100, 700, 20, ""), ""))
+	pr, err := d.Read(0)
+	if err != nil {
+		t.Fatalf("%v (%s)", err, pdfium.Raw(err))
+	}
+	if pr.Width != 612 || len(pr.Chars) != 2 {
+		t.Fatalf("page %+v", pr)
+	}
+	h := pr.Chars[0]
+	if h.Unicode != 'H' || h.Size != 20 || h.Unmapped || h.Generated || h.Fill[0] < 120 || h.Fill[0] > 135 || h.Fill[3] != 255 ||
+		h.Box[0] < 99 || h.Box[2] > 120 || h.Box[1] < 699 || h.Box[3] > 720 {
+		t.Fatalf("char %+v", h)
+	}
+	if len(pr.Objects) != 1 || pr.Objects[0].Kind != pdfium.TextObject || pr.Objects[0].Mode != 0 {
+		t.Fatalf("objects %+v", pr.Objects)
+	}
+	d = open(t, e, pdftest.ScannedPage([]string{"OCR WORDS"}, false))
+	pr, err = d.Read(0)
+	if err != nil || len(pr.Objects) != 2 || pr.Objects[0].Kind != pdfium.ImageObject || pr.Objects[0].Box[2] != 612 ||
+		pr.Objects[1].Kind != pdfium.TextObject || pr.Objects[1].Mode != 3 {
+		t.Fatalf("scan %+v %v", pr.Objects, err)
+	}
+	d = open(t, e, pdftest.Unmapped("abc"))
+	if pr, err = d.Read(0); err != nil || len(pr.Chars) != 3 || !pr.Chars[0].Unmapped {
+		t.Fatalf("unmapped %+v %v", pr.Chars, err)
+	}
+}
+
+// Info and Active say whether a document is tagged, what its signatures
+// cover and what its form fields hold.
+func TestTaggedSignedAndFields(t *testing.T) {
+	e := start(t, 0)
+	in, err := open(t, e, pdftest.Tagged("x")).Info()
+	if err != nil || !in.Tagged {
+		t.Fatalf("tagged %+v %v", in, err)
+	}
+	signed := pdftest.Signed("x", 2)
+	in, err = open(t, e, signed).Info()
+	if err != nil || in.Signatures != 1 || len(in.Signed) != 1 || in.Signed[0].SubFilter != "adbe.pkcs7.detached" || len(in.Signed[0].ByteRange) != 4 {
+		t.Fatalf("signed %+v %v", in, err)
+	}
+	if r := in.Signed[0].ByteRange; r[0] != 0 || r[2]+r[3] >= len(signed) {
+		t.Fatalf("range %v of %d bytes", r, len(signed))
+	}
+	act, err := open(t, e, pdftest.Form()).Active(10)
+	if err != nil || len(act.Fields) != 3 {
+		t.Fatalf("fields %+v %v", act.Fields, err)
+	}
+	if f := act.Fields; f[0] != (pdfium.Field{Name: "payee", Type: "text", Value: "Acme Ltd", Page: 1}) || f[1].Type != "check box" || !f[1].Checked || !f[2].Hidden || !f[2].ReadOnly {
+		t.Fatalf("fields %+v", f)
+	}
+	// A document with no form starts no form environment and lists none.
+	if act, err := open(t, e, pdftest.Pages("x")).Active(10); err != nil || len(act.Fields) != 0 {
+		t.Fatalf("no form %+v %v", act, err)
+	}
+}

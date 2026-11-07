@@ -37,6 +37,9 @@ go-pdfium's copy out of the binary.
   worker starts a fresh one for the rest of the call, twice at most.
 - **Errors carry a Kind, never words.** What PDFium and wazero say (WebAssembly stack traces,
   which can carry the document's bytes) stays inside `Error` for tests.
+- **Forms are read, never filled.** Naming a field's value needs PDFium's form environment, so
+  `Active` starts one for a document with a form, with callbacks that do nothing, and ends it when
+  done. No field is focused or changed, and no page or field action is ever done.
 - **A compile cache.** Compiling the module takes about 3 s and 340 MB. The daemon runs one
   priming call per stage, which reads no document, then copies the cache into omni's home, where
   every later call can read and run it and none can write it. A cached start is about 0.2 s and

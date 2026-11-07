@@ -29,7 +29,9 @@ func TestPDF(t *testing.T) {
 	t.Cleanup(func() { stage.Close() })
 	client := func(t *testing.T, opts docs.Options) *docs.Client {
 		opts.Home, opts.OmniHome, opts.Self, opts.Stage = r.home, r.omniHome, self, stage
-		opts.Folders = func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} }
+		if opts.Folders == nil {
+			opts.Folders = func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} }
+		}
 		c := docs.New(opts)
 		t.Cleanup(func() { c.Close() })
 		return c
@@ -140,9 +142,11 @@ func TestPDF(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			`"script.pdf", a PDF`, "It has 1 pages.", "Links out, which a PDF reader may open when a person follows them: 1.",
-			`"https://example.invalid/track"`, "JavaScript, which omni never runs: 1.", `"greet"`,
-			`launches a program or file "calc.exe"`, `attached file "a.txt", not extracted`, `XFA packet "xdp", never run`,
+			`"script.pdf", a PDF`, "It has 1 pages. This view shows page 1, the end of the document.",
+			"Links out, which a PDF reader may open when a person follows them: 1.",
+			`a link on page 1: "https://example.invalid/track"`, "JavaScript, which omni never runs: 1.", `"greet"`,
+			"Actions, which omni never follows:", `launches a program or file "calc.exe"`,
+			"Embedded files: 1.", `attached file "a.txt", not extracted`, "XFA, which omni never runs: 1.", `packet "xdp"`,
 			"the file names /OpenAction", "omni doesn't yet check a PDF for text a person wouldn't see", "page1 HAS SCRIPT",
 		} {
 			if !strings.Contains(v.View.Text, want) {
@@ -164,6 +168,8 @@ func TestPDF(t *testing.T) {
 			t.Fatalf("view:\n%s", v.View.Text)
 		}
 	})
+
+	testPDFView(t, r, c, client)
 
 	t.Run("render", func(t *testing.T) {
 		doc := r.write(t, "render.pdf", pdftest.Pages("one", "two"))
@@ -200,7 +206,9 @@ func TestPDF(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(v.View.Text, "This view holds the first 1000.") || !strings.Contains(v.View.Text, "first 1000 pages only") {
+		// A view reads only the pages it shows, and says where the next starts.
+		if !strings.Contains(v.View.Text, "It has 200000 pages. This view shows pages 1 to 100. It goes on with --pages 101-200.") ||
+			!strings.Contains(v.View.Text, "first 1000 pages only") || v.View.LastPage != 100 || v.View.NextPages[0] != 101 || v.View.Next != 0 {
 			t.Fatalf("view:\n%.800s", v.View.Text)
 		}
 	})

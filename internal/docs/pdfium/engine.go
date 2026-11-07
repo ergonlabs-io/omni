@@ -17,6 +17,7 @@ import (
 	pdferrors "github.com/klippa-app/go-pdfium/errors"
 	"github.com/klippa-app/go-pdfium/references"
 	"github.com/klippa-app/go-pdfium/requests"
+	"github.com/klippa-app/go-pdfium/structs"
 	"github.com/klippa-app/go-pdfium/webassembly"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -361,6 +362,24 @@ type Info struct {
 	// Signatures is how many signature fields the document has. They are not
 	// verified here.
 	Signatures int
+	// Signed describes the first MaxListed of them.
+	Signed []Signature
+	// Tagged is a document that says it is tagged: it has a structure tree
+	// for its reading order, which may or may not match its pages.
+	Tagged bool
+}
+
+// Signature is what a signature says of itself. Nothing in it is checked:
+// not the signer, not the certificate, not that it covers what it says.
+type Signature struct {
+	// SubFilter is how it is encoded, as "adbe.pkcs7.detached".
+	SubFilter string
+	// Time is when it says it was made, as the PDF writes it ("D:2026...").
+	Time   string
+	Reason string
+	// ByteRange is the parts of the file it says it signs: pairs of offset
+	// and length, usually two.
+	ByteRange []int
 }
 
 // Info reads what the document says about itself.
@@ -391,6 +410,29 @@ func (d *Document) Info() (Info, error) {
 		}
 		if s, err := inst.FPDF_GetSignatureCount(&requests.FPDF_GetSignatureCount{Document: d.ref}); err == nil {
 			in.Signatures = s.Count
+			for i := 0; i < min(s.Count, MaxListed); i++ {
+				o, err := inst.FPDF_GetSignatureObject(&requests.FPDF_GetSignatureObject{Document: d.ref, Index: i})
+				if err != nil {
+					continue
+				}
+				var sig Signature
+				if r, err := inst.FPDFSignatureObj_GetSubFilter(&requests.FPDFSignatureObj_GetSubFilter{Signature: o.Signature}); err == nil && r.SubFilter != nil {
+					sig.SubFilter = clip(*r.SubFilter)
+				}
+				if r, err := inst.FPDFSignatureObj_GetTime(&requests.FPDFSignatureObj_GetTime{Signature: o.Signature}); err == nil && r.Time != nil {
+					sig.Time = clip(*r.Time)
+				}
+				if r, err := inst.FPDFSignatureObj_GetReason(&requests.FPDFSignatureObj_GetReason{Signature: o.Signature}); err == nil && r.Reason != nil {
+					sig.Reason = clip(*r.Reason)
+				}
+				if r, err := inst.FPDFSignatureObj_GetByteRange(&requests.FPDFSignatureObj_GetByteRange{Signature: o.Signature}); err == nil {
+					sig.ByteRange = r.ByteRange[:min(len(r.ByteRange), 16)]
+				}
+				in.Signed = append(in.Signed, sig)
+			}
+		}
+		if t, err := inst.FPDFCatalog_IsTagged(&requests.FPDFCatalog_IsTagged{Document: d.ref}); err == nil {
+			in.Tagged = t.IsTagged
 		}
 		return nil
 	})
@@ -447,6 +489,8 @@ type Active struct {
 	// Annotations counts annotations that act or embed, by kind: "file
 	// attachment", "media", "form field".
 	Annotations map[string]int
+	// Fields are the form's fields, by name, on the pages looked at.
+	Fields []Field
 	// PagesChecked is how many pages' links and annotations were looked at.
 	PagesChecked int
 	// More is set when a list was cut at MaxListed.
@@ -458,6 +502,7 @@ type Active struct {
 func (d *Document) Active(maxPages int) (Active, error) {
 	a := Active{Annotations: map[string]int{}}
 	inst := d.e.inst
+	seen := map[string]int{}
 	add := func(act Action) {
 		if len(a.Actions) >= MaxListed {
 			a.More = true
@@ -493,7 +538,17 @@ func (d *Document) Active(maxPages int) (Active, error) {
 		}
 		add(act)
 	}
+	var form *references.FPDF_FORMHANDLE
+	defer func() {
+		if form != nil && d.e.broken == nil {
+			_ = d.e.guard(func() error {
+				_, err := inst.FPDFDOC_ExitFormFillEnvironment(&requests.FPDFDOC_ExitFormFillEnvironment{FormHandle: *form})
+				return err
+			})
+		}
+	}()
 	err := d.e.guard(func() error {
+		form = d.formHandle()
 		if c, err := inst.FPDFDoc_GetJavaScriptActionCount(&requests.FPDFDoc_GetJavaScriptActionCount{Document: d.ref}); err == nil {
 			for i := 0; i < c.JavaScriptActionCount; i++ {
 				if i >= MaxListed {
@@ -561,7 +616,7 @@ func (d *Document) Active(maxPages int) (Active, error) {
 		return a, err
 	}
 	for i := 0; i < min(d.Pages, maxPages); i++ {
-		if err := d.e.guard(func() error { return d.pageActive(i, &a, action) }); err != nil {
+		if err := d.e.guard(func() error { return d.pageActive(i, &a, action, form, seen) }); err != nil {
 			if k := KindOf(err); k == Trap || k == Memory {
 				return a, err
 			}
@@ -571,7 +626,7 @@ func (d *Document) Active(maxPages int) (Active, error) {
 	return a, nil
 }
 
-func (d *Document) pageActive(i int, a *Active, action func(references.FPDF_ACTION, int, string)) error {
+func (d *Document) pageActive(i int, a *Active, action func(references.FPDF_ACTION, int, string), form *references.FPDF_FORMHANDLE, seen map[string]int) error {
 	inst := d.e.inst
 	lp, err := inst.FPDF_LoadPage(&requests.FPDF_LoadPage{Document: d.ref, Index: i})
 	if err != nil {
@@ -579,6 +634,13 @@ func (d *Document) pageActive(i int, a *Active, action func(references.FPDF_ACTI
 	}
 	defer inst.FPDF_ClosePage(&requests.FPDF_ClosePage{Page: lp.Page})
 	pg := requests.Page{ByReference: &lp.Page}
+	if form != nil {
+		// Binds the page's widgets to the form, without which a check box
+		// reads as off. It runs nothing: page actions are never done.
+		if _, err := inst.FORM_OnAfterLoadPage(&requests.FORM_OnAfterLoadPage{Page: pg, FormHandle: *form}); err == nil {
+			defer inst.FORM_OnBeforeClosePage(&requests.FORM_OnBeforeClosePage{Page: pg, FormHandle: *form})
+		}
+	}
 	for _, t := range []struct {
 		aa    enums.FPDF_PAGE_AACTION
 		where string
@@ -618,11 +680,106 @@ func (d *Document) pageActive(i int, a *Active, action func(references.FPDF_ACTI
 				a.Annotations["media"]++
 			case enums.FPDF_ANNOT_SUBTYPE_WIDGET, enums.FPDF_ANNOT_SUBTYPE_XFAWIDGET:
 				a.Annotations["form field"]++
+				if form != nil {
+					d.field(*form, an.Annotation, i+1, a, seen)
+				}
 			}
 		}
 		inst.FPDFPage_CloseAnnot(&requests.FPDFPage_CloseAnnot{Annotation: an.Annotation})
 	}
 	return nil
+}
+
+// Field is one form field: what a person filling the form sees in it, and
+// what it says of itself.
+type Field struct {
+	Name string
+	// Type is "text", "check box", "radio button", "combo box", "list box",
+	// "push button", "signature" or "other".
+	Type  string
+	Value string
+	// Checked is a check box or radio button that is on.
+	Checked bool
+	// Page is the first page it is on, from 1.
+	Page int
+	// Hidden is a field whose widget isn't shown or printed.
+	Hidden   bool
+	ReadOnly bool
+	Required bool
+}
+
+var fieldTypes = map[enums.FPDF_FORMFIELD_TYPE]string{
+	enums.FPDF_FORMFIELD_TYPE_TEXTFIELD: "text", enums.FPDF_FORMFIELD_TYPE_XFA_TEXTFIELD: "text",
+	enums.FPDF_FORMFIELD_TYPE_CHECKBOX: "check box", enums.FPDF_FORMFIELD_TYPE_XFA_CHECKBOX: "check box",
+	enums.FPDF_FORMFIELD_TYPE_RADIOBUTTON: "radio button",
+	enums.FPDF_FORMFIELD_TYPE_COMBOBOX:    "combo box", enums.FPDF_FORMFIELD_TYPE_XFA_COMBOBOX: "combo box",
+	enums.FPDF_FORMFIELD_TYPE_LISTBOX: "list box", enums.FPDF_FORMFIELD_TYPE_XFA_LISTBOX: "list box",
+	enums.FPDF_FORMFIELD_TYPE_PUSHBUTTON: "push button", enums.FPDF_FORMFIELD_TYPE_XFA_PUSHBUTTON: "push button",
+	enums.FPDF_FORMFIELD_TYPE_SIGNATURE: "signature", enums.FPDF_FORMFIELD_TYPE_XFA_SIGNATURE: "signature",
+}
+
+// formHandle starts PDFium's form environment, which naming a field's value
+// needs, for a document with a form. Its callbacks do nothing: no field is
+// ever focused, filled or acted on, and the engine has no JavaScript or XFA.
+func (d *Document) formHandle() *references.FPDF_FORMHANDLE {
+	inst := d.e.inst
+	if f, err := inst.FPDF_GetFormType(&requests.FPDF_GetFormType{Document: d.ref}); err != nil || f.FormType == enums.FPDF_FORMTYPE_NONE {
+		return nil
+	}
+	h, err := inst.FPDFDOC_InitFormFillEnvironment(&requests.FPDFDOC_InitFormFillEnvironment{Document: d.ref, FormFillInfo: structs.FPDF_FORMFILLINFO{
+		FFI_Invalidate:         func(references.FPDF_PAGE, float64, float64, float64, float64) {},
+		FFI_SetCursor:          func(enums.FXCT) {},
+		FFI_SetTimer:           func(int, func(int)) int { return 0 },
+		FFI_KillTimer:          func(int) {},
+		FFI_GetLocalTime:       func() structs.FPDF_SYSTEMTIME { return structs.FPDF_SYSTEMTIME{} },
+		FFI_GetPage:            func(references.FPDF_DOCUMENT, int) *references.FPDF_PAGE { return nil },
+		FFI_GetRotation:        func(references.FPDF_PAGE) enums.FPDF_PAGE_ROTATION { return 0 },
+		FFI_ExecuteNamedAction: func(string) {},
+	}})
+	if err != nil {
+		return nil
+	}
+	return &h.FormHandle
+}
+
+// field adds the widget's field, once per name: the widgets of one radio
+// group, or of a field shown on several pages, share it.
+func (d *Document) field(form references.FPDF_FORMHANDLE, an references.FPDF_ANNOTATION, page int, a *Active, seen map[string]int) {
+	inst := d.e.inst
+	f := Field{Page: page, Type: "other"}
+	if n, err := inst.FPDFAnnot_GetFormFieldName(&requests.FPDFAnnot_GetFormFieldName{FormHandle: form, Annotation: an}); err == nil {
+		f.Name = clip(n.FormFieldName)
+	}
+	if t, err := inst.FPDFAnnot_GetFormFieldType(&requests.FPDFAnnot_GetFormFieldType{FormHandle: form, Annotation: an}); err == nil {
+		if name, ok := fieldTypes[t.FormFieldType]; ok {
+			f.Type = name
+		}
+	}
+	if f.Type == "check box" || f.Type == "radio button" {
+		if c, err := inst.FPDFAnnot_IsChecked(&requests.FPDFAnnot_IsChecked{FormHandle: form, Annotation: an}); err == nil {
+			f.Checked = c.IsChecked
+		}
+	}
+	if k, ok := seen[f.Name]; ok {
+		a.Fields[k].Checked = a.Fields[k].Checked || f.Checked
+		return
+	}
+	if len(a.Fields) >= MaxListed {
+		a.More = true
+		return
+	}
+	if v, err := inst.FPDFAnnot_GetFormFieldValue(&requests.FPDFAnnot_GetFormFieldValue{FormHandle: form, Annotation: an}); err == nil {
+		f.Value = clip(v.FormFieldValue)
+	}
+	if fl, err := inst.FPDFAnnot_GetFlags(&requests.FPDFAnnot_GetFlags{Annotation: an}); err == nil {
+		f.Hidden = fl.Flags&(enums.FPDF_ANNOT_FLAG_HIDDEN|enums.FPDF_ANNOT_FLAG_NOVIEW) != 0
+	}
+	if fl, err := inst.FPDFAnnot_GetFormFieldFlags(&requests.FPDFAnnot_GetFormFieldFlags{FormHandle: form, Annotation: an}); err == nil {
+		f.ReadOnly = fl.Flags&enums.FPDF_FORMFLAG_READONLY != 0
+		f.Required = fl.Flags&enums.FPDF_FORMFLAG_REQUIRED != 0
+	}
+	seen[f.Name] = len(a.Fields)
+	a.Fields = append(a.Fields, f)
 }
 
 // MaxPageText bounds the text taken from one page, in bytes.

@@ -137,7 +137,13 @@ func (s *Service) files(req docwire.CLIRequest, env tools.Env, want int) ([]stri
 			return nil, errorf(Invalid, "%s isn't a file this session can read.", f)
 		}
 		if _, ok := FormatOf(p); !ok {
-			return nil, errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms).", filepath.Base(p))
+			switch {
+			case isPDF(p) && (req.Verb == "read" || req.Verb == "render"):
+			case isPDF(p):
+				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read and rendered, not changed, compared or checked.", req.Verb)
+			default:
+				return nil, errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms) or a PDF.", filepath.Base(p))
+			}
 		}
 		info, err := os.Stat(p)
 		if err != nil || !info.Mode().IsRegular() {
@@ -234,10 +240,13 @@ func (s *Service) read(ctx context.Context, req docwire.CLIRequest, env tools.En
 	if req.Offset < 0 {
 		return "", usage("--offset is 0 or more")
 	}
+	if len(req.Pages) > 0 && !isPDF(files[0]) {
+		return "", usage("--pages is for a PDF: an Office document's view goes on with --offset")
+	}
 	if err := s.markOrigin(ctx, env, files[0]); err != nil {
 		return "", err
 	}
-	res, err := s.Client.Do(ctx, Request{Op: OpView, Input: files[0], Offset: req.Offset})
+	res, err := s.Client.Do(ctx, Request{Op: OpView, Input: files[0], Offset: req.Offset, Pages: req.Pages})
 	if err != nil {
 		return "", err
 	}
@@ -572,7 +581,11 @@ func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.
 		return "", errorf(Failed, "%s couldn't be made.", dir)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s): %d of %d pages, drawn as PNG. A preview is approximate: it isn't Office's own drawing.\n", filepath.Base(file), res.Hash, len(res.Pages), res.PageCount)
+	if isPDF(file) {
+		fmt.Fprintf(&b, "%s (%s): %d of %d pages, drawn as PNG by omni's PDF engine.\n", filepath.Base(file), res.Hash, len(res.Pages), res.PageCount)
+	} else {
+		fmt.Fprintf(&b, "%s (%s): %d of %d pages, drawn as PNG. A preview is approximate: it isn't Office's own drawing.\n", filepath.Base(file), res.Hash, len(res.Pages), res.PageCount)
+	}
 	for _, p := range res.Pages {
 		data, err := os.ReadFile(filepath.Join(res.Dir, outDir, p.File))
 		if err != nil {

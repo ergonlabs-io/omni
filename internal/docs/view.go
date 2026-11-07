@@ -59,6 +59,17 @@ type View struct {
 	// wouldn't see, on any page.
 	Labelled int        `json:"labelled"`
 	Items    []ViewItem `json:"items"`
+	// A PDF's view is of a range of its pages, and its Offset and Next count
+	// items from the range's first page. PageCount is the document's pages,
+	// FirstPage and LastPage the ones this view shows, NextPages the range
+	// the next view is of, with Next as its offset; NextPages is empty on the
+	// last. Total counts the items of the pages read, not the whole range.
+	// PageFacts is what was found of each page shown.
+	PageCount int         `json:"pageCount,omitempty"`
+	FirstPage int         `json:"firstPage,omitempty"`
+	LastPage  int         `json:"lastPage,omitempty"`
+	NextPages []int       `json:"nextPages,omitempty"`
+	PageFacts []PageFacts `json:"pageFacts,omitempty"`
 	// Text is the page as the model reads it, within MaxViewUnits.
 	Text string `json:"text"`
 }
@@ -70,6 +81,8 @@ type ViewItem struct {
 	// Style is the paragraph's style or the shape's name, where it has one,
 	// and where the item sits, for a comment.
 	Style string `json:"style,omitempty"`
+	// Page is a PDF's page the item is on, from 1.
+	Page  int    `json:"page,omitempty"`
 	Spans []Span `json:"spans"`
 	// Cont is set on the second and later pieces of an item too long for one.
 	Cont bool `json:"cont,omitempty"`
@@ -152,10 +165,13 @@ type document struct {
 	items   []ViewItem
 	chunked []ViewItem // items, with long ones cut into pieces
 
-	// A PDF's: what it holds besides text, how many pages it has, and how
-	// many of them the view holds.
-	pdf              *PDFInfo
-	pdfPages, inView int
+	// A PDF's: what it holds besides text, how many pages it has, the pages
+	// the view is of, how many of them were read, and what was found of each.
+	pdf      *PDFInfo
+	pdfPages int
+	pdfRange []int
+	pdfRead  int
+	pdfFacts map[int]PageFacts
 }
 
 // page cuts the view at offset into a page within MaxViewUnits and
@@ -180,6 +196,10 @@ func (d *document) page(offset int) (*View, error) {
 	// The header names the page's last item, which isn't known until the page
 	// is full, so room is kept for its longest form.
 	room := MaxViewUnits - utf8.RuneCountInString(header(len(items), len(items))) - 40
+	if d.format == PDF {
+		// Its header names the next view's pages, which aren't known yet either.
+		room -= maxNextPages + 80
+	}
 	end := offset
 	for end < len(items) && end-offset < MaxViewItems {
 		line := renderItem(items[end])
@@ -204,6 +224,10 @@ func (d *document) header(v *View, end, next int) string {
 	var b strings.Builder
 	kind := map[Format]string{Word: "Word document", Excel: "workbook", PowerPoint: "deck", PDF: "PDF"}[d.format]
 	fmt.Fprintf(&b, "%s, a %s, %s\n", quote(d.name, maxLine/2), kind, d.hash)
+	if d.format == PDF {
+		d.pdfHeader(&b, v, end, next)
+		return b.String()
+	}
 	switch {
 	case v.Total == 0:
 		b.WriteString("It has no text.\n")
@@ -211,10 +235,6 @@ func (d *document) header(v *View, end, next int) string {
 		fmt.Fprintf(&b, "Items %d to %d of %d. The next page starts at offset %d.\n", v.Offset+1, end, v.Total, next)
 	default:
 		fmt.Fprintf(&b, "Items %d to %d of %d, the last page.\n", v.Offset+1, end, v.Total)
-	}
-	if d.format == PDF {
-		d.pdfHeader(&b, v)
-		return b.String()
 	}
 	ext := d.pkg.External
 	if len(ext) == 0 {
@@ -294,11 +314,11 @@ func chunk(items []ViewItem) []ViewItem {
 			out = append(out, it)
 			continue
 		}
-		cur := ViewItem{Anchor: it.Anchor, Kind: it.Kind, Style: it.Style}
+		cur := ViewItem{Anchor: it.Anchor, Kind: it.Kind, Style: it.Style, Page: it.Page}
 		size := 0
 		flush := func() {
 			out = append(out, cur)
-			cur = ViewItem{Anchor: it.Anchor, Kind: it.Kind, Style: it.Style, Cont: true}
+			cur = ViewItem{Anchor: it.Anchor, Kind: it.Kind, Style: it.Style, Page: it.Page, Cont: true}
 			size = 0
 		}
 		for _, s := range it.Spans {

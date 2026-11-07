@@ -16,8 +16,9 @@ import (
 // still under the worker's sandbox and limits. Only OpInventory, OpView,
 // OpRead and OpRender take a PDF.
 //
-// FormatOf doesn't name PDF, so nothing that takes Office documents takes a
-// PDF until it is made to; a Client call names one by its .pdf extension.
+// FormatOf doesn't name PDF, so nothing that checks or changes Office
+// documents takes a PDF; a Client call names one by its .pdf extension, and
+// `omni doc read` and `omni doc render` take one.
 const PDF Format = "pdf"
 
 func isPDF(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdf") }
@@ -31,8 +32,8 @@ const (
 	pdfReadPages = maxPages
 	// pdfRenderPages is how many pages a render draws when it names none.
 	pdfRenderPages = 12
-	// pdfViewPages bounds the pages a view holds; pdfActivePages the pages
-	// whose links and annotations an inventory looks at.
+	// pdfViewPages bounds the pages one view reads; pdfActivePages the pages
+	// whose links, annotations and fields an inventory looks at.
 	pdfViewPages   = 1000
 	pdfActivePages = 1000
 	// pdfDPI is a render's resolution, lowered for a page that would come to
@@ -73,8 +74,15 @@ type PDFInfo struct {
 	Attachments []string `json:"attachments,omitempty"`
 	// Annotations counts annotations that act or embed, by kind.
 	Annotations map[string]int `json:"annotations,omitempty"`
-	// Signatures is how many signature fields it has, none of them verified.
-	Signatures int `json:"signatures,omitempty"`
+	// Signatures is how many signature fields it has, none of them verified;
+	// Signed describes them.
+	Signatures int            `json:"signatures,omitempty"`
+	Signed     []PDFSignature `json:"signed,omitempty"`
+	// Tagged is a PDF that says it is tagged: it has a structure tree that
+	// gives a reading order, which may or may not match its pages.
+	Tagged bool `json:"tagged,omitempty"`
+	// Fields are its form's fields, with what they hold.
+	Fields []PDFField `json:"fields,omitempty"`
 	// Mentions are names of active content that omni's own scan found in the
 	// file's bytes, where they aren't compressed: /OpenAction or /JavaScript
 	// in a catalog, say, which PDFium has no call to list. A hint, not a list.
@@ -83,6 +91,43 @@ type PDFInfo struct {
 	PagesChecked int `json:"pagesChecked"`
 	// More is set when a list was cut short.
 	More bool `json:"more,omitempty"`
+}
+
+// PDFSignature is a signature as the PDF describes it. omni checks none of
+// it: not the signer, not the certificate, not the signature's bytes.
+type PDFSignature struct {
+	// SubFilter is how it is encoded, as "adbe.pkcs7.detached".
+	SubFilter string `json:"subFilter,omitempty"`
+	// Time is when it says it was made, as the PDF writes it.
+	Time   string `json:"time,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Signed is how many bytes of the file it says it covers, from the start.
+	Signed int `json:"signed"`
+	// EditsAfter is how many times the file was saved again after it was
+	// signed: revisions added past what it covers.
+	EditsAfter int `json:"editsAfter"`
+	// Odd says what is wrong with the range it covers, if anything: it doesn't
+	// start at the file's start, runs past its end, or leaves bytes out that
+	// aren't a later revision.
+	Odd string `json:"odd,omitempty"`
+}
+
+// PDFField is a form field and what it holds.
+type PDFField struct {
+	Name string `json:"name"`
+	// Type is "text", "check box", "radio button", "combo box", "list box",
+	// "push button", "signature" or "other".
+	Type  string `json:"type"`
+	Value string `json:"value,omitempty"`
+	// Checked is a check box or radio button that is on.
+	Checked bool `json:"checked,omitempty"`
+	// Page is the first page it is on, from 1.
+	Page int `json:"page"`
+	// Hidden is a field whose widget isn't shown or printed: a person filling
+	// the form never sees it.
+	Hidden   bool `json:"hidden,omitempty"`
+	ReadOnly bool `json:"readOnly,omitempty"`
+	Required bool `json:"required,omitempty"`
 }
 
 // PDFScript is a document-level script. Its text is never returned.
@@ -107,16 +152,50 @@ type PDFAction struct {
 // PageText is one page of a PDF as the engine reads it, in its order. It is
 // the text layer: what is drawn invisibly is in it too, unlabelled.
 type PageText struct {
-	Page int    `json:"page"`
+	PageFacts
 	Text string `json:"text"`
-	// Width and Height are the page's size in points.
-	Width  float64 `json:"width,omitempty"`
-	Height float64 `json:"height,omitempty"`
-	// Cut is how much of the page's text, in bytes, was too long to return.
+	// Cut is how many of the page's characters were too many to return.
 	Cut int `json:"cut,omitempty"`
 	// Failed says why the page couldn't be read, when it couldn't.
 	Failed string `json:"failed,omitempty"`
 }
+
+// PageFacts is what omni found of one page of a PDF, besides its text: how
+// much of the text layer is to be trusted to say what the page shows.
+type PageFacts struct {
+	Page int `json:"page"`
+	// Width and Height are the page's size in points.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
+	// Chars counts the characters the page's text layer draws, spaces and
+	// the breaks the engine puts between words and lines left out.
+	Chars int `json:"chars,omitempty"`
+	// Unmapped is how many of them have no Unicode in their font, so the
+	// engine guessed what they are; Implausible how many are characters text
+	// isn't made of (private-use, unassigned or control characters).
+	Unmapped    int `json:"unmapped,omitempty"`
+	Implausible int `json:"implausible,omitempty"`
+	// Picture is how much of the page, from 0 to 1, its largest image covers.
+	Picture float64 `json:"picture,omitempty"`
+	// Unreliable says why the text may not be what the page shows, as
+	// Unmapped, Implausible, OCRLayer or NoTextLayer. Empty is a text layer
+	// nothing found wrong with, which isn't the same as one that was checked
+	// against the page.
+	Unreliable []string `json:"unreliable,omitempty"`
+}
+
+// Why a page's text may not be what it shows.
+const (
+	// Unmapped: many of its characters' fonts give no Unicode for them.
+	Unmapped = "unmapped"
+	// Implausible: many of its characters aren't ones text is made of.
+	Implausible = "implausible"
+	// OCRLayer: the page is a picture, and its text a scanner's reading of
+	// it, drawn invisibly over the picture or hidden under it.
+	OCRLayer = "ocr"
+	// NoTextLayer: the page is a picture with no text at all, as a scan is.
+	NoTextLayer = "picture"
+)
 
 // pdfJob is what a PDF call needs besides the request.
 type pdfJob struct {
@@ -137,8 +216,10 @@ func validatePDF(req Request) error {
 		return errorf(Invalid, "Only a check or diff compares a document with an earlier one.")
 	case req.Offset < 0:
 		return errorf(Invalid, "A view's offset is 0 or more.")
-	case req.MaxPages < 0 || req.MaxPages > maxPages || len(req.Pages) > maxPages:
+	case req.MaxPages < 0 || req.MaxPages > maxPages || req.Op != OpView && len(req.Pages) > maxPages:
 		return errorf(Invalid, "A call can take at most %d pages of a PDF.", maxPages)
+	case len(req.Pages) > pdfViewPages:
+		return errorf(Invalid, "A view can name at most %d pages of a PDF.", pdfViewPages)
 	}
 	for _, p := range req.Pages {
 		if p < 1 {
