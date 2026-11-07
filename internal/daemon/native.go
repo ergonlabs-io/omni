@@ -90,6 +90,10 @@ type Native struct {
 	FirstParty *firstparty.Launcher
 	// Documents checks the Office files each turn changes. Nil checks nothing.
 	Documents loop.DocumentGuard
+	// DocumentsMode is for evals only, set from OMNI_BENCH_DOCUMENTS and empty in
+	// a shipped daemon: "off" gives sessions no `omni doc` and no guard, and
+	// "no-guard" keeps `omni doc` and drops the guard.
+	DocumentsMode string
 	// MCPLimits is [mcp], in a project. It is asked by every run, so a change applies
 	// from a session's next one. Nil means nobody has said anything.
 	MCPLimits func(event.ProjectID) (map[string]config.MCPLimit, error)
@@ -336,6 +340,14 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 	if n.Secrets != nil {
 		secrets = n.Secrets()
 	}
+	var documents tools.Documents = n.documents(s, sb)
+	guard := n.Documents
+	switch n.DocumentsMode {
+	case "off":
+		documents, guard = nil, nil
+	case "no-guard":
+		guard = nil
+	}
 	return loop.Config{
 		UserSettings:    settings,
 		Meta:            s.Meta,
@@ -349,7 +361,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		Secrets:         secrets,
 		ImageRoot:       n.Root,
 		Sandbox:         sb,
-		Documents:       n.documents(s, sb),
+		Documents:       documents,
 		Gate:            loop.Gate{Log: s.Log},
 		Policy:          engine,
 		Nest:            s.Nest,
@@ -360,7 +372,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		SubagentModel:   tuned.SubagentModel,
 		MCPAuth:         n.MCPAuth,
 		FirstParty:      shipped,
-		DocGuard:        n.Documents,
+		DocGuard:        guard,
 		MCPLimits:       mcpLimits,
 		OwnServers:      s.Own,
 	}
@@ -477,7 +489,9 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	defer requests.Close()
 	cfg := n.config(s, p, overridden, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
 	// The engine is staged on the first call that needs it, and removed here.
-	defer cfg.Documents.(*docs.Service).Close()
+	if svc, ok := cfg.Documents.(*docs.Service); ok {
+		defer svc.Close()
+	}
 	cfg.Processes, cfg.TaskDir = s.Tasks, filepath.Join(dir, tasksDir)
 	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.
 	if cfg.Checkpoints, err = n.keepCheckpoints(ctx, s, sb); err != nil {
@@ -485,8 +499,8 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 			return err
 		}
 	}
-	if cfg.Checkpoints != nil {
-		cfg.Documents.(*docs.Service).TurnDiff = cfg.Checkpoints.TurnDiff
+	if svc, ok := cfg.Documents.(*docs.Service); ok && cfg.Checkpoints != nil {
+		svc.TurnDiff = cfg.Checkpoints.TurnDiff
 	}
 	session, err := loop.New(cfg)
 	if err != nil {

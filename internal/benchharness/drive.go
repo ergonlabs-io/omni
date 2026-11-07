@@ -28,7 +28,7 @@ type DriveResult struct {
 // Drive runs one prompt through a native session and waits for its turn to end,
 // answering every approval with yes. It runs in the container, as the person
 // isn't there. It's an ordinary client, over the same protocol as `omni chat`.
-func Drive(ctx context.Context, dir, model, prompt string) (DriveResult, error) {
+func Drive(ctx context.Context, dir, model, prompt string, followUps ...string) (DriveResult, error) {
 	home, err := config.Home()
 	if err != nil {
 		return DriveResult{}, err
@@ -51,20 +51,30 @@ func Drive(ctx context.Context, dir, model, prompt string) (DriveResult, error) 
 	if err := c.Call(ctx, "session.subscribe", api.SubscribeParams{SessionID: id, From: &from}, &snap); err != nil {
 		return result, fmt.Errorf("benchharness: session.subscribe: %w", err)
 	}
-	var submitted api.SubmitResult
-	input := api.Input{Content: []event.Part{{Type: event.PartText, Text: prompt}}}
-	if err := c.Call(ctx, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: rand.Text(), Input: input}, &submitted); err != nil {
-		return result, fmt.Errorf("benchharness: session.submit: %w", err)
-	}
-
 	notes := c.Notifications()
+	for _, text := range append([]string{prompt}, followUps...) {
+		var submitted api.SubmitResult
+		input := api.Input{Content: []event.Part{{Type: event.PartText, Text: text}}}
+		if err := c.Call(ctx, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: rand.Text(), Input: input}, &submitted); err != nil {
+			return result, fmt.Errorf("benchharness: session.submit: %w", err)
+		}
+		if err := awaitTurn(ctx, c, notes, id, submitted.Seq, &result); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
+}
+
+// awaitTurn waits for the turn that a message at seq started, answering the
+// approvals it asks for.
+func awaitTurn(ctx context.Context, c *api.Client, notes <-chan api.Notification, id event.SessionID, seq uint64, result *DriveResult) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return result, ctx.Err()
+			return ctx.Err()
 		case n, ok := <-notes:
 			if !ok {
-				return result, errors.New("benchharness: lost the daemon")
+				return errors.New("benchharness: lost the daemon")
 			}
 			if n.Method != api.NotifyEntry {
 				continue
@@ -73,18 +83,18 @@ func Drive(ctx context.Context, dir, model, prompt string) (DriveResult, error) 
 				Entry event.Entry `json:"entry"`
 			}
 			if err := json.Unmarshal(n.Params, &p); err != nil {
-				return result, fmt.Errorf("benchharness: malformed entry: %w", err)
+				return fmt.Errorf("benchharness: malformed entry: %w", err)
 			}
 			switch body := p.Entry.Item.Body.(type) {
 			case event.ApprovalRequest:
 				if err := approve(ctx, c, id, body); err != nil {
-					return result, err
+					return err
 				}
 				result.Approvals++
 			case event.Notice:
-				if api.TurnOver(body.Code) && p.Entry.Seq > submitted.Seq {
+				if api.TurnOver(body.Code) && p.Entry.Seq > seq {
 					result.End = body.Code
-					return result, nil
+					return nil
 				}
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -75,6 +76,8 @@ type RunResult struct {
 	Flags   []string `json:"flags,omitempty"`
 	Refused []string `json:"gate_refused,omitempty"`
 	Dir     string   `json:"dir"`
+	// Extra is what a harness's verifier wrote beside its reward, if it did.
+	Extra json.RawMessage `json:"extra,omitempty"`
 }
 
 // RunConfig is everything one run needs.
@@ -250,7 +253,8 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 	undo = append(undo, func(ctx context.Context) { _ = c.Engine.RemoveImage(ctx, final) })
 
 	began := time.Now()
-	reward, err := verify(ctx, c, final, workDir)
+	reward, extra, err := verify(ctx, c, final, workDir)
+	r.Extra = extra
 	r.VerifySec = time.Since(began).Seconds()
 	if err != nil {
 		return fmt.Errorf("verifying: %w", err)
@@ -439,7 +443,7 @@ func keepTraces(ctx context.Context, c RunConfig, id string) {
 // files. Nothing the agent left running survives into it, and the tests didn't
 // exist until now, so it could neither read nor edit them. Paths it planted where
 // the verifier works are removed first.
-func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, error) {
+func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, json.RawMessage, error) {
 	network := NoNetwork
 	if c.Task.TestNetwork {
 		network = "bridge"
@@ -447,7 +451,7 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, e
 	id, err := c.Engine.Create(ctx, Spec{Name: containerName(c, "verify"), Image: image, Network: network,
 		CPUs: c.Task.CPUs, MemoryMB: c.Task.MemoryMB})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() {
 		rm, cancel := context.WithTimeout(context.Background(), cleanupWait)
@@ -455,18 +459,23 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, e
 		_ = c.Engine.Remove(rm, id)
 	}()
 	if err := c.Engine.Start(ctx, id); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	s := &Stage{Engine: c.Engine, Container: id}
+	s := &Stage{Engine: c.Engine, Container: id, Task: c.Task}
 	clear := append([]string{"rm", "-rf", testsDir, logsDir, solutionDir}, c.Harness.Residue()...)
 	if err := mustExec(ctx, s, clear...); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := mustExec(ctx, s, "mkdir", "-p", testsDir, logsDir+"/verifier", logsDir+"/agent"); err != nil {
-		return 0, err
+		return 0, nil, err
+	}
+	if p, ok := c.Harness.(VerifyPreparer); ok {
+		if err := p.PrepareVerify(ctx, s); err != nil {
+			return 0, nil, fmt.Errorf("preparing the verifier: %w", err)
+		}
 	}
 	if err := c.Engine.CopyIn(ctx, id, filepath.Join(c.Task.Dir, "tests")+"/.", testsDir); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	limit := c.Task.VerifierTimeout
 	if limit <= 0 {
@@ -476,16 +485,16 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, e
 	defer cancel()
 	log, err := os.Create(filepath.Join(c.Dir, "verifier.log"))
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer log.Close()
 	if _, err := c.Engine.Exec(run, id, ExecSpec{Argv: []string{"bash", testsDir + "/test.sh"},
 		Dir: workDir, Stdout: log, Stderr: log}); err != nil {
-		return 0, fmt.Errorf("test.sh: %w", err)
+		return 0, nil, fmt.Errorf("test.sh: %w", err)
 	}
 	reward, err := readReward(ctx, c.Engine, id)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	// A 0 from a script that never got as far as its tests is the verifier's
 	// failure and not the agent's, and it must not score as one.
@@ -499,10 +508,35 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, e
 			}
 		}
 		if err != nil {
-			return 0, fmt.Errorf("the tests left no results, so they may not have run: %w", err)
+			return 0, nil, fmt.Errorf("the tests left no results, so they may not have run: %w", err)
 		}
 	}
-	return reward, nil
+	return reward, readExtra(ctx, c.Engine, id), nil
+}
+
+// VerifyPreparer is a harness that has something to do in the verifier's
+// container before the tests run, such as putting back what it hid from the agent.
+type VerifyPreparer interface {
+	PrepareVerify(ctx context.Context, s *Stage) error
+}
+
+// readExtra reads /logs/verifier/extra.json, which a task's tests may write for
+// figures that aren't the reward. A missing or unreadable file is no extra.
+func readExtra(ctx context.Context, e Engine, id string) json.RawMessage {
+	rc, err := e.Archive(ctx, id, logsDir+"/verifier/extra.json")
+	if err != nil {
+		return nil
+	}
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	if _, err := tr.Next(); err != nil {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(tr, 1<<20))
+	if err != nil || !json.Valid(b) {
+		return nil
+	}
+	return b
 }
 
 func readReward(ctx context.Context, e Engine, id string) (float64, error) {

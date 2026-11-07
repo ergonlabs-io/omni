@@ -47,7 +47,7 @@ func main() {
 	defer stop()
 	commands := map[string]func(context.Context, []string) error{
 		"sets": runSets, "validate": runValidate, "run": runCampaign, "report": runReport,
-		"relay": runRelay, "drive": runDrive,
+		"relay": runRelay, "drive": runDrive, "install-engine": runInstallEngine, "docs-eval": runDocsEval,
 	}
 	command, ok := commands[os.Args[1]]
 	if !ok {
@@ -356,6 +356,7 @@ func runRelay(_ context.Context, args []string) error {
 func runDrive(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("drive", flag.ExitOnError)
 	model := fs.String("model", "", "model")
+	followUp := fs.String("follow-up", "", "a second message, sent when the first turn is over")
 	_ = fs.Parse(args)
 	prompt, err := io.ReadAll(os.Stdin)
 	if err != nil {
@@ -365,7 +366,11 @@ func runDrive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	result, err := bh.Drive(ctx, dir, *model, string(prompt))
+	var more []string
+	if *followUp != "" {
+		more = append(more, *followUp)
+	}
+	result, err := bh.Drive(ctx, dir, *model, string(prompt), more...)
 	if encErr := json.NewEncoder(os.Stdout).Encode(result); err == nil {
 		err = encErr
 	}
