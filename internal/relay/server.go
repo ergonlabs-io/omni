@@ -49,7 +49,8 @@ type Server struct {
 	cfg   Config
 	store *Store
 	boxes *mailboxes
-	limit *limiter
+	limit *limiter // sends and mailbox messages, per device
+	acks  *limiter // acks, per device
 	log   *slog.Logger
 	now   func() time.Time
 	auth  Authorizer
@@ -82,7 +83,12 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	store, err := OpenStore(cfg.DataDir, cfg.Retention.D(), cfg.MaxQueueBytes, cfg.MaxStoreBytes)
+	store, err := OpenStore(cfg.DataDir, StoreLimits{
+		Retention:       cfg.Retention.D(),
+		MaxQueueBytes:   cfg.MaxQueueBytes,
+		MaxStoreBytes:   cfg.MaxStoreBytes,
+		MaxQueueEntries: cfg.MaxQueueEntries,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +96,7 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 		cfg: cfg, store: store,
 		boxes: newMailboxes(cfg),
 		limit: newLimiter(cfg.RatePerSecond, cfg.RateBurst),
+		acks:  newLimiter(cfg.AckRatePerSecond, cfg.AckBurst),
 		log:   slog.Default(),
 		now:   time.Now,
 		auth:  allowAll{},
@@ -224,6 +231,7 @@ func (s *Server) Sweep() {
 		s.log.Info("mailboxes expired", "count", n)
 	}
 	s.limit.sweep(now)
+	s.acks.sweep(now)
 }
 
 // Connected reports whether dev is signed in now.
@@ -244,7 +252,9 @@ func (s *Server) serve(ws *websocket.Conn) {
 	s.mu.Unlock()
 	defer s.active.Done()
 	ws.PayloadType = websocket.BinaryFrame
-	ws.MaxPayloadBytes = 1 + s.cfg.MaxEnvelopeBytes
+	// Until it has signed in, a connection may send nothing bigger than a
+	// sign-in.
+	ws.MaxPayloadBytes = authLen
 	remote := ws.Request().RemoteAddr
 
 	dev, err := s.authenticate(ws)
@@ -252,6 +262,7 @@ func (s *Server) serve(ws *websocket.Conn) {
 		s.log.Warn("sign-in refused", "remote", remote, "err", err)
 		return
 	}
+	ws.MaxPayloadBytes = 1 + s.cfg.MaxEnvelopeBytes
 	c := &conn{
 		s: s, ws: ws, dev: dev,
 		out:      make(chan []byte, outboundFrames),
@@ -306,6 +317,10 @@ func (s *Server) authenticate(ws *websocket.Conn) (ID, error) {
 			_ = ws.SetDeadline(time.Now().Add(time.Second))
 			_ = websocket.Message.Send(ws, errorFrame(CodeTimeout, "no sign-in"))
 			return ID{}, errors.New("no sign-in before auth_timeout")
+		}
+		if errors.Is(err, websocket.ErrFrameTooLarge) {
+			_ = websocket.Message.Send(ws, errorFrame(CodeUnauthorized, "the first message must sign in"))
+			return ID{}, errors.New("a message bigger than a sign-in before signing in")
 		}
 		return ID{}, fmt.Errorf("read the sign-in: %w", err)
 	}
@@ -575,6 +590,13 @@ func (c *conn) handleSend(env []byte) {
 }
 
 func (c *conn) handleAck(rid ID) {
+	// An ack writes to disk, so it is limited like a send. One refused stays in
+	// flight on this connection: the device can ack it again, and if it doesn't,
+	// the envelope comes again on its next connection.
+	if !c.s.acks.allow(c.dev, c.s.now()) {
+		c.reply(rejectFrame(rid, CodeRateLimited, "ack later"))
+		return
+	}
 	ok, err := c.s.store.Ack(c.dev, rid)
 	if err != nil {
 		c.s.log.Error("ack", "device", c.dev.String(), "relay_id", rid.String(), "err", err)

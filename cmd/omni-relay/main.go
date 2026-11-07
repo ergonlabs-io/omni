@@ -76,6 +76,7 @@ func parse(args []string, stderr io.Writer) (relay.Config, bool, error) {
 		maxEnv      = fs.Int("max-envelope-bytes", def.MaxEnvelopeBytes, "largest envelope accepted")
 		maxQueue    = fs.Int64("max-queue-bytes", def.MaxQueueBytes, "most bytes queued for one device")
 		maxStore    = fs.Int64("max-store-bytes", def.MaxStoreBytes, "most bytes queued in all")
+		maxEntries  = fs.Int("max-queue-entries", def.MaxQueueEntries, "most envelopes and delivery records for one device")
 		rate        = fs.Float64("rate-per-second", def.RatePerSecond, "messages each device may send per second")
 		burst       = fs.Int("rate-burst", def.RateBurst, "messages each device may send in a burst")
 		authTimeout = fs.Duration("auth-timeout", def.AuthTimeout.D(), "time a connection has to sign in")
@@ -122,6 +123,8 @@ func parse(args []string, stderr io.Writer) (relay.Config, bool, error) {
 			cfg.MaxQueueBytes = *maxQueue
 		case "max-store-bytes":
 			cfg.MaxStoreBytes = *maxStore
+		case "max-queue-entries":
+			cfg.MaxQueueEntries = *maxEntries
 		case "rate-per-second":
 			cfg.RatePerSecond = *rate
 		case "rate-burst":

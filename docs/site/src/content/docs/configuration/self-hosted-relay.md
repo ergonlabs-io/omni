@@ -61,7 +61,9 @@ bin/omni-relay \
 - **Delivered until acknowledged.** A device acknowledges each message once it has
   stored it. The relay sends unacknowledged messages again on the next connection. A
   sender's retry of a message the relay already has, or has already delivered, is
-  not delivered twice.
+  not delivered twice. To know that, the relay keeps a short record of each
+  delivered message until the message would have expired. Those records count
+  against the device's quota (see below).
 - **Retention.** A message nobody picks up is deleted after `retention`, seven days
   by default, or sooner if the sender gave it an earlier expiry. The relay checks
   once a minute.
@@ -89,8 +91,11 @@ retention = "168h"            # 7 days
 max_envelope_bytes = 1049759  # largest message, overhead included: a full padded envelope
 max_queue_bytes = 67108864    # waiting for any one device, 64 MiB
 max_store_bytes = 4294967296  # waiting for everyone, 4 GiB
+max_queue_entries = 16384     # messages and delivery records for any one device
 rate_per_second = 20          # messages each device may send per second
 rate_burst = 100
+ack_rate_per_second = 100     # acknowledgements each device may send per second
+ack_burst = 500
 auth_timeout = "10s"          # time a new connection has to sign in
 idle_timeout = "2m"           # devices ping to stay connected
 max_connections = 10000
@@ -107,8 +112,14 @@ it, so it can't be set below that. The default, 1,049,759 bytes, is the largest
 envelope omni seals: a 1 MiB padded message plus that overhead. A lower limit
 refuses omni's largest messages.
 
+Each record of a delivered message counts 128 bytes against `max_queue_bytes` and
+`max_store_bytes`, and one entry against `max_queue_entries`, until it expires. A
+device that floods itself with messages fills only its own quota.
+
 When a limit is hit, the relay refuses that one message and says why: too large,
-queue full, rate limited or expired. The sender can try again later. A message
+queue full, rate limited or expired. An acknowledgement over the rate limit is
+refused too; the device sends it again, or gets the message again when it next
+connects. The sender can try again later. A message
 larger than `max_envelope_bytes` ends the connection.
 
 ## In a container

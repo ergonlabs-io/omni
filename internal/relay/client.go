@@ -50,6 +50,7 @@ type Client struct {
 	deliveries chan []byte
 	mailbox    chan MailboxMessage
 	pongs      chan struct{}
+	refusals   chan *RejectError
 	done       chan struct{}
 
 	mu      sync.Mutex
@@ -131,6 +132,7 @@ func Dial(ctx context.Context, origin string, key Signer, opts DialOptions) (*Cl
 		deliveries: make(chan []byte, 256),
 		mailbox:    make(chan MailboxMessage, 64),
 		pongs:      make(chan struct{}, 1),
+		refusals:   make(chan *RejectError, 64),
 		done:       make(chan struct{}),
 		sends:      map[ID]chan error{},
 		puts:       map[ID][]chan putResult{},
@@ -176,6 +178,11 @@ func (c *Client) Deliveries() <-chan []byte { return c.deliveries }
 
 // Mailbox is messages from the other side of a pairing mailbox.
 func (c *Client) Mailbox() <-chan MailboxMessage { return c.mailbox }
+
+// Refusals are refusals that answer no Send or MailboxPut: an ack over the rate
+// limit, or a MailboxGet the relay turned down. A refused ack can be sent again.
+// Refusals the caller doesn't take in time are dropped.
+func (c *Client) Refusals() <-chan *RejectError { return c.refusals }
 
 // Done is closed when the connection ends; Err then says why.
 func (c *Client) Done() <-chan struct{} { return c.done }
@@ -370,12 +377,18 @@ func (c *Client) resolve(id ID, accepted bool, err error) {
 		ch <- err
 		return
 	}
-	if !accepted {
-		c.resolvePut(id, putResult{err: err})
+	if !accepted && !c.resolvePut(id, putResult{err: err}) {
+		var re *RejectError
+		if errors.As(err, &re) {
+			select {
+			case c.refusals <- re:
+			default:
+			}
+		}
 	}
 }
 
-func (c *Client) resolvePut(mailbox ID, r putResult) {
+func (c *Client) resolvePut(mailbox ID, r putResult) bool {
 	c.mu.Lock()
 	list := c.puts[mailbox]
 	var ch chan putResult
@@ -391,4 +404,5 @@ func (c *Client) resolvePut(mailbox ID, r putResult) {
 	if ch != nil {
 		ch <- r
 	}
+	return ch != nil
 }

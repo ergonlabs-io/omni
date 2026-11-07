@@ -36,7 +36,7 @@ func TestRoutesBetweenConnectedDevices(t *testing.T) {
 	if err := b.Ack(rid); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the ack", func() bool { return tr.Store().QueueBytes(bob.id) == 0 })
+	waitFor(t, "the ack", func() bool { return tr.Store().WaitingBytes(bob.id) == 0 })
 	expectNothing(t, a, 50*time.Millisecond)
 }
 
@@ -112,7 +112,7 @@ func TestUnackedEnvelopesComeAgain(t *testing.T) {
 	if err := b.Ack(rid); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the ack", func() bool { return tr.Store().QueueBytes(bob.id) == 0 })
+	waitFor(t, "the ack", func() bool { return tr.Store().WaitingBytes(bob.id) == 0 })
 	b.Close()
 	waitFor(t, "bob to go", func() bool { return !tr.Connected(bob.id) })
 
@@ -130,7 +130,7 @@ func TestDedupsByRelayID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, want := tr.Store().QueueBytes(bob.id), int64(len(env)); got != want {
+	if got, want := tr.Store().WaitingBytes(bob.id), int64(len(env)); got != want {
 		t.Fatalf("queued %d bytes, want %d", got, want)
 	}
 
@@ -145,14 +145,14 @@ func TestDedupsByRelayID(t *testing.T) {
 	if err := b.Ack(rid); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the ack", func() bool { return tr.Store().QueueBytes(bob.id) == 0 })
+	waitFor(t, "the ack", func() bool { return tr.Store().WaitingBytes(bob.id) == 0 })
 
 	// A retry after delivery is recognised, and not delivered again.
 	if err := a.Send(ctx5(t), env); err != nil {
 		t.Fatal(err)
 	}
 	expectNothing(t, b, 100*time.Millisecond)
-	if tr.Store().QueueBytes(bob.id) != 0 {
+	if tr.Store().WaitingBytes(bob.id) != 0 {
 		t.Fatal("a resend after the ack was queued again")
 	}
 }
@@ -182,7 +182,7 @@ func TestRetentionAndExpiry(t *testing.T) {
 	if err := a.Send(ctx5(t), keep); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := tr.Store().QueueBytes(bob.id), int64(len(long)+len(keep)); got != want {
+	if got, want := tr.Store().WaitingBytes(bob.id), int64(len(long)+len(keep)); got != want {
 		t.Fatalf("after an hour %d bytes queued, want %d", got, want)
 	}
 	tr.clock.Advance(90 * time.Minute)
@@ -216,7 +216,7 @@ func TestDeviceGetsOnlyItsOwnQueue(t *testing.T) {
 	if err := c.Ping(ctx5(t)); err != nil {
 		t.Fatal(err)
 	}
-	if tr.Store().QueueBytes(bob.id) == 0 {
+	if tr.Store().WaitingBytes(bob.id) == 0 {
 		t.Fatal("carol acked bob's envelope")
 	}
 
@@ -333,7 +333,7 @@ func TestUnauthenticatedCannotSend(t *testing.T) {
 		}
 	})
 
-	if n := tr.Store().QueueBytes(bob.id); n != 0 {
+	if n := tr.Store().WaitingBytes(bob.id); n != 0 {
 		t.Fatalf("%d bytes queued by connections that never signed in", n)
 	}
 }
@@ -349,7 +349,7 @@ func TestLimits(t *testing.T) {
 		if rejectCode(a.Err()) != CodeTooLarge {
 			t.Fatalf("got %v, want too large", a.Err())
 		}
-		if tr.Store().QueueBytes(bob.id) != 0 {
+		if tr.Store().WaitingBytes(bob.id) != 0 {
 			t.Fatal("oversized envelope queued")
 		}
 	})
@@ -420,7 +420,7 @@ func TestLimits(t *testing.T) {
 			if err := a.Ping(ctx5(t)); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if tr.Store().QueueBytes(bob.id) != 0 {
+			if tr.Store().WaitingBytes(bob.id) != 0 {
 				t.Fatalf("%s envelope queued", name)
 			}
 		}
@@ -515,7 +515,7 @@ func TestStoreRefusesOpenDataDir(t *testing.T) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := OpenStore(dir, time.Hour, 1<<20, 1<<20)
+	_, err := OpenStore(dir, testLimits)
 	if err == nil || !strings.Contains(err.Error(), "0700") {
 		t.Fatalf("got %v, want a refusal of a 0755 data dir", err)
 	}
@@ -523,7 +523,7 @@ func TestStoreRefusesOpenDataDir(t *testing.T) {
 
 func TestStoreClearsHalfWrittenFiles(t *testing.T) {
 	dir := dataDir(t)
-	s, err := OpenStore(dir, time.Hour, 1<<20, 1<<20)
+	s, err := OpenStore(dir, testLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,11 +535,11 @@ func TestStoreClearsHalfWrittenFiles(t *testing.T) {
 	}
 	tmp := filepath.Join(s.recipientDir(bob.id), tmpPrefix+"123")
 	os.WriteFile(tmp, []byte("half"), 0o600)
-	s2, err := OpenStore(dir, time.Hour, 1<<20, 1<<20)
+	s2, err := OpenStore(dir, testLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.QueueBytes(bob.id) != int64(len(env)) {
+	if s2.WaitingBytes(bob.id) != int64(len(env)) {
 		t.Fatal("queued envelope lost on reopen")
 	}
 	if _, err := os.Stat(tmp); !os.IsNotExist(err) {

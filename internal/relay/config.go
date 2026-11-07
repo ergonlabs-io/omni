@@ -40,11 +40,19 @@ type Config struct {
 	MaxQueueBytes int64 `toml:"max_queue_bytes"`
 	// MaxStoreBytes caps what waits for everyone together.
 	MaxStoreBytes int64 `toml:"max_store_bytes"`
+	// MaxQueueEntries caps how many envelopes and delivery records one device
+	// has at once. Delivery records also count TombstoneCost bytes each against
+	// MaxQueueBytes and MaxStoreBytes.
+	MaxQueueEntries int `toml:"max_queue_entries"`
 
 	// RatePerSecond and RateBurst limit what each device sends: envelopes and
 	// mailbox messages alike.
 	RatePerSecond float64 `toml:"rate_per_second"`
 	RateBurst     int     `toml:"rate_burst"`
+	// AckRatePerSecond and AckBurst limit each device's acks. An ack over the
+	// limit is refused and the envelope is delivered again later.
+	AckRatePerSecond float64 `toml:"ack_rate_per_second"`
+	AckBurst         int     `toml:"ack_burst"`
 
 	// AuthTimeout is how long a new connection has to sign in.
 	AuthTimeout Duration `toml:"auth_timeout"`
@@ -97,6 +105,9 @@ func DefaultConfig() Config {
 		MaxStoreBytes:      4 << 30,
 		RatePerSecond:      20,
 		RateBurst:          100,
+		MaxQueueEntries:    16384,
+		AckRatePerSecond:   100,
+		AckBurst:           500,
 		AuthTimeout:        Duration(10 * time.Second),
 		IdleTimeout:        Duration(2 * time.Minute),
 		MaxConnections:     10000,
@@ -173,6 +184,12 @@ func (c Config) Validate() error {
 	}
 	if c.RatePerSecond <= 0 || c.RateBurst < 1 {
 		bad("rate_per_second and rate_burst must be positive")
+	}
+	if c.AckRatePerSecond <= 0 || c.AckBurst < 1 {
+		bad("ack_rate_per_second and ack_burst must be positive")
+	}
+	if c.MaxQueueEntries < 1 {
+		bad("max_queue_entries must be positive")
 	}
 	if c.AuthTimeout <= 0 || c.IdleTimeout <= 0 || c.MailboxTTL <= 0 || c.SweepInterval <= 0 {
 		bad("timeouts, mailbox_ttl and sweep_interval must be positive")
