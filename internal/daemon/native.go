@@ -114,6 +114,11 @@ type Native struct {
 	// change while it runs, so a run can log when that changed.
 	appliedMu sync.Mutex
 	applied   map[event.SessionID]appliedSettings
+
+	// passwords are the PDF passwords each session's person gave, across its runs,
+	// in this process's memory only, for as long as the daemon is up.
+	passwordsMu sync.Mutex
+	passwords   map[event.SessionID]*docs.Passwords
 }
 
 // appliedSettings is what a run went by of what project settings can change under a
@@ -182,9 +187,10 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
 	policy := sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)
 	client := docs.New(docs.Options{
-		Engine:   n.DocumentEngine,
-		Stage:    n.DocumentStage,
-		OmniHome: n.OmniHome,
+		Engine:    n.DocumentEngine,
+		Stage:     n.DocumentStage,
+		OmniHome:  n.OmniHome,
+		Passwords: n.passwordsOf(s.Meta.ID),
 		Folders: func() []event.Folder {
 			p, err := policy()
 			if err != nil {

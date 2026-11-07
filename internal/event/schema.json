@@ -821,6 +821,31 @@
       ],
       "type": "object"
     },
+    "DocumentAsk": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "wrong": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "hash"
+      ],
+      "type": "object"
+    },
     "DocumentCheck": {
       "properties": {
         "files": {
@@ -2025,6 +2050,16 @@
         },
         "code": {
           "type": "string"
+        },
+        "documentAsk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "level": {
           "type": "string"

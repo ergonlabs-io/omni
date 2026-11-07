@@ -222,9 +222,12 @@ func (d *document) pdfHeader(b *strings.Builder, v *View, end, next int) {
 	} else {
 		b.WriteString("Tagged: no.\n")
 	}
-	if p.Encrypted {
+	switch {
+	case p.Password:
+		b.WriteString("Encrypted: yes, and it opened with the password a person gave omni. Nothing here holds it.\n")
+	case p.Encrypted:
 		b.WriteString("Encrypted: yes, and it opens without a password.\n")
-	} else {
+	default:
 		b.WriteString("Encrypted: no.\n")
 	}
 	list := func(title, none string, items []string) {

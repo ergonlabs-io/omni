@@ -138,3 +138,121 @@ func TestAWrappedSessionHasNoPages(t *testing.T) {
 	l.Close()
 	refused(t, c, "document.pages", DocumentPagesParams{SessionID: id, TurnID: "turn_1", Path: "a.docx", Side: "after"}, CodeNotNative)
 }
+
+// keyedNative takes a password for one PDF, as the daemon's would after trying it in
+// the worker, and keeps what it was given.
+type keyedNative struct {
+	*fakeNative
+	mu    sync.Mutex
+	given []string
+}
+
+const (
+	askedHash = "sha256:" + "ab12"
+	// testPassword is made up for the test: no real credential.
+	testPassword = "test-only-doc-pw-8830"
+)
+
+func (k *keyedNative) DocumentPassword(_ context.Context, meta event.SessionMeta, hash, password string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if hash != askedHash {
+		return ErrNoPasswordAsked
+	}
+	k.given = append(k.given, string(meta.ID)+" "+password)
+	if password != testPassword {
+		return &DocumentPasswordError{Sentence: "That password didn't open locked.pdf. Check it and try again.", Wrong: true}
+	}
+	return nil
+}
+
+func (k *keyedNative) DocumentAsks(event.SessionMeta) []event.DocumentAsk {
+	return []event.DocumentAsk{{Path: "/p/locked.pdf", Hash: askedHash}}
+}
+
+func newKeyed(t *testing.T) (*harness, *keyedNative) {
+	t.Helper()
+	k := &keyedNative{fakeNative: newFakeNative()}
+	return newNativeHarness(t, k), k
+}
+
+func TestAPasswordGoesToTheDaemonAndNowhereElse(t *testing.T) {
+	h, k := newKeyed(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	// Another window, watching the session's log as a relay or a phone would get it.
+	watcher := h.client("desktop-2")
+	zero := uint64(0)
+	rpc[SubscribeResult](t, watcher, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero})
+
+	asks := rpc[DocumentAsksResult](t, c, "document.passwordAsks", SessionRef{SessionID: s.ID})
+	if len(asks.Asks) != 1 || asks.Asks[0].Hash != askedHash {
+		t.Fatalf("asks %+v", asks)
+	}
+	wrong := refused(t, c, "document.password", DocumentPasswordParams{SessionID: s.ID, Hash: askedHash, Password: "test-only-wrong-pw-1"}, CodeWrongPassword)
+	if wrong.Message != "That password didn't open locked.pdf. Check it and try again." || strings.Contains(wrong.Message, "test-only-wrong-pw-1") {
+		t.Fatalf("wrong: %q", wrong.Message)
+	}
+	// And a retry.
+	rpc[Empty](t, c, "document.password", DocumentPasswordParams{SessionID: s.ID, Hash: askedHash, Password: testPassword})
+	if len(k.given) != 2 || k.given[1] != string(s.ID)+" "+testPassword {
+		t.Fatalf("given %q", k.given)
+	}
+	e := refused(t, c, "document.password", DocumentPasswordParams{SessionID: s.ID, Hash: "sha256:other", Password: testPassword}, CodeInvalidParams)
+	refused(t, c, "document.password", DocumentPasswordParams{SessionID: s.ID, Hash: "ab12", Password: testPassword}, CodeInvalidParams)
+	if strings.Contains(e.Message, testPassword) {
+		t.Fatalf("an error quoted it: %q", e.Message)
+	}
+	// The session's log, recordings and everything else the daemon keeps are files in
+	// its home: none holds it.
+	filepath.WalkDir(h.home, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || e.Type()&fs.ModeSocket != 0 {
+			return nil
+		}
+		data, _ := os.ReadFile(p)
+		if bytes.Contains(data, []byte(testPassword)) || bytes.Contains(data, []byte("test-only-wrong-pw-1")) {
+			t.Errorf("%s holds a password", p)
+		}
+		return nil
+	})
+	// Nothing reached the other window.
+	for {
+		select {
+		case n := <-watcher.Notifications():
+			if bytes.Contains(n.Params, []byte(testPassword)) || bytes.Contains(n.Params, []byte("test-only-wrong-pw-1")) {
+				t.Fatalf("%s carried a password", n.Method)
+			}
+			continue
+		default:
+		}
+		break
+	}
+}
+
+func TestAPhoneCantGiveADocumentsPassword(t *testing.T) {
+	h, k := newKeyed(t)
+	s := h.session(h.client("desktop"), "m1")
+	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve, grantApproval, grantSchedulePause} }
+	phone := h.client("phone")
+	refused(t, phone, "document.password", DocumentPasswordParams{SessionID: s.ID, Hash: askedHash, Password: testPassword}, CodeNotPermitted)
+	refused(t, phone, "document.passwordAsks", SessionRef{SessionID: s.ID}, CodeNotPermitted)
+	if len(k.given) != 0 {
+		t.Fatalf("a phone gave it: %q", k.given)
+	}
+}
+
+func TestAWrappedSessionTakesNoPassword(t *testing.T) {
+	h, k := newKeyed(t)
+	c := h.client("desktop")
+	id := event.SessionID("ses_wrapped_pw")
+	l, lease, err := h.store.Create(context.Background(), event.SessionMeta{ID: id, Kind: "wrapped:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Release()
+	l.Close()
+	refused(t, c, "document.password", DocumentPasswordParams{SessionID: id, Hash: askedHash, Password: testPassword}, CodeNotNative)
+	if len(k.given) != 0 {
+		t.Fatalf("given %q", k.given)
+	}
+}

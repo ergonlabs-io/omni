@@ -43,8 +43,16 @@ func pdfWork(j job) (*Result, error) {
 	}
 	res := &Result{Format: PDF, Hash: HashOf(data)}
 	s := &pdfSession{cfg: cfg, data: data, name: name}
+	if pj.Key != nil && pj.Key.Hash == res.Hash {
+		// A password a person gave for this file, as it was then. For any other
+		// bytes it is no one's, and the file opens as though none were given.
+		s.password = pj.Key.Password
+	}
 	defer s.close()
 	if err := s.start(); err != nil {
+		if e, ok := err.(*Error); ok && (e.Kind == NeedsPassword || e.Kind == WrongPassword) {
+			e.Hash = res.Hash
+		}
 		return nil, err
 	}
 	res.PageCount = s.doc.Pages
@@ -129,6 +137,7 @@ type pdfSession struct {
 	cfg      pdfium.Config
 	data     []byte
 	name     string
+	password string
 	eng      *pdfium.Engine
 	doc      *pdfium.Document
 	restarts int
@@ -140,14 +149,20 @@ func (s *pdfSession) start() error {
 	if err != nil {
 		return pdfError(err, s.cfg.MemoryMiB, s.name)
 	}
-	doc, err := eng.Open(s.data, "")
+	doc, err := eng.Open(s.data, s.password)
 	if err != nil {
 		eng.Close()
+		if s.password != "" && pdfium.KindOf(err) == pdfium.Password {
+			return errorf(WrongPassword, "That password didn't open %s. Check it and try again.", s.name)
+		}
 		return pdfError(err, s.cfg.MemoryMiB, s.name)
 	}
 	s.eng, s.doc = eng, doc
 	return nil
 }
+
+// scrub takes the password, if a person gave one, out of what the document says.
+func (s *pdfSession) scrub() scrubber { return scrubber(s.password) }
 
 func (s *pdfSession) close() {
 	if s.doc != nil {
@@ -280,23 +295,27 @@ func (s *pdfSession) inventory() (*PDFInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	sc := s.scrub()
 	info := &PDFInfo{
-		Encrypted: in.Encrypted, Form: in.Form, XFA: in.XFA, Signatures: in.Signatures, Tagged: in.Tagged,
-		Signed: signatures(s.data, in.Signed), Fields: fieldsOf(act.Fields),
-		Attachments: act.Attachments, PagesChecked: act.PagesChecked, More: act.More,
+		Encrypted: in.Encrypted, Password: s.password != "", Form: sc.text(in.Form), XFA: sc.all(in.XFA), Signatures: in.Signatures, Tagged: in.Tagged,
+		Signed: sc.signatures(signatures(s.data, in.Signed)), Fields: sc.fields(fieldsOf(act.Fields)),
+		Attachments: sc.all(act.Attachments), PagesChecked: act.PagesChecked, More: act.More,
 		Mentions: mentions(s.data),
 	}
 	if in.Version > 0 {
 		info.Version = fmt.Sprintf("%d.%d", in.Version/10, in.Version%10)
 	}
 	for _, js := range act.JavaScript {
-		info.JavaScript = append(info.JavaScript, PDFScript{Name: js.Name, SHA256: js.SHA256, Size: js.Size})
+		info.JavaScript = append(info.JavaScript, PDFScript{Name: sc.text(js.Name), SHA256: js.SHA256, Size: js.Size})
 	}
 	for _, a := range act.Actions {
-		info.Actions = append(info.Actions, PDFAction{Page: a.Page, Where: a.Where, Kind: a.Kind, Target: a.Target})
+		info.Actions = append(info.Actions, PDFAction{Page: a.Page, Where: a.Where, Kind: a.Kind, Target: sc.text(a.Target)})
 	}
 	if len(act.Annotations) > 0 {
-		info.Annotations = act.Annotations
+		info.Annotations = make(map[string]int, len(act.Annotations))
+		for k, n := range act.Annotations {
+			info.Annotations[sc.text(k)] += n
+		}
 	}
 	return info, nil
 }
@@ -343,7 +362,7 @@ func pdfError(err error, memoryMiB int, name string) error {
 	}
 	switch pdfium.KindOf(err) {
 	case pdfium.Password:
-		return errorf(NeedsPassword, "%s needs a password to open, so nothing in it was read. omni can't open a PDF with a password yet.", name)
+		return errorf(NeedsPassword, "%s needs a password to open, so nothing in it was read.", name)
 	case pdfium.Encryption:
 		return errorf(Unreadable, "%s is encrypted in a way omni's PDF engine can't open.", name)
 	case pdfium.Unreadable:

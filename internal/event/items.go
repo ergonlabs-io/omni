@@ -863,6 +863,22 @@ type Notice struct {
 	// Breaker is set on a notice about a circuit breaker: one tripping, or a person
 	// clearing one.
 	Breaker *Breaker `json:"breaker,omitempty"`
+	// DocumentAsk is set on a notice that a document needs a password from a
+	// person. It never holds one.
+	DocumentAsk *DocumentAsk `json:"documentAsk,omitempty"`
+}
+
+// NoticeDocumentPassword is a PDF a session read that needs a password, which only
+// a person can give, through document.password. Its DocumentAsk says which.
+const NoticeDocumentPassword = "document_password"
+
+// DocumentAsk is a document waiting for a person's password: the file, and the hash
+// of the bytes that need it, which the answer names. Wrong says the last one given
+// didn't open it.
+type DocumentAsk struct {
+	Path  string `json:"path"`
+	Hash  string `json:"hash"`
+	Wrong bool   `json:"wrong,omitempty"`
 }
 
 // The Codes of notices about circuit breakers.

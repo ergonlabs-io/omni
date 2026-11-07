@@ -136,6 +136,9 @@ notice.breaker.limit
 notice.breaker.new_limit
 notice.breaker.unit
 notice.breaker.value
+notice.documentAsk.hash
+notice.documentAsk.path
+notice.documentAsk.wrong
 notice.level
 peer_message (entire kind)
 peer_message.authority

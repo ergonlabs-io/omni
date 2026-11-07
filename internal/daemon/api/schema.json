@@ -2780,6 +2780,52 @@
       ],
       "type": "object"
     },
+    "DocumentAsk": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "wrong": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "DocumentAsksResult": {
+      "properties": {
+        "asks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DocumentAsk"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "asks"
+      ],
+      "type": "object"
+    },
     "DocumentCheck": {
       "properties": {
         "files": {
@@ -3052,6 +3098,25 @@
       },
       "required": [
         "approximate"
+      ],
+      "type": "object"
+    },
+    "DocumentPasswordParams": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "hash",
+        "password"
       ],
       "type": "object"
     },
@@ -6439,6 +6504,16 @@
         },
         "code": {
           "type": "string"
+        },
+        "documentAsk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "level": {
           "type": "string"
@@ -10403,6 +10478,24 @@
         "$ref": "#/$defs/DocumentPagesResult"
       },
       "x-grant": "document.view"
+    },
+    "document.password": {
+      "params": {
+        "$ref": "#/$defs/DocumentPasswordParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "document.password"
+    },
+    "document.passwordAsks": {
+      "params": {
+        "$ref": "#/$defs/SessionRef"
+      },
+      "result": {
+        "$ref": "#/$defs/DocumentAsksResult"
+      },
+      "x-grant": "document.password"
     },
     "gateway.list": {
       "params": {

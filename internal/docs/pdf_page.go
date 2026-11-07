@@ -36,6 +36,9 @@ func (s *pdfSession) readPage(p int) (*pdfPage, error) {
 	pg.Width, pg.Height, pg.Cut = pr.Width, pr.Height, pr.CutChars
 	pg.chars, pg.objects = pr.Chars, pr.Objects
 	pg.Text, pg.at = pdfText(pr.Chars)
+	// The mask keeps every rune where it was, so what labels the text by the
+	// engine's characters still lines up.
+	pg.Text = s.scrub().text(pg.Text)
 	assess(pg)
 	return pg, nil
 }

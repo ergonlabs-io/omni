@@ -1,20 +1,32 @@
 package docs_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/docs"
+	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 	"github.com/ergonlabs-io/omni/internal/docs/pdfium/pdftest"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
+
+// notices is a session's log as a Service writes to it.
+type notices struct{ items []event.Item }
+
+func (n *notices) Emit(it event.Item) error { n.items = append(n.items, it); return nil }
+func (n *notices) EmitDelta(event.Delta)    {}
 
 // TestPDF runs PDFs through the same client as Office documents: the real
 // worker, under the sandbox, with the PDF engine in it. The tests share one
@@ -277,6 +289,127 @@ func TestPDF(t *testing.T) {
 			_, err := do(t, c, docs.Request{Op: op, Input: locked})
 			wantKind(t, err, docs.NeedsPassword, "locked.pdf needs a password to open")
 		}
+	})
+
+	t.Run("a person's password opens that file, a wrong one gets a sentence and a retry", func(t *testing.T) {
+		// A made-up password on a generated file: no real credential or document.
+		const pw = "test-only-pdf-pw-5521"
+		keys := docs.NewPasswords()
+		pc := client(t, docs.Options{Passwords: keys})
+		locked := r.write(t, "keyed.pdf", pdftest.Encrypted("KEYED CONTENT", pw, "owner-test-only"))
+		_, err := do(t, pc, docs.Request{Op: docs.OpRead, Input: locked})
+		wantKind(t, err, docs.NeedsPassword, "keyed.pdf needs a password to open")
+		hash := err.(*docs.Error).Hash
+		ask, ok := keys.Asked(hash)
+		if !strings.HasPrefix(hash, "sha256:") || !ok || ask.Path != locked || ask.Wrong {
+			t.Fatalf("ask %q %+v %v", hash, ask, ok)
+		}
+
+		// Through omni doc, as the model runs it: the model is told only that the
+		// person was asked, and their app gets a notice naming the file. Neither
+		// holds a password, and the model has no way to give one: omni doc's
+		// request has no field for it.
+		sess := &session{project: r.project, outside: r.beside}
+		var sink notices
+		env := tools.Env{Workspace: r.project, Sandbox: sess, Sink: &sink}
+		svc := &docs.Service{Client: pc, Xattr: func(string, string) (bool, error) { return false, nil }}
+		read := docwire.CLIRequest{Verb: "read", Cwd: r.project, Files: []string{"keyed.pdf"}}
+		reply := svc.Handle(context.Background(), read, env)
+		if reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Error, "omni has asked the person for its password") || !strings.Contains(reply.Error, "Never ask them for it here") {
+			t.Fatalf("told the model %+v", reply)
+		}
+		if len(sink.items) != 1 {
+			t.Fatalf("notices %+v", sink.items)
+		}
+		n := sink.items[0].Body.(event.Notice)
+		if n.Code != event.NoticeDocumentPassword || n.DocumentAsk == nil || *n.DocumentAsk != (event.DocumentAsk{Path: locked, Hash: hash}) {
+			t.Fatalf("notice %+v", n)
+		}
+		for _, f := range reflect.VisibleFields(reflect.TypeFor[docwire.CLIRequest]()) {
+			if strings.Contains(strings.ToLower(f.Name+string(f.Tag)), "pass") {
+				t.Fatalf("omni doc's request has a field %s a model could fill", f.Name)
+			}
+		}
+		noAsk := (&docs.Service{Client: c, Xattr: svc.Xattr}).Handle(context.Background(), read, env)
+		if !strings.Contains(noAsk.Error, "Only a person can give omni a PDF's password") {
+			t.Fatalf("with no one to ask %+v", noAsk)
+		}
+
+		err = keys.Give(context.Background(), hash, "not-the-password")
+		wantKind(t, err, docs.WrongPassword, "That password didn't open keyed.pdf. Check it and try again.")
+		if _, still := keys.Asked(hash); !still {
+			t.Fatal("a wrong password ended the ask: there's no retry")
+		}
+		_, err = do(t, pc, docs.Request{Op: docs.OpRead, Input: locked})
+		wantKind(t, err, docs.NeedsPassword, "keyed.pdf needs a password")
+
+		if err := keys.Give(context.Background(), hash, pw); err != nil {
+			t.Fatal(err)
+		}
+		if _, still := keys.Asked(hash); still {
+			t.Fatal("the ask outlived its answer")
+		}
+		res, err := do(t, pc, docs.Request{Op: docs.OpRead, Input: locked})
+		if err != nil || !strings.Contains(res.Text[0].Text, "KEYED CONTENT") {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if reply := svc.Handle(context.Background(), read, env); reply.Exit != docwire.ExitOK || !strings.Contains(reply.Stdout, "KEYED CONTENT") || strings.Contains(reply.Stdout, pw) {
+			t.Fatalf("read after the password %+v", reply)
+		}
+		view, err := do(t, pc, docs.Request{Op: docs.OpView, Input: locked})
+		if err != nil || !view.PDF.Password || !strings.Contains(view.View.Text, "opened with the password a person gave omni") {
+			t.Fatalf("%+v %v", view, err)
+		}
+		if _, err := do(t, pc, docs.Request{Op: docs.OpRender, Input: locked}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Another client, another session: it has no password for the file.
+		_, err = do(t, c, docs.Request{Op: docs.OpRead, Input: locked})
+		wantKind(t, err, docs.NeedsPassword, "keyed.pdf needs a password")
+
+		// The same path with other bytes is another file: the password isn't sent for it.
+		r.write(t, "keyed.pdf", pdftest.Encrypted("OTHER CONTENT", pw, "owner-test-only"))
+		_, err = do(t, pc, docs.Request{Op: docs.OpRead, Input: locked})
+		wantKind(t, err, docs.NeedsPassword, "keyed.pdf needs a password")
+		if err.(*docs.Error).Hash == hash {
+			t.Fatal("a changed file kept its hash")
+		}
+	})
+
+	t.Run("a PDF that holds its own password can't hand it on", func(t *testing.T) {
+		const pw = "test-only-echo-pw-7710"
+		keys := docs.NewPasswords()
+		pc := client(t, docs.Options{Passwords: keys})
+		echo := r.write(t, "echo.pdf", pdftest.Encrypted("the password is "+pw, pw, "owner-test-only"))
+		_, err := do(t, pc, docs.Request{Op: docs.OpRead, Input: echo})
+		wantKind(t, err, docs.NeedsPassword, "echo.pdf")
+		if err := keys.Give(context.Background(), err.(*docs.Error).Hash, pw); err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []docs.Op{docs.OpRead, docs.OpView, docs.OpInventory} {
+			res, err := do(t, pc, docs.Request{Op: op, Input: echo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := json.Marshal(res)
+			if strings.Contains(string(got), pw) {
+				t.Fatalf("%s handed on the password: %s", op, got)
+			}
+			if op == docs.OpRead && !strings.Contains(res.Text[0].Text, "the password is "+strings.Repeat("*", len(pw))) {
+				t.Fatalf("read %q", res.Text[0].Text)
+			}
+		}
+		// Nothing a call left on disk holds it: the job reached the worker on its stdin.
+		filepath.WalkDir(filepath.Dir(r.home), func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return nil
+			}
+			if data, _ := os.ReadFile(p); bytes.Contains(data, []byte(pw)) && !strings.HasSuffix(p, ".pdf") {
+				t.Errorf("%s holds the password", p)
+			}
+			return nil
+		})
 	})
 
 	t.Run("engine errors are omni's own sentences", func(t *testing.T) {

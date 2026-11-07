@@ -214,6 +214,8 @@ func runSubcommand(inv *Invocation) int {
 		return runMCP(inv)
 	case "approve":
 		return runApprove(inv)
+	case "unlock":
+		return runUnlock(inv)
 	case "stop":
 		return runStop(inv)
 	case "doc":

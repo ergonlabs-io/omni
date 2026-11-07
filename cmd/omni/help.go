@@ -57,6 +57,7 @@ SUBCOMMANDS
     todo         show a session's todo list
     mcp          credentials for MCP servers
     approve      list what sessions are waiting on, and answer it
+    unlock       give a session the password of a PDF it can't open
     stop         stop what a session is doing, without asking its model
     breaker      see and clear the circuit breakers that stopped a session
     activity     what a session's browser steps did, in plain words

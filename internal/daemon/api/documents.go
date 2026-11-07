@@ -105,7 +105,111 @@ type DocumentPage struct {
 func documentMethods() []method {
 	return []method{
 		def("document.pages", grantDocument, (*call).documentPages),
+		def("document.passwordAsks", grantDocumentPassword, (*call).documentPasswordAsks),
+		def("document.password", grantDocumentPassword, (*call).documentPassword),
 	}
+}
+
+// grantDocumentPassword is a person giving a PDF's password. A paired phone doesn't
+// get it: a password travels only from the person's own machine to the daemon, as a
+// gateway's key does, and never through the relay.
+const grantDocumentPassword = "document.password"
+
+// CodeWrongPassword is a password that didn't open the PDF. The message is omni's
+// sentence, to show beside the field, and the person can try again.
+const CodeWrongPassword = "wrong_password"
+
+var (
+	// ErrNoPasswordAsked is a hash no PDF of the session is waiting on.
+	ErrNoPasswordAsked = errors.New("no document in this session is waiting for that password")
+)
+
+// DocumentPasswordError is a password the worker couldn't open the PDF with, or a
+// PDF that changed since it asked, in omni's words. It never holds the password.
+type DocumentPasswordError struct {
+	Sentence string
+	Wrong    bool
+}
+
+func (e *DocumentPasswordError) Error() string { return e.Sentence }
+
+// DocumentPasswords takes a person's password for a PDF a native session asked one
+// for: the daemon tries it in the worker and keeps it in memory for that session.
+type DocumentPasswords interface {
+	DocumentPassword(ctx context.Context, meta event.SessionMeta, hash, password string) error
+	// DocumentAsks are the PDFs the session is waiting on a password for.
+	DocumentAsks(meta event.SessionMeta) []event.DocumentAsk
+}
+
+type DocumentAsksResult struct {
+	// Asks are the PDFs waiting, by path. A document_password notice says when one
+	// starts; this says which still are, as the daemon remembers them while it runs.
+	Asks []event.DocumentAsk `json:"asks"`
+}
+
+// documentPasswordAsks lists what a session waits on a person's password for.
+func (c *call) documentPasswordAsks(p SessionRef) (DocumentAsksResult, error) {
+	keys, meta, err := c.passwordSession(p.SessionID)
+	if err != nil {
+		return DocumentAsksResult{}, err
+	}
+	asks := keys.DocumentAsks(meta)
+	if asks == nil {
+		asks = []event.DocumentAsk{}
+	}
+	return DocumentAsksResult{Asks: asks}, nil
+}
+
+// passwordSession is the native session a password call is about.
+func (c *call) passwordSession(id event.SessionID) (DocumentPasswords, event.SessionMeta, error) {
+	keys, ok := c.s.cfg.Native.(DocumentPasswords)
+	if !ok {
+		return nil, event.SessionMeta{}, fail(rpcServerError, CodeNoPreview, "This daemon can't open documents.")
+	}
+	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
+	if err != nil {
+		return nil, event.SessionMeta{}, err
+	}
+	if meta.Kind != nativeKind {
+		return nil, event.SessionMeta{}, fail(rpcServerError, CodeNotNative, "session %s is a wrapped session, and omni opens no documents for it", id)
+	}
+	return keys, meta, nil
+}
+
+// DocumentPasswordParams carries a password in, and is the only call that does. No
+// answer or error holds it, nothing logs it, and it has no clientMsgId, so no request
+// is kept: a retry is just another try.
+type DocumentPasswordParams struct {
+	SessionID event.SessionID `json:"sessionId"`
+	// Hash is the documentAsk's: the file as it was when it asked.
+	Hash     string `json:"hash"`
+	Password string `json:"password"`
+}
+
+// documentPassword is a person's answer to a document_password notice. It takes no
+// lease: the session's next read of the file uses it.
+func (c *call) documentPassword(p DocumentPasswordParams) (Empty, error) {
+	if !strings.HasPrefix(p.Hash, "sha256:") {
+		return Empty{}, invalidParams("hash is the documentAsk's, as \"sha256:<hex>\"")
+	}
+	keys, meta, err := c.passwordSession(p.SessionID)
+	if err != nil {
+		return Empty{}, err
+	}
+	err = keys.DocumentPassword(c.ctx, meta, p.Hash, p.Password)
+	var de *DocumentPasswordError
+	switch {
+	case errors.Is(err, ErrNoPasswordAsked):
+		return Empty{}, invalidParams("no document in this session is waiting for that password")
+	case errors.As(err, &de) && de.Wrong:
+		return Empty{}, fail(rpcServerError, CodeWrongPassword, "%s", de.Sentence)
+	case errors.As(err, &de):
+		return Empty{}, fail(rpcServerError, CodeNoPreview, "%s", de.Sentence)
+	case err != nil:
+		// Whatever else failed is said without the request in it.
+		return Empty{}, fail(rpcServerError, CodeNoPreview, "omni couldn't try that password.")
+	}
+	return Empty{}, nil
 }
 
 // documentPages is a read: it takes no lease on the session, and a turn may be running.

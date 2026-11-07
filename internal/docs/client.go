@@ -63,6 +63,9 @@ type Options struct {
 	// PDFMemoryMiB caps the PDF engine's WebAssembly memory. The worker holds
 	// about twice it, so zero is half of MaxRSS, and at most 512 MiB.
 	PDFMemoryMiB int
+	// Passwords are the PDF passwords the session's person gave, and where it
+	// records a PDF that needs one. Nil is none, and nowhere to ask.
+	Passwords *Passwords
 
 	// Stage is the staged engine to use, shared with the other clients given it,
 	// and closed by whoever made it. Nil is a copy of this client's own, made on

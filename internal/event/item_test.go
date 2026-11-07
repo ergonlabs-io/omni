@@ -105,7 +105,7 @@ func allBodies() []Body {
 		Taint{Reason: "peer", Source: "itm_1", By: TaintPeer},
 		Notice{Level: "warn", Code: "drift", Text: "drift detected", Breaker: &Breaker{
 			Cap: "session_max_tokens", Unit: "tokens", Limit: 100, Value: &limit, NewLimit: &limit, Allow: &limit, By: "someone",
-		}},
+		}, DocumentAsk: &DocumentAsk{Path: "/p/locked.pdf", Hash: "sha256:ab", Wrong: true}},
 	}
 }
 

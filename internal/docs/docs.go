@@ -333,6 +333,9 @@ type Error struct {
 	// Code is the engine's error code, if it gave one: letters, digits and
 	// underscores, for logs.
 	Code string `json:"code,omitempty"`
+	// Hash is the file's SHA-256, as "sha256:<hex>", on a PDF that needs a
+	// password: what a person's answer names.
+	Hash string `json:"hash,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Sentence }

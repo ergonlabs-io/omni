@@ -56,9 +56,11 @@ const NeedsPassword Kind = "password"
 type PDFInfo struct {
 	// Version is the PDF version, as "1.7", when the file says.
 	Version string `json:"version,omitempty"`
-	// Encrypted is a PDF that is encrypted and opened with no password, as most
-	// encrypted PDFs do.
+	// Encrypted is a PDF that is encrypted. Most open with no password.
 	Encrypted bool `json:"encrypted,omitempty"`
+	// Password says it opened with the password a person gave, which no part of
+	// the result holds.
+	Password bool `json:"password,omitempty"`
 	// Form is "AcroForm", "XFA" or "XFA foreground", for a PDF with a form.
 	Form string `json:"form,omitempty"`
 	// XFA names the form's XFA packets. omni's PDF engine has no XFA support,
@@ -204,6 +206,9 @@ type pdfJob struct {
 	Cache     string `json:"cache,omitempty"`
 	Prime     bool   `json:"prime,omitempty"`
 	MemoryMiB int    `json:"memoryMiB"`
+	// Key is the password a person gave for this file, used only if the file
+	// still has its hash. It travels on the worker's stdin and nowhere else.
+	Key *pdfKey `json:"key,omitempty"`
 }
 
 func validatePDF(req Request) error {
@@ -246,6 +251,20 @@ func primeLimits(l limits) limits {
 // doPDF is a call on a PDF: no Node engine to stage, the compiled PDF engine
 // to read.
 func (c *Client) doPDF(ctx context.Context, req Request) (*Result, error) {
+	var key *pdfKey
+	if k, ok := c.opts.Passwords.key(req.Input); ok {
+		key = &k
+	}
+	res, err := c.pdfCall(ctx, req, key)
+	var e *Error
+	if errors.As(err, &e) && (e.Kind == NeedsPassword || e.Kind == WrongPassword) {
+		c.opts.Passwords.asked(c, req.Input, e.Hash, e.Kind == WrongPassword)
+	}
+	return res, err
+}
+
+// pdfCall is one call on a PDF, with the password for it, if a person gave one.
+func (c *Client) pdfCall(ctx context.Context, req Request, key *pdfKey) (*Result, error) {
 	if c.stage.closed() {
 		return nil, errorf(Unavailable, "The document worker has stopped.")
 	}
@@ -256,7 +275,7 @@ func (c *Client) doPDF(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, errorf(Unavailable, "The document worker couldn't make a directory for this call.")
 	}
-	res, err := c.run(ctx, req, PDF, "", call, &pdfJob{Cache: cache, MemoryMiB: c.opts.PDFMemoryMiB})
+	res, err := c.run(ctx, req, PDF, "", call, &pdfJob{Cache: cache, MemoryMiB: c.opts.PDFMemoryMiB, Key: key})
 	if err != nil {
 		os.RemoveAll(call)
 		return nil, err

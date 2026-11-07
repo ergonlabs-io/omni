@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,6 +82,9 @@ func (s *Service) Handle(ctx context.Context, req docwire.CLIRequest, env tools.
 	default:
 		return docwire.CLIReply{Exit: docwire.ExitUsage, Error: fmt.Sprintf("there is no omni doc %s", quote(req.Verb, 40))}
 	}
+	if err != nil && IsPasswordAsk(err) {
+		err = s.askPassword(env, err)
+	}
 	if err != nil {
 		exit := docwire.ExitFailed
 		if req.Verb == "diff" || req.Verb == "check" {
@@ -96,6 +100,28 @@ func (s *Service) Handle(ctx context.Context, req docwire.CLIRequest, env tools.
 		return docwire.CLIReply{Exit: exit, Error: sentence(err)}
 	}
 	return docwire.CLIReply{Exit: docwire.ExitOK, Stdout: out}
+}
+
+// askPassword puts a PDF's need for a password to the session's person, in a notice
+// their app answers through the daemon, and tells the model only that it was asked.
+// The model never gets a way to give one: `omni doc` has no field for it.
+func (s *Service) askPassword(env tools.Env, err error) error {
+	var e *Error
+	errors.As(err, &e)
+	a, ok := s.Client.opts.Passwords.Asked(e.Hash)
+	if !ok || env.Sink == nil {
+		return errorf(e.Kind, "%s Only a person can give omni a PDF's password, in omni's app, and none can be asked here.", e.Sentence)
+	}
+	text := fmt.Sprintf("%s needs a password to open. Give it in omni's app, or with omni unlock and this session at your terminal: it goes to omni's document worker and nowhere else.", a.Name())
+	if a.Wrong {
+		text = fmt.Sprintf("The password given for %s didn't open it. Give it again in omni's app, or with omni unlock.", a.Name())
+	}
+	item := event.Item{ID: event.ItemID("note:doc-password:" + strconv.FormatInt(time.Now().UnixNano(), 36)), Version: event.Version,
+		Body: event.Notice{Level: "warn", Code: event.NoticeDocumentPassword, Text: text, DocumentAsk: &event.DocumentAsk{Path: a.Path, Hash: a.Hash, Wrong: a.Wrong}}}
+	if emitErr := env.Sink.Emit(item); emitErr != nil {
+		return errorf(e.Kind, "%s omni couldn't ask the person for its password.", e.Sentence)
+	}
+	return errorf(e.Kind, "%s omni has asked the person for its password, in omni's app, outside this conversation. Once they have given it, run the same command again. Never ask them for it here and never write it anywhere: only omni's app can take it.", e.Sentence)
 }
 
 // sentence is what a failure says. A context's end is said plainly.
