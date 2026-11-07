@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine
+.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine relay relay-image
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -30,6 +30,16 @@ all: check build
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/$(BIN) $(PKG)
+
+# omni-relay, the self-hostable relay devices message each other through. A static
+# binary, so the same one runs on a bare server or in the image below.
+relay:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/omni-relay ./cmd/omni-relay
+
+relay-image:
+	docker build -f cmd/omni-relay/Dockerfile \
+		--build-arg VERSION=$(DIST_VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
+		-t omni-relay:$(DIST_VERSION) .
 
 test:
 	go test -timeout=$(TEST_TIMEOUT) ./...

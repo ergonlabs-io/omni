@@ -1,0 +1,651 @@
+package relay
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/websocket"
+)
+
+// Path is where the relay serves its WebSocket, under its origin.
+const Path = "/v1/relay"
+
+const (
+	// deliveryWindow caps envelopes sent on a connection and not yet acked.
+	deliveryWindow = 32
+	// outboundFrames caps replies waiting to be written. A device that stops
+	// reading fills it and is hung up on.
+	outboundFrames = 256
+	writeTimeout   = 30 * time.Second
+)
+
+// Authorizer decides who may sign in and send. The default allows any device with
+// a key; signed allow-lists and per-sender quotas (C3-15) go here.
+type Authorizer interface {
+	AllowDevice(dev ID, pub ed25519.PublicKey) error
+	AllowSend(from, to ID, size int) error
+}
+
+type allowAll struct{}
+
+func (allowAll) AllowDevice(ID, ed25519.PublicKey) error { return nil }
+func (allowAll) AllowSend(ID, ID, int) error             { return nil }
+
+// Server is a relay.
+type Server struct {
+	cfg   Config
+	store *Store
+	boxes *mailboxes
+	limit *limiter
+	log   *slog.Logger
+	now   func() time.Time
+	auth  Authorizer
+	slots chan struct{}
+
+	mu     sync.Mutex
+	conns  map[ID]*conn
+	closed bool
+	active sync.WaitGroup // connections being served
+}
+
+// Option changes how New makes a Server.
+type Option func(*Server)
+
+// WithLogger sends the relay's log to l. The log holds ids, sizes and addresses,
+// never an envelope's bytes.
+func WithLogger(l *slog.Logger) Option { return func(s *Server) { s.log = l } }
+
+// WithClock gives the relay a clock for expiry and retention. Network timeouts
+// keep to the real one.
+func WithClock(now func() time.Time) Option { return func(s *Server) { s.now = now } }
+
+// WithAuthorizer puts a in the way of every sign-in and send.
+func WithAuthorizer(a Authorizer) Option { return func(s *Server) { s.auth = a } }
+
+// New opens the relay's store and makes a Server. It refuses a config Validate
+// refuses.
+func New(cfg Config, opts ...Option) (*Server, error) {
+	cfg.Origin = strings.TrimRight(cfg.Origin, "/")
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	store, err := OpenStore(cfg.DataDir, cfg.Retention.D(), cfg.MaxQueueBytes, cfg.MaxStoreBytes)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		cfg: cfg, store: store,
+		boxes: newMailboxes(cfg),
+		limit: newLimiter(cfg.RatePerSecond, cfg.RateBurst),
+		log:   slog.Default(),
+		now:   time.Now,
+		auth:  allowAll{},
+		slots: make(chan struct{}, cfg.MaxConnections),
+		conns: map[ID]*conn{},
+	}
+	for _, o := range opts {
+		o(s)
+	}
+	return s, nil
+}
+
+// Store is the relay's offline queue.
+func (s *Server) Store() *Store { return s.store }
+
+// Handler serves the relay's WebSocket at Path, and /healthz.
+func (s *Server) Handler() http.Handler {
+	ws := websocket.Server{
+		// Devices aren't browsers, so the Origin header means nothing here. Who a
+		// device is comes from its signature.
+		Handshake: func(*websocket.Config, *http.Request) error { return nil },
+		Handler:   s.serve,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+Path, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case s.slots <- struct{}{}:
+		default:
+			s.log.Warn("connection refused: at max_connections", "remote", r.RemoteAddr)
+			http.Error(w, "relay busy", http.StatusServiceUnavailable)
+			return
+		}
+		defer func() { <-s.slots }()
+		ws.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	return mux
+}
+
+// ListenAndServe listens as the config says, sweeps on its interval, and runs
+// until ctx ends.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+// Serve is ListenAndServe on a listener of the caller's.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	hs := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: s.cfg.AuthTimeout.D(),
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+	if s.cfg.TLSCert != "" {
+		cert, err := tls.LoadX509KeyPair(s.cfg.TLSCert, s.cfg.TLSKey)
+		if err != nil {
+			ln.Close()
+			return fmt.Errorf("load the TLS certificate: %w", err)
+		}
+		hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+		ln = tls.NewListener(ln, hs.TLSConfig)
+	}
+	s.log.Info("relay listening", "addr", ln.Addr().String(), "origin", s.cfg.Origin,
+		"tls", s.cfg.TLSCert != "", "data_dir", s.cfg.DataDir, "retention", s.cfg.Retention.D().String())
+
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(s.cfg.SweepInterval.D())
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				s.Sweep()
+			}
+		}
+	}()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sctx)
+		s.Close()
+	}()
+	s.Sweep()
+	err := hs.Serve(ln)
+	close(done)
+	if !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	// Shutdown doesn't wait for WebSockets, which the HTTP server no longer
+	// tracks; nothing touches the store once Serve has returned.
+	<-stopped
+	s.active.Wait()
+	return nil
+}
+
+// Close hangs up on every device.
+func (s *Server) Close() {
+	s.mu.Lock()
+	s.closed = true
+	conns := make([]*conn, 0, len(s.conns))
+	for _, c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		c.close()
+	}
+}
+
+// Sweep drops expired envelopes, mailboxes and rate-limit state.
+func (s *Server) Sweep() {
+	now := s.now()
+	dropped, err := s.store.Sweep(now)
+	for _, d := range dropped {
+		s.log.Info("envelope dropped: expired", "to", d.To.String(), "relay_id", d.RelayID.String(), "size", d.Size)
+	}
+	if err != nil {
+		s.log.Error("sweep the queue", "err", err)
+	}
+	if n := s.boxes.sweep(now); n > 0 {
+		s.log.Info("mailboxes expired", "count", n)
+	}
+	s.limit.sweep(now)
+}
+
+// Connected reports whether dev is signed in now.
+func (s *Server) Connected(dev ID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conns[dev] != nil
+}
+
+func (s *Server) serve(ws *websocket.Conn) {
+	defer ws.Close()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.active.Add(1)
+	s.mu.Unlock()
+	defer s.active.Done()
+	ws.PayloadType = websocket.BinaryFrame
+	ws.MaxPayloadBytes = 1 + s.cfg.MaxEnvelopeBytes
+	remote := ws.Request().RemoteAddr
+
+	dev, err := s.authenticate(ws)
+	if err != nil {
+		s.log.Warn("sign-in refused", "remote", remote, "err", err)
+		return
+	}
+	c := &conn{
+		s: s, ws: ws, dev: dev,
+		out:      make(chan []byte, outboundFrames),
+		kick:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
+		inflight: map[ID]bool{},
+	}
+	if !s.register(c) {
+		return
+	}
+	s.log.Info("device connected", "device", dev.String(), "remote", remote, "queued_bytes", s.store.QueueBytes(dev))
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		c.writeLoop()
+	}()
+	c.poke()
+	c.readLoop()
+	// Let what the reader queued, such as an error, go out before hanging up.
+	select {
+	case c.out <- nil:
+	case <-c.done:
+	case <-time.After(writeTimeout):
+	}
+	select {
+	case <-writerDone:
+	case <-time.After(writeTimeout):
+	}
+	c.close()
+	<-writerDone
+	s.unregister(c)
+	s.log.Info("device disconnected", "device", dev.String(), "remote", remote)
+}
+
+// authenticate sends a fresh challenge and checks the device's signature over it
+// and this relay's origin. A signature made for another connection has another
+// challenge in it, and one made for another relay another origin, so neither
+// verifies here.
+func (s *Server) authenticate(ws *websocket.Conn) (ID, error) {
+	_ = ws.SetDeadline(time.Now().Add(s.cfg.AuthTimeout.D()))
+	challenge := make([]byte, challengeLen)
+	if _, err := rand.Read(challenge); err != nil {
+		return ID{}, err
+	}
+	if err := websocket.Message.Send(ws, frame(msgChallenge, challenge)); err != nil {
+		return ID{}, fmt.Errorf("send the challenge: %w", err)
+	}
+	var msg []byte
+	if err := websocket.Message.Receive(ws, &msg); err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			_ = ws.SetDeadline(time.Now().Add(time.Second))
+			_ = websocket.Message.Send(ws, errorFrame(CodeTimeout, "no sign-in"))
+			return ID{}, errors.New("no sign-in before auth_timeout")
+		}
+		return ID{}, fmt.Errorf("read the sign-in: %w", err)
+	}
+	refuse := func(why string) (ID, error) {
+		_ = websocket.Message.Send(ws, errorFrame(CodeUnauthorized, why))
+		return ID{}, errors.New(why)
+	}
+	if len(msg) != authLen || msg[0] != msgAuth {
+		return refuse("the first message must sign in")
+	}
+	pub := ed25519.PublicKey(msg[1 : 1+ed25519.PublicKeySize])
+	sig := msg[1+ed25519.PublicKeySize:]
+	if !ed25519.Verify(pub, AuthMessage(challenge, s.cfg.Origin), sig) {
+		return refuse("bad signature")
+	}
+	dev := DeviceID(pub)
+	if err := s.auth.AllowDevice(dev, pub); err != nil {
+		s.log.Warn("device not allowed", "device", dev.String(), "err", err)
+		return refuse("device not allowed")
+	}
+	if err := websocket.Message.Send(ws, frame(msgAuthOK, dev[:])); err != nil {
+		return ID{}, err
+	}
+	_ = ws.SetDeadline(time.Time{})
+	return dev, nil
+}
+
+// register makes c the device's connection, hanging up on any it had: a device
+// that reconnects before the relay has noticed it gone keeps the new one.
+func (s *Server) register(c *conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if old := s.conns[c.dev]; old != nil {
+		s.log.Info("device reconnected: closing its old connection", "device", c.dev.String())
+		old.close()
+	}
+	s.conns[c.dev] = c
+	return true
+}
+
+func (s *Server) unregister(c *conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conns[c.dev] == c {
+		delete(s.conns, c.dev)
+	}
+}
+
+func (s *Server) connFor(dev ID) *conn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conns[dev]
+}
+
+// conn is one signed-in device's connection. The reader handles what the device
+// sends; one writer sends replies and deliveries in order.
+type conn struct {
+	s   *Server
+	ws  *websocket.Conn
+	dev ID
+
+	out  chan []byte // nil stops the writer once what's ahead of it is out
+	kick chan struct{}
+	done chan struct{}
+	once sync.Once
+
+	mu       sync.Mutex
+	inflight map[ID]bool // delivered on this connection, not yet acked
+}
+
+func (c *conn) close() {
+	c.once.Do(func() {
+		close(c.done)
+		c.ws.Close()
+	})
+}
+
+// reply queues a frame for the writer. A device too slow to take its replies is
+// hung up on rather than allowed to hold them.
+func (c *conn) reply(f []byte) {
+	select {
+	case c.out <- f:
+	case <-c.done:
+	default:
+		c.s.log.Warn("device not reading: hanging up", "device", c.dev.String())
+		c.close()
+	}
+}
+
+// poke asks the writer to look for envelopes to deliver.
+func (c *conn) poke() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (c *conn) write(f []byte) error {
+	_ = c.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return websocket.Message.Send(c.ws, f)
+}
+
+func (c *conn) writeLoop() {
+	for {
+		select {
+		case <-c.done:
+			return
+		case f := <-c.out:
+			if f == nil {
+				return
+			}
+			if err := c.write(f); err != nil {
+				c.close()
+				return
+			}
+			if f[0] == msgError {
+				c.close()
+				return
+			}
+		case <-c.kick:
+			if err := c.deliver(); err != nil {
+				c.s.log.Warn("deliver", "device", c.dev.String(), "err", err)
+				c.close()
+				return
+			}
+		}
+	}
+}
+
+// deliver sends what waits for the device, up to the window.
+func (c *conn) deliver() error {
+	c.mu.Lock()
+	room := deliveryWindow - len(c.inflight)
+	sent := make(map[ID]bool, len(c.inflight))
+	for rid := range c.inflight {
+		sent[rid] = true
+	}
+	c.mu.Unlock()
+	for _, rid := range c.s.store.Pending(c.dev, func(r ID) bool { return sent[r] }, room) {
+		env, ok, err := c.s.store.Get(c.dev, rid)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		c.mu.Lock()
+		c.inflight[rid] = true
+		c.mu.Unlock()
+		if err := c.write(frame(msgDeliver, env)); err != nil {
+			return err
+		}
+		c.s.log.Info("envelope delivered", "to", c.dev.String(), "relay_id", rid.String(), "size", len(env))
+	}
+	return nil
+}
+
+func (c *conn) fail(code Code, reason string) {
+	c.s.log.Warn("protocol error: hanging up", "device", c.dev.String(), "code", code.String(), "reason", reason)
+	c.reply(errorFrame(code, reason))
+}
+
+func (c *conn) readLoop() {
+	for {
+		_ = c.ws.SetReadDeadline(time.Now().Add(c.s.cfg.IdleTimeout.D()))
+		var msg []byte
+		if err := websocket.Message.Receive(c.ws, &msg); err != nil {
+			if errors.Is(err, websocket.ErrFrameTooLarge) {
+				c.fail(CodeTooLarge, fmt.Sprintf("over max_envelope_bytes (%d)", c.s.cfg.MaxEnvelopeBytes))
+			}
+			return
+		}
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		if len(msg) == 0 {
+			c.fail(CodeMalformed, "empty message")
+			return
+		}
+		switch body := msg[1:]; msg[0] {
+		case msgSend:
+			c.handleSend(body)
+		case msgAck:
+			if len(body) != len(ID{}) {
+				c.fail(CodeMalformed, "ack carries one relay id")
+				return
+			}
+			c.handleAck(ID(body))
+		case msgMailboxPut:
+			if len(body) <= len(ID{}) {
+				c.fail(CodeMalformed, "mailbox put carries an id and a message")
+				return
+			}
+			c.handleMailboxPut(ID(body[:16]), body[16:])
+		case msgMailboxGet:
+			if len(body) != len(ID{})+4 {
+				c.fail(CodeMalformed, "mailbox get carries an id and a sequence number")
+				return
+			}
+			c.handleMailboxGet(ID(body[:16]), binary.BigEndian.Uint32(body[16:]))
+		case msgPing:
+			c.reply(frame(msgPong))
+		default:
+			c.fail(CodeMalformed, fmt.Sprintf("unknown message type %#02x", msg[0]))
+			return
+		}
+	}
+}
+
+func (c *conn) handleSend(env []byte) {
+	s := c.s
+	h, err := ParseHeader(env)
+	if err != nil {
+		c.reply(rejectFrame(h.RelayID, CodeMalformed, err.Error()))
+		return
+	}
+	reject := func(code Code, reason string) {
+		s.log.Info("envelope refused", "from", c.dev.String(), "to", h.To.String(), "relay_id", h.RelayID.String(),
+			"size", len(env), "code", code.String())
+		c.reply(rejectFrame(h.RelayID, code, reason))
+	}
+	if len(env) > s.cfg.MaxEnvelopeBytes {
+		reject(CodeTooLarge, "over max_envelope_bytes")
+		return
+	}
+	now := s.now()
+	if !s.limit.allow(c.dev, now) {
+		reject(CodeRateLimited, "slow down")
+		return
+	}
+	if err := s.auth.AllowSend(c.dev, h.To, len(env)); err != nil {
+		reject(CodeDenied, "not allowed")
+		return
+	}
+	dup, err := s.store.Put(c.dev, h, env, now)
+	switch {
+	case errors.Is(err, errExpired):
+		reject(CodeExpired, "past its expiry")
+		return
+	case errors.Is(err, errQueueFull):
+		reject(CodeQueueFull, "recipient's queue is full")
+		return
+	case errors.Is(err, errStoreFull):
+		reject(CodeUnavailable, "relay is full")
+		return
+	case errors.Is(err, errConflict):
+		reject(CodeConflict, "relay id in use")
+		return
+	case err != nil:
+		s.log.Error("queue an envelope", "relay_id", h.RelayID.String(), "err", err)
+		reject(CodeUnavailable, "relay couldn't store it")
+		return
+	}
+	s.log.Info("envelope queued", "from", c.dev.String(), "to", h.To.String(), "relay_id", h.RelayID.String(),
+		"size", len(env), "duplicate", dup)
+	c.reply(frame(msgAccepted, h.RelayID[:]))
+	if !dup {
+		if to := s.connFor(h.To); to != nil {
+			to.poke()
+		}
+	}
+}
+
+func (c *conn) handleAck(rid ID) {
+	ok, err := c.s.store.Ack(c.dev, rid)
+	if err != nil {
+		c.s.log.Error("ack", "device", c.dev.String(), "relay_id", rid.String(), "err", err)
+		return
+	}
+	c.mu.Lock()
+	delete(c.inflight, rid)
+	c.mu.Unlock()
+	if ok {
+		c.s.log.Info("envelope acked", "device", c.dev.String(), "relay_id", rid.String())
+	}
+	c.poke()
+}
+
+// mailboxTag names a mailbox in the log without giving its id, which is all it
+// takes to join one.
+func mailboxTag(id ID) string {
+	sum := sha256.Sum256(id[:])
+	return hex.EncodeToString(sum[:6])
+}
+
+func mailboxCode(err error) Code {
+	switch {
+	case errors.Is(err, errMailboxFull):
+		return CodeMailboxFull
+	case errors.Is(err, errMailboxClosed):
+		return CodeMailboxClosed
+	default:
+		return CodeUnavailable
+	}
+}
+
+func (c *conn) handleMailboxPut(id ID, data []byte) {
+	s := c.s
+	if len(data) > s.cfg.MailboxMaxBytes {
+		c.reply(rejectFrame(id, CodeTooLarge, "over mailbox_max_bytes"))
+		return
+	}
+	now := s.now()
+	if !s.limit.allow(c.dev, now) {
+		c.reply(rejectFrame(id, CodeRateLimited, "slow down"))
+		return
+	}
+	seq, other, hasOther, err := s.boxes.put(id, c.dev, data, now)
+	if err != nil {
+		s.log.Info("mailbox put refused", "device", c.dev.String(), "mailbox", mailboxTag(id), "err", err)
+		c.reply(rejectFrame(id, mailboxCode(err), err.Error()))
+		return
+	}
+	s.log.Info("mailbox put", "device", c.dev.String(), "mailbox", mailboxTag(id), "seq", seq, "size", len(data))
+	c.reply(frame(msgMailboxOK, id[:], binary.BigEndian.AppendUint32(nil, seq)))
+	if hasOther {
+		if oc := s.connFor(other); oc != nil {
+			oc.reply(frame(msgMailboxMsg, id[:], binary.BigEndian.AppendUint32(nil, seq), data))
+		}
+	}
+}
+
+func (c *conn) handleMailboxGet(id ID, after uint32) {
+	s := c.s
+	now := s.now()
+	if !s.limit.allow(c.dev, now) {
+		c.reply(rejectFrame(id, CodeRateLimited, "slow down"))
+		return
+	}
+	msgs, err := s.boxes.get(id, c.dev, after, now)
+	if err != nil {
+		c.reply(rejectFrame(id, mailboxCode(err), err.Error()))
+		return
+	}
+	for _, m := range msgs {
+		c.reply(frame(msgMailboxMsg, id[:], binary.BigEndian.AppendUint32(nil, m.seq), m.data))
+	}
+}

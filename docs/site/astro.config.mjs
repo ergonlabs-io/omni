@@ -52,6 +52,7 @@ export default defineConfig({
 						{ label: 'Inference gateways', slug: 'configuration/gateways' },
 						{ label: 'Per-project config', slug: 'configuration/per-project-config' },
 						{ label: 'Permissions', slug: 'configuration/permissions' },
+						{ label: 'Self-hosted relay', slug: 'configuration/self-hosted-relay' },
 						{ label: 'Environment variables', slug: 'configuration/environment-variables' },
 					],
 				},
