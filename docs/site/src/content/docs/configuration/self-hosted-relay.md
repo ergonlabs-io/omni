@@ -86,7 +86,7 @@ tls_key = "/etc/omni-relay/privkey.pem"
 data_dir = "/var/lib/omni-relay"
 
 retention = "168h"            # 7 days
-max_envelope_bytes = 1048576  # largest message, overhead included, 1 MiB
+max_envelope_bytes = 1049759  # largest message, overhead included: a full padded envelope
 max_queue_bytes = 67108864    # waiting for any one device, 64 MiB
 max_store_bytes = 4294967296  # waiting for everyone, 4 GiB
 rate_per_second = 20          # messages each device may send per second
@@ -103,8 +103,9 @@ max_mailboxes = 10000
 Every message carries about 1.2 KB of fixed overhead: a 47-byte routing header, a
 1,120-byte post-quantum key share (ML-KEM-768 with X25519) and a 16-byte tag. The
 smallest message the relay accepts is 1,183 bytes. `max_envelope_bytes` counts all of
-it, so it can't be set below that. The default of 1 MiB leaves plenty of room for
-normal messages.
+it, so it can't be set below that. The default, 1,049,759 bytes, is the largest
+envelope omni seals: a 1 MiB padded message plus that overhead. A lower limit
+refuses omni's largest messages.
 
 When a limit is hit, the relay refuses that one message and says why: too large,
 queue full, rate limited or expired. The sender can try again later. A message

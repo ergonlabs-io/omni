@@ -3,6 +3,7 @@ package relay
 import (
 	"errors"
 	"fmt"
+	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"net"
 	"net/url"
 	"os"
@@ -91,7 +92,7 @@ func DefaultConfig() Config {
 	return Config{
 		Listen:             ":8443",
 		Retention:          Duration(DefaultRetention),
-		MaxEnvelopeBytes:   1 << 20,
+		MaxEnvelopeBytes:   peerproto.MaxEnvelope,
 		MaxQueueBytes:      64 << 20,
 		MaxStoreBytes:      4 << 30,
 		RatePerSecond:      20,

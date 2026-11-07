@@ -45,3 +45,11 @@ func TestTheRelayReadsTheHeaderPeerprotoWrites(t *testing.T) {
 		t.Fatal("relay routed the X25519-only suite")
 	}
 }
+
+// The largest envelope peerproto can seal, a 1 MiB padded inner, fits the relay's
+// default limit and the client's.
+func TestTheLargestSealedEnvelopeFitsTheDefaultLimit(t *testing.T) {
+	if got := DefaultConfig().MaxEnvelopeBytes; got < peerproto.MaxEnvelope {
+		t.Fatalf("default max envelope %d is under peerproto's largest %d", got, peerproto.MaxEnvelope)
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/peerproto"
 )
 
 const module = "github.com/ergonlabs-io/omni"
@@ -89,7 +91,7 @@ max_queue_bytes = 1048576
 	if cfg.Origin != "wss://relay.example.com" || cfg.DataDir != "/var/lib/omni-relay" || cfg.MaxQueueBytes != 1<<20 {
 		t.Errorf("file not read: %+v", cfg)
 	}
-	if cfg.MaxEnvelopeBytes != 1<<20 {
+	if cfg.MaxEnvelopeBytes != peerproto.MaxEnvelope {
 		t.Errorf("default lost: max envelope %d", cfg.MaxEnvelopeBytes)
 	}
 }
