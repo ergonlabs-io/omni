@@ -69,6 +69,10 @@ type EnvelopeKeys interface {
 type PastIdentity struct {
 	Public    ed25519.PublicKey
 	RetiredAt time.Time
+	// Succession is the statement that the next key replaced this one. A NACK to
+	// an envelope sealed to this identity carries it, and those after, so a sender
+	// still pinning this key can follow them to the key that signed the NACK.
+	Succession *identity.Succession
 }
 
 // PastIdentities are the identity keys a device's rotation record names, for
@@ -80,7 +84,13 @@ func PastIdentities(rs []identity.Rotation) ([]PastIdentity, error) {
 		if err != nil || len(pub) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("rotation of %s: bad public key", r.Fingerprint)
 		}
-		out = append(out, PastIdentity{Public: pub, RetiredAt: r.RetiredAt})
+		p := PastIdentity{Public: pub, RetiredAt: r.RetiredAt}
+		if st, ok, err := r.Statement(); err != nil {
+			return nil, fmt.Errorf("rotation of %s: %w", r.Fingerprint, err)
+		} else if ok {
+			p.Succession = &st
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -151,13 +161,13 @@ func (r *Receiver) open(env []byte) (*Delivered, error) {
 	if now.After(o.ExpiresAt()) {
 		return nil, fmt.Errorf("%w at %s", ErrExpired, o.ExpiresAt().Format(time.RFC3339))
 	}
-	me, err := r.recipient(o.To, now)
+	me, past, err := r.recipient(o.To, now)
 	if err != nil {
 		return nil, err
 	}
 	key, err := r.Keys.Lookup(o.ToKeyID)
 	if errors.Is(err, identity.ErrUnknownEnvelopeKey) || err == nil && now.After(key.Keep()) {
-		return nil, r.unknownKey(o)
+		return nil, r.unknownKey(o, past)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("look up envelope key %s: %w", o.ToKeyID, err)
@@ -229,85 +239,146 @@ func (r *Receiver) open(env []byte) (*Delivered, error) {
 	}, nil
 }
 
-// recipient is which of this device's identity keys to names, or ErrNotForMe.
-func (r *Receiver) recipient(to To, now time.Time) (ed25519.PublicKey, error) {
+// recipient is which of this device's identity keys to names, and its index in Past
+// (-1 for the current one), or ErrNotForMe.
+func (r *Receiver) recipient(to To, now time.Time) (ed25519.PublicKey, int, error) {
 	if cur := r.Identity.Public(); ToFor(cur) == to {
-		return cur, nil
+		return cur, -1, nil
 	}
-	for _, p := range r.Past {
+	for i, p := range r.Past {
 		if ToFor(p.Public) == to && !now.After(p.RetiredAt.Add(retention+skew)) {
-			return p.Public, nil
+			return p.Public, i, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrNotForMe, to)
+	return nil, 0, fmt.Errorf("%w: %s", ErrNotForMe, to)
 }
 
-func (r *Receiver) unknownKey(o Outer) error {
+func (r *Receiver) unknownKey(o Outer, past int) error {
 	e := &UnknownKeyError{KeyID: o.ToKeyID, RelayID: o.RelayID}
-	e.Nack, e.NackErr = r.Nack(o.RelayID)
+	e.Nack, e.NackErr = r.nack(o.RelayID, past)
 	return e
 }
 
 // Nack is the answer to an envelope sealed to a key this device doesn't have: its
 // current bundle, for whoever sent relayID, signed by its identity key.
-func (r *Receiver) Nack(relayID RelayID) ([]byte, error) {
+func (r *Receiver) Nack(relayID RelayID) ([]byte, error) { return r.nack(relayID, -1) }
+
+// maxNackChain bounds the successions a NACK carries.
+const maxNackChain = 16
+
+// nack signs a NACK with the current identity key. The envelope may have been sealed
+// to Past[past], whose private key is gone, so then the NACK carries the successions
+// from that key to the current one: the sender, pinning the old key, verifies its way
+// along them to the key that signed.
+func (r *Receiver) nack(relayID RelayID, past int) ([]byte, error) {
+	n := Nack{RelayID: relayID}
+	if past >= 0 {
+		key := r.Past[past].Public
+		for _, p := range r.Past[past:] {
+			if p.Succession == nil || !p.Public.Equal(key) {
+				return nil, fmt.Errorf("no succession from %s to the current key to NACK with", identity.Fingerprint(key))
+			}
+			if err := p.Succession.Verify(key); err != nil {
+				return nil, err
+			}
+			n.Successions = append(n.Successions, *p.Succession)
+			key = p.Succession.NewPub
+		}
+		if !key.Equal(r.Identity.Public()) || len(n.Successions) > maxNackChain {
+			return nil, errors.New("the successions don't lead to the current key")
+		}
+	}
 	k, err := r.Keys.Current(r.now())
 	if err != nil {
 		return nil, err
 	}
-	b, err := identity.NewBundle(r.Identity, r.Device, k)
-	if err != nil {
+	if n.Bundle, err = identity.NewBundle(r.Identity, r.Device, k); err != nil {
 		return nil, err
 	}
-	n := Nack{RelayID: relayID, Bundle: b}
 	n.Sig = r.Identity.Sign(n.signed())
 	return n.Marshal(), nil
 }
 
 // Nack tells a sender its envelope was sealed to a key the recipient doesn't have,
-// and gives the recipient's current bundle to seal to instead.
+// and gives the recipient's current bundle to seal to instead. When the envelope was
+// sealed to an identity the recipient has since rotated away from, Successions lead
+// from that identity to Identity, the one that signed.
 type Nack struct {
-	RelayID RelayID
-	Bundle  identity.Bundle
-	Sig     []byte
+	RelayID     RelayID
+	Successions []identity.Succession
+	Bundle      identity.Bundle
+	Sig         []byte
+	// Identity is the key the NACK and its bundle verified against, set by ParseNack:
+	// the pinned key, or the last succession's. A sender re-pins along Successions
+	// (Receiver.Repin, or its Peers' Succeed) before sealing to Bundle.
+	Identity ed25519.PublicKey
 }
 
 const nackContext = "omni/v1/nack"
 
-func (n Nack) signed() []byte {
-	b := append([]byte(nackContext), n.RelayID[:]...)
-	return append(b, n.Bundle.Marshal()...)
+func (n Nack) body() []byte {
+	b := append([]byte{}, n.RelayID[:]...)
+	b = append(b, byte(len(n.Successions)))
+	for _, s := range n.Successions {
+		b = append(b, s.Marshal()...)
+	}
+	bundle := n.Bundle.Marshal()
+	b = binary.BigEndian.AppendUint16(b, uint16(len(bundle)))
+	return append(b, bundle...)
 }
 
-// Marshal is the NACK's wire form: relay_id, bundle_len (2), bundle, sig.
-func (n Nack) Marshal() []byte {
-	bundle := n.Bundle.Marshal()
-	b := append([]byte{}, n.RelayID[:]...)
-	b = binary.BigEndian.AppendUint16(b, uint16(len(bundle)))
-	b = append(b, bundle...)
-	return append(b, n.Sig...)
-}
+func (n Nack) signed() []byte { return append([]byte(nackContext), n.body()...) }
+
+// Marshal is the NACK's wire form: relay_id (16), count (1), that many successions
+// (identity.SuccessionLen each), bundle_len (2), bundle, sig (64). The sig covers
+// everything before it, after "omni/v1/nack".
+func (n Nack) Marshal() []byte { return append(n.body(), n.Sig...) }
 
 // ParseNack reads a NACK and checks it against the identity key pinned for whoever
-// the envelope with its relay id went to: its signature, and its bundle's.
+// the envelope with its relay id went to: each succession from that key on, then the
+// signature and the bundle's against the key the successions end at.
 func ParseNack(data []byte, recipient ed25519.PublicKey) (Nack, error) {
 	var n Nack
 	r := reader{b: data, ok: true}
 	copy(n.RelayID[:], r.take(16))
+	count := int(r.u8())
+	if count > maxNackChain {
+		return Nack{}, fmt.Errorf("%w: NACK with %d successions", ErrMalformed, count)
+	}
+	var raw [][]byte
+	for range count {
+		raw = append(raw, r.take(identity.SuccessionLen))
+	}
 	bundle := r.take(int(r.u16()))
 	n.Sig = bytes.Clone(r.take(ed25519.SignatureSize))
 	if !r.ok || len(r.b) != 0 {
 		return Nack{}, fmt.Errorf("%w: NACK", ErrMalformed)
 	}
+	if len(recipient) != ed25519.PublicKeySize {
+		return Nack{}, fmt.Errorf("%w: NACK", ErrBadSignature)
+	}
+	key := recipient
+	for _, b := range raw {
+		s, err := identity.ParseSuccession(b)
+		if err != nil {
+			return Nack{}, err
+		}
+		if err := s.Verify(key); err != nil {
+			return Nack{}, err
+		}
+		n.Successions = append(n.Successions, s)
+		key = s.NewPub
+	}
 	var err error
 	if n.Bundle, err = identity.ParseBundle(bundle); err != nil {
 		return Nack{}, err
 	}
-	if len(recipient) != ed25519.PublicKeySize || !ed25519.Verify(recipient, n.signed(), n.Sig) {
+	if !ed25519.Verify(key, n.signed(), n.Sig) {
 		return Nack{}, fmt.Errorf("%w: NACK", ErrBadSignature)
 	}
-	if err := n.Bundle.Verify(recipient); err != nil {
+	if err := n.Bundle.Verify(key); err != nil {
 		return Nack{}, err
 	}
+	n.Identity = key
 	return n, nil
 }

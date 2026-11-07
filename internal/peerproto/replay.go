@@ -1,11 +1,13 @@
 package peerproto
 
 import (
+	"bufio"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -88,6 +90,14 @@ type ReplayState interface {
 // could still pass the send-time check.
 const dedupFor = retention + 2*skew
 
+// DedupSpan bounds how many seqs back a message id is remembered, so a busy pair's
+// state stays a few megabytes whatever its rate. The seq window, not this table, is
+// what refuses a replayed envelope; the table catches a retry, a message sealed again
+// under a new seq. So a sender must retry a message within DedupSpan messages to the
+// same peer of the first attempt, or it may be delivered twice. That is a day at one
+// message a second.
+const DedupSpan = 1 << 16
+
 // maxEpochs bounds the epochs remembered per pair; each is a run of the sender's
 // process, so a week holds a handful.
 const maxEpochs = 4096
@@ -100,13 +110,24 @@ type span struct {
 // pairState is what a pair's journal rebuilds to.
 type pairState struct {
 	win    window
-	dedup  map[MsgID]time.Time // forget after
+	dedup  map[MsgID]dedupEntry
 	epochs map[Epoch]*span
 	n      int // arrivals since the last sweep
 }
 
+// dedupEntry is a message id remembered: until when, and the latest seq it came with.
+type dedupEntry struct {
+	until time.Time
+	seq   uint64
+}
+
 func newPairState() *pairState {
-	return &pairState{dedup: map[MsgID]time.Time{}, epochs: map[Epoch]*span{}}
+	return &pairState{dedup: map[MsgID]dedupEntry{}, epochs: map[Epoch]*span{}}
+}
+
+// remembered reports whether e is still within keeping, by time and by seq.
+func (s *pairState) remembered(e dedupEntry, now time.Time) bool {
+	return now.Before(e.until) && s.win.high-e.seq < DedupSpan
 }
 
 // verdict decides on a, changing nothing. A duplicate is still recorded, so its seq
@@ -130,7 +151,7 @@ func (s *pairState) verdict(a Arrival, now time.Time) (record bool, err error) {
 	case below:
 		return false, fmt.Errorf("%w: seq %d is below the window ending at %d", ErrReplay, a.Seq, s.win.high)
 	}
-	if until, ok := s.dedup[a.MsgID]; ok && now.Before(until) {
+	if e, ok := s.dedup[a.MsgID]; ok && s.remembered(e, now) {
 		return true, fmt.Errorf("%w: %s", ErrDuplicate, a.MsgID)
 	}
 	return true, nil
@@ -138,10 +159,10 @@ func (s *pairState) verdict(a Arrival, now time.Time) (record bool, err error) {
 
 func (s *pairState) apply(a Arrival, now time.Time) {
 	s.win.mark(a.Seq, a.MsgID)
-	until := a.SentAt.Add(dedupFor)
-	if until.After(s.dedup[a.MsgID]) {
-		s.dedup[a.MsgID] = until
-	}
+	e := s.dedup[a.MsgID]
+	e.until = later(e.until, a.SentAt.Add(dedupFor))
+	e.seq = max(e.seq, a.Seq)
+	s.dedup[a.MsgID] = e
 	sp, ok := s.epochs[a.Epoch]
 	if !ok {
 		sp = &span{min: a.Seq, max: a.Seq, last: a.SentAt}
@@ -159,8 +180,8 @@ func (s *pairState) apply(a Arrival, now time.Time) {
 // sweep forgets message ids and epochs past keeping.
 func (s *pairState) sweep(now time.Time) {
 	s.n = 0
-	for id, until := range s.dedup {
-		if !now.Before(until) {
+	for id, e := range s.dedup {
+		if !s.remembered(e, now) {
 			delete(s.dedup, id)
 		}
 	}
@@ -183,6 +204,13 @@ func (s *pairState) sweep(now time.Time) {
 			delete(s.epochs, x.e)
 		}
 	}
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // MemoryReplay is a ReplayState that lasts as long as the process. Tests use it; a
@@ -238,16 +266,19 @@ type FileReplay struct {
 	cloned map[[32]byte]bool // what quarantined has found out, either way
 }
 
+// journal is one pair's file and what it rebuilds to. records mirrors the file
+// exactly, so len(records)*recordLen is always its length.
 type journal struct {
 	state   *pairState
 	records []Arrival
 	f       *os.File
+	// nextCompact is the record count at which compaction is next tried.
+	nextCompact int
 }
 
 const (
 	peersDirName = "peers"
 	recordLen    = 16 + 8 + 16 + 8 + 4
-	maxJournal   = 64 << 20
 )
 
 // compactAt is how many records a journal holds before it is rewritten with only what
@@ -263,9 +294,13 @@ func OpenFileReplay(home string) (*FileReplay, error) {
 	return &FileReplay{dir: d, pairs: map[Pair]*journal{}, cloned: map[[32]byte]bool{}}, nil
 }
 
-// syncJournal makes an appended record last. Tests that push thousands of envelopes
-// through stand in a no-op for it; the rest keep it.
-var syncJournal = (*os.File).Sync
+// syncJournal makes an appended record last, and writeJournal appends it. Tests that
+// push thousands of envelopes through stand in a no-op for the sync; one stands in a
+// failing write.
+var (
+	syncJournal  = (*os.File).Sync
+	writeJournal = (*os.File).Write
+)
 
 func journalName(p Pair) string {
 	return "replay-" + hex.EncodeToString(p.From[:]) + "-" + hex.EncodeToString(p.To[:])
@@ -299,38 +334,68 @@ func (fr *FileReplay) load(p Pair, now time.Time) (*journal, error) {
 		return j, nil
 	}
 	name := journalName(p)
-	data, err := fr.dir.ReadFile(name, maxJournal)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	j := &journal{state: newPairState(), nextCompact: compactAt}
+	whole, err := fr.read(name, j, now)
+	if err != nil {
 		return nil, err
-	}
-	j := &journal{state: newPairState()}
-	whole := len(data) / recordLen * recordLen
-	for off := 0; off < whole; off += recordLen {
-		a, ok := decodeRecord(data[off : off+recordLen])
-		if !ok {
-			// Only the last record can be torn by a crash, and it was never
-			// acknowledged; one before it that doesn't check is damage, and taking
-			// what's left could let a replay through.
-			if off+recordLen < whole {
-				return nil, fmt.Errorf("%s/%s: record %d is damaged; move the file aside to start this peer's window afresh", fr.dir.Path(), name, off/recordLen)
-			}
-			whole = off
-			break
-		}
-		j.records = append(j.records, a)
-		j.state.apply(a, now)
-	}
-	if whole != len(data) {
-		// Drop the torn tail, so new records start on a boundary.
-		if err := fr.dir.WriteFile(name, data[:whole]); err != nil {
-			return nil, err
-		}
 	}
 	if j.f, err = fr.dir.OpenAppend(name); err != nil {
 		return nil, err
 	}
+	if info, err := j.f.Stat(); err != nil || info.Size() != whole {
+		// Drop the torn tail, so new records start on a boundary.
+		if err == nil {
+			err = j.f.Truncate(whole)
+		}
+		if err == nil {
+			err = j.f.Sync()
+		}
+		if err != nil {
+			j.f.Close()
+			return nil, fmt.Errorf("%s/%s: drop a torn record: %w", fr.dir.Path(), name, err)
+		}
+	}
+	// A journal still over its compaction point is compacted on the next arrival.
 	fr.pairs[p] = j
 	return j, nil
+}
+
+// read streams a journal into j, however long it has grown, and returns the length of
+// its whole records.
+func (fr *FileReplay) read(name string, j *journal, now time.Time) (int64, error) {
+	f, err := fr.dir.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64<<10)
+	buf := make([]byte, recordLen)
+	var whole int64
+	for {
+		n, err := io.ReadFull(r, buf)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return whole, nil // a short tail is a torn write; load drops it
+		}
+		if err != nil {
+			return 0, fmt.Errorf("read %s/%s: %w", fr.dir.Path(), name, err)
+		}
+		a, ok := decodeRecord(buf[:n])
+		if !ok {
+			// Only the last record can be torn by a crash, and it was never
+			// acknowledged; one before it that doesn't check is damage, and taking
+			// what's left could let a replay through.
+			if _, err := r.Peek(1); err != io.EOF {
+				return 0, fmt.Errorf("%s/%s: record %d is damaged; move the file aside to start this peer's window afresh", fr.dir.Path(), name, whole/recordLen)
+			}
+			return whole, nil
+		}
+		j.records = append(j.records, a)
+		j.state.apply(a, now)
+		whole += recordLen
+	}
 }
 
 // Accept implements ReplayState.
@@ -356,20 +421,42 @@ func (fr *FileReplay) Accept(p Pair, a Arrival, now time.Time) error {
 	if !record {
 		return verdict
 	}
-	if _, err := j.f.Write(encodeRecord(a)); err != nil {
-		return fmt.Errorf("record an envelope: %w", err)
-	}
-	if err := syncJournal(j.f); err != nil {
-		return fmt.Errorf("record an envelope: %w", err)
+	if err := fr.append(p, j, a); err != nil {
+		return err
 	}
 	j.state.apply(a, now)
 	j.records = append(j.records, a)
-	if len(j.records) >= compactAt {
-		if err := fr.compact(p, j, now); err != nil {
-			return err
-		}
+	if len(j.records) >= j.nextCompact {
+		// The arrival is recorded already. A compaction that fails leaves the old
+		// file whole, with that record in it, and drops the journal from memory to be
+		// read again, so it costs nothing but another try.
+		_ = fr.compact(p, j, now)
 	}
 	return verdict
+}
+
+// append writes a's record and syncs it. If either fails, as a full disk makes them,
+// the file is cut back to its last whole record, so what follows still lines up, and
+// the journal is dropped from memory to be read again on the next arrival.
+func (fr *FileReplay) append(p Pair, j *journal, a Arrival) error {
+	_, err := writeJournal(j.f, encodeRecord(a))
+	if err == nil {
+		err = syncJournal(j.f)
+	}
+	if err == nil {
+		return nil
+	}
+	cut := j.f.Truncate(int64(len(j.records)) * recordLen)
+	if cut == nil {
+		cut = j.f.Sync()
+	}
+	j.f.Close()
+	delete(fr.pairs, p)
+	if cut != nil {
+		// load drops a torn tail too, when it next reads the file.
+		return fmt.Errorf("record an envelope: %w (and cut the torn record: %v)", err, cut)
+	}
+	return fmt.Errorf("record an envelope: %w", err)
 }
 
 // compact rewrites a journal with only the records the state still needs: message
@@ -393,16 +480,19 @@ func (fr *FileReplay) compact(p Pair, j *journal, now time.Time) error {
 	}
 	var keep []Arrival
 	for i, a := range j.records {
-		_, live := j.state.dedup[a.MsgID]
+		d, ok := j.state.dedup[a.MsgID]
+		live := ok && j.state.remembered(d, now)
 		inWindow := j.state.win.high-a.Seq < WindowSize
 		e, epochLive := byEpoch[a.Epoch], j.state.epochs[a.Epoch] != nil
 		if live || inWindow || epochLive && (i == e.lo || i == e.hi) {
 			keep = append(keep, a)
 		}
 	}
+	// Next time, once the journal is twice what is kept now: rewriting is then never
+	// more than about one record's worth of writing per arrival.
+	j.nextCompact = max(compactAt, 2*len(keep))
 	if 2*len(keep) > len(j.records) {
-		// Too little to drop yet: a week of queued traffic is all still needed.
-		// Try again once the journal has grown.
+		// Too little to drop yet: it is all still needed.
 		return nil
 	}
 	var data []byte

@@ -302,6 +302,11 @@ func (e *Envelopes) add(now time.Time) (*EnvelopeKey, error) {
 // Prune deletes every key whose Keep has passed, and returns their ids. It never
 // deletes the newest key, which senders may still be sealing to if this device's
 // clock or rotation stalled.
+//
+// Nothing deletes keys but Prune, and forward secrecy rests on the deleting: whatever
+// runs the protocol (the daemon, once it is wired in) must call Prune on a schedule,
+// say hourly and at start, as well as Current to rotate. A receiver already refuses a
+// key past its Keep whether or not Prune has run.
 func (e *Envelopes) Prune(now time.Time) ([]KeyID, error) {
 	var gone []KeyID
 	err := e.dir.Lock(func() error {
@@ -313,10 +318,13 @@ func (e *Envelopes) Prune(now time.Time) ([]KeyID, error) {
 			if i == 0 || !now.After(k.Keep()) {
 				continue
 			}
+			// The cache entry and the file go together under the cache's lock, so a
+			// Lookup either finds both or neither, and can't cache a key being deleted.
 			e.mu.Lock()
 			delete(e.cache, k.id)
+			err := e.dir.Remove(k.id.String() + envelopeSuffix)
 			e.mu.Unlock()
-			if err := e.dir.Remove(k.id.String() + envelopeSuffix); err != nil {
+			if err != nil {
 				return fmt.Errorf("delete envelope key %s: %w", k.id, err)
 			}
 			gone = append(gone, k.id)

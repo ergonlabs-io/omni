@@ -624,7 +624,11 @@ func TestARestoredBackupRunningBesideItsOriginalIsDetected(t *testing.T) {
 	// A restart of the original is no clone, even with its last run's messages
 	// arriving late.
 	late := seal(t, a.sender, a.to(t, b), Message{Body: []byte("late")})
-	fc2, _ := OpenFileCounter(a.home)
+	fc.Close()
+	fc2, err := OpenFileCounter(a.home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.sender = a.newSender(t, fc2)
 	send(a.sender, 10)
 	if _, err := b.recv.Open(late.Envelope); err != nil {
@@ -686,12 +690,24 @@ func TestFileStateIsPrivateAndCountersNeverRepeat(t *testing.T) {
 		n, _ := fc.Next(p)
 		got = append(got, n)
 	}
+	// While it is open, no second counter can be: it would repeat numbers.
+	if _, err := OpenFileCounter(a.home); !errors.Is(err, identity.ErrInUse) {
+		t.Fatalf("a second counter: %v", err)
+	}
 	// A crash: a new counter on the same files starts past the reserved block.
-	fc2, _ := OpenFileCounter(a.home)
+	fc.Close()
+	if _, err := fc.Next(p); err == nil {
+		t.Error("a closed counter handed out a number")
+	}
+	fc2, err := OpenFileCounter(a.home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	n, _ := fc2.Next(p)
 	if fmt.Sprint(got) != "[1 2 3 4]" || n != 7 {
 		t.Errorf("got %v then %d", got, n)
 	}
+	fc2.Close()
 	fr, _ := OpenFileReplay(b.home)
 	b.recv.State = fr
 	if _, err := b.recv.Open(seal(t, a.sender, a.to(t, b), Message{Body: []byte("x")}).Envelope); err != nil {
@@ -953,5 +969,71 @@ func TestAnEncOfTheWrongLengthIsRefused(t *testing.T) {
 	o, _, err := ParseOuter(good)
 	if err != nil || len(o.Enc) != n || o.Len() != hl {
 		t.Errorf("enc of %d bytes: %v", len(o.Enc), err)
+	}
+}
+
+// b rotates its identity twice while a still pins the first key and seals to its old
+// bundle. b no longer has the old private keys, so its NACK is signed by the current
+// key and carries both successions: a follows them from the key it pinned.
+func TestANackToARetiredIdentityCarriesTheSuccessionsToTheCurrentKey(t *testing.T) {
+	a, b, c := pair2(t)
+	first := b.key
+	oldBundle := b.bundle(t)
+	env := seal(t, a.sender, Recipient{first.Public(), oldBundle}, Message{Body: []byte("x")})
+	for range 2 {
+		c.add(time.Hour)
+		if _, _, err := identity.RotateDeviceKey(b.home, c.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, _ := identity.LoadDeviceKey(b.home)
+	rs, _ := identity.Rotations(b.home)
+	past, err := PastIdentities(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.recv.Identity, b.recv.Past = current, past
+	if err := os.Remove(filepath.Join(identity.KeyDir(b.home), "envelope", oldBundle.KeyID.String()+".key")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.recv.Open(env.Envelope)
+	var unknown *UnknownKeyError
+	if !errors.As(err, &unknown) || unknown.Nack == nil {
+		t.Fatalf("got %v (nack error %v)", err, unknown)
+	}
+	n, err := ParseNack(unknown.Nack, first.Public())
+	if err != nil {
+		t.Fatalf("checked against the key a pinned: %v", err)
+	}
+	if len(n.Successions) != 2 || !n.Identity.Equal(current.Public()) || n.Bundle.Verify(current.Public()) != nil {
+		t.Fatalf("got %d successions, identity %v", len(n.Successions), n.Identity)
+	}
+	// a re-pins along them, and what it seals to the new bundle is delivered.
+	for _, s := range n.Successions {
+		if err := a.peers.Succeed(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.recv.Open(seal(t, a.sender, Recipient{n.Identity, n.Bundle}, Message{Body: []byte("x")}).Envelope); err != nil {
+		t.Errorf("sealed to the NACK's bundle: %v", err)
+	}
+	// Checked against a key the chain doesn't start from, it fails.
+	if _, err := ParseNack(unknown.Nack, current.Public()); err == nil {
+		t.Error("a NACK with successions verified from the current key")
+	}
+	if _, err := ParseNack(unknown.Nack, a.key.Public()); err == nil {
+		t.Error("a NACK verified against a stranger's key")
+	}
+	// Tampering with a succession inside breaks it.
+	bad := bytes.Clone(unknown.Nack)
+	bad[16+1+40] ^= 1
+	if _, err := ParseNack(bad, first.Public()); err == nil {
+		t.Error("a tampered succession verified")
+	}
+	// Without a statement for a rotation, there is no chain, and no NACK is made.
+	b.recv.Past[0].Succession = nil
+	_, err = b.recv.Open(env.Envelope)
+	if !errors.As(err, &unknown) || unknown.Nack != nil || unknown.NackErr == nil {
+		t.Errorf("a broken chain: %v, %v", err, unknown.NackErr)
 	}
 }

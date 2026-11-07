@@ -163,7 +163,10 @@ bundle, which a device publishes for each envelope key, is about 1,300 bytes.
 
 The state that stops a message being replayed or delivered twice is kept in
 `~/.omni/identity/peers/`: a sequence counter for each peer this device sends to,
-and a record of what each peer has sent. The files there follow the same rules as the
+and a record of what each peer has sent. That record stays a few megabytes per peer
+however busy the peer is: it remembers a message's id for 8 days or the last 65,536
+messages from that peer, whichever is shorter. Only one omni process at a time can hold
+the send counters; a second is refused rather than allowed to reuse a number. The files there follow the same rules as the
 device key: 0600 files in a 0700 directory, refused if anyone else could change them,
 and out of every session's reach. They are part of what makes a device itself, so
 don't copy `~/.omni/identity` to another machine. A restored backup running alongside

@@ -24,7 +24,8 @@ type Succession struct {
 
 const (
 	successionContext = "omni/v1/succession"
-	successionLen     = 32 + 32 + 8 + 2*ed25519.SignatureSize
+	// SuccessionLen is a Succession's wire length.
+	SuccessionLen = 32 + 32 + 8 + 2*ed25519.SignatureSize
 )
 
 // ErrBadSuccession is a succession statement that doesn't parse or verify.
@@ -56,7 +57,7 @@ func (s Succession) Marshal() []byte {
 // ParseSuccession reads Marshal's form. It doesn't verify.
 func ParseSuccession(data []byte) (Succession, error) {
 	var s Succession
-	if len(data) != successionLen {
+	if len(data) != SuccessionLen {
 		return s, fmt.Errorf("%w: %d bytes", ErrBadSuccession, len(data))
 	}
 	copy(s.OldFP[:], data[:32])

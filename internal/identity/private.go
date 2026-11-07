@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -223,4 +224,66 @@ func lockDir(dir string, fn func() error) error {
 		}
 	}
 	return fn()
+}
+
+// Open opens name for reading as a stream, with ReadFile's checks: no link, the
+// owner's own, private. A missing file is fs.ErrNotExist.
+func (d PrivateDir) Open(name string) (*os.File, error) {
+	path, err := d.file(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDir(d.dir); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("%w: %s is a symbolic link", ErrUnsafeKey, path)
+		}
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		err = checkPrivate(path, info, false)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// ErrInUse is a lock another holder has: another process, or another open in this one.
+var ErrInUse = errors.New("in use by another process")
+
+// HoldLock takes an exclusive lock on the lock file name, without waiting, and keeps
+// it until release is called or the process exits. Locks are per open, so a second
+// HoldLock of the same name fails with ErrInUse even within one process.
+func (d PrivateDir) HoldLock(name string) (release func() error, err error) {
+	path, err := d.file(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDir(d.dir); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%s: %w", path, ErrInUse)
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return sync.OnceValue(f.Close), nil
 }

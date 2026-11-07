@@ -279,3 +279,41 @@ func TestPrivateDirRefusesNamesOutsideIt(t *testing.T) {
 		t.Error("read past its limit")
 	}
 }
+
+// Lookups racing a prune never leave a deleted key in memory.
+func TestALookupRacingAPruneDoesntKeepTheKey(t *testing.T) {
+	e, _ := OpenEnvelopes(t.TempDir())
+	old, _ := e.Current(t0)
+	e.Current(t0.Add(EnvelopeKeyRotation))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			e.Lookup(old.ID())
+		}
+	}()
+	if _, err := e.Prune(old.Keep().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if _, err := e.Lookup(old.ID()); !errors.Is(err, ErrUnknownEnvelopeKey) {
+		t.Errorf("after the prune: %v", err)
+	}
+}
+
+func TestHoldLockIsExclusiveUntilReleased(t *testing.T) {
+	d, _ := OpenPrivateDir(t.TempDir(), "peers")
+	release, err := d.HoldLock("x.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.HoldLock("x.lock"); !errors.Is(err, ErrInUse) {
+		t.Errorf("second hold: %v", err)
+	}
+	release()
+	again, err := d.HoldLock("x.lock")
+	if err != nil {
+		t.Errorf("after release: %v", err)
+	}
+	again()
+}
