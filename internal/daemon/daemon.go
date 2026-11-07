@@ -211,7 +211,9 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// The redactors learn the keys a person added before any session could print one.
 	// Reading them is the keychain's business, and can wait on it.
 	go keys.Values()
-	projects.DefaultModel = models.Default
+	projects.DefaultModel = models.DefaultIn
+	projects.Network = models.NetworkIn
+	projects.Config = models.loadIn
 	root := filepath.Join(home, "sessions")
 	signIns := NewMCPAuth(home, logger, secrets, keys)
 	defer signIns.Close()
@@ -242,7 +244,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	auditTap, stopAudit := startAudit(ctx, home, models, secrets, sessions, logger)
 	defer stopAudit()
-	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}
+	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get, Project: projects.ProjectPolicy}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	names := NewNames(home, sessions)
 	attached, err := artifacts.New(root, filepath.Join(home, "uploads"), artifacts.DefaultLimits())
@@ -267,36 +269,38 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	native := &Native{
 		Root: root, OmniHome: home, DocumentEngine: documentEngine, DocumentStage: documentStage, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
-		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.Settings,
-		SandboxEnv: models.SandboxEnv, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimits, Secrets: models.Known,
+		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.SettingsIn,
+		ProjectModel: models.DefaultIn, Budget: models.BudgetIn,
+		SandboxEnv: models.SandboxEnvIn, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimitsIn, Secrets: models.Known,
 		MCPAuth: signIns, FirstParty: shipped, Documents: &DocumentGuard{Docs: documents},
-		Policy: PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}.For,
+		Policy: rules.For,
 	}
 	srv = api.New(api.Config{
-		MCPAuth:        signIns,
-		MCPCommands:    StdioCommands{Projects: projects.projects},
-		Browsers:       NewPanes(shipped, native, projects.projects),
-		WrappedBrowser: wrappedBrowser(shipped),
-		Sessions:       sessions,
-		SummaryFile:    filepath.Join(p.Dir, summaryFile),
-		Spend:          breaker.OpenDay(p.Spend),
-		Breakers:       breaker.OpenStore(p.Breakers),
-		Projects:       projects,
-		Native:         native,
-		Artifacts:      attached,
-		TreeLimits:     models.TreeLimits,
-		Budget:         models.Budget,
-		Secrets:        models.Known,
-		APIStyle:       models.APIStyle,
-		Status:         readiness.Status,
-		Settings:       settings,
-		Wrapped:        &Headless{Settings: settings, Logf: logger.Printf},
-		Writers:        p.Writers,
-		Version:        Version,
-		Names:          names,
-		Logger:         logger,
-		Policy:         rules.Of,
-		Schedules:      schedule.NewStore(filepath.Join(home, scheduleFile)),
+		MCPAuth:          signIns,
+		MCPCommands:      StdioCommands{Projects: projects.projects},
+		Browsers:         NewPanes(shipped, native, projects.projects),
+		WrappedBrowser:   wrappedBrowser(shipped),
+		Sessions:         sessions,
+		SummaryFile:      filepath.Join(p.Dir, summaryFile),
+		Spend:            breaker.OpenDay(p.Spend),
+		Breakers:         breaker.OpenStore(p.Breakers),
+		Projects:         projects,
+		Native:           native,
+		Artifacts:        attached,
+		TreeLimits:       models.TreeLimitsIn,
+		Budget:           models.BudgetIn,
+		ScheduleDefaults: models.ScheduleDefaultsIn,
+		Secrets:          models.Known,
+		APIStyle:         models.APIStyle,
+		Status:           readiness.Status,
+		Settings:         settings,
+		Wrapped:          &Headless{Settings: settings, Logf: logger.Printf},
+		Writers:          p.Writers,
+		Version:          Version,
+		Names:            names,
+		Logger:           logger,
+		Policy:           rules.Of,
+		Schedules:        schedule.NewStore(filepath.Join(home, scheduleFile)),
 
 		SessionFiles: root,
 		Blobs:        sessionlog.NewBlobs(filepath.Join(home, blobsDir), root),

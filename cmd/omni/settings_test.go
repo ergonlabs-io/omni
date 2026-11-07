@@ -124,7 +124,7 @@ func TestDashCRefusals(t *testing.T) {
 		{"a provider key in a command", []string{"-c", "sandbox.env.inherit=OPENAI_API_KEY", "config", "show"}, "credential"},
 		{"a daemon's provider key", []string{"-c", "sandbox.env.set.ANTHROPIC_API_KEY=x", "serve"}, "credential"},
 		{"the linker", []string{"-c", "sandbox.env.set.LD_PRELOAD=/x.so", "serve"}, "load"},
-		{"no such sandbox key", []string{"-c", "sandbox.network=true", "config", "show"}, "unknown"},
+		{"no such sandbox key", []string{"-c", "sandbox.no_such_key=true", "config", "show"}, "unknown"},
 		{"an agent has no sandbox keys", []string{"-c", "sandbox.env.exclude=X", "claude"}, "native sessions"},
 		{"an agent has no mcp keys", []string{"-c", "mcp.docs.enabled=false", "claude"}, "native sessions"},
 		{"no such mcp key", []string{"-c", "mcp.docs.command=/bin/evil", "config", "show"}, "unknown"},

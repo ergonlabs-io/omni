@@ -111,11 +111,11 @@ func (s *Server) dayUse(ctx context.Context) (spending, error) {
 }
 
 // budget reads the budget, and refuses one that can't be read.
-func (s *Server) budget() (Budget, error) {
+func (s *Server) budget(project event.ProjectID) (Budget, error) {
 	if s.cfg.Budget == nil {
 		return Budget{}, nil
 	}
-	b, err := s.cfg.Budget()
+	b, err := s.cfg.Budget(project)
 	if err != nil {
 		return Budget{}, &loop.LimitError{Limit: loop.LimitBudget, Text: fmt.Sprintf("the budget in omni.conf can't be read, so nothing can be spent until it's fixed: %v", err)}
 	}

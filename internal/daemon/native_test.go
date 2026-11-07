@@ -127,7 +127,7 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 		Capacity: limiter,
 		Confine:  confine,
 		Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},
-		Settings: settings,
+		Settings: anyProject(settings),
 		Policy:   rules,
 	})
 	return client, store, backend
@@ -655,4 +655,12 @@ func TestATasksFilesAreOutOfTheSessionsReach(t *testing.T) {
 			t.Fatalf("a path to the output reached the model: %s", call.RawOutput)
 		}
 	}
+}
+
+// anyProject is settings that are the same in every project, or none.
+func anyProject(settings func(string) SessionSettings) func(event.ProjectID, string) SessionSettings {
+	if settings == nil {
+		return nil
+	}
+	return func(_ event.ProjectID, model string) SessionSettings { return settings(model) }
 }

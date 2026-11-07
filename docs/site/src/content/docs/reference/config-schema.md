@@ -91,6 +91,8 @@ variable.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `sandbox.external` | bool | `false` | Native sessions started while it's on run their commands with no sandbox of omni's, for a machine that is already isolated. Set in `omni.conf` only: not with `-c`, from a repo, or by an `OMNI_*` variable. See [Machines that are already isolated](../../configuration/configuration-file/#machines-that-are-already-isolated) |
+| `sandbox.network` | bool | `false` | Native sessions start with their commands' network on, as if you had granted it as they started. Set in `omni.conf`, with `omni serve -c`, or in [project settings](../../configuration/project-settings/). `false` in `omni.conf` is a floor: no project can turn it on |
+| `sandbox.writable` | list of strings | none | Project settings only: absolute folders outside the project's that its sessions start able to write. A repo's `read_only` still holds inside them |
 
 ## `[mcp.<id>]`
 

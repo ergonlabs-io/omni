@@ -93,6 +93,7 @@ var budgetProbes = map[string]string{
 var sandboxProbes = map[string]string{
 	"env.inherit": "PROBE_ONE,PROBE_TWO",
 	"env.exclude": "PROBE_*",
+	"network":     "true",
 }
 
 // tomlLeafPaths walks a raw config struct the way BurntSushi/toml decodes

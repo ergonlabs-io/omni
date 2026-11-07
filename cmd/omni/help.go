@@ -72,6 +72,7 @@ SUBCOMMANDS
     models       list models, and set the default
     gateway      connect omni to an inference gateway
     key          add your own API key for native sessions, and a spend cap
+    project      settings for every session in a project: omni project config
     device       show this device's name, or set it once; rotate its key
     whoami       show this device's name and its key's fingerprint
 

@@ -202,7 +202,7 @@ func TestTreeBudgetComesFromTheLogs(t *testing.T) {
 	h := newNativeHarness(t, newFakeNative())
 	c := h.client("a")
 	s := h.session(c, "s")
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		return TreeLimits{MaxDepth: 2, MaxTokens: 90, MaxWall: time.Hour}
 	}
 	meta, err := h.store.Get(context.Background(), s.ID)
@@ -236,13 +236,13 @@ func TestTreeBudgetComesFromTheLogs(t *testing.T) {
 		t.Fatalf("a child went on over budget: %v", err)
 	}
 
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		return TreeLimits{MaxDepth: 2, MaxTokens: 91, MaxWall: time.Hour}
 	}
 	if err := h.srv.admit(ctx, meta, admitSpawn); err != nil {
 		t.Fatalf("the budget counted what came before the tree: %v", err)
 	}
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		return TreeLimits{MaxDepth: 1, MaxTokens: 1000, MaxWall: time.Hour}
 	}
 	if err := h.srv.admit(ctx, kid, admitSpawn); !errors.As(err, &limit) || limit.Limit != "depth" {
@@ -259,7 +259,9 @@ func TestTreeTimeGoesByTheOldestRunningChild(t *testing.T) {
 	say(t, c, s.ID, "m1", "go")
 	root := started(t, &n.fakeNative)
 	child, got := spawned(t, n, root, "c1")
-	h.srv.cfg.TreeLimits = func() TreeLimits { return TreeLimits{MaxDepth: 2, MaxTokens: 100, MaxWall: time.Nanosecond} }
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
+		return TreeLimits{MaxDepth: 2, MaxTokens: 100, MaxWall: time.Nanosecond}
+	}
 
 	var limit *loop.LimitError
 	if err := child.Nest.Admit(context.Background()); !errors.As(err, &limit) || limit.Limit != "time" {

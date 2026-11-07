@@ -2,7 +2,7 @@
 title: CLI reference
 summary: omni's flags, subcommands, argument-passthrough rule, and exit
   codes, verified against the argument parser.
-last_updated: 2026-08-31
+last_updated: 2026-11-07
 related:
   - ../getting-started/installation/
   - ../configuration/configuration-file/
@@ -83,6 +83,7 @@ which of the two is stopping it.
 | `mcp` | Credentials for MCP servers: `login`, `token`, `secret`, `list`, `logout`, `unset`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
 | `gateway` | Connect omni's own sessions to an inference gateway: `add`, `change`, `key`, `certs`, `test`, `use`, `remove`. The key is asked for or read from stdin, and never an argument. `certs` gives a gateway its own CA bundle or client certificate. See [Inference gateways](../../configuration/gateways/). |
 | `key` | Your own API keys for native sessions: `add <provider>`, `enable`, `disable`, `remove`, and `cap <dollars>` for a daily spend cap. `add` asks for the key at a terminal without showing it, never takes it as an argument or from a pipe, and keeps it in your OS keychain. A key covers the projects you enable it for. See [Your own API key](../../configuration/credentials/#your-own-api-key-for-native-sessions). |
+| `project config` | Settings for every session in a project, by default the project of the folder you're in, or `--project NAME`: `get [KEY] [--all]` shows each value and the layer that set it, `set KEY VALUE`, `unset KEY`, `edit`, `import FILE`, `export [FILE]` and `history`. A change that loosens what sessions may do asks first unless `--yes`, and is logged. See [Project settings](../../configuration/project-settings/). |
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |

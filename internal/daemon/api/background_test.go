@@ -213,7 +213,7 @@ func TestATreesLimitHoldsAcrossSpawnsAtOnce(t *testing.T) {
 	n := newHeldNative()
 	h := newNativeHarness(t, n)
 	const limit = 3
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		l := DefaultTreeLimits()
 		l.MaxTasks = limit
 		return l
@@ -255,7 +255,7 @@ func TestATreesLimitHoldsAcrossSpawnsAtOnce(t *testing.T) {
 func TestAnEventCountsAgainstATreesLimit(t *testing.T) {
 	n := newHeldNative()
 	h := newNativeHarness(t, n)
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		l := DefaultTreeLimits()
 		l.MaxTasks = 1
 		return l

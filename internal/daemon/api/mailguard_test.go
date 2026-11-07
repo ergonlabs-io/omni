@@ -128,7 +128,7 @@ func TestChannelTripKeepsLogAcrossRestartAndMidnightUntilHumanClearance(t *testi
 	clock.Store(time.Now().Unix())
 	_, h, a, b := family(t, func(s *Server) {
 		s.cfg.Breakers = store
-		s.cfg.Budget = func() (Budget, error) { return Budget{ChannelDayMessages: 2}, nil }
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{ChannelDayMessages: 2}, nil }
 		s.now = func() time.Time { return time.Unix(clock.Load(), 0) }
 	})
 	for i := range 3 {
@@ -179,7 +179,7 @@ func TestChannelTokenBudgetAndRetries(t *testing.T) {
 	env := chat("m1", "a message")
 	body, _ := json.Marshal(env)
 	_, _, a, b := family(t, func(s *Server) {
-		s.cfg.Budget = func() (Budget, error) { return Budget{ChannelDayTokens: int64(len(body))}, nil }
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{ChannelDayTokens: int64(len(body))}, nil }
 	})
 	for range 2 {
 		if _, err := a.Mail.Post(context.Background(), string(b.Meta.ID), env); err != nil {
@@ -198,7 +198,7 @@ func TestReservedButUndeliveredRetryCannotBypassChannelTrip(t *testing.T) {
 	store := breaker.OpenStore(filepath.Join(t.TempDir(), "breakers"))
 	_, _, a, b := family(t, func(s *Server) {
 		s.cfg.Breakers = store
-		s.cfg.Budget = func() (Budget, error) { return Budget{ChannelDayMessages: 1}, nil }
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{ChannelDayMessages: 1}, nil }
 	})
 	id := breaker.ChannelID(string(a.Meta.ID), string(b.Meta.ID))
 	env := chat("reserved", "waiting for a failed recipient write")
@@ -239,7 +239,9 @@ func TestReservedButUndeliveredRetryCannotBypassChannelTrip(t *testing.T) {
 }
 
 func TestConcurrentPeerSendsCannotOverspendChannel(t *testing.T) {
-	_, _, a, b := family(t, func(s *Server) { s.cfg.Budget = func() (Budget, error) { return Budget{ChannelDayMessages: 3}, nil } })
+	_, _, a, b := family(t, func(s *Server) {
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{ChannelDayMessages: 3}, nil }
+	})
 	var wg sync.WaitGroup
 	var accepted atomic.Int64
 	for i := range 12 {
@@ -270,7 +272,9 @@ func TestHumanInputResetsImplicitButNotExplicitAncestry(t *testing.T) {
 }
 
 func TestWrappedPeerMessagesUseDaemonHopGuard(t *testing.T) {
-	b := newBridged(t, func(s *Server) { s.cfg.Budget = func() (Budget, error) { return Budget{MessageMaxHops: 2}, nil } })
+	b := newBridged(t, func(s *Server) {
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{MessageMaxHops: 2}, nil }
+	})
 	one, two := b.agent("one"), b.agent("two")
 	b.rules.set("peer laptop/shop/two * allow", "peer laptop/shop/one * allow")
 	for i := range 4 {

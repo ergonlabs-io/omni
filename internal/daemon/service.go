@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -26,11 +27,19 @@ type Projects struct {
 	// live returns the writer of a running session. A running session's log
 	// belongs to its writer, so a nil result means nothing is running it.
 	live func(event.SessionID) sessionlog.Writer
-	// DefaultModel is the model of a new session that nothing else names one for.
-	// May be nil.
-	DefaultModel func() string
+	// DefaultModel is the model of a new session in a project that nothing else names
+	// one for, and whether the project's settings chose it. May be nil.
+	DefaultModel func(event.ProjectID) (string, bool)
+	// Network says whether a native session in a project starts with its commands'
+	// network on: sandbox.network as config has it, with omni.conf's off a floor no
+	// project lifts. Nil, or an error, starts it off.
+	Network func(event.ProjectID) (bool, error)
 	// Browsers are the projects' browsers and profiles.
 	Browsers Browsers
+	// Config loads what a native session in a project runs with, for project.config.
+	// Nil loads it from the home with no -c.
+	Config func(event.ProjectID) (*config.Effective, error)
+	home   string
 }
 
 // NewProjects returns the operations for an omni home. live may be nil.
@@ -43,6 +52,7 @@ func NewProjects(home string, live func(event.SessionID) sessionlog.Writer) *Pro
 		sessions: sessionlog.NewStore(filepath.Join(home, "sessions")),
 		live:     live,
 		Browsers: Browsers{home: home},
+		home:     home,
 	}
 }
 
@@ -89,12 +99,6 @@ func (s *Projects) CreateProject(clientKey, name string, folders []event.Folder)
 		return project.Project{}, errors.New("daemon: project.create needs a client key")
 	}
 	return s.projects.Create(clientKey, name, folders)
-}
-
-// UpdateProject changes a project. Running sessions are unaffected, because each
-// has its own copy of the folders.
-func (s *Projects) UpdateProject(id event.ProjectID, u project.Update) (project.Project, error) {
-	return s.projects.Update(id, u)
 }
 
 // RemoveProject deletes a project once no session belongs to it, and its browser
@@ -145,9 +149,26 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	if err != nil {
 		return event.SessionMeta{}, "", err
 	}
+	// Settings that don't check refuse the session: they are a person's, and going on
+	// without them could run it with less care than they asked for.
+	settings, err := config.ParseProjectSettings(p.Settings)
+	if err != nil {
+		return event.SessionMeta{}, "", fmt.Errorf("%w: project %s: %w", project.ErrSettings, p.Name, err)
+	}
 	folders, err := project.SessionFolders(p, path)
 	if err != nil {
 		return event.SessionMeta{}, "", err
+	}
+	// Folders the project's settings make writable go in before the repos' rules, so
+	// a repo among them still has its say.
+	writable, err := project.Writable(settings)
+	if err != nil {
+		return event.SessionMeta{}, "", err
+	}
+	for _, w := range writable {
+		if !slices.ContainsFunc(folders, func(f event.Folder) bool { return f.Path == w.Path }) {
+			folders = append(folders, w)
+		}
 	}
 	folders, ignored, err := project.Narrow(folders)
 	if err != nil {
@@ -156,14 +177,28 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	if folders, err = project.NarrowLinked(folders, path); err != nil {
 		return event.SessionMeta{}, "", err
 	}
+	folders, ignoredProject, err := project.NarrowProject(folders, p.Folders, settings.ReadOnly())
+	if err != nil {
+		return event.SessionMeta{}, "", err
+	}
+	if ignored == "" {
+		ignored = ignoredProject
+	} else if ignoredProject != "" {
+		ignored += "; " + ignoredProject
+	}
 
 	meta.ProjectID = p.ID
 	meta.Folders = folders
-	if meta.Model == "" {
-		meta.Model = p.Defaults.Model
-	}
 	if meta.Model == "" && s.DefaultModel != nil {
-		meta.Model = s.DefaultModel()
+		model, fromProject := s.DefaultModel(p.ID)
+		meta.Model = model
+		if fromProject && model != "" {
+			meta.ModelFrom = event.ModelFromProject
+		}
+	}
+	if meta.Model == "" && settings.Model() != "" {
+		// A daemon with no config to ask still has the project's word.
+		meta.Model, meta.ModelFrom = settings.Model(), event.ModelFromProject
 	}
 	return meta, ignored, nil
 }
@@ -171,14 +206,34 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 // StartSession creates the session PlanSession worked out, with its notice, if
 // any, as the first thing in its log. The caller owns the returned log and lease.
 func (s *Projects) StartSession(ctx context.Context, meta event.SessionMeta, ignored string) (sessionlog.Log, sessionlog.Lease, error) {
+	network := false
+	if meta.Kind == event.SessionKind("native") && meta.ProjectID != "" && s.Network != nil {
+		on, err := s.Network(meta.ProjectID)
+		if err != nil {
+			return nil, nil, err
+		}
+		network = on
+	}
 	log, lease, err := s.sessions.Create(ctx, meta)
 	if err != nil {
 		return nil, nil, err
 	}
+	var items []event.Item
 	if ignored != "" {
+		items = append(items, event.Item{Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: ignored}})
+	}
+	if network {
+		// What a person would do with session.grantNetwork as it starts, said once for
+		// every session in the project. A session's commands get the network from
+		// their first, and the session's own grants change it from there.
+		items = append(items,
+			event.Item{Body: event.Notice{Level: "info", Code: "project_network_on", Text: "sandbox.network in this project's settings starts this session with its commands' network on"}},
+			event.Item{Body: event.NetworkGrant{Allow: true}})
+	}
+	for _, item := range items {
 		id, err := randomItemID()
 		if err == nil {
-			item := event.Item{ID: id, Body: event.Notice{Level: "warn", Code: "repo_rule_ignored", Text: ignored}}
+			item.ID = id
 			_, err = log.Append(ctx, lease.Epoch(), item)
 		}
 		if err != nil {
@@ -261,6 +316,22 @@ func (s *Projects) PlanFolderGrant(ctx context.Context, id event.SessionID, clie
 	if err != nil {
 		return api.FolderGrantPlan{}, err
 	}
+	// The project's own read_only rules hold a grant too, as a repo's do.
+	if meta.ProjectID != "" {
+		if ps, p, err := s.projects.Settings(meta.ProjectID); err == nil {
+			var more string
+			if grant, more, err = project.NarrowGrantProject(grant, p.Folders, ps.ReadOnly()); err != nil {
+				return api.FolderGrantPlan{}, err
+			}
+			if ignored == "" {
+				ignored = more
+			} else if more != "" {
+				ignored += "; " + more
+			}
+		} else if !errors.Is(err, project.ErrNotFound) {
+			return api.FolderGrantPlan{}, err
+		}
+	}
 	plan := api.FolderGrantPlan{
 		Grant:  event.Item{ID: itemID, Body: grant},
 		Widens: project.Widens(have, grant),
@@ -323,4 +394,18 @@ func randomItemID() (event.ItemID, error) {
 		return "", err
 	}
 	return event.ItemID("itm_" + hex.EncodeToString(b[:])), nil
+}
+
+// ProjectPolicy is the policy rules in a project's settings, and what to call them. A
+// project that is gone has none. Settings that don't check are an error, as rules
+// that can't be read can't be followed.
+func (s *Projects) ProjectPolicy(id event.ProjectID) ([]string, string, error) {
+	ps, p, err := s.projects.Settings(id)
+	if errors.Is(err, project.ErrNotFound) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return ps.Policy(), config.ProjectSource(p.Name, string(p.ID)), nil
 }

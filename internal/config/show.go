@@ -177,6 +177,42 @@ func (e *Effective) Rows() []Row {
 	if e.SandboxExternal.V {
 		add(sandboxExternalKey, "true", e.SandboxExternal.Source)
 	}
+	if e.SandboxNetwork.Source != builtinSource {
+		add("sandbox.network", fmt.Sprintf("%v", e.SandboxNetwork.V), e.SandboxNetwork.Source)
+	}
+	if e.SandboxWritable.Source != "" {
+		add("sandbox.writable", strings.Join(e.SandboxWritable.V, ", "), e.SandboxWritable.Source)
+	}
+	if e.ProjectReadOnly.Source != "" {
+		add("read_only", strings.Join(e.ProjectReadOnly.V, ", "), e.ProjectReadOnly.Source)
+	}
+	if e.ProjectPolicy.Source != "" {
+		add("policy", fmt.Sprintf("%d rules", len(e.ProjectPolicy.V)), e.ProjectPolicy.Source)
+	}
+	if e.Bridge.Source != builtinSource {
+		add("bridge", fmt.Sprintf("%v", e.Bridge.V), e.Bridge.Source)
+	}
+	if e.Nudge.Source != builtinSource {
+		add("nudge", fmt.Sprintf("%v", e.Nudge.V), e.Nudge.Source)
+	}
+	for _, v := range []struct {
+		path  string
+		value Value[string]
+	}{
+		{"schedule.time_zone", e.ScheduleTimeZone},
+		{"schedule.on_missed", e.ScheduleOnMissed},
+		{"schedule.expires_in", e.ScheduleExpiresIn},
+	} {
+		if v.value.Source != "" {
+			add(v.path, fmt.Sprintf("%q", v.value.V), v.value.Source)
+		}
+	}
+	if e.ScheduleMaxTokensPerFiring.Source != "" {
+		add("schedule.max_tokens_per_firing", fmt.Sprint(e.ScheduleMaxTokensPerFiring.V), e.ScheduleMaxTokensPerFiring.Source)
+	}
+	if e.ScheduleMaxTokensTotal.Source != "" {
+		add("schedule.max_tokens_total", fmt.Sprint(e.ScheduleMaxTokensTotal.V), e.ScheduleMaxTokensTotal.Source)
+	}
 	if e.SandboxInherit.Source != builtinSource {
 		add("sandbox.env.inherit", strings.Join(e.SandboxInherit.V, ", "), e.SandboxInherit.Source)
 	}
@@ -212,6 +248,12 @@ func (e *Effective) Show() string {
 	var b strings.Builder
 	for _, r := range rows {
 		fmt.Fprintf(&b, "%-*s  %-*s  %s\n", wPath, r.Path, wVal, r.Value, r.Source)
+	}
+	if len(e.Tightened) > 0 {
+		b.WriteString("\nproject settings kept tighter (these only ever tighten):\n")
+		for _, t := range e.Tightened {
+			fmt.Fprintf(&b, "  %s\n", t)
+		}
 	}
 	return b.String()
 }

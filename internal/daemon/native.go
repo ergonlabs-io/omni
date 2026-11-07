@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,9 +56,10 @@ type Native struct {
 	// Confine makes a session's sandbox, for a run. Nil means the real one. It
 	// exists for tests: a host that can't sandbox has no way to run a session.
 	Confine func(api.NativeSession) (Confinement, error)
-	// SandboxEnv says what reaches a command a session runs. It is asked by every run,
-	// so a change applies from a session's next one. Nil means what the sandbox keeps.
-	SandboxEnv func() config.SandboxEnv
+	// SandboxEnv says what reaches a command a session runs, in its project. It is
+	// asked by every run, so a change applies from a session's next one. Nil means what
+	// the sandbox keeps.
+	SandboxEnv func(event.ProjectID) config.SandboxEnv
 	// External says sandbox.external is still on in omni.conf. A session whose record
 	// says it started external runs that way only while it is, and otherwise gets
 	// omni's own sandbox, which is never less. Nil means off.
@@ -65,10 +67,18 @@ type Native struct {
 	// Retention is sessions.retention_days, which bounds how old a checkpoint gets.
 	// Nil means the checkpoint store's default.
 	Retention func() time.Duration
-	// Settings says what config gives a session on a model. It is asked by every run,
-	// so a change applies from a session's next one. Nil means Limits and nothing else.
-	Settings func(model string) SessionSettings
-	Limits   loop.Limits
+	// Settings says what config gives a session on a model, in its project. It is
+	// asked by every run, so a change applies from a session's next one. Nil means
+	// Limits and nothing else.
+	Settings func(project event.ProjectID, model string) SessionSettings
+	// ProjectModel is the model a project's settings name, and whether they name one.
+	// A session whose model they chose follows them from its next run. Nil follows
+	// nothing.
+	ProjectModel func(event.ProjectID) (string, bool)
+	// Budget is what a session in a project may spend, for the line a run logs when
+	// that changed under it. Nil logs none.
+	Budget func(event.ProjectID) (api.Budget, error)
+	Limits loop.Limits
 	// Secrets says what this daemon knows to be secret by value. It is asked by every
 	// run, so a key added to the credentials file counts from a session's next one. Nil
 	// means what is in its environment.
@@ -80,9 +90,9 @@ type Native struct {
 	FirstParty *firstparty.Launcher
 	// Documents checks the Office files each turn changes. Nil checks nothing.
 	Documents loop.DocumentGuard
-	// MCPLimits is [mcp]. It is asked by every run, so a change applies from a
-	// session's next one. Nil means nobody has said anything.
-	MCPLimits func() (map[string]config.MCPLimit, error)
+	// MCPLimits is [mcp], in a project. It is asked by every run, so a change applies
+	// from a session's next one. Nil means nobody has said anything.
+	MCPLimits func(event.ProjectID) (map[string]config.MCPLimit, error)
 	// Gone says why a session that last called this gateway can't go on with it, or nil
 	// if it can. It is asked by every run, as a session between runs holds no provider
 	// to refuse it. Nil means a gateway is never gone.
@@ -95,6 +105,18 @@ type Native struct {
 	// runs, for as long as the daemon is up.
 	egressMu sync.Mutex
 	egress   map[event.SessionID]*egress.Rules
+
+	// applied is what each session last ran with of what its project's settings can
+	// change while it runs, so a run can log when that changed.
+	appliedMu sync.Mutex
+	applied   map[event.SessionID]appliedSettings
+}
+
+// appliedSettings is what a run went by of what project settings can change under a
+// running session.
+type appliedSettings struct {
+	model  string
+	budget string
 }
 
 // SessionSettings is what config gives one session.
@@ -144,7 +166,7 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}
 	}
 	if n.SandboxEnv != nil {
-		opts.Env = n.SandboxEnv()
+		opts.Env = n.SandboxEnv(s.Meta.ProjectID)
 	}
 	return sandbox.New(opts)
 }
@@ -276,6 +298,11 @@ var _ api.Native = (*Native)(nil)
 // resolve picks a session's model and API. It is asked again by every run, so
 // setting a model or adding a key is enough to mend a session that couldn't run.
 func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, bool, error) {
+	if s.Meta.ModelFrom == event.ModelFromProject && n.ProjectModel != nil {
+		if model, ok := n.ProjectModel(s.Meta.ProjectID); ok && model != "" {
+			s.Meta.Model = model
+		}
+	}
 	if s.Meta.Model == "" && n.DefaultModel != nil {
 		s.Meta.Model = n.DefaultModel()
 	}
@@ -294,7 +321,12 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 	settings := userSettings()
 	tuned := SessionSettings{Limits: n.Limits}
 	if n.Settings != nil {
-		tuned = n.Settings(s.Meta.Model)
+		tuned = n.Settings(s.Meta.ProjectID, s.Meta.Model)
+	}
+	var mcpLimits func() (map[string]config.MCPLimit, error)
+	if n.MCPLimits != nil {
+		id := s.Meta.ProjectID
+		mcpLimits = func() (map[string]config.MCPLimit, error) { return n.MCPLimits(id) }
 	}
 	shipped := withoutBrowser(n.FirstParty.ForSession(s.Meta.ProjectID, s.Meta.ID), s.Meta, false)
 	if realModel {
@@ -329,7 +361,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		MCPAuth:         n.MCPAuth,
 		FirstParty:      shipped,
 		DocGuard:        n.Documents,
-		MCPLimits:       n.MCPLimits,
+		MCPLimits:       mcpLimits,
 		OwnServers:      s.Own,
 	}
 }
@@ -420,9 +452,13 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err := n.stillThere(ctx, s); err != nil {
 		return refuse(ctx, s, loop.NoticeGatewayGone, err)
 	}
+	started := s.Meta.Model
 	s, p, overridden, err := n.resolve(s)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
+	}
+	if err := n.logApplied(ctx, s, started); err != nil {
+		return err
 	}
 	// Rules that can't be read can't be followed, and leaving them out could allow
 	// what they stop, so no run starts until they're mended.
@@ -510,4 +546,59 @@ func appendNotice(ctx context.Context, s api.NativeSession, level, code, text st
 		Body: event.Notice{Level: level, Code: code, Text: text}}
 	_, err := s.Log.Append(ctx, s.Lease.Epoch(), item)
 	return err
+}
+
+// NoticeProjectSettings is the notice a run logs when its project's settings changed
+// what a running session goes by: the model it follows, or what it may spend.
+const NoticeProjectSettings = "project_settings_applied"
+
+// logApplied logs what changed, since this session's last run, of what its project's
+// settings can change while it runs, and remembers what this run goes by. started is
+// the model on the session's record. A daemon that has just started compares with
+// that and nothing else, so a budget changed while it was down goes unremarked, and a
+// model it already followed is said again, once.
+func (n *Native) logApplied(ctx context.Context, s api.NativeSession, started string) error {
+	now := appliedSettings{model: s.Meta.Model}
+	if n.Budget != nil && s.Meta.ProjectID != "" {
+		if b, err := n.Budget(s.Meta.ProjectID); err == nil {
+			now.budget = budgetText(b)
+		}
+	}
+	n.appliedMu.Lock()
+	if n.applied == nil {
+		n.applied = map[event.SessionID]appliedSettings{}
+	}
+	was, seen := n.applied[s.Meta.ID]
+	n.applied[s.Meta.ID] = now
+	n.appliedMu.Unlock()
+	if !seen {
+		was = appliedSettings{model: started, budget: now.budget}
+	}
+	var changed []string
+	if was.model != now.model && s.Meta.ModelFrom == event.ModelFromProject {
+		changed = append(changed, fmt.Sprintf("this session now runs on %s, as its project's settings say (it was on %s)", now.model, was.model))
+	}
+	if was.budget != now.budget {
+		changed = append(changed, fmt.Sprintf("its budget is now %s (it was %s)", now.budget, was.budget))
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return appendNotice(ctx, s, "info", NoticeProjectSettings, "project settings changed: "+strings.Join(changed, "; "))
+}
+
+// budgetText is a budget as a person reads it: the caps it sets, by name. It reads
+// the whole value rather than any one limit, as limits are kept in one place.
+func budgetText(b api.Budget) string {
+	var parts []string
+	for _, f := range strings.Fields(strings.Trim(fmt.Sprintf("%+v", b), "{}")) {
+		name, v, ok := strings.Cut(f, ":")
+		if ok && v != "0" && v != "" && name != "Broken" {
+			parts = append(parts, name+" "+v)
+		}
+	}
+	if len(parts) == 0 {
+		return "no cap"
+	}
+	return strings.Join(parts, ", ")
 }

@@ -217,6 +217,13 @@ var methodTable = func() map[string]method {
 		def("project.update", grantManage, (*call).projectUpdate),
 		def("project.remove", grantManage, (*call).projectRemove),
 		def("project.clearBrowser", grantManage, (*call).projectClearBrowser),
+		// Settings can loosen what every session in a project may do, so changing them
+		// takes the grant that changes the daemon's own.
+		def("project.config.get", grantObserve, (*call).projectConfigGet),
+		def("project.config.set", grantConfigure, (*call).projectConfigSet),
+		def("project.config.unset", grantConfigure, (*call).projectConfigUnset),
+		def("project.config.replace", grantConfigure, (*call).projectConfigReplace),
+		def("project.config.history", grantObserve, (*call).projectConfigHistory),
 
 		def("approval.list", grantApproval, (*call).approvalList),
 		def("approval.decide", grantApproval, (*call).approvalDecide),
@@ -1607,9 +1614,11 @@ func (c *call) projectCreate(p CreateProjectParams) (ProjectResult, error) {
 
 func (c *call) projectUpdate(p UpdateProjectParams) (ProjectResult, error) {
 	updated, err := c.s.cfg.Projects.UpdateProject(p.ProjectID, project.Update{
-		Name:     p.Name,
-		Folders:  p.Folders,
-		Defaults: p.Defaults,
+		Name:      p.Name,
+		Folders:   p.Folders,
+		Defaults:  p.Defaults,
+		Confirmed: p.Confirm,
+		By:        c.c.identity,
 	})
 	return ProjectResult{updated}, err
 }

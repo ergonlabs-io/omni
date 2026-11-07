@@ -16,6 +16,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/artifacts"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -498,6 +499,9 @@ var errorCodes = []errorCode{
 	{project.ErrTooBroad, rpcServerError, CodeTooBroad, detail},
 	{project.ErrInvalid, rpcInvalidParams, CodeInvalidParams, detail},
 	{project.ErrHasSessions, rpcServerError, CodeProjectNotEmpty, detail},
+	{project.ErrSettingsChanged, rpcServerError, CodeSettingsChanged, detail},
+	{project.ErrSettings, rpcInvalidParams, CodeInvalidParams, detail},
+	{config.ErrProjectSettings, rpcInvalidParams, CodeInvalidParams, detail},
 	{firstparty.ErrBrowserBusy, rpcServerError, CodeSessionBusy, detail},
 	{ErrBadSetting, rpcInvalidParams, CodeInvalidParams, detail},
 	{ErrSettingLocked, rpcServerError, CodeSettingLocked, detail},

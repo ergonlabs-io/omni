@@ -1,6 +1,6 @@
 ---
 title: Configuration file
-summary: The ~/.omni tree, omni.conf's TOML keys, the six precedence layers,
+summary: The ~/.omni tree, omni.conf's TOML keys, the seven precedence layers,
   and how to find out which layer set a value.
 last_updated: 2026-11-07
 related:
@@ -29,9 +29,10 @@ replace.
 | 1 | Built-in defaults | compiled in |
 | 2 | `~/.omni/omni.conf` `[defaults]` | global |
 | 3 | `~/.omni/omni.conf` `[agents.X]` | per-agent |
-| 4 | `./.omni.conf` | per-project |
-| 5 | `OMNI_*` environment variables | per-invocation |
-| 6 | CLI flags | highest |
+| 4 | `./.omni.conf` | the repo's file |
+| 5 | [Project settings](../project-settings/) | yours, for every session in the project |
+| 6 | `OMNI_*` environment variables | per-invocation |
+| 7 | CLI flags | highest |
 
 `omni init` writes a single `omni.conf` holding everything, with per-agent
 settings in `[agents.<name>]` tables. That is the only place a per-agent
@@ -45,8 +46,15 @@ files' lists a reader could predict.
 Layer 4 is read from the working directory **only**. omni does not walk up
 parent directories: ancestor-walking config is a footgun on a tool that
 rewrites which model serves your requests, and you should be able to tell
-what omni will do by looking at one directory. It may also set only three
+what omni will do by looking at one directory. It may also set only four
 keys — see [Per-project config](../per-project-config/).
+
+Layer 5 is the settings of the project a session belongs to, which omni keeps with
+the project's record and you change with `omni project config`. They beat the repo's
+file, as they're your own choice and not something checked in, and use this file's
+names. A few keys only ever tighten whatever layer is higher (`read_only`, a denied
+tool, the network turned off here), and some stay global: see
+[Project settings](../project-settings/).
 
 ## Global keys
 
@@ -173,8 +181,11 @@ model   = "claude-sonnet-5"  # a session that names no model, and whose project 
 backend = "local"            # one of your [backends], on this machine
 ```
 
-A session's model is the one it was created with, then its project's default, then
-`native.model`, then the `model` of the backend `native.backend` names.
+A session's model is the one it was created with, then `native.model` as the layers
+have it, project settings included, then the `model` of the backend `native.backend`
+names. A session whose model came from its project's settings follows them: change
+`native.model` there and it runs on the new model from its next turn, and logs that it
+did.
 
 ### Child sessions
 
@@ -722,7 +733,7 @@ Every key, its default, and whether it is applied yet is listed in the
 [config schema](../../reference/config-schema/).
 
 When something is surprising, `omni config show` annotates each effective
-value with the layer that set it. With six layers, "why is omni doing
+value with the layer that set it. With seven layers, "why is omni doing
 that?" is the question, and provenance is the whole answer.
 
 ## Peer message limits

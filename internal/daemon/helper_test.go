@@ -243,7 +243,7 @@ func runWithHelper(t *testing.T, m Models, workspace, until string, logs ...*syn
 		Provider: m.Provider,
 		Capacity: capacity.New(capacity.Options{}),
 		Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{scratch: t.TempDir()}, nil },
-		Settings: limits,
+		Settings: func(_ event.ProjectID, model string) SessionSettings { return limits(model) },
 		Secrets:  known(m),
 	})
 	if workspace == "" {

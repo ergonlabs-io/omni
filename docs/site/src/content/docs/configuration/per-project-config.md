@@ -2,7 +2,7 @@
 title: Per-project config
 summary: What ./.omni.conf may set, why the allowlist is short, and why omni
   never reads config from parent directories.
-last_updated: 2026-08-31
+last_updated: 2026-11-07
 related:
   - ../configuration/configuration-file/
   - ../configuration/environment-variables/
@@ -23,9 +23,15 @@ match = "claude-opus-*"
 model = "claude-sonnet-5"
 ```
 
-This is layer 4 of [six](../configuration-file/#precedence): it overrides
-your global and per-agent files, and is overridden by `OMNI_*` variables and
-CLI flags.
+This is layer 4 of [seven](../configuration-file/#precedence): it overrides
+your global and per-agent files, and is overridden by
+[project settings](../project-settings/), `OMNI_*` variables and CLI flags.
+
+Project settings are the place for what you want for every session in a project:
+they are yours rather than the repository's, so they may set far more than this
+file, and where the two disagree, yours win. They can't undo what this file
+tightens: a `read_only` path here stays read-only, and a `deny` rule here still
+denies.
 
 ## The allowlist
 

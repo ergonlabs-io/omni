@@ -31,7 +31,7 @@ func budgetSessions(t *testing.T) (*harness, event.SessionMeta, func(Budget)) {
 	}
 	meta.Model = pricedModel
 	return h, meta, func(b Budget) {
-		h.srv.cfg.Budget = func() (Budget, error) { return b, nil }
+		h.srv.cfg.Budget = func(event.ProjectID) (Budget, error) { return b, nil }
 	}
 }
 
@@ -168,7 +168,7 @@ func TestSpendingThatCantBeMeasuredStopsTheBudgetThatNeedsIt(t *testing.T) {
 func TestABudgetThatCantBeReadStopsSessions(t *testing.T) {
 	h, meta, set := budgetSessions(t)
 	ctx := context.Background()
-	h.srv.cfg.Budget = func() (Budget, error) { return Budget{}, errors.New("line 3: not TOML") }
+	h.srv.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{}, errors.New("line 3: not TOML") }
 	budgetRefusal(t, h.srv.admit(ctx, meta, admitCall), "can't be read")
 	set(Budget{Broken: "budget.day_max_dollars"})
 	budgetRefusal(t, h.srv.admit(ctx, meta, admitCall), "budget.day_max_dollars")

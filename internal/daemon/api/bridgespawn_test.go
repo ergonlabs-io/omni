@@ -160,7 +160,7 @@ func TestSessionResultIsOnlyForThisSessionsChildren(t *testing.T) {
 
 func TestAWrappedParentsTreeKeepsToItsLimits(t *testing.T) {
 	b := newBridged(t, func(s *Server) {
-		s.cfg.TreeLimits = func() TreeLimits {
+		s.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 			return TreeLimits{MaxDepth: 1, MaxTokens: 1_000_000, MaxWall: time.Hour, MaxTasks: 1}
 		}
 	})
@@ -192,7 +192,7 @@ func TestAWrappedParentsTreeKeepsToItsLimits(t *testing.T) {
 
 func TestAWrappedParentsTreeKeepsToItsTokens(t *testing.T) {
 	b := newBridged(t, func(s *Server) {
-		s.cfg.TreeLimits = func() TreeLimits {
+		s.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 			return TreeLimits{MaxDepth: 2, MaxTokens: 100, MaxWall: time.Hour, MaxTasks: 8}
 		}
 	})

@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
@@ -60,15 +61,31 @@ var (
 
 // Project is the record a client sees.
 type Project struct {
-	ID          event.ProjectID `json:"id"`
-	Name        string          `json:"name"`
-	Aliases     []string        `json:"aliases"` // earlier names, which still resolve
-	Folders     []event.Folder  `json:"folders"`
-	Defaults    Defaults        `json:"defaults"`
-	CreatedAtMs int64           `json:"createdAtMs"`
+	ID      event.ProjectID `json:"id"`
+	Name    string          `json:"name"`
+	Aliases []string        `json:"aliases"` // earlier names, which still resolve
+	Folders []event.Folder  `json:"folders"`
+	// Defaults is the first shape of a project's settings, kept for clients that know
+	// no other. It is worked out from Settings: model is native.model, and bridge and
+	// nudge are the keys of those names. Setting it through Update sets those keys.
+	Defaults Defaults `json:"defaults"`
+	// Settings is the project's own layer of configuration, as TOML in omni.conf's
+	// names, applied to every session in the project. See config.ProjectLayer.
+	Settings string `json:"settings"`
+	// SettingsRev counts the changes to Settings, so a client that read them can
+	// change them without writing over someone else's change.
+	SettingsRev int64 `json:"settingsRev"`
+	CreatedAtMs int64 `json:"createdAtMs"`
 }
 
-// Defaults are what a new session in the project starts with.
+// Layer is the project's settings as config takes them.
+func (p Project) Layer() *config.ProjectLayer {
+	return &config.ProjectLayer{ID: string(p.ID), Name: p.Name, Settings: p.Settings}
+}
+
+// Defaults are what a new session in the project starts with: the first, narrower
+// shape of project settings. Policy and Budget were never read by anything, and are
+// kept as they were written.
 type Defaults struct {
 	Model  string `json:"model,omitempty"`
 	Policy string `json:"policy,omitempty"`
@@ -80,11 +97,15 @@ type Defaults struct {
 }
 
 // Update changes a project. A nil field is left as it is. Folders replaces the
-// whole list.
+// whole list. Defaults sets the settings keys it stands for, and leaves the others.
 type Update struct {
 	Name     *string
 	Folders  []event.Folder
 	Defaults *Defaults
+	// Confirmed says a person agreed to what Defaults loosens, and By who asked. The
+	// store takes neither: the daemon checks and logs them.
+	Confirmed bool
+	By        string
 }
 
 // record is a project's file. The client key stays out of Project because it
@@ -93,6 +114,8 @@ type record struct {
 	Project
 	ClientKey string `json:"clientKey,omitempty"`
 	Request   string `json:"request,omitempty"` // a hash of the name and folders first asked for
+	// SettingsVersion is the shape Settings is in. See migrate.
+	SettingsVersion int `json:"settingsVersion,omitempty"`
 }
 
 // Store is the projects under an omni home, one file each. Files are read on every
@@ -320,7 +343,7 @@ func (s *Store) create(clientKey, request, name string, folders []event.Folder) 
 	if err != nil {
 		return Project{}, err
 	}
-	r := record{ClientKey: clientKey, Request: request, Project: Project{
+	r := record{ClientKey: clientKey, Request: request, SettingsVersion: settingsVersion, Project: Project{
 		ID:          id,
 		Name:        name,
 		Aliases:     []string{},
@@ -383,7 +406,15 @@ func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
 		r.Folders = folders
 	}
 	if u.Defaults != nil {
-		r.Defaults = *u.Defaults
+		settings, err := withDefaults(r.Settings, *u.Defaults)
+		if err != nil {
+			return Project{}, fmt.Errorf("%w: %w", ErrSettings, err)
+		}
+		if settings != r.Settings {
+			r.Settings = settings
+			r.SettingsRev++
+		}
+		r.Defaults = defaultsOf(r.Settings, *u.Defaults)
 	}
 	if err := s.write(r); err != nil {
 		return Project{}, err
@@ -408,7 +439,16 @@ func (s *Store) Remove(id event.ProjectID) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// The log goes with the record: a new project with these folders starts clean.
+	if history, herr := s.historyFile(id); herr == nil {
+		if rerr := os.Remove(history); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return rerr
+		}
+	}
+	return nil
 }
 
 // exclusive keeps every other writer out until the function it returns is called.
@@ -502,6 +542,7 @@ func readRecord(path string) (record, error) {
 	if string(r.ID)+".json" != filepath.Base(path) {
 		return r, fmt.Errorf("project: %s holds project %q", path, r.ID)
 	}
+	migrate(&r)
 	return r, nil
 }
 

@@ -98,7 +98,7 @@ func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelo
 			break
 		}
 	}
-	budget, err := s.budget()
+	budget, err := s.budget("")
 	if err != nil {
 		return 0, err
 	}

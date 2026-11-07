@@ -1814,6 +1814,52 @@
       ],
       "type": "object"
     },
+    "Change": {
+      "properties": {
+        "atMs": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "confirmed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loosened": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Loosening"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "atMs",
+        "by",
+        "method",
+        "rev"
+      ],
+      "type": "object"
+    },
     "CheckState": {
       "properties": {
         "atMs": {
@@ -3077,6 +3123,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ApprovalDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loosened": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Loosening"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -5456,6 +5515,25 @@
       ],
       "type": "object"
     },
+    "Loosening": {
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "MCPBeginParams": {
       "properties": {
         "clientId": {
@@ -6793,6 +6871,12 @@
         },
         "name": {
           "type": "string"
+        },
+        "settings": {
+          "type": "string"
+        },
+        "settingsRev": {
+          "type": "integer"
         }
       },
       "required": [
@@ -6801,7 +6885,330 @@
         "aliases",
         "folders",
         "defaults",
+        "settings",
+        "settingsRev",
         "createdAtMs"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigEntry": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "layer",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigHistoryResult": {
+      "properties": {
+        "changes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Change"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "changes"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigRef": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ProjectConfigReplaceParams": {
+      "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ifRev": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "settings"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigResult": {
+      "properties": {
+        "entries": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProjectConfigEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keys": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "settings": {
+          "type": "string"
+        },
+        "tightened": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProjectTightening"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "settings",
+        "rev",
+        "entries",
+        "tightened",
+        "keys",
+        "note"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigSetParams": {
+      "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ifRev": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigUnsetParams": {
+      "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ifRev": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "ProjectConfigWriteResult": {
+      "properties": {
+        "loosened": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Loosening"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project",
+        "loosened",
+        "note"
       ],
       "type": "object"
     },
@@ -6824,6 +7231,29 @@
       },
       "required": [
         "project"
+      ],
+      "type": "object"
+    },
+    "ProjectTightening": {
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "kept": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "wanted": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "wanted",
+        "kept",
+        "by"
       ],
       "type": "object"
     },
@@ -9306,6 +9736,16 @@
     },
     "UpdateProjectParams": {
       "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "defaults": {
           "anyOf": [
             {
@@ -10197,6 +10637,51 @@
         "$ref": "#/$defs/Empty"
       },
       "x-grant": "session.manage"
+    },
+    "project.config.get": {
+      "params": {
+        "$ref": "#/$defs/ProjectConfigRef"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectConfigResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "project.config.history": {
+      "params": {
+        "$ref": "#/$defs/ProjectConfigRef"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectConfigHistoryResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "project.config.replace": {
+      "params": {
+        "$ref": "#/$defs/ProjectConfigReplaceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectConfigWriteResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "project.config.set": {
+      "params": {
+        "$ref": "#/$defs/ProjectConfigSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectConfigWriteResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "project.config.unset": {
+      "params": {
+        "$ref": "#/$defs/ProjectConfigUnsetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProjectConfigWriteResult"
+      },
+      "x-grant": "daemon.configure"
     },
     "project.create": {
       "params": {

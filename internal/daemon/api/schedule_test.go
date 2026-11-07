@@ -614,7 +614,7 @@ func TestAFiringPastItsLimitStartsNoTurn(t *testing.T) {
 // What a person set for all sessions stops a firing like anything else.
 func TestAFiringCountsAgainstTheBudget(t *testing.T) {
 	h := schedulingHarness(t)
-	h.srv.cfg.Budget = func() (Budget, error) { return Budget{SessionTokens: 10}, nil }
+	h.srv.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{SessionTokens: 10}, nil }
 	s := h.session(h.c, "s")
 	h.seed(s.ID, spent(pricedModel, 100))
 	sch := h.create(schedule.Spec{Prompt: "p", In: "10m"}, s.ID, false)

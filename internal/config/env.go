@@ -205,6 +205,12 @@ func setRawSandboxField(s *rawSandbox, path, v string) (known bool, err error) {
 		s.Env.Inherit = splitList(v)
 	case "env.exclude":
 		s.Env.Exclude = splitList(v)
+	case "network":
+		b, e := strconv.ParseBool(v)
+		if e != nil {
+			return true, e
+		}
+		s.Network = &b
 	default:
 		return false, nil
 	}

@@ -202,13 +202,19 @@ type Config struct {
 	// Native runs native sessions. Without it they take input and nothing acts on
 	// it.
 	Native Native
-	// TreeLimits says how far a tree of nested sessions can go. It is asked each
-	// time, so a new limit applies at once. Nil means the defaults.
-	TreeLimits func() TreeLimits
-	// Budget says what a session or a day of native sessions may spend. It is asked
-	// before every model call, so a new limit applies at once. An error stops them, as
-	// a budget that can't be read can't be kept to. Nil means there is none.
-	Budget func() (Budget, error)
+	// TreeLimits says how far a tree of nested sessions can go, in a project: its
+	// settings can say. It is asked each time, so a new limit applies at once. Nil
+	// means the defaults.
+	TreeLimits func(event.ProjectID) TreeLimits
+	// Budget says what a session or a day of native sessions may spend, in a project:
+	// its settings can say. The empty project is omni.conf's alone, which is what peer
+	// delivery limits come from. It is asked before every model call, so a new limit
+	// applies at once. An error stops them, as a budget that can't be read can't be
+	// kept to. Nil means there is none.
+	Budget func(event.ProjectID) (Budget, error)
+	// ScheduleDefaults is what a project's settings say a schedule made in it starts
+	// with, where its spec says nothing. Nil says nothing.
+	ScheduleDefaults func(event.ProjectID) schedule.Spec
 	// Secrets is what the daemon knows to be secret by value, which the outbound checks
 	// take out of every message between sessions. Nil means its environment.
 	Secrets func() *tools.Secrets

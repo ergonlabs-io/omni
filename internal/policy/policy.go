@@ -269,6 +269,11 @@ type Layers struct {
 	// User is the owner's. Between the two they decide: the first layer with a
 	// matching rule does, and omni's defaults answer if neither has one.
 	User []Rule
+	// Project is the rules in the project's settings, which a person wrote for every
+	// session in the project. They decide ahead of User, as a project's settings beat
+	// omni.conf's, but a deny of User's still holds: a project can't allow what the
+	// owner's own rules deny.
+	Project []Rule
 	// Repo has one list per repo. A repo is untrusted input, so these only ever take
 	// away from what the others decided (D36).
 	Repo [][]Rule
@@ -281,16 +286,22 @@ type Layers struct {
 type Rules struct {
 	deciding  [][]Rule // first layer with a match decides
 	narrowing [][]Rule // each can only make the answer stricter
+	denying   [][]Rule // each one's first match counts only if it denies
 }
 
 var _ Engine = (*Rules)(nil)
 
 // New makes an engine. No layers at all still gives one: omni's defaults and floor.
 func New(l Layers) *Rules {
-	return &Rules{
+	r := &Rules{
 		deciding:  [][]Rule{l.Org, l.User, defaults},
 		narrowing: slices.Concat(l.Repo, [][]Rule{floor}, actionFloor, roleFloor(l.Role)),
 	}
+	if len(l.Project) > 0 {
+		r.deciding = [][]Rule{l.Org, l.Project, l.User, defaults}
+		r.denying = [][]Rule{l.User}
+	}
+	return r
 }
 
 // Check implements Engine. In a tainted session the answer is the stricter of the
@@ -321,6 +332,11 @@ func (r *Rules) decide(q Query) Verdict {
 		if rule := firstMatch(layer, q, facts); rule != nil {
 			out = rule.verdict()
 			break
+		}
+	}
+	for _, layer := range r.denying {
+		if rule := firstMatch(layer, q, facts); rule != nil && rule.outcome == Deny {
+			out = Strictest(out, rule.verdict())
 		}
 	}
 	for _, layer := range r.narrowing {

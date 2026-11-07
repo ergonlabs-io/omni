@@ -34,6 +34,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[LinkMethod]():     values(LinkHeader, LinkToolResult, LinkNotification, LinkTaskName, LinkPromptMatch),
 	reflect.TypeFor[LinkConfidence](): values(ConfidenceExact, ConfidenceAmbiguous),
 	reflect.TypeFor[FolderAccess]():   values(AccessRW, AccessRO, AccessName),
+	reflect.TypeFor[ModelSource]():    values(ModelFromProject),
 }
 
 func values[T ~string](known ...T) []string {

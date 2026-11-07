@@ -1224,6 +1224,14 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 	if err != nil {
 		return ScheduleResult{}, err
 	}
+	// What the spec leaves out, the project's settings can say.
+	if c.s.cfg.ScheduleDefaults != nil && projectID != "" {
+		if filled := withScheduleDefaults(p.Spec, c.s.cfg.ScheduleDefaults(projectID)); filled != p.Spec {
+			if sch, err = schedule.Plan(filled, c.s.now()); err != nil {
+				return ScheduleResult{}, invalidParams("with this project's schedule settings: %v", err)
+			}
+		}
+	}
 	sch.ID, sch.Request, sch.ProjectID, sch.SessionID, sch.NewSession = id, request, projectID, p.SessionID, newSession
 	if err := e.mayRun(c.ctx, sch); err != nil {
 		return ScheduleResult{}, err
@@ -1234,6 +1242,27 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 		return ScheduleResult{}, err
 	}
 	return ScheduleResult{e.view(sch)}, nil
+}
+
+// withScheduleDefaults fills what spec leaves empty from a project's settings. How
+// long a schedule lasts only means something for one that repeats.
+func withScheduleDefaults(spec, d schedule.Spec) schedule.Spec {
+	if spec.TimeZone == "" {
+		spec.TimeZone = d.TimeZone
+	}
+	if spec.OnMissed == "" {
+		spec.OnMissed = d.OnMissed
+	}
+	if spec.ExpiresIn == "" && spec.Cron != "" {
+		spec.ExpiresIn = d.ExpiresIn
+	}
+	if spec.MaxTokensPerFiring == 0 {
+		spec.MaxTokensPerFiring = d.MaxTokensPerFiring
+	}
+	if spec.MaxTokensTotal == 0 {
+		spec.MaxTokensTotal = d.MaxTokensTotal
+	}
+	return spec
 }
 
 func (c *call) scheduleList(p ListSchedulesParams) (ListSchedulesResult, error) {

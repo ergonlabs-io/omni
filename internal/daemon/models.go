@@ -16,7 +16,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -52,8 +54,24 @@ type Models struct {
 var gatewayMoving sync.RWMutex
 
 // load reads config as it is now.
-func (m Models) load() (*config.Effective, error) {
-	eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
+func (m Models) load() (*config.Effective, error) { return m.loadIn("") }
+
+// loadIn reads config as it is now for a session in project, whose settings go in
+// between ./.omni.conf and the daemon's -c. A project that is gone has no settings,
+// and the empty one is none. A record that can't be read is an error: going on
+// without its settings could be running with less care than they ask for.
+func (m Models) loadIn(id event.ProjectID) (*config.Effective, error) {
+	var opts config.LoadOptions
+	if id != "" {
+		p, err := project.NewStore(m.Home).Get(id)
+		switch {
+		case err == nil:
+			opts.Project = p.Layer()
+		case !errors.Is(err, project.ErrNotFound):
+			return nil, err
+		}
+	}
+	eff, err := config.LoadFromWith(m.Home, NativeAgent, config.AgentDefaults{}, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -63,14 +81,22 @@ func (m Models) load() (*config.Effective, error) {
 // Default is the model of a session that names none, or nothing if config has none.
 // A config that can't be read has none: Provider is what reports that.
 func (m Models) Default() string {
-	eff, err := m.load()
+	model, _ := m.DefaultIn("")
+	return model
+}
+
+// DefaultIn is Default for a session in project, and says whether the project's
+// settings are what chose it, which makes it a model the session follows when they
+// change.
+func (m Models) DefaultIn(id event.ProjectID) (string, bool) {
+	eff, err := m.loadIn(id)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	if eff.NativeModel.V != "" {
-		return eff.NativeModel.V
+		return eff.NativeModel.V, config.IsProjectSource(eff.NativeModel.Source)
 	}
-	return eff.Backends.V[eff.NativeBackend.V].Model
+	return eff.Backends.V[eff.NativeBackend.V].Model, config.IsProjectSource(eff.NativeBackend.Source)
 }
 
 // APIStyle says which API style a model speaks, as config has it now: its backend's,
@@ -99,7 +125,7 @@ func (m Models) APIStyle(model string) (string, bool) {
 func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error) {
 	gatewayMoving.RLock()
 	defer gatewayMoving.RUnlock()
-	eff, err := m.load()
+	eff, err := m.loadIn(meta.ProjectID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -231,10 +257,36 @@ func (m Models) BrowserHeaded() bool {
 	return eff.NativeBrowserHeaded.V
 }
 
+// ScheduleDefaultsIn is what project's settings give a new schedule. A config that
+// can't be read gives nothing.
+func (m Models) ScheduleDefaultsIn(id event.ProjectID) schedule.Spec {
+	eff, err := m.loadIn(id)
+	if err != nil {
+		return schedule.Spec{}
+	}
+	return schedule.Spec{
+		TimeZone: eff.ScheduleTimeZone.V, OnMissed: eff.ScheduleOnMissed.V, ExpiresIn: eff.ScheduleExpiresIn.V,
+		MaxTokensPerFiring: eff.ScheduleMaxTokensPerFiring.V, MaxTokensTotal: eff.ScheduleMaxTokensTotal.V,
+	}
+}
+
+// NetworkIn is sandbox.network for a session in project. A config that can't be read
+// says off, which is what a session gets without one.
+func (m Models) NetworkIn(id event.ProjectID) (bool, error) {
+	eff, err := m.loadIn(id)
+	if err != nil {
+		return false, err
+	}
+	return eff.SandboxNetwork.V, nil
+}
+
 // TreeLimits says how far a tree of nested sessions can go. A config that can't be
 // read has nothing to say, and the defaults hold.
-func (m Models) TreeLimits() api.TreeLimits {
-	eff, err := m.load()
+func (m Models) TreeLimits() api.TreeLimits { return m.TreeLimitsIn("") }
+
+// TreeLimitsIn is TreeLimits for a tree in project.
+func (m Models) TreeLimitsIn(id event.ProjectID) api.TreeLimits {
+	eff, err := m.loadIn(id)
 	if err != nil {
 		return api.DefaultTreeLimits()
 	}
@@ -248,8 +300,11 @@ func (m Models) TreeLimits() api.TreeLimits {
 
 // Budget is [budget]. Unlike a tree's limits it has no default to fall back on, so a
 // config that can't be read is an error: no budget would be every limit lifted.
-func (m Models) Budget() (api.Budget, error) {
-	eff, err := m.load()
+func (m Models) Budget() (api.Budget, error) { return m.BudgetIn("") }
+
+// BudgetIn is Budget for a session in project.
+func (m Models) BudgetIn(id event.ProjectID) (api.Budget, error) {
+	eff, err := m.loadIn(id)
 	if err != nil {
 		return api.Budget{}, err
 	}
@@ -258,8 +313,11 @@ func (m Models) Budget() (api.Budget, error) {
 
 // Settings says what a session on a model runs with. A config that can't be read has
 // nothing to say, and a session's defaults hold.
-func (m Models) Settings(model string) SessionSettings {
-	eff, err := m.load()
+func (m Models) Settings(model string) SessionSettings { return m.SettingsIn("", model) }
+
+// SettingsIn is Settings for a session in project.
+func (m Models) SettingsIn(id event.ProjectID, model string) SessionSettings {
+	eff, err := m.loadIn(id)
 	if err != nil {
 		return SessionSettings{}
 	}
@@ -284,8 +342,11 @@ func (m Models) Settings(model string) SessionSettings {
 
 // SandboxEnv is [sandbox.env]. A config that can't be read says nothing, which leaves
 // a command what the sandbox keeps. Whether the run goes ahead is Provider's to say.
-func (m Models) SandboxEnv() config.SandboxEnv {
-	eff, err := m.load()
+func (m Models) SandboxEnv() config.SandboxEnv { return m.SandboxEnvIn("") }
+
+// SandboxEnvIn is SandboxEnv for a session in project.
+func (m Models) SandboxEnvIn(id event.ProjectID) config.SandboxEnv {
+	eff, err := m.loadIn(id)
 	if err != nil {
 		return config.SandboxEnv{}
 	}
@@ -356,8 +417,11 @@ func (m Models) SandboxExternal() bool {
 
 // MCPLimits is [mcp]. Unlike the rest of this, a config that can't be read is an error:
 // no limits would be every server someone turned off, back on.
-func (m Models) MCPLimits() (map[string]config.MCPLimit, error) {
-	eff, err := m.load()
+func (m Models) MCPLimits() (map[string]config.MCPLimit, error) { return m.MCPLimitsIn("") }
+
+// MCPLimitsIn is MCPLimits for a session in project.
+func (m Models) MCPLimitsIn(id event.ProjectID) (map[string]config.MCPLimit, error) {
+	eff, err := m.loadIn(id)
 	if err != nil {
 		return nil, err
 	}

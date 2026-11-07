@@ -467,7 +467,7 @@ func TestChecksDontOverlap(t *testing.T) {
 
 func TestACheckTakesARoomInItsTree(t *testing.T) {
 	h := schedulingHarness(t)
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		l := DefaultTreeLimits()
 		l.MaxTasks = 1
 		return l

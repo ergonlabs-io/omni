@@ -129,7 +129,7 @@ const (
 // It takes no part in whether an event can start a turn: a turn is a session's, and a tree
 // full of commands has to be able to hear from them, or none could ever be dealt with.
 func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admission) error {
-	budget, err := s.budget()
+	budget, err := s.budget(meta.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	}
 	limits := DefaultTreeLimits()
 	if s.cfg.TreeLimits != nil {
-		limits = s.cfg.TreeLimits()
+		limits = s.cfg.TreeLimits(meta.ProjectID)
 	}
 	if limits.MaxTasks == 0 {
 		limits.MaxTasks = DefaultTreeLimits().MaxTasks

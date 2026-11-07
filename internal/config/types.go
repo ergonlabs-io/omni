@@ -212,6 +212,33 @@ type Effective struct {
 	// set it, and nothing turns it on because the sandbox failed.
 	SandboxExternal Value[bool]
 
+	// SandboxNetwork is sandbox.network: whether a native session's commands start with
+	// the network on. Off unless a layer turns it on. omni.conf turning it off is a
+	// floor a project's settings can't lift.
+	SandboxNetwork Value[bool]
+	// SandboxWritable is sandbox.writable, folders outside the project's that its
+	// sessions start able to write. Project settings only.
+	SandboxWritable Value[[]string]
+	// ProjectReadOnly and ProjectPolicy are read_only and policy from project settings.
+	// They add to a repo's, which can only narrow, and never replace them.
+	ProjectReadOnly Value[[]string]
+	ProjectPolicy   Value[[]string]
+	// Bridge and Nudge turn the bridge and nudging on for wrapped agents in the project.
+	// Project settings only: no file a repository could hold says either.
+	Bridge Value[bool]
+	Nudge  Value[bool]
+	// Schedule* are what a schedule made in the project starts with when its spec says
+	// nothing. Project settings only.
+	ScheduleTimeZone           Value[string]
+	ScheduleOnMissed           Value[string]
+	ScheduleExpiresIn          Value[string]
+	ScheduleMaxTokensPerFiring Value[int64]
+	ScheduleMaxTokensTotal     Value[int64]
+	// Project names the project whose settings were applied, or nil for none.
+	Project *ProjectInfo
+	// Tightened lists project settings a tighter lower layer kept from applying.
+	Tightened []Tightening
+
 	// MCP are the [mcp.<id>] tables, keyed by server name. Read them through MCPLimits.
 	// Global config only.
 	MCP map[string]MCPRule

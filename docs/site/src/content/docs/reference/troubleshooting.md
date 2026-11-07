@@ -186,6 +186,6 @@ omni config show --agent claude
 ```
 
 Every value is printed with the file and line, environment variable, or
-layer that set it. With six layers, provenance is usually the whole answer
+layer that set it. With seven layers, provenance is usually the whole answer
 — most surprises are an `OMNI_*` variable inherited from a shell profile, or
 a `.omni.conf` in the directory you happen to be in.

@@ -8,7 +8,6 @@ import (
 	"os"
 	"sync"
 
-	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -50,7 +49,7 @@ func runHeadless(argv []string) int {
 		errorf("%s takes --agent claude or codex, and --session", daemon.HeadlessArg)
 		return exitUsage
 	}
-	eff, err := config.Load(p.Name, agentDefaults(p.Name))
+	eff, err := loadHere(p.Name)
 	if err != nil {
 		errorf("%v", err)
 		return exitConfig

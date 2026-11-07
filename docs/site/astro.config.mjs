@@ -51,6 +51,7 @@ export default defineConfig({
 						{ label: 'API keys and credentials', slug: 'configuration/credentials' },
 						{ label: 'Inference gateways', slug: 'configuration/gateways' },
 						{ label: 'Per-project config', slug: 'configuration/per-project-config' },
+						{ label: 'Project settings', slug: 'configuration/project-settings' },
 						{ label: 'Permissions', slug: 'configuration/permissions' },
 						{ label: 'Self-hosted relay', slug: 'configuration/self-hosted-relay' },
 						{ label: 'Environment variables', slug: 'configuration/environment-variables' },

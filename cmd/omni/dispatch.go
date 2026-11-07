@@ -48,7 +48,7 @@ func runAgent(inv *Invocation) int {
 		return exitUsage
 	}
 
-	eff, err := config.Load(p.Name, agentDefaults(p.Name))
+	eff, err := loadHere(p.Name)
 	if err != nil {
 		errorf("%v", err)
 		return exitConfig
@@ -190,6 +190,8 @@ func runSubcommand(inv *Invocation) int {
 		return runModels(inv)
 	case "gateway":
 		return runGateway(inv)
+	case "project":
+		return runProject(inv)
 	case "key":
 		return runKey(inv)
 	case "attach":
@@ -309,7 +311,7 @@ func runConfig(inv *Invocation) int {
 		return exitOK
 
 	case "show":
-		eff, err := config.Load(agent, agentDefaults(agent))
+		eff, err := loadHere(agent)
 		if err != nil {
 			errorf("%v", err)
 			return exitConfig
@@ -322,7 +324,7 @@ func runConfig(inv *Invocation) int {
 		return exitOK
 
 	case "check":
-		eff, err := config.Load(agent, agentDefaults(agent))
+		eff, err := loadHere(agent)
 		if err != nil {
 			errorf("%v", err)
 			return exitConfig

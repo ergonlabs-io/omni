@@ -49,15 +49,15 @@ func PlanWrapped(home, path string) WrappedPlan {
 // bridgeOn says whether a project has the bridge turned on. One that can't be read
 // doesn't.
 func (s *Projects) bridgeOn(id event.ProjectID) bool {
-	p, err := s.projects.Get(id)
-	return err == nil && p.Defaults.Bridge
+	ps, _, err := s.projects.Settings(id)
+	return err == nil && ps.Bridge()
 }
 
 // nudgeOn says whether a project has nudging turned on. One that can't be read
 // doesn't.
 func (s *Projects) nudgeOn(id event.ProjectID) bool {
-	p, err := s.projects.Get(id)
-	return err == nil && p.Defaults.Nudge
+	ps, _, err := s.projects.Settings(id)
+	return err == nil && ps.Nudge()
 }
 
 func noProject(err error, path string) string {

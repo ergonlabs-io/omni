@@ -111,6 +111,7 @@ var knownSandboxPaths = map[string]bool{
 	"env.inherit": true,
 	"env.exclude": true,
 	"external":    true,
+	"network":     true,
 }
 
 var knownSandboxWildcards = []string{"env.set"}

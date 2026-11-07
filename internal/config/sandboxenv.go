@@ -99,6 +99,9 @@ func applySandbox(e *Effective, r rawSandbox, loc locator, issues *[]Issue) {
 		}
 		return false
 	}
+	if r.Network != nil {
+		e.SandboxNetwork = Value[bool]{*r.Network, loc("sandbox.network")}
+	}
 	if r.External != nil {
 		e.SandboxExternal = Value[bool]{*r.External, loc(sandboxExternalKey)}
 	}

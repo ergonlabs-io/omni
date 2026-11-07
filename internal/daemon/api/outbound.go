@@ -116,7 +116,7 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 // messageLimit is budget.message_max_bytes, or its default. A budget that can't be
 // read stops messages, as the guards on delivery do.
 func (s *Server) messageLimit() (int64, error) {
-	budget, err := s.budget()
+	budget, err := s.budget("")
 	if err != nil {
 		return 0, err
 	}

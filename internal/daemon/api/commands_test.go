@@ -56,7 +56,7 @@ func treeWithTasks(t *testing.T, n int, change func(*TreeLimits)) (*harness, *he
 	t.Helper()
 	native := newHeldNative()
 	h := newNativeHarness(t, native)
-	h.srv.cfg.TreeLimits = func() TreeLimits {
+	h.srv.cfg.TreeLimits = func(event.ProjectID) TreeLimits {
 		l := DefaultTreeLimits()
 		l.MaxTasks = n
 		if change != nil {

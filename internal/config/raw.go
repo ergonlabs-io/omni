@@ -71,6 +71,9 @@ type rawSandbox struct {
 	Env rawSandboxEnv `toml:"env"`
 	// External says this machine is itself the boundary. See Effective.SandboxExternal.
 	External *bool `toml:"external"`
+	// Network says whether native sessions' commands start with the network on. See
+	// Effective.SandboxNetwork.
+	Network *bool `toml:"network"`
 }
 
 type rawSandboxEnv struct {

@@ -76,6 +76,9 @@ func builtinDefaults(agent string) *Effective {
 	e.SandboxInherit = Value[[]string]{nil, builtinSource}
 	e.SandboxExclude = Value[[]string]{nil, builtinSource}
 	e.SandboxSet = map[string]Value[string]{}
+	e.SandboxNetwork = Value[bool]{false, builtinSource}
+	e.Bridge = Value[bool]{false, builtinSource}
+	e.Nudge = Value[bool]{false, builtinSource}
 
 	return e
 }

@@ -214,7 +214,7 @@ func TestOutOfScopeRefsAreRefused(t *testing.T) {
 
 func TestAnOversizedMessageIsRefused(t *testing.T) {
 	_, _, parent, child := family(t, func(s *Server) {
-		s.cfg.Budget = func() (Budget, error) { return Budget{MessageMaxBytes: 512}, nil }
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{MessageMaxBytes: 512}, nil }
 	})
 	_, err := child.Mail.Post(context.Background(), "parent", chat("big", strings.Repeat("word ", 120)))
 	if err == nil || !strings.Contains(err.Error(), "budget.message_max_bytes=512") {
@@ -238,7 +238,7 @@ func TestTheDefaultMessageLimitIsTheInboxCeiling(t *testing.T) {
 // same: they are the daemon's, after policy, and nothing in policy reaches them.
 func TestAnAllowPolicyStillRunsTheChecks(t *testing.T) {
 	_, _, parent, child := family(t, func(s *Server) {
-		s.cfg.Budget = func() (Budget, error) { return Budget{MessageMaxBytes: 1024}, nil }
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{MessageMaxBytes: 1024}, nil }
 	})
 	asked := 0
 	allow := tools.Env{Policy: func(context.Context, policy.Query) (policy.Verdict, error) {

@@ -66,16 +66,21 @@ type SessionKind string
 // State, taint and the last seq are absent on purpose: they derive from the
 // log.
 type SessionMeta struct {
-	ID          SessionID   `json:"id"`
-	Kind        SessionKind `json:"kind"`
-	Epoch       uint64      `json:"epoch"`
-	Holder      *Holder     `json:"holder,omitempty"` // who took this epoch; nil once released
-	Parent      *ParentRef  `json:"parent,omitempty"`
-	ProjectID   ProjectID   `json:"projectId,omitempty"`
-	Folders     []Folder    `json:"folders,omitempty"`   // copied at start; later grants are log items
-	Inherited   []Folder    `json:"inherited,omitempty"` // what the sessions this came from could write, when it started
-	Name        string      `json:"name,omitempty"`
-	Model       string      `json:"model,omitempty"`
+	ID        SessionID   `json:"id"`
+	Kind      SessionKind `json:"kind"`
+	Epoch     uint64      `json:"epoch"`
+	Holder    *Holder     `json:"holder,omitempty"` // who took this epoch; nil once released
+	Parent    *ParentRef  `json:"parent,omitempty"`
+	ProjectID ProjectID   `json:"projectId,omitempty"`
+	Folders   []Folder    `json:"folders,omitempty"`   // copied at start; later grants are log items
+	Inherited []Folder    `json:"inherited,omitempty"` // what the sessions this came from could write, when it started
+	Name      string      `json:"name,omitempty"`
+	Model     string      `json:"model,omitempty"`
+	// ModelFrom says what chose Model when the session's creator named none.
+	// ModelFromProject is the project's settings, and a native session then follows
+	// them: from its next turn it runs on the model they name, and logs that it did.
+	// Empty is a model fixed when the session started.
+	ModelFrom   ModelSource `json:"modelFrom,omitempty"`
 	CreatedAtMs int64       `json:"createdAtMs"`
 	ForkOf      SessionID   `json:"forkOf,omitempty"`  // the session this was forked from
 	Request     string      `json:"request,omitempty"` // a hash of what a client asked for, to know its retry
@@ -92,6 +97,12 @@ type SessionMeta struct {
 	// session does. A wrapped session a person started in a terminal doesn't.
 	Headless bool `json:"headless,omitempty"`
 }
+
+// ModelSource says what chose a session's model.
+type ModelSource string
+
+// ModelFromProject is a model chosen by the project's settings.
+const ModelFromProject ModelSource = "project"
 
 // SessionRole says what a session was started for. Like every enum here it is open,
 // and a reader that doesn't know one treats the session as a plain one, so a role

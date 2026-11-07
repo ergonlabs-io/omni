@@ -17,6 +17,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
@@ -92,6 +93,7 @@ type ErrorData struct {
 	Supported    []int                   `json:"supported,omitempty"` // version_mismatch
 	RetryAfterMs int64                   `json:"retryAfterMs,omitempty"`
 	ReasonCode   string                  `json:"reasonCode,omitempty"` // attachment_refused
+	Loosened     []config.Loosening      `json:"loosened,omitempty"`   // confirmation_required
 }
 
 func fail(rpc int, code, format string, args ...any) *Error {
@@ -919,12 +921,15 @@ type (
 		Folders     []event.Folder `json:"folders"`
 	}
 	// UpdateProjectParams changes a project. A field left out stays as it is, and
-	// folders replaces the whole list.
+	// folders replaces the whole list. defaults is the first shape of project settings
+	// (see project.config.*): it sets native.model, bridge and nudge, and turning the
+	// bridge on through it needs confirm, as through project.config.set.
 	UpdateProjectParams struct {
 		ProjectID event.ProjectID   `json:"projectId"`
 		Name      *string           `json:"name,omitempty"`
 		Folders   []event.Folder    `json:"folders,omitempty"`
 		Defaults  *project.Defaults `json:"defaults,omitempty"`
+		Confirm   bool              `json:"confirm,omitempty"`
 	}
 	// GrantFolderParams gives a session a folder. On a tainted session only a person
 	// can add a folder or give write where there was none: Token is what

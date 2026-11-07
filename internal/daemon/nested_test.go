@@ -109,10 +109,10 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 				Confine:   confine,
 				Policy:    rules,
 				Limits:    loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond, AskCheck: 20 * time.Millisecond},
-				MCPLimits: func() (map[string]config.MCPLimit, error) { return tr.mcpLimits, nil },
+				MCPLimits: func(event.ProjectID) (map[string]config.MCPLimit, error) { return tr.mcpLimits, nil },
 			},
-			TreeLimits: func() api.TreeLimits { return limits },
-			Budget:     budget,
+			TreeLimits: func(event.ProjectID) api.TreeLimits { return limits },
+			Budget:     inProject(budget),
 			Schedules:  schedule.NewStore(filepath.Join(home, "schedules.json")),
 			Now:        func() time.Time { return time.Now().Add(time.Duration(tr.ahead.Load())) },
 			Version:    "test",
@@ -1500,4 +1500,12 @@ func TestAGrantInAWorktreeIsntLedOutByALink(t *testing.T) {
 	if _, err := confined(context.Background(), sb, wt, "sh", "-c", "rm inner && mkdir inner && echo x > inner/a"); err == nil {
 		t.Error("the name at a read-only place was free")
 	}
+}
+
+// inProject is a budget that is the same for every project, or none.
+func inProject(budget func() (api.Budget, error)) func(event.ProjectID) (api.Budget, error) {
+	if budget == nil {
+		return nil
+	}
+	return func(event.ProjectID) (api.Budget, error) { return budget() }
 }

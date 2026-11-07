@@ -52,6 +52,7 @@ BudgetLimits?: BudgetLimits
 CancelParams?: CancelParams
 CancelResult?: CancelResult
 Capture?: Capture
+Change?: Change
 CheckState?: CheckState
 CheckpointInfo?: CheckpointInfo
 CheckpointsResult?: CheckpointsResult
@@ -140,6 +141,7 @@ ListSessionsResult?: ListSessionsResult
 ListTasksParams?: ListTasksParams
 ListTasksResult?: ListTasksResult
 Location?: Location
+Loosening?: Loosening
 MCPBeginParams?: MCPBeginParams
 MCPCommand?: MCPCommand
 MCPCommandRef?: MCPCommandRef
@@ -172,8 +174,17 @@ Point?: Point
 PrefixPart?: PrefixPart
 ProcessRef?: ProcessRef
 Project?: Project
+ProjectConfigEntry?: ProjectConfigEntry
+ProjectConfigHistoryResult?: ProjectConfigHistoryResult
+ProjectConfigRef?: ProjectConfigRef
+ProjectConfigReplaceParams?: ProjectConfigReplaceParams
+ProjectConfigResult?: ProjectConfigResult
+ProjectConfigSetParams?: ProjectConfigSetParams
+ProjectConfigUnsetParams?: ProjectConfigUnsetParams
+ProjectConfigWriteResult?: ProjectConfigWriteResult
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
+ProjectTightening?: ProjectTightening
 ProviderKey?: ProviderKey
 ProviderStatus?: ProviderStatus
 ReadCaptureParams?: ReadCaptureParams
@@ -614,6 +625,19 @@ session?: (string | null)
 sha256: string
 size: number
 }
+export interface Change {
+atMs: number
+by: string
+confirmed?: (boolean | null)
+loosened?: (Loosening[] | null)
+method: string
+rev: number
+}
+export interface Loosening {
+from: string
+path: string
+to: string
+}
 export interface CheckState {
 atMs: number
 exitCode: number
@@ -854,6 +878,7 @@ subscriptionId: string
 export interface ErrorData {
 code: string
 decision?: (ApprovalDecision | null)
+loosened?: (Loosening[] | null)
 reasonCode?: (string | null)
 retryAfterMs?: (number | null)
 supported?: (number[] | null)
@@ -1185,6 +1210,8 @@ defaults: Defaults
 folders: (Folder[] | null)
 id: string
 name: string
+settings: string
+settingsRev: number
 }
 export interface ListSchedulesParams {
 projectId?: (string | null)
@@ -1440,6 +1467,61 @@ schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)
 type: string
 urgent?: (boolean | null)
+}
+export interface ProjectConfigEntry {
+key: string
+layer: string
+source: string
+value: string
+}
+export interface ProjectConfigHistoryResult {
+changes: (Change[] | null)
+}
+export interface ProjectConfigRef {
+path?: (string | null)
+projectId?: (string | null)
+}
+export interface ProjectConfigReplaceParams {
+confirm?: (boolean | null)
+ifRev?: (number | null)
+path?: (string | null)
+projectId?: (string | null)
+settings: string
+}
+export interface ProjectConfigResult {
+entries: (ProjectConfigEntry[] | null)
+keys: (string[] | null)
+note: string
+project: Project
+rev: number
+settings: string
+tightened: (ProjectTightening[] | null)
+}
+export interface ProjectTightening {
+by: string
+kept: string
+key: string
+wanted: string
+}
+export interface ProjectConfigSetParams {
+confirm?: (boolean | null)
+ifRev?: (number | null)
+key: string
+path?: (string | null)
+projectId?: (string | null)
+value: string
+}
+export interface ProjectConfigUnsetParams {
+confirm?: (boolean | null)
+ifRev?: (number | null)
+key: string
+path?: (string | null)
+projectId?: (string | null)
+}
+export interface ProjectConfigWriteResult {
+loosened: (Loosening[] | null)
+note: string
+project: Project
 }
 export interface ProjectRef {
 projectId: string
@@ -1711,6 +1793,7 @@ export interface UnwatchParams {
 subscriptionId: string
 }
 export interface UpdateProjectParams {
+confirm?: (boolean | null)
 defaults?: (Defaults | null)
 folders?: (Folder[] | null)
 name?: (string | null)
@@ -1826,6 +1909,11 @@ export interface Methods {
   'model.list': { params: Empty; result: ModelListResult }
   'model.refresh': { params: ModelRefreshParams; result: ModelListResult }
   'project.clearBrowser': { params: ProjectRef; result: Empty }
+  'project.config.get': { params: ProjectConfigRef; result: ProjectConfigResult }
+  'project.config.history': { params: ProjectConfigRef; result: ProjectConfigHistoryResult }
+  'project.config.replace': { params: ProjectConfigReplaceParams; result: ProjectConfigWriteResult }
+  'project.config.set': { params: ProjectConfigSetParams; result: ProjectConfigWriteResult }
+  'project.config.unset': { params: ProjectConfigUnsetParams; result: ProjectConfigWriteResult }
   'project.create': { params: CreateProjectParams; result: ProjectResult }
   'project.get': { params: ProjectRef; result: ProjectResult }
   'project.list': { params: ListProjectsParams; result: ListProjectsResult }

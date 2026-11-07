@@ -16,18 +16,19 @@ type AgentDefaults struct {
 }
 
 // Load resolves the effective configuration for agent by applying layers
-// 1-5 from internal-docs/08-configuration.md §Precedence, in order:
+// 1-6 from internal-docs/08-configuration.md §Precedence, in order:
 //
 //  1. built-in defaults, then what clients set, in settings.d/app.toml
 //  2. ~/.omni/omni.conf [defaults]
 //  3. ~/.omni/omni.conf [agents.<agent>]
 //  4. ./.omni.conf (current working directory only — never an ancestor)
-//  5. OMNI_* environment variables
+//  5. project settings, from the project's record (LoadWith only)
+//  6. OMNI_* environment variables
 //
 // defaults carries the agent profile's API style and default upstream, so
 // semantic checks can use them without this package knowing about agents.
 //
-// Layer 6 (CLI flags) is not applied here — call (*Effective).Override
+// Layer 7 (CLI flags) is not applied here — call (*Effective).Override
 // with the flags cmd/omni parsed.
 //
 // Load returns a non-nil error, in which case the returned *Effective must
@@ -54,6 +55,12 @@ func Load(agent string, defaults AgentDefaults) (*Effective, error) {
 // see the package tests for why: Load must go through Home() so it behaves
 // exactly as it will for real users).
 func LoadFrom(home, agent string, defaults AgentDefaults) (*Effective, error) {
+	return LoadFromWith(home, agent, defaults, LoadOptions{})
+}
+
+// LoadFromWith is LoadFrom with options: with opts.Project set, the project's settings
+// go in as the layer between ./.omni.conf and OMNI_*.
+func LoadFromWith(home, agent string, defaults AgentDefaults, opts LoadOptions) (*Effective, error) {
 	e := builtinDefaults(agent)
 	e.agentDefaults = defaults
 	e.home = home
@@ -71,6 +78,9 @@ func LoadFrom(home, agent string, defaults AgentDefaults) (*Effective, error) {
 		return nil, err
 	}
 	if err := loadProjectLayer(e); err != nil {
+		return nil, err
+	}
+	if err := loadProjectSettingsLayer(e, opts.Project); err != nil {
 		return nil, err
 	}
 	loadEnvLayer(e, agent)

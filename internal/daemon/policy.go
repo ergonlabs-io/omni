@@ -20,6 +20,9 @@ type PolicyFiles struct {
 	// Session reads a session's record, to find its ancestors. Nil means no session
 	// has any.
 	Session func(context.Context, event.SessionID) (event.SessionMeta, error)
+	// Project reads a project's policy rules from its settings, and what to call
+	// them. Nil means no project has any.
+	Project func(event.ProjectID) (rules []string, source string, err error)
 }
 
 // For makes the rules a session runs under. Every read-write folder it can reach
@@ -46,6 +49,15 @@ func (f PolicyFiles) Of(ctx context.Context, meta event.SessionMeta, entries []e
 	}
 	if l.User, err = policy.Load(f.User); err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
+	}
+	if f.Project != nil && meta.ProjectID != "" {
+		rules, source, err := f.Project(meta.ProjectID)
+		if err != nil {
+			return nil, fmt.Errorf("project settings policy: %w", err)
+		}
+		if l.Project, err = policy.ParseList(source+" policy", rules); err != nil {
+			return nil, fmt.Errorf("project settings policy: %w", err)
+		}
 	}
 	folders := append(project.WithGrants(meta.Folders, entries), meta.Inherited...)
 	if f.Session != nil {
