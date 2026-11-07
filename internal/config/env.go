@@ -241,6 +241,7 @@ func setRawBudgetField(b *rawBudget, path, v string) (known bool, err error) {
 		"message_max_hops":         &b.MessageMaxHops,
 		"channel_day_max_messages": &b.ChannelDayMaxMessages,
 		"channel_day_max_tokens":   &b.ChannelDayMaxTokens,
+		"message_max_bytes":        &b.MessageMaxBytes,
 		"session_max_tokens":       &b.SessionMaxTokens,
 		"day_max_tokens":           &b.DayMaxTokens,
 		"session_max_minutes":      &b.SessionMaxMinutes,

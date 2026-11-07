@@ -738,6 +738,7 @@ must be a positive integer; invalid configuration stops delivery.
 message_max_hops = 32
 channel_day_max_messages = 1000
 channel_day_max_tokens = 1000000
+message_max_bytes = 65536
 ```
 
 The daemon records `hop` on the `peer_message` delivery, outside the sender's envelope.
@@ -792,3 +793,38 @@ round trips required (at least two) for that channel. Clearances are recorded wi
 gave them and take effect on the next attempted delivery. Agents have no clearing tool
 or API and their sandboxes keep them out of the breaker directory. If the store cannot
 be read or written, delivery fails closed and existing logs are preserved.
+
+### Outbound checks
+
+Before any message leaves a session (a chat, question, answer, share, review or a
+child's result, from a native session or a wrapped one through the bridge), the daemon
+runs three checks of its own. They come after policy, so a rule that lets a session
+send without asking a person skips the person, never these.
+
+- **Secrets are taken out.** omni looks for the same credentials it takes out of command
+  output (API keys and tokens of the usual shapes, JWTs, private keys, `bearer` and
+  `basic` credentials, values given to names like `password` or `api_key`, and the
+  values omni knows are secret), plus header lines that carry a credential, such as
+  `Authorization:` or `x-api-key:`, and credentials in URLs (`user:password@host`, and
+  query parameters like `key=` or `access_token=`). Each one is replaced with a marker
+  that names its kind, such as `[redacted github token]`, and the rest of the message
+  goes as it was. The sender's tool result lists what was taken out, by kind and count,
+  under `redacted`, and its log gets a `message_redacted` notice saying the same. No log
+  is given the secret itself. A message with nothing to take out goes byte for byte.
+- **Refs stay in scope.** Every entry in a message's `refs` is taken as a path, unless it
+  is a URL (`file://` counts as a path). A relative path is relative to the sender's
+  first folder, and links are followed. The message is refused if the path is outside
+  the sender's folders or outside the recipient's, if it is written from a home
+  directory with `~`, or if it looks like it holds credentials wherever it is: `.env`
+  and `.env.*`, `*.pem`, `*.key`, SSH keys named `id_*`, files such as `credentials`,
+  `.netrc` or `.npmrc`, and anything under `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`
+  and the like. omni doesn't read or attach a ref's content: this keeps a session from
+  pointing another at what it shouldn't read.
+- **Messages have a size limit.** `budget.message_max_bytes` bounds one message, encoded,
+  at 65536 bytes by default. It can be set lower, not higher. A larger message is
+  refused, and the sender is told to send less or refer to a file.
+
+A refusal is an error to the sender, which names both sessions, and goes on the sender's
+log as a `message_refused` notice and in the daemon log. Nothing reaches the recipient.
+A setting for `budget.message_max_bytes` that is not between 1 and 65536 stops every
+message until it is fixed.

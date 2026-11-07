@@ -22,18 +22,21 @@ const (
 )
 
 var (
-	// secretShape matches what a credential looks like, whoever issued it.
-	secretShape = regexp.MustCompile(strings.Join([]string{
-		`\bsk-[A-Za-z0-9_.*-]{8,}`,                                     // Anthropic, OpenAI and others
-		`\bgh[pousr]_[A-Za-z0-9]{20,}`,                                 // GitHub
-		`\bgithub_pat_[A-Za-z0-9_]{20,}`,                               //
-		`\bglpat-[A-Za-z0-9_-]{16,}`,                                   // GitLab
-		`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`,                                // AWS access key IDs
-		`\bxox[abeoprs]-[A-Za-z0-9-]{10,}`,                             // Slack
-		`\bAIza[0-9A-Za-z_-]{30,}`,                                     // Google
-		`\bnpm_[A-Za-z0-9]{30,}`,                                       // npm
-		`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, // JWTs
-	}, "|"))
+	// secretShapes are what credentials look like, whoever issued them, each with the
+	// kind of secret it is, which is what a message says it took out.
+	secretShapes = []struct{ kind, pattern string }{
+		{"api key", `\bsk-[A-Za-z0-9_.*-]{8,}`},                                 // Anthropic, OpenAI and others
+		{"github token", `\bgh[pousr]_[A-Za-z0-9]{20,}`},                        // GitHub
+		{"github token", `\bgithub_pat_[A-Za-z0-9_]{20,}`},                      //
+		{"gitlab token", `\bglpat-[A-Za-z0-9_-]{16,}`},                          // GitLab
+		{"aws access key", `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`},                     // AWS access key IDs
+		{"slack token", `\bxox[abeoprs]-[A-Za-z0-9-]{10,}`},                     // Slack
+		{"google api key", `\bAIza[0-9A-Za-z_-]{30,}`},                          // Google
+		{"npm token", `\bnpm_[A-Za-z0-9]{30,}`},                                 // npm
+		{"jwt", `\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`}, // JWTs
+	}
+	// secretShape matches any of secretShapes, each in a group of its own, in order.
+	secretShape = regexp.MustCompile(shapeGroups())
 	// secretScheme is a credential after the word that introduces it.
 	secretScheme = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/-]{16,}=*`)
 	// secretAssigned is a value given to something named like a secret.
@@ -68,6 +71,15 @@ var (
 	shapeHints = []string{"sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "AKIA", "ASIA", "xox", "AIza", "npm_", "eyJ"}
 	wordHints  = []string{"bearer", "basic", "password", "passwd", "secret", "token", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key"}
 )
+
+// shapeGroups is secretShapes as one pattern, a group to each.
+func shapeGroups() string {
+	groups := make([]string, len(secretShapes))
+	for i, shape := range secretShapes {
+		groups[i] = "(" + shape.pattern + ")"
+	}
+	return strings.Join(groups, "|")
+}
 
 // redactor takes secrets out of text, a line at a time. It catches what a command
 // printed or a file held by accident: the values it knows of and the shapes of the

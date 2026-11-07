@@ -18,6 +18,9 @@ type Budget struct {
 	MessageMaxHops     int64
 	ChannelDayMessages int64
 	ChannelDayTokens   int64
+	// MessageMaxBytes bounds one message between sessions, encoded, with a default
+	// when unset.
+	MessageMaxBytes int64
 	// Broken names a key that holds something that can't be a limit. What it was meant
 	// to allow can't be told, so nothing runs until that's fixed.
 	Broken string
@@ -58,6 +61,7 @@ func (e *Effective) Budget() Budget {
 		MessageMaxHops:     e.BudgetMessageMaxHops.V,
 		ChannelDayMessages: e.BudgetChannelDayMessages.V,
 		ChannelDayTokens:   e.BudgetChannelDayTokens.V,
+		MessageMaxBytes:    e.BudgetMessageMaxBytes.V,
 	}
 	switch {
 	case e.BudgetMessageMaxHops.Source != "" && b.MessageMaxHops < 1:
@@ -66,6 +70,8 @@ func (e *Effective) Budget() Budget {
 		b.Broken = "budget.channel_day_max_messages"
 	case e.BudgetChannelDayTokens.Source != "" && b.ChannelDayTokens < 1:
 		b.Broken = "budget.channel_day_max_tokens"
+	case e.BudgetMessageMaxBytes.Source != "" && (b.MessageMaxBytes < 1 || b.MessageMaxBytes > MessageBytesCeiling):
+		b.Broken = "budget.message_max_bytes"
 	case e.BudgetSessionTokens.Source != "" && b.SessionTokens < 1:
 		b.Broken = "budget.session_max_tokens"
 	case e.BudgetSessionDollars.Source != "" && !dollarsOK(b.SessionDollars):
@@ -79,6 +85,10 @@ func (e *Effective) Budget() Budget {
 	}
 	return b
 }
+
+// MessageBytesCeiling is the most budget.message_max_bytes can say: the size of an
+// envelope the inbox takes at all. The setting can only lower it.
+const MessageBytesCeiling = 64 << 10
 
 // dollarsOK refuses what TOML can write and a budget can't be. NaN compares false with
 // everything, so it could never be reached.
@@ -120,6 +130,15 @@ func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
 	tokens(r.MessageMaxHops, "budget.message_max_hops", &e.BudgetMessageMaxHops)
 	tokens(r.ChannelDayMaxMessages, "budget.channel_day_max_messages", &e.BudgetChannelDayMessages)
 	tokens(r.ChannelDayMaxTokens, "budget.channel_day_max_tokens", &e.BudgetChannelDayTokens)
+	tokens(r.MessageMaxBytes, "budget.message_max_bytes", &e.BudgetMessageMaxBytes)
+	if p := r.MessageMaxBytes; p != nil && *p > MessageBytesCeiling {
+		*issues = append(*issues, Issue{
+			Path:    "budget.message_max_bytes",
+			Message: fmt.Sprintf("%d is over the most a message can be (%d bytes), so messages between sessions stop until it's fixed", *p, MessageBytesCeiling),
+			Source:  loc("budget.message_max_bytes"),
+			Level:   LevelError,
+		})
+	}
 	tokens(r.SessionMaxMinutes, "budget.session_max_minutes", &e.BudgetSessionMinutes)
 }
 

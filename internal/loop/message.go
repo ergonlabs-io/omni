@@ -24,6 +24,9 @@ type Posted struct {
 	// Spawn is set when this was the reply a child was waiting for, and the sender's
 	// turn had gone on without it. It is the call that started the child, for Await.
 	Spawn event.ToolCallID
+	// Redacted is what the daemon took out of the message before it went, by kind and
+	// count, never the secrets themselves.
+	Redacted []tools.SecretFound
 }
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
@@ -326,7 +329,10 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 		Urgent  bool            `json:"urgent"`
 		Waiting bool            `json:"waiting,omitempty"`
 		Replied bool            `json:"replied,omitempty"`
-	}{id, posted.To, posted.Urgent, posted.Waiting, replied})
+		// Redacted tells the sender what was taken out, so that it can say so, or
+		// send what it meant some other way.
+		Redacted []tools.SecretFound `json:"redacted,omitempty"`
+	}{id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Redacted})
 	return tools.Result{Output: out}, err
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	omnitools "github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // instructions is what the server tells an agent on connecting, which goes in without
@@ -347,7 +348,9 @@ func sent(ctx context.Context, s Session, c call, in loop.MessageInput) (string,
 		To      event.SessionID `json:"to"`
 		Urgent  bool            `json:"urgent"`
 		Waiting bool            `json:"waiting,omitempty"`
-	}{id, posted.To, posted.Urgent, posted.Waiting})
+		// Redacted is what the daemon took out before it went, by kind and count.
+		Redacted []omnitools.SecretFound `json:"redacted,omitempty"`
+	}{id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
 	return string(out), err
 }
 

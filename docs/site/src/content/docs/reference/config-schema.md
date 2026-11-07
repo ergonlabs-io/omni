@@ -2,7 +2,7 @@
 title: Config schema
 summary: Every configuration key — type, default, where it may be set, its
   environment variable, and whether it is applied yet.
-last_updated: 2026-11-06
+last_updated: 2026-11-07
 related:
   - ../configuration/configuration-file/
   - ../configuration/environment-variables/
@@ -124,6 +124,7 @@ settings, under `omni.conf`, which wins.
 | `budget.message_max_hops` | positive integer | `32` | Maximum daemon-assigned hop of a peer message; a human-started chain starts at 0 |
 | `budget.channel_day_max_messages` | positive integer | `1000` | Messages admitted per pair of sessions per local calendar day, both directions and all topics together |
 | `budget.channel_day_max_tokens` | positive integer | `1000000` | Channel payload budget per local calendar day; charges one token per encoded UTF-8 byte as a conservative upper bound |
+| `budget.message_max_bytes` | integer, 1 to 65536 | `65536` | Largest message one session may send another, encoded; see [Outbound checks](../../configuration/configuration-file/#outbound-checks) |
 
 See [Peer message limits](../../configuration/configuration-file/#peer-message-limits) for causal tracking, loop detection, retained logs and person-only clearing. Zero or negative values fail closed.
 

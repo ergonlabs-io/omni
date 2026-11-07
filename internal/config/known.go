@@ -79,6 +79,7 @@ var knownBudgetPaths = map[string]bool{
 	"message_max_hops":         true,
 	"channel_day_max_messages": true,
 	"channel_day_max_tokens":   true,
+	"message_max_bytes":        true,
 	"session_max_tokens":       true,
 	"session_max_dollars":      true,
 	"day_max_tokens":           true,

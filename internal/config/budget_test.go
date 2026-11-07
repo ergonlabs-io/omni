@@ -72,6 +72,8 @@ func TestABadBudgetStopsRatherThanLifts(t *testing.T) {
 		{"message_max_hops = 0", "budget.message_max_hops"},
 		{"channel_day_max_messages = -1", "budget.channel_day_max_messages"},
 		{"channel_day_max_tokens = 0", "budget.channel_day_max_tokens"},
+		{"message_max_bytes = 0", "budget.message_max_bytes"},
+		{"message_max_bytes = 65537", "budget.message_max_bytes"},
 		{"session_max_tokens = 0", "budget.session_max_tokens"},
 		{"day_max_tokens = -5", "budget.day_max_tokens"},
 		{"session_max_dollars = 0.0", "budget.session_max_dollars"},
@@ -153,12 +155,12 @@ func TestATemplateShowsEveryBudgetKey(t *testing.T) {
 }
 
 func TestPeerDeliveryBudgetsAreGlobalAndShown(t *testing.T) {
-	e := budgetFile(t, "[budget]\nmessage_max_hops = 12\nchannel_day_max_messages = 90\nchannel_day_max_tokens = 999\n")
+	e := budgetFile(t, "[budget]\nmessage_max_hops = 12\nchannel_day_max_messages = 90\nchannel_day_max_tokens = 999\nmessage_max_bytes = 4096\n")
 	b := e.Budget()
-	if e.HasErrors() || b.MessageMaxHops != 12 || b.ChannelDayMessages != 90 || b.ChannelDayTokens != 999 {
+	if e.HasErrors() || b.MessageMaxHops != 12 || b.ChannelDayMessages != 90 || b.ChannelDayTokens != 999 || b.MessageMaxBytes != 4096 {
 		t.Fatalf("%+v: %v", b, e.Check())
 	}
-	for _, key := range []string{"message_max_hops", "channel_day_max_messages", "channel_day_max_tokens"} {
+	for _, key := range []string{"message_max_hops", "channel_day_max_messages", "channel_day_max_tokens", "message_max_bytes"} {
 		r := rowOf(e, "budget."+key)
 		if r == nil || !strings.Contains(r.Source, "omni.conf:") {
 			t.Fatalf("%s: %+v", key, r)

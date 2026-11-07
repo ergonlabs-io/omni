@@ -46,6 +46,7 @@ type rawBudget struct {
 	MessageMaxHops        *int64   `toml:"message_max_hops"`
 	ChannelDayMaxMessages *int64   `toml:"channel_day_max_messages"`
 	ChannelDayMaxTokens   *int64   `toml:"channel_day_max_tokens"`
+	MessageMaxBytes       *int64   `toml:"message_max_bytes"`
 	SessionMaxTokens      *int64   `toml:"session_max_tokens"`
 	SessionMaxDollars     *float64 `toml:"session_max_dollars"`
 	DayMaxTokens          *int64   `toml:"day_max_tokens"`

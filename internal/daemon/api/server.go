@@ -209,6 +209,9 @@ type Config struct {
 	// before every model call, so a new limit applies at once. An error stops them, as
 	// a budget that can't be read can't be kept to. Nil means there is none.
 	Budget func() (Budget, error)
+	// Secrets is what the daemon knows to be secret by value, which the outbound checks
+	// take out of every message between sessions. Nil means its environment.
+	Secrets func() *tools.Secrets
 	// ExternalSandbox says sandbox.external is on in omni.conf, so a native session
 	// starting now runs its commands with no sandbox of omni's. It is asked as each
 	// one starts, and the answer goes on its record for good. Nil means off.

@@ -228,6 +228,8 @@ type Effective struct {
 	BudgetMessageMaxHops     Value[int64]
 	BudgetChannelDayMessages Value[int64]
 	BudgetChannelDayTokens   Value[int64]
+	// BudgetMessageMaxBytes bounds one message between sessions. Global config only.
+	BudgetMessageMaxBytes Value[int64]
 	// SessionsRetentionDays is how long what a session wrote is kept after it last
 	// changed: what the daemon deletes past, on its own, and `omni sessions gc` too.
 	// 0 means never on its own. Global config only.

@@ -165,6 +165,7 @@ func (e *Effective) Rows() []Row {
 		{"budget.message_max_hops", e.BudgetMessageMaxHops},
 		{"budget.channel_day_max_messages", e.BudgetChannelDayMessages},
 		{"budget.channel_day_max_tokens", e.BudgetChannelDayTokens},
+		{"budget.message_max_bytes", e.BudgetMessageMaxBytes},
 	} {
 		if v.value.Source != "" {
 			add(v.path, fmt.Sprint(v.value.V), v.value.Source)

@@ -81,6 +81,7 @@ var budgetProbes = map[string]string{
 	"message_max_hops":         "12",
 	"channel_day_max_messages": "90",
 	"channel_day_max_tokens":   "999",
+	"message_max_bytes":        "4096",
 	"session_max_tokens":       "11",
 	"session_max_dollars":      "1.5",
 	"day_max_tokens":           "12",

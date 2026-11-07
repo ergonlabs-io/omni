@@ -286,6 +286,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Artifacts:      attached,
 		TreeLimits:     models.TreeLimits,
 		Budget:         models.Budget,
+		Secrets:        models.Known,
 		APIStyle:       models.APIStyle,
 		Status:         readiness.Status,
 		Settings:       settings,

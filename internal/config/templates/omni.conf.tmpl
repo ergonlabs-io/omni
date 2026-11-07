@@ -93,6 +93,7 @@ redact = true
 # Peer delivery defaults to 32 hops, 1000 messages and 1000000 tokens per channel/day.
 # A channel is a pair of sessions; one encoded UTF-8 byte is charged as one token.
 # Channel trips keep their logs and require a person to clear them, even after midnight.
+# One message between sessions is at most 65536 bytes encoded, a limit that can only go down.
 # Each key is its own limit. A session stops before the call that would start over a limit, so spending stays
 # within one model call of it. A running daemon reads these before every call.
 #
@@ -117,6 +118,7 @@ redact = true
 # message_max_hops = 32
 # channel_day_max_messages = 1000
 # channel_day_max_tokens = 1000000
+# message_max_bytes = 65536
 # session_max_minutes = 120
 
 # --- MCP servers -----------------------------------------------------------

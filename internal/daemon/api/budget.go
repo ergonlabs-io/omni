@@ -24,6 +24,8 @@ type Budget struct {
 	MessageMaxHops     int64
 	ChannelDayMessages int64
 	ChannelDayTokens   int64
+	// MessageMaxBytes bounds one message between sessions, encoded.
+	MessageMaxBytes int64
 	// Broken names a key that can't be read as a limit.
 	Broken string
 }

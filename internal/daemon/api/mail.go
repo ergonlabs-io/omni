@@ -157,6 +157,15 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if view.ended {
 		return loop.Posted{}, fmt.Errorf("session %s has ended", target)
 	}
+	targetMeta, err := s.cfg.Sessions.Get(ctx, target)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	checked, err := s.checkOutbound(ctx, from, meta, targetMeta, view, env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	env = checked.env
 
 	body, err := json.Marshal(env)
 	if err != nil {
@@ -181,7 +190,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
 		return loop.Posted{}, err
 	}
-	posted := loop.Posted{To: target, Urgent: urgent}
+	posted := loop.Posted{To: target, Urgent: urgent, Redacted: checked.redacted}
 	switch {
 	case authority == inbox.AuthorityChild && env.Metadata.Type == inbox.Ask:
 		s.childAsked(n.id, env.MessageID)
