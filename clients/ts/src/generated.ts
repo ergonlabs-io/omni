@@ -880,6 +880,7 @@ export interface ForkParams {
 clientMsgId: string
 fromSeq?: (number | null)
 model?: (string | null)
+path?: (string | null)
 sessionId: string
 }
 export interface ForkResult {

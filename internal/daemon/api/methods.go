@@ -841,8 +841,9 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	// whatever it has gone on to since.
 	var last uint64
 	var grants []event.Entry
-	var used *int64   // the context the copy's latest usage says it took
-	var family string // the API style the copied history is in
+	var used *int64            // the context the copy's latest usage says it took
+	var family string          // the API style the copied history is in
+	var network, gitWrite bool // what the copy's own grants leave on
 	err = c.historyFrom(source, 0, func(e event.Entry) error {
 		last = e.Seq
 		switch b := e.Item.Body.(type) {
@@ -851,6 +852,14 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		case event.ContextPrefix:
 			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
 				family = b.Family
+			}
+		case event.NetworkGrant:
+			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
+				network = b.Allow
+			}
+		case event.GitWriteGrant:
+			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
+				gitWrite = b.Allow
 			}
 		case event.Usage:
 			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
@@ -882,8 +891,19 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	}
 	before := slices.DeleteFunc(slices.Clone(grants), func(e event.Entry) bool { return e.Seq > through })
 	var taken []event.Item
-	for i, g := range project.Taken(project.WithGrants(source.Folders, before), now) {
-		taken = append(taken, event.Item{ID: itemIDFor(fmt.Sprintf("%s\x00taken\x00%d", key, i)), Body: g})
+	if p.Path != "" {
+		// A fork that works somewhere else keeps none of its source's write access, and
+		// what the copied history granted is taken back before the fork's first turn.
+		if err := c.checkForkPath(source, p.Path); err != nil {
+			return ForkResult{}, err
+		}
+		for i, g := range scratchTaken(before, p.Path, network, gitWrite) {
+			taken = append(taken, event.Item{ID: itemIDFor(fmt.Sprintf("%s\x00taken\x00%d", key, i)), Body: g})
+		}
+	} else {
+		for i, g := range project.Taken(project.WithGrants(source.Folders, before), now) {
+			taken = append(taken, event.Item{ID: itemIDFor(fmt.Sprintf("%s\x00taken\x00%d", key, i)), Body: g})
+		}
 	}
 
 	id := sessionIDFor(key)
@@ -940,6 +960,15 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkPa
 		Request:   request,
 		Role:      source.Role, // a fork of a browser session is one
 	}
+	if p.Path != "" {
+		// Its folders are the one it was given, as a session started there would have
+		// them, and nothing the source could write comes with it.
+		meta.ProjectID, meta.Folders, meta.Inherited = "", nil, nil
+		if meta, _, err = c.s.cfg.Projects.PlanSession(meta, p.Path); err != nil {
+			return nil, err
+		}
+		meta.Model = model
+	}
 	c.s.sandboxMode(&meta)
 	log, lease, err := c.s.cfg.Sessions.Create(c.ctx, meta)
 	if err != nil {
@@ -947,6 +976,46 @@ func (c *call) forkTarget(id event.SessionID, source event.SessionMeta, p ForkPa
 	}
 	c.s.startedExternal(meta)
 	return c.s.hub.adopt(c.ctx, id, log, lease)
+}
+
+// checkForkPath refuses a folder for a fork to work in that is the source's own, or
+// inside or around it: the point of one is to leave the source's files alone.
+func (c *call) checkForkPath(source event.SessionMeta, path string) error {
+	if !filepath.IsAbs(path) {
+		return invalidParams("path %q is not absolute", path)
+	}
+	path = filepath.Clean(path)
+	inside := func(dir, p string) bool {
+		rel, err := filepath.Rel(dir, p)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	for _, f := range slices.Concat(source.Folders, source.Inherited) {
+		if inside(f.Path, path) || inside(path, f.Path) {
+			return invalidParams("path %q overlaps %q, which the source session works in: a fork given a path must not share files with its source", path, f.Path)
+		}
+	}
+	return nil
+}
+
+// scratchTaken is what a fork working in its own folder at path takes back of what the
+// history it copied had granted: write access to anywhere else becomes read-only, and
+// network and git settings that were left on go off.
+func scratchTaken(grants []event.Entry, path string, network, gitWrite bool) []event.Body {
+	var out []event.Body
+	seen := map[string]bool{}
+	for _, e := range grants {
+		if g, ok := e.Item.Body.(event.FolderGrant); ok && g.Access == event.AccessRW && !seen[g.Path] && g.Path != path {
+			seen[g.Path] = true
+			out = append(out, event.FolderGrant{Path: g.Path, Access: event.AccessRO})
+		}
+	}
+	if network {
+		out = append(out, event.NetworkGrant{Allow: false})
+	}
+	if gitWrite {
+		out = append(out, event.GitWriteGrant{Allow: false})
+	}
+	return out
 }
 
 func (c *call) sessionSubscribe(p SubscribeParams) (SubscribeResult, error) {

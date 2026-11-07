@@ -701,6 +701,12 @@ type (
 		ClientMsgID string          `json:"clientMsgId"`
 		FromSeq     *uint64         `json:"fromSeq,omitempty"`
 		Model       string          `json:"model,omitempty"`
+		// Path is an absolute folder for the fork to work in, in place of its
+		// source's: it gets that folder as a session started there would, and
+		// nothing its source could write. Write access the copied history granted
+		// elsewhere is taken back at the end of the copy. The folder may not be the
+		// source's own, or inside it, or around it.
+		Path string `json:"path,omitempty"`
 	}
 	// RebuildEstimate is what a fork's first model call has to send again without
 	// the parent's cache. A missing field means unknown.

@@ -2736,3 +2736,57 @@ func TestForkRefusesAModelOfAnotherAPIStyle(t *testing.T) {
 	rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f3", Model: "unknown-model"})
 	rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f4"})
 }
+
+// A fork given a path works there and nowhere the source did: its folders are that
+// folder's, and what the copied history granted anywhere else is taken back.
+func TestAForkWithAPathWorksOnlyThere(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "a")
+	granted := filepath.Join(h.home, "granted")
+	h.seed(s.ID,
+		event.FolderGrant{Path: granted, Access: event.AccessRW},
+		event.NetworkGrant{Allow: true},
+		note("the point to fork from"),
+	)
+	scratch := filepath.Join(h.home, "scratch")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := filepath.EvalSymlinks(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fork := rpc[ForkResult](t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "f", Path: scratch}).Session
+	meta, err := h.store.Get(context.Background(), fork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.ForkOf != s.ID || len(meta.Inherited) != 0 {
+		t.Errorf("meta = %+v", meta)
+	}
+	folders := project.WithGrants(meta.Folders, logged(t, h, fork.ID))
+	if got, ok := project.Access(folders, scratch); !ok || got != event.AccessRW {
+		t.Errorf("scratch: %q, %v: %+v", got, ok, folders)
+	}
+	if got, ok := project.Access(folders, s.Folders[0].Path); ok {
+		t.Errorf("the source's folder is reachable as %q: %+v", got, folders)
+	}
+	if got, ok := project.Access(folders, granted); ok && got == event.AccessRW {
+		t.Errorf("a granted folder is still writable: %+v", folders)
+	}
+	var network *event.NetworkGrant
+	for _, e := range logged(t, h, fork.ID) {
+		if g, ok := e.Item.Body.(event.NetworkGrant); ok {
+			network = &g
+		}
+	}
+	if network == nil || network.Allow {
+		t.Errorf("network grant at the end of the copy: %+v", network)
+	}
+
+	refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "own", Path: s.Folders[0].Path}, CodeInvalidParams)
+	refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "in", Path: filepath.Join(s.Folders[0].Path, "sub")}, CodeInvalidParams)
+	refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "rel", Path: "scratch"}, CodeInvalidParams)
+}

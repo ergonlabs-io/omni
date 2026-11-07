@@ -49,6 +49,7 @@ SUBCOMMANDS
     run          run an agent (unambiguous form)
     serve        run the omni daemon, or install it as a service
     report       model costs and prompt cache misses
+    eval         fork a recorded session, re-run variants of it, and compare
     sessions     list the daemon's sessions
     attach       follow a session read-only, or a background task and talk to it
     chat         talk to a session, one line at a time
