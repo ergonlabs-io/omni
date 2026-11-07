@@ -31,6 +31,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
@@ -175,6 +176,12 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	defer lock.Close()
+	// The device key is made on the first start. One a person's group or anyone else
+	// could read is refused rather than used, and stops the daemon until it is fixed.
+	deviceKey, err := identity.DeviceKey(home)
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	raiseFileLimit(logger)
 	if err := prepareServers(p); err != nil {
 		return fmt.Errorf("daemon: %w", err)
@@ -192,6 +199,9 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
 	secrets := tools.NewSecrets(os.Environ())
+	// Sessions can't read the key, but whatever spells it is taken out regardless.
+	secrets.Add(deviceKey.SecretForms()...)
+	logger.Printf("device key %s", deviceKey.Fingerprint())
 	keys := newKeys(home, func(key string) { secrets.Add(key) })
 	models := Models{
 		Home: home, Overrides: Overrides, Secrets: secrets, Keys: keys, bases: familyBases,

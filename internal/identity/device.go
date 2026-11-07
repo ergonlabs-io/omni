@@ -23,7 +23,8 @@ var devicePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+$`)
 
 // CheckDeviceName refuses anything that isn't person-device.
 func CheckDeviceName(name string) error {
-	if !devicePattern.MatchString(name) {
+	// rotate-key is a verb of omni device, so it can't be a name given there.
+	if !devicePattern.MatchString(name) || name == "rotate-key" {
 		return fmt.Errorf("device name %q: want person-device, like priya-mac, in lower case", name)
 	}
 	return nil

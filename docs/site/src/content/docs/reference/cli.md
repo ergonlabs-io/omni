@@ -83,6 +83,8 @@ which of the two is stopping it.
 | `gateway` | Connect omni's own sessions to an inference gateway: `add`, `change`, `key`, `certs`, `test`, `use`, `remove`. The key is asked for or read from stdin, and never an argument. `certs` gives a gateway its own CA bundle or client certificate. See [Inference gateways](../../configuration/gateways/). |
 | `key` | Your own API keys for native sessions: `add <provider>`, `enable`, `disable`, `remove`, and `cap <dollars>` for a daily spend cap. `add` asks for the key at a terminal without showing it, never takes it as an argument or from a pipe, and keeps it in your OS keychain. A key covers the projects you enable it for. See [Your own API key](../../configuration/credentials/#your-own-api-key-for-native-sessions). |
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
+| `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
+| `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
 | `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
@@ -93,6 +95,42 @@ which of the two is stopping it.
 | `schedule` | Run a prompt later in a native session: once with `--at` or `--in`, or again and again with `--cron`. `list`, `create`, `pause`, `resume`, `extend` and `delete`. A schedule fires only while the daemon is running on an awake machine, and a daemon restart holds every one, so that it runs nothing until you `resume` it. A recurring schedule ends after 7 days unless `--expires` says otherwise, and pauses itself at a spending limit or after 3 failures in a row. With `--check` it is a watch: a command runs at each time in the session's sandbox, with no model call, and the prompt only goes in when `--wake` says, by default when its exit code or output changes. A tainted session's watch stops. |
 | `completions` | Generate shell completions. Not yet implemented. |
 | `version`, `help` | Same as `--version` and `--help`. |
+
+## Device key
+
+Each device has an Ed25519 key, which later lets peers know it is the same device.
+The daemon's first start makes it, or the first `omni whoami`, whichever comes first.
+Its private half is in `~/.omni/identity/device.key`, a file only you can read (0600)
+in a directory only you can open (0700), and it never leaves the machine: it isn't
+printed, logged, given to a session, or recorded. Sessions can't read it (see
+[Permissions](../../configuration/permissions/#how-far-sessions-can-reach-omnis-own-files)).
+
+omni refuses a key file, or a directory, that your group or anyone else can read or
+change, or that belongs to another user, and the daemon won't start until it's fixed.
+The error says the command that fixes it, such as `chmod 0600 ~/.omni/identity/device.key`.
+If someone else could have read the key, rotate it afterwards.
+
+`omni whoami` prints a line for each of these, a name, a colon, a space, and a value:
+
+```
+device: priya-mac
+fingerprint: SHA256:3zZ6c9Wq0r0xQe7xJmK3m0v8qYlA2u5gPp1bH4dRk9E
+previous: SHA256:Jb1… retired 2026-11-07T10:00:00Z
+```
+
+Until the device is named, the first line is `device: not named yet, going by <host>`.
+The fingerprint is `SHA256:` followed by the SHA-256 of the key's 32 raw public bytes in
+standard base64 without padding. It is not the fingerprint `ssh-keygen` would print for
+the same key, which hashes an SSH key blob. There is a `previous` line for each key the
+device had before, oldest first. `--json` prints `device`, `named`, `algorithm`
+(`ed25519`), `fingerprint`, `public_key` (standard base64) and `previous`, a list of
+`fingerprint`, `public_key`, `retired_at` and `replaced_by`.
+
+`omni device rotate-key` makes a new key and keeps the old one's public half and
+fingerprint, with the time, in `~/.omni/identity/rotations`. It asks first, at a
+terminal; `--yes` skips the question. If it fails partway, the device keeps a key
+that works: the old one, or the new one. Peers that pinned the old key will need to
+pin the new one. The old private key is not kept.
 
 ## Exit codes
 

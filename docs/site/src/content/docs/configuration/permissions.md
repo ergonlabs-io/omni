@@ -427,9 +427,12 @@ session's approvals, in any session. Anyone can still say no.
 
 ### How far sessions can reach omni's own files
 
-| Session | `~/.omni/run` |
+The same goes for `~/.omni/identity`, which holds this device's private key: the
+table's limits keep sessions out of it as they do `~/.omni/run`.
+
+| Session | `~/.omni/run` and `~/.omni/identity` |
 |---|---|
-| Native | Hidden, with any grant or escalation. This holds for all of `~/.omni` and for omni's home if `OMNI_HOME` moves it, on macOS and Linux. |
+| Native | Hidden, with any grant or escalation. This holds for all of `~/.omni` and for omni's home if `OMNI_HOME` moves it, on macOS and Linux. An attached file opens only its own directory, and never one at or above `~/.omni/identity`. |
 | Claude Code | Its file tools are refused `~/.omni/run`, and so are the file commands it recognizes in Bash. If you have turned on its sandbox, Bash is refused too. Without that sandbox, any other program Bash runs can reach it. If you pass your own `--settings` to `omni claude`, it replaces omni's, and omni warns you. |
 | Codex | omni gives Codex a permission profile that refuses its commands `~/.omni/run`. A profile is the whole of Codex's sandbox, so omni builds it from yours: the mode you typed (`--sandbox`, `-c sandbox_mode=…` or `--approve-for-me`), else the one in your config, else the one the trust you gave the folder sets; your own `default_permissions` profile, which omni's extends; and, in workspace-write, your `sandbox_workspace_write` network setting, `writable_roots` and `/tmp` exclusions. When omni can't tell the mode, it uses workspace-write and says so. Commands can't read files there. With its network off, they can't connect to the daemon's socket either, and with its network on they can. omni adds no profile when Codex's sandbox is off (`danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or a `:danger-full-access` profile), when you pass your own `-c default_permissions`, which would replace omni's, or when it can't read your config, and it says the directory is in reach. A typed `--sandbox` replaces the profile too, so omni warns you: `-c sandbox_mode=…` keeps both. |
 | Other agents | Whatever their own sandbox does. |

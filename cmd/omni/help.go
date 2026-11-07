@@ -71,7 +71,8 @@ SUBCOMMANDS
     models       list models, and set the default
     gateway      connect omni to an inference gateway
     key          add your own API key for native sessions, and a spend cap
-    device       show this device's name, or set it once
+    device       show this device's name, or set it once; rotate its key
+    whoami       show this device's name and its key's fingerprint
 
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority

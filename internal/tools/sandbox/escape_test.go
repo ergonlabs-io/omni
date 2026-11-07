@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
@@ -1830,4 +1831,63 @@ func TestAttachmentsComeFromThePersonsMessages(t *testing.T) {
 	message("m4", event.SourceHuman, "art_1")
 	a.mustPass(t, "cat "+a.copied)
 	a.mustFail(t, "cat "+a.sibling)
+}
+
+// The device key is the daemon's alone. A command can't read it or its directory at
+// any level, under any grant, and not through a hole made for something attached or a
+// staged program, even one that names the key's directory or a directory above it.
+func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
+	b := newBox(t)
+	key, err := identity.DeviceKey(b.omniHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := identity.KeyDir(b.omniHome)
+	file := filepath.Join(dir, "device.key")
+	link := filepath.Join(b.rw, "key")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	attached := filepath.Join(b.omniHome, "sessions", "ses_1", "artifacts", "art_1")
+	write(t, filepath.Join(attached, "file"), "attached\n")
+	check := func(name string, esc tools.Escalation) {
+		t.Helper()
+		for _, script := range []string{
+			"cat " + file, "cat " + link, "ls " + dir + " | grep .", "cp " + file + " " + b.rw,
+			"echo x > " + filepath.Join(dir, "planted"), "mv " + dir + " " + filepath.Join(b.omniHome, "moved"),
+		} {
+			out, code := b.shEsc(t, esc, script)
+			if code == 0 {
+				t.Errorf("%s: not stopped: %s: %s", name, script, out)
+			}
+			for _, f := range key.SecretForms() {
+				if strings.Contains(out, f) {
+					t.Errorf("%s: %s printed the key", name, script)
+				}
+			}
+		}
+		for _, path := range []string{file, link} {
+			if err := b.sb.CheckRead(path); err == nil {
+				t.Errorf("%s: %s can be read by a tool", name, path)
+			}
+		}
+	}
+	check("no grant", tools.EscalateNone)
+	check("full escalation", tools.EscalateFull)
+	b.grant(b.omniHome, event.AccessRW)
+	b.grant(dir, event.AccessRW)
+	check("folder grants", tools.EscalateNone)
+	check("folder grants and full escalation", tools.EscalateFull)
+	for _, hole := range []string{dir, b.omniHome, filepath.Dir(b.omniHome)} {
+		b.set(func(p *Policy) { p.Attached = []string{hole, attached}; p.Programs = []string{hole} })
+		check("a hole at "+hole, tools.EscalateNone)
+		check("a hole at "+hole+" and full escalation", tools.EscalateFull)
+	}
+	// What was attached is still there to read: only the holes near the key went.
+	if got := b.mustPass(t, `cat "`+filepath.Join(attached, "file")+`"`); !strings.Contains(got, "attached") {
+		t.Errorf("got %q", got)
+	}
+	if k, err := identity.LoadDeviceKey(b.omniHome); err != nil || !k.Public().Equal(key.Public()) {
+		t.Errorf("the key changed: %v", err)
+	}
 }

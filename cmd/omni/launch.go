@@ -23,6 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/drift"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/launcher"
 	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -402,16 +403,19 @@ func planSession(home string) daemon.WrappedPlan {
 }
 
 // runLimits asks the agent's profile for the flags that give it folders and keep its
-// tools out of the daemon's run directory, under the symlink and the path it names.
+// tools out of the daemon's run directory and the device key's, under the symlink and
+// the path it names.
 func runLimits(p *profile.Profile, home string, folders []event.Folder, userEnv map[string]string, agentArgs []string) (profile.Limits, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = ""
 	}
-	run := daemon.PathsFor(home).Dir
-	deny := []string{run}
-	if real, err := filepath.EvalSymlinks(run); err == nil && real != run {
-		deny = append(deny, real)
+	var deny []string
+	for _, dir := range []string{daemon.PathsFor(home).Dir, identity.KeyDir(home)} {
+		deny = append(deny, dir)
+		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+			deny = append(deny, real)
+		}
 	}
 	return p.Limit(profile.Reach{Dir: cwd, Folders: folders, Deny: deny, Args: agentArgs, Env: userEnv})
 }

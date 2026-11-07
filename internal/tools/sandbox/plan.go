@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -130,6 +131,14 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		p.attached = appendBoth(p.attached, dir)
 		p.programs = appendBoth(p.programs, dir)
 	}
+	// The device key is the floor's like the rest of omni's home, and no hole reaches
+	// it: not one above its directory, which would open it, nor one inside.
+	keys := appendBoth(nil, identity.KeyDir(s.omniHome))
+	nearKey := func(dir string) bool {
+		return slices.ContainsFunc(keys, func(k string) bool { return within(dir, k) || within(k, dir) })
+	}
+	p.attached = slices.DeleteFunc(p.attached, nearKey)
+	p.programs = slices.DeleteFunc(p.programs, nearKey)
 	for _, name := range names {
 		if err := p.holdName(&h, name); err != nil {
 			return nil, fmt.Errorf("sandbox: held name %s: %w", name, tooDear(err))
