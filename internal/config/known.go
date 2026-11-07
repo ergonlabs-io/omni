@@ -92,6 +92,17 @@ var knownSessionsPaths = map[string]bool{
 	"capture_retention_days": true,
 }
 
+// knownAuditPaths are the recognized keys of omni.conf's [audit] table.
+var knownAuditPaths = map[string]bool{
+	"enabled":            true,
+	"otlp_endpoint":      true,
+	"jsonl_dir":          true,
+	"jsonl_rotate_mb":    true,
+	"jsonl_rotate_daily": true,
+	"include_content":    true,
+	"buffer_events":      true,
+}
+
 // knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and
 // knownSandboxWildcards the ones whose leaves are variables' names, which
 // applySandbox validates.

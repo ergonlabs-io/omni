@@ -37,7 +37,7 @@ const (
 // the values `omni init` writes into omni.conf — see
 // internal-docs/08-configuration.md §Global config.
 func builtinDefaults(agent string) *Effective {
-	e := &Effective{Agent: agent}
+	e := &Effective{Agent: agent, Audit: builtinAudit()}
 
 	e.Mode = Value[Mode]{ModeRecord, builtinSource}
 	// Recording is opt-in. See Effective.RecordEnabled for why this default

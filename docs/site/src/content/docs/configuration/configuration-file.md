@@ -2,7 +2,7 @@
 title: Configuration file
 summary: The ~/.omni tree, omni.conf's TOML keys, the six precedence layers,
   and how to find out which layer set a value.
-last_updated: 2026-11-06
+last_updated: 2026-11-07
 related:
   - ../getting-started/installation/
   - ../reference/cli/
@@ -526,6 +526,68 @@ list prices, so give the key a spending limit in your provider's console as well
 `[budget]` is global: a repo has no say in what your account spends. `OMNI_*` can't reach it.
 `-c` takes every key, on `omni serve` and on a wrapped agent, as in
 `omni -c budget.day_max_dollars=10 serve` or `omni -c budget.session_max_minutes=30 claude`.
+
+## Audit export
+
+An organization can stream an audit trail of messages between sessions, approvals,
+taint and what model calls cost to its own collector. It is off unless `omni.conf`
+turns it on:
+
+```toml
+[audit]
+enabled = true
+otlp_endpoint = "https://collector.example/v1/logs"   # OTLP/HTTP, JSON encoding
+jsonl_dir = "/var/log/omni-audit"                     # rotated JSON Lines files
+include_content = false                               # the default
+```
+
+Both sinks can be on at once. omni has no S3 or other cloud upload: an
+organization ships the JSONL files onward with its own tools (a file is complete
+once a newer one exists). Files are `audit-<day>.<n>.jsonl`, or `audit.<n>.jsonl`
+with `jsonl_rotate_daily = false`, in a `0700` directory with `0600` files. A new
+file starts past `jsonl_rotate_mb` (64 by default) and on each new UTC day. The
+OTLP request has `service.name` `omni` and the device's name as `host.name`; each
+event is a log record whose body is its kind, with attributes named `omni.*` (and
+`gen_ai.*` for the model and its tokens).
+
+Each event has a time, a kind, the session ID, the project ID and the device name:
+
+| Kind | When | Also holds |
+|---|---|---|
+| `message.sent` | The daemon accepted a message from the session | The receiving session, the pair as a channel, size in bytes, type, hop |
+| `message.delivered` | A message landed on the session's log | The sending session, channel, size, type, who vouched for it, whether the sender was tainted |
+| `message.refused` | The daemon stopped a message, for a hop, channel or loop limit | Which limit |
+| `approval.asked` | A session asked to do something | The approval's ID, what it was about, the tool, the daemon's reason code |
+| `approval.granted`, `approval.denied` | Someone, or omni, answered | Who, and whether it was automatic |
+| `session.tainted` | A session took in outside content | Which kind (`page`, `peer`, `file`) and where it came in |
+| `model.cost` | A model call's usage was recorded | Model, input, output and cache tokens, cost, currency and how it was worked out |
+
+**Content stays out by default.** With `include_content = false`, which is the
+default, no event holds a message body, prompt, tool output, file content or answer:
+only metadata and sizes. Setting it to `true` adds the words to the events that have
+them: a message's body, an approval's title, command and the agent's reason, and a
+taint's reason. Whether to is an organization's decision, because those words are
+what people and agents wrote to each other.
+
+Whatever the setting, every text field goes through the redaction omni applies to a
+recording (credentials in URLs and parameters, authorization tokens), through
+anything shaped like a key or token, and through the keys this machine holds, before
+it leaves.
+
+**It never holds a session up.** The export reads the session logs after the fact. If
+a collector is slow or down, events wait in a buffer of `buffer_events`; a batch is
+retried with a growing wait (from half a second to half a minute, six tries), and what
+doesn't fit or still fails is dropped and counted. The daemon logs a warning, at most
+every 30 seconds, with how many events have been dropped. When the daemon starts it
+catches up on what sessions wrote while it was down, and when it stops it sends what
+it can in about five seconds. Delivery is at least once: `seq` and `item` identify an
+event, so a collector can drop a repeat. Turning the export on doesn't send the
+history of sessions that already exist, only what happens after.
+
+The table is global only. A repo's `.omni.conf` can't enable the export, disable it,
+redirect it or include content; those keys are ignored with a warning. A value that is
+out of range, or an endpoint that isn't an `http` or `https` address, leaves the
+export off and is reported when the config is checked. Changes take effect when the daemon starts.
 
 ## Retention
 

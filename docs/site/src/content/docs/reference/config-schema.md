@@ -137,6 +137,23 @@ How long omni keeps what sessions wrote. See
 | `sessions.retention_days` | integer | `90` | Days after a session last changed before the daemon deletes it on its own, at start and every hour, as `omni sessions gc` does. 0 turns that off. A native session's checkpoints are kept no longer, and never more than 30 days |
 | `sessions.capture_retention_days` | integer | `7` | Days a browser's capture (page text, snapshot, screenshot) is kept, with the stored requests that carried it. 0 removes them as soon as nothing runs the session. Never longer than a `retention_days` above 0 |
 
+## `[audit]`
+
+An organization's audit trail. See
+[Audit export](../../configuration/configuration-file/#audit-export). Global only: a
+repo's `.omni.conf` can't turn it on, off, or point it elsewhere, and `-c` and
+`OMNI_*` can't reach it. The daemon reads it when it starts.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `audit.enabled` | boolean | `false` | Turns the export on. Nothing is sent or written without it |
+| `audit.otlp_endpoint` | string | none | Full URL of an OTLP/HTTP logs endpoint, such as `https://collector.example/v1/logs`. JSON encoding. No user name or password in it |
+| `audit.jsonl_dir` | string | none | Absolute path of a directory for JSON Lines files |
+| `audit.jsonl_rotate_mb` | integer | `64` | Start a new file past this size. 0 turns size rotation off |
+| `audit.jsonl_rotate_daily` | boolean | `true` | Start a new file each day (UTC) |
+| `audit.include_content` | boolean | `false` | Send message bodies, approval titles and commands, and taint reasons. Off sends metadata and sizes only |
+| `audit.buffer_events` | integer | `10000` | Events held for a collector that is slow or down. Past this they are dropped and counted |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

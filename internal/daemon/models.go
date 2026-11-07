@@ -304,6 +304,17 @@ func (m Models) Retention() time.Duration {
 	return time.Duration(eff.SessionsRetentionDays.V) * 24 * time.Hour
 }
 
+// Audit is the [audit] table of omni.conf: where the audit trail goes, if anywhere.
+// A config that can't be read gives the table off, so that a trail never goes
+// somewhere a half-read file didn't say. It is read once, when the daemon starts.
+func (m Models) Audit() config.Audit {
+	eff, err := m.load()
+	if err != nil {
+		return config.Audit{}
+	}
+	return eff.Audit
+}
+
 // RetentionDays is sessions.retention_days as omni.conf says, or why it can't be
 // read.
 func (m Models) RetentionDays() (int, error) {

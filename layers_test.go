@@ -60,6 +60,7 @@ var layers = map[string]layer{
 	"internal/relay":     layerProtocol,
 
 	"internal/apikeys":       layerServices,
+	"internal/audit":         layerServices,
 	"internal/address":       layerServices,
 	"internal/artifacts":     layerServices,
 	"internal/breaker":       layerServices,

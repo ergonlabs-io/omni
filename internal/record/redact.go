@@ -311,3 +311,42 @@ func (r *Recorder) redactBody(body []byte) []byte {
 func isEventStream(contentType string) bool {
 	return strings.Contains(strings.ToLower(contentType), "text/event-stream")
 }
+
+var (
+	textURL    = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>\\` + "`" + `]+`)
+	textScheme = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	textHeader = regexp.MustCompile(`(?i)\b([A-Za-z][A-Za-z0-9_-]*)(\s*[:=]\s*)("?)([^\s",;&]{4,})`)
+)
+
+// RedactText applies the recorder's redaction rules to a string that is not an HTTP
+// exchange, such as a field of an audit event: a URL loses the user name and password
+// in it and the value of each credential parameter in its query, an Authorization
+// scheme loses its token, and a name that IsCredentialHeader (api-key, password,
+// x-api-key and so on) loses its value. Names and everything else stay, as they do in
+// a recording.
+func RedactText(s string) string {
+	if s == "" {
+		return s
+	}
+	s = textURL.ReplaceAllStringFunc(s, func(u string) string {
+		scheme, rest, _ := strings.Cut(u, "://")
+		end := len(rest)
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			end = i
+		}
+		host, tail := rest[:end], rest[end:]
+		if at := strings.LastIndex(host, "@"); at >= 0 {
+			host = host[at+1:]
+		}
+		r := &Recorder{redact: true}
+		return scheme + "://" + host + r.redactURL(tail)
+	})
+	s = textScheme.ReplaceAllString(s, "$1 "+redactedValue)
+	return textHeader.ReplaceAllStringFunc(s, func(m string) string {
+		f := textHeader.FindStringSubmatch(m)
+		if f[4] == redactedValue || !IsCredentialHeader(f[1]) {
+			return m
+		}
+		return f[1] + f[2] + f[3] + redactedValue
+	})
+}

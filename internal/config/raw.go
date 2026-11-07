@@ -17,6 +17,7 @@ type rawGlobal struct {
 	MCP      map[string]rawMCP     `toml:"mcp"`
 	Budget   rawBudget             `toml:"budget"`
 	Sessions rawSessions           `toml:"sessions"`
+	Audit    rawAudit              `toml:"audit"`
 }
 
 // rawSessions mirrors omni.conf's [sessions] table. Like [budget] it is global only:
@@ -24,6 +25,19 @@ type rawGlobal struct {
 type rawSessions struct {
 	RetentionDays        *int `toml:"retention_days"`
 	CaptureRetentionDays *int `toml:"capture_retention_days"`
+}
+
+// rawAudit mirrors omni.conf's [audit] table. Like [budget] it is global only: whether
+// this machine's messages, approvals and costs leave it, and where they go, is not
+// something a repo gets a say in.
+type rawAudit struct {
+	Enabled        *bool   `toml:"enabled"`
+	OTLPEndpoint   *string `toml:"otlp_endpoint"`
+	JSONLDir       *string `toml:"jsonl_dir"`
+	JSONLRotateMB  *int64  `toml:"jsonl_rotate_mb"`
+	JSONLDaily     *bool   `toml:"jsonl_rotate_daily"`
+	IncludeContent *bool   `toml:"include_content"`
+	BufferEvents   *int    `toml:"buffer_events"`
 }
 
 // rawBudget mirrors omni.conf's [budget] table. Like [native] it is global only: a repo

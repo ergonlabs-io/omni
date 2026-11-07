@@ -271,6 +271,10 @@ type Config struct {
 	// below zero, means DefaultCaptureRetention. It is never longer than a Retention
 	// above zero.
 	CaptureRetention func() time.Duration
+	// Changed hears that a session's log grew, from whichever process wrote it. It is
+	// called with a writer's lock held, so it must only make a note and return. Nil
+	// means nothing listens.
+	Changed func(event.SessionID)
 	// Now replaces the clock. Nil means the real one.
 	Now func() time.Time
 }
@@ -396,6 +400,9 @@ func New(cfg Config) *Server {
 	s.hub.changed = func(id event.SessionID) {
 		s.roster.touch(id)
 		s.sched.touched(id)
+		if cfg.Changed != nil {
+			cfg.Changed(id)
+		}
 	}
 	s.http = &http.Server{
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: s.serveConn},

@@ -240,6 +240,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		logger.Printf("removing the browser profiles of removed projects: %v", err)
 	}
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
+	auditTap, stopAudit := startAudit(ctx, home, models, secrets, sessions, logger)
+	defer stopAudit()
 	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	names := NewNames(home, sessions)
@@ -303,6 +305,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		CaptureRetention: models.CaptureRetention,
 
 		ExternalSandbox: models.SandboxExternal,
+		Changed:         auditTap,
 	})
 	defer srv.Close()
 

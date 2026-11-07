@@ -163,3 +163,15 @@ func (s *Secrets) dropPartial(text string) string {
 	}
 	return text
 }
+
+// Redact takes secrets out of text that nobody will edit from, as a command's output
+// has: every value omni knows and everything shaped like a credential. It is for
+// whatever leaves the machine in words, such as an audit event.
+func (s *Secrets) Redact(text string) string {
+	r := s.output()
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		b.WriteString(r.line(line))
+	}
+	return b.String()
+}

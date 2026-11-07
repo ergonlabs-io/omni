@@ -102,6 +102,7 @@ func loadGlobalLayer(e *Effective, home, agent string) error {
 	applyMCP(e, g.MCP, fl.src, &e.Issues)
 	applyBudget(e, g.Budget, fl.src, &e.Issues)
 	applySessions(e, g.Sessions, fl.src, &e.Issues)
+	applyAudit(e, g.Audit, fl.src, &e.Issues)
 	if av, ok := g.Agents[agent]; ok {
 		applyAgent(e, av, func(p string) string { return fl.src("agents." + agent + "." + p) }, &e.Issues)
 	}

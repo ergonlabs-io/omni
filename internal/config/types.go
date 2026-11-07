@@ -238,6 +238,10 @@ type Effective struct {
 	// runs it. It is never longer than a SessionsRetentionDays above 0. Global config only.
 	SessionsCaptureRetentionDays Value[int]
 
+	// Audit is the [audit] table: where an organization's audit trail goes. Global
+	// config only, and off unless omni.conf turns it on.
+	Audit Audit
+
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.
 	Models map[string]ModelRule

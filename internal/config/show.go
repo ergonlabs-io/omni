@@ -142,6 +142,10 @@ func (e *Effective) Rows() []Row {
 	}
 	add("sessions.retention_days", fmt.Sprintf("%d", e.SessionsRetentionDays.V), e.SessionsRetentionDays.Source)
 	add("sessions.capture_retention_days", fmt.Sprintf("%d", e.SessionsCaptureRetentionDays.V), e.SessionsCaptureRetentionDays.Source)
+	if e.Audit.Source != "" {
+		add("audit.enabled", fmt.Sprintf("%v", e.Audit.Enabled), e.Audit.Source)
+		add("audit.include_content", fmt.Sprintf("%v", e.Audit.IncludeContent), e.Audit.Source)
+	}
 	if e.BudgetSessionTokens.Source != "" {
 		add("budget.session_max_tokens", fmt.Sprintf("%d", e.BudgetSessionTokens.V), e.BudgetSessionTokens.Source)
 	}
