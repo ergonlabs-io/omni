@@ -92,11 +92,11 @@ func pdfItem(pg *pdfPage, fields []PDFField) ViewItem {
 	case pg.Failed != "":
 		it.Spans = []Span{{Labels: []string{"not read: " + pg.Failed}}}
 	case slices.Contains(pg.Unreliable, NoTextLayer):
-		it.Spans = []Span{{Labels: []string{"no text: the page is a picture, as a scan is. Render it to see what it shows"}}}
+		it.Spans = []Span{{Labels: []string{"no text: the page is a picture, as a scan is. Read it with omni doc look"}}}
 	case strings.TrimSpace(text) == "":
 		it.Spans = []Span{{Labels: []string{"no text on this page"}}}
 	case len(pg.Unreliable) > 0:
-		it.Spans = textSpans(pg, text, []string{"unreliable text: " + strings.Join(reasons(pg.PageFacts), "; ") + ". It may not be what the page shows: render the page to see"})
+		it.Spans = textSpans(pg, text, []string{"unreliable text: " + strings.Join(reasons(pg.PageFacts), "; ") + ". It may not be what the page shows: omni doc look reads the page itself"})
 	default:
 		it.Spans = textSpans(pg, text, nil)
 	}
@@ -476,7 +476,7 @@ func (d *document) pdfHeader(b *strings.Builder, v *View, end, next int) {
 			shaky = append(shaky, fmt.Sprintf("page %d: %s", n, strings.Join(reasons(f), "; ")))
 		}
 	}
-	list("Pages in this view whose text may not be what the page shows, quoted after a label. Render them to see", "", shaky)
+	list("Pages in this view whose text may not be what the page shows, quoted after a label. omni doc look reads the pages themselves", "", shaky)
 	var hidden, unchecked []string
 	for _, n := range pl.shown {
 		f := d.pdfFacts[n]

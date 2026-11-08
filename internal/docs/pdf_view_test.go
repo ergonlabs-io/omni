@@ -201,11 +201,11 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 			if len(v.PageFacts) != 1 || !slices.Equal(v.PageFacts[0].Unreliable, []string{tc.why}) {
 				t.Fatalf("%s: facts %+v", tc.name, v.PageFacts)
 			}
-			has(t, v, "Pages in this view whose text may not be what the page shows, quoted after a label. Render them to see: 1.", tc.says)
+			has(t, v, "Pages in this view whose text may not be what the page shows, quoted after a label. omni doc look reads the pages themselves: 1.", tc.says)
 			if tc.why == docs.NoTextLayer {
-				has(t, v, "page1 [no text: the page is a picture, as a scan is. Render it to see what it shows]")
+				has(t, v, "page1 [no text: the page is a picture, as a scan is. Read it with omni doc look]")
 			} else {
-				has(t, v, "page1 [unreliable text: ", "It may not be what the page shows: render the page to see] \"")
+				has(t, v, "page1 [unreliable text: ", "It may not be what the page shows: omni doc look reads the page itself] \"")
 			}
 			if tc.quoted != "" {
 				has(t, v, tc.quoted)

@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -154,6 +155,24 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 		p = onGateway{Provider: p, models: m, name: b.Name, base: b.BaseURL}
 	}
 	return p, hold != nil, err
+}
+
+// Sending says where pictures of a document's pages would go from a session on
+// meta's model, and whether they may: only a model on a real provider credential
+// reads them, as one only a hold lifts. A model that needs none, on a loopback
+// backend, is a stand-in, and nothing is sent to it (D40, D62, D78).
+func (m Models) Sending(meta event.SessionMeta) docs.Sending {
+	if meta.Model == "" {
+		return docs.Sending{Hold: "this session has no model"}
+	}
+	eff, err := m.loadIn(meta.ProjectID)
+	if err != nil {
+		return docs.Sending{Hold: "omni couldn't read its settings to tell where this session's model is"}
+	}
+	if credentialHold(eff, meta.Model) == nil {
+		return docs.Sending{Model: meta.Model, Hold: "this session's model, " + meta.Model + ", runs without real provider credentials"}
+	}
+	return docs.Sending{Model: meta.Model}
 }
 
 // Gone says why a session on this gateway can't go on with it, or nil if it can. A

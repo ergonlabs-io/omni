@@ -21,6 +21,7 @@ USAGE
     omni doc edit <file> --hash <hash> --edit '<json>'... [--out <file>] [--json]
     omni doc edit <file> --hash <hash> --edits <file|-> [--out <file>] [--json]
     omni doc render <file> [--pages <list>] [--out <dir>] [--json]
+    omni doc look <file.pdf> [--pages <list>]
     omni doc diff <before> <after> [--json]
     omni doc diff --turn <id|current> [--json]
     omni doc check <file> [--json]
@@ -32,6 +33,7 @@ EXAMPLES
     omni doc edit report.docx --hash sha256:... --edit '{"op":"replace","at":"p12","find":"2025","with":"2026"}'
     omni doc edit deck.pptx --hash sha256:... --edits edits.json
     omni doc render deck.pptx --pages 1,3        draw slides 1 and 3 as PNG files
+    omni doc look scan.pdf --pages 1-4           read the pages of a scan, which have no text
     omni doc diff old.docx report.docx           what changed, item by item
     omni doc diff --turn current                 what completed calls in this turn changed
     omni doc check model.xlsx                    opens? formulas cached and calculating?
@@ -53,7 +55,14 @@ are read. Its header lists the facts: pages, tagging, encryption, signatures (ne
 verified), form fields and their values, XFA, JavaScript, actions, attached files
 and links out, and says what --pages the next view starts at. A page whose text may
 not be what it shows, such as a scan's OCR layer or a font with no Unicode map, is
-quoted after an [unreliable text] label: render it to see it.
+quoted after an [unreliable text] label: look at it to read it.
+
+look reads the pages of a PDF whose text can't be trusted, such as a scan's, and
+only those. A local OCR model reads them if one is installed, and what it read is
+labelled as a model's reading. Otherwise pictures of the pages are shown to you
+with the command's result, once the person has agreed to send them, as they leave
+this machine; a turn shows at most a few. What you read in them isn't the PDF's
+text: say so when you use it.
 
 EDITS
     {"op":"replace","at":"p12","find":"old","with":"new"}       Word: keeps the text's formatting
@@ -85,7 +94,8 @@ FLAGS
     --out <path>      save to this file instead (edit), or draw into this directory
                       (render; default: a directory in the session's scratch)
     --pages <list>    pages or slides to draw, such as 1,3-5 (render; default: up to 100),
-                      or a PDF's pages to read (read; default: from page 1)
+                      or a PDF's pages to read (read; default: from page 1) or look at
+                      (look; default: up to 100)
     --json            print omni's answer as JSON
 
 EXIT STATUS
@@ -154,15 +164,16 @@ func parseDocArgs(args []string) (*docArgs, error) {
 	case "--help", "-h", "help":
 		a.help = true
 		return a, nil
-	case "read", "edit", "render", "diff", "check":
+	case "read", "edit", "render", "look", "diff", "check":
 	default:
-		return nil, fmt.Errorf("there is no omni doc %q: it reads, edits, renders, diffs and checks", verb)
+		return nil, fmt.Errorf("there is no omni doc %q: it reads, edits, renders, looks, diffs and checks", verb)
 	}
 	a.req.Verb = verb
 	takes := map[string][]string{
 		"read":   {"--offset", "--pages", "--json"},
 		"edit":   {"--hash", "--edit", "--edits", "--out", "--json"},
 		"render": {"--pages", "--out", "--json"},
+		"look":   {"--pages"},
 		"diff":   {"--json", "--turn"},
 		"check":  {"--json"},
 	}[verb]

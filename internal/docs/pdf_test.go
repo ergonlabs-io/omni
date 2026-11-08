@@ -184,6 +184,7 @@ func TestPDF(t *testing.T) {
 	})
 
 	testPDFView(t, r, c, client)
+	testPDFLook(t, r, c)
 
 	t.Run("render", func(t *testing.T) {
 		doc := r.write(t, "render.pdf", pdftest.Pages("one", "two"))

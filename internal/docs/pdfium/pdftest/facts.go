@@ -195,3 +195,26 @@ func UnmappedSymbols(text string, n int) []byte {
 	_, cat := w.onePage(content, fmt.Sprintf("/Font << /F1 %d 0 R /F0 %d 0 R >>", f1, f0), "", "")
 	return w.Build(cat, false, "")
 }
+
+// Scan is a document with a page for each text: a line of that text, or, for an
+// empty one, a picture of the page with no text, as a scanned page is.
+func Scan(texts ...string) []byte {
+	w := &Writer{}
+	font := w.Add(helv)
+	img := w.AddStream([]byte{0xF0, 0xE0, 0xE0, 0xF0}, " /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8", false)
+	n := len(texts)
+	pagesID := 2 + 2*n + 1
+	var kids []string
+	for _, t := range texts {
+		content := "q 612 0 0 792 0 0 cm /Im1 Do Q\n"
+		if t != "" {
+			content = Line(t, 700)
+		}
+		cs := w.AddStream([]byte(content), "", false)
+		p := w.Add(fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> /XObject << /Im1 %d 0 R >> >> /Contents %d 0 R >>", pagesID, font, img, cs))
+		kids = append(kids, fmt.Sprintf("%d 0 R", p))
+	}
+	pages := w.Add(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), n))
+	cat := w.Add(fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pages))
+	return w.Build(cat, false, "")
+}

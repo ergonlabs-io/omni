@@ -46,6 +46,13 @@ type Native struct {
 	// Provider picks the model API for a session. overridden says config lifted the
 	// hold on real credentials to allow it, which the session has to log.
 	Provider func(event.SessionMeta) (p provider.Provider, overridden bool, err error)
+	// Sending says where pictures of a document's pages would go from a session,
+	// and whether they may. Nil means they never go anywhere.
+	Sending func(event.SessionMeta) docs.Sending
+	// OCR finds the local OCR model `omni doc look` reads pages with, asked for
+	// each run so that one a person installs is used from a session's next. Nil
+	// means none.
+	OCR func() docs.LocalOCR
 	// DefaultModel is what a session with no model runs as, if it is set.
 	DefaultModel func() string
 	// Capacity limits model requests across every session this daemon runs.
@@ -202,6 +209,13 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 	svc := &docs.Service{Client: client, Fetched: fetchedBy(s.Log)}
 	if sb != nil {
 		svc.Renders = filepath.Join(sb.Scratch(), "renders")
+	}
+	if n.Sending != nil {
+		meta := s.Meta
+		svc.Sending = func() docs.Sending { return n.Sending(meta) }
+	}
+	if n.OCR != nil {
+		svc.OCR = n.OCR()
 	}
 	return svc
 }

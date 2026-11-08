@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
+	"sync"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
@@ -83,6 +85,34 @@ type Env struct {
 	// Documents serves `omni doc` to the commands bash runs. Nil means a command
 	// gets no way to reach it, and `omni doc` says it needs a session.
 	Documents Documents
+	// Shown collects what `omni doc` shows the model while a command runs: the
+	// images go with that command's result. Nil means nothing can be shown that
+	// way, as for a command in the background.
+	Shown *Shown
+}
+
+// Shown is the images a command's `omni doc` calls put in the session's image
+// store, for the command's result to carry. They are in Images already.
+type Shown struct {
+	mu     sync.Mutex
+	images []event.Image
+}
+
+// Add puts images on the result.
+func (s *Shown) Add(imgs ...event.Image) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.images = append(s.images, imgs...)
+}
+
+// Images are what was added, in order.
+func (s *Shown) Images() []event.Image {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.images)
 }
 
 // Documents answers one `omni doc` call from a command, on conn, as the session

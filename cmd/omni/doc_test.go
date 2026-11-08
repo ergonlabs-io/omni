@@ -53,7 +53,13 @@ func TestDocArgs(t *testing.T) {
 	if err != nil || len(a.req.Pages) != 4 || a.req.Pages[3] != 5 {
 		t.Fatalf("%v %v", err, a.req.Pages)
 	}
+	a, err = parseDocArgs([]string{"look", "scan.pdf", "--pages", "2-3"})
+	if err != nil || a.req.Verb != "look" || len(a.req.Pages) != 2 || a.req.Files[0] != "scan.pdf" {
+		t.Fatalf("%v %+v", err, a.req)
+	}
 	for _, bad := range [][]string{
+		{"look", "scan.pdf", "--json"},       // look shows pictures, not JSON
+		{"look", "scan.pdf", "--out", "d"},   // nowhere to draw
 		{"edit", "r.docx", "--edit", "{}"},   // no hash
 		{"edit", "r.docx", "--hash", "h"},    // no edits
 		{"read"},                             // no file

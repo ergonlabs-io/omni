@@ -247,8 +247,19 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	}
 	// `omni doc` reaches the session for as long as this call lasts, and no longer:
 	// a command that outlives it in the background gets no answer.
+	// What `omni doc` shows the model goes with this call's result. Only a model that
+	// can be shown images gets a place for them.
+	if env.Images != nil {
+		env.Shown = &Shown{}
+	}
 	stopDocs := serveDocuments(ctx, &cmd, env)
 	defer stopDocs()
+	finished := func(p *process, out *capture, started time.Time, env Env) (Result, error) {
+		stopDocs()
+		res, err := finished(p, out, started, env)
+		res.Images = append(res.Images, env.Shown.Images()...)
+		return res, err
+	}
 	out := newCapture(maxBashOutput, b.OutputDir)
 	out.redact = env.Secrets.output()
 	started := time.Now()

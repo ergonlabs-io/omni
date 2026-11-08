@@ -37,6 +37,17 @@ type Service struct {
 	// Xattr reads a file's extended attribute, for the marks a browser or a mail
 	// client leaves on what it saved. Nil is the system's.
 	Xattr func(path, name string) (bool, error)
+	// OCR is the OCR model installed on this machine that `omni doc look` reads
+	// pages with. Nil means none, and pages go to the session's model instead.
+	OCR LocalOCR
+	// Sending says where pictures of pages would go, and whether they may. Nil
+	// means nowhere: they are never sent.
+	Sending func() Sending
+	// PagesPerTurn is how many pictures of pages one turn may show the model. 0
+	// means DefaultPagesPerTurn.
+	PagesPerTurn int
+
+	budget pageBudget
 }
 
 // Close removes the staged engine.
@@ -67,6 +78,8 @@ func (s *Service) Handle(ctx context.Context, req docwire.CLIRequest, env tools.
 		out, err = s.edit(ctx, req, env)
 	case "render":
 		out, err = s.render(ctx, req, env)
+	case "look":
+		out, err = s.look(ctx, req, env)
 	case "diff":
 		var differ bool
 		out, differ, err = s.diff(ctx, req, env)
@@ -164,7 +177,7 @@ func (s *Service) files(req docwire.CLIRequest, env tools.Env, want int) ([]stri
 		}
 		if _, ok := FormatOf(p); !ok {
 			switch {
-			case isPDF(p) && (req.Verb == "read" || req.Verb == "render"):
+			case isPDF(p) && (req.Verb == "read" || req.Verb == "render" || req.Verb == "look"):
 			case isPDF(p):
 				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read and rendered, not changed, compared or checked.", req.Verb)
 			default:

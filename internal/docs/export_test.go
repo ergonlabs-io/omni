@@ -60,3 +60,6 @@ func ViewPages(data []byte, name string) ([]*View, error) {
 		off = v.Next
 	}
 }
+
+// FitImage is a page's picture as a model takes it.
+var FitImage = fitImage
