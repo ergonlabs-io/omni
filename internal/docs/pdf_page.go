@@ -19,6 +19,11 @@ type pdfPage struct {
 	chars   []pdfium.Char
 	at      []int
 	objects []pdfium.Object
+	annots  []pdfium.Annot
+	// visible is the part of the page a viewer shows; why[i] is why chars[i]
+	// can't be seen, if it can't.
+	visible [4]float32
+	why     []why
 }
 
 // readPage reads page p, from 1. A page the engine fails on says why.
@@ -34,12 +39,18 @@ func (s *pdfSession) readPage(p int) (*pdfPage, error) {
 		return pg, err
 	}
 	pg.Width, pg.Height, pg.Cut = pr.Width, pr.Height, pr.CutChars
-	pg.chars, pg.objects = pr.Chars, pr.Objects
+	pg.chars, pg.objects, pg.visible = pr.Chars, pr.Objects, pr.Visible
+	sc := s.scrub()
+	for _, a := range pr.Annots {
+		a.Contents = sc.text(a.Contents)
+		pg.annots = append(pg.annots, a)
+	}
 	pg.Text, pg.at = pdfText(pr.Chars)
 	// The mask keeps every rune where it was, so what labels the text by the
 	// engine's characters still lines up.
-	pg.Text = s.scrub().text(pg.Text)
+	pg.Text = sc.text(pg.Text)
 	assess(pg)
+	s.visibility(pg)
 	return pg, nil
 }
 

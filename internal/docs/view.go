@@ -92,6 +92,12 @@ type ViewItem struct {
 type Span struct {
 	Text   string   `json:"text"`
 	Labels []string `json:"labels,omitempty"`
+	// Hidden is why a PDF's text is labelled hidden, as codes such as
+	// HiddenCoveredImage, and Boxes where it sits on its item's page: a box
+	// a line, in points from the page's bottom left, as left, bottom, right,
+	// top.
+	Hidden []string     `json:"hidden,omitempty"`
+	Boxes  [][4]float64 `json:"boxes,omitempty"`
 }
 
 // Labels say why a person wouldn't see something. Each is plain words.
@@ -331,7 +337,7 @@ func chunk(items []ViewItem) []ViewItem {
 					continue
 				}
 				n := min(room, len(text))
-				cur.Spans = append(cur.Spans, Span{Text: string(text[:n]), Labels: s.Labels})
+				cur.Spans = append(cur.Spans, Span{Text: string(text[:n]), Labels: s.Labels, Hidden: s.Hidden, Boxes: s.Boxes})
 				size += utf8.RuneCountInString(renderSpan(Span{Text: string(text[:n]), Labels: s.Labels}))
 				text = text[n:]
 			}

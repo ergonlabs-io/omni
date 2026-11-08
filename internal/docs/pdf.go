@@ -184,6 +184,16 @@ type PageFacts struct {
 	// nothing found wrong with, which isn't the same as one that was checked
 	// against the page.
 	Unreliable []string `json:"unreliable,omitempty"`
+	// Hidden counts the characters a person can't see, by omni's rules, and
+	// Possibly those in a layer whose state omni couldn't read; HiddenWhy is
+	// the codes found on the page, such as HiddenCoveredImage, in the order
+	// hiddenCodes gives, with HiddenAnnotation for a hidden annotation.
+	// Unchecked counts the characters whose drawing omni couldn't find, so
+	// only their own colour, size and place were judged.
+	Hidden    int      `json:"hidden,omitempty"`
+	Possibly  int      `json:"possiblyHidden,omitempty"`
+	HiddenWhy []string `json:"hiddenWhy,omitempty"`
+	Unchecked int      `json:"unchecked,omitempty"`
 }
 
 // Why a page's text may not be what it shows.

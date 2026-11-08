@@ -142,6 +142,9 @@ type pdfSession struct {
 	doc      *pdfium.Document
 	restarts int
 	failed   error // the trap that used up the restarts
+	// layers is the document's layer configuration, once read.
+	layers     *layers
+	layersRead bool
 }
 
 func (s *pdfSession) start() error {

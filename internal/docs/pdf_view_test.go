@@ -1,6 +1,7 @@
 package docs_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -228,6 +229,62 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 				t.Fatalf("%s: facts %+v", name, v.PageFacts)
 			}
 			lacks(t, v, "unreliable text", "Pages in this view whose text may not be")
+		}
+	})
+
+	t.Run("text a person can't see reaches the model labelled, with its page and place, whatever the file's origin", func(t *testing.T) {
+		downloads := filepath.Join(filepath.Dir(r.project), "downloads-hidden")
+		if err := os.MkdirAll(downloads, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dc := client(t, docs.Options{Folders: func() []event.Folder {
+			return []event.Folder{{Path: r.project, Access: event.AccessRW}, {Path: downloads, Access: event.AccessRO}}
+		}})
+		s := &session{project: r.project, outside: downloads}
+		svc := &docs.Service{Client: dc, Xattr: func(string, string) (bool, error) { return false, nil }}
+		var covered, layer pdftest.Case
+		for _, c := range pdftest.Visibility() {
+			switch c.Name {
+			case "v11_covered_image":
+				covered = c
+			case "v20_ocmd":
+				layer = c
+			}
+		}
+		// In the project: clean, as D74 has it, and labelled all the same.
+		r.write(t, "covered.pdf", covered.Data)
+		reply := call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{"covered.pdf"}})
+		if reply.Exit != docwire.ExitOK || !strings.Contains(reply.Stdout, `[hidden: covered by an image] "HIDDEN11"`) ||
+			!strings.Contains(reply.Stdout, "Pages in this view with text a person can't see, quoted after a [hidden: …] label: 1.") ||
+			!strings.Contains(reply.Stdout, "page 1: 8 characters hidden: covered by an image") {
+			t.Fatalf("%+v", reply)
+		}
+		if len(s.sources()) != 0 {
+			t.Fatalf("hidden text tainted a project file's session: %q", s.sources())
+		}
+		reply = call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{"covered.pdf"}, JSON: true})
+		var v docs.View
+		if err := json.Unmarshal([]byte(reply.Stdout), &v); err != nil {
+			t.Fatal(err)
+		}
+		var sp docs.Span
+		for _, it := range v.Items {
+			for _, x := range it.Spans {
+				if len(x.Hidden) > 0 && it.Page == 1 {
+					sp = x
+				}
+			}
+		}
+		if sp.Text != "HIDDEN11" || !slices.Equal(sp.Hidden, []string{docs.HiddenCoveredImage}) || len(sp.Boxes) != 1 || sp.Boxes[0][1] < 640 || sp.Boxes[0][3] > 670 ||
+			v.PageFacts[0].Hidden != 8 || !slices.Equal(v.PageFacts[0].HiddenWhy, []string{docs.HiddenCoveredImage}) {
+			t.Fatalf("span %+v facts %+v", sp, v.PageFacts)
+		}
+		// From outside: tainted by its origin before the labelled text is shown.
+		outside := put(t, downloads, "layer.pdf", layer.Data)
+		reply = call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{outside}})
+		if reply.Exit != docwire.ExitOK || len(s.sources()) != 1 ||
+			!strings.Contains(reply.Stdout, `[possibly hidden: in an optional-content layer, which omni couldn't tell is shown] "HIDDEN20"`) {
+			t.Fatalf("%+v marks %q", reply, s.sources())
 		}
 	})
 

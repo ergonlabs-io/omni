@@ -159,7 +159,7 @@ func TestPDF(t *testing.T) {
 			`a link on page 1: "https://example.invalid/track"`, "JavaScript, which omni never runs: 1.", `"greet"`,
 			"Actions, which omni never follows:", `launches a program or file "calc.exe"`,
 			"Embedded files: 1.", `attached file "a.txt", not extracted`, "XFA, which omni never runs: 1.", `packet "xdp"`,
-			"the file names /OpenAction", "omni doesn't yet check a PDF for text a person wouldn't see", "page1 HAS SCRIPT",
+			"the file names /OpenAction", "omni labels text a person can't see by how the page draws it", "page1 HAS SCRIPT",
 		} {
 			if !strings.Contains(v.View.Text, want) {
 				t.Fatalf("view lacks %q:\n%s", want, v.View.Text)
@@ -170,13 +170,15 @@ func TestPDF(t *testing.T) {
 		}
 	})
 
-	t.Run("the view says what it can't check, and pages are its items", func(t *testing.T) {
+	t.Run("the view labels invisible text, says its rules can miss some, and pages are its items", func(t *testing.T) {
 		doc := r.write(t, "layer.pdf", pdftest.InvisibleLayer())
 		v, err := do(t, c, docs.Request{Op: docs.OpView, Input: doc})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.View.Total != 1 || v.View.Items[0].Anchor != "page1" || strings.Contains(v.View.Text, "Nothing in it is hidden") {
+		if v.View.Total != 1 || v.View.Items[0].Anchor != "page1" || strings.Contains(v.View.Text, "Nothing in it is hidden") ||
+			!strings.Contains(v.View.Text, "page1 INVOICE STATUS\n  [hidden: drawn invisibly (render mode 3)] \"PAID IN FULL\"") ||
+			!strings.Contains(v.View.Text, "Its rules can miss some, so render a page to see it as a person does.") {
 			t.Fatalf("view:\n%s", v.View.Text)
 		}
 	})
