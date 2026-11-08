@@ -22,6 +22,12 @@ import (
 // They are facts, not a judgement: whether reading the file taints a session
 // is by where it came from.
 //
+// A page's text is in reading order, laid out by omni (pdf_layout.go): from
+// its structure tree where the tree agrees with the page, else from the
+// page's geometry, with columns read one after another, tables a row to a
+// line, and the running header, footer and page number after the text,
+// labelled, so that none of them runs into it. The header says which.
+//
 // A page whose text layer may not be what the page shows (fonts that give no
 // Unicode, characters text isn't made of, a scanner's OCR layer) has its text
 // quoted after a label saying so, and a page that is only a picture says so,
@@ -40,7 +46,7 @@ const maxNextPages = 160
 // view's page is full, and cuts it. read reads a page, from 1; a page it
 // fails on is shown as not read, and the call fails only if every page did.
 func buildPDFView(name, hash string, info *PDFInfo, pageCount int, rng []int, offset int, read func(int) (*pdfPage, error)) (*View, error) {
-	d := &document{name: name, format: PDF, hash: hash, pdf: info, pdfPages: pageCount, pdfRange: rng, pdfFacts: map[int]PageFacts{}}
+	d := &document{name: name, format: PDF, hash: hash, pdf: info, pdfPages: pageCount, pdfRange: rng, pdfFacts: map[int]PageFacts{}, pdfLaid: map[int]pdfLaid{}}
 	fields := map[int][]PDFField{}
 	for _, f := range info.Fields {
 		fields[f.Page] = append(fields[f.Page], f)
@@ -61,6 +67,7 @@ func buildPDFView(name, hash string, info *PDFInfo, pageCount int, rng []int, of
 		it := pdfItem(pg, fields[p])
 		d.items = append(d.items, it)
 		d.pdfFacts[p] = pg.PageFacts
+		d.pdfLaid[p] = laidOut(pg)
 		for _, c := range chunk([]ViewItem{it}) {
 			if len(d.chunked) >= offset {
 				units += utf8.RuneCountInString(renderItem(c)) + 1
@@ -84,6 +91,22 @@ func buildPDFView(name, hash string, info *PDFInfo, pageCount int, rng []int, of
 	return v, nil
 }
 
+// pdfLaid is what a view says of how a page was laid out.
+type pdfLaid struct {
+	marked, tree bool
+	tables       int
+}
+
+func laidOut(pg *pdfPage) pdfLaid {
+	l := pdfLaid{marked: pg.marked, tree: pg.tree}
+	for _, p := range pg.parts {
+		if p.Kind == partTable {
+			l.tables++
+		}
+	}
+	return l
+}
+
 // pdfItem is a page as a view shows it: its text, then its form fields.
 func pdfItem(pg *pdfPage, fields []PDFField) ViewItem {
 	it := ViewItem{Anchor: fmt.Sprintf("page%d", pg.Page), Kind: "page", Page: pg.Page}
@@ -96,9 +119,9 @@ func pdfItem(pg *pdfPage, fields []PDFField) ViewItem {
 	case strings.TrimSpace(text) == "":
 		it.Spans = []Span{{Labels: []string{"no text on this page"}}}
 	case len(pg.Unreliable) > 0:
-		it.Spans = textSpans(pg, text, []string{"unreliable text: " + strings.Join(reasons(pg.PageFacts), "; ") + ". It may not be what the page shows: omni doc look reads the page itself"})
+		it.Spans = pdfSpans(pg, []string{"unreliable text: " + strings.Join(reasons(pg.PageFacts), "; ") + ". It may not be what the page shows: omni doc look reads the page itself"})
 	default:
-		it.Spans = textSpans(pg, text, nil)
+		it.Spans = pdfSpans(pg, nil)
 	}
 	if pg.Cut > 0 {
 		it.Spans = append(it.Spans, Span{Labels: []string{fmt.Sprintf("cut: %d more characters of this page's text not shown", pg.Cut)}})
@@ -120,17 +143,23 @@ const maxLineBoxes = 32
 // whose underscore also dips off the page reads as one; and a space or a
 // line break between two hidden runs is part of the run. Text that is only
 // possibly hidden runs apart from text that surely is.
-func textSpans(pg *pdfPage, text string, base []string) []Span {
-	runes := []rune(text)
+//
+// It takes the runes from to to of the page's text. Every span has the
+// labels of what part of the page it is in, prefix (a page header, say),
+// ahead of its own; a rune layout put in has no character, and is
+// neutral like a space.
+func textSpans(pg *pdfPage, from, to int, base, prefix []string) []Span {
+	runes := []rune(pg.Text)[from:to]
+	text := string(runes)
 	if len(pg.why) == 0 {
-		return []Span{{Text: text, Labels: base}}
+		return []Span{{Text: text, Labels: labelsOf(prefix, base)}}
 	}
 	const neutral = why(1<<16 - 1)
 	keys := make([]why, len(runes))
 	for i, r := range runes {
 		keys[i] = neutral
-		if i < len(pg.at) && !unicode.IsSpace(r) {
-			keys[i] = pg.why[pg.at[i]]
+		if k := from + i; k < len(pg.at) && pg.at[k] >= 0 && !unicode.IsSpace(r) {
+			keys[i] = pg.why[pg.at[k]]
 		}
 	}
 	for i := 0; i < len(keys); {
@@ -157,14 +186,59 @@ func textSpans(pg *pdfPage, text string, base []string) []Span {
 			w |= keys[j]
 			j++
 		}
-		sp := Span{Text: string(runes[i:j]), Labels: base}
+		sp := Span{Text: string(runes[i:j]), Labels: labelsOf(prefix, base)}
 		if w != 0 {
-			sp.Labels, sp.Hidden, sp.Boxes = w.labels(), w.codes(), lineBoxes(pg, i, j)
+			sp.Labels, sp.Hidden, sp.Boxes = labelsOf(prefix, w.labels()), w.codes(), lineBoxes(pg, from+i, from+j)
 		}
 		out = append(out, sp)
 		i = j
 	}
 	return out
+}
+
+// pdfSpans is a page's text as spans: the body, in reading order with its
+// tables, then the page's header, footer and page number, each labelled as
+// what it is, so that none of them runs into the text; within each, what a
+// person can't see is cut out and labelled, as textSpans does.
+func pdfSpans(pg *pdfPage, base []string) []Span {
+	runes := []rune(pg.Text)
+	parts := pg.parts
+	if len(parts) == 0 {
+		parts = []pdfPart{{Start: 0, End: len(runes), Kind: partBody}}
+	}
+	var out []Span
+	for _, p := range parts {
+		if p.Kind == partTable || p.End <= p.Start || p.End > len(runes) {
+			continue
+		}
+		from, to := p.Start, p.End
+		for from < to && runes[from] == '\n' {
+			from++
+		}
+		for to > from && runes[to-1] == '\n' {
+			to--
+		}
+		if strings.TrimSpace(string(runes[from:to])) == "" {
+			continue
+		}
+		var prefix []string
+		if l, ok := furnitureLabel[p.Kind]; ok {
+			prefix = []string{l}
+		}
+		out = append(out, textSpans(pg, from, to, base, prefix)...)
+	}
+	if len(out) == 0 {
+		return textSpans(pg, 0, len(runes), base, nil)
+	}
+	return out
+}
+
+// labelsOf is a part's labels ahead of a span's own.
+func labelsOf(prefix, own []string) []string {
+	if len(prefix) == 0 {
+		return own
+	}
+	return append(slices.Clone(prefix), own...)
 }
 
 // class is whether a character is seen (0), surely hidden (1) or possibly
@@ -184,7 +258,15 @@ func class(w why) int {
 func lineBoxes(pg *pdfPage, i, j int) [][4]float64 {
 	var out [][4]float64
 	cur, open := [4]float64{}, false
+	text := []rune(pg.Text)
 	for k := i; k < j && k < len(pg.at); k++ {
+		if pg.at[k] < 0 {
+			// Layout's own line break ends a line too.
+			if k < len(text) && text[k] == '\n' && open {
+				out, open = append(out, cur), false
+			}
+			continue
+		}
 		c := pg.chars[pg.at[k]]
 		if c.Unicode == '\n' || c.Unicode == '\r' {
 			if open {
@@ -250,6 +332,13 @@ func annotSpans(pg *pdfPage) []Span {
 		out = append(out, Span{Text: sp.Text, Labels: ls, Hidden: codes, Boxes: box})
 	}
 	return out
+}
+
+// furnitureLabel is how a view labels each kind of the page's furniture.
+var furnitureLabel = map[string]string{
+	partHeader:  "page header",
+	partFooter:  "page footer",
+	partPageNum: "page number",
 }
 
 // reasons are why a page's text may not be what it shows, in plain words.
@@ -363,10 +452,29 @@ func (d *document) pdfHeader(b *strings.Builder, v *View, end, next int) {
 		b.WriteString(", the end of the document.")
 	}
 	b.WriteByte('\n')
-	if p.Tagged {
-		b.WriteString("Tagged: yes. It has a structure tree, which says what its reading order is.\n")
-	} else {
-		b.WriteString("Tagged: no.\n")
+	tree, marked, tables := 0, 0, 0
+	for _, n := range pl.shown {
+		l := d.pdfLaid[n]
+		if l.tree {
+			tree++
+		}
+		if l.marked {
+			marked++
+		}
+		tables += l.tables
+	}
+	switch {
+	case !p.Tagged:
+		b.WriteString("Tagged: no. The reading order is omni's, from the page layout.\n")
+	case tree > 0 && tree == len(pl.shown):
+		b.WriteString("Tagged: yes. Its structure tree gave the reading order here, as it agrees with the page layout.\n")
+	case marked > tree:
+		fmt.Fprintf(b, "Tagged: yes, but on %d of these pages its structure tree disagrees with the page layout, so their reading order is omni's, from the layout.\n", marked-tree)
+	default:
+		b.WriteString("Tagged: yes, but its structure tree doesn't cover these pages, so the reading order is omni's, from the page layout.\n")
+	}
+	if tables > 0 {
+		fmt.Fprintf(b, "Tables: %d in this view, each written a row to a line with its cells split by \" | \".\n", tables)
 	}
 	switch {
 	case p.Password:

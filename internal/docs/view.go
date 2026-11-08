@@ -178,6 +178,7 @@ type document struct {
 	pdfRange []int
 	pdfRead  int
 	pdfFacts map[int]PageFacts
+	pdfLaid  map[int]pdfLaid
 }
 
 // page cuts the view at offset into a page within MaxViewUnits and

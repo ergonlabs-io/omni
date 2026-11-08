@@ -332,3 +332,48 @@ func TestTaggedSignedAndFields(t *testing.T) {
 		t.Fatalf("no form %+v %v", act, err)
 	}
 }
+
+// Read gives a tagged page's structure tree, in the tree's order, and the
+// marked-content id of each character, which ties the two together; an
+// untagged page has neither.
+func TestReadStructureTree(t *testing.T) {
+	e := start(t, 0)
+	pr, err := open(t, e, pdftest.Columns(1, true, false)).Read(0)
+	if err != nil {
+		t.Fatalf("%v (%s)", err, pdfium.Raw(err))
+	}
+	var roles []string
+	var mcids []int
+	for _, g := range pr.Tags {
+		if g.MCID >= 0 {
+			mcids = append(mcids, g.MCID)
+			if pr.Tags[g.Parent].Role != "P" {
+				t.Fatalf("marked content %d is in a %q", g.MCID, pr.Tags[g.Parent].Role)
+			}
+		} else {
+			roles = append(roles, g.Role)
+		}
+	}
+	// The title, then the left column's lines (MCIDs 1, 3, 5, ...), then
+	// the right's (2, 4, 6, ...), as the tree says.
+	if len(mcids) != 25 || mcids[0] != 0 || mcids[1] != 1 || mcids[2] != 3 || mcids[13] != 2 || roles[0] != "Document" || pr.CutTags {
+		t.Fatalf("tags %v roles %v", mcids, roles)
+	}
+	byMCID := map[int]string{}
+	for _, c := range pr.Chars {
+		if !c.Generated {
+			byMCID[c.MCID] += string(c.Unicode)
+		}
+	}
+	if !strings.HasPrefix(byMCID[0], "A Study") || !strings.HasPrefix(byMCID[1], "left column line 01") || !strings.HasPrefix(byMCID[2], "right column line 01") {
+		t.Fatalf("chars by MCID %v", byMCID)
+	}
+	// The header and page number are artifacts: no MCID.
+	if !strings.Contains(byMCID[-1], "Journal of Generated") {
+		t.Fatalf("artifacts %q", byMCID[-1])
+	}
+	pr, err = open(t, e, pdftest.Columns(1, false, false)).Read(0)
+	if err != nil || len(pr.Tags) != 0 || pr.Chars[0].MCID != -1 {
+		t.Fatalf("untagged %v %v", pr.Tags, err)
+	}
+}

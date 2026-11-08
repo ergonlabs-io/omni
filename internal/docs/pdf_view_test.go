@@ -46,7 +46,7 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 	}
 
 	t.Run("a long PDF is read a view at a time, each within the cap, every line once", func(t *testing.T) {
-		const pages, lines = 30, 60
+		const pages, lines = 30, 64
 		doc := r.write(t, "long.pdf", pdftest.Lines(pages, lines))
 		var all strings.Builder
 		var anchors []string
@@ -126,7 +126,7 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 		has(t, plain, "Tagged: no.", "Encrypted: no.", "Signatures: none.", "Form: none.", "XFA: none.", "JavaScript: none found.",
 			"Actions: none found.", "Embedded files: none.", "Links out: none.")
 		lacks(t, plain, "Pages in this view whose text may not be")
-		has(t, view(t, r.write(t, "facts-tagged.pdf", pdftest.Tagged("a tagged page")), nil, 0), "Tagged: yes.")
+		has(t, view(t, r.write(t, "facts-tagged.pdf", pdftest.Tagged("a tagged page")), nil, 0), "Tagged: yes, but its structure tree doesn't cover these pages")
 		has(t, view(t, r.write(t, "facts-encrypted.pdf", pdftest.Encrypted("ENCRYPTED BODY", "", "owner")), nil, 0),
 			"Encrypted: yes, and it opens without a password.", "page1 ENCRYPTED BODY")
 		// JavaScript, actions, an attached file, XFA and a link out: the Script
@@ -286,6 +286,34 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 			!strings.Contains(reply.Stdout, `[possibly hidden: in an optional-content layer, which omni couldn't tell is shown] "HIDDEN20"`) {
 			t.Fatalf("%+v marks %q", reply, s.sources())
 		}
+	})
+
+	t.Run("a page is read in a person's order: columns, tables, and its furniture set apart", func(t *testing.T) {
+		// The stream draws both columns a row at a time, the header and page
+		// number last.
+		v := view(t, r.write(t, "columns.pdf", pdftest.Columns(2, false, false)), nil, 0)
+		has(t, v, "Tagged: no. The reading order is omni's, from the page layout.",
+			"page1 A Study of Column Order\n  "+pdftest.ColumnLine("left", 1, 1)+" "+pdftest.ColumnLine("left", 1, 2),
+			pdftest.ColumnLine("left", 1, 12)+"\n  "+pdftest.ColumnLine("right", 1, 1),
+			`[page header] "Journal of Generated Layouts, Volume 1" [page number] "- 1 -"`,
+			`[page number] "- 2 -"`)
+		lacks(t, v, pdftest.ColumnLine("left", 1, 1)+" "+pdftest.ColumnLine("right", 1, 1), "Tables:")
+		// A tree that agrees with the page gives the order; one that doesn't
+		// is ignored.
+		v = view(t, r.write(t, "columns-tagged.pdf", pdftest.Columns(1, true, false)), nil, 0)
+		has(t, v, "Tagged: yes. Its structure tree gave the reading order here, as it agrees with the page layout.",
+			pdftest.ColumnLine("left", 1, 12)+"\n  "+pdftest.ColumnLine("right", 1, 1), `[page header] "Journal of Generated Layouts, Volume 1"`)
+		v = view(t, r.write(t, "columns-lying.pdf", pdftest.Columns(1, true, true)), nil, 0)
+		has(t, v, "Tagged: yes, but on 1 of these pages its structure tree disagrees with the page layout, so their reading order is omni's, from the layout.",
+			pdftest.ColumnLine("left", 1, 12)+"\n  "+pdftest.ColumnLine("right", 1, 1))
+		lacks(t, v, pdftest.ColumnLine("left", 1, 1)+"\n  "+pdftest.ColumnLine("right", 1, 1))
+		v = view(t, r.write(t, "table.pdf", pdftest.RuledTable()), nil, 0)
+		var rows []string
+		for _, row := range pdftest.TableRows {
+			rows = append(rows, strings.Join(row, " | "))
+		}
+		has(t, v, `Tables: 1 in this view, each written a row to a line with its cells split by " | ".`,
+			"page1 "+strings.Join(rows, "\n  ")+"\n  The table above lists")
 	})
 
 	t.Run("omni doc read takes a PDF and its pages, and taints by where it came from", func(t *testing.T) {

@@ -54,6 +54,32 @@ type Char struct {
 	// Unmapped is a character whose font gives no Unicode for it, so Unicode
 	// is PDFium's guess, often the font's own code.
 	Unmapped bool
+	// MCID is the marked-content id of the text object the character is
+	// drawn by, which ties it to the page's structure tree; -1 when the page
+	// has no tree or the character isn't marked.
+	MCID int
+}
+
+// MaxTags bounds the structure-tree nodes Read takes from one page, and
+// maxTagDepth how deep it follows the tree.
+const (
+	MaxTags     = 20_000
+	maxTagDepth = 64
+)
+
+// Tag is one node of a page's structure tree, in the tree's order (a node
+// before what it holds): an element such as P, H1, Table, TR, TD, L or LI, or
+// a piece of marked content, which the characters with its MCID belong to.
+// The tree is what a tagged PDF says its reading order and structure are;
+// nothing checks it against the page, which is the reader's job.
+type Tag struct {
+	// Role is an element's type, as the file names it; "" for marked content.
+	Role string
+	// Parent is the index in Tags of the element this node is in; -1 at the
+	// top of the tree.
+	Parent int
+	// MCID is marked content's id on this page; -1 for an element.
+	MCID int
 }
 
 // ObjectKind is what a page object is.
@@ -171,6 +197,11 @@ type PageRead struct {
 	Annots     []Annot
 	// CutAnnots is how many annotations past MaxAnnots were left out.
 	CutAnnots int
+	// Tags is the page's structure tree, empty when the file has none for
+	// it; CutTags is set when it has more than MaxTags nodes or is deeper
+	// than Read follows.
+	Tags    []Tag
+	CutTags bool
 }
 
 // matrix is a PDF transform: a b c d e f.
@@ -232,6 +263,7 @@ func (d *Document) Read(i int) (PageRead, error) {
 			return err
 		}
 		defer inst.FPDFText_ClosePage(&requests.FPDFText_ClosePage{TextPage: tp.TextPage})
+		d.tags(pg, &pr)
 		if err := r.chars(tp.TextPage); err != nil {
 			return err
 		}
@@ -410,12 +442,16 @@ func (r *reader) chars(t references.FPDF_TEXTPAGE) error {
 	pr.CutChars = n.Count - count
 	pr.Chars = make([]Char, 0, count)
 	last := -1
+	marked := false
+	for _, g := range pr.Tags {
+		marked = marked || g.MCID >= 0
+	}
 	for k := range count {
 		u, err := inst.FPDFText_GetUnicode(&requests.FPDFText_GetUnicode{TextPage: t, Index: k})
 		if err != nil {
 			return err
 		}
-		c := Char{Unicode: rune(u.Unicode), Object: -1}
+		c := Char{Unicode: rune(u.Unicode), Object: -1, MCID: -1}
 		if g, err := inst.FPDFText_IsGenerated(&requests.FPDFText_IsGenerated{TextPage: t, Index: k}); err == nil && g.IsGenerated {
 			c.Generated = true
 			pr.Chars = append(pr.Chars, c)
@@ -442,6 +478,11 @@ func (r *reader) chars(t references.FPDF_TEXTPAGE) error {
 		if o, err := inst.FPDFText_GetTextObject(&requests.FPDFText_GetTextObject{TextPage: t, Index: k}); err == nil {
 			if b, err := inst.FPDFPageObj_GetBounds(&requests.FPDFPageObj_GetBounds{PageObject: o.TextObject}); err == nil {
 				c.Object = pick(r.byBox[[4]float32{b.Left, b.Bottom, b.Right, b.Top}], last)
+			}
+			if marked {
+				if m, err := inst.FPDFPageObj_GetMarkedContentID(&requests.FPDFPageObj_GetMarkedContentID{PageObject: o.TextObject}); err == nil {
+					c.MCID = m.MarkedContentID
+				}
 			}
 			if c.Object >= 0 {
 				last = c.Object
@@ -786,4 +827,57 @@ func (g grid) hits(b [4]float32) bool {
 		}
 	}
 	return false
+}
+
+// tags reads the page's structure tree, in the tree's order. A page with no
+// tree has no tags; a tree the engine can't read is left out, not an error,
+// since the page's text doesn't depend on it.
+func (d *Document) tags(pg requests.Page, pr *PageRead) {
+	inst := d.e.inst
+	st, err := inst.FPDF_StructTree_GetForPage(&requests.FPDF_StructTree_GetForPage{Page: pg})
+	if err != nil {
+		return
+	}
+	defer inst.FPDF_StructTree_Close(&requests.FPDF_StructTree_Close{StructTree: st.StructTree})
+	var walk func(el references.FPDF_STRUCTELEMENT, parent, depth int)
+	walk = func(el references.FPDF_STRUCTELEMENT, parent, depth int) {
+		if len(pr.Tags) >= MaxTags || depth > maxTagDepth {
+			pr.CutTags = true
+			return
+		}
+		me := len(pr.Tags)
+		g := Tag{Parent: parent, MCID: -1}
+		if t, err := inst.FPDF_StructElement_GetType(&requests.FPDF_StructElement_GetType{StructElement: el}); err == nil {
+			g.Role = clipTo(t.Type, 64)
+		}
+		pr.Tags = append(pr.Tags, g)
+		n, err := inst.FPDF_StructElement_CountChildren(&requests.FPDF_StructElement_CountChildren{StructElement: el})
+		if err != nil {
+			return
+		}
+		for k := 0; k < n.Count; k++ {
+			if c, err := inst.FPDF_StructElement_GetChildAtIndex(&requests.FPDF_StructElement_GetChildAtIndex{StructElement: el, Index: k}); err == nil {
+				walk(c.StructElement, me, depth+1)
+				continue
+			}
+			m, err := inst.FPDF_StructElement_GetChildMarkedContentID(&requests.FPDF_StructElement_GetChildMarkedContentID{StructElement: el, Index: k})
+			if err != nil || m.ChildMarkedContentID < 0 {
+				continue
+			}
+			if len(pr.Tags) >= MaxTags {
+				pr.CutTags = true
+				return
+			}
+			pr.Tags = append(pr.Tags, Tag{Parent: me, MCID: m.ChildMarkedContentID})
+		}
+	}
+	n, err := inst.FPDF_StructTree_CountChildren(&requests.FPDF_StructTree_CountChildren{StructTree: st.StructTree})
+	if err != nil {
+		return
+	}
+	for k := 0; k < n.Count; k++ {
+		if c, err := inst.FPDF_StructTree_GetChildAtIndex(&requests.FPDF_StructTree_GetChildAtIndex{StructTree: st.StructTree, Index: k}); err == nil {
+			walk(c.StructElement, -1, 0)
+		}
+	}
 }

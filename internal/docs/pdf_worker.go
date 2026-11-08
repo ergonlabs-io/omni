@@ -145,6 +145,9 @@ type pdfSession struct {
 	// layers is the document's layer configuration, once read.
 	layers     *layers
 	layersRead bool
+	// margins are the margin lines of the pages read, by page, so that a
+	// running header or footer is known for what it is.
+	margins map[int][]marginLine
 }
 
 func (s *pdfSession) start() error {

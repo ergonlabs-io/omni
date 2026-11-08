@@ -3,6 +3,7 @@ package docs
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -16,6 +17,9 @@ type pdfPage struct {
 	PageText
 	// chars are the engine's characters, in its order; at[i] is the index in
 	// chars of the i-th rune of Text.
+	// layout's own spaces, line breaks and table bars have -1. The text is in
+	// reading order (pdf_layout.go), and parts says which stretches of it
+	// are body, tables and the page's furniture.
 	chars   []pdfium.Char
 	at      []int
 	objects []pdfium.Object
@@ -24,6 +28,10 @@ type pdfPage struct {
 	// can't be seen, if it can't.
 	visible [4]float32
 	why     []why
+	parts   []pdfPart
+	// marked is a page tied to a structure tree, and tree one whose tree
+	// gave its reading order.
+	marked, tree bool
 }
 
 // readPage reads page p, from 1. A page the engine fails on says why.
@@ -45,7 +53,9 @@ func (s *pdfSession) readPage(p int) (*pdfPage, error) {
 		a.Contents = sc.text(a.Contents)
 		pg.annots = append(pg.annots, a)
 	}
-	pg.Text, pg.at = pdfText(pr.Chars)
+	lay := layoutPage(layoutInput{chars: pr.Chars, objects: pr.Objects, tags: pr.Tags, width: pr.Width, height: pr.Height, seen: s.marginsBesides(p)})
+	s.noteMargins(p, lay.margins)
+	pg.Text, pg.at, pg.parts, pg.marked, pg.tree = lay.text, lay.at, lay.parts, lay.marked, lay.tree
 	// The mask keeps every rune where it was, so what labels the text by the
 	// engine's characters still lines up.
 	pg.Text = sc.text(pg.Text)
@@ -224,3 +234,43 @@ func fieldsOf(fs []pdfium.Field) []PDFField {
 	}
 	return out
 }
+
+// marginsBesides tells whether a page other than p has a margin line. When
+// no other page has been read yet, it reads one next to p for its margins,
+// so that a running header is known on the first page a call reads.
+func (s *pdfSession) marginsBesides(p int) func(marginLine) bool {
+	others := false
+	for q := range s.margins {
+		others = others || q != p
+	}
+	if !others && s.doc != nil && s.doc.Pages > 1 {
+		q := p + 1
+		if q > s.doc.Pages {
+			q = p - 1
+		}
+		var pr pdfium.PageRead
+		if s.do(func(d *pdfium.Document) (err error) { pr, err = d.Read(q - 1); return err }) == nil {
+			s.noteMargins(q, layoutPage(layoutInput{chars: pr.Chars, objects: pr.Objects, tags: pr.Tags, width: pr.Width, height: pr.Height}).margins)
+		}
+	}
+	return func(m marginLine) bool {
+		for q, ms := range s.margins {
+			if q != p && slices.Contains(ms, m) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func (s *pdfSession) noteMargins(p int, ms []marginLine) {
+	if s.margins == nil {
+		s.margins = map[int][]marginLine{}
+	}
+	if len(s.margins) < maxMarginPages {
+		s.margins[p] = ms
+	}
+}
+
+// maxMarginPages bounds the pages whose margin lines a session keeps.
+const maxMarginPages = 2000
