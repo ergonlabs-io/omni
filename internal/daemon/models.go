@@ -266,6 +266,13 @@ func (m Models) FirstParty() []string {
 	return eff.NativeFirstParty.V
 }
 
+// LocalOCR says whether a person turned on native.local_ocr, letting omni doc look
+// use an OCR model installed on this machine (D80). A config that can't be read says no.
+func (m Models) LocalOCR() bool {
+	eff, err := m.load()
+	return err == nil && eff.NativeLocalOCR.V
+}
+
 // BrowserHeaded says whether omni's browser has a window. A config that can't be read
 // says no.
 func (m Models) BrowserHeaded() bool {

@@ -27,7 +27,7 @@ import (
 // can trust are never looked at: the PDF's own text is the source of truth for
 // characters (D79).
 //
-// A local OCR model the person installed reads the pages on this machine, in the
+// A local OCR model the person installed and turned on (native.local_ocr, D80) reads the pages on this machine, in the
 // session's sandbox with no network, and its text is labelled as a model's
 // reading. With none, the worker draws the pages and they go to the session's
 // model as images with the command's result, under D79's rules: only as many as
@@ -226,7 +226,7 @@ func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, wa
 	what := fmt.Sprintf("%s of %s", pageWords(want), name)
 	switch {
 	case sending.Hold != "":
-		return "", errorf(Unavailable, "%s %s no text omni can trust, and omni won't send pictures of them to this session's model, because %s. A page sent to a model leaves this machine, so omni sends one only on real provider credentials a person gave it. The person can add a key for this project with omni key add, or install a local OCR model (Granite-Docling-258M or PaddleOCR-VL), which reads pages here. Until then, say that these pages couldn't be read.", capital(what), hasHave(want), sending.Hold)
+		return "", errorf(Unavailable, "%s %s no text omni can trust, and omni won't send pictures of them to this session's model, because %s. A page sent to a model leaves this machine, so omni sends one only on real provider credentials a person gave it. The person can add a key for this project with omni key add, or turn on native.local_ocr in omni.conf to have an OCR model they installed read pages here. Until then, say that these pages couldn't be read.", capital(what), hasHave(want), sending.Hold)
 	case env.Images == nil:
 		return "", errorf(Unavailable, "%s %s no text omni can trust, and this session's model can't be shown pictures, so omni can't show it them. Say that these pages couldn't be read.", capital(what), hasHave(want))
 	case env.Shown == nil:

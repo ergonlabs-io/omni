@@ -92,6 +92,9 @@ func (e *Effective) Rows() []Row {
 	if e.NativeBrowserHeaded.V {
 		add("native.browser_headed", "true", e.NativeBrowserHeaded.Source)
 	}
+	if e.NativeLocalOCR.V {
+		add(localOCRKey, "true", e.NativeLocalOCR.Source)
+	}
 	add("native.max_inflight", fmt.Sprintf("%d", e.NativeMaxInflight.V), e.NativeMaxInflight.Source)
 	for _, name := range slices.Sorted(maps.Keys(e.NativeProviderMaxInflight.V)) {
 		add("native.provider_max_inflight."+name, fmt.Sprintf("%d", e.NativeProviderMaxInflight.V[name]), e.NativeProviderMaxInflight.Source)

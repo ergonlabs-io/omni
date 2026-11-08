@@ -170,6 +170,11 @@ type Effective struct {
 	// NativeBrowserHeaded shows omni's own browser in a window, where a person can see
 	// it and take it over, rather than running it with none. Read from omni.conf only.
 	NativeBrowserHeaded Value[bool]
+	// NativeLocalOCR lets `omni doc look` read untrustworthy PDF pages with an OCR
+	// model the person installed on this machine, instead of showing pictures of them
+	// to the session's model. Off by default (D80): omni ships only the reader for
+	// PDFs a computer made. Read from omni.conf only, as it runs a command.
+	NativeLocalOCR Value[bool]
 	// NativeMaxInflight limits a provider account's model requests at once, across
 	// every native session. NativeProviderMaxInflight overrides it for one account,
 	// named by family or backend. Global config only: a repo has no say in how an

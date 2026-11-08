@@ -214,3 +214,26 @@ func TestShowSaysTheOverrideIsOn(t *testing.T) {
 		t.Fatal(eff.Show())
 	}
 }
+
+// A local OCR model reads pages only once the person turns native.local_ocr on in
+// omni.conf (D80); a repo can't, and a config that can't be read says no.
+func TestLocalOCRIsOffUnlessOmniConfTurnsItOn(t *testing.T) {
+	if modelsIn(t, "").LocalOCR() {
+		t.Fatal("on by default")
+	}
+	if !modelsIn(t, "[native]\nlocal_ocr = true\n").LocalOCR() {
+		t.Fatal("omni.conf didn't turn it on")
+	}
+	if modelsIn(t, "[native]\nlocal_ocr = \"yes\"\n").LocalOCR() {
+		t.Fatal("a config that can't be read turned it on")
+	}
+	m := modelsIn(t, "")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, ".omni.conf"), []byte("[native]\nlocal_ocr = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m.LocalOCR() {
+		t.Fatal("a repo turned it on")
+	}
+}

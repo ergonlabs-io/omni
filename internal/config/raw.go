@@ -108,6 +108,9 @@ type rawNative struct {
 	FirstPartyServers []string `toml:"first_party_servers"`
 	// BrowserHeaded shows omni's browser in a window. See Effective.NativeBrowserHeaded.
 	BrowserHeaded *bool `toml:"browser_headed"`
+	// LocalOCR lets omni doc look use an OCR model installed on this machine. See
+	// Effective.NativeLocalOCR.
+	LocalOCR *bool `toml:"local_ocr"`
 	// MaxInflight limits a provider account's model requests at once, and
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`

@@ -50,8 +50,8 @@ type Native struct {
 	// and whether they may. Nil means they never go anywhere.
 	Sending func(event.SessionMeta) docs.Sending
 	// OCR finds the local OCR model `omni doc look` reads pages with, asked for
-	// each run so that one a person installs is used from a session's next. Nil
-	// means none.
+	// each run so that one a person installs is used from a session's next. It
+	// finds none unless native.local_ocr is on (D80). Nil means none.
 	OCR func() docs.LocalOCR
 	// Tesseract finds the tesseract a person installed, that the document
 	// worker compares PDFs with how they are drawn by, asked for each run. Nil

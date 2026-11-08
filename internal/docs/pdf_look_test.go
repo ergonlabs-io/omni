@@ -187,7 +187,7 @@ func testPDFLook(t *testing.T, r *rig, c *docs.Client) {
 		}
 		reply := g.svc.Handle(context.Background(), look(), g.env)
 		if reply.Exit != docwire.ExitUnavailable || !strings.Contains(reply.Error, "Pages 2, 4 and 5 of scan.pdf have no text omni can trust, and omni won't send pictures of them to this session's model, because this session's model, loop-model, runs without real provider credentials.") ||
-			!strings.Contains(reply.Error, "install a local OCR model") {
+			!strings.Contains(reply.Error, "native.local_ocr") {
 			t.Fatalf("reply %+v", reply)
 		}
 		if len(g.log.asked) != 0 || len(g.env.Shown.Images()) != 0 {
