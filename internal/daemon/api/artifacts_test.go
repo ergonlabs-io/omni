@@ -497,11 +497,11 @@ func TestAnOldSessionRefusesAnImage(t *testing.T) {
 	}
 }
 
-func TestAPDFStaysRefusedForEveryModel(t *testing.T) {
+func TestAPDFIsAcceptedForEveryModelAsAFile(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("a")
 	v := rpc[ArtifactCheckResult](t, c, "artifact.check", ArtifactCheckParams{Name: "a.pdf", Size: 10, Model: "claude-opus-5-5"}).Verdict
-	if v == nil || v.Usable || v.ReasonCode != artifacts.ReasonPDF {
+	if v == nil || !v.Usable || v.Kind != artifacts.KindPDF {
 		t.Errorf("%+v", v)
 	}
 }

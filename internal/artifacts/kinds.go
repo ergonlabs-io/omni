@@ -29,7 +29,7 @@ const (
 	ReasonSessionFull = "session_full"
 	ReasonUploadsFull = "uploads_full"
 	ReasonImage       = "image_not_supported"
-	ReasonPDF         = "pdf_not_supported"
+	ReasonPDF         = "pdf_not_supported" // no longer given; kept for clients that know it
 	ReasonBinary      = "binary_not_supported"
 	ReasonAgent       = "agent_not_supported"
 	ReasonUnavailable = "attachments_unavailable"
@@ -63,8 +63,9 @@ type Verdict struct {
 }
 
 // verdict decides what kind can do for t. A native model reads text, and a picture if
-// t says it can. A PDF stays refused: a provider refuses one it can't take, over pages
-// or damage that can't be seen from here, and that would fail every later request.
+// t says it can. An Office document or a PDF is delivered as a file for `omni doc` to
+// read. A PDF is never sent to a provider: it refuses one it can't take, over pages or
+// damage that can't be seen from here, and that would fail every later request.
 func verdict(kind Kind, t Target) Verdict {
 	v := Verdict{Kind: kind}
 	if t.Kind != "" && t.Kind != nativeKind {
@@ -72,17 +73,15 @@ func verdict(kind Kind, t Target) Verdict {
 		return v
 	}
 	switch kind {
-	case KindText, KindOffice:
+	case KindText, KindOffice, KindPDF:
 		v.Usable = true
 	case KindImage:
 		v.Usable = t.Images
 		if !v.Usable {
 			v.ReasonCode, v.Problem = ReasonImage, "This session's model can't be shown images."
 		}
-	case KindPDF:
-		v.ReasonCode, v.Problem = ReasonPDF, "PDFs can't be sent to this model yet."
 	default:
-		v.ReasonCode, v.Problem = ReasonBinary, "Attach text, code, or Office documents (.docx, .xlsx, .pptx)."
+		v.ReasonCode, v.Problem = ReasonBinary, "Attach text, code, PDFs, or Office documents (.docx, .xlsx, .pptx)."
 	}
 	return v
 }

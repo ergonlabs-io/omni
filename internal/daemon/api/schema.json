@@ -476,6 +476,16 @@
     },
     "Artifact": {
       "properties": {
+        "encrypted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hasMacros": {
           "anyOf": [
             {

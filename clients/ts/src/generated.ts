@@ -363,6 +363,7 @@ label: string
 value: string
 }
 export interface Artifact {
+encrypted?: (boolean | null)
 hasMacros?: (boolean | null)
 id: string
 mediaType?: (string | null)

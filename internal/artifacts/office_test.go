@@ -190,3 +190,48 @@ func TestOfficeZIPLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestPDFAttachments(t *testing.T) {
+	plain := "%PDF-1.7\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+	locked := "%PDF-1.7\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R/Encrypt 2 0 R>>\n%%EOF\n"
+	meta := "%PDF-1.7\ntrailer<</Root 1 0 R/EncryptMetadata false>>\n%%EOF\n"
+	for name, tc := range map[string]struct {
+		body      string
+		encrypted bool
+	}{"plain": {plain, false}, "encrypted": {locked, true}, "EncryptMetadata alone": {meta, false}} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := open(t, DefaultLimits())
+			a := staged(t, s, alice, "doc.pdf", tc.body)
+			if a.MediaType != "application/pdf" || a.Encrypted != tc.encrypted {
+				t.Fatalf("metadata: %+v", a)
+			}
+			got, err := s.Claim(alice, "ses_pdf", []event.ArtifactID{a.ID}, Target{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(got[0].Path)
+			note := got[0].Note()
+			if err != nil || string(data) != tc.body || got[0].Image != nil ||
+				!strings.Contains(note, "omni doc read "+got[0].Path) || strings.Contains(note, "Trailer") ||
+				strings.Contains(note, "needs a password") != tc.encrypted {
+				t.Fatalf("delivery: %v %q", err, note)
+			}
+			again, err := s.Claim(alice, "ses_pdf", []event.ArtifactID{a.ID}, Target{})
+			if err != nil || again[0].Artifact.Encrypted != tc.encrypted {
+				t.Fatalf("persisted: %+v %v", again, err)
+			}
+		})
+	}
+	t.Run("sniffed by content", func(t *testing.T) {
+		s, _ := open(t, DefaultLimits())
+		if a := staged(t, s, alice, "notes.txt", plain); a.MediaType != "application/pdf" {
+			t.Fatalf("%+v", a)
+		}
+	})
+	t.Run("size limit", func(t *testing.T) {
+		s, _ := open(t, tiny())
+		if v := s.Check("big.pdf", 65, "", Target{}); v.Usable || v.ReasonCode != ReasonTooLarge {
+			t.Fatalf("%+v", v)
+		}
+	})
+}

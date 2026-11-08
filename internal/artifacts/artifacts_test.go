@@ -527,8 +527,9 @@ func TestWhatAFileCanDo(t *testing.T) {
 		{"logo.svg", "image/svg+xml", Target{}, KindText, ""},
 		{"a.PNG", "", Target{}, KindImage, ReasonImage},
 		{"shot", "image/png", Target{}, KindImage, ReasonImage},
-		{"doc.pdf", "", Target{}, KindPDF, ReasonPDF},
-		{"doc", "application/pdf", Target{}, KindPDF, ReasonPDF},
+		{"doc.pdf", "", Target{}, KindPDF, ""},
+		{"doc", "application/pdf", Target{}, KindPDF, ""},
+		{"doc.pdf", "", wrapped, KindPDF, ReasonAgent},
 		{"a.zip", "", Target{}, KindBinary, ReasonBinary},
 		{"clip", "video/mp4", Target{}, KindBinary, ReasonBinary},
 		{"main.go", "", wrapped, KindText, ReasonAgent},
@@ -558,7 +559,6 @@ func TestTheBytesDecide(t *testing.T) {
 		reason string
 	}{
 		"png named text":   {png, ReasonImage},
-		"pdf named text":   {"%PDF-1.7\nabc", ReasonPDF},
 		"zip named text":   {"PK\x03\x04aaaaaaaaaaaaaaaa", ReasonBinary},
 		"nul at the start": {"\x00abc", ReasonBinary},
 		"nul far in":       {strings.Repeat("a", 1000) + "\x00", ReasonBinary},

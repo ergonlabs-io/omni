@@ -200,7 +200,10 @@ type Part struct {
 // copy is follows from Session and ID. In input only ID is set.
 type Artifact struct {
 	// HasMacros marks macro-enabled documents; omni never executes their macros.
-	HasMacros bool       `json:"hasMacros,omitempty"`
+	HasMacros bool `json:"hasMacros,omitempty"`
+	// Encrypted marks a PDF that is encrypted. Most open with no password; one that
+	// needs a password is asked of the person when the agent reads it.
+	Encrypted bool       `json:"encrypted,omitempty"`
 	ID        ArtifactID `json:"id"`
 	Session   SessionID  `json:"session,omitempty"`
 	Name      string     `json:"name,omitempty"`

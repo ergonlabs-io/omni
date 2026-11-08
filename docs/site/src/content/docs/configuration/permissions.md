@@ -412,6 +412,12 @@ Macro-enabled documents (`.docm`, `.xlsm`, `.pptm`) are also accepted. Attachmen
 metadata includes `hasMacros` when the extension is macro-enabled or a
 `vbaProject.bin` part is present. Omni never runs macros.
 
+PDFs are accepted the same way, recognised by their content and kept as read-only
+files beside the session. They are never inlined into the prompt or sent to the
+provider: the agent is told to read one with `omni doc read`, a few pages at a time.
+Attachment metadata includes `encrypted` for an encrypted PDF. Most of those open with
+no password; one that needs a password is asked of the person when the agent reads it.
+
 The usual attachment limits apply (32 MiB per file). Documents are refused if their
 ZIP directory declares more than 512 MiB inflated, more than 10,000 entries, or any
 entry with a compression ratio greater than 1,000:1. Legacy Office (`.doc`, `.xls`,

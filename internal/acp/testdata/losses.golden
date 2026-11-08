@@ -26,6 +26,7 @@ approval_decision.response
 approval_request.approvalId
 approval_request.expiresAtMs
 approval_request.taskId
+assistant_message.content[].artifact.encrypted
 assistant_message.content[].artifact.hasMacros
 assistant_message.content[].artifact.id
 assistant_message.content[].artifact.mediaType
@@ -219,6 +220,7 @@ usage.schemas[].nameBytes
 usage.schemas[].source
 usage.schemas[].tools
 usage.scope
+user_message.content[].artifact.encrypted
 user_message.content[].artifact.hasMacros
 user_message.content[].artifact.id
 user_message.content[].artifact.mediaType
