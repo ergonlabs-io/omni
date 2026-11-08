@@ -9,9 +9,9 @@ import (
 
 // A rendered page of a PDF carries marks: the places on it that a person is told
 // about, so the desktop's pane can draw them where they sit (DOC-22). Today they are
-// the text DOC-17 labelled hidden, with the label the model reads. DOC-18's mismatches
-// (text the page doesn't show, or a picture of text the layer doesn't hold) are
-// marks of their own Kind, added the same way: a Kind, a Label and Boxes.
+// the text DOC-17 labelled hidden, with the label the model reads, and what DOC-18's
+// drawn check found: text the page as drawn doesn't show is hidden, with its code,
+// and text it shows differently is a mismatch.
 const (
 	// MarkHidden is text a person can't see, or may not be able to, that the model
 	// is told about. Codes say why.
@@ -69,6 +69,9 @@ func marksOf(pg *pdfPage) []Mark {
 			}
 		}
 		m := Mark{Kind: MarkHidden, Codes: sp.Hidden, Label: strings.Join(labels, "; "), Text: cutText(strings.TrimSpace(sp.Text))}
+		if slices.Contains(sp.Hidden, DrawnMismatch) {
+			m.Kind = MarkMismatch
+		}
 		for _, b := range sp.Boxes {
 			if f, ok := onImage(pg, b); ok {
 				m.Boxes = append(m.Boxes, f)

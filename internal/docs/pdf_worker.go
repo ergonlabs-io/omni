@@ -3,6 +3,7 @@ package docs
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"image/png"
 	"os"
@@ -43,6 +44,10 @@ func pdfWork(j job) (*Result, error) {
 	}
 	res := &Result{Format: PDF, Hash: HashOf(data)}
 	s := &pdfSession{cfg: cfg, data: data, name: name}
+	if d := j.Request.Drawn; d != nil && d.Hash == res.Hash {
+		// What a check found of these bytes. For any others it says nothing.
+		s.drawnIn = d
+	}
 	if pj.Key != nil && pj.Key.Hash == res.Hash {
 		// A password a person gave for this file, as it was then. For any other
 		// bytes it is no one's, and the file opens as though none were given.
@@ -72,7 +77,11 @@ func pdfWork(j job) (*Result, error) {
 			return nil, err
 		}
 		res.PDF = info
-		if res.View, err = buildPDFView(name, res.Hash, info, res.PageCount, rng, req.Offset, s.readPage); err != nil {
+		off := ""
+		if s.drawnIn != nil {
+			off = s.drawnIn.Off
+		}
+		if res.View, err = buildPDFView(name, res.Hash, info, res.PageCount, rng, req.Offset, off, s.readPage); err != nil {
 			return nil, err
 		}
 	case OpRead:
@@ -81,6 +90,18 @@ func pdfWork(j job) (*Result, error) {
 			return nil, err
 		}
 		if res.Text, err = s.texts(pages); err != nil {
+			return nil, err
+		}
+	case OpCrossCheck:
+		if len(pj.OCR) == 0 {
+			return nil, errorf(Unavailable, "omni can't compare a PDF's pages with how they are drawn here: no OCR engine (tesseract) is installed.")
+		}
+		tmp, err := os.MkdirTemp(j.Dir, "ocr-")
+		if err != nil {
+			return nil, errorf(Failed, "The document worker couldn't make a directory for OCR.")
+		}
+		ocr := tesseract{argv: pj.OCR, env: append(slices.Clone(pj.OCREnv), "TMPDIR="+tmp, "HOME="+tmp), tmp: tmp}
+		if res.Drawn, err = s.crossCheck(context.Background(), req, ocr); err != nil {
 			return nil, err
 		}
 	case OpRender:
@@ -97,7 +118,7 @@ func pdfWork(j job) (*Result, error) {
 		}
 		s.mark(res.Pages)
 	default:
-		return nil, errorf(Invalid, "A PDF can be listed, viewed, read and rendered, not changed or checked.")
+		return nil, errorf(Invalid, "A PDF can be listed, viewed, read, rendered and compared with how it is drawn, not changed.")
 	}
 	return res, nil
 }
@@ -146,6 +167,8 @@ type pdfSession struct {
 	// layers is the document's layer configuration, once read.
 	layers     *layers
 	layersRead bool
+	// drawnIn is what the drawn check found of this file, for a view.
+	drawnIn *DrawnInput
 	// margins are the margin lines of the pages read, by page, so that a
 	// running header or footer is known for what it is.
 	margins map[int][]marginLine

@@ -66,6 +66,10 @@ type Options struct {
 	// Passwords are the PDF passwords the session's person gave, and where it
 	// records a PDF that needs one. Nil is none, and nowhere to ask.
 	Passwords *Passwords
+	// OCR is how to run the OCR engine a person installed, tesseract, that a
+	// cross-check reads renders with: its program, from FindTesseract. Empty
+	// is none, and PDFs aren't compared with how they are drawn.
+	OCR []string
 
 	// Stage is the staged engine to use, shared with the other clients given it,
 	// and closed by whoever made it. Nil is a copy of this client's own, made on

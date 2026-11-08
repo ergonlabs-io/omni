@@ -48,10 +48,17 @@ type Service struct {
 	PagesPerTurn int
 
 	budget pageBudget
+	drawn  drawnState
 }
 
-// Close removes the staged engine.
-func (s *Service) Close() error { return s.Client.Close() }
+// Close stops the drawn checks still queued and removes the staged engine.
+func (s *Service) Close() error {
+	s.drawn.mu.Lock()
+	s.drawn.init()
+	s.drawn.cancel()
+	s.drawn.mu.Unlock()
+	return s.Client.Close()
+}
 
 var _ tools.Documents = (*Service)(nil)
 
@@ -177,9 +184,9 @@ func (s *Service) files(req docwire.CLIRequest, env tools.Env, want int) ([]stri
 		}
 		if _, ok := FormatOf(p); !ok {
 			switch {
-			case isPDF(p) && (req.Verb == "read" || req.Verb == "render" || req.Verb == "look"):
+			case isPDF(p) && (req.Verb == "read" || req.Verb == "render" || req.Verb == "look" || req.Verb == "check"):
 			case isPDF(p):
-				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read and rendered, not changed, compared or checked.", req.Verb)
+				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read, rendered, looked at and checked, not changed or diffed.", req.Verb)
 			default:
 				return nil, errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms) or a PDF.", filepath.Base(p))
 			}
@@ -223,15 +230,17 @@ var quarantine = []string{"com.apple.quarantine", "user.xdg.origin.url", "user.x
 // client saved, and one the session changed after it had fetched something. A
 // file the person keeps in the project, and one the session made, are clean. A
 // file counts as changed at the later of its modification and change times, so
-// a download that kept the server's date still counts from when it came.
-func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) error {
-	fail := func(err error) error {
-		return errorf(Failed, "This session's taint couldn't be recorded, so nothing of %s is shown: %v", filepath.Base(path), err)
+// a download that kept the server's date still counts from when it came. It
+// says whether the file is from outside.
+func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) (bool, error) {
+	fail := func(err error) (bool, error) {
+		return false, errorf(Failed, "This session's taint couldn't be recorded, so nothing of %s is shown: %v", filepath.Base(path), err)
 	}
 	outside, err := tools.Outside(env, path)
 	if err != nil {
 		return fail(err)
 	}
+	from := outside
 	if outside {
 		if err := tools.MarkTaint(env, tools.TaintOutside("doc")); err != nil {
 			return fail(err)
@@ -250,6 +259,7 @@ func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) er
 			if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
 				return fail(err)
 			}
+			from = true
 			break
 		}
 	}
@@ -266,9 +276,10 @@ func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) er
 			if err := tools.MarkTaint(env, TaintFetched); err != nil {
 				return fail(err)
 			}
+			from = true
 		}
 	}
-	return nil
+	return from, nil
 }
 
 func (s *Service) read(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, error) {
@@ -282,14 +293,19 @@ func (s *Service) read(ctx context.Context, req docwire.CLIRequest, env tools.En
 	if len(req.Pages) > 0 && !isPDF(files[0]) {
 		return "", usage("--pages is for a PDF: an Office document's view goes on with --offset")
 	}
-	if err := s.markOrigin(ctx, env, files[0]); err != nil {
+	outside, err := s.markOrigin(ctx, env, files[0])
+	if err != nil {
 		return "", err
 	}
-	res, err := s.Client.Do(ctx, Request{Op: OpView, Input: files[0], Offset: req.Offset, Pages: req.Pages})
+	drawn, hash := s.drawnFor(files[0], outside)
+	res, err := s.Client.Do(ctx, Request{Op: OpView, Input: files[0], Offset: req.Offset, Pages: req.Pages, Drawn: drawn})
 	if err != nil {
 		return "", err
 	}
 	defer res.RemoveOutput()
+	if err := s.afterView(env, files[0], outside, res.View, hash); err != nil {
+		return "", err
+	}
 	if req.JSON {
 		return jsonText(res.View)
 	}
@@ -602,14 +618,22 @@ func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.
 	} else if s.Renders == "" {
 		return "", usage("omni doc render needs --out <dir> here")
 	}
-	if err := s.markOrigin(ctx, env, file); err != nil {
+	outside, err := s.markOrigin(ctx, env, file)
+	if err != nil {
 		return "", err
 	}
-	res, err := s.Client.Do(ctx, Request{Op: OpRender, Input: file, Pages: req.Pages, MaxPages: maxPages})
+	// A PDF's pages are drawn with the marks of what the drawn check found.
+	drawn, _ := s.drawnFor(file, outside)
+	res, err := s.Client.Do(ctx, Request{Op: OpRender, Input: file, Pages: req.Pages, MaxPages: maxPages, Drawn: drawn})
 	if err != nil {
 		return "", err
 	}
 	defer res.RemoveOutput()
+	if drawnMarked(res.Pages) {
+		if err := tools.MarkTaint(env, TaintDrawnText); err != nil {
+			return "", errorf(Failed, "This session's taint couldn't be recorded, so nothing of %s is shown: %v", filepath.Base(file), err)
+		}
+	}
 	if dir == "" {
 		dir = filepath.Join(s.Renders, strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))+"-"+strings.TrimPrefix(res.Hash, "sha256:")[:12])
 	}
@@ -685,7 +709,7 @@ func (s *Service) diff(ctx context.Context, req docwire.CLIRequest, env tools.En
 		return "", false, err
 	}
 	for _, f := range files {
-		if err := s.markOrigin(ctx, env, f); err != nil {
+		if _, err := s.markOrigin(ctx, env, f); err != nil {
 			return "", false, err
 		}
 	}
@@ -752,7 +776,13 @@ func (s *Service) check(ctx context.Context, req docwire.CLIRequest, env tools.E
 	if err != nil {
 		return "", false, err
 	}
-	if err := s.markOrigin(ctx, env, files[0]); err != nil {
+	if isPDF(files[0]) {
+		return s.checkPDF(ctx, req, env, files[0])
+	}
+	if len(req.Pages) > 0 {
+		return "", false, usage("--pages is for a PDF: omni doc check reads all of an Office document")
+	}
+	if _, err := s.markOrigin(ctx, env, files[0]); err != nil {
 		return "", false, err
 	}
 	res, err := s.Client.Do(ctx, Request{Op: OpInspect, Input: files[0]})

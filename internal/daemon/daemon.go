@@ -274,6 +274,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		SandboxEnv: models.SandboxEnvIn, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimitsIn, Secrets: models.Known,
 		MCPAuth: signIns, FirstParty: shipped, Documents: &DocumentGuard{Docs: documents}, DocumentsMode: os.Getenv("OMNI_BENCH_DOCUMENTS"),
 		Policy: rules.For, Sending: models.Sending, OCR: func() docs.LocalOCR { return docs.DetectOCR(docs.OCRProbe{}) },
+		Tesseract: func() []string { return docs.FindTesseract(nil) },
 	}
 	srv = api.New(api.Config{
 		MCPAuth:          signIns,

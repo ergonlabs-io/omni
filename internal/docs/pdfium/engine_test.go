@@ -377,3 +377,36 @@ func TestReadStructureTree(t *testing.T) {
 		t.Fatalf("untagged %v %v", pr.Tags, err)
 	}
 }
+
+// TestRenderMapped places a character's box where the render drew it, with
+// a crop box that moves the page's origin and with the page turned.
+func TestRenderMapped(t *testing.T) {
+	e := start(t, 0)
+	for _, tc := range []struct{ name, extra string }{
+		{"plain", ""},
+		{"cropped", "/CropBox [50 100 612 792]"},
+		{"rotated", "/Rotate 90"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := pdftest.PageWith("0 g 200 400 40 30 re f", tc.extra)
+			d := open(t, e, data)
+			img, to, done, err := d.RenderMapped(0, 150, 16_000_000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer done()
+			box := to.Box([4]float32{200, 400, 240, 430})
+			cx, cy := int((box[0]+box[2])/2), int((box[1]+box[3])/2)
+			if r, _, _, _ := img.At(cx, cy).RGBA(); r > 0x1000 {
+				t.Fatalf("the box's middle (%d, %d) isn't dark in a %v render: %v", cx, cy, img.Bounds(), box)
+			}
+			ox, oy := int(box[0])-10, int(box[1])-10
+			if r, _, _, _ := img.At(ox, oy).RGBA(); r < 0xF000 {
+				t.Fatalf("outside the box (%d, %d) is dark: %v", ox, oy, box)
+			}
+			if w := box[2] - box[0]; tc.name != "rotated" && (w < 40*150/72-2 || w > 40*150/72+2) {
+				t.Fatalf("the box is %v pixels wide", w)
+			}
+		})
+	}
+}

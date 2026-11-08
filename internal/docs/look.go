@@ -119,7 +119,7 @@ func (s *Service) look(ctx context.Context, req docwire.CLIRequest, env tools.En
 	if req.JSON {
 		return "", usage("omni doc look doesn't take --json")
 	}
-	if err := s.markOrigin(ctx, env, file); err != nil {
+	if _, err := s.markOrigin(ctx, env, file); err != nil {
 		return "", err
 	}
 	res, err := s.Client.Do(ctx, Request{Op: OpRead, Input: file, Pages: req.Pages})

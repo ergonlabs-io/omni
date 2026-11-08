@@ -53,6 +53,10 @@ type Native struct {
 	// each run so that one a person installs is used from a session's next. Nil
 	// means none.
 	OCR func() docs.LocalOCR
+	// Tesseract finds the tesseract a person installed, that the document
+	// worker compares PDFs with how they are drawn by, asked for each run. Nil
+	// means none.
+	Tesseract func() []string
 	// DefaultModel is what a session with no model runs as, if it is set.
 	DefaultModel func() string
 	// Capacity limits model requests across every session this daemon runs.
@@ -198,6 +202,7 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 		Stage:     n.DocumentStage,
 		OmniHome:  n.OmniHome,
 		Passwords: n.passwordsOf(s.Meta.ID),
+		OCR:       n.tesseract(),
 		Folders: func() []event.Folder {
 			p, err := policy()
 			if err != nil {
@@ -218,6 +223,15 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 		svc.OCR = n.OCR()
 	}
 	return svc
+}
+
+// tesseract is how this session's document worker runs the tesseract a
+// person installed, for comparing PDFs with how they are drawn, or nil.
+func (n *Native) tesseract() []string {
+	if n.Tesseract == nil {
+		return nil
+	}
+	return n.Tesseract()
 }
 
 // fetchedBy says whether a session had brought in content from the network by

@@ -23,7 +23,25 @@ const (
 	// docClientArg makes this binary `omni doc` as a command in a session runs it:
 	// what it prints is what the model would read.
 	docClientArg = "__doc-client"
+	// fakeTesseractArg makes this binary tesseract as the worker runs it for a
+	// cross-check, in a mode: "blank" reads nothing on any page, "fail" fails.
+	fakeTesseractArg = "__fake-tesseract"
 )
+
+// fakeTesseract answers as tesseract does, given a PNG and "stdout".
+func fakeTesseract(mode string, args []string) int {
+	if len(args) < 2 || args[1] != "stdout" {
+		return 2
+	}
+	if data, err := os.ReadFile(args[0]); err != nil || len(data) < 8 || string(data[1:4]) != "PNG" {
+		return 3
+	}
+	if mode == "fail" {
+		return 1
+	}
+	fmt.Println("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext")
+	return 0
+}
 
 func docClient(verb string, files []string) int {
 	cwd, _ := os.Getwd()
@@ -50,6 +68,8 @@ func TestMain(m *testing.M) {
 			os.Exit(fakeEngine())
 		case docClientArg:
 			os.Exit(docClient(os.Args[2], os.Args[3:]))
+		case fakeTesseractArg:
+			os.Exit(fakeTesseract(os.Args[2], os.Args[3:]))
 		}
 	}
 	os.Exit(m.Run())

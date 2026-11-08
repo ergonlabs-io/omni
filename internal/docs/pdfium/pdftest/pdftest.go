@@ -84,11 +84,17 @@ func Text(s string, x, y, size float64, pre string) string {
 func Line(s string, y float64) string { return Text(s, 72, y, 12, "") }
 
 // Page is a one-page document drawing content, with more in the catalog.
-func Page(content, catalog string) []byte {
+func Page(content, catalog string) []byte { return page(content, "", catalog) }
+
+// PageWith is a one-page document drawing content, with more in the page's
+// dictionary: a crop box, say, or a rotation.
+func PageWith(content, extra string) []byte { return page(content, extra, "") }
+
+func page(content, extra, catalog string) []byte {
 	w := &Writer{}
 	font := w.Add(helv)
 	cs := w.AddStream([]byte(content), "", false)
-	page := w.Add(fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>", len(w.objs)+2, font, cs))
+	page := w.Add(fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R %s >>", len(w.objs)+2, font, cs, extra))
 	pages := w.Add(fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", page))
 	cat := w.Add(fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R %s >>", pages, catalog))
 	return w.Build(cat, false, "")

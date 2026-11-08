@@ -178,7 +178,10 @@ type document struct {
 	pdfRange []int
 	pdfRead  int
 	pdfFacts map[int]PageFacts
-	pdfLaid  map[int]pdfLaid
+	// pdfOff says why pages that would be compared with how they are drawn
+	// weren't, in a phrase that follows "because".
+	pdfOff  string
+	pdfLaid map[int]pdfLaid
 }
 
 // page cuts the view at offset into a page within MaxViewUnits and

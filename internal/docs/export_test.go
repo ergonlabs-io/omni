@@ -63,3 +63,14 @@ func ViewPages(data []byte, name string) ([]*View, error) {
 
 // FitImage is a page's picture as a model takes it.
 var FitImage = fitImage
+
+// WaitDrawn waits until s has no drawn checks queued or running.
+func WaitDrawn(s *Service) {
+	s.drawn.mu.Lock()
+	s.drawn.init()
+	running, idle := s.drawn.running, s.drawn.idle
+	s.drawn.mu.Unlock()
+	if running {
+		<-idle
+	}
+}

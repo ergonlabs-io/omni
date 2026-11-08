@@ -205,6 +205,7 @@ func TestPDF(t *testing.T) {
 
 	testPDFView(t, r, c, client)
 	testPDFLook(t, r, c)
+	testPDFDrawn(t, r, client)
 
 	t.Run("render", func(t *testing.T) {
 		doc := r.write(t, "render.pdf", pdftest.Pages("one", "two"))
@@ -466,7 +467,7 @@ func TestPDF(t *testing.T) {
 			{Op: docs.OpCheck, Input: doc},
 		} {
 			_, err := c.Do(context.Background(), req)
-			wantKind(t, err, docs.Invalid, "A PDF can be listed, viewed, read and rendered")
+			wantKind(t, err, docs.Invalid, "A PDF can be listed, viewed, read, rendered and compared with how it is drawn, not changed")
 		}
 	})
 }

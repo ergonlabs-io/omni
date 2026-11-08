@@ -191,6 +191,9 @@ type Request struct {
 	DiffDeleted bool `json:"diffDeleted,omitempty"`
 	// MaxDiffBytes bounds a semantic diff, including its omission summary.
 	MaxDiffBytes int `json:"maxDiffBytes,omitempty"`
+	// Drawn is what the drawn check found of a PDF, for a view or a read to
+	// label.
+	Drawn *DrawnInput `json:"drawn,omitempty"`
 }
 
 // Result is what a call found or made. Files are in Dir, which the caller owns
@@ -211,8 +214,10 @@ type Result struct {
 	// PDF is what an inventory or view found in a PDF besides its text.
 	PDF *PDFInfo `json:"pdf,omitempty"`
 	// Text is a read PDF's pages.
-	Text    []PageText `json:"text,omitempty"`
-	Applied []Applied  `json:"applied,omitempty"`
+	Text []PageText `json:"text,omitempty"`
+	// Drawn is what a cross-check found, a page at a time.
+	Drawn   []DrawnCheck `json:"drawn,omitempty"`
+	Applied []Applied    `json:"applied,omitempty"`
 	// Inspect is what an OpInspect found.
 	Inspect *Inspection `json:"inspect,omitempty"`
 	// Check is what a Check found.

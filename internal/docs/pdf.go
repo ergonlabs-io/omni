@@ -194,6 +194,18 @@ type PageFacts struct {
 	Possibly  int      `json:"possiblyHidden,omitempty"`
 	HiddenWhy []string `json:"hiddenWhy,omitempty"`
 	Unchecked int      `json:"unchecked,omitempty"`
+	// Drawn says whether the page was compared with how it is drawn, as
+	// DrawnChecked, DrawnUnchecked (being compared, not yet) or DrawnFailed;
+	// empty is not asked. DrawnLines of its DrawnOf lines were compared.
+	// NotDrawn counts the characters the page as drawn doesn't show,
+	// Mismatched those where it shows other text, and ShownDrawn those the
+	// rules call hidden that it shows.
+	Drawn      string `json:"drawn,omitempty"`
+	DrawnLines int    `json:"drawnLines,omitempty"`
+	DrawnOf    int    `json:"drawnOf,omitempty"`
+	NotDrawn   int    `json:"notDrawn,omitempty"`
+	Mismatched int    `json:"mismatched,omitempty"`
+	ShownDrawn int    `json:"shownDrawn,omitempty"`
 }
 
 // Why a page's text may not be what it shows.
@@ -219,12 +231,20 @@ type pdfJob struct {
 	// Key is the password a person gave for this file, used only if the file
 	// still has its hash. It travels on the worker's stdin and nowhere else.
 	Key *pdfKey `json:"key,omitempty"`
+	// OCR is how the worker runs the OCR engine a person installed, for a
+	// cross-check, and OCREnv all of its environment. Empty is none.
+	OCR    []string `json:"ocr,omitempty"`
+	OCREnv []string `json:"ocrEnv,omitempty"`
 }
 
 func validatePDF(req Request) error {
 	switch {
-	case req.Op != OpInventory && req.Op != OpView && req.Op != OpRead && req.Op != OpRender:
-		return errorf(Invalid, "A PDF can be listed, viewed, read and rendered, not changed or checked.")
+	case req.Op != OpInventory && req.Op != OpView && req.Op != OpRead && req.Op != OpRender && req.Op != OpCrossCheck:
+		return errorf(Invalid, "A PDF can be listed, viewed, read, rendered and compared with how it is drawn, not changed.")
+	case req.Drawn != nil && req.Op != OpView && req.Op != OpRead && req.Op != OpRender:
+		return errorf(Invalid, "Only a view, a read or a render is told what the drawn check found.")
+	case req.Op == OpCrossCheck && len(req.Pages) > drawnPages:
+		return errorf(Invalid, "A cross-check compares at most %d pages a call.", drawnPages)
 	case req.Engine != BetterOffice:
 		return errorf(Invalid, "A PDF is read by omni's PDF engine; there is no other to choose.")
 	case req.Before != "" || req.DiffDeleted:
@@ -285,7 +305,11 @@ func (c *Client) pdfCall(ctx context.Context, req Request, key *pdfKey) (*Result
 	if err != nil {
 		return nil, errorf(Unavailable, "The document worker couldn't make a directory for this call.")
 	}
-	res, err := c.run(ctx, req, PDF, "", call, &pdfJob{Cache: cache, MemoryMiB: c.opts.PDFMemoryMiB, Key: key})
+	job := &pdfJob{Cache: cache, MemoryMiB: c.opts.PDFMemoryMiB, Key: key}
+	if req.Op == OpCrossCheck && len(c.opts.OCR) > 0 {
+		job.OCR, job.OCREnv = c.opts.OCR, []string{"LANG=C.UTF-8", "OMP_THREAD_LIMIT=1"}
+	}
+	res, err := c.run(ctx, req, PDF, "", call, job)
 	if err != nil {
 		os.RemoveAll(call)
 		return nil, err

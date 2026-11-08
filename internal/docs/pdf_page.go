@@ -29,7 +29,10 @@ type pdfPage struct {
 	visible  [4]float32
 	rotation int // quarter turns clockwise, as the page is shown
 	why      []why
-	parts    []pdfPart
+	// reads is what the page as drawn shows where the text layer disagrees
+	// with it, by the first character of each mismatch.
+	reads map[int]string
+	parts []pdfPart
 	// marked is a page tied to a structure tree, and tree one whose tree
 	// gave its reading order.
 	marked, tree bool
@@ -62,6 +65,7 @@ func (s *pdfSession) readPage(p int) (*pdfPage, error) {
 	pg.Text = sc.text(pg.Text)
 	assess(pg)
 	s.visibility(pg)
+	s.applyDrawnIn(pg)
 	return pg, nil
 }
 

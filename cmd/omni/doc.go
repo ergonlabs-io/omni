@@ -25,6 +25,7 @@ USAGE
     omni doc diff <before> <after> [--json]
     omni doc diff --turn <id|current> [--json]
     omni doc check <file> [--json]
+    omni doc check <file.pdf> [--pages <list>] [--json]
 
 EXAMPLES
     omni doc read report.docx                    a page of its view, with anchors and its hash
@@ -37,6 +38,7 @@ EXAMPLES
     omni doc diff old.docx report.docx           what changed, item by item
     omni doc diff --turn current                 what completed calls in this turn changed
     omni doc check model.xlsx                    opens? formulas cached and calculating?
+    omni doc check invoice.pdf --pages 1-2       do the pages as drawn show their text?
 
 It works only in a command an omni session runs, on the files that session can
 reach, and it opens every document in omni's sandboxed document worker. Use it for
@@ -63,6 +65,12 @@ labelled as a model's reading. Otherwise pictures of the pages are shown to you
 with the command's result, once the person has agreed to send them, as they leave
 this machine; a turn shows at most a few. What you read in them isn't the PDF's
 text: say so when you use it.
+
+check on a PDF compares its pages as drawn with their text: omni renders each page,
+reads the render with OCR (tesseract, where it is installed), and labels text the
+page doesn't show [hidden: …] and text it shows differently [mismatch: …]. A PDF
+from outside the project is compared this way by default, in the background: its
+view says "Visibility unchecked" until it is done, so read it again for the result.
 
 EDITS
     {"op":"replace","at":"p12","find":"old","with":"new"}       Word: keeps the text's formatting
@@ -94,8 +102,8 @@ FLAGS
     --out <path>      save to this file instead (edit), or draw into this directory
                       (render; default: a directory in the session's scratch)
     --pages <list>    pages or slides to draw, such as 1,3-5 (render; default: up to 100),
-                      or a PDF's pages to read (read; default: from page 1) or look at
-                      (look; default: up to 100)
+                      or a PDF's pages to read (read; default: from page 1), look at
+                      (look; default: up to 100) or compare (check; default: up to 12)
     --json            print omni's answer as JSON
 
 EXIT STATUS
@@ -175,7 +183,7 @@ func parseDocArgs(args []string) (*docArgs, error) {
 		"render": {"--pages", "--out", "--json"},
 		"look":   {"--pages"},
 		"diff":   {"--json", "--turn"},
-		"check":  {"--json"},
+		"check":  {"--pages", "--json"},
 	}[verb]
 	rest := args[1:]
 	for i := 0; i < len(rest); i++ {

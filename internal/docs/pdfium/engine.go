@@ -863,6 +863,40 @@ func clipTo(s string, n int) string {
 // that keeps the image within maxPixels. done releases the image's memory,
 // which is the engine's: call it before the next call.
 func (d *Document) Render(i, dpi, maxPixels int) (img image.Image, done func(), err error) {
+	img, _, done, err = d.RenderMapped(i, dpi, maxPixels)
+	return img, done, err
+}
+
+// ToPixel maps a point on a page, in the points Read gives, to the pixel it
+// falls on in a render of the page: x' = a·x + c·y + e, y' = b·x + d·y + f,
+// with y' down from the image's top. It takes the crop box and the page's
+// rotation in.
+type ToPixel [6]float64
+
+// Apply maps the point x, y.
+func (m ToPixel) Apply(x, y float64) (float64, float64) {
+	return m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]
+}
+
+// Box maps a box, as left, bottom, right, top in points, to the pixels
+// around its four corners, as left, top, right, bottom.
+func (m ToPixel) Box(b [4]float32) [4]float64 {
+	l, t, r, bo := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, c := range [][2]float32{{b[0], b[1]}, {b[2], b[1]}, {b[0], b[3]}, {b[2], b[3]}} {
+		x, y := m.Apply(float64(c[0]), float64(c[1]))
+		l, t, r, bo = math.Min(l, x), math.Min(t, y), math.Max(r, x), math.Max(bo, y)
+	}
+	return [4]float64{l, t, r, bo}
+}
+
+// mapSpan is how far apart, in points, the points are that RenderMapped
+// asks the engine to place: the engine answers in whole pixels, so the
+// further apart, the finer the map.
+const mapSpan = 1000
+
+// RenderMapped is Render, with where each point of the page lands in the
+// image, as the engine itself places it.
+func (d *Document) RenderMapped(i, dpi, maxPixels int) (img image.Image, to ToPixel, done func(), err error) {
 	inst := d.e.inst
 	err = d.e.guard(func() error {
 		if i < 0 || i >= d.Pages {
@@ -891,10 +925,33 @@ func (d *Document) Render(i, dpi, maxPixels int) (img image.Image, done func(), 
 			return err
 		}
 		img, done = r.Result.RenderedImage, r.Cleanup
+		// Three points a mapSpan apart, placed in an image mapSpan times the
+		// size, give the map to a fraction of a pixel.
+		at := func(x, y float64) (float64, float64, error) {
+			p, err := inst.FPDF_PageToDevice(&requests.FPDF_PageToDevice{Page: pg, SizeX: width * mapSpan, SizeY: height * mapSpan, PageX: x, PageY: y})
+			if err != nil {
+				return 0, 0, err
+			}
+			return float64(p.DeviceX) / mapSpan, float64(p.DeviceY) / mapSpan, nil
+		}
+		x0, y0, err := at(0, 0)
+		if err == nil {
+			var x1, y1, x2, y2 float64
+			if x1, y1, err = at(mapSpan, 0); err == nil {
+				if x2, y2, err = at(0, mapSpan); err == nil {
+					to = ToPixel{(x1 - x0) / mapSpan, (y1 - y0) / mapSpan, (x2 - x0) / mapSpan, (y2 - y0) / mapSpan, x0, y0}
+				}
+			}
+		}
+		if err != nil {
+			done()
+			img, done = nil, nil
+			return err
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, ToPixel{}, nil, err
 	}
-	return img, done, nil
+	return img, to, done, nil
 }

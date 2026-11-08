@@ -47,8 +47,11 @@ const (
 
 // hiddenCodes are the codes in the order a label names them; a character's
 // reasons are a bit set over it.
+// The drawn check's codes come after the rules', so that its bits are the
+// top ones (pdf_drawn.go).
 var hiddenCodes = []string{HiddenInvisible, HiddenClipOnly, HiddenTransparent, HiddenTiny, HiddenSquashed, HiddenOffPage,
-	HiddenClipped, HiddenCoveredImage, HiddenCoveredShape, HiddenBackground, HiddenLayerOff, HiddenLayerUnknown}
+	HiddenClipped, HiddenCoveredImage, HiddenCoveredShape, HiddenBackground, HiddenLayerOff, HiddenLayerUnknown,
+	DrawnHidden, DrawnMismatch, DrawnShown}
 
 var hiddenWords = map[string]string{
 	HiddenInvisible:    "drawn invisibly (render mode 3)",
@@ -69,7 +72,17 @@ const labelLayerUnknown = "possibly hidden: in an optional-content layer, which 
 
 type why uint16
 
-const whyLayerUnknown why = 1 << 11
+const (
+	whyLayerUnknown why = 1 << 11
+	// whyRules are the rules' reasons; the rest are the drawn check's.
+	whyRules why = 1<<12 - 1
+	// whyNotDrawn: the page as drawn doesn't show it. whyMismatch: it shows
+	// other text there. whyShown: the rules say it's hidden, but the page as
+	// drawn shows it.
+	whyNotDrawn why = 1 << 12
+	whyMismatch why = 1 << 13
+	whyShown    why = 1 << 14
+)
 
 func bit(code string) why {
 	for i, c := range hiddenCodes {
@@ -90,24 +103,60 @@ func (w why) codes() []string {
 	return out
 }
 
-// sure is the reasons that make text surely hidden, without the layer whose
-// state is unknown.
-func (w why) sure() why { return w &^ whyLayerUnknown }
+// sure is the reasons that make text surely hidden: the rules', without the
+// layer whose state is unknown unless the page as drawn doesn't show it
+// either; none, when the page as drawn shows it.
+func (w why) sure() why {
+	switch {
+	case w&whyShown != 0:
+		return 0
+	case w&whyLayerUnknown != 0 && w&whyNotDrawn != 0:
+		return w & whyRules
+	}
+	return w & whyRules &^ whyLayerUnknown
+}
+
+// mismatch is text the page as drawn shows differently.
+func (w why) mismatch() bool { return w&whyMismatch != 0 }
 
 func (w why) labels() []string {
 	var words []string
-	for _, c := range w.sure().codes() {
+	for _, c := range (w & whyRules &^ whyLayerUnknown).codes() {
 		words = append(words, hiddenWords[c])
 	}
+	layer := w&whyLayerUnknown != 0
 	var out []string
-	if len(words) > 0 {
-		out = append(out, "hidden: "+strings.Join(words, ", "))
-	}
-	if w&whyLayerUnknown != 0 {
-		out = append(out, labelLayerUnknown)
+	switch {
+	case w.mismatch():
+		out = append(out, labelMismatch)
+	case w&whyShown != 0:
+		if layer {
+			words = append(words, "in an optional-content layer omni couldn't tell is shown")
+		}
+		out = append(out, "possibly hidden: by omni's rules "+strings.Join(words, ", ")+", but the page as drawn shows it")
+	case w&whyNotDrawn != 0 && (len(words) > 0 || layer):
+		if layer {
+			words = append(words, "in an optional-content layer omni couldn't tell is shown")
+		}
+		out = append(out, "hidden: "+strings.Join(words, ", ")+", and the page as drawn doesn't show it")
+	case w&whyNotDrawn != 0:
+		out = append(out, labelNotDrawn)
+	default:
+		if len(words) > 0 {
+			out = append(out, "hidden: "+strings.Join(words, ", "))
+		}
+		if layer {
+			out = append(out, labelLayerUnknown)
+		}
 	}
 	return out
 }
+
+// The drawn check's labels for text the rules didn't flag.
+const (
+	labelNotDrawn = "possibly hidden: the page as drawn doesn't show it where the text layer puts it"
+	labelMismatch = "mismatch: the text layer has this, but the page as drawn shows other text here"
+)
 
 // Thresholds. A person can't read text whose glyphs take less than a point,
 // or one squashed to under a point and a twelfth of its height; text whose
@@ -155,17 +204,32 @@ func (s *pdfSession) visibility(pg *pdfPage) {
 		}
 		pg.why[i] = v.char(c)
 	}
+	pg.count()
+}
+
+// count is what the page hides, from its characters' reasons and its
+// annotations.
+func (pg *pdfPage) count() {
+	pg.Hidden, pg.Possibly, pg.NotDrawn, pg.Mismatched, pg.ShownDrawn = 0, 0, 0, 0, 0
 	var seen why
 	for _, w := range pg.why {
 		seen |= w
 		switch {
+		case w.mismatch():
+			pg.Mismatched++
 		case w.sure() != 0:
 			pg.Hidden++
 		case w != 0:
 			pg.Possibly++
 		}
+		switch {
+		case w&whyNotDrawn != 0:
+			pg.NotDrawn++
+		case w&whyShown != 0:
+			pg.ShownDrawn++
+		}
 	}
-	pg.HiddenWhy = seen.codes()
+	pg.HiddenWhy = (seen & whyRules).codes()
 	for _, a := range pg.annots {
 		if annotHidden(a, pg.visible) {
 			pg.HiddenWhy = append(pg.HiddenWhy, HiddenAnnotation)
