@@ -46,7 +46,9 @@ type Campaign struct {
 	Out     string
 	Version string
 	MaxHold time.Duration
-	Log     *log.Logger
+	// MaxCalls holds each run to this many model calls. Zero is no limit.
+	MaxCalls int
+	Log      *log.Logger
 }
 
 // Pins is everything a campaign holds fixed. A resumed campaign has to match it,
@@ -266,6 +268,7 @@ func (c *Campaign) runOne(ctx context.Context, s planStep) *RunResult {
 		Attempt:   s.attempt,
 		Dir:       filepath.Join(c.Out, "runs", s.task.ID, s.harness.Name(), fmt.Sprintf("%d-%d", s.replicate, s.attempt)),
 		MaxHold:   c.MaxHold,
+		MaxCalls:  c.MaxCalls,
 		Version:   c.Version,
 	})
 }

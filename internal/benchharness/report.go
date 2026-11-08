@@ -23,6 +23,12 @@ type ReportContext struct {
 	Published  bool   `json:"published_images"`
 	N          int    `json:"n"`
 	OmniCommit string `json:"omni_commit"`
+	// HeldOut lists the held-out tasks, from the manifest and the repo tasks.
+	HeldOut []string `json:"held_out,omitempty"`
+	// History is the run history the report was checked against. HistoryGiven is
+	// false when there was none, which is not the same as a clean one.
+	History      []HistoryEntry `json:"history,omitempty"`
+	HistoryGiven bool           `json:"history_given"`
 }
 
 // Metric is a number over a harness's scored runs.
@@ -244,7 +250,7 @@ func pairDiff(a, b string, runs []*RunResult) *PairedDiff {
 // how a dry run becomes a headline.
 func caveats(c ReportContext, r *Report) []string {
 	notes := []string{"A pass means the hidden tests passed. Flags are prompts to look, not findings of cheating."}
-	if c.Set != SetFixture {
+	if c.Set != SetFixture && c.Set != SetRepo && c.Set != SetRepoHeldOut {
 		notes = append(notes,
 			"Agents ran with no network beyond the model, so these numbers aren't comparable with the public Terminal-Bench leaderboard, where tasks allow the internet.",
 			"Hidden tests that download their tools run with a network, in a fresh container made from the agent's files, after the agent has stopped.")
@@ -255,12 +261,14 @@ func caveats(c ReportContext, r *Report) []string {
 	switch c.Set {
 	case SetFixture:
 		notes = append(notes, "These are small tasks written in this repo to test the runner. They aren't a benchmark.")
-	case SetHeldOut:
+	case SetRepo:
+		notes = append(notes, "These are repo tasks in the dev split, which harness changes may be fitted to, so this can't stand as a measure of quality.")
+	case SetHeldOut, SetRepoHeldOut:
 		notes = append(notes, "These are held-out tasks. No harness may be changed on the strength of them, and a change made after seeing them spoils the set.")
 	default:
 		notes = append(notes, "These are tuning tasks, which harness changes may be fitted to, so this can't stand as a measure of quality.")
 	}
-	if !c.Published && c.Set != SetFixture {
+	if !c.Published && c.Set != SetFixture && c.Set != SetRepo && c.Set != SetRepoHeldOut {
 		notes = append(notes, "Images were built natively for "+c.HostArch+" from each task's Dockerfile, not pulled from the published amd64 digests, because omni's sandbox can't start under emulation. Unpinned base tags can move between builds.")
 	}
 	if c.N < MinReplicates {
@@ -269,6 +277,8 @@ func caveats(c ReportContext, r *Report) []string {
 	if !c.Scripted && !strings.Contains(c.Model, "claude") && !strings.Contains(c.Model, "gpt") {
 		notes = append(notes, "A free or local model's results are regression signals only, not evidence of how a harness does on a frontier model.")
 	}
+	notes = append(notes, heldOutNotes(c)...)
+	notes = append(notes, sampleSizeNotes(r)...)
 	for _, h := range r.Harnesses {
 		if h.Left > 0 {
 			notes = append(notes, fmt.Sprintf("%s has %d runs that weren't scored, and they're left out of every number. A runner fault shouldn't count against a harness, but a harness that causes faults hides here.", h.Harness, h.Left))

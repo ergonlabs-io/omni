@@ -69,6 +69,110 @@ task's Dockerfile natively. That isn't always possible: `fix-git` clones a third
 repo during its build. A real campaign belongs on an amd64 Linux machine, where the
 pinned images run as published.
 
+## Scripted models
+
+`Scripted` stands in for a model and speaks two APIs, each at its own path: Anthropic
+Messages at `/v1/messages`, which native sessions use, and OpenAI Chat Completions at
+`/v1/chat/completions`, streaming and not, which opencode and most other harnesses use.
+Its bash step is a call to a tool named `bash` taking `{"command": ...}`, the shape
+opencode's own shell tool has. Usage arrives as OpenAI sends it (on a stream only if the
+request asked with `stream_options.include_usage`), later turns report cache reads, and
+rate limits come back as 429s in each API's own error shape. `Style` restricts it to one
+API so a harness pointed at the wrong one fails loudly.
+
+The figures are made up and a report built on them says it was scripted.
+
+**opencode has never run for real here.** It isn't installed, and nothing was downloaded.
+What is tested is the scripted model's replies (also read back through the ledger's
+parser), and the adapter's config and command line: `opencode.json` points the
+`@ai-sdk/openai-compatible` provider at the relay with `/v1`, so calls land on a path the
+gate allows, and the command is `opencode run --model bench/<model> <instruction>` with
+`OPENCODE_CONFIG` set. Whether 1.19.5 accepts that config, and whether its tool names and
+permission settings behave as assumed, is unproven until it runs against a script on a
+machine that has it.
+
+## Free and paid runs
+
+`RunPolicy.Check` runs before an image is built or a model is asked, and `omni-bench run`
+prints what it comes to. It refuses, in this order:
+
+- **Hosted free models get public tasks only.** Each task says `visibility = "public"` or
+  `"private"` under `[metadata]` in `task.toml`; saying nothing is private. A model of
+  class `hosted-free` is refused on any task that isn't public. Terminal-Bench tasks are
+  public (the dataset is, at the pinned commit), and the runner marks them so. Local and
+  paid models are exempt.
+- **Routine runs use free models only.** A model is free if it is `local` or `hosted-free`.
+  `--model-class` marks it; unmarked, a loopback `--model-url` is local and anything else is
+  *paid*, so a model has to be marked to count as free.
+- **A paid model needs `--milestone <what it is for>` and `--budget-usd <cap>`**, a cap a
+  person sets. No cap, no start. It also needs a price in the L-02 table, or its worst case
+  can't be bounded.
+- **The worst case has to fit under the cap.** It is the most a campaign can do: harness
+  runs that call a model, times 3 attempts (the runner's retry limit), times `--max-calls`
+  calls a run (200 by default), times the dearest call at `--max-input` and `--max-output`
+  tokens (200k and 32k by default) with no cache hit or the longest cache write. A paid
+  run's call limit is held by the gate, which refuses the call past it. A free model's isn't
+  held unless `--max-calls` is given, because cutting a long local run short would change
+  what is measured.
+
+The hosted check stands on a task's visibility being true. The runner can't tell. A person
+marking a private repository public sends it to a provider that may keep it.
+
+None of this lets a hosted model run today: `CheckLocalModel` still refuses anything that
+isn't on loopback, and a hosted backend with a key on this machine's side of the gate is
+Needs a person. The worst case also counts only the model's list price, from the table's
+date, and the cap is checked up front and not metered as the campaign goes.
+
+## Projecting a campaign's cost
+
+```bash
+go run ./cmd/omni-bench estimate --dry-run /tmp/bench-dry --model claude-sonnet-5-5 --campaign-tasks 30 --n 5
+```
+
+Reads the `runs.jsonl` of a small dry run (about 5 tasks), prices each run's recorded
+tokens at the named model's list rates (`internal/ledger`'s table), and projects them onto
+the full campaign. The range is a 95% t interval over the dry run's per-task means, with
+the code `internal/eval` uses, and the ceiling is every run costing what the dearest task
+did. No call is made. A dry run on a local model prices what a paid model would charge for
+the same tokens, which is not what it would have used, and 5 tasks say little about 30:
+approve the ceiling and not the expectation.
+
+## What a report can and can't show
+
+Every report states, under "What this can and can't show":
+
+- **What the sample size can and can't prove**, from its own numbers and in the style of the
+  L-08 eval report (it calls `eval.Wilson` and `eval.SignTest`): how many tasks and runs, that
+  the intervals are over tasks since replicates aren't independent, the bound that even all
+  passing or none passing leaves, how many tasks must differ, all one way, before a sign test
+  could separate two harnesses, and the widest paired interval seen.
+- **That no harness was tuned on the held-out tasks, and whether that was checked.** The held-out
+  tasks are the manifest's 20 (checksummed) plus any repo task with `split = "held-out"`.
+  `--history <file>` is a JSON Lines record of campaigns (`omni-bench run` appends one before it
+  starts, as `dev` or, for a held-out run, `measure`). `report --history` warns by name when a
+  held-out task was ever in a `dev` run in it, and says it couldn't check at all when no history
+  was given. `run` refuses a dev run that includes a held-out task, and refuses a held-out run
+  with no `--history`. A run made with no history is invisible to all of this, and a harness
+  change made after seeing held-out results is not detected, only forbidden.
+
+## Repo tasks
+
+Real tasks from our own repositories, with hidden tests: see [TASKS.md](TASKS.md) for the
+format and the checklist. Two examples built from code in this repository are in `repotasks/`.
+
+```bash
+go run ./cmd/omni-bench validate --no-container --tasks internal/benchharness/repotasks
+```
+
+`--no-container` checks the task against the format (`CheckRepoTask`) and then proves it
+the way `validate` does, doing nothing has to fail and the reference solution has to pass,
+but on this machine: it stages the files the Dockerfile COPYs into a temp directory and runs
+the task's scripts there with `/app`, `/logs`, `/tests` and `/solution` rewritten to paths
+under it. That is not a sandbox, so use it only on tasks from this repository, and it is
+weaker than the container check: no image is built, none of the Dockerfile's RUN lines run, and
+the tools are this machine's. It reaches no network. A task still has to pass `validate` in a
+container before it counts.
+
 ## Adding a harness
 
 Implement `Harness`. `Payload` lists its files, `Start` readies it, `Run` does the
@@ -96,7 +200,7 @@ go run ./cmd/omni-bench run --tasks ../terminal-bench-2 --set tuning --only fix-
 ```
 
 Only a model on a loopback address can run, and it can't be a relay to a hosted one.
-Hosted and paid models wait on a human-approved budget and the sandbox review.
+Hosted and paid models wait on a human-approved budget (see [Free and paid runs](#free-and-paid-runs)).
 
 ## Pointing it at another model
 
@@ -108,3 +212,36 @@ Using an online API means changing that check on purpose, once it's allowed. The
 would belong to this machine's side of the gate, and never in a container. Native
 sessions can't take a hosted model until their sandbox review is done: pointing a
 loopback backend at a relay to one is still a hosted model.
+
+## Needs a person
+
+None of this was tried, because each needs a decision, a credential or a machine that this
+work didn't have.
+
+- **The real dry run.** About 5 tasks, a few harnesses, on a real model, to feed `estimate`.
+  Needs a person to choose the model and the budget, and a key or a local model that can call
+  tools. Check Ollama's context size first: its default can silently truncate a local model's
+  prompts over `/v1/messages`.
+- **Terminal-Bench builds.** The tuning and held-out tasks have to be checked out at the pinned
+  commit, and their Dockerfiles built. That downloads a dataset and base images, which a person
+  has to allow. Some tasks (`fix-git` clones a third-party repo during its build) won't build
+  natively on arm64.
+- **An amd64 Linux machine.** The published images are amd64 only and omni's sandbox can't start
+  under emulation, so a campaign whose numbers are meant to be quoted belongs there.
+- **The tools image.** `tools.Dockerfile` builds static bubblewrap and ripgrep from release
+  downloads; nobody has built it or checked the digests on a clean machine.
+- **The verifier network decision.** Hidden tests that download their tools run with a network after
+  the agent has stopped. Whether that is allowed for a given task, and what network, is a person's
+  call; repo tasks must not need one.
+- **Budgets.** A milestone and a cap for each paid run, from a person. `--budget-usd` is the
+  control; nothing here chooses a number. Also whether a hosted free model (and which provider)
+  is acceptable at all, and turning on a hosted backend, which `CheckLocalModel` blocks today.
+- **The L-11 margin.** How big a pass-rate or cost difference between harnesses has to be before it
+  counts as a result is a decision for whoever owns L-11. The report gives intervals and what the
+  sample can resolve; it doesn't say what margin is worth acting on.
+- **opencode for real.** Install the pinned 1.19.5, run it against the OpenAI-style script,
+  and confirm its config and tool names (see Scripted models).
+- **The repo tasks.** Writing the remaining ~20 real tasks, choosing which are held out before any
+  harness is tuned, and running `validate` on each in a container.
+- **Docker-backed tests.** The fixture campaign (`make bench-fixtures`) needs Docker and was not run
+  for this work.

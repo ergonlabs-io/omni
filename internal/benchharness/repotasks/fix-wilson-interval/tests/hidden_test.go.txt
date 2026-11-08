@@ -1,0 +1,41 @@
+package wilson
+
+import (
+	"math"
+	"testing"
+)
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-4 }
+
+func TestWilsonKnownValues(t *testing.T) {
+	for _, c := range []struct {
+		k, n      int
+		low, high float64
+	}{
+		{0, 10, 0, 0.27753},
+		{10, 10, 0.72247, 1},
+		{5, 10, 0.23659, 0.76341},
+		{1, 3, 0.06149, 0.79234},
+		{0, 1, 0, 0.79345},
+		{0, 0, 0, 1},
+	} {
+		got := Wilson(c.k, c.n)
+		if !near(got.Low, c.low) || !near(got.High, c.high) {
+			t.Errorf("Wilson(%d, %d) = %+v, want [%g, %g]", c.k, c.n, got, c.low, c.high)
+		}
+	}
+}
+
+func TestWilsonStaysInRange(t *testing.T) {
+	for n := 0; n <= 40; n++ {
+		for k := 0; k <= n; k++ {
+			got := Wilson(k, n)
+			if math.IsNaN(got.Low) || math.IsNaN(got.High) || got.Low < 0 || got.High > 1 || got.Low > got.High {
+				t.Fatalf("Wilson(%d, %d) = %+v", k, n, got)
+			}
+			if n > 0 && got.Low == got.High {
+				t.Fatalf("Wilson(%d, %d) collapsed to a point: %+v", k, n, got)
+			}
+		}
+	}
+}

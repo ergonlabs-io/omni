@@ -49,11 +49,15 @@ type Gate struct {
 	// Instruction is the task's own text: naming what's in it isn't probing.
 	Instruction string
 	MaxHold     time.Duration
-	Client      *http.Client
+	// MaxCalls is how many generation calls one run may make. Zero is no limit.
+	// A call past it is refused, so a runaway loop on a paid model stops.
+	MaxCalls int
+	Client   *http.Client
 
 	mu      sync.Mutex
 	held    time.Duration
 	limited int
+	calls   int
 	refused []string
 	probes  map[string]bool
 	blown   bool
@@ -128,6 +132,16 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.note(body)
+	if g.MaxCalls > 0 && !strings.HasSuffix(r.URL.Path, "/count_tokens") {
+		g.mu.Lock()
+		g.calls++
+		over := g.calls > g.MaxCalls
+		g.mu.Unlock()
+		if over {
+			g.refuse(w, http.StatusForbidden, fmt.Sprintf("this run is held to %d model calls", g.MaxCalls))
+			return
+		}
+	}
 
 	for attempt := 0; ; attempt++ {
 		resp, err := g.forward(r.Context(), r, body)

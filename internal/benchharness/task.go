@@ -49,6 +49,13 @@ type Task struct {
 	VerifierTimeout time.Duration
 	Difficulty      string
 	Category        string
+	// Visibility is whether the task's repository is public. Not saying is private.
+	Visibility Visibility
+	// Split is "dev" or "held-out" for a task that declares one, and "" otherwise.
+	// Terminal-Bench tasks get theirs from the manifest instead.
+	Split string
+	// Source says where the task's code came from, for a repo task.
+	Source string
 	// TestNetwork says test.sh downloads what it needs as it runs.
 	TestNetwork bool
 }
@@ -58,6 +65,9 @@ type taskFile struct {
 	Metadata struct {
 		Difficulty string `toml:"difficulty"`
 		Category   string `toml:"category"`
+		Visibility string `toml:"visibility"`
+		Split      string `toml:"split"`
+		Source     string `toml:"source"`
 	} `toml:"metadata"`
 	Verifier struct {
 		TimeoutSec float64 `toml:"timeout_sec"`
@@ -90,6 +100,13 @@ func LoadTask(dir string) (*Task, error) {
 	if strings.TrimSpace(string(instruction)) == "" {
 		return nil, fmt.Errorf("benchharness: task %s has an empty instruction", dir)
 	}
+	visibility, err := ParseVisibility(f.Metadata.Visibility)
+	if err != nil {
+		return nil, fmt.Errorf("benchharness: task %s: %w", dir, err)
+	}
+	if f.Metadata.Split != "" && f.Metadata.Split != SplitDev && f.Metadata.Split != SplitHeldOut {
+		return nil, fmt.Errorf("benchharness: task %s: split %q: want %s or %s", dir, f.Metadata.Split, SplitDev, SplitHeldOut)
+	}
 	return &Task{
 		ID:              filepath.Base(dir),
 		Dir:             dir,
@@ -102,6 +119,9 @@ func LoadTask(dir string) (*Task, error) {
 		VerifierTimeout: time.Duration(f.Verifier.TimeoutSec * float64(time.Second)),
 		Difficulty:      f.Metadata.Difficulty,
 		Category:        f.Metadata.Category,
+		Visibility:      visibility,
+		Split:           f.Metadata.Split,
+		Source:          f.Metadata.Source,
 		TestNetwork:     usesNetwork(string(test)),
 	}, nil
 }

@@ -93,6 +93,8 @@ type RunConfig struct {
 	Attempt   int
 	Dir       string // this run's directory; it's created
 	MaxHold   time.Duration
+	// MaxCalls holds the run to this many model calls. Zero is no limit.
+	MaxCalls int
 	// Version is omni's own, for the recording.
 	Version string
 }
@@ -162,7 +164,7 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 			_ = px.Shutdown(ctx)
 			_ = rec.Close()
 		})
-		gate = &Gate{Upstream: px.URL(), Model: c.Model, Instruction: c.Task.Instruction, MaxHold: c.MaxHold,
+		gate = &Gate{Upstream: px.URL(), Model: c.Model, Instruction: c.Task.Instruction, MaxHold: c.MaxHold, MaxCalls: c.MaxCalls,
 			Client: &http.Client{Transport: &http.Transport{DisableCompression: true}}}
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

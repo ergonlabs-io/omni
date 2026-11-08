@@ -17,13 +17,25 @@ type Step struct {
 	Text     string
 }
 
+// The two APIs a scripted model speaks.
+const (
+	// StyleAnthropic is Messages, as a native session on a backend uses.
+	StyleAnthropic = "anthropic"
+	// StyleOpenAI is Chat Completions, which opencode and most other harnesses use
+	// for a local or compatible model. Streaming and not.
+	StyleOpenAI = "openai"
+)
+
 // Scripted is a model that says what it's told, for running the whole path with
-// no real model. It speaks Anthropic Messages, as a native session on a backend
-// does, and picks a step by counting the assistant turns in the request, so it
-// keeps no state a harness's retry could upset.
+// no real model. It speaks Anthropic Messages and OpenAI Chat Completions, each at
+// its own path, and picks a step by counting the assistant turns in the request,
+// so it keeps no state a harness's retry could upset.
 type Scripted struct {
 	Model string
 	Steps []Step
+	// Style, if set, is the only API served: the other one's path is refused, so
+	// a harness pointed at the wrong API fails loudly. Empty serves both.
+	Style string
 	// RateLimits is how many calls are refused with a 429 before the first is served.
 	RateLimits int
 	// RetryAfter is the 429's Retry-After, in seconds.
@@ -56,6 +68,18 @@ func (s *Scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	style := StyleAnthropic
+	if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		style = StyleOpenAI
+	}
+	if s.Style != "" && s.Style != style {
+		http.Error(w, "scripted model speaks "+s.Style+" only", http.StatusNotFound)
+		return
+	}
+	if style == StyleOpenAI {
+		s.serveOpenAI(w, body)
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/count_tokens") {

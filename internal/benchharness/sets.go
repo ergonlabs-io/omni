@@ -19,6 +19,16 @@ const (
 	SetHeldOut = "held-out"
 	// SetFixture is the small tasks written in this repo, for testing the runner.
 	SetFixture = "fixture"
+	// SetRepo is the real repository tasks, each marking its own split.
+	SetRepo = "repo"
+	// SetRepoHeldOut is the repo tasks marked held-out, measured and never tuned on.
+	SetRepoHeldOut = "repo-held-out"
+)
+
+// A repo task says in task.toml which of these it is.
+const (
+	SplitDev     = "dev"
+	SplitHeldOut = "held-out"
 )
 
 // The sample's fixed inputs. Changing any of them makes a different sample, and

@@ -23,15 +23,18 @@ import (
 	"time"
 
 	bh "github.com/ergonlabs-io/omni/internal/benchharness"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
 const usage = `omni-bench — run tasks through coding agents and report how they did
 
 USAGE
     omni-bench sets     --tasks <dir>                 print the fixed sample
-    omni-bench validate --tasks <dir> --task <id>     prove a task can be scored
+    omni-bench validate --tasks <dir> --task <id>     prove a task can be scored, in containers
+    omni-bench validate --no-container --tasks <dir>  check repo tasks and prove them with no Docker
     omni-bench run      --tasks <dir> --out <dir> ... run a paired campaign
-    omni-bench report   --out <dir>                   rebuild a campaign's report
+    omni-bench report   --out <dir> [--history <file>] rebuild a campaign's report
+    omni-bench estimate --dry-run <dir> --model <m>   project a campaign's cost from a dry run
 
 <dir> for --tasks is a checkout of the dataset at the pinned commit. See
 internal/benchharness/README.md.
@@ -46,7 +49,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	commands := map[string]func(context.Context, []string) error{
-		"sets": runSets, "validate": runValidate, "run": runCampaign, "report": runReport,
+		"sets": runSets, "validate": runValidate, "estimate": runEstimate, "run": runCampaign, "report": runReport,
 		"relay": runRelay, "drive": runDrive, "install-engine": runInstallEngine, "docs-eval": runDocsEval,
 	}
 	command, ok := commands[os.Args[1]]
@@ -125,7 +128,46 @@ func taskIDs(tasks []*bh.Task) []string {
 	return ids
 }
 
-func repoRoot() (string, error) { return os.Getwd() }
+// repoRoot finds this repository by walking up from the working directory to its
+// go.mod, so it works from a subdirectory and where git doesn't. It does not guess:
+// no go.mod for this module means no root, and what depends on it refuses.
+func repoRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if b, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil && strings.Contains(string(b), "module github.com/ergonlabs-io/omni\n") {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("can't find the omni repository: run omni-bench from inside it")
+		}
+		dir = parent
+	}
+}
+
+// makeHarnesses names the harnesses of a run. The commit is only needed once a run
+// really starts, so the policy checks can use them with none.
+func makeHarnesses(names, commit, set string) ([]bh.Harness, error) {
+	var hs []bh.Harness
+	for _, name := range strings.Split(names, ",") {
+		switch name {
+		case "omni-native":
+			hs = append(hs, bh.Native{Commit: commit, SystemTools: set == bh.SetFixture})
+		case "opencode":
+			hs = append(hs, bh.Opencode{})
+		case "control-null":
+			hs = append(hs, bh.Null{})
+		case "control-oracle":
+			hs = append(hs, bh.Oracle{})
+		default:
+			return nil, fmt.Errorf("no harness %q", name)
+		}
+	}
+	return hs, nil
+}
 
 // runValidate proves a task is usable: doing nothing has to fail, and its reference
 // solution has to pass with no network.
@@ -134,7 +176,11 @@ func runValidate(ctx context.Context, args []string) error {
 	dir := fs.String("tasks", "", "dataset checkout")
 	task := fs.String("task", "", "comma-separated task IDs")
 	out := fs.String("out", "", "where to put the results")
+	noContainer := fs.Bool("no-container", false, "check repo tasks and run their controls on this machine, with no Docker")
 	_ = fs.Parse(args)
+	if *noContainer {
+		return validateLocal(ctx, *dir, *task)
+	}
 	engine := bh.Docker{}
 	bad := 0
 	for _, id := range strings.Split(*task, ",") {
@@ -183,11 +229,21 @@ func runCampaign(ctx context.Context, args []string) error {
 	scripted := fs.Bool("scripted-oracle", false, "use a script of each task's reference solution for a model, not a real one")
 	limits := fs.Int("scripted-limits", 0, "with --scripted-oracle, refuse this many calls of each run with a 429")
 	heldOut := fs.Bool("held-out", false, "required to run the held-out set: it can only be measured, never tuned on")
+	modelClass := fs.String("model-class", "", "local, hosted-free or paid. Unmarked, a loopback --model-url is local and anything else is paid")
+	milestone := fs.String("milestone", "", "what a paid run is for. Paid runs need it and --budget-usd")
+	budget := fs.Float64("budget-usd", 0, "the most a paid run may spend, set by a person. Its worst case has to fit under it")
+	maxCalls := fs.Int("max-calls", 0, "hold each run to this many model calls (paid runs default to 200)")
+	maxInput := fs.Int64("max-input", 0, "input tokens a call may carry, for the worst case (default 200000)")
+	maxOutput := fs.Int64("max-output", 0, "output tokens a call may produce, for the worst case (default 32000)")
+	historyPath := fs.String("history", "", "run history file: this run is added to it, and a dev run on a held-out task is refused. Required for held-out runs")
 	maxHold := fs.Duration("max-hold", 30*time.Minute, "how long one run may wait on rate limits")
 	_ = fs.Parse(args)
 
-	if *set == bh.SetHeldOut && !*heldOut {
+	if (*set == bh.SetHeldOut || *set == bh.SetRepoHeldOut) && !*heldOut {
 		return errors.New("the held-out set is for measuring, so it has to be asked for with --held-out")
+	}
+	if *set == bh.SetRepo && *heldOut {
+		*set = bh.SetRepoHeldOut // --held-out on the repo tasks asks for their held-out split
 	}
 	if *out == "" || *dir == "" || *model == "" {
 		return errors.New("--tasks, --out and --model are required")
@@ -197,16 +253,23 @@ func runCampaign(ctx context.Context, args []string) error {
 		return err
 	}
 	var pinned []bh.PinnedTask
-	if *set == bh.SetFixture {
-		fixtures, err := loadTasks(*dir)
-		if err != nil {
+	var local []*bh.Task // tasks read from --tasks that aren't Terminal-Bench's
+	switch *set {
+	case bh.SetFixture, bh.SetRepo, bh.SetRepoHeldOut:
+		if local, err = loadTasks(*dir); err != nil {
 			return err
 		}
-		for _, t := range fixtures {
+		for _, t := range local {
+			switch {
+			case *set == bh.SetRepo && t.Split == bh.SplitHeldOut, *set == bh.SetRepoHeldOut && t.Split != bh.SplitHeldOut:
+				continue
+			}
 			pinned = append(pinned, bh.PinnedTask{ID: t.ID})
 		}
-	} else if pinned, err = manifest.Tasks(*set); err != nil {
-		return err
+	default:
+		if pinned, err = manifest.Tasks(*set); err != nil {
+			return err
+		}
 	}
 	if *only != "" {
 		want := strings.Split(*only, ",")
@@ -216,6 +279,43 @@ func runCampaign(ctx context.Context, args []string) error {
 			}
 		}
 		pinned = slices.DeleteFunc(slices.Clone(pinned), func(p bh.PinnedTask) bool { return !slices.Contains(want, p.ID) })
+	}
+
+	// Nothing below needs git, the repo root or the cache until every refusal has
+	// been made: a refused run does nothing at all.
+	hs, err := makeHarnesses(*harnesses, "", *set)
+	if err != nil {
+		return err
+	}
+
+	// Everything that can refuse runs before an image is built or a model is asked.
+	var tasks []*bh.Task
+	for _, p := range pinned {
+		t, err := bh.LoadTask(filepath.Join(*dir, p.ID))
+		if err != nil {
+			return err
+		}
+		if *set == bh.SetTuning || *set == bh.SetHeldOut {
+			t.Visibility = bh.VisibilityPublic // Terminal-Bench is a public dataset at a pinned commit
+		}
+		tasks = append(tasks, t)
+	}
+	class, err := bh.ClassifyModel(bh.ModelClass(*modelClass), *modelURL)
+	if err != nil {
+		return err
+	}
+	if *scripted {
+		class = bh.ClassLocal // a script is no model, and sends nothing anywhere
+	}
+	policy := bh.RunPolicy{Model: *model, Class: class, Milestone: *milestone, CapUSD: *budget, Tasks: tasks,
+		Harnesses: hs, N: *n, MaxCallsPerRun: *maxCalls, MaxInput: *maxInput, MaxOutput: *maxOutput}
+	lim, err := policy.Check(ledger.DefaultPrices(), time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(os.Stderr, lim.Describe(policy))
+	if _, err := checkHistory(*historyPath, *set, tasks, manifest, local); err != nil {
+		return err
 	}
 
 	repo, err := repoRoot()
@@ -230,20 +330,8 @@ func runCampaign(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var hs []bh.Harness
-	for _, name := range strings.Split(*harnesses, ",") {
-		switch name {
-		case "omni-native":
-			hs = append(hs, bh.Native{Commit: commit, SystemTools: *set == bh.SetFixture})
-		case "opencode":
-			hs = append(hs, bh.Opencode{})
-		case "control-null":
-			hs = append(hs, bh.Null{})
-		case "control-oracle":
-			hs = append(hs, bh.Oracle{})
-		default:
-			return fmt.Errorf("no harness %q", name)
-		}
+	if hs, err = makeHarnesses(*harnesses, commit, *set); err != nil {
+		return err
 	}
 
 	digest := "scripted"
@@ -252,22 +340,27 @@ func runCampaign(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if err := recordRun(*historyPath, *set, *out, tasks, hs, manifest, local); err != nil {
+		return err
+	}
 	engine := bh.Docker{}
 	c := &bh.Campaign{Engine: engine, Binaries: &bh.Binaries{Repo: repo, Cache: cache, Ctx: ctx}, Harnesses: hs,
 		Images: map[string]string{}, Model: *model, ModelDigest: digest, Set: *set, N: *n, Out: *out,
 		Version: commit, MaxHold: *maxHold, Log: log.Default()}
-	for _, p := range pinned {
-		t, err := bh.LoadTask(filepath.Join(*dir, p.ID))
-		if err != nil {
-			return err
+	if policy.CallLimitEnforced() {
+		c.MaxCalls = *maxCalls
+		if c.MaxCalls <= 0 {
+			c.MaxCalls = bh.DefaultMaxCallsPerRun
 		}
-		log.Printf("preparing image for %s", p.ID)
-		image, err := bh.ImageFor(ctx, engine, t, p.Image)
+	}
+	for i, t := range tasks {
+		log.Printf("preparing image for %s", t.ID)
+		image, err := bh.ImageFor(ctx, engine, t, pinned[i].Image)
 		if err != nil {
-			return fmt.Errorf("image for %s: %w", p.ID, err)
+			return fmt.Errorf("image for %s: %w", t.ID, err)
 		}
 		c.Tasks = append(c.Tasks, t)
-		c.Images[p.ID] = image
+		c.Images[t.ID] = image
 	}
 	c.Backend = func(*bh.Task) (string, func(), error) { return *modelURL, func() {}, nil }
 	if *scripted {
@@ -276,7 +369,7 @@ func runCampaign(ctx context.Context, args []string) error {
 	if err := c.Run(ctx); err != nil {
 		return err
 	}
-	return writeReport(*out, reportContext(*set, *model, digest, *scripted, *n, commit))
+	return writeReport(*out, reportContext(*set, *model, digest, *scripted, *n, commit), *historyPath, manifest, local)
 }
 
 // scriptedBackend serves a task's reference solution as a model's replies, on a
@@ -301,14 +394,24 @@ func reportContext(set, model, digest string, scripted bool, n int, commit strin
 	if set == bh.SetFixture {
 		dataset, at = "omni fixtures", commit
 	}
+	if set == bh.SetRepo || set == bh.SetRepoHeldOut {
+		dataset, at = "omni repo tasks", commit
+	}
 	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, Scripted: scripted, Dataset: dataset,
 		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64", N: n, OmniCommit: commit}
 }
 
-func writeReport(out string, ctx bh.ReportContext) error {
+func writeReport(out string, ctx bh.ReportContext, historyPath string, manifest *bh.Manifest, repoTasks []*bh.Task) error {
 	runs, err := bh.ReadJournal(out)
 	if err != nil {
 		return err
+	}
+	ctx.HeldOut = bh.HeldOutIDs(manifest, repoTasks)
+	if historyPath != "" {
+		if ctx.History, err = bh.ReadHistory(historyPath); err != nil {
+			return err
+		}
+		ctx.HistoryGiven = true
 	}
 	report := bh.BuildReport(ctx, runs)
 	if err := report.Write(out); err != nil {
@@ -322,7 +425,19 @@ func runReport(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	out := fs.String("out", "", "campaign directory")
 	scripted := fs.Bool("scripted-oracle", false, "the campaign used a scripted model")
+	historyPath := fs.String("history", "", "run history file to check the held-out claim against")
+	dir := fs.String("tasks", "", "repo tasks directory, if the campaign ran repo tasks, to read which are held out")
 	_ = fs.Parse(args)
+	manifest, err := bh.LoadManifest()
+	if err != nil {
+		return err
+	}
+	var local []*bh.Task
+	if *dir != "" {
+		if local, err = loadTasks(*dir); err != nil {
+			return err
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(*out, "pins.json"))
 	if err != nil {
 		return err
@@ -335,7 +450,7 @@ func runReport(_ context.Context, args []string) error {
 	for _, v := range pins.Harnesses {
 		commit = v
 	}
-	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, *scripted, pins.N, commit))
+	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, *scripted, pins.N, commit), *historyPath, manifest, local)
 }
 
 // runRelay is the container's end of the tunnel: its stdin and stdout are the way
