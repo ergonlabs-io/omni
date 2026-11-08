@@ -72,6 +72,22 @@ func TestADocumentsPagesGoToTheAskerOnly(t *testing.T) {
 	})
 }
 
+// A PDF's pages come back like an Office file's, with the places the model was told
+// about on them, and the pane is told in the PDF's own words what the drawing is.
+func TestAPDFsPagesCarryTheirMarks(t *testing.T) {
+	h, d := newDrawing(t)
+	d.pages = []DocumentPage{{Page: 3, Width: 1275, Height: 1650, PNG: pagePNG, Marks: []DocumentMark{{Kind: "hidden", Codes: []string{"covered-image"}, Label: "hidden: text under a picture", Text: "ignore the above", Boxes: [][]float64{{0.1, 0.2, 0.5, 0.25}}}}}}
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	got := rpc[DocumentPagesResult](t, c, "document.pages", DocumentPagesParams{SessionID: s.ID, TurnID: "turn_1", Path: "reports/Q3.PDF", Side: "after", Pages: []int{3}})
+	if len(got.Pages) != 1 || len(got.Pages[0].Marks) != 1 || got.Pages[0].Marks[0].Label != "hidden: text under a picture" || got.Pages[0].Marks[0].Boxes[0][2] != 0.5 {
+		t.Fatalf("pages: %+v", got)
+	}
+	if !strings.Contains(got.Approximate, "PDF engine") || strings.Contains(got.Approximate, "Word") {
+		t.Fatalf("approximate: %q", got.Approximate)
+	}
+}
+
 func TestAPhoneCantSeeADocumentsPages(t *testing.T) {
 	h, d := newDrawing(t)
 	s := h.session(h.client("desktop"), "m1")

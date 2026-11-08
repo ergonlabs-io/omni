@@ -56,6 +56,26 @@ func TestPDF(t *testing.T) {
 	}
 	c := client(t, opts)
 
+	t.Run("a snapshot is drawn with its hidden text marked where it sits", func(t *testing.T) {
+		var data []byte
+		for _, cs := range pdftest.Visibility() {
+			if cs.Want != "" && !cs.Possibly {
+				data = cs.Data
+				break
+			}
+		}
+		got, err := c.RenderSnapshot(context.Background(), "reports/a.pdf", data, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.PageCount != 1 || len(got.Pages) != 1 || !bytes.HasPrefix(got.Pages[0].PNG, []byte("\x89PNG")) {
+			t.Fatalf("%d of %d pages", len(got.Pages), got.PageCount)
+		}
+		if m := got.Pages[0].Marks; len(m) != 1 || m[0].Kind != docs.MarkHidden || m[0].Label == "" {
+			t.Fatalf("marks %+v", m)
+		}
+	})
+
 	t.Run("the first call primes the engine's cache, which later calls only read", func(t *testing.T) {
 		doc := r.write(t, "plain.pdf", pdftest.Page(pdftest.Line("Quarterly report for the board", 700), ""))
 		t0 := time.Now()

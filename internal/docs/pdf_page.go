@@ -26,9 +26,10 @@ type pdfPage struct {
 	annots  []pdfium.Annot
 	// visible is the part of the page a viewer shows; why[i] is why chars[i]
 	// can't be seen, if it can't.
-	visible [4]float32
-	why     []why
-	parts   []pdfPart
+	visible  [4]float32
+	rotation int // quarter turns clockwise, as the page is shown
+	why      []why
+	parts    []pdfPart
 	// marked is a page tied to a structure tree, and tree one whose tree
 	// gave its reading order.
 	marked, tree bool
@@ -47,7 +48,7 @@ func (s *pdfSession) readPage(p int) (*pdfPage, error) {
 		return pg, err
 	}
 	pg.Width, pg.Height, pg.Cut = pr.Width, pr.Height, pr.CutChars
-	pg.chars, pg.objects, pg.visible = pr.Chars, pr.Objects, pr.Visible
+	pg.chars, pg.objects, pg.visible, pg.rotation = pr.Chars, pr.Objects, pr.Visible, pr.Rotation
 	sc := s.scrub()
 	for _, a := range pr.Annots {
 		a.Contents = sc.text(a.Contents)

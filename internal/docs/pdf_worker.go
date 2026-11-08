@@ -95,6 +95,7 @@ func pdfWork(j job) (*Result, error) {
 		if res.Pages, err = s.render(pages, out); err != nil {
 			return nil, err
 		}
+		s.mark(res.Pages)
 	default:
 		return nil, errorf(Invalid, "A PDF can be listed, viewed, read and rendered, not changed or checked.")
 	}
@@ -383,4 +384,17 @@ func pdfError(err error, memoryMiB int, name string) error {
 		return errorf(Unavailable, "The PDF engine isn't the one this build of omni pins, so it won't run.")
 	}
 	return errorf(Failed, "The PDF engine couldn't read this document.")
+}
+
+// mark puts on each drawn page the places a person is told about. A page that
+// can't be read for them is drawn without, and says so.
+func (s *pdfSession) mark(pages []Page) {
+	for i := range pages {
+		pg, err := s.readPage(pages[i].Page)
+		if err != nil {
+			pages[i].Warnings = append(pages[i].Warnings, "Hidden text on this page couldn't be checked, so none is marked.")
+			continue
+		}
+		pages[i].Marks = marksOf(pg)
+	}
 }

@@ -17,7 +17,7 @@ type snapshotRenderer interface {
 	Render(ctx context.Context, path string, data []byte, pages []int) (*docs.Rendered, error)
 }
 
-// DocumentPages implements api.DocumentPages: pages of an Office file as a turn
+// DocumentPages implements api.DocumentPages: pages of an Office file or PDF as a turn
 // left it, or as it was before the turn, from the session's checkpoint store. It
 // reads the store and nothing else: not the working tree, which may have changed
 // since. The worker draws them in its sandbox; nothing in the daemon parses the
@@ -56,7 +56,15 @@ func (n *Native) DocumentPages(ctx context.Context, meta event.SessionMeta, turn
 	}
 	out := api.DocumentPagesResult{Hash: got.Hash, PageCount: got.PageCount}
 	for _, p := range got.Pages {
-		out.Pages = append(out.Pages, api.DocumentPage{Page: p.Page, Width: p.Width, Height: p.Height, Warnings: p.Warnings, PNG: p.PNG})
+		pg := api.DocumentPage{Page: p.Page, Width: p.Width, Height: p.Height, Warnings: p.Warnings, PNG: p.PNG}
+		for _, m := range p.Marks {
+			dm := api.DocumentMark{Kind: m.Kind, Codes: m.Codes, Label: m.Label, Text: m.Text, OffPage: m.OffPage}
+			for _, b := range m.Boxes {
+				dm.Boxes = append(dm.Boxes, b[:])
+			}
+			pg.Marks = append(pg.Marks, dm)
+		}
+		out.Pages = append(out.Pages, pg)
 	}
 	return out, nil
 }

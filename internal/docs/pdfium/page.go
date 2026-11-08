@@ -187,7 +187,10 @@ type PageRead struct {
 	// Visible is the part of the page a viewer shows: its crop box within
 	// its media box.
 	Visible [4]float32
-	Chars   []Char
+	// Rotation is how far the page is turned clockwise when shown, in
+	// quarter turns, 0 to 3. Boxes are in the page's own space, unturned.
+	Rotation int
+	Chars    []Char
 	// CutChars is how many characters past MaxChars were left out.
 	CutChars int
 	Objects  []Object
@@ -256,6 +259,9 @@ func (d *Document) Read(i int) (PageRead, error) {
 			pr.Height = float64(h.PageHeight)
 		}
 		pr.Visible = d.visible(pg, pr.Width, pr.Height)
+		if rot, err := inst.FPDFPage_GetRotation(&requests.FPDFPage_GetRotation{Page: pg}); err == nil && rot.PageRotation >= 0 {
+			pr.Rotation = int(rot.PageRotation) % 4
+		}
 		r := &reader{d: d, pr: &pr}
 		r.objects(pg)
 		tp, err := inst.FPDFText_LoadPage(&requests.FPDFText_LoadPage{Page: pg})

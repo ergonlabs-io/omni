@@ -298,6 +298,9 @@ type Page struct {
 	Height int    `json:"height"`
 	// Warnings say what the renderer couldn't draw. A preview is approximate.
 	Warnings []string `json:"warnings,omitempty"`
+	// Marks are the places on a PDF's page that a person is told about, such as
+	// text labelled hidden.
+	Marks []Mark `json:"marks,omitempty"`
 }
 
 type Applied struct {

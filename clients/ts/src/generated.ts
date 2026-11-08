@@ -78,12 +78,16 @@ DeltaParams?: DeltaParams
 Destination?: Destination
 DevServer?: DevServer
 Diff?: Diff
+DocumentAsk?: DocumentAsk
+DocumentAsksResult?: DocumentAsksResult
 DocumentCheck?: DocumentCheck
 DocumentFile?: DocumentFile
 DocumentFinding?: DocumentFinding
+DocumentMark?: DocumentMark
 DocumentPage?: DocumentPage
 DocumentPagesParams?: DocumentPagesParams
 DocumentPagesResult?: DocumentPagesResult
+DocumentPasswordParams?: DocumentPasswordParams
 Empty?: Empty
 Entry?: Entry
 EntryParams?: EntryParams
@@ -817,6 +821,14 @@ patch?: (string | null)
 path: string
 removed?: (number | null)
 }
+export interface DocumentAsk {
+hash: string
+path: string
+wrong?: (boolean | null)
+}
+export interface DocumentAsksResult {
+asks: (DocumentAsk[] | null)
+}
 export interface DocumentCheck {
 files: (DocumentFile[] | null)
 turn: string
@@ -836,8 +848,17 @@ kind: string
 recalculate?: (boolean | null)
 text: string
 }
+export interface DocumentMark {
+boxes?: (number[][] | null)
+codes?: (string[] | null)
+kind: string
+label: string
+offPage?: (boolean | null)
+text?: (string | null)
+}
 export interface DocumentPage {
 height: number
+marks?: (DocumentMark[] | null)
 page: number
 png: (string | null)
 warnings?: (string[] | null)
@@ -857,6 +878,11 @@ hash?: (string | null)
 left?: (number | null)
 pageCount?: (number | null)
 pages?: (DocumentPage[] | null)
+}
+export interface DocumentPasswordParams {
+hash: string
+password: string
+sessionId: string
 }
 export interface Empty {
 
@@ -1443,6 +1469,7 @@ allow: boolean
 export interface Notice {
 breaker?: (Breaker | null)
 code: string
+documentAsk?: (DocumentAsk | null)
 level: string
 text: string
 }
@@ -1884,6 +1911,8 @@ export interface Methods {
   'daemon.version': { params: Empty; result: VersionResult }
   'daemon.watch': { params: Empty; result: WatchResult }
   'document.pages': { params: DocumentPagesParams; result: DocumentPagesResult }
+  'document.password': { params: DocumentPasswordParams; result: Empty }
+  'document.passwordAsks': { params: SessionRef; result: DocumentAsksResult }
   'gateway.list': { params: Empty; result: GatewayListResult }
   'gateway.refresh': { params: GatewayRef; result: GatewayRefreshResult }
   'gateway.remove': { params: GatewayRef; result: StatusResult }

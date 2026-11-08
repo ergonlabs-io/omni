@@ -43,6 +43,10 @@ const documentPagesBytes = 10 << 20
 // against Word's and PowerPoint's own drawing.
 const Approximate = "This preview is approximate: it isn't Word's or PowerPoint's own drawing. In omni's tests it scored 0.82 for likeness to Word's and 0.91 to PowerPoint's, and it leaves out watermarks. Open the file to see it exactly."
 
+// ApproximatePDF is what a pane says about a PDF's pages: they are omni's own
+// drawing, in its sandbox, never a viewer's, and the boxes are what omni's rules found.
+const ApproximatePDF = "These pages are drawn by omni’s PDF engine in a sandbox, not by a PDF viewer. The boxes mark text omni told the model about because a person reading the page wouldn’t see it. omni’s rules can miss some hidden text."
+
 var (
 	// ErrNoDocumentPreview is a daemon with no document worker to draw with.
 	ErrNoDocumentPreview = errors.New("this daemon can't draw document pages")
@@ -99,7 +103,24 @@ type DocumentPage struct {
 	Height int `json:"height"`
 	// Warnings say what the engine couldn't draw on it.
 	Warnings []string `json:"warnings,omitempty"`
-	PNG      []byte   `json:"png"`
+	// Marks are the places on a PDF's page the model was told about, to draw over
+	// the image where they sit: text labelled hidden now, and DOC-18's mismatches.
+	// An Office page has none.
+	Marks []DocumentMark `json:"marks,omitempty"`
+	PNG   []byte         `json:"png"`
+}
+
+// DocumentMark is one place on a drawn page. Kind is "hidden" or "mismatch", and
+// a client shows a kind it doesn't know as a plain mark with its label. Boxes are
+// fractions of the image from its top left, four numbers each (left, top, right, bottom), so a client
+// only scales them. Text is the document's, to be shown as text and nothing else.
+type DocumentMark struct {
+	Kind    string      `json:"kind"`
+	Codes   []string    `json:"codes,omitempty"`
+	Label   string      `json:"label"`
+	Text    string      `json:"text,omitempty"`
+	Boxes   [][]float64 `json:"boxes,omitempty"`
+	OffPage bool        `json:"offPage,omitempty"`
 }
 
 func documentMethods() []method {
@@ -256,6 +277,9 @@ func (c *call) documentPages(p DocumentPagesParams) (DocumentPagesResult, error)
 		return DocumentPagesResult{}, err
 	}
 	res.Approximate = Approximate
+	if path.Ext(strings.ToLower(rel)) == ".pdf" {
+		res.Approximate = ApproximatePDF
+	}
 	// Keep the reply under the frame: what's left is asked for again.
 	size := 0
 	for i, pg := range res.Pages {
@@ -270,7 +294,7 @@ func (c *call) documentPages(p DocumentPagesParams) (DocumentPagesResult, error)
 }
 
 // relDocument is a path a diff or a check names: relative to the working tree, inside
-// it, and an Office document a worker can draw. A workbook has no pages to draw.
+// it, and an Office document or PDF a worker can draw. A workbook has no pages to draw.
 func relDocument(p string) (string, error) {
 	if p == "" || strings.ContainsRune(p, 0) || strings.Contains(p, `\`) || path.IsAbs(p) {
 		return "", invalidParams("path is a file in the session's working tree, as its diff names it")
@@ -279,9 +303,12 @@ func relDocument(p string) (string, error) {
 	if clean == ".." || strings.HasPrefix(clean, "../") || clean != p {
 		return "", invalidParams("path is a file in the session's working tree, as its diff names it")
 	}
+	if strings.EqualFold(path.Ext(clean), ".pdf") {
+		return clean, nil
+	}
 	format, ok := docs.FormatOf(clean)
 	if !ok {
-		return "", fail(rpcServerError, CodeNoPreview, "%s isn't a Word document or a deck, so omni has no pages to draw.", path.Base(clean))
+		return "", fail(rpcServerError, CodeNoPreview, "%s isn't a Word document, a deck or a PDF, so omni has no pages to draw.", path.Base(clean))
 	}
 	if format == docs.Excel {
 		return "", fail(rpcServerError, CodeNoPreview, "omni doesn't draw a workbook's pages. Its changes are in the diff.")

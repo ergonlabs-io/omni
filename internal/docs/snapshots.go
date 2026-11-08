@@ -63,6 +63,7 @@ type RenderedPage struct {
 	Width    int
 	Height   int
 	Warnings []string
+	Marks    []Mark
 	PNG      []byte
 }
 
@@ -114,7 +115,7 @@ func (c *Client) RenderSnapshot(ctx context.Context, path string, data []byte, p
 		if err != nil {
 			return nil, errorf(Failed, "A drawn page couldn't be read back.")
 		}
-		out.Pages = append(out.Pages, RenderedPage{Page: p.Page, Width: p.Width, Height: p.Height, Warnings: p.Warnings, PNG: png})
+		out.Pages = append(out.Pages, RenderedPage{Page: p.Page, Width: p.Width, Height: p.Height, Warnings: p.Warnings, Marks: p.Marks, PNG: png})
 	}
 	return out, nil
 }
