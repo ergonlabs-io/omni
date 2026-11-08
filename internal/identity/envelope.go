@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -230,14 +232,26 @@ func (e *Envelopes) All() ([]*EnvelopeKey, error) {
 	return out, nil
 }
 
-// Lookup returns the key with this id, or ErrUnknownEnvelopeKey.
+// Lookup returns the key with this id, or ErrUnknownEnvelopeKey. A key kept in
+// memory is returned only while its file is still there, so a key another process,
+// or another Envelopes on the same store, pruned can't open anything after.
 func (e *Envelopes) Lookup(id KeyID) (*EnvelopeKey, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if k := e.cache[id]; k != nil {
-		return k, nil
-	}
 	name := id.String() + envelopeSuffix
+	if k := e.cache[id]; k != nil {
+		info, err := os.Lstat(filepath.Join(e.dir.Path(), name))
+		if err == nil && info.Mode().IsRegular() {
+			return k, nil
+		}
+		delete(e.cache, id)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrUnknownEnvelopeKey
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	data, err := e.dir.ReadFile(name, maxEnvelopeFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrUnknownEnvelopeKey

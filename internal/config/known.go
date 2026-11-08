@@ -104,6 +104,11 @@ var knownAuditPaths = map[string]bool{
 	"buffer_events":      true,
 }
 
+// knownRelayPaths are the recognized keys of omni.conf's [relay] table.
+var knownRelayPaths = map[string]bool{
+	"urls": true,
+}
+
 // knownSandboxPaths are the recognized keys of omni.conf's [sandbox] table, and
 // knownSandboxWildcards the ones whose leaves are variables' names, which
 // applySandbox validates.

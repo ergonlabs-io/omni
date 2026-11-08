@@ -171,6 +171,7 @@ Notice?: Notice
 Outcome?: Outcome
 ParentRef?: ParentRef
 Part?: Part
+PeerInboundStatus?: PeerInboundStatus
 PeerMessage?: PeerMessage
 PendingApproval?: PendingApproval
 PendingMessage?: PendingMessage
@@ -199,6 +200,7 @@ ReadParams?: ReadParams
 ReadResult?: ReadResult
 Reasoning?: Reasoning
 RebuildEstimate?: RebuildEstimate
+RelayStatus?: RelayStatus
 RenameSessionParams?: RenameSessionParams
 ResolveAddressParams?: ResolveAddressParams
 ResolveParams?: ResolveParams
@@ -1485,6 +1487,18 @@ reverted: boolean
 to: string
 undo?: (string | null)
 }
+export interface PeerInboundStatus {
+dropped?: ({
+[k: string]: number
+} | null)
+duplicates: number
+held?: ({
+[k: string]: number
+} | null)
+problem?: (string | null)
+stored: number
+waiting?: (number | null)
+}
 export interface PeerMessage {
 authority: string
 body: unknown
@@ -1592,6 +1606,14 @@ next: number
 }
 export interface Reasoning {
 summary: string
+}
+export interface RelayStatus {
+failures?: (number | null)
+nextTry?: (string | null)
+reason?: (string | null)
+since: string
+state: string
+url: string
 }
 export interface RenameSessionParams {
 name: string
@@ -1719,8 +1741,10 @@ export interface StatusResult {
 browser: (LevelStatus[] | null)
 destination?: (Destination | null)
 model: ModelStatus
+peerInbound?: (PeerInboundStatus | null)
 providers: (ProviderStatus[] | null)
 ready: boolean
+relays?: (RelayStatus[] | null)
 sandbox: SandboxStatus
 }
 export interface StepUsage {

@@ -25,6 +25,8 @@ type Readiness struct {
 	Models Models
 	// Sandbox says if this machine can confine a session, with what to do if not.
 	Sandbox func() error
+	// Relays is how the daemon's relay connections stand, or nil with none set.
+	Relays func() ([]api.RelayStatus, *api.PeerInboundStatus)
 
 	mu      sync.Mutex
 	asked   time.Time
@@ -50,6 +52,9 @@ func sandboxProbe(home string) func() error {
 // just set a model should see it take effect.
 func (r *Readiness) Status() api.StatusResult {
 	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox(), Browser: browser()}
+	if r.Relays != nil {
+		got.Relays, got.PeerInbound = r.Relays()
+	}
 	eff, err := config.LoadFrom(r.Models.Home, NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		got.Model = api.ModelStatus{ReasonCode: api.ReasonConfig, Problem: err.Error()}

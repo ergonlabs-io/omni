@@ -6796,6 +6796,67 @@
       ],
       "type": "object"
     },
+    "PeerInboundStatus": {
+      "properties": {
+        "dropped": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicates": {
+          "type": "integer"
+        },
+        "held": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stored": {
+          "type": "integer"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "stored",
+        "duplicates"
+      ],
+      "type": "object"
+    },
     "PeerMessage": {
       "properties": {
         "authority": {
@@ -7660,6 +7721,55 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "RelayStatus": {
+      "properties": {
+        "failures": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextTry": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "state",
+        "since"
+      ],
       "type": "object"
     },
     "RenameSessionParams": {
@@ -8946,6 +9056,16 @@
         "model": {
           "$ref": "#/$defs/ModelStatus"
         },
+        "peerInbound": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerInboundStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "providers": {
           "anyOf": [
             {
@@ -8961,6 +9081,19 @@
         },
         "ready": {
           "type": "boolean"
+        },
+        "relays": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RelayStatus"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "sandbox": {
           "$ref": "#/$defs/SandboxStatus"

@@ -146,6 +146,9 @@ func (e *Effective) Rows() []Row {
 		add("audit.enabled", fmt.Sprintf("%v", e.Audit.Enabled), e.Audit.Source)
 		add("audit.include_content", fmt.Sprintf("%v", e.Audit.IncludeContent), e.Audit.Source)
 	}
+	if e.Relay.Source != "" {
+		add(relayURLsKey, strings.Join(e.Relay.URLs, ", "), e.Relay.Source)
+	}
 	if e.BudgetSessionTokens.Source != "" {
 		add("budget.session_max_tokens", fmt.Sprintf("%d", e.BudgetSessionTokens.V), e.BudgetSessionTokens.Source)
 	}

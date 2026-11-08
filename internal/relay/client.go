@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -51,6 +52,7 @@ type Client struct {
 	mailbox    chan MailboxMessage
 	pongs      chan struct{}
 	refusals   chan *RejectError
+	lost       atomic.Uint64 // refusals dropped for want of room
 	done       chan struct{}
 
 	mu      sync.Mutex
@@ -181,8 +183,14 @@ func (c *Client) Mailbox() <-chan MailboxMessage { return c.mailbox }
 
 // Refusals are refusals that answer no Send or MailboxPut: an ack over the rate
 // limit, or a MailboxGet the relay turned down. A refused ack can be sent again.
-// Refusals the caller doesn't take in time are dropped.
+// Refusals the caller doesn't take in time are dropped, and RefusalsLost counts them.
 func (c *Client) Refusals() <-chan *RejectError { return c.refusals }
+
+// RefusalsLost is how many refusals were dropped because Refusals was full. After
+// one, the caller can't know which acks the relay refused: the relay still holds
+// those envelopes in flight on this connection, and sends them again only on the
+// next, so the caller should hang up and connect again.
+func (c *Client) RefusalsLost() uint64 { return c.lost.Load() }
 
 // Done is closed when the connection ends; Err then says why.
 func (c *Client) Done() <-chan struct{} { return c.done }
@@ -383,6 +391,7 @@ func (c *Client) resolve(id ID, accepted bool, err error) {
 			select {
 			case c.refusals <- re:
 			default:
+				c.lost.Add(1)
 			}
 		}
 	}

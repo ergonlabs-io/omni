@@ -98,8 +98,8 @@ These are refused for a project, with where they live instead:
 - **Peer delivery limits:** `budget.message_max_hops`,
   `budget.channel_day_max_messages`, `budget.channel_day_max_tokens` and
   `budget.message_max_bytes`. Messages go between sessions in different projects.
-- **The daemon's own settings, audit export (`[audit]`) and retention
-  (`[sessions]`).**
+- **The daemon's own settings, audit export (`[audit]`), retention
+  (`[sessions]`) and relays (`[relay]`).**
 - **Per-agent keys:** `binary`, `upstream`, `redact`, `record.enabled`,
   `listen_port`, `chatgpt_routing` and `env`, in `[agents.<name>]`.
 

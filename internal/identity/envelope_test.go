@@ -317,3 +317,33 @@ func TestHoldLockIsExclusiveUntilReleased(t *testing.T) {
 	}
 	again()
 }
+
+func TestAKeyAnotherStorePrunedIsGoneFromMemoryToo(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "omni")
+	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
+	running, err := OpenEnvelopes(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := running.Current(now.Add(-30 * 24 * time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := running.Current(now); err != nil {
+		t.Fatal(err)
+	}
+	// The running store has the old key in memory.
+	if _, err := running.Lookup(old.ID()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := OpenEnvelopes(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := other.Prune(now); err != nil || len(gone) != 1 || gone[0] != old.ID() {
+		t.Fatalf("pruned %v, %v", gone, err)
+	}
+	if _, err := running.Lookup(old.ID()); !errors.Is(err, ErrUnknownEnvelopeKey) {
+		t.Fatalf("the running store still opens with a pruned key: %v", err)
+	}
+}

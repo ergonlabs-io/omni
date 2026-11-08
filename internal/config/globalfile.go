@@ -27,7 +27,7 @@ func loadGlobal(path string) (rawGlobal, *fileLoad, error) {
 }
 
 // checkGlobalKeys validates every key present in omni.conf: top level must
-// be "defaults", "agents", "backends", "native", "models", "sandbox", "mcp", "budget", "sessions" or "audit"; under [defaults], keys must be in
+// be "defaults", "agents", "backends", "native", "models", "sandbox", "mcp", "budget", "sessions", "audit" or "relay"; under [defaults], keys must be in
 // knownDefaultsPaths; under [agents.<name>], keys must be in
 // knownAgentPaths (agent names themselves are user-chosen and unrestricted
 // here — profiles.d can register arbitrary agents); under
@@ -217,9 +217,22 @@ func checkGlobalKeys(generic map[string]interface{}, fl *fileLoad) []Issue {
 					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownAuditPaths))
 				}
 			}
+		case "relay":
+			sub, ok := topVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			leaves := map[string]interface{}{}
+			flattenLeaves("", sub, leaves)
+			for _, p := range sortedLeaves(leaves) {
+				if !knownRelayPaths[p] {
+					full := "relay." + p
+					issues = append(issues, unknownKeyIssue(full, p, fl.src(full), knownRelayPaths))
+				}
+			}
 		default:
 			issues = append(issues, unknownKeyIssue(topKey, topKey, fl.src(topKey),
-				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true, "mcp": true, "budget": true, "sessions": true, "audit": true}))
+				map[string]bool{"defaults": true, "agents": true, "backends": true, "native": true, "models": true, "sandbox": true, "mcp": true, "budget": true, "sessions": true, "audit": true, "relay": true}))
 		}
 	}
 	return issues

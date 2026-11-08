@@ -271,6 +271,10 @@ type Effective struct {
 	// config only, and off unless omni.conf turns it on.
 	Audit Audit
 
+	// Relay is the [relay] table: the relays the daemon keeps a connection to. Global
+	// config only, and none unless omni.conf lists some.
+	Relay Relay
+
 	// Models are the [models.<glob>] tables, keyed by glob. Read them through
 	// ModelSettings. Global config only.
 	Models map[string]ModelRule

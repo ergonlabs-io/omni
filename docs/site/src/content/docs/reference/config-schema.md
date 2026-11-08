@@ -157,6 +157,16 @@ repo's `.omni.conf` can't turn it on, off, or point it elsewhere, and `-c` and
 | `audit.include_content` | boolean | `false` | Send message bodies, approval titles and commands, and taint reasons. Off sends metadata and sizes only |
 | `audit.buffer_events` | integer | `10000` | Events held for a collector that is slow or down. Past this they are dropped and counted |
 
+## `[relay]`
+
+The relays the daemon connects to. See
+[Relays](../../configuration/configuration-file/#relays). Global only. The daemon
+reads it when it starts.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `relay.urls` | array of strings | `[]` | Relays to keep a connection to, in order: each relay's `wss://` origin, with no user name, password, query or fragment. Scheme and host are taken in lower case, without `:443`. At most 8, none twice. Received on all of them; sent on the first that is connected. Empty connects to none. One bad URL refuses the whole list |
+
 ## `[backends.<name>]`
 
 Global only. A backend is a destination a routing rule can target.

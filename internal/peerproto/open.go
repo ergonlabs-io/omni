@@ -128,8 +128,17 @@ const retention, skew = identity.Retention, identity.ClockSkew
 // recipient, envelope key, decryption, sender, signature, inner recipient, send time,
 // sequence window, message id. A refusal is logged without the plaintext, and none is
 // returned with it.
-func (r *Receiver) Open(env []byte) (*Delivered, error) {
-	d, err := r.open(env)
+func (r *Receiver) Open(env []byte) (*Delivered, error) { return r.OpenKeep(env, nil) }
+
+// OpenKeep is Open, with keep called on the message once it has passed every check
+// but the replay state's, and before the replay state records it. keep stores the
+// message, so that a crash between the two loses nothing: the envelope is delivered
+// again, the replay state either hasn't recorded it and takes it, or has and calls
+// it a replay or a duplicate, and the caller finds what keep stored. An error from
+// keep refuses the envelope with nothing recorded. keep runs under the Receiver's
+// lock, so two Opens never interleave keep and the record.
+func (r *Receiver) OpenKeep(env []byte, keep func(*Delivered) error) (*Delivered, error) {
+	d, err := r.open(env, keep)
 	if err != nil {
 		log := r.Log
 		if log == nil {
@@ -152,7 +161,7 @@ func (r *Receiver) now() time.Time {
 	return time.Now()
 }
 
-func (r *Receiver) open(env []byte) (*Delivered, error) {
+func (r *Receiver) open(env []byte, keep func(*Delivered) error) (*Delivered, error) {
 	now := r.now()
 	o, ct, err := ParseOuter(env)
 	if err != nil {
@@ -228,15 +237,21 @@ func (r *Receiver) open(env []byte) (*Delivered, error) {
 	}
 	// The window and the dedup table are checked and updated as one, durably,
 	// before anything is handed on.
+	d := &Delivered{
+		FromDevice: in.fromDevice, FromIdentity: peer.Identity, MsgID: in.msgID, Stream: in.stream,
+		Seq: in.seq, SentAt: sentAt, Type: in.typ, Body: in.body, RelayID: o.RelayID,
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if keep != nil {
+		if err := keep(d); err != nil {
+			return nil, fmt.Errorf("keep the message: %w", err)
+		}
+	}
 	if err := r.State.Accept(pair, Arrival{Epoch: in.epoch, Seq: in.seq, MsgID: in.msgID, SentAt: sentAt}, now); err != nil {
 		return nil, err
 	}
-	return &Delivered{
-		FromDevice: in.fromDevice, FromIdentity: peer.Identity, MsgID: in.msgID, Stream: in.stream,
-		Seq: in.seq, SentAt: sentAt, Type: in.typ, Body: in.body, RelayID: o.RelayID,
-	}, nil
+	return d, nil
 }
 
 // recipient is which of this device's identity keys to names, and its index in Past

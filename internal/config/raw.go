@@ -18,6 +18,13 @@ type rawGlobal struct {
 	Budget   rawBudget             `toml:"budget"`
 	Sessions rawSessions           `toml:"sessions"`
 	Audit    rawAudit              `toml:"audit"`
+	Relay    rawRelay              `toml:"relay"`
+}
+
+// rawRelay mirrors omni.conf's [relay] table. Like [audit] it is global only: which
+// servers this device keeps a connection to is not a repo's to decide.
+type rawRelay struct {
+	URLs []string `toml:"urls"`
 }
 
 // rawSessions mirrors omni.conf's [sessions] table. Like [budget] it is global only:

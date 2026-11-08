@@ -53,6 +53,81 @@ bin/omni-relay \
 
 `GET /healthz` answers `ok` for a load balancer. Devices connect at `/v1/relay`.
 
+## Connect your devices
+
+Each device's daemon connects to the relays listed in its `omni.conf`:
+
+```toml
+[relay]
+urls = ["wss://relay.example.com"]
+```
+
+Restart the daemon after changing the list (`omni serve` picks it up when it
+starts). The URL must be the relay's `-origin`. omni writes a URL with the scheme
+and host in lower case and without `:443`, so give the relay its `-origin` that way
+too. The device signs it each
+time it connects, so a URL that only reaches the relay some other way is refused.
+See [Relays](../configuration-file/#relays) for the rules on URLs.
+
+Once it's connected, the daemon:
+
+- **signs in with the device's key**, the same key `omni device` shows. Nothing else
+  identifies it, and there is no password to set.
+- **stays connected.** It pings every 30 seconds. If the connection drops or a try
+  fails, it tries again after a wait that doubles from 1 second up to 5 minutes, at
+  a random point in the second half of each wait, so that devices a relay drops at
+  once don't all come back at once.
+- **receives on every relay listed.** A message is opened and checked, stored in
+  the device's inbox, and only then acknowledged. Until the relay has the
+  acknowledgement, it sends the message again on the next connection. A message that
+  comes twice, from a retry or from two relays, is stored once, and so is one that
+  comes again after it was read and removed.
+- **reconnects to have a message sent again.** A relay sends a message again only on
+  a new connection. When the inbox can't be written, the daemon hangs up after 10
+  seconds and connects again, after the same growing wait as above. When the inbox is
+  full, it waits, and connects again as soon as a message has been read and removed,
+  and every 5 minutes. Neither of those counts as a failure.
+- **keeps a message whose send time is out of range**, rather than drop it, in case
+  it's this device's clock that is wrong. It's from a paired device and signed, so the
+  daemon keeps it as it came, acknowledges it so other messages keep coming, and tries
+  it again every 5 minutes. It keeps up to 64 like that; more wait at the relay.
+  Status says so, and once the clock is right the messages arrive.
+- **sends on the first relay that is connected**, in the order listed. If that
+  relay is down, doesn't answer within 15 seconds, or refuses for a reason of its
+  own (queue full, rate limited, over its size limit, or its policy), the next one is
+  tried. The send fails only when every relay has refused it for good, or at once
+  when the message itself is malformed or has expired. A retry sends the same sealed
+  message, so it is still delivered once.
+- **drops what it can't trust**, and acknowledges it so the relay stops sending it:
+  a message from a device you haven't paired, one sealed to a key this device no
+  longer has, a replay, or one that doesn't open or verify. The daemon counts each by
+  reason. It logs the first of each reason, with its relay id and size, and then at
+  most once a minute how many more there were: never what a message says or who it
+  claims to be from.
+
+Pairing your devices is what tells each one whose messages to take. Until a device
+is paired, the daemon connects and drops what arrives.
+
+`omni status --json` shows each relay under `relays`:
+
+| `state` | Means |
+|---|---|
+| `connected` | Signed in and connected. |
+| `connecting` | Dialing now. |
+| `backing_off` | A try failed or the connection ended. `nextTry` says when it tries again and `reason` why it stopped. |
+| `failing` | Five tries in a row have failed, or the relay refused the sign-in. It still tries again at `nextTry`. |
+
+`peerInbound` counts what has come in since the daemon started: `stored`,
+`duplicates`, `dropped` by reason, and `held` by reason (`clock`, `inbox_full`,
+`not_stored`): the times a message couldn't be stored yet. `waiting` is how many are
+kept on this device for the clock, and `problem` says what holds messages up. Status shows
+the relay's URL and nothing secret. A reason that came from the relay is cut to 200
+bytes, with control and formatting characters taken out.
+
+The daemon also deletes old envelope keys once an hour, and when it starts: once
+nothing sealed to a key can still be delivered, the key is deleted, so what was
+sealed to it can't be opened again, even by someone who later takes the device.
+
 ## How messages are kept
 
 - **Waiting messages survive a restart.** Each one is a file of its own under the

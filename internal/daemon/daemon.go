@@ -246,6 +246,17 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	defer stopAudit()
 	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get, Project: projects.ProjectPolicy}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
+	// The relays in relay.urls, if any: none connects unless omni.conf lists it.
+	peers := startRelays(home, deviceKey, logger)
+	if peers != nil {
+		defer peers.Close()
+		readiness.Relays = peers.Status
+	}
+	// Envelope keys are deleted once nothing sealed to them can arrive, whether or not
+	// a relay is configured now, through the store the relays open envelopes with.
+	pruneCtx, stopPruning := context.WithCancel(ctx)
+	defer prunePeerKeys(pruneCtx, home, peers, time.Now, pruneEvery, logger.Printf)()
+	defer stopPruning()
 	names := NewNames(home, sessions)
 	attached, err := artifacts.New(root, filepath.Join(home, "uploads"), artifacts.DefaultLimits())
 	if err != nil {

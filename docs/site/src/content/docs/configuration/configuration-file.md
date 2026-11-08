@@ -640,6 +640,33 @@ session's captures go as soon as nothing runs it. It's never longer than a
 `[sessions]` is global, and a repo can't set it. A `retention_days` or
 `capture_retention_days` under 0 is refused, and the default stands.
 
+## Relays
+
+`[relay]` lists the relays the daemon keeps a connection to, so your other devices
+can reach this one through them. There are none by default, and with none the
+daemon connects to nothing:
+
+```toml
+[relay]
+urls = ["wss://relay.example.com", "wss://relay-backup.example.com"]
+```
+
+Each URL is a relay's `origin`, as that relay is configured. omni reaches relays
+over TLS only, so each must be `wss://`, with no user name, password, query or
+fragment. omni takes the scheme and host in lower case and drops a `:443`, so
+`WSS://Relay.example.com:443` is `wss://relay.example.com`, and that's the origin
+the relay must have. You can list up to 8, and none twice. If any URL is refused, the daemon
+connects to none of them, and `omni config check` says why.
+
+The daemon receives on every relay listed, so a message waiting on any of them
+arrives. It sends on the first one that is connected, in the order listed, and moves
+to the next if that one is down or doesn't answer. `omni status --json` shows each
+relay's state. See [Self-hosted relay](../self-hosted-relay/#connect-your-devices)
+for what the daemon does with the connection.
+
+`[relay]` is global, and a repo can't set it. A change takes effect when the daemon
+starts again.
+
 ## Per-agent config
 
 Per-agent settings go in an `[agents.<name>]` table:

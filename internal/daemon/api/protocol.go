@@ -211,6 +211,58 @@ type StatusResult struct {
 	// whether omni allows it. It's the same whatever config says, and it has no part
 	// in Ready.
 	Browser []LevelStatus `json:"browser"`
+	// Relays is each relay in relay.urls, in order, and how this daemon's connection
+	// to it stands. It's absent when none is configured, and it has no part in Ready.
+	Relays []RelayStatus `json:"relays,omitempty"`
+	// PeerInbound counts what came in from the relays since the daemon started. It's
+	// absent when no relay is configured.
+	PeerInbound *PeerInboundStatus `json:"peerInbound,omitempty"`
+}
+
+// RelayStatus is the daemon's connection to one relay. It carries the relay's url,
+// as omni.conf has it, and nothing secret.
+type RelayStatus struct {
+	URL   string `json:"url"`
+	State string `json:"state"` // RelayConnected, RelayConnecting, RelayBackingOff or RelayFailing
+	// Since is when it came to this state, RFC 3339.
+	Since string `json:"since"`
+	// NextTry is when the daemon next dials, RFC 3339, while it's backing off or
+	// failing.
+	NextTry string `json:"nextTry,omitempty"`
+	// Reason is why the last connection failed or ended, in the daemon's words.
+	Reason string `json:"reason,omitempty"`
+	// Failures is how many tries in a row have failed.
+	Failures int `json:"failures,omitempty"`
+}
+
+// What RelayStatus.State can be. A client that doesn't know one treats it as
+// RelayFailing.
+const (
+	RelayConnected  = "connected"
+	RelayConnecting = "connecting"
+	RelayBackingOff = "backing_off" // a try failed or the connection ended; it tries again at NextTry
+	RelayFailing    = "failing"     // several tries in a row failed, or the relay refused the sign-in; it still tries at NextTry
+)
+
+// PeerInboundStatus counts envelopes from the relays: those stored in the inbox, those
+// that were already there, those dropped, by why, and those left to come again.
+type PeerInboundStatus struct {
+	Stored     int64 `json:"stored"`
+	Duplicates int64 `json:"duplicates"`
+	// Dropped is keyed by reason: "malformed", "expired", "not_for_me", "unknown_key",
+	// "undecryptable", "unknown_sender", "revoked", "bad_signature", "misaddressed",
+	// "replay", "cloned" or "too_large".
+	Dropped map[string]int64 `json:"dropped,omitempty"`
+	// Held counts the times an envelope was left at the relay to come again, by why:
+	// "clock" (its send time is out of range, as when this device's clock is wrong),
+	// "inbox_full" or "not_stored" (the inbox couldn't be written).
+	Held map[string]int64 `json:"held,omitempty"`
+	// Waiting is how many envelopes from paired devices are kept on this device to be
+	// opened again, because their send time is out of range by its clock.
+	Waiting int `json:"waiting,omitempty"`
+	// Problem says, in the daemon's words, what holds messages up: this device's clock,
+	// or a full inbox. It's absent when nothing does.
+	Problem string `json:"problem,omitempty"`
 }
 
 // LevelStatus is one level of browser or computer use. A refused level waits on

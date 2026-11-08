@@ -180,6 +180,8 @@ func globalOnly(path string) string {
 		return "retention is kept for the whole machine, in ~/.omni/omni.conf's [sessions] table"
 	case under("audit"):
 		return "audit export is kept for the whole machine, in ~/.omni/omni.conf's [audit] table"
+	case under("relay"):
+		return "the relays this device connects to are kept for the whole machine, in ~/.omni/omni.conf's [relay] table"
 	case under("daemon"), under("gateways"), under("serve"):
 		return "daemon settings are kept for the whole machine: use omni.conf, `omni serve -c` or the app's settings"
 	case under("defaults"), under("agents"):
