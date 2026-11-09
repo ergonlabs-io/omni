@@ -15,6 +15,9 @@ type ReportContext struct {
 	Set         string `json:"set"`
 	Model       string `json:"model"`
 	ModelDigest string `json:"model_digest"`
+	// ModelClass is local, hosted-free or paid. Empty for a campaign from before it
+	// was recorded.
+	ModelClass ModelClass `json:"model_class,omitempty"`
 	// Scripted says the model was a script, so every token count is made up.
 	Scripted   bool   `json:"scripted"`
 	Dataset    string `json:"dataset"`
@@ -255,6 +258,13 @@ func caveats(c ReportContext, r *Report) []string {
 			"Agents ran with no network beyond the model, so these numbers aren't comparable with the public Terminal-Bench leaderboard, where tasks allow the internet.",
 			"Hidden tests that download their tools run with a network, in a fresh container made from the agent's files, after the agent has stopped.")
 	}
+	if c.ModelClass == ClassHostedFree || c.ModelClass == ClassPaid {
+		notes = append(notes,
+			"The model was hosted: "+c.Model+" at "+hostedURL(c.ModelDigest)+". A hosted model has no digest, and its provider can change what answers to the same name, update its serving stack or throttle it, so a rerun later may not be the same experiment. The record is the URL and the name only.")
+		if c.ModelClass == ClassHostedFree {
+			notes = append(notes, "A hosted free model's provider may keep or train on what it was sent. Only tasks marked public were sent. Free tiers also limit requests per day, so a run that waited on 429s was slower than the model is.")
+		}
+	}
 	if c.Scripted {
 		notes = append(notes, "The model was a script replaying each task's reference solution. Scores, tokens and cache rates here prove the path works and say nothing about any harness or model.")
 	}
@@ -402,4 +412,12 @@ func (r *Report) Write(dir string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "report.md"), []byte(r.Markdown()), 0o644)
+}
+
+// hostedURL is the URL half of a hosted model's "<url>#<model>" record.
+func hostedURL(digest string) string {
+	if i := strings.Index(digest, "#"); i >= 0 {
+		return digest[:i]
+	}
+	return digest
 }

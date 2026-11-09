@@ -140,7 +140,9 @@ func (n Native) Start(ctx context.Context, s *Stage) error {
 		return err
 	}
 	_, err := s.Engine.Exec(ctx, s.Container, ExecSpec{
-		Argv: []string{omniBin, "serve"}, Env: []string{"OMNI_HOME=" + omniHome}, Detach: true})
+		// The daemon's own log goes into the home, which is traced, so a session that
+		// fails to start can be told from the daemon's side.
+		Argv: []string{"sh", "-c", "exec " + omniBin + " serve > " + omniHome + "/serve.log 2>&1"}, Env: []string{"OMNI_HOME=" + omniHome}, Detach: true})
 	return err
 }
 
@@ -196,7 +198,14 @@ func (Opencode) Payload(arch string, b *Binaries) ([]Payload, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []Payload{{bin, opencodeBin}}, nil
+	// ripgrep too, from the same pinned build omni gets: opencode looks for rg on PATH
+	// and otherwise downloads one, which a container with no network can't, so without
+	// it opencode would search with less than omni does.
+	_, rg, err := b.Tools(arch)
+	if err != nil {
+		return nil, err
+	}
+	return []Payload{{bin, opencodeBin}, {rg, "/usr/local/bin/rg"}}, nil
 }
 
 // opencodeConfig points opencode at the gate and nowhere else, with sharing and
@@ -244,8 +253,10 @@ func (Opencode) Run(ctx context.Context, s *Stage) (AgentEnd, error) {
 	return AgentEnd{Exit: exit, Code: "exit " + strconv.Itoa(exit)}, err
 }
 
-func (Opencode) Traces() []string  { return nil }
-func (Opencode) Residue() []string { return []string{benchDir, "/root/.local/share/opencode"} }
+func (Opencode) Traces() []string { return nil }
+func (Opencode) Residue() []string {
+	return []string{benchDir, "/usr/local/bin/rg", "/root/.local/share/opencode"}
+}
 
 // Null does nothing. Its run must fail, or the task is passing on an empty
 // container and proves nothing.

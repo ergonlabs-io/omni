@@ -1,0 +1,23 @@
+import unittest
+from bag import add_item
+
+
+class T(unittest.TestCase):
+    def test_fresh_list(self):
+        add_item('a')
+        self.assertEqual(add_item('b'), ['b'])
+
+
+import unittest
+from bag import add_item
+
+
+class H(unittest.TestCase):
+    def test_explicit(self):
+        xs = ['x']
+        self.assertEqual(add_item('y', xs), ['x', 'y'])
+        self.assertIs(add_item('z', xs), xs)
+
+    def test_independent(self):
+        self.assertEqual(add_item(1), [1])
+        self.assertEqual(add_item(2), [2])

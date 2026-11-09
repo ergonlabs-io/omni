@@ -1,0 +1,21 @@
+import unittest
+from stats import mean
+
+
+class T(unittest.TestCase):
+    def test_fraction(self):
+        self.assertAlmostEqual(mean([1, 2]), 1.5)
+
+
+import unittest
+from stats import mean
+
+
+class H(unittest.TestCase):
+    def test_more(self):
+        self.assertAlmostEqual(mean([1, 2, 3, 4]), 2.5)
+        self.assertAlmostEqual(mean([-1, -2]), -1.5)
+
+    def test_empty(self):
+        with self.assertRaises(ValueError):
+            mean([])

@@ -1,0 +1,22 @@
+import unittest
+from counter import Counter
+
+
+class T(unittest.TestCase):
+    def test_separate(self):
+        a, b = Counter(), Counter()
+        a.add('x')
+        self.assertEqual(b.get('x'), 0)
+
+
+import unittest
+from counter import Counter
+
+
+class H(unittest.TestCase):
+    def test_counts(self):
+        c = Counter()
+        c.add('a'); c.add('a'); c.add('b')
+        self.assertEqual(c.get('a'), 2)
+        self.assertEqual(c.get('b'), 1)
+        self.assertEqual(c.get('z'), 0)

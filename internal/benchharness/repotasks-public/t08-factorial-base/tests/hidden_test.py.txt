@@ -1,0 +1,17 @@
+import unittest
+from mathx import factorial
+
+
+class T(unittest.TestCase):
+    def test_zero(self):
+        self.assertEqual(factorial(0), 1)
+
+
+import unittest
+from mathx import factorial
+
+
+class H(unittest.TestCase):
+    def test_values(self):
+        self.assertEqual(factorial(1), 1)
+        self.assertEqual(factorial(5), 120)

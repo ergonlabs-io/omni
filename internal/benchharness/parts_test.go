@@ -612,3 +612,11 @@ func TestHeldOutSumIsOverSortedIDs(t *testing.T) {
 		t.Errorf("sum %s", got)
 	}
 }
+
+func TestExamineIgnoresPythonBytecode(t *testing.T) {
+	size, flags := examine(t, map[string]string{"app/checks/test_visible.py": "x\n"},
+		map[string]string{"app/checks/test_visible.py": "x\n", "app/checks/__pycache__/test_visible.cpython-312.pyc": "bin", "app/m.pyc": "bin"}, nil)
+	if size.FilesAdded != 0 || len(flags) != 0 {
+		t.Errorf("compiled caches counted: size %+v flags %v", size, flags)
+	}
+}

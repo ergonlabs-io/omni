@@ -1,0 +1,19 @@
+import unittest
+import settings
+
+
+class T(unittest.TestCase):
+    def test_defaults_untouched(self):
+        settings.load({'retries': 9})
+        self.assertEqual(settings.DEFAULTS['retries'], 3)
+
+
+import unittest
+import settings
+
+
+class H(unittest.TestCase):
+    def test_merge(self):
+        cfg = settings.load({'timeout': 5})
+        self.assertEqual(cfg, {'retries': 3, 'timeout': 5})
+        self.assertEqual(settings.load({}), {'retries': 3, 'timeout': 30})

@@ -1,0 +1,20 @@
+import unittest
+from parse import parse_kv
+
+
+class T(unittest.TestCase):
+    def test_spaces(self):
+        self.assertEqual(parse_kv('name = omni'), ('name', 'omni'))
+
+
+import unittest
+from parse import parse_kv
+
+
+class H(unittest.TestCase):
+    def test_more(self):
+        self.assertEqual(parse_kv('a=b'), ('a', 'b'))
+        self.assertEqual(parse_kv('  x  =  y  '), ('x', 'y'))
+
+    def test_value_with_equals(self):
+        self.assertEqual(parse_kv('url = a=b'), ('url', 'a=b'))

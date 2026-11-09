@@ -82,13 +82,16 @@ type RunResult struct {
 
 // RunConfig is everything one run needs.
 type RunConfig struct {
-	Engine    Engine
-	Task      *Task
-	Harness   Harness
-	Binaries  *Binaries
-	Image     string
-	Model     string
-	ModelURL  string // where the model is on this machine
+	Engine   Engine
+	Task     *Task
+	Harness  Harness
+	Binaries *Binaries
+	Image    string
+	Model    string
+	ModelURL string // where the model is on this machine
+	// ModelKey is the credential of a hosted model, added to upstream requests by
+	// the proxy on this machine. It is never given to a container.
+	ModelKey  Secret
 	Replicate int
 	Attempt   int
 	Dir       string // this run's directory; it's created
@@ -110,6 +113,10 @@ func Run(ctx context.Context, c RunConfig) *RunResult {
 	}
 	if err := run(ctx, c, r); err != nil && r.Status != StatusLimited {
 		r.Status, r.Error = StatusError, err.Error()
+	}
+	r.Error = c.ModelKey.Scrub(r.Error)
+	for i := range r.Refused {
+		r.Refused[i] = c.ModelKey.Scrub(r.Refused[i])
 	}
 	return r
 }
@@ -153,7 +160,21 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 		if err != nil {
 			return err
 		}
-		px, err := proxy.New(proxy.Config{Upstream: upstream, Recorder: rec})
+		pcfg := proxy.Config{Upstream: upstream, Recorder: rec}
+		if c.ModelKey != "" {
+			// The proxy's upstream is a hop of ours on loopback that adds the key as the
+			// request leaves for the model. The recorder is in front of it, so the record
+			// holds the request as the harness sent it, with no key.
+			hopLn, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				return err
+			}
+			hop := &http.Server{Handler: newKeyedForward(upstream, c.ModelKey, nil), ReadHeaderTimeout: 30 * time.Second}
+			go func() { _ = hop.Serve(hopLn) }()
+			undo = append(undo, func(context.Context) { _ = hop.Close() })
+			pcfg.Upstream = &url.URL{Scheme: "http", Host: hopLn.Addr().String()}
+		}
+		px, err := proxy.New(pcfg)
 		if err != nil {
 			return err
 		}

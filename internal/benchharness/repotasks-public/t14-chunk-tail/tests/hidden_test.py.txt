@@ -1,0 +1,18 @@
+import unittest
+from chunks import chunk
+
+
+class T(unittest.TestCase):
+    def test_tail(self):
+        self.assertEqual(chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]])
+
+
+import unittest
+from chunks import chunk
+
+
+class H(unittest.TestCase):
+    def test_more(self):
+        self.assertEqual(chunk([], 3), [])
+        self.assertEqual(chunk([1, 2], 5), [[1, 2]])
+        self.assertEqual(chunk([1, 2, 3, 4], 2), [[1, 2], [3, 4]])

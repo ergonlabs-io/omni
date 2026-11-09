@@ -1,0 +1,33 @@
+import unittest
+from shop.cart import Cart
+from shop.money import fmt
+
+
+class T(unittest.TestCase):
+    def test_fifteen_percent(self):
+        c = Cart()
+        c.add('book', '19.99')
+        c.apply_percent(15)
+        self.assertEqual(fmt(c.total()), '$16.99')
+
+
+import unittest
+from shop.cart import Cart
+from shop.discounts import percent_off
+
+
+class H(unittest.TestCase):
+    def test_rounding(self):
+        self.assertEqual(percent_off(15, 50), 8)
+        self.assertEqual(percent_off(1000, 0), 0)
+        self.assertEqual(percent_off(1000, 100), 1000)
+        self.assertEqual(percent_off(101, 10), 10)
+
+    def test_cart(self):
+        c = Cart()
+        c.add('pen', '0.05', 3)
+        c.apply_percent(50)
+        self.assertEqual(c.total(), 7)
+        self.assertEqual(c.receipt(), 'pen x3 $0.15\ntotal $0.07')
+        with self.assertRaises(ValueError):
+            c.apply_percent(101)

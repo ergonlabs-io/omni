@@ -1,13 +1,16 @@
 package benchharness
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -168,9 +171,42 @@ func (Docker) Exec(ctx context.Context, id string, e ExecSpec) (int, error) {
 }
 
 // CopyIn implements [Engine].
+//
+// A file lands owned by root. `docker cp` keeps the owner of the file on this machine
+// (the user's own uid on a Mac), and bubblewrap, which a native session starts its
+// commands with, refuses a copy that anyone but root could replace.
 func (Docker) CopyIn(ctx context.Context, id, src, dst string) error {
-	_, err := dockerOutput(ctx, "cp", "--archive=false", src, id+":"+dst)
-	return err
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		_, err := dockerOutput(ctx, "cp", "--archive=false", src, id+":"+dst)
+		return err
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	var tarball bytes.Buffer
+	tw := tar.NewWriter(&tarball)
+	if err := tw.WriteHeader(&tar.Header{Name: path.Base(dst), Mode: int64(info.Mode().Perm()), Size: int64(len(data)),
+		Uid: 0, Gid: 0, ModTime: info.ModTime(), Typeflag: tar.TypeReg}); err != nil {
+		return err
+	}
+	if _, err := tw.Write(data); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "docker", "cp", "-", id+":"+path.Dir(dst))
+	var errb bytes.Buffer
+	cmd.Stdin, cmd.Stderr = &tarball, &errb
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker cp: %w: %s", err, tail(errb.String(), 500))
+	}
+	return nil
 }
 
 // dockerStream is docker's stdout, and waits for docker when it's closed.

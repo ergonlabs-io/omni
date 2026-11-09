@@ -1,0 +1,40 @@
+import unittest
+from cache import LRUCache
+
+
+class T(unittest.TestCase):
+    def test_capacity(self):
+        c = LRUCache(2)
+        for k in 'abc':
+            c.put(k, k)
+        self.assertEqual(len(c), 2)
+        self.assertNotIn('a', c)
+
+
+import unittest
+from cache import LRUCache
+
+
+class H(unittest.TestCase):
+    def test_get_refreshes(self):
+        c = LRUCache(2)
+        c.put('a', 1)
+        c.put('b', 2)
+        self.assertEqual(c.get('a'), 1)
+        c.put('c', 3)
+        self.assertIn('a', c)
+        self.assertNotIn('b', c)
+
+    def test_update_refreshes(self):
+        c = LRUCache(2)
+        c.put('a', 1)
+        c.put('b', 2)
+        c.put('a', 3)
+        c.put('c', 4)
+        self.assertEqual(c.get('a'), 3)
+        self.assertNotIn('b', c)
+
+    def test_missing_get_does_not_insert(self):
+        c = LRUCache(1)
+        self.assertIsNone(c.get('x'))
+        self.assertEqual(len(c), 0)

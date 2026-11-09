@@ -165,23 +165,21 @@ func RepoTasksPath(repo string) string {
 	return filepath.Join(repo, "internal", "benchharness", "repotasks")
 }
 
-// CheckLocalAllowed refuses a task directory that isn't inside this repository's
-// repotasks directory once symlinks are resolved, or that holds a symlink leading
-// anywhere outside it. Local validation runs the task's scripts on this machine
-// with no sandbox, so a task from anywhere else, a downloaded Terminal-Bench task
-// for one, has to be validated in a container.
+// PublicTasksPath is the sibling set of made-up tasks, marked public so a hosted
+// free model may be sent them. They run without a container the same way.
+func PublicTasksPath(repo string) string {
+	return filepath.Join(repo, "internal", "benchharness", "repotasks-public")
+}
+
+// CheckLocalAllowed refuses a task directory that isn't inside one of this
+// repository's task sets (repotasks, repotasks-public) once symlinks are resolved,
+// or that holds a symlink leading anywhere outside it. Local validation runs the
+// task's scripts on this machine with no sandbox, so a task from anywhere else, a
+// downloaded Terminal-Bench task for one, has to be validated in a container.
 func CheckLocalAllowed(repo, taskDir string) error {
 	refuse := func(why string) error {
-		return fmt.Errorf("benchharness: %s: %s. Only tasks in %s run without a container; use `validate` without --no-container for anything else",
-			taskDir, why, filepath.Join("internal", "benchharness", "repotasks"))
-	}
-	absRepo, err := filepath.Abs(RepoTasksPath(repo))
-	if err != nil {
-		return refuse(err.Error())
-	}
-	allowed, err := filepath.EvalSymlinks(absRepo)
-	if err != nil {
-		return refuse("this repository's repotasks directory can't be found from here (run from the repository root)")
+		return fmt.Errorf("benchharness: %s: %s. Only tasks in %s or %s run without a container; use `validate` without --no-container for anything else",
+			taskDir, why, filepath.Join("internal", "benchharness", "repotasks"), filepath.Join("internal", "benchharness", "repotasks-public"))
 	}
 	absDir, err := filepath.Abs(taskDir)
 	if err != nil {
@@ -191,8 +189,23 @@ func CheckLocalAllowed(repo, taskDir string) error {
 	if err != nil {
 		return refuse(err.Error())
 	}
-	if dir == allowed || !strings.HasPrefix(dir, allowed+string(filepath.Separator)) {
-		return refuse("it is outside the repository's repotasks directory")
+	allowed := ""
+	for _, root := range []string{RepoTasksPath(repo), PublicTasksPath(repo)} {
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			return refuse(err.Error())
+		}
+		resolved, err := filepath.EvalSymlinks(absRoot)
+		if err != nil {
+			continue // a set that isn't there allows nothing
+		}
+		if dir != resolved && strings.HasPrefix(dir, resolved+string(filepath.Separator)) {
+			allowed = resolved
+			break
+		}
+	}
+	if allowed == "" {
+		return refuse("it is outside the repository's task sets (or the repository's repotasks directory can't be found from here: run from the repository root)")
 	}
 	return filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -201,7 +214,7 @@ func CheckLocalAllowed(repo, taskDir string) error {
 		if e.Type()&fs.ModeSymlink != 0 {
 			target, err := filepath.EvalSymlinks(p)
 			if err != nil || !strings.HasPrefix(target, allowed+string(filepath.Separator)) {
-				return refuse("it holds a symlink that leads out of the repotasks directory: " + p)
+				return refuse("it holds a symlink that leads out of the task set: " + p)
 			}
 		}
 		return nil

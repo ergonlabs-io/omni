@@ -1,0 +1,20 @@
+import unittest
+from calc import add
+
+
+class T(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(add(2, 3), 5)
+
+
+import unittest
+from calc import add, mul
+
+
+class H(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(add(-1, 1), 0)
+        self.assertEqual(add(10, 5), 15)
+
+    def test_mul(self):
+        self.assertEqual(mul(3, 4), 12)

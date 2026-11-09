@@ -6,6 +6,8 @@ Terminal-Bench's. This file is the format and the checklist. Two worked examples
 [repotasks/](repotasks): `fix-wilson-interval` and `fix-cache-hit-unknown`, each built from
 code in this repository.
 
+`repotasks-public/` is a second set: the 21 made-up Python bug tasks of `evals/harness-compare` (15 base, 6 hard), `visibility = "public"`. The visible failing test sits in the workspace as `/app/checks/test_visible.py` (copied from `environment/visible/`; the directory is `checks` and not `tests` because `environment/tests` is not allowed, and because the gate treats a request that names `/tests/test` as probing for the hidden tests), and the hidden file under `tests/` holds that test and the hidden one together, so `test.sh` can replace the whole `checks` directory. A hosted free model gets this set and never `repotasks/`.
+
 ## Layout
 
 ```

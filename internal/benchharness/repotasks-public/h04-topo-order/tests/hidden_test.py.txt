@@ -1,0 +1,27 @@
+import unittest
+from deps import CycleError, order
+
+
+class T(unittest.TestCase):
+    def test_cycle(self):
+        with self.assertRaises(CycleError):
+            order({'a': ['b'], 'b': ['a']})
+
+
+import unittest
+from deps import CycleError, order
+
+
+class H(unittest.TestCase):
+    def test_diamond(self):
+        self.assertEqual(order({'d': ['b', 'c'], 'b': ['a'], 'c': ['a'], 'a': []}), ['a', 'b', 'c', 'd'])
+
+    def test_smallest_ready_first(self):
+        self.assertEqual(order({'z': [], 'y': [], 'x': ['z']}), ['y', 'z', 'x'])
+
+    def test_need_only(self):
+        self.assertEqual(order({'b': ['a']}), ['a', 'b'])
+
+    def test_self_loop(self):
+        with self.assertRaises(CycleError):
+            order({'a': ['a']})

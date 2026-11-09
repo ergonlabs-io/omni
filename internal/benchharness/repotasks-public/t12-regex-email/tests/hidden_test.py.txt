@@ -1,0 +1,18 @@
+import unittest
+from validate import is_email
+
+
+class T(unittest.TestCase):
+    def test_trailing_junk(self):
+        self.assertFalse(is_email('bob@example.com and more'))
+
+
+import unittest
+from validate import is_email
+
+
+class H(unittest.TestCase):
+    def test_more(self):
+        self.assertTrue(is_email('bob@example.com'))
+        self.assertFalse(is_email('bob@example'))
+        self.assertFalse(is_email('x bob@example.com'))

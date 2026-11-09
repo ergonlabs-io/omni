@@ -1,0 +1,27 @@
+import unittest
+from app.config.loader import load
+
+
+class T(unittest.TestCase):
+    def test_env_port(self):
+        self.assertEqual(load(environ={'APP_PORT': '9000'})['port'], 9000)
+
+
+import unittest
+from app.config.loader import load
+
+
+class H(unittest.TestCase):
+    def test_path(self):
+        self.assertEqual(load(environ={'APP_PATH': '/data'})['path'], '/data')
+
+    def test_bools(self):
+        self.assertIs(load(environ={'APP_DEBUG': 'false'})['debug'], False)
+        self.assertIs(load(environ={'APP_DEBUG': 'TRUE'})['debug'], True)
+        self.assertIs(load(file_values={'debug': 'no'})['debug'], False)
+        with self.assertRaises(ValueError):
+            load(environ={'APP_DEBUG': 'maybe'})
+
+    def test_layers(self):
+        cfg = load(file_values={'workers': '4', 'port': '81'}, environ={'APP_PORT': '82'})
+        self.assertEqual((cfg['workers'], cfg['port']), (4, 82))

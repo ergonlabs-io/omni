@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -225,7 +226,8 @@ func runCampaign(ctx context.Context, args []string) error {
 	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle")
 	n := fs.Int("n", bh.MinReplicates, "runs per task and harness")
 	model := fs.String("model", "", "model name")
-	modelURL := fs.String("model-url", "http://127.0.0.1:11434", "the local model server")
+	modelURL := fs.String("model-url", "http://127.0.0.1:11434", "the model server: a local one, or for a hosted model its https base URL (for OpenRouter, https://openrouter.ai/api)")
+	keyEnv := fs.String("key-env", "", "for a hosted model, the NAME of the environment variable holding its API key, such as OPENROUTER_API_KEY. The key is read here and added by the gate's proxy on this machine; it never enters a container, a log or a report")
 	scripted := fs.Bool("scripted-oracle", false, "use a script of each task's reference solution for a model, not a real one")
 	limits := fs.Int("scripted-limits", 0, "with --scripted-oracle, refuse this many calls of each run with a 429")
 	heldOut := fs.Bool("held-out", false, "required to run the held-out set: it can only be measured, never tuned on")
@@ -236,6 +238,8 @@ func runCampaign(ctx context.Context, args []string) error {
 	maxInput := fs.Int64("max-input", 0, "input tokens a call may carry, for the worst case (default 200000)")
 	maxOutput := fs.Int64("max-output", 0, "output tokens a call may produce, for the worst case (default 32000)")
 	historyPath := fs.String("history", "", "run history file: this run is added to it, and a dev run on a held-out task is refused. Required for held-out runs")
+	opencodeBin := fs.String("opencode-bin", "", "a linux opencode binary of the pinned version, fetched beforehand and checked by its checksum. Used as is: nothing is downloaded")
+	cacheFlag := fs.String("cache", "", "where built binaries are kept between runs (default: the user cache directory)")
 	maxHold := fs.Duration("max-hold", 30*time.Minute, "how long one run may wait on rate limits")
 	_ = fs.Parse(args)
 
@@ -318,6 +322,30 @@ func runCampaign(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// Every refusal about the model and its key comes before anything reads the
+	// checkout, so a wrong flag stops the run the same way everywhere.
+	digest := "scripted"
+	var modelKey bh.Secret
+	switch {
+	case *scripted:
+		if *keyEnv != "" {
+			return errors.New("--key-env is for a hosted model, and a scripted run has none")
+		}
+	case class == bh.ClassLocal:
+		if *keyEnv != "" {
+			return errors.New("--key-env is for a hosted model, and a local one takes no key")
+		}
+		if digest, err = bh.CheckLocalModel(ctx, *modelURL, *model); err != nil {
+			return err
+		}
+	default: // hosted-free, or paid under the policy's milestone and cap
+		if digest, err = bh.CheckHostedModel(*modelURL, *model); err != nil {
+			return err
+		}
+		if modelKey, err = takeKey(*keyEnv); err != nil {
+			return err
+		}
+	}
 	repo, err := repoRoot()
 	if err != nil {
 		return err
@@ -326,27 +354,23 @@ func runCampaign(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cache, err := cacheDir()
-	if err != nil {
-		return err
+	cache := *cacheFlag
+	if cache == "" {
+		if cache, err = cacheDir(); err != nil {
+			return err
+		}
 	}
 	if hs, err = makeHarnesses(*harnesses, commit, *set); err != nil {
 		return err
 	}
 
-	digest := "scripted"
-	if !*scripted {
-		if digest, err = bh.CheckLocalModel(ctx, *modelURL, *model); err != nil {
-			return err
-		}
-	}
 	if err := recordRun(*historyPath, *set, *out, tasks, hs, manifest, local); err != nil {
 		return err
 	}
 	engine := bh.Docker{}
-	c := &bh.Campaign{Engine: engine, Binaries: &bh.Binaries{Repo: repo, Cache: cache, Ctx: ctx}, Harnesses: hs,
+	c := &bh.Campaign{Engine: engine, Binaries: &bh.Binaries{Repo: repo, Cache: cache, Ctx: ctx, OpencodePath: *opencodeBin}, Harnesses: hs,
 		Images: map[string]string{}, Model: *model, ModelDigest: digest, Set: *set, N: *n, Out: *out,
-		Version: commit, MaxHold: *maxHold, Log: log.Default()}
+		Version: commit, MaxHold: *maxHold, Log: log.Default(), ModelClass: class, ModelKey: modelKey}
 	if policy.CallLimitEnforced() {
 		c.MaxCalls = *maxCalls
 		if c.MaxCalls <= 0 {
@@ -369,7 +393,32 @@ func runCampaign(ctx context.Context, args []string) error {
 	if err := c.Run(ctx); err != nil {
 		return err
 	}
-	return writeReport(*out, reportContext(*set, *model, digest, *scripted, *n, commit), *historyPath, manifest, local)
+	return writeReport(*out, reportContext(*set, *model, digest, class, *scripted, *n, commit), *historyPath, manifest, local)
+}
+
+// keyEnvName is what an environment variable's name looks like. A key has
+// lowercase letters or dashes, so one given here by mistake is refused, and not echoed.
+var keyEnvName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// takeKey reads a hosted model's key from the named environment variable, on this
+// machine only, and then removes it from this process's environment so no child
+// process (docker, git, go) inherits it. Nothing it returns or says holds the value.
+func takeKey(name string) (bh.Secret, error) {
+	if name == "" {
+		return "", errors.New("a hosted model needs --key-env, the name of the environment variable that holds its API key")
+	}
+	if !keyEnvName.MatchString(name) {
+		return "", errors.New("--key-env takes the NAME of an environment variable, such as OPENROUTER_API_KEY, and not the key itself")
+	}
+	key := strings.TrimSpace(os.Getenv(name))
+	if key == "" {
+		return "", fmt.Errorf("--key-env %s: that variable is empty or not set", name)
+	}
+	if strings.ContainsAny(key, " \t\r\n\x00") {
+		return "", fmt.Errorf("--key-env %s: the value is not a single token", name)
+	}
+	_ = os.Unsetenv(name)
+	return bh.Secret(key), nil
 }
 
 // scriptedBackend serves a task's reference solution as a model's replies, on a
@@ -389,7 +438,7 @@ func scriptedBackend(t *bh.Task, model string, limits int) (string, func(), erro
 	return "http://" + ln.Addr().String(), func() { _ = srv.Close() }, nil
 }
 
-func reportContext(set, model, digest string, scripted bool, n int, commit string) bh.ReportContext {
+func reportContext(set, model, digest string, class bh.ModelClass, scripted bool, n int, commit string) bh.ReportContext {
 	dataset, at := "terminal-bench-2", bh.DatasetCommit
 	if set == bh.SetFixture {
 		dataset, at = "omni fixtures", commit
@@ -397,7 +446,7 @@ func reportContext(set, model, digest string, scripted bool, n int, commit strin
 	if set == bh.SetRepo || set == bh.SetRepoHeldOut {
 		dataset, at = "omni repo tasks", commit
 	}
-	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, Scripted: scripted, Dataset: dataset,
+	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, ModelClass: class, Scripted: scripted, Dataset: dataset,
 		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64", N: n, OmniCommit: commit}
 }
 
@@ -450,7 +499,7 @@ func runReport(_ context.Context, args []string) error {
 	for _, v := range pins.Harnesses {
 		commit = v
 	}
-	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, *scripted, pins.N, commit), *historyPath, manifest, local)
+	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, pins.ModelClass, *scripted, pins.N, commit), *historyPath, manifest, local)
 }
 
 // runRelay is the container's end of the tunnel: its stdin and stdout are the way

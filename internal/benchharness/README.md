@@ -118,10 +118,50 @@ prints what it comes to. It refuses, in this order:
 The hosted check stands on a task's visibility being true. The runner can't tell. A person
 marking a private repository public sends it to a provider that may keep it.
 
-None of this lets a hosted model run today: `CheckLocalModel` still refuses anything that
-isn't on loopback, and a hosted backend with a key on this machine's side of the gate is
-Needs a person. The worst case also counts only the model's list price, from the table's
-date, and the cap is checked up front and not metered as the campaign goes.
+The worst case counts only the model's list price, from the table's date, and the cap is
+checked up front and not metered as the campaign goes.
+
+## Hosted models
+
+A model of class `hosted-free` (or `paid`, under the rules above) can run. `run` checks the
+policy, then `CheckHostedModel`: the URL has to be https with no credential, query or fragment,
+and the model is recorded as `<url>#<model>` where a local one has a digest. A hosted model has
+none, can change under the same name, and the report says so.
+
+```bash
+set -a; . /path/to/a-file-only-you-can-read.env; set +a   # defines OPENROUTER_API_KEY
+go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set repo --harness omni-native,opencode,control-null,control-oracle \
+  --n 5 --model nvidia/nemotron-3-ultra-550b-a55b:free --model-class hosted-free \
+  --model-url https://openrouter.ai/api --key-env OPENROUTER_API_KEY --history <file> --out <dir>
+```
+
+- `--key-env` names the variable. Its value is read on this machine, the variable is removed from
+  omni-bench's own environment (so docker, git and go never inherit it), and the value is held as a
+  `Secret` that prints as `[redacted]`.
+- The key is added in one place: a hop on loopback between omni's proxy and the provider
+  (`keyedForward`). The recorder is in front of that hop, so recorded requests hold what the harness
+  sent, with no key, and the hop takes the key out of anything the provider echoes back. Containers
+  have no network except the gate, never see the key, and any credential a harness sends is dropped
+  by the gate and again by the hop. `TestAHostedKeyIsAddedByTheProxyAndWrittenNowhere` runs a campaign
+  with a fake key against an `httptest` provider and greps every file written, and the container
+  specs, for it.
+- **omni's native arm needs no real credentials for this.** Its `omni.conf` points at the relay on
+  `127.0.0.1` inside the container, with no key, exactly as for a local model; the key is added
+  host-side after the gate. So `native.allow_real_credentials` stays off and nothing is written to
+  any `OMNI_HOME` but the one in the container.
+- `--opencode-bin <file>` uses an opencode binary fetched beforehand instead of downloading the
+  pinned GitHub release: fetch `opencode-linux-arm64@1.19.5` (or x64) from the npm registry, check
+  the tarball against the registry's `dist.integrity`, and point at `package/bin/opencode`. It is an
+  ELF built against glibc, so the task image has to be glibc (Debian, not Alpine). `--cache <dir>` moves
+  the built binaries out of the user cache. opencode also gets the pinned ripgrep, as omni does,
+  since it looks for `rg` on PATH and a container with no network can't download one.
+- A file copied into a container is owned by root (`Docker.CopyIn` sends its own tar). `docker cp`
+  keeps the owner on this machine, and bubblewrap refuses a copy that isn't root's, so on a Mac every
+  native session failed to start until this.
+- The daemon's own log of a native run is kept in its traced home as `serve.log`.
+- A hosted free model still gets public tasks only. `repotasks/` (code from this repository) is
+  private, and `repotasks-public/` holds the 21 made-up tasks from `evals/harness-compare` (15 base, 6
+  hard), marked public. Run hosted models with `--tasks internal/benchharness/repotasks-public`.
 
 ## Projecting a campaign's cost
 
@@ -158,10 +198,11 @@ Every report states, under "What this can and can't show":
 ## Repo tasks
 
 Real tasks from our own repositories, with hidden tests: see [TASKS.md](TASKS.md) for the
-format and the checklist. Two examples built from code in this repository are in `repotasks/`.
+format and the checklist. Two examples built from code in this repository are in `repotasks/` (private). `repotasks-public/` holds 21 made-up Python bug tasks, marked public, for hosted free models.
 
 ```bash
 go run ./cmd/omni-bench validate --no-container --tasks internal/benchharness/repotasks
+go run ./cmd/omni-bench validate --no-container --tasks internal/benchharness/repotasks-public
 ```
 
 `--no-container` checks the task against the format (`CheckRepoTask`) and then proves it
@@ -199,8 +240,9 @@ On Terminal-Bench, from a checkout of the dataset at the pinned commit:
 go run ./cmd/omni-bench run --tasks ../terminal-bench-2 --set tuning --only fix-git --harness omni-native --n 5 --model qwen3:4b --out /tmp/bench-tb2
 ```
 
-Only a model on a loopback address can run, and it can't be a relay to a hosted one.
-Hosted and paid models wait on a human-approved budget (see [Free and paid runs](#free-and-paid-runs)).
+A local model must be on a loopback address and can't be a relay to a hosted one. A hosted one
+runs as described in [Hosted models](#hosted-models), and a paid one also needs a human-approved
+budget (see [Free and paid runs](#free-and-paid-runs)).
 
 ## Pointing it at another model
 
@@ -208,10 +250,11 @@ The model behind a run comes from `Campaign.Backend`, which gives each run a URL
 the runner doesn't care what's there. `--model-url` sets it, and the scripted model is
 just another backend. `CheckLocalModel` is the one place that refuses anything else.
 
-Using an online API means changing that check on purpose, once it's allowed. The key
-would belong to this machine's side of the gate, and never in a container. Native
-sessions can't take a hosted model until their sandbox review is done: pointing a
-loopback backend at a relay to one is still a hosted model.
+An online API goes through `--model-class hosted-free|paid`, `--model-url` and `--key-env`
+instead of `CheckLocalModel` (see [Hosted models](#hosted-models)). The key belongs to this
+machine's side of the gate and is never in a container. Native sessions get no key at all: they
+reach the model through the relay and gate on loopback. Pointing a loopback backend at a relay to
+a hosted model is still refused for the local class.
 
 ## Needs a person
 
@@ -235,7 +278,7 @@ work didn't have.
   call; repo tasks must not need one.
 - **Budgets.** A milestone and a cap for each paid run, from a person. `--budget-usd` is the
   control; nothing here chooses a number. Also whether a hosted free model (and which provider)
-  is acceptable at all, and turning on a hosted backend, which `CheckLocalModel` blocks today.
+  is acceptable at all.
 - **The L-11 margin.** How big a pass-rate or cost difference between harnesses has to be before it
   counts as a result is a decision for whoever owns L-11. The report gives intervals and what the
   sample can resolve; it doesn't say what margin is worth acting on.

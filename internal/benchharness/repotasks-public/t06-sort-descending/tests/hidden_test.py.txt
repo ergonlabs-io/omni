@@ -1,0 +1,18 @@
+import unittest
+from rank import top_scores
+
+
+class T(unittest.TestCase):
+    def test_top2(self):
+        self.assertEqual(top_scores([3, 9, 1, 7], 2), [9, 7])
+
+
+import unittest
+from rank import top_scores
+
+
+class H(unittest.TestCase):
+    def test_more(self):
+        self.assertEqual(top_scores([5], 3), [5])
+        self.assertEqual(top_scores([2, 2, 1], 2), [2, 2])
+        self.assertEqual(top_scores([], 1), [])

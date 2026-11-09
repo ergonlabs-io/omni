@@ -1,0 +1,26 @@
+import unittest
+from csvline import split_fields
+
+
+class T(unittest.TestCase):
+    def test_quoted_comma(self):
+        self.assertEqual(split_fields('a,"b,c",d'), ['a', 'b,c', 'd'])
+
+
+import unittest
+from csvline import split_fields
+
+
+class H(unittest.TestCase):
+    def test_escaped_quotes(self):
+        self.assertEqual(split_fields('"he said ""hi""",x'), ['he said "hi"', 'x'])
+
+    def test_empty_fields(self):
+        self.assertEqual(split_fields('a,,b'), ['a', '', 'b'])
+        self.assertEqual(split_fields('a,'), ['a', ''])
+        self.assertEqual(split_fields(''), [''])
+        self.assertEqual(split_fields('"",x'), ['', 'x'])
+
+    def test_unclosed(self):
+        with self.assertRaises(ValueError):
+            split_fields('"abc')

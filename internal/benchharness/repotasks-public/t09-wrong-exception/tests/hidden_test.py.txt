@@ -1,0 +1,25 @@
+import unittest
+from account import Account, InsufficientFunds
+
+
+class T(unittest.TestCase):
+    def test_overdraw(self):
+        with self.assertRaises(InsufficientFunds):
+            Account(5).withdraw(10)
+
+
+import unittest
+from account import Account, InsufficientFunds
+
+
+class H(unittest.TestCase):
+    def test_ok(self):
+        a = Account(10)
+        self.assertEqual(a.withdraw(4), 6)
+        self.assertEqual(a.balance, 6)
+
+    def test_balance_kept(self):
+        a = Account(3)
+        with self.assertRaises(InsufficientFunds):
+            a.withdraw(4)
+        self.assertEqual(a.balance, 3)

@@ -39,6 +39,11 @@ type Campaign struct {
 	Model     string
 	// ModelDigest pins what's behind the model's name.
 	ModelDigest string
+	// ModelClass is what the model is: local, hosted-free or paid.
+	ModelClass ModelClass
+	// ModelKey is a hosted model's credential. It stays on this machine's side of the
+	// gate and is never written down.
+	ModelKey Secret
 	// Backend gives a run's model URL. close ends it, for a backend that's per-run.
 	Backend func(t *Task) (url string, close func(), err error)
 	Set     string
@@ -58,6 +63,7 @@ type Pins struct {
 	N           int               `json:"n"`
 	Model       string            `json:"model"`
 	ModelDigest string            `json:"model_digest"`
+	ModelClass  ModelClass        `json:"model_class,omitempty"`
 	Harnesses   map[string]string `json:"harnesses"`
 	Images      map[string]string `json:"images"`
 	Dataset     string            `json:"dataset"`
@@ -82,7 +88,7 @@ func (c *Campaign) order(task string, replicate int) []Harness {
 
 // pins builds this campaign's Pins and compares them with any already written.
 func (c *Campaign) pins() error {
-	p := Pins{Set: c.Set, N: c.N, Model: c.Model, ModelDigest: c.ModelDigest,
+	p := Pins{Set: c.Set, N: c.N, Model: c.Model, ModelDigest: c.ModelDigest, ModelClass: c.ModelClass,
 		Harnesses: map[string]string{}, Images: c.Images, Dataset: tb2Repo, Commit: tb2Commit}
 	for _, h := range c.Harnesses {
 		p.Harnesses[h.Name()] = h.Version()
@@ -264,6 +270,7 @@ func (c *Campaign) runOne(ctx context.Context, s planStep) *RunResult {
 		Image:     c.Images[s.task.ID],
 		Model:     c.Model,
 		ModelURL:  url,
+		ModelKey:  c.ModelKey,
 		Replicate: s.replicate,
 		Attempt:   s.attempt,
 		Dir:       filepath.Join(c.Out, "runs", s.task.ID, s.harness.Name(), fmt.Sprintf("%d-%d", s.replicate, s.attempt)),
@@ -297,8 +304,9 @@ func ImageFor(ctx context.Context, e Engine, t *Task, pinned string) (string, er
 }
 
 // CheckLocalModel proves a URL is a model on this machine and returns its digest.
-// A hosted model can't be run yet, so that is refused here, as is an Ollama cloud
-// model: its name is local and its traffic isn't.
+// A hosted model goes through [CheckHostedModel] instead, and only when it is marked
+// hosted-free or paid. An Ollama cloud model is refused here: its name is local and
+// its traffic isn't.
 func CheckLocalModel(ctx context.Context, base, model string) (string, error) {
 	if err := checkLoopback(base); err != nil {
 		return "", err

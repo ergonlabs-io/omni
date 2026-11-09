@@ -1,0 +1,22 @@
+import unittest
+from invoice import total_line
+
+
+class T(unittest.TestCase):
+    def test_small_cents(self):
+        self.assertEqual(total_line([('pen', 105)]), 'Total: 1.05')
+
+
+import unittest
+from invoice import total_line
+from util.money import cents_to_str
+
+
+class H(unittest.TestCase):
+    def test_money(self):
+        self.assertEqual(cents_to_str(1234), '12.34')
+        self.assertEqual(cents_to_str(5), '0.05')
+        self.assertEqual(cents_to_str(100), '1.00')
+
+    def test_total(self):
+        self.assertEqual(total_line([('a', 50), ('b', 70)]), 'Total: 1.20')

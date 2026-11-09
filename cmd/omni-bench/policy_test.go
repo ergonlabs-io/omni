@@ -134,3 +134,82 @@ func TestRepoRootIsFoundByGoModAndNeverGuessed(t *testing.T) {
 		t.Error("validate --no-container ran with no repository root")
 	}
 }
+
+const publicTasks = "../../internal/benchharness/repotasks-public"
+
+func TestAHostedRunNeedsAKeyFromTheEnvironmentAndTakesItOut(t *testing.T) {
+	t.Chdir("../..")
+	base := []string{"--tasks", "internal/benchharness/repotasks-public", "--set", "repo", "--only", "t01-add-subtracts", "--model", "vendor/m:free",
+		"--harness", "control-null", "--model-class", "hosted-free", "--model-url", "https://models.invalid/api"}
+	run := func(extra ...string) error {
+		return runCampaign(context.Background(), append(append([]string{"--out", t.TempDir()}, base...), extra...))
+	}
+	const secret = "sk-or-v1-NOT-A-REAL-KEY-0123"
+	t.Setenv("TEST_BENCH_KEY", secret)
+	t.Setenv("TEST_BENCH_EMPTY", "")
+	cases := []struct {
+		name  string
+		extra []string
+		want  string
+	}{
+		{"no --key-env", nil, "needs --key-env"},
+		{"the key given as the flag's value", []string{"--key-env", secret}, "NAME of an environment variable"},
+		{"an unset variable", []string{"--key-env", "TEST_BENCH_NOT_SET"}, "empty or not set"},
+		{"an empty variable", []string{"--key-env", "TEST_BENCH_EMPTY"}, "empty or not set"},
+		{"an http URL", []string{"--key-env", "TEST_BENCH_KEY", "--model-url", "http://models.invalid/api"}, "isn't an https URL"},
+	}
+	for _, c := range cases {
+		err := run(c.extra...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+		if err != nil && strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: the error repeats the key", c.name)
+		}
+	}
+	// A key variable on a local model is a mistake, and it stops there.
+	err := runCampaign(context.Background(), []string{"--out", t.TempDir(), "--tasks", "internal/benchharness/repotasks-public", "--set", "repo", "--only", "t01-add-subtracts",
+		"--model", "m", "--harness", "control-null", "--model-class", "local", "--model-url", "http://127.0.0.1:1", "--key-env", "TEST_BENCH_KEY"})
+	if err == nil || !strings.Contains(err.Error(), "takes no key") {
+		t.Errorf("a key for a local model: %v", err)
+	}
+}
+
+func TestTakeKeyRemovesItFromTheEnvironment(t *testing.T) {
+	t.Setenv("TEST_BENCH_KEY2", "  sk-test-value\n")
+	k, err := takeKey("TEST_BENCH_KEY2")
+	if err != nil || k.Reveal() != "sk-test-value" {
+		t.Fatalf("%v", err)
+	}
+	if v, ok := os.LookupEnv("TEST_BENCH_KEY2"); ok {
+		t.Errorf("child processes would inherit %q", v)
+	}
+	t.Setenv("TEST_BENCH_KEY3", "two words")
+	if _, err := takeKey("TEST_BENCH_KEY3"); err == nil {
+		t.Error("a key that isn't one token was taken")
+	}
+}
+
+func TestTheRepoSetsHoldPublicAndPrivateTasksApart(t *testing.T) {
+	for dir, want := range map[string]bh.Visibility{publicTasks: bh.VisibilityPublic, "../../internal/benchharness/repotasks": bh.VisibilityPrivate} {
+		tasks, err := loadTasks(dir)
+		if err != nil || len(tasks) == 0 {
+			t.Fatalf("%s: %d tasks, %v", dir, len(tasks), err)
+		}
+		for _, task := range tasks {
+			if task.Visibility != want {
+				t.Errorf("%s is %s, want %s", task.ID, task.Visibility, want)
+			}
+		}
+	}
+	if tasks, _ := loadTasks(publicTasks); len(tasks) != 21 {
+		t.Errorf("%d public tasks, want the 15 base and 6 hard", len(tasks))
+	}
+	// A hosted free model is refused on the private set, before any key is read.
+	t.Chdir("../..")
+	err := runCampaign(context.Background(), []string{"--out", t.TempDir(), "--tasks", "internal/benchharness/repotasks", "--set", "repo", "--model", "m:free",
+		"--harness", "control-null", "--model-class", "hosted-free", "--model-url", "https://models.invalid/api"})
+	if err == nil || !strings.Contains(err.Error(), "public tasks only") {
+		t.Errorf("private tasks to a hosted free model: %v", err)
+	}
+}

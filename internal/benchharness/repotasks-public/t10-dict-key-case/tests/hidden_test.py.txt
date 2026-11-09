@@ -1,0 +1,18 @@
+import unittest
+from headers import get_header
+
+
+class T(unittest.TestCase):
+    def test_case(self):
+        self.assertEqual(get_header({'Content-Type': 'json'}, 'content-type'), 'json')
+
+
+import unittest
+from headers import get_header
+
+
+class H(unittest.TestCase):
+    def test_more(self):
+        self.assertEqual(get_header({'x-id': '1'}, 'X-ID'), '1')
+        self.assertIsNone(get_header({'a': 'b'}, 'c'))
+        self.assertEqual(get_header({'Host': 'h'}, 'Host'), 'h')

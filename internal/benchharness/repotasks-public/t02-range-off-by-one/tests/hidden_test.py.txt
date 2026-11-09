@@ -1,0 +1,18 @@
+import unittest
+from seq import first_n_squares
+
+
+class T(unittest.TestCase):
+    def test_three(self):
+        self.assertEqual(first_n_squares(3), [1, 4, 9])
+
+
+import unittest
+from seq import first_n_squares
+
+
+class H(unittest.TestCase):
+    def test_cases(self):
+        self.assertEqual(first_n_squares(0), [])
+        self.assertEqual(first_n_squares(1), [1])
+        self.assertEqual(len(first_n_squares(10)), 10)

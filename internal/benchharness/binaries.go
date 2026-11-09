@@ -35,6 +35,10 @@ type Binaries struct {
 	// Cache is where finished files are kept between runs.
 	Cache string
 	Ctx   context.Context
+	// OpencodePath is a linux opencode binary fetched beforehand (from the npm
+	// registry's checksummed tarball, say). When set, [Binaries.Opencode] uses it as
+	// it is and downloads nothing.
+	OpencodePath string
 
 	mu sync.Mutex
 }
@@ -120,6 +124,12 @@ func (b *Binaries) Tools(arch string) (bwrap, rg string, err error) {
 func (b *Binaries) Opencode(arch string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.OpencodePath != "" {
+		if !exists(b.OpencodePath) {
+			return "", fmt.Errorf("benchharness: opencode binary %s doesn't exist", b.OpencodePath)
+		}
+		return b.OpencodePath, nil
+	}
 	rel, ok := opencodeReleases[arch]
 	if !ok {
 		return "", fmt.Errorf("benchharness: no opencode release for %s", arch)
