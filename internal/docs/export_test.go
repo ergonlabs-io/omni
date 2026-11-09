@@ -74,3 +74,9 @@ func WaitDrawn(s *Service) {
 		<-idle
 	}
 }
+
+// SetMemoryBudget gives a Stage a budget of n bytes in place of the default.
+func SetMemoryBudget(s *Stage, n int64) {
+	s.budgetOnce.Do(func() {})
+	s.budget = newBudget(n)
+}

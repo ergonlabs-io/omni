@@ -124,6 +124,10 @@ func fakeEngine() int {
 		fmt.Println(`{"ok":true,"pages":[{"page":1,"file":"../checked.docx"}]}`)
 	case "sleep":
 		time.Sleep(time.Hour)
+	case "pause":
+		// A short call, for tests of how calls share the memory budget.
+		time.Sleep(2 * time.Second)
+		fmt.Println(`{"ok":true}`)
 	case "eat":
 		var keep [][]byte
 		for i := 0; i < 64; i++ {

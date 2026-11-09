@@ -16,6 +16,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
@@ -359,5 +360,63 @@ func TestRequestsAreCheckedBeforeAnythingRuns(t *testing.T) {
 	_, err := c.Do(context.Background(), docs.Request{Op: docs.OpRead, Input: "/x/a.docx"})
 	if !docs.IsKind(err, docs.Unavailable) || !strings.Contains(err.Error(), "isn't installed") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Calls from every client given one Stage share its memory budget: with room
+// for one call's cap, two calls made at once run one after the other, and with
+// room for two they run together.
+func TestCallsShareTheStagesMemoryBudget(t *testing.T) {
+	r := newRig(t)
+	doc := r.write(t, "a.docx", base("docx").zip(t))
+	self, _ := os.Executable()
+	const capRSS = 256 << 20
+	both := func(t *testing.T, budget int64) time.Duration {
+		stage := docs.NewStage(documentengine.Bundle{}, r.omniHome)
+		t.Cleanup(func() { stage.Close() })
+		docs.SetMemoryBudget(stage, budget)
+		client := func() *docs.Client {
+			c := docs.New(docs.WithEngine(docs.Options{
+				Home: r.home, OmniHome: r.omniHome, Self: self, MaxRSS: capRSS, Stage: stage,
+				Folders: func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRO}} },
+			}, func(_, call string) ([]string, []string) {
+				return []string{self, fakeEngineArg}, []string{"FAKE_MODE=pause"}
+			}))
+			t.Cleanup(func() { c.Close() })
+			return c
+		}
+		a, b := client(), client()
+		start := time.Now()
+		errs := make(chan error, 2)
+		for _, c := range []*docs.Client{a, b} {
+			go func() {
+				res, err := c.Do(context.Background(), docs.Request{Op: docs.OpRead, Input: doc})
+				if err == nil {
+					res.RemoveOutput()
+				}
+				errs <- err
+			}()
+		}
+		for range 2 {
+			if err := <-errs; err != nil {
+				if docs.IsKind(err, docs.Unavailable) {
+					t.Skipf("sandbox unavailable: %v", err)
+				}
+				if docs.IsKind(err, docs.Limit) {
+					t.Fatalf("a call was stopped: %v", err)
+				}
+			}
+		}
+		return time.Since(start)
+	}
+	// Each call pauses 2 s in its worker. One after the other they take at
+	// least 4 s; together, about one pause less, however slow a worker is to
+	// start on a loaded machine.
+	one := both(t, capRSS)
+	if one < 4*time.Second {
+		t.Fatalf("room for one call, and two ran together: %s", one)
+	}
+	if two := both(t, 2*capRSS); one-two < time.Second {
+		t.Fatalf("room for two calls took %s, and room for one %s: they didn't run together", two, one)
 	}
 }

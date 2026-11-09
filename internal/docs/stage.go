@@ -39,6 +39,11 @@ type Stage struct {
 	pdfDir   string
 	pdfCache string
 	pdfTried bool
+
+	// budget is the memory every call made through this Stage shares: see
+	// DefaultMemoryBudget.
+	budgetOnce sync.Once
+	budget     *budget
 }
 
 // NewStage returns a Stage. Nothing is staged until a call needs it.

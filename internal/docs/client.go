@@ -314,6 +314,14 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 	if pdf != nil && pdf.Prime {
 		limits = primeLimits(limits)
 	}
+	// The call's cap comes out of the memory every document call shares, and
+	// goes back when its worker has gone, so the calls of every session
+	// together stay under the budget however many are made at once.
+	release, err := c.stage.memory().reserve(ctx, limits.maxRSS)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	reply, peak, err := c.exec(ctx, cmd, body, limits)
 	if err != nil {
 		return nil, err
