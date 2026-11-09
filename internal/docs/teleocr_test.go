@@ -76,8 +76,8 @@ func fakeLlama(mode string, args []string) int {
 	// GPU everything does.
 	gpu := flag("-ngl") == "999"
 	switch {
-	case flag("-ngl") == "0" && slices.Contains(args, "--no-mmproj-offload"):
-	case gpu && !slices.Contains(args, "--no-mmproj-offload"):
+	case flag("-ngl") == "0" && flag("--device") == "none" && slices.Contains(args, "--no-mmproj-offload"):
+	case gpu && flag("--device") == "" && !slices.Contains(args, "--no-mmproj-offload"):
 	default:
 		fmt.Fprintf(os.Stderr, "fake: -ngl %q with %v\n", flag("-ngl"), args)
 		return 2

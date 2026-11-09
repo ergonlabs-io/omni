@@ -280,7 +280,9 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 		// Every layer, and the picture reader, on the GPU.
 		argv = append(argv, "-ngl", "999")
 	} else {
-		argv = append(argv, "-ngl", "0", "--no-mmproj-offload")
+		// No device at all: a build with Metal starts it even with no layers on
+		// it, and in the sandbox it can't, so the model wouldn't load.
+		argv = append(argv, "--device", "none", "-ngl", "0", "--no-mmproj-offload")
 	}
 	argv = append(argv, cfg.Args...)
 	env := append([]string{"HOME=" + filepath.Join(scratch, "home"), "TMPDIR=" + filepath.Join(scratch, "tmp")}, cfg.Env...)
