@@ -358,6 +358,9 @@ type OCRProbe struct {
 	// GPU lets the model use the GPU, when the person turned on
 	// native.local_ocr_gpu (D80's amendment). Off, it runs on the CPU.
 	GPU bool
+	// Reserve sets the model's memory aside from the daemon's document budget
+	// (Stage.ReserveMemory) for as long as it is loaded. Nil sets none.
+	Reserve func(ctx context.Context, n int64) (func(), error)
 	// Idle is how long the model stays loaded unused. Zero means a minute.
 	Idle time.Duration
 	// Args and Env are more for the server, for a test's fake.
@@ -434,7 +437,7 @@ func (p OCRProbe) runner() (*llamaRunner, string) {
 	if err != nil {
 		return nil, err.Error()
 	}
-	return runnerFor(llamaConfig{Bin: bin, ModelDir: dir, Model: TeleOCR, Home: p.Home, OmniHome: p.OmniHome, MaxMemory: p.MaxMemory, GPU: p.GPU, Idle: p.Idle, Args: p.Args, Env: p.Env}), ""
+	return runnerFor(llamaConfig{Bin: bin, ModelDir: dir, Model: TeleOCR, Home: p.Home, OmniHome: p.OmniHome, MaxMemory: p.MaxMemory, GPU: p.GPU, Reserve: p.Reserve, Idle: p.Idle, Args: p.Args, Env: p.Env}), ""
 }
 
 // ProbeOCR loads TeleOCR in its server, as reading a page would, and says

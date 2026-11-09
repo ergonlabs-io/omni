@@ -288,7 +288,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			if !models.LocalOCR() {
 				return nil, ""
 			}
-			return docs.DetectOCR(docs.OCRProbe{OmniHome: home, GPU: models.LocalOCRGPU()})
+			return docs.DetectOCR(docs.OCRProbe{OmniHome: home, GPU: models.LocalOCRGPU(), Reserve: documentStage.ReserveMemory})
 		},
 		Tesseract: func() []string { return docs.FindTesseract(nil) },
 	}

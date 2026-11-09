@@ -208,9 +208,14 @@ func (s *Service) readLocally(ctx context.Context, env tools.Env, file, hash str
 			text, err = s.OCR.Read(ctx, env, pic)
 		}
 		var down *OCRDown
+		var limit *Error
 		switch {
 		case ctx.Err() != nil:
 			return "", ctx.Err()
+		case errors.As(err, &limit) && limit.Kind == Limit:
+			// The documents' memory was taken for longer than a call waits: the
+			// next page would wait as long again.
+			return "", err
 		case errors.As(err, &down):
 			// The model can't read any more: what it didn't goes as DOC-20 sends it.
 			left := append(take[i:len(take):len(take)], rest...)

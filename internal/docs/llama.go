@@ -78,6 +78,9 @@ type llamaConfig struct {
 	MaxMemory int64
 	// GPU lets it use the GPU (native.local_ocr_gpu).
 	GPU bool
+	// Reserve sets the server's memory aside from a wider budget before it
+	// starts, and returns what gives it back once it has gone. Nil sets none.
+	Reserve func(ctx context.Context, n int64) (func(), error)
 	// Idle is how long it stays loaded unused. Zero means ocrIdle.
 	Idle time.Duration
 	// Args are more arguments, for a test's fake server.
@@ -204,7 +207,16 @@ func (r *llamaRunner) started(ctx context.Context) (*llamaProc, error) {
 	if r.bad != "" && r.badFor == r.cfg.loadStamp() {
 		return nil, &OCRDown{Reason: r.bad}
 	}
-	p, err := startLlama(r.cfg)
+	release := func() {}
+	if r.cfg.Reserve != nil {
+		// Waits while document calls hold the budget: a Limit error past that
+		// isn't the model's fault, so it isn't remembered against it.
+		var err error
+		if release, err = r.cfg.Reserve(ctx, r.cfg.memory()); err != nil {
+			return nil, err
+		}
+	}
+	p, err := startLlama(r.cfg, release)
 	if err != nil {
 		return nil, &OCRDown{Reason: err.Error()}
 	}
@@ -234,8 +246,23 @@ type llamaProc struct {
 	cleanup func()
 }
 
-// startLlama starts the server in its sandbox.
-func startLlama(cfg llamaConfig) (*llamaProc, error) {
+// memory is the most memory the server may hold.
+func (c llamaConfig) memory() int64 {
+	if c.MaxMemory > 0 {
+		return c.MaxMemory
+	}
+	return DefaultOCRMemory
+}
+
+// startLlama starts the server in its sandbox. release is called once, when
+// the server has gone or couldn't start.
+func startLlama(cfg llamaConfig, release func()) (*llamaProc, error) {
+	ok := false
+	defer func() {
+		if !ok {
+			release()
+		}
+	}()
 	// A Unix socket's path has to be short, and TMPDIR's can be long.
 	base := os.TempDir()
 	if len(base) > 60 {
@@ -292,12 +319,16 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 		cleanup()
 		return nil, fmt.Errorf("the sandbox refused to start %s's server", cfg.Model.Name)
 	}
+	var once sync.Once
 	all := func() {
-		if cmd.Cleanup != nil {
-			cmd.Cleanup()
-		}
-		sb.Close()
-		cleanup()
+		once.Do(func() {
+			if cmd.Cleanup != nil {
+				cmd.Cleanup()
+			}
+			sb.Close()
+			cleanup()
+			release()
+		})
 	}
 	c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
 	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
@@ -309,6 +340,7 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 	for _, f := range cmd.ExtraFiles {
 		f.Close()
 	}
+	ok = true // all releases it from here
 	if err != nil {
 		all()
 		return nil, fmt.Errorf("%s's server couldn't start", cfg.Model.Name)
@@ -322,10 +354,7 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 		},
 		DisableKeepAlives: true,
 	}}
-	maxMem := cfg.MaxMemory
-	if maxMem <= 0 {
-		maxMem = DefaultOCRMemory
-	}
+	maxMem := cfg.memory()
 	exited := make(chan struct{})
 	go func() {
 		c.Wait()

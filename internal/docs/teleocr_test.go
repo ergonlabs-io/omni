@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/docs"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -357,6 +358,91 @@ func TestTeleOCROnTheGPUOnlyWhenLetIn(t *testing.T) {
 	}
 	if _, err := ocr.Read(context.Background(), tools.Env{}, pic); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The server's memory comes out of the daemon's document budget: it waits while
+// document calls hold it, and gives it back when it unloads, idle or killed.
+func TestTeleOCRReservesItsMemoryFirst(t *testing.T) {
+	const memory = 150 << 20
+	stage := docs.NewStage(documentengine.Bundle{}, t.TempDir())
+	docs.SetMemoryBudget(stage, memory)
+	free := func() bool {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		release, err := stage.ReserveMemory(ctx, memory)
+		if err != nil {
+			return false
+		}
+		release()
+		return true
+	}
+	held, err := stage.ReserveMemory(context.Background(), memory)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := ocrHome(t, "ok")
+	p.MaxMemory, p.Reserve = memory, stage.ReserveMemory
+	ocr, why := docs.DetectOCR(p)
+	if ocr == nil {
+		t.Fatal(why)
+	}
+	type result struct {
+		text string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		text, err := ocr.Read(context.Background(), tools.Env{}, pagePNG(t, 400, 600))
+		done <- result{text, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("read while the budget was held: %q %v", r.text, r.err)
+	case <-time.After(time.Second):
+	}
+	// (Asking whether it is loaded would wait on the page, which holds the
+	// runner while it waits for memory.)
+	held()
+	r := <-done
+	needOCRSandbox(t, r.err)
+	if r.err != nil || !strings.Contains(r.text, "TEXT") {
+		t.Fatalf("after the budget was given back: %q %v", r.text, r.err)
+	}
+	if !docs.OCRLoaded(p) {
+		t.Fatal("not loaded")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for docs.OCRLoaded(p) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !free() {
+		t.Fatal("still held once unloaded")
+	}
+
+	// Killed past its cap, it gives its share back too.
+	p = ocrHome(t, "hog")
+	p.MaxMemory, p.Reserve = memory, stage.ReserveMemory
+	if ocr, why = docs.DetectOCR(p); ocr == nil {
+		t.Fatal(why)
+	}
+	var down *docs.OCRDown
+	if _, err := ocr.Read(context.Background(), tools.Env{}, pagePNG(t, 100, 100)); !errors.As(err, &down) {
+		t.Fatalf("read %v", err)
+	}
+	if !free() {
+		t.Fatal("still held once killed")
+	}
+	// And one that can't load gives it back at once.
+	p = ocrHome(t, "badload")
+	p.MaxMemory, p.Reserve = memory, stage.ReserveMemory
+	if err := docs.ProbeOCR(context.Background(), p); !errors.As(err, &down) {
+		t.Fatalf("probe %v", err)
+	}
+	if !free() {
+		t.Fatal("still held after a failed load")
 	}
 }
 
