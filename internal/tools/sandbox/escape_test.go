@@ -1954,7 +1954,9 @@ func TestListenOpensOneSocket(t *testing.T) {
 		if cmd.Cleanup != nil {
 			defer cmd.Cleanup()
 		}
-		out, err := exec.Command(cmd.Argv[0], cmd.Argv[1:]...).CombinedOutput()
+		c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
+		c.Env, c.ExtraFiles = cmd.Env, cmd.ExtraFiles
+		out, err := c.CombinedOutput()
 		return string(out), err == nil
 	}
 	sock, other := filepath.Join(scratch, "s.sock"), filepath.Join(scratch, "o.sock")
