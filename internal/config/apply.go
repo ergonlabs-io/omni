@@ -84,6 +84,9 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 	if r.LocalOCR != nil {
 		e.NativeLocalOCR = Value[bool]{*r.LocalOCR, loc(localOCRKey)}
 	}
+	if r.LocalOCRGPU != nil {
+		e.NativeLocalOCRGPU = Value[bool]{*r.LocalOCRGPU, loc(localOCRGPUKey)}
+	}
 	if r.MaxInflight != nil {
 		if inflightOK(*r.MaxInflight, "native.max_inflight", loc, issues) {
 			e.NativeMaxInflight = Value[int]{*r.MaxInflight, loc("native.max_inflight")}

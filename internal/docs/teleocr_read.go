@@ -353,8 +353,11 @@ type OCRProbe struct {
 	Home, OmniHome string
 	// LookPath finds a command.
 	LookPath func(string) (string, error)
-	// MaxRSS caps the model's memory. Zero means DefaultOCRMemory.
-	MaxRSS int64
+	// MaxMemory caps the model's memory. Zero means DefaultOCRMemory.
+	MaxMemory int64
+	// GPU lets the model use the GPU, when the person turned on
+	// native.local_ocr_gpu (D80's amendment). Off, it runs on the CPU.
+	GPU bool
 	// Idle is how long the model stays loaded unused. Zero means a minute.
 	Idle time.Duration
 	// Args and Env are more for the server, for a test's fake.
@@ -431,7 +434,7 @@ func (p OCRProbe) runner() (*llamaRunner, string) {
 	if err != nil {
 		return nil, err.Error()
 	}
-	return runnerFor(llamaConfig{Bin: bin, ModelDir: dir, Model: TeleOCR, Home: p.Home, OmniHome: p.OmniHome, MaxRSS: p.MaxRSS, Idle: p.Idle, Args: p.Args, Env: p.Env}), ""
+	return runnerFor(llamaConfig{Bin: bin, ModelDir: dir, Model: TeleOCR, Home: p.Home, OmniHome: p.OmniHome, MaxMemory: p.MaxMemory, GPU: p.GPU, Idle: p.Idle, Args: p.Args, Env: p.Env}), ""
 }
 
 // ProbeOCR loads TeleOCR in its server, as reading a page would, and says

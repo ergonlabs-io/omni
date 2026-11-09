@@ -111,6 +111,8 @@ type rawNative struct {
 	// LocalOCR lets omni doc look use an OCR model installed on this machine. See
 	// Effective.NativeLocalOCR.
 	LocalOCR *bool `toml:"local_ocr"`
+	// LocalOCRGPU lets that model use the GPU. See Effective.NativeLocalOCRGPU.
+	LocalOCRGPU *bool `toml:"local_ocr_gpu"`
 	// MaxInflight limits a provider account's model requests at once, and
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`

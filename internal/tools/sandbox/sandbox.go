@@ -166,6 +166,12 @@ type Policy struct {
 	// Nothing in the sandbox can connect to it, as no command may reach a Unix
 	// socket. A session's own policy never names one.
 	Listen string
+	// GPU lets a command use the GPU through Metal on a Mac: it may open the GPU's
+	// driver and reach Apple's shader compiler, the one XPC service the floor lets
+	// through. Only for the local OCR model's server, when the person turned on
+	// native.local_ocr_gpu (D80's amendment). A session's own policy never sets it.
+	// Linux's sandbox gives no GPU either way.
+	GPU bool
 	// Project is the folders the session started with, which is what a file has to be
 	// in to be the project's: a folder granted later is somewhere else. See Outside.
 	Project []event.Folder

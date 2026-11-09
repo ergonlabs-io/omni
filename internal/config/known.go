@@ -42,6 +42,7 @@ var knownNativePaths = map[string]bool{
 	"first_party_servers":    true,
 	"browser_headed":         true,
 	"local_ocr":              true,
+	"local_ocr_gpu":          true,
 	"max_inflight":           true,
 	"max_depth":              true,
 	"tree_max_tokens":        true,

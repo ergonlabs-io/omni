@@ -34,9 +34,10 @@ import (
 // past the cap it is killed, and the pages it didn't read go to the session's
 // model as DOC-20 sends them.
 //
-// Sandboxed, it has no GPU: macOS's sandbox opens no Metal device, so it runs
-// on half the cores. Opening Metal for it is the person's decision, written up
-// in DOC-27's spike.
+// Sandboxed, it has no GPU unless the person turned on native.local_ocr_gpu:
+// macOS's sandbox opens no Metal device, so it runs on half the cores. With it,
+// its sandbox lets it reach the GPU's driver and Apple's shader compiler (D80's
+// amendment), and the model and its picture reader go on the GPU.
 
 const (
 	// ocrIdle is how long the server stays loaded with nothing to read.
@@ -46,8 +47,10 @@ const (
 	// ocrPageTimeout bounds reading one page, which took about 66 s on a
 	// laptop's CPU.
 	ocrPageTimeout = 6 * time.Minute
-	// DefaultOCRMemory is the most memory the server's processes may hold:
-	// DOC-27 measured 2.64 GB peak on CPU, against D80's budget of about 2.5 GB.
+	// DefaultOCRMemory is the most memory the server's processes may hold, on
+	// the CPU or the GPU, counted as macOS charges it (see groupMemory). DOC-27
+	// measured 2.64 GB peak on CPU and 1.93 GB on Metal, against D80's budget of
+	// about 2.5 GB. It is the one number to reserve against a wider budget.
 	DefaultOCRMemory int64 = 2816 << 20
 	// ocrSample is how often the server's memory is looked at.
 	ocrSample = 200 * time.Millisecond
@@ -71,8 +74,10 @@ type llamaConfig struct {
 	Model    OCRModel
 	// Home and OmniHome are the person's and omni's, which the sandbox hides.
 	Home, OmniHome string
-	// MaxRSS caps the server's memory. Zero means DefaultOCRMemory.
-	MaxRSS int64
+	// MaxMemory caps the server's memory. Zero means DefaultOCRMemory.
+	MaxMemory int64
+	// GPU lets it use the GPU (native.local_ocr_gpu).
+	GPU bool
 	// Idle is how long it stays loaded unused. Zero means ocrIdle.
 	Idle time.Duration
 	// Args are more arguments, for a test's fake server.
@@ -108,6 +113,11 @@ func runnerFor(cfg llamaConfig) *llamaRunner {
 	defer runnersMu.Unlock()
 	if r := runners[key]; r != nil {
 		r.mu.Lock()
+		// One started with the GPU, or without, goes once the setting changes.
+		if r.proc != nil && r.cfg.GPU != cfg.GPU {
+			r.proc.kill("")
+			r.proc = nil
+		}
 		r.cfg = cfg
 		r.mu.Unlock()
 		return r
@@ -126,11 +136,17 @@ func stamp(path string) string {
 	return fmt.Sprintf("%d/%d", fi.Size(), fi.ModTime().UnixNano())
 }
 
+// loadStamp names how the model was loaded: by which program, and on the GPU
+// or not, so that turning the GPU off tries again what failed with it on.
+func (c llamaConfig) loadStamp() string {
+	return fmt.Sprintf("%s/gpu=%t", stamp(c.Bin), c.GPU)
+}
+
 // problem says why the model can't run here, as last found, or "".
 func (r *llamaRunner) problem() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.bad != "" && r.badFor == stamp(r.cfg.Bin) {
+	if r.bad != "" && r.badFor == r.cfg.loadStamp() {
 		return r.bad
 	}
 	return ""
@@ -185,7 +201,7 @@ func (r *llamaRunner) started(ctx context.Context) (*llamaProc, error) {
 			return r.proc, nil
 		}
 	}
-	if r.bad != "" && r.badFor == stamp(r.cfg.Bin) {
+	if r.bad != "" && r.badFor == r.cfg.loadStamp() {
 		return nil, &OCRDown{Reason: r.bad}
 	}
 	p, err := startLlama(r.cfg)
@@ -196,7 +212,7 @@ func (r *llamaRunner) started(ctx context.Context) (*llamaProc, error) {
 		p.kill("")
 		var down *OCRDown
 		if errors.As(err, &down) {
-			r.bad, r.badFor = down.Reason, stamp(r.cfg.Bin)
+			r.bad, r.badFor = down.Reason, r.cfg.loadStamp()
 		}
 		return nil, err
 	}
@@ -240,7 +256,7 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 	binDir := filepath.Dir(cfg.Bin)
 	sb, err := sandbox.New(sandbox.Options{
 		Policy: func() (sandbox.Policy, error) {
-			return sandbox.Policy{Programs: []string{cfg.ModelDir}, Listen: sock}, nil
+			return sandbox.Policy{Programs: []string{cfg.ModelDir}, Listen: sock, GPU: cfg.GPU}, nil
 		},
 		Home: cfg.Home, OmniHome: cfg.OmniHome, Scratch: scratch, Bare: true,
 		// A build keeps its libraries beside the program or in ../lib.
@@ -258,7 +274,13 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 		"-m", filepath.Join(cfg.ModelDir, cfg.Model.Files[0].Name),
 		"--mmproj", filepath.Join(cfg.ModelDir, cfg.Model.Files[1].Name),
 		"--host", sock, "-np", "1", "-c", "4096", "--cache-ram", "0", "--no-webui",
-		"-t", fmt.Sprint(threads), "-ngl", "0", "--no-mmproj-offload",
+		"-t", fmt.Sprint(threads),
+	}
+	if cfg.GPU {
+		// Every layer, and the picture reader, on the GPU.
+		argv = append(argv, "-ngl", "999")
+	} else {
+		argv = append(argv, "-ngl", "0", "--no-mmproj-offload")
 	}
 	argv = append(argv, cfg.Args...)
 	env := append([]string{"HOME=" + filepath.Join(scratch, "home"), "TMPDIR=" + filepath.Join(scratch, "tmp")}, cfg.Env...)
@@ -298,9 +320,9 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 		},
 		DisableKeepAlives: true,
 	}}
-	maxRSS := cfg.MaxRSS
-	if maxRSS <= 0 {
-		maxRSS = DefaultOCRMemory
+	maxMem := cfg.MaxMemory
+	if maxMem <= 0 {
+		maxMem = DefaultOCRMemory
 	}
 	exited := make(chan struct{})
 	go func() {
@@ -319,8 +341,8 @@ func startLlama(cfg llamaConfig) (*llamaProc, error) {
 				close(p.done)
 				return
 			case <-tick.C:
-				if rss := groupRSS(p.pgid); rss > maxRSS {
-					p.kill(fmt.Sprintf("%s needed more than %d MiB of memory, the most it may have, so it was stopped", cfg.Model.Name, maxRSS>>20))
+				if held := groupMemory(p.pgid); held > maxMem {
+					p.kill(fmt.Sprintf("%s needed more than %d MiB of memory, the most it may have, so it was stopped", cfg.Model.Name, maxMem>>20))
 				}
 			}
 		}

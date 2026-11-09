@@ -67,6 +67,14 @@ func TestOCRStatusSaysWhatIsMissing(t *testing.T) {
 			t.Errorf("status lacks %q:\n%s", w, out.String())
 		}
 	}
+	for gpu, want := range map[bool]string{false: "It runs on the CPU", true: "It may use the GPU (native.local_ocr_gpu"} {
+		probe.GPU = gpu
+		out.Reset()
+		ocrStatus(context.Background(), &out, probe, true)
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("GPU %t: status lacks %q:\n%s", gpu, want, out.String())
+		}
+	}
 }
 
 func TestOCRIsASubcommand(t *testing.T) {

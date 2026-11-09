@@ -20,6 +20,8 @@ var (
 	seatbeltEgress string
 	//go:embed profiles/seatbelt-floor.sbpl
 	seatbeltFloor string
+	//go:embed profiles/seatbelt-gpu.sbpl
+	seatbeltGPU string
 )
 
 type seatbelt struct{}
@@ -153,6 +155,11 @@ func renderSeatbelt(p *plan) (string, []string) {
 	b.oneRule("LISTEN", "(allow network-bind network-inbound", ")", p.listen, "(local unix-socket (path-literal %s))")
 
 	b.rules.WriteString(seatbeltFloor)
+	// After the floor, which shuts every XPC service: the shader compiler is the
+	// one this lets through, and only for a policy that asks for the GPU.
+	if p.gpu {
+		b.rules.WriteString(seatbeltGPU)
+	}
 	unlocks := make([]string, len(p.unlocked))
 	for i, path := range p.unlocked {
 		unlocks[i] = b.param("UNLOCK", i, path)

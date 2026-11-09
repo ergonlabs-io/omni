@@ -175,6 +175,12 @@ type Effective struct {
 	// to the session's model. Off by default (D80): omni ships only the reader for
 	// PDFs a computer made. Read from omni.conf only, as it runs a command.
 	NativeLocalOCR Value[bool]
+	// NativeLocalOCRGPU lets that model use the GPU, through Metal on a Mac, which
+	// its sandbox otherwise keeps from it: it reads a page in about a quarter of the
+	// time, at the price of two more things it may reach, the GPU's driver and
+	// Apple's shader compiler, which runs outside the sandbox (D80's amendment).
+	// Off by default, read from omni.conf only, and only for the OCR model's server.
+	NativeLocalOCRGPU Value[bool]
 	// NativeMaxInflight limits a provider account's model requests at once, across
 	// every native session. NativeProviderMaxInflight overrides it for one account,
 	// named by family or backend. Global config only: a repo has no say in how an

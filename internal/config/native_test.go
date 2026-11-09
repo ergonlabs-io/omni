@@ -162,6 +162,41 @@ func TestLocalOCRComesFromOmniConfAlone(t *testing.T) {
 	}
 }
 
+// Letting the OCR model use the GPU opens its sandbox a little, so only the
+// person does it, in omni.conf, and it is off unless they do (D80's amendment).
+func TestLocalOCRGPUComesFromOmniConfAlone(t *testing.T) {
+	if e := loadNative(t, "[native]\nlocal_ocr = true\n"); e.NativeLocalOCRGPU.V {
+		t.Fatalf("on by default: %+v", e.NativeLocalOCRGPU)
+	}
+	e := loadNative(t, "[native]\nlocal_ocr = true\nlocal_ocr_gpu = true\n")
+	if !e.NativeLocalOCRGPU.V || !strings.Contains(e.NativeLocalOCRGPU.Source, "omni.conf") {
+		t.Fatalf("%+v", e.NativeLocalOCRGPU)
+	}
+	if issues := e.Check(); slices.ContainsFunc(issues, func(i Issue) bool { return i.Level == LevelError }) {
+		t.Fatalf("%+v", issues)
+	}
+
+	home, dir := t.TempDir(), t.TempDir()
+	t.Chdir(dir)
+	writeTestFile(t, dir+"/.omni.conf", "[native]\nlocal_ocr_gpu = true\n")
+	writeTestFile(t, AppConfigPath(home), "[native]\nlocal_ocr_gpu = true\n")
+	t.Setenv("OMNI_NATIVE_LOCAL_OCR_GPU", "true")
+	t.Setenv("OMNI_LOCAL_OCR_GPU", "true")
+	from, err := LoadFrom(home, "native", AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from.NativeLocalOCRGPU.V {
+		t.Fatalf("set from outside omni.conf: %+v", from.NativeLocalOCRGPU)
+	}
+	if err := from.Override(map[string]string{"native.local_ocr_gpu": "true"}, OverrideSource); err == nil {
+		t.Fatal("-c set it")
+	}
+	if from.NativeLocalOCRGPU.V {
+		t.Fatalf("-c set it: %+v", from.NativeLocalOCRGPU)
+	}
+}
+
 func TestMaxInflight(t *testing.T) {
 	if e := loadNative(t, ""); e.NativeMaxInflight.V != 8 || e.NativeMaxInflight.Source != builtinSource {
 		t.Fatalf("default %+v", e.NativeMaxInflight)

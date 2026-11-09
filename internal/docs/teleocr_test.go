@@ -72,6 +72,20 @@ func fakeLlama(mode string, args []string) int {
 		}
 		fh.Close()
 	}
+	// On the CPU nothing goes on the GPU, the picture reader included; on the
+	// GPU everything does.
+	gpu := flag("-ngl") == "999"
+	switch {
+	case flag("-ngl") == "0" && slices.Contains(args, "--no-mmproj-offload"):
+	case gpu && !slices.Contains(args, "--no-mmproj-offload"):
+	default:
+		fmt.Fprintf(os.Stderr, "fake: -ngl %q with %v\n", flag("-ngl"), args)
+		return 2
+	}
+	if mode == "cpuonly" && gpu {
+		fmt.Fprintln(os.Stderr, "ggml_metal_init: error: failed to create command queue")
+		return 1
+	}
 	if mode == "badload" {
 		fmt.Fprintln(os.Stderr, "llama_model_load: error loading model: check_tensor_dims: tensor 'blk.0.attn_q.weight' has wrong shape; expected  1024,  1024, got  1024,  2048,     1,     1")
 		return 1
@@ -296,11 +310,61 @@ func TestTeleOCRThatCantLoadSaysWhy(t *testing.T) {
 	}
 }
 
+// With the GPU let in, the model goes on it. A server that can't load it so
+// is said plainly, and isn't held against it on the CPU: turning the GPU off
+// tries again, and a server started either way goes once the setting changes.
+func TestTeleOCROnTheGPUOnlyWhenLetIn(t *testing.T) {
+	p := ocrHome(t, "ok")
+	p.GPU = true
+	ocr, why := docs.DetectOCR(p)
+	if ocr == nil {
+		t.Fatal(why)
+	}
+	pic := pagePNG(t, 400, 600)
+	_, err := ocr.Read(context.Background(), tools.Env{}, pic)
+	needOCRSandbox(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !docs.OCRLoaded(p) {
+		t.Fatal("not loaded")
+	}
+	p.GPU = false
+	if docs.OCRLoaded(p) {
+		t.Fatal("the GPU's server kept after the GPU was turned off")
+	}
+	if ocr, why = docs.DetectOCR(p); ocr == nil {
+		t.Fatal(why)
+	}
+	if _, err := ocr.Read(context.Background(), tools.Env{}, pic); err != nil {
+		t.Fatal(err)
+	}
+
+	p = ocrHome(t, "cpuonly")
+	p.GPU = true
+	err = docs.ProbeOCR(context.Background(), p)
+	var down *docs.OCRDown
+	if !errors.As(err, &down) || !strings.Contains(down.Reason, "failed to create command queue") {
+		t.Fatalf("probe on the GPU: %v", err)
+	}
+	if ocr, _ := docs.DetectOCR(p); ocr != nil {
+		t.Fatal("found on the GPU after a failed load")
+	}
+	p.GPU = false
+	ocr, why = docs.DetectOCR(p)
+	if ocr == nil {
+		t.Fatalf("a failed load on the GPU held against the CPU: %s", why)
+	}
+	if _, err := ocr.Read(context.Background(), tools.Env{}, pic); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Past its memory cap the server is killed, and says so: the pages it didn't
 // read go on as DOC-20 sends them.
 func TestTeleOCRPastItsMemoryIsKilled(t *testing.T) {
 	p := ocrHome(t, "hog")
-	p.MaxRSS = 150 << 20
+	p.MaxMemory = 150 << 20
 	ocr, why := docs.DetectOCR(p)
 	if ocr == nil {
 		t.Fatal(why)

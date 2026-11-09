@@ -25,8 +25,11 @@ omni reads a PDF's own text. A scanned page has none, so by default omni doc loo
 shows a picture of it to the session's model, once you say yes, and the picture
 leaves this machine. With native.local_ocr = true in omni.conf's [native], an OCR
 model reads such pages here instead: TeleOCR (Apache-2.0), about 1.3 GB, run by a
-llama-server you install. It reads one page at a time, about 15 s a page with a
-GPU and a minute without, loads when a page needs it and unloads after a minute.
+llama-server you install. It reads one page at a time, loads when a page needs
+it and unloads after a minute. It runs on the CPU, about a minute a page, as its
+sandbox keeps it from the GPU. On a Mac, native.local_ocr_gpu = true lets it use
+the GPU through Metal, about 15 s a page, by letting it reach the GPU's driver
+and Apple's shader compiler, which runs outside the sandbox.
 
 status says whether local OCR is on, whether the model's files are here and are
 the ones omni pins, and whether your llama-server loads the model. Loading it is
@@ -55,14 +58,14 @@ func runOCR(inv *Invocation) int {
 		errorf("%v", err)
 		return exitConfig
 	}
-	on := false
+	on, gpu := false, false
 	if eff, err := loadHere(""); err == nil {
-		on = eff.NativeLocalOCR.V
+		on, gpu = eff.NativeLocalOCR.V, eff.NativeLocalOCRGPU.V
 	} else {
 		errorf("%v", err)
 		return exitConfig
 	}
-	probe := docs.OCRProbe{OmniHome: home}
+	probe := docs.OCRProbe{OmniHome: home, GPU: gpu}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	switch {
@@ -87,6 +90,11 @@ func ocrStatus(ctx context.Context, out io.Writer, probe docs.OCRProbe, on bool)
 	dir := docs.OCRModelDir(probe.OmniHome)
 	if on {
 		fmt.Fprintln(out, "Local OCR is on (native.local_ocr in omni.conf).")
+		if probe.GPU {
+			fmt.Fprintln(out, "It may use the GPU (native.local_ocr_gpu in omni.conf): its sandbox lets it reach the GPU's driver and Apple's shader compiler.")
+		} else {
+			fmt.Fprintln(out, "It runs on the CPU. On a Mac, native.local_ocr_gpu = true in omni.conf's [native] lets it use the GPU, about four times as fast.")
+		}
 	} else {
 		fmt.Fprintln(out, "Local OCR is off: scanned pages go to the session's model as pictures, once you say yes. Set native.local_ocr = true in omni.conf's [native] to have them read here.")
 	}

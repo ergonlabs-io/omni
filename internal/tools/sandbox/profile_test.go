@@ -129,6 +129,42 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 	}
 }
 
+// The GPU is the OCR server's alone, by its own grant: without it the floor shuts
+// every XPC service and no GPU driver opens; with it, the shader compiler and
+// the driver's two clients, after the floor so that the floor doesn't shut them
+// again, and nothing else.
+func TestSeatbeltGPUOnlyWithItsGrant(t *testing.T) {
+	gpuRules := []string{
+		`(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient" "IOSurfaceRootUserClient"))`,
+		`(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))`,
+	}
+	p := testPlan()
+	profile, _ := renderSeatbelt(p)
+	for _, r := range gpuRules {
+		if strings.Contains(profile, r) {
+			t.Errorf("%s with no grant", r)
+		}
+	}
+	if strings.Contains(profile, "iokit-open") {
+		t.Error("an IOKit client with no grant")
+	}
+	before := strings.Count(profile, "(allow mach-lookup")
+	p.gpu = true
+	profile, _ = renderSeatbelt(p)
+	floor := strings.Index(profile, `(deny mach-lookup (xpc-service-name-prefix ""))`)
+	for _, r := range gpuRules {
+		if i := strings.Index(profile, r); i < floor {
+			t.Errorf("%s missing or before the floor", r)
+		}
+	}
+	if n := strings.Count(profile, "(allow mach-lookup"); n != before+1 {
+		t.Errorf("%d mach-lookup allows, from %d", n, before)
+	}
+	if strings.Contains(profile, "xpc-service-name-prefix \"com.apple") {
+		t.Error("a prefix of services, not the one")
+	}
+}
+
 func TestSeatbeltNetworkComesBeforeTheFloor(t *testing.T) {
 	p := testPlan()
 	p.network = true
@@ -770,7 +806,7 @@ func TestEscalationPlansWhatAnApprovalStates(t *testing.T) {
 
 func TestProfilesNameNoHomeDirectory(t *testing.T) {
 	re := regexp.MustCompile(`/(Users|home)/`)
-	for name, text := range map[string]string{"base": seatbeltBase, "network": seatbeltNetwork, "floor": seatbeltFloor, "bwrap": bubblewrapBase} {
+	for name, text := range map[string]string{"base": seatbeltBase, "network": seatbeltNetwork, "floor": seatbeltFloor, "gpu": seatbeltGPU, "bwrap": bubblewrapBase} {
 		if re.MatchString(text) {
 			t.Errorf("%s names a home directory", name)
 		}

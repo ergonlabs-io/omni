@@ -273,6 +273,13 @@ func (m Models) LocalOCR() bool {
 	return err == nil && eff.NativeLocalOCR.V
 }
 
+// LocalOCRGPU says whether a person let the local OCR model use the GPU
+// (native.local_ocr_gpu, D80's amendment). A config that can't be read says no.
+func (m Models) LocalOCRGPU() bool {
+	eff, err := m.load()
+	return err == nil && eff.NativeLocalOCRGPU.V
+}
+
 // BrowserHeaded says whether omni's browser has a window. A config that can't be read
 // says no.
 func (m Models) BrowserHeaded() bool {

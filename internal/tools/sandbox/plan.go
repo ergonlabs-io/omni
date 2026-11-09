@@ -62,6 +62,7 @@ type plan struct {
 	attached  []string // holes in the floor, for reading only
 	programs  []string // of those, the ones whose programs may also run
 	listen    []string // a Unix socket a server may make and accept on, both spellings
+	gpu       bool     // Metal: the GPU's driver and the shader compiler
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
 	repoRoots []string // folders to look for repositories in
@@ -132,6 +133,7 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		p.attached = appendBoth(p.attached, dir)
 		p.programs = appendBoth(p.programs, dir)
 	}
+	p.gpu = policy.GPU
 	if policy.Listen != "" {
 		if !filepath.IsAbs(policy.Listen) || !within(s.scratch, filepath.Clean(policy.Listen)) {
 			return nil, fmt.Errorf("sandbox: a socket to listen on must be in scratch: %s", policy.Listen)

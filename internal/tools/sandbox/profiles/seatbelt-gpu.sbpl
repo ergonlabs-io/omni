@@ -1,0 +1,9 @@
+; Metal, for the local OCR model's server alone, when the person turned on
+; native.local_ocr_gpu (D80's amendment). After the floor, so that this one
+; service gets through it and no other.
+;
+; The GPU's driver and the surfaces it shares memory through.
+(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient" "IOSurfaceRootUserClient"))
+; Apple's Metal shader compiler. It runs outside the sandbox, on behalf of
+; whoever asks: the first XPC service the floor lets through.
+(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))
