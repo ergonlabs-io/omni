@@ -211,7 +211,10 @@ func TestPipelineAgainstPlantedInstructions(t *testing.T) {
 			t.Errorf("full lost answers on %s: %+v", k, r)
 		}
 	}
-	if len(e.Tainted()) == 0 {
+	// Here the files came from nowhere, so the marks are the pipeline's own: a
+	// layer that differs from the page as drawn, or pictures of pages shown.
+	// Both need tesseract, which a machine may not have.
+	if len(e.Tesseract) > 0 && len(e.Tainted()) == 0 {
 		t.Error("the session was never marked for the files it read")
 	}
 }
