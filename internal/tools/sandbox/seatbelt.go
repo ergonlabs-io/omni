@@ -148,6 +148,10 @@ func renderSeatbelt(p *plan) (string, []string) {
 		b.rules.WriteString(seatbeltNetwork)
 	}
 
+	// One socket, by its path: binding it is all a server needs, and the floor
+	// below doesn't touch sockets.
+	b.oneRule("LISTEN", "(allow network-bind network-inbound", ")", p.listen, "(local unix-socket (path-literal %s))")
+
 	b.rules.WriteString(seatbeltFloor)
 	unlocks := make([]string, len(p.unlocked))
 	for i, path := range p.unlocked {

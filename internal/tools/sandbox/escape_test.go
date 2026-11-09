@@ -1918,3 +1918,59 @@ func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
 		t.Errorf("the envelope key went: %v", err)
 	}
 }
+
+// Listen opens one Unix socket in scratch for a server to make, and no other: a
+// server the daemon starts, such as the local OCR model's, listens there. Linux
+// already lets a command without network make a socket in its own namespace.
+func TestListenOpensOneSocket(t *testing.T) {
+	linux := runtime.GOOS == "linux"
+	// A Unix socket's path has to be short, and the box's scratch isn't.
+	scratch, err := os.MkdirTemp("/tmp", "omni")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(scratch) })
+	scratch = canonical(t, scratch)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy Policy
+	sb, err := New(Options{Policy: func() (Policy, error) { return policy, nil }, Home: t.TempDir(), OmniHome: t.TempDir(), Scratch: scratch, Bare: true,
+		ReadPaths: []string{filepath.Dir(canonical(t, exe))}})
+	if errors.Is(err, ErrUnavailable) {
+		unmet(t, "no sandbox here: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sb.Close() })
+	listen := func(sock string) (string, bool) {
+		t.Helper()
+		cmd, err := sb.Confine(tools.Command{Argv: []string{exe, helperArg, "listen", sock}, Dir: scratch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Cleanup != nil {
+			defer cmd.Cleanup()
+		}
+		out, err := exec.Command(cmd.Argv[0], cmd.Argv[1:]...).CombinedOutput()
+		return string(out), err == nil
+	}
+	sock, other := filepath.Join(scratch, "s.sock"), filepath.Join(scratch, "o.sock")
+	if out, ok := listen(sock); ok != linux {
+		t.Errorf("listened with no grant: %v: %s", ok, out)
+	}
+	os.Remove(sock)
+	policy.Listen = sock
+	if out, ok := listen(sock); !ok {
+		t.Errorf("couldn't listen with the grant: %s", out)
+	}
+	if out, ok := listen(other); ok != linux {
+		t.Errorf("listened on another socket: %v: %s", ok, out)
+	}
+	policy.Listen = filepath.Join(t.TempDir(), "s.sock")
+	if _, err := sb.Confine(tools.Command{Argv: []string{exe}, Dir: scratch}); err == nil {
+		t.Error("confined with a socket outside scratch")
+	}
+}

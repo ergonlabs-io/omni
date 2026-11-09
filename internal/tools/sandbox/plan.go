@@ -61,6 +61,7 @@ type plan struct {
 	unlocked  []string
 	attached  []string // holes in the floor, for reading only
 	programs  []string // of those, the ones whose programs may also run
+	listen    []string // a Unix socket a server may make and accept on, both spellings
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
 	repoRoots []string // folders to look for repositories in
@@ -130,6 +131,18 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	for _, dir := range policy.Programs {
 		p.attached = appendBoth(p.attached, dir)
 		p.programs = appendBoth(p.programs, dir)
+	}
+	if policy.Listen != "" {
+		if !filepath.IsAbs(policy.Listen) || !within(s.scratch, filepath.Clean(policy.Listen)) {
+			return nil, fmt.Errorf("sandbox: a socket to listen on must be in scratch: %s", policy.Listen)
+		}
+		// The socket doesn't exist yet: the directory it goes in is what has a
+		// canonical name.
+		p.listen = []string{filepath.Clean(policy.Listen)}
+		dir, base := filepath.Split(filepath.Clean(policy.Listen))
+		if c, err := project.Canonical(dir); err == nil && filepath.Join(c, base) != p.listen[0] {
+			p.listen = append(p.listen, filepath.Join(c, base))
+		}
 	}
 	// The device key is the floor's like the rest of omni's home, and no hole reaches
 	// it: not one above its directory, which would open it, nor one inside.

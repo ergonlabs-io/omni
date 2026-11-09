@@ -40,6 +40,9 @@ type Service struct {
 	// OCR is the OCR model installed on this machine that `omni doc look` reads
 	// pages with. Nil means none, and pages go to the session's model instead.
 	OCR LocalOCR
+	// OCRProblem says why there is no OCR model when the person turned local OCR
+	// on (native.local_ocr), in a phrase. Empty when it is off or there is one.
+	OCRProblem string
 	// Sending says where pictures of pages would go, and whether they may. Nil
 	// means nowhere: they are never sent.
 	Sending func() Sending

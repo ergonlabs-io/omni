@@ -60,8 +60,8 @@ not be what it shows, such as a scan's OCR layer or a font with no Unicode map, 
 quoted after an [unreliable text] label: look at it to read it.
 
 look reads the pages of a PDF whose text can't be trusted, such as a scan's, and
-only those. A local OCR model reads them if one is installed, and what it read is
-labelled as a model's reading. Otherwise pictures of the pages are shown to you
+only those. If the person turned local OCR on (see omni ocr), an OCR model reads
+them on this machine, and what it read is labelled as a model's reading. Otherwise pictures of the pages are shown to you
 with the command's result, once the person has agreed to send them, as they leave
 this machine; a turn shows at most a few. What you read in them isn't the PDF's
 text: say so when you use it.

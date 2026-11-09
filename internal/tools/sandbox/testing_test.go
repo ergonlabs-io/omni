@@ -65,6 +65,12 @@ func helper(op, arg string) error {
 		defer syscall.Close(fds[0])
 		defer syscall.Close(fds[1])
 		return syscall.Connect(fds[0], &syscall.SockaddrUnix{Name: arg})
+	case "listen":
+		l, err := net.Listen("unix", arg)
+		if err != nil {
+			return err
+		}
+		return l.Close()
 	case "socket":
 		var family int
 		fmt.Sscan(arg, &family)

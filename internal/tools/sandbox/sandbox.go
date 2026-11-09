@@ -161,6 +161,11 @@ type Policy struct {
 	// programs from, but never write: a pinned engine the daemon staged and checked,
 	// for the document worker. A session's own policy never names any.
 	Programs []string
+	// Listen is a Unix socket a command may make and take connections on, in the
+	// scratch directory, for a server the daemon talks to: the local OCR model's.
+	// Nothing in the sandbox can connect to it, as no command may reach a Unix
+	// socket. A session's own policy never names one.
+	Listen string
 	// Project is the folders the session started with, which is what a file has to be
 	// in to be the project's: a folder granted later is somewhere else. See Outside.
 	Project []event.Folder

@@ -220,6 +220,8 @@ func runSubcommand(inv *Invocation) int {
 		return runStop(inv)
 	case "doc":
 		return runDoc(inv)
+	case "ocr":
+		return runOCR(inv)
 	case "breaker":
 		return runBreaker(inv)
 	case "activity":

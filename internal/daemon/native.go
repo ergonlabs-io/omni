@@ -51,8 +51,9 @@ type Native struct {
 	Sending func(event.SessionMeta) docs.Sending
 	// OCR finds the local OCR model `omni doc look` reads pages with, asked for
 	// each run so that one a person installs is used from a session's next. It
-	// finds none unless native.local_ocr is on (D80). Nil means none.
-	OCR func() docs.LocalOCR
+	// finds none unless native.local_ocr is on (D80), and with it on but none
+	// ready, says why. Nil means none.
+	OCR func() (docs.LocalOCR, string)
 	// Tesseract finds the tesseract a person installed, that the document
 	// worker compares PDFs with how they are drawn by, asked for each run. Nil
 	// means none.
@@ -220,7 +221,7 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 		svc.Sending = func() docs.Sending { return n.Sending(meta) }
 	}
 	if n.OCR != nil {
-		svc.OCR = n.OCR()
+		svc.OCR, svc.OCRProblem = n.OCR()
 	}
 	return svc
 }

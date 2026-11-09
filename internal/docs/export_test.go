@@ -1,6 +1,11 @@
 package docs
 
-import "io"
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+)
 
 // WithEngine makes a Client run engine in place of the staged Node, for tests.
 func WithEngine(o Options, engine func(staged, call string) ([]string, []string)) Options {
@@ -80,3 +85,54 @@ func SetMemoryBudget(s *Stage, n int64) {
 	s.budgetOnce.Do(func() {})
 	s.budget = newBudget(n)
 }
+
+// OCRLoaded says whether TeleOCR's server is running for a probe.
+func OCRLoaded(p OCRProbe) bool {
+	r, _ := p.runner()
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.proc == nil {
+		return false
+	}
+	select {
+	case <-r.proc.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// StampOCRFiles records the model files in dir as checked, as Fetch does, so a
+// test can stand in sparse files of the pinned sizes for them.
+func StampOCRFiles(t interface{ Fatal(...any) }, dir string) {
+	var rec []verifiedFile
+	for _, f := range TeleOCR.Files {
+		fi, err := os.Stat(filepath.Join(dir, f.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec = append(rec, verifiedFile{Name: f.Name, Size: f.Size, SHA256: f.SHA256, ModTime: fi.ModTime().UnixNano()})
+	}
+	data, _ := json.Marshal(rec)
+	if err := os.WriteFile(filepath.Join(dir, verifiedName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// LayoutLabels is the labels of the blocks a layout names, in order.
+func LayoutLabels(s string) []string {
+	var out []string
+	for _, b := range parseLayout(s) {
+		out = append(out, b.label)
+	}
+	return out
+}
+
+var (
+	OTSLRows    = otslRows
+	Resize      = resize
+	LoadFailure = loadFailure
+)

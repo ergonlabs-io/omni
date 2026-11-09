@@ -60,6 +60,9 @@ func docClient(verb string, files []string) int {
 // TestMain lets this test binary be the worker, as omni's binary is, and a fake
 // engine that does what a compromised one would.
 func TestMain(m *testing.M) {
+	if mode, ok := fakeLlamaMode(os.Args); ok {
+		os.Exit(fakeLlama(mode, os.Args[1:]))
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case docs.Arg:
