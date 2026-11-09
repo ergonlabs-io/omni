@@ -96,6 +96,7 @@ var layers = map[string]layer{
 	"internal/benchharness": layerRuntime,
 	"internal/bridge":       layerRuntime,
 	"internal/daemon":       layerRuntime,
+	"internal/pdfeval":      layerRuntime, // DOC-23: reads PDFs through the document service
 	"internal/testenv":      layerRuntime, // drives cmd/omni as processes, and imports none of it
 
 	"cmd/omni":       layerCommands,
