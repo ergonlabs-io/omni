@@ -135,6 +135,16 @@ go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set
   --model-url https://openrouter.ai/api --key-env OPENROUTER_API_KEY --history <file> --out <dir>
 ```
 
+- `--max-calls-total N` holds the whole campaign to N model calls, counted at the gate (each attempt at the
+  provider, a retry after a 429 included). A hosted-free run defaults to 900 (`--help` says why: OpenRouter's
+  free tier allows 1,000 requests a day for the account); local and scripted runs have no default. Calls
+  already made by a resumed campaign count: its journal, plus the wire record of any run cut short before
+  it was journaled. Once N is reached no run starts, and the run in progress is
+  stopped at its next call with status `call-capped`: not a failure, never scored, redone if the campaign is
+  resumed with a higher N. The report says how many calls were made and how many runs the cap stopped.
+- `--only @free-tier` runs the 8-task routine subset of `repotasks-public` listed, with a reason for each, in
+  `repotasks-public/free-tier.subset` (about 500 calls at N=3 with omni-native and opencode). `--only @name`
+  reads `<tasks>/name.subset`: one task ID a line, `#` starts a comment.
 - `--key-env` names the variable. Its value is read on this machine, the variable is removed from
   omni-bench's own environment (so docker, git and go never inherit it), and the value is held as a
   `Secret` that prints as `[redacted]`.

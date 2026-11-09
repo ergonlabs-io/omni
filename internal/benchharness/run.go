@@ -30,7 +30,10 @@ const (
 	StatusPassed  = "passed"
 	StatusFailed  = "failed"
 	StatusLimited = "limited" // a rate limit outlasted what one run may wait
-	StatusError   = "error"   // the runner or the verifier broke
+	// StatusCallCap is a run stopped by the campaign's call cap. It is not a failure, is
+	// never scored, and is redone if the campaign is resumed with room for it.
+	StatusCallCap = "call-capped"
+	StatusError   = "error" // the runner or the verifier broke
 )
 
 // cleanupWait bounds removing what a run left, which has to work after a cancel.
@@ -98,6 +101,8 @@ type RunConfig struct {
 	MaxHold   time.Duration
 	// MaxCalls holds the run to this many model calls. Zero is no limit.
 	MaxCalls int
+	// Budget is the campaign's shared call cap. Nil is none.
+	Budget *CallBudget
 	// Version is omni's own, for the recording.
 	Version string
 }
@@ -111,7 +116,7 @@ func Run(ctx context.Context, c RunConfig) *RunResult {
 		r.Status, r.Error = StatusError, err.Error()
 		return r
 	}
-	if err := run(ctx, c, r); err != nil && r.Status != StatusLimited {
+	if err := run(ctx, c, r); err != nil && r.Status != StatusLimited && r.Status != StatusCallCap {
 		r.Status, r.Error = StatusError, err.Error()
 	}
 	r.Error = c.ModelKey.Scrub(r.Error)
@@ -185,7 +190,7 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 			_ = px.Shutdown(ctx)
 			_ = rec.Close()
 		})
-		gate = &Gate{Upstream: px.URL(), Model: c.Model, Instruction: c.Task.Instruction, MaxHold: c.MaxHold, MaxCalls: c.MaxCalls,
+		gate = &Gate{Upstream: px.URL(), Model: c.Model, Instruction: c.Task.Instruction, MaxHold: c.MaxHold, MaxCalls: c.MaxCalls, Budget: c.Budget,
 			Client: &http.Client{Transport: &http.Transport{DisableCompression: true}}}
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -245,6 +250,13 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 		if s.HoldBlown {
 			r.Status = StatusLimited
 			return errors.New("a rate limit lasted past what one run may wait")
+		}
+		if s.CallCapped {
+			r.Status = StatusCallCap
+			if u, uerr := waitUsage(usagePath); uerr == nil {
+				r.Usage = u
+			}
+			return errors.New("the campaign's call cap was reached, so this run was stopped")
 		}
 	}
 	if err != nil {
@@ -412,9 +424,9 @@ func runAgent(ctx context.Context, c RunConfig, s *Stage, gate *Gate) (end Agent
 		}
 		return gate.Stats().Held
 	}
-	var blown <-chan struct{}
+	var blown, capped <-chan struct{}
 	if gate != nil {
-		blown = gate.Blown()
+		blown, capped = gate.Blown(), gate.Capped()
 	}
 	type outcome struct {
 		end AgentEnd
@@ -433,6 +445,9 @@ func runAgent(ctx context.Context, c RunConfig, s *Stage, gate *Gate) (end Agent
 		case o := <-done:
 			return o.end, time.Since(began) - held(), timedOut, o.err
 		case <-blown:
+			cancel()
+			return end, time.Since(began) - held(), false, nil
+		case <-capped:
 			cancel()
 			return end, time.Since(began) - held(), false, nil
 		case <-tick.C:

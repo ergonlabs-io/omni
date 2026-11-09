@@ -222,7 +222,7 @@ func runCampaign(ctx context.Context, args []string) error {
 	dir := fs.String("tasks", "", "dataset checkout")
 	out := fs.String("out", "", "campaign directory; running again resumes it")
 	set := fs.String("set", bh.SetTuning, "tuning, held-out or fixture")
-	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them")
+	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
 	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle")
 	n := fs.Int("n", bh.MinReplicates, "runs per task and harness")
 	model := fs.String("model", "", "model name")
@@ -235,6 +235,7 @@ func runCampaign(ctx context.Context, args []string) error {
 	milestone := fs.String("milestone", "", "what a paid run is for. Paid runs need it and --budget-usd")
 	budget := fs.Float64("budget-usd", 0, "the most a paid run may spend, set by a person. Its worst case has to fit under it")
 	maxCalls := fs.Int("max-calls", 0, "hold each run to this many model calls (paid runs default to 200)")
+	maxCallsTotal := fs.Int("max-calls-total", 0, fmt.Sprintf("hold the whole campaign to this many model calls, counted at the gate across all runs, including calls already made by a resumed campaign (its journal, and the wire record of any run that was cut short before it was journaled). Past it no run starts and a run in progress stops at its next call (status %s, not failed). A hosted-free run defaults to %d, because OpenRouter's free tier allows 1,000 requests a day for the account; a local or scripted run has no default", bh.StatusCallCap, bh.DefaultHostedFreeMaxCallsTotal))
 	maxInput := fs.Int64("max-input", 0, "input tokens a call may carry, for the worst case (default 200000)")
 	maxOutput := fs.Int64("max-output", 0, "output tokens a call may produce, for the worst case (default 32000)")
 	historyPath := fs.String("history", "", "run history file: this run is added to it, and a dev run on a held-out task is refused. Required for held-out runs")
@@ -276,7 +277,10 @@ func runCampaign(ctx context.Context, args []string) error {
 		}
 	}
 	if *only != "" {
-		want := strings.Split(*only, ",")
+		want, err := expandOnly(*dir, *only)
+		if err != nil {
+			return err
+		}
 		for _, id := range want {
 			if !slices.ContainsFunc(pinned, func(p bh.PinnedTask) bool { return p.ID == id }) {
 				return fmt.Errorf("%s isn't in the %s set", id, *set)
@@ -311,7 +315,11 @@ func runCampaign(ctx context.Context, args []string) error {
 	if *scripted {
 		class = bh.ClassLocal // a script is no model, and sends nothing anywhere
 	}
-	policy := bh.RunPolicy{Model: *model, Class: class, Milestone: *milestone, CapUSD: *budget, Tasks: tasks,
+	callsTotal, err := callCap(*maxCallsTotal, class, *scripted)
+	if err != nil {
+		return err
+	}
+	policy := bh.RunPolicy{MaxCallsTotal: callsTotal, Model: *model, Class: class, Milestone: *milestone, CapUSD: *budget, Tasks: tasks,
 		Harnesses: hs, N: *n, MaxCallsPerRun: *maxCalls, MaxInput: *maxInput, MaxOutput: *maxOutput}
 	lim, err := policy.Check(ledger.DefaultPrices(), time.Now())
 	if err != nil {
@@ -367,10 +375,13 @@ func runCampaign(ctx context.Context, args []string) error {
 	if err := recordRun(*historyPath, *set, *out, tasks, hs, manifest, local); err != nil {
 		return err
 	}
+	if callsTotal > 0 {
+		log.Printf("campaign call cap: %d model calls in all%s", callsTotal, map[bool]string{true: "", false: " (the hosted-free default: OpenRouter's free tier allows 1,000 requests a day)"}[*maxCallsTotal > 0])
+	}
 	engine := bh.Docker{}
 	c := &bh.Campaign{Engine: engine, Binaries: &bh.Binaries{Repo: repo, Cache: cache, Ctx: ctx, OpencodePath: *opencodeBin}, Harnesses: hs,
 		Images: map[string]string{}, Model: *model, ModelDigest: digest, Set: *set, N: *n, Out: *out,
-		Version: commit, MaxHold: *maxHold, Log: log.Default(), ModelClass: class, ModelKey: modelKey}
+		Version: commit, MaxHold: *maxHold, Log: log.Default(), ModelClass: class, ModelKey: modelKey, MaxCallsTotal: callsTotal}
 	if policy.CallLimitEnforced() {
 		c.MaxCalls = *maxCalls
 		if c.MaxCalls <= 0 {
@@ -393,7 +404,50 @@ func runCampaign(ctx context.Context, args []string) error {
 	if err := c.Run(ctx); err != nil {
 		return err
 	}
-	return writeReport(*out, reportContext(*set, *model, digest, class, *scripted, *n, commit), *historyPath, manifest, local)
+	rc := reportContext(*set, *model, digest, class, *scripted, *n, commit)
+	rc.MaxCallsTotal = callsTotal
+	return writeReport(*out, rc, *historyPath, manifest, local)
+}
+
+// expandOnly turns --only's list into task IDs, reading an @name entry from
+// <tasks>/name.subset: one task ID per line, with # starting a comment.
+func expandOnly(dir, only string) ([]string, error) {
+	var ids []string
+	for _, item := range strings.Split(only, ",") {
+		name, ok := strings.CutPrefix(item, "@")
+		if !ok {
+			ids = append(ids, item)
+			continue
+		}
+		if name == "" || strings.ContainsAny(name, "/\\.") {
+			return nil, fmt.Errorf("--only @%s: a subset name is letters, digits and dashes", name)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name+".subset"))
+		if err != nil {
+			return nil, fmt.Errorf("--only @%s: no such subset in %s: %w", name, dir, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			if f := strings.Fields(line); len(f) > 0 {
+				ids = append(ids, f[0])
+			}
+		}
+	}
+	return ids, nil
+}
+
+// callCap is the campaign-wide call cap: the one asked for, else the hosted-free
+// default, else none. A scripted or local run has no default.
+func callCap(asked int, class bh.ModelClass, scripted bool) (int, error) {
+	switch {
+	case asked < 0:
+		return 0, errors.New("--max-calls-total can't be negative")
+	case asked > 0:
+		return asked, nil
+	case class == bh.ClassHostedFree && !scripted:
+		return bh.DefaultHostedFreeMaxCallsTotal, nil
+	}
+	return 0, nil
 }
 
 // keyEnvName is what an environment variable's name looks like. A key has

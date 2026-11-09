@@ -109,8 +109,11 @@ type RunPolicy struct {
 	// MaxCallsPerRun, MaxInput and MaxOutput bound one run and one call. Zero
 	// takes the default.
 	MaxCallsPerRun int
-	MaxInput       int64
-	MaxOutput      int64
+	// MaxCallsTotal is the campaign-wide call cap the gate holds, zero for none. It is
+	// only described here: it doesn't change what the policy allows.
+	MaxCallsTotal int
+	MaxInput      int64
+	MaxOutput     int64
 }
 
 // Limits is the most a campaign can do, as checked before it starts.
@@ -251,6 +254,9 @@ func (l Limits) Describe(p RunPolicy) string {
 		fmt.Fprintf(&b, "  maximum model calls: %d (%d per run, held by the gate)\n", l.MaxCalls, p.MaxCallsPerRun)
 	} else {
 		fmt.Fprintf(&b, "  maximum model calls: %d if each run makes %d (the default; not held by the gate for a free model, so runs may make more)\n", l.MaxCalls, p.MaxCallsPerRun)
+	}
+	if p.MaxCallsTotal > 0 {
+		fmt.Fprintf(&b, "  campaign call cap: %d calls in all, held by the gate (calls already in a resumed journal count); past it no run starts\n", p.MaxCallsTotal)
 	}
 	switch {
 	case l.WorstCaseUSD == nil:

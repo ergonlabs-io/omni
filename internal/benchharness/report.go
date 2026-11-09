@@ -32,6 +32,10 @@ type ReportContext struct {
 	// false when there was none, which is not the same as a clean one.
 	History      []HistoryEntry `json:"history,omitempty"`
 	HistoryGiven bool           `json:"history_given"`
+	// MaxCallsTotal is the campaign-wide cap on model calls, zero for none. CallsMade is
+	// every call in the journal, set by BuildReport.
+	MaxCallsTotal int `json:"max_calls_total,omitempty"`
+	CallsMade     int `json:"calls_made"`
 }
 
 // Metric is a number over a harness's scored runs.
@@ -287,6 +291,21 @@ func caveats(c ReportContext, r *Report) []string {
 	if !c.Scripted && !strings.Contains(c.Model, "claude") && !strings.Contains(c.Model, "gpt") {
 		notes = append(notes, "A free or local model's results are regression signals only, not evidence of how a harness does on a frontier model.")
 	}
+	if c.MaxCallsTotal > 0 {
+		capped := 0
+		for _, run := range r.Runs {
+			if run.Status == StatusCallCap {
+				capped++
+			}
+		}
+		switch {
+		case capped > 0 || c.CallsMade >= c.MaxCallsTotal:
+			notes = append(notes, fmt.Sprintf("The campaign was limited to %d model calls in all and made %d. %d run(s) were stopped by the cap (status %s, not failed and not scored), and runs that had not started are missing from this report. Pass rates cover only the runs that finished.",
+				c.MaxCallsTotal, c.CallsMade, capped, StatusCallCap))
+		default:
+			notes = append(notes, fmt.Sprintf("The campaign was limited to %d model calls in all and made %d, so the cap did not stop it.", c.MaxCallsTotal, c.CallsMade))
+		}
+	}
 	notes = append(notes, heldOutNotes(c)...)
 	notes = append(notes, sampleSizeNotes(r)...)
 	for _, h := range r.Harnesses {
@@ -306,6 +325,9 @@ func BuildReport(ctx ReportContext, all []*RunResult) *Report {
 	slices.SortFunc(runs, func(a, b *RunResult) int {
 		return cmp.Or(cmp.Compare(a.Task, b.Task), cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.Replicate, b.Replicate))
 	})
+	for _, run := range all {
+		ctx.CallsMade += run.Usage.Calls
+	}
 	r := &Report{Context: ctx, Runs: runs}
 	var names []string
 	for _, run := range runs {

@@ -1,0 +1,16 @@
+# free-tier: the routine hosted-free subset of repotasks-public. Select it with --only @free-tier.
+# One task per line, then why it is here. Chosen from the 2026-11-08 campaign (see LOG.md): nemotron-3-ultra
+# on omni-native and opencode, N=3, 21 tasks. The per-task tables of that run were lost, so the scores
+# quoted below are only those the 2026-11-08 LOG.md entry records (its "Per task" paragraph), plus the task files. At N=3 and about 10 calls a run this is 8 x 3 x 2 model harnesses
+# = 48 runs, roughly 500 calls, against 1,100 for the full set.
+#
+# Tasks where the harnesses differed or passed only sometimes (the ones that can move):
+h05-free-slots        # the one task the harnesses differed on: omni 1/3, opencode 0/3
+h02-lru-two-bugs      # passed only sometimes: omni 1/3, opencode 1/3; two bugs in one file
+h04-topo-order        # failed 0/3 for both; a regression check that stays hard
+h06-config-env        # failed 0/3 for both; multi-file (app/), hidden cases beyond the visible test
+t07-strip-whitespace  # failed 0/3 for both on an easy task: the fix strips but keeps split('='), so "value contains =" fails
+# Easy tasks that both harnesses passed 3/3, as a sanity check that nothing broke:
+t01-add-subtracts     # the simplest single-line fix; also what the earlier smoke run used
+t04-leap-year         # easy, a fix with related cases the visible test doesn't show
+t11-multifile-helper  # easy, but the bug is in a helper in another file: checks reading across files

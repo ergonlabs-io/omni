@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"io"
 	"log"
 	"net/http"
@@ -53,7 +54,16 @@ type Campaign struct {
 	MaxHold time.Duration
 	// MaxCalls holds each run to this many model calls. Zero is no limit.
 	MaxCalls int
-	Log      *log.Logger
+	// MaxCallsTotal caps the model calls of the whole campaign, counted at the gate. Calls
+	// already in the journal count. Once it is reached no run starts, and a run in
+	// progress stops at its next call with StatusCallCap. Zero is no cap.
+	MaxCallsTotal int
+	Log           *log.Logger
+
+	// Budget is built by Run from MaxCallsTotal and the journal.
+	Budget *CallBudget
+	// CapReached is set by Run when it stopped because the cap was.
+	CapReached bool
 }
 
 // Pins is everything a campaign holds fixed. A resumed campaign has to match it,
@@ -175,6 +185,12 @@ func (c *Campaign) Run(ctx context.Context) error {
 	if err := c.pins(); err != nil {
 		return err
 	}
+	c.CapReached = false
+	runs, err := ReadJournal(c.Out)
+	if err != nil {
+		return err
+	}
+	c.Budget = NewCallBudget(c.MaxCallsTotal, c.callsMade(runs))
 	for {
 		runs, err := ReadJournal(c.Out)
 		if err != nil {
@@ -182,6 +198,9 @@ func (c *Campaign) Run(ctx context.Context) error {
 		}
 		todo, waiting := c.remaining(runs)
 		if len(todo) == 0 {
+			return nil
+		}
+		if c.stopForCap() {
 			return nil
 		}
 		if waiting {
@@ -196,6 +215,9 @@ func (c *Campaign) Run(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if c.stopForCap() {
+				return nil
+			}
 			r := c.runOne(ctx, step)
 			if ctx.Err() != nil {
 				return ctx.Err() // a run cut short says nothing, so it's redone next time
@@ -207,6 +229,43 @@ func (c *Campaign) Run(ctx context.Context) error {
 				r.Status, r.Reward, r.WallSec, r.Usage.Calls, strings.Join(r.Flags, ","), r.Error)
 		}
 	}
+}
+
+// callsMade counts the calls a campaign has already spent. The journal has them for
+// finished runs; a run that was cut short was never journaled, but its recorder
+// wrote every call to disk as it was made, so each run directory counts as the
+// larger of what the journal says for it and the rows on its wire.
+func (c *Campaign) callsMade(journal []*RunResult) int {
+	perDir := map[string]int{}
+	for _, r := range journal {
+		perDir[filepath.Clean(r.Dir)] += r.Usage.Calls
+	}
+	dirs, _ := filepath.Glob(filepath.Join(c.Out, "runs", "*", "*", "*"))
+	for _, d := range dirs {
+		files, _ := filepath.Glob(filepath.Join(d, "wire", "*", ledger.RowsFile))
+		rows := 0
+		for _, f := range files {
+			if r, err := readRows(f); err == nil {
+				rows += len(r)
+			}
+		}
+		perDir[filepath.Clean(d)] = max(perDir[filepath.Clean(d)], rows)
+	}
+	total := 0
+	for _, n := range perDir {
+		total += n
+	}
+	return total
+}
+
+// stopForCap says whether the campaign's call cap is used up, so no run may start.
+func (c *Campaign) stopForCap() bool {
+	if c.Budget == nil || !c.Budget.Exhausted() {
+		return false
+	}
+	c.CapReached = true
+	c.Log.Printf("call cap reached: %d of %d model calls made, so no further run starts", c.Budget.Used(), c.Budget.Max())
+	return true
 }
 
 type planStep struct {
@@ -276,6 +335,7 @@ func (c *Campaign) runOne(ctx context.Context, s planStep) *RunResult {
 		Dir:       filepath.Join(c.Out, "runs", s.task.ID, s.harness.Name(), fmt.Sprintf("%d-%d", s.replicate, s.attempt)),
 		MaxHold:   c.MaxHold,
 		MaxCalls:  c.MaxCalls,
+		Budget:    c.Budget,
 		Version:   c.Version,
 	})
 }

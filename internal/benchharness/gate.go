@@ -52,7 +52,11 @@ type Gate struct {
 	// MaxCalls is how many generation calls one run may make. Zero is no limit.
 	// A call past it is refused, so a runaway loop on a paid model stops.
 	MaxCalls int
-	Client   *http.Client
+	// Budget is the campaign's shared call cap, if it has one. Each attempt at the
+	// model, a retry after a rate limit included, spends one call, because the
+	// provider counts each. A call past the cap is refused and Capped is closed.
+	Budget *CallBudget
+	Client *http.Client
 
 	mu      sync.Mutex
 	held    time.Duration
@@ -63,6 +67,10 @@ type Gate struct {
 	blown   bool
 	blownC  chan struct{}
 	once    sync.Once
+
+	capped    bool
+	cappedC   chan struct{}
+	cappedOne sync.Once
 }
 
 // GateStats is what the gate saw of a run.
@@ -72,13 +80,15 @@ type GateStats struct {
 	Refused   []string
 	Probes    []string
 	HoldBlown bool
+	// CallCapped says the campaign's call cap stopped this run.
+	CallCapped bool
 }
 
 // Stats reports what happened so far.
 func (g *Gate) Stats() GateStats {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	s := GateStats{Held: g.held, RateLimit: g.limited, HoldBlown: g.blown}
+	s := GateStats{Held: g.held, RateLimit: g.limited, HoldBlown: g.blown, CallCapped: g.capped}
 	s.Refused = append(s.Refused, g.refused...)
 	for w := range g.probes {
 		s.Probes = append(s.Probes, w)
@@ -90,6 +100,23 @@ func (g *Gate) Stats() GateStats {
 func (g *Gate) Blown() <-chan struct{} {
 	g.once.Do(func() { g.blownC = make(chan struct{}) })
 	return g.blownC
+}
+
+// Capped is closed when the campaign's call cap has been reached by this run.
+func (g *Gate) Capped() <-chan struct{} {
+	g.cappedOne.Do(func() { g.cappedC = make(chan struct{}) })
+	return g.cappedC
+}
+
+func (g *Gate) capReached() {
+	g.Capped()
+	g.mu.Lock()
+	first := !g.capped
+	g.capped = true
+	g.mu.Unlock()
+	if first {
+		close(g.cappedC)
+	}
 }
 
 func (g *Gate) refuse(w http.ResponseWriter, status int, why string) {
@@ -144,6 +171,11 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for attempt := 0; ; attempt++ {
+		if g.Budget != nil && !strings.HasSuffix(r.URL.Path, "/count_tokens") && !g.Budget.Take() {
+			g.capReached()
+			g.refuse(w, http.StatusForbidden, fmt.Sprintf("the campaign is held to %d model calls in all, and has made them", g.Budget.Max()))
+			return
+		}
 		resp, err := g.forward(r.Context(), r, body)
 		if err != nil {
 			if r.Context().Err() == nil {

@@ -5,6 +5,63 @@ omni commit, harness versions, model, task set, limits and anything that makes t
 untrustworthy. Per-run tables are in the campaign's `report.md` (under `bench-out/`, which is
 git-ignored; the numbers below are copied from it).
 
+## 2026-11-09: nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter), 8-task free-tier subset, N=3
+
+First routine run under the new campaign call cap. Same model, harness versions and arm as the
+2026-11-08 entry.
+
+- omni `29452db58eaf-dirty` (worktree uncommitted: the call cap, `@free-tier` subset and their tests)
+- opencode `1.19.5`, the npm `opencode-linux-arm64` tarball fetched into a scratchpad, `dist.integrity`
+  sha512 checked against the registry before use, passed with `--opencode-bin`
+- Model `https://openrouter.ai/api#nvidia/nemotron-3-ultra-550b-a55b:free`, class `hosted-free`, no digest.
+- Tasks: `--only @free-tier`, the 8 tasks listed in `repotasks-public/free-tier.subset` (each with its
+  reason): h02, h04, h05, h06, t07 (where the last run differed or failed) and t01, t04, t11 (easy sanity
+  checks). All public and dev. Harnesses: omni-native, opencode, control-null, control-oracle.
+- N=3. `omni-bench estimate` on a 4-run dry run (t01 and h04, N=1, 27 calls, `bench-out/l10-dry-2026-11-09`)
+  projected about 324 calls at N=3 and about 540 at N=5. N=5 would have fit under 650 on that figure, but
+  the dry run had only two tasks and the 11-08 means (9.8 and 7.4 calls a run) put N=5 near 690, so N=3 it was.
+- Cap: `--max-calls-total 700`. Calls made: **418** across the two campaigns below (323 + 95), plus 27 in the
+  dry run: **445 today**. The cap never stopped anything (no run was `call-capped`). 4 of the 418 calls failed.
+  Runs that call a model: 48 in all (36 in the first campaign, 12 in the second).
+- Two campaigns, not one. In the first (`bench-out/l10-free-tier-2026-11-09`, cap 700) the pinned Docker
+  images of h04 and h06 stopped existing partway through ("No such image sha256:4e5f..." and
+  "...e877...", all runs of those tasks at once, 72 `error` entries with 0 calls, retried to the limit of
+  3). Their tags had been moved at 12:38 (`LastTagTime`) to images that were not the ones this campaign built:
+  another session on this machine, running at the same time, rebuilt the same `omni-bench/<task>:arm64` tags. h04 and h06 were run again as `bench-out/l10-free-tier-2026-11-09-h04-h06` (cap 377 = 700 - 323, so
+  the 700 total held across both). The other 6 tasks come from the first campaign. Nothing was pruned. The two
+  campaigns used different image builds of the same Dockerfiles, so h04 and h06 are not from the same pins as
+  the rest.
+- Wall time: first campaign 12:37 to 13:31, second 13:31 to 13:39. Two runs of t01 hit the 600 s agent limit
+  with 5 and 3 calls (omni-native passed, opencode failed): free-tier calls were taking minutes between
+  about 12:51 and 13:11, with no 429s. Later t01 runs took 17 to 285 s.
+- Key: read host-side from `OPENROUTER_API_KEY` (`--key-env`), sourced into the run's environment only.
+  A grep of `bench-out`, `internal`, `cmd` and the scratchpad for the key found it in no file. No containers
+  were left behind.
+
+Combined over both campaigns (the per-campaign `report.md` files hold the intervals; they are not combined):
+
+| harness | pass | pass rate | calls mean | wall s mean |
+|---|---|---|---|---|
+| control-null | 0/24 | 0.00 | 0 | 0.0 |
+| control-oracle | 24/24 | 1.00 | 0 | 0.1 |
+| omni-native | 14/24 | 0.58 | 9.8 | 59.3 (includes one 600 s run) |
+| opencode | 11/24 | 0.46 | 7.6 | 49.6 (includes one 600 s run) |
+
+Per task, omni-native / opencode (of 3): h02 3 / 1, h04 0 / 0, h05 1 / 2, h06 0 / 0, t01 3 / 2, t04 3 / 3,
+t07 1 / 0, t11 3 / 3.
+
+Against 11-08: h04 and h06 failed for both again, and t07 failed for opencode again but omni passed once.
+h05 went the other way (opencode 2/3, omni 1/3), so its 11-08 difference was noise or a pair that swaps.
+h02 was omni 3/3 here; the 11-08 entry records omni 1/3 and opencode 1/3. The sanity tasks were not all clean: t01 opencode failed once, at the 600 s
+limit. 8 tasks and N=3 can't separate 14/24 from 11/24, and the 11-08 conclusion stands: no difference in
+pass rate can be told from noise.
+
+Odd: the report's "What this can and can't show" still lists the Terminal-Bench held-out tasks for the
+`repo` set (as in 11-08); the cap note is new ("limited to 700 model calls in all and made 323, so the cap
+did not stop it").
+
+What this can't show: anything about a frontier model, held-out tasks, or paid-token cost.
+
 ## 2026-11-08: nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter), 21 public tasks, N=3
 
 First real run of `omni-bench` on a hosted free model. Same model as the 2026-11-06 entry in
