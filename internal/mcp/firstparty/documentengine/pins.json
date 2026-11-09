@@ -1,37 +1,33 @@
 {
   "bundle": {
     "darwin-amd64": {
-      "manifest_sha256": "7d1f1d127280c6c24034a2eedd7c3ed70102985f5a7ccecf6d1772ba2539b2da",
-      "archive_sha256": "ee9ec87454e5bfff44fa940b4827dc04303fd0e5a0eab71a4049a17482fc3311",
-      "archive_size": 84708115,
-      "unpacked_size": 239903979
+      "manifest_sha256": "15a6ebb20bba71bdcac092cf772d256d94d05d6772c3f499150297b64aa44f92",
+      "archive_sha256": "124a3b7d550f2ee16d61bac3d25f9d35d793f7826d60092ea7ae4306dc75ea96",
+      "archive_size": 45525381,
+      "unpacked_size": 124260644
     },
     "darwin-arm64": {
-      "manifest_sha256": "9300711ec6f5431ea7a0b7318549e7caf654e32720bc3e15183715bbbe5f83e5",
-      "archive_sha256": "bf8568ff7ce9aca4994f64e82155102ac69d9e301d539aadf17604bcbd8cf0c8",
-      "archive_size": 82684304,
-      "unpacked_size": 232176587
+      "manifest_sha256": "e9e0a0949482f146387034ffe75223e7813efd3210327e17dae3d50f09f6c6aa",
+      "archive_sha256": "f8f47b6154668f25339ca6788e964b5ae70d3607a47f90e9888ade7d24281252",
+      "archive_size": 44512304,
+      "unpacked_size": 119028020
     },
     "linux-amd64": {
-      "manifest_sha256": "befe42be98c61324b4c4ee6d8aad64edfe6995ff2516a2bd9c0c66f2b3be229b",
-      "archive_sha256": "efd138beea66646eb10d61ad13e2dfb5cf1e526634625fa07760ce14dd2f3bb3",
-      "archive_size": 91219672,
-      "unpacked_size": 251171592
+      "manifest_sha256": "9ed0630a263bf906ef4195a2e3dddf7423e86dcea96a258d9f26552cff3b2311",
+      "archive_sha256": "67ca727879572e1e0b16afdf6ca5d6fd75a9611c41b3fe6fb15a31efd2b30189",
+      "archive_size": 46103606,
+      "unpacked_size": 126123385
     },
     "linux-arm64": {
-      "manifest_sha256": "9c0e1660b22afb64cd58fc278e744f5cd04136c110ff3380c8f0937ae64c195a",
-      "archive_sha256": "4b95b32583faefaf61d72fb2c60cc028ab21b981bd6f0f447516a586d4a1c0fa",
-      "archive_size": 90031243,
-      "unpacked_size": 242880755
+      "manifest_sha256": "b8385d36499d7f1a9620b61cdaaf63d01bee5b8e1e68c2db9c8369dbef843d9e",
+      "archive_sha256": "d8220deb95d1fcd2a930a7ca36e5feb2099abcb3f23ad818ab82edd90309716d",
+      "archive_size": 44793313,
+      "unpacked_size": 120441772
     }
   },
   "comment": "Everything the document-engine bundle is made of, pinned. Change it only as README.md beside it says. Bundle hashes are written by make document-engine PINS=write.",
   "cooldown_days": 7,
   "node": {
-    "version": "22.23.4",
-    "published": "2026-10-20T00:00:00Z",
-    "security_fix": "",
-    "index": "https://nodejs.org/dist/index.json",
     "archives": {
       "darwin-amd64": {
         "url": "https://nodejs.org/dist/v22.23.4/node-v22.23.4-darwin-x64.tar.gz",
@@ -49,7 +45,37 @@
         "url": "https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-arm64.tar.gz",
         "sha256": "f7a1e486dbc8b286847815b477d4fb5e9fb963ed4489c3e1588853d685f589f9"
       }
-    }
+    },
+    "bundle": {
+      "darwin-amd64": {
+        "manifest_sha256": "e563df3010616980cab69130019f9c2d4bae02d51ce996d7a6224019b1909200",
+        "archive_sha256": "ef76193f387a03d847eff46a3d9efb71bc04d78ab3989727713a9c4ca9c84788",
+        "archive_size": 39185974,
+        "unpacked_size": 115643416
+      },
+      "darwin-arm64": {
+        "manifest_sha256": "41327fd56d0b7235bf35fa372f0401674e4788f69ae02bbf566202596a1d6f47",
+        "archive_sha256": "b0cce78911e5a8a9055005aab9ee3b9a118da0d3db6556d4d2e63184a2c5914b",
+        "archive_size": 38177139,
+        "unpacked_size": 113148648
+      },
+      "linux-amd64": {
+        "manifest_sha256": "91522c4423af6493fbe01c0e5007c1d90f3088567c926afa247e564b0661a4f8",
+        "archive_sha256": "0f577d3b5c585dd3e2ba1496ad1d4aa723648fbf34d3edcb0f64a4b76473d2a9",
+        "archive_size": 45109067,
+        "unpacked_size": 125048287
+      },
+      "linux-arm64": {
+        "manifest_sha256": "67e9f3352cb9c7f59de552845a5e53689966210e36bbd71dd95ea88f7a0b17ed",
+        "archive_sha256": "86ed14a7b83fa5a39415955ad7eb67559151aae1bef26dd39148b24d98e07bad",
+        "archive_size": 45241132,
+        "unpacked_size": 122439063
+      }
+    },
+    "index": "https://nodejs.org/dist/index.json",
+    "published": "2026-10-20T00:00:00Z",
+    "security_fix": "",
+    "version": "22.23.4"
   },
   "npm": {
     "registry": "https://registry.npmjs.org",

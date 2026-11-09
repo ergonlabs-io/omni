@@ -63,11 +63,11 @@ func (s *Stage) Dir() (string, error) {
 		return s.staged, nil
 	}
 	if !nodebundle.ValidHash(s.engine.Manifest) || s.engine.Root == "" {
-		return "", errorf(Unavailable, "The document engine isn't installed.")
+		return "", errorf(Unavailable, "The document engine isn't installed. The person can install it with omni setup documents, outside a session.")
 	}
 	if err := s.engine.Verify(); err != nil {
 		if errors.Is(err, documentengine.ErrNotInstalled) {
-			return "", errorf(Unavailable, "The document engine isn't installed.")
+			return "", errorf(Unavailable, "The document engine isn't installed. The person can install it with omni setup documents, outside a session.")
 		}
 		return "", errorf(Unavailable, "The document engine isn't the one this build of omni pins, so it won't run.")
 	}

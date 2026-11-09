@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine relay relay-image
+.PHONY: bench-fixtures all build test test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -218,13 +218,41 @@ dist:
 # The browser driver bundle, one per platform, from the pins and lockfile in
 # internal/mcp/firstparty/driver. It needs the network and never runs npm. It fails
 # if what it built isn't what pins.json pins; PINS=write records it instead, which is
-# how a pin changes. See internal/mcp/firstparty/driver/README.md.
+# how a pin changes. See internal/mcp/firstparty/driver/README.md. PLATFORM=darwin-arm64
+# (say) builds that platform's only.
 browser-driver:
-	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -out dist/browser-driver $(if $(filter write,$(PINS)),-write)
+	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -out dist/browser-driver $(if $(PLATFORM),-platform $(PLATFORM)) $(if $(filter write,$(PINS)),-write)
 
 # The document engines use the same builder and Node pin, with independent npm pins.
 document-engine:
-	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -bundle document-engine -out dist/document-engine $(if $(filter write,$(PINS)),-write)
+	go run ./internal/mcp/firstparty/driver/cmd/browserbundle -bundle document-engine -out dist/document-engine $(if $(PLATFORM),-platform $(PLATFORM)) $(if $(filter write,$(PINS)),-write)
+
+# Both bundles' archives, and the Node runtime's they run on, for every release
+# platform, beside make dist's tarballs and
+# in its checksums.txt, which is what a release carries: omni setup fetches them by
+# these names, and the desktop app packages its architecture's. Run it after make
+# dist, which empties dist. The builder fails on any byte that isn't what pins.json
+# pins, and check-bundles checks the copies against the pins again.
+BUNDLES := document-engine browser-driver
+
+dist-bundles:
+	@$(MAKE) --no-print-directory document-engine PLATFORM= PINS=
+	@$(MAKE) --no-print-directory browser-driver PLATFORM= PINS=
+	@for k in $(BUNDLES); do for p in $(PLATFORMS); do \
+		f=$$k-$${p%/*}-$${p#*/}.tar.gz; cp dist/$$k/$$f dist/$$f || exit 1; \
+	done; done
+	@# Both builds make the same Node runtime, each checked against the pins.
+	@for p in $(PLATFORMS); do \
+		f=node-runtime-$${p%/*}-$${p#*/}.tar.gz; cp dist/browser-driver/$$f dist/$$f || exit 1; \
+	done
+	@cd dist && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
+	@$(MAKE) --no-print-directory check-bundles
+	@echo "dist-bundles ok -> dist/"
+
+# Every bundle archive for a release platform in dist is, byte for byte, the one
+# pins.json pins, and checksums.txt agrees.
+check-bundles:
+	go run ./internal/mcp/firstparty/bundles/cmd/checkbundles dist
 
 # --------------------------------------------------------------- docs site --
 # The Astro + Starlight site at docs/site/. `npm install` is not run by these

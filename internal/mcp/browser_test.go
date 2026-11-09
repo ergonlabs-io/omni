@@ -62,8 +62,11 @@ var liveBundle = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(filepath.Join(src, driver.NodePath)); err != nil {
-		return "", fmt.Errorf("no driver in %s: run make browser-driver", src)
+	// The driver runs on the Node runtime the build leaves beside it. This copy
+	// carries its own, which a bundle may, so it has one manifest to check.
+	runtime := filepath.Join(filepath.Dir(src), "node-runtime", driver.Platform())
+	if _, err := os.Stat(filepath.Join(runtime, driver.NodePath)); err != nil {
+		return "", fmt.Errorf("no driver in %s: run make browser-driver", filepath.Dir(src))
 	}
 	root, err := os.MkdirTemp("/tmp", "omnib")
 	if err != nil {
@@ -76,6 +79,23 @@ var liveBundle = sync.OnceValues(func() (string, error) {
 	}
 	if err := os.Remove(filepath.Join(build, driver.ManifestName)); err != nil {
 		return "", err
+	}
+	for _, name := range []string{driver.NodePath, "LICENSE.node"} {
+		data, err := os.ReadFile(filepath.Join(runtime, filepath.FromSlash(name)))
+		if err != nil {
+			return "", err
+		}
+		to := filepath.Join(build, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return "", err
+		}
+		mode := os.FileMode(0o644)
+		if name == driver.NodePath {
+			mode = 0o755
+		}
+		if err := os.WriteFile(to, data, mode); err != nil {
+			return "", err
+		}
 	}
 	server, err := fs.Sub(driver.Servers, "server")
 	if err != nil {
@@ -97,6 +117,16 @@ var liveBundle = sync.OnceValues(func() (string, error) {
 	}
 	return root + "\n" + manifest, os.Rename(build, b.Dir())
 })
+
+// bundleMissing skips a test that needs the built driver, or fails it where
+// OMNI_REQUIRE_BUNDLES=1 says the bundles were built, as CI does.
+func bundleMissing(t *testing.T, err error) {
+	t.Helper()
+	if os.Getenv("OMNI_REQUIRE_BUNDLES") == "1" {
+		t.Fatal(err)
+	}
+	t.Skip(err)
+}
 
 // removeLiveBundle removes what liveBundle made, if it made anything.
 func removeLiveBundle() {
@@ -173,7 +203,7 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 	}
 	made, err := liveBundle()
 	if err != nil {
-		t.Skip(err)
+		bundleMissing(t, err)
 	}
 	chrome, err := driver.FindChrome()
 	if err != nil {
@@ -802,7 +832,7 @@ func seedServiceWorker(t *testing.T, site *mockSite, profile string) {
 	t.Helper()
 	made, err := liveBundle()
 	if err != nil {
-		t.Skip(err)
+		bundleMissing(t, err)
 	}
 	chrome, err := driver.FindChrome()
 	if err != nil {

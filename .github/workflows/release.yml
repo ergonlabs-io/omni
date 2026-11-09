@@ -98,6 +98,32 @@ jobs:
             VERSION=${{ steps.v.outputs.tag }} \
             DATE="$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
 
+      # The document engine and the browser driver for every platform, built from
+      # their pins. The builder fails on any byte that isn't what pins.json pins,
+      # and make dist-bundles checks the copies in dist again. omni setup fetches
+      # these by name from the release of its own version; the desktop app packages
+      # its architecture's.
+      - name: Build the pinned bundles
+        run: make dist-bundles
+
+      # The release's own binary installs them with no network, as the desktop app's
+      # first start does, and refuses one that was changed.
+      - name: The release binary installs the bundles
+        env:
+          OMNI_HOME: ${{ runner.temp }}/bundle-home
+        run: |
+          tar -xzf dist/omni_${{ steps.v.outputs.bare }}_linux_amd64.tar.gz -C "$RUNNER_TEMP" omni
+          "$RUNNER_TEMP/omni" setup documents --archive dist/node-runtime-linux-amd64.tar.gz --archive dist/document-engine-linux-amd64.tar.gz
+          "$RUNNER_TEMP/omni" setup browser --archive dist/browser-driver-linux-amd64.tar.gz
+          "$RUNNER_TEMP/omni" setup status | tee "$RUNNER_TEMP/status.txt"
+          [ "$(grep -c ' is installed' "$RUNNER_TEMP/status.txt")" = 2 ]
+          cp dist/document-engine-linux-amd64.tar.gz "$RUNNER_TEMP/tampered.tar.gz"
+          printf 'x' | dd of="$RUNNER_TEMP/tampered.tar.gz" bs=1 seek=4096 conv=notrunc 2>/dev/null
+          if OMNI_HOME="$RUNNER_TEMP/tampered-home" "$RUNNER_TEMP/omni" setup documents --archive "$RUNNER_TEMP/tampered.tar.gz" 2>"$RUNNER_TEMP/err.txt"; then
+            echo "::error::a tampered archive was installed"; exit 1
+          fi
+          grep -q "isn't the one this build of omni pins" "$RUNNER_TEMP/err.txt"
+
       # install.sh builds its filename as omni_<bare>_<os>_<arch>.tar.gz and
       # requires a bare `omni` inside. Assert both here, where a mismatch is
       # a failed release rather than a broken installer in the wild.
@@ -114,6 +140,11 @@ jobs:
               echo "::error::$f does not contain a bare 'omni' binary"; rc=1; }
           done
           [ -f checksums.txt ] || { echo "::error::no checksums.txt; install.sh refuses to install without one"; rc=1; }
+          for b in node-runtime document-engine browser-driver; do
+            for p in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
+              [ -f "$b-$p.tar.gz" ] || { echo "::error::omni setup fetches $b-$p.tar.gz; make dist-bundles did not produce it"; rc=1; }
+            done
+          done
           [ "$rc" = 0 ] || exit 1
           sha256sum -c checksums.txt
           ls -l
@@ -143,6 +174,14 @@ jobs:
           quarantine attribute, so a \`curl | sh\` install runs; a tarball
           downloaded through a browser will need \`xattr -d
           com.apple.quarantine\`.
+
+          \`document-engine-*\` and \`browser-driver-*\` are the pinned
+          bundles omni opens Office files and drives a browser with, and
+          \`node-runtime-*\` the pinned Node both run on.
+          \`omni setup documents\` and \`omni setup browser\` fetch this
+          machine's, after saying how big it is, and check it against the
+          hashes compiled into omni. On a machine with no network, download
+          one here and install it with \`--archive <file>\`.
           EOF
           prerelease=""
           if [ "${{ steps.v.outputs.prerelease }}" = true ]; then

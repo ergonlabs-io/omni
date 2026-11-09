@@ -63,6 +63,81 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: make dist VERSION=v0.0.0-ci
 
+  # The document engine and the browser driver, built from their pins as a release
+  # builds them, and the tests that run them for real. Without a bundle those tests
+  # skip; here OMNI_REQUIRE_BUNDLES makes a missing one a failure. Linux builds every
+  # release platform, so a byte that differs from pins.json fails here before a tag;
+  # macOS builds its own.
+  bundles:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: ""
+            host: linux-amd64
+          - os: macos-latest
+            platform: darwin-arm64
+            host: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # What the builder fetches is pinned by hash, so a cache keyed on the pins is
+      # only ever the same bytes; it saves fetching Node and the packages again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            dist/document-engine/cache
+            dist/browser-driver/cache
+          key: bundles-${{ hashFiles('internal/mcp/firstparty/*/pins.json', 'internal/mcp/firstparty/*/package-lock.json') }}
+
+      - name: Install what the sandbox tests need (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build both bundles from their pins
+        run: |
+          make document-engine PLATFORM=${{ matrix.platform }}
+          make browser-driver PLATFORM=${{ matrix.platform }}
+
+      - name: Run the real engine and driver
+        env:
+          OMNI_REQUIRE_BUNDLES: "1"
+          OMNI_REQUIRE_SANDBOX: "1"
+        run: |
+          # TestRealEngine, TestGuardRealEngine and the rest that install the engine.
+          go test -count=1 -timeout 60m ./internal/docs
+          # The browser server on the runner's Chrome, and the pinned servers.
+          go test -count=1 -timeout 30m ./internal/mcp ./internal/mcp/firstparty/driver
+
+      - name: The release binary installs them offline
+        env:
+          OMNI_HOME: ${{ runner.temp }}/omni-home
+        run: |
+          make build
+          ./bin/omni init >/dev/null
+          ./bin/omni setup documents --archive dist/document-engine/node-runtime-${{ matrix.host }}.tar.gz --archive dist/document-engine/document-engine-${{ matrix.host }}.tar.gz
+          ./bin/omni setup browser --archive dist/browser-driver/browser-driver-${{ matrix.host }}.tar.gz
+          ./bin/omni setup status | tee status.txt
+          [ "$(grep -c ' is installed' status.txt)" = 2 ]
+          # A tampered archive is refused, with a sentence, and nothing is installed.
+          cp dist/document-engine/document-engine-${{ matrix.host }}.tar.gz tampered.tar.gz
+          printf 'x' | dd of=tampered.tar.gz bs=1 seek=4096 conv=notrunc 2>/dev/null
+          home2=$RUNNER_TEMP/omni-home2
+          if OMNI_HOME=$home2 ./bin/omni setup documents --archive tampered.tar.gz 2>err.txt; then
+            echo "::error::a tampered archive was installed"; exit 1
+          fi
+          grep -q "isn't the one this build of omni pins" err.txt
+
   docs:
     runs-on: ubuntu-latest
     steps:

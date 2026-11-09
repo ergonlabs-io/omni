@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 const (
@@ -45,6 +47,15 @@ type Bundle struct {
 	Platform string
 	// Manifest is the hash its manifest must have.
 	Manifest string
+	// Archive and Size are the pinned hash and size of the compressed bundle, which
+	// InstallArchive checks before it unpacks anything. Empty is none pinned.
+	Archive string
+	Size    int64
+	// Node is the pinned Node runtime the bundle runs on, which is a bundle of its
+	// own, installed once for every bundle that pins it. A launch stages it with the
+	// bundle, checked the same way, so the staged copy has Node at NodePath. Nil is a
+	// bundle that carries its own Node, as test bundles do.
+	Node *Bundle
 }
 
 // Dir is where the bundle is kept.
@@ -63,6 +74,11 @@ type Driver struct {
 // Verify checks the installed bundle, every byte of it, and refuses one that has
 // anything changed, missing or added.
 func (b Bundle) Verify() error {
+	if b.Node != nil {
+		if err := b.Node.Verify(); err != nil {
+			return err
+		}
+	}
 	return b.refuse(b.check(b.Dir(), ""))
 }
 
@@ -73,9 +89,20 @@ func (b Bundle) Stage(into string) (Driver, error) {
 	if err := os.Mkdir(into, 0o700); err != nil {
 		return Driver{}, err
 	}
+	if b.Node != nil {
+		if err := b.Node.refuse(b.Node.check(b.Node.Dir(), into)); err != nil {
+			os.RemoveAll(into)
+			return Driver{}, err
+		}
+	}
 	if err := b.refuse(b.check(b.Dir(), into)); err != nil {
 		os.RemoveAll(into)
 		return Driver{}, err
+	}
+	now := time.Now()
+	b.Used(now)
+	if b.Node != nil {
+		b.Node.Used(now)
 	}
 	return Driver{Dir: into, Node: filepath.Join(into, filepath.FromSlash(NodePath))}, nil
 }
@@ -123,7 +150,7 @@ func (b Bundle) refuse(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errMissing):
-		return fmt.Errorf("the %s: %w for %s yet, in %s", b.Kind.label(), ErrNotInstalled, b.Platform, b.Dir())
+		return fmt.Errorf("the %s: %w for %s yet, in %s: %s installs it", b.Kind.label(), ErrNotInstalled, b.Platform, b.Dir(), b.Kind.setup())
 	}
 	return fmt.Errorf("the %s: %w, so it won't run: %w. Remove %s and install the bundle again", b.Kind.label(), ErrNotPinned, err, b.Dir())
 }
@@ -167,7 +194,9 @@ func (b Bundle) check(dir, into string) error {
 	if err != nil {
 		return err
 	}
-	if into != "" {
+	// A staged copy keeps the bundle's manifest. The Node runtime's is checked here
+	// and not kept, as the two are staged into one folder.
+	if into != "" && b.Kind != NodeRuntime {
 		if err := os.WriteFile(filepath.Join(into, ManifestName), data, 0o600); err != nil {
 			return err
 		}
@@ -241,16 +270,30 @@ func checkFile(from, to string, f file) error {
 	case (info.Mode()&0o100 != 0) != f.exec:
 		return fmt.Errorf("%s has changed whether it can run", f.path)
 	}
-	hash := sha256.New()
-	w := io.Writer(hash)
+	perm := os.FileMode(0o600)
+	if f.exec {
+		perm = 0o700
+	}
 	if to != "" {
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 			return err
 		}
-		perm := os.FileMode(0o600)
-		if f.exec {
-			perm = 0o700
+		// A copy-on-write clone shares the source's blocks until either is written, so
+		// a stage costs no space. The clone is then read and checked itself, so what a
+		// launch runs is what was hashed: a later change to the source writes new
+		// blocks for the source and leaves the clone as it was.
+		cloned, err := clone(in, from, to)
+		if err != nil {
+			return err
 		}
+		if cloned {
+			clones.Add(1)
+			return checkClone(to, perm, f)
+		}
+	}
+	hash := sha256.New()
+	w := io.Writer(hash)
+	if to != "" {
 		out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		if err != nil {
 			return err
@@ -259,6 +302,40 @@ func checkFile(from, to string, f file) error {
 		w = io.MultiWriter(out, hash)
 	}
 	n, err := io.Copy(w, io.LimitReader(in, f.size+1))
+	if err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); n != f.size || got != f.sha256 {
+		return fmt.Errorf("%s has changed since it was built", f.path)
+	}
+	return nil
+}
+
+// clones counts the files staged by cloning, for tests.
+var clones atomic.Int64
+
+// checkClone gives a clone the permissions a staged file has and checks every byte of
+// it against the manifest, as checkFile checks a copy.
+func checkClone(to string, perm os.FileMode, f file) error {
+	if err := os.Chmod(to, perm); err != nil {
+		return err
+	}
+	in, err := os.OpenFile(to, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	switch {
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%s isn't a file", f.path)
+	case info.Size() != f.size:
+		return fmt.Errorf("%s has changed: it is %d bytes, not %d", f.path, info.Size(), f.size)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(in, f.size+1))
 	if err != nil {
 		return err
 	}

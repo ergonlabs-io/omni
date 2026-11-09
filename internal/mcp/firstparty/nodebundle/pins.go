@@ -14,6 +14,10 @@ type Pins struct {
 		// Index is Node's list of releases, which says when each was published.
 		Index    string             `json:"index"`
 		Archives map[string]Archive `json:"archives"`
+		// Bundle is the Node runtime bundle built for each platform: Node alone,
+		// which every other bundle that pins this Node runs on. Both pins.json files
+		// hold the same, as the builder checks.
+		Bundle map[string]Built `json:"bundle,omitempty"`
 	} `json:"node"`
 	NPM struct {
 		Registry string `json:"registry"`
@@ -51,8 +55,9 @@ type Built struct {
 	// Manifest is the hash of the bundle's manifest. It is what a bundle is checked
 	// against, so it is the pin.
 	Manifest string `json:"manifest_sha256"`
-	// Archive is the hash and size of the compressed bundle as it was built. An
-	// archive is checked by what it unpacks to, not by these.
+	// Archive is the hash and size of the compressed bundle as it was built, which
+	// Bundle.InstallArchive checks before unpacking it. What it unpacks to is checked
+	// against Manifest too.
 	Archive string `json:"archive_sha256"`
 	Size    int64  `json:"archive_size"`
 	// Unpacked is the bundle's size on disk.

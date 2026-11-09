@@ -26,19 +26,7 @@ func stagedDirs(t *testing.T, omniHome string) []string {
 // installedEngine installs the engine in the rig's omni home.
 func installedEngine(t *testing.T, r *rig) documentengine.Bundle {
 	t.Helper()
-	b, err := documentengine.ForThisBuild(filepath.Join(r.omniHome, "servers"))
-	if err != nil {
-		t.Skip(err)
-	}
-	f, err := os.Open(engineArchive(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := b.Install(f); err != nil {
-		t.Fatal(err)
-	}
-	return b
+	return installEngine(t, filepath.Join(r.omniHome, "servers"))
 }
 
 // One daemon stages one engine: sessions' clients that share a Stage, calling at

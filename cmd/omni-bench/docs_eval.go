@@ -16,14 +16,16 @@ import (
 
 	bh "github.com/ergonlabs-io/omni/internal/benchharness"
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 )
 
-// runInstallEngine installs the document engine archive in this omni home, as a
-// first use would. It runs in an eval's container, where nothing can fetch it.
+// runInstallEngine installs the document engine and the Node runtime it runs on in
+// this omni home, from their archives in a folder, as a packaged omni's first start
+// does. It runs in an eval's container, where nothing can fetch them.
 func runInstallEngine(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("install-engine", flag.ExitOnError)
-	archive := fs.String("archive", "", "the engine's .tar.gz")
+	dir := fs.String("dir", "", "the folder holding the engine's and the Node runtime's .tar.gz")
 	_ = fs.Parse(args)
 	home, err := config.Home()
 	if err != nil {
@@ -33,12 +35,13 @@ func runInstallEngine(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(*archive)
-	if err != nil {
-		return err
+	var logged []string
+	item := bundles.Item{Name: "document engine", Word: "documents", Bundle: b.Shared()}
+	bundles.Settle([]bundles.Item{item}, *dir, time.Now(), func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })
+	if err := b.Verify(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.Join(logged, "; "))
 	}
-	defer f.Close()
-	return b.Install(f)
+	return nil
 }
 
 // docConfig is one column of the document eval: an arm and the policy that

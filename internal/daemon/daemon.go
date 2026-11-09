@@ -34,6 +34,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/schedule"
@@ -221,6 +222,19 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// when it is launched.
 	browserDriver, _ := driver.ForThisBuild(filepath.Join(home, shippedServers))
 	documentEngine, _ := documentengine.ForThisBuild(filepath.Join(home, shippedServers))
+	// A packaged omni, such as the desktop app's, carries the bundles' archives beside
+	// it. They are installed from there, with no network, while the daemon gets on
+	// with starting: a launch before then says the bundle isn't installed yet.
+	settled := make(chan struct{})
+	go func() {
+		defer close(settled)
+		packaged := ""
+		if exe, err := os.Executable(); err == nil {
+			packaged = bundles.Beside(exe)
+		}
+		bundles.Settle(bundles.ForThisBuild(filepath.Join(home, shippedServers)), packaged, time.Now(), logger.Printf)
+	}()
+	defer func() { <-settled }()
 	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
 		Prepare: prepareBrowser(home, models.BrowserHeaded)})
 	defer shipped.Close()

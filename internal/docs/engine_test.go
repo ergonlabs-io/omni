@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 )
 
@@ -29,29 +31,43 @@ func engineArchive(t *testing.T) string {
 	}
 	p := filepath.Join("..", "..", "dist", "document-engine", "document-engine-"+documentengine.Platform()+".tar.gz")
 	if _, err := os.Stat(p); err != nil {
+		// CI builds the engine and sets this, so a missing one fails there.
+		if os.Getenv("OMNI_REQUIRE_BUNDLES") == "1" {
+			t.Fatalf("no document engine built for %s, and OMNI_REQUIRE_BUNDLES is set: %v", documentengine.Platform(), err)
+		}
 		t.Skipf("no document engine built for %s: run make document-engine", documentengine.Platform())
 	}
 	return p
 }
 
-// realClient installs the engine in the rig's omni home, as first use would.
-func realClient(t *testing.T, r *rig) *docs.Client {
+// installEngine installs the engine and the Node runtime it runs on in an omni home's
+// servers, from the archives beside engineArchive, as a release's first start does:
+// each checked against its pinned archive hash, then its manifest.
+func installEngine(t *testing.T, servers string) documentengine.Bundle {
 	t.Helper()
 	archive := engineArchive(t)
-	b, err := documentengine.ForThisBuild(filepath.Join(r.omniHome, "servers"))
+	b, err := documentengine.ForThisBuild(servers)
 	if err != nil {
+		if os.Getenv("OMNI_REQUIRE_BUNDLES") == "1" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
-	f, err := os.Open(archive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
 	start := time.Now()
-	if err := b.Install(f); err != nil {
-		t.Fatal(err)
+	var logged []string
+	item := bundles.Item{Name: "document engine", Word: "documents", Bundle: b.Shared()}
+	bundles.Settle([]bundles.Item{item}, filepath.Dir(archive), start, func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })
+	if err := b.Verify(); err != nil {
+		t.Fatalf("%v: %q", err, logged)
 	}
 	t.Logf("installed the engine in %s", time.Since(start).Round(time.Millisecond))
+	return b
+}
+
+// realClient installs the engine in the rig's omni home and returns a client on it.
+func realClient(t *testing.T, r *rig) *docs.Client {
+	t.Helper()
+	b := installEngine(t, filepath.Join(r.omniHome, "servers"))
 	c := docs.New(docs.Options{
 		Engine: b, Home: r.home, OmniHome: r.omniHome,
 		Folders: func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} },

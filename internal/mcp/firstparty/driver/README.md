@@ -62,14 +62,43 @@ hash>/`. `~/.omni` is on the sandbox floor, so no command in a session can read 
 change it. Bundles for different pins sit side by side, so an update never writes
 over the bundle in use.
 
-The base install doesn't carry it. On first use the bundle is fetched and handed to
-`Bundle.Install`. That unpacks it to a staging folder, takes only files and
-folders, checks it against the pin and only then moves it into place. Where the
-archive came from doesn't matter, because it is checked by what it unpacks to.
+Node isn't in the bundle. It is a bundle of its own, the Node runtime (`bin/node`
+and `LICENSE.node`, at `~/.omni/servers/node-runtime/<hash>/`), pinned in
+`pins.json` under `node.bundle`. The document engine runs on the same runtime and
+pins the same one, which a test holds the two `pins.json` files to. It is installed
+once, for both.
 
-Each launch then calls `Bundle.Stage`, which copies the bundle into the launch's
-own folder, checks every byte as it copies, and refuses anything changed, missing
-or added. The launch runs the copy. A refusal reads like this:
+The CLI's tarball doesn't carry it. Each release carries the three archives,
+`node-runtime-<os>-<arch>.tar.gz`, `browser-driver-<os>-<arch>.tar.gz` and
+`document-engine-<os>-<arch>.tar.gz`, as assets (`make dist-bundles`). Package `bundles` delivers them in one of two ways:
+
+- The desktop app carries its architecture's archives in
+  `Contents/Resources/omni-bundles`, and the daemon installs any that are missing
+  when it starts, with no network.
+- `omni setup browser` (or `documents`) fetches the asset from the release of its
+  own version, after naming the size and the URL and getting a yes. With no network,
+  `--archive <file>` installs a copy that was downloaded elsewhere.
+
+Either way, `Bundle.InstallArchive` checks the archive's size and SHA-256 against
+`pins.json`'s `archive_sha256` before unpacking any of it. It then hands the archive
+to `Bundle.Install`, which unpacks it to a staging folder, takes only files and
+folders, checks them against the pinned manifest, and only then moves the bundle
+into place. Where the archive came from doesn't matter.
+
+When a pin changes, the new bundle installs beside the old one. The old one is
+removed once no launch has used it for `nodebundle.RetireAfter` (7 days), because a
+CLI and the desktop app at different versions can share one omni home.
+
+Each launch then calls `Bundle.Stage`. It puts the Node runtime and the bundle into
+the launch's own folder, with Node at `bin/node`, and checks both against their
+manifests. It refuses anything changed, missing or added, and the launch runs the
+copy.
+
+Where the filesystem allows, a file is staged as a copy-on-write clone
+(`clonefile` on APFS, `FICLONE` on btrfs and XFS), so a stage takes no space. The
+clone is then read and hashed itself. A later write to the installed file gets new
+blocks, so the clone stays what was hashed. Elsewhere the file is copied and hashed
+as it is copied. A refusal reads like this:
 
 > the browser driver: the bundle isn't the one this build of omni pins, so it
 > won't run: it holds node_modules/x.js, which the pinned driver doesn't. Remove
@@ -93,7 +122,8 @@ or added. The launch runs the copy. A refusal reads like this:
 5. Run `make browser-driver PINS=write`, then `make browser-driver` again. The
    second run must pass without changes.
 6. Run `make check` and `make test-race`. Commit `pins.json`, the lockfile and
-   `package.json` together. Publish the new archives wherever first use fetches them.
+   `package.json` together. The next release builds the new archives and carries them
+   (`make dist-bundles`), and CI fails if a byte differs from the pins.
 
 The registry key changes rarely. When npm rotates it, the build fails on the
 signature. Take the new key set from the keys endpoint, check the rotation on npm's own
@@ -128,5 +158,7 @@ the same way.
   Chrome ships a major about every four weeks, and Playwright follows. The range
   allows one major behind the tested one and two ahead, to cover automatic updates
   between releases of omni. Outside it, the browser server should use the fallback.
-- Fetching on first use needs a place to publish archives. GitHub is paused, so
-  that URL and the download aren't wired yet. `Install` takes any reader.
+- An archive's hash depends on the builder packing it the same way every time,
+  gzip included. If a Go upgrade changes gzip's output, `make browser-driver` fails
+  until the pins are rewritten with `PINS=write`. That is a pin change like any
+  other, even though the bundle's files are the same.

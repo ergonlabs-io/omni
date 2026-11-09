@@ -222,6 +222,8 @@ func runSubcommand(inv *Invocation) int {
 		return runDoc(inv)
 	case "ocr":
 		return runOCR(inv)
+	case "setup":
+		return runSetup(inv)
 	case "breaker":
 		return runBreaker(inv)
 	case "activity":

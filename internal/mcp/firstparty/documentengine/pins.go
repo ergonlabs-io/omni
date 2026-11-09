@@ -43,7 +43,14 @@ const ManifestName = nodebundle.ManifestName
 var ErrNotInstalled = nodebundle.ErrNotInstalled
 var ErrNotPinned = nodebundle.ErrNotPinned
 
-type Bundle struct{ Root, Platform, Manifest string }
+// Bundle is the pinned engine for this platform. Archive and Size pin the compressed
+// bundle a release carries; Manifest pins what it unpacks to.
+type Bundle struct {
+	Root, Platform, Manifest, Archive string
+	Size                              int64
+	// Node is the pinned Node runtime it runs on. Nil is a bundle with its own Node.
+	Node *nodebundle.Bundle
+}
 type Engine = nodebundle.Driver
 
 func ForThisBuild(root string) (Bundle, error) {
@@ -52,11 +59,18 @@ func ForThisBuild(root string) (Bundle, error) {
 	if !ok || !nodebundle.ValidHash(built.Manifest) {
 		return Bundle{}, fmt.Errorf("this build of omni has no document engine for %s", p)
 	}
-	return Bundle{Root: root, Platform: p, Manifest: built.Manifest}, nil
+	node, err := nodebundle.RuntimeFor(root, p, pins.Node.Bundle)
+	if err != nil {
+		return Bundle{}, err
+	}
+	return Bundle{Root: root, Platform: p, Manifest: built.Manifest, Archive: built.Archive, Size: built.Size, Node: node}, nil
 }
 func (b Bundle) shared() nodebundle.Bundle {
-	return nodebundle.Bundle{Root: b.Root, Platform: b.Platform, Manifest: b.Manifest, Kind: nodebundle.DocumentEngine}
+	return nodebundle.Bundle{Root: b.Root, Platform: b.Platform, Manifest: b.Manifest, Archive: b.Archive, Size: b.Size, Node: b.Node, Kind: nodebundle.DocumentEngine}
 }
+
+// Shared is the bundle as package nodebundle has it, which installs and retires it.
+func (b Bundle) Shared() nodebundle.Bundle         { return b.shared() }
 func (b Bundle) Dir() string                       { return b.shared().Dir() }
 func (b Bundle) Verify() error                     { return b.shared().Verify() }
 func (b Bundle) Stage(into string) (Engine, error) { return b.shared().Stage(into) }

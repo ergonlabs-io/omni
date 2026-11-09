@@ -54,7 +54,7 @@ func packageManifest(file string) ([]byte, error) {
 // excluded from this platform. Distributed licence texts remain in each package.
 func writeNotices(dir string, p nodebundle.Pins, locked []nodebundle.Locked) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "omni document-engine third-party notices\n\nNode %s: see LICENSE.node for Node and its bundled dependencies.\n", p.Node.Version)
+	fmt.Fprintf(&b, "omni document-engine third-party notices\n\nNode %s: see LICENSE.node in the Node runtime bundle it runs on, for Node and its bundled dependencies.\n", p.Node.Version)
 	b.WriteString("Package licence texts and copyright notices are retained under node_modules.\nThe following inventory includes all locked optional platform packages.\n\n")
 	for _, l := range locked {
 		if l.License == "" {

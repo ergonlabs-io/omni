@@ -43,10 +43,12 @@ func (a DocArm) mode() string {
 // pyHidden is where the verifier's Python libraries wait in arms that have none
 // for the agent. The tests need them, so they come back before the tests run.
 const (
-	pyDir        = "/opt/py"
-	pyHidden     = "/opt/.py-verifier"
-	engineArchiv = benchDir + "/document-engine.tar.gz"
-	onPathOmni   = "/usr/local/bin/omni"
+	pyDir    = "/opt/py"
+	pyHidden = "/opt/.py-verifier"
+	// engineDir holds the engine's archive and the Node runtime's, by their release
+	// names, which install-engine installs as a packaged omni's first start does.
+	engineDir  = benchDir + "/bundles"
+	onPathOmni = "/usr/local/bin/omni"
 )
 
 // DocNative is omni's native loop with a document arm. Persona names the scripted
@@ -55,7 +57,9 @@ type DocNative struct {
 	Native
 	Arm     DocArm
 	Persona string
-	// Engine is the document engine archive for the image's architecture.
+	// Engine is the document engine archive for the image's architecture. The Node
+	// runtime it runs on is the node-runtime archive beside it, as make
+	// document-engine leaves them.
 	EngineArchive string
 }
 
@@ -72,7 +76,12 @@ func (d DocNative) Payload(arch string, b *Binaries) ([]Payload, error) {
 		if d.EngineArchive == "" {
 			return nil, fmt.Errorf("benchharness: arm %s needs the document engine archive", d.Arm.Name)
 		}
-		files = append(files, Payload{d.EngineArchive, engineArchiv})
+		name := filepath.Base(d.EngineArchive)
+		platform := strings.TrimSuffix(strings.TrimPrefix(name, "document-engine-"), ".tar.gz")
+		runtime := "node-runtime-" + platform + ".tar.gz"
+		files = append(files,
+			Payload{d.EngineArchive, engineDir + "/" + name},
+			Payload{filepath.Join(filepath.Dir(d.EngineArchive), runtime), engineDir + "/" + runtime})
 		// A person's omni is on their PATH, and `omni doc` is the command a session runs.
 		omni, err := b.Omni(arch)
 		if err != nil {
@@ -104,7 +113,7 @@ func (d DocNative) Start(ctx context.Context, s *Stage) error {
 	if d.Arm.Doc {
 		var out strings.Builder
 		exit, err := s.Engine.Exec(ctx, s.Container, ExecSpec{
-			Argv: []string{benchBin, "install-engine", "--archive", engineArchiv},
+			Argv: []string{benchBin, "install-engine", "--dir", engineDir},
 			Env:  env, Stdout: &out, Stderr: &out})
 		if err != nil || exit != 0 {
 			return fmt.Errorf("benchharness: installing the document engine: exit %d: %s %v", exit, tail(out.String(), 300), err)

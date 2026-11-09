@@ -5,8 +5,9 @@
 // npm saw supply-chain attacks in 2026, through install scripts and through packages
 // with valid provenance, so nothing here comes from npm at run time. A bundle is built
 // ahead of time by cmd/browserbundle from the lockfile beside this file, which runs no
-// package's scripts because it never runs npm, and it is fetched on first use rather
-// than shipped with omni, which keeps the base install small.
+// package's scripts because it never runs npm. A release carries its archive beside
+// the CLI's, and package bundles installs it: from the desktop app's resources, or
+// fetched by omni setup.
 //
 // What makes a bundle the one this build pins is its manifest: a file at its root
 // that lists every other file with its hash, size and whether it runs. The manifest's

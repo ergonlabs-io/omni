@@ -51,6 +51,7 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 		return fmt.Errorf("%s: %w", pinsPath, err)
 	}
 	dir := filepath.Dir(pinsPath)
+	var sharedRuntime map[string]nodebundle.Built
 	lockfile, err := os.ReadFile(filepath.Join(dir, "package-lock.json"))
 	if err != nil {
 		return err
@@ -68,9 +69,14 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 		if err := json.Unmarshal(raw, &shared); err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(p.Node, shared.Node) {
+		// The Node runtime's bundle hashes are compared once built, below: with -write
+		// one file is written before the other.
+		mine, theirs := p.Node, shared.Node
+		mine.Bundle, theirs.Bundle = nil, nil
+		if !reflect.DeepEqual(mine, theirs) {
 			return fmt.Errorf("Node pin differs from %s", c.NodePinsPath)
 		}
+		sharedRuntime = shared.Node.Bundle
 	}
 	locked, err := nodebundle.CheckLockfile(lockfile, pkg, p)
 	if err != nil {
@@ -111,18 +117,27 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 	if p.Bundle == nil {
 		p.Bundle = map[string]nodebundle.Built{}
 	}
+	if p.Node.Bundle == nil {
+		p.Node.Bundle = map[string]nodebundle.Built{}
+	}
 	var mismatched []string
 	for _, platform := range platforms {
-		built, err := buildPlatform(ctx, f, p, platform, locked, tarballs, c)
+		runtime, built, err := buildPlatform(ctx, f, p, platform, locked, tarballs, c)
 		if err != nil {
 			return fmt.Errorf("%s: %w", platform, err)
 		}
 		fmt.Printf("%-13s manifest %s  archive %s  %6.1f MB compressed  %6.1f MB unpacked\n",
 			platform, built.Manifest, built.Archive, mb(built.Size), mb(built.Unpacked))
-		if p.Bundle[platform] != built {
+		fmt.Printf("%-13s Node runtime: manifest %s  archive %s  %6.1f MB compressed  %6.1f MB unpacked\n",
+			"", runtime.Manifest, runtime.Archive, mb(runtime.Size), mb(runtime.Unpacked))
+		if p.Bundle[platform] != built || p.Node.Bundle[platform] != runtime {
 			mismatched = append(mismatched, platform)
 		}
+		if other, ok := sharedRuntime[platform]; ok && other != runtime && !write {
+			return fmt.Errorf("%s: the Node runtime built isn't the one %s pins", platform, c.NodePinsPath)
+		}
 		p.Bundle[platform] = built
+		p.Node.Bundle[platform] = runtime
 	}
 	if !write {
 		if len(mismatched) > 0 {
@@ -136,6 +151,16 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 	}
 	fields["bundle"], err = json.Marshal(p.Bundle)
 	if err != nil {
+		return err
+	}
+	var node map[string]json.RawMessage
+	if err := json.Unmarshal(fields["node"], &node); err != nil {
+		return err
+	}
+	if node["bundle"], err = json.Marshal(p.Node.Bundle); err != nil {
+		return err
+	}
+	if fields["node"], err = json.Marshal(node); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(fields, "", "  ")
@@ -243,19 +268,26 @@ func checkPackage(ctx context.Context, f fetcher, p nodebundle.Pins, l nodebundl
 	return file, nil
 }
 
-// buildPlatform lays out one platform's bundle, writes its manifest and packs it.
-func buildPlatform(ctx context.Context, f fetcher, p nodebundle.Pins, platform string, locked []nodebundle.Locked, tarballs map[string]string, c Config) (nodebundle.Built, error) {
-	out := c.Out
-	selected, err := nodebundle.ForPlatform(locked, p, platform)
+// buildPlatform lays out one platform's Node runtime and bundle, writes each one's
+// manifest and packs them. The runtime is Node alone, built the same way by every
+// bundle that pins this Node, so each build checks it.
+func buildPlatform(ctx context.Context, f fetcher, p nodebundle.Pins, platform string, locked []nodebundle.Locked, tarballs map[string]string, c Config) (runtime, built nodebundle.Built, err error) {
+	runtime, err = buildRuntime(ctx, f, p, platform, c.Out)
 	if err != nil {
-		return nodebundle.Built{}, err
+		return
 	}
+	built, err = buildBundle(ctx, p, platform, locked, tarballs, c)
+	return
+}
+
+// buildRuntime lays out Node for one platform as a bundle of its own.
+func buildRuntime(ctx context.Context, f fetcher, p nodebundle.Pins, platform, out string) (nodebundle.Built, error) {
 	archive := p.Node.Archives[platform]
 	node, err := f.file(ctx, archive.URL, sha256.New, archive.SHA256)
 	if err != nil {
 		return nodebundle.Built{}, err
 	}
-	dir := filepath.Join(out, platform)
+	dir := filepath.Join(out, string(nodebundle.NodeRuntime), platform)
 	if err := os.RemoveAll(dir); err != nil {
 		return nodebundle.Built{}, err
 	}
@@ -273,6 +305,20 @@ func buildPlatform(ctx context.Context, f fetcher, p nodebundle.Pins, platform s
 	}
 	if _, err := os.Stat(filepath.Join(dir, nodebundle.NodePath)); err != nil {
 		return nodebundle.Built{}, fmt.Errorf("Node's archive has no %sbin/node", top)
+	}
+	return packBundle(dir, out, platform, nodebundle.NodeRuntime)
+}
+
+// buildBundle lays out one platform's bundle, which runs on the Node runtime and
+// doesn't carry it.
+func buildBundle(ctx context.Context, p nodebundle.Pins, platform string, locked []nodebundle.Locked, tarballs map[string]string, c Config) (nodebundle.Built, error) {
+	selected, err := nodebundle.ForPlatform(locked, p, platform)
+	if err != nil {
+		return nodebundle.Built{}, err
+	}
+	dir := filepath.Join(c.Out, platform)
+	if err := os.RemoveAll(dir); err != nil {
+		return nodebundle.Built{}, err
 	}
 	for _, l := range selected {
 		if err := extract(tarballs[l.Name], dir, func(name string) string {
@@ -293,11 +339,17 @@ func buildPlatform(ctx context.Context, f fetcher, p nodebundle.Pins, platform s
 			return nodebundle.Built{}, err
 		}
 	}
-	manifest, err := nodebundle.WriteManifest(dir, platform, c.Kind)
+	return packBundle(dir, c.Out, platform, c.Kind)
+}
+
+// packBundle writes dir's manifest and packs it as out/<kind>-<platform>.tar.gz, the
+// name a release carries it by.
+func packBundle(dir, out, platform string, kind nodebundle.Kind) (nodebundle.Built, error) {
+	manifest, err := nodebundle.WriteManifest(dir, platform, kind)
 	if err != nil {
 		return nodebundle.Built{}, err
 	}
-	packed := filepath.Join(out, fmt.Sprintf("%s-%s.tar.gz", c.Kind, platform))
+	packed := filepath.Join(out, fmt.Sprintf("%s-%s.tar.gz", kind, platform))
 	size, unpacked, sum, err := pack(dir, packed)
 	if err != nil {
 		return nodebundle.Built{}, err
