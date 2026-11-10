@@ -20,7 +20,7 @@ const (
 	KindNetwork           Kind = "network"             // the connection failed
 	KindIdleTimeout       Kind = "idle_timeout"        // nothing arrived in time
 	KindStreamTruncated   Kind = "stream_truncated"    // ended with no terminal event
-	KindTruncatedToolCall Kind = "truncated_tool_call" // a call was cut off
+	KindTruncatedToolCall Kind = "truncated_tool_call" // a call was cut off, not by the output limit: that is a Done with CutCalls
 	KindEmptyResponse     Kind = "empty_response"      // finished with nothing in it
 	KindProtocol          Kind = "protocol"            // not the stream we expect
 	KindCanceled          Kind = "canceled"            // the caller gave up

@@ -608,6 +608,10 @@ const (
 	ResultInterrupted = "interrupted"
 	ResultCancelled   = "cancelled"
 	ResultOverBudget  = "over_budget" // its tree's limits stopped it
+	// Its turn ended, but not with an answer: the summary says what there is.
+	ResultCutOff   = "cut_off"   // its answer stopped early, at its output limit or for another reason
+	ResultRefused  = "refused"   // the model refused to answer
+	ResultNoAnswer = "no_answer" // its last response was empty, after a tool result
 )
 
 // ModelCall records one model request. Bodies are stored by reference, never

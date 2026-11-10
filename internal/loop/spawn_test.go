@@ -29,6 +29,14 @@ func message(text string) event.Entry {
 	return event.Entry{Item: event.Item{Body: event.AssistantMessage{Content: []event.Part{{Type: event.PartText, Text: text}}}}}
 }
 
+func commentary(text string) event.Entry {
+	return event.Entry{Item: event.Item{Body: event.AssistantMessage{Content: []event.Part{{Type: event.PartText, Text: text}}, Phase: event.PhaseCommentary}}}
+}
+
+func forkedTurn() event.Entry {
+	return event.Entry{Item: event.Item{ID: forkedTurnItem, Body: event.Notice{Code: NoticeTurnCompleted, Text: "the rest of this turn is the parent's"}}}
+}
+
 func TestOutcomeReadsTheLog(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -44,6 +52,37 @@ func TestOutcomeReadsTheLog(t *testing.T) {
 		{"over budget", []event.Entry{notice(NoticeTreeLimit, "spent"), notice(NoticeTurnFailed, "spent")}, nil, event.ResultOverBudget, "spent"},
 		{"never ran", []event.Entry{notice(NoticeCannotRun, "no key")}, nil, event.ResultFailed, "no key"},
 		{"run broke", nil, errors.New("lost the lease"), event.ResultFailed, "lost the lease"},
+
+		// A turn that completed without an answer says so, and keeps what text there is.
+		{"cut off at max_tokens", []event.Entry{notice(NoticeTurnStarted, ""), message("Here is the full report: part 1 ..."),
+			notice(NoticeStopped, "the response stopped early: max_tokens"), notice(NoticeTurnCompleted, "")}, nil,
+			event.ResultCutOff, "Here is the full report: part 1 ...\n\n[the response stopped early: max_tokens]"},
+		{"cut off, no text", []event.Entry{notice(NoticeTurnStarted, ""), commentary("Let me look."),
+			notice(NoticeStopped, "the response stopped early: max_output_tokens"), notice(NoticeTurnCompleted, "")}, nil,
+			event.ResultCutOff, "the response stopped early: max_output_tokens"},
+		{"refused", []event.Entry{notice(NoticeTurnStarted, ""), notice(NoticeStopped, "the response stopped early: refusal"),
+			notice(NoticeTurnCompleted, "")}, nil, event.ResultRefused, "the response stopped early: refusal"},
+		{"refused by a filter", []event.Entry{notice(NoticeTurnStarted, ""), message("I can"),
+			notice(NoticeStopped, "the response stopped early: content_filter"), notice(NoticeTurnCompleted, "")}, nil,
+			event.ResultRefused, "I can\n\n[the response stopped early: content_filter]"},
+		{"empty after a tool", []event.Entry{notice(NoticeTurnStarted, ""), commentary("Let me run the tests first."),
+			notice(NoticeEmptyAnswer, ""), notice(NoticeTurnCompleted, "")}, nil, event.ResultNoAnswer,
+			"Let me run the tests first.\n\n[this is what the child said before its last tool calls: its response after them was empty, so it gave no final answer]"},
+		{"empty, nothing said", []event.Entry{notice(NoticeTurnStarted, ""), notice(NoticeEmptyAnswer, ""), notice(NoticeTurnCompleted, "")}, nil,
+			event.ResultNoAnswer, "the child's last response was empty"},
+		{"a later turn answered", []event.Entry{notice(NoticeTurnStarted, ""), notice(NoticeStopped, "the response stopped early: max_tokens"),
+			notice(NoticeTurnCompleted, ""), notice(NoticeTurnStarted, ""), message("done"), notice(NoticeTurnCompleted, "")}, nil,
+			event.ResultCompleted, "done"},
+
+		// A fork's log starts with its parent's, which isn't the child's to report.
+		{"forked, interrupted before it spoke", []event.Entry{message("PARENT: I'll split this into two children."),
+			notice(NoticeForked, ""), forkedTurn(), notice(NoticeTurnStarted, ""), notice(NoticeTurnInterrupted, "")}, nil,
+			event.ResultInterrupted, ""},
+		{"forked, finished", []event.Entry{message("PARENT"), notice(NoticeTurnStarted, ""), notice(NoticeForked, ""), forkedTurn(),
+			notice(NoticeTurnStarted, ""), message("child's answer"), notice(NoticeTurnCompleted, "")}, nil,
+			event.ResultCompleted, "child's answer"},
+		{"forked, never ran", []event.Entry{message("PARENT"), notice(NoticeTurnCompleted, ""), notice(NoticeForked, ""), forkedTurn(),
+			notice(NoticeCannotRun, "no key")}, nil, event.ResultFailed, "no key"},
 	} {
 		got := Outcome(c.entries, c.why)
 		if got.Status != c.status || got.Summary != c.summary {
@@ -114,4 +153,20 @@ func TestUsageNamesTheModelAProviderDidnt(t *testing.T) {
 		}
 	}
 	t.Fatal("no usage")
+}
+
+// A child that didn't answer isn't reported to its parent's model as a success.
+func TestSpawnOutputOfAChildWithNoAnswer(t *testing.T) {
+	for _, status := range []string{event.ResultCutOff, event.ResultRefused, event.ResultNoAnswer} {
+		out, err := spawnOutput(event.Result{Status: status, Summary: "part 1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.IsError || !strings.Contains(string(out.Output), `"status":"`+status+`"`) || !strings.Contains(string(out.Output), "part 1") {
+			t.Errorf("%s: %s isError=%v", status, out.Output, out.IsError)
+		}
+	}
+	if out, _ := spawnOutput(event.Result{Status: event.ResultCompleted, Summary: "done"}); out.IsError {
+		t.Errorf("a completed child is an error: %s", out.Output)
+	}
 }

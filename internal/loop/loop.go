@@ -59,6 +59,7 @@ const (
 	NoticeOutcomeUnknown  = "tool_outcome_unknown"
 	NoticeWaiting         = "waiting_for_capacity"     // a request is queued; its model_call ends the wait
 	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
+	NoticeEmptyAnswer     = "response_empty"           // a response after tool results had nothing in it, and the turn ended there
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
 	NoticeMCPConfig       = "mcp_config"               // something is wrong with the project's MCP servers
 	NoticeSkills          = "skills"                   // something is wrong with the project's skills
@@ -279,6 +280,7 @@ type Session struct {
 	priority    capacity.Priority                     // the running turn's
 	unchecked   bool                                  // a model call ended since the daemon last said to go on
 	gatewayGone bool                                  // this run's API refused to send: only a new run can
+	cutInARow   int                                   // responses this turn that ran out of output tokens mid-call, in a row
 
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping

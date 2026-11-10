@@ -3,7 +3,10 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 )
 
@@ -34,7 +37,7 @@ func NewOpenAI(o Options) (*OpenAI, error) {
 	c.setKey = func(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
 	c.classify = openaiKind
 	c.newDecoder = func() decoder {
-		return &openaiDecoder{turn: newTurn(FamilyOpenAI), open: map[int]string{}}
+		return &openaiDecoder{turn: newTurn(FamilyOpenAI), open: map[int]openaiItem{}}
 	}
 	return &OpenAI{c: c}, nil
 }
@@ -71,6 +74,36 @@ func (i openaiItem) isCall() bool {
 	return i.Type == "function_call" || i.Type == "custom_tool_call"
 }
 
+// unfinished is a call that was announced and never finished, as it goes back in
+// the next request: with nothing for its arguments, as what arrived was cut.
+func (i openaiItem) unfinished() (json.RawMessage, bool) {
+	item := map[string]string{"type": i.Type, "call_id": i.CallID, "name": i.Name}
+	switch i.Type {
+	case "function_call":
+		item["arguments"] = "{}"
+	case "custom_tool_call":
+		item["input"] = ""
+	default:
+		return nil, false
+	}
+	raw, err := encode(item)
+	return raw, err == nil && i.CallID != "" && i.Name != ""
+}
+
+// withField sets one string field of an item, keeping the rest as they came.
+func withField(raw json.RawMessage, field, value string) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	v, err := encode(value)
+	if err != nil {
+		return nil, err
+	}
+	fields[field] = v
+	return encode(fields)
+}
+
 type indexedItem struct {
 	index int
 	raw   json.RawMessage
@@ -78,7 +111,7 @@ type indexedItem struct {
 
 type openaiDecoder struct {
 	turn
-	open    map[int]string // calls announced and not yet finished
+	open    map[int]openaiItem // calls announced and not yet finished
 	items   []indexedItem
 	refused bool
 }
@@ -109,7 +142,7 @@ func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if !m.Item.isCall() {
 			return nil, false, nil
 		}
-		d.open[m.Index] = m.Item.CallID
+		d.open[m.Index] = m.Item
 		return []StreamEvent{newEvent(EventToolCallStart, ToolCallStart{Index: m.Index, ID: m.Item.CallID, Name: m.Item.Name})}, false, nil
 
 	case "response.output_text.delta":
@@ -145,9 +178,17 @@ func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if err := json.Unmarshal(m.Raw, &item); err != nil {
 			return nil, false, &Error{Family: d.family, Kind: KindProtocol, Message: "malformed output item: " + err.Error(), Err: err}
 		}
-		d.items = append(d.items, indexedItem{m.Index, m.Raw})
 		delete(d.open, m.Index)
-		d.addItemCall(item)
+		if item.Type == "function_call" && item.Arguments != "" && !json.Valid([]byte(item.Arguments)) {
+			// Cut off: what arrived can't run, and goes back as no arguments at all.
+			d.cutOff(item.CallID, item.Name, fmt.Sprintf("arguments of tool call %s are not valid JSON", item.CallID))
+			if m.Raw, err = withField(m.Raw, "arguments", "{}"); err != nil {
+				return nil, false, &Error{Family: d.family, Kind: KindProtocol, Message: "malformed output item: " + err.Error(), Err: err}
+			}
+		} else {
+			d.addItemCall(item)
+		}
+		d.items = append(d.items, indexedItem{m.Index, m.Raw})
 		return nil, false, nil
 
 	case "response.completed", "response.incomplete":
@@ -157,8 +198,12 @@ func (d *openaiDecoder) decode(f frame) ([]StreamEvent, bool, error) {
 		if err := decodeFrame(d.family, f, &m); err != nil {
 			return nil, false, err
 		}
-		for _, id := range d.open {
-			d.fail(KindTruncatedToolCall, "tool call "+id+" never finished")
+		for _, index := range slices.Sorted(maps.Keys(d.open)) {
+			item := d.open[index]
+			d.cutOff(item.CallID, item.Name, "tool call "+item.CallID+" never finished")
+			if raw, ok := item.unfinished(); ok {
+				d.items = append(d.items, indexedItem{index, raw})
+			}
 		}
 		stop, reason := StopEnd, "completed"
 		if typ == "response.incomplete" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -19,9 +20,15 @@ import (
 )
 
 // callSink is a call's way onto the log. Once a turn has given up on a call, its
-// status is settled, so whatever the tool says about itself later is dropped, and
-// so is anything it asks, which nobody would be left to act on. The rest of what it
-// reports still counts: a command it moved to the background goes on being real.
+// status is settled, and what the tool reports after that is dropped: what it says
+// about itself, what it asks, which nobody would be left to act on, and the rest of
+// what it would have shown, such as an edit's diff, which would land in a later turn
+// as if that turn had done it. What stays true whoever is listening still counts: a
+// command it moved to the background goes on being real, a taint mark only ever
+// makes the session stricter, and a message it took from the inbox would be lost.
+//
+// Nothing stops the tool itself. It has its context, which ended with the turn, and
+// a goroutine that ignores that can't be stopped from outside.
 type callSink struct {
 	s    *Session
 	turn event.TurnID
@@ -36,7 +43,7 @@ func (c *callSink) Emit(item event.Item) error {
 	defer c.mu.Unlock()
 	call, isCall := item.Body.(event.ToolCall)
 	request, isRequest := item.Body.(event.ApprovalRequest)
-	if (isCall || isRequest) && c.dropped {
+	if c.dropped && !outlivesCall(item.Body) {
 		return nil
 	}
 	if t, ok := item.Body.(event.Taint); ok {
@@ -53,6 +60,15 @@ func (c *callSink) Emit(item event.Item) error {
 		c.last = call
 	}
 	return err
+}
+
+// outlivesCall says whether a report still counts from a call whose outcome is settled.
+func outlivesCall(body event.Body) bool {
+	switch body.(type) {
+	case event.Task, event.Taint, event.UserMessage:
+		return true
+	}
+	return false
 }
 
 // taskID is the task this session is to its parent, if it runs in the background.
@@ -158,6 +174,88 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 	}
 }
 
+// noSuchTool is what a model reads when it calls a tool it made up: what there is
+// instead, as a model often guessed the name of one it has, or of an MCP tool.
+func (s *Session) noSuchTool(name string) string {
+	names := slices.Sorted(maps.Keys(s.tools))
+	why := fmt.Sprintf("there is no tool called %s. The tools are: %s", name, strings.Join(names, ", "))
+	if _, ok := s.tools["mcp"]; ok {
+		why += ". An MCP server's tools are called through mcp"
+	}
+	return why
+}
+
+// answerCut answers the calls of a response that ran out of output tokens. None of
+// them runs: a cut call's arguments are gone, and a whole one belongs to a response
+// that didn't finish. Each is answered as failed, saying why, so that the model sends
+// less at once. limit is the request's output limit, 0 if it named none.
+func (s *Session) answerCut(turn event.TurnID, cut []provider.CutCall, limit int) error {
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return err
+	}
+	names, err := project.CallNames(entries)
+	if err != nil {
+		return err
+	}
+	s.callNames = names
+	reached := "its output limit"
+	if limit > 0 {
+		reached = fmt.Sprintf("the output limit of %d tokens", limit)
+	}
+	seen := map[string]bool{}
+	for _, c := range cut {
+		if seen[c.ID] {
+			continue
+		}
+		seen[c.ID] = true
+		id, ok := names[event.ToolCallID(c.ID)]
+		if !ok {
+			id = event.ToolCallID(c.ID)
+		}
+		why := "not run: your response hit " + reached + " before this call was complete. " +
+			"Send it again in smaller pieces: for a large file, write part of it and add the rest with further edits."
+		if c.Whole {
+			why = "not run: your response hit " + reached + " after this call, so the response was cut off. " +
+				"Send the call again if it is still needed, and keep what goes with it shorter."
+		}
+		output, err := json.Marshal(struct {
+			Error string `json:"error"`
+		}{why})
+		if err != nil {
+			return err
+		}
+		now := time.Now().UnixMilli()
+		item := event.ToolCall{
+			ToolCallID:    id,
+			Tool:          c.Name,
+			ToolKind:      event.ToolKindOther,
+			Title:         c.Name,
+			Status:        event.ToolFailed,
+			RawInput:      c.Arguments,
+			RawOutput:     output,
+			StartedAtMs:   now,
+			CompletedAtMs: &now,
+		}
+		if _, err := s.add(turn, tools.CallItemID(id), item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// outputLimit reads the response limit a request body set, 0 if it set none.
+func outputLimit(body []byte) int {
+	var p struct {
+		MaxTokens       int `json:"max_tokens"`
+		MaxOutputTokens int `json:"max_output_tokens"`
+	}
+	if json.Unmarshal(body, &p) != nil {
+		return 0
+	}
+	return max(p.MaxTokens, p.MaxOutputTokens)
+}
+
 // resolve works out what a call really is. A patch sent to the shell, which GPT
 // models do out of habit, is an edit, and goes through the edit engine.
 func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
@@ -168,7 +266,7 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 	call := tools.Call{ID: id, Name: c.Name, Input: c.Arguments}
 	tool, known := s.tools[call.Name]
 	if !known {
-		tool = unavailable{name: call.Name, why: "there is no tool called " + call.Name}
+		tool = unavailable{name: call.Name, why: s.noSuchTool(call.Name)}
 	}
 	if call.Name == "bash" {
 		var in struct {

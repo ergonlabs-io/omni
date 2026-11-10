@@ -198,8 +198,11 @@ func CloseForkedTurn(kept []event.Entry) (event.Item, bool) {
 	if t == nil {
 		return event.Item{}, false
 	}
-	return event.Item{ID: "forked:turn", TurnID: t.id, Body: event.Notice{Level: "info", Code: NoticeTurnCompleted, Text: "the rest of this turn is the parent's"}}, true
+	return event.Item{ID: forkedTurnItem, TurnID: t.id, Body: event.Notice{Level: "info", Code: NoticeTurnCompleted, Text: "the rest of this turn is the parent's"}}, true
 }
+
+// forkedTurnItem closes the parent's turn in a forked child's copy.
+const forkedTurnItem = "forked:turn"
 
 // ForkedTask is how a forked child gets its task. Everything before it looks like
 // its own conversation, and a model will carry on with whatever was last asked
@@ -211,23 +214,33 @@ func ForkedTask(task string) string {
 
 // Outcome reads how a child's first task ended from its log. why is what stopped its
 // run, if that wasn't the log's to say.
+//
+// A turn that ended without an answer isn't completed, though the turn was: an answer
+// cut off or refused, or a last response with nothing in it, so that the last words
+// are what it said before its tools ran. The summary keeps what text there is, and
+// says what stopped it.
 func Outcome(entries []event.Entry, why error) event.Result {
 	res := event.Result{Status: event.ResultFailed}
 	if why != nil {
 		res.Summary = why.Error()
 		return res
 	}
+	entries = ownEntries(entries)
 	over, gone := false, false
+	stopped, empty, final := "", false, false
 	for _, e := range entries {
 		switch b := e.Item.Body.(type) {
 		case event.AssistantMessage:
 			if text := partsText(b.Content); text != "" {
 				res.Summary = text
+				final = b.Phase != event.PhaseCommentary
 			}
 		case event.Notice:
 			switch b.Code {
 			case NoticeTreeLimit, NoticeBudget:
 				over = true
+			case NoticeTurnStarted:
+				stopped, empty, final = "", false, false
 			case NoticeTurnCompleted:
 				res.Status = event.ResultCompleted
 			case NoticeTurnInterrupted:
@@ -238,7 +251,9 @@ func Outcome(entries []event.Entry, why error) event.Result {
 					res.Summary = b.Text
 				}
 			case NoticeStopped:
-				res.Summary = b.Text
+				stopped = b.Text
+			case NoticeEmptyAnswer:
+				empty = true
 			case NoticeGatewayGone:
 				res.Summary, gone = b.Text, true
 			case NoticeCannotRun, NoticeSandbox:
@@ -251,8 +266,46 @@ func Outcome(entries []event.Entry, why error) event.Result {
 		res.Status = event.ResultCancelled
 	case over:
 		res.Status = event.ResultOverBudget
+	case res.Status != event.ResultCompleted:
+	case stopped != "":
+		res.Status = event.ResultCutOff
+		if refusedText(stopped) {
+			res.Status = event.ResultRefused
+		}
+		res.Summary = withNote(final, res.Summary, stopped)
+	case empty:
+		res.Status = event.ResultNoAnswer
+		if res.Summary != "" && !final {
+			res.Summary += "\n\n[this is what the child said before its last tool calls: its response after them was empty, so it gave no final answer]"
+		} else {
+			res.Summary = withNote(final, res.Summary, "the child's last response was empty")
+		}
 	}
 	return res
+}
+
+// withNote is the text of the response that stopped, if it had any, with why.
+func withNote(final bool, text, why string) string {
+	if !final || text == "" {
+		return why
+	}
+	return text + "\n\n[" + why + "]"
+}
+
+// ownEntries is the part of a child's log that is its own. A fork's log starts with
+// its parent's, up to its fork notice and the parent's turn closed after it, and none
+// of that says how the child did.
+func ownEntries(entries []event.Entry) []event.Entry {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if n, ok := entries[i].Item.Body.(event.Notice); ok && n.Code == NoticeForked {
+			own := entries[i+1:]
+			if len(own) > 0 && own[0].Item.ID == forkedTurnItem {
+				own = own[1:] // the parent's turn, closed in the copy
+			}
+			return own
+		}
+	}
+	return entries
 }
 
 func partsText(parts []event.Part) string {

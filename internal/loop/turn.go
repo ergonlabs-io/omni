@@ -186,6 +186,7 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 	if err := s.pointToOriginals(s.logCtx, turn); err != nil {
 		return failedTurn("%v", err)
 	}
+	s.cutInARow = 0
 	for n := first; ; n++ {
 		if ctx.Err() != nil {
 			return interrupted
@@ -264,6 +265,19 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 		}
 		return end, s.failure() == nil
 	}
+	if len(done.CutCalls) > 0 {
+		// Sending this again would run out again. The model is told, and goes on,
+		// unless it keeps doing the same thing.
+		limit := outputLimit(req.Body)
+		if err := s.answerCut(turn, done.CutCalls, limit); err != nil {
+			return failedTurn("%v", s.fail(fmt.Errorf("loop: answer a cut-off call: %w", err))), false
+		}
+		if s.cutInARow++; s.cutInARow >= maxCutInARow {
+			return failedTurn("the model ran out of output tokens (%d) in the middle of a tool call %d times in a row", limit, s.cutInARow), false
+		}
+		return end, true
+	}
+	s.cutInARow = 0
 
 	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
 	if err != nil {
@@ -280,12 +294,29 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	return completed, false
 }
 
+// maxCutInARow is how many responses in a row may run out of output tokens in the
+// middle of a call before the turn ends. Each is told to send less, and one that
+// doesn't would otherwise go on until MaxSteps, at a full response's cost each time.
+const maxCutInARow = 3
+
+// stoppedEarly starts every NoticeStopped's text, and the provider's reason follows.
+const stoppedEarly = "the response stopped early: "
+
 func stopText(done *provider.Done) string {
 	reason := done.ProviderReason
 	if reason == "" {
 		reason = done.StopReason
 	}
-	return "the response stopped early: " + reason
+	return stoppedEarly + reason
+}
+
+// refusedText says whether a NoticeStopped's text is a refusal, in either family's words.
+func refusedText(text string) bool {
+	switch strings.TrimPrefix(text, stoppedEarly) {
+	case "refusal", "content_filter":
+		return true
+	}
+	return false
 }
 
 // written logs a response for people to read.
@@ -299,7 +330,7 @@ func (s *Session) written(turn event.TurnID, n int, res *response) error {
 		return nil
 	}
 	phase := event.PhaseFinalAnswer
-	if res.done == nil || len(res.done.ToolCalls) > 0 {
+	if res.done == nil || len(res.done.ToolCalls) > 0 || len(res.done.CutCalls) > 0 {
 		phase = event.PhaseCommentary
 	}
 	_, err := s.add(turn, messageID(turn, n), event.AssistantMessage{
@@ -391,7 +422,11 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 			}
 			if failure != nil && failure.Kind == provider.KindEmptyResponse && n > 1 {
 				// A model may have nothing to add after a tool result, and no
-				// amount of asking again changes that.
+				// amount of asking again changes that. It is said, as what it said
+				// last was said before its tools ran, and is no answer.
+				if _, err := s.notify(turn, "info", NoticeEmptyAnswer, "the response after the tool results was empty"); err != nil {
+					return nil, failedTurn("%v", err), false
+				}
 				return nil, completed, false
 			}
 			end := failedTurn("model call failed: %v", err)

@@ -174,7 +174,8 @@ func (e Envelope) Validate() error {
 
 func validStatus(s string) bool {
 	switch s {
-	case event.ResultCompleted, event.ResultFailed, event.ResultInterrupted, event.ResultCancelled, event.ResultOverBudget:
+	case event.ResultCompleted, event.ResultFailed, event.ResultInterrupted, event.ResultCancelled, event.ResultOverBudget,
+		event.ResultCutOff, event.ResultRefused, event.ResultNoAnswer:
 		return true
 	}
 	return false

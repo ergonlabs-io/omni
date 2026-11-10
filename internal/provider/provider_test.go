@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -505,7 +506,6 @@ func TestStreamFailures(t *testing.T) {
 		{"cut mid tool call", families[0], aStart + aToolOpen, KindStreamTruncated, "", true},
 		{"cut before message_stop", families[0], aStart + aText + "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n", KindStreamTruncated, "", true},
 		{"message_stop with no reason", families[0], aStart + aText + "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", KindStreamTruncated, "", true},
-		{"max_tokens cuts a call", families[0], aStart + aToolOpen + aToolStop + aEnd("max_tokens"), KindTruncatedToolCall, "", true},
 		{"block never stopped", families[0], aStart + aToolOpen + aEnd("tool_use"), KindTruncatedToolCall, "", true},
 		{"block never stopped, arguments parse", families[0], aStart + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"bash\",\"input\":{}}}\n\n" + aEnd("tool_use"), KindTruncatedToolCall, "", true},
 		{"invalid arguments", families[0], aStart + aToolOpen + aToolStop + aEnd("tool_use"), KindTruncatedToolCall, "", true},
@@ -513,7 +513,6 @@ func TestStreamFailures(t *testing.T) {
 		{"unknown stream error", families[0], aStart + "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"brand_new\",\"message\":\"?\"}}\n\n", KindUnknown, "brand_new", true},
 		{"empty response", families[0], aStart + aEnd("end_turn"), KindEmptyResponse, "end_turn", true},
 		{"tool_use with no call", families[0], aStart + aText + aEnd("tool_use"), KindProtocol, "tool_use", true},
-		{"max_tokens with a call that parses", families[0], aStart + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"bash\",\"input\":{}}}\n\n" + aToolStop + aEnd("max_tokens"), KindTruncatedToolCall, "max_tokens", true},
 		{"malformed frame", families[0], aStart + "event: message_delta\ndata: {nope\n\n", KindProtocol, "", true},
 		{"delta with no block", families[0], aStart + "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\n\n", KindProtocol, "", true},
 
@@ -523,8 +522,7 @@ func TestStreamFailures(t *testing.T) {
 		{"failed for size", families[1], oStart + "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"big\"}}}\n\n", KindContextOverflow, "context_length_exceeded", false},
 		{"flat error frame", families[1], oStart + "event: error\ndata: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"slow\",\"param\":null}\n\n", KindRateLimited, "rate_limit_exceeded", false},
 		{"nested error frame", families[1], oStart + "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"server_is_overloaded\",\"message\":\"busy\"}}\n\n", KindOverloaded, "server_is_overloaded", false},
-		{"incomplete with a call", families[1], oStart + oToolAdded + oToolPartial + "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}," + oUsage + "}}\n\n", KindTruncatedToolCall, "", true},
-		{"incomplete with a whole call", families[1], oStart + oToolAdded + oToolWhole + "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n", KindTruncatedToolCall, "max_output_tokens", false},
+		{"invalid arguments, completed", families[1], oStart + oToolAdded + oToolPartial + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{" + oUsage + "}}\n\n", KindTruncatedToolCall, "", true},
 		{"call never finished", families[1], oStart + oToolAdded + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{" + oUsage + "}}\n\n", KindTruncatedToolCall, "", true},
 		{"empty response", families[1], oStart + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{" + oUsage + "}}\n\n", KindEmptyResponse, "completed", true},
 		{"call with no id", families[1], oStart + "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"bash\",\"arguments\":\"{}\"}}\n\n" +
@@ -1054,5 +1052,103 @@ func TestNullContentBlockIsAStreamError(t *testing.T) {
 	var e *Error
 	if !errors.As(err, &e) || e.Kind != KindProtocol {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A response that runs out of output tokens with a call in it is an answer, not a
+// failure: sending it again would run out again. None of its calls runs, each is
+// named in CutCalls, and Output holds each one with arguments that can go back.
+func TestCutAtOutputLimit(t *testing.T) {
+	const aStart = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n"
+	aTool := func(index int, id, partial string) string {
+		return fmt.Sprintf("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":%d,\"content_block\":{\"type\":\"tool_use\",\"id\":%q,\"name\":\"bash\",\"input\":{}}}\n\n", index, id) +
+			fmt.Sprintf("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":%d,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":%q}}\n\n", index, partial)
+	}
+	aStop := func(index int) string {
+		return fmt.Sprintf("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":%d}\n\n", index)
+	}
+	aEnd := func(reason string) string {
+		return "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"" + reason + "\"},\"usage\":{\"output_tokens\":9}}\n\n" +
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	}
+	const oStart = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r\",\"model\":\"gpt-6.1-sol\"}}\n\n"
+	const oToolAdded = "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"bash\"}}\n\n"
+	const oToolPartial = "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"bash\",\"status\":\"incomplete\",\"arguments\":\"{\\\"cmd\\\":\\\"rm\"}}\n\n"
+	const oToolWhole = "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"bash\",\"arguments\":\"{}\"}}\n\n"
+	const oIncomplete = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":50,\"output_tokens\":9}}}\n\n"
+
+	cases := []struct {
+		name   string
+		family family
+		sse    string
+		reason string
+		cut    []CutCall
+		output []string // each item as it goes back
+	}{
+		{"anthropic, arguments cut", families[0], aStart + aTool(0, "t", `{"cmd":"rm`) + aStop(0) + aEnd("max_tokens"), "max_tokens",
+			[]CutCall{{ID: "t", Name: "bash"}},
+			[]string{`{"id":"t","input":{},"name":"bash","type":"tool_use"}`}},
+		{"anthropic, block never stopped", families[0], aStart + aTool(0, "t", `{"cmd":"rm`) + aEnd("max_tokens"), "max_tokens",
+			[]CutCall{{ID: "t", Name: "bash"}},
+			[]string{`{"id":"t","input":{},"name":"bash","type":"tool_use"}`}},
+		{"anthropic, whole call then a cut one", families[0], aStart + aTool(0, "a", `{"cmd":"ls"}`) + aStop(0) + aTool(1, "b", `{"cmd":"rm`) + aStop(1) + aEnd("max_tokens"), "max_tokens",
+			[]CutCall{{ID: "a", Name: "bash", Whole: true, Arguments: json.RawMessage(`{"cmd":"ls"}`)}, {ID: "b", Name: "bash"}},
+			[]string{`{"id":"a","input":{"cmd":"ls"},"name":"bash","type":"tool_use"}`, `{"id":"b","input":{},"name":"bash","type":"tool_use"}`}},
+		{"anthropic, the call parses", families[0], aStart + aTool(0, "t", `{}`) + aStop(0) + aEnd("max_tokens"), "max_tokens",
+			[]CutCall{{ID: "t", Name: "bash", Whole: true, Arguments: json.RawMessage(`{}`)}},
+			[]string{`{"id":"t","input":{},"name":"bash","type":"tool_use"}`}},
+		{"openai, arguments cut", families[1], oStart + oToolAdded + oToolPartial + oIncomplete, "max_output_tokens",
+			[]CutCall{{ID: "c", Name: "bash"}},
+			[]string{`{"arguments":"{}","call_id":"c","id":"fc_1","name":"bash","status":"incomplete","type":"function_call"}`}},
+		{"openai, call never finished", families[1], oStart + oToolAdded + oIncomplete, "max_output_tokens",
+			[]CutCall{{ID: "c", Name: "bash"}},
+			[]string{`{"arguments":"{}","call_id":"c","name":"bash","type":"function_call"}`}},
+		{"openai, the call is whole", families[1], oStart + oToolAdded + oToolWhole + oIncomplete, "max_output_tokens",
+			[]CutCall{{ID: "c", Name: "bash", Whole: true, Arguments: json.RawMessage(`{}`)}},
+			[]string{`{"type":"function_call","call_id":"c","name":"bash","arguments":"{}"}`}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			u := newUpstream(t, serveSSE(c.sse))
+			s, err := newProvider(t, c.family, u.URL).Stream(context.Background(), Request{Body: []byte(c.family.body)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			events, err := drain(t, s)
+			if err != nil {
+				t.Fatalf("stream failed: %v", err)
+			}
+			var done Done
+			for _, ev := range events {
+				if ev.Type == EventDone {
+					if err := json.Unmarshal(ev.Data, &done); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if done.StopReason != StopMaxTokens || done.ProviderReason != c.reason {
+				t.Errorf("stop = %q (%q), want max_tokens (%q)", done.StopReason, done.ProviderReason, c.reason)
+			}
+			if len(done.ToolCalls) != 0 {
+				t.Errorf("runnable calls in a cut response: %+v", done.ToolCalls)
+			}
+			if !reflect.DeepEqual(done.CutCalls, c.cut) {
+				t.Errorf("cut calls = %+v, want %+v", done.CutCalls, c.cut)
+			}
+			var output []string
+			for _, item := range done.Output {
+				output = append(output, string(item))
+			}
+			if !reflect.DeepEqual(output, c.output) {
+				t.Errorf("output =\n%s\nwant\n%s", strings.Join(output, "\n"), strings.Join(c.output, "\n"))
+			}
+			if done.Usage.OutputTokens == nil {
+				t.Error("no usage on the cut response")
+			}
+			if n := u.attempts.Load(); n != 1 {
+				t.Errorf("%d attempts, want 1", n)
+			}
+		})
 	}
 }

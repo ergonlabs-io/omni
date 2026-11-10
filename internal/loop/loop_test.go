@@ -690,6 +690,73 @@ func TestToolThatWontStopIsAbandoned(t *testing.T) {
 	}
 }
 
+// What a tool given up on reports later is dropped, so none of it shows up in the
+// turn that comes next, but for what stays true whoever listens: a background task.
+func TestLateReportsOfAnAbandonedCallAreDropped(t *testing.T) {
+	b := newBench(t, reply(call("stuck", "stuck", `{}`)), reply(text("ok")), reply(text("second")))
+	b.limits.Grace = 10 * time.Millisecond
+	release := make(chan struct{})
+	finished := make(chan error, 1)
+	tool := fakeTool{name: "stuck", effect: tools.Mutating, run: func(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
+		_, err := tools.Report(call, env, tools.CallInfo{Kind: event.ToolKindOther, Title: "stuck"}, func() (tools.Result, error) {
+			<-release
+			if err := env.Sink.Emit(event.Item{ID: "stuck-diff", Version: event.Version, Body: event.Diff{}}); err != nil {
+				return tools.Result{}, err
+			}
+			if err := env.Sink.Emit(event.Item{ID: "todo:stuck", Version: event.Version, Body: event.Todo{Steps: []event.TodoStep{{Text: "late", Status: "pending"}}}}); err != nil {
+				return tools.Result{}, err
+			}
+			task := event.Task{TaskID: "task-stuck", TaskKind: "bash", State: event.TaskRunning}
+			if err := env.Sink.Emit(event.Item{ID: "task:task-stuck", Version: event.Version, Body: task}); err != nil {
+				return tools.Result{}, err
+			}
+			return tools.Result{Output: json.RawMessage(`{"late":true}`)}, nil
+		})
+		finished <- err
+		return tools.Result{}, err
+	}}
+	b.say("go")
+	s := b.session()
+	if err := s.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stop := b.startWith(s, tool)
+	b.waitFor("the call to start", func(entries []event.Entry) bool {
+		return len(finalCalls(entries)) == 1 && finalCalls(entries)[0].Status == event.ToolInProgress
+	})
+	b.command(NoticeInterrupt, "")
+	b.waitTurns(1)
+
+	// The next turn is under way when the tool finally reports.
+	b.say("again")
+	b.waitTurns(2)
+	close(release)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if c := finalCall(t, entries, "stuck"); c.Status != event.ToolUnknown {
+		t.Fatalf("%+v", c)
+	}
+	var task bool
+	for _, e := range entries {
+		switch e.Item.Body.(type) {
+		case event.Diff, event.Todo:
+			if e.Item.ID == "stuck-diff" || e.Item.ID == "todo:stuck" {
+				t.Errorf("a late report reached the log: %s %+v", e.Item.ID, e.Item.Body)
+			}
+		case event.Task:
+			task = true
+		}
+	}
+	if !task {
+		t.Errorf("the background task's state was dropped:\n%s", dump(entries))
+	}
+}
+
 // fakeTool lets a test decide what a call does.
 type fakeTool struct {
 	name   string
@@ -923,8 +990,16 @@ func TestEmptyResponseAfterToolsEndsTheTurn(t *testing.T) {
 	b.file("a", "x\n")
 	b.say("go")
 	b.complete(1)
-	if got := ends(b.entries()); got[0] != NoticeTurnCompleted {
+	entries := b.entries()
+	if got := ends(entries); got[0] != NoticeTurnCompleted {
 		t.Fatalf("ended %v", got)
+	}
+	// A child that ended like this didn't answer, and its parent hears that.
+	if n := notices(entries, NoticeEmptyAnswer); len(n) != 1 {
+		t.Errorf("response_empty notices = %d, want 1", len(n))
+	}
+	if got := Outcome(entries, nil); got.Status != event.ResultNoAnswer {
+		t.Errorf("outcome = %+v", got)
 	}
 }
 
@@ -1275,6 +1350,11 @@ func TestCallsTheModelCantUseFailForTheModelToRead(t *testing.T) {
 	c := finalCall(t, b.entries(), "c1")
 	if c.Status != event.ToolFailed || !bytes.Contains(c.RawOutput, []byte("no tool called imaginary")) {
 		t.Fatalf("%+v", c)
+	}
+	// It is told what there is, which is usually what it was after.
+	want := "The tools are: bash, edit, mcp, message, read, search, spawn, todo. An MCP server's tools are called through mcp"
+	if !bytes.Contains(c.RawOutput, []byte(want)) {
+		t.Errorf("output = %s, want it to contain %q", c.RawOutput, want)
 	}
 }
 

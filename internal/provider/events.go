@@ -82,12 +82,27 @@ const (
 	StopOther     = "other"
 )
 
+// CutCall is a tool call in a response that hit its output limit. It never runs.
+// Whole says its arguments arrived complete, and the response was cut after it.
+// Arguments is set only then, and is valid JSON.
+type CutCall struct {
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Whole     bool            `json:"whole,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
 // Done closes a successful response.
 //
 // ToolCalls is the only place a tool call can be read as ready to run. It
 // arrives after the provider has finished the response, so an attempt that
 // fails partway has surfaced no call and can be sent again without running
 // anything twice. It is non-empty only when StopReason is StopToolUse.
+//
+// CutCalls is the calls of a response that stopped at StopMaxTokens with calls
+// in it, every one of them, in order. None of them runs, and each still needs an
+// answer, as Output holds them. A call whose arguments were cut is in Output with
+// empty arguments, as what was cut can't be sent back.
 //
 // Output holds the response's items in the provider's own shape, in order:
 // what a later request has to echo back, including thinking signatures and
@@ -96,6 +111,7 @@ type Done struct {
 	StopReason     string            `json:"stopReason"`
 	ProviderReason string            `json:"providerReason,omitempty"`
 	ToolCalls      []ToolCall        `json:"toolCalls,omitempty"`
+	CutCalls       []CutCall         `json:"cutCalls,omitempty"`
 	Output         []json.RawMessage `json:"output,omitempty"`
 	Usage          Usage             `json:"usage"`
 }

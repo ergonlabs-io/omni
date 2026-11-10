@@ -599,6 +599,11 @@ type turn struct {
 	calls  []ToolCall
 	text   bool   // visible text arrived
 	bad    *Error // a call that must not run, reported at the end of the stream
+	// broken is a call whose arguments didn't arrive whole. Whether that is a
+	// stream that broke, worth sending again, or a response that ran out of output
+	// tokens, which would only run out again, is for the end of the stream to say.
+	broken *Error
+	ended  []CutCall // every call in the response, in the order each ended
 }
 
 func newTurn(family string) turn { return newTurnCounting(family, family) }
@@ -619,16 +624,30 @@ func (t *turn) addCall(id, name string, args json.RawMessage, freeform bool) {
 		t.fail(KindProtocol, "tool call without an id or a name")
 	case len(args) == 0:
 		t.calls = append(t.calls, ToolCall{ID: id, Name: name, Arguments: json.RawMessage("{}"), Freeform: freeform})
+		t.ended = append(t.ended, CutCall{ID: id, Name: name, Whole: true, Arguments: json.RawMessage("{}")})
 	case !json.Valid(args):
-		t.fail(KindTruncatedToolCall, fmt.Sprintf("arguments of tool call %s are not valid JSON", id))
+		t.cutOff(id, name, fmt.Sprintf("arguments of tool call %s are not valid JSON", id))
 	default:
 		t.calls = append(t.calls, ToolCall{ID: id, Name: name, Arguments: args, Freeform: freeform})
+		t.ended = append(t.ended, CutCall{ID: id, Name: name, Whole: true, Arguments: args})
 	}
 }
 
 func (t *turn) fail(kind Kind, message string) {
 	if t.bad == nil {
 		t.bad = &Error{Family: t.family, Kind: kind, Message: message}
+	}
+}
+
+// cutOff records a call whose arguments never arrived whole. It never runs.
+func (t *turn) cutOff(id, name, message string) {
+	if id == "" || name == "" {
+		t.fail(KindProtocol, "tool call without an id or a name")
+		return
+	}
+	t.ended = append(t.ended, CutCall{ID: id, Name: name})
+	if t.broken == nil {
+		t.broken = &Error{Family: t.family, Kind: KindTruncatedToolCall, Message: message}
 	}
 }
 
@@ -644,8 +663,19 @@ func (t *turn) done(stop, reason string, output []json.RawMessage) ([]StreamEven
 		calls = nil
 	case t.bad != nil:
 		return nil, true, t.bad
-	case stop == StopMaxTokens && len(calls) > 0:
-		return fail(KindTruncatedToolCall, "the response hit its token limit with a tool call in it")
+	case stop == StopMaxTokens && len(t.ended) > 0:
+		// The model ran out of room. The same request would run out again, so this
+		// is an answer and not a failure: none of its calls run, and each is answered
+		// as cut off, which tells the model to send less at once.
+		return []StreamEvent{newEvent(EventDone, Done{
+			StopReason:     stop,
+			ProviderReason: reason,
+			CutCalls:       t.ended,
+			Output:         output,
+			Usage:          t.report(),
+		})}, true, nil
+	case t.broken != nil:
+		return nil, true, t.broken
 	case stop == StopEnd && len(calls) > 0:
 		stop = StopToolUse
 	case stop == StopEnd && !t.text:

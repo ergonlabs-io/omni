@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -201,16 +202,24 @@ func (d *anthropicDecoder) delta(index int, b *anthropicBlock, delta map[string]
 
 // output renders each block for the next request and collects the tool
 // calls. A tool_use block that never closed is treated as cut off, even if
-// what arrived happens to parse.
+// what arrived happens to parse. A cut call goes back with empty input, so a
+// response that ran out of output tokens can still be answered.
 func (d *anthropicDecoder) output() []json.RawMessage {
 	out := make([]json.RawMessage, 0, len(d.order))
 	for _, b := range d.order {
 		raw, input := b.render()
 		if b.typ == "tool_use" {
-			if !b.stopped {
-				d.fail(KindTruncatedToolCall, "tool call "+b.id+" never finished")
-			} else {
+			switch {
+			case !b.stopped:
+				d.cutOff(b.id, b.name, "tool call "+b.id+" never finished")
+			case raw == nil:
+				d.cutOff(b.id, b.name, fmt.Sprintf("arguments of tool call %s are not valid JSON", b.id))
+			default:
 				d.addCall(b.id, b.name, input, false)
+			}
+			if raw == nil {
+				b.fields["input"] = json.RawMessage("{}")
+				raw, _ = encode(b.fields)
 			}
 		}
 		if raw == nil {
