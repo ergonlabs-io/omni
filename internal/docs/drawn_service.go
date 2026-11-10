@@ -2,13 +2,17 @@ package docs
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -249,7 +253,7 @@ func (s *Service) drawnFor(file string, outside bool) (*DrawnInput, string) {
 	}
 	off := ""
 	if outside && !s.Client.CanCompare() {
-		off = noOCR
+		off = s.Client.noOCRReason()
 	}
 	return s.drawn.input(hash, outside, off), hash
 }
@@ -283,7 +287,7 @@ func (s *Service) afterView(env tools.Env, file string, outside bool, v *View, h
 // are drawn, now, and then the view of them, labelled.
 func (s *Service) checkPDF(ctx context.Context, req docwire.CLIRequest, env tools.Env, file string) (string, bool, error) {
 	if !s.Client.CanCompare() {
-		return "", false, errorf(Unavailable, "omni can't compare %s with how its pages are drawn: %s.", filepath.Base(file), noOCR)
+		return "", false, errorf(Unavailable, "omni can't compare %s with how its pages are drawn: %s.", filepath.Base(file), s.Client.noOCRReason())
 	}
 	if len(req.Pages) > drawnPages {
 		return "", false, usage("omni doc check compares at most %d pages of a PDF a call: name fewer with --pages", drawnPages)
@@ -346,15 +350,14 @@ func (s *Service) checkPDF(ctx context.Context, req docwire.CLIRequest, env tool
 }
 
 // CanCompare says whether this client can compare a PDF's pages with how
-// they are drawn: whether an OCR engine is installed.
+// they are drawn with an English OCR model omni has checked.
 func (c *Client) CanCompare() bool { return len(c.opts.OCR) > 0 }
 
 // The OCR engine is tesseract, as DOC-13 chose: Apache-2.0, as its LICENSE
 // file says (tesseract-ocr/tesseract, read from Homebrew's 5.5.0 build), with
 // leptonica under a BSD-2-Clause-style licence and English from
-// tessdata_fast, Apache-2.0 (eng.traineddata 4.1.0, 4,113,088 bytes,
-// sha256:7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 as
-// Homebrew installs it). omni ships none of it and downloads none of it: it
+// tessdata_fast, Apache-2.0, pinned in checkedEnglishModels.
+// omni ships none of it and downloads none of it: it
 // runs the one a person installed with their system's packages (Homebrew,
 // apt, dnf), inside the worker's sandbox, with no network. Bundling a pinned
 // build, native or WebAssembly, is left for later; see DOC-18's notes.
@@ -371,23 +374,123 @@ var tesseractRoots = map[string][]string{
 // argv a worker's OCR starts with, or nil if there is none omni will run.
 // lookPath nil is the system's.
 func FindTesseract(lookPath func(string) (string, error)) []string {
+	argv, _ := findTesseract(lookPath)
+	return argv
+}
+
+// noOCRReason explains why this client cannot compare pages.
+func (c *Client) noOCRReason() string {
+	_, why := findTesseract(nil)
+	if why == "" {
+		return noOCR
+	}
+	return why
+}
+
+func findTesseract(lookPath func(string) (string, error)) ([]string, string) {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
 	bin, err := lookPath("tesseract")
 	if err != nil || !filepath.IsAbs(bin) {
-		return nil
+		return nil, noOCR
 	}
 	real, err := filepath.EvalSymlinks(bin)
 	if err != nil {
-		return nil
+		return nil, noOCR
 	}
-	for _, root := range tesseractRoots[runtime.GOOS] {
-		if strings.HasPrefix(real, root) {
-			return []string{real}
+	roots := tesseractRoots[runtime.GOOS]
+	if !tesseractInRoots(real, roots) {
+		return nil, noOCR
+	}
+	dirs := tesseractDataDirs(real)
+	// Homebrew links its executable from a Cellar into the shared prefix.
+	if bin != real && tesseractInRoots(bin, roots) {
+		dirs = append(tesseractDataDirs(bin), dirs...)
+	}
+	return checkedTesseract(real, dirs, checkedEnglishModels)
+}
+
+func tesseractInRoots(bin string, roots []string) bool {
+	for _, root := range roots {
+		if strings.HasPrefix(bin, root) {
+			return true
 		}
 	}
-	return nil
+	return false
+}
+
+// tesseractDataDirs derives the usual package layouts from the executable's prefix.
+func tesseractDataDirs(bin string) []string {
+	prefix := filepath.Dir(filepath.Dir(bin))
+	// Homebrew keeps tesseract and its language data in separate packages.
+	if shared, _, ok := strings.Cut(prefix, "/Cellar/"); ok {
+		prefix = shared
+	}
+	dirs := []string{filepath.Join(prefix, "share", "tessdata")}
+	versioned, _ := filepath.Glob(filepath.Join(prefix, "share", "tesseract-ocr", "*", "tessdata"))
+	dirs = append(dirs, versioned...)
+	return append(dirs, filepath.Join(prefix, "share", "tesseract-ocr", "tessdata"))
+}
+
+// checkedEnglishModels lists the English models omni has checked.
+var checkedEnglishModels = map[string]bool{
+	// Homebrew and Debian/Ubuntu install tessdata_fast English 4.1.0, 4,113,088 bytes.
+	"7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2": true,
+}
+
+type englishModelKey struct {
+	path  string
+	size  int64
+	mtime time.Time
+}
+
+// englishModelHashes keeps each file's hash until its size or modification time changes.
+var englishModelHashes = struct {
+	sync.Mutex
+	hashes map[englishModelKey]string
+}{hashes: make(map[englishModelKey]string)}
+
+func englishModelHash(path string) (string, error) {
+	englishModelHashes.Lock()
+	defer englishModelHashes.Unlock()
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	key := englishModelKey{path: path, size: info.Size(), mtime: info.ModTime()}
+	if hash, ok := englishModelHashes.hashes[key]; ok {
+		return hash, nil
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	hash := fmt.Sprintf("%x", h.Sum(nil))
+	englishModelHashes.hashes[key] = hash
+	return hash, nil
+}
+
+func checkedTesseract(bin string, dirs []string, allowed map[string]bool) ([]string, string) {
+	for _, dir := range dirs {
+		hash, err := englishModelHash(filepath.Join(dir, "eng.traineddata"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, "the installed English OCR model could not be read"
+		}
+		if !allowed[hash] {
+			return nil, fmt.Sprintf("the installed English OCR model isn't one omni has checked (sha256:%s)", hash[:12])
+		}
+		return []string{bin, "--tessdata-dir", dir}, ""
+	}
+	return nil, "the installed tesseract's English OCR model (eng.traineddata) could not be found"
 }
 
 // drawnMarked is whether drawn pages carry what the drawn check found: text
