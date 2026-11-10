@@ -5,6 +5,55 @@ omni commit, harness versions, model, task set, limits and anything that makes t
 untrustworthy. Per-run tables are in the campaign's `report.md` (under `bench-out/`, which is
 git-ignored; the numbers below are copied from it).
 
+## 2026-11-10: nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter), free-tier subset again, N=3
+
+Re-run after the four fix batches that reached main since 11-09 (edit-anchor range reading and batched
+reads, cut-off tool-call answers, refusal of label-written and left-out-text edits, string numbers/booleans,
+`read` on a directory, `search` `hidden`/`mode`). Same model, task subset, N and arm as the 11-09 entry.
+
+- omni `ac90d0de0920` (clean). Main had moved on to `9d6212b9` (the prompt-budget changes) by the time this was logged; those are not measured here. opencode `1.19.5` (the same npm `opencode-linux-arm64` binary as 11-09, via `--opencode-bin`)
+- Command (key sourced from a mode-600 env file, never printed):
+  `go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set repo --only @free-tier --harness omni-native,opencode,control-null,control-oracle --n 3 --model nvidia/nemotron-3-ultra-550b-a55b:free --model-class hosted-free --model-url https://openrouter.ai/api --key-env OPENROUTER_API_KEY --opencode-bin <npm opencode 1.19.5 binary> --history <file> --out <dir>`
+  Default `--max-calls-total` (900), not raised. One campaign, 20:34 to 21:13 (39 min), no image rebuild
+  collisions this time. **374 calls** (omni 180, opencode 194), no 429 waits, no call-capped or unscored run.
+- Key: found in no file under the output dir or `internal`. No containers left behind.
+
+| harness | pass | pass rate (CI over tasks) | calls mean | wall s mean | cache hit |
+|---|---|---|---|---|---|
+| control-null | 0/24 | 0.00 | 0 | 0.0 | n/a |
+| control-oracle | 24/24 | 1.00 | 0 | 0.1 | n/a |
+| omni-native | 12/24 | 0.50 (0.17 to 0.83) | 7.5 | 33.0 | 21.0% |
+| opencode | 11/24 | 0.46 (0.12 to 0.75) | 8.1 | 29.2 | 55.0% |
+
+omni-native minus opencode: +0.04 pass (-0.08 to +0.25); +3.8 s (-4.0 to +12.1).
+
+Per task (of 3), omni-native / opencode, mean calls per run in brackets: h02 2 / 1 [8.7 / 8.0], h04 0 / 0
+[6.7 / 6.7], h05 1 / 1 [7.0 / 9.0], h06 0 / 0 [7.7 / 8.0], t01 3 / 3 [6.7 / 7.3], t04 3 / 3 [8.0 / 8.0],
+t07 0 / 0 [6.3 / 8.0], t11 3 / 3 [9.0 / 9.7].
+
+Fix-specific counts, from the recorded model responses (`wire/*.response.sse`) of the 24 omni-native runs:
+
+- Edit-anchor misuse: models still pasted `LINE:HASH|text` blocks as `start`/`after` anchors in **11 of 27**
+  `edit` calls, in 11 of 24 runs (h04 1, h05 3, h06 2, t04 1, t07 1, t11 3). They are now read as the range they
+  name; this is the old extra-call cause, which the fix absorbs and does not prevent. No edit text with every
+  line labelled (the case batch B refuses) was sent, and no refusal text appears in any request.
+- Cut-off tool calls: 0 (no `max_tokens`/`length` stop in 180 omni and 194 opencode responses), so the
+  cut-off answer from batch A was never exercised.
+- Cache hit: omni-native 21.0% (140,288 read of 668,096 prompt tokens), opencode 55.0%; omni was 32.2% and
+  opencode 52.5% on 11-08. omni's cache hit is lower than before, not higher. Not investigated here.
+
+Against earlier runs: calls per run fell for omni-native, 9.8 (11-08 and 11-09) to 7.5, and opencode's rose
+a little, 7.4 / 7.6 to 8.1; omni now uses fewer calls than opencode, where it used more. That is a drop of
+about 2 calls per run over 24 runs and is the one difference here that looks larger than run-to-run
+spread, but the 11-08 set had 21 tasks and the others 8, and the fixes were not tested one at a time, so
+which fix did it is not shown. Pass rate: omni 12/24 here against 14/24 on 11-09 (11-08: 50/63 on all
+21 tasks) and opencode 11/24 against 11/24 (49/63). The 11-09 to 11-10 omni difference (t07 1 to 0, h02 3 to 2)
+is two runs and, with 8 tasks and N=3, within noise; so is omni-vs-opencode (+0.04, interval -0.08 to +0.25).
+h04, h06 and t07 fail for both harnesses again, as in every earlier run. No pass-rate change from the
+fixes can be shown at this size.
+
+What this can't show: anything about a frontier model, held-out tasks, or paid-token cost.
+
 ## 2026-11-09: nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter), 8-task free-tier subset, N=3
 
 First routine run under the new campaign call cap. Same model, harness versions and arm as the
