@@ -77,7 +77,7 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 	item.RawOutput = res.Output
 	item.Status = callStatus(res, err)
 	if item.Status == event.ToolCompleted {
-		item.Images = res.Images
+		item.Images, item.Seen = res.Images, res.Seen
 	}
 	if res.Capture {
 		item.RawOutput = keepCapture(&item, res.Output, env.Captures)

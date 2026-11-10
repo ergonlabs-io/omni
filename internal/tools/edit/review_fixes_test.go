@@ -1,12 +1,14 @@
 package edit
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // anchorList returns a file's anchors, one per line, as read shows them.
@@ -136,4 +138,48 @@ func TestPatchBareLaterHunkMatchesAfterThePreviousOne(t *testing.T) {
 	b.file("x.go", "func a() {\n\treturn 1\n}\n\nfunc b() {\n\treturn 1\n}\n\nfunc c() {\n\treturn 1\n}\n")
 	wantApplied(t, b.patch("*** Begin Patch\n*** Update File: x.go\n@@ func b() {\n-\treturn 1\n+\treturn 2\n@@\n-\treturn 1\n+\treturn 3\n*** End Patch"))
 	b.wantContent("x.go", "func a() {\n\treturn 1\n}\n\nfunc b() {\n\treturn 2\n}\n\nfunc c() {\n\treturn 3\n}\n")
+}
+
+// F12: a read logs the hash of the file it saw, so after a restart an edit to a file
+// read before it goes ahead, and one to a file changed since is still refused.
+func TestAReadBeforeARestartStillCounts(t *testing.T) {
+	b := newBench(t)
+	b.write("f", "secret-free text\nb\n")
+	b.write("g", "a\nb\n")
+	for i, rel := range []string{"f", "g"} {
+		raw, _ := json.Marshal(map[string]string{"path": rel})
+		res, err := tools.Read{Observer: b.ledger}.Run(context.Background(),
+			tools.Call{ID: event.ToolCallID(fmt.Sprintf("read%d", i)), Name: "read", Input: raw},
+			tools.Env{Workspace: b.dir, Sandbox: bound(t, b.dir), Sink: b.sink})
+		if err != nil || res.IsError {
+			t.Fatalf("read: %v %s", err, res.Output)
+		}
+	}
+	var items []event.Item
+	for i, call := range b.sink.calls {
+		wire, err := json.Marshal(event.Item{ID: event.ItemID(fmt.Sprintf("i%d", i)), Version: event.Version, Body: call})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back event.Item
+		if err := json.Unmarshal(wire, &back); err != nil {
+			t.Fatal(err)
+		}
+		if call, ok := back.Body.(event.ToolCall); ok && call.Status == event.ToolCompleted {
+			seen, _ := json.Marshal(call.Seen)
+			if call.Seen == nil || strings.Contains(string(seen), "secret-free") || strings.Contains(string(seen), "a\\nb") {
+				t.Fatalf("a read logs %s", seen)
+			}
+		}
+		items = append(items, back)
+	}
+	b.write("g", "a\nchanged\n") // after the read, before the restart
+
+	fresh := NewLedger()
+	fresh.Restore(b.dir, items)
+	b.ledger, b.tool = fresh, New(fresh)
+	wantApplied(t, b.replace("f", "b", "B"))
+	b.wantContent("f", "secret-free text\nB\n")
+	wantCode(t, b.replace("g", "a", "A"), CodeStale)
+	b.wantContent("g", "a\nchanged\n")
 }

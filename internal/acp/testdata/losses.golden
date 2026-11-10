@@ -191,6 +191,8 @@ tool_call.images[].sha256
 tool_call.images[].size
 tool_call.process.pgid
 tool_call.process.start
+tool_call.seen.hash
+tool_call.seen.path
 tool_call.startedAtMs
 tool_call.tool
 usage (entire kind)

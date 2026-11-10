@@ -111,7 +111,7 @@ func (*Bash) Name() string { return "bash" }
 func (*Bash) Render(string) ToolSpec {
 	return ToolSpec{
 		Name: "bash",
-		Description: "Run a command in bash, from the workspace, stdin closed. Long output keeps its start and end. " +
+		Description: "Run a command in bash, from the workspace, stdin closed. " +
 			"Past its timeout it goes to the background. " +
 			"background returns a taskId; its exit or a watch match arrives as a message. task in place of command acts on one. " +
 			"Writes only the session's read-write folders, no network: for more, set escalate and justification, which need approval.",
@@ -127,7 +127,7 @@ func (*Bash) Render(string) ToolSpec {
 			`"offset":{"type":"integer","description":"Read output from here; negative is from the end"},` +
 			`"escalate":{"type":"string","enum":["network","full"],"description":"For this command. full adds writes anywhere"},` +
 			`"justification":{"type":"string"}` +
-			`},"additionalProperties":false}`),
+			`}}`),
 	}
 }
 

@@ -81,7 +81,6 @@ var formats = map[Format]struct{ description, schema string }{
 			"Each edit has text and one of: start (replace through end, or just that line; empty text deletes), " +
 			"after, before (insert; after \"0\" is the top of the file). Each of these is one anchor: a line's LINE:HASH, such as 12:vqk. " +
 			"Anchors refer to the file before this call. Use create for a new file. " +
-			"Refused anchors come with fresh ones: use them without reading again. " +
 			"If a call's outcome is unclear, send it again: a repeat reports already_applied.",
 		schema: `{"type":"object","properties":{` +
 			`"path":{"type":"string"},` +

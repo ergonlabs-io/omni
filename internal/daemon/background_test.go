@@ -326,9 +326,11 @@ func TestAParentSteersARunningBackgroundChild(t *testing.T) {
 }
 
 // spawnedChild reads the ID out of a spawn's result in a request.
+// A result reads "session: ses_…" on a line of its own.
 func spawnedChild(body string) string {
-	_, rest, _ := strings.Cut(body, `session\":\"`)
-	id, _, _ := strings.Cut(rest, `\"`)
+	_, rest, _ := strings.Cut(body, `session: `)
+	id, _, _ := strings.Cut(rest, `\n`)
+	id, _, _ = strings.Cut(id, `"`)
 	return id
 }
 

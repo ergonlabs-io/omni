@@ -254,7 +254,7 @@ func TestCompactionOfAnyLogValidates(t *testing.T) {
 			if _, err := Project(roundTrip(t, c.entries), Policy{}); err != nil {
 				t.Fatalf("seed %d cut %d: %v\n%+v", seed, cut, err, c.entries)
 			}
-			if _, err := Summarise(c.entries, c.last(), false); err != nil {
+			if _, err := Summarise(c.entries, c.last(), false, Policy{}); err != nil {
 				t.Fatalf("seed %d cut %d: %v", seed, cut, err)
 			}
 		}
@@ -286,7 +286,7 @@ func TestSummariseAsksOnTopOfTheConversation(t *testing.T) {
 			normal := c.project()
 			c.user("late", "landed after the cut")
 
-			req, err := Summarise(c.entries, c.last()-1, false)
+			req, err := Summarise(c.entries, c.last()-1, false, Policy{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -310,11 +310,11 @@ func TestColdSummaryWritesNoCache(t *testing.T) {
 	c := newConversation(t, provider.FamilyAnthropic)
 	c.user("u1", "ask")
 	c.respond("r1", "text")
-	warm, err := Summarise(c.entries, c.last(), false)
+	warm, err := Summarise(c.entries, c.last(), false, Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cold, err := Summarise(c.entries, c.last(), true)
+	cold, err := Summarise(c.entries, c.last(), true, Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestSideCallsSayNothingAboutThePrefix(t *testing.T) {
 	first := c.project().ModelCall("sha256:aa")
 	first.PrefixHash = "sha256:before"
 	c.body("m1", first)
-	req, err := Summarise(c.entries, c.last(), false)
+	req, err := Summarise(c.entries, c.last(), false, Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestAdvanceMovesTheVersionAndNothingElse(t *testing.T) {
 	}
 	c.add(item)
 	after := c.project()
-	if after.Version != Version || !bytes.Equal(after.Body, before.Body) || after.Mismatch != nil {
+	if after.Version != advanceTo || !bytes.Equal(after.Body, before.Body) || after.Mismatch != nil {
 		t.Errorf("version %d, mismatch %+v, bytes\n%s\n%s", after.Version, after.Mismatch, after.Body, before.Body)
 	}
 	if _, ok, err := Advance(c.entries); err != nil || ok {

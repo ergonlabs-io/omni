@@ -319,13 +319,24 @@ func (s *Session) warm(entries []event.Entry) bool {
 // nowhere until it is whole and checked, and a bad one is asked for again, not
 // installed.
 func (s *Session) summaryOf(ctx context.Context, turn event.TurnID, entries []event.Entry, through uint64, cold bool) (string, error) {
-	req, err := project.Summarise(entries, through, cold)
+	// A warm cache holds the images and captures the last request showed, so the
+	// summary request shows them too, or it would match the cache only up to the
+	// first. A cold one holds nothing worth matching.
+	var seen shown
+	var p project.Policy
+	if !cold {
+		p.Images, p.Captures = s.loaders(&seen)
+	}
+	req, err := project.Summarise(entries, through, cold, p)
 	if err != nil {
 		return "", err
 	}
 	ref, err := s.cfg.Requests.PutRequest(req.Thread, req.Body)
 	if err == nil {
 		err = s.cfg.Requests.Sync(ref)
+	}
+	if err == nil {
+		err = s.outlived(seen)
 	}
 	if err != nil {
 		return "", s.fail(fmt.Errorf("loop: store request: %w", err))
@@ -430,7 +441,7 @@ func (s *Session) install(turn event.TurnID, entries []event.Entry, c event.Comp
 func sizeAfter(entries []event.Entry, c event.Compaction) (int64, error) {
 	item := event.Item{ID: "compaction:next", Version: event.Version, Body: c}
 	last := event.Entry{Seq: lastSeq(entries) + 1, Item: item}
-	req, err := project.Project(append(slices.Clip(entries), last), project.Policy{Version: project.Version})
+	req, err := project.Project(append(slices.Clip(entries), last), project.Policy{Version: project.CompactsAt(entries)})
 	if err != nil {
 		return 0, err
 	}

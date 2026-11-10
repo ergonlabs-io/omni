@@ -66,7 +66,7 @@ func (Search) Name() string { return "search" }
 func (Search) Render(string) ToolSpec {
 	return ToolSpec{
 		Name:        "search",
-		Description: "Search files with ripgrep: path:line:text. Skips hidden and ignored files unless hidden. At most 200 lines.",
+		Description: "Search files with ripgrep: path:line:text. Skips hidden and ignored files unless hidden.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"pattern":{"type":"string","description":"Regex"},` +
 			`"path":{"type":"string"},` +
@@ -76,7 +76,7 @@ func (Search) Render(string) ToolSpec {
 			`"context":{"type":"integer"},` +
 			`"hidden":{"type":"boolean"},` +
 			`"mode":{"type":"string","enum":["lines","files","count"]}` +
-			`},"required":["pattern"],"additionalProperties":false}`),
+			`},"required":["pattern"]}`),
 	}
 }
 

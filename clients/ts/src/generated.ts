@@ -93,6 +93,7 @@ Entry?: Entry
 EntryParams?: EntryParams
 ErrorData?: ErrorData
 FileChange?: FileChange
+FileSeen?: FileSeen
 Firing?: Firing
 Folder?: Folder
 FolderGrant?: FolderGrant
@@ -911,6 +912,10 @@ loosened?: (Loosening[] | null)
 reasonCode?: (string | null)
 retryAfterMs?: (number | null)
 supported?: (number[] | null)
+}
+export interface FileSeen {
+hash: string
+path: string
 }
 export interface Firing {
 before: Spending
@@ -1825,6 +1830,7 @@ locations?: (Location[] | null)
 process?: (ProcessRef | null)
 rawInput?: unknown
 rawOutput?: unknown
+seen?: (FileSeen | null)
 startedAtMs?: (number | null)
 status: string
 title: string

@@ -24,7 +24,7 @@ import (
 )
 
 // Version is the projection version new sessions are frozen at.
-const Version = 4
+const Version = 5
 
 // MainThread is the thread a native session's own requests belong to.
 const MainThread event.ThreadID = "main"
@@ -53,6 +53,11 @@ type rules struct {
 	unseen string
 	// unattached says the same of a message whose picture isn't in the request.
 	unattached string
+	// plain sends a tool's output as text, not as the JSON the log holds: see plain.
+	plain bool
+	// batchImages drops old images ten at a time, not one per new image, so the
+	// request changes early only once in ten images: see pickImages.
+	batchImages bool
 }
 
 // versions must keep every released version, unchanged: TestGoldenRequests pins
@@ -106,6 +111,10 @@ func init() {
 	v4.unseen = "This tool call produced an image that isn't shown here. Ask for it again if you need to see it."
 	v4.unattached = "An image attached to this message isn't shown here. Read its copy if you need to see it."
 	versions[4] = v4
+	v5 := v4
+	v5.plain = true
+	v5.batchImages = true
+	versions[5] = v5
 }
 
 // Policy is the part of a projection that isn't in the log. A zero Policy
@@ -234,20 +243,32 @@ func Project(entries []event.Entry, p Policy) (Request, error) {
 
 // Summarise builds the request that asks for a summary of the log up to through.
 // It is the conversation as sent so far with one more user turn, so it starts with
-// what the cache already holds. It renders at this build's version, so a session
-// frozen before compaction existed can ask too. cold says the cache has gone, and
-// then the conversation isn't worth caching again, as it won't be sent again.
-func Summarise(entries []event.Entry, through uint64, cold bool) (Request, error) {
+// what the cache already holds. For that it renders at the session's version, and
+// shows the images and captures the session's requests show, through p's loaders;
+// a session frozen before compaction existed renders at the version Advance
+// moves it to.
+// cold says the cache has gone, and then the conversation isn't worth caching
+// again, as it won't be sent again. Of p, only Images and Captures count.
+func Summarise(entries []event.Entry, through uint64, cold bool, p Policy) (Request, error) {
 	if through < uint64(len(entries)) {
 		entries = entries[:through] // seqs start at 1 and have no gaps
 	}
-	req, err := render(entries, Policy{Version: Version}, true, cold)
+	req, err := render(entries, Policy{Version: CompactsAt(entries), Images: p.Images, Captures: p.Captures}, true, cold)
 	if err != nil {
 		return Request{}, err
 	}
 	req.Side = true
 	req.Mismatch = nil // the session's next real request reports it
 	return req, nil
+}
+
+// CompactsAt is the version a session is compacted at: its own, or, for a session
+// frozen before compaction existed, the one Advance moves it to.
+func CompactsAt(entries []event.Entry) int {
+	if state := scan(entries); state.prefix != nil && versions[state.prefix.ProjectionVersion].closing != "" {
+		return state.prefix.ProjectionVersion
+	}
+	return advanceTo
 }
 
 func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, error) {

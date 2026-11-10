@@ -65,8 +65,13 @@ func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.
 		return
 	}
 	s.pictures = map[pictureKey]picture{}
+	limit := maxRequestImages
+	if r.batchImages {
+		limit = s.imageWindow(r)
+	}
 	seen := map[event.ItemID]bool{}
 	var total int64
+	slots := 0
 	for _, e := range slices.Backward(s.entries) {
 		id := e.Item.ID
 		if seen[id] || s.hidden(r, e) {
@@ -78,8 +83,11 @@ func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.
 			if img == (event.Image{}) {
 				continue
 			}
-			if len(s.pictures) == maxRequestImages || total+img.Size > maxRequestImageBytes {
+			if len(s.pictures) == limit || slots == limit || total+img.Size > maxRequestImageBytes {
 				return
+			}
+			if r.batchImages {
+				slots++ // a pure function of the log: an image that can't be had still holds its place
 			}
 			if data, ok := load(img); ok {
 				s.pictures[pictureKey{key, n}] = picture{img.MediaType, data}
@@ -87,6 +95,38 @@ func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.
 			}
 		}
 	}
+}
+
+// imageBatch is how many of the oldest images a batched window drops at once.
+const imageBatch = 10
+
+// imageWindow is how many of the newest images a request with batchImages shows.
+// Showing the newest 20, chosen again for each request, would drop the oldest one
+// with every new image, and each drop changes the request at that image's place,
+// so the cache would hold only what came before it. Past 20 this drops the oldest
+// ten at once and holds the rest until the count passes 20 again, so the window
+// moves once in ten images. It counts every image the request could show, loadable
+// or not, so it depends on the log alone.
+func (s *state) imageWindow(r rules) int {
+	count := 0
+	seen := map[event.ItemID]bool{}
+	for _, e := range s.entries {
+		id := e.Item.ID
+		if seen[id] || s.hidden(r, e) {
+			continue
+		}
+		seen[id] = true
+		_, images := imagesOf(id, s.final[id].Body)
+		for _, img := range images {
+			if img != (event.Image{}) {
+				count++
+			}
+		}
+	}
+	if count <= maxRequestImages {
+		return maxRequestImages
+	}
+	return count - imageBatch*((count-maxRequestImages+imageBatch-1)/imageBatch)
 }
 
 // imagesOf is what an item shows, by place: a message's are at the place of their
@@ -493,6 +533,11 @@ func withoutReasoning(items []json.RawMessage) (kept []json.RawMessage, dropped 
 // too, as it can't be read as a success.
 func outcome(c event.ToolCall, r rules) (text string, isError, repaired bool) {
 	output := string(wire(c.RawOutput))
+	if r.plain {
+		if text := plain(c.Tool, c.RawOutput); text != "" {
+			output = text
+		}
+	}
 	switch c.Status {
 	case event.ToolCompleted:
 		return output, false, false

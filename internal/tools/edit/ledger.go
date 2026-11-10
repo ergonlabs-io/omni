@@ -1,12 +1,11 @@
 package edit
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"path/filepath"
 	"sync"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // maxApplied bounds the post-images a ledger remembers. Retries follow their
@@ -15,10 +14,7 @@ import (
 const maxApplied = 1024
 
 // Hash names file content the way the log does.
-func Hash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
+func Hash(data []byte) string { return tools.FileHash(data) }
 
 // postImage is what an edit left at a path. An empty hash means no file.
 type postImage struct {
@@ -116,10 +112,13 @@ func (l *Ledger) posts(fingerprint string) []postImage {
 	return l.applied[fingerprint]
 }
 
-// Restore rebuilds what the log can tell a new daemon: the edits it recorded,
-// from each edit's tool call and diff, so a retry after a restart is still
-// recognised. Reads aren't in those items, so a file read before the restart
-// has to be read again before it can be edited. An edit whose diff never
+// Restore rebuilds what the log can tell a new daemon: the files the model read,
+// from each read's tool call, and the edits it recorded, from each edit's tool
+// call and diff, so an edit after a restart needs no second read and a retry is
+// still recognised. A read records the hash of the file it saw, so an edit to a
+// file that has changed since is refused as stale, as it would have been before
+// the restart. A read logged before reads were recorded isn't known, and that
+// file has to be read again. An edit whose diff never
 // reached the log counts as not applied here, and the retry is refused as
 // stale rather than repeated.
 func (l *Ledger) Restore(workspace string, items []event.Item) {
@@ -142,6 +141,10 @@ func (l *Ledger) Restoring(workspace string) func(event.Item) {
 		l.mu.Unlock()
 		switch b := it.Body.(type) {
 		case event.ToolCall:
+			if b.Seen != nil && b.Status == event.ToolCompleted {
+				l.record(canonical(b.Seen.Path), b.Seen.Hash)
+				return
+			}
 			if b.Tool != toolName || len(b.RawInput) == 0 {
 				return
 			}

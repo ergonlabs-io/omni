@@ -48,11 +48,11 @@ func imageCall(c *conversation, id string, images []event.Image) {
 func TestImagesReachTheModelInBothDialects(t *testing.T) {
 	wants := map[string][]string{
 		provider.FamilyAnthropic: {
-			`{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"{\"note\":\"an image\"}"},`,
+			`{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"note: an image"},`,
 			`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}}]`,
 		},
 		provider.FamilyOpenAI: {
-			`{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"{\"note\":\"an image\"}"},`,
+			`{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"note: an image"},`,
 			`{"type":"input_image","image_url":"data:image/png;base64,cG5n"}]}`,
 		},
 	}
@@ -142,7 +142,8 @@ func TestARequestHoldsTheNewestImages(t *testing.T) {
 	for i := range maxRequestImages + 3 {
 		imageCall(c, fmt.Sprintf("c%d", i), picturesOf(1))
 	}
-	req, err := Project(c.entries, Policy{Images: anyImage})
+	// Version 4 shows the newest 20; a later one drops images in batches.
+	req, err := Project(c.entries, Policy{Version: 4, Images: anyImage})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestMessagesAndCallsShareTheBudget(t *testing.T) {
 	for i := range maxRequestImages {
 		imageCall(c, fmt.Sprintf("c%d", i), picturesOf(1))
 	}
-	req, err := Project(c.entries, Policy{Images: anyImage})
+	req, err := Project(c.entries, Policy{Version: 4, Images: anyImage})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,5 +313,84 @@ func TestAFailedCallTakesNoRoom(t *testing.T) {
 	}
 	if got := strings.Count(string(req.Body), `"type":"image"`); got != 1 {
 		t.Errorf("%d images", got)
+	}
+}
+
+// C1: one screenshot a step. Showing the newest 20, chosen again each time, drops
+// the oldest image with every new one, so each request past the 20th differs from
+// the one before early on. Dropping ten at a time breaks once in ten.
+func TestTheImageWindowMovesInBatches(t *testing.T) {
+	breaks := map[int]int{}
+	for _, version := range []int{4, 5} {
+		c := seeing(t, provider.FamilyOpenAI) // its only marker is in the prefix
+		c.user("u1", "look")
+		var last []byte
+		for step := 1; step <= 40; step++ {
+			imageCall(c, fmt.Sprintf("c%d", step), picturesOf(1))
+			req, err := Project(c.entries, Policy{Version: version, Images: anyImage})
+			if err != nil {
+				t.Fatal(err)
+			}
+			shown := strings.Count(string(req.Body), `"type":"input_image"`)
+			if version == 5 && (shown > maxRequestImages || (step > maxRequestImages && shown <= imageBatch)) {
+				t.Errorf("step %d shows %d images", step, shown)
+			}
+			if last != nil && !strings.HasPrefix(string(req.Body), string(last[:len(last)-2])) {
+				breaks[version]++
+			}
+			last = req.Body
+		}
+	}
+	if breaks[4] != 20 || breaks[5] != 2 {
+		t.Errorf("requests that differ early: %v, want 20 at version 4 and 2 at version 5", breaks)
+	}
+}
+
+// C2: the summary request is the conversation as sent, so it shows the same images
+// and captures, and reads the cache.
+func TestTheSummaryRequestShowsWhatTheLastOneShowed(t *testing.T) {
+	c := seeing(t, provider.FamilyOpenAI)
+	c.user("u1", "look")
+	imageCall(c, "c1", picturesOf(1))
+	c.respond("r2", "", "c2")
+	c.body("tool:c2", event.ToolCall{ToolCallID: "c2", Tool: "browser", Status: event.ToolCompleted,
+		RawOutput: json.RawMessage(`"the capture's words"`), Capture: &event.Capture{SHA256: fmt.Sprintf("%064d", 9), Size: 4}})
+	capture := func(event.Capture) ([]byte, bool) { return []byte(`"page text"`), true }
+	p := Policy{Images: anyImage, Captures: capture}
+	main, err := Project(c.entries, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		p     Policy
+		share bool
+	}{{Policy{}, false}, {p, true}} {
+		req, err := Summarise(c.entries, c.last(), false, tc.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		share := strings.HasPrefix(string(req.Body), string(main.Body[:len(main.Body)-2]))
+		if share != tc.share {
+			t.Errorf("with loaders %v: summary starts with the last request: %v\n%s\n%s", tc.p.Images != nil, share, req.Body, main.Body)
+		}
+	}
+}
+
+// A session keeps its version when it is summarised, or the summary request would
+// send every result in another form and match nothing.
+func TestASummaryRendersAtTheSessionsVersion(t *testing.T) {
+	c := newConversation(t, provider.FamilyAnthropic)
+	frozen := c.entries[0].Item.Body.(event.ContextPrefix)
+	frozen.ProjectionVersion = 4
+	c.entries[0].Item.Body = frozen
+	c.user("u", "go")
+	c.respond("r", "", "c1")
+	c.tool("c1", event.ToolCompleted, `{"n":1}`)
+	req, err := Summarise(c.entries, c.last(), false, Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Version != 4 || !strings.Contains(string(req.Body), `{\"n\":1}`) {
+		t.Errorf("version %d: %s", req.Version, req.Body)
 	}
 }

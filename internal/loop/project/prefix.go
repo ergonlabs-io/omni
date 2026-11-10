@@ -56,6 +56,11 @@ func Freeze(s Spec) (event.Item, error) {
 	return event.Item{ID: event.ItemID("prefix:" + prefixHash(prefix.Family, prefix.Model, head)), Version: event.Version, Body: prefix}, nil
 }
 
+// advanceTo is the version Advance moves a session to: the newest that sends a
+// tool's output as the JSON the log holds, as the versions before compaction did.
+// A later one sends it as text, which would change every result already sent.
+const advanceTo = 4
+
 // Advance is the item that moves a session frozen at a version that can't compact
 // to one that can. Nothing the provider sees changes, so it has the ID of the
 // prefix it follows, and the cache stays good. ok is false if there's nothing to do.
@@ -68,7 +73,7 @@ func Advance(entries []event.Entry) (item event.Item, ok bool, err error) {
 		return event.Item{}, false, nil
 	}
 	prefix := *state.prefix
-	prefix.ProjectionVersion = Version
+	prefix.ProjectionVersion = advanceTo
 	prefix.Reason = "compaction needs a newer projection"
 	f, err := dialectOf(prefix.Family)
 	if err != nil {

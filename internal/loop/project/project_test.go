@@ -163,8 +163,12 @@ func TestGoldenRequests(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := string(req.Body); got != want[family] {
-					t.Errorf("version %d changed\n got %s\nwant %s", version, got, want[family])
+				expect := want[family]
+				if version >= 5 { // tool output goes as text
+					expect = strings.Replace(expect, `{\"text\":\"a < b\"}`, `text: a < b`, 1)
+				}
+				if got := string(req.Body); got != expect {
+					t.Errorf("version %d changed\n got %s\nwant %s", version, got, expect)
 				}
 				if got := hash(req.Body[:req.PrefixLen]); got != req.PrefixHash {
 					t.Errorf("prefix hash %s doesn't cover the prefix: %s", req.PrefixHash, got)
@@ -292,23 +296,29 @@ func TestToolOutputKeepsItsCharacters(t *testing.T) {
 	c.user("u", "go")
 	c.respond("r", "", "c1")
 	c.tool("c1", event.ToolCompleted, `{"text":"a<b && c>d \\u003c`+"\u2028"+`"}`)
-	req, err := Project(roundTrip(t, c.entries), Policy{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var body struct {
-		Messages []struct {
-			Content []struct {
-				Content string `json:"content"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(req.Body, &body); err != nil {
-		t.Fatal(err)
-	}
-	got := body.Messages[2].Content[0].Content
-	if want := `{"text":"a<b && c>d \\u003c` + "\u2028" + `"}`; got != want {
-		t.Errorf("model sees %q, want %q", got, want)
+	for version, want := range map[int]string{
+		4: `{"text":"a<b && c>d \\u003c` + "\u2028" + `"}`,
+		// A line separator would end the header line, so the value is quoted, still
+		// without HTML escapes.
+		5: `text: "a<b && c>d \\u003c\u2028"`,
+	} {
+		req, err := Project(roundTrip(t, c.entries), Policy{Version: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Messages []struct {
+				Content []struct {
+					Content string `json:"content"`
+				} `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(req.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if got := body.Messages[2].Content[0].Content; got != want {
+			t.Errorf("version %d: model sees %q, want %q", version, got, want)
+		}
 	}
 }
 
@@ -439,7 +449,7 @@ func TestToolResultsFollowTheirCalls(t *testing.T) {
 			c.user("steer", "also this")
 			c.tool("c1", event.ToolCompleted, `{"n":1}`)
 			body := string(c.project().Body)
-			one, two, steer := strings.Index(body, `{\"n\":1}`), strings.Index(body, `{\"n\":2}`), strings.Index(body, "also this")
+			one, two, steer := strings.Index(body, `"n: 1"`), strings.Index(body, `"n: 2"`), strings.Index(body, "also this")
 			if one < 0 || two < 0 || !(one < two && two < steer) {
 				t.Errorf("order wrong (%d, %d, %d) in %s", one, two, steer, body)
 			}
@@ -491,7 +501,7 @@ func TestLoggedOutcomeWinsOverRepair(t *testing.T) {
 	c.tool("c", event.ToolInProgress, "")
 	c.tool("c", event.ToolCompleted, `{"ok":true}`)
 	req := c.project()
-	if len(req.Repairs) != 0 || !strings.Contains(string(req.Body), `{\"ok\":true}`) {
+	if len(req.Repairs) != 0 || !strings.Contains(string(req.Body), `"ok: true"`) {
 		t.Errorf("repairs %v, body %s", req.Repairs, req.Body)
 	}
 }

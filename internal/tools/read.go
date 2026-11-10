@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,12 +73,12 @@ func (Read) Name() string { return "read" }
 func (Read) Render(string) ToolSpec {
 	return ToolSpec{
 		Name:        "read",
-		Description: "Read a text file as numbered lines. Long files come in pages; a note says where next. Images show if supported.",
+		Description: "Read a text file as numbered lines. Images show if supported.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"path":{"type":"string","description":"Absolute or workspace-relative"},` +
+			`"path":{"type":"string"},` +
 			`"offset":{"type":"integer","description":"First line, from 1"},` +
 			`"limit":{"type":"integer","description":"Default 1000"}` +
-			`},"required":["path"],"additionalProperties":false}`),
+			`},"required":["path"]}`),
 	}
 }
 
@@ -252,10 +254,19 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 		out.Note = strings.TrimPrefix(out.Note+"; "+RedactedNote, "; ")
 	}
 	out.Content = strings.ToValidUTF8(content.String(), "\uFFFD")
-	if observed {
-		r.Observer.Observe(path, whole)
+	if !observed {
+		return success(out)
 	}
-	return success(out)
+	r.Observer.Observe(path, whole)
+	res, err := success(out)
+	res.Seen = &event.FileSeen{Path: path, Hash: FileHash(whole)}
+	return res, err
+}
+
+// FileHash names file content the way the log does.
+func FileHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // readImage shows the model a picture, which has no lines to number.

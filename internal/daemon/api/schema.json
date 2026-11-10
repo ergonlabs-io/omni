@@ -3416,6 +3416,21 @@
       ],
       "type": "object"
     },
+    "FileSeen": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "hash"
+      ],
+      "type": "object"
+    },
     "Firing": {
       "properties": {
         "before": {
@@ -9913,6 +9928,16 @@
         },
         "rawInput": {},
         "rawOutput": {},
+        "seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "startedAtMs": {
           "anyOf": [
             {

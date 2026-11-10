@@ -255,6 +255,16 @@ type ToolCall struct {
 	// Process is what the call started, for whoever has to find it after the
 	// process that ran the call has died.
 	Process *ProcessRef `json:"process,omitempty"`
+	// Seen is the file a read showed the model, by its hash, so a new daemon knows
+	// the read happened and an edit after a restart needs no second read.
+	Seen *FileSeen `json:"seen,omitempty"`
+}
+
+// FileSeen is a file as a read found it: its absolute path and the hash of all of
+// it, in the form a Diff's hashes take. It never holds the file's text.
+type FileSeen struct {
+	Path string `json:"path"`
+	Hash string `json:"hash"`
 }
 
 // Image is a picture a tool call showed the model, as the log knows it. The bytes are

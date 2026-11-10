@@ -40,6 +40,7 @@ func allBodies() []Body {
 			StartedAtMs: 1793335128412, CompletedAtMs: &done,
 			Images: []Image{{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1", Capture: true}}, Capture: &Capture{SHA256: "cd", Size: 4, Session: "ses_1"},
 			Process: &ProcessRef{PGID: 4242, Start: "1793335128.000412"},
+			Seen:    &FileSeen{Path: "/w/a.go", Hash: "sha256:ef"},
 		},
 		Diff{ToolCallID: "tc_1", Changes: []FileChange{{
 			Path: "a.go", Change: ChangeModify, OldHash: "sha256:aa", NewHash: "sha256:bb",

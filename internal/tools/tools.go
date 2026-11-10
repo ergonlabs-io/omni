@@ -61,6 +61,8 @@ type Result struct {
 	// Capture marks Output as a capture: what a browser showed of a page. The log
 	// gets a note and a reference, and the text goes to Env.Captures (BR-15).
 	Capture bool
+	// Seen is the file a read showed, for the log: see event.ToolCall.Seen.
+	Seen *event.FileSeen
 }
 
 // Env is what a tool runs against. Tools report through Sink and never touch
