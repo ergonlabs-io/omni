@@ -1,0 +1,14 @@
+{
+ "status": "applied",
+ "message": "Line numbers below an edit have moved; use these anchors, not older ones.",
+ "files": [
+  {
+   "path": "f",
+   "change": "modify",
+   "hash": "sha256:681ec64e2fc36ff4f62117bd66673fcc3a48c99bdf6fec07683abe80ebfe517c",
+   "added": 9,
+   "removed": 9
+  }
+ ],
+ "anchors": "1:sam|def merge(intervals):\n2:bjg|    \"\"\"Merge overlapping or touching [start, end) intervals. Input may be in any order.\"\"\"\n3:hfz|    out = []\n4:rxj|    for s, e in sorted(intervals):\n5:bnd|        if out and s \u003c= out[-1][1]:\n6:dfx|            out[-1] = (out[-1][0], max(out[-1][1], e))\n7:xgc|        else:\n8:biu|            out.append((s, e))\n9:iha|    return out\n"
+}

@@ -1,0 +1,9 @@
+{
+ "edits": [
+  {
+   "start": "1:sam|def merge(intervals):\n2:bjg|    \"\"\"Merge overlapping or touching [start, end) intervals. Input may be in any order.\"\"\"\n3:hfz|    out = []\n4:oho|    for s, e in intervals:\n5:ofq|        if out and s < out[-1][1]:\n6:dfx|            out[-1] = (out[-1][0], max(out[-1][1], e))\n7:xgc|        else:\n8:biu|            out.append((s, e))\n9:iha|    return out\n",
+   "text": "def merge(intervals):\n    \"\"\"Merge overlapping or touching [start, end) intervals. Input may be in any order.\"\"\"\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-1][1]:\n            out[-1] = (out[-1][0], max(out[-1][1], e))\n        else:\n            out.append((s, e))\n    return out\n"
+  }
+ ],
+ "path": "f"
+}

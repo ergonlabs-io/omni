@@ -1,0 +1,8 @@
+{
+ "status": "rejected",
+ "error": {
+  "code": "invalid_input",
+  "message": "edit 0: start has 25 lines and there is no text. To delete those lines, give start \"1:vrc\", end \"25:iha\" and empty text; to replace them, give the new lines in text",
+  "path": "f"
+ }
+}

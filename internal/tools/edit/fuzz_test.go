@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -145,10 +147,21 @@ func FuzzStrReplace(f *testing.F) {
 func FuzzHashline(f *testing.F) {
 	f.Add([]byte("a\nb\nc"), `{"path":"f","edits":[{"start":"1:aaa","text":"x"}]}`)
 	f.Add([]byte("a\r\n\n"), `{"path":"f","edits":[{"after":"0","text":"x\n"},{"before":"2:abc","text":"y"}]}`)
+	// Blocks of LINE:HASH|text lines, as a model pastes them: #N is line N so.
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"start":"#0\n#1\n#2","text":"x"}]}`)
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"start":"#0\n#1\n#2\n","text":"x\ny"}]}`)
+	f.Add([]byte("a\r\nb\r\nc"), `{"path":"f","edits":[{"start":"#1\r\n#2","end":"@2","text":"x"}]}`)
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"start":"#0\n#2","text":"x"}]}`)
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"start":"@0","end":"#1\n#2","text":"x"}]}`)
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"after":"#1\n#2","text":"x"},{"start":"#3","text":"y"}]}`)
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"start":"#0\nb\n#2","text":"x"}]}`)
+	f.Add([]byte("a\nb\nc\nd\n"), `{"path":"f","edits":[{"start":"#0\n2:zzz|b\n#2","text":"x"}]}`)
 	f.Fuzz(func(t *testing.T, content []byte, input string) {
 		// Real anchors for this content, so inputs get past validation.
 		tf := newTextFile(content)
 		for i := range min(len(tf.lines), 8) {
+			line, _ := json.Marshal(tf.anchor(i) + "|" + string(tf.text(i)))
+			input = strings.ReplaceAll(input, "#"+string(rune('0'+i)), string(line[1:len(line)-1]))
 			input = strings.ReplaceAll(input, "@"+string(rune('0'+i)), tf.anchor(i))
 		}
 		req, fail := parseInput(json.RawMessage(input))
@@ -160,10 +173,86 @@ func FuzzHashline(f *testing.F) {
 			return
 		}
 		checkSplices(t, content, splices)
+		var in rawInput
+		if err := json.Unmarshal([]byte(input), &in); err != nil {
+			t.Fatal(err)
+		}
+		want := named(t, tf, in.Edits)
+		sortSplices(want)
+		if len(want) != len(splices) {
+			t.Fatalf("%d splices, but the anchors name %d", len(splices), len(want))
+		}
+		for i := range want {
+			if want[i].off != splices[i].off || want[i].end != splices[i].end || !bytes.Equal(want[i].repl, splices[i].repl) {
+				t.Fatalf("applied %+v, but the anchors name %+v", splices[i], want[i])
+			}
+		}
 		if got := RenderAnchors(content); !utf8.ValidString(got) {
 			t.Fatal("anchors aren't valid UTF-8")
 		}
 	})
+}
+
+// named reads applied edits the plain way, apart from the tool's parser: every
+// line of every place given is an anchor that matches the file, a value of
+// more than one line is contiguous LINE:HASH|text lines read as a range, and
+// the edit replaces exactly the lines from the first anchor named to the last.
+func named(t *testing.T, tf *textFile, edits []hashEdit) []splice {
+	t.Helper()
+	read := func(v string) []int {
+		var lines []int
+		for k, l := range strings.Split(strings.TrimSpace(v), "\n") {
+			before, _, piped := strings.Cut(strings.TrimSpace(strings.TrimSuffix(l, "\r")), "|")
+			m := anchorForm.FindStringSubmatch(strings.TrimSpace(before))
+			if m == nil || (!piped && strings.Contains(strings.TrimSpace(v), "\n")) {
+				t.Fatalf("applied an edit whose line %d, %q, names no anchor", k+1, l)
+			}
+			n, _ := strconv.Atoi(m[1])
+			if n > len(tf.lines) || lineHash(tf.text(n-1)) != m[2] {
+				t.Fatalf("applied an edit naming %s, which doesn't match the file", m[0])
+			}
+			if k > 0 && n != lines[k-1]+1 {
+				t.Fatalf("applied an edit naming lines %v then %d", lines, n)
+			}
+			lines = append(lines, n)
+		}
+		return lines
+	}
+	var out []splice
+	for _, e := range edits {
+		repl := splitText(e.Text)
+		switch {
+		case e.Start != "":
+			lines := read(e.Start)
+			if len(repl) == 0 && len(lines) > 1 {
+				t.Fatal("applied a block with no text")
+			}
+			last := lines[len(lines)-1]
+			if e.End != "" {
+				end := read(e.End)
+				if len(end) > 1 && !slices.Equal(end, lines) || len(end) == 1 && len(lines) > 1 && end[0] != last {
+					t.Fatalf("applied start %v with end %v", lines, end)
+				}
+				last = end[len(end)-1]
+			}
+			out = append(out, tf.replaceLines(lines[0]-1, last, repl))
+		case strings.TrimSpace(e.After) == startOfFile:
+			out = append(out, tf.replaceLines(0, 0, repl))
+		case e.After != "":
+			if n := read(e.After); len(n) == 1 {
+				out = append(out, tf.replaceLines(n[0], n[0], repl))
+			} else {
+				t.Fatalf("applied after %v", n)
+			}
+		default:
+			if n := read(e.Before); len(n) == 1 {
+				out = append(out, tf.replaceLines(n[0]-1, n[0]-1, repl))
+			} else {
+				t.Fatalf("applied before %v", n)
+			}
+		}
+	}
+	return out
 }
 
 func FuzzInterceptShell(f *testing.F) {

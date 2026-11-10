@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -80,6 +81,56 @@ func parseAnchor(s string) (anchorRef, bool) {
 	return anchorRef{raw: raw, line: line, hash: m[2]}, true
 }
 
+// anchorBlock reads a value of more than one line, which is a model pasting the
+// LINE:HASH|text lines it means instead of naming them by anchor. It returns the
+// lines' anchors when every line is one copied with its |text and they run on
+// from each other, and otherwise why not. single reports a value of one line,
+// which is parseAnchor's to read.
+func anchorBlock(s string) (block []anchorRef, why string, single bool) {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, "\n") {
+		return nil, "", true
+	}
+	lines := strings.Split(s, "\n")
+	for k, l := range lines {
+		l = strings.TrimSuffix(l, "\r")
+		raw, _, piped := strings.Cut(l, "|")
+		a, ok := parseAnchor(raw)
+		if !ok || !piped {
+			return nil, fmt.Sprintf("its line %d, %q, isn't a LINE:HASH|text line", k+1, clip(l)), false
+		}
+		if k > 0 && a.line != block[k-1].line+1 {
+			return nil, fmt.Sprintf("its lines aren't contiguous: %s follows %s", a.raw, block[k-1].raw), false
+		}
+		block = append(block, a)
+	}
+	return block, "", false
+}
+
+// clip shortens a line quoted back in a refusal.
+func clip(s string) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > 40 {
+		return string(r[:40]) + "…"
+	}
+	return s
+}
+
+// blockEnds names a value's first and last anchors, for a refusal to quote
+// back as the form to use. It reads each end on its own, so it has something
+// to show for a value anchorBlock refused.
+func blockEnds(s string) (first, last string) {
+	first, last = "12:vqk", "15:mzt"
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if a, ok := parseAnchor(lines[0]); ok {
+		first = a.raw
+	}
+	if a, ok := parseAnchor(lines[len(lines)-1]); ok {
+		last = a.raw
+	}
+	return first, last
+}
+
 func (a anchorRef) fits(t *textFile) bool {
 	return a.line >= 1 && a.line <= len(t.lines) && lineHash(t.text(a.line-1)) == a.hash
 }
@@ -101,6 +152,10 @@ type anchoredEdit struct {
 	insert     bool // before start's line, or after it if below is set
 	below      bool
 	lines      []string
+	// block holds every anchor of a start given as LINE:HASH|text lines, all of
+	// which must match the file for start and end to be read from its ends.
+	block []anchorRef
+	index int
 }
 
 func hashOp(in *rawInput) (op, *Failure) {
@@ -145,13 +200,13 @@ func parseHashEdit(path string, i int, e hashEdit) (anchoredEdit, *Failure) {
 	if set != 1 {
 		return bad("give exactly one of start, after and before")
 	}
-	out := anchoredEdit{lines: splitText(e.Text)}
-	where := e.Start
+	out := anchoredEdit{lines: splitText(e.Text), index: i}
+	where, field := e.Start, "start"
 	switch {
 	case e.After != "":
-		where, out.insert, out.below = e.After, true, true
+		where, field, out.insert, out.below = e.After, "after", true, true
 	case e.Before != "":
-		where, out.insert = e.Before, true
+		where, field, out.insert = e.Before, "before", true
 	}
 	if out.insert && len(out.lines) == 0 {
 		return bad("an insertion needs text")
@@ -164,12 +219,51 @@ func parseHashEdit(path string, i int, e hashEdit) (anchoredEdit, *Failure) {
 		out.end = out.start
 		return out, nil
 	}
+	block, why, single := anchorBlock(where)
+	if !single {
+		first, last := blockEnds(where)
+		n := strings.Count(strings.TrimSpace(where), "\n") + 1
+		switch {
+		case out.insert:
+			// Inserting after or before a block could mean either end of it.
+			at := first
+			if out.below {
+				at = last
+			}
+			return bad("%s has %d lines, but it takes one anchor, such as %s %q", field, n, field, at)
+		case why != "":
+			return bad("start has %d lines and %s. start and end each take one anchor, such as start %q, end %q", n, why, first, last)
+		}
+		out.start, out.end, out.block = block[0], block[len(block)-1], block
+		if len(out.lines) == 0 {
+			// Deleting what was pasted is a reading, but the one model seen doing
+			// this had left the text out by mistake, and the cost is the lines.
+			return bad("start has %d lines and there is no text. To delete those lines, give start %q, end %q and empty text; "+
+				"to replace them, give the new lines in text", len(block), out.start.raw, out.end.raw)
+		}
+		if e.End != "" {
+			end, _, endSingle := anchorBlock(e.End)
+			b, ok := parseAnchor(e.End)
+			agree := endSingle && ok && b == out.end || !endSingle && slices.Equal(end, block)
+			if !agree {
+				return bad("start holds lines %d to %d, which end %q doesn't agree with. start and end each take one anchor, such as start %q, end %q",
+					out.start.line, out.end.line, clip(e.End), out.start.raw, out.end.raw)
+			}
+		}
+		return out, nil
+	}
 	a, ok := parseAnchor(where)
 	if !ok {
 		return bad("%q is not an anchor like 12:vqk", where)
 	}
 	out.start, out.end = a, a
 	if e.End != "" {
+		if _, _, endSingle := anchorBlock(e.End); !endSingle {
+			// The last line of a pasted end is a guess at what was meant, not a reading of it.
+			_, last := blockEnds(e.End)
+			return bad("end has %d lines, but it takes one anchor, the last line to replace, such as start %q, end %q",
+				strings.Count(strings.TrimSpace(e.End), "\n")+1, a.raw, last)
+		}
 		b, ok := parseAnchor(e.End)
 		if !ok {
 			return bad("%q is not an anchor like 12:vqk", e.End)
@@ -183,6 +277,17 @@ func parseHashEdit(path string, i int, e hashEdit) (anchoredEdit, *Failure) {
 }
 
 func applyAnchored(t *textFile, path string, edits []anchoredEdit, refs []anchorRef) ([]splice, *Failure) {
+	// A pasted block is read as a range only if all of it is the file as it is:
+	// otherwise what it meant is a guess, so it is refused as input, not as stale.
+	for _, e := range edits {
+		for _, a := range e.block {
+			if !a.fits(t) {
+				f := fail(CodeInvalidInput, path, "edit %d: start holds lines %d to %d, but %s doesn't match line %d; nothing was applied. "+
+					"start and end each take one anchor, such as start %q, end %q", e.index, e.start.line, e.end.line, a.raw, a.line, e.start.raw, e.end.raw)
+				return nil, recoverAnchors(f, t, []anchorRef{e.start, e.end})
+			}
+		}
+	}
 	for _, a := range refs {
 		if a.line != 0 && !a.fits(t) {
 			f := fail(CodeAnchorStale, path, "anchor %s doesn't match line %d; nothing was applied", a.raw, a.line)

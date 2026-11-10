@@ -77,10 +77,11 @@ var formats = map[Format]struct{ description, schema string }{
 		schema: `{"type":"object","properties":{"patch":{"type":"string"}},"required":["patch"]}`,
 	},
 	FormatHashline: {
-		description: "Edit a file by anchors. read shows each line as LINE:HASH|text; an anchor is the LINE:HASH part. " +
+		description: "read shows each line as LINE:HASH|text. " +
 			"Each edit has text and one of: start (replace through end, or just that line; empty text deletes), " +
-			"after, before (insert; after \"0\" is the top of the file). All anchors refer to the file before this call. " +
-			"Use create instead of edits for a new file. If anchors are refused, the result has fresh ones: use them without reading again. " +
+			"after, before (insert; after \"0\" is the top of the file). Each of these is one anchor: a line's LINE:HASH, such as 12:vqk. " +
+			"Anchors refer to the file before this call. Use create for a new file. " +
+			"Refused anchors come with fresh ones: use them without reading again. " +
 			"If a call's outcome is unclear, send it again: a repeat reports already_applied.",
 		schema: `{"type":"object","properties":{` +
 			`"path":{"type":"string"},` +

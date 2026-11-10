@@ -1,0 +1,14 @@
+{
+ "status": "applied",
+ "message": "Line numbers below an edit have moved; use these anchors, not older ones.",
+ "files": [
+  {
+   "path": "f",
+   "change": "modify",
+   "hash": "sha256:f5731e3a279a89f7a10c3a71a1a9f1f01fb752446be4a871d3176a937982c6f4",
+   "added": 30,
+   "removed": 25
+  }
+ ],
+ "anchors": "1:vrc|class CycleError(Exception):\n2:wuz|    pass\n3:ttc|\n4:ttc|\n5:tsq|def order(deps):\n6:ocu|    \"\"\"Order tasks so each comes after the tasks it needs.\n7:ttc|\n8:ghx|    `deps` maps a task to the tasks it needs first; a task named only as a need is\n9:vbb|    included too. At every step take the alphabetically smallest task whose needs\n10:dlx|    are all done. A cycle (including a task that needs itself) raises CycleError.\n11:bvt|    \"\"\"\n12:vfg|    seen = set()\n13:fue|    visiting = set()\n14:hfz|    out = []\n15:ttc|\n16:zfs|    def visit(t):\n17:nds|        if t in visiting:\n18:ovg|            raise CycleError(f\"cycle involving {t}\")\n19:rej|        if t in seen:\n20:vqn|            return\n21:cvg|        visiting.add(t)\n22:uyn|        for d in deps.get(t, []):\n23:zlf|            visit(d)\n24:auj|        visiting.remove(t)\n25:cli|        seen.add(t)\n26:ert|        out.append(t)\n27:ttc|\n28:ffu|    for t in deps:\n29:ocu|        visit(t)\n30:iha|    return out\n"
+}

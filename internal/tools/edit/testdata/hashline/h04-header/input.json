@@ -1,0 +1,9 @@
+{
+ "path": "f",
+ "edits": [
+  {
+   "start": "1:wuz|    pass\n2:ttc|\n3:ttc|\n4:tsq|def order(deps):",
+   "text": "class CycleError(Exception):\n    pass\n\n\ndef order(deps):"
+  }
+ ]
+}

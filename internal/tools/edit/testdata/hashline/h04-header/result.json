@@ -1,0 +1,14 @@
+{
+ "status": "applied",
+ "message": "Line numbers below an edit have moved; use these anchors, not older ones.",
+ "files": [
+  {
+   "path": "f",
+   "change": "modify",
+   "hash": "sha256:3b3065a5e95146663f92e596c1df9a56c5b99e3ec26a23c304ad837c08505449",
+   "added": 5,
+   "removed": 4
+  }
+ ],
+ "anchors": "1:vrc|class CycleError(Exception):\n2:wuz|    pass\n3:ttc|\n4:ttc|\n5:tsq|def order(deps):\n6:ocu|    \"\"\"Order tasks so each comes after the tasks it needs.\n"
+}

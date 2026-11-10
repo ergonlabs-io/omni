@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -641,5 +642,82 @@ func TestInterruptingAQuestionLeavesACallThatNeverRan(t *testing.T) {
 	}
 	if got := finalCall(t, b.entries(), "c1"); got.Status != event.ToolCancelled || b.ran() {
 		t.Fatalf("ran = %v, %+v", b.ran(), got)
+	}
+}
+
+// One response can carry several calls, as the prompt now asks for when they
+// don't depend on each other. Each is ruled on by itself: a deny stops only its
+// own call, an ask waits only for its own answer, and the next request carries
+// every result, in the order the model gave the calls.
+func TestSeveralCallsInOneResponseAreEachRuledOn(t *testing.T) {
+	b := newBench(t, reply(
+		call("c1", "read", `{"path":"a.txt"}`),
+		call("c2", "search", `{"pattern":"x"}`),
+		call("c3", "bash", touch),
+		call("c4", "read", `{"path":"b.txt"}`),
+	), reply(text("done")))
+	b.gate = true
+	b.file("a.txt", "alpha\n")
+	b.file("b.txt", "beta\n")
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool search * deny\ntool bash * ask")
+	stop := b.start(s)
+	b.say("go")
+
+	req := b.waitForRequest()
+	if req.ToolCallID != "c3" || b.ran() {
+		t.Fatalf("ran = %v, %+v", b.ran(), req)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if !b.ran() || len(requestsOn(entries)) != 1 {
+		t.Fatalf("ran = %v, %d requests:\n%s", b.ran(), len(requestsOn(entries)), dump(entries))
+	}
+	for id, want := range map[string]event.ToolStatus{"c1": event.ToolCompleted, "c2": event.ToolFailed, "c3": event.ToolCompleted, "c4": event.ToolCompleted} {
+		if got := finalCall(t, entries, id); got.Status != want {
+			t.Fatalf("%s: %+v", id, got)
+		}
+	}
+	if got := finalCall(t, entries, "c2"); !strings.Contains(string(got.RawOutput), "does not allow") {
+		t.Fatalf("c2: %s", got.RawOutput)
+	}
+
+	requests := b.backend.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("%d model requests", len(requests))
+	}
+	var body struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type      string          `json:"type"`
+				ToolUseID string          `json:"tool_use_id"`
+				IsError   bool            `json:"is_error"`
+				Content   json.RawMessage `json:"content"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(requests[1], &body); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	var errs []bool
+	var contents []string
+	for _, m := range body.Messages {
+		for _, c := range m.Content {
+			if c.Type == "tool_result" {
+				ids, errs, contents = append(ids, c.ToolUseID), append(errs, c.IsError), append(contents, string(c.Content))
+			}
+		}
+	}
+	if !slices.Equal(ids, []string{"c1", "c2", "c3", "c4"}) || !slices.Equal(errs, []bool{false, true, false, false}) {
+		t.Fatalf("results %v, errors %v:\n%s", ids, errs, requests[1])
+	}
+	if !strings.Contains(contents[0], "alpha") || !strings.Contains(contents[3], "beta") {
+		t.Fatalf("results carry the wrong outputs: %q", contents)
 	}
 }

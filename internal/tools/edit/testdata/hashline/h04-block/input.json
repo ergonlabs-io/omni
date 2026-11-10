@@ -1,0 +1,9 @@
+{
+ "edits": [
+  {
+   "start": "1:vrc|class CycleError(Exception):\n2:wuz|    pass\n3:ttc|\n4:ttc|\n5:tsq|def order(deps):\n6:ocu|    \"\"\"Order tasks so each comes after the tasks it needs.\n7:ttc|\n8:ghx|    `deps` maps a task to the tasks it needs first; a task named only as a need is\n9:vbb|    included too. At every step take the alphabetically smallest task whose needs\n10:dlx|    are all done. A cycle (including a task that needs itself) raises CycleError.\n11:bvt|    \"\"\"\n12:vfg|    seen = set()\n13:hfz|    out = []\n14:ttc|\n15:zfs|    def visit(t):\n16:rej|        if t in seen:\n17:vqn|            return\n18:uyn|        for d in deps.get(t, []):\n19:zlf|            visit(d)\n20:cli|        seen.add(t)\n21:ert|        out.append(t)\n22:ttc|\n23:ffu|    for t in deps:\n24:ocu|        visit(t)\n25:iha|    return out\n",
+   "text": "class CycleError(Exception):\n    pass\n\n\ndef order(deps):\n    \"\"\"Order tasks so each comes after the tasks it needs.\n\n    `deps` maps a task to the tasks it needs first; a task named only as a need is\n    included too. At every step take the alphabetically smallest task whose needs\n    are all done. A cycle (including a task that needs itself) raises CycleError.\n    \"\"\"\n    seen = set()\n    visiting = set()\n    out = []\n\n    def visit(t):\n        if t in visiting:\n            raise CycleError(f\"cycle involving {t}\")\n        if t in seen:\n            return\n        visiting.add(t)\n        for d in deps.get(t, []):\n            visit(d)\n        visiting.remove(t)\n        seen.add(t)\n        out.append(t)\n\n    for t in deps:\n        visit(t)\n    return out\n"
+  }
+ ],
+ "path": "f"
+}
