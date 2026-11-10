@@ -89,6 +89,44 @@ func (d *drawnState) input(hash string, auto bool, off string) *DrawnInput {
 	return in
 }
 
+// DrawnResults is what the drawn check has found of the file with hash, and
+// nothing else: no page is called pending or unchecked. It is nil when nothing
+// is found. A caller that only shows what was found uses it, so it runs no
+// comparison and queues none.
+func (s *Service) DrawnResults(hash string) *DrawnInput {
+	d := &s.drawn
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.init()
+	return foundIn(hash, d.checks[hash])
+}
+
+// FrozenDrawn is DrawnResults as it is now, kept apart from the service.
+func (s *Service) FrozenDrawn() func(hash string) *DrawnInput {
+	d := &s.drawn
+	d.mu.Lock()
+	d.init()
+	kept := map[string]*DrawnInput{}
+	for hash, checks := range d.checks {
+		kept[hash] = foundIn(hash, checks)
+	}
+	d.mu.Unlock()
+	return func(hash string) *DrawnInput { return kept[hash] }
+}
+
+// foundIn is the input that shows a file's checks in page order, or nil.
+func foundIn(hash string, checks map[int]DrawnCheck) *DrawnInput {
+	if len(checks) == 0 {
+		return nil
+	}
+	in := &DrawnInput{Hash: hash}
+	for _, c := range checks {
+		in.Checks = append(in.Checks, c)
+	}
+	slices.SortFunc(in.Checks, func(a, b DrawnCheck) int { return a.Page - b.Page })
+	return in
+}
+
 // enqueue queues the pages of file with hash that have no check and aren't
 // queued, and starts the queue if it isn't running.
 func (s *Service) enqueue(file, hash string, pages []int) {

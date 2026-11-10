@@ -24,7 +24,7 @@ type drawing struct {
 
 func (d *drawing) Check(context.Context, []checkpoint.TurnFile) []event.DocumentFile { return nil }
 
-func (d *drawing) Render(_ context.Context, path string, data []byte, pages []int) (*docs.Rendered, error) {
+func (d *drawing) Render(_ context.Context, path string, data []byte, pages []int, _ *docs.DrawnInput) (*docs.Rendered, error) {
 	d.got, d.paths, d.pages = append(d.got, data), append(d.paths, path), append(d.pages, pages)
 	if d.err != nil {
 		return nil, d.err
@@ -116,5 +116,78 @@ func TestPagesAreDrawnFromTheTurnsCheckpoints(t *testing.T) {
 	// Without a worker that draws, there are no pages.
 	if _, err := (&Native{Root: root}).DocumentPages(ctx, meta, turn, "docs/report.docx", false, nil); !errors.Is(err, api.ErrNoDocumentPreview) {
 		t.Fatalf("no worker: %v", err)
+	}
+}
+
+// drawnSeen is a renderer that says what drawn-check results it was given.
+type drawnSeen struct {
+	drawing
+	drawn []*docs.DrawnInput
+}
+
+func (d *drawnSeen) Render(ctx context.Context, path string, data []byte, pages []int, drawn *docs.DrawnInput) (*docs.Rendered, error) {
+	d.drawn = append(d.drawn, drawn)
+	return d.drawing.Render(ctx, path, data, pages, drawn)
+}
+
+// The pane shows what the session's drawn check already found of a PDF's bytes,
+// and nothing for bytes it hasn't: it asks for no new check.
+func TestPagesCarryTheDrawnChecksResultsForTheirBytes(t *testing.T) {
+	root, work := t.TempDir(), t.TempDir()
+	work, _ = filepath.EvalSymlinks(work)
+	d := &drawnSeen{}
+	n := &Native{Root: root, Documents: d}
+	meta := event.SessionMeta{ID: "ses_drawn", Folders: []event.Folder{{Path: work, Access: event.AccessRW}}}
+	store, err := n.openCheckpoints(meta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	turn := event.TurnID("turn_1")
+	if err := store.Before(ctx, turn, "call_1"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"seen.pdf": "%PDF seen by the check", "unseen.pdf": "%PDF never checked", "seen.docx": "not a pdf"} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.After(ctx, turn, "call_1"); err != nil {
+		t.Fatal(err)
+	}
+	asked := func(path string) *docs.DrawnInput {
+		t.Helper()
+		before := len(d.drawn)
+		if _, err := n.DocumentPages(ctx, meta, turn, path, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(d.drawn) != before+1 {
+			t.Fatalf("%s was not drawn", path)
+		}
+		return d.drawn[before]
+	}
+
+	// With no check run in the session, nothing is passed.
+	if got := asked("seen.pdf"); got != nil {
+		t.Fatalf("results with no check: %+v", got)
+	}
+
+	hash := docs.HashOf([]byte("%PDF seen by the check"))
+	found := &docs.DrawnInput{Hash: hash, Checks: []docs.DrawnCheck{{Page: 1, Runs: []docs.DrawnRun{{From: 0, To: 3, Kind: docs.DrawnMismatch, Reads: "900"}}}}}
+	n.drawnResults.Store(meta.ID, func(h string) *docs.DrawnInput {
+		if h == hash {
+			return found
+		}
+		return nil
+	})
+	if got := asked("seen.pdf"); got != found {
+		t.Fatalf("results for the checked bytes: %+v", got)
+	}
+	if got := asked("unseen.pdf"); got != nil {
+		t.Fatalf("results for bytes never checked: %+v", got)
+	}
+	// Only PDFs are looked up.
+	if got := asked("seen.docx"); got != nil {
+		t.Fatalf("results for a document that isn't a PDF: %+v", got)
 	}
 }

@@ -104,7 +104,8 @@ func (g *DocumentGuard) Diff(ctx context.Context, path string, before, after []b
 }
 
 // Render draws pages of one snapshot in the worker. The bytes are the checkpoint
-// store's; nothing here opens them.
-func (g *DocumentGuard) Render(ctx context.Context, path string, data []byte, pages []int) (*docs.Rendered, error) {
-	return g.Docs.RenderSnapshot(ctx, path, data, pages)
+// store's; nothing here opens them. Drawn is what the session's drawn check found
+// of them, or nil.
+func (g *DocumentGuard) Render(ctx context.Context, path string, data []byte, pages []int, drawn *docs.DrawnInput) (*docs.Rendered, error) {
+	return g.Docs.RenderSnapshot(ctx, path, data, pages, drawn)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/docs"
@@ -14,7 +15,22 @@ var _ api.DocumentPages = (*Native)(nil)
 
 // snapshotRenderer is what draws a snapshot's pages: the daemon's DocumentGuard.
 type snapshotRenderer interface {
-	Render(ctx context.Context, path string, data []byte, pages []int) (*docs.Rendered, error)
+	Render(ctx context.Context, path string, data []byte, pages []int, drawn *docs.DrawnInput) (*docs.Rendered, error)
+}
+
+// drawnFound is what the session's drawn check has already found of a PDF's
+// bytes, or nil. The pane is for the person, so it only reuses results: it runs
+// no OCR, queues nothing and leaves the session's taint alone. Hashing the bytes
+// is not parsing them.
+func (n *Native) drawnFound(id event.SessionID, path string, data []byte) *docs.DrawnInput {
+	if !strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return nil
+	}
+	v, ok := n.drawnResults.Load(id)
+	if !ok {
+		return nil
+	}
+	return v.(func(string) *docs.DrawnInput)(docs.HashOf(data))
 }
 
 // DocumentPages implements api.DocumentPages: pages of an Office file or PDF as a turn
@@ -46,7 +62,7 @@ func (n *Native) DocumentPages(ctx context.Context, meta event.SessionMeta, turn
 	if data == nil {
 		return api.DocumentPagesResult{Absent: true}, nil
 	}
-	got, err := r.Render(ctx, rel, data, pages)
+	got, err := r.Render(ctx, rel, data, pages, n.drawnFound(meta.ID, rel, data))
 	if err != nil {
 		var e *docs.Error
 		if errors.As(err, &e) {

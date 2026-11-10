@@ -31,6 +31,10 @@ import (
 
 // Native runs native sessions inside the daemon.
 type Native struct {
+	// drawnResults is, by session, what its drawn check has found of the PDFs it
+	// saw (a func(hash string) *docs.DrawnInput): live during a run, and as the
+	// run left it after, for the document pane.
+	drawnResults sync.Map
 	// Root is the sessions directory, which a session's files live under.
 	Root string
 	// OmniHome is omni's home, where the document worker stages its engine.
@@ -526,6 +530,9 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	// The engine is staged on the first call that needs it, and removed here.
 	if svc, ok := cfg.Documents.(*docs.Service); ok {
 		defer svc.Close()
+		n.drawnResults.Store(s.Meta.ID, svc.DrawnResults)
+		// What the run found stays for the pane, without keeping the service.
+		defer func() { n.drawnResults.Store(s.Meta.ID, svc.FrozenDrawn()) }()
 	}
 	cfg.Processes, cfg.TaskDir = s.Tasks, filepath.Join(dir, tasksDir)
 	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.

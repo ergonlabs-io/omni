@@ -77,8 +77,10 @@ type Rendered struct {
 // RenderSnapshot draws pages of checkpoint bytes, from 1, or the first ones with
 // none named, in a sandbox that can read only its private copy. Like
 // DiffSnapshots, nothing here parses the document: the worker does. A preview is
-// approximate, and Warnings say what the engine couldn't draw.
-func (c *Client) RenderSnapshot(ctx context.Context, path string, data []byte, pages []int) (*Rendered, error) {
+// approximate, and Warnings say what the engine couldn't draw. Drawn is what the
+// drawn check already found of these bytes, or nil: the worker marks the text it
+// found a page shows differently, and uses it only if the bytes have its hash.
+func (c *Client) RenderSnapshot(ctx context.Context, path string, data []byte, pages []int, drawn *DrawnInput) (*Rendered, error) {
 	if len(pages) > maxSnapshotPages {
 		return nil, errorf(Invalid, "A snapshot render draws at most %d pages at a time.", maxSnapshotPages)
 	}
@@ -104,7 +106,7 @@ func (c *Client) RenderSnapshot(ctx context.Context, path string, data []byte, p
 	opts.Folders = func() []event.Folder { return []event.Folder{{Path: dir, Access: event.AccessRO}} }
 	worker := New(opts)
 	defer worker.Close()
-	res, err := worker.Do(ctx, Request{Op: OpRender, Input: input, Pages: pages, MaxPages: maxSnapshotPages})
+	res, err := worker.Do(ctx, Request{Op: OpRender, Input: input, Pages: pages, MaxPages: maxSnapshotPages, Drawn: drawn})
 	if err != nil {
 		return nil, err
 	}

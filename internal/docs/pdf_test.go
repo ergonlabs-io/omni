@@ -64,7 +64,7 @@ func TestPDF(t *testing.T) {
 				break
 			}
 		}
-		got, err := c.RenderSnapshot(context.Background(), "reports/a.pdf", data, nil)
+		got, err := c.RenderSnapshot(context.Background(), "reports/a.pdf", data, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,6 +73,43 @@ func TestPDF(t *testing.T) {
 		}
 		if m := got.Pages[0].Marks; len(m) != 1 || m[0].Kind != docs.MarkHidden || m[0].Label == "" {
 			t.Fatalf("marks %+v", m)
+		}
+	})
+
+	t.Run("a snapshot's mismatch marks come from the drawn check's results for those bytes only", func(t *testing.T) {
+		// The page shows 900 where its text layer says 100. The check's results
+		// are handed in as the pane's lookup has them, not found by running OCR.
+		data := pdftest.LyingMap("AMOUNT DUE 900 DOLLARS", "9", "1")
+		found := &docs.DrawnInput{Hash: docs.HashOf(data), Checks: []docs.DrawnCheck{{
+			Page: 1, Lines: 1, Compared: 1, Words: 3,
+			Runs: []docs.DrawnRun{{From: 53, To: 56, Kind: docs.DrawnMismatch, Reads: "900"}},
+		}}}
+		mismatches := func(drawn *docs.DrawnInput) []docs.Mark {
+			t.Helper()
+			got, err := c.RenderSnapshot(context.Background(), "reports/a.pdf", data, nil, drawn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out []docs.Mark
+			for _, m := range got.Pages[0].Marks {
+				if m.Kind == docs.MarkMismatch {
+					out = append(out, m)
+				}
+			}
+			return out
+		}
+		m := mismatches(found)
+		if len(m) != 1 || m[0].Text != "100" || len(m[0].Boxes) != 1 || !strings.Contains(m[0].Label, `"900"`) {
+			t.Fatalf("mismatch marks %+v", m)
+		}
+		if m := mismatches(nil); len(m) != 0 {
+			t.Fatalf("marks with no results: %+v", m)
+		}
+		// Results of other bytes say nothing of these.
+		other := *found
+		other.Hash = docs.HashOf([]byte("other bytes"))
+		if m := mismatches(&other); len(m) != 0 {
+			t.Fatalf("marks from another file's results: %+v", m)
 		}
 	})
 
