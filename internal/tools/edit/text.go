@@ -2,6 +2,7 @@ package edit
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -129,6 +130,36 @@ func (t *textFile) replaceLines(i, j int, repl []string) splice {
 		return splice{off: t.lines[i-1].end, end: len(t.data)}
 	}
 	return splice{off: t.lines[i].start, end: len(t.data), repl: []byte(joinLines(repl, ending, false))}
+}
+
+// joinTail lets an edit to the line before an unterminated last line go with a
+// deletion of that last line. The deletion also takes the line before's ending,
+// since that line becomes the unterminated one, so the two splices touch the same
+// bytes though not the same lines. They become one splice that does both.
+func (t *textFile) joinTail(s []splice) []splice {
+	n := len(t.lines)
+	if n < 2 || len(t.ending(n-1)) > 0 {
+		return s
+	}
+	prev, ending := t.lines[n-2], t.ending(n-2)
+	if len(ending) == 0 {
+		return s
+	}
+	del := slices.IndexFunc(s, func(x splice) bool {
+		return x.off == prev.end && x.end == len(t.data) && len(x.repl) == 0
+	})
+	if del < 0 {
+		return s
+	}
+	for k, x := range s {
+		if k != del && x.off < prev.end && x.end == prev.next && bytes.HasSuffix(x.repl, ending) {
+			merged := splice{off: x.off, end: len(t.data), repl: x.repl[:len(x.repl)-len(ending)]}
+			out := slices.Clone(s)
+			out[k] = merged
+			return slices.Delete(out, del, del+1)
+		}
+	}
+	return s
 }
 
 // lineStart returns where line i begins, or the end of the file past the last

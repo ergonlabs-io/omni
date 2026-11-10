@@ -15,6 +15,10 @@ func strReplaceOp(in *rawInput) (op, *Failure) {
 	if in.OldStr == "" {
 		return op{path: in.Path, kind: opCreate, content: []byte(in.NewStr)}, nil
 	}
+	if in.noNewStr {
+		return op{}, fail(CodeInvalidInput, in.Path, "new_str is missing. To delete old_str, give new_str as an empty string").
+			hint("Send new_str, empty or not.")
+	}
 	if in.OldStr == in.NewStr {
 		return op{}, fail(CodeNoChange, in.Path, "old_str and new_str are the same")
 	}

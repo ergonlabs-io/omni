@@ -113,6 +113,9 @@ func FuzzApplyPatch(f *testing.F) {
 			}
 			tf := newTextFile(content)
 			splices, fail := applyHunks(tf, "f", o.hunks)
+			if fail == nil {
+				splices = tf.joinTail(splices)
+			}
 			if fail != nil || sortSplices(splices) {
 				continue
 			}

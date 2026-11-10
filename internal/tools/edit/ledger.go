@@ -37,6 +37,9 @@ type Ledger struct {
 	shown   map[string]string // what a refusal showed anchors of, which isn't a read
 	applied map[string][]postImage
 	order   []string // keys of applied, oldest first
+	// restored is set once the ledger has been rebuilt from a log: reads before
+	// that aren't in it, so an unread file may be one read before a restart.
+	restored bool
 }
 
 // NewLedger returns an empty ledger. Create one per session.
@@ -76,6 +79,13 @@ func (l *Ledger) forget(key string) {
 	defer l.mu.Unlock()
 	delete(l.read, key)
 	delete(l.shown, key)
+}
+
+// wasRestored reports whether this ledger was rebuilt from a session's log.
+func (l *Ledger) wasRestored() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.restored
 }
 
 // last returns the hash of key as last read.
@@ -127,6 +137,9 @@ func (l *Ledger) Restoring(workspace string) func(event.Item) {
 	}
 	inputs := map[event.ToolCallID]string{}
 	return func(it event.Item) {
+		l.mu.Lock()
+		l.restored = true
+		l.mu.Unlock()
 		switch b := it.Body.(type) {
 		case event.ToolCall:
 			if b.Tool != toolName || len(b.RawInput) == 0 {

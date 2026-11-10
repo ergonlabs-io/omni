@@ -107,6 +107,26 @@ func anchorBlock(s string) (block []anchorRef, why string, single bool) {
 	return block, "", false
 }
 
+var labelForm = regexp.MustCompile(`^[1-9][0-9]*:[a-z]{3}\|`)
+
+// labelledText refuses text in which every line starts with a LINE:HASH| label,
+// as read shows lines: a model copying the display into its replacement. Stripping
+// the labels would change what the model wrote on a guess; refusing costs one retry,
+// and a file that really holds such lines can still be written by bash.
+func labelledText(path string, i int, lines []string) *Failure {
+	if len(lines) == 0 {
+		return nil
+	}
+	for _, l := range lines {
+		if !labelForm.MatchString(l) {
+			return nil
+		}
+	}
+	_, bare, _ := strings.Cut(lines[0], "|")
+	return fail(CodeInvalidInput, path, "edit %d: every line of text starts with a LINE:HASH| label, which read adds to show a line and which would be written into the file; nothing was applied. "+
+		"Give text without the labels, such as %q", i, bare)
+}
+
 // clip shortens a line quoted back in a refusal.
 func clip(s string) string {
 	s = strings.TrimSpace(s)
@@ -171,7 +191,7 @@ func hashOp(in *rawInput) (op, *Failure) {
 	edits := make([]anchoredEdit, len(in.Edits))
 	var refs []anchorRef
 	for i, e := range in.Edits {
-		a, f := parseHashEdit(in.Path, i, e)
+		a, f := parseHashEdit(in.Path, i, e, slices.Contains(in.noTextAt, i))
 		if f != nil {
 			return op{}, f
 		}
@@ -187,7 +207,7 @@ func hashOp(in *rawInput) (op, *Failure) {
 	}}, nil
 }
 
-func parseHashEdit(path string, i int, e hashEdit) (anchoredEdit, *Failure) {
+func parseHashEdit(path string, i int, e hashEdit, noText bool) (anchoredEdit, *Failure) {
 	bad := func(format string, args ...any) (anchoredEdit, *Failure) {
 		return anchoredEdit{}, fail(CodeInvalidInput, path, "edit %d: "+format, append([]any{i}, args...)...)
 	}
@@ -207,6 +227,9 @@ func parseHashEdit(path string, i int, e hashEdit) (anchoredEdit, *Failure) {
 		where, field, out.insert, out.below = e.After, "after", true, true
 	case e.Before != "":
 		where, field, out.insert = e.Before, "before", true
+	}
+	if f := labelledText(path, i, out.lines); f != nil {
+		return anchoredEdit{}, f
 	}
 	if out.insert && len(out.lines) == 0 {
 		return bad("an insertion needs text")
@@ -255,6 +278,10 @@ func parseHashEdit(path string, i int, e hashEdit) (anchoredEdit, *Failure) {
 	a, ok := parseAnchor(where)
 	if !ok {
 		return bad("%q is not an anchor like 12:vqk", where)
+	}
+	if noText && !out.insert {
+		// Without this a slip deletes lines, and the schema says text is required.
+		return bad("text is missing. To delete lines, give text as an empty string; to replace them, give the new lines in text")
 	}
 	out.start, out.end = a, a
 	if e.End != "" {

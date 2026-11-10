@@ -72,6 +72,31 @@ type rawInput struct {
 	ReplaceAll bool       `json:"replace_all,omitempty"`
 	Edits      []hashEdit `json:"edits,omitempty"`
 	Create     *string    `json:"create,omitempty"`
+
+	// What the call left out, which the fields above can't say: a missing string
+	// and an empty one read the same, but an empty one deletes and a missing one
+	// is a slip. Not part of the call's fingerprint.
+	noNewStr bool  `json:"-"`
+	noTextAt []int `json:"-"`
+}
+
+// noteMissing records which required strings the call left out or sent as null.
+func (in *rawInput) noteMissing(raw []byte) {
+	var probe struct {
+		NewStr *string `json:"new_str"`
+		Edits  []struct {
+			Text *string `json:"text"`
+		} `json:"edits"`
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return
+	}
+	in.noNewStr = probe.NewStr == nil
+	for i, e := range probe.Edits {
+		if e.Text == nil {
+			in.noTextAt = append(in.noTextAt, i)
+		}
+	}
 }
 
 // parseInput reads a call in any format. A freeform patch arrives as a JSON
@@ -87,6 +112,7 @@ func parseInput(input json.RawMessage) (*request, *Failure) {
 		if err := json.Unmarshal(trimmed, &in); err != nil {
 			return nil, fail(CodeInvalidInput, "", "input is not valid JSON: %v", err)
 		}
+		in.noteMissing(trimmed)
 	case '"':
 		if err := json.Unmarshal(trimmed, &in.Patch); err != nil {
 			return nil, fail(CodeInvalidInput, "", "input is not valid JSON: %v", err)
@@ -458,6 +484,11 @@ func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op, hide func
 	} else {
 		f = fail(CodeNotRead, rel, "file hasn't been read in this session; nothing was applied").
 			hint("Read it first.")
+		if t.ledger.wasRestored() {
+			// Reads aren't kept in the log, so one before the restart can't be told from none.
+			f = fail(CodeNotRead, rel, "the session was restarted, and a file read before that has to be read again; nothing was applied").
+				hint("Read it again, then redo the edit.")
+		}
 	}
 	if len(o.anchors) > 0 && !looksBinary(snap.data) {
 		t.ledger.show(abs, snap.hash)
@@ -537,6 +568,7 @@ func computeUpdate(c *change, o op, hide func(string) string) *Failure {
 		f.Path = c.rel
 		return f
 	}
+	splices = text.joinTail(splices)
 	if sortSplices(splices) {
 		return fail(CodeOverlap, c.rel, "two edits touch the same text; nothing was applied")
 	}

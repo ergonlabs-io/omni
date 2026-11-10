@@ -36,7 +36,7 @@ func TestStrReplace(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			b := newBench(t)
 			b.file("f", c.before)
-			wantApplied(t, b.run(rawInput{Path: "f", OldStr: c.old, NewStr: c.repl, ReplaceAll: c.all}))
+			wantApplied(t, b.run(map[string]any{"path": "f", "old_str": c.old, "new_str": c.repl, "replace_all": c.all}))
 			b.wantContent("f", c.after)
 		})
 	}
