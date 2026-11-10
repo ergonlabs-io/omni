@@ -3,6 +3,10 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -55,9 +59,13 @@ func (t Todo) Run(_ context.Context, call Call, env Env) (Result, error) {
 			return failure("%s is too many: the limit is %d", plural(int64(len(in.Steps)), "step"), maxTodoSteps)
 		}
 		steps := make([]event.TodoStep, len(in.Steps))
+		var cut []int
 		working := 0
 		for i, s := range in.Steps {
 			text := event.Excerpt(s.Text, maxStepText)
+			if utf8.RuneCountInString(strings.Join(strings.Fields(event.Clean(s.Text)), " ")) > maxStepText {
+				cut = append(cut, i+1)
+			}
 			if text == "" {
 				return failure("step %d has no text", i+1)
 			}
@@ -86,8 +94,26 @@ func (t Todo) Run(_ context.Context, call Call, env Env) (Result, error) {
 		if err := env.Sink.Emit(item); err != nil {
 			return Result{}, err
 		}
-		return success(struct {
-			Steps int `json:"steps"`
-		}{len(steps)})
+		res := struct {
+			Steps int    `json:"steps"`
+			Note  string `json:"note,omitempty"`
+		}{Steps: len(steps)}
+		if len(cut) > 0 {
+			res.Note = fmt.Sprintf("%s cut at %d characters: the list keeps only the start of its text. Keep steps short.",
+				stepsNamed(cut), maxStepText)
+		}
+		return success(res)
 	})
+}
+
+// stepsNamed is "step 3" or "steps 2, 5".
+func stepsNamed(n []int) string {
+	if len(n) == 1 {
+		return "step " + strconv.Itoa(n[0])
+	}
+	parts := make([]string, len(n))
+	for i, v := range n {
+		parts[i] = strconv.Itoa(v)
+	}
+	return "steps " + strings.Join(parts, ", ")
 }

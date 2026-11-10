@@ -33,6 +33,10 @@ type options struct {
 	paths    []string
 	fixed    bool
 	foldCase bool
+	hidden   bool // --hidden: dot files and directories count
+	skipGit  bool // --glob=!.git: whatever else is globbed, .git is not searched
+	files    bool // --files-with-matches
+	count    bool // --count
 	pattern  string
 	havePat  bool
 }
@@ -88,6 +92,12 @@ func parse(args []string) (*options, error) {
 				return nil, fmt.Errorf("bad %s", a)
 			}
 			opt.maxCols = n
+		case "--hidden":
+			opt.hidden = true
+		case "--files-with-matches":
+			opt.files = true
+		case "--count":
+			opt.count = true
 		case "--fixed-strings":
 			opt.fixed = true
 		case "--ignore-case":
@@ -99,6 +109,10 @@ func parse(args []string) (*options, error) {
 			}
 			opt.context = n
 		case "--glob":
+			if val == "!.git" {
+				opt.skipGit = true
+				continue
+			}
 			opt.glob = parseRule(val)
 			if opt.glob == nil {
 				return nil, fmt.Errorf("bad %s", a)
@@ -225,6 +239,9 @@ func (w *walker) dir(abs, rel string) {
 		if !isDir && !e.Type().IsRegular() {
 			continue // symlinks aren't followed, and a socket has nothing to search
 		}
+		if name == ".git" && w.s.opt.skipGit {
+			continue
+		}
 		whitelisted := false
 		if g := w.s.opt.glob; g != nil {
 			switch {
@@ -244,7 +261,7 @@ func (w *walker) dir(abs, rel string) {
 			}
 		}
 		if !whitelisted {
-			if strings.HasPrefix(name, ".") || ignored(w.stack, childAbs, isDir) {
+			if strings.HasPrefix(name, ".") && !w.s.opt.hidden || ignored(w.stack, childAbs, isDir) {
 				continue
 			}
 		}
@@ -264,6 +281,10 @@ func (s *searcher) file(abs, shown string) {
 	}
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 64<<10)
+	if s.opt.files || s.opt.count {
+		s.tally(r, shown)
+		return
+	}
 
 	var before []numbered
 	after := 0
@@ -302,6 +323,45 @@ func (s *searcher) file(abs, shown string) {
 			return
 		}
 	}
+}
+
+// tally prints one file's line for --files-with-matches or --count: its path, or its
+// path, a NUL and the number of lines that match. A file with none prints nothing.
+func (s *searcher) tally(r *bufio.Reader, shown string) {
+	n := 0
+	for {
+		line, err := readLine(r)
+		if err != nil && len(line) == 0 {
+			if err != io.EOF {
+				s.warn("%s: %v", shown, err)
+			}
+			break
+		}
+		if bytes.IndexByte(line, 0) >= 0 {
+			break // binary: rg stops at the first NUL too
+		}
+		if s.opt.re.Match(line) {
+			n++
+			if s.opt.files {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if n == 0 {
+		return
+	}
+	s.matched = true
+	s.out.WriteString(shown)
+	if s.opt.files {
+		s.out.WriteByte('\n')
+		return
+	}
+	s.out.WriteByte(0)
+	s.out.WriteString(strconv.Itoa(n))
+	s.out.WriteByte('\n')
 }
 
 type numbered struct {

@@ -61,7 +61,7 @@ func TestSearchNoMatchesIsNotAnError(t *testing.T) {
 	env, _ := newEnv(t)
 	writeFile(t, env.Workspace, "a.txt", "hay\n")
 	out, res := runSearch(t, env, searchInput{Pattern: "needle"})
-	if res.IsError || out.Matches != "" || out.Note != "no matches" {
+	if res.IsError || out.Matches != "" || !strings.HasPrefix(out.Note, "no matches") {
 		t.Errorf("got %+v, IsError %v", out, res.IsError)
 	}
 }
@@ -119,7 +119,7 @@ func TestSearchIgnoresUserConfig(t *testing.T) {
 	writeFile(t, env.Workspace, "a.txt", "NEEDLE\n")
 	t.Setenv("RIPGREP_CONFIG_PATH", writeFile(t, t.TempDir(), "ripgreprc", "--ignore-case\n"))
 	out, _ := runSearch(t, env, searchInput{Pattern: "needle"})
-	if out.Note != "no matches" {
+	if !strings.HasPrefix(out.Note, "no matches") {
 		t.Errorf("got %+v", out)
 	}
 }
@@ -304,7 +304,7 @@ func TestSearchCommandIsConfinedAndIgnoresConfig(t *testing.T) {
 			if len(asked) != 1 || !slices.Contains(asked[0], "--no-config") {
 				t.Errorf("sandbox was asked %q", asked)
 			}
-			if out.Note != "no matches" {
+			if !strings.HasPrefix(out.Note, "no matches") {
 				t.Errorf("a config applied: %+v", out)
 			}
 		})
@@ -395,5 +395,73 @@ func TestHeadLines(t *testing.T) {
 	}
 	if got := h.text(searchInput{Path: "x"}); got != "ab\ncd\n" {
 		t.Errorf("text %q", got)
+	}
+}
+
+func TestSearchNoMatchesSaysWhatItSkipped(t *testing.T) {
+	useSearchEngine(t)
+	env, _ := newEnv(t)
+	writeFile(t, env.Workspace, ".env.example", "needle=1\n")
+	writeFile(t, env.Workspace, ".git/HEAD", "needle\n")
+	out, _ := runSearch(t, env, searchInput{Pattern: "needle"})
+	if out.Matches != "" || !strings.Contains(out.Note, "no matches") || !strings.Contains(out.Note, "hidden=true") {
+		t.Errorf("got %+v", out)
+	}
+	out, _ = runSearch(t, env, searchInput{Pattern: "needle", Hidden: true})
+	if out.Matches != ".env.example:1:needle=1\n" || out.Note != "" {
+		t.Errorf("hidden: got %+v", out)
+	}
+	// A glob can't bring .git back, nor can the model name it by glob.
+	out, _ = runSearch(t, env, searchInput{Pattern: "needle", Hidden: true, Glob: ".git/**"})
+	if out.Matches != "" || strings.Contains(out.Note, "hidden=true") {
+		t.Errorf("glob: got %+v", out)
+	}
+	out, _ = runSearch(t, env, searchInput{Pattern: "zzz", Hidden: true})
+	if strings.Contains(out.Note, "hidden") {
+		t.Errorf("a search that did include hidden files says nothing of them: %+v", out)
+	}
+}
+
+func TestSearchModes(t *testing.T) {
+	useSearchEngine(t)
+	env, _ := newEnv(t)
+	writeFile(t, env.Workspace, "a.txt", "needle\nneedle\nother\n")
+	writeFile(t, env.Workspace, "b/c.txt", "needle\n")
+	writeFile(t, env.Workspace, "d.txt", "other\n")
+	for _, tt := range []struct{ mode, want string }{
+		{"", "a.txt:1:needle\na.txt:2:needle\nb/c.txt:1:needle\n"},
+		{"lines", "a.txt:1:needle\na.txt:2:needle\nb/c.txt:1:needle\n"},
+		{"files", "a.txt\nb/c.txt\n"},
+		{"count", "a.txt:2\nb/c.txt:1\n"},
+	} {
+		out, res := runSearch(t, env, searchInput{Pattern: "needle", Mode: tt.mode})
+		if res.IsError || out.Matches != tt.want {
+			t.Errorf("mode %q: got %+v %s", tt.mode, out, res.Output)
+		}
+	}
+	// Context has nothing to say in a list.
+	out, _ := runSearch(t, env, searchInput{Pattern: "needle", Mode: "count", Context: 2})
+	if out.Matches != "a.txt:2\nb/c.txt:1\n" {
+		t.Errorf("count with context: %q", out.Matches)
+	}
+	_, res := runSearch(t, env, searchInput{Pattern: "needle", Mode: "--files"})
+	if msg := errorOf(t, res); !strings.Contains(msg, "mode must be lines, files or count") {
+		t.Errorf("message %q", msg)
+	}
+}
+
+func TestSearchModeAndHiddenFlagsAreFixedStrings(t *testing.T) {
+	argv := searchArgv("rg", searchInput{Pattern: "-e x", Mode: modeFiles, Hidden: true, Glob: "*.go"})
+	got := strings.Join(argv, " ")
+	for _, want := range []string{"--files-with-matches", "--hidden --glob=!.git", "--regexp=-e x -- ."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "--null") {
+		t.Errorf("files mode ends paths with newlines: %s", got)
+	}
+	if strings.Index(got, "--glob=*.go") > strings.Index(got, "--glob=!.git") {
+		t.Errorf(".git exclusion must come last: %s", got)
 	}
 }

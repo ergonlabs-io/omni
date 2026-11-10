@@ -21,8 +21,12 @@ const (
 	defaultReadLines = 1000
 	maxReadBytes     = 100_000 // about 25k tokens
 	maxReadLineBytes = 2000
-	binarySniffBytes = 8192
-	maxObservedBytes = 64 << 20
+	// maxAnchoredLineBytes bounds a line read whole so that it can be hashed for an
+	// anchor, though only maxReadLineBytes of it are shown. A longer one has none.
+	maxAnchoredLineBytes = 16 << 20
+	maxListedEntries     = 200
+	binarySniffBytes     = 8192
+	maxObservedBytes     = 64 << 20
 )
 
 // Read is the read tool: lines of a file, numbered, in pages. What it leaves
@@ -69,7 +73,7 @@ func (Read) Render(string) ToolSpec {
 		Name:        "read",
 		Description: "Read a text file as numbered lines. Long files come in pages; a note says where next. Images show if supported.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"path":{"type":"string","description":"Absolute, or relative to the workspace"},` +
+			`"path":{"type":"string","description":"Absolute or workspace-relative"},` +
 			`"offset":{"type":"integer","description":"First line, from 1"},` +
 			`"limit":{"type":"integer","description":"Default 1000"}` +
 			`},"required":["path"],"additionalProperties":false}`),
@@ -116,6 +120,9 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 		limit = defaultReadLines
 	}
 
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return listDirectory(in.Path, path, env)
+	}
 	f, size, err := openRegular(path)
 	if err != nil {
 		return failure("%v", err)
@@ -165,6 +172,10 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	known := env.Secrets.current()
 	hide := known.FileLines(path)
 	lineNo := 0
+	lineLimit := maxReadLineBytes
+	if r.Label != nil {
+		lineLimit = maxAnchoredLineBytes
+	}
 	for {
 		// Every line is scanned, even those before offset, and a slow disk
 		// or a huge file must not outlive the call.
@@ -173,7 +184,7 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 				return Result{}, err
 			}
 		}
-		line, cut, err := nextLine(ctx, br, buf, maxReadLineBytes)
+		line, cut, err := nextLine(ctx, br, buf, lineLimit)
 		buf = line[:0]
 		if errors.Is(err, io.EOF) && len(line) == 0 && cut == 0 {
 			break
@@ -185,6 +196,17 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 			return failure("read %s: %v", in.Path, err)
 		}
 		lineNo++
+		// The label is of the line itself, which is what an edit is checked against, so
+		// it is made before a long line is cut for showing. A line too long to have been
+		// read whole (cut > 0 here) has none.
+		label := ""
+		if r.Label != nil && cut == 0 && lineNo >= offset {
+			label = r.Label(lineNo, line)
+		}
+		if len(line) > maxReadLineBytes {
+			cut += int64(len(line) - maxReadLineBytes)
+			line = line[:maxReadLineBytes]
+		}
 		// Lines before offset go through too: one of them can start a private key.
 		kept := string(line)
 		if cut > 0 {
@@ -197,14 +219,11 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 				break
 			}
 			hidden = hidden || shown != kept
-			if r.Label != nil && cut == 0 {
-				// The label is of the line itself, which is what an edit is checked against.
-				content.WriteString(r.Label(lineNo, line))
-				content.WriteString(shown)
-				content.WriteByte('\n')
-			} else {
-				writeLine(&content, lineNo, []byte(shown), cut+int64(len(line)-len(kept)))
+			prefix := strconv.Itoa(lineNo) + "\t"
+			if label != "" {
+				prefix = label
 			}
+			writeLine(&content, prefix, []byte(shown), cut+int64(len(line)-len(kept)))
 			if cut > 0 {
 				cutLines++
 			}
@@ -254,9 +273,8 @@ func readImage(src io.Reader, path string, store *ImageStore) (Result, error) {
 	return res, err
 }
 
-func writeLine(w *strings.Builder, n int, line []byte, cut int64) {
-	w.WriteString(strconv.Itoa(n))
-	w.WriteByte('\t')
+func writeLine(w *strings.Builder, prefix string, line []byte, cut int64) {
+	w.WriteString(prefix)
 	if cut > 0 {
 		kept := cutRune(string(line))
 		w.WriteString(kept)
@@ -347,4 +365,42 @@ func resolve(workspace, path string) (string, error) {
 		return "", fmt.Errorf("relative path %q with no workspace", path)
 	}
 	return filepath.Join(workspace, path), nil
+}
+
+// listDirectory answers a read of a directory with its entries, one name a line,
+// directories ending in /, in name order. Models read directories as often as they
+// list them, and the answer is one call instead of a failure and a second. It is
+// said to be a listing, not file contents, in the note, and a cut one says how many
+// there are. The directory is held to the same checks as a file: the sandbox's
+// answer is taken already, and one outside the project taints as a file there would.
+func listDirectory(shown, path string, env Env) (Result, error) {
+	if err := MarkOutsideRead(env, "read", path); err != nil {
+		return TaintFailed(err)
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return failure("read %s: %v", shown, err)
+	}
+	var content strings.Builder
+	for i, e := range entries {
+		if i == maxListedEntries {
+			break
+		}
+		content.WriteString(strings.ToValidUTF8(e.Name(), "�"))
+		if e.IsDir() {
+			content.WriteByte('/')
+		}
+		content.WriteByte('\n')
+	}
+	shownCount := min(len(entries), maxListedEntries)
+	out := readOutput{Path: shown, Content: content.String(), StartLine: 1, EndLine: shownCount}
+	total := shownCount
+	out.TotalLines = &total
+	out.Note = fmt.Sprintf("a directory listing (%d entries), not file contents; directories end in /", len(entries))
+	if len(entries) > shownCount {
+		out.TotalLines = nil
+		out.Note = fmt.Sprintf("a directory listing, cut at %d of %d entries; list the rest with bash (ls)",
+			maxListedEntries, len(entries))
+	}
+	return success(out)
 }

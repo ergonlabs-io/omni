@@ -4,6 +4,7 @@ package tools
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -64,9 +65,19 @@ func TestBuiltinSearchMatchesRipgrep(t *testing.T) {
 		{Pattern: "^$", Path: "a.txt"},
 		{Pattern: "nothing-matches-this"},
 		{Pattern: "[a-z]+ \\d"},
+		{Pattern: "needle", Hidden: true},
+		{Pattern: "needle", Hidden: true, Glob: ".git/**"},
+		{Pattern: "needle", Hidden: true, Glob: "*.md"},
+		{Pattern: "ref", Hidden: true},
+		{Pattern: "needle", Mode: "files"},
+		{Pattern: "needle", Mode: "files", Hidden: true},
+		{Pattern: "needle", Mode: "files", Path: "sub"},
+		{Pattern: "needle", Mode: "count"},
+		{Pattern: "needle", Mode: "count", Hidden: true, Context: 3},
+		{Pattern: "nothing-matches-this", Mode: "files"},
 	}
 	for _, in := range tests {
-		t.Run(in.Pattern+"/"+in.Glob+"/"+in.Path, func(t *testing.T) {
+		t.Run(in.Pattern+"/"+in.Glob+"/"+in.Path+"/"+in.Mode+fmt.Sprint(in.Hidden), func(t *testing.T) {
 			want, wantCode := runArgv(t, dir, searchArgv(rg, in))
 			argv := searchArgv(self, in)
 			got, gotCode := runArgv(t, dir, append([]string{self, "__omni-search"}, argv[1:]...))

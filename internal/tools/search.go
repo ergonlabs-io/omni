@@ -43,7 +43,17 @@ type searchInput struct {
 	Literal    bool   `json:"literal,omitempty"`
 	IgnoreCase bool   `json:"ignore_case,omitempty"`
 	Context    int    `json:"context,omitempty"`
+	Hidden     bool   `json:"hidden,omitempty"`
+	Mode       string `json:"mode,omitempty"`
 }
+
+// The modes of a search: matching lines, the files that have a match, or a count of
+// matching lines per file.
+const (
+	modeLines = "lines"
+	modeFiles = "files"
+	modeCount = "count"
+)
 
 type searchOutput struct {
 	Matches   string `json:"matches"`
@@ -56,14 +66,16 @@ func (Search) Name() string { return "search" }
 func (Search) Render(string) ToolSpec {
 	return ToolSpec{
 		Name:        "search",
-		Description: "Search files with ripgrep: path:line:text, sorted by path. Skips hidden and ignored files. At most 200 lines.",
+		Description: "Search files with ripgrep: path:line:text. Skips hidden and ignored files unless hidden. At most 200 lines.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"pattern":{"type":"string","description":"Regex"},` +
-			`"path":{"type":"string","description":"Default: the workspace"},` +
+			`"path":{"type":"string"},` +
 			`"glob":{"type":"string"},` +
 			`"literal":{"type":"boolean"},` +
 			`"ignore_case":{"type":"boolean"},` +
-			`"context":{"type":"integer","description":"Lines around each match"}` +
+			`"context":{"type":"integer"},` +
+			`"hidden":{"type":"boolean"},` +
+			`"mode":{"type":"string","enum":["lines","files","count"]}` +
 			`},"required":["pattern"],"additionalProperties":false}`),
 	}
 }
@@ -91,6 +103,11 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	}
 	if in.Context < 0 {
 		return failure("context can't be negative")
+	}
+	switch in.Mode {
+	case "", modeLines, modeFiles, modeCount:
+	default:
+		return failure("mode must be lines, files or count, not %q", in.Mode)
 	}
 	if env.Workspace == "" {
 		return Result{}, errors.New("tools: search: no workspace")
@@ -142,7 +159,7 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		p.stop(0)
 	case <-ctx.Done():
 		p.stop(0)
-		matches, _ := redactMatches(out.text(in), env.Secrets)
+		matches, _ := render(out.text(in), in, env.Secrets)
 		res, err := success(searchOutput{Matches: matches, Truncated: true, Note: "cancelled"})
 		if err != nil {
 			return res, err
@@ -150,7 +167,7 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		return res, ctx.Err()
 	}
 
-	matches, hidden := redactMatches(out.text(in), env.Secrets)
+	matches, redacted := render(out.text(in), in, env.Secrets)
 	result := searchOutput{Matches: matches}
 	code := p.exit().Code
 	warnings := strings.TrimSpace(stderr.snapshot().text)
@@ -165,6 +182,10 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 			"Narrow the path or glob.", limit)
 	case code == 1 && warnings == "":
 		result.Note = "no matches"
+		if !in.Hidden {
+			result.Note += " (hidden and git-ignored files are skipped; hidden=true includes dotfiles, " +
+				"and naming an ignored file as the path searches it)"
+		}
 	case code != 0 && result.Matches == "" && warnings == "":
 		return failure("search failed with exit code %d", code)
 	case code != 0 && result.Matches == "":
@@ -172,10 +193,22 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 	case warnings != "":
 		result.Note = withHint(warnings, env)
 	}
-	if hidden {
+	if redacted {
 		result.Note = strings.TrimPrefix(result.Note+"; "+RedactedNote, "; ")
 	}
 	return success(result)
+}
+
+// render turns what the search printed into the result's matches. Only lines of
+// matched text can hold a secret; a list of files or counts is paths and numbers.
+func render(text string, in searchInput, known *Secrets) (string, bool) {
+	switch in.Mode {
+	case modeFiles:
+		return text, false
+	case modeCount:
+		return strings.ReplaceAll(text, "\x00", ":"), false
+	}
+	return redactMatches(text, known)
 }
 
 // searchLineCut is what ripgrep ends a line with when it cuts one short.
@@ -247,10 +280,18 @@ func searchArgv(rg string, in searchInput) []string {
 		"--no-heading",
 		"--with-filename",
 		"--line-number",
-		"--null",
 		"--sort=path",
 		"--max-columns=" + strconv.Itoa(maxSearchColumns),
 		"--max-columns-preview",
+	}
+	switch in.Mode {
+	case modeFiles:
+		// One path a line, ended by a newline: with --null it would end in a NUL.
+		argv = append(argv, "--files-with-matches")
+	case modeCount:
+		argv = append(argv, "--null", "--count")
+	default:
+		argv = append(argv, "--null")
 	}
 	if in.Literal {
 		argv = append(argv, "--fixed-strings")
@@ -258,11 +299,16 @@ func searchArgv(rg string, in searchInput) []string {
 	if in.IgnoreCase {
 		argv = append(argv, "--ignore-case")
 	}
-	if in.Context > 0 {
+	if in.Context > 0 && (in.Mode == "" || in.Mode == modeLines) {
 		argv = append(argv, "--context="+strconv.Itoa(min(in.Context, maxSearchContext)))
 	}
 	if in.Glob != "" {
 		argv = append(argv, "--glob="+in.Glob)
+	}
+	if in.Hidden {
+		// Last, so that no glob of the model's brings the repository's own files back:
+		// the last glob that matches wins.
+		argv = append(argv, "--hidden", "--glob=!.git")
 	}
 	// Always name a path: with none, rg decides between the working directory
 	// and stdin by looking at what stdin is.

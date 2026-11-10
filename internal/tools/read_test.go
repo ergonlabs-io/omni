@@ -193,7 +193,6 @@ func TestReadRefuses(t *testing.T) {
 	}{
 		{"no path", readInput{}, "path is required"},
 		{"missing", readInput{Path: "nope"}, "no such file"},
-		{"directory", readInput{Path: "dir"}, "is a directory"},
 		{"binary", readInput{Path: "bin"}, "binary file (5 bytes)"},
 		{"past the end", readInput{Path: "f", Offset: 9}, "past the end of f (2 lines)"},
 		{"negative offset", readInput{Path: "f", Offset: -1}, "negative"},
@@ -348,8 +347,13 @@ func TestReadLabelReplacesLineNumbers(t *testing.T) {
 	if err := json.Unmarshal(res.Output, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.Content, "L1:3|one\n2\t") {
-		t.Fatalf("%.40q", out.Content)
+	// The long line has an anchor made from all of it, and is shown cut.
+	if !strings.HasPrefix(out.Content, fmt.Sprintf("L1:3|one\nL2:%d|xxx", len(long))) ||
+		!strings.Contains(out.Content, "[... line cut, 1 byte more ...]") || strings.Contains(out.Content, long) {
+		t.Fatalf("%.80q", out.Content)
+	}
+	if !strings.Contains(out.Note, "1 long line cut") {
+		t.Errorf("note %q", out.Note)
 	}
 }
 
@@ -384,5 +388,52 @@ func TestReadStopsInsideOneHugeLine(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("read outlived its context")
+	}
+}
+
+func TestReadOfADirectoryListsIt(t *testing.T) {
+	env, _ := newEnv(t)
+	writeFile(t, env.Workspace, "dir/b.txt", "")
+	writeFile(t, env.Workspace, "dir/a/x", "")
+	writeFile(t, env.Workspace, "dir/.hid", "")
+	out, res := runRead(t, env, readInput{Path: "dir"})
+	if res.IsError {
+		t.Fatalf("%s", res.Output)
+	}
+	if out.Content != ".hid\na/\nb.txt\n" || !strings.Contains(out.Note, "a directory listing (3 entries), not file contents") {
+		t.Errorf("got %+v", out)
+	}
+}
+
+func TestReadOfABigDirectoryIsCutAndSaysSo(t *testing.T) {
+	env, _ := newEnv(t)
+	for i := 0; i < maxListedEntries+5; i++ {
+		writeFile(t, env.Workspace, fmt.Sprintf("big/f%04d", i), "")
+	}
+	out, _ := runRead(t, env, readInput{Path: "big"})
+	if n := strings.Count(out.Content, "\n"); n != maxListedEntries {
+		t.Errorf("%d entries", n)
+	}
+	if !strings.Contains(out.Note, "cut at 200 of 205 entries") || out.TotalLines != nil {
+		t.Errorf("got note %q", out.Note)
+	}
+}
+
+func TestReadAnchorsALongLineFromAllOfIt(t *testing.T) {
+	env, _ := newEnv(t)
+	long := strings.Repeat("y", 5000)
+	writeFile(t, env.Workspace, "f", "a\n"+long+"\n")
+	r := Read{Label: func(n int, line []byte) string { return fmt.Sprintf("%d:%d|", n, len(line)) }}
+	res, err := r.Run(context.Background(), newCall(t, "read", readInput{Path: "f"}), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out readOutput
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "1:1|a\n2:5000|" + strings.Repeat("y", maxReadLineBytes) + " [... line cut, 3000 bytes more ...]\n"
+	if out.Content != want {
+		t.Errorf("%.80q", out.Content)
 	}
 }

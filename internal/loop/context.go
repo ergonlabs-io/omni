@@ -61,10 +61,6 @@ func loadInstructions(workspace string, allowed func(path string) error) (instru
 	var out instructions
 	left := maxInstructionBytes
 	for _, dir := range dirs {
-		if left == 0 {
-			out.truncated = true
-			break
-		}
 		name, data, cut, err := readInstructions(dir, root, left, allowed)
 		if err != nil {
 			return instructions{}, err
@@ -78,7 +74,13 @@ func loadInstructions(workspace string, allowed func(path string) error) (instru
 		if err != nil {
 			rel = name
 		}
-		out.text += fmt.Sprintf("Project instructions from %s:\n\n%s\n\n", rel, strings.TrimSpace(string(data)))
+		body := strings.TrimSpace(string(data))
+		if cut {
+			// The model would otherwise follow half a file as if it were whole.
+			marker := fmt.Sprintf("[cut here at the %d KB limit: read %s with the read tool for the rest]", maxInstructionBytes>>10, rel)
+			body = strings.TrimSpace(body + "\n\n" + marker)
+		}
+		out.text += fmt.Sprintf("Project instructions from %s:\n\n%s\n\n", rel, body)
 	}
 	out.text = strings.TrimSpace(out.text)
 	return out, nil

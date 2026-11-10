@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -126,14 +127,114 @@ func rawInput(input json.RawMessage) json.RawMessage {
 
 // decode reads a call's arguments. Unknown fields are refused so a mistyped
 // option is an error the model can fix, not an option that silently does
-// nothing.
+// nothing. A number or true/false sent as a string ("10", "true") is read as what
+// was meant, for the integer and boolean fields of the struct, as models send
+// those often. Anything else that doesn't fit is refused in a line that names the
+// field and what it has to be.
 func decode(input json.RawMessage, v any) error {
+	err := decodeStrict(input, v)
+	var bad *json.UnmarshalTypeError
+	if !errors.As(err, &bad) {
+		if err != nil {
+			return fmt.Errorf("invalid arguments: %w", err)
+		}
+		return nil
+	}
+	if fixed, ok := unquoteScalars(input, v); ok {
+		if err2 := decodeStrict(fixed, v); err2 == nil {
+			return nil
+		} else if !errors.As(err2, &bad) {
+			return fmt.Errorf("invalid arguments: %w", err2)
+		}
+	}
+	return fmt.Errorf("invalid arguments: %s must be %s, not %s", bad.Field, typeWords(bad.Type), valueWords(bad.Value))
+}
+
+func decodeStrict(input json.RawMessage, v any) error {
 	dec := json.NewDecoder(strings.NewReader(string(input)))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+	return dec.Decode(v)
+}
+
+// unquoteScalars rewrites the top-level string values that stand for an integer
+// or a boolean field of v. ok is false if there was nothing to rewrite.
+func unquoteScalars(input json.RawMessage, v any) (json.RawMessage, bool) {
+	rt := reflect.TypeOf(v)
+	if rt == nil || rt.Kind() != reflect.Pointer || rt.Elem().Kind() != reflect.Struct {
+		return nil, false
 	}
-	return nil
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(input, &fields) != nil {
+		return nil, false
+	}
+	kinds := map[string]reflect.Kind{}
+	for i := 0; i < rt.Elem().NumField(); i++ {
+		f := rt.Elem().Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		kinds[name] = f.Type.Kind()
+	}
+	changed := false
+	for name, raw := range fields {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			continue
+		}
+		s = strings.TrimSpace(s)
+		switch kinds[name] {
+		case reflect.Int:
+			if n, err := strconv.Atoi(s); err == nil {
+				fields[name], changed = json.RawMessage(strconv.Itoa(n)), true
+			}
+		case reflect.Bool:
+			if s == "true" || s == "false" {
+				fields[name], changed = json.RawMessage(s), true
+			}
+		}
+	}
+	if !changed {
+		return nil, false
+	}
+	out, err := json.Marshal(fields)
+	return out, err == nil
+}
+
+func typeWords(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int64:
+		return "a whole number"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.String:
+		return "a string"
+	case reflect.Slice:
+		return "a list"
+	}
+	return "an object"
+}
+
+// valueWords turns encoding/json's name for a value ("string", "number 1.5") into
+// what a model reads back.
+func valueWords(v string) string {
+	kind, rest, _ := strings.Cut(v, " ")
+	switch kind {
+	case "string":
+		return "a string"
+	case "number":
+		if rest != "" {
+			return rest
+		}
+		return "a number"
+	case "bool":
+		return "true or false"
+	case "array":
+		return "a list"
+	case "object":
+		return "an object"
+	}
+	return v
 }
 
 // success encodes v as a tool's output.

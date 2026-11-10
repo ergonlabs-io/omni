@@ -84,11 +84,13 @@ func TestInstructionsAreCutOnALineAndSaySo(t *testing.T) {
 	if !got.truncated {
 		t.Fatal("not marked")
 	}
-	if len(got.text) > maxInstructionBytes+100 {
+	if len(got.text) > maxInstructionBytes+200 {
 		t.Fatalf("%d bytes", len(got.text))
 	}
-	if !strings.HasSuffix(got.text, "0123456789") {
-		t.Fatalf("cut mid-line: %q", got.text[len(got.text)-20:])
+	// The model is told it has half a file, and where the rest is.
+	marker := "[cut here at the 32 KB limit: read AGENTS.md with the read tool for the rest]"
+	if !strings.HasSuffix(got.text, "0123456789\n\n"+marker) {
+		t.Fatalf("cut mid-line, or not marked: %q", got.text[len(got.text)-120:])
 	}
 }
 
@@ -215,5 +217,19 @@ func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
 	}
 	if strings.Contains(without, "omni doc") {
 		t.Errorf("a session with no documents is told of omni doc: %s", without)
+	}
+}
+
+func TestInstructionsPastTheLimitAreNamedNotDropped(t *testing.T) {
+	root := realDir(t)
+	write(t, filepath.Join(root, ".git", "HEAD"), "ref\n")
+	write(t, filepath.Join(root, "AGENTS.md"), strings.Repeat("0123456789\n", maxInstructionBytes/11)+"tail\n")
+	write(t, filepath.Join(root, "sub", "AGENTS.md"), "nested rules\n")
+	got, err := loadInstructions(filepath.Join(root, "sub"), tools.Unconfined{}.CheckRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.text, "Project instructions from sub/AGENTS.md") || !strings.Contains(got.text, "read sub/AGENTS.md") {
+		t.Fatalf("the nearer file isn't named as cut: %q", got.text[max(0, len(got.text)-300):])
 	}
 }
