@@ -27,6 +27,6 @@
     "@types/ws": "^8.18.0",
     "json-schema-to-typescript": "^16.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^3.2.7"
+    "vitest": "4.1.12"
   }
 }
