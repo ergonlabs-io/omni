@@ -101,7 +101,22 @@ func openLog(dir string, id event.SessionID, opts options) (*fileLog, error) {
 // would end the lock without anyone asking. Close-on-exec stops a child, such as
 // the agent a launch process starts, from keeping it after the process dies.
 func lockFile(path string, held error) (int, error) {
-	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC, 0o600)
+	return lockFileFlags(path, held, syscall.O_CREAT)
+}
+
+// lockExistingFile is lockFile for a file that is there already, and ErrNotFound
+// where it isn't. A session's lease file is made with the session, so one that is
+// gone means the session is being removed, and looking at it must not put the file
+// back: the directory's removal would then find something in it.
+func lockExistingFile(path string, held error) (int, error) {
+	return lockFileFlags(path, held, 0)
+}
+
+func lockFileFlags(path string, held error, create int) (int, error) {
+	fd, err := syscall.Open(path, create|syscall.O_RDWR|syscall.O_CLOEXEC, 0o600)
+	if errors.Is(err, syscall.ENOENT) && create == 0 {
+		return -1, fmt.Errorf("%w: %s", ErrNotFound, path)
+	}
 	if err != nil {
 		return -1, &os.PathError{Op: "open", Path: path, Err: err}
 	}

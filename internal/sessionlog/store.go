@@ -189,7 +189,7 @@ func (s *fileStore) Hold(ctx context.Context, id event.SessionID) (Hold, error) 
 	if _, err := ownSession(dir); err != nil {
 		return nil, err
 	}
-	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
+	fd, err := lockLease(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (s *fileStore) Holder(ctx context.Context, id event.SessionID) (event.Holde
 	if _, err := ownSession(dir); err != nil {
 		return event.Holder{}, err
 	}
-	fd, err := lockFile(filepath.Join(dir, leaseFile), ErrLeaseHeld)
+	fd, err := lockLease(dir)
 	if err == nil {
 		syscall.Close(fd)
 		return event.Holder{}, fmt.Errorf("%w: %s", ErrNoHolder, id)
@@ -351,4 +351,49 @@ func (s *fileStore) writeMeta(dir string, meta any) error {
 		return err
 	}
 	return syncDir(dir, s.opts.sync)
+}
+
+// lockLease takes the lock on a session's lease file without putting the file back
+// when the session is being removed. Create makes the file, and [RemoveSession]
+// unlists the session (meta.json goes) first and unlinks the lease file last, so
+// when the file isn't there the listing says which it is: a session still listed
+// has no lease file because it is from before leases, and the file is made here as
+// it always was; one not listed is being removed, and is not found. The listing is
+// read after the open that failed, and the file goes only after the listing has,
+// so the two can't disagree.
+func lockLease(dir string) (int, error) {
+	path := filepath.Join(dir, leaseFile)
+	fd, err := lockExistingFile(path, ErrLeaseHeld)
+	if !errors.Is(err, ErrNotFound) {
+		return fd, err
+	}
+	if _, err := ownSession(dir); err != nil {
+		return -1, err
+	}
+	return lockFile(path, ErrLeaseHeld)
+}
+
+// RemoveSession removes a session's directory. The caller holds its lease. The
+// session is unlisted first, so nothing can take hold of it afresh, and its lease
+// file goes last, so that a look at it that finds the file gone finds it unlisted.
+func RemoveSession(dir string) error {
+	if err := os.Remove(filepath.Join(dir, metaFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == leaseFile {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, leaseFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(dir)
 }

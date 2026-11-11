@@ -41,7 +41,7 @@ func (h *fileHold) Delete() error {
 		return err
 	}
 	crashAt("delete.unlisted")
-	if err := os.RemoveAll(h.dir); err != nil {
+	if err := RemoveSession(h.dir); err != nil {
 		return err
 	}
 	return syncDir(h.store.root, h.store.opts.sync)

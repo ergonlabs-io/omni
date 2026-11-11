@@ -76,7 +76,7 @@ func (p *Presence) finish() error {
 	}
 	// Under the lease, so nothing can have started writing it. Releasing then has
 	// no meta left to update, which is the one thing it can't do here.
-	if err := os.RemoveAll(p.dir); err != nil {
+	if err := sessionlog.RemoveSession(p.dir); err != nil {
 		return errors.Join(err, p.lease.Release())
 	}
 	_ = p.lease.Release()

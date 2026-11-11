@@ -249,9 +249,16 @@ func TestAPausedWatchForgetsAResultNobodyTook(t *testing.T) {
 	h.native.finds(0, "one")
 	sch := h.watch(s.ID, schedule.WakeSuccess)
 	release := h.holdCheck(tenMinutes(1))
+	// The daemon's own pass takes a check as soon as it ends, and a watch that is
+	// still active then fires on what it found, which is right. So no pass runs from
+	// before the check ends until after the pause: that is what makes this a result
+	// nobody took.
+	e := h.srv.sched
+	e.passing.Lock()
 	release()
-	waitFor(t, func() bool { return h.srv.sched.checksIn(s.ID) == 0 })
+	waitFor(t, func() bool { return e.checksIn(s.ID) == 0 })
 	h.update(sch.ID, schedulePause, "")
+	e.passing.Unlock()
 	h.update(sch.ID, scheduleResume, "")
 	h.pass()
 	h.wantTurns(0)
