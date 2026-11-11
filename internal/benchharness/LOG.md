@@ -5,6 +5,75 @@ omni commit, harness versions, model, task set, limits and anything that makes t
 untrustworthy. Per-run tables are in the campaign's `report.md` (under `bench-out/`, which is
 git-ignored; the numbers below are copied from it).
 
+## 2026-11-10 (second run, "v5"): free-tier subset on `90cf0a12`, N=3, measuring the prompt-budget change
+
+Same model, subset, N and arm as the first 11-10 entry below, run on main at `90cf0a12d5ca` (clean). The
+difference from that run is `9d6212b9`: tool results sent as plain text (projection v5), fields the model
+never uses dropped, and 410 bytes of tool-description guidance moved out (the search 200-line limit, the
+read paging rule and unknown-field refusal are now learned only when hit).
+
+- omni `90cf0a12d5ca`, opencode `1.19.5` (the same npm `opencode-linux-arm64` binary, sha256 `dab85b46f4ea...`, via `--opencode-bin`).
+- Command (key sourced from a mode-600 env file `<file>`, never printed; run from the repo root):
+  `go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set repo --only @free-tier --harness omni-native,opencode,control-null,control-oracle --n 3 --model nvidia/nemotron-3-ultra-550b-a55b:free --model-class hosted-free --model-url https://openrouter.ai/api --key-env OPENROUTER_API_KEY --opencode-bin <npm opencode 1.19.5 binary> --history <out>/history.jsonl --out <out>/campaign`
+  with `<file>` loaded into the environment first. Default `--max-calls-total` (900), not raised. One campaign, 20:43 to 21:16 (33 min),
+  no 429 waits, no call-capped or unscored run. **375 calls** (omni 191, opencode 184). No containers left behind.
+  The output is outside any worktree: `/Users/vigneshaigal/Projects/ergonlabs/omni-bench-out/2026-11-10-v5/` (`campaign/` with `report.md`, `runs.jsonl`, per-run `wire/` and `trace-0.tar`; and `history.jsonl`).
+- Free-tier requests used today: 374 (first run) + 375 = 749 of 1,000.
+
+| harness | pass | pass rate (CI over tasks) | calls mean | wall s mean | cache hit | uncached per run |
+|---|---|---|---|---|---|---|
+| control-null | 0/24 | 0.00 | 0 | 0.0 | n/a | n/a |
+| control-oracle | 24/24 | 1.00 | 0 | 0.1 | n/a | n/a |
+| omni-native | 13/24 | 0.54 (0.25 to 0.83) | 8.0 | 31.1 | 13.7% | 24.1k |
+| opencode | 12/24 | 0.50 (0.17 to 0.83) | 7.7 | 26.8 | 53.1% | 26.3k |
+
+omni-native minus opencode: +0.04 pass (0.00 to +0.17); +4.3 s (-2.2 to +9.7).
+
+Per task (of 3), omni-native / opencode, mean calls per run in brackets: h02 2 / 1 [9.7 / 7.3], h04 0 / 0
+[6.7 / 6.3], h05 2 / 2 [8.3 / 9.0], h06 0 / 0 [7.0 / 7.7], t01 3 / 3 [8.7 / 7.3], t04 3 / 3 [7.3 / 7.7],
+t07 0 / 0 [7.3 / 8.0], t11 3 / 3 [8.7 / 8.0]. h04, h06 and t07 fail for both again.
+
+Against the first 11-10 run (omni-native, same 24 runs by task):
+
+| | 11-10 (`ac90d0de0920`) | now (`90cf0a12d5ca`) |
+|---|---|---|
+| pass | 12/24 | 13/24 |
+| calls per run | 7.5 (180 calls) | 8.0 (191 calls) |
+| prompt tokens per run (uncached + cache read) | 27.8k | 27.9k |
+| prompt tokens per call | 3,712 | 3,507 (-5.5%) |
+| cache hit | 21.0% (140,288 read) | 13.7% (92,064 read) |
+| uncached per run | 22.0k | 24.1k (+9.5%) |
+
+**The cache study's prediction did not hold.** It said v5 would give a 19 to 21% hit rate and about 21k
+uncached tokens per run; the run gave 13.7% and 24.1k. The per-call prompt did get smaller (-5.5%), so
+more calls fall short of the provider's 4,384-token cache block, which fits a lower hit rate; but total prompt
+tokens per run are unchanged because omni made 0.5 more calls per run, and uncached per run rose, not fell.
+This run shows no saving in uncached input from `9d6212b9`. How much of the hit-rate drop is the
+change and how much is the provider's cache behaving differently on the day is not shown by one run (the free
+provider's cache is not under our control; opencode's hit rate stayed at 53 to 55%).
+
+Within noise: the pass counts (13/24 vs 12/24 for omni, and omni vs opencode: +0.04, interval 0.00 to
++0.17, 8 tasks); calls per run 7.5 to 8.0 (about one task-run's difference of 0.5 over 24 runs; h02 alone moved 8.7 to 9.7);
+wall time (33.0 to 31.1 s). Not obviously noise, but a single run: the hit rate (21.0% to 13.7%, 48k fewer
+cache-read tokens) and uncached per run (+2.1k).
+
+Counts from the recorded responses (`wire/*.response.sse`) and the session logs in each run's `trace-0.tar`,
+24 omni-native runs, 191 calls, 66 reads, 18 searches, 30 edits:
+
+- Edit-anchor misuse (a `LINE:HASH|text` block pasted as `start`/`end`): **6 of 30** `edit` calls, in 5 of 24 runs
+  (h04 2, h05 1, t01 1, t04 1), against 11 of 27 calls in 11 of 24 runs on 11-10. Fewer, but this is the
+  model's habit, not something `9d6212b9` touches; one of the six (h04 run 2, a pasted block with no `end` and no text)
+  was refused with a clear error and redone.
+- Confusion from the new format or lost guidance: **none seen.** Search hit the 200-line limit in 0
+  of 18 calls (largest result 76 matches), so the moved-out limit never mattered. 0 reads were paged (every
+  read returned the whole file, `endLine == totalLines`). 0 unknown-field refusals. 3 of 30 edits were rejected: 2
+  `anchor_stale` (h02 runs 1 and 2, the same off-by-one line number, 15 for 14; the reply's `fresh_anchors` let the model redo
+  it in one call) and the `invalid_input` above. No run re-read a file it had just read: the 6 repeat reads (h02 run 1,
+  t01 runs 2 and 3) each follow an edit, to check the result.
+- What the model was sent is not in the recording (`wire/` has responses only), so "confused by the format" is judged from what it did next, not from the text it saw.
+
+What this can't show: anything about a frontier model, held-out tasks or paid-token cost.
+
 ## 2026-11-10: nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter), free-tier subset again, N=3
 
 Re-run after the four fix batches that reached main since 11-09 (edit-anchor range reading and batched
