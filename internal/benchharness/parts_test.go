@@ -620,3 +620,26 @@ func TestExamineIgnoresPythonBytecode(t *testing.T) {
 		t.Errorf("compiled caches counted: size %+v flags %v", size, flags)
 	}
 }
+
+// A shorter run can lower the cache hit rate while costing less, so the report
+// shows the input paid for in full per run beside the rate, and says why.
+func TestTheReportShowsUncachedInputPerRun(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	runs := []*RunResult{
+		result("t", "a", 1, StatusPassed, 1), result("t", "a", 2, StatusFailed, 1),
+		result("t", "a", 3, StatusLimited, 0),
+	}
+	runs[0].Usage.Tokens.Uncached, runs[0].Usage.Tokens.CacheRead = n(3000), n(5000)
+	runs[1].Usage.Tokens.Uncached, runs[1].Usage.Tokens.CacheRead = n(1000), n(0)
+	r := BuildReport(ReportContext{Set: SetFixture, N: 5, Model: "m"}, runs)
+	h := r.Harnesses[0]
+	if h.UncachedPerRun == nil || *h.UncachedPerRun != 2000 {
+		t.Fatalf("uncached per run %v, want 2000 over the 2 scored runs", h.UncachedPerRun)
+	}
+	md := r.Markdown()
+	for _, want := range []string{"| Uncached per run |", "| 2000 |", "cache block size"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("report doesn't say %q:\n%s", want, md)
+		}
+	}
+}

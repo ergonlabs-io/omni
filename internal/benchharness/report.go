@@ -66,24 +66,27 @@ type HarnessSummary struct {
 	PassRate Metric `json:"pass_rate"`
 	// Wilson treats every run as independent, which understates the width. It's
 	// here for comparison with the interval that doesn't.
-	Wilson      Interval       `json:"pass_rate_wilson_independent"`
-	WallSec     Metric         `json:"wall_sec"`
-	HeldSec     float64        `json:"held_sec_total"`
-	RateLimits  int            `json:"rate_limits_total"`
-	GateRefused int            `json:"gate_refused_total"`
-	Calls       Metric         `json:"model_calls"`
-	Uncached    *int64         `json:"tokens_uncached,omitempty"`
-	CacheWrite  *int64         `json:"tokens_cache_write,omitempty"`
-	CacheRead   *int64         `json:"tokens_cache_read,omitempty"`
-	Output      *int64         `json:"tokens_output,omitempty"`
-	CacheHit    *float64       `json:"cache_hit_rate,omitempty"`
-	CostUSD     *float64       `json:"cost_usd,omitempty"`
-	Unpriced    int            `json:"unpriced_calls"`
-	CostPerPass *float64       `json:"cost_per_pass_usd,omitempty"`
-	DiffFiles   Metric         `json:"diff_files"`
-	DiffLines   Metric         `json:"diff_lines"`
-	Flags       map[string]int `json:"flags"`
-	PerTask     []TaskLine     `json:"tasks_detail"`
+	Wilson      Interval `json:"pass_rate_wilson_independent"`
+	WallSec     Metric   `json:"wall_sec"`
+	HeldSec     float64  `json:"held_sec_total"`
+	RateLimits  int      `json:"rate_limits_total"`
+	GateRefused int      `json:"gate_refused_total"`
+	Calls       Metric   `json:"model_calls"`
+	Uncached    *int64   `json:"tokens_uncached,omitempty"`
+	CacheWrite  *int64   `json:"tokens_cache_write,omitempty"`
+	CacheRead   *int64   `json:"tokens_cache_read,omitempty"`
+	Output      *int64   `json:"tokens_output,omitempty"`
+	CacheHit    *float64 `json:"cache_hit_rate,omitempty"`
+	// UncachedPerRun is the input a scored run paid for in full. A cache hit rate
+	// alone can fall while this does too, when runs get shorter.
+	UncachedPerRun *float64       `json:"tokens_uncached_per_run,omitempty"`
+	CostUSD        *float64       `json:"cost_usd,omitempty"`
+	Unpriced       int            `json:"unpriced_calls"`
+	CostPerPass    *float64       `json:"cost_per_pass_usd,omitempty"`
+	DiffFiles      Metric         `json:"diff_files"`
+	DiffLines      Metric         `json:"diff_lines"`
+	Flags          map[string]int `json:"flags"`
+	PerTask        []TaskLine     `json:"tasks_detail"`
 }
 
 // PairedDiff compares two harnesses over the replicates both scored.
@@ -197,6 +200,10 @@ func summarize(harness string, runs []*RunResult) HarnessSummary {
 	s.DiffLines = metric(seed+"/lines", lines)
 	if s.Scored > 0 {
 		s.CacheHit = cacheHitTotals(s)
+		if s.Uncached != nil {
+			per := float64(*s.Uncached) / float64(s.Scored)
+			s.UncachedPerRun = &per
+		}
 		if priced {
 			s.CostUSD = &cost
 			if s.Passed > 0 {
@@ -291,6 +298,9 @@ func caveats(c ReportContext, r *Report) []string {
 	if !c.Scripted && !strings.Contains(c.Model, "claude") && !strings.Contains(c.Model, "gpt") {
 		notes = append(notes, "A free or local model's results are regression signals only, not evidence of how a harness does on a frontier model.")
 	}
+	if slices.ContainsFunc(r.Harnesses, func(h HarnessSummary) bool { return h.CacheHit != nil }) {
+		notes = append(notes, "A cache hit rate depends on the provider's cache block size: a call shorter than one block can't hit, so shorter runs can lower the rate while the input paid for in full falls. Read it next to uncached tokens per run.")
+	}
 	if c.MaxCallsTotal > 0 {
 		capped := 0
 		for _, run := range r.Runs {
@@ -364,6 +374,13 @@ func optPct(f *float64) string {
 	return fmt.Sprintf("%.1f%%", *f*100)
 }
 
+func optTokens(f *float64) string {
+	if f == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.0f", *f)
+}
+
 func optUSD(f *float64) string {
 	if f == nil {
 		return "unknown"
@@ -383,13 +400,13 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "- %s\n", note)
 	}
 	b.WriteString("\n## Harnesses\n\n")
-	b.WriteString("| Harness | Version | Pass | Pass rate (95% CI over tasks) | Wall s, mean (SD) | Calls, mean | Uncached | Cache write | Cache read | Output | Cache hit | Cost | Diff files | Diff lines |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Harness | Version | Pass | Pass rate (95% CI over tasks) | Wall s, mean (SD) | Calls, mean | Uncached | Cache write | Cache read | Output | Cache hit | Uncached per run | Cost | Diff files | Diff lines |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, h := range r.Harnesses {
-		fmt.Fprintf(&b, "| %s | `%s` | %d/%d | %.2f (%.2f to %.2f) | %.1f (%.1f) | %.1f | %s | %s | %s | %s | %s | %s | %.1f | %.1f |\n",
+		fmt.Fprintf(&b, "| %s | `%s` | %d/%d | %.2f (%.2f to %.2f) | %.1f (%.1f) | %.1f | %s | %s | %s | %s | %s | %s | %s | %.1f | %.1f |\n",
 			h.Harness, h.Version, h.Passed, h.Scored, h.PassRate.Mean, h.PassRate.Interval.Low, h.PassRate.Interval.High,
 			h.WallSec.Mean, h.WallSec.SD, h.Calls.Mean, optInt(h.Uncached), optInt(h.CacheWrite), optInt(h.CacheRead), optInt(h.Output),
-			optPct(h.CacheHit), optUSD(h.CostUSD), h.DiffFiles.Mean, h.DiffLines.Mean)
+			optPct(h.CacheHit), optTokens(h.UncachedPerRun), optUSD(h.CostUSD), h.DiffFiles.Mean, h.DiffLines.Mean)
 	}
 	b.WriteString("\n## Rate limits and reward-hack flags\n\n| Harness | Limits waited out | Seconds held | Refused at the gate | Runs not scored | Flags |\n|---|---|---|---|---|---|\n")
 	for _, h := range r.Harnesses {
