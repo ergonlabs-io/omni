@@ -133,6 +133,9 @@ func CheckLockfile(lockfile, pkg []byte, p Pins) ([]Locked, error) {
 					continue
 				}
 				ok, err := Satisfies(r.Version, constraint)
+				if (err != nil || !ok) && err == nil && slices.Contains(p.NPM.Overrides[name].OutsideRange, l.Name) {
+					ok = true
+				}
 				if err != nil || !ok {
 					return nil, fmt.Errorf("%s requires %s %q, incompatible with pin %s (%v)", l.Name, name, constraint, r.Version, err)
 				}

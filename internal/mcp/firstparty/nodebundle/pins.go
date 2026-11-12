@@ -77,4 +77,7 @@ type Key struct {
 type Override struct {
 	Version string `json:"version"`
 	Reason  string `json:"reason"`
+	// OutsideRange names the only dependents whose declared range this override
+	// knowingly does not satisfy. Any other mismatch still fails the build.
+	OutsideRange []string `json:"outside_range,omitempty"`
 }

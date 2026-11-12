@@ -1,28 +1,28 @@
 {
   "bundle": {
     "darwin-amd64": {
-      "manifest_sha256": "15a6ebb20bba71bdcac092cf772d256d94d05d6772c3f499150297b64aa44f92",
-      "archive_sha256": "124a3b7d550f2ee16d61bac3d25f9d35d793f7826d60092ea7ae4306dc75ea96",
-      "archive_size": 45525381,
-      "unpacked_size": 124260644
+      "manifest_sha256": "75f8e4ba00a627ae31e7c176bddefebafc4037ec1c5bc147704c77d9c5dd32c7",
+      "archive_sha256": "6dd72762884be085088cc0b28a30da475439b6102aab39ba249231a1424b345e",
+      "archive_size": 45534560,
+      "unpacked_size": 124306973
     },
     "darwin-arm64": {
-      "manifest_sha256": "e9e0a0949482f146387034ffe75223e7813efd3210327e17dae3d50f09f6c6aa",
-      "archive_sha256": "f8f47b6154668f25339ca6788e964b5ae70d3607a47f90e9888ade7d24281252",
-      "archive_size": 44512304,
-      "unpacked_size": 119028020
+      "manifest_sha256": "8665e2ec5e9f13dcf02bcf8a99bec9d0f0c2037423cb11434ab812b984e81bbe",
+      "archive_sha256": "bf1e4597214bba3f37109d0c4652e33b3860367496233c5d472972b5f26bffd3",
+      "archive_size": 44519425,
+      "unpacked_size": 119074349
     },
     "linux-amd64": {
-      "manifest_sha256": "9ed0630a263bf906ef4195a2e3dddf7423e86dcea96a258d9f26552cff3b2311",
-      "archive_sha256": "67ca727879572e1e0b16afdf6ca5d6fd75a9611c41b3fe6fb15a31efd2b30189",
-      "archive_size": 46103606,
-      "unpacked_size": 126123385
+      "manifest_sha256": "f9114ce5287ad6ae26bd4bee12cdd3c68eae62025fc8025bd517f7f3dffaa701",
+      "archive_sha256": "4f3020600bcc3470ef95222a308eecf162d59b1a2f37d2d8781cf673026d3dbc",
+      "archive_size": 46115827,
+      "unpacked_size": 126169714
     },
     "linux-arm64": {
-      "manifest_sha256": "b8385d36499d7f1a9620b61cdaaf63d01bee5b8e1e68c2db9c8369dbef843d9e",
-      "archive_sha256": "d8220deb95d1fcd2a930a7ca36e5feb2099abcb3f23ad818ab82edd90309716d",
-      "archive_size": 44793313,
-      "unpacked_size": 120441772
+      "manifest_sha256": "56c2d7a1d440fa0613bd0f3a6a3d9e3aa9f35677250dd85a390f9f0b696580b1",
+      "archive_sha256": "fe94168676ab3d0d2947c9ddb54c7af572e4009bcb55f166eeeb86bf7a66f377",
+      "archive_size": 44804461,
+      "unpacked_size": 120488101
     }
   },
   "comment": "Everything the document-engine bundle is made of, pinned. Change it only as README.md beside it says. Bundle hashes are written by make document-engine PINS=write.",
@@ -101,16 +101,16 @@
         "reason": "Newest release at least seven days old within every dependent range; newer resolved release fails the cooldown."
       },
       "body-parser": {
-        "version": "2.2.2",
-        "reason": "Newest cooled release compatible with one top-level content-type 1.0.5, required by the SDK; avoids nested copies without overriding any dependent range."
+        "version": "2.4.0",
+        "reason": "Patched release for the body-parser advisories CVE-2026-111181 and CVE-2026-12590 (affected \u003e= 2.0.0, \u003c 2.4.0)."
       },
       "encodeurl": {
         "version": "2.0.0",
         "reason": "Newest release at least seven days old within every dependent range; newer resolved release fails the cooldown."
       },
       "express": {
-        "version": "5.2.1",
-        "reason": "Newest cooled release compatible with one top-level content-type 1.0.5, required by the SDK; avoids nested copies without overriding any dependent range."
+        "version": "5.3.0",
+        "reason": "Newest cooled release whose dependencies fit one top-level content-type 2.x, as body-parser 2.4.0 (security fix) needs; avoids nested copies."
       },
       "express-rate-limit": {
         "version": "8.7.1",
@@ -137,8 +137,15 @@
         "reason": "Newest release at least seven days old within every dependent range; newer resolved release fails the cooldown."
       },
       "type-is": {
-        "version": "2.0.1",
-        "reason": "Newest cooled release compatible with one top-level content-type 1.0.5, required by the SDK; avoids nested copies without overriding any dependent range."
+        "version": "2.1.0",
+        "reason": "Newest cooled release matching body-parser 2.4.0, which needs type-is ^2.1.0 and content-type ^2."
+      },
+      "content-type": {
+        "version": "2.1.0",
+        "reason": "Deliberately outside the SDK's declared ^1.0.5: body-parser 2.4.0 (security fix) and express 5.3.0 need content-type 2, and nested copies are banned. The SDK only calls contentType.parse.",
+        "outside_range": [
+          "@modelcontextprotocol/sdk"
+        ]
       }
     },
     "platform_packages": {
@@ -307,8 +314,8 @@
         "license": "MIT"
       },
       "body-parser": {
-        "version": "2.2.2",
-        "published": "2026-01-07T09:38:34.589Z",
+        "version": "2.4.0",
+        "published": "2026-10-22T11:39:38.614Z",
         "security_fix": "",
         "license": "MIT"
       },
@@ -331,14 +338,14 @@
         "license": "MIT"
       },
       "content-disposition": {
-        "version": "1.1.0",
-        "published": "2026-04-07T21:07:53.748Z",
+        "version": "2.0.1",
+        "published": "2026-05-28T02:54:30.497Z",
         "security_fix": "",
         "license": "MIT"
       },
       "content-type": {
-        "version": "1.0.5",
-        "published": "2023-01-29T19:25:59.622Z",
+        "version": "2.1.0",
+        "published": "2026-08-13T20:32:58.206Z",
         "security_fix": "",
         "license": "MIT"
       },
@@ -445,8 +452,8 @@
         "license": "MIT"
       },
       "express": {
-        "version": "5.2.1",
-        "published": "2025-12-01T20:49:43.268Z",
+        "version": "5.3.0",
+        "published": "2026-10-09T12:56:54.505Z",
         "security_fix": "",
         "license": "MIT"
       },
@@ -853,8 +860,8 @@
         "license": "MIT"
       },
       "type-is": {
-        "version": "2.0.1",
-        "published": "2025-03-27T01:20:01.576Z",
+        "version": "2.1.0",
+        "published": "2026-05-13T15:30:24.508Z",
         "security_fix": "",
         "license": "MIT"
       },

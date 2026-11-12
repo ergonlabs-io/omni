@@ -18,9 +18,10 @@
     "ip-address": "10.7.5",
     "jose": "6.2.13",
     "qs": "6.17.0",
-    "express": "5.2.1",
-    "body-parser": "2.2.2",
-    "type-is": "2.0.1",
-    "negotiator": "1.0.0"
+    "express": "5.3.0",
+    "body-parser": "2.4.0",
+    "type-is": "2.1.0",
+    "negotiator": "1.0.0",
+    "content-type": "2.1.0"
   }
 }

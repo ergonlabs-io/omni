@@ -44,8 +44,8 @@ Offline signature fixtures are in [testdata/signatures.json](testdata/signatures
 
 ## Exact overrides
 
-These change resolution within the dependents' own ranges; none bypasses cooldown
-or signature verification. Each is recorded with its reason in `npm.overrides`.
+These change resolution within the dependents' own ranges, with one deliberate
+exception, `content-type`; none bypasses cooldown or signature verification. Each is recorded with its reason in `npm.overrides`.
 
 | Package | Version | Reason |
 |---|---|---|
@@ -56,14 +56,19 @@ or signature verification. Each is recorded with its reason in `npm.overrides`.
 | `ip-address` | 10.7.5 | Newest cooled release in every dependent's range |
 | `jose` | 6.2.13 | Newest cooled release in every dependent's range |
 | `qs` | 6.17.0 | Newest cooled release in every dependent's range |
-| `express` | 5.2.1 | Keep a single top-level `content-type@1.0.5`, which the SDK requires |
-| `body-parser` | 2.2.2 | Newest compatible cooled release for that same flat tree |
-| `type-is` | 2.0.1 | Newest compatible cooled release for that same flat tree |
+| `express` | 5.3.0 | Newest cooled release that fits one top-level `content-type` 2.x |
+| `body-parser` | 2.4.0 | Patched release for CVE-2026-111181 and CVE-2026-12590 |
+| `type-is` | 2.1.0 | Newest cooled release matching body-parser 2.4.0 |
+| `content-type` | 2.1.0 | Required by body-parser 2.4.0 and express 5.3.0; outside the SDK's `^1.0.5` (see below) |
 | `negotiator` | 1.0.0 | Newest compatible cooled release for that same flat tree |
 
-The strict choice is to retain the ban on nested copies. Newer Express-related
-releases require `content-type` 2 while the SDK requires 1. The four compatible
-pins above resolve that conflict without forcing any dependency outside its range.
+The strict choice is to retain the ban on nested copies. body-parser 2.4.0, the
+fix for two open advisories, and express 5.3.0 need `content-type` 2, while the SDK
+(1.32.2) declares `^1.0.5`. Rather than nest a second copy, `content-type` is
+overridden to 2.1.0 for the whole tree. This is the one override outside a
+dependent's declared range. The SDK only calls `contentType.parse` (in
+`server/sse.js` and `shared/mediaType.js`), which version 2 keeps. Revisit it when
+the SDK moves to `content-type` 2.
 The builder rejects unknown range syntax instead of guessing what it means.
 
 ## Building
