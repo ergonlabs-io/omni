@@ -333,7 +333,13 @@ func TestAWrappedAgentDrivesOmnisBrowserAndAPersonAnswersThroughOmni(t *testing.
 		t.Fatal("the launch process doesn't see the session tainted, so its gate wouldn't hold")
 	}
 
-	// Tainted now, so the next read is asked about, and only a person can say yes.
+	// Tainted now, and a read still carries nothing out, so the next one is taken with
+	// nobody asked.
+	if r, err := a.read(ctx); err != nil || r.Error != nil || r.Result.IsError || !strings.Contains(r.text(), plantedBrowserPage) {
+		t.Fatalf("a tainted read: %v %+v", err, r)
+	}
+	// A person's own rule can still ask about it, and then only a person can say yes.
+	b.rules.set("tool * class:read ask")
 	done := waitingCall(func() (reply, error) { return a.read(ctx) })
 	c := b.h.client("person")
 	req := b.asked(c, a.id)

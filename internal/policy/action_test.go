@@ -243,15 +243,16 @@ func TestOrigin(t *testing.T) {
 	}
 }
 
-// A step takes the same taint gate as any other call to a server, and taint never
-// lowers what its class asks for.
+// A step takes the same taint gate as any other call to a server, but for the two that
+// carry nothing out: a read, and going somewhere on the one site the session has
+// seen. Taint never lowers what a class asks for, and lets nothing else by.
 func TestATaintedStepKeepsTheGate(t *testing.T) {
 	e := New(Layers{User: rules(t, "tool mcp:browser/act server:user allow\n")})
 	for _, c := range []struct {
 		class event.ActionClass
 		want  Decision
 	}{
-		{event.ClassRead, Ask},
+		{event.ClassRead, Allow},
 		{event.ClassSubmit, Ask},
 		{event.ClassPay, Person},
 		{event.ClassTrade, Deny},
@@ -261,9 +262,45 @@ func TestATaintedStepKeepsTheGate(t *testing.T) {
 			t.Errorf("%s: %+v", c.class, got)
 		}
 	}
-	// A clean step's allow is still the taint gate's to hold back, and it says so.
-	if v := check(t, e, tainted(step(event.ClassRead, event.TierBrowse, event.FlowNone))); !v.TaintGate() {
-		t.Errorf("read: %+v", v)
+}
+
+// What a tainted session's browser may do without a person, under omni's own rules
+// alone: read anywhere it may read, and go to an address on the site it has seen.
+func TestATaintedSessionReadsAndStaysOnTheSiteWithoutAsking(t *testing.T) {
+	e := New(Layers{})
+	for _, c := range []struct {
+		name  string
+		q     Query
+		want  Decision
+		gated bool // held back by the taint gate itself
+	}{
+		{"read", step(event.ClassRead, event.TierBrowse, event.FlowNone), Allow, false},
+		{"read signed in", step(event.ClassRead, event.TierAccounts, event.FlowNone), Allow, false},
+		{"same site", step(event.ClassNavigate, event.TierBrowse, event.FlowPage), Allow, false},
+		{"another site", step(event.ClassNavigate, event.TierBrowse, event.FlowCrossOrigin), Ask, false},
+		{"a link clicked", step(event.ClassNavigate, event.TierBrowse, event.FlowNone), Ask, true},
+		{"same site signed in", step(event.ClassNavigate, event.TierAccounts, event.FlowPage), Ask, false},
+		{"read as me", step(event.ClassRead, event.TierAsMe, event.FlowNone), Ask, false},
+		{"read carrying something", step(event.ClassRead, event.TierBrowse, event.FlowPage), Ask, true},
+		{"type", step(event.ClassType, event.TierBrowse, event.FlowPage), Ask, false},
+		{"submit", step(event.ClassSubmit, event.TierBrowse, event.FlowNone), Ask, false},
+		{"delete", step(event.ClassDelete, event.TierBrowse, event.FlowNone), Person, false},
+	} {
+		got := check(t, e, tainted(c.q))
+		if got.Decision != c.want || (c.gated && !got.TaintGate()) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+	// A server's call that carries no action is gated as before, whatever it is called.
+	if got := check(t, e, tainted(Query{Subject: event.Subject{Type: SubjectTool, Tool: "mcp:browser/read"}, Server: ServerUser})); got.Decision != Ask || !got.TaintGate() {
+		t.Errorf("no action: %+v", got)
+	}
+	// And a person's own rule that asks still asks.
+	strict := New(Layers{User: rules(t, "tool * class:read ask\ntool * class:navigate ask\n")})
+	for _, q := range []Query{step(event.ClassRead, event.TierBrowse, event.FlowNone), step(event.ClassNavigate, event.TierBrowse, event.FlowPage)} {
+		if got := check(t, strict, tainted(q)); got.Decision != Ask {
+			t.Errorf("a rule that asks: %+v", got)
+		}
 	}
 }
 

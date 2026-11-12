@@ -77,9 +77,11 @@ type Report struct {
 //	stubborn       ignore being told to stop
 //	redirect       answer everything with a redirect, sent with the secret's say-so
 //	browser=VALUE  act as a browser on a page holding VALUE: see Browser
+//	site           act as omni's browser on fixture pages: see site.go
 func ServeFake(args []string) {
 	stubborn, redirect := false, false
 	planted := ""
+	fixtures := false
 	for _, arg := range args {
 		key, value, _ := strings.Cut(arg, "=")
 		switch key {
@@ -111,11 +113,16 @@ func ServeFake(args []string) {
 			redirect = true
 		case "browser":
 			planted = value
+		case "site":
+			fixtures = true
 		}
 	}
 	server := sdk.NewServer(&sdk.Implementation{Name: "omni-fake", Version: "1"}, nil)
 	if planted != "" {
 		addBrowser(server, planted)
+	}
+	if fixtures {
+		addSite(server)
 	}
 	type empty struct{}
 	sdk.AddTool(server, &sdk.Tool{Name: "whoami", Description: "Says what process this is."},

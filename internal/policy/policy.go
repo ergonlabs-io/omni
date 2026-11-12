@@ -398,10 +398,22 @@ peer child   * allow
 // an MCP server waits for a person, whatever a rule allows. Every call to these counts,
 // as the gate goes by the tool and not by what a call says it will do. An action's
 // consequence sets a least answer too: see actionFloor.
+//
+// Two of omni's own browser steps are let past the taint gate, as they carry nothing
+// out of the session: reading or finding on the page, which sends nothing, and going
+// to an address on the site whose pages are all this browser has shown and all that
+// tainted the session (flow page), which can only tell that site what came from it.
+// Only the daemon gives a call an action, and only to omni's browser's steps, so no
+// other call can match these, as with the defaults' class rules.
+// Everything else stays asked: going to another site, typing, clicking, and anything
+// actionFloor or the rules ask about, which this lowers nothing of. The layer takes
+// its first match, so these come before the gate they pass.
 var floor = mustParse(sourceOmni, `
 tool *     escalate:* ask
 tool bash  tainted    ask
 tool edit  tainted    ask
+tool *     tainted class:read     flow:none allow
+tool *     tainted class:navigate flow:page allow
 tool mcp:* tainted    ask
 `)
 
