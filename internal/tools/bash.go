@@ -242,6 +242,14 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 			return TaintFailed(err)
 		}
 	}
+	// What it prints of a granted folder is outside content, as read's would be, so the
+	// session is marked before it starts, for the same reasons: see MarkCommandReads.
+	if err := MarkCommandReads(env, cmd.Reads, in.Command, in.Background); err != nil {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return TaintFailed(err)
+	}
 	if in.Background {
 		return b.background(ctx, call, in, cmd, watch, env, report)
 	}

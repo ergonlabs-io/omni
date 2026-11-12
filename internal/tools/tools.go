@@ -211,6 +211,13 @@ type Command struct {
 	// person opens is outside content, so the session is marked when they open it,
 	// rather than when such a command starts. See Egress.
 	Proxied bool
+	// Reads lists the folders outside the project the command can read that hold a
+	// person's files: folders granted after the session started, or the whole machine.
+	// The system, toolchains and scratch aren't in it. Only a Sandbox says so, from the
+	// plan it confined the command with. Omni can't tell what a command read, so these
+	// are what taints, unless the command plainly reads nothing in them: see
+	// MarkCommandReads.
+	Reads []string
 }
 
 // Egress is a Sandbox whose commands reach the network host by host, through a

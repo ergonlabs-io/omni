@@ -48,6 +48,7 @@ type plan struct {
 	system    []string
 	read      []string // beyond the system and the folders
 	folders   []access // shortest first, so that the deepest applies last
+	project   []string // the folders the session started with, as they are now
 	scratch   string
 	network   bool
 	proxied   bool   // network goes through the sandbox's egress proxy, and only there
@@ -124,6 +125,18 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 			p.folders[i].write = write
 		} else {
 			p.folders = append(p.folders, access{path, write})
+		}
+	}
+	for _, f := range policy.Project {
+		if f.Access == event.AccessName {
+			continue
+		}
+		at, moved, err := h.names.Moved(f.Path)
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: folder %s: %w", f.Path, tooDear(err))
+		}
+		if !moved {
+			p.project = append(p.project, at)
 		}
 	}
 	for _, dir := range policy.Attached {
@@ -351,6 +364,20 @@ func (p *plan) reachable() []string {
 }
 
 func (p *plan) isHidden(path string) bool { return withinAny(p.hidden, path) }
+
+// outside lists the folders a command can read that are neither the project's nor
+// scratch: what a person granted later, or / under a full escalation. The system,
+// toolchains and attachments aren't folders, so they aren't in it. A folder that holds
+// the project is: the rest of what it holds is somewhere else.
+func (p *plan) outside() []string {
+	var out []string
+	for _, f := range p.folders {
+		if !withinAny(p.project, f.path) && (p.scratch == "" || !within(p.scratch, f.path)) {
+			out = append(out, f.path)
+		}
+	}
+	return out
+}
 
 // emptiable returns the git directories whose linked worktrees a command may
 // remove locked files from: one each, since this goes into every profile, and only

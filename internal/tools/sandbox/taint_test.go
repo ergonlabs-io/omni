@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -182,5 +183,72 @@ func TestDependenciesAreForReading(t *testing.T) {
 		if out, err := s.Outside(path); err != nil || !out {
 			t.Errorf("%s: outside %v, %v", path, out, err)
 		}
+	}
+}
+
+// What a confined command can read of a person's beyond the project is the folders
+// granted since the session started, a folder that holds the project included, and
+// all of it under a full escalation or with no sandbox of omni's. The project, a
+// folder inside it, scratch, attachments and the system aren't in it.
+func TestAConfinedCommandSaysWhatItCanReadOutsideTheProject(t *testing.T) {
+	root := canonical(t, t.TempDir())
+	work := mkdir(t, filepath.Join(root, "home", "work"))
+	inside := mkdir(t, filepath.Join(work, "vendor-copy"))
+	downloads := mkdir(t, filepath.Join(root, "home", "Downloads"))
+	sibling := mkdir(t, filepath.Join(root, "home", "lib"))
+	scratch := mkdir(t, filepath.Join(root, "scratch"))
+	attached := mkdir(t, filepath.Join(root, "omni", "uploads", "a1"))
+	project := []event.Folder{{Path: work, Access: event.AccessRW}}
+	for name, c := range map[string]struct {
+		grants   []event.Folder
+		esc      tools.Escalation
+		external bool
+		want     []string
+	}{
+		"no grant":                {},
+		"a folder in the project": {grants: []event.Folder{{Path: inside, Access: event.AccessRO}}},
+		"granted folders": {
+			grants: []event.Folder{{Path: downloads, Access: event.AccessRO}, {Path: sibling, Access: event.AccessRW}},
+			want:   []string{downloads, sibling},
+		},
+		"a folder that holds the project": {
+			grants: []event.Folder{{Path: filepath.Join(root, "home"), Access: event.AccessRO}},
+			want:   []string{filepath.Join(root, "home")},
+		},
+		"escalated in full":  {esc: tools.EscalateFull, want: []string{"/"}},
+		"no sandbox of ours": {external: true, want: []string{"/"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &Sandbox{
+				backend: passthrough{},
+				policy: func() (Policy, error) {
+					return Policy{
+						Folders:  append(slices.Clone(project), c.grants...),
+						Project:  project,
+						Attached: []string{attached},
+					}, nil
+				},
+				home:      filepath.Join(root, "home"),
+				omniHome:  filepath.Join(root, "omni"),
+				scratch:   scratch,
+				readRoots: []string{"/usr"},
+			}
+			if c.external {
+				s.backend = external{system: []string{"/usr"}}
+			}
+			cmd, err := s.Confine(tools.Command{Argv: []string{"/bin/true"}, Dir: work, Escalation: c.esc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Cleanup != nil {
+				cmd.Cleanup()
+			}
+			got := slices.Clone(cmd.Reads)
+			slices.Sort(got)
+			slices.Sort(c.want)
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("reads %v, want %v", got, c.want)
+			}
+		})
 	}
 }

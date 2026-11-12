@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -97,6 +98,101 @@ func MarkOutsideRead(env Env, tool, path string) error {
 		return nil
 	}
 	return MarkTaint(env, TaintOutside(tool))
+}
+
+// MarkCommandReads marks the session for a command that can read folders outside the
+// project, before it starts: reads is what its sandbox lets it read of a person's
+// beyond the project (Command.Reads), and the system and toolchains aren't in it.
+// Omni can't see what a command reads, so being able to is enough, unless the command
+// plainly reads nothing there: it changes nothing, by the classifier, and none of its
+// words leads into one of those folders. One in the background is never that plain:
+// what it does from here on isn't in any call. Its output, read later as a task's, is
+// covered by the mark made now, since its sandbox is fixed when it starts.
+func MarkCommandReads(env Env, reads []string, command string, background bool) error {
+	if len(reads) == 0 {
+		return nil
+	}
+	if !background && readsOnlyOwn(env, reads, command) {
+		return nil
+	}
+	return MarkTaint(env, TaintOutside("bash"))
+}
+
+// readsOnlyOwn reports whether a command reads nothing of reads that it names: it is
+// read-only, it has no glob, which could expand to anything, and none of its words
+// leads into one of those folders, by a link either. A word is taken as a path wherever
+// it could be one, so a pattern that happens to be a path counts as one. Following
+// links under a folder it names isn't something the command's words show, so a flag
+// that could ask for that makes it not plain, and so does a word whose origin can't
+// be told.
+func readsOnlyOwn(env Env, reads []string, command string) bool {
+	if classifyCommand(command) != ReadOnly {
+		return false
+	}
+	commands, _ := lexShell(command)
+	for _, c := range commands {
+		if c.glob {
+			return false
+		}
+		name, args := program(c)
+		for _, w := range args {
+			if followsLinks(name, w) || leadsInto(env, reads, w) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// followsLinks says a flag could have a read-only program follow links below the
+// paths it was given, out of the project.
+func followsLinks(program, word string) bool {
+	if longFlag(word, "--follow") || longFlag(word, "--dereference") || longFlag(word, "--dereference-recursive") {
+		return true
+	}
+	switch program {
+	case "grep", "egrep", "fgrep":
+		return shortFlag(word, 'R')
+	case "find", "rg", "tree", "ls", "du", "stat":
+		return shortFlag(word, 'L')
+	}
+	return false
+}
+
+// leadsInto reports whether a word of a command, taken as a path from the workspace,
+// leads into one of reads and out of the project, short of a dependency's cache, which
+// read doesn't count either. A word that names its home could be anywhere in it.
+func leadsInto(env Env, reads []string, word string) bool {
+	if strings.HasPrefix(word, "-") {
+		_, value, ok := strings.Cut(word, "=")
+		if !ok {
+			// A path stuck to a short flag, such as -f/path, can't be told from the flag.
+			return strings.ContainsAny(word, "/~")
+		}
+		word = value
+	}
+	if word == "" {
+		return false
+	}
+	if strings.HasPrefix(word, "~") {
+		return true
+	}
+	path := word
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(env.Workspace, path)
+	}
+	real, err := project.Canonical(path)
+	if err != nil {
+		return true
+	}
+	if !slices.ContainsFunc(reads, func(r string) bool { return within(r, real) }) {
+		return false
+	}
+	if out, err := Outside(env, real); err == nil && !out {
+		return false
+	}
+	dep, err := Dependency(env, real)
+	return err != nil || !dep
 }
 
 // Dependency reports whether a path is in a toolchain's or a dependency's cache, as

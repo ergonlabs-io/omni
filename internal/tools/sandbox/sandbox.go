@@ -437,6 +437,11 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		// With no sandbox of omni's, nothing here closes the network.
 		Network: p.network || s.External(),
 		Proxied: p.proxied && !s.External(),
+		Reads:   p.outside(),
+	}
+	// With no sandbox of omni's, a command can read anything a person has.
+	if s.External() {
+		out.Reads = []string{string(filepath.Separator)}
 	}
 	if configs != nil {
 		var notes []string
