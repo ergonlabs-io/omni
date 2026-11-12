@@ -273,6 +273,13 @@ func (m Models) LocalOCR() bool {
 	return err == nil && eff.NativeLocalOCR.V
 }
 
+// MCPScript says whether a person turned on native.mcp_script. A config that can't be
+// read says no.
+func (m Models) MCPScript() bool {
+	eff, err := m.load()
+	return err == nil && eff.NativeMCPScript.V
+}
+
 // LocalOCRGPU says whether a person let the local OCR model use the GPU
 // (native.local_ocr_gpu, D80's amendment). A config that can't be read says no.
 func (m Models) LocalOCRGPU() bool {

@@ -113,6 +113,8 @@ type rawNative struct {
 	LocalOCR *bool `toml:"local_ocr"`
 	// LocalOCRGPU lets that model use the GPU. See Effective.NativeLocalOCRGPU.
 	LocalOCRGPU *bool `toml:"local_ocr_gpu"`
+	// MCPScript gives sessions mcp_script. See Effective.NativeMCPScript.
+	MCPScript *bool `toml:"mcp_script"`
 	// MaxInflight limits a provider account's model requests at once, and
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`

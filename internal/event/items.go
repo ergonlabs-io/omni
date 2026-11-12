@@ -123,7 +123,10 @@ const (
 	TierBrowse   ActionTier = "0" // logged out, an empty profile
 	TierAccounts ActionTier = "1" // the project's profile, with sites a person signed in to
 	TierAsMe     ActionTier = "2" // the person's own Chrome
-	TierUnknown  ActionTier = "unknown"
+	// TierFiles is a step on the session's own files through omni's document worker,
+	// such as a script's _doc.read. Its origin is always FilesOrigin.
+	TierFiles   ActionTier = "files"
+	TierUnknown ActionTier = "unknown"
 
 	// Where a step's data comes from, lowest first, with unknown above them all.
 	FlowNone        ActionFlow = "none"         // it carries none
@@ -384,8 +387,12 @@ type Subject struct {
 // Action is one browser or computer-use step, as policy rules on it and as a person
 // is asked about it. Nothing here is a page's or a model's words: the daemon works
 // each field out for itself, and one it can't is unknown.
+// FilesOrigin is where a TierFiles step acts: the session's own files, which have no
+// site. It is no http or https origin, so no browser step can have it.
+const FilesOrigin = "file://"
+
 type Action struct {
-	// Origin is where the step acts, as scheme://host[:port].
+	// Origin is where the step acts, as scheme://host[:port], or FilesOrigin.
 	Origin string      `json:"origin"`
 	Tier   ActionTier  `json:"tier"`
 	Class  ActionClass `json:"class"`

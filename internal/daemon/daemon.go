@@ -297,7 +297,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.SettingsIn,
 		ProjectModel: models.DefaultIn, Budget: models.BudgetIn,
 		SandboxEnv: models.SandboxEnvIn, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimitsIn, Secrets: models.Known,
-		MCPAuth: signIns, FirstParty: shipped, Documents: &DocumentGuard{Docs: documents}, DocumentsMode: os.Getenv("OMNI_BENCH_DOCUMENTS"),
+		MCPAuth: signIns, FirstParty: shipped, MCPScript: scriptRunner(models.MCPScript, documentStage, home), Documents: &DocumentGuard{Docs: documents}, DocumentsMode: os.Getenv("OMNI_BENCH_DOCUMENTS"),
 		Policy: rules.For, Sending: models.Sending, OCR: func() (docs.LocalOCR, string) {
 			if !models.LocalOCR() {
 				return nil, ""

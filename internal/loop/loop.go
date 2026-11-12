@@ -86,6 +86,8 @@ const (
 	NoticeNoCheckpoint = "checkpoint_failed"   // a snapshot didn't happen, so a revert can't go through it
 	NoticeTaintedTasks = "tainted_tasks"       // commands from before the taint are still running
 	NoticeReverted     = "checkpoint_reverted" // someone took the working tree back
+
+	NoticeNoMCPScript = "mcp_script_unavailable" // native.mcp_script is on, and this run can't have it
 )
 
 // Limits are a session's bounds. A zero field takes its default.
@@ -246,7 +248,10 @@ type Config struct {
 	// OwnServers are the daemon's own, reached in-process. They go last, and config can
 	// narrow them as it can any other.
 	OwnServers []mcp.Server
-	Limits     Limits
+	// MCPScript runs mcp_script's scripts, which the session has as a tool of its own
+	// when this is set (native.mcp_script). Nil is the tool off, the default.
+	MCPScript *mcp.ScriptRunner
+	Limits    Limits
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
@@ -364,6 +369,8 @@ func New(cfg Config) (*Session, error) {
 		Tainted:   func() bool { tainted, _ := s.taintNow(); return tainted },
 		TaintedBy: func() []event.TaintKind { _, by := s.taintNow(); return by },
 		Record:    s.recordItem,
+		Authorize: AuthorizeCall,
+		Script:    cfg.MCPScript,
 	})
 	return s, nil
 }

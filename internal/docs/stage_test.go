@@ -2,16 +2,19 @@ package docs_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+	"github.com/ergonlabs-io/omni/internal/scriptrun"
 )
 
 func stagedDirs(t *testing.T, omniHome string) []string {
@@ -191,5 +194,53 @@ func TestRemoveStaleKeepsOnlyLiveOwners(t *testing.T) {
 	}
 	if err := docs.RemoveStale(filepath.Join(home, "missing")); err != nil {
 		t.Fatalf("no run directory: %v", err)
+	}
+}
+
+// The Stage stages omni's pinned Node runtime on its own for the script tool: once,
+// checked, in omni's home, and gone when the Stage closes. mcp_script's runner runs on
+// it, under its permission model and the sandbox.
+func TestStageStagesTheNodeRuntimeForScripts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("installs the Node runtime")
+	}
+	r := newRig(t)
+	if _, err := docs.NewStage(documentengine.Bundle{}, r.omniHome).Node(); err == nil || !strings.Contains(err.Error(), "isn't installed") {
+		t.Fatalf("no engine installed: %v", err)
+	}
+	stage := docs.NewStage(installedEngine(t, r), r.omniHome)
+	node, err := stage.Node()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := stage.Node(); err != nil || again != node {
+		t.Fatalf("staged twice: %s, %s, %v", node, again, err)
+	}
+	if !strings.HasPrefix(node, filepath.Join(r.omniHome, "run")+string(filepath.Separator)) {
+		t.Errorf("Node is staged at %s", node)
+	}
+	runner := scriptrun.NodeRunner(node, r.home, r.omniHome)
+	var reserved int64
+	runner.Reserve = func(ctx context.Context, n int64) (func(), error) {
+		reserved = n
+		return stage.ReserveMemory(ctx, n)
+	}
+	out, err := runner.Run(context.Background(), scriptrun.Job{Code: "return typeof process === 'undefined' ? 1 + 1 : 'process'", Limit: 10 * time.Second,
+		Do: func(context.Context, scriptrun.Step, scriptrun.Hold) scriptrun.Reply { return scriptrun.Reply{} }})
+	var refused *scriptrun.Refused
+	if errors.As(err, &refused) && strings.Contains(refused.Reason, "sandbox") {
+		t.Skipf("no sandbox here: %v", err)
+	}
+	if err != nil || out.Failed() || !strings.Contains(out.Text(""), "--- returned ---\n2\n") {
+		t.Fatalf("a script on the staged Node: %v failed=%v %q", err, out.Failed(), out.Text("header"))
+	}
+	if reserved != scriptrun.DefaultMaxRSS {
+		t.Errorf("reserved %d", reserved)
+	}
+	if err := stage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(node); !os.IsNotExist(err) {
+		t.Errorf("Node is still staged after Close: %v", err)
 	}
 }

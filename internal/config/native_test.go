@@ -197,6 +197,36 @@ func TestLocalOCRGPUComesFromOmniConfAlone(t *testing.T) {
 	}
 }
 
+// mcp_script runs a model's code, so only the person turns it on, in omni.conf, and it
+// is off unless they do.
+func TestMCPScriptComesFromOmniConfAlone(t *testing.T) {
+	if e := loadNative(t, ""); e.NativeMCPScript.V {
+		t.Fatalf("on by default: %+v", e.NativeMCPScript)
+	}
+	e := loadNative(t, "[native]\nmcp_script = true\n")
+	if !e.NativeMCPScript.V || !strings.Contains(e.NativeMCPScript.Source, "omni.conf") {
+		t.Fatalf("%+v", e.NativeMCPScript)
+	}
+	if issues := e.Check(); slices.ContainsFunc(issues, func(i Issue) bool { return i.Level == LevelError }) {
+		t.Fatalf("%+v", issues)
+	}
+	home, dir := t.TempDir(), t.TempDir()
+	t.Chdir(dir)
+	writeTestFile(t, dir+"/.omni.conf", "[native]\nmcp_script = true\n")
+	t.Setenv("OMNI_NATIVE_MCP_SCRIPT", "true")
+	t.Setenv("OMNI_MCP_SCRIPT", "true")
+	from, err := LoadFrom(home, "native", AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from.NativeMCPScript.V {
+		t.Fatalf("set from outside omni.conf: %+v", from.NativeMCPScript)
+	}
+	if err := from.Override(map[string]string{"native.mcp_script": "true"}, OverrideSource); err == nil {
+		t.Fatal("-c set it")
+	}
+}
+
 func TestMaxInflight(t *testing.T) {
 	if e := loadNative(t, ""); e.NativeMaxInflight.V != 8 || e.NativeMaxInflight.Source != builtinSource {
 		t.Fatalf("default %+v", e.NativeMaxInflight)

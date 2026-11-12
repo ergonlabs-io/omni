@@ -312,7 +312,7 @@ func New(l Layers) *Rules {
 // no rule written against origins could be trusted to have meant it.
 func (r *Rules) Check(_ context.Context, q Query) (Verdict, error) {
 	switch {
-	case q.Subject.Type == SubjectTool && q.Subject.Tool != "" && validAction(q.Subject.Action):
+	case q.Subject.Type == SubjectTool && q.Subject.Tool != "" && validStep(q.Subject.Tool, q.Subject.Action):
 	case q.Subject.Type == SubjectMessage && q.Peer != "" && q.Scope.Type != factTainted && !escapes(q.Scope.Value):
 	default:
 		return Verdict{Decision: Deny, Source: sourceOmni}, nil
@@ -400,7 +400,8 @@ peer child   * allow
 // consequence sets a least answer too: see actionFloor.
 //
 // Two of omni's own browser steps are let past the taint gate, as they carry nothing
-// out of the session: reading or finding on the page, which sends nothing, and going
+// out of the session: reading or finding on the page, which sends nothing (and so is
+// reading one of the session's documents through omni's worker, tool doc), and going
 // to an address on the site whose pages are all this browser has shown and all that
 // tainted the session (flow page), which can only tell that site what came from it.
 // Only the daemon gives a call an action, and only to omni's browser's steps, so no

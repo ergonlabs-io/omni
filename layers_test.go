@@ -80,6 +80,8 @@ var layers = map[string]layer{
 	"internal/replaybackend": layerServices,
 	"internal/schedule":      layerServices,
 	"internal/tools":         layerServices,
+	"internal/procmem":       layerServices, // a process group's memory, for docs and scriptrun
+	"internal/scriptrun":     layerServices, // the runner for the script tools, which mcp drives
 
 	"internal/docs":     layerAgents, // stages the document engine from internal/mcp/firstparty
 	"internal/gate":     layerAgents,

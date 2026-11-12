@@ -1,4 +1,4 @@
-package docs
+package procmem
 
 import (
 	"bytes"
@@ -6,9 +6,9 @@ import (
 	"strconv"
 )
 
-// groupRSS adds up the resident memory of every process in a group, from
+// GroupRSS adds up the resident memory of every process in a group, from
 // /proc. A process that goes meanwhile is skipped.
-func groupRSS(pgid int) int64 {
+func GroupRSS(pgid int) int64 {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return 0

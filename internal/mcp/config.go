@@ -304,6 +304,12 @@ func entriesOf(entries map[string]json.RawMessage) []Server {
 			out = append(out, Server{Name: name, Problem: fmt.Sprintf("names starting %s are omni's own, and a settings file can't use one", firstparty.Prefix)})
 			continue
 		}
+		// In a script, _ starts the names of omni's own objects (see mcpscript.go), so
+		// no configured server can stand in for one there either.
+		if strings.HasPrefix(name, config.ScriptPrefix) {
+			out = append(out, Server{Name: name, Problem: fmt.Sprintf("names starting %s are kept for omni's own servers, and a settings file can't use one", config.ScriptPrefix)})
+			continue
+		}
 		var entry fileServer
 		if err := json.Unmarshal(raw, &entry); err != nil {
 			out = append(out, Server{Name: name, Problem: "its entry can't be read: " + err.Error()})

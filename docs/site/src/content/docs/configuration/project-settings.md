@@ -92,7 +92,7 @@ These are refused for a project, with where they live instead:
 - **Backends.** They're declared in `omni.conf`'s `[backends]`. A project picks one
   with `native.backend` or a route.
 - **What only `omni.conf` may turn on:** `native.allow_real_credentials`,
-  `native.first_party_servers`, `native.browser_headed`, `native.local_ocr`, `native.local_ocr_gpu`, `sandbox.external`.
+  `native.first_party_servers`, `native.browser_headed`, `native.local_ocr`, `native.local_ocr_gpu`, `native.mcp_script`, `sandbox.external`.
 - **What a provider account shares between projects:** `native.max_inflight` and
   `native.provider_max_inflight`.
 - **Peer delivery limits:** `budget.message_max_hops`,

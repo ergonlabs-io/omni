@@ -175,6 +175,11 @@ type Effective struct {
 	// to the session's model. Off by default (D80): omni ships only the reader for
 	// PDFs a computer made. Read from omni.conf only, as it runs a command.
 	NativeLocalOCR Value[bool]
+	// NativeMCPScript gives native sessions mcp_script: one tool whose argument is
+	// JavaScript that calls any of the session's MCP servers and omni's documents,
+	// each call judged as one of its own, run on omni's pinned Node in a sandbox of
+	// its own. Off by default. Read from omni.conf only, as it runs a program.
+	NativeMCPScript Value[bool]
 	// NativeLocalOCRGPU lets that model use the GPU, through Metal on a Mac, which
 	// its sandbox otherwise keeps from it: it reads a page in about a quarter of the
 	// time, at the price of two more things it may reach, the GPU's driver and

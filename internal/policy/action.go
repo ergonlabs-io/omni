@@ -11,9 +11,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// An action is one browser or computer-use step. Rules see four facts about it, all
-// the daemon's own: where it acts, in which browser, what it brings about and where
-// its data comes from. Each list runs from least to most, and a value that isn't on
+// An action is one browser or computer-use step, or a document step on the session's
+// own files (tier files). Rules see four facts about it, all the daemon's own: where
+// it acts, in which browser, what it brings about and where its data comes from. Each list runs from least to most, and a value that isn't on
 // one is unknown, which ranks above all of them: a step nobody could classify is
 // treated as the worst it could be.
 var (
@@ -22,7 +22,7 @@ var (
 		event.ClassSignIn, event.ClassSecurity, event.ClassDelete, event.ClassPay,
 		event.ClassCaptcha, event.ClassTrade,
 	}
-	tiers = []event.ActionTier{event.TierBrowse, event.TierAccounts, event.TierAsMe}
+	tiers = []event.ActionTier{event.TierBrowse, event.TierAccounts, event.TierAsMe, event.TierFiles}
 	flows = []event.ActionFlow{event.FlowNone, event.FlowRequest, event.FlowPage, event.FlowCrossOrigin, event.FlowCredential}
 )
 
@@ -151,21 +151,35 @@ func Origin(raw string) (string, error) {
 	return out, nil
 }
 
+// DocTool is what a document step is called as a tool, for rules: tool doc. Only it
+// can have an action in tier files.
+const DocTool = "doc"
+
 // validAction reports whether an action's origin is one, spelled as Origin spells
-// it. No action at all is valid: most calls aren't steps.
+// it. No action at all is valid: most calls aren't steps. A step in tier files acts on
+// FilesOrigin and is a document step, and nothing else has that origin, so no other
+// call can borrow what a rule says of document steps.
 func validAction(a *event.Action) bool {
 	if a == nil {
 		return true
 	}
+	if a.Tier == event.TierFiles || a.Origin == event.FilesOrigin {
+		return a.Tier == event.TierFiles && a.Origin == event.FilesOrigin
+	}
 	o, err := Origin(a.Origin)
 	return err == nil && o == a.Origin
+}
+
+// validStep is validAction, and a files action only on the document tool.
+func validStep(tool string, a *event.Action) bool {
+	return validAction(a) && (a == nil || a.Tier != event.TierFiles || tool == DocTool)
 }
 
 // checkOrigin refuses an origin pattern that could never match one, which in a deny
 // rule would quietly stop nothing.
 func checkOrigin(pattern string) error {
 	switch {
-	case pattern == "":
+	case pattern == "", pattern == event.FilesOrigin:
 		return nil
 	case pattern != strings.ToLower(pattern):
 		return fmt.Errorf("origin:%s: origins are compared in lower case", pattern)
@@ -197,6 +211,7 @@ var (
 		event.TierBrowse:   "in the signed-out browser",
 		event.TierAccounts: "in this project's browser, signed in to the sites you chose",
 		event.TierAsMe:     "in your own Chrome, as you",
+		event.TierFiles:    "through omni's document worker",
 		event.TierUnknown:  "in a browser omni couldn't name",
 	}
 	flowWords = map[event.ActionFlow]string{
@@ -261,14 +276,11 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	if a == nil {
 		return req, false
 	}
-	origin := a.Origin
-	if !validAction(a) {
-		origin = unreadable
-	}
+	origin := shownOrigin(a)
 	class := known(a.Class, classes, event.ClassUnknown)
 	flow := known(a.Flow, flows, event.FlowUnknown)
 	c := event.Consequence{
-		Summary: fmt.Sprintf(classWords[class], origin),
+		Summary: summary(a, class, origin),
 		Site:    origin,
 		Browser: tierWords[known(a.Tier, tiers, event.TierUnknown)],
 		Data:    strings.TrimSpace(flowWords[flow]),
@@ -296,8 +308,29 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	return req, true
 }
 
+// summary is what a step would do, in a prompt's words. A document step reads a
+// document, not a page.
+func summary(a *event.Action, class event.ActionClass, origin string) string {
+	if a.Tier == event.TierFiles && validAction(a) && class == event.ClassRead {
+		return "Read a document in " + origin
+	}
+	return fmt.Sprintf(classWords[class], origin)
+}
+
 // unreadable stands for an origin omni couldn't read, wherever one is shown.
 const unreadable = "a site omni couldn't read"
+
+// shownOrigin is an action's origin as words put it: the session's files for a
+// document step, and unreadable for one that isn't an origin.
+func shownOrigin(a *event.Action) string {
+	switch {
+	case !validAction(a):
+		return unreadable
+	case a.Tier == event.TierFiles:
+		return "this session's files"
+	}
+	return a.Origin
+}
 
 // sendsTo is an origin a step sends to, as Origin spells it, if it isn't the one it
 // acts on. One that isn't an origin is shown as unreadable, never as it was given.
@@ -363,10 +396,7 @@ var doingWords = map[event.ActionClass]string{
 // alone, as Prompt is. Asking is a step waiting for a person, which is put the way
 // its prompt puts it.
 func Doing(a event.Action, asking bool) string {
-	origin := a.Origin
-	if !validAction(&a) {
-		origin = unreadable
-	}
+	origin := shownOrigin(&a)
 	class := known(a.Class, classes, event.ClassUnknown)
 	if asking {
 		return fmt.Sprintf(classWords[class], origin)
@@ -411,10 +441,7 @@ var (
 // afterwards. Like Prompt, it is made from the action's fields and fixed words alone.
 // Asked says a person was asked first, which a step that went ahead says it did.
 func Did(a event.Action, outcome event.StepOutcome, asked bool) string {
-	origin := a.Origin
-	if !validAction(&a) {
-		origin = unreadable
-	}
+	origin := shownOrigin(&a)
 	class := known(a.Class, classes, event.ClassUnknown)
 	would := fmt.Sprintf(wouldWords[class], origin)
 	switch outcome {

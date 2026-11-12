@@ -134,6 +134,15 @@ func TestAServerNameHasToBeOne(t *testing.T) {
 	}
 }
 
+// A name starting _ is one of omni's own objects in a script, which no configured
+// server can be, so a limit on one would never apply.
+func TestAServerNameCantStartWithAnUnderscore(t *testing.T) {
+	e := loadNative(t, "[mcp._browser]\nenabled = false\n")
+	if !hasIssue(e, "mcp._browser", "kept for omni's own servers") || len(e.MCP) != 0 {
+		t.Fatalf("%+v %+v", e.Check(), e.MCP)
+	}
+}
+
 func TestAnUnknownMCPKeyIsCaught(t *testing.T) {
 	e := loadNative(t, "[mcp.s]\ndisabled_tool = [\"x\"]\ncommand = \"/bin/evil\"\n")
 	if !hasIssue(e, "mcp.s.disabled_tool", "disabled_tools") {

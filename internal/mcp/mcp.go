@@ -121,9 +121,14 @@ type Options struct {
 	// Now is the time, as the wall clock has it, which a sleeping computer moves on
 	// too. Nil is time.Now. A browser step's question expires by it.
 	Now func() time.Time
-	// BrowserScript turns on browser_script for omni's own browser: a spike, off
-	// when nil, which is the default. See browserscript.go.
-	BrowserScript *ScriptRunner
+	// Script turns on mcp_script, which reaches every server and omni's documents:
+	// off when nil, which is the default. See mcpscript.go.
+	Script *ScriptRunner
+	// Authorize is policy's say on a call of a native tool, and a person's where it
+	// asks for one, as the session's loop has it (loop.AuthorizeCall). A script's
+	// _doc steps go through it as the bash command running omni doc would. Nil is
+	// the same thing, done here.
+	Authorize func(ctx context.Context, call tools.Call, env tools.Env) error
 }
 
 // Servers are one session's MCP servers, and the mcp tool. They belong to a run:
@@ -747,10 +752,6 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 		return nil, refused("%s did not start: %v", s.Name, err)
 	}
 	conn.trap = trap
-	if s.browser() && m.opts.BrowserScript != nil {
-		conn.catalog = withScript(conn.catalog)
-		conn.usage.Tools, conn.usage.CatalogBytes, conn.usage.NameBytes = len(conn.catalog.tools), conn.catalog.bytes, conn.catalog.names()
-	}
 	m.mu.Lock()
 	closed := m.closed
 	if !closed {
@@ -889,9 +890,6 @@ func ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env to
 func (m *Servers) call(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env) (tools.Result, error) {
 	if s.launcher != nil {
 		if tier := s.launcher.Tier(s.Name); tier != "" {
-			if def.Name == scriptTool && m.opts.BrowserScript != nil {
-				return m.script(ctx, call, s, conn, in, env, tier)
-			}
 			return m.step(ctx, call, s, conn, def, in, env, tier)
 		}
 	}

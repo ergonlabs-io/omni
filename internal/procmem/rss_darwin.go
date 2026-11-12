@@ -1,4 +1,4 @@
-package docs
+package procmem
 
 import (
 	"bytes"
@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// groupRSS adds up the resident memory of every process in a group, as ps
+// GroupRSS adds up the resident memory of every process in a group, as ps
 // reports it. macOS has no /proc, and the daemon runs ps outside any sandbox.
-func groupRSS(pgid int) int64 {
+func GroupRSS(pgid int) int64 {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/bin/ps", "-A", "-o", "pgid=,rss=").Output()

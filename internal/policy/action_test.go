@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -385,8 +386,12 @@ func TestAPromptIsBuiltFromTheAction(t *testing.T) {
 		for _, tier := range append(slices.Clone(tiers), event.TierUnknown, "9") {
 			for _, f := range append(slices.Clone(flows), event.FlowUnknown, "dom") {
 				a := &event.Action{Origin: "https://shop.example", Tier: tier, Class: c, Flow: f}
+				where := "https://shop.example"
+				if tier == event.TierFiles {
+					a.Origin, where = event.FilesOrigin, "this session's files"
+				}
 				req, _ := Prompt(event.ApprovalRequest{Subject: event.Subject{Action: a}}, Verdict{Decision: Ask})
-				if strings.Contains(req.Title, "%!") || strings.Contains(req.Title, string(c)+"!") || !strings.Contains(req.Title, "https://shop.example") {
+				if strings.Contains(req.Title, "%!") || strings.Contains(req.Title, string(c)+"!") || !strings.Contains(req.Title, where) {
 					t.Fatalf("%+v: %q", *a, req.Title)
 				}
 				if req.ReasonCode != event.ReasonAction {
@@ -406,5 +411,61 @@ func TestAPromptIsBuiltFromTheAction(t *testing.T) {
 	plain := event.ApprovalRequest{Title: "Run it", Justification: "because"}
 	if got, ok := Prompt(plain, Verdict{Decision: Ask}); ok || got.Title != plain.Title || got.Justification != plain.Justification {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A document step is an action of the daemon's on the session's files: tool doc, tier
+// files, origin file://. Reading one passes the taint gate as a browser read does, a
+// person's own rule still asks, and nothing else can wear that action.
+func TestADocumentReadIsAnActionOnlyTheDocToolHas(t *testing.T) {
+	read := &event.Action{Origin: event.FilesOrigin, Tier: event.TierFiles, Class: event.ClassRead, Flow: event.FlowNone}
+	q := func(tool string, a *event.Action, tainted bool) Query {
+		return Query{Subject: event.Subject{Type: SubjectTool, Tool: tool, Action: a}, Tainted: tainted, TaintedBy: []event.TaintKind{event.TaintPeer}}
+	}
+	check := func(e *Rules, q Query) Decision {
+		t.Helper()
+		v, err := e.Check(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Decision
+	}
+	plain := New(Layers{})
+	for _, tainted := range []bool{false, true} {
+		if d := check(plain, q(DocTool, read, tainted)); d != Allow {
+			t.Errorf("a document read, tainted %v: %s", tainted, d)
+		}
+	}
+	// The gate holds anything that would write, which is no read.
+	written := *read
+	written.Class = event.ClassSubmit
+	if d := check(plain, q(DocTool, &written, true)); d == Allow {
+		t.Errorf("a tainted document step that isn't a read: %s", d)
+	}
+	mine, err := Parse("user", "tool * class:read ask")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := check(New(Layers{User: mine}), q(DocTool, read, true)); d != Ask {
+		t.Errorf("a person's own rule about reads: %s", d)
+	}
+	// Nothing but the document tool has a files action, and it has no other origin.
+	for _, bad := range []Query{
+		q("bash", read, false),
+		q("mcp:notes/add_note", read, false),
+		q("mcp:omni.browser/browser_read", read, false),
+		q(DocTool, &event.Action{Origin: "https://shop.example", Tier: event.TierFiles, Class: event.ClassRead, Flow: event.FlowNone}, false),
+		q("mcp:omni.browser/browser_read", &event.Action{Origin: event.FilesOrigin, Tier: event.TierBrowse, Class: event.ClassRead, Flow: event.FlowNone}, false),
+	} {
+		if d := check(plain, bad); d != Deny {
+			t.Errorf("%s with %+v: %s", bad.Subject.Tool, *bad.Subject.Action, d)
+		}
+	}
+	req, _ := Prompt(event.ApprovalRequest{Subject: event.Subject{Action: read}}, Verdict{Decision: Ask})
+	if !strings.HasPrefix(req.Title, "Read a document in this session's files, through omni's document worker.") {
+		t.Errorf("the prompt: %q", req.Title)
+	}
+	if _, err := Parse("user", "tool doc origin:file:// ask"); err != nil {
+		t.Errorf("a rule can't name the files origin: %v", err)
 	}
 }

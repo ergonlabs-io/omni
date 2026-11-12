@@ -5,6 +5,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,10 @@ const maxToolTimeout = time.Hour
 // what keeps enabled_tools and disabled_tools to exact names: it has no room for a
 // pattern.
 var MCPName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// ScriptPrefix starts the names of omni's own servers as a script names them (_browser,
+// _doc), so no configured server's name can start with it.
+const ScriptPrefix = "_"
 
 // MCPRule is one [mcp.<id>] table, with provenance per key. A key the table doesn't
 // set has an empty Source.
@@ -76,6 +81,9 @@ func applyMCP(e *Effective, tables map[string]rawMCP, loc locator, issues *[]Iss
 			continue
 		case !MCPName.MatchString(id):
 			refuse("mcp."+id, loc("mcp."+id), "this can't be a server's name, so it would never apply", LevelError)
+			continue
+		case strings.HasPrefix(id, ScriptPrefix):
+			refuse("mcp."+id, loc("mcp."+id), "names starting "+ScriptPrefix+" are kept for omni's own servers, so no configured server has one and this would never apply", LevelError)
 			continue
 		}
 		rule := e.MCP[id]

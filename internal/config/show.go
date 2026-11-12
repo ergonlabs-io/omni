@@ -98,6 +98,9 @@ func (e *Effective) Rows() []Row {
 	if e.NativeLocalOCRGPU.V {
 		add(localOCRGPUKey, "true", e.NativeLocalOCRGPU.Source)
 	}
+	if e.NativeMCPScript.V {
+		add(mcpScriptKey, "true", e.NativeMCPScript.Source)
+	}
 	add("native.max_inflight", fmt.Sprintf("%d", e.NativeMaxInflight.V), e.NativeMaxInflight.Source)
 	for _, name := range slices.Sorted(maps.Keys(e.NativeProviderMaxInflight.V)) {
 		add("native.provider_max_inflight."+name, fmt.Sprintf("%d", e.NativeProviderMaxInflight.V[name]), e.NativeProviderMaxInflight.Source)

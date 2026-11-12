@@ -102,6 +102,11 @@ type Native struct {
 	// MCPAuth is the sign-ins people have made for HTTP MCP servers. Sessions use
 	// them through a transport, and never hold one.
 	MCPAuth mcp.Auth
+	// MCPScript is the runner a session's mcp_script runs scripts on, asked for each
+	// run, so turning native.mcp_script on or off applies from a session's next. Nil
+	// and a nil runner are the tool off, the default; an error is a run that can't
+	// have it, which the session is told of.
+	MCPScript func() (*mcp.ScriptRunner, error)
 	// FirstParty launches omni's own MCP servers. Nil means sessions have none.
 	FirstParty *firstparty.Launcher
 	// Documents checks the Office files each turn changes. Nil checks nothing.
@@ -533,6 +538,15 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 		n.drawnResults.Store(s.Meta.ID, svc.DrawnResults)
 		// What the run found stays for the pane, without keeping the service.
 		defer func() { n.drawnResults.Store(s.Meta.ID, svc.FrozenDrawn()) }()
+	}
+	if n.MCPScript != nil {
+		runner, err := n.MCPScript()
+		if err != nil {
+			if err := appendNotice(ctx, s, "warn", loop.NoticeNoMCPScript, "this run has no mcp_script: "+err.Error()); err != nil {
+				return err
+			}
+		}
+		cfg.MCPScript = runner
 	}
 	cfg.Processes, cfg.TaskDir = s.Tasks, filepath.Join(dir, tasksDir)
 	// Undoing is worth having and no reason to stop a session: see checkpoint in loop.

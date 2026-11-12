@@ -31,6 +31,8 @@ type Stage struct {
 	mu       sync.Mutex
 	dir      string // the directory holding the copy, removed by Close
 	staged   string // the engine inside it
+	nodeDir  string // the directory holding a copy of the Node runtime alone, removed by Close
+	node     string // Node inside it
 	isClosed bool
 
 	// The PDF engine's compiled form, made once by a priming call: pdfDir holds
@@ -92,6 +94,50 @@ func (s *Stage) Dir() (string, error) {
 	return s.staged, nil
 }
 
+// Node is the pinned Node runtime, staged now if it hasn't been: a copy of the
+// runtime bundle alone, checked byte by byte as it is made, in omni's home on the
+// sandbox's floor, and removed by Close. It is what omni's script tool (mcp_script)
+// runs a model's code on, so that doesn't take staging the whole engine. An engine
+// that carries its own Node, as a test's does, has it in its staged copy.
+func (s *Stage) Node() (string, error) {
+	if s.engine.Node == nil {
+		dir, err := s.Dir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, filepath.FromSlash(documentengine.NodePath)), nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.isClosed {
+		return "", errorf(Unavailable, "The document worker has stopped.")
+	}
+	if s.node != "" {
+		return s.node, nil
+	}
+	if err := s.engine.Node.Verify(); err != nil {
+		if errors.Is(err, nodebundle.ErrNotInstalled) {
+			return "", errorf(Unavailable, "omni's Node runtime isn't installed. The person can install it with omni setup documents, outside a session.")
+		}
+		return "", errorf(Unavailable, "omni's Node runtime isn't the one this build of omni pins, so it won't run.")
+	}
+	parent := filepath.Join(s.omniHome, "run")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", errorf(Unavailable, "omni's Node runtime couldn't be staged.")
+	}
+	dir, err := os.MkdirTemp(parent, fmt.Sprintf("%s%d-", stagePrefix, os.Getpid()))
+	if err != nil {
+		return "", errorf(Unavailable, "omni's Node runtime couldn't be staged.")
+	}
+	d, err := s.engine.Node.Stage(filepath.Join(dir, "node"))
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", errorf(Unavailable, "omni's Node runtime isn't the one this build of omni pins, so it won't run.")
+	}
+	s.nodeDir, s.node = dir, d.Node
+	return s.node, nil
+}
+
 func (s *Stage) closed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -111,13 +157,15 @@ func (s *Stage) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.isClosed = true
-	if s.dir == "" {
-		return err
+	for _, dir := range []string{s.dir, s.nodeDir} {
+		if dir == "" {
+			continue
+		}
+		if rerr := os.RemoveAll(dir); err == nil {
+			err = rerr
+		}
 	}
-	if rerr := os.RemoveAll(s.dir); err == nil {
-		err = rerr
-	}
-	s.dir, s.staged = "", ""
+	s.dir, s.staged, s.nodeDir, s.node = "", "", "", ""
 	return err
 }
 
