@@ -372,13 +372,15 @@ return await notes.add_note({ text: 'one' });`)
 // clock stands still while they decide.
 func TestAScriptAsksAPersonMidwayWithItsClockHeld(t *testing.T) {
 	s := newMCPScripting(t, testRunner(t))
-	s.env.Gate = slowGate{gate{answer: event.AllowOnce}, 1500 * time.Millisecond}
+	// The clock has room for the script's own work on a busy machine; only the
+	// person's time, longer than the whole clock, must not count against it.
+	s.env.Gate = slowGate{gate{answer: event.AllowOnce}, 5 * time.Second}
 	out, res := s.script(`
 await _browser.navigate('`+firstpartytest.SiteOrigin+`/account');
 const tree = await _browser.read();
 const save = /"Save" \[ref=(e\d+)\]/.exec(tree)[1];
 const said = await _browser.click(save);
-return { said: said.slice(0, 80), note: await notes.add_note({ text: 'saved' }) };`, 1000)
+return { said: said.slice(0, 80), note: await notes.add_note({ text: 'saved' }) };`, 4000)
 	if res.IsError || !strings.Contains(out, "Added note 1") {
 		t.Fatalf("a script that waited on people for longer than its clock: %s", out)
 	}
