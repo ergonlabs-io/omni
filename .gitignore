@@ -18,6 +18,8 @@ dist/
 # documentation for people who clone it, and they say things about routing
 # economics and interception that we do not publish.
 internal-docs/
+# Research notes belong in internal-docs/research. This catches any written here.
+research_notes/
 
 # The docs site's dependencies (238 MB) and any binary built into the repo
 # root by `go build .` rather than into bin/, under any target's name.
