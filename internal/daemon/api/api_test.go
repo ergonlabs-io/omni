@@ -2790,3 +2790,40 @@ func TestAForkWithAPathWorksOnlyThere(t *testing.T) {
 	refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "in", Path: filepath.Join(s.Folders[0].Path, "sub")}, CodeInvalidParams)
 	refused(t, c, "session.fork", ForkParams{SessionID: s.ID, ClientMsgID: "rel", Path: "scratch"}, CodeInvalidParams)
 }
+
+// A person's input goes in steered, as it always did, unless it is sent now. Steer is
+// never written, so a steered message's entry is what it was before modes. Only omni's
+// own sessions take now, and nothing else is a mode.
+func TestSubmitMode(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "a")
+	rpc[SubmitResult](t, c, "session.submit", map[string]any{"sessionId": s.ID, "clientMsgId": "m1", "input": "plain"})
+	rpc[SubmitResult](t, c, "session.submit", map[string]any{"sessionId": s.ID, "clientMsgId": "m2", "input": "steered", "mode": "steer"})
+	rpc[SubmitResult](t, c, "session.submit", map[string]any{"sessionId": s.ID, "clientMsgId": "m3", "input": "right now", "mode": "now"})
+	refused(t, c, "session.submit", map[string]any{"sessionId": s.ID, "clientMsgId": "m4", "input": "x", "mode": "later"}, CodeInvalidParams)
+	rpc[SubscribeResult](t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, From: new(uint64)})
+	var modes []event.InputMode
+	for range 3 {
+		m := nextEntry(t, c).Item.Body.(event.UserMessage)
+		if m.Source != event.SourceHuman {
+			t.Fatalf("source = %v", m.Source)
+		}
+		modes = append(modes, m.Mode)
+	}
+	if !slices.Equal(modes, []event.InputMode{"", "", event.ModeNow}) {
+		t.Fatalf("modes = %q", modes)
+	}
+
+	ctx := context.Background()
+	l, lease, err := h.store.Create(ctx, event.SessionMeta{ID: "ses_wrapped", Kind: "wrapped:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer l.Close()
+	e := refused(t, c, "session.submit", SubmitParams{SessionID: "ses_wrapped", ClientMsgID: "m5", Input: Input{Content: textParts("x")}, Mode: event.ModeNow}, CodeNotNative)
+	if !strings.Contains(e.Message, "only omni's own sessions") {
+		t.Fatalf("%+v", e)
+	}
+}

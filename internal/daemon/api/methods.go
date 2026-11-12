@@ -611,6 +611,18 @@ func userMessage(id event.ItemID, in Input) event.Item {
 	return event.Item{ID: id, Body: event.UserMessage{Content: in.Content, Source: event.SourceHuman}}
 }
 
+// inputMode reads a submit's mode. Steer is what a message without one does, so it
+// is never written, and the log of a steered message is what it always was.
+func inputMode(mode event.InputMode) (event.InputMode, error) {
+	switch mode {
+	case "", event.ModeSteer:
+		return "", nil
+	case event.ModeNow:
+		return mode, nil
+	}
+	return "", invalidParams("mode is %q: it is steer or now", mode)
+}
+
 // sessionCreate takes the new session's ID from the key, so a retry lands on the
 // first attempt, even if that attempt died before it could add the input. The
 // session keeps a fingerprint of what made it, so that the same key asking for
@@ -1133,9 +1145,18 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err := checkInput(p.Input); err != nil {
 		return SubmitResult{}, err
 	}
+	mode, err := inputMode(p.Mode)
+	if err != nil {
+		return SubmitResult{}, err
+	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
 	if err != nil {
 		return SubmitResult{}, err
+	}
+	// Only omni's own loop knows how to cut a response off. A wrapped agent would
+	// take the message as steered, which isn't what was asked.
+	if mode == event.ModeNow && meta.Kind != nativeKind {
+		return SubmitResult{}, fail(rpcServerError, CodeNotNative, "only omni's own sessions can take a message now; send it without --now")
 	}
 	if why := inputRefused(meta, c.s.alive(meta, nil)); why != "" {
 		return SubmitResult{}, fail(rpcServerError, CodeNotNative, "%s", why)
@@ -1149,7 +1170,11 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	seq, err := l.w.once(c.ctx, userMessage(itemIDFor(key), in), guardOpen)
+	item := userMessage(itemIDFor(key), in)
+	msg := item.Body.(event.UserMessage)
+	msg.Mode = mode
+	item.Body = msg
+	seq, err := l.w.once(c.ctx, item, guardOpen)
 	if err != nil {
 		return SubmitResult{}, err
 	}

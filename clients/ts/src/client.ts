@@ -284,3 +284,9 @@ export class OmniClient {
 
 // newMsgId makes a clientMsgId. Keep it for a retry: that's what makes one safe.
 export const newMsgId = (): string => globalThis.crypto.randomUUID()
+
+// InputMode is when a person's input reaches a native session's model, as
+// session.submit's mode: 'steer' (the default) at the next request, after what is
+// running finishes, or 'now', which cuts off the response being written and the
+// calls that are safe to stop.
+export type InputMode = 'steer' | 'now'

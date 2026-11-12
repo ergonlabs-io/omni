@@ -115,7 +115,11 @@ type pending struct {
 // one runs, so nothing runs that the log doesn't know about, and a crash partway
 // leaves each of them accounted for. Read-only calls run together and everything
 // else alone, in the order the model gave.
-func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provider.ToolCall) {
+//
+// cut ends with ctx, and also when a person's message is sent now: then the calls
+// that are safe to stop are stopped, the rest finish, and those yet to start don't.
+// See now.go.
+func (s *Session) dispatch(ctx, cut context.Context, turn event.TurnID, calls []provider.ToolCall) {
 	if err := s.cfg.Lease.Renew(); err != nil {
 		_ = s.fail(fmt.Errorf("loop: lost the lease: %w", err))
 		return
@@ -167,11 +171,43 @@ func (s *Session) dispatch(ctx context.Context, turn event.TurnID, calls []provi
 		batch := queue[:n]
 		queue = queue[n:]
 		if ctx.Err() != nil {
-			s.settleAll(batch, false)
+			s.settleAll(batch, false, false)
 			continue
 		}
-		s.runBatch(ctx, batch)
+		if cut.Err() != nil {
+			s.settleAll(batch, false, true)
+			continue
+		}
+		s.runBatch(ctx, cut, batch)
 	}
+	if cutOff(ctx, cut) {
+		_ = s.endCutRequests(turn, calls)
+	}
+}
+
+// endCutRequests ends the questions of calls a message sent now cut off, which
+// nothing is waiting on any more. A call that finished had its answer.
+func (s *Session) endCutRequests(turn event.TurnID, calls []provider.ToolCall) error {
+	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	if err != nil {
+		return s.fail(fmt.Errorf("loop: read the log: %w", err))
+	}
+	ids := map[event.ToolCallID]bool{}
+	for _, c := range calls {
+		id, ok := s.callNames[event.ToolCallID(c.ID)]
+		if !ok {
+			id = event.ToolCallID(c.ID)
+		}
+		ids[id] = true
+	}
+	for _, r := range Unanswered(entries) {
+		if r.ToolCallID != "" && ids[r.ToolCallID] {
+			if err := s.endRequest(turn, r, event.ReasonCutOff); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // noSuchTool is what a model reads when it calls a tool it made up: what there is
@@ -294,11 +330,17 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 
 // runBatch runs calls together and waits for them, or for an interrupt and then
 // the grace period. Whatever has not stopped by then is abandoned where it stands.
-func (s *Session) runBatch(ctx context.Context, batch []*pending) {
+// A batch is read-only calls, or one call that isn't (see dispatch), so either all of
+// it runs until cut, or none of it does, and a message sent now waits for it.
+func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
+	runCtx, stopped := ctx, ctx.Done()
+	if !slices.ContainsFunc(batch, func(p *pending) bool { return !runsUntilCut(p.effect) }) {
+		runCtx, stopped = cut, cut.Done()
+	}
 	finished := make(chan struct{})
 	var running sync.WaitGroup
 	for _, p := range batch {
-		running.Go(func() { s.run(ctx, p) })
+		running.Go(func() { s.run(ctx, runCtx, p) })
 	}
 	go func() {
 		running.Wait()
@@ -307,19 +349,20 @@ func (s *Session) runBatch(ctx context.Context, batch []*pending) {
 	select {
 	case <-finished:
 		return
-	case <-ctx.Done():
+	case <-stopped:
 	}
 	select {
 	case <-finished:
 	case <-time.After(s.lim.Grace):
 	}
-	s.settleAll(batch, true)
+	s.settleAll(batch, true, cutOff(ctx, runCtx))
 }
 
 // run is one call. A Go error means the call broke down, and that goes to the
 // model like any other result: it can often work around it, and a session that
-// stopped here would lose more than the one call.
-func (s *Session) run(ctx context.Context, p *pending) {
+// stopped here would lose more than the one call. ctx is the call's, which a message
+// sent now can end, and turn is its turn's.
+func (s *Session) run(turn, ctx context.Context, p *pending) {
 	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
@@ -333,11 +376,20 @@ func (s *Session) run(ctx context.Context, p *pending) {
 		defer preview.Discard() // nothing, once it has been put in place
 	}
 	if err != nil {
-		status := event.ToolFailed
+		status, why := event.ToolFailed, err.Error()
 		if ctx.Err() != nil {
 			status = event.ToolCancelled
 		}
-		p.finish(status, err.Error())
+		if cutOff(turn, ctx) {
+			why = notRunNow
+		}
+		p.finish(status, why)
+		return
+	}
+	// Approved after a message sent now: it is too late to start. A preview that came
+	// with the yes is discarded, as nothing will put it in place.
+	if cutOff(turn, ctx) {
+		p.finish(event.ToolCancelled, notRunNow)
 		return
 	}
 	defer s.checkpoint(p)()
@@ -587,13 +639,18 @@ func (p *pending) finish(status event.ToolStatus, message string) {
 }
 
 // settleAll closes calls an interrupt got to first. started says they were
-// running, and so may have done something by now.
-func (s *Session) settleAll(batch []*pending, started bool) {
+// running, and so may have done something by now. now says it was a person's message
+// sent now, and not an interrupt, which only ever gets to read-only calls running.
+func (s *Session) settleAll(batch []*pending, started, now bool) {
 	for _, p := range batch {
 		switch {
 		case !open(p.sink.status()):
+		case !started && now:
+			p.finish(event.ToolCancelled, notRunNow)
 		case !started:
 			p.finish(event.ToolCancelled, "not run: the turn was interrupted")
+		case p.effect == tools.ReadOnly && now:
+			p.finish(event.ToolCancelled, cutNow)
 		case p.effect == tools.ReadOnly:
 			p.finish(event.ToolCancelled, "interrupted before it finished")
 		default:

@@ -317,6 +317,8 @@ type activeTurn struct {
 	id     event.TurnID
 	seq    uint64 // where it started
 	cancel context.CancelFunc
+	cut    *cutIn // the step a message sent now would cut off
+	now    uint64 // the latest message sent now in this turn
 }
 
 // New returns a Session. Nothing happens until Prepare or Run.
@@ -858,6 +860,9 @@ func (s *Session) observe(e event.Entry) {
 	case event.UserMessage:
 		if b.Source != event.SourceSystem {
 			s.nudge()
+		}
+		if b.Now() {
+			s.cutInNow(e)
 		}
 	case event.PeerMessage:
 		s.nudge()

@@ -21,7 +21,7 @@ const askWait = 10 * time.Minute
 const askHelp = `omni ask — put a question to a session, and print its answer
 
 USAGE
-    omni ask <session> <question> [--timeout <duration>]
+    omni ask <session> <question> [--now] [--timeout <duration>]
 
 <session> is an ID, an unambiguous start of one, a name or an address on this device.
 The question goes in as your own message, as it does from omni chat, and only the
@@ -36,7 +36,15 @@ and ask says so on stderr.
 A wrapped session reads only the terminal it runs in, so ask refuses those.
 
 FLAGS
+    --now                 don't wait for the session's running step: cut off the
+                          response it is writing, and the commands and reads it is
+                          running, and send the question at once, in the same turn.
+                          Edits, pushes and anything else that writes or reaches
+                          out finish first. Only omni's own sessions take this.
     --timeout <duration>  how long to wait, such as 30s or 1h (default 10m)
+
+Without --now, a question sent while the session is busy goes in at its next
+request, once the response and calls under way have finished.
 
 Put -- before a question that starts with a dash.
 `
@@ -46,6 +54,7 @@ type askArgs struct {
 	session  string
 	question string
 	timeout  time.Duration
+	now      bool
 }
 
 // parseAsk reads ask's arguments. A nil result means it has dealt with them, and the
@@ -74,6 +83,8 @@ func parseAsk(args []string) (*askArgs, int) {
 		case arg == "--help" || arg == "-h":
 			fmt.Fprint(os.Stdout, askHelp)
 			return nil, exitOK
+		case arg == "--now":
+			a.now = true
 		case arg == "--timeout":
 			i++
 			if i == len(args) {
@@ -144,11 +155,15 @@ func ask(ctx context.Context, d *daemonConn, a *askArgs) (string, error) {
 		return "", err
 	}
 	var sent api.SubmitResult
-	err = d.call(ctx, "session.submit", api.SubmitParams{
+	params := api.SubmitParams{
 		SessionID:   id,
 		ClientMsgID: rand.Text(),
 		Input:       api.Input{Content: []event.Part{{Type: event.PartText, Text: a.question}}},
-	}, &sent)
+	}
+	if a.now {
+		params.Mode = event.ModeNow
+	}
+	err = d.call(ctx, "session.submit", params, &sent)
 	if err != nil {
 		return "", err
 	}

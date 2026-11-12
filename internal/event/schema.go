@@ -16,13 +16,14 @@ const jsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
 // examples, not as an enum, because a client must accept others.
 var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[MessageSource]():  values(SourceHuman, SourceParent, SourcePeer, SourceSystem),
+	reflect.TypeFor[InputMode]():      values(ModeSteer, ModeNow),
 	reflect.TypeFor[MessagePhase]():   values(PhaseCommentary, PhaseFinalAnswer),
 	reflect.TypeFor[ToolKind]():       values(ToolKindRead, ToolKindEdit, ToolKindDelete, ToolKindMove, ToolKindSearch, ToolKindExecute, ToolKindThink, ToolKindFetch, ToolKindOther),
 	reflect.TypeFor[ToolStatus]():     values(ToolPending, ToolInProgress, ToolCompleted, ToolFailed, ToolCancelled, ToolUnknown),
 	reflect.TypeFor[ChangeKind]():     values(ChangeAdd, ChangeDelete, ChangeModify, ChangeMove, ChangeCopy, ChangeBinary),
 	reflect.TypeFor[StepStatus]():     values(StepPending, StepInProgress, StepCompleted),
 	reflect.TypeFor[ApprovalOption](): values(AllowOnce, AllowAlways, RejectOnce, RejectAlways),
-	reflect.TypeFor[ApprovalReason](): values(ReasonSandboxEscalation, ReasonMCPServer, ReasonMCPTool, ReasonMCPSampling, ReasonMCPElicitation, ReasonPolicy, ReasonAction, ReasonPersonOnly, ReasonSessionStopped, ReasonTurnCompleted, ReasonTurnInterrupted, ReasonTurnFailed, ReasonTreeLimit, ReasonPlanExpired),
+	reflect.TypeFor[ApprovalReason](): values(ReasonSandboxEscalation, ReasonMCPServer, ReasonMCPTool, ReasonMCPSampling, ReasonMCPElicitation, ReasonPolicy, ReasonAction, ReasonPersonOnly, ReasonSessionStopped, ReasonTurnCompleted, ReasonTurnInterrupted, ReasonTurnFailed, ReasonTreeLimit, ReasonPlanExpired, ReasonCutOff),
 	reflect.TypeFor[Escalation]():     values(EscalateNetwork, EscalateFull),
 	reflect.TypeFor[ActionClass]():    values(ClassRead, ClassNavigate, ClassType, ClassDownload, ClassSubmit, ClassSignIn, ClassSecurity, ClassDelete, ClassPay, ClassCaptcha, ClassTrade, ClassUnknown),
 	reflect.TypeFor[ActionTier]():     values(TierBrowse, TierAccounts, TierAsMe, TierFiles, TierUnknown),

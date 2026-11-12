@@ -316,7 +316,8 @@
                 "turn_interrupted",
                 "turn_failed",
                 "tree_limit",
-                "plan_expired"
+                "plan_expired",
+                "cut_off"
               ],
               "type": "string"
             },
@@ -431,7 +432,8 @@
                 "turn_interrupted",
                 "turn_failed",
                 "tree_limit",
-                "plan_expired"
+                "plan_expired",
+                "cut_off"
               ],
               "type": "string"
             },
@@ -9386,6 +9388,20 @@
         "input": {
           "$ref": "#/$defs/Input"
         },
+        "mode": {
+          "anyOf": [
+            {
+              "examples": [
+                "steer",
+                "now"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
           "type": "string"
         },
@@ -10293,6 +10309,20 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "examples": [
+                "steer",
+                "now"
+              ],
+              "type": "string"
             },
             {
               "type": "null"

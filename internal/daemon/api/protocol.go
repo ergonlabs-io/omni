@@ -778,6 +778,11 @@ type (
 		ClientMsgID string          `json:"clientMsgId"`
 		Input       Input           `json:"input"`
 		Urgent      bool            `json:"urgent,omitempty"`
+		// Mode is when the input reaches the model: steer (the default) at the next
+		// request, after what is running finishes, or now, which cuts off the
+		// response being written and the calls that are safe to stop. Only a native
+		// session takes now.
+		Mode event.InputMode `json:"mode,omitempty"`
 	}
 	// SubmitResult says the writer has it.
 	SubmitResult struct {

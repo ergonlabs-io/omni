@@ -18,7 +18,7 @@ func allBodies() []Body {
 	tokens, done := int64(1200), int64(1793335128999)
 	limit := 2.5
 	return []Body{
-		UserMessage{Hop: 1, Content: []Part{sampleFile}, Source: SourceHuman},
+		UserMessage{Hop: 1, Content: []Part{sampleFile}, Source: SourceHuman, Mode: ModeNow},
 		FolderGrant{Path: "/src/shop-api", Access: AccessRO, ReadOnly: []string{"/src/shop-api/secrets"}, Names: []string{"/r/vendor"}},
 		NetworkGrant{Allow: true},
 		GitWriteGrant{Allow: true},

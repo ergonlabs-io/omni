@@ -232,3 +232,26 @@ func TestAskUsage(t *testing.T) {
 		t.Errorf("%q, %v", out, err)
 	}
 }
+
+func TestAskNowFlag(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		now  bool
+	}{
+		{[]string{"s", "q"}, false},
+		{[]string{"s", "q", "--now"}, true},
+		{[]string{"--now", "s", "q"}, true},
+		{[]string{"s", "--", "--now"}, false},
+	} {
+		a, code := parseAsk(tt.args)
+		if a == nil {
+			t.Fatalf("%q: exit %d", tt.args, code)
+		}
+		if a.now != tt.now {
+			t.Errorf("%q: now = %v", tt.args, a.now)
+		}
+	}
+	if a, _ := parseAsk([]string{"s", "--", "--now"}); a.question != "--now" {
+		t.Errorf("question = %q", a.question)
+	}
+}

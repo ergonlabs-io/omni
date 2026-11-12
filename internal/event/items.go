@@ -10,6 +10,8 @@ import (
 type (
 	// MessageSource says where a UserMessage came from.
 	MessageSource string
+	// InputMode says when a person's UserMessage reaches the model.
+	InputMode string
 	// MessagePhase says what an AssistantMessage is for.
 	MessagePhase string
 	// ToolKind is what a tool does, whatever it is called.
@@ -54,6 +56,15 @@ const (
 	SourceParent MessageSource = "parent"
 	SourcePeer   MessageSource = "peer"
 	SourceSystem MessageSource = "system"
+
+	// ModeSteer is the default: the message goes in at the next request, after the
+	// response being written and any calls running have finished. It is never
+	// written: a message without a mode steers.
+	ModeSteer InputMode = "steer"
+	// ModeNow cuts off the response being written, and the running calls that are
+	// safe to stop, and the message goes in at once, in the same turn. Only a
+	// person's message has it: from any other source it means nothing.
+	ModeNow InputMode = "now"
 
 	PhaseCommentary  MessagePhase = "commentary"
 	PhaseFinalAnswer MessagePhase = "final_answer"
@@ -162,6 +173,7 @@ const (
 	ReasonTurnFailed      ApprovalReason = "turn_failed"
 	ReasonTreeLimit       ApprovalReason = "tree_limit"   // a child's tree ran out of time or budget first
 	ReasonPlanExpired     ApprovalReason = "plan_expired" // a browser step's plan expired before anyone answered
+	ReasonCutOff          ApprovalReason = "cut_off"      // a person's message sent now cut its call off
 
 	ThreadMain     ThreadKind = "main"
 	ThreadSubagent ThreadKind = "subagent"
@@ -221,7 +233,12 @@ type UserMessage struct {
 	Hop     int64         `json:"hop,omitempty"`
 	Content []Part        `json:"content"`
 	Source  MessageSource `json:"source"`
+	// Mode is when it reaches the model; absent is ModeSteer.
+	Mode InputMode `json:"mode,omitempty"`
 }
+
+// Now reports whether the message cuts in: a person's, sent with ModeNow.
+func (m UserMessage) Now() bool { return m.Mode == ModeNow && m.Source == SourceHuman }
 
 // AssistantMessage is model output.
 type AssistantMessage struct {

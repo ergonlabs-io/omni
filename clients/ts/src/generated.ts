@@ -1781,6 +1781,7 @@ interrupted: (string[] | null)
 export interface SubmitParams {
 clientMsgId: string
 input: Input
+mode?: (string | null)
 sessionId: string
 urgent?: (boolean | null)
 }
@@ -1885,6 +1886,7 @@ scope: string
 export interface UserMessage {
 content: (Part[] | null)
 hop?: (number | null)
+mode?: (string | null)
 source: string
 }
 export interface VersionResult {

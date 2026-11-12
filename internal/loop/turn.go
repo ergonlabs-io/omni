@@ -221,24 +221,37 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 // that fills the slot comes before anything that arrived while it was being
 // written. An interrupted response leaves its slot empty, which the projection
 // drops, and that is how partial output stays out of later requests.
+//
+// A person's message sent now cuts a step off where it stands, and the turn goes
+// round again with it: see now.go. The step's own context is the one it ends.
 func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end ending, more bool) {
+	stepCtx, uncut := s.cuttable(ctx)
+	defer uncut()
 	slotID := event.ItemID(fmt.Sprintf("out:%s:%d", turn, n))
 	slot, err := s.add(turn, slotID, event.ModelOutput{Family: s.family, Items: []json.RawMessage{}})
 	if err != nil {
 		return failedTurn("%v", err), false
 	}
+	s.placed(slot.Seq)
 	var seen shown
 	images, captures := s.loaders(&seen)
-	req, err := project.Build(ctx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: images, Captures: captures})
+	req, err := project.Build(stepCtx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: images, Captures: captures})
 	switch {
+	case cutOff(ctx, stepCtx):
+		return ending{}, true
 	case ctx.Err() != nil:
 		return interrupted, false
 	case err != nil:
 		return failedTurn("build the request: %v", err), false
 	}
 
-	res, end, ok := s.call(ctx, turn, n, req, seen)
+	res, end, ok := s.call(stepCtx, turn, n, req, seen)
 	if !ok {
+		// Cut off for a message sent now: its slot stays empty, and what was written
+		// of it is for people to read. The next step's request has the message.
+		if cutOff(ctx, stepCtx) && s.failure() == nil {
+			return ending{}, true
+		}
 		// Send it again if that made room. This step's slot stays empty.
 		if end.overflow && s.compact(ctx, turn, compactOverflow) {
 			return ending{}, true
@@ -259,7 +272,7 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	}
 
 	if len(done.ToolCalls) > 0 {
-		s.dispatch(ctx, turn, done.ToolCalls)
+		s.dispatch(ctx, stepCtx, turn, done.ToolCalls)
 		if ctx.Err() != nil {
 			return interrupted, false
 		}
