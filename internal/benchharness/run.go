@@ -67,6 +67,8 @@ type RunResult struct {
 	Error    string  `json:"error,omitempty"`
 	TimedOut bool    `json:"timed_out,omitempty"`
 	AgentEnd string  `json:"agent_end,omitempty"`
+	// AgentDetail is the harness's own report of the run (AgentEnd.Detail).
+	AgentDetail json.RawMessage `json:"agent_detail,omitempty"`
 
 	// WallSec is the agent's time, without what the gate spent waiting out limits.
 	WallSec   float64 `json:"wall_sec"`
@@ -244,6 +246,7 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 	r.WallSec = active.Seconds()
 	r.TimedOut = timedOut
 	r.AgentEnd = end.Code
+	r.AgentDetail = end.Detail
 	if gate != nil {
 		s := gate.Stats()
 		r.HeldSec, r.Limits, r.Refused = s.Held.Seconds(), s.RateLimit, s.Refused

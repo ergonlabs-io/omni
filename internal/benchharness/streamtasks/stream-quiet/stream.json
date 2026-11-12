@@ -1,0 +1,56 @@
+{
+  "name": "stream-quiet",
+  "load": "quiet",
+  "deadline_ms": 360000,
+  "messages": [
+    {
+      "id": "m01",
+      "at_ms": 0,
+      "kind": "work",
+      "from": "person",
+      "request": "R1",
+      "work_sec": 30,
+      "text": "WORK R1: Regenerate the sample report. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m02",
+      "at_ms": 45000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Did that work?"
+    },
+    {
+      "id": "m03",
+      "at_ms": 60000,
+      "kind": "work",
+      "from": "person",
+      "request": "R2",
+      "work_sec": 40,
+      "text": "WORK R2: Rebuild the search index for the docs folder. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m04",
+      "at_ms": 75000,
+      "kind": "follow-up",
+      "from": "person",
+      "request": "R2",
+      "text": "FOLLOW-UP R2: when R2 is done, say how long it took."
+    },
+    {
+      "id": "m05",
+      "at_ms": 120000,
+      "kind": "work",
+      "from": "person",
+      "request": "R3",
+      "work_sec": 25,
+      "text": "WORK R3: Refresh the cached exchange rates. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m06",
+      "at_ms": 160000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Thanks."
+    }
+  ]
+}

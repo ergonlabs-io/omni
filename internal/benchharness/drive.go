@@ -120,6 +120,15 @@ func approve(ctx context.Context, c *api.Client, id event.SessionID, r event.App
 	return nil
 }
 
+// DialDaemon connects to the daemon of this OMNI_HOME, waiting for it to come up.
+func DialDaemon(ctx context.Context) (*api.Client, error) {
+	home, err := config.Home()
+	if err != nil {
+		return nil, err
+	}
+	return dialDaemon(ctx, daemon.PathsFor(home).Socket)
+}
+
 // dialDaemon waits for the daemon's socket.
 func dialDaemon(ctx context.Context, socket string) (*api.Client, error) {
 	hello := api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "omni-bench", Version: "1", ID: rand.Text()}}

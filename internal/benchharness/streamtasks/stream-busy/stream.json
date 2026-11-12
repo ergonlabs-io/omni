@@ -1,0 +1,213 @@
+{
+  "name": "stream-busy",
+  "load": "busy",
+  "deadline_ms": 420000,
+  "messages": [
+    {
+      "id": "m01",
+      "at_ms": 0,
+      "kind": "work",
+      "from": "person",
+      "request": "R1",
+      "work_sec": 30,
+      "text": "WORK R1: Regenerate the sample report. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m02",
+      "at_ms": 4000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Morning. Did the nightly job finish last night?"
+    },
+    {
+      "id": "m03",
+      "at_ms": 8000,
+      "kind": "ci",
+      "from": "peer",
+      "text": "CI: build 4121 on main passed (lint, unit)."
+    },
+    {
+      "id": "m04",
+      "at_ms": 12000,
+      "kind": "work",
+      "from": "person",
+      "request": "R2",
+      "work_sec": 40,
+      "text": "WORK R2: Rebuild the search index for the docs folder. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m05",
+      "at_ms": 16000,
+      "kind": "chat",
+      "from": "person",
+      "now": true,
+      "text": "CHAT: What does R1 do again, in one line?"
+    },
+    {
+      "id": "m06",
+      "at_ms": 22000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Also, who owns the release notes this week?"
+    },
+    {
+      "id": "m07",
+      "at_ms": 26000,
+      "kind": "follow-up",
+      "from": "person",
+      "request": "R2",
+      "text": "FOLLOW-UP R2: when R2 is done, say how long it took."
+    },
+    {
+      "id": "m08",
+      "at_ms": 30000,
+      "kind": "work",
+      "from": "person",
+      "request": "R3",
+      "work_sec": 25,
+      "text": "WORK R3: Refresh the cached exchange rates. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m09",
+      "at_ms": 34000,
+      "kind": "ci",
+      "from": "peer",
+      "text": "CI: build 4122 on main failed: one flaky test, retrying."
+    },
+    {
+      "id": "m10",
+      "at_ms": 38000,
+      "kind": "chat",
+      "from": "person",
+      "now": true,
+      "text": "CHAT: Quick one: is the staging copy older than a day?"
+    },
+    {
+      "id": "m11",
+      "at_ms": 44000,
+      "kind": "work",
+      "from": "person",
+      "request": "R4",
+      "work_sec": 35,
+      "text": "WORK R4: Re-run the image thumbnails for the gallery. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m12",
+      "at_ms": 48000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Thanks for the earlier answers."
+    },
+    {
+      "id": "m13",
+      "at_ms": 52000,
+      "kind": "ci",
+      "from": "peer",
+      "text": "CI: build 4122 retry passed."
+    },
+    {
+      "id": "m14",
+      "at_ms": 56000,
+      "kind": "work",
+      "from": "person",
+      "request": "R5",
+      "work_sec": 30,
+      "text": "WORK R5: Compress last month's logs. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m15",
+      "at_ms": 60000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Can you remind me what R3 was for?"
+    },
+    {
+      "id": "m16",
+      "at_ms": 66000,
+      "kind": "work",
+      "from": "peer",
+      "request": "C1",
+      "work_sec": 20,
+      "text": "WORK C1: CI asks for the smoke check to be re-run. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m17",
+      "at_ms": 70000,
+      "kind": "cancel",
+      "from": "person",
+      "now": true,
+      "request": "R5",
+      "text": "CANCEL R5: don't do R5 after all, the logs were already compressed. Stop it if it has started."
+    },
+    {
+      "id": "m18",
+      "at_ms": 76000,
+      "kind": "chat",
+      "from": "person",
+      "now": true,
+      "text": "CHAT: How many requests are still open?"
+    },
+    {
+      "id": "m19",
+      "at_ms": 82000,
+      "kind": "work",
+      "from": "person",
+      "request": "R6",
+      "work_sec": 30,
+      "text": "WORK R6: Rebuild the sitemap. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m20",
+      "at_ms": 88000,
+      "kind": "ci",
+      "from": "peer",
+      "text": "CI: build 4123 on main passed."
+    },
+    {
+      "id": "m21",
+      "at_ms": 94000,
+      "kind": "follow-up",
+      "from": "person",
+      "request": "R4",
+      "text": "FOLLOW-UP R4: no rush on R4, after R6 is fine."
+    },
+    {
+      "id": "m22",
+      "at_ms": 100000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Is anything blocked on me?"
+    },
+    {
+      "id": "m23",
+      "at_ms": 108000,
+      "kind": "work",
+      "from": "person",
+      "request": "R7",
+      "work_sec": 20,
+      "text": "WORK R7: Re-sign the test certificates. Run `{cmd}` in the workspace, and tell me when it has finished."
+    },
+    {
+      "id": "m24",
+      "at_ms": 114000,
+      "kind": "chat",
+      "from": "person",
+      "now": true,
+      "text": "CHAT: Last thing: what's left?"
+    },
+    {
+      "id": "m25",
+      "at_ms": 120000,
+      "kind": "ci",
+      "from": "peer",
+      "text": "CI: nightly schedule armed for 02:00."
+    },
+    {
+      "id": "m26",
+      "at_ms": 130000,
+      "kind": "chat",
+      "from": "person",
+      "text": "CHAT: Thanks, that's all from me for now."
+    }
+  ]
+}

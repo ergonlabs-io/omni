@@ -15,6 +15,9 @@ type Step struct {
 	// Escalate asks to run with the whole container in reach, past the sandbox.
 	Escalate bool
 	Text     string
+	// Tool and Input are a call to any other tool, such as spawn or message.
+	Tool  string
+	Input map[string]any
 }
 
 // The two APIs a scripted model speaks.
@@ -136,16 +139,19 @@ func (s *Scripted) stream(w http.ResponseWriter, turn, input int, step Step) {
 	}})
 	var output int
 	stop := "end_turn"
-	if step.Bash != "" {
-		call := obj{"command": step.Bash, "timeout_ms": 600000}
+	if step.Bash != "" || step.Tool != "" {
+		name, call := "bash", obj{"command": step.Bash, "timeout_ms": 600000}
 		if step.Escalate {
 			call["escalate"], call["justification"] = "full", "scripted run"
+		}
+		if step.Tool != "" {
+			name, call = step.Tool, step.Input
 		}
 		input, _ := json.Marshal(call)
 		output = len(input) / 4
 		stop = "tool_use"
 		event("content_block_start", obj{"type": "content_block_start", "index": 0, "content_block": obj{
-			"type": "tool_use", "id": fmt.Sprintf("toolu_scripted_%d", turn), "name": "bash", "input": obj{}}})
+			"type": "tool_use", "id": fmt.Sprintf("toolu_scripted_%d", turn), "name": name, "input": obj{}}})
 		event("content_block_delta", obj{"type": "content_block_delta", "index": 0, "delta": obj{
 			"type": "input_json_delta", "partial_json": string(input)}})
 	} else {

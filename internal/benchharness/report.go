@@ -112,6 +112,8 @@ type Report struct {
 	// Caveats say what the sample can and can't prove.
 	Caveats []string     `json:"caveats"`
 	Runs    []*RunResult `json:"runs"`
+	// Stream is L-15's part, when the campaign ran message streams.
+	Stream *StreamReport `json:"stream,omitempty"`
 }
 
 func metric(seed string, perTask map[string][]float64) Metric {
@@ -338,7 +340,7 @@ func BuildReport(ctx ReportContext, all []*RunResult) *Report {
 	for _, run := range all {
 		ctx.CallsMade += run.Usage.Calls
 	}
-	r := &Report{Context: ctx, Runs: runs}
+	r := &Report{Context: ctx, Runs: runs, Stream: buildStreamReport(runs)}
 	var names []string
 	for _, run := range runs {
 		if !slices.Contains(names, run.Harness) {
@@ -437,6 +439,9 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "| %s | %s | %d | %s | %g | %s | %.1f | %.1f | %d | %d | %d | %s | %s |\n",
 			run.Task, run.Harness, run.Replicate, run.Status, run.Reward, run.AgentEnd, run.WallSec, run.VerifySec, run.Usage.Calls,
 			run.Diff.Files(), run.Diff.LinesAdded+run.Diff.LinesRemoved, strings.Join(run.Flags, " "), note)
+	}
+	if r.Stream != nil {
+		r.Stream.markdown(&b, c)
 	}
 	return b.String()
 }

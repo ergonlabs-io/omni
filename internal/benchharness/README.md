@@ -173,6 +173,51 @@ go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set
   private, and `repotasks-public/` holds the 21 made-up tasks from `evals/harness-compare` (15 base, 6
   hard), marked public. Run hosted models with `--tasks internal/benchharness/repotasks-public`.
 
+## Delegation under a message stream (L-15)
+
+Does a native session hand work to child sessions when it should, while messages keep
+arriving, and what does that do to task time and cost? `--set stream` runs
+`streamtasks/`: two made-up streams (`stream-busy`, a person and a CI peer in a group
+chat; `stream-quiet`, one person at a CLI) of work requests mixed with chat, follow-ups,
+a cancellation and CI notices at fixed offsets (`stream.go`, `stream.json`, checked by a
+test against the code). Work is `./work.sh <request> <seconds>`, which only waits: this
+measures scheduling, not the quality of any work.
+
+- **Delivery.** `omni-bench stream-drive` runs in the container and is an ordinary client.
+  A person's messages go in through `session.submit`, the ones where the person
+  interrupts (a status question, the cancellation) with mode `now`, which cuts off the
+  response being written and the calls that are safe to stop. CI messages come from a
+  second native session, the CI peer, whose model is a script in the container
+  (`PeerScripted`, behind `StreamRouter`): it sends each one with the `message` tool, so
+  it reaches the main session through the inbox. The peer's calls never reach the gate
+  or the call count. omni's defaults only let a session message its parent and
+  children, so the run's own home gets the user policy `peer * * allow`
+  (`StreamPeerPolicy`). The driver says yes to every approval, in every session.
+- **Arms.** `omni-stream-today` is omni as it ships. `omni-stream-delegate` adds
+  `DelegationFirstPrompt` as the workspace's `AGENTS.md`, a benchmark setting only. The
+  system prompt, tools and policy are the same in both.
+- **Recording.** Each run's outcome (`agent_detail` in `runs.jsonl`): every delivery with
+  its planned and actual offset; each work request's delivery time, finish time and
+  where its work ran (main session, a child, or not done); withdrawn requests done
+  anyway. The report adds an L-15 section: delegated against in main by arm and load,
+  task time p50 and p95, calls, input, output, cache read and cache write tokens and
+  dollars, and one row a run.
+- **Clock.** `--stream-scale` multiplies offsets and work times. A real run uses 1; the
+  scripted proof uses 0.1. The scale is part of the harness version, so a resume can't
+  mix scales.
+- **Caps.** As for any campaign: `--max-calls-total`, 900 by default for a hosted free
+  model. `TestAStreamRunStopsAtTheCallCap` drives a stream through the gate with a
+  cap of 4 and shows the run stop there.
+- **Scripted.** `--scripted-oracle` on the stream set serves `StreamScripted`, a policy
+  that runs work itself in today's arm and spawns a background child for it in the
+  delegate arm. It proves the path and says nothing about a model.
+
+```bash
+go run ./cmd/omni-bench run --tasks internal/benchharness/streamtasks --set stream \
+  --harness omni-stream-today,omni-stream-delegate --n 2 --model scripted-model \
+  --scripted-oracle --stream-scale 0.1 --out bench-out/l15-scripted
+```
+
 ## Projecting a campaign's cost
 
 ```bash

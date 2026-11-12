@@ -53,6 +53,9 @@ type Stage struct {
 type AgentEnd struct {
 	Exit int    `json:"exit"`
 	Code string `json:"code,omitempty"`
+	// Detail is what a harness's driver reported of the run, as JSON, such as a
+	// stream run's StreamOutcome.
+	Detail json.RawMessage `json:"detail,omitempty"`
 }
 
 // Harness adapts one coding agent to the runner.

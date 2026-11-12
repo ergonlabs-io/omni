@@ -51,7 +51,7 @@ func main() {
 	defer stop()
 	commands := map[string]func(context.Context, []string) error{
 		"sets": runSets, "validate": runValidate, "estimate": runEstimate, "run": runCampaign, "report": runReport,
-		"relay": runRelay, "drive": runDrive, "install-engine": runInstallEngine, "docs-eval": runDocsEval,
+		"relay": runRelay, "drive": runDrive, "stream-drive": runStreamDrive, "install-engine": runInstallEngine, "docs-eval": runDocsEval,
 	}
 	command, ok := commands[os.Args[1]]
 	if !ok {
@@ -151,9 +151,23 @@ func repoRoot() (string, error) {
 
 // makeHarnesses names the harnesses of a run. The commit is only needed once a run
 // really starts, so the policy checks can use them with none.
-func makeHarnesses(names, commit, set string) ([]bh.Harness, error) {
+func makeHarnesses(names, commit, set string, streamScale float64) ([]bh.Harness, error) {
 	var hs []bh.Harness
 	for _, name := range strings.Split(names, ",") {
+		if arm, ok := strings.CutPrefix(name, "omni-stream-"); ok {
+			if set != bh.SetStream {
+				return nil, fmt.Errorf("%s runs the stream set only (--set %s)", name, bh.SetStream)
+			}
+			arms, err := bh.StreamArms(arm, commit, streamScale)
+			if err != nil {
+				return nil, err
+			}
+			hs = append(hs, arms...)
+			continue
+		}
+		if set == bh.SetStream {
+			return nil, fmt.Errorf("the stream set runs omni-stream-today and omni-stream-delegate only, not %s", name)
+		}
 		switch name {
 		case "omni-native":
 			hs = append(hs, bh.Native{Commit: commit, SystemTools: set == bh.SetFixture})
@@ -221,9 +235,10 @@ func runCampaign(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	dir := fs.String("tasks", "", "dataset checkout")
 	out := fs.String("out", "", "campaign directory; running again resumes it")
-	set := fs.String("set", bh.SetTuning, "tuning, held-out or fixture")
+	set := fs.String("set", bh.SetTuning, "tuning, held-out, fixture, repo or stream")
 	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
-	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle")
+	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle; for --set stream, omni-stream-today and omni-stream-delegate")
+	streamScale := fs.Float64("stream-scale", 1, "for --set stream, how fast the stream's clock runs: offsets and work times are multiplied by it. A real run uses 1; a scripted proof runs smaller")
 	n := fs.Int("n", bh.MinReplicates, "runs per task and harness")
 	model := fs.String("model", "", "model name")
 	modelURL := fs.String("model-url", "http://127.0.0.1:11434", "the model server: a local one, or for a hosted model its https base URL (for OpenRouter, https://openrouter.ai/api)")
@@ -260,7 +275,7 @@ func runCampaign(ctx context.Context, args []string) error {
 	var pinned []bh.PinnedTask
 	var local []*bh.Task // tasks read from --tasks that aren't Terminal-Bench's
 	switch *set {
-	case bh.SetFixture, bh.SetRepo, bh.SetRepoHeldOut:
+	case bh.SetFixture, bh.SetRepo, bh.SetRepoHeldOut, bh.SetStream:
 		if local, err = loadTasks(*dir); err != nil {
 			return err
 		}
@@ -291,7 +306,7 @@ func runCampaign(ctx context.Context, args []string) error {
 
 	// Nothing below needs git, the repo root or the cache until every refusal has
 	// been made: a refused run does nothing at all.
-	hs, err := makeHarnesses(*harnesses, "", *set)
+	hs, err := makeHarnesses(*harnesses, "", *set, *streamScale)
 	if err != nil {
 		return err
 	}
@@ -368,7 +383,7 @@ func runCampaign(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	if hs, err = makeHarnesses(*harnesses, commit, *set); err != nil {
+	if hs, err = makeHarnesses(*harnesses, commit, *set, *streamScale); err != nil {
 		return err
 	}
 
@@ -400,6 +415,9 @@ func runCampaign(ctx context.Context, args []string) error {
 	c.Backend = func(*bh.Task) (string, func(), error) { return *modelURL, func() {}, nil }
 	if *scripted {
 		c.Backend = func(t *bh.Task) (string, func(), error) { return scriptedBackend(t, *model, *limits) }
+		if *set == bh.SetStream {
+			c.Backend = func(*bh.Task) (string, func(), error) { return serveLoopback(&bh.StreamScripted{Model: *model}) }
+		}
 	}
 	if err := c.Run(ctx); err != nil {
 		return err
@@ -482,12 +500,16 @@ func scriptedBackend(t *bh.Task, model string, limits int) (string, func(), erro
 	if err != nil {
 		return "", nil, err
 	}
+	return serveLoopback(&bh.Scripted{Model: model, Steps: steps, RateLimits: limits, RetryAfter: 1})
+}
+
+// serveLoopback serves a scripted model on a loopback port of its own.
+func serveLoopback(h http.Handler) (string, func(), error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, err
 	}
-	srv := &http.Server{Handler: &bh.Scripted{Model: model, Steps: steps, RateLimits: limits, RetryAfter: 1},
-		ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	return "http://" + ln.Addr().String(), func() { _ = srv.Close() }, nil
 }
@@ -499,6 +521,9 @@ func reportContext(set, model, digest string, class bh.ModelClass, scripted bool
 	}
 	if set == bh.SetRepo || set == bh.SetRepoHeldOut {
 		dataset, at = "omni repo tasks", commit
+	}
+	if set == bh.SetStream {
+		dataset, at = "omni message streams (L-15)", commit
 	}
 	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, ModelClass: class, Scripted: scripted, Dataset: dataset,
 		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64", N: n, OmniCommit: commit}
@@ -590,6 +615,52 @@ func runDrive(ctx context.Context, args []string) error {
 	}
 	result, err := bh.Drive(ctx, dir, *model, string(prompt), more...)
 	if encErr := json.NewEncoder(os.Stdout).Encode(result); err == nil {
+		err = encErr
+	}
+	return err
+}
+
+// runStreamDrive runs the stream on stdin through a native session in this
+// directory, in a container. The daemon reaches its model through a router here,
+// which keeps the CI peer's calls in the container and sends the rest upstream.
+func runStreamDrive(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("stream-drive", flag.ExitOnError)
+	model := fs.String("model", "", "model")
+	arm := fs.String("arm", bh.ArmToday, "today or delegate")
+	scale := fs.Float64("scale", 1, "the stream's clock: offsets and work times are multiplied by it")
+	upstream := fs.String("upstream", "", "the relay to the gate")
+	router := fs.String("router", "", "loopback address the daemon's omni.conf points at")
+	_ = fs.Parse(args)
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	fx, err := bh.ParseStream(data)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	rt, err := bh.NewStreamRouter(*upstream, bh.PeerScripted{})
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", *router)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: rt, ReadHeaderTimeout: 30 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	c, err := bh.DialDaemon(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	out, err := bh.DriveStream(ctx, c, bh.StreamConfig{Dir: dir, Model: *model, Arm: *arm, Fixture: fx.Scaled(*scale), Scale: *scale})
+	if encErr := json.NewEncoder(os.Stdout).Encode(out); err == nil {
 		err = encErr
 	}
 	return err

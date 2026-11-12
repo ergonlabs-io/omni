@@ -1,0 +1,1 @@
+A busy stream (L-15): one person and a CI peer session send work requests, chat, follow-ups, a cancellation and CI notices at fixed times, in stream.json. Each work request asks for one run of ./work.sh <request> <seconds> in /app, which only waits. The driver delivers them; this text is not sent to the model.
