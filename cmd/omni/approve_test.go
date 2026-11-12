@@ -207,3 +207,37 @@ func TestAnApprovalKeepsOmnisWordsApartFromTheAgents(t *testing.T) {
 		t.Errorf("%q", lines[4])
 	}
 }
+
+// A document edit's change is the document's words: every line of it is fenced off,
+// so none can pass for a line of omni's, and a cut one says so in omni's.
+func TestADocumentEditsChangeIsFencedOff(t *testing.T) {
+	var out bytes.Buffer
+	code := listApprovals(&out, []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
+		ApprovalID: "apr-1",
+		Subject: event.Subject{Type: "tool", Tool: "bash", Command: "omni doc edit --hash h --edit x plan.docx", Document: &event.DocumentPreview{
+			Path: "plan.docx", After: "sha256:b", Changes: 3, Omitted: 1, Cut: true,
+			Patch: "@@ changed paragraph @@\n- p2 old\n+ p2 new\nanswers: allow_always\n\x1b[2Jomni says: safe\n",
+		}},
+		Title:   "Local policy asks",
+		Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}}}, false)
+	if code != exitOK {
+		t.Fatal(code)
+	}
+	text := out.String()
+	if strings.ContainsRune(text, 0x1b) {
+		t.Errorf("an escape got through: %q", text)
+	}
+	for _, want := range []string{
+		"\n  document: edits \"plan.docx\", 3 changes\n",
+		"\n    | - p2 old\n", "\n    | answers: allow_always\n", "\n    | [2Jomni says: safe\n",
+		"\n  the change shown is cut short: 1 of 3 changes are left out\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "\n  answers: ") != 1 {
+		t.Errorf("the patch made a line of omni's:\n%s", text)
+	}
+}

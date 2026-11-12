@@ -555,11 +555,35 @@ func (m *Servers) docStep(ctx context.Context, sub tools.Call, step scriptrun.St
 		labels = append(labels, "document "+strconv.Quote(filepath.Base(f)))
 	}
 	line := shellLine(argv)
+	// An edit is made first on a private copy, so that whoever is asked about it sees
+	// what it changes. The change is the document worker's, put on the question by
+	// omni: nothing the script passes can word it.
+	var preview tools.EditPreview
+	if pv, ok := docs.(editPreviewer); ok && step.Op == "edit" {
+		p, err := pv.PreviewEdit(ctx, req, env)
+		if err != nil {
+			if ctx.Err() != nil {
+				return scriptrun.Reply{}, ctx.Err()
+			}
+			return scriptrun.Reply{Refusal: err.Error(), Labels: labels}, nil
+		}
+		preview = p
+		defer p.Discard()
+		env = withPreview(env, p.Preview())
+	}
 	if err := m.authorizeDoc(ctx, sub, step.Op, line, env); err != nil {
 		if ctx.Err() != nil {
 			return scriptrun.Reply{}, ctx.Err()
 		}
 		return scriptrun.Reply{Refusal: err.Error()}, nil
+	}
+	if preview != nil {
+		// What is put in place is the copy that was shown, or nothing.
+		text, err := preview.Commit()
+		if err != nil {
+			return scriptrun.Reply{Refusal: err.Error(), Labels: labels}, nil
+		}
+		return scriptrun.Reply{Text: text, Labels: labels}, nil
 	}
 	reply := docs.Handle(ctx, req, env)
 	switch {
@@ -574,6 +598,51 @@ func (m *Servers) docStep(ctx context.Context, sub tools.Call, step scriptrun.St
 		text = reply.Stdout
 	}
 	return scriptrun.Reply{Refusal: text, Labels: labels}, nil
+}
+
+// editPreviewer is a document service that can make an edit on a private copy
+// before anyone is asked about it: docs.Service is one.
+type editPreviewer interface {
+	PreviewEdit(ctx context.Context, req docwire.CLIRequest, env tools.Env) (tools.EditPreview, error)
+}
+
+// withPreview is env for one edit step: any question it asks carries the edit's
+// change, set here, over whatever the request had.
+func withPreview(env tools.Env, doc event.DocumentPreview) tools.Env {
+	sink, gate := env.Sink, env.Gate
+	if sink != nil {
+		sink = previewSink{sink, doc}
+	}
+	if gate != nil {
+		gate = previewGate{gate, doc}
+	}
+	return envWith(env, sink, gate)
+}
+
+func withDocument(req event.ApprovalRequest, doc event.DocumentPreview) event.ApprovalRequest {
+	req.Subject.Document = &doc
+	return req
+}
+
+type previewSink struct {
+	event.Sink
+	doc event.DocumentPreview
+}
+
+func (s previewSink) Emit(item event.Item) error {
+	if r, ok := item.Body.(event.ApprovalRequest); ok {
+		item.Body = withDocument(r, s.doc)
+	}
+	return s.Sink.Emit(item)
+}
+
+type previewGate struct {
+	tools.Gate
+	doc event.DocumentPreview
+}
+
+func (g previewGate) Wait(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error) {
+	return g.Gate.Wait(ctx, withDocument(req, g.doc))
 }
 
 // docReads are _doc's steps that only read: they change no file and send nothing.
@@ -689,11 +758,16 @@ func scriptStepEnv(env tools.Env, parent event.ToolCallID, hold scriptrun.Hold) 
 	if env.Gate != nil {
 		gate = heldGate{env.Gate, hold, parent}
 	}
+	return envWith(env, parentSink{env.Sink, parent}, gate)
+}
+
+// envWith is env with its sink and gate replaced, made whole, field by field.
+func envWith(env tools.Env, sink event.Sink, gate tools.Gate) tools.Env {
 	return tools.Env{
 		Turn:      env.Turn,
 		Workspace: env.Workspace,
 		Sandbox:   env.Sandbox,
-		Sink:      parentSink{env.Sink, parent},
+		Sink:      sink,
 		Gate:      gate,
 		Policy:    env.Policy,
 		Images:    env.Images,

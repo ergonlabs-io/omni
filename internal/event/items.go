@@ -377,8 +377,13 @@ type Subject struct {
 	// it alone: see policy.Prompt.
 	Action *Action `json:"action,omitempty"`
 	// Consequence is what a step with an Action would bring about, as omni words it.
-	Consequence    *Consequence    `json:"consequence,omitempty"`
-	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
+	Consequence *Consequence `json:"consequence,omitempty"`
+	// Document is what a document edit would change, worked out by omni's document
+	// worker on a private copy before the person is asked. omni sets it, never the
+	// model; but its Patch is the document's own words, so a client shows it as
+	// content, never as omni's.
+	Document       *DocumentPreview `json:"document,omitempty"`
+	ResponseSchema json.RawMessage  `json:"responseSchema,omitempty"`
 	// FieldOrder is the order the asker listed ResponseSchema's properties in. An
 	// object doesn't keep one once it has been decoded, in omni or in a client.
 	FieldOrder []string `json:"fieldOrder,omitempty"`
@@ -423,6 +428,35 @@ type Consequence struct {
 	PersonOnly bool `json:"personOnly,omitempty"`
 	// Values are the exact values the step uses, cut to fit.
 	Values []ConsequenceValue `json:"values,omitempty"`
+}
+
+// DocumentPreview is a document edit as it would land, made on a private copy that
+// nothing in the session's files can see, so a person can judge it before saying
+// yes. A yes puts exactly that copy in place, and only if the document still has
+// the hash it had when the preview was made.
+type DocumentPreview struct {
+	// Path is the document the edit saves to, relative to the session's working
+	// tree when it is inside it.
+	Path string `json:"path"`
+	// Source is the document the edits were made to, when they are saved
+	// somewhere else (omni doc edit --out).
+	Source string `json:"source,omitempty"`
+	// New says nothing is at Path yet: the preview compares with Source.
+	New bool `json:"new,omitempty"`
+	// Before is the hash of what is at Path now, After the hash of what a yes puts there.
+	Before string `json:"before,omitempty"`
+	After  string `json:"after"`
+	// Patch is the change as `omni doc diff` prints it: each changed item of the
+	// document's view, its anchor, and any text a reader wouldn't see quoted after a
+	// [label]. It is the document's content, which may be hostile: a client shows
+	// it verbatim as data, never as a sentence of omni's.
+	Patch string `json:"patch"`
+	// Changes is how many changes there are, Omitted how many of them Patch leaves out.
+	Changes int `json:"changes"`
+	Omitted int `json:"omitted,omitempty"`
+	// Cut says Patch stops short of the whole change: Omitted changes are missing,
+	// or it was cut to fit.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // ConsequenceValue is one exact value a step uses. Label is omni's; Value may be a

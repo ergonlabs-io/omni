@@ -59,6 +59,8 @@ func allBodies() []Body {
 					Undo: UndoNo, UndoText: "This can't be undone.", PersonOnly: true,
 					Values: []ConsequenceValue{{Label: ValueTyped, Value: "48.20"}},
 				},
+				Document: &DocumentPreview{Path: "plan.docx", Source: "old.docx", New: true, Before: "sha256:a", After: "sha256:b",
+					Patch: "@@ changed paragraph @@\n- p2 old\n+ p2 new\n", Changes: 2, Omitted: 1, Cut: true},
 			},
 			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,

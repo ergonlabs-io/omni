@@ -194,6 +194,10 @@ type Request struct {
 	// Drawn is what the drawn check found of a PDF, for a view or a read to
 	// label.
 	Drawn *DrawnInput `json:"drawn,omitempty"`
+	// Grant is directories of the daemon's own that the call reads, as a check's
+	// copies are: an edit's private result, for a diff to compare. The worker is
+	// never sent it; the sandbox gives them to it to read and no more.
+	Grant []string `json:"-"`
 }
 
 // Result is what a call found or made. Files are in Dir, which the caller owns

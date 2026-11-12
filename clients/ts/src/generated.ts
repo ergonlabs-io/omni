@@ -88,6 +88,7 @@ DocumentPage?: DocumentPage
 DocumentPagesParams?: DocumentPagesParams
 DocumentPagesResult?: DocumentPagesResult
 DocumentPasswordParams?: DocumentPasswordParams
+DocumentPreview?: DocumentPreview
 Empty?: Empty
 Entry?: Entry
 EntryParams?: EntryParams
@@ -347,6 +348,7 @@ export interface Subject {
 action?: (Action | null)
 command?: (string | null)
 consequence?: (Consequence | null)
+document?: (DocumentPreview | null)
 escalation?: (string | null)
 fieldOrder?: (string[] | null)
 responseSchema?: unknown
@@ -368,6 +370,17 @@ values?: (ConsequenceValue[] | null)
 export interface ConsequenceValue {
 label: string
 value: string
+}
+export interface DocumentPreview {
+after: string
+before?: (string | null)
+changes: number
+cut?: (boolean | null)
+new?: (boolean | null)
+omitted?: (number | null)
+patch: string
+path: string
+source?: (string | null)
 }
 export interface Artifact {
 encrypted?: (boolean | null)

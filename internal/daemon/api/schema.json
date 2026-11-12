@@ -3208,6 +3208,79 @@
       ],
       "type": "object"
     },
+    "DocumentPreview": {
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changes": {
+          "type": "integer"
+        },
+        "cut": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "omitted": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "after",
+        "patch",
+        "changes"
+      ],
+      "type": "object"
+    },
     "Empty": {
       "properties": {},
       "required": [],
@@ -9232,6 +9305,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Consequence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "document": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentPreview"
             },
             {
               "type": "null"

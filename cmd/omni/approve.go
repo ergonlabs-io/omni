@@ -178,6 +178,9 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int 
 		if s.Command != "" && s.Consequence == nil {
 			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
 		}
+		if s.Document != nil {
+			documentPreview(w, *s.Document)
+		}
 		if len(s.ResponseSchema) > 0 {
 			fmt.Fprintf(w, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
 		}
@@ -187,6 +190,29 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int 
 		fmt.Fprintln(os.Stderr, "to answer one: omni approve <approval-id> [--reject | --always]")
 	}
 	return exitOK
+}
+
+// documentPreview shows what a document edit would change. The patch is the
+// document's own words, so every line of it is fenced off behind "| ", where
+// none can pass for a line of omni's.
+func documentPreview(w io.Writer, d event.DocumentPreview) {
+	what := "edits " + strconv.Quote(event.Clean(d.Path))
+	switch {
+	case d.New && d.Source != "":
+		what = "makes " + strconv.Quote(event.Clean(d.Path)) + " from " + strconv.Quote(event.Clean(d.Source))
+	case d.Source != "":
+		what += " from " + strconv.Quote(event.Clean(d.Source))
+	}
+	fmt.Fprintf(w, "  document: %s, %d %s\n", what, d.Changes, map[bool]string{true: "change", false: "changes"}[d.Changes == 1])
+	for _, line := range strings.Split(strings.TrimRight(d.Patch, "\n"), "\n") {
+		fmt.Fprintf(w, "    | %s\n", event.Clean(line))
+	}
+	switch {
+	case d.Omitted > 0:
+		fmt.Fprintf(w, "  the change shown is cut short: %d of %d changes are left out\n", d.Omitted, d.Changes)
+	case d.Cut:
+		fmt.Fprintln(w, "  the change shown is cut short")
+	}
 }
 
 // decide answers an approval. Where the request is still listed, an answer it can't

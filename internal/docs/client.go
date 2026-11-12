@@ -268,6 +268,9 @@ func (c *Client) run(ctx context.Context, req Request, format Format, staged, ca
 			folders = append(folders, event.Folder{Path: filepath.Dir(req.Before), Access: event.AccessRO})
 		}
 	}
+	for _, g := range req.Grant {
+		folders = append(folders, event.Folder{Path: g, Access: event.AccessRO})
+	}
 	policy := sandbox.Policy{Folders: folders}
 	if staged != "" {
 		policy.Programs = []string{staged}

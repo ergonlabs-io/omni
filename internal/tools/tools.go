@@ -124,6 +124,17 @@ type Documents interface {
 	Serve(ctx context.Context, conn io.ReadWriter, env Env)
 }
 
+// EditPreview is a document edit made on a private copy, outside the session's
+// files, waiting on a person. Commit puts exactly that copy in place, refusing if
+// the document has changed since the preview; Discard drops it. Exactly one of them
+// is called, once.
+type EditPreview interface {
+	Preview() event.DocumentPreview
+	// Commit returns what the edit's reply would have said.
+	Commit() (string, error)
+	Discard()
+}
+
 // Check puts a query to the session's policy. With none, nothing has been allowed,
 // so it comes down to asking.
 func (e Env) Check(ctx context.Context, q policy.Query) (policy.Verdict, error) {

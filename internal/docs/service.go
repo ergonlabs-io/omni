@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -494,26 +495,54 @@ func slideNumber(at string, start bool) (int, error) {
 // file, or to --out, and only if the file still has the hash the edits name,
 // checked again at the moment the result goes in its place.
 func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, error) {
-	files, err := s.files(req, env, 1)
+	j, err := s.applyEdit(ctx, req, env)
 	if err != nil {
 		return "", err
 	}
+	defer j.res.RemoveOutput()
+	want := ""
+	if j.target == j.file {
+		want = j.hash
+	}
+	if err := install(j.res.Saved, j.target, want, ""); err != nil {
+		return "", err
+	}
+	return j.reply()
+}
+
+// editJob is an edit the worker has made, its result still in the worker's own
+// output, outside the session's files, until it is installed or removed.
+type editJob struct {
+	file, target string
+	hash         string
+	edits        []Edit
+	recalc, json bool
+	res          *Result
+}
+
+// applyEdit checks an edit request and has the worker make it. Nothing in the
+// session's files changes: the result is the caller's to install or remove.
+func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env tools.Env) (*editJob, error) {
+	files, err := s.files(req, env, 1)
+	if err != nil {
+		return nil, err
+	}
 	file := files[0]
 	if req.Hash == "" {
-		return "", usage("omni doc edit needs --hash: the hash of the view the edits were made from. Read the document first")
+		return nil, usage("omni doc edit needs --hash: the hash of the view the edits were made from. Read the document first")
 	}
 	format, _ := FormatOf(file)
 	edits, recalc, err := toEdits(format, req.Edits)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	target := file
 	if req.Out != "" {
 		if target, err = s.place(req.Cwd, req.Out, env); err != nil {
-			return "", err
+			return nil, err
 		}
 		if f, ok := FormatOf(target); !ok || f != format {
-			return "", usage("--out must be a %s file, as %s is", format, filepath.Base(file))
+			return nil, usage("--out must be a %s file, as %s is", format, filepath.Base(file))
 		}
 	}
 	if err := env.Sandbox.CheckWrite(target); err != nil {
@@ -521,25 +550,28 @@ func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.En
 		if name == "" {
 			name = filepath.Base(file)
 		}
-		return "", errorf(Invalid, "%s isn't somewhere this session can write.", name)
+		return nil, errorf(Invalid, "%s isn't somewhere this session can write.", name)
 	}
 	res, err := s.Client.Do(ctx, Request{Op: OpEdit, Input: file, Hash: req.Hash, Edits: edits})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer res.RemoveOutput()
 	if res.Saved == "" {
-		return "", errorf(Failed, "The document engine saved nothing, so nothing was changed.")
+		res.RemoveOutput()
+		return nil, errorf(Failed, "The document engine saved nothing, so nothing was changed.")
 	}
-	if err := s.install(res.Saved, target, file, req.Hash); err != nil {
-		return "", err
-	}
-	if req.JSON {
+	return &editJob{file: file, target: target, hash: req.Hash, edits: edits, recalc: recalc, json: req.JSON, res: res}, nil
+}
+
+// reply is what an installed edit says.
+func (j *editJob) reply() (string, error) {
+	res, edits, target := j.res, j.edits, j.target
+	if j.json {
 		return jsonText(map[string]any{"saved": target, "hash": res.SavedHash, "applied": res.Applied})
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Saved %s, which now has the hash %s. Edit it again with that hash, or read it again first.\n", filepath.Base(target), res.SavedHash)
-	if recalc {
+	if j.recalc {
 		b.WriteString("Every formula was calculated again.\n")
 	}
 	for i, a := range res.Applied {
@@ -560,13 +592,20 @@ func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.En
 	return b.String(), nil
 }
 
-// install puts a saved document in its place: over the original only if the
-// original still has the hash the edit named, checked now, and either way by a
-// rename within the target's directory, so nothing ever sees half a file.
-func (s *Service) install(saved, target, original, hash string) error {
+// absent is the hash install wants of a target that must not exist yet.
+const absent = "absent"
+
+// install puts a saved document in its place by a rename within the target's
+// directory, so nothing ever sees half a file. want is the hash the target must
+// still have, checked now: empty for none, absent for no file at all. savedHash, if
+// given, is the hash the saved document must have, checked on the bytes installed.
+func install(saved, target, want, savedHash string) error {
 	data, err := os.ReadFile(saved)
 	if err != nil {
 		return errorf(Failed, "The document worker's result couldn't be read, so nothing was changed.")
+	}
+	if savedHash != "" && HashOf(data) != savedHash {
+		return errorf(Failed, "The edit's result changed after it was shown, so nothing was changed.")
 	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(target); err == nil {
@@ -587,10 +626,16 @@ func (s *Service) install(saved, target, original, hash string) error {
 	if werr != nil {
 		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
 	}
-	if target == original {
-		cur, err := hashFile(original)
-		if err != nil || !sameHash(hash, cur) {
-			return staleError(original)
+	switch want {
+	case "":
+	case absent:
+		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+			return errorf(Stale, "%s was made since this edit was shown, so nothing was changed. Make the edit again.", filepath.Base(target))
+		}
+	default:
+		cur, err := hashFile(target)
+		if err != nil || !sameHash(want, cur) {
+			return staleError(target)
 		}
 	}
 	if err := os.Rename(tmp.Name(), target); err != nil {
