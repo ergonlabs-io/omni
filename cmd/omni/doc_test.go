@@ -32,30 +32,30 @@ func TestDocArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.loadEdits(strings.NewReader("")); err != nil {
+	if err := loadEdits(a, strings.NewReader("")); err != nil {
 		t.Fatal(err)
 	}
-	if a.req.Verb != "edit" || a.req.Hash != "sha256:ab" || len(a.req.Edits) != 2 || a.req.Out != "o.docx" || !a.req.JSON || a.req.Files[0] != "r.docx" {
-		t.Fatalf("%+v", a.req)
+	if a.Req.Verb != "edit" || a.Req.Hash != "sha256:ab" || len(a.Req.Edits) != 2 || a.Req.Out != "o.docx" || !a.Req.JSON || a.Req.Files[0] != "r.docx" {
+		t.Fatalf("%+v", a.Req)
 	}
 	a, err = parseDocArgs([]string{"edit", "r.docx", "--hash", "h", "--edits", "-"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.loadEdits(strings.NewReader(`[{"op":"delete-slide","at":"s2"},{"op":"add-slide","after":"start"}]`)); err != nil || len(a.req.Edits) != 2 {
-		t.Fatalf("%v %d", err, len(a.req.Edits))
+	if err := loadEdits(a, strings.NewReader(`[{"op":"delete-slide","at":"s2"},{"op":"add-slide","after":"start"}]`)); err != nil || len(a.Req.Edits) != 2 {
+		t.Fatalf("%v %d", err, len(a.Req.Edits))
 	}
 	a, err = parseDocArgs([]string{"read", "paper.pdf", "--pages", "40-60", "--offset", "2"})
-	if err != nil || len(a.req.Pages) != 21 || a.req.Pages[0] != 40 || a.req.Offset != 2 {
-		t.Fatalf("%v %+v", err, a.req)
+	if err != nil || len(a.Req.Pages) != 21 || a.Req.Pages[0] != 40 || a.Req.Offset != 2 {
+		t.Fatalf("%v %+v", err, a.Req)
 	}
 	a, err = parseDocArgs([]string{"render", "d.pptx", "--pages", "1,3-5"})
-	if err != nil || len(a.req.Pages) != 4 || a.req.Pages[3] != 5 {
-		t.Fatalf("%v %v", err, a.req.Pages)
+	if err != nil || len(a.Req.Pages) != 4 || a.Req.Pages[3] != 5 {
+		t.Fatalf("%v %v", err, a.Req.Pages)
 	}
 	a, err = parseDocArgs([]string{"look", "scan.pdf", "--pages", "2-3"})
-	if err != nil || a.req.Verb != "look" || len(a.req.Pages) != 2 || a.req.Files[0] != "scan.pdf" {
-		t.Fatalf("%v %+v", err, a.req)
+	if err != nil || a.Req.Verb != "look" || len(a.Req.Pages) != 2 || a.Req.Files[0] != "scan.pdf" {
+		t.Fatalf("%v %+v", err, a.Req)
 	}
 	for _, bad := range [][]string{
 		{"look", "scan.pdf", "--json"},       // look shows pictures, not JSON
@@ -77,7 +77,7 @@ func TestDocArgs(t *testing.T) {
 		}
 	}
 	a, _ = parseDocArgs([]string{"edit", "r.docx", "--hash", "h", "--edit", "[1,2"})
-	if err := a.loadEdits(strings.NewReader("")); err == nil {
+	if err := loadEdits(a, strings.NewReader("")); err == nil {
 		t.Error("bad JSON was taken")
 	}
 }
@@ -85,7 +85,7 @@ func TestDocArgs(t *testing.T) {
 func TestDocDiffTurnArgs(t *testing.T) {
 	for _, turn := range []string{"current", "turn_synthetic"} {
 		a, err := parseDocArgs([]string{"diff", "--turn", turn, "--json"})
-		if err != nil || a.req.Turn != turn || !a.req.JSON || len(a.req.Files) != 0 {
+		if err != nil || a.Req.Turn != turn || !a.Req.JSON || len(a.Req.Files) != 0 {
 			t.Fatalf("turn: %+v %v", a, err)
 		}
 	}

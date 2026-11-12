@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
-	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
@@ -113,12 +109,7 @@ EXIT STATUS
 `
 
 // docArgs is what `omni doc` was asked, before a session sees it.
-type docArgs struct {
-	help  bool
-	req   docwire.CLIRequest
-	edits []string
-	from  string // --edits
-}
+type docArgs = docwire.Args
 
 func runDoc(inv *Invocation) int {
 	args := inv.SubcommandArgs
@@ -132,18 +123,18 @@ func runDoc(inv *Invocation) int {
 		fmt.Fprintf(os.Stderr, "  see: omni doc --help\n")
 		return exitUsage
 	}
-	if a.help {
+	if a.Help {
 		fmt.Fprint(os.Stdout, docHelp)
 		return exitOK
 	}
-	if err := a.loadEdits(os.Stdin); err != nil {
+	if err := loadEdits(a, os.Stdin); err != nil {
 		errorf("%v\n", err)
 		return exitUsage
 	}
 	if cwd, err := os.Getwd(); err == nil {
-		a.req.Cwd = cwd
+		a.Req.Cwd = cwd
 	}
-	reply, err := docwire.Call(a.req)
+	reply, err := docwire.Call(a.Req)
 	switch {
 	case errors.Is(err, docwire.ErrNoSession):
 		errorf("omni doc works only in a command an omni session runs\n")
@@ -165,190 +156,21 @@ func runDoc(inv *Invocation) int {
 	return reply.Exit
 }
 
-func parseDocArgs(args []string) (*docArgs, error) {
-	a := &docArgs{}
-	verb := args[0]
-	switch verb {
-	case "--help", "-h", "help":
-		a.help = true
-		return a, nil
-	case "read", "edit", "render", "look", "diff", "check":
-	default:
-		return nil, fmt.Errorf("there is no omni doc %q: it reads, edits, renders, looks, diffs and checks", verb)
-	}
-	a.req.Verb = verb
-	takes := map[string][]string{
-		"read":   {"--offset", "--pages", "--json"},
-		"edit":   {"--hash", "--edit", "--edits", "--out", "--json"},
-		"render": {"--pages", "--out", "--json"},
-		"look":   {"--pages"},
-		"diff":   {"--json", "--turn"},
-		"check":  {"--pages", "--json"},
-	}[verb]
-	rest := args[1:]
-	for i := 0; i < len(rest); i++ {
-		arg := rest[i]
-		if arg == "--help" || arg == "-h" {
-			a.help = true
-			return a, nil
-		}
-		if arg == "--" {
-			a.req.Files = append(a.req.Files, rest[i+1:]...)
-			break
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			a.req.Files = append(a.req.Files, arg)
-			continue
-		}
-		name, value, inline := strings.Cut(arg, "=")
-		known := false
-		for _, t := range takes {
-			known = known || t == name
-		}
-		if !known {
-			return nil, fmt.Errorf("omni doc %s doesn't take %s", verb, name)
-		}
-		if name == "--json" {
-			if inline {
-				return nil, fmt.Errorf("--json takes no value")
-			}
-			a.req.JSON = true
-			continue
-		}
-		if !inline {
-			if i+1 == len(rest) {
-				return nil, fmt.Errorf("%s needs a value", name)
-			}
-			i++
-			value = rest[i]
-		}
-		switch name {
-		case "--turn":
-			if value == "" {
-				return nil, fmt.Errorf("--turn needs a turn id or current")
-			}
-			a.req.Turn = value
-		case "--offset":
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 0 {
-				return nil, fmt.Errorf("--offset is a number of items, 0 or more, not %q", value)
-			}
-			a.req.Offset = n
-		case "--hash":
-			a.req.Hash = value
-		case "--edit":
-			a.edits = append(a.edits, value)
-		case "--edits":
-			if a.from != "" {
-				return nil, fmt.Errorf("--edits is given once")
-			}
-			a.from = value
-		case "--out":
-			a.req.Out = value
-		case "--pages":
-			pages, err := parsePages(value)
-			if err != nil {
-				return nil, err
-			}
-			a.req.Pages = pages
-		}
-	}
-	want := map[string]int{"diff": 2}[verb]
-	if want == 0 {
-		want = 1
-	}
-	if verb == "diff" && a.req.Turn != "" {
-		want = 0
-	}
-	if len(a.req.Files) != want {
-		if want == 0 {
-			return nil, fmt.Errorf("omni doc diff --turn takes no document paths")
-		}
-		if want == 2 {
-			return nil, fmt.Errorf("omni doc diff takes two documents, and got %d", len(a.req.Files))
-		}
-		return nil, fmt.Errorf("omni doc %s takes one document, and got %d", verb, len(a.req.Files))
-	}
-	if verb == "edit" {
-		if a.req.Hash == "" {
-			return nil, fmt.Errorf("omni doc edit needs --hash, from the first line of omni doc read")
-		}
-		if len(a.edits) == 0 && a.from == "" {
-			return nil, fmt.Errorf("omni doc edit needs --edit '<json>' or --edits <file>")
-		}
-	}
-	return a, nil
-}
+// parseDocArgs reads `omni doc`'s arguments, as the daemon reads them too when it
+// previews a plain `omni doc edit` from bash.
+func parseDocArgs(args []string) (*docArgs, error) { return docwire.ParseArgs(args) }
 
-// parsePages reads a list such as 1,3-5.
-func parsePages(s string) ([]int, error) {
-	var out []int
-	for _, part := range strings.Split(s, ",") {
-		lo, hi, isRange := strings.Cut(strings.TrimSpace(part), "-")
-		a, err := strconv.Atoi(lo)
-		b := a
-		if err == nil && isRange {
-			b, err = strconv.Atoi(hi)
-		}
-		if err != nil || a < 1 || b < a || b-a > 100 || len(out) > 100 {
-			return nil, fmt.Errorf("--pages is a list of pages from 1, such as 1,3-5, not %q", s)
-		}
-		for p := a; p <= b; p++ {
-			out = append(out, p)
-		}
-	}
-	return out, nil
-}
-
-// maxEdits bounds an --edits file.
-const maxEdits = 4 << 20
-
-// loadEdits reads --edit and --edits into the request, each edit as its JSON.
-func (a *docArgs) loadEdits(stdin io.Reader) error {
-	for _, e := range a.edits {
-		raw, err := editsOf([]byte(e))
+// loadEdits reads --edit and --edits into the request: --edits from its file, or
+// from stdin for -.
+func loadEdits(a *docArgs, stdin io.Reader) error {
+	var from io.Reader = stdin
+	if a.From != "" && a.From != "-" {
+		f, err := os.Open(a.From)
 		if err != nil {
-			return fmt.Errorf("--edit: %v", err)
-		}
-		a.req.Edits = append(a.req.Edits, raw...)
-	}
-	if a.from == "" {
-		return nil
-	}
-	var r io.Reader = stdin
-	if a.from != "-" {
-		f, err := os.Open(a.from)
-		if err != nil {
-			return fmt.Errorf("--edits: can't read %s", a.from)
+			return fmt.Errorf("--edits: can't read %s", a.From)
 		}
 		defer f.Close()
-		r = f
+		from = f
 	}
-	b, err := io.ReadAll(io.LimitReader(r, maxEdits+1))
-	if err != nil || len(b) > maxEdits {
-		return fmt.Errorf("--edits: can't read %s, or it is over 4 MiB", a.from)
-	}
-	raw, err := editsOf(b)
-	if err != nil {
-		return fmt.Errorf("--edits: %v", err)
-	}
-	a.req.Edits = append(a.req.Edits, raw...)
-	return nil
-}
-
-// editsOf is one JSON edit, or a list of them.
-func editsOf(b []byte) ([]json.RawMessage, error) {
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '[' {
-		var list []json.RawMessage
-		if err := json.Unmarshal(b, &list); err != nil {
-			return nil, fmt.Errorf("isn't a JSON list of edits: %v", err)
-		}
-		return list, nil
-	}
-	var one json.RawMessage
-	if err := json.Unmarshal(b, &one); err != nil || len(one) == 0 || one[0] != '{' {
-		return nil, fmt.Errorf("isn't a JSON edit such as {\"op\":\"replace\",...}")
-	}
-	return []json.RawMessage{one}, nil
+	return a.LoadEdits(from)
 }

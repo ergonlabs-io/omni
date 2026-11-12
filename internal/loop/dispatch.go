@@ -328,7 +328,11 @@ func (s *Session) run(ctx context.Context, p *pending) {
 		env.Captures = &tools.CaptureStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}
 	// What stops here never started, which an interrupt mustn't leave in doubt.
-	if err := s.authorize(ctx, p, env); err != nil {
+	preview, err := s.authorize(ctx, p, env)
+	if preview != nil {
+		defer preview.Discard() // nothing, once it has been put in place
+	}
+	if err != nil {
 		status := event.ToolFailed
 		if ctx.Err() != nil {
 			status = event.ToolCancelled
@@ -337,12 +341,17 @@ func (s *Session) run(ctx context.Context, p *pending) {
 		return
 	}
 	defer s.checkpoint(p)()
-	err := func() (err error) {
+	err = func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("the %s tool crashed: %v", p.call.Name, r)
 			}
 		}()
+		// An edit a person was shown is put in place as it was shown, or not at all.
+		if bash, ok := p.tool.(*tools.Bash); ok && preview != nil {
+			_, err = bash.RunPreviewed(ctx, p.call, env, preview)
+			return err
+		}
 		_, err = p.tool.Run(ctx, p.call, env)
 		return err
 	}()
@@ -463,22 +472,36 @@ func (s *Session) noteRunningTasks(turn event.TurnID) error {
 
 // authorize settles whether a call may run. This is the one place every tool passes
 // through, so none has to remember to. A call that can't run has nothing to decide.
-func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) error {
+//
+// A bash call that is a plain `omni doc edit`, and that a person is to be asked
+// about, is previewed first, so the question shows what the edit changes. The
+// preview comes back with a yes, and the call is then run by putting that preview in
+// place: see tools.PreviewBashEdit.
+func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (tools.EditPreview, error) {
 	if _, cannotRun := p.tool.(unavailable); cannotRun {
-		return nil
+		return nil, nil
 	}
-	return AuthorizeCall(ctx, p.call, env)
+	_, bash := p.tool.(*tools.Bash)
+	return authorizeCall(ctx, p.call, env, bash)
 }
 
 // AuthorizeCall is policy's say on a call of a tool, and a person's where policy asks
 // for one, through env's gate. Another front that runs a native tool's work, such as a
 // wrapped agent's bridge, calls this with the native tool's name, so that the same
-// rules answer it.
+// rules answer it. It never previews: a front that then runs the command would make
+// the edit again, rather than the one a person was shown.
 func AuthorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
+	_, err := authorizeCall(ctx, call, env, false)
+	return err
+}
+
+// authorizeCall is AuthorizeCall, previewing a bash call's document edit when
+// previewBash says the caller will put the preview in place on a yes.
+func authorizeCall(ctx context.Context, call tools.Call, env tools.Env, previewBash bool) (tools.EditPreview, error) {
 	subject := event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}
 	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", call.Name, verdict.Source)
 	if verdict.TaintGate() {
@@ -490,7 +513,30 @@ func AuthorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
 		Subject:    subject,
 		Title:      title,
 	}
-	return permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-policy"), req, "the "+call.Name+" call")
+	// Only a question gets a preview: an allow runs the command as it is, and a deny
+	// runs nothing, so neither pays for one.
+	var preview tools.EditPreview
+	if previewBash && asks(verdict) && env.Gate != nil {
+		if preview, err = tools.PreviewBashEdit(ctx, call, env); err != nil {
+			return nil, err
+		}
+	}
+	if preview != nil {
+		doc := preview.Preview()
+		req.Subject.Document = &doc
+	}
+	if err := permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-policy"), req, "the "+call.Name+" call"); err != nil {
+		if preview != nil {
+			preview.Discard()
+		}
+		return nil, err
+	}
+	return preview, nil
+}
+
+// asks says permit puts a verdict to a person.
+func asks(v policy.Verdict) bool {
+	return v.Decision.Asks() || (v.Decision == policy.Allow && len(v.Budgets) > 0)
 }
 
 // permit acts on a verdict. what names the action in the error that stops it, which

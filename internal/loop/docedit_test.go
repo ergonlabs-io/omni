@@ -1,0 +1,271 @@
+package loop
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// fileDocs is a session's documents over plain text files, previewing edits as
+// docs.Service does: the edit is worked out at preview time, and a commit writes
+// exactly that, only over the file as it was then.
+type fileDocs struct {
+	mu        sync.Mutex
+	previewed []docwire.CLIRequest
+	served    int
+	committed int
+	discarded int
+}
+
+func (d *fileDocs) Serve(_ context.Context, conn io.ReadWriter, _ tools.Env) {
+	d.mu.Lock()
+	d.served++
+	d.mu.Unlock()
+	var req docwire.CLIRequest
+	if docwire.ReadFrame(conn, &req) == nil {
+		_ = docwire.WriteFrame(conn, docwire.CLIReply{Exit: docwire.ExitFailed, Error: "the test's documents don't edit from a command"})
+	}
+}
+
+func (d *fileDocs) PreviewEdit(_ context.Context, req docwire.CLIRequest, _ tools.Env) (tools.EditPreview, error) {
+	d.mu.Lock()
+	d.previewed = append(d.previewed, req)
+	d.mu.Unlock()
+	path := filepath.Join(req.Cwd, req.Files[0])
+	before, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	after := string(before)
+	for _, raw := range req.Edits {
+		var e struct{ Find, With string }
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return nil, err
+		}
+		after = strings.Replace(after, e.Find, e.With, 1)
+	}
+	return &filePreview{d: d, name: req.Files[0], path: path, before: before, after: []byte(after)}, nil
+}
+
+func (d *fileDocs) counts() (previewed, served, committed, discarded int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.previewed), d.served, d.committed, d.discarded
+}
+
+type filePreview struct {
+	d             *fileDocs
+	name, path    string
+	before, after []byte
+	done          bool
+}
+
+func (p *filePreview) Preview() event.DocumentPreview {
+	return event.DocumentPreview{Path: p.name, Before: "before", After: "after", Patch: "- " + string(p.before) + "\n+ " + string(p.after) + "\n", Changes: 1}
+}
+
+func (p *filePreview) Commit() (string, error) {
+	p.d.mu.Lock()
+	defer p.d.mu.Unlock()
+	p.done = true
+	if cur, err := os.ReadFile(p.path); err != nil || !bytes.Equal(cur, p.before) {
+		return "", errors.New(p.name + " has changed since this edit was shown, so nothing was changed. Make the edit again.")
+	}
+	if err := os.WriteFile(p.path, p.after, 0o600); err != nil {
+		return "", err
+	}
+	p.d.committed++
+	return "Saved " + p.name + ".\n", nil
+}
+
+func (p *filePreview) Discard() {
+	p.d.mu.Lock()
+	defer p.d.mu.Unlock()
+	if !p.done {
+		p.done = true
+		p.d.discarded++
+	}
+}
+
+const priceEdit = `{"op":"replace","at":"p1","find":"9.50","with":"12.00"}`
+
+func bashInput(t *testing.T, command string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// docEditBench is a session whose policy asks before bash, over fileDocs, with
+// plan.txt in its workspace, that makes one bash call and then finishes.
+func docEditBench(t *testing.T, command, rules string) (*bench, *fileDocs, func() error) {
+	t.Helper()
+	b := newBench(t, reply(call("c1", "bash", bashInput(t, command))), reply(text("done")))
+	b.gate = true
+	b.file("plan.txt", "price 9.50")
+	docs := &fileDocs{}
+	s := b.session()
+	s.cfg.Policy = policyOf(t, rules)
+	s.cfg.Documents = docs
+	stop := b.start(s)
+	b.say("go")
+	return b, docs, stop
+}
+
+func (b *bench) plan() string {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.workspace, "plan.txt"))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A plain `omni doc edit` from bash is asked about with its change in front of the
+// person, and a yes puts in place what was shown: the command itself never runs.
+func TestABashDocEditIsAskedAboutWithItsChange(t *testing.T) {
+	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
+	req := b.waitForRequest()
+	if req.Subject.Document == nil || !strings.Contains(req.Subject.Document.Patch, "+ price 12.00") || req.Subject.Document.Path != "plan.txt" {
+		t.Fatalf("the question has no change on it: %+v", req.Subject)
+	}
+	if got := b.plan(); got != "price 9.50" {
+		t.Fatalf("the edit was made before anyone said yes: %q", got)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.plan(); got != "price 12.00" {
+		t.Fatalf("plan.txt is %q", got)
+	}
+	previewed, served, committed, _ := docs.counts()
+	if previewed != 1 || committed != 1 || served != 0 {
+		t.Fatalf("previewed %d, served %d, committed %d", previewed, served, committed)
+	}
+	got := finalCall(t, b.entries(), "c1")
+	if got.Status != event.ToolCompleted || !strings.Contains(string(got.RawOutput), "Saved plan.txt") || !strings.Contains(string(got.RawOutput), `"exitCode":0`) {
+		t.Fatalf("%+v %s", got, got.RawOutput)
+	}
+}
+
+// A no drops the preview and changes nothing.
+func TestARejectedBashDocEditChangesNothing(t *testing.T) {
+	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
+	req := b.waitForRequest()
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.plan(); got != "price 9.50" {
+		t.Fatalf("plan.txt is %q", got)
+	}
+	if _, served, committed, discarded := docs.counts(); committed != 0 || discarded != 1 || served != 0 {
+		t.Fatalf("served %d, committed %d, discarded %d", served, committed, discarded)
+	}
+}
+
+// A document that changes between the question and the yes isn't written over: the
+// yes was to a change from what it was.
+func TestABashDocEditOfADocumentChangedSinceThePreviewIsRefused(t *testing.T) {
+	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
+	req := b.waitForRequest()
+	b.file("plan.txt", "price 9.75")
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.plan(); got != "price 9.75" {
+		t.Fatalf("plan.txt is %q", got)
+	}
+	if _, served, committed, _ := docs.counts(); committed != 0 || served != 0 {
+		t.Fatalf("served %d, committed %d", served, committed)
+	}
+	got := finalCall(t, b.entries(), "c1")
+	if !strings.Contains(string(got.RawOutput), "has changed since this edit was shown") || !strings.Contains(string(got.RawOutput), `"exitCode":1`) {
+		t.Fatalf("%+v %s", got, got.RawOutput)
+	}
+}
+
+// --edits is read once, for the preview: a file of edits changed after the question
+// doesn't change what a yes writes.
+func TestABashDocEditPinsItsEditsFile(t *testing.T) {
+	b := newBench(t, reply(call("c1", "bash", bashInput(t, "omni doc edit plan.txt --hash sha256:aaa --edits edits.json"))), reply(text("done")))
+	b.gate = true
+	b.file("plan.txt", "price 9.50")
+	b.file("edits.json", "["+priceEdit+"]")
+	docs := &fileDocs{}
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * ask")
+	s.cfg.Documents = docs
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	if req.Subject.Document == nil || !strings.Contains(req.Subject.Document.Patch, "12.00") {
+		t.Fatalf("%+v", req.Subject)
+	}
+	b.file("edits.json", `[{"op":"replace","at":"p1","find":"9.50","with":"0.01"}]`)
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.plan(); got != "price 12.00" {
+		t.Fatalf("plan.txt is %q, not what was shown", got)
+	}
+	if previewed, served, _, _ := docs.counts(); previewed != 1 || served != 0 {
+		t.Fatalf("previewed %d, served %d", previewed, served)
+	}
+}
+
+// A line the daemon can't read for certain is asked about as a command, with no
+// change, and a yes runs it as one.
+func TestABashDocEditItCantReadIsAskedAboutAsACommand(t *testing.T) {
+	b, docs, stop := docEditBench(t, "touch ran; omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
+	req := b.waitForRequest()
+	if req.Subject.Document != nil {
+		t.Fatalf("a compound command got a preview: %+v", req.Subject.Document)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !b.ran() {
+		t.Fatal("the command didn't run")
+	}
+	if previewed, _, committed, _ := docs.counts(); previewed != 0 || committed != 0 {
+		t.Fatalf("previewed %d, committed %d", previewed, committed)
+	}
+}
+
+// Only a question pays for a preview.
+func TestABashDocEditPolicyAllowsIsNotPreviewed(t *testing.T) {
+	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * allow")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if len(requestsOn(b.entries())) != 0 {
+		t.Fatal("an allow asked someone")
+	}
+	if previewed, _, _, _ := docs.counts(); previewed != 0 {
+		t.Fatalf("previewed %d", previewed)
+	}
+}

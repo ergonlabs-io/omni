@@ -1,0 +1,208 @@
+package docwire
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+// Args is what `omni doc` was asked, before a session sees it. The CLI parses its
+// own argv with ParseArgs, and so does the daemon when it reads a plain `omni doc
+// edit` out of a bash command to preview it: one parser, so the two can't read the
+// same words differently.
+type Args struct {
+	Help bool
+	Req  CLIRequest
+	// Edits are the --edit values, as typed. From is --edits: a file, or - for stdin.
+	Edits []string
+	From  string
+}
+
+// MaxEdits bounds an --edits file.
+const MaxEdits = 4 << 20
+
+// ParseArgs reads `omni doc`'s arguments, the verb first. Edits stay as typed until
+// LoadEdits.
+func ParseArgs(args []string) (*Args, error) {
+	a := &Args{}
+	if len(args) == 0 {
+		return nil, fmt.Errorf("omni doc needs a verb: read, edit, render, look, diff or check")
+	}
+	verb := args[0]
+	switch verb {
+	case "--help", "-h", "help":
+		a.Help = true
+		return a, nil
+	case "read", "edit", "render", "look", "diff", "check":
+	default:
+		return nil, fmt.Errorf("there is no omni doc %q: it reads, edits, renders, looks, diffs and checks", verb)
+	}
+	a.Req.Verb = verb
+	takes := map[string][]string{
+		"read":   {"--offset", "--pages", "--json"},
+		"edit":   {"--hash", "--edit", "--edits", "--out", "--json"},
+		"render": {"--pages", "--out", "--json"},
+		"look":   {"--pages"},
+		"diff":   {"--json", "--turn"},
+		"check":  {"--pages", "--json"},
+	}[verb]
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		if arg == "--help" || arg == "-h" {
+			a.Help = true
+			return a, nil
+		}
+		if arg == "--" {
+			a.Req.Files = append(a.Req.Files, rest[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			a.Req.Files = append(a.Req.Files, arg)
+			continue
+		}
+		name, value, inline := strings.Cut(arg, "=")
+		known := false
+		for _, t := range takes {
+			known = known || t == name
+		}
+		if !known {
+			return nil, fmt.Errorf("omni doc %s doesn't take %s", verb, name)
+		}
+		if name == "--json" {
+			if inline {
+				return nil, fmt.Errorf("--json takes no value")
+			}
+			a.Req.JSON = true
+			continue
+		}
+		if !inline {
+			if i+1 == len(rest) {
+				return nil, fmt.Errorf("%s needs a value", name)
+			}
+			i++
+			value = rest[i]
+		}
+		switch name {
+		case "--turn":
+			if value == "" {
+				return nil, fmt.Errorf("--turn needs a turn id or current")
+			}
+			a.Req.Turn = value
+		case "--offset":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("--offset is a number of items, 0 or more, not %q", value)
+			}
+			a.Req.Offset = n
+		case "--hash":
+			a.Req.Hash = value
+		case "--edit":
+			a.Edits = append(a.Edits, value)
+		case "--edits":
+			if a.From != "" {
+				return nil, fmt.Errorf("--edits is given once")
+			}
+			a.From = value
+		case "--out":
+			a.Req.Out = value
+		case "--pages":
+			pages, err := ParsePages(value)
+			if err != nil {
+				return nil, err
+			}
+			a.Req.Pages = pages
+		}
+	}
+	want := map[string]int{"diff": 2}[verb]
+	if want == 0 {
+		want = 1
+	}
+	if verb == "diff" && a.Req.Turn != "" {
+		want = 0
+	}
+	if len(a.Req.Files) != want {
+		if want == 0 {
+			return nil, fmt.Errorf("omni doc diff --turn takes no document paths")
+		}
+		if want == 2 {
+			return nil, fmt.Errorf("omni doc diff takes two documents, and got %d", len(a.Req.Files))
+		}
+		return nil, fmt.Errorf("omni doc %s takes one document, and got %d", verb, len(a.Req.Files))
+	}
+	if verb == "edit" {
+		if a.Req.Hash == "" {
+			return nil, fmt.Errorf("omni doc edit needs --hash, from the first line of omni doc read")
+		}
+		if len(a.Edits) == 0 && a.From == "" {
+			return nil, fmt.Errorf("omni doc edit needs --edit '<json>' or --edits <file>")
+		}
+	}
+	return a, nil
+}
+
+// ParsePages reads a list such as 1,3-5.
+func ParsePages(s string) ([]int, error) {
+	var out []int
+	for _, part := range strings.Split(s, ",") {
+		lo, hi, isRange := strings.Cut(strings.TrimSpace(part), "-")
+		a, err := strconv.Atoi(lo)
+		b := a
+		if err == nil && isRange {
+			b, err = strconv.Atoi(hi)
+		}
+		if err != nil || a < 1 || b < a || b-a > 100 || len(out) > 100 {
+			return nil, fmt.Errorf("--pages is a list of pages from 1, such as 1,3-5, not %q", s)
+		}
+		for p := a; p <= b; p++ {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// LoadEdits puts --edit and then --edits into the request, each edit as its JSON.
+// from is what --edits names, already opened by the caller, and is read only when
+// there is an --edits.
+func (a *Args) LoadEdits(from io.Reader) error {
+	for _, e := range a.Edits {
+		raw, err := EditsOf([]byte(e))
+		if err != nil {
+			return fmt.Errorf("--edit: %v", err)
+		}
+		a.Req.Edits = append(a.Req.Edits, raw...)
+	}
+	if a.From == "" {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(from, MaxEdits+1))
+	if err != nil || len(b) > MaxEdits {
+		return fmt.Errorf("--edits: can't read %s, or it is over 4 MiB", a.From)
+	}
+	raw, err := EditsOf(b)
+	if err != nil {
+		return fmt.Errorf("--edits: %v", err)
+	}
+	a.Req.Edits = append(a.Req.Edits, raw...)
+	return nil
+}
+
+// EditsOf is one JSON edit, or a list of them.
+func EditsOf(b []byte) ([]json.RawMessage, error) {
+	b = bytes.TrimSpace(b)
+	if len(b) > 0 && b[0] == '[' {
+		var list []json.RawMessage
+		if err := json.Unmarshal(b, &list); err != nil {
+			return nil, fmt.Errorf("isn't a JSON list of edits: %v", err)
+		}
+		return list, nil
+	}
+	var one json.RawMessage
+	if err := json.Unmarshal(b, &one); err != nil || len(one) == 0 || one[0] != '{' {
+		return nil, fmt.Errorf("isn't a JSON edit such as {\"op\":\"replace\",...}")
+	}
+	return []json.RawMessage{one}, nil
+}
