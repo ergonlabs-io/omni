@@ -428,11 +428,15 @@ func TestAStepTheAgentGaveUpOnIsNoLongerAsked(t *testing.T) {
 	b := newWrappedBrowsing(t)
 	b.rules.set("tool * class:read ask")
 	a := b.agent("shop", true, false)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	// The agent gives up once it has been asked, not after a time: a clock that began
+	// with the call ran out on a loaded machine before the question was put, and the
+	// test then waited for a question that had been withdrawn before it was seen.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c := b.h.client("person")
 	done := waitingCall(func() (reply, error) { return a.read(ctx) })
 	b.asked(c, a.id)
+	cancel()
 	ended(t, done)
 	waitUntil(t, "the question to be withdrawn", func() bool { return len(b.pending(c, a.id)) == 0 })
 	for _, e := range a.entries() {
