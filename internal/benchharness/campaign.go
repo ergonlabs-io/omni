@@ -64,6 +64,10 @@ type Campaign struct {
 	Budget *CallBudget
 	// CapReached is set by Run when it stopped because the cap was.
 	CapReached bool
+	// QuotaStopped is set by Run when it stopped because the provider's daily quota is
+	// used up, and QuotaReset is when it comes back (zero if unknown).
+	QuotaStopped bool
+	QuotaReset   time.Time
 }
 
 // Pins is everything a campaign holds fixed. A resumed campaign has to match it,
@@ -186,6 +190,7 @@ func (c *Campaign) Run(ctx context.Context) error {
 		return err
 	}
 	c.CapReached = false
+	c.QuotaStopped, c.QuotaReset = false, time.Time{}
 	runs, err := ReadJournal(c.Out)
 	if err != nil {
 		return err
@@ -198,6 +203,9 @@ func (c *Campaign) Run(ctx context.Context) error {
 		}
 		todo, waiting := c.remaining(runs)
 		if len(todo) == 0 {
+			return nil
+		}
+		if c.stopForQuota(runs) {
 			return nil
 		}
 		if c.stopForCap() {
@@ -224,6 +232,10 @@ func (c *Campaign) Run(ctx context.Context) error {
 			}
 			if err := appendJournal(c.Out, r); err != nil {
 				return err
+			}
+			if r.Status == StatusQuota {
+				c.quotaStop(r)
+				return nil
 			}
 			c.Log.Printf("%s %s #%d: %s reward=%g wall=%.0fs calls=%d %s %s", r.Task, r.Harness, r.Replicate,
 				r.Status, r.Reward, r.WallSec, r.Usage.Calls, strings.Join(r.Flags, ","), r.Error)
@@ -265,6 +277,30 @@ func (c *Campaign) stopForCap() bool {
 	}
 	c.CapReached = true
 	c.Log.Printf("call cap reached: %d of %d model calls made, so no further run starts", c.Budget.Used(), c.Budget.Max())
+	return true
+}
+
+// quotaStop ends the campaign after a run the provider's daily quota stopped.
+func (c *Campaign) quotaStop(r *RunResult) {
+	c.QuotaStopped = true
+	c.QuotaReset, _ = time.Parse(time.RFC3339, r.QuotaReset)
+	c.Log.Printf("%s %s #%d: %s", r.Task, r.Harness, r.Replicate, r.Status)
+	c.Log.Printf("stopping the campaign: %s. No further run starts; resume with the same --out after the reset", QuotaMessage(c.QuotaReset))
+}
+
+// stopForQuota refuses to start a run on a resume while the last run's quota stop is
+// still in force, so the resume doesn't spend a call to learn what the journal says.
+func (c *Campaign) stopForQuota(runs []*RunResult) bool {
+	if len(runs) == 0 {
+		return false
+	}
+	last := runs[len(runs)-1]
+	reset, err := time.Parse(time.RFC3339, last.QuotaReset)
+	if last.Status != StatusQuota || err != nil || !time.Now().Before(reset) {
+		return false
+	}
+	c.QuotaStopped, c.QuotaReset = true, reset
+	c.Log.Printf("not starting: %s", QuotaMessage(reset))
 	return true
 }
 

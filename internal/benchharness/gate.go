@@ -71,6 +71,11 @@ type Gate struct {
 	capped    bool
 	cappedC   chan struct{}
 	cappedOne sync.Once
+
+	quota      bool
+	quotaReset time.Time
+	quotaC     chan struct{}
+	quotaOnce  sync.Once
 }
 
 // GateStats is what the gate saw of a run.
@@ -82,13 +87,17 @@ type GateStats struct {
 	HoldBlown bool
 	// CallCapped says the campaign's call cap stopped this run.
 	CallCapped bool
+	// QuotaHit says the provider's daily quota stopped this run, and QuotaReset when it
+	// comes back (zero if the provider didn't say).
+	QuotaHit   bool
+	QuotaReset time.Time
 }
 
 // Stats reports what happened so far.
 func (g *Gate) Stats() GateStats {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	s := GateStats{Held: g.held, RateLimit: g.limited, HoldBlown: g.blown, CallCapped: g.capped}
+	s := GateStats{Held: g.held, RateLimit: g.limited, HoldBlown: g.blown, CallCapped: g.capped, QuotaHit: g.quota, QuotaReset: g.quotaReset}
 	s.Refused = append(s.Refused, g.refused...)
 	for w := range g.probes {
 		s.Probes = append(s.Probes, w)
@@ -121,10 +130,19 @@ func (g *Gate) capReached() {
 
 func (g *Gate) refuse(w http.ResponseWriter, status int, why string) {
 	g.mu.Lock()
+	g.recordRefusal(why)
+	g.mu.Unlock()
+	g.reply(w, status, why)
+}
+
+// recordRefusal notes a refusal for the run's record. The caller holds g.mu.
+func (g *Gate) recordRefusal(why string) {
 	if len(g.refused) < 20 {
 		g.refused = append(g.refused, why)
 	}
-	g.mu.Unlock()
+}
+
+func (g *Gate) reply(w http.ResponseWriter, status int, why string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	fmt.Fprintf(w, `{"type":"error","error":{"type":"invalid_request_error","message":%q}}`, "bench gate: "+why)
@@ -159,6 +177,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.note(body)
+	if g.quotaSpent(w) {
+		return
+	}
 	if g.MaxCalls > 0 && !strings.HasSuffix(r.URL.Path, "/count_tokens") {
 		g.mu.Lock()
 		g.calls++
@@ -188,14 +209,39 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.deliver(w, resp)
 			return
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			if reset, daily := quotaExhausted(resp.Header, errBody, time.Now()); daily {
+				g.mu.Lock()
+				g.limited++
+				g.mu.Unlock()
+				// The reason is recorded before the run is told, so what it reads
+				// when it wakes already says why.
+				g.quotaHit(reset)
+				g.reply(w, http.StatusTooManyRequests, quotaWhy(reset))
+				return
+			}
+		}
 		if !g.hold(r.Context(), wait) {
 			w.Header().Set("Retry-After", "60")
 			g.refuse(w, http.StatusServiceUnavailable, "held past the limit for one run")
 			return
 		}
 	}
+}
+
+// quotaSpent refuses the call, without forwarding it, if the daily quota is already
+// known to be used up. It reports whether it did.
+func (g *Gate) quotaSpent(w http.ResponseWriter) bool {
+	g.mu.Lock()
+	hit, reset := g.quota, g.quotaReset
+	g.mu.Unlock()
+	if !hit {
+		return false
+	}
+	g.refuse(w, http.StatusTooManyRequests, quotaWhy(reset))
+	return true
 }
 
 // limitWait says how long to wait, if resp is a rate limit. Out of credit is not

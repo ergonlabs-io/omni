@@ -75,6 +75,8 @@ type RunResult struct {
 	HeldSec   float64 `json:"held_sec"`
 	VerifySec float64 `json:"verify_sec"`
 	Limits    int     `json:"rate_limits"`
+	// QuotaReset is when the provider's daily quota comes back, if it stopped this run.
+	QuotaReset string `json:"quota_reset,omitempty"`
 
 	Usage   Usage    `json:"usage"`
 	Diff    DiffSize `json:"diff"`
@@ -118,7 +120,7 @@ func Run(ctx context.Context, c RunConfig) *RunResult {
 		r.Status, r.Error = StatusError, err.Error()
 		return r
 	}
-	if err := run(ctx, c, r); err != nil && r.Status != StatusLimited && r.Status != StatusCallCap {
+	if err := run(ctx, c, r); err != nil && r.Status != StatusLimited && r.Status != StatusCallCap && r.Status != StatusQuota {
 		r.Status, r.Error = StatusError, err.Error()
 	}
 	r.Error = c.ModelKey.Scrub(r.Error)
@@ -250,6 +252,13 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 	if gate != nil {
 		s := gate.Stats()
 		r.HeldSec, r.Limits, r.Refused = s.Held.Seconds(), s.RateLimit, s.Refused
+		if s.QuotaHit {
+			r.Status = StatusQuota
+			if !s.QuotaReset.IsZero() {
+				r.QuotaReset = s.QuotaReset.UTC().Format(time.RFC3339)
+			}
+			return errors.New(QuotaReason + ": " + QuotaMessage(s.QuotaReset))
+		}
 		if s.HoldBlown {
 			r.Status = StatusLimited
 			return errors.New("a rate limit lasted past what one run may wait")
@@ -427,9 +436,9 @@ func runAgent(ctx context.Context, c RunConfig, s *Stage, gate *Gate) (end Agent
 		}
 		return gate.Stats().Held
 	}
-	var blown, capped <-chan struct{}
+	var blown, capped, quota <-chan struct{}
 	if gate != nil {
-		blown, capped = gate.Blown(), gate.Capped()
+		blown, capped, quota = gate.Blown(), gate.Capped(), gate.Quota()
 	}
 	type outcome struct {
 		end AgentEnd
@@ -451,6 +460,9 @@ func runAgent(ctx context.Context, c RunConfig, s *Stage, gate *Gate) (end Agent
 			cancel()
 			return end, time.Since(began) - held(), false, nil
 		case <-capped:
+			cancel()
+			return end, time.Since(began) - held(), false, nil
+		case <-quota:
 			cancel()
 			return end, time.Since(began) - held(), false, nil
 		case <-tick.C:

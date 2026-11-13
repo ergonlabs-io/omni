@@ -424,7 +424,13 @@ func runCampaign(ctx context.Context, args []string) error {
 	}
 	rc := reportContext(*set, *model, digest, class, *scripted, *n, commit)
 	rc.MaxCallsTotal = callsTotal
-	return writeReport(*out, rc, *historyPath, manifest, local)
+	if err := writeReport(*out, rc, *historyPath, manifest, local); err != nil {
+		return err
+	}
+	if c.QuotaStopped {
+		return fmt.Errorf("campaign stopped early: %s. Resume with the same --out after the reset", bh.QuotaMessage(c.QuotaReset))
+	}
+	return nil
 }
 
 // expandOnly turns --only's list into task IDs, reading an @name entry from

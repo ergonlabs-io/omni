@@ -303,6 +303,9 @@ func caveats(c ReportContext, r *Report) []string {
 	if slices.ContainsFunc(r.Harnesses, func(h HarnessSummary) bool { return h.CacheHit != nil }) {
 		notes = append(notes, "A cache hit rate depends on the provider's cache block size: a call shorter than one block can't hit, so shorter runs can lower the rate while the input paid for in full falls. Read it next to uncached tokens per run.")
 	}
+	if slices.ContainsFunc(r.Runs, func(run *RunResult) bool { return run.Status == StatusQuota }) {
+		notes = append(notes, fmt.Sprintf("The provider's daily request quota ran out and the campaign stopped early (status %s, not failed and not scored). Runs that had not started are missing from this report: resume with the same --out after the quota resets.", StatusQuota))
+	}
 	if c.MaxCallsTotal > 0 {
 		capped := 0
 		for _, run := range r.Runs {
