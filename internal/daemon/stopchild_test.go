@@ -93,3 +93,47 @@ func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
 		t.Fatal("the withdrawn work was done")
 	}
 }
+
+// A child that left its work in the background stays open for it, but a stop still
+// ends that work: the child's run is over at the stop, and what it left running ends
+// with it. Without that, staying for background work would let withdrawn work finish.
+func TestAStopEndsWorkAChildLeftInTheBackground(t *testing.T) {
+	workspace := folder(t)
+	mark := filepath.Join(workspace, "done")
+	tr := treeDaemon(t, api.DefaultTreeLimits(), func(api.NativeSession) (Confinement, error) { return unconfined{workspace}, nil }, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start the job"): // the child
+			if answered(body) {
+				return text("started it")
+			}
+			return toolCall("bash", map[string]any{"command": "sleep 1 && touch " + mark, "background": true})
+		case strings.Contains(body, "drop the job") && !answeredCall(body, "c2"):
+			m := childInResult.FindStringSubmatch(body)
+			if m == nil {
+				return text("no child to stop")
+			}
+			return toolCallAs("c2", "message", map[string]any{"to": m[1], "type": "stop", "text": "the person withdrew it"})
+		case answered(body) || strings.Contains(body, "drop the job"):
+			return text("ok")
+		}
+		return spawnCall(map[string]any{"task": "the long job", "background": true})
+	})
+	root := tr.start(t, workspace, "start the job")
+	tr.waitFor(t, root, afterTurns(1))
+	child := tr.childOf(t, root)
+	// The child's turn is over and its command is in the background: it stays for it.
+	tr.waitFor(t, child, afterTurns(1))
+	if hasResult(tr.entries(t, child)) {
+		t.Fatal("the child reported before its command ended")
+	}
+
+	tr.say(t, root, "drop", "drop the job")
+	res := resultOf(tr.waitFor(t, child, hasResult))
+	if res.Status != event.ResultInterrupted {
+		t.Fatalf("the child ended %+v: child %s\nparent %s", res, describe(tr.entries(t, child)), describe(tr.entries(t, root)))
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("the withdrawn work was done")
+	}
+}

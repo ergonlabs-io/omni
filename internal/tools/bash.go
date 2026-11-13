@@ -38,9 +38,6 @@ type Bash struct {
 	// OutputDir, if set, keeps the full output of any command that doesn't
 	// fit in its result, so the model can go back for what was left out.
 	OutputDir string
-	// EndsWithTurn says the session's run ends with its turn, as a child's does, and
-	// what is in the background ends with it. Its model is told when one starts.
-	EndsWithTurn bool
 	// Admit asks for room for a command in the background, and the caller holds done
 	// until the command is in the table, so that what it was told still holds. Nil
 	// means nothing limits them.
@@ -53,10 +50,6 @@ type Bash struct {
 // RedactedNote is why a model shouldn't write what it was shown back to a file: a
 // pattern takes out code that looks like a secret as readily as the secret.
 const RedactedNote = redacted + " stands in for what looked like a secret, so this isn't the exact text"
-
-// endsWithTurn is what a model has to know of a command in the background of a run
-// that won't wait for it. Nothing tells it when one is stopped: it has gone by then.
-const endsWithTurn = " It stops when your turn ends, as nothing here waits for it."
 
 var _ Tool = (*Bash)(nil)
 
@@ -432,9 +425,6 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 	if stdin == nil {
 		note += " It has no stdin, because it runs with escalated access."
 	}
-	if b.EndsWithTurn {
-		note += endsWithTurn
-	}
 	return success(bashOutput{TaskID: id, Note: note})
 }
 
@@ -695,9 +685,6 @@ func (b *Bash) moved(id event.TaskID, started time.Time) (Result, error) {
 	}
 	note := fmt.Sprintf("still running after %s: moved to the background as task %s, and not killed. "+
 		"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id)
-	if b.EndsWithTurn {
-		note += endsWithTurn
-	}
 	return success(bashOutput{
 		Output:      chunk.Text,
 		TaskID:      id,

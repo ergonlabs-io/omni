@@ -249,6 +249,10 @@ func Outcome(entries []event.Entry, why error) event.Result {
 				res.Status = event.ResultCompleted
 			case NoticeTurnInterrupted:
 				res.Status = event.ResultInterrupted
+			case NoticeInterrupt:
+				// A stop between turns, while the child waited on its commands, ended
+				// them and the child: it was interrupted, though no turn was.
+				res.Status = event.ResultInterrupted
 			case NoticeTurnFailed:
 				res.Status = event.ResultFailed
 				if !gone {

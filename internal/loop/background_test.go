@@ -326,7 +326,10 @@ func TestWhatATaskWritesLaterGoesDownAsOutside(t *testing.T) {
 	}
 }
 
-func TestAChildsTasksEndWithItsRun(t *testing.T) {
+// A child's command in the background outlives the child's turn: the child's run
+// stays for it, as a top session's does, so delegated work isn't killed with the turn
+// that started it. It ends with the run, as a stopped child's does.
+func TestAChildsTasksOutliveItsTurnAndEndWithItsRun(t *testing.T) {
 	b := newBench(t,
 		reply(call("c1", "bash", background(`echo $$ > leader; sleep 300`, ""))),
 		reply(text("finished")),
@@ -337,10 +340,14 @@ func TestAChildsTasksEndWithItsRun(t *testing.T) {
 	b.say("go")
 	b.waitTurns(1)
 	b.waitFile("leader")
-	b.processGone("leader")
+	time.Sleep(100 * time.Millisecond)
+	if s.procs.Running() != 1 {
+		t.Fatal("the child's command ended with its turn")
+	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
+	b.processGone("leader")
 	if s.procs.Running() != 0 {
 		t.Fatal("still in the table")
 	}

@@ -595,3 +595,41 @@ func TestAFullTreeHearsFromItsCommands(t *testing.T) {
 		t.Fatal("the event was held")
 	}
 }
+
+// A child that leaves a command in the background stays for it, as a top session
+// does: the command isn't killed when the child's turn ends, the child hears how it
+// ended and gets a turn for that, and only then does its parent get its result. This
+// is the work L-15's smoke run lost.
+func TestAChildStaysForItsCommandAndReportsAfterIt(t *testing.T) {
+	dir := folder(t)
+	marker := filepath.Join(dir, "slow.txt")
+	tr := treeDaemon(t, api.DefaultTreeLimits(), nil, func(body string) replaybackend.Exchange {
+		switch {
+		case strings.Contains(body, "delegate the slow job"):
+			if strings.Contains(body, "the slow job finished") {
+				return text("told the person")
+			}
+			if answered(body) {
+				return text("handed it on")
+			}
+			return spawnCall(map[string]any{"task": "CHILD: run the slow job", "background": true})
+		case strings.Contains(body, "the task is completed"):
+			return text("the slow job finished")
+		case answered(body):
+			return text("started it in the background")
+		}
+		return toolCall("bash", map[string]any{"command": "sleep 0.3; echo done > " + marker, "background": true})
+	})
+	id := tr.start(t, dir, "delegate the slow job")
+	child := tr.childOf(t, id)
+	entries := tr.waitFor(t, id, hasResult)
+	if res := resultOf(entries); res == nil || res.Status != event.ResultCompleted || !strings.Contains(res.Summary, "the slow job finished") {
+		t.Fatalf("the parent's result came before the child heard its command end: %+v", res)
+	}
+	if data, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(data)) != "done" {
+		t.Fatalf("the child's command was killed with its turn: %q %v", data, err)
+	}
+	if got := turnsDone(tr.entries(t, child)); got != 2 {
+		t.Errorf("the child had %d turns, want its own and one for its command's end", got)
+	}
+}

@@ -965,18 +965,3 @@ func TestAnEscapeeNothingCanFindIsReportedIfItKeptTheOutput(t *testing.T) {
 		t.Fatalf("note %q", out.Note)
 	}
 }
-
-// A child's run ends with its turn, and takes its commands with it, with nobody left to
-// tell by then. So it hears when one starts.
-func TestBashTellsAChildItsCommandEndsWithItsTurn(t *testing.T) {
-	env, _ := newEnv(t)
-	b := newBash(t)
-	b.EndsWithTurn = true
-	out, _ := runBash(t, b, env, bashInput{Command: "sleep 30", Background: true})
-	if !strings.Contains(out.Note, "stops when your turn ends") {
-		t.Fatalf("%+v", out)
-	}
-	if err := b.Processes.Shutdown(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-}

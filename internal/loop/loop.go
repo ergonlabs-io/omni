@@ -791,7 +791,13 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			continue
 		}
 		if s.cfg.Meta.Parent != nil {
-			return nil
+			done, err := s.childDone(ctx)
+			if err != nil {
+				return s.ending(ctx, err)
+			}
+			if done {
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -804,6 +810,39 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			idle.Reset(s.lim.IdleTimeout)
 		}
 	}
+}
+
+// childDone says a child's run is over. It ends with its work: when it has had its
+// turn and nothing it started is still running. Its result goes to its parent then, so
+// a command it left in the background finishes, and the child hears how and has a turn
+// for it, before it reports. A child that was stopped (its parent's stop, a person's,
+// or a cancel) is over at once, and what it left running ends with it: that is what
+// stopping delegated work means.
+func (s *Session) childDone(ctx context.Context) (bool, error) {
+	if s.procs.Running() == 0 && !s.procs.EventsWaiting() {
+		return true, nil
+	}
+	entries, err := s.cfg.Log.Read(ctx, 0, 0)
+	if err != nil {
+		return true, err
+	}
+	return stoppedSinceTurn(entries), nil
+}
+
+// stoppedSinceTurn reports whether the last turn was interrupted, or a stop came
+// after it ended, when there was no turn for it to interrupt.
+func stoppedSinceTurn(entries []event.Entry) bool {
+	for _, e := range slices.Backward(entries) {
+		if n, ok := e.Item.Body.(event.Notice); ok {
+			switch n.Code {
+			case NoticeTurnInterrupted, NoticeInterrupt:
+				return true
+			case NoticeTurnCompleted, NoticeTurnFailed:
+				return false
+			}
+		}
+	}
+	return false
 }
 
 // ending is what Run returns once ctx has ended or a read has failed.
@@ -890,6 +929,7 @@ func (s *Session) observe(e event.Entry) {
 			s.nudge()
 		case NoticeInterrupt:
 			s.interrupt(e)
+			s.nudge() // a child waiting on its commands between turns is over at a stop
 		case NoticeCancelled:
 			s.over.Store(true)
 			s.stop()
