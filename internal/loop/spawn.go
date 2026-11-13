@@ -232,6 +232,7 @@ func Outcome(entries []event.Entry, why error) event.Result {
 	entries = ownEntries(entries)
 	over, gone := false, false
 	stopped, empty, final := "", false, false
+	cut := "" // background commands the child ended unfinished
 	for _, e := range entries {
 		switch b := e.Item.Body.(type) {
 		case event.AssistantMessage:
@@ -260,6 +261,8 @@ func Outcome(entries []event.Entry, why error) event.Result {
 				}
 			case NoticeStopped:
 				stopped = b.Text
+			case NoticeCommandsEnded:
+				cut = b.Text
 			case NoticeEmptyAnswer:
 				empty = true
 			case NoticeGatewayGone:
@@ -288,6 +291,9 @@ func Outcome(entries []event.Entry, why error) event.Result {
 		} else {
 			res.Summary = withNote(final, res.Summary, "the child's last response was empty")
 		}
+	}
+	if cut != "" {
+		res.Summary = withNote(true, res.Summary, cut)
 	}
 	return res
 }

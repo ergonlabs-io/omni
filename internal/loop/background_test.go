@@ -352,3 +352,37 @@ func TestAChildsTasksOutliveItsTurnAndEndWithItsRun(t *testing.T) {
 		t.Fatal("still in the table")
 	}
 }
+
+// A child doesn't wait for ever on a command that never ends, such as a server: once
+// its turn is over it waits ChildCommandWait, then ends what is still running and
+// reports, and its result says what it ended unfinished.
+func TestAChildEndsACommandThatNeverEndsAndSaysSo(t *testing.T) {
+	b := newBench(t,
+		reply(call("c1", "bash", background(`echo $$ > leader; sleep 300`, ""))),
+		reply(text("finished")),
+	)
+	b.parent = true
+	b.limits.ChildCommandWait = 300 * time.Millisecond
+	s := b.session()
+	done := make(chan error, 1)
+	began := time.Now()
+	go func() { done <- s.Run(context.Background()) }()
+	b.say("go")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("the child waited for ever on a command that never ends")
+	}
+	if took := time.Since(began); took < 300*time.Millisecond {
+		t.Errorf("the child ended after %s, before its wait was up", took)
+	}
+	b.processGone("leader")
+	res := Outcome(b.entries(), nil)
+	if res.Status != event.ResultCompleted || !strings.Contains(res.Summary, "finished") ||
+		!strings.Contains(res.Summary, "stopped unfinished") || !strings.Contains(res.Summary, "sleep 300") {
+		t.Fatalf("result %+v", res)
+	}
+}

@@ -17,10 +17,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,6 +64,7 @@ const (
 	NoticeOutcomeUnknown  = "tool_outcome_unknown"
 	NoticeWaiting         = "waiting_for_capacity"     // a request is queued; its model_call ends the wait
 	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
+	NoticeCommandsEnded   = "child_commands_ended"     // a child stopped waiting for its background commands
 	NoticeEmptyAnswer     = "response_empty"           // a response after tool results had nothing in it, and the turn ended there
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
 	NoticeMCPConfig       = "mcp_config"               // something is wrong with the project's MCP servers
@@ -105,6 +108,9 @@ type Limits struct {
 	IdleTimeout time.Duration // how long a session with nothing to do stays open
 	AskCheck    time.Duration // how often a child waiting on an answer checks its tree's limits
 	EventSettle time.Duration // how long a child's progress waits for the rest of a burst
+	// ChildCommandWait is how long a child whose turn is over waits for its background
+	// commands before it ends them unfinished and reports.
+	ChildCommandWait time.Duration
 	// ContextWindow is how many tokens of context the model takes. Too low only
 	// compacts early.
 	ContextWindow int64
@@ -155,6 +161,7 @@ func (l Limits) withDefaults() Limits {
 	set(&l.IdleTimeout, 10*time.Minute)
 	set(&l.AskCheck, 5*time.Second)
 	set(&l.EventSettle, 2*time.Second)
+	set(&l.ChildCommandWait, DefaultChildCommandWait)
 	set(&l.CacheTTL, 5*time.Minute)
 	if l.ContextWindow == 0 {
 		l.ContextWindow = 200000
@@ -164,6 +171,11 @@ func (l Limits) withDefaults() Limits {
 	}
 	return l
 }
+
+// DefaultChildCommandWait is how long a child waits for its background commands once
+// its turn is over. A server or a watcher never ends by itself, and a parent waiting on
+// the child's result would wait for ever.
+const DefaultChildCommandWait = 5 * time.Minute
 
 // DefaultLimits are what a session gets from a zero Limits.
 func DefaultLimits() Limits { return Limits{}.withDefaults() }
@@ -722,6 +734,8 @@ func (s *Session) Run(ctx context.Context) (err error) {
 func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 	idle := time.NewTimer(s.lim.IdleTimeout)
 	defer idle.Stop()
+	var waiting childWait
+	defer waiting.stop()
 	var settling <-chan time.Time
 	settled := false
 	for {
@@ -791,7 +805,7 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			continue
 		}
 		if s.cfg.Meta.Parent != nil {
-			done, err := s.childDone(ctx)
+			done, err := s.childDone(entries, &waiting)
 			if err != nil {
 				return s.ending(ctx, err)
 			}
@@ -802,6 +816,7 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 		select {
 		case <-ctx.Done():
 			return s.ending(ctx, nil)
+		case <-waiting.over():
 		case <-s.wake:
 		case <-idle.C:
 			if s.procs.Running() == 0 && !s.procs.EventsWaiting() {
@@ -817,16 +832,91 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 // a command it left in the background finishes, and the child hears how and has a turn
 // for it, before it reports. A child that was stopped (its parent's stop, a person's,
 // or a cancel) is over at once, and what it left running ends with it: that is what
-// stopping delegated work means.
-func (s *Session) childDone(ctx context.Context) (bool, error) {
+// stopping delegated work means. Nor does it wait past ChildCommandWait: a server or a
+// watcher never ends, so those are ended unfinished then, and its result says which.
+// entries is the log as drive last read it, which this needs no more of.
+func (s *Session) childDone(entries []event.Entry, w *childWait) (bool, error) {
 	if s.procs.Running() == 0 && !s.procs.EventsWaiting() {
+		w.stop()
 		return true, nil
 	}
-	entries, err := s.cfg.Log.Read(ctx, 0, 0)
-	if err != nil {
-		return true, err
+	if stoppedSinceTurn(entries) {
+		return true, nil
 	}
-	return stoppedSinceTurn(entries), nil
+	if !w.started() {
+		w.start(s.lim.ChildCommandWait)
+		return false, nil
+	}
+	if !w.passed() {
+		return false, nil
+	}
+	_, err := s.notify("", "warn", NoticeCommandsEnded, unfinished(entries, s.procs.RunningTasks(), s.lim.ChildCommandWait))
+	return true, err
+}
+
+// childWait times how long a child has waited for its background commands since its
+// turn was first over with some still running. A turn the commands' news starts
+// doesn't restart it, or a command whose watch keeps matching would never be ended.
+type childWait struct {
+	from  time.Time
+	limit time.Duration
+	t     *time.Timer
+}
+
+func (w *childWait) started() bool { return w.t != nil }
+
+func (w *childWait) start(limit time.Duration) {
+	w.from, w.limit, w.t = time.Now(), limit, time.NewTimer(limit)
+}
+
+func (w *childWait) passed() bool { return w.t != nil && time.Since(w.from) >= w.limit }
+
+// over fires once the limit has passed. A child not waiting has nothing to fire.
+func (w *childWait) over() <-chan time.Time {
+	if w.t == nil {
+		return nil
+	}
+	return w.t.C
+}
+
+func (w *childWait) stop() {
+	if w.t != nil {
+		w.t.Stop()
+		w.t = nil
+	}
+}
+
+// unfinished says which background commands a child ended unfinished, with each
+// command's text from the bash call that started it.
+func unfinished(entries []event.Entry, tasks []event.TaskID, waited time.Duration) string {
+	commands := map[event.TaskID]string{}
+	for _, e := range entries {
+		call, ok := e.Item.Body.(event.ToolCall)
+		if !ok || call.Tool != "bash" || len(call.RawOutput) == 0 {
+			continue
+		}
+		var out struct {
+			TaskID event.TaskID `json:"taskId"`
+		}
+		var in struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(call.RawOutput, &out) == nil && out.TaskID != "" && json.Unmarshal(call.RawInput, &in) == nil {
+			commands[out.TaskID] = in.Command
+		}
+	}
+	names := make([]string, len(tasks))
+	for i, id := range tasks {
+		names[i] = string(id)
+		if c := commands[id]; c != "" {
+			if len(c) > 200 {
+				c = c[:200] + "..."
+			}
+			names[i] += " (" + c + ")"
+		}
+	}
+	return fmt.Sprintf("background commands still running %s after the child's turn ended were stopped unfinished: %s",
+		waited, strings.Join(names, ", "))
 }
 
 // stoppedSinceTurn reports whether the last turn was interrupted, or a stop came

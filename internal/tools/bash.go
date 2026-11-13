@@ -35,6 +35,10 @@ const (
 type Bash struct {
 	// Processes owns commands that move to the background. Required.
 	Processes *Processes
+	// ChildWait is set for a child session, whose result reaches its parent only once
+	// its background commands have ended, or after this long, when they are ended
+	// unfinished. Its model is told when one starts, so it stops what it doesn't need.
+	ChildWait time.Duration
 	// OutputDir, if set, keeps the full output of any command that doesn't
 	// fit in its result, so the model can go back for what was left out.
 	OutputDir string
@@ -50,6 +54,18 @@ type Bash struct {
 // RedactedNote is why a model shouldn't write what it was shown back to a file: a
 // pattern takes out code that looks like a secret as readily as the secret.
 const RedactedNote = redacted + " stands in for what looked like a secret, so this isn't the exact text"
+
+// childNote is what a child's model has to know of a command in its background: its
+// parent hears nothing until the command ends, or until ChildWait has passed and it
+// is ended unfinished. A server or a watcher never ends by itself.
+func (b *Bash) childNote(id event.TaskID) string {
+	if b.ChildWait <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Your result reaches your parent only once your background commands have ended, or %s after your turn ends,"+
+		" when they are stopped unfinished. Stop any you don't need, such as a server or a watcher, before you finish (task %q, signal \"kill\").",
+		b.ChildWait, id)
+}
 
 var _ Tool = (*Bash)(nil)
 
@@ -425,6 +441,7 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 	if stdin == nil {
 		note += " It has no stdin, because it runs with escalated access."
 	}
+	note += b.childNote(id)
 	return success(bashOutput{TaskID: id, Note: note})
 }
 
@@ -684,7 +701,7 @@ func (b *Bash) moved(id event.TaskID, started time.Time) (Result, error) {
 		return Result{}, err
 	}
 	note := fmt.Sprintf("still running after %s: moved to the background as task %s, and not killed. "+
-		"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id)
+		"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id) + b.childNote(id)
 	return success(bashOutput{
 		Output:      chunk.Text,
 		TaskID:      id,

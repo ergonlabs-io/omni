@@ -965,3 +965,26 @@ func TestAnEscapeeNothingCanFindIsReportedIfItKeptTheOutput(t *testing.T) {
 		t.Fatalf("note %q", out.Note)
 	}
 }
+
+// A child's model hears, when a command goes to its background, that its parent hears
+// nothing until the command ends or is ended, so it stops what it doesn't need.
+func TestBashTellsAChildItsResultWaitsForItsCommands(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.ChildWait = 5 * time.Minute
+	out, _ := runBash(t, b, env, bashInput{Command: "sleep 30", Background: true})
+	if !strings.Contains(out.Note, "reaches your parent only once") || !strings.Contains(out.Note, "5m0s") || !strings.Contains(out.Note, string(out.TaskID)) {
+		t.Fatalf("%+v", out)
+	}
+	if err := b.Processes.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	top := newBash(t)
+	out, _ = runBash(t, top, env, bashInput{Command: "sleep 30", Background: true})
+	if strings.Contains(out.Note, "parent") {
+		t.Fatalf("a top session was told of a parent: %q", out.Note)
+	}
+	if err := top.Processes.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -33,6 +33,9 @@ func (s *Session) build() map[string]tools.Tool {
 		read.Label = edit.Label
 	}
 	bash := &tools.Bash{Processes: s.procs, OutputDir: s.cfg.OutputDir}
+	if s.cfg.Meta.Parent != nil {
+		bash.ChildWait = s.lim.ChildCommandWait
+	}
 	if s.cfg.Nest != nil {
 		bash.Admit = s.cfg.Nest.AdmitCommand
 	}
