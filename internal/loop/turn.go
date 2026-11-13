@@ -227,6 +227,10 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end ending, more bool) {
 	stepCtx, uncut := s.cuttable(ctx)
 	defer uncut()
+	// Before the slot, as a steer would be: after the latest tool results.
+	if err := s.noteWaiting(turn, n); err != nil {
+		return failedTurn("%v", err), false
+	}
 	slotID := event.ItemID(fmt.Sprintf("out:%s:%d", turn, n))
 	slot, err := s.add(turn, slotID, event.ModelOutput{Family: s.family, Items: []json.RawMessage{}})
 	if err != nil {

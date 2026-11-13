@@ -309,7 +309,8 @@ type Session struct {
 	turn   *activeTurn
 	failed error // the log can't be written, so nothing else may happen
 
-	arrived chan struct{} // closed by the next thing a waiting tool could want
+	arrived  chan struct{} // closed by the next thing a waiting tool could want
+	mailSeen atomic.Uint64 // the latest peer message follow has seen, for noteWaiting
 }
 
 // activeTurn is the turn in progress.
@@ -319,6 +320,8 @@ type activeTurn struct {
 	cancel context.CancelFunc
 	cut    *cutIn // the step a message sent now would cut off
 	now    uint64 // the latest message sent now in this turn
+	// mailNoted is the latest mailSeen this turn's notices have looked at.
+	mailNoted uint64
 }
 
 // New returns a Session. Nothing happens until Prepare or Run.
@@ -865,6 +868,7 @@ func (s *Session) observe(e event.Entry) {
 			s.cutInNow(e)
 		}
 	case event.PeerMessage:
+		s.mailSeen.Store(max(s.mailSeen.Load(), e.Seq))
 		s.nudge()
 		s.announce()
 		if b.Urgent {

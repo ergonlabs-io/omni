@@ -83,7 +83,9 @@ A rule tests one kind of message, with a value after a colon if it has one: `cha
 `ask:orders`, `review:comment`, or `urgent` for a message that may interrupt, which
 is checked on its own as well as by its type. Only a parent's message can interrupt
 so far. A message from any other session is delivered when the recipient's turn
-ends, and carries no permission with it.
+ends, and carries no permission with it. Until then the recipient's next request
+says only how many are waiting, from whom and of what type, in omni's words: nothing
+the sender wrote goes in before delivery.
 
 `stop` is a parent stopping its child: its turn, and every turn below it, ends the way
 your own stop ends it, and the commands they were running are ended too. Nothing is
