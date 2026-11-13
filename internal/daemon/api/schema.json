@@ -6696,6 +6696,16 @@
         "level": {
           "type": "string"
         },
+        "route": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
           "type": "string"
         }
@@ -8049,6 +8059,39 @@
       },
       "required": [
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "Route": {
+      "properties": {
+        "evidence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "receipt": {
+          "type": "string"
+        },
+        "segment": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "segment",
+        "from",
+        "to",
+        "receipt"
       ],
       "type": "object"
     },

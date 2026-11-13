@@ -36,6 +36,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy"
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/skills"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -45,10 +46,12 @@ import (
 // Notice codes. Commands are notices, so the log says what was asked and when,
 // and turns are notices, so what a session is doing is a fold of its log.
 const (
-	NoticeInterrupt = "session_interrupt"
-	NoticeCancelled = "session_cancelled"
-	NoticeResumed   = "session_resumed"
-	NoticeForked    = event.NoticeForked // a fork starts live, whatever it copied
+	NoticeInterrupt    = "session_interrupt"
+	NoticeCancelled    = "session_cancelled"
+	NoticeResumed      = "session_resumed"
+	NoticeForked       = event.NoticeForked // a fork starts live, whatever it copied
+	NoticeRouted       = event.NoticeRouted // a child runs on another model by a route
+	NoticeRouteRefused = "route_refused"    // a route for a child was refused, so it stays on its parent's model
 
 	NoticeTurnStarted     = "turn_started"
 	NoticeTurnCompleted   = "turn_completed"
@@ -258,6 +261,11 @@ type Config struct {
 	// SubagentModel is what a new child runs on if the call that starts it names no
 	// model. Empty means the session's own.
 	SubagentModel string
+	// Route says where a segment of this session's work that would run on from goes
+	// instead (L-09), and why any route for it was refused. It is asked only for a fresh
+	// child that would run on the session's own model: never for the session itself,
+	// a fork, a wake or a compaction. Nil routes nothing.
+	Route func(seg routing.Segment, from string) (routing.Decision, bool, []error)
 	// Now replaces the clock, for what reaches the model.
 	Now func() time.Time
 	// Processes is the table of this run's background commands, for whoever wants to

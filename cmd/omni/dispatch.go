@@ -200,6 +200,8 @@ func runSubcommand(inv *Invocation) int {
 		return runRevert(inv)
 	case "eval":
 		return runEval(inv)
+	case "route":
+		return runRoute(inv)
 	case "todo":
 		return runTodo(inv)
 	case "chat":

@@ -23,6 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -120,6 +121,7 @@ type bench struct {
 	limits    Limits
 	effort    string
 	subagent  string
+	route     func(routing.Segment, string) (routing.Decision, bool, []error)
 	imageRoot string
 	nest      Nest
 	onDelta   func(event.Delta)
@@ -242,6 +244,7 @@ func (b *bench) session() *Session {
 
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,
+		Route:           b.route,
 		Nest:            b.nest,
 		Checkpoints:     b.checkpoints,
 		DocGuard:        b.documents,
@@ -1502,6 +1505,88 @@ func TestPrepareOnlyFreezesOnce(t *testing.T) {
 	}
 }
 
+// L-09: once a session's model has answered, nothing can move the session to another
+// one: not a setting, not a route. The attempt is refused before anything is written
+// or sent, and the session is still there, on its model, for the next run.
+func TestTheMainThreadNeverSwitchesModel(t *testing.T) {
+	b := newBench(t,
+		serve(openaiStream(text("one"))),
+		serve(openaiStream(text("two"))),
+	)
+	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
+	b.say("go")
+	b.complete(1)
+	if model, pinned, err := Pinned(context.Background(), b.log); err != nil || !pinned || model != "gpt-test" {
+		t.Fatalf("pinned = %q %v %v", model, pinned, err)
+	}
+
+	before := len(b.entries())
+	b.model = "grok-test"
+	if err := b.session().Prepare(context.Background()); !errors.Is(err, ErrModelPinned) {
+		t.Fatalf("prepare on another model: %v", err)
+	}
+	b.say("again")
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if err := b.session().Run(ctx); !errors.Is(err, ErrModelPinned) {
+		t.Fatalf("run on another model: %v", err)
+	}
+	entries := b.entries()
+	if len(entries) != before+1 { // only the input said since
+		t.Fatalf("the refusal wrote to the log:\n%s", dump(entries[before:]))
+	}
+	for _, e := range entries {
+		if p, ok := e.Item.Body.(event.ContextPrefix); ok && p.Model != "gpt-test" {
+			t.Fatalf("a prefix for %s was frozen", p.Model)
+		}
+	}
+	if n := len(b.backend.Requests()); n != 1 {
+		t.Fatalf("%d requests reached a model", n)
+	}
+
+	// On its own model it goes on as before.
+	b.model = "gpt-test"
+	b.complete(2)
+}
+
+// A session whose model hasn't answered has nothing built on it, so a person who sets
+// another model mends it, as before.
+func TestAModelThatNeverAnsweredCanBeReplaced(t *testing.T) {
+	b := newBench(t, serve(openaiStream(text("one"))))
+	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
+	if err := b.session().Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, pinned, err := Pinned(context.Background(), b.log); err != nil || pinned {
+		t.Fatalf("pinned before an answer: %v %v", pinned, err)
+	}
+	b.model = "grok-test"
+	b.say("go")
+	b.complete(1)
+	if model, pinned, _ := Pinned(context.Background(), b.log); !pinned || model != "grok-test" {
+		t.Fatalf("pinned = %q %v", model, pinned)
+	}
+}
+
+// A fork may name its own model once; after that model answers, it is pinned too.
+func TestAForkIsPinnedToItsOwnModel(t *testing.T) {
+	b := newBench(t,
+		serve(openaiStream(text("one"))),
+		serve(openaiStream(text("two"))),
+	)
+	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
+	b.say("go")
+	b.complete(1)
+	b.command(NoticeForked, "")
+	b.model = "grok-test"
+	b.say("again")
+	b.complete(2)
+	b.model = "gpt-test"
+	if err := b.session().Prepare(context.Background()); !errors.Is(err, ErrModelPinned) {
+		t.Fatalf("the fork went back to its source's model: %v", err)
+	}
+}
+
 // A fork copies its source's prefix. The session's own model is the one it was
 // told it would get, so the first run writes a prefix for it, tools included.
 func TestForkReplacesThePrefixModel(t *testing.T) {
@@ -1513,6 +1598,8 @@ func TestForkReplacesThePrefixModel(t *testing.T) {
 	b.say("go")
 	b.complete(1)
 
+	// What a fork's copy ends with, as session.fork and a forked child write it.
+	b.command(NoticeForked, "")
 	b.model = "grok-test"
 	for range 2 {
 		if err := b.session().Prepare(context.Background()); err != nil {

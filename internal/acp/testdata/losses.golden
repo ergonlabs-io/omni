@@ -141,6 +141,11 @@ notice.documentAsk.hash
 notice.documentAsk.path
 notice.documentAsk.wrong
 notice.level
+notice.route.evidence
+notice.route.from
+notice.route.receipt
+notice.route.segment
+notice.route.to
 peer_message (entire kind)
 peer_message.authority
 peer_message.body

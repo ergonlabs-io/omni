@@ -76,11 +76,14 @@ type opening struct {
 	next uint64            // the seq to read from
 	also func(event.Entry) // if set, is shown each entry as well
 
-	last    uint64               // lastSeq
-	over    bool                 // ended
-	prefix  *event.ContextPrefix // the latest
-	turn    *startedTurn         // openTurn
-	compact bool                 // CompactionWanted
+	last   uint64               // lastSeq
+	over   bool                 // ended
+	prefix *event.ContextPrefix // the latest
+	// answered says the latest prefix's model has answered since that prefix, and since
+	// the latest fork's copy: the session's model is pinned then (see prepare).
+	answered bool
+	turn     *startedTurn // openTurn
+	compact  bool         // CompactionWanted
 
 	// Unanswered, as it has it.
 	unanswered []event.ApprovalRequest
@@ -161,7 +164,11 @@ func (o *opening) add(e event.Entry) {
 	}
 	switch b := e.Item.Body.(type) {
 	case event.ContextPrefix:
-		o.prefix = &b
+		o.prefix, o.answered = &b, false
+	case event.ModelOutput:
+		if len(b.Items) > 0 {
+			o.answered = true
+		}
 	case event.DocumentCheck:
 		o.documents = append(o.documents, b)
 	case event.UserMessage:
@@ -223,7 +230,7 @@ func (o *opening) notice(e event.Entry, n event.Notice) {
 	case NoticeResumed:
 		o.over = false
 	case NoticeForked:
-		o.over, o.compact = false, false
+		o.over, o.compact, o.answered = false, false, false
 		o.unanswered = nil // a fork isn't waiting on a question asked of its source
 		for id, c := range o.calls {
 			c.call.Process = nil

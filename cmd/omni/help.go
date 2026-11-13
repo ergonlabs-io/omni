@@ -50,6 +50,7 @@ SUBCOMMANDS
     serve        run the omni daemon, or install it as a service
     report       model costs and prompt cache misses
     eval         fork a recorded session, re-run variants of it, and compare
+    route        run fresh child sessions on another model, on an eval's receipt
     sessions     list the daemon's sessions
     attach       follow a session read-only, or a background task and talk to it
     chat         talk to a session, one line at a time

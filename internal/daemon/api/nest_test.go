@@ -11,6 +11,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 )
 
 // heldNative runs sessions that do nothing until released. Stubborn ones don't hear
@@ -414,4 +415,48 @@ func TestAWakeForkCantStartABrowserChildAndItsChildrenInheritTheRole(t *testing.
 	}
 	n.release(child.Meta.ID)
 	<-got
+}
+
+// L-09: a child a route moved to another model runs on that model, and its log says
+// which model it would have run on and what receipt the route stood on, for the ledger.
+func TestARoutedChildSaysSoOnItsLog(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	parent := h.session(c, "s")
+	say(t, c, parent.ID, "m", "go")
+	run := started(t, &n.fakeNative)
+	route := &routing.Decision{Segment: routing.SegmentChild, From: "big", To: "cheap", Receipt: routing.Receipt{ID: "rcpt0123456789", Baseline: "big", Candidate: "cheap"}}
+	got := make(chan event.Result, 1)
+	go func() {
+		res, err := run.Nest.Spawn(context.Background(), loop.Spawn{Call: "call", Task: "do it", Model: "cheap", Route: route})
+		if err != nil {
+			t.Errorf("spawn: %v", err)
+			return
+		}
+		got <- res
+	}()
+	child := started(t, &n.fakeNative)
+	defer func() {
+		n.release(child.Meta.ID)
+		<-got
+		n.release(parent.ID)
+	}()
+	if child.Meta.Model != "cheap" {
+		t.Errorf("the child runs on %q", child.Meta.Model)
+	}
+	var found *event.Route
+	for _, e := range logged(t, h, child.Meta.ID) {
+		if b, ok := e.Item.Body.(event.Notice); ok && b.Code == event.NoticeRouted {
+			found = b.Route
+		}
+	}
+	if found == nil || found.From != "big" || found.To != "cheap" || found.Receipt != "rcpt0123456789" || found.Segment != "child" {
+		t.Fatalf("route on the child's log: %+v", found)
+	}
+	for _, e := range logged(t, h, parent.ID) {
+		if b, ok := e.Item.Body.(event.Notice); ok && b.Code == event.NoticeRouted {
+			t.Fatal("the parent's log says it was routed")
+		}
+	}
 }

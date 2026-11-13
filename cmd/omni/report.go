@@ -75,6 +75,24 @@ type reportDocument struct {
 	Total         reportTotals    `json:"total"`
 	Sessions      []reportSession `json:"sessions"`
 	Warnings      []reportWarning `json:"warnings"`
+	// Routed totals what routes saved over the sessions that ran on another model by
+	// one (L-09). Absent when none did.
+	Routed *reportRouted `json:"routed,omitempty"`
+}
+
+// reportRouted is the realised saving of every routed session in the report.
+type reportRouted struct {
+	Sessions int      `json:"sessions"`
+	SavedUSD *float64 `json:"saved_usd"`
+	Complete bool     `json:"complete"`
+}
+
+// reportRouting is one routed session: its calls priced on the model it ran on and on
+// the model its route moved it from, holding the tokens fixed, and the receipt.
+type reportRouting struct {
+	ledger.Saving
+	Receipt  string `json:"receipt"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 type reportTokens struct {
@@ -105,6 +123,8 @@ type reportSession struct {
 	reportTotals
 	// Flags are what the reward-hack detectors found, with --reward-hacks.
 	Flags []flags.Flag `json:"flags,omitempty"`
+	// Routing is set on a session a route sent to another model.
+	Routing *reportRouting `json:"routing,omitempty"`
 }
 
 type reportUnpriced struct {
@@ -259,6 +279,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		}
 		meta, metaErr := store.Get(ctx, id)
 		var rows []ledger.Row
+		var route *event.Route
 		// detect finds the session's flags, when they were asked for.
 		var detect func() ([]flags.Flag, error)
 		agent := strings.TrimPrefix(string(meta.Kind), "wrapped:")
@@ -268,6 +289,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 				return doc, fmt.Errorf("session %s: %w", id, err)
 			}
 			rows = ledger.FromLog(entries, sessionlog.NewRequestReader(dir))
+			route = routedBy(entries)
 			agent = ledger.NativeAgent
 			detect = func() ([]flags.Flag, error) { return flags.Detect(flags.FromLog(entries)), nil }
 		} else {
@@ -317,6 +339,17 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			continue
 		}
 		session := reportSession{ID: string(id), Agent: agent, reportTotals: totalReport(prices, selected)}
+		if route != nil {
+			session.Routing = &reportRouting{Saving: prices.Saving(selected, route.From, route.To), Receipt: route.Receipt, Evidence: route.Evidence}
+			if doc.Routed == nil {
+				doc.Routed = &reportRouted{Complete: true}
+			}
+			doc.Routed.Sessions++
+			doc.Routed.Complete = doc.Routed.Complete && session.Routing.Complete
+			if saved := session.Routing.SavedUSD; saved != nil {
+				doc.Routed.SavedUSD = addUSD(doc.Routed.SavedUSD, *saved)
+			}
+		}
 		if a.flags && detect != nil {
 			found, err := detect()
 			if err != nil {
@@ -355,6 +388,23 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		return cmp.Or(compareReportCost(a.CostUSD, b.CostUSD), cmp.Compare(a.ID, b.ID))
 	})
 	return doc, nil
+}
+
+// routedBy is the route that started a native session on another model, if one did.
+func routedBy(entries []event.Entry) *event.Route {
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == event.NoticeRouted && n.Route != nil {
+			return n.Route
+		}
+	}
+	return nil
+}
+
+func addUSD(total *float64, v float64) *float64 {
+	if total != nil {
+		v += *total
+	}
+	return &v
 }
 
 func observedTokens(row ledger.Row) reportTokens {
@@ -475,8 +525,23 @@ func printReport(out, diagnostics io.Writer, doc reportDocument, asJSON bool) er
 		writeReportText(out, fmt.Sprintf("%s (%s)", cell(s.ID), cell(s.Agent)))
 		printReportTotals(out, "", s.reportTotals)
 		printReportFlags(out, s, doc.Since == nil)
+		if r := s.Routing; r != nil {
+			writeReportText(out, fmt.Sprintf("  routed: %s instead of %s; %s here, %s on %s, saved %s (same tokens); receipt %s",
+				cell(r.To), cell(r.From), reportDollars(r.ActualUSD, !r.Complete), reportDollars(r.FromUSD, !r.Complete), cell(r.From),
+				reportDollars(r.SavedUSD, !r.Complete), cell(shortReceipt(r.Receipt))))
+		}
+	}
+	if r := doc.Routed; r != nil {
+		writeReportText(out, fmt.Sprintf("Routes saved %s over %d routed sessions, against their parents' model on the same tokens.", reportDollars(r.SavedUSD, !r.Complete), r.Sessions))
 	}
 	return nil
+}
+
+func shortReceipt(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
 }
 
 // printReportFlags says what the detectors found in a session: a count, and

@@ -941,6 +941,23 @@ type Notice struct {
 	// DocumentAsk is set on a notice that a document needs a password from a
 	// person. It never holds one.
 	DocumentAsk *DocumentAsk `json:"documentAsk,omitempty"`
+	// Route is set on a child's NoticeRouted: the model it would have run on, the one a
+	// route sent it to, and the receipt that route stood on (L-09).
+	Route *Route `json:"route,omitempty"`
+}
+
+// NoticeRouted is a child that runs on another model than its parent's, by a route.
+const NoticeRouted = "routed"
+
+// Route is a segment of work sent to another model on an eval's evidence. The
+// ledger prices the child's usage at From as well as at To, to say what was saved.
+type Route struct {
+	Segment string `json:"segment"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	// Receipt is the receipt's ID, and Evidence what it showed, in a line.
+	Receipt  string `json:"receipt"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // NoticeDocumentPassword is a PDF a session read that needs a password, which only

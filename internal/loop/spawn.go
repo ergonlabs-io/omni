@@ -11,6 +11,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -35,6 +36,9 @@ type Spawn struct {
 	// Browser makes it a browser child (event.RoleBrowser): it can't run commands or
 	// edit, and what it sends back taints this session.
 	Browser bool
+	// Route is the route that put the child on Model instead of its parent's model, if
+	// one did. The child's log says so, for the ledger.
+	Route *routing.Decision
 }
 
 // Nest is the daemon's side of a session's tree. It is an interface because the
@@ -381,12 +385,36 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 		if model == "" && !in.Fork {
 			model = t.s.cfg.SubagentModel
 		}
+		var route *routing.Decision
 		if model == "" {
 			model = t.s.model
+			route = t.s.route(in, env.Turn)
 		}
-		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree, Wake: wake, Browser: in.Browser})
+		if route != nil {
+			model = route.To
+		}
+		res, err := t.s.cfg.Nest.Spawn(ctx, Spawn{Call: call.ID, Task: in.Task, Model: model, Fork: in.Fork, Worktree: in.Worktree, Wake: wake, Browser: in.Browser, Route: route})
 		return t.s.heardFrom(ctx, call.ID, res, err, env)
 	})
+}
+
+// route asks whether a child that would run on this session's own model goes to
+// another, by a route with an eval receipt. Only a fresh child is asked about: a fork
+// carries this session's context and cache, a browser child is confined in ways its
+// receipt didn't measure, and a person's or a call's choice of model stands. A route
+// that was refused is said on this log, and the child stays on this model.
+func (s *Session) route(in spawnInput, turn event.TurnID) *routing.Decision {
+	if s.cfg.Route == nil || in.Fork || in.Browser || in.Model != "" || s.cfg.SubagentModel != "" {
+		return nil
+	}
+	d, ok, refused := s.cfg.Route(routing.SegmentChild, s.model)
+	for _, err := range refused {
+		_, _ = s.notify(turn, "warn", NoticeRouteRefused, err.Error()+"; the child stays on "+s.model)
+	}
+	if !ok || d.To == "" || d.To == s.model {
+		return nil
+	}
+	return &d
 }
 
 // heardFrom turns what a wait on a child came back with into a result. A provider

@@ -37,6 +37,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -295,7 +296,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Root: root, OmniHome: home, DocumentEngine: documentEngine, DocumentStage: documentStage, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.SettingsIn,
-		ProjectModel: models.DefaultIn, Budget: models.BudgetIn,
+		ProjectModel: models.DefaultIn, Budget: models.BudgetIn, Routes: routing.Path(home),
 		SandboxEnv: models.SandboxEnvIn, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimitsIn, Secrets: models.Known,
 		MCPAuth: signIns, FirstParty: shipped, MCPScript: scriptRunner(models.MCPScript, documentStage, home), Documents: &DocumentGuard{Docs: documents}, DocumentsMode: os.Getenv("OMNI_BENCH_DOCUMENTS"),
 		Policy: rules.For, Sending: models.Sending, OCR: func() (docs.LocalOCR, string) {

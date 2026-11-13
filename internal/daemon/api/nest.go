@@ -761,6 +761,16 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 		task = loop.ForkedTask(task)
 	}
 	// After the copy, whose seqs have to come out the same.
+	if r := req.Route; r != nil {
+		// What the ledger reads to say what the route saved, and a person to see why
+		// this child isn't on its parent's model.
+		text := fmt.Sprintf("this child runs on %s instead of %s, by a route on %s", r.To, r.From, r.Receipt.Summary())
+		route := &event.Route{Segment: string(r.Segment), From: r.From, To: r.To, Receipt: r.Receipt.ID, Evidence: r.Receipt.Summary()}
+		notice := event.Item{ID: "routed", Body: event.Notice{Level: "info", Code: event.NoticeRouted, Text: text, Route: route}}
+		if _, err := l.w.once(ctx, notice, guardNone); err != nil {
+			return err
+		}
+	}
 	if ignored != "" {
 		notice := event.Item{ID: "ignored-rules", Body: event.Notice{Level: "warn", Code: noticeRuleIgnored, Text: ignored}}
 		if _, err := l.w.once(ctx, notice, guardNone); err != nil {

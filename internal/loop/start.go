@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -40,7 +41,14 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 			s.tools = s.build()
 			return nil
 		}
-		// Only a fork names a model its log doesn't: the prefix came with the copy.
+		// A session keeps its model for life. Once that model has answered, its context
+		// and its cache are that model's, and nothing switches it: not a setting, not a
+		// peer, not a route (L-09). Before then nothing has been built on it, so setting
+		// a model still mends a session that couldn't run; and a fork's copy ends with
+		// its forked notice, so a fork may name a model its source didn't.
+		if o.answered {
+			return ModelPinned(s.cfg.Meta.ID, prefix.Model, s.model)
+		}
 		s.tools = s.build()
 		if err := s.freeze(ctx, prefix.System, prefix.Params, "forked to "+s.model); err != nil {
 			return err
@@ -66,6 +74,32 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 		return err
 	}
 	return o.catchUp(ctx, s.cfg.Log)
+}
+
+// ErrModelPinned is what ModelPinned wraps, for errors.Is.
+var ErrModelPinned = errors.New("a session's model is pinned for its life")
+
+// ModelPinned is the refusal when something asks a session to go on with a model other
+// than the one that has been answering it. The prompt cache is per model, and so is
+// what a model wrote, so a switch would rebuild the cache at best and hand one model
+// another's reasoning at worst. Another model is a new session, or a fork.
+func ModelPinned(id event.SessionID, has, wants string) error {
+	return fmt.Errorf("loop: session %s runs on %s, and was asked to go on with %s: %w. "+
+		"A model of your choice can start a new session, or a fork of this one", id, has, wants, ErrModelPinned)
+}
+
+// Pinned says which model a session is pinned to, if any: the latest prefix's, once
+// that model has answered since it was frozen and since the session's fork, if it is
+// one. It reads the whole log once.
+func Pinned(ctx context.Context, log project.Log) (string, bool, error) {
+	o := newOpening()
+	if err := o.catchUp(ctx, log); err != nil {
+		return "", false, err
+	}
+	if o.prefix == nil || !o.answered {
+		return "", false, nil
+	}
+	return o.prefix.Model, true, nil
 }
 
 // StyleChange is the refusal when a session's model speaks another API style than its

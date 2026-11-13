@@ -17,12 +17,14 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
+	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -87,6 +89,14 @@ type Native struct {
 	// asked by every run, so a change applies from a session's next one. Nil means
 	// Limits and nothing else.
 	Settings func(project event.ProjectID, model string) SessionSettings
+	// Routes is the routes file (routing.Path), read at each spawn so a route a person
+	// adds or removes applies from the next child. Empty routes nothing (L-09).
+	Routes string
+	// Prices is the price table a route's receipt must have been made with. Nil is
+	// the ledger's own.
+	Prices *ledger.PriceTable
+	// Now replaces the clock routes are checked by, for tests.
+	Now func() time.Time
 	// ProjectModel is the model a project's settings name, and whether they name one.
 	// A session whose model they chose follows them from its next run. Nil follows
 	// nothing.
@@ -147,6 +157,9 @@ type Native struct {
 type appliedSettings struct {
 	model  string
 	budget string
+	// project is the model the project's settings named, which a pinned session no
+	// longer follows.
+	project string
 }
 
 // SessionSettings is what config gives one session.
@@ -346,10 +359,9 @@ var _ api.Native = (*Native)(nil)
 // resolve picks a session's model and API. It is asked again by every run, so
 // setting a model or adding a key is enough to mend a session that couldn't run.
 func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, bool, error) {
-	if s.Meta.ModelFrom == event.ModelFromProject && n.ProjectModel != nil {
-		if model, ok := n.ProjectModel(s.Meta.ProjectID); ok && model != "" {
-			s.Meta.Model = model
-		}
+	s, err := n.followProject(s)
+	if err != nil {
+		return s, nil, false, err
 	}
 	if s.Meta.Model == "" && n.DefaultModel != nil {
 		s.Meta.Model = n.DefaultModel()
@@ -414,6 +426,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		Limits:          tuned.Limits,
 		ReasoningEffort: tuned.ReasoningEffort,
 		SubagentModel:   tuned.SubagentModel,
+		Route:           n.route,
 		MCPAuth:         n.MCPAuth,
 		FirstParty:      shipped,
 		DocGuard:        guard,
@@ -622,13 +635,67 @@ func appendNotice(ctx context.Context, s api.NativeSession, level, code, text st
 // what a running session goes by: the model it follows, or what it may spend.
 const NoticeProjectSettings = "project_settings_applied"
 
+// route says where a segment goes, by the routes file as it is now. A file that
+// can't be read routes nothing, and says so as a refusal, so the child stays on its
+// parent's model and the parent's log has why.
+func (n *Native) route(seg routing.Segment, from string) (routing.Decision, bool, []error) {
+	if n.Routes == "" {
+		return routing.Decision{}, false, nil
+	}
+	table, err := routing.Load(n.Routes)
+	if err != nil {
+		return routing.Decision{}, false, []error{err}
+	}
+	prices := n.Prices
+	if prices == nil {
+		prices = ledger.DefaultPrices()
+	}
+	now := time.Now()
+	if n.Now != nil {
+		now = n.Now()
+	}
+	return table.Route(seg, from, routing.DefaultPolicy(prices.Version), now)
+}
+
+// followProject gives a session whose model a setting chooses (its project's, or the
+// daemon's default when it has none of its own) the one the setting names now, until
+// the session's model has answered it: from then on it is pinned (L-09), and a new
+// model is for new sessions.
+func (n *Native) followProject(s api.NativeSession) (api.NativeSession, error) {
+	follows := s.Meta.ModelFrom == event.ModelFromProject && n.ProjectModel != nil
+	if !follows && s.Meta.Model != "" {
+		return s, nil
+	}
+	if s.Log != nil {
+		model, pinned, err := loop.Pinned(context.Background(), s.Log)
+		if err != nil {
+			return s, err
+		}
+		if pinned {
+			s.Meta.Model = model
+			return s, nil
+		}
+	}
+	if !follows {
+		return s, nil
+	}
+	if model, ok := n.ProjectModel(s.Meta.ProjectID); ok && model != "" {
+		s.Meta.Model = model
+	}
+	return s, nil
+}
+
 // logApplied logs what changed, since this session's last run, of what its project's
 // settings can change while it runs, and remembers what this run goes by. started is
 // the model on the session's record. A daemon that has just started compares with
 // that and nothing else, so a budget changed while it was down goes unremarked, and a
 // model it already followed is said again, once.
 func (n *Native) logApplied(ctx context.Context, s api.NativeSession, started string) error {
-	now := appliedSettings{model: s.Meta.Model}
+	project := ""
+	if s.Meta.ModelFrom == event.ModelFromProject && n.ProjectModel != nil {
+		project, _ = n.ProjectModel(s.Meta.ProjectID)
+	}
+	now := appliedSettings{model: s.Meta.Model, project: project}
 	if n.Budget != nil && s.Meta.ProjectID != "" {
 		if b, err := n.Budget(s.Meta.ProjectID); err == nil {
 			now.budget = budgetText(b)
@@ -642,11 +709,16 @@ func (n *Native) logApplied(ctx context.Context, s api.NativeSession, started st
 	n.applied[s.Meta.ID] = now
 	n.appliedMu.Unlock()
 	if !seen {
-		was = appliedSettings{model: started, budget: now.budget}
+		was = appliedSettings{model: started, budget: now.budget, project: started}
 	}
 	var changed []string
-	if was.model != now.model && s.Meta.ModelFrom == event.ModelFromProject {
-		changed = append(changed, fmt.Sprintf("this session now runs on %s, as its project's settings say (it was on %s)", now.model, was.model))
+	if s.Meta.ModelFrom == event.ModelFromProject {
+		switch {
+		case was.model != now.model:
+			changed = append(changed, fmt.Sprintf("this session now runs on %s, as its project's settings say (it was on %s)", now.model, was.model))
+		case project != "" && project != now.model && was.project != project:
+			changed = append(changed, fmt.Sprintf("its project now names %s; this session stays on %s, as a session keeps its model for life once it has answered, and new sessions get %s", project, now.model, project))
+		}
 	}
 	if was.budget != now.budget {
 		changed = append(changed, fmt.Sprintf("its budget is now %s (it was %s)", now.budget, was.budget))

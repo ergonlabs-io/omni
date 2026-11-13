@@ -89,6 +89,7 @@ export default defineConfig({
 						{ label: 'CLI', slug: 'reference/cli' },
 						{ label: 'Model cost reports', slug: 'reference/report' },
 						{ label: 'Replay as eval', slug: 'reference/eval' },
+						{ label: 'Segment routing', slug: 'reference/routing' },
 						{ label: 'Config schema', slug: 'reference/config-schema' },
 						{ label: 'Troubleshooting', slug: 'reference/troubleshooting' },
 					],

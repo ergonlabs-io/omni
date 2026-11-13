@@ -2,12 +2,15 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -223,9 +226,10 @@ func TestProjectSettingsReachModels(t *testing.T) {
 	}
 }
 
-// A running native session that follows its project's model picks up a new one at
-// its next run, and logs that it did.
-func TestARunningSessionFollowsItsProject(t *testing.T) {
+// A native session that follows its project's model picks up a new one at its next
+// run, until its model has answered it. From then on it keeps that model (L-09), and
+// says the project's new one is for new sessions.
+func TestARunningSessionFollowsItsProjectUntilPinned(t *testing.T) {
 	s, p, dir := projectWith(t, "", "[native]\nmodel = \"first\"\n")
 	m := Models{Home: s.home}
 	s.DefaultModel = m.DefaultIn
@@ -244,15 +248,20 @@ func TestARunningSessionFollowsItsProject(t *testing.T) {
 		t.Helper()
 		ns := api.NativeSession{Meta: meta, Log: log, Lease: lease}
 		started := ns.Meta.Model
-		if ns.Meta.ModelFrom == event.ModelFromProject {
-			if model, ok := n.ProjectModel(ns.Meta.ProjectID); ok {
-				ns.Meta.Model = model
-			}
+		ns, err := n.followProject(ns)
+		if err != nil {
+			t.Fatal(err)
 		}
 		if err := n.logApplied(context.Background(), ns, started); err != nil {
 			t.Fatal(err)
 		}
 		return ns
+	}
+	appendItem := func(body event.Body) {
+		t.Helper()
+		if _, err := log.Append(context.Background(), lease.Epoch(), event.Item{ID: event.ItemID(fmt.Sprintf("it:%d", time.Now().UnixNano())), Version: event.Version, Body: body}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := run(); got.Meta.Model != "first" {
 		t.Fatalf("model = %q", got.Meta.Model)
@@ -262,6 +271,17 @@ func TestARunningSessionFollowsItsProject(t *testing.T) {
 	}
 	if got := run(); got.Meta.Model != "second" {
 		t.Fatalf("model = %q", got.Meta.Model)
+	}
+	// The run freezes its prefix on second, and second answers.
+	appendItem(event.ContextPrefix{Family: "anthropic", Model: "second"})
+	appendItem(event.ModelOutput{Family: "anthropic", Items: []json.RawMessage{json.RawMessage(`{"type":"text","text":"hi"}`)}})
+	if _, err := s.projects.SetSettings(p.ID, "[native]\nmodel = \"third\"\n[budget]\nsession_max_dollars = 4\n", -1); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got := run(); got.Meta.Model != "second" {
+			t.Fatalf("a pinned session moved to %q", got.Meta.Model)
+		}
 	}
 	logged, err := log.Read(context.Background(), 0, 0)
 	if err != nil {
@@ -273,7 +293,8 @@ func TestARunningSessionFollowsItsProject(t *testing.T) {
 			notices = append(notices, n.Text)
 		}
 	}
-	if len(notices) != 1 || !strings.Contains(notices[0], "second") || !strings.Contains(notices[0], "SessionDollars 4") {
+	if len(notices) != 2 || !strings.Contains(notices[0], "second") || !strings.Contains(notices[0], "SessionDollars 4") ||
+		!strings.Contains(notices[1], "names third; this session stays on second") {
 		t.Errorf("notices = %q", notices)
 	}
 }

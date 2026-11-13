@@ -210,6 +210,7 @@ ResolveResult?: ResolveResult
 Result?: Result
 ResumeParams?: ResumeParams
 RevertParams?: RevertParams
+Route?: Route
 SandboxSettings?: SandboxSettings
 SandboxStatus?: SandboxStatus
 Schedule?: Schedule
@@ -1491,7 +1492,15 @@ breaker?: (Breaker | null)
 code: string
 documentAsk?: (DocumentAsk | null)
 level: string
+route?: (Route | null)
 text: string
+}
+export interface Route {
+evidence?: (string | null)
+from: string
+receipt: string
+segment: string
+to: string
 }
 export interface Outcome {
 conflicts?: (Conflict[] | null)
