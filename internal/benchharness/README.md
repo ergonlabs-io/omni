@@ -210,7 +210,10 @@ measures scheduling, not the quality of any work.
   cap of 4 and shows the run stop there.
 - **Scripted.** `--scripted-oracle` on the stream set serves `StreamScripted`, a policy
   that runs work itself in today's arm and spawns a background child for it in the
-  delegate arm. It proves the path and says nothing about a model.
+  delegate arm. When a cancel arrives for work a child already holds, it stops that
+  child with the `message` tool's `stop` type, which ends the child's turn and the
+  command doing the work, as a person's stop would. It proves the path and says
+  nothing about a model.
 
 ```bash
 go run ./cmd/omni-bench run --tasks internal/benchharness/streamtasks --set stream \

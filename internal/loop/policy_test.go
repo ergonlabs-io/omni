@@ -363,6 +363,9 @@ func TestMessagesGoThroughTheSameEngine(t *testing.T) {
 		"urgent has its own say":        {"peer parent urgent deny\npeer parent * allow", `{"to":"parent","text":"hi","urgent":true}`, false, "does not allow"},
 		"not urgent, so no such say":    {"peer parent urgent deny\npeer parent * allow", chat, true, ""},
 		"a child by its ID":             {"peer child * deny", `{"to":"ses_kid","text":"hi"}`, false, "does not allow"},
+		"a stop of a child by default":  {"", `{"to":"ses_kid","type":"stop"}`, true, ""},
+		"a stop refused by type":        {"peer child stop deny\npeer child * allow", `{"to":"ses_kid","type":"stop"}`, false, "does not allow"},
+		"a stop is ruled on by itself":  {"peer child stop deny\npeer child * allow", `{"to":"ses_kid","text":"hi"}`, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mail := &fakeMail{}

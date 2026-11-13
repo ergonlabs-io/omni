@@ -1,0 +1,95 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
+)
+
+// childInResult is the child's ID in a spawn's result, as a request carries it.
+var childInResult = regexp.MustCompile(`session: (ses_[A-Z0-9]+)`)
+
+// The whole way, against the replay backend: a person withdraws work a session has
+// already handed to a background child, and the session stops the child with the
+// message tool. The child's turn ends as a person's stop ends it, so the mutating
+// command it was running is ended and never finishes, where a "now" message would
+// have let it. The child stays, idle; how it ended reaches its parent as a message;
+// and the parent's log has the stop as its message call.
+func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
+	workspace := folder(t)
+	mark := filepath.Join(workspace, "done")
+	tr := treeDaemon(t, api.DefaultTreeLimits(), func(api.NativeSession) (Confinement, error) { return unconfined{workspace}, nil }, func(body string) replaybackend.Exchange {
+		switch {
+		case !strings.Contains(body, "start the job"): // the child
+			if answered(body) {
+				return text("the job is done")
+			}
+			return toolCall("bash", map[string]any{"command": "sleep 30 && touch " + mark})
+		case strings.Contains(body, "drop the job") && !answeredCall(body, "c2"):
+			m := childInResult.FindStringSubmatch(body)
+			if m == nil {
+				return text("no child to stop")
+			}
+			return toolCallAs("c2", "message", map[string]any{"to": m[1], "type": "stop", "text": "the person withdrew it"})
+		case answered(body) || strings.Contains(body, "drop the job"):
+			return text("ok")
+		}
+		return spawnCall(map[string]any{"task": "the long job", "background": true})
+	})
+	root := tr.start(t, workspace, "start the job")
+	tr.waitFor(t, root, afterTurns(1))
+	child := tr.childOf(t, root)
+	tr.waitFor(t, child, func(entries []event.Entry) bool {
+		return slices.ContainsFunc(entries, func(e event.Entry) bool {
+			c, ok := e.Item.Body.(event.ToolCall)
+			return ok && c.Tool == "bash" && c.Status == event.ToolInProgress
+		})
+	})
+
+	stopped := time.Now()
+	tr.say(t, root, "drop", "drop the job")
+	entries := tr.waitFor(t, child, logHasNotice(loop.NoticeTurnInterrupted))
+	if took := time.Since(stopped); took > 15*time.Second {
+		t.Fatalf("the child's turn took %s to end", took)
+	}
+	if n := findNotice(entries, loop.NoticeInterrupt); n == nil || n.Text != api.ParentStopText+" "+string(root) {
+		t.Fatalf("the child's log doesn't say its parent stopped it: %s", describe(entries))
+	}
+	call := toolOutput(entries, "bash")
+	if call == nil || call.Status == event.ToolCompleted {
+		t.Fatalf("the command finished: %+v", call)
+	}
+	res := resultOf(tr.waitFor(t, child, hasResult))
+	if res.Status != event.ResultInterrupted {
+		t.Fatalf("the child ended %+v", res)
+	}
+
+	// The parent's log has the stop, and it hears how the child ended.
+	entries = tr.waitFor(t, root, func(entries []event.Entry) bool {
+		return len(deliveries(entries)) > 0 && turnsDone(entries) >= 3
+	})
+	msg := toolOutput(entries, "message")
+	if msg == nil || msg.Status != event.ToolCompleted || !strings.Contains(string(msg.RawOutput), `"stopped":["`+string(child)) {
+		t.Fatalf("the parent's log doesn't have the stop: %+v", msg)
+	}
+	if got := deliveries(entries); !strings.Contains(got[0], "interrupted") {
+		t.Fatalf("delivered %q", got)
+	}
+
+	if st := nativeCall[api.SessionResult](t, tr.c, "session.get", api.SessionRef{SessionID: child}).Session.State; st == api.StateEnded {
+		t.Fatal("the stop ended the child")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("the withdrawn work was done")
+	}
+}

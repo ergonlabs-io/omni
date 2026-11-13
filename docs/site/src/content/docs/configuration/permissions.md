@@ -85,6 +85,12 @@ is checked on its own as well as by its type. Only a parent's message can interr
 so far. A message from any other session is delivered when the recipient's turn
 ends, and carries no permission with it.
 
+`stop` is a parent stopping its child: its turn, and every turn below it, ends the way
+your own stop ends it, and the commands they were running are ended too. Nothing is
+delivered to the child, which stays idle until its parent or you start it again.
+`peer child stop deny` takes that away from a session. Whatever a rule allows, a
+session can only stop its own children: a stop to any other session is refused.
+
 `budget=10wakes/day` can go after a peer's `allow`, as an amount per `hour`, `day`
 or `week`. Nothing counts budgets yet, so an `allow` with one asks you each time.
 

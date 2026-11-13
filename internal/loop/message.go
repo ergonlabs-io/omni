@@ -27,6 +27,9 @@ type Posted struct {
 	// Redacted is what the daemon took out of the message before it went, by kind and
 	// count, never the secrets themselves.
 	Redacted []tools.SecretFound
+	// Stopped is what a stop (inbox.Stop) interrupted: the child, and every session
+	// below it that takes interrupts. Nothing was put in anyone's inbox.
+	Stopped []event.SessionID
 }
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
@@ -332,8 +335,19 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 		// Redacted tells the sender what was taken out, so that it can say so, or
 		// send what it meant some other way.
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
-	}{id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Redacted})
+		Stopped  []event.SessionID   `json:"stopped,omitempty"`
+		Summary  string              `json:"summary,omitempty"`
+	}{id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Redacted, posted.Stopped, stoppedSummary(posted)})
 	return tools.Result{Output: out}, err
+}
+
+// stoppedSummary is what a stop did, as the model that sent it reads it. Nothing in
+// the frozen prefix says this, so this is where a model learns it.
+func stoppedSummary(posted Posted) string {
+	if len(posted.Stopped) == 0 {
+		return ""
+	}
+	return "Its turn, and every turn below it, was stopped as a person's stop would stop it: the commands and calls it was running were ended, so one may have been left part done. It stays, idle, and an urgent message gets it going again. How it ended comes as a message."
 }
 
 // awaitReply holds a child's question until its parent says something, which goes in

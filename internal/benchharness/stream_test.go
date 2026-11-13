@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -200,6 +201,35 @@ func TestTheScriptedPolicyDelegatesOnlyInTheDelegateArm(t *testing.T) {
 		toolResult("a", "not run: the user sent a message before this call started"))
 	if s := stepFor(t, body); s.Bash != "./work.sh R1 3" {
 		t.Errorf("a call that wasn't run was dropped: %+v", s)
+	}
+	// Work withdrawn after it went to a child: the child is stopped, once, and then
+	// the next request is handed over.
+	spawned := anthropicRequest(t, DelegationFirstPrompt, ask,
+		assistantCall("a", "spawn", map[string]any{"task": childMark + "R1: run `./work.sh R1 3`", "background": true}),
+		toolResult("a", "session: ses_CHILD1\nstatus: running\nsummary: It runs by itself."), userText("CANCEL R1: not needed."))
+	if s := stepFor(t, spawned); s.Tool != "message" || s.Input["to"] != "ses_CHILD1" || s.Input["type"] != "stop" {
+		t.Errorf("a withdrawn request's child: %+v", s)
+	}
+	stopped := anthropicRequest(t, DelegationFirstPrompt, ask,
+		assistantCall("a", "spawn", map[string]any{"task": childMark + "R1: run `./work.sh R1 3`", "background": true}),
+		toolResult("a", "session: ses_CHILD1\nstatus: running"), userText("CANCEL R1: not needed."),
+		assistantCall("b", "message", map[string]any{"to": "ses_CHILD1", "type": "stop", "text": "R1 was withdrawn."}),
+		toolResult("b", "stopped: [ses_CHILD1]"))
+	if s := stepFor(t, stopped); s.Tool != "spawn" || !strings.Contains(s.Input["task"].(string), "./work.sh R2 1") {
+		t.Errorf("after the stop: %+v", s)
+	}
+	// A stop a person's "now" message kept from running is sent again.
+	notRun := anthropicRequest(t, DelegationFirstPrompt, ask,
+		assistantCall("a", "spawn", map[string]any{"task": childMark + "R1: run `./work.sh R1 3`", "background": true}),
+		toolResult("a", "session: ses_CHILD1\nstatus: running"), userText("CANCEL R1: not needed."),
+		assistantCall("b", "message", map[string]any{"to": "ses_CHILD1", "type": "stop", "text": "R1 was withdrawn."}),
+		toolResult("b", "not run: the user sent a message before this call started"))
+	if s := stepFor(t, notRun); s.Tool != "message" || s.Input["to"] != "ses_CHILD1" {
+		t.Errorf("a stop that wasn't run: %+v", s)
+	}
+	// Today's arm has no child to stop.
+	if s := stepFor(t, anthropicRequest(t, "plain", ask, userText("CANCEL R1: not needed."))); s.Bash != "./work.sh R2 1" {
+		t.Errorf("today's arm after a cancel: %+v", s)
 	}
 	// A child does its job, even under delegation-first instructions.
 	job := userText(childMark + "R4: run `./work.sh R4 2` in the workspace and reply with what it printed.")
@@ -503,6 +533,158 @@ func TestTheArmsSplitWorkBetweenTheMainSessionAndChildren(t *testing.T) {
 			t.Errorf("%s: AGENTS.md there: %v", arm, err == nil)
 		}
 	}
+}
+
+// The busy stream withdraws R5 after it has gone to a child. The scripted coordinator
+// stops that child with the message tool's stop, which ends the child's turn as a
+// person's stop does, so the command doing R5 never finishes and the run passes.
+func TestTheDelegateArmStopsWithdrawnWork(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs a stream in real time")
+	}
+	const scale = 0.05
+	fx := BusyStream()
+	_, withdrawn := fx.WorkRequests()
+	backend, _ := replayed()
+	d := startStreamDaemon(t, backend)
+	// The withdrawn work can't finish until the test lets it, and the test lets it only
+	// once a stop has gone out, so how fast the stop is has no say in the outcome: a
+	// command still running then has been ended, and one that wasn't stopped finishes.
+	release := holdWork(t, d.dir, slices.Sorted(maps.Keys(withdrawn)))
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		defer release()
+		for ctx.Err() == nil {
+			if stopSent(d.c) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	out := driveStream(t, ctx, d, fx, ArmDelegate, scale)
+	cancel()
+	<-watched
+	if misses := backend.Misses(); len(misses) > 0 {
+		t.Fatalf("replay misses: %v", misses)
+	}
+	if out.Ended != "settled" || out.NotDone != 0 || out.CancelledDone != 0 {
+		t.Fatalf("ended %s, %d not done, %d withdrawn but done: %+v", out.Ended, out.NotDone, out.CancelledDone, out.Requests)
+	}
+	for _, r := range out.Requests {
+		if r.Cancelled && !r.Spawned {
+			t.Errorf("%s was withdrawn before it went to a child, so this tests nothing", r.ID)
+		}
+	}
+
+	var got api.ReadResult
+	if err := d.c.Call(context.Background(), "session.read", api.ReadParams{SessionID: event.SessionID(out.Session)}, &got); err != nil {
+		t.Fatal(err)
+	}
+	var stops []event.ToolCall
+	for _, e := range got.Entries {
+		// A "now" message can keep a stop from running; the coordinator sends it again.
+		if c, ok := e.Item.Body.(event.ToolCall); ok && c.Tool == "message" && c.Status == event.ToolCompleted && bytes.Contains(c.RawInput, []byte(`"type":"stop"`)) {
+			stops = append(stops, c)
+		}
+	}
+	if len(stops) != len(withdrawn) {
+		t.Fatalf("%d stops ran for %d withdrawn requests", len(stops), len(withdrawn))
+	}
+	for _, c := range stops {
+		if c.Status != event.ToolCompleted || !bytes.Contains(c.RawOutput, []byte(`"stopped":["ses_`)) {
+			t.Errorf("the stop: %s %s", c.Status, c.RawOutput)
+		}
+		// The work was let go once the stop was out, so a command the stop didn't end
+		// would finish now. Wait for the child to have no command running, and none of
+		// it may have finished the withdrawn work.
+		var in struct{ To event.SessionID }
+		if err := json.Unmarshal(c.RawInput, &in); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var child api.ReadResult
+			if err := d.c.Call(context.Background(), "session.read", api.ReadParams{SessionID: in.To}, &child); err != nil {
+				t.Fatal(err)
+			}
+			last := map[event.ToolCallID]event.ToolCall{} // a call's log entries, its latest
+			for _, e := range child.Entries {
+				if call, ok := e.Item.Body.(event.ToolCall); ok && call.Tool == "bash" {
+					if prev, seen := last[call.ToolCallID]; seen && len(call.RawInput) == 0 {
+						call.RawInput = prev.RawInput
+					}
+					last[call.ToolCallID] = call
+				}
+			}
+			running, finished := false, false
+			for _, call := range last {
+				running = running || call.Status == event.ToolInProgress || call.Status == event.ToolPending
+				finished = finished || call.Status == event.ToolCompleted && workCmd.Match(call.RawInput)
+			}
+			if finished {
+				t.Fatalf("the stopped child %s finished the withdrawn work", in.To)
+			}
+			if !running {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the stopped child %s still has a command running", in.To)
+			}
+		}
+	}
+	done, _ := os.ReadFile(filepath.Join(d.dir, ".work", "done"))
+	for id := range withdrawn {
+		if slices.Contains(strings.Fields(string(done)), id) {
+			t.Errorf("%s is in the done file", id)
+		}
+	}
+}
+
+// holdWork makes the work for these requests wait for a file the test makes, for at
+// most 10 seconds, and returns what makes it. It can be called more than once.
+func holdWork(t *testing.T, dir string, ids []string) func() {
+	t.Helper()
+	path := filepath.Join(dir, "work.sh")
+	work, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(dir, ".release")
+	hold := fmt.Sprintf("case \"$id\" in\n%s) i=0; while [ ! -e %q ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done ;;\nesac\nsleep \"$sec\"", strings.Join(ids, "|"), gate)
+	held := bytes.Replace(work, []byte(`sleep "$sec"`), []byte(hold), 1)
+	if bytes.Equal(held, work) {
+		t.Fatal("work.sh has no sleep to hold")
+	}
+	if err := os.WriteFile(path, held, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o644) })
+	return func() {
+		if err := os.WriteFile(gate, nil, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// stopSent says whether any session's log has a finished message call of type stop.
+func stopSent(c *api.Client) bool {
+	var list api.ListSessionsResult
+	if c.Call(context.Background(), "session.list", api.ListSessionsParams{}, &list) != nil {
+		return false
+	}
+	for _, s := range list.Sessions {
+		var got api.ReadResult
+		if c.Call(context.Background(), "session.read", api.ReadParams{SessionID: s.ID}, &got) != nil {
+			continue
+		}
+		for _, e := range got.Entries {
+			if c, ok := e.Item.Body.(event.ToolCall); ok && c.Tool == "message" && c.Status == event.ToolCompleted && bytes.Contains(c.RawInput, []byte(`"type":"stop"`)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestAStreamRunStopsAtTheCallCap(t *testing.T) {

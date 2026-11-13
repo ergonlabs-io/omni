@@ -42,6 +42,10 @@ const (
 	ReviewRequest Type = "review.request"
 	ReviewComment Type = "review.comment"
 	Result        Type = "result"
+	// Stop is a parent stopping its child's work: the daemon interrupts the child's
+	// turn, and every turn below it, as a person's stop does. It is never mail, so it
+	// never reaches an inbox or a model, and its text is only on the sender's log.
+	Stop Type = "stop"
 )
 
 // RoleAgent is the only role an envelope has: people don't send these.
@@ -153,6 +157,7 @@ func (e Envelope) Validate() error {
 		err = errors.Join(need(text, "text"), need(m.ReplyTo != "", "reply_to"))
 	case Result:
 		err = errors.Join(need(text, "text"), need(validStatus(m.Status), "a status: completed, failed, interrupted, cancelled or over_budget"))
+	case Stop:
 	default:
 		return fmt.Errorf("no message type %q", m.Type)
 	}

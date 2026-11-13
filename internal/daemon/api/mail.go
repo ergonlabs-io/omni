@@ -130,6 +130,9 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	if env.Metadata.Type == inbox.Stop {
+		return s.stopChild(ctx, n.id, r, env)
+	}
 	target, authority := r.id, r.authority
 	if env.Metadata.Type == inbox.Result && authority != inbox.AuthorityChild {
 		return loop.Posted{}, errors.New("a result goes to the parent of the session sending it")

@@ -438,7 +438,7 @@ func askedOutput(res event.Result) (tools.Result, error) {
 // startedOutput is a background child, as the model reads it. Nothing in the frozen
 // prefix says all this, so this is where a model learns it.
 func (s *Session) startedOutput(res event.Result) (tools.Result, error) {
-	summary := "It runs by itself, and your turn goes on. What it asks and how it ends come as messages, which wait for your turn to end. message reaches it by this ID while it runs."
+	summary := "It runs by itself, and your turn goes on. What it asks and how it ends come as messages, which wait for your turn to end. message reaches it by this ID while it runs, and message with type stop stops it and what it is running, if its work is no longer wanted."
 	if s.cfg.Meta.Parent != nil {
 		summary += " You are a child yourself, so once your turn ends it carries on without you, and you won't hear how it ends."
 	}
