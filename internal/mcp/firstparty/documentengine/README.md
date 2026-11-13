@@ -42,6 +42,31 @@ has 125 entries including the root, with 124 registry packages and no nested cop
 Every one is pinned and checked, including binaries for platforms we do not ship.
 Offline signature fixtures are in [testdata/signatures.json](testdata/signatures.json).
 
+## What the bundle leaves out
+
+`@betteroffice/agents` declares `@modelcontextprotocol/sdk`, but only its `./mcp`
+entry and its CLI import it, and omni's `engine.mjs` imports neither: it uses the
+main entry and `@betteroffice/agents/render`. The SDK and the 88 packages only it
+needs (express, hono, jose, ajv, qs and the rest) would sit in the bundle unloaded.
+`npm.prune` in [pins.json](pins.json) names the SDK, and the builder leaves it out
+of the extracted bundle, its manifest and NOTICES, together with whatever the
+lockfile shows only it needs. A package a kept package also needs stays.
+
+Everything stays in the lockfile and pins, and is still downloaded, hashed and
+signature-checked on every build. Only what is extracted changes. Opt-in is the
+`prune` list: the browser driver has none, so it builds as before.
+
+Two guards. `TestEngineScriptImportsOnlyWhatShips` (offline) fails if `engine.mjs`
+imports a pruned package, a package that doesn't ship, or `@betteroffice/agents/mcp`.
+During a build, with the packages extracted, the builder follows every string-literal
+import from the names `engine.mjs` imports, across files and shipped packages, and
+fails if any reaches a pruned package; the main entry and `./render` of `agents`
+are checked that way. It reads source text, so it can't see a module name built at
+run time or a file type it doesn't read; what it couldn't follow is printed. A new
+`agents` release that makes its main entry import the SDK fails the build.
+Declared edges alone can't show that, which is why the lockfile test names the one
+allowed edge (`agents` to the SDK) and nothing else.
+
 ## Exact overrides
 
 These change resolution within the dependents' own ranges, with one deliberate

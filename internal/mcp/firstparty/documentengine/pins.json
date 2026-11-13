@@ -1,28 +1,28 @@
 {
   "bundle": {
     "darwin-amd64": {
-      "manifest_sha256": "75f8e4ba00a627ae31e7c176bddefebafc4037ec1c5bc147704c77d9c5dd32c7",
-      "archive_sha256": "6dd72762884be085088cc0b28a30da475439b6102aab39ba249231a1424b345e",
-      "archive_size": 45534560,
-      "unpacked_size": 124306973
+      "manifest_sha256": "9113f9694bc2b05828d51810ac665cf681517af39230ce4676b8283b874913c4",
+      "archive_sha256": "f5590da89c061b65cc9d3148c08538bc38f22a8c0e5074cc691234536b427745",
+      "archive_size": 42977865,
+      "unpacked_size": 112864771
     },
     "darwin-arm64": {
-      "manifest_sha256": "8665e2ec5e9f13dcf02bcf8a99bec9d0f0c2037423cb11434ab812b984e81bbe",
-      "archive_sha256": "bf1e4597214bba3f37109d0c4652e33b3860367496233c5d472972b5f26bffd3",
-      "archive_size": 44519425,
-      "unpacked_size": 119074349
+      "manifest_sha256": "d91b4428673e1fc0af36e3ad6f351de026f8be09c78ea990ef033249330f215d",
+      "archive_sha256": "81bc455e4fefebda997900800b85444624b3a202db6a665793b41d736d2059ed",
+      "archive_size": 41957396,
+      "unpacked_size": 107632147
     },
     "linux-amd64": {
-      "manifest_sha256": "f9114ce5287ad6ae26bd4bee12cdd3c68eae62025fc8025bd517f7f3dffaa701",
-      "archive_sha256": "4f3020600bcc3470ef95222a308eecf162d59b1a2f37d2d8781cf673026d3dbc",
-      "archive_size": 46115827,
-      "unpacked_size": 126169714
+      "manifest_sha256": "fd3efaddc8a8d24982c935c77b5317939945b9af59a739e78cb06f19278f195f",
+      "archive_sha256": "aa5f9a952262f5c680618a591c025eae1504e67758c183b5934b95c8ae42bc3d",
+      "archive_size": 43558011,
+      "unpacked_size": 114727512
     },
     "linux-arm64": {
-      "manifest_sha256": "56c2d7a1d440fa0613bd0f3a6a3d9e3aa9f35677250dd85a390f9f0b696580b1",
-      "archive_sha256": "fe94168676ab3d0d2947c9ddb54c7af572e4009bcb55f166eeeb86bf7a66f377",
-      "archive_size": 44804461,
-      "unpacked_size": 120488101
+      "manifest_sha256": "a86ea8fb9b2f002281f95253d3e16fa6fae4b3e34874e3583c4dde943808bc3f",
+      "archive_sha256": "a8ccfd2f67fad53a6ae82a3893ed43ae1dd1a6c011c01f64a6baa2332c2eb5ad",
+      "archive_size": 42246607,
+      "unpacked_size": 109045899
     }
   },
   "comment": "Everything the document-engine bundle is made of, pinned. Change it only as README.md beside it says. Bundle hashes are written by make document-engine PINS=write.",
@@ -97,8 +97,8 @@
     ],
     "overrides": {
       "@hono/node-server": {
-        "version": "2.1.5",
-        "reason": "Newest release at least seven days old within every dependent range; newer resolved release fails the cooldown."
+        "version": "2.1.6",
+        "reason": "Patched release for the @hono/node-server advisories (affected \u003c 2.1.6); published 2026-11-02, so it also passes the cooldown."
       },
       "body-parser": {
         "version": "2.4.0",
@@ -148,6 +148,9 @@
         ]
       }
     },
+    "prune": [
+      "@modelcontextprotocol/sdk"
+    ],
     "platform_packages": {
       "darwin-amd64": [
         "@napi-rs/canvas-darwin-x64"
@@ -194,8 +197,8 @@
         "license": "Apache-2.0"
       },
       "@hono/node-server": {
-        "version": "2.1.5",
-        "published": "2026-10-13T08:25:17.433Z",
+        "version": "2.1.6",
+        "published": "2026-11-02T10:22:05.655Z",
         "security_fix": "",
         "license": "MIT"
       },

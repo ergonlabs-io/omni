@@ -24,7 +24,11 @@ type Pins struct {
 		// Keys are npm's key set, pinned including expiries. Builds never fetch keys.
 		Keys []Key `json:"keys"`
 		// Overrides must agree with package.json and explain the version selection.
-		Overrides        map[string]Override `json:"overrides,omitempty"`
+		Overrides map[string]Override `json:"overrides,omitempty"`
+		// Prune names packages left out of the bundle, with whatever only they
+		// need (see Prune). They stay locked and are checked like the rest. Empty
+		// means the bundle ships every locked package.
+		Prune            []string            `json:"prune,omitempty"`
 		PlatformPackages map[string][]string `json:"platform_packages,omitempty"`
 		Packages         map[string]Release  `json:"packages"`
 	} `json:"npm"`

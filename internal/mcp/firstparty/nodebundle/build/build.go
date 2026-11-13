@@ -37,6 +37,9 @@ type Config struct {
 	Notices  bool
 	// NodePinsPath requires exactly the Node pin another bundle uses.
 	NodePinsPath string
+	// Entries are the bare module names the engine script imports. With npm.prune
+	// set, the build fails if any of them can reach a pruned package.
+	Entries []string
 }
 
 // Run verifies every locked package before building any platform. It never runs npm.
@@ -82,6 +85,13 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	shipped, pruned, err := nodebundle.Prune(locked, pkg, p.NPM.Prune)
+	if err != nil {
+		return err
+	}
+	if len(pruned) > 0 {
+		fmt.Printf("pruned %d of %d locked packages from the bundle: %s\n", len(pruned), len(locked), strings.Join(p.NPM.Prune, ", "))
+	}
 	f := fetcher{client: &http.Client{Timeout: 15 * time.Minute}, cache: filepath.Join(out, "cache")}
 
 	if err := checkNode(ctx, f, p, now); err != nil {
@@ -122,7 +132,7 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 	}
 	var mismatched []string
 	for _, platform := range platforms {
-		runtime, built, err := buildPlatform(ctx, f, p, platform, locked, tarballs, c)
+		runtime, built, err := buildPlatform(ctx, f, p, platform, shipped, pruned, tarballs, c)
 		if err != nil {
 			return fmt.Errorf("%s: %w", platform, err)
 		}
@@ -271,12 +281,12 @@ func checkPackage(ctx context.Context, f fetcher, p nodebundle.Pins, l nodebundl
 // buildPlatform lays out one platform's Node runtime and bundle, writes each one's
 // manifest and packs them. The runtime is Node alone, built the same way by every
 // bundle that pins this Node, so each build checks it.
-func buildPlatform(ctx context.Context, f fetcher, p nodebundle.Pins, platform string, locked []nodebundle.Locked, tarballs map[string]string, c Config) (runtime, built nodebundle.Built, err error) {
+func buildPlatform(ctx context.Context, f fetcher, p nodebundle.Pins, platform string, locked []nodebundle.Locked, pruned []string, tarballs map[string]string, c Config) (runtime, built nodebundle.Built, err error) {
 	runtime, err = buildRuntime(ctx, f, p, platform, c.Out)
 	if err != nil {
 		return
 	}
-	built, err = buildBundle(ctx, p, platform, locked, tarballs, c)
+	built, err = buildBundle(ctx, p, platform, locked, pruned, tarballs, c)
 	return
 }
 
@@ -311,7 +321,7 @@ func buildRuntime(ctx context.Context, f fetcher, p nodebundle.Pins, platform, o
 
 // buildBundle lays out one platform's bundle, which runs on the Node runtime and
 // doesn't carry it.
-func buildBundle(ctx context.Context, p nodebundle.Pins, platform string, locked []nodebundle.Locked, tarballs map[string]string, c Config) (nodebundle.Built, error) {
+func buildBundle(ctx context.Context, p nodebundle.Pins, platform string, locked []nodebundle.Locked, pruned []string, tarballs map[string]string, c Config) (nodebundle.Built, error) {
 	selected, err := nodebundle.ForPlatform(locked, p, platform)
 	if err != nil {
 		return nodebundle.Built{}, err
@@ -329,6 +339,15 @@ func buildBundle(ctx context.Context, p nodebundle.Pins, platform string, locked
 			return "node_modules/" + l.Name + "/" + rest
 		}); err != nil {
 			return nodebundle.Built{}, fmt.Errorf("%s: %w", l.Name, err)
+		}
+	}
+	if len(pruned) > 0 {
+		notes, err := checkReach(dir, c.Entries, pruned)
+		if err != nil {
+			return nodebundle.Built{}, err
+		}
+		for _, n := range notes {
+			fmt.Printf("%-13s reach check: %s\n", platform, n)
 		}
 	}
 	if err := addServers(dir, c.Servers); err != nil {
