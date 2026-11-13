@@ -261,11 +261,16 @@ func (p *PeerLink) Status() ([]api.RelayStatus, *api.PeerInboundStatus) {
 	for _, l := range p.links {
 		out = append(out, l.status())
 	}
+	// Under inMu, so the counts and what waits are read between envelopes: retryHeld
+	// stores a held envelope and then removes it from those waiting, and a status read
+	// in between would show a message both arrived and still waiting.
+	p.inMu.Lock()
 	p.countMu.Lock()
 	in := p.counts
 	in.Dropped, in.Held = maps.Clone(p.counts.Dropped), maps.Clone(p.counts.Held)
 	p.countMu.Unlock()
 	in.Waiting = p.inbox.heldCount()
+	p.inMu.Unlock()
 	switch {
 	case in.Waiting > 0:
 		in.Problem = "messages from paired devices are waiting because their send time is out of range by this device's clock; if the clock is wrong, set it right and they will arrive"
