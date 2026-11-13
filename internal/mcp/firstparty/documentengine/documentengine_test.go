@@ -48,7 +48,7 @@ func TestPinsAndAllPackageSignatures(t *testing.T) {
 	// The timestamp of the complete registry preflight, independent of the test clock.
 	pinnedAt := time.Date(2026, 11, 4, 18, 34, 46, 594535000, time.UTC)
 	// Packages bumped after that preflight, each checked on the day it was bumped.
-	bumped := map[string]time.Time{"@hono/node-server": time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)}
+	bumped := map[string]time.Time{"@hono/node-server": time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC), "hono": time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)}
 	for _, l := range locked {
 		t.Run(l.Name, func(t *testing.T) {
 			r := p.NPM.Packages[l.Name]

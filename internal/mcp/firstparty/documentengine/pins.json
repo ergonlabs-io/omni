@@ -117,8 +117,8 @@
         "reason": "Newest release at least seven days old within every dependent range; newer resolved release fails the cooldown."
       },
       "hono": {
-        "version": "4.13.14",
-        "reason": "Newest release at least seven days old within every dependent range; newer resolved release fails the cooldown."
+        "version": "4.13.16",
+        "reason": "Patched release for the hono advisories (affected \u003c= 4.13.15); published 2026-11-01, so it also passes the cooldown."
       },
       "ip-address": {
         "version": "10.7.5",
@@ -533,8 +533,8 @@
         "license": "MIT"
       },
       "hono": {
-        "version": "4.13.14",
-        "published": "2026-10-25T07:19:30.732Z",
+        "version": "4.13.16",
+        "published": "2026-11-01T03:04:37.067Z",
         "security_fix": "",
         "license": "MIT"
       },
