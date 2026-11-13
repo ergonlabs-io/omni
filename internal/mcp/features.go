@@ -206,10 +206,20 @@ func (m *Servers) subscribe(ctx context.Context, call tools.Call, s *server, con
 		s.subscribed[in.Resource] = true
 		m.mu.Unlock()
 		err = conn.client.session.Subscribe(callCtx, &sdk.SubscribeParams{URI: in.Resource})
+		if err == nil && conn.client.protocol() >= "2026-07-28" {
+			// There the SDK returns once the request is sent. Saying it is followed
+			// before the server agrees would lose an update made in between.
+			conn.client.waitAck(callCtx, in.Resource)
+			if callCtx.Err() != nil {
+				err = callCtx.Err()
+			}
+		}
 	} else {
+		conn.client.forgetAck(in.Resource)
 		err = conn.client.session.Unsubscribe(callCtx, &sdk.UnsubscribeParams{URI: in.Resource})
 	}
 	if !*in.Subscribe || err != nil {
+		conn.client.forgetAck(in.Resource)
 		m.mu.Lock()
 		delete(s.subscribed, in.Resource)
 		delete(s.updated, in.Resource)

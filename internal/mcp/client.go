@@ -43,6 +43,60 @@ type client struct {
 	// steps tells a pane watching a browser what its steps are doing (BR-31). Nil
 	// for anything but one of omni's browsers.
 	steps func(firstparty.Step)
+
+	// acked is the resources a server has said it is now following for us, on the
+	// revisions where that is a stream of its own and the SDK's Subscribe returns
+	// before the server has registered anything.
+	ackMu  sync.Mutex
+	acked  map[string]bool
+	ackNew chan struct{} // closed and replaced each time acked grows
+}
+
+// ackedAs records what a server's acknowledgement says it follows.
+func (c *client) ackedAs(uris []string) {
+	c.ackMu.Lock()
+	defer c.ackMu.Unlock()
+	if c.acked == nil {
+		c.acked = map[string]bool{}
+	}
+	for _, uri := range uris {
+		c.acked[uri] = true
+	}
+	if c.ackNew != nil {
+		close(c.ackNew)
+		c.ackNew = nil
+	}
+}
+
+// forgetAck is for a resource that is no longer followed.
+func (c *client) forgetAck(uri string) {
+	c.ackMu.Lock()
+	defer c.ackMu.Unlock()
+	delete(c.acked, uri)
+}
+
+// waitAck holds until the server has acknowledged following uri, the connection
+// ends, or ctx does. An update the server makes before then goes nowhere.
+func (c *client) waitAck(ctx context.Context, uri string) {
+	for {
+		c.ackMu.Lock()
+		if c.acked[uri] {
+			c.ackMu.Unlock()
+			return
+		}
+		if c.ackNew == nil {
+			c.ackNew = make(chan struct{})
+		}
+		changed := c.ackNew
+		c.ackMu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return
+		case <-c.gone:
+			return
+		}
+	}
 }
 
 // step reports a browser step to whoever is watching, if anyone can be.
@@ -68,6 +122,16 @@ func connect(ctx context.Context, t sdk.Transport, offer offer, closer func(), w
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	omni := sdk.NewClient(&sdk.Implementation{Name: "omni", Version: "1"}, offer.options)
 	omni.AddRoots(offer.roots...)
+	omni.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if method == "notifications/subscriptions/acknowledged" {
+				if p, ok := req.GetParams().(*sdk.SubscriptionsAcknowledgedParams); ok && p != nil {
+					c.ackedAs(p.Notifications.ResourceSubscriptions)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
 	session, err := omni.Connect(ctx, t, nil)
 	if err != nil {
 		c.cancel()
