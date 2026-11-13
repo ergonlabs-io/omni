@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -162,7 +164,8 @@ func DriveStream(ctx context.Context, c *api.Client, cfg StreamConfig) (StreamOu
 		}
 	}
 
-	w := &watcher{c: c, logs: map[event.SessionID][]event.Entry{}, next: map[event.SessionID]uint64{}, decided: map[event.ApprovalID]bool{}, peer: peer}
+	w := &watcher{c: c, logs: map[event.SessionID][]event.Entry{}, next: map[event.SessionID]uint64{}, decided: map[event.ApprovalID]bool{}, peer: peer,
+		doneFile: filepath.Join(cfg.Dir, ".work", "done"), doneAt: map[string]int64{}}
 	w.track(main)
 	if peer != "" {
 		w.track(peer)
@@ -202,7 +205,7 @@ func DriveStream(ctx context.Context, c *api.Client, cfg StreamConfig) (StreamOu
 	deadline := start.Add(time.Duration(fx.DeadlineMs) * time.Millisecond)
 	out.Ended = "deadline"
 	for time.Now().Before(deadline) {
-		a := analyzeStream(fx, start, main, peer, w.snapshot())
+		a := analyzeStream(fx, start, main, peer, w.snapshot(), w.doneSnapshot())
 		standing := 0
 		for _, id := range ids {
 			if !cancelled[id] {
@@ -222,7 +225,7 @@ func DriveStream(ctx context.Context, c *api.Client, cfg StreamConfig) (StreamOu
 	if err := w.readAll(ctx); err != nil {
 		return out, err
 	}
-	a := analyzeStream(fx, start, main, peer, w.snapshot())
+	a := analyzeStream(fx, start, main, peer, w.snapshot(), w.doneSnapshot())
 	out.Requests, out.Delegated, out.InMain, out.NotDone, out.CancelledDone, out.Children =
 		a.Requests, a.Delegated, a.InMain, a.NotDone, a.CancelledDone, a.Children
 	out.Approvals = w.approvals
@@ -274,6 +277,35 @@ type watcher struct {
 	next      map[event.SessionID]uint64
 	decided   map[event.ApprovalID]bool
 	approvals int
+	// doneFile is work.sh's record, and doneAt when the watcher first saw each
+	// request in it, in Unix ms.
+	doneFile string
+	doneAt   map[string]int64
+}
+
+// readDone notes requests newly written to the done file.
+func (w *watcher) readDone() {
+	data, err := os.ReadFile(w.doneFile)
+	if err != nil {
+		return
+	}
+	now := time.Now().UnixMilli()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			if _, ok := w.doneAt[f[0]]; !ok {
+				w.doneAt[f[0]] = now
+			}
+		}
+	}
+}
+
+func (w *watcher) doneSnapshot() map[string]int64 {
+	w.readDone()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return maps.Clone(w.doneAt)
 }
 
 func (w *watcher) track(id event.SessionID) {
@@ -297,6 +329,7 @@ func (w *watcher) snapshot() map[event.SessionID][]event.Entry {
 
 func (w *watcher) run(ctx context.Context, poll time.Duration) error {
 	for {
+		w.readDone()
 		if err := w.readAll(ctx); err != nil && ctx.Err() == nil {
 			return err
 		}
@@ -371,10 +404,10 @@ type streamAnalysis struct {
 }
 
 // analyzeStream reads the logs of a run. A request was delivered when the main
-// session's log first holds its WORK mark, and done when a work.sh run for it first
-// finished, in the main session or in one of its descendants. Where that run was is
-// where the request was done. The peer session's log is not the main session's work.
-func analyzeStream(fx StreamFixture, start time.Time, main, peer event.SessionID, logs map[event.SessionID][]event.Entry) streamAnalysis {
+// session's log first holds its WORK mark, and done when work.sh wrote it to the
+// done file (doneAt, Unix ms as the driver first saw it). Where it was done is the
+// session, main or a descendant, that first started a work.sh run for it. The peer session's log is not the main session's work.
+func analyzeStream(fx StreamFixture, start time.Time, main, peer event.SessionID, logs map[event.SessionID][]event.Entry, doneAt map[string]int64) streamAnalysis {
 	var a streamAnalysis
 	ids, cancelled := fx.WorkRequests()
 	from := map[string]string{}
@@ -424,7 +457,11 @@ func analyzeStream(fx StreamFixture, start time.Time, main, peer event.SessionID
 		ms    int64
 		where string
 	}
-	finished := map[string]done{}
+	// Where a request's work ran is the session that first started a work.sh run for
+	// it; when it finished is when work.sh wrote it down (doneAt). A bash call that
+	// says it completed proves nothing: one sent to the background completes as it
+	// starts, and dies with its session's turn.
+	started := map[string]done{}
 	for id, entries := range logs {
 		if id == peer {
 			continue
@@ -437,7 +474,7 @@ func analyzeStream(fx StreamFixture, start time.Time, main, peer event.SessionID
 		}
 		for _, e := range entries {
 			call, ok := e.Item.Body.(event.ToolCall)
-			if !ok || call.Tool != "bash" || call.Status != event.ToolCompleted || call.CompletedAtMs == nil {
+			if !ok || call.Tool != "bash" || call.StartedAtMs == 0 {
 				continue
 			}
 			var in struct {
@@ -447,12 +484,20 @@ func analyzeStream(fx StreamFixture, start time.Time, main, peer event.SessionID
 				continue
 			}
 			for _, m := range workCmd.FindAllStringSubmatch(in.Command, -1) {
-				req, ms := m[1], at(*call.CompletedAtMs)
-				if prev, ok := finished[req]; !ok || ms < prev.ms {
-					finished[req] = done{ms, where}
+				req, ms := m[1], call.StartedAtMs
+				if prev, ok := started[req]; !ok || ms < prev.ms {
+					started[req] = done{ms, where}
 				}
 			}
 		}
+	}
+	finished := map[string]done{}
+	for req, ms := range doneAt {
+		where := DoneInMain // written down, by no command the logs show: counted against delegation
+		if s, ok := started[req]; ok {
+			where = s.where
+		}
+		finished[req] = done{at(ms), where}
 	}
 
 	for _, id := range ids {

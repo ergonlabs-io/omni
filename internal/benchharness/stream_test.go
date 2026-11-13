@@ -755,3 +755,44 @@ func TestTheReportShowsEachStreamRunAndTheSplit(t *testing.T) {
 		}
 	}
 }
+
+func TestABackgroundCommandThatDiedIsNotDoneWork(t *testing.T) {
+	fx := QuietStream()
+	start := time.UnixMilli(1_000_000)
+	main, child := event.SessionID("ses_main"), event.SessionID("ses_child")
+	completed := int64(1_000_500)
+	bash := func(cmd string) event.Entry {
+		in, _ := json.Marshal(map[string]any{"command": cmd, "background": true})
+		return event.Entry{EmittedAtMs: 1_000_400, Item: event.Item{Body: event.ToolCall{Tool: "bash", Status: event.ToolCompleted,
+			RawInput: in, StartedAtMs: 1_000_400, CompletedAtMs: &completed}}}
+	}
+	ask, _ := json.Marshal([]event.Part{{Type: event.PartText, Text: "WORK R1: x"}})
+	var content []event.Part
+	_ = json.Unmarshal(ask, &content)
+	logs := map[event.SessionID][]event.Entry{
+		main: {
+			{EmittedAtMs: 1_000_100, Item: event.Item{Body: event.UserMessage{Source: event.SourceHuman, Content: content}}},
+			{EmittedAtMs: 1_000_200, Item: event.Item{Body: event.ChildSession{SessionID: child, State: event.ChildRunning}}},
+			bash("./work.sh R2 40"),
+		},
+		child: {bash("./work.sh R1 30")},
+	}
+	// R1's call completed as it went to the background, and its child's turn then
+	// killed it: work.sh never wrote it down. R2 ran in main and was written down.
+	a := analyzeStream(fx, start, main, "", logs, map[string]int64{"R2": 1_041_000})
+	got := map[string]RequestOutcome{}
+	for _, r := range a.Requests {
+		got[r.ID] = r
+	}
+	if got["R1"].Where != NotDone || got["R2"].Where != DoneInMain || got["R2"].DoneMs != 41_000 {
+		t.Errorf("R1 %+v, R2 %+v", got["R1"], got["R2"])
+	}
+	if a.Delegated != 0 || a.InMain != 1 || a.NotDone != 2 {
+		t.Errorf("split: %d delegated, %d in main, %d not done", a.Delegated, a.InMain, a.NotDone)
+	}
+	// Written down later, it counts for the child that started it.
+	a = analyzeStream(fx, start, main, "", logs, map[string]int64{"R1": 1_031_000})
+	if a.Delegated != 1 {
+		t.Errorf("R1 done by its child: %+v", a.Requests)
+	}
+}
