@@ -19,10 +19,10 @@ import (
 func randomLog(r *rand.Rand, n int) []event.Entry {
 	notices := []string{NoticeCancelled, NoticeResumed, NoticeForked, NoticeTurnStarted, NoticeTurnCompleted,
 		NoticeTurnInterrupted, NoticeTurnFailed, NoticeCompactionRequested, NoticeCompactionSkipped,
-		NoticeCompactionFailed, NoticeSkills, NoticeReverted, NoticeOutcomeUnknown}
+		NoticeCompactionFailed, NoticeSkills, NoticeMemory, NoticeReverted, NoticeOutcomeUnknown}
 	statuses := []event.ToolStatus{event.ToolPending, event.ToolInProgress, event.ToolCompleted, event.ToolFailed, event.ToolCancelled, ""}
 	states := []string{event.TaskRunning, event.TaskCompleted, event.TaskLost}
-	blocks := []string{environmentItem, instructionsItem, mcpItem, skillsItem, revertItem, "context:other:"}
+	blocks := []string{environmentItem, instructionsItem, mcpItem, skillsItem, memoryItem, revertItem, "context:other:"}
 	var out []event.Entry
 	closed := map[event.ToolCallID]bool{}
 	for seq := uint64(1); seq <= uint64(n); seq++ {
@@ -165,6 +165,7 @@ func TestOpeningSaysWhatTheWholeLogSays(t *testing.T) {
 			check("block "+p, o.blocks[p], prior(entries, p))
 		}
 		check("skills notice", o.skills, lastNotice(entries, NoticeSkills))
+		check("memory notice", o.memory, lastNotice(entries, NoticeMemory))
 		var reverted *event.Entry
 		for _, e := range entries {
 			if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeReverted {

@@ -24,6 +24,9 @@ import (
 	"time"
 )
 
+// Source is what memory is called in the ledger.
+const Source = "memory"
+
 // Kind of scope. A project is a workspace in omni's terms (D35). Later kinds, user and
 // team, would be more of these.
 const KindProject = "project"

@@ -16,10 +16,30 @@ const preamble = "Notes kept for this project, written by people and by earlier 
 
 const omittedLine = "- and %d more: use omni.memory recall to find them\n"
 
+// IndexBytes is how big the block is by default: about a thousand tokens.
+const IndexBytes = 4 << 10
+
+// Block is what a session is told about a project's notes, as of one look.
+type Block struct {
+	// Text is the context block, and is empty if there is nothing to tell.
+	Text string
+	// Notes is how many of the active entries are in it, and Omitted how many didn't fit.
+	Notes, Omitted int
+	// Bytes is the bodies of the notes in it, which are what the block defers.
+	Bytes int64
+	// Warning names the files left out, for a person. A model is never told.
+	Warning string
+}
+
 // renderIndex is the block for entries newest first. It takes as many as fit.
 func renderIndex(entries []Entry, maxBytes int) string {
+	return renderBlock(entries, maxBytes).Text
+}
+
+func renderBlock(entries []Entry, maxBytes int) Block {
+	var out Block
 	if len(entries) == 0 {
-		return ""
+		return out
 	}
 	var b strings.Builder
 	b.WriteString(preamble)
@@ -37,12 +57,17 @@ func renderIndex(entries []Entry, maxBytes int) string {
 		shown++
 	}
 	if shown == 0 {
-		return ""
+		return out
 	}
-	if more := len(entries) - shown; more > 0 {
-		fmt.Fprintf(&b, omittedLine, more)
+	out.Notes, out.Omitted = shown, len(entries)-shown
+	if out.Omitted > 0 {
+		fmt.Fprintf(&b, omittedLine, out.Omitted)
 	}
-	return strings.TrimRight(b.String(), "\n")
+	for _, e := range entries[:shown] {
+		out.Bytes += int64(len(e.Body))
+	}
+	out.Text = strings.TrimRight(b.String(), "\n")
+	return out
 }
 
 // shownLine is a title or hook as one plain line, so it can't forge the shape of the

@@ -212,6 +212,10 @@ func (s *Session) refreshFrom(ctx context.Context, turn event.TurnID, o *opening
 		return err
 	}
 
+	if err := s.refreshMemory(ctx, turn, o.memory, o.blocks[memoryItem], suffix); err != nil {
+		return err
+	}
+
 	if err := s.tellReverts(turn, o.reverted, o.blocks[revertItem], suffix); err != nil {
 		return err
 	}

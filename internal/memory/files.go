@@ -363,15 +363,31 @@ func (f *Files) transition(_ context.Context, s Scope, id, op, why, by string, c
 
 // Index implements Store.
 func (f *Files) Index(ctx context.Context, scopes []Scope, maxBytes int) (string, error) {
+	b, err := f.Block(ctx, scopes, maxBytes)
+	return b.Text, err
+}
+
+// Block is Index with what the loop reports: how much it holds, and which files were
+// left out. Only active entries are in it, whatever else is on disk.
+func (f *Files) Block(ctx context.Context, scopes []Scope, maxBytes int) (Block, error) {
 	var entries []Entry
+	var problems []string
 	for _, s := range scopes {
-		got, err := f.List(ctx, s, Filter{States: []State{Active}})
+		c, err := f.Load(ctx, s)
 		if err != nil {
-			return "", err
+			return Block{}, err
 		}
-		entries = append(entries, got...)
+		for _, e := range c.Entries {
+			if e.State == Active {
+				entries = append(entries, e)
+			}
+		}
+		problems = append(problems, c.Problems...)
 	}
-	return renderIndex(entries, maxBytes), nil
+	slices.SortStableFunc(entries, func(a, b Entry) int { return b.Updated.Compare(a.Updated) })
+	out := renderBlock(entries, maxBytes)
+	out.Warning = Catalog{Problems: problems}.Warning()
+	return out, nil
 }
 
 // journalEntry is a line of the journal: the audit trail of the store's changes.

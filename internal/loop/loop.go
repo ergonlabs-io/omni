@@ -35,6 +35,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -69,6 +70,7 @@ const (
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
 	NoticeMCPConfig       = "mcp_config"               // something is wrong with the project's MCP servers
 	NoticeSkills          = "skills"                   // something is wrong with the project's skills
+	NoticeMemory          = "memory"                   // something is wrong with the project's memory files
 	NoticeSkillLoaded     = "skill_loaded"             // the model read a skill's body
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
@@ -125,6 +127,8 @@ type Limits struct {
 	// MaxSkills and MaxSkillBytes bound the block of skills sent with every request.
 	MaxSkills     int
 	MaxSkillBytes int
+	// MaxMemoryBytes bounds the block of the project's notes sent with every request.
+	MaxMemoryBytes int
 }
 
 func (l Limits) withDefaults() Limits {
@@ -151,6 +155,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxSkillBytes == 0 {
 		l.MaxSkillBytes = 8 << 10
+	}
+	if l.MaxMemoryBytes == 0 {
+		l.MaxMemoryBytes = memory.IndexBytes
 	}
 	set(&l.Backoff, 500*time.Millisecond)
 	set(&l.MaxBackoff, 30*time.Second)
@@ -263,6 +270,11 @@ type Config struct {
 	// OwnServers are the daemon's own, reached in-process. They go last, and config can
 	// narrow them as it can any other.
 	OwnServers []mcp.Server
+	// Memory tells the session what its project has noted: the block that goes in the
+	// tail, from the notes as they are now. The daemon makes it, for the session's
+	// project, and it says nothing if policy turns memory off. Nil means the session
+	// is told nothing.
+	Memory func(ctx context.Context, maxBytes int) (memory.Block, error)
 	// MCPScript runs mcp_script's scripts, which the session has as a tool of its own
 	// when this is set (native.mcp_script). Nil is the tool off, the default.
 	MCPScript *mcp.ScriptRunner

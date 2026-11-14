@@ -567,7 +567,7 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 		case event.UserMessage:
 			if b.Source == event.SourceSystem {
 				id := string(e.Item.ID)
-				for _, name := range []string{environmentItem, instructionsItem, mcpItem, skillsItem} {
+				for _, name := range []string{environmentItem, instructionsItem, mcpItem, skillsItem, memoryItem} {
 					if strings.HasPrefix(id, name) && !blocks[name] {
 						blocks[name] = true
 						keep = append(keep, e.Seq)

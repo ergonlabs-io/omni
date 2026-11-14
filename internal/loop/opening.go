@@ -92,6 +92,7 @@ type opening struct {
 
 	blocks   map[string]string // prior, by the prefixes refresh logs under
 	skills   string            // lastNotice of NoticeSkills
+	memory   string            // lastNotice of NoticeMemory
 	reverted *event.Entry      // the latest NoticeReverted
 	// documents are the document checks with findings since the model was last
 	// told of any.
@@ -130,7 +131,7 @@ type openTask struct {
 }
 
 // refreshed are the prefixes whose latest block refresh compares with.
-var refreshed = []string{environmentItem, instructionsItem, mcpItem, skillsItem, revertItem}
+var refreshed = []string{environmentItem, instructionsItem, mcpItem, skillsItem, memoryItem, revertItem}
 
 func newOpening() *opening {
 	return &opening{
@@ -249,6 +250,8 @@ func (o *opening) notice(e event.Entry, n event.Notice) {
 		o.compact = true
 	case NoticeSkills:
 		o.skills = n.Text
+	case NoticeMemory:
+		o.memory = n.Text
 	case NoticeReverted:
 		o.reverted = &e
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
@@ -134,6 +135,7 @@ type bench struct {
 	mcpLimits func() (map[string]config.MCPLimit, error)
 	secrets   *tools.Secrets
 	sandbox   tools.Sandbox // nil is tools.Unconfined
+	memory    func(context.Context, int) (memory.Block, error)
 
 	checkpoints *checkpoint.Store
 	documents   DocumentGuard
@@ -241,6 +243,7 @@ func (b *bench) session() *Session {
 		MCPAuth:   b.mcpAuth,
 		MCPLimits: b.mcpLimits,
 		Secrets:   b.secrets,
+		Memory:    b.memory,
 
 		ReasoningEffort: b.effort,
 		SubagentModel:   b.subagent,
