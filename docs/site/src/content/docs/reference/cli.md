@@ -88,6 +88,7 @@ which of the two is stopping it.
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
+| `peers` | The devices this one is paired with: `pair [CODE]`, `revoke`, `renew`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing). |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
 | `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
@@ -174,6 +175,37 @@ don't copy `~/.omni/identity` to another machine. A restored backup running alon
 the device it was taken from reuses that device's sequence numbers. Peers notice and
 refuse everything from that key until it is paired again.
 
+### Pairing
+
+Devices trust each other only once they are paired. On one, run `omni peers pair`.
+It shows a code like `7KQ3-M9XD-2RTV` and waits up to ten minutes. On the other,
+run `omni peers pair 7KQ3-M9XD-2RTV`. The two meet through the first relay in
+`omni.conf`'s `[relay] urls` (or `--relay`), signed in with a key made for the
+pairing alone, and run a password-authenticated key exchange (CPace) on the code,
+so the relay learns nothing it could test a guess against. Each then pins the
+other's key.
+
+A code works once. A wrong code, or a second try with the same code, burns it,
+and you start again: that is what keeps a 40-bit secret safe from guessing. Both
+devices then print the same *safety number*, five groups of four digits made from
+the two keys. Read it to each other over a call if you want to be sure nobody
+stood in the middle.
+
+You name your peers. `--name` sets what this device calls the other one; without
+it, the other device's own name is used. A pairing trusts the other device for 7
+days, or as long as `--for` says (like `12h` or `30d`, at most `365d`).
+`omni peers renew NAME` extends it. `omni peers revoke NAME` stops trusting a
+device at once, in a running daemon too; pair again to undo it.
+
+If a paired device comes back with a different key, omni refuses it and says so
+loudly (exit code 65), unless it shows a succession statement signed by its old
+key, which `omni device rotate-key` writes; then omni re-pins it and shows the
+change. `omni peers` keeps a note of both.
+
+`omni peers vouch DEVICE --to PEER` tells PEER that DEVICE, which is paired with
+this device too, belongs to the same person. Nothing changes on PEER until its
+person runs `omni peers vouches` and `omni peers accept ID` there.
+
 ## Exit codes
 
 **When the agent ran, omni exits with the agent's exit code.** A script
@@ -186,6 +218,7 @@ codes, which are unlikely to collide with an agent's own:
 |---|---|---|
 | `2` | Report usage | Bad arguments to `omni report`. |
 | `64` | `EX_USAGE` | Bad flags, unknown agent, malformed invocation for other commands. |
+| `65` | `EX_DATAERR` | `omni peers` refused a paired device's changed key. |
 | `66` | `EX_NOINPUT` | A referenced config file is unreadable. |
 | `69` | `EX_UNAVAILABLE` | Agent binary not on `PATH`, the proxy could not bind, or a daemon is already running. |
 | `70` | `EX_SOFTWARE` | Internal error — a bug in omni. |

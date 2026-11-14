@@ -254,6 +254,44 @@ func (d PrivateDir) Open(name string) (*os.File, error) {
 	return f, nil
 }
 
+// LockFile runs fn holding an exclusive lock on the lock file name, waiting for it,
+// across processes. Unlike Lock, it is a lock of its own, so one store in the
+// directory doesn't wait on another's.
+func (d PrivateDir) LockFile(name string, fn func() error) error {
+	path, err := d.file(name)
+	if err != nil {
+		return err
+	}
+	if err := checkDir(d.dir); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("lock %s: %w", path, err)
+	}
+	defer f.Close()
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("lock %s: %w", path, err)
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return fn()
+}
+
+// Stat describes name without following a link. A missing file is fs.ErrNotExist.
+func (d PrivateDir) Stat(name string) (fs.FileInfo, error) {
+	path, err := d.file(name)
+	if err != nil {
+		return nil, err
+	}
+	return os.Lstat(path)
+}
+
 // ErrInUse is a lock another holder has: another process, or another open in this one.
 var ErrInUse = errors.New("in use by another process")
 

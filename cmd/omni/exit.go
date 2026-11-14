@@ -15,6 +15,9 @@ const (
 
 	// exitUsage: bad flags, unknown agent, malformed invocation.
 	exitUsage = 64 // EX_USAGE
+	// exitDataErr: what another party sent was refused, such as a peer's key that
+	// changed without a succession statement.
+	exitDataErr = 65 // EX_DATAERR
 	// exitNoInput: a config file was referenced but is unreadable.
 	exitNoInput = 66 // EX_NOINPUT
 	// exitUnavailable: agent binary not on PATH, proxy could not bind, daemon

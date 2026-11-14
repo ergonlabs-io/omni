@@ -28,11 +28,17 @@ var (
 	ErrDecrypt       = errors.New("envelope doesn't decrypt")
 	ErrUnknownSender = errors.New("envelope from a device that isn't pinned")
 	ErrRevoked       = errors.New("envelope from a revoked device")
-	ErrBadSignature  = errors.New("envelope signature doesn't verify")
-	ErrMisaddressed  = errors.New("envelope was signed for another recipient")
-	ErrClock         = errors.New("envelope's send time is out of range")
-	ErrReplay        = errors.New("envelope replayed")
-	ErrDuplicate     = errors.New("message already delivered")
+	// ErrGrantExpired is a peer whose grant ran out: pinned, but not trusted until
+	// it is renewed.
+	ErrGrantExpired = errors.New("envelope from a device whose grant has run out")
+	// ErrKeyChanged is an envelope from a key that isn't pinned, naming a device
+	// that is pinned with another key, and no succession statement between them.
+	ErrKeyChanged   = errors.New("envelope from a pinned device's name with a different key")
+	ErrBadSignature = errors.New("envelope signature doesn't verify")
+	ErrMisaddressed = errors.New("envelope was signed for another recipient")
+	ErrClock        = errors.New("envelope's send time is out of range")
+	ErrReplay       = errors.New("envelope replayed")
+	ErrDuplicate    = errors.New("message already delivered")
 	// ErrClonedIdentity is an identity key that two devices are sending from at
 	// once, as when a backup with the identity directory in it was restored onto a
 	// second machine while the first kept running. Each sending process has a random
@@ -43,6 +49,18 @@ var (
 	// refuses everything from that identity key until it is pinned again.
 	ErrClonedIdentity = errors.New("two devices are sending as one identity key")
 )
+
+// KeyChangedError is ErrKeyChanged, with the device and the key it came with, for
+// the daemon to record on the pin.
+type KeyChangedError struct {
+	Device identity.DeviceID
+	FP     [32]byte
+}
+
+func (e *KeyChangedError) Error() string {
+	return fmt.Sprintf("%v: %q came with %s", ErrKeyChanged, e.Device, fingerprintOfHash(e.FP))
+}
+func (e *KeyChangedError) Unwrap() error { return ErrKeyChanged }
 
 // UnknownKeyError is ErrUnknownKeyID, with the NACK to send back: this device's
 // current bundle, signed, for the relay to return to whoever sent RelayID.
@@ -211,9 +229,16 @@ func (r *Receiver) open(env []byte, keep func(*Delivered) error) (*Delivered, er
 	case err != nil:
 		return nil, fmt.Errorf("look up the sender: %w", err)
 	case !ok || peer.Device != in.fromDevice:
+		if kc, isKC := r.Peers.(KeyChanges); isKC && !ok {
+			if _, changed, kerr := kc.KeyChanged(in.fromDevice, in.fromFP); kerr == nil && changed {
+				return nil, &KeyChangedError{Device: in.fromDevice, FP: in.fromFP}
+			}
+		}
 		return nil, fmt.Errorf("%w: %q", ErrUnknownSender, in.fromDevice)
 	case peer.Revoked:
 		return nil, fmt.Errorf("%w: %q", ErrRevoked, in.fromDevice)
+	case peer.Expired(now):
+		return nil, fmt.Errorf("%w: %q, at %s", ErrGrantExpired, in.fromDevice, peer.GrantUntil.Format(time.RFC3339))
 	}
 	if cloned, err := r.State.Quarantined(in.fromFP); err != nil {
 		return nil, err

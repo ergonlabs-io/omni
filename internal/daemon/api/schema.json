@@ -7029,6 +7029,36 @@
       ],
       "type": "object"
     },
+    "PeerVouchParams": {
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "to"
+      ],
+      "type": "object"
+    },
+    "PeerVouchResult": {
+      "properties": {
+        "expires": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "expires"
+      ],
+      "type": "object"
+    },
     "PendingApproval": {
       "properties": {
         "request": {
@@ -11121,6 +11151,15 @@
       },
       "result": {
         "$ref": "#/$defs/ModelListResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "peer.vouch": {
+      "params": {
+        "$ref": "#/$defs/PeerVouchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PeerVouchResult"
       },
       "x-grant": "daemon.configure"
     },

@@ -174,6 +174,8 @@ var methodTable = func() map[string]method {
 		def("key.scope", grantGateway, (*call).keyScope),
 		def("key.remove", grantGateway, (*call).keyRemove),
 		def("budget.setDayCap", grantGateway, (*call).budgetSetDayCap),
+		// Vouching speaks for this device to another, so it's the local owner's.
+		def("peer.vouch", grantConfigure, (*call).peerVouch),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 

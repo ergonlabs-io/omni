@@ -79,6 +79,7 @@ SUBCOMMANDS
     project      settings for every session in a project: omni project config
     device       show this device's name, or set it once; rotate its key
     whoami       show this device's name and its key's fingerprint
+    peers        pair with other devices by a short code; revoke, renew, vouch
 
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority

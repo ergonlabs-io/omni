@@ -246,6 +246,8 @@ func runSubcommand(inv *Invocation) int {
 		return runDevice(inv)
 	case "whoami":
 		return runWhoami(inv)
+	case "peers":
+		return runPeers(inv)
 	case "ca", "completions":
 		errorf("not yet implemented: %s", inv.Subcommand)
 		return exitSoftware

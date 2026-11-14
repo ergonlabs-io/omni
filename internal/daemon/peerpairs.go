@@ -1,0 +1,134 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/identity"
+	"github.com/ergonlabs-io/omni/internal/peerproto"
+)
+
+// What pairing adds to the daemon's side of the relays. Pairing itself runs in the
+// CLI and writes the peers store, which the daemon reads again at the next
+// envelope; the daemon takes vouches in, sends them, and records key changes.
+
+// pairStore is what the daemon needs of the peers store beyond peerproto.Peers.
+// *peerproto.PinnedPeers is one.
+type pairStore interface {
+	ByName(name string) (peerproto.Peer, bool, error)
+	AddVouch(peerproto.PendingVouch) error
+	NoteKeyChange(device identity.DeviceID, fp [32]byte) error
+}
+
+// keyChangedProblem is what status says after a key change was refused.
+const keyChangedProblem = "WARNING: a message came for a paired device's name with a different key, and was refused. " +
+	"Someone may be posing as that device. omni peers shows which one"
+
+// noteKeyChange records a refused key change on the pin, for omni peers to show.
+func (p *PeerLink) noteKeyChange(err error) {
+	var kc *peerproto.KeyChangedError
+	if !errors.As(err, &kc) {
+		return
+	}
+	p.keyChanged.Store(true)
+	if s, ok := p.opts.Peers.(pairStore); ok {
+		if nerr := s.NoteKeyChange(kc.Device, kc.FP); nerr != nil {
+			p.opts.Log.Warn("recording a refused key change", "err", cleanReason(nerr.Error()))
+		}
+	}
+}
+
+// takeVouch keeps a vouch a peer sent, waiting for this device's person to accept
+// it with omni peers accept. Nothing is pinned here. One that doesn't check out is
+// dropped; it is in the inbox all the same, as any message is.
+func (p *PeerLink) takeVouch(d *peerproto.Delivered) {
+	s, ok := p.opts.Peers.(pairStore)
+	if !ok {
+		return
+	}
+	v, err := peerproto.ParseVouch(d.Body)
+	if err == nil {
+		err = v.Verify(d.FromIdentity, p.opts.Key.Public(), p.opts.now())
+	}
+	if err == nil {
+		err = s.AddVouch(peerproto.PendingVouch{ID: v.ID(), Statement: d.Body, Received: p.opts.now().UTC()})
+	}
+	if err != nil {
+		p.opts.Log.Warn("vouch not kept", "reason", cleanReason(err.Error()))
+		return
+	}
+	p.opts.Log.Info("vouch waiting to be accepted", "id", v.ID())
+}
+
+// VouchSent is a vouch handed to a relay.
+type VouchSent struct {
+	ID      string
+	Expires time.Time
+}
+
+// Vouch tells the paired device to that the paired device subject is this
+// device's person's too. to's person still has to accept it.
+func (p *PeerLink) Vouch(ctx context.Context, subject, to string) (VouchSent, error) {
+	s, ok := p.opts.Peers.(pairStore)
+	if !ok {
+		return VouchSent{}, errors.New("this daemon's peers store can't vouch")
+	}
+	if subject == to {
+		return VouchSent{}, errors.New("a device can't be vouched for to itself")
+	}
+	now := p.opts.now()
+	get := func(name string) (peerproto.Peer, error) {
+		peer, ok, err := s.ByName(name)
+		switch {
+		case err != nil:
+			return peer, err
+		case !ok:
+			return peer, fmt.Errorf("%w: %q", peerproto.ErrNoSuchPeer, name)
+		case !peer.Live(now):
+			return peer, fmt.Errorf("%q is revoked or its grant has run out", name)
+		}
+		return peer, nil
+	}
+	sub, err := get(subject)
+	if err != nil {
+		return VouchSent{}, err
+	}
+	dest, err := get(to)
+	if err != nil {
+		return VouchSent{}, err
+	}
+	bundle, err := identity.ParseBundle(dest.Bundle)
+	if err != nil || bundle.Verify(dest.Identity) != nil || !bundle.ValidAt(now) {
+		return VouchSent{}, fmt.Errorf("no current envelope key for %q: pair it again", to)
+	}
+	v, err := peerproto.NewVouch(p.opts.Key, dest.Identity, sub.Identity, sub.Device, sub.Bundle, now)
+	if err != nil {
+		return VouchSent{}, err
+	}
+	_, err = p.Send(ctx, peerproto.Recipient{Identity: dest.Identity, Bundle: bundle},
+		peerproto.Message{Type: peerproto.VouchType, Body: v.Marshal(), TTL: peerproto.VouchLifetime})
+	if err != nil {
+		return VouchSent{}, err
+	}
+	return VouchSent{ID: v.ID(), Expires: v.Expires}, nil
+}
+
+// peerVouching answers the API's peer.vouch through the running PeerLink.
+type peerVouching struct{ link *PeerLink }
+
+func (v peerVouching) Vouch(ctx context.Context, device, to string) (string, time.Time, error) {
+	sent, err := v.link.Vouch(ctx, device, to)
+	return sent.ID, sent.Expires, err
+}
+
+// vouching is what the API vouches through: nil with no running PeerLink, so the
+// method says there are no relays.
+func vouching(link *PeerLink) api.Peers {
+	if link == nil {
+		return nil
+	}
+	return peerVouching{link}
+}

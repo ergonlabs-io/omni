@@ -231,6 +231,9 @@ type Config struct {
 	Status func() StatusResult
 	// Settings answers for this machine's setup. Without it those methods fail.
 	Settings Settings
+	// Peers sends what has to go to paired devices through the relays. Nil is a
+	// daemon with no relays.
+	Peers Peers
 	// Wrapped starts Claude Code and Codex for session.create. Without it a session
 	// that names an agent is refused.
 	Wrapped Wrapped

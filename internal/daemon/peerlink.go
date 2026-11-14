@@ -110,11 +110,12 @@ type PeerLink struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 
-	inMu      sync.Mutex // one envelope in at a time, whichever relay it came from
-	logs      dropLog    // for what isn't from a relay connection
-	inboxFull atomic.Bool
-	countMu   sync.Mutex
-	counts    api.PeerInboundStatus
+	inMu       sync.Mutex // one envelope in at a time, whichever relay it came from
+	logs       dropLog    // for what isn't from a relay connection
+	inboxFull  atomic.Bool
+	keyChanged atomic.Bool // a key change was refused since the daemon started
+	countMu    sync.Mutex
+	counts     api.PeerInboundStatus
 
 	changeMu sync.Mutex
 	changed  chan struct{} // closed and replaced when any link's state changes
@@ -192,6 +193,7 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	if p.sender, err = peerproto.NewSender(opts.Key, opts.Device, counter); err != nil {
 		return nil, err
 	}
+	p.sender.SetClock(opts.now)
 	p.keys = keys
 	p.recv = &peerproto.Receiver{
 		Identity: opts.Key, Device: opts.Device, Past: past, Keys: keys,
@@ -272,6 +274,8 @@ func (p *PeerLink) Status() ([]api.RelayStatus, *api.PeerInboundStatus) {
 	in.Waiting = p.inbox.heldCount()
 	p.inMu.Unlock()
 	switch {
+	case p.keyChanged.Load():
+		in.Problem = keyChangedProblem
 	case in.Waiting > 0:
 		in.Problem = "messages from paired devices are waiting because their send time is out of range by this device's clock; if the clock is wrong, set it right and they will arrive"
 	case p.inboxFull.Load():
@@ -467,7 +471,9 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	rid := relayIDOf(env)
 	var st stageResult
 	staged := false
+	var got *peerproto.Delivered
 	_, err = p.recv.OpenKeep(env, func(d *peerproto.Delivered) error {
+		got = d
 		if p.opts.openHook != nil {
 			if err := p.opts.openHook(d); err != nil {
 				return err
@@ -483,8 +489,12 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 			return false, heldNotStored, err
 		}
 		p.count("", st.committed)
+		if got != nil && got.Type == peerproto.VouchType && !st.committed {
+			p.takeVouch(got)
+		}
 		return true, "", nil
 	}
+	p.noteKeyChange(err)
 	if errors.Is(err, peerproto.ErrReplay) || errors.Is(err, peerproto.ErrDuplicate) {
 		switch {
 		case staged && st.committed:
@@ -632,6 +642,8 @@ func dropReason(err error) string {
 		{peerproto.ErrDecrypt, "undecryptable"},
 		{peerproto.ErrUnknownSender, "unknown_sender"},
 		{peerproto.ErrRevoked, "revoked"},
+		{peerproto.ErrGrantExpired, "grant_expired"},
+		{peerproto.ErrKeyChanged, "key_changed"},
 		{peerproto.ErrBadSignature, "bad_signature"},
 		{peerproto.ErrMisaddressed, "misaddressed"},
 		{peerproto.ErrClonedIdentity, "cloned"},

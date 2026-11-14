@@ -55,6 +55,9 @@ func NewSender(id *identity.Key, device identity.DeviceID, counter Counter) (*Se
 	return &Sender{identity: id, device: device, counter: counter, now: time.Now}, nil
 }
 
+// SetClock sets what the sender takes as now, before it seals anything. For tests.
+func (s *Sender) SetClock(now func() time.Time) { s.now = now }
+
 // Recipient is who an envelope is for: their pinned identity key and the bundle to
 // seal to, which must be theirs and valid now.
 type Recipient struct {

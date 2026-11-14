@@ -56,6 +56,7 @@ var layers = map[string]layer{
 
 	"internal/identity":  layerProtocol,
 	"internal/peer":      layerProtocol,
+	"internal/pairing":   layerProtocol, // pins a peer's key over a relay mailbox, for omni peers pair
 	"internal/peerproto": layerProtocol,
 	"internal/relay":     layerProtocol,
 

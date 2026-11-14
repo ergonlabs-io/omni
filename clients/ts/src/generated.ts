@@ -175,6 +175,8 @@ ParentRef?: ParentRef
 Part?: Part
 PeerInboundStatus?: PeerInboundStatus
 PeerMessage?: PeerMessage
+PeerVouchParams?: PeerVouchParams
+PeerVouchResult?: PeerVouchResult
 PendingApproval?: PendingApproval
 PendingMessage?: PendingMessage
 Point?: Point
@@ -1537,6 +1539,14 @@ senderTainted?: (boolean | null)
 type: string
 urgent?: (boolean | null)
 }
+export interface PeerVouchParams {
+device: string
+to: string
+}
+export interface PeerVouchResult {
+expires: string
+id: string
+}
 export interface ProjectConfigEntry {
 key: string
 layer: string
@@ -1992,6 +2002,7 @@ export interface Methods {
   'mcpAuth.unsetEnv': { params: MCPUnsetEnvParams; result: Empty }
   'model.list': { params: Empty; result: ModelListResult }
   'model.refresh': { params: ModelRefreshParams; result: ModelListResult }
+  'peer.vouch': { params: PeerVouchParams; result: PeerVouchResult }
   'project.clearBrowser': { params: ProjectRef; result: Empty }
   'project.config.get': { params: ProjectConfigRef; result: ProjectConfigResult }
   'project.config.history': { params: ProjectConfigRef; result: ProjectConfigHistoryResult }

@@ -3,6 +3,7 @@ module github.com/ergonlabs-io/omni
 go 1.26.5
 
 require (
+	filippo.io/cpace v0.0.0-20210101143347-24d601e2e469
 	github.com/BurntSushi/toml v1.6.0
 	github.com/creack/pty v1.1.24
 	github.com/klippa-app/go-pdfium v1.21.4
@@ -12,6 +13,11 @@ require (
 	golang.org/x/sys v0.48.0
 	golang.org/x/term v0.46.0
 	golang.org/x/text v0.43.0
+)
+
+require (
+	github.com/gtank/ristretto255 v0.1.2 // indirect
+	golang.org/x/crypto v0.57.0 // indirect
 )
 
 require (
