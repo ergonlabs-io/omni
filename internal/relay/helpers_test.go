@@ -107,7 +107,7 @@ type device struct {
 	id   ID
 }
 
-func newDevice(t *testing.T) *device {
+func newDevice(t testing.TB) *device {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -138,7 +138,7 @@ var hpkeInfo = []byte("omni relay test")
 // seal makes an envelope for to the way a device would: suite 0x0002, HPKE with
 // ML-KEM-768 + X25519 to the recipient's key, with the outer header as associated
 // data. It stands in for peerproto's sealing, which the relay must not need to know.
-func seal(t *testing.T, to *device, plaintext []byte, expires time.Time) ([]byte, ID) {
+func seal(t testing.TB, to *device, plaintext []byte, expires time.Time) ([]byte, ID) {
 	t.Helper()
 	enc, sender, err := hpke.NewSender(to.kem.PublicKey(), hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), hpkeInfo)
 	if err != nil {
