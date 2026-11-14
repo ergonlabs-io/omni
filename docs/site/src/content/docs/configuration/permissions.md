@@ -37,7 +37,9 @@ peer *                    *                    ask
 
 A rule starts with `tool` or `peer`, then a name, then one or more conditions, and
 all of them have to hold. `*` means no condition. Names and condition values can
-use `*` and `?`, and a `*` crosses `/`.
+use `*` and `?`, and a `*` crosses `/`. A `peer` pattern is about sessions on this
+device: paired devices have rules of their own (see
+[Messages between devices](#messages-between-devices)).
 
 The first rule in a file that matches is the one that counts, so put the specific
 ones first.
@@ -113,14 +115,26 @@ rules govern sending to it: a rule names the device, not the session, so
 The receiving daemon checks a message before any session sees it. It has to find
 that omni peers pause is off, the sender's pin live, a session at that address that
 can read messages, and a rule in the receiver's policy that lets that device send
-that type of message. The rule names the device by its local name or by its pinned
-key, and the first rule that matches counts:
+that type of message. The first rule that matches counts:
 
 ```
 peer priya-mac            ask       allow
 peer priya-mac            answer    allow
 peer key:SHA256:Zm9v...   chat      allow
+peer device:*             notify    allow
 ```
+
+**A paired device is only reached by a rule that names it.** That is its local name,
+written out in full, its pinned key (`key:SHA256:…`, which `omni peers show` prints),
+or a `device:` pattern on the names you gave your paired devices. A plain pattern such
+as `peer * chat allow` or `peer priya-* chat allow` is for sessions on this device,
+and doesn't let any paired device in, so a rule written for your own sessions can't
+open them to other machines. The one exception keeps you safe: a plain pattern that
+denies, such as `peer * urgent deny`, holds for paired devices too.
+
+To let every paired device send something, say so with `device:*`, for example
+`peer device:* notify allow`. omni never writes a `device:` rule itself, and none of
+its defaults lets a paired device in.
 
 A rule that asks, or allows within a budget, isn't enough yet: the message is
 refused, and so is one over your `budget.message_max_bytes`. A message that gets in

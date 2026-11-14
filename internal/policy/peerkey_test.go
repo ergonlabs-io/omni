@@ -59,7 +59,7 @@ func TestANameRuleIgnoresThePinnedKey(t *testing.T) {
 
 func TestNameAndKeyRulesOrderLikeTwoNames(t *testing.T) {
 	scope := "contract:orders"
-	byName, byKey := "peer priya-* "+scope+" ask\n", "peer key:"+keyA+" "+scope+" allow\n"
+	byName, byKey := "peer device:priya-* "+scope+" ask\n", "peer key:"+keyA+" "+scope+" allow\n"
 	q := keyed("priya-laptop", keyA, scope)
 	// The first rule in a layer that matches decides, whichever way it names the peer.
 	if got := check(t, New(Layers{User: rules(t, byName+byKey)}), q); got.Decision != Ask || got.Rule != strings.TrimSpace(byName) {
@@ -112,7 +112,7 @@ func TestParseRefusesABadKey(t *testing.T) {
 // a peer says its name is, which is the point. Only the local name and the pinned
 // key are there to match.
 func TestAPeersOwnNameIsNotAQueryField(t *testing.T) {
-	e := New(Layers{User: rules(t, "peer priya-* contract:orders allow\npeer key:"+keyA+" wake allow")})
+	e := New(Layers{User: rules(t, "peer device:priya-* contract:orders allow\npeer key:"+keyA+" wake allow")})
 	for _, c := range []struct {
 		name string
 		a, b Query

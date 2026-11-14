@@ -424,7 +424,7 @@ func (p *refusalPair) waitLogged(t *testing.T, what string) {
 func TestAMessageFromAnUnpairedDeviceIsRefused(t *testing.T) {
 	for device, why := range map[identity.DeviceID]string{"mallory-box": "unknown_sender", "frontend-box": "key_changed"} {
 		t.Run(why, func(t *testing.T) {
-			p := newRefusalPair(t, "peer * * allow\n", true)
+			p := newRefusalPair(t, "peer device:* * allow\n", true)
 			stranger := pairedDevice(t, string(device))
 			sl := startLink(t, stranger, []string{p.r.origin}, nil)
 			waitConnected(t, sl)
@@ -533,6 +533,9 @@ func TestAMessageThePolicyDoesntAllowIsRefused(t *testing.T) {
 		"another key":     "peer key:SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA * allow\n",
 		"a deny by key":   "peer key:FRONTEND * deny\npeer frontend-box * allow\n",
 		"a sender's name": "peer frontend * allow\n",
+		// Written for local sessions, it doesn't reach a paired device (C3-18 M3).
+		"a wildcard for local sessions": "peer * * allow\n",
+		"a pattern on the name":         "peer frontend-* chat allow\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newRefusalPair(t, "", true)
@@ -552,6 +555,13 @@ func TestAMessageThePolicyDoesntAllowIsRefused(t *testing.T) {
 }
 
 // A key rule is what the pin's key is, so it lets in the device under any name.
+// Allowing every paired device is something a person writes on purpose.
+func TestADevicePatternLetsEveryPairedDeviceIn(t *testing.T) {
+	p := newRefusalPair(t, "peer device:* chat allow\n", true)
+	p.send(t, p.backendAddr, "chat", "hello to all")
+	p.back.waitFor(t, p.backend, peerMessageOfType("chat"))
+}
+
 func TestAPolicyOnThePinnedKeyLetsAMessageIn(t *testing.T) {
 	p := newRefusalPair(t, "", true)
 	rules := "peer key:" + identity.Fingerprint(p.fd.key.Public()) + " chat allow\n"
@@ -640,7 +650,7 @@ func TestASenderIsToldWhatCantGoToAnotherDevice(t *testing.T) {
 	fd, bd := pairedDevice(t, "frontend-box"), pairedDevice(t, "backend-box")
 	pairDevices(t, r.origin, fd, bd)
 	var to, kind string
-	front := startPeerNode(t, fd, r.origin, "peer * * allow\n", true, func(body string) replaybackend.Exchange {
+	front := startPeerNode(t, fd, r.origin, "peer device:* * allow\n", true, func(body string) replaybackend.Exchange {
 		if answered(body) {
 			return text("done")
 		}

@@ -22,6 +22,10 @@ const (
 	// fingerprint, and not a local name.
 	keyPrefix = "key:"
 	keyScheme = "SHA256:"
+	// A peer rule that starts with this is about paired devices alone, by a pattern
+	// on the names this device's person gave them: peer device:* chat allow lets in
+	// every paired device on purpose. Nothing else a pattern can say does.
+	devicePrefix = "device:"
 
 	// A repo writes these, so what a file can cost has a limit. Going over it is an
 	// error and not a cut: the rules left out could be the ones narrowing something.
@@ -54,13 +58,7 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 			return false
 		}
 	case r.kind == kindPeer && q.Subject.Type == SubjectMessage:
-		// A key is compared as written, and only to the pin: a local name that
-		// happens to start with key: can't reach it.
-		if key, ok := strings.CutPrefix(r.name, keyPrefix); ok {
-			if q.PeerKey == "" || key != q.PeerKey {
-				return false
-			}
-		} else if !glob.Match(r.name, q.Peer) {
+		if !r.matchesPeer(q) {
 			return false
 		}
 	default:
@@ -73,6 +71,38 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 	}
 	return true
 }
+
+// matchesPeer says whether a peer rule is about who q's message is from or for.
+// Sessions on this device and paired devices are kept apart (C3-18 M3), because a
+// pattern written for one would otherwise reach the other: peer * chat allow, meant
+// for local sessions, would let every paired device in.
+//
+// A query is about a paired device when it carries the pin's key. Such a query is
+// matched by a rule with that key, by a device: pattern, by a rule whose name is the
+// device's local name exactly, and, so that no deny can be slipped past, by a deny
+// with any pattern. A plain pattern that allows or asks never reaches one. A
+// local session is matched as it always was, and never by key: or device:.
+func (r *Rule) matchesPeer(q Query) bool {
+	remote := q.PeerKey != ""
+	if key, ok := strings.CutPrefix(r.name, keyPrefix); ok {
+		// Compared as written, and only to the pin: a local name that happens to
+		// start with key: can't reach it.
+		return remote && key == q.PeerKey
+	}
+	if pattern, ok := strings.CutPrefix(r.name, devicePrefix); ok {
+		return remote && glob.Match(pattern, q.Peer)
+	}
+	switch {
+	case !remote:
+		return glob.Match(r.name, q.Peer)
+	case !isPattern(r.name):
+		return r.name == q.Peer
+	}
+	return r.outcome == Deny && glob.Match(r.name, q.Peer)
+}
+
+// isPattern says whether a name has a wildcard in it, as glob reads one.
+func isPattern(name string) bool { return strings.ContainsAny(name, "*?") }
 
 func (c condition) holds(f fact) bool {
 	return f.key == c.key && (c.pattern == "" || glob.Match(c.pattern, f.value))
@@ -147,6 +177,13 @@ func parseRule(text string) (Rule, error) {
 		// peer in by a fingerprint that isn't its own.
 		if !strings.HasPrefix(key, keyScheme) || key == keyScheme || strings.ContainsAny(key, "*?[") {
 			return Rule{}, fmt.Errorf("%q: a key is key:SHA256: and the fingerprint, with no pattern", text)
+		}
+	}
+	if pattern, ok := strings.CutPrefix(r.name, devicePrefix); ok && r.kind == kindPeer {
+		// A device's local name has no / in it, so a pattern with one is a mistake that
+		// would quietly never match.
+		if pattern == "" || strings.Contains(pattern, "/") {
+			return Rule{}, fmt.Errorf("%q: device: is followed by a pattern on paired devices' names, such as device:* or device:priya-*", text)
 		}
 	}
 	for _, word := range fields[2 : end-1] {

@@ -7,13 +7,15 @@
 //	tool bash          tainted          ask
 //	tool mcp:*         tainted:peer     deny
 //	tool mcp:docs/find *                allow
-//	peer priya-*       read:api/**      ask
-//	peer priya-*       wake             allow  budget=10wakes/day
+//	peer device:priya-*  read:api/**    ask
+//	peer priya-mac     wake             allow  budget=10wakes/day
 //	peer key:SHA256:Xq3...  contract:orders allow
 //	tool *             class:pay        person
 //
 // A peer rule names a local name the owner chose or a pinned key, never what a peer
-// calls itself.
+// calls itself. A paired device is reached only by a rule that names it, its key, or
+// a device: pattern: a plain wildcard is for sessions on this device (see
+// Rule.matchesPeer).
 //
 // Authority only ever comes from these rules and from facts the daemon works out
 // for itself (D24). Nothing a message or a model says reaches a Query unchecked:
@@ -91,7 +93,9 @@ type Query struct {
 	Peer string
 	// PeerKey is the fingerprint of the pinned identity key the message is from or
 	// for, as SHA256:<base64>. It comes from the daemon's pin, never from the message,
-	// and is empty when the peer isn't a pinned remote device.
+	// and is empty when the peer isn't a pinned remote device. Being set is what makes
+	// the query about a paired device, which plain patterns don't reach: whoever builds
+	// a query for one must set it.
 	PeerKey string
 	// Scope is what a message is about.
 	Scope Scope
