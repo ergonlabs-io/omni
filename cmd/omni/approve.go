@@ -33,13 +33,18 @@ browser, and whether it can be undone. omni words all of it; a quoted value is
 the exact text the step uses, which the model may have written.
 
 A yes to a tainted session's approval can only come from a terminal of your own, in
-the foreground, and not from inside a session. Anything can say no.
+the foreground, and not from inside a session. Anything can say no. That holds
+from a paired device too: there, a yes to a tainted session's approval is
+refused, and a no goes through.
 
 FLAGS
     --reject             say no
     --always             say yes, for as long as the approval says that lasts
     --response <json>    the answer to a question from an MCP server
-    --session <session>  only this session: an ID, the start of one, or a name
+    --session <session>  only this session: an ID, the start of one, a name, or
+                         <device>/<project>/<session> (or <device>/<session>) on
+                         a paired device that allows approve; the list and the
+                         answer both go to that device
     --json               one approval per line, as the daemon sent it
 `
 
@@ -129,7 +134,7 @@ func runApprove(inv *Invocation) int {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	d, err := connect(ctx)
+	d, err := connectFor(ctx, &a.session)
 	if err != nil {
 		return report(err)
 	}

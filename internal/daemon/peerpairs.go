@@ -61,6 +61,8 @@ func (p *PeerLink) notePause(since time.Time, paused bool) {
 	case paused && !p.paused:
 		p.paused, p.pausedSince = true, since
 		p.opts.Log.Warn("inbound peer traffic paused", "since", since.UTC().Format(time.RFC3339))
+		// A pause cuts off remote control at once, both ways.
+		go p.remote.cutAll(remoteWhyPaused)
 	case !paused && p.paused:
 		was := p.opts.now().Sub(p.pausedSince).Round(time.Second)
 		p.paused, p.pausedSince = false, time.Time{}

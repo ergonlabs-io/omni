@@ -26,6 +26,8 @@ var notificationTypes = map[string]reflect.Type{
 	NotifyRosterSession: reflect.TypeFor[WatchSessionParams](),
 	NotifyRosterRemoved: reflect.TypeFor[WatchRemovedParams](),
 	NotifyRosterResync:  reflect.TypeFor[WatchResyncParams](),
+
+	NotifyRemoteClosed: reflect.TypeFor[RemoteClosedParams](),
 }
 
 // Schema returns the JSON Schema of the protocol, for clients that generate

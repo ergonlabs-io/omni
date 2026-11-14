@@ -230,6 +230,7 @@ var methodTable = func() map[string]method {
 		def("approval.list", grantApproval, (*call).approvalList),
 		def("approval.decide", grantApproval, (*call).approvalDecide),
 		def("approval.authenticate", grantApproval, (*call).approvalAuthenticate),
+		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
 
@@ -305,9 +306,19 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	if reservedClientName(p.Client.Name) {
 		return HelloResult{}, invalidParams("client.name %q is reserved for the daemon's own decisions; choose another name", p.Client.Name)
 	}
-	// Always both fields, so nothing in a name can pass for an ID.
-	c.c.identity = clientKey(p.Client.Name, p.Client.ID)
-	c.c.grants = c.s.grantsFor(p.Client)
+	if c.c.remote != nil {
+		// A paired device's client: who it is and what it may do are this device's
+		// word, from the pin, and never what it says of itself.
+		c.c.identity = remoteIdentity(c.c.remote, p.Client)
+		c.c.grants = slices.Clone(c.c.remote.Grants)
+	} else {
+		if remoteName(p.Client.Name) {
+			return HelloResult{}, invalidParams("client.name %q starts with %q, which is kept for clients on paired devices; choose another name", p.Client.Name, remoteClientPrefix)
+		}
+		// Always both fields, so nothing in a name can pass for an ID.
+		c.c.identity = clientKey(p.Client.Name, p.Client.ID)
+		c.c.grants = c.s.grantsFor(p.Client)
+	}
 	c.c.ready = true
 	c.c.helloDue.Stop()
 	return HelloResult{

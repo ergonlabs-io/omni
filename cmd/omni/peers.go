@@ -33,6 +33,8 @@ USAGE
     omni peers pause
     omni peers resume
     omni peers renew NAME [--for DURATION]
+    omni peers allow NAME WHAT...
+    omni peers deny NAME [WHAT...]
     omni peers vouch DEVICE --to PEER
     omni peers vouches
     omni peers accept ID [--name NAME] [--for DURATION]
@@ -80,6 +82,18 @@ A device that comes back with a different key is refused, loudly, unless it
 shows a succession statement signed by its old key (omni device rotate-key
 writes one); then it is re-pinned, and the change is shown.
 
+allow and deny set what a paired device may do on this one as a remote client.
+WHAT is any of attach (watch a session), chat (send it prompts) and approve
+(answer its approvals), or the grants' own names: session.observe,
+session.prompt, approval.decide. allow adds to what the device may already do;
+deny takes away the ones named, or every one if none is named. Nothing is allowed
+until you say so, and pairing again clears it. From the other device, address a
+session as DEVICE/PROJECT/SESSION (DEVICE/SESSION if it has no project) in omni
+attach, omni chat and omni approve --session. The traffic goes through the relay,
+end to end encrypted. A yes to an approval on a session that took in outside
+content still needs a person at a terminal on this device, so from a remote device
+only a no works there. pause and revoke cut an attached device off at once.
+
 vouch tells PEER that DEVICE, also paired with this one, is the same person's
 (through the daemon and its relays). Nothing changes on PEER until its person
 runs omni peers accept there. vouches lists those waiting here.
@@ -116,6 +130,10 @@ func runPeers(inv *Invocation) int {
 		return peersResume(home, args)
 	case "renew":
 		return peersRenew(home, args)
+	case "allow":
+		return peersAllow(home, args)
+	case "deny":
+		return peersDeny(home, args)
 	case "vouch":
 		return peersVouch(args)
 	case "vouches":
@@ -237,11 +255,12 @@ func peersList(home string, args []string) int {
 		VouchedBy   string                `json:"vouched_by,omitempty"`
 		VouchedKey  string                `json:"vouched_by_key,omitempty"`
 		Events      []peerproto.PeerEvent `json:"events,omitempty"`
+		Remote      []string              `json:"remote,omitempty"`
 	}
 	out := []shown{}
 	for _, p := range peers {
 		out = append(out, shown{Name: p.Name, Device: string(p.Device), Fingerprint: identity.Fingerprint(p.Identity), State: peerState(p, now),
-			PairedAt: p.PairedAt, GrantUntil: p.GrantUntil, RevokedAt: p.RevokedAt, VouchedBy: p.VouchedBy, VouchedKey: p.VouchedByKey, Events: p.Events})
+			PairedAt: p.PairedAt, GrantUntil: p.GrantUntil, RevokedAt: p.RevokedAt, VouchedBy: p.VouchedBy, VouchedKey: p.VouchedByKey, Events: p.Events, Remote: p.Remote})
 	}
 	if flags["json"] != "" {
 		enc := json.NewEncoder(os.Stdout)
@@ -270,6 +289,9 @@ func peersList(home string, args []string) int {
 		}
 		if p.VouchedBy != "" {
 			line += "  vouched for by " + p.VouchedBy
+		}
+		if len(p.Remote) > 0 {
+			line += "  remote: " + strings.Join(remoteWords(p.Remote), ", ")
 		}
 		fmt.Fprintln(os.Stdout, line)
 		for _, e := range p.Events {
@@ -654,8 +676,9 @@ func peersShow(home string, args []string) int {
 			VoucherRevoked bool      `json:"voucher_revoked"`
 			Events         []event   `json:"events"`
 			Paused         bool      `json:"paused"`
+			Remote         []string  `json:"remote"`
 		}{p.Name, string(p.Device), fp, safety, peerState(p, now), p.PairedAt, p.GrantUntil, p.RevokedAt,
-			voucherName, p.VouchedByKey, haveVoucher && voucher.Revoked, evs, paused}
+			voucherName, p.VouchedByKey, haveVoucher && voucher.Revoked, evs, paused, append([]string{}, p.Remote...)}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
@@ -693,6 +716,7 @@ func peersShow(home string, args []string) int {
 		}
 		fmt.Fprintln(w, line)
 	}
+	fmt.Fprintf(w, "remote control: %s\n", remoteSummary(p.Remote))
 	fmt.Fprintln(w, "history:")
 	for _, e := range history {
 		fmt.Fprintf(w, "    %s\n", historyLine(e))
@@ -806,5 +830,123 @@ func peersReject(home string, args []string) int {
 		return report(err)
 	}
 	fmt.Fprintf(os.Stdout, "rejected vouch %s\n", pos[0])
+	return exitOK
+}
+
+// remoteWordFor maps what a person types to a client API grant.
+var remoteWordFor = map[string]string{
+	"attach":          "session.observe",
+	"chat":            "session.prompt",
+	"approve":         "approval.decide",
+	"session.observe": "session.observe",
+	"session.prompt":  "session.prompt",
+	"approval.decide": "approval.decide",
+}
+
+// remoteWords are the words for grants, in a fixed order.
+var remoteOrder = []struct{ word, grant string }{
+	{"attach", "session.observe"}, {"chat", "session.prompt"}, {"approve", "approval.decide"},
+}
+
+// parseRemoteWords turns attach, chat and approve (or the grant names) into
+// grants, without repeats, in a fixed order.
+func parseRemoteWords(words []string) ([]string, error) {
+	got := map[string]bool{}
+	for _, w := range words {
+		g, ok := remoteWordFor[w]
+		if !ok {
+			return nil, fmt.Errorf("unknown remote permission %q: use attach, chat or approve", w)
+		}
+		got[g] = true
+	}
+	var grants []string
+	for _, o := range remoteOrder {
+		if got[o.grant] {
+			grants = append(grants, o.grant)
+		}
+	}
+	return grants, nil
+}
+
+// remoteWords is grants as the words a person uses.
+func remoteWords(grants []string) []string {
+	var out []string
+	for _, o := range remoteOrder {
+		if slices.Contains(grants, o.grant) {
+			out = append(out, o.word)
+		}
+	}
+	return out
+}
+
+func remoteSummary(grants []string) string {
+	if w := remoteWords(grants); len(w) > 0 {
+		return strings.Join(w, ", ")
+	}
+	return "none"
+}
+
+func remoteResult(p peerproto.Peer) {
+	if w := remoteWords(p.Remote); len(w) > 0 {
+		fmt.Fprintf(os.Stdout, "%s may now: %s\n", p.Name, strings.Join(w, ", "))
+		if slices.Contains(p.Remote, "approval.decide") {
+			fmt.Fprintln(os.Stdout, "note: a yes to an approval on a session that took in outside content still needs a person at a terminal on this device, so from a remote device only a no works there.")
+		}
+		return
+	}
+	fmt.Fprintf(os.Stdout, "%s may do nothing on this device as a remote client\n", p.Name)
+}
+
+func peersAllow(home string, args []string) int {
+	_, pos, err := peerFlags(args, nil, 1<<10)
+	if err != nil || len(pos) < 2 {
+		return usage(errors.Join(err, errors.New("allow takes the peer's name and what to allow: attach, chat, approve")))
+	}
+	add, err := parseRemoteWords(pos[1:])
+	if err != nil {
+		return usage(err)
+	}
+	store, err := peerproto.OpenPinnedPeers(home)
+	if err != nil {
+		return report(err)
+	}
+	cur, err := findPeer(store, pos[0])
+	if err != nil {
+		return report(err)
+	}
+	p, err := store.SetRemote(cur.Name, slices.Concat(cur.Remote, add))
+	if err != nil {
+		return report(err)
+	}
+	remoteResult(p)
+	return exitOK
+}
+
+func peersDeny(home string, args []string) int {
+	_, pos, err := peerFlags(args, nil, 1<<10)
+	if err != nil || len(pos) < 1 {
+		return usage(errors.Join(err, errors.New("deny takes the peer's name, and what to deny: attach, chat, approve (all if none)")))
+	}
+	drop, err := parseRemoteWords(pos[1:])
+	if err != nil {
+		return usage(err)
+	}
+	store, err := peerproto.OpenPinnedPeers(home)
+	if err != nil {
+		return report(err)
+	}
+	cur, err := findPeer(store, pos[0])
+	if err != nil {
+		return report(err)
+	}
+	keep := []string{}
+	if len(drop) > 0 {
+		keep = slices.DeleteFunc(slices.Clone(cur.Remote), func(g string) bool { return slices.Contains(drop, g) })
+	}
+	p, err := store.SetRemote(cur.Name, keep)
+	if err != nil {
+		return report(err)
+	}
+	remoteResult(p)
 	return exitOK
 }

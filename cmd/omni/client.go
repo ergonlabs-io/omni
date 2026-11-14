@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -74,6 +75,13 @@ type daemonConn struct {
 	socket string
 	hello  api.HelloParams
 
+	// remote is this device's name for the paired device the connection goes to,
+	// or empty for the local daemon. local is the local daemon's hello answer.
+	remote string
+	local  api.HelloResult
+	// remoteName is what the remote daemon calls itself.
+	remoteName string
+
 	mu sync.Mutex
 	c  *api.Client
 }
@@ -131,7 +139,21 @@ func (d *daemonConn) client(ctx context.Context) (*api.Client, error) {
 		return d.c, nil
 	}
 	for {
-		c, _, err := api.Dial(ctx, d.socket, d.hello)
+		var c *api.Client
+		var err error
+		if d.remote != "" {
+			var hello api.HelloResult
+			c, hello, _, err = api.DialVia(ctx, d.socket, d.hello, d.remote, d.hello)
+			if err == nil {
+				d.remoteName = hello.Daemon.Device
+			}
+		} else {
+			var hello api.HelloResult
+			c, hello, err = api.Dial(ctx, d.socket, d.hello)
+			if err == nil {
+				d.local = hello
+			}
+		}
 		if err == nil {
 			d.c = c
 			return c, nil
@@ -191,4 +213,57 @@ func (d *daemonConn) call(ctx context.Context, method string, params, out any) e
 		d.drop(c)
 	}
 	return err
+}
+
+// rewriteAddress gives arg, a session address, the remote daemon's own name for
+// its device, which is how that daemon reads addresses. Anything that isn't an
+// address with a device part is returned as it was.
+func rewriteAddress(arg, remoteName string) string {
+	a, err := address.Parse(arg)
+	if err != nil || a.Device == "" {
+		return arg
+	}
+	a.Device = remoteName
+	return a.String()
+}
+
+// remoteDevice is the device an address names, if it is not the local one.
+func remoteDevice(arg, local string) string {
+	a, err := address.Parse(arg)
+	if err != nil || a.Device == "" || a.Device == local {
+		return ""
+	}
+	return a.Device
+}
+
+// connectFor connects to the daemon that arg, a session address, belongs to: the
+// local one for a bare name or this device's own address, or a paired device's,
+// through the local daemon. In the second case it rewrites *arg to carry the
+// remote daemon's own name for itself, which is how that daemon reads addresses.
+func connectFor(ctx context.Context, arg *string) (*daemonConn, error) {
+	d, err := connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	device := remoteDevice(*arg, d.local.Daemon.Device)
+	if device == "" {
+		return d, nil
+	}
+	d.close()
+	d.remote = device
+	wait, cancel := context.WithTimeout(ctx, connectWait)
+	defer cancel()
+	if _, err := d.client(wait); err != nil {
+		d.close()
+		var refused *api.Error
+		if errors.As(err, &refused) || ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, &failure{code: exitUnavailable, msg: fmt.Sprintf("cannot reach %s: %v", device, err),
+			hints: []string{"it must be paired, online, and allow this device: omni peers allow on that device"}}
+	}
+	if d.remoteName != "" {
+		*arg = rewriteAddress(*arg, d.remoteName)
+	}
+	return d, nil
 }

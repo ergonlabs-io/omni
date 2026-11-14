@@ -54,7 +54,7 @@ var errFrameTooBig = errors.New("api: frame too big to send")
 // a time.
 type conn struct {
 	s      *Server
-	ws     *websocket.Conn
+	t      FrameConn
 	ctx    context.Context
 	cancel context.CancelFunc
 	out    chan []byte
@@ -68,6 +68,13 @@ type conn struct {
 	ready    bool
 
 	peer connPeer // who opened this connection, which never changes
+	// remote, for a connection from a paired device over the relay, is that device
+	// by this one's word. It never changes. Nil is a local client.
+	remote *RemoteClient
+	// pipe, once remote.connect has opened one, is a stream to a paired device's
+	// daemon: from then on every frame the client sends goes there, and every frame
+	// from there comes back. Only the read loop's goroutine sets or reads it.
+	pipe PeerStream
 
 	helloDue *time.Timer // hangs up on a client that never says hello
 
@@ -81,11 +88,10 @@ type conn struct {
 	waiting int // calls answering late, which count towards maxSubscriptions
 }
 
-func newConn(s *Server, ws *websocket.Conn, ctx context.Context, cancel context.CancelFunc) *conn {
-	ws.MaxPayloadBytes = maxFrame
+func newConn(s *Server, t FrameConn, ctx context.Context, cancel context.CancelFunc) *conn {
 	return &conn{
 		s:      s,
-		ws:     ws,
+		t:      t,
 		ctx:    ctx,
 		cancel: cancel,
 		out:    make(chan []byte, outboundFrames),
@@ -100,7 +106,7 @@ func newConn(s *Server, ws *websocket.Conn, ctx context.Context, cancel context.
 
 func (c *conn) run() {
 	// Closing the socket is what stops a read in progress.
-	stop := context.AfterFunc(c.ctx, func() { c.ws.Close() })
+	stop := context.AfterFunc(c.ctx, func() { c.t.Close() })
 	defer stop()
 	c.helloDue = time.AfterFunc(c.s.helloTimeout, c.cancel)
 	defer c.helloDue.Stop()
@@ -152,14 +158,21 @@ func (c *conn) takeWatches() []*watcher {
 
 func (c *conn) readLoop() {
 	for {
-		var data []byte
-		if err := websocket.Message.Receive(c.ws, &data); err != nil {
+		data, err := c.t.Receive()
+		if err != nil {
 			if errors.Is(err, websocket.ErrFrameTooLarge) {
 				c.reply(nil, nil, fail(rpcInvalidRequest, CodeInvalidRequest, "message over %d bytes", maxFrame))
 			} else if !errors.Is(err, io.EOF) && c.ctx.Err() == nil {
 				c.s.logf("api: read: %v", err)
 			}
 			return
+		}
+		if c.pipe != nil {
+			// Past remote.connect, what the client sends is for the other device.
+			if c.pipe.Send(c.ctx, data) != nil {
+				return
+			}
+			continue
 		}
 		c.handle(data)
 		if c.ctx.Err() != nil {
@@ -214,7 +227,11 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 		return nil, fail(rpcServerError, CodeNotInitialized, "the first call must be daemon.hello")
 	}
 	if m.grant != "" && !c.may(m.grant) {
+		c.remoteRefused(req.Method, "no_grant")
 		return nil, fail(rpcServerError, CodeNotPermitted, "%s needs the %s grant", req.Method, m.grant)
+	}
+	if err := c.remoteStillMay(req.Method, m.grant); err != nil {
+		return nil, err
 	}
 	return m.call(call, req.Params)
 }
@@ -330,6 +347,17 @@ func (c *conn) sendDelta(p DeltaParams) {
 	}
 }
 
+// hangUp ends the connection once what is queued for the client has gone, so a
+// last notification reaches it. It reports false if the client is gone already.
+func (c *conn) hangUp() bool {
+	select {
+	case c.out <- nil:
+		return true
+	case <-c.ctx.Done():
+		return false
+	}
+}
+
 // writePump is the only writer of the socket. A client that stops reading fails
 // its write deadline and is dropped, which frees whatever was waiting on it.
 func (c *conn) writePump() {
@@ -342,11 +370,12 @@ func (c *conn) writePump() {
 		case <-c.ctx.Done():
 			return
 		}
-		if err := c.ws.SetWriteDeadline(time.Now().Add(c.s.writeTimeout)); err != nil {
+		if frame == nil {
+			// hangUp's mark: everything queued before it has gone.
 			c.cancel()
 			return
 		}
-		if err := websocket.Message.Send(c.ws, string(frame)); err != nil {
+		if err := c.t.Send(frame, time.Now().Add(c.s.writeTimeout)); err != nil {
 			c.cancel()
 			return
 		}

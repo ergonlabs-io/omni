@@ -241,6 +241,9 @@ type Config struct {
 	// Remote sends messages to sessions on paired devices. Nil is a daemon with no
 	// relays: an address on another device reaches nobody.
 	Remote RemoteMail
+	// PeerControl opens remote control streams to paired devices, for
+	// remote.connect. Nil is a daemon with no relays.
+	PeerControl PeerControl
 	// Wrapped starts Claude Code and Codex for session.create. Without it a session
 	// that names an agent is refused.
 	Wrapped Wrapped
@@ -506,14 +509,23 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) serveConn(ws *websocket.Conn) {
+	ws.MaxPayloadBytes = maxFrame
+	who, _ := ws.Request().Context().Value(connPeerKey{}).(connPeer)
+	s.serveFrames(wsFrames{ws}, func(c *conn) { c.peer = who })
+}
+
+// serveFrames serves one client on t until it hangs up, with setup filling in who
+// it is before anything runs.
+func (s *Server) serveFrames(t FrameConn, setup func(*conn)) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		t.Close()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := newConn(s, ws, ctx, cancel)
-	c.peer, _ = ws.Request().Context().Value(connPeerKey{}).(connPeer)
+	c := newConn(s, t, ctx, cancel)
+	setup(c)
 	s.conns[c] = struct{}{}
 	s.wg.Add(1)
 	s.mu.Unlock()

@@ -246,6 +246,11 @@ func (f *follower) pump(ctx context.Context, c *api.Client, head uint64) (bool, 
 				}
 			case api.NotifyGap:
 				return true, nil
+			case api.NotifyRemoteClosed:
+				var closed api.RemoteClosedParams
+				if json.Unmarshal(n.Params, &closed) == nil && closed.Message != "" {
+					errorf("%s\n", closed.Message)
+				}
 			}
 		}
 	}

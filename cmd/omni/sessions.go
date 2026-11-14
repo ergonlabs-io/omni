@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/suggest"
@@ -79,7 +80,10 @@ USAGE
     omni attach <session> [--from <seq> | --tail] [--json]
     omni attach <task> [--tail] [--read-only] [--json]
 
-<session> is an ID, an unambiguous start of one, a name or an address. attach shows the
+<session> is an ID, an unambiguous start of one, a name or an address. For a
+session on a paired device, use <device>/<session> or
+<device>/<project>/<session>, where <device> is your name for it; that device
+must allow attach (omni peers allow). attach shows the
 session from its beginning, then follows it until it ends. ctrl-C leaves, and
 the session carries on.
 
@@ -96,7 +100,10 @@ USAGE
     omni chat <session> [--from <seq> | --tail] [--attach <file>]... [--json]
     omni chat --new [--model <model>] [--attach <file>]... [--json]
 
-<session> is an ID, an unambiguous start of one, a name or an address. chat shows what
+<session> is an ID, an unambiguous start of one, a name or an address. For a
+session on a paired device, use <device>/<session> or
+<device>/<project>/<session>, where <device> is your name for it; that device
+must allow chat (omni peers allow). chat shows what
 attach shows, and sends each line of stdin to the session. Your own message
 comes back in the session like everything else.
 
@@ -632,7 +639,7 @@ func busyHint(err error) error {
 
 // startFollowing connects and works out which session is meant.
 func startFollowing(ctx context.Context, verb string, a *followArgs) (*daemonConn, *follower, error) {
-	d, err := connect(ctx)
+	d, err := connectFor(ctx, &a.session)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -681,7 +688,8 @@ func runAttach(inv *Invocation) int {
 	}
 	switch {
 	case target.session == "":
-		d, err := connect(ctx)
+		arg := a.session
+		d, err := connectFor(ctx, &arg)
 		if err != nil {
 			return leave(err)
 		}
@@ -689,7 +697,9 @@ func runAttach(inv *Invocation) int {
 		return attachProcess(ctx, d, target.task, a)
 	case target.child && !a.readOnly && !a.json:
 		// A background child is one a person is meant to be able to join.
-		a.session = string(target.session)
+		if ad, err := address.Parse(a.session); err != nil || ad.Device == "" {
+			a.session = string(target.session)
+		}
 		return converse(ctx, "attach", a)
 	}
 	d, f, err := startFollowing(ctx, "attach", a)
@@ -708,12 +718,15 @@ func runAttach(inv *Invocation) int {
 
 // lookUp says what attach was given.
 func lookUp(ctx context.Context, a *followArgs) (attachTarget, error) {
-	d, err := connect(ctx)
+	// A copy: the address a person wrote stays what names the device, for the
+	// connections that follow.
+	arg := a.session
+	d, err := connectFor(ctx, &arg)
 	if err != nil {
 		return attachTarget{}, err
 	}
 	defer d.close()
-	return findAttachTarget(ctx, d, a.session)
+	return findAttachTarget(ctx, d, arg)
 }
 
 // leave turns how a command ended into an exit code. A cancelled context is the

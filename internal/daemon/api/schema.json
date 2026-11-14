@@ -8295,6 +8295,51 @@
       ],
       "type": "object"
     },
+    "RemoteClosedParams": {
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "reason",
+        "message"
+      ],
+      "type": "object"
+    },
+    "RemoteConnectParams": {
+      "properties": {
+        "device": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "RemoteConnectResult": {
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "key"
+      ],
+      "type": "object"
+    },
     "RenameSessionParams": {
       "properties": {
         "name": {
@@ -11837,6 +11882,15 @@
       },
       "x-grant": "session.manage"
     },
+    "remote.connect": {
+      "params": {
+        "$ref": "#/$defs/RemoteConnectParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RemoteConnectResult"
+      },
+      "x-grant": "remote.connect"
+    },
     "schedule.create": {
       "params": {
         "$ref": "#/$defs/CreateScheduleParams"
@@ -12182,6 +12236,11 @@
     "memory.changed": {
       "params": {
         "$ref": "#/$defs/MemoryChangedParams"
+      }
+    },
+    "remote.closed": {
+      "params": {
+        "$ref": "#/$defs/RemoteClosedParams"
       }
     },
     "session.delta": {

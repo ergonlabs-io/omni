@@ -213,6 +213,9 @@ ReadResult?: ReadResult
 Reasoning?: Reasoning
 RebuildEstimate?: RebuildEstimate
 RelayStatus?: RelayStatus
+RemoteClosedParams?: RemoteClosedParams
+RemoteConnectParams?: RemoteConnectParams
+RemoteConnectResult?: RemoteConnectResult
 RenameSessionParams?: RenameSessionParams
 ResolveAddressParams?: ResolveAddressParams
 ResolveParams?: ResolveParams
@@ -1724,6 +1727,18 @@ since: string
 state: string
 url: string
 }
+export interface RemoteClosedParams {
+device: string
+message: string
+reason: string
+}
+export interface RemoteConnectParams {
+device: string
+}
+export interface RemoteConnectResult {
+device: string
+key: string
+}
 export interface RenameSessionParams {
 name: string
 sessionId: string
@@ -2109,6 +2124,7 @@ export interface Methods {
   'project.remove': { params: ProjectRef; result: Empty }
   'project.resolve': { params: ResolveParams; result: ResolveResult }
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
+  'remote.connect': { params: RemoteConnectParams; result: RemoteConnectResult }
   'schedule.create': { params: CreateScheduleParams; result: ScheduleResult }
   'schedule.delete': { params: ScheduleRef; result: Empty }
   'schedule.list': { params: ListSchedulesParams; result: ListSchedulesResult }
@@ -2153,6 +2169,7 @@ export interface Notifications {
   'daemon.session': WatchSessionParams
   'daemon.sessionRemoved': WatchRemovedParams
   'memory.changed': MemoryChangedParams
+  'remote.closed': RemoteClosedParams
   'session.delta': DeltaParams
   'session.entry': EntryParams
   'session.gap': GapParams

@@ -49,6 +49,10 @@ type Peer struct {
 	// Events are what happened to this pin that a person should see: key changes
 	// refused, rotations accepted.
 	Events []PeerEvent
+	// Remote is what this device's person lets the peer do as a client of this
+	// device's sessions, over the relay: client API grants, such as session.observe.
+	// None is nothing. Pairing again starts it empty; a key rotation keeps it.
+	Remote []string
 }
 
 // Expired says the peer's grant has run out at now.
@@ -334,6 +338,7 @@ type savedPeer struct {
 	VouchedByKey string            `json:"vouched_by_key,omitempty"`
 	Bundle       []byte            `json:"bundle,omitempty"`
 	Events       []PeerEvent       `json:"events,omitempty"`
+	Remote       []string          `json:"remote,omitempty"`
 }
 
 func decodePeers(data []byte) (fileState, error) {
@@ -355,7 +360,7 @@ func decodePeers(data []byte) (fileState, error) {
 		out[identity.IdentityHash(pub)] = Peer{
 			Name: s.Name, Device: s.Device, Identity: pub, Revoked: s.Revoked, RevokedAt: s.RevokedAt,
 			SucceededAt: s.SucceededAt, PairedAt: s.PairedAt, GrantUntil: s.GrantUntil, VouchedBy: s.VouchedBy,
-			VouchedByKey: s.VouchedByKey, Bundle: s.Bundle, Events: s.Events,
+			VouchedByKey: s.VouchedByKey, Bundle: s.Bundle, Events: s.Events, Remote: s.Remote,
 		}
 	}
 	return fileState{byFP: out, vouches: f.Vouches, pausedAt: f.PausedAt, pauseLog: f.PauseLog}, nil
@@ -368,6 +373,7 @@ func encodePeers(st fileState) ([]byte, error) {
 			Name: peer.Name, Device: peer.Device, Identity: base64.StdEncoding.EncodeToString(peer.Identity),
 			Revoked: peer.Revoked, RevokedAt: peer.RevokedAt, SucceededAt: peer.SucceededAt, PairedAt: peer.PairedAt,
 			GrantUntil: peer.GrantUntil, VouchedBy: peer.VouchedBy, VouchedByKey: peer.VouchedByKey, Bundle: peer.Bundle, Events: peer.Events,
+			Remote: peer.Remote,
 		})
 	}
 	slices.SortFunc(f.Peers, func(a, b savedPeer) int {
@@ -634,6 +640,32 @@ func (p *PinnedPeers) Renew(name string, until time.Time) (Peer, error) {
 	return out, err
 }
 
+// SetRemote sets what the peer called name may do as a remote client of this
+// device's sessions: grants replaces what it had, and none takes it all away. The
+// caller checks the grants are ones a remote client can hold.
+func (p *PinnedPeers) SetRemote(name string, grants []string) (Peer, error) {
+	var out Peer
+	err := p.update(func() error {
+		fp, peer, ok := p.current(name)
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: %q", ErrNoSuchPeer, name)
+		case peer.Revoked && len(grants) > 0:
+			return fmt.Errorf("%q was revoked; pair it again instead", name)
+		}
+		peer.Remote = nil
+		if len(grants) > 0 {
+			peer.Remote = slices.Clone(grants)
+			slices.Sort(peer.Remote)
+			peer.Remote = slices.Compact(peer.Remote)
+		}
+		p.byFP[fp] = peer
+		out = clonePeer(peer)
+		return nil
+	})
+	return out, err
+}
+
 // List is the current pin of every name, by name.
 func (p *PinnedPeers) List() ([]Peer, error) {
 	var out []Peer
@@ -668,6 +700,7 @@ func clonePeer(peer Peer) Peer {
 	peer.Identity = slices.Clone(peer.Identity)
 	peer.Bundle = slices.Clone(peer.Bundle)
 	peer.Events = slices.Clone(peer.Events)
+	peer.Remote = slices.Clone(peer.Remote)
 	return peer
 }
 
@@ -926,6 +959,9 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 			peer.VouchedByKey = in.VouchedByKey
 		}
 		peer.Bundle = slices.Clone(in.Bundle)
+		// Pairing is a new decision to trust the device, so what it may do as a
+		// remote client is given again, by omni peers allow, and not carried over.
+		peer.Remote = nil
 		if dry {
 			res.Peer = clonePeer(peer)
 			return errDryRun

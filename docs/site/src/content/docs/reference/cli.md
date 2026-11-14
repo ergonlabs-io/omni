@@ -88,7 +88,7 @@ which of the two is stopping it.
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
-| `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing). |
+| `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `allow`, `deny`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing) and [Remote control](#remote-control). |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
 | `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
@@ -231,6 +231,46 @@ change. `omni peers` keeps a note of both.
 `omni peers vouch DEVICE --to PEER` tells PEER that DEVICE, which is paired with
 this device too, belongs to the same person. Nothing changes on PEER until its
 person runs `omni peers vouches` and `omni peers accept ID` there.
+
+### Remote control
+
+A person on one paired device can watch and drive a session on another, through
+the relay. Nothing is allowed by default: the device that owns the session says,
+per peer, what that peer may do as a remote client of it.
+
+    omni peers allow NAME WHAT...
+    omni peers deny NAME [WHAT...]
+
+WHAT is one or more of:
+
+| Word | Grant | Lets the peer |
+|---|---|---|
+| `attach` | `session.observe` | list and watch sessions (`omni attach`) |
+| `chat` | `session.prompt` | send a session prompts (`omni chat`) |
+| `approve` | `approval.decide` | list and answer approvals (`omni approve`) |
+
+The grant names work in place of the words. `allow` adds to what the peer may
+already do; `deny` removes the ones named, or every one if none is named.
+`omni peers`, and `omni peers show NAME` with its `--json` (key `remote`), say what
+each peer may do. Pairing again clears it.
+
+From the other device, address a session by your name for the device it is on:
+`laptop/shop-api/backend-orders`, or `laptop/backend-orders` if it has no
+project. `omni attach`, `omni chat` and `omni approve --session` take such an
+address. An address that names no device, or this one, is local. The local
+daemon opens the connection to the other daemon, which does its own checks: it
+answers only what the peer has been allowed. `remote.connect`, the call that
+does this, is for the local owner only.
+
+Approvals keep their rule. A yes to the approval of a tainted session (one that
+took in outside content) can only come from a terminal of your own on the device
+that owns the session, so from a remote device only a no works there. `approve`
+for a peer therefore lets it say no to those, and yes to the rest.
+
+`omni peers pause` and `omni peers revoke` cut a remote client off at once, and so
+does `deny` of what it was using; the client is told why and its connection
+closes. Everything between the devices is end-to-end encrypted: the relay sees
+routing metadata only, not what is watched, sent or answered.
 
 ## Exit codes
 

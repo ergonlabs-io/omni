@@ -137,6 +137,8 @@ type PeerLink struct {
 	taker     atomic.Pointer[RemoteTaker]
 	stored    chan struct{} // has a value when something was stored since delivery last looked
 	deliverMu sync.Mutex    // one delivery pass at a time
+
+	remote *remoteMux // remote control streams: see remotectl.go
 }
 
 // StartPeerLink opens what the protocol keeps under the home and starts a supervisor
@@ -179,6 +181,7 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
 	}
 	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{}), stored: make(chan struct{}, 1)}
+	p.remote = newRemoteMux(p)
 	ok := false
 	defer func() {
 		if !ok {
@@ -258,12 +261,18 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 		defer p.wg.Done()
 		p.watchPause(ctx)
 	}()
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		p.remote.watch(ctx)
+	}()
 	ok = true
 	return p, nil
 }
 
 // Close stops every supervisor, hangs up on every relay and waits for them.
 func (p *PeerLink) Close() error {
+	p.remote.shutdown() // while the relays are up, so the other ends hear why
 	p.cancel()
 	p.wg.Wait()
 	return p.closeStores()
@@ -515,7 +524,7 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	}
 	var st stageResult
 	staged := false
-	var got *peerproto.Delivered
+	var got, live *peerproto.Delivered
 	_, err = p.recv.OpenKeep(env, func(d *peerproto.Delivered) error {
 		got = d
 		if p.opts.openHook != nil {
@@ -523,11 +532,21 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 				return err
 			}
 		}
+		if d.Type == RemoteControlType {
+			// Remote control is live: it goes to its stream once the replay state
+			// has it, and is never stored.
+			live = d
+			return nil
+		}
 		var err error
 		st, err = p.inbox.stage(d)
 		staged = err == nil
 		return err
 	})
+	if err == nil && live != nil {
+		p.remote.deliver(live.FromIdentity, live.Body)
+		return true, "", nil
+	}
 	if err == nil {
 		if err := p.commit(st.key); err != nil {
 			return false, heldNotStored, err
