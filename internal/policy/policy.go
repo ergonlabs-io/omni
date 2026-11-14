@@ -107,6 +107,11 @@ type Query struct {
 	// nobody said the kind of: peer is the kind no rule should relax anything for. As
 	// with Tainted, a rule that tests these can only make an answer stricter.
 	TaintedBy []event.TaintKind
+	// Memory says what a call of omni's memory server does, as <action>:<scope>, such
+	// as write:project, and rules test it as memory:. The daemon sets it from what it
+	// knows of the call, as with an action, so a model can't name one and nothing can
+	// vouch for a call that isn't memory's: see validMemory.
+	Memory string
 }
 
 // taintKinds is what a tainted query's taint is, as rules see it.
@@ -151,6 +156,7 @@ const (
 	factTier     = "tier"
 	factClass    = "class"
 	factFlow     = "flow"
+	factMemory   = "memory"
 )
 
 // facts lists what a query's conditions can see. Everything a rule can test goes
@@ -164,6 +170,9 @@ func (q Query) facts() []fact {
 	}
 	switch q.Subject.Type {
 	case SubjectTool:
+		if q.Memory != "" {
+			out = append(out, fact{factMemory, q.Memory})
+		}
 		if q.Subject.Escalation != "" {
 			out = append(out, fact{factEscalate, string(q.Subject.Escalation)})
 		}
@@ -198,10 +207,11 @@ var toolFacts = map[string][]string{
 	factTier:     append(names(tiers), string(event.TierUnknown)),
 	factClass:    append(names(classes), string(event.ClassUnknown)),
 	factFlow:     append(names(flows), string(event.FlowUnknown)),
+	factMemory:   nil,
 }
 
 // openFacts take any pattern.
-var openFacts = []string{factOrigin}
+var openFacts = []string{factOrigin, factMemory}
 
 func cleanValue(v string) string {
 	if v == "" {
@@ -303,7 +313,7 @@ var _ Engine = (*Rules)(nil)
 func New(l Layers) *Rules {
 	r := &Rules{
 		deciding:  [][]Rule{l.Org, l.User, defaults},
-		narrowing: slices.Concat(l.Repo, [][]Rule{floor}, actionFloor, roleFloor(l.Role)),
+		narrowing: slices.Concat(l.Repo, [][]Rule{floor}, actionFloor, memoryFloor, roleFloor(l.Role)),
 	}
 	if len(l.Project) > 0 {
 		r.deciding = [][]Rule{l.Org, l.Project, l.User, defaults}
@@ -320,7 +330,7 @@ func New(l Layers) *Rules {
 // no rule written against origins could be trusted to have meant it.
 func (r *Rules) Check(_ context.Context, q Query) (Verdict, error) {
 	switch {
-	case q.Subject.Type == SubjectTool && q.Subject.Tool != "" && validStep(q.Subject.Tool, q.Subject.Action):
+	case q.Subject.Type == SubjectTool && q.Subject.Tool != "" && validStep(q.Subject.Tool, q.Subject.Action) && validMemory(q):
 	case q.Subject.Type == SubjectMessage && q.Peer != "" && q.Scope.Type != factTainted && !escapes(q.Scope.Value):
 	default:
 		return Verdict{Decision: Deny, Source: sourceOmni}, nil
@@ -397,6 +407,11 @@ tool message * allow
 tool mcp     * allow
 peer parent  * allow
 peer child   * allow
+tool * memory:read:*         allow
+tool * memory:recall:*       allow
+tool * memory:write:*        allow
+tool * memory:forget:*       allow
+tool * memory:forget-other:* ask
 `)
 
 // floor is what no layer can lift, the organization's included. Widening a sandbox
@@ -421,6 +436,8 @@ var floor = mustParse(sourceOmni, `
 tool *     escalate:* ask
 tool bash  tainted    ask
 tool edit  tainted    ask
+tool *     tainted memory:read:*   allow
+tool *     tainted memory:recall:* allow
 tool *     tainted class:read     flow:none allow
 tool *     tainted class:navigate flow:page allow
 tool mcp:* tainted    ask

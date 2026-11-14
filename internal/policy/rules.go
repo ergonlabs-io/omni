@@ -172,14 +172,19 @@ func parseRule(text string) (Rule, error) {
 					return Rule{}, fmt.Errorf("%q: %w", text, err)
 				}
 			}
+			if c.key == factMemory {
+				if err := checkMemoryPattern(c.pattern); err != nil {
+					return Rule{}, fmt.Errorf("%q: %w", text, err)
+				}
+			}
 		}
 		r.conditions = append(r.conditions, c)
 	}
 	// An allow is a promise about exactly one tool. A pattern would also cover tools
 	// nobody has met yet, such as whatever a server adds tomorrow. A class is the
 	// exception: only the daemon gives a call one, so a tool it hasn't met has none.
-	if r.kind == kindTool && r.outcome == Allow && strings.ContainsAny(r.name, "*?") && !r.classed() {
-		return Rule{}, fmt.Errorf("%q: allow needs a tool's exact name, not a pattern, or one action class", text)
+	if r.kind == kindTool && r.outcome == Allow && strings.ContainsAny(r.name, "*?") && !r.classed() && !r.memoryScoped() {
+		return Rule{}, fmt.Errorf("%q: allow needs a tool's exact name, not a pattern, or one action class or memory action", text)
 	}
 	if err := r.checkConditions(); err != nil {
 		return Rule{}, fmt.Errorf("%q: %w", text, err)
@@ -217,8 +222,9 @@ func (r *Rule) checkConditions() error {
 			return errors.New("a peer rule can test one kind of message: use a rule for each")
 		}
 	case r.outcome == Allow && strings.HasPrefix(r.name, toolPrefixMCP):
-		// A repo can give its own server any name, so a name isn't enough to trust.
-		if !slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == factServer && c.pattern != "" }) {
+		// A repo can give its own server any name, so a name isn't enough to trust. A
+		// memory action isn't a name: only the daemon says one, and only of its own server.
+		if !r.memoryScoped() && !slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == factServer && c.pattern != "" }) {
 			return errors.New("allowing an MCP tool needs server:user or server:project, to say whose server it trusts")
 		}
 	}
@@ -228,6 +234,12 @@ func (r *Rule) checkConditions() error {
 // classed reports whether the rule is about one action class.
 func (r *Rule) classed() bool {
 	return slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == factClass && c.pattern != "" })
+}
+
+// memoryScoped reports whether the rule is about one memory action. As with a class,
+// only the daemon gives a call one, so a tool it hasn't met has none.
+func (r *Rule) memoryScoped() bool {
+	return slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == factMemory && c.pattern != "" })
 }
 
 // toolPrefixMCP starts the name of something asked of an MCP server.
