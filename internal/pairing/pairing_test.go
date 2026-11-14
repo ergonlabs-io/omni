@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -85,6 +86,7 @@ func pair(t *testing.T, origin string, a, b machine, typed func(Code) string, ed
 	defer cancel()
 	codes := make(chan Code, 1)
 	ao, bo := a.opts(origin), b.opts(origin)
+	ao.Name, bo.Name = string(b.device), string(a.device)
 	ao.OnCode = func(c Code) { codes <- c }
 	if edit != nil {
 		edit(&ao, &bo)
@@ -181,6 +183,7 @@ func TestWrongCodeBurnsItAndPinsNothing(t *testing.T) {
 	defer cancel()
 	o := b.opts(origin)
 	o.Code = &shown
+	o.Name = "priya-mac"
 	if _, err := Pair(ctx, o); !errors.Is(err, ErrBurned) {
 		t.Fatalf("second attempt: %v, want burned", err)
 	}
@@ -209,7 +212,7 @@ func TestAKeyChangeWithoutSuccessionIsRefusedLoudly(t *testing.T) {
 	if !after.Identity.Equal(before.Identity) {
 		t.Fatal("the pin changed")
 	}
-	if len(after.Events) != 1 || after.Events[0].Kind != peerproto.EventKeyRefused {
+	if len(after.Events) != 2 || after.Events[1].Kind != peerproto.EventKeyRefused {
 		t.Errorf("events: %+v", after.Events)
 	}
 	if peers, _ := impostor.store(t).List(); len(peers) != 0 {
@@ -238,7 +241,7 @@ func TestAKeyChangeWithSuccessionIsAcceptedAndShown(t *testing.T) {
 	if !peer.Identity.Equal(next.Public()) {
 		t.Fatal("not re-pinned to the new key")
 	}
-	if len(peer.Events) == 0 || peer.Events[len(peer.Events)-1].Kind != peerproto.EventRotated {
+	if !slices.ContainsFunc(peer.Events, func(e peerproto.PeerEvent) bool { return e.Kind == peerproto.EventRotated }) {
 		t.Errorf("events: %+v", peer.Events)
 	}
 }
@@ -269,4 +272,69 @@ func TestCodes(t *testing.T) {
 	if PasswordBits != 40 {
 		t.Errorf("password is %d bits", PasswordBits)
 	}
+}
+
+func TestPairNeedsAName(t *testing.T) {
+	// The relay origin is one nothing listens on: the error must come first.
+	m := newMachine(t, "priya-mac")
+	o := m.opts("ws://127.0.0.1:1")
+	if _, err := Pair(context.Background(), o); err == nil || !strings.Contains(err.Error(), "name the other device") {
+		t.Fatalf("no name: %v", err)
+	}
+	o.Name = "parent"
+	if _, err := Pair(context.Background(), o); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("a reserved name: %v", err)
+	}
+}
+
+func TestAcceptVouchNeedsAName(t *testing.T) {
+	m := newMachine(t, "sam-mac")
+	if _, err := AcceptVouch(m.home, "any", "", 0, time.Now()); err == nil || !strings.Contains(err.Error(), "name the other device") {
+		t.Fatalf("no name: %v", err)
+	}
+}
+
+func TestAcceptedVouchRecordsTheVouchersKey(t *testing.T) {
+	voucherKey, subject, me := mustKey(t), mustKey(t), newMachine(t, "sam-mac")
+	meKey, err := identity.LoadDeviceKey(me.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := me.store(t)
+	if _, err := store.PinPaired(peerproto.NewPin{Name: "priya-laptop", Device: "priya-laptop", Identity: voucherKey.Public(),
+		GrantUntil: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	subjectBundle, err := identity.CurrentBundle(newMachine(t, "priya-phone").home, "priya-phone", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := peerproto.NewVouch(voucherKey, meKey.Public(), subject.Public(), "priya-phone", subjectBundle.Marshal(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddVouch(peerproto.PendingVouch{ID: v.ID(), Statement: v.Marshal(), Received: now}); err != nil {
+		t.Fatal(err)
+	}
+	// The phone calls itself something else; the name here is the person's.
+	res, err := AcceptVouch(me.home, v.ID(), "phone", 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Peer.Name != "phone" || res.Peer.VouchedBy != "priya-laptop" || res.Peer.VouchedByKey != identity.Fingerprint(voucherKey.Public()) {
+		t.Fatalf("%+v", res.Peer)
+	}
+	if got, ok, _ := store.Voucher(res.Peer); !ok || got.Name != "priya-laptop" {
+		t.Fatalf("voucher: %+v %v", got, ok)
+	}
+}
+
+func mustKey(t *testing.T) *identity.Key {
+	t.Helper()
+	k, err := identity.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }

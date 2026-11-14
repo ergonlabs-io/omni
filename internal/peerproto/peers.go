@@ -40,6 +40,9 @@ type Peer struct {
 	// VouchedBy is the name of the peer that vouched for this one, if it was pinned
 	// on a vouch.
 	VouchedBy string
+	// VouchedByKey is the fingerprint of the voucher's identity key when the vouch
+	// was accepted. The name can be reused or changed; the key is who vouched.
+	VouchedByKey string
 	// Bundle is the peer's envelope key bundle as pairing got it (Bundle.Marshal),
 	// to seal to it.
 	Bundle []byte
@@ -60,7 +63,7 @@ func (p Peer) Live(now time.Time) bool {
 // PeerEvent is something that happened to a pin.
 type PeerEvent struct {
 	At     time.Time
-	Kind   string // EventRotated or EventKeyRefused
+	Kind   string // one of the Event kinds
 	Detail string
 }
 
@@ -71,6 +74,15 @@ const (
 	// EventKeyRefused is a different key for this device, offered without a valid
 	// succession statement, and refused.
 	EventKeyRefused = "key_refused"
+	// EventPaired is a pairing (or an accepted vouch) that pinned the key.
+	EventPaired = "paired"
+	// EventRevoked is a revoke, by name.
+	EventRevoked = "revoked"
+	// EventRenamed is a change of the local name.
+	EventRenamed = "renamed"
+	// EventPaused and EventResumed are in the store's pause log, not on a pin.
+	EventPaused  = "paused"
+	EventResumed = "resumed"
 )
 
 const maxPeerEvents = 16
@@ -118,9 +130,31 @@ type PinnedPeers struct {
 	mu      sync.Mutex
 	byFP    map[[32]byte]Peer
 	vouches []PendingVouch
-	dir     *identity.PrivateDir
-	seen    stamp
-	clock   func() time.Time
+	// pausedAt and pauseLog are the kill switch. They live in the same file as the
+	// pins so they share its lock and its reload; the daemon enforces them.
+	pausedAt time.Time
+	pauseLog []PeerEvent
+	dir      *identity.PrivateDir
+	seen     stamp
+	clock    func() time.Time
+}
+
+// fileState is what the file holds.
+type fileState struct {
+	byFP     map[[32]byte]Peer
+	vouches  []PendingVouch
+	pausedAt time.Time
+	pauseLog []PeerEvent
+}
+
+// state is the current copy, shallow. Called with mu held.
+func (p *PinnedPeers) state() fileState {
+	return fileState{byFP: p.byFP, vouches: p.vouches, pausedAt: p.pausedAt, pauseLog: p.pauseLog}
+}
+
+// setState takes st as the current copy. Called with mu held.
+func (p *PinnedPeers) setState(st fileState) {
+	p.byFP, p.vouches, p.pausedAt, p.pauseLog = st.byFP, st.vouches, st.pausedAt, st.pauseLog
 }
 
 const (
@@ -206,17 +240,19 @@ func (p *PinnedPeers) load() error {
 	}
 	data, err := p.dir.ReadFile(peersFile, maxPeersFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		p.byFP, p.vouches, p.seen = map[[32]byte]Peer{}, nil, stamp{}
+		p.setState(fileState{byFP: map[[32]byte]Peer{}})
+		p.seen = stamp{}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	byFP, vouches, err := decodePeers(data)
+	st, err := decodePeers(data)
 	if err != nil {
 		return fmt.Errorf("%s/%s: %w", p.dir.Path(), peersFile, err)
 	}
-	p.byFP, p.vouches, p.seen = byFP, vouches, s
+	p.setState(st)
+	p.seen = s
 	return nil
 }
 
@@ -230,10 +266,11 @@ func (p *PinnedPeers) update(fn func() error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.dir == nil {
-		byFP, vouches := maps.Clone(p.byFP), slices.Clone(p.vouches)
+		saved := p.state()
+		saved.byFP, saved.vouches = maps.Clone(p.byFP), slices.Clone(p.vouches)
 		err := fn()
 		if err != nil {
-			p.byFP, p.vouches = byFP, vouches
+			p.setState(saved)
 		}
 		if errors.Is(err, errUnchanged) {
 			err = nil
@@ -253,7 +290,7 @@ func (p *PinnedPeers) update(fn func() error) error {
 			}
 			return err
 		}
-		data, err := encodePeers(p.byFP, p.vouches)
+		data, err := encodePeers(p.state())
 		if err != nil {
 			return err
 		}
@@ -279,54 +316,58 @@ func (p *PinnedPeers) read(fn func()) error {
 type savedFile struct {
 	Peers   []savedPeer    `json:"peers"`
 	Vouches []PendingVouch `json:"vouches,omitempty"`
+	// PausedAt is when the kill switch was thrown; zero is not paused.
+	PausedAt time.Time   `json:"paused_at,omitzero"`
+	PauseLog []PeerEvent `json:"pause_log,omitempty"`
 }
 
 type savedPeer struct {
-	Name        string            `json:"name,omitempty"`
-	Device      identity.DeviceID `json:"device"`
-	Identity    string            `json:"identity"`
-	Revoked     bool              `json:"revoked,omitempty"`
-	RevokedAt   time.Time         `json:"revoked_at,omitzero"`
-	SucceededAt time.Time         `json:"succeeded_at,omitzero"`
-	PairedAt    time.Time         `json:"paired_at,omitzero"`
-	GrantUntil  time.Time         `json:"grant_until,omitzero"`
-	VouchedBy   string            `json:"vouched_by,omitempty"`
-	Bundle      []byte            `json:"bundle,omitempty"`
-	Events      []PeerEvent       `json:"events,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	Device       identity.DeviceID `json:"device"`
+	Identity     string            `json:"identity"`
+	Revoked      bool              `json:"revoked,omitempty"`
+	RevokedAt    time.Time         `json:"revoked_at,omitzero"`
+	SucceededAt  time.Time         `json:"succeeded_at,omitzero"`
+	PairedAt     time.Time         `json:"paired_at,omitzero"`
+	GrantUntil   time.Time         `json:"grant_until,omitzero"`
+	VouchedBy    string            `json:"vouched_by,omitempty"`
+	VouchedByKey string            `json:"vouched_by_key,omitempty"`
+	Bundle       []byte            `json:"bundle,omitempty"`
+	Events       []PeerEvent       `json:"events,omitempty"`
 }
 
-func decodePeers(data []byte) (map[[32]byte]Peer, []PendingVouch, error) {
+func decodePeers(data []byte) (fileState, error) {
 	var f savedFile
 	// The first form was a bare list of peers.
 	if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
 		if err := json.Unmarshal(data, &f.Peers); err != nil {
-			return nil, nil, err
+			return fileState{}, err
 		}
 	} else if err := json.Unmarshal(data, &f); err != nil {
-		return nil, nil, err
+		return fileState{}, err
 	}
 	out := make(map[[32]byte]Peer, len(f.Peers))
 	for _, s := range f.Peers {
 		pub, err := base64.StdEncoding.DecodeString(s.Identity)
 		if err != nil || len(pub) != ed25519.PublicKeySize {
-			return nil, nil, fmt.Errorf("bad identity key for %q", s.Device)
+			return fileState{}, fmt.Errorf("bad identity key for %q", s.Device)
 		}
 		out[identity.IdentityHash(pub)] = Peer{
 			Name: s.Name, Device: s.Device, Identity: pub, Revoked: s.Revoked, RevokedAt: s.RevokedAt,
 			SucceededAt: s.SucceededAt, PairedAt: s.PairedAt, GrantUntil: s.GrantUntil, VouchedBy: s.VouchedBy,
-			Bundle: s.Bundle, Events: s.Events,
+			VouchedByKey: s.VouchedByKey, Bundle: s.Bundle, Events: s.Events,
 		}
 	}
-	return out, f.Vouches, nil
+	return fileState{byFP: out, vouches: f.Vouches, pausedAt: f.PausedAt, pauseLog: f.PauseLog}, nil
 }
 
-func encodePeers(byFP map[[32]byte]Peer, vouches []PendingVouch) ([]byte, error) {
-	f := savedFile{Peers: []savedPeer{}, Vouches: vouches}
-	for _, peer := range byFP {
+func encodePeers(st fileState) ([]byte, error) {
+	f := savedFile{Peers: []savedPeer{}, Vouches: st.vouches, PausedAt: st.pausedAt, PauseLog: st.pauseLog}
+	for _, peer := range st.byFP {
 		f.Peers = append(f.Peers, savedPeer{
 			Name: peer.Name, Device: peer.Device, Identity: base64.StdEncoding.EncodeToString(peer.Identity),
 			Revoked: peer.Revoked, RevokedAt: peer.RevokedAt, SucceededAt: peer.SucceededAt, PairedAt: peer.PairedAt,
-			GrantUntil: peer.GrantUntil, VouchedBy: peer.VouchedBy, Bundle: peer.Bundle, Events: peer.Events,
+			GrantUntil: peer.GrantUntil, VouchedBy: peer.VouchedBy, VouchedByKey: peer.VouchedByKey, Bundle: peer.Bundle, Events: peer.Events,
 		})
 	}
 	slices.SortFunc(f.Peers, func(a, b savedPeer) int {
@@ -402,22 +443,175 @@ func better(a, b Peer) bool {
 }
 
 // RevokeName revokes the peer called name, at once: the daemon refuses its next
-// envelope.
-func (p *PinnedPeers) RevokeName(name string) (Peer, error) {
-	var out Peer
-	err := p.update(func() error {
+// envelope. vouched is every live pin that key vouched for, directly or through
+// another it vouched for. They are revoked with it if withVouched, and only
+// returned if not, so a person can see who stood on it and decide. Revoking a name
+// already revoked still returns who it vouched for.
+func (p *PinnedPeers) RevokeName(name string, withVouched bool) (revoked Peer, vouched []Peer, err error) {
+	err = p.update(func() error {
 		fp, peer, ok := p.current(name)
 		if !ok {
 			return fmt.Errorf("%w: %q", ErrNoSuchPeer, name)
 		}
+		now := p.clock().UTC()
+		changed := false
 		if !peer.Revoked {
 			peer.Revoked = true
-			peer.RevokedAt = p.clock().UTC()
+			peer.RevokedAt = now
+			peer.Events = addEvent(peer.Events, PeerEvent{At: now, Kind: EventRevoked, Detail: identity.Fingerprint(peer.Identity)})
 			p.byFP[fp] = peer
+			changed = true
 		}
-		out = peer
+		revoked = clonePeer(peer)
+		vouched = nil
+		for _, vfp := range p.vouchedBy(fp) {
+			v := p.byFP[vfp]
+			if withVouched {
+				v.Revoked = true
+				v.RevokedAt = now
+				v.Events = addEvent(v.Events, PeerEvent{At: now, Kind: EventRevoked,
+					Detail: fmt.Sprintf("its voucher %s was revoked", peer.Name)})
+				p.byFP[vfp] = v
+				changed = true
+			}
+			vouched = append(vouched, clonePeer(v))
+		}
+		slices.SortFunc(vouched, func(a, b Peer) int { return compare(a.Name, b.Name) })
+		if !changed {
+			return errUnchanged
+		}
 		return nil
 	})
+	if err != nil {
+		return Peer{}, nil, err
+	}
+	return revoked, vouched, nil
+}
+
+// vouchedBy is the live pins the key at fp vouched for, and those they vouched
+// for in turn. Called with mu held.
+func (p *PinnedPeers) vouchedBy(fp [32]byte) [][32]byte {
+	var out [][32]byte
+	seen := map[[32]byte]bool{fp: true}
+	queue := [][32]byte{fp}
+	for len(queue) > 0 {
+		key := identity.Fingerprint(p.byFP[queue[0]].Identity)
+		queue = queue[1:]
+		for vfp, peer := range p.byFP {
+			if seen[vfp] || peer.VouchedByKey != key || peer.Revoked || !peer.SucceededAt.IsZero() {
+				continue
+			}
+			seen[vfp] = true
+			out = append(out, vfp)
+			queue = append(queue, vfp)
+		}
+	}
+	return out
+}
+
+// Voucher is the pin whose key vouched for peer, in any state, revoked included.
+func (p *PinnedPeers) Voucher(peer Peer) (Peer, bool, error) {
+	var out Peer
+	var ok bool
+	err := p.read(func() {
+		if peer.VouchedByKey == "" {
+			return
+		}
+		for _, have := range p.byFP {
+			if identity.Fingerprint(have.Identity) == peer.VouchedByKey {
+				out, ok = clonePeer(have), true
+				return
+			}
+		}
+	})
+	return out, ok, err
+}
+
+// Rename gives the peer called old the name new. Its older keys follow, so its
+// history stays together, and so does the name shown on pins it vouched for.
+func (p *PinnedPeers) Rename(old, new string) (Peer, error) {
+	if err := CheckPeerName(new); err != nil {
+		return Peer{}, err
+	}
+	var out Peer
+	err := p.update(func() error {
+		curFP, cur, ok := p.current(old)
+		if !ok {
+			return fmt.Errorf("%w: %q", ErrNoSuchPeer, old)
+		}
+		if old == new {
+			out = clonePeer(cur)
+			return errUnchanged
+		}
+		for _, peer := range p.byFP {
+			if peer.Name == new && !peer.Revoked && peer.SucceededAt.IsZero() {
+				return fmt.Errorf("the name %q is taken by device %q; pick another", new, peer.Device)
+			}
+		}
+		now := p.clock().UTC()
+		curKey := identity.Fingerprint(cur.Identity)
+		for fp, peer := range p.byFP {
+			switch {
+			case peer.Name == old:
+				peer.Name = new
+				if fp == curFP {
+					peer.Events = addEvent(peer.Events, PeerEvent{At: now, Kind: EventRenamed, Detail: old + " -> " + new})
+				}
+			case peer.VouchedByKey == curKey:
+				peer.VouchedBy = new
+			default:
+				continue
+			}
+			p.byFP[fp] = peer
+		}
+		out = clonePeer(p.byFP[curFP])
+		return nil
+	})
+	return out, err
+}
+
+// Pause stops the daemon taking envelopes from any peer, until Resume. already says
+// it was paused before, and since is when that began.
+func (p *PinnedPeers) Pause() (since time.Time, already bool, err error) {
+	err = p.update(func() error {
+		if !p.pausedAt.IsZero() {
+			since, already = p.pausedAt, true
+			return errUnchanged
+		}
+		since = p.clock().UTC()
+		p.pausedAt = since
+		p.pauseLog = addEvent(p.pauseLog, PeerEvent{At: since, Kind: EventPaused})
+		return nil
+	})
+	return since, already, err
+}
+
+// Resume ends a pause. was says there was one, and since is when it began.
+func (p *PinnedPeers) Resume() (since time.Time, was bool, err error) {
+	err = p.update(func() error {
+		if p.pausedAt.IsZero() {
+			return errUnchanged
+		}
+		since, was = p.pausedAt, true
+		p.pausedAt = time.Time{}
+		p.pauseLog = addEvent(p.pauseLog, PeerEvent{At: p.clock().UTC(), Kind: EventResumed,
+			Detail: "paused since " + since.Format(time.RFC3339)})
+		return nil
+	})
+	return since, was, err
+}
+
+// Paused says whether the kill switch is on, and since when. It reads the file
+// again if another process changed it.
+func (p *PinnedPeers) Paused() (since time.Time, paused bool, err error) {
+	err = p.read(func() { since, paused = p.pausedAt, !p.pausedAt.IsZero() })
+	return since, paused, err
+}
+
+// PauseLog is the pauses and resumes, oldest first.
+func (p *PinnedPeers) PauseLog() ([]PeerEvent, error) {
+	var out []PeerEvent
+	err := p.read(func() { out = slices.Clone(p.pauseLog) })
 	return out, err
 }
 
@@ -579,6 +773,14 @@ func (p *PinnedPeers) succeed(s identity.Succession) error {
 	old.SucceededAt = s.TS
 	p.byFP[s.OldFP] = old
 	p.byFP[newFP] = next
+	// What the old key vouched for stays tied to the same device on its new key.
+	oldKey, newKey := identity.Fingerprint(old.Identity), identity.Fingerprint(s.NewPub)
+	for fp, peer := range p.byFP {
+		if peer.VouchedByKey == oldKey {
+			peer.VouchedByKey = newKey
+			p.byFP[fp] = peer
+		}
+	}
 	now := p.clock()
 	for fp, peer := range p.byFP {
 		if !peer.SucceededAt.IsZero() && now.After(peer.SucceededAt.Add(retention+2*skew)) {
@@ -606,6 +808,10 @@ var peerName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // CheckPeerName refuses a name a peer can't be given.
 func CheckPeerName(name string) error {
+	// Policy uses these for a session's own tree, so no peer may answer to them.
+	if name == "parent" || name == "child" {
+		return fmt.Errorf("peer name %q is reserved: policy uses it for a session's own tree; pick another", name)
+	}
 	if !peerName.MatchString(name) {
 		return fmt.Errorf("peer name %q: want lower case letters, digits and dashes, up to 63", name)
 	}
@@ -623,6 +829,9 @@ type NewPin struct {
 	Bundle      []byte
 	GrantUntil  time.Time
 	VouchedBy   string
+	// VouchedByKey is the fingerprint of the voucher's key, as identity.Fingerprint
+	// spells it. VouchedBy is only its name here, for display.
+	VouchedByKey string
 }
 
 // PinResult says what PinPaired did.
@@ -677,9 +886,6 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 	err := p.update(func() error {
 		now := p.clock().UTC()
 		newFP := identity.IdentityHash(in.Identity)
-		if have, ok := p.byFP[newFP]; ok && have.Device != in.Device && !have.Revoked {
-			return fmt.Errorf("this key is already pinned as %q (device %q)", have.Name, have.Device)
-		}
 		// The device's live pin with another key, if any.
 		var oldFP [32]byte
 		var old Peer
@@ -689,9 +895,11 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 				oldFP, old, hasOld = fp, peer, true
 			}
 		}
-		// The name must be free, or belong to this device.
-		for _, peer := range p.byFP {
-			if peer.Name == in.Name && peer.Device != in.Device && !peer.Revoked && peer.SucceededAt.IsZero() {
+		// The name must be free, or belong to this key (or the one it replaces). The
+		// device id is what the peer calls itself and can change, so it doesn't
+		// decide who owns a name.
+		for fp, peer := range p.byFP {
+			if peer.Name == in.Name && !peer.Revoked && peer.SucceededAt.IsZero() && fp != newFP && !(hasOld && fp == oldFP) {
 				return fmt.Errorf("the name %q is taken by device %q; pick another with --name", in.Name, peer.Device)
 			}
 		}
@@ -711,13 +919,24 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 		peer.Revoked, peer.RevokedAt, peer.SucceededAt = false, time.Time{}, time.Time{}
 		peer.PairedAt = now
 		peer.GrantUntil = in.GrantUntil.UTC()
-		peer.VouchedBy = in.VouchedBy
+		// A key this device's person paired with directly, and still trusts, stands
+		// on that: a vouch for it later doesn't make it answer for the voucher.
+		if direct := res.Again && peer.VouchedByKey == ""; !direct || in.VouchedByKey == "" {
+			peer.VouchedBy = in.VouchedBy
+			peer.VouchedByKey = in.VouchedByKey
+		}
 		peer.Bundle = slices.Clone(in.Bundle)
-		p.byFP[newFP] = peer
-		res.Peer = clonePeer(peer)
 		if dry {
+			res.Peer = clonePeer(peer)
 			return errDryRun
 		}
+		detail := identity.Fingerprint(in.Identity)
+		if peer.VouchedBy != "" {
+			detail += " on " + peer.VouchedBy + "'s vouch"
+		}
+		peer.Events = addEvent(peer.Events, PeerEvent{At: now, Kind: EventPaired, Detail: detail})
+		p.byFP[newFP] = peer
+		res.Peer = clonePeer(peer)
 		return nil
 	})
 	if errors.Is(err, errDryRun) {

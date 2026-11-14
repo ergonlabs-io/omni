@@ -9,7 +9,11 @@
 //	tool mcp:docs/find *                allow
 //	peer priya-*       read:api/**      ask
 //	peer priya-*       wake             allow  budget=10wakes/day
+//	peer key:SHA256:Xq3...  contract:orders allow
 //	tool *             class:pay        person
+//
+// A peer rule names a local name the owner chose or a pinned key, never what a peer
+// calls itself.
 //
 // Authority only ever comes from these rules and from facts the daemon works out
 // for itself (D24). Nothing a message or a model says reaches a Query unchecked:
@@ -85,6 +89,10 @@ type Query struct {
 	// for a pinned key (D33), or for a session on this daemon its relation, or else its
 	// address as it reads now. It is never one a peer gave itself.
 	Peer string
+	// PeerKey is the fingerprint of the pinned identity key the message is from or
+	// for, as SHA256:<base64>. It comes from the daemon's pin, never from the message,
+	// and is empty when the peer isn't a pinned remote device.
+	PeerKey string
 	// Scope is what a message is about.
 	Scope Scope
 	// Server says where the MCP server a tool name points at was configured. A name

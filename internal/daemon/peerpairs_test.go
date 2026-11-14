@@ -52,7 +52,8 @@ func pairDevices(t *testing.T, origin string, a, b *testDevice) {
 	opts := func(d *testDevice) pairing.Options {
 		return pairing.Options{Home: d.home, Device: d.device, Origin: origin, Dial: relay.DialOptions{AllowInsecure: true, Timeout: 5 * time.Second}}
 	}
-	ao := opts(a)
+	ao, bo := opts(a), opts(b)
+	ao.Name, bo.Name = string(b.device), string(a.device)
 	ao.OnCode = func(c pairing.Code) { codes <- c }
 	var wg sync.WaitGroup
 	var errA error
@@ -63,7 +64,6 @@ func pairDevices(t *testing.T, origin string, a, b *testDevice) {
 		resA, errA = pairing.Pair(ctx, ao)
 	}()
 	c := <-codes
-	bo := opts(b)
 	bo.Code = &c
 	resB, errB := pairing.Pair(ctx, bo)
 	wg.Wait()
@@ -119,7 +119,7 @@ func TestRunningDaemonSeesPairRevokeAndExpiryAtOnce(t *testing.T) {
 	waitUntil(t, "the first note", 5*time.Second, func() bool { return slices.Contains(inboxBodies(t, lb), "after-pairing") })
 
 	// Revoked from another process: the running link refuses the next envelope.
-	if _, err := cliStore(t, b).RevokeName("priya-mac"); err != nil {
+	if _, _, err := cliStore(t, b).RevokeName("priya-mac", false); err != nil {
 		t.Fatal(err)
 	}
 	sendNote(t, la, a, "sam-laptop", "after-revoke")
@@ -199,7 +199,7 @@ func TestVouchNeedsTheReceiversConfirmation(t *testing.T) {
 	phoneSays("before-accept")
 	waitUntil(t, "the unconfirmed phone refused", 5*time.Second, func() bool { return dropped(lo, "unknown_sender") == 1 })
 
-	res, err := pairing.AcceptVouch(other.home, sent.ID, "", 0, time.Now())
+	res, err := pairing.AcceptVouch(other.home, sent.ID, "priya-phone", 0, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,10 +232,10 @@ func TestVouchFromARevokedVoucherIsRefusedAtAccept(t *testing.T) {
 		w, _ := pairing.ListVouches(other.home, time.Now())
 		return len(w) == 1
 	})
-	if _, err := cliStore(t, other).RevokeName("priya-laptop"); err != nil {
+	if _, _, err := cliStore(t, other).RevokeName("priya-laptop", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pairing.AcceptVouch(other.home, sent.ID, "", 0, time.Now()); err == nil || !strings.Contains(err.Error(), "revoked") {
+	if _, err := pairing.AcceptVouch(other.home, sent.ID, "priya-phone", 0, time.Now()); err == nil || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("accept after the voucher was revoked: %v", err)
 	}
 	if _, ok, _ := cliStore(t, other).ByName("priya-phone"); ok {
@@ -279,7 +279,9 @@ func TestEnvelopeWithAChangedKeyIsRefusedLoudly(t *testing.T) {
 		t.Errorf("status problem %q", in.Problem)
 	}
 	peer, _, _ := cliStore(t, a).ByName("sam-laptop")
-	if len(peer.Events) != 1 || peer.Events[0].Kind != peerproto.EventKeyRefused || peer.Events[0].Detail != impostor.key.Fingerprint() {
+	// After the pairing itself, the one refusal.
+	if n := len(peer.Events); n != 2 || peer.Events[0].Kind != peerproto.EventPaired ||
+		peer.Events[1].Kind != peerproto.EventKeyRefused || peer.Events[1].Detail != impostor.key.Fingerprint() {
 		t.Errorf("events: %+v", peer.Events)
 	}
 	if !peer.Identity.Equal(b.key.Public()) {
@@ -317,5 +319,75 @@ func TestPeersStoreKeepsAnotherProcesssWrites(t *testing.T) {
 	}
 	if len(all) != 10 {
 		t.Fatalf("%d pins, want 10", len(all))
+	}
+}
+
+// vouchedPhone sets up a laptop that vouched for its phone to sam-mac, whose person
+// accepted. It returns what the tests then do with them.
+func vouchedPhone(t *testing.T) (other *testDevice, lo *PeerLink, phoneSays func(body string)) {
+	t.Helper()
+	r := runRelay(t, "", "")
+	laptop, phone := pairedDevice(t, "priya-laptop"), pairedDevice(t, "priya-phone")
+	other = pairedDevice(t, "sam-mac")
+	pairDevices(t, r.origin, laptop, phone)
+	pairDevices(t, r.origin, laptop, other)
+	ll := startLink(t, laptop, []string{r.origin}, nil)
+	lp := startLink(t, phone, []string{r.origin}, nil)
+	lo = startLink(t, other, []string{r.origin}, nil)
+	waitConnected(t, ll, lp, lo)
+	sent, err := ll.Vouch(context.Background(), "priya-phone", "sam-mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the vouch", 5*time.Second, func() bool {
+		w, _ := pairing.ListVouches(other.home, time.Now())
+		return len(w) == 1
+	})
+	res, err := pairing.AcceptVouch(other.home, sent.ID, "phone-of-priya", 0, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Peer.VouchedBy != "priya-laptop" || res.Peer.VouchedByKey != identity.Fingerprint(laptop.key.Public()) {
+		t.Fatalf("accepted: %+v", res.Peer)
+	}
+	phoneSays = func(body string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := lp.Send(ctx, other.recipient(), peerproto.Message{Type: "test.note", Body: []byte(body)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phoneSays("first")
+	waitUntil(t, "the vouched phone's note", 5*time.Second, func() bool { return slices.Contains(inboxBodies(t, lo), "first") })
+	return other, lo, phoneSays
+}
+
+func TestRevokingAVoucherLeavesWhoItVouchedForUnlessAsked(t *testing.T) {
+	other, lo, phoneSays := vouchedPhone(t)
+	revoked, vouched, err := cliStore(t, other).RevokeName("priya-laptop", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.Name != "priya-laptop" || len(vouched) != 1 || vouched[0].Name != "phone-of-priya" {
+		t.Fatalf("revoked %q, vouched %+v", revoked.Name, vouched)
+	}
+	phoneSays("second")
+	waitUntil(t, "the phone's note after its voucher was revoked", 5*time.Second, func() bool { return slices.Contains(inboxBodies(t, lo), "second") })
+	if n := dropped(lo, "revoked"); n != 0 {
+		t.Fatalf("%d dropped as revoked", n)
+	}
+}
+
+func TestRevokingAVoucherWithItsVouchedRefusesThemToo(t *testing.T) {
+	other, lo, phoneSays := vouchedPhone(t)
+	_, vouched, err := cliStore(t, other).RevokeName("priya-laptop", true)
+	if err != nil || len(vouched) != 1 {
+		t.Fatalf("vouched %+v, %v", vouched, err)
+	}
+	phoneSays("second")
+	waitUntil(t, "the phone's note refused", 5*time.Second, func() bool { return dropped(lo, "revoked") == 1 })
+	if slices.Contains(inboxBodies(t, lo), "second") {
+		t.Fatal("a revoked device's note was stored")
 	}
 }

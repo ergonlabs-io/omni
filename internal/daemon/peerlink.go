@@ -60,6 +60,8 @@ const (
 	// again, and how often a connection holding envelopes it couldn't store is
 	// renewed so the relay sends them again.
 	relayRecheck = 5 * time.Minute
+	// relayPauseCheck is how often the pause switch is read, apart from at each envelope.
+	relayPauseCheck = time.Second
 	// relayWindow is the relay's delivery window: envelopes in flight on a connection.
 	relayWindow = 32
 	// relayDropLogEvery is how often a relay's drops are logged: the first of each
@@ -90,6 +92,7 @@ type PeerLinkOptions struct {
 	sendTimeout  time.Duration
 	stallAfter   time.Duration
 	recheck      time.Duration                    // how often what waits on the clock is tried again
+	pauseCheck   time.Duration                    // how often the pause switch is read, for the log and status
 	openHook     func(*peerproto.Delivered) error // runs first when an envelope has opened
 	refusalsLost func(*relay.Client) uint64
 	beforeCommit func(key string) error // runs before each commit, after the replay record
@@ -122,6 +125,13 @@ type PeerLink struct {
 
 	changeMu sync.Mutex
 	changed  chan struct{} // closed and replaced when any link's state changes
+
+	// The pause switch (omni peers pause) as this process last saw it. The store is
+	// what decides; this is for the log, for status, and to wake what waits on it.
+	pauseMu     sync.Mutex
+	paused      bool
+	pausedSince time.Time
+	resumed     chan struct{} // closed and replaced when a pause is seen to end
 }
 
 // StartPeerLink opens what the protocol keeps under the home and starts a supervisor
@@ -157,10 +167,13 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	if opts.recheck <= 0 {
 		opts.recheck = relayRecheck
 	}
+	if opts.pauseCheck <= 0 {
+		opts.pauseCheck = relayPauseCheck
+	}
 	if opts.refusalsLost == nil {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
 	}
-	p := &PeerLink{opts: opts, changed: make(chan struct{})}
+	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{})}
 	ok := false
 	defer func() {
 		if !ok {
@@ -225,13 +238,20 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 		t := time.NewTicker(opts.recheck)
 		defer t.Stop()
 		for {
+			resumed := p.resumes()
 			p.retryHeld()
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+			case <-resumed: // what was kept to open later needn't wait out the tick
 			}
 		}
+	}()
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		p.watchPause(ctx)
 	}()
 	ok = true
 	return p, nil
@@ -276,7 +296,10 @@ func (p *PeerLink) Status() ([]api.RelayStatus, *api.PeerInboundStatus) {
 	p.countMu.Unlock()
 	in.Waiting = p.inbox.heldCount()
 	p.inMu.Unlock()
+	in.Paused, in.PausedSince = p.pauseState()
 	switch {
+	case in.Paused:
+		in.Problem = pausedProblem
 	case p.keyChanged.Load():
 		in.Problem = keyChangedProblem
 	case p.version.Load() != nil:
@@ -442,6 +465,9 @@ func (p *PeerLink) receive(l *relayLink, env []byte) (ack bool, held string) {
 func (p *PeerLink) retryHeld() {
 	p.inMu.Lock()
 	defer p.inMu.Unlock()
+	if paused, err := p.checkPause(); paused || err != nil {
+		return // nothing is opened while paused; it is tried again at resume
+	}
 	names, envs, err := p.inbox.heldEnvelopes()
 	if err != nil {
 		p.logs.log(p.opts.Log, "peer envelopes kept to open later can't be read", heldNotStored, "?", 0, cleanReason(err.Error()))
@@ -474,6 +500,14 @@ func relayIDOf(env []byte) string {
 // The caller holds inMu.
 func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err error) {
 	rid := relayIDOf(env)
+	// First, before anything is opened: a paused daemon decrypts, stages, records and
+	// acknowledges nothing. The envelope stays at the relay. If the switch can't be
+	// read, that is the same, since it can't be said not to be on.
+	if paused, perr := p.checkPause(); perr != nil {
+		return false, heldNotStored, perr
+	} else if paused {
+		return false, heldPaused, errPaused
+	}
 	var st stageResult
 	staged := false
 	var got *peerproto.Delivered
@@ -561,6 +595,7 @@ const (
 	heldClock     = "clock"
 	heldInboxFull = "inbox_full"
 	heldNotStored = "not_stored"
+	heldPaused    = "paused"
 )
 
 // heldWords says what a held envelope is waiting for, for a relay's status.
@@ -570,6 +605,8 @@ func heldWords(why string) string {
 		return "its send time is out of range by this device's clock; if the clock is wrong, set it right and it will arrive"
 	case heldInboxFull:
 		return "the peer inbox is full"
+	case heldPaused:
+		return "inbound peer traffic is paused; omni peers resume lets it in"
 	}
 	return "the peer inbox couldn't be written"
 }
@@ -895,10 +932,12 @@ func (l *relayLink) serve(ctx context.Context, c *relay.Client) error {
 	// Envelopes delivered on this connection and not stored. The relay won't send them
 	// again on this connection. One held for a failure that may pass, a disk say, ends
 	// the connection after stallAfter, as a failed try. One held because the inbox is
-	// full ends it once the inbox has room, and any held renews it every recheck: a
+	// full ends it once the inbox has room, and one held for a pause ends it once the
+	// pause does. Any other held renews it every recheck: a
 	// connection made again for no fault isn't a failure.
 	held := map[relay.ID]heldAt{}
-	var room <-chan struct{} // closed once the inbox has room, while something waits on it
+	var room <-chan struct{}    // closed once the inbox has room, while something waits on it
+	var resumed <-chan struct{} // closed once a pause ends, while something is held for it
 	tick := max(min(relayAckRetry, opts.stallAfter/4), time.Millisecond)
 	retry := time.NewTicker(tick)
 	defer retry.Stop()
@@ -913,12 +952,18 @@ func (l *relayLink) serve(ctx context.Context, c *relay.Client) error {
 		case <-room:
 			return &errReconnect{why: "the peer inbox has room again"}
 		case <-recheck.C:
-			if len(held) > 0 {
-				return &errReconnect{why: "to have the envelopes it couldn't store sent again"}
+			// Envelopes held for the pause wait for it to end, which has its own case.
+			for _, h := range held {
+				if h.why != heldPaused || !l.p.isPaused() {
+					return &errReconnect{why: "to have the envelopes it couldn't store sent again"}
+				}
 			}
+		case <-resumed:
+			return &errReconnect{why: "peer traffic was resumed"}
 		case env := <-c.Deliveries():
 			h, herr := relay.ParseHeader(env)
 			freed := l.p.inbox.Freed()
+			resume := l.p.resumes() // before receive reads the switch, so an end isn't missed
 			ok, why := l.p.receive(l, env)
 			if !ok {
 				if herr == nil {
@@ -928,6 +973,9 @@ func (l *relayLink) serve(ctx context.Context, c *relay.Client) error {
 				}
 				if why == heldInboxFull && room == nil {
 					room = freed
+				}
+				if why == heldPaused && resumed == nil {
+					resumed = resume
 				}
 				continue
 			}

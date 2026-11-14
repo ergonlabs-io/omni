@@ -2,7 +2,7 @@
 title: CLI reference
 summary: omni's flags, subcommands, argument-passthrough rule, and exit
   codes, verified against the argument parser.
-last_updated: 2026-11-07
+last_updated: 2026-11-13
 related:
   - ../getting-started/installation/
   - ../configuration/configuration-file/
@@ -88,7 +88,7 @@ which of the two is stopping it.
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
-| `peers` | The devices this one is paired with: `pair [CODE]`, `revoke`, `renew`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing). |
+| `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing). |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
 | `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
@@ -191,11 +191,36 @@ devices then print the same *safety number*, five groups of four digits made fro
 the two keys. Read it to each other over a call if you want to be sure nobody
 stood in the middle.
 
-You name your peers. `--name` sets what this device calls the other one; without
-it, the other device's own name is used. A pairing trusts the other device for 7
+You name your peers. `pair` and `accept` need a name for the other device:
+`--name NAME`, or, at a terminal, omni asks for one before it does anything else.
+Without a terminal and without `--name` it is an error. What a device calls itself
+is shown, but it is never used as a name here and never matched by policy. The
+names `parent` and `child` can't be used. A pairing trusts the other device for 7
 days, or as long as `--for` says (like `12h` or `30d`, at most `365d`).
-`omni peers renew NAME` extends it. `omni peers revoke NAME` stops trusting a
-device at once, in a running daemon too; pair again to undo it.
+`omni peers renew NAME` extends it.
+
+`omni peers rename NAME NEW-NAME` changes the name. Policy rules written for the
+old name stop matching; rules by key (`peer key:SHA256:...`) keep matching. Policy
+rules name a peer by its local name (`peer ana-laptop ...`) or by its pinned key's
+fingerprint (`peer key:SHA256:...`, exact, no patterns). Nothing a peer says about
+itself is matched.
+
+`omni peers show NAME [--json]` (NAME may also be a fingerprint) prints the name,
+what the device calls itself, the pinned key's fingerprint, the safety number of
+the pair, its state and grant, who vouched for it, and the key's history: pairings,
+key rotations, refused key changes, renames and revokes.
+
+`omni peers pause` is a kill switch. From then on nothing from any paired device is
+opened or stored, a running daemon included. It takes effect at the next envelope,
+with no restart. The daemon logs it, and `omni status` says so. Messages wait at the
+relay. `omni peers resume` undoes it; what waited arrives through the usual checks,
+so a device revoked in between is still refused. Sending is not affected. While it
+is on, `omni peers` shows a PAUSED line.
+
+`omni peers revoke NAME` stops trusting a device at once, in a running daemon too;
+pair again to undo it. A device accepted on another's vouch records who vouched,
+by name and key. Revoking the device that vouched lists the devices it vouched for.
+They stay trusted unless you add `--vouched`, which revokes them with it.
 
 If a paired device comes back with a different key, omni refuses it and says so
 loudly (exit code 65), unless it shows a succession statement signed by its old

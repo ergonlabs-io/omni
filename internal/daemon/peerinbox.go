@@ -58,6 +58,8 @@ var errHoldFull = errors.New("too many envelopes are waiting to be opened again"
 
 // PeerMessage is a message a paired device sent, as the inbox keeps it.
 type PeerMessage struct {
+	// FromDevice is what the sender calls itself: for display only. Policy goes by
+	// the local name and key from PeerLink.PolicyPeer, which the sender doesn't choose.
 	FromDevice   identity.DeviceID `json:"from_device"`
 	FromIdentity []byte            `json:"from_identity"`
 	MsgID        string            `json:"msg_id"`

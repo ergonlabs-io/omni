@@ -18,6 +18,11 @@ const (
 
 	wildcard = "*"
 
+	// A peer rule that starts with this names a pinned key, as an identity
+	// fingerprint, and not a local name.
+	keyPrefix = "key:"
+	keyScheme = "SHA256:"
+
 	// A repo writes these, so what a file can cost has a limit. Going over it is an
 	// error and not a cut: the rules left out could be the ones narrowing something.
 	maxFileBytes = 1 << 20
@@ -31,7 +36,7 @@ var periods = []string{"hour", "day", "week"}
 // Rule is one line of policy.
 type Rule struct {
 	kind       string
-	name       string // a pattern for what the rule is about
+	name       string // a pattern for what the rule is about, or key:<fingerprint> for a peer's pinned key
 	conditions []condition
 	outcome    Decision
 	budget     *Budget
@@ -49,7 +54,13 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 			return false
 		}
 	case r.kind == kindPeer && q.Subject.Type == SubjectMessage:
-		if !glob.Match(r.name, q.Peer) {
+		// A key is compared as written, and only to the pin: a local name that
+		// happens to start with key: can't reach it.
+		if key, ok := strings.CutPrefix(r.name, keyPrefix); ok {
+			if q.PeerKey == "" || key != q.PeerKey {
+				return false
+			}
+		} else if !glob.Match(r.name, q.Peer) {
 			return false
 		}
 	default:
@@ -130,6 +141,13 @@ func parseRule(text string) (Rule, error) {
 	r.outcome = Decision(fields[end-1])
 	if !slices.Contains(strictness, r.outcome) {
 		return Rule{}, fmt.Errorf("%q: %q is not an outcome: want allow, ask, person or deny", text, fields[end-1])
+	}
+	if key, ok := strings.CutPrefix(r.name, keyPrefix); ok && r.kind == kindPeer {
+		// A key is never a pattern: one that matched more than it names would let a
+		// peer in by a fingerprint that isn't its own.
+		if !strings.HasPrefix(key, keyScheme) || key == keyScheme || strings.ContainsAny(key, "*?[") {
+			return Rule{}, fmt.Errorf("%q: a key is key:SHA256: and the fingerprint, with no pattern", text)
+		}
 	}
 	for _, word := range fields[2 : end-1] {
 		if word == wildcard {

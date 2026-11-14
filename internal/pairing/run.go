@@ -101,7 +101,8 @@ type Options struct {
 	// given to show.
 	Code   *Code
 	OnCode func(Code)
-	// Name is what to call the peer here; empty takes the device id it gives.
+	// Name is what to call the peer here. It is required: what a device calls
+	// itself is never used as its name.
 	Name string
 	// Grant is how long to trust the peer; zero is DefaultGrant.
 	Grant time.Duration
@@ -119,6 +120,9 @@ type Result struct {
 	Again   bool
 }
 
+// errNameRequired is a pairing or an accepted vouch with no name for the device.
+var errNameRequired = errors.New("name the other device: what a device calls itself is never used as its name here (--name)")
+
 // Pair runs one pairing to the end: it shows or takes the code, meets the other
 // device in the relay's mailbox, and pins it in the peers store, which a running
 // daemon picks up at its next envelope.
@@ -132,10 +136,11 @@ func Pair(ctx context.Context, o Options) (Result, error) {
 	if o.Grant < 0 || o.Grant > MaxGrant {
 		return Result{}, fmt.Errorf("a grant runs from a minute to %d days", int(MaxGrant/(24*time.Hour)))
 	}
-	if o.Name != "" {
-		if err := peerproto.CheckPeerName(o.Name); err != nil {
-			return Result{}, err
-		}
+	if o.Name == "" {
+		return Result{}, errNameRequired
+	}
+	if err := peerproto.CheckPeerName(o.Name); err != nil {
+		return Result{}, err
 	}
 	key, err := identity.DeviceKey(o.Home)
 	if err != nil {
@@ -179,22 +184,13 @@ func Pair(ctx context.Context, o Options) (Result, error) {
 
 	var res Result
 	pin := func(f Found) peerproto.NewPin {
-		name := o.Name
-		if name == "" {
-			name = string(f.Device)
-		}
 		return peerproto.NewPin{
-			Name: name, Device: f.Device, Identity: f.Identity, Successions: f.Successions,
+			Name: o.Name, Device: f.Device, Identity: f.Identity, Successions: f.Successions,
 			Bundle: f.Bundle.Marshal(), GrantUntil: o.Now().Add(o.Grant),
 		}
 	}
 	decide := Decide{
 		Check: func(f Found) error {
-			if o.Name == "" {
-				if err := peerproto.CheckPeerName(string(f.Device)); err != nil {
-					return fmt.Errorf("the other device calls itself %q, which can't be a peer name here; pair again with --name", f.Device)
-				}
-			}
 			return store.CheckPin(pin(f))
 		},
 		Pin: func(f Found) error {

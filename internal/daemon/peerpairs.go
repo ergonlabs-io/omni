@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"time"
@@ -21,6 +22,105 @@ type pairStore interface {
 	ByName(name string) (peerproto.Peer, bool, error)
 	AddVouch(peerproto.PendingVouch) error
 	NoteKeyChange(device identity.DeviceID, fp [32]byte) error
+}
+
+// pauseStore is a peers store with the kill switch (omni peers pause).
+// *peerproto.PinnedPeers is one; a store that isn't is never paused.
+type pauseStore interface {
+	Paused() (since time.Time, paused bool, err error)
+}
+
+// errPaused is why an envelope is left at the relay while the switch is on.
+var errPaused = errors.New("inbound peer traffic is paused")
+
+// pausedProblem is what status says while the switch is on.
+const pausedProblem = "inbound peer traffic is paused (omni peers pause): nothing from a paired device is opened until omni peers resume"
+
+// checkPause reads the switch from the store itself, so a pause or resume by the CLI
+// holds from the next envelope on, with no wait for the watcher. What it sees is
+// noted, so the log and status say it once whichever of them saw it first.
+func (p *PeerLink) checkPause() (bool, error) {
+	s, ok := p.opts.Peers.(pauseStore)
+	if !ok {
+		return false, nil
+	}
+	since, paused, err := s.Paused()
+	if err != nil {
+		return false, err
+	}
+	p.notePause(since, paused)
+	return paused, nil
+}
+
+// notePause records what the switch was seen to be, and logs a change once. A pause
+// ending wakes what waits for it.
+func (p *PeerLink) notePause(since time.Time, paused bool) {
+	p.pauseMu.Lock()
+	defer p.pauseMu.Unlock()
+	switch {
+	case paused && !p.paused:
+		p.paused, p.pausedSince = true, since
+		p.opts.Log.Warn("inbound peer traffic paused", "since", since.UTC().Format(time.RFC3339))
+	case !paused && p.paused:
+		was := p.opts.now().Sub(p.pausedSince).Round(time.Second)
+		p.paused, p.pausedSince = false, time.Time{}
+		p.opts.Log.Info("inbound peer traffic resumed", "paused_for", was.String())
+		close(p.resumed)
+		p.resumed = make(chan struct{})
+	}
+}
+
+func (p *PeerLink) isPaused() bool {
+	p.pauseMu.Lock()
+	defer p.pauseMu.Unlock()
+	return p.paused
+}
+
+// pauseState is the switch as last seen, for status.
+func (p *PeerLink) pauseState() (paused bool, since string) {
+	p.pauseMu.Lock()
+	defer p.pauseMu.Unlock()
+	if p.paused {
+		return true, p.pausedSince.UTC().Format(time.RFC3339)
+	}
+	return false, ""
+}
+
+// resumes is closed when a pause is next seen to end.
+func (p *PeerLink) resumes() <-chan struct{} {
+	p.pauseMu.Lock()
+	defer p.pauseMu.Unlock()
+	return p.resumed
+}
+
+// watchPause reads the switch every pauseCheck, so a pause or resume is logged and
+// shows in status when no envelope is coming. Enforcement doesn't wait on it.
+func (p *PeerLink) watchPause(ctx context.Context) {
+	t := time.NewTicker(p.opts.pauseCheck)
+	defer t.Stop()
+	for {
+		if _, err := p.checkPause(); err != nil {
+			p.logs.log(p.opts.Log, "the peer pause switch can't be read", heldNotStored, "?", 0, cleanReason(err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// PolicyPeer says who a message from the identity key from is, for policy: the local
+// name this device's person chose and the pinned key's fingerprint, both from the pin.
+// What the device calls itself (FromDevice) never comes into it. ok is false when the
+// key isn't pinned, or its pin isn't live.
+func (p *PeerLink) PolicyPeer(from ed25519.PublicKey) (name, key string, ok bool, err error) {
+	// Read at each call, so a rename or revoke by the CLI applies at once.
+	peer, found, err := p.opts.Peers.Lookup(identity.IdentityHash(from))
+	if err != nil || !found || !peer.Live(p.opts.now()) || peer.Name == "" {
+		return "", "", false, err
+	}
+	return peer.Name, identity.Fingerprint(peer.Identity), true, nil
 }
 
 // keyChangedProblem is what status says after a key change was refused.

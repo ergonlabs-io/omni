@@ -256,14 +256,20 @@ type PeerInboundStatus struct {
 	Dropped map[string]int64 `json:"dropped,omitempty"`
 	// Held counts the times an envelope was left at the relay to come again, by why:
 	// "clock" (its send time is out of range, as when this device's clock is wrong),
-	// "inbox_full" or "not_stored" (the inbox couldn't be written).
+	// "inbox_full", "not_stored" (the inbox couldn't be written) or "paused" (omni peers
+	// pause is on: nothing is opened until omni peers resume).
 	Held map[string]int64 `json:"held,omitempty"`
 	// Waiting is how many envelopes from paired devices are kept on this device to be
 	// opened again, because their send time is out of range by its clock.
 	Waiting int `json:"waiting,omitempty"`
-	// Problem says, in the daemon's words, what holds messages up: this device's clock,
-	// or a full inbox. It's absent when nothing does.
+	// Problem says, in the daemon's words, what holds messages up: a pause, this device's
+	// clock, or a full inbox. It's absent when nothing does.
 	Problem string `json:"problem,omitempty"`
+	// Paused is true while omni peers pause is on: the daemon opens, stores and
+	// acknowledges nothing from any paired device, and what comes waits at the relay.
+	Paused bool `json:"paused,omitempty"`
+	// PausedSince is when the pause began, RFC 3339. It is absent when not paused.
+	PausedSince string `json:"pausedSince,omitempty"`
 }
 
 // LevelStatus is one level of browser or computer use. A refused level waits on

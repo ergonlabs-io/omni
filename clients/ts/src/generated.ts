@@ -1524,6 +1524,8 @@ duplicates: number
 held?: ({
 [k: string]: number
 } | null)
+paused?: (boolean | null)
+pausedSince?: (string | null)
 problem?: (string | null)
 stored: number
 waiting?: (number | null)

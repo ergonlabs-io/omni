@@ -77,9 +77,12 @@ func checkVouch(store *peerproto.PinnedPeers, me *identity.Key, w peerproto.Pend
 	return v, voucher, v.Verify(voucher.Identity, me.Public(), now)
 }
 
-// AcceptVouch pins the device a waiting vouch is for, as name (empty takes its
-// device id), for grant (zero is DefaultGrant), and drops the vouch.
+// AcceptVouch pins the device a waiting vouch is for, as name (required), for
+// grant (zero is DefaultGrant), and drops the vouch.
 func AcceptVouch(home, id, name string, grant time.Duration, now time.Time) (Result, error) {
+	if name == "" {
+		return Result{}, errNameRequired
+	}
 	if grant == 0 {
 		grant = DefaultGrant
 	}
@@ -106,12 +109,10 @@ func AcceptVouch(home, id, name string, grant time.Duration, now time.Time) (Res
 		if err != nil {
 			return Result{}, err
 		}
-		if name == "" {
-			name = string(v.Device)
-		}
 		r, err := store.PinPaired(peerproto.NewPin{
 			Name: name, Device: v.Device, Identity: v.Subject, Bundle: v.Bundle,
 			GrantUntil: now.Add(grant), VouchedBy: voucher.Name,
+			VouchedByKey: identity.Fingerprint(voucher.Identity),
 		})
 		if err != nil {
 			return Result{}, err
