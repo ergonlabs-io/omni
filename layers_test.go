@@ -74,6 +74,7 @@ var layers = map[string]layer{
 	"internal/inbox":         layerServices,
 	"internal/keyhelper":     layerServices,
 	"internal/ledger":        layerServices,
+	"internal/memory":        layerServices, // a project's notes, as files; the memory server and the CLI stand on it
 	"internal/policy":        layerServices,
 	"internal/project":       layerServices,
 	"internal/provider":      layerServices,
