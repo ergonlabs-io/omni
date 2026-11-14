@@ -71,6 +71,7 @@ SUBCOMMANDS
     inbox        list the messages sessions haven't read yet
     tasks        list background commands and child sessions, with cost
     schedule     run a prompt later, once or again and again
+    memory       the notes a project's sessions keep; accept what a session proposed
     status       say whether a session would run, and what omni keeps
     agents       show Claude Code and Codex, and link them to omni
     models       list models, and set the default

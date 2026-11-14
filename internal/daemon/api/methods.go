@@ -238,6 +238,16 @@ var methodTable = func() map[string]method {
 		def("schedule.update", grantSchedulePause, (*call).scheduleUpdate),
 		def("schedule.delete", grantSchedule, (*call).scheduleDelete),
 
+		// Notes are what every later session believes, so changing one is a person's, with
+		// a token. Reading them and hearing of a change is not.
+		def("memory.list", grantObserve, (*call).memoryList),
+		def("memory.get", grantObserve, (*call).memoryGet),
+		def("memory.update", grantApproval, (*call).memoryUpdate),
+		def("memory.forget", grantApproval, (*call).memoryForget),
+		def("memory.decide", grantApproval, (*call).memoryDecide),
+		def("memory.watch", grantObserve, (*call).memoryWatch),
+		def("memory.unwatch", grantObserve, (*call).memoryUnwatch),
+
 		def("task.list", grantObserve, (*call).taskList),
 		def("task.get", grantObserve, (*call).taskGet),
 		def("task.cancel", grantTask, (*call).taskCancel),

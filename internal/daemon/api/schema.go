@@ -21,6 +21,8 @@ var notificationTypes = map[string]reflect.Type{
 
 	NotifyUnfollowed: reflect.TypeFor[UnfollowedParams](),
 
+	NotifyMemoryChanged: reflect.TypeFor[MemoryChangedParams](),
+
 	NotifyRosterSession: reflect.TypeFor[WatchSessionParams](),
 	NotifyRosterRemoved: reflect.TypeFor[WatchRemovedParams](),
 	NotifyRosterResync:  reflect.TypeFor[WatchResyncParams](),

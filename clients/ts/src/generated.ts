@@ -72,6 +72,7 @@ CreateScheduleParams?: CreateScheduleParams
 CreateSessionParams?: CreateSessionParams
 DaemonInfo?: DaemonInfo
 DataSettings?: DataSettings
+DecideMemoryParams?: DecideMemoryParams
 DecideParams?: DecideParams
 Defaults?: Defaults
 DeltaParams?: DeltaParams
@@ -98,6 +99,7 @@ FileSeen?: FileSeen
 Firing?: Firing
 Folder?: Folder
 FolderGrant?: FolderGrant
+ForgetMemoryParams?: ForgetMemoryParams
 ForkParams?: ForkParams
 ForkResult?: ForkResult
 GCParams?: GCParams
@@ -114,6 +116,7 @@ GatewaySaveParams?: GatewaySaveParams
 GatewaySelectParams?: GatewaySelectParams
 GatewayTestParams?: GatewayTestParams
 GatewayTestResult?: GatewayTestResult
+GetMemoryParams?: GetMemoryParams
 GitWriteGrant?: GitWriteGrant
 GrantFolderParams?: GrantFolderParams
 GrantGitWriteParams?: GrantGitWriteParams
@@ -138,6 +141,8 @@ ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
 ListInboxParams?: ListInboxParams
 ListInboxResult?: ListInboxResult
+ListMemoryParams?: ListMemoryParams
+ListMemoryResult?: ListMemoryResult
 ListProjectsParams?: ListProjectsParams
 ListProjectsResult?: ListProjectsResult
 ListSchedulesParams?: ListSchedulesParams
@@ -159,6 +164,9 @@ MCPSignIn?: MCPSignIn
 MCPSignInRef?: MCPSignInRef
 MCPTokenParams?: MCPTokenParams
 MCPUnsetEnvParams?: MCPUnsetEnvParams
+MemoryChangedParams?: MemoryChangedParams
+MemoryNote?: MemoryNote
+MemoryResult?: MemoryResult
 ModelAgent?: ModelAgent
 ModelCall?: ModelCall
 ModelInfo?: ModelInfo
@@ -263,12 +271,14 @@ ToolDefinition?: ToolDefinition
 UnfollowedParams?: UnfollowedParams
 UnsubscribeParams?: UnsubscribeParams
 UnwatchParams?: UnwatchParams
+UpdateMemoryParams?: UpdateMemoryParams
 UpdateProjectParams?: UpdateProjectParams
 UpdateScheduleParams?: UpdateScheduleParams
 Usage?: Usage
 UserMessage?: UserMessage
 Verdict?: Verdict
 VersionResult?: VersionResult
+WatchMemoryParams?: WatchMemoryParams
 WatchRemovedParams?: WatchRemovedParams
 WatchResult?: WatchResult
 WatchResyncParams?: WatchResyncParams
@@ -796,6 +806,13 @@ recording: boolean
 redact: boolean
 sessions: number
 }
+export interface DecideMemoryParams {
+action: string
+id: string
+path?: (string | null)
+projectId?: (string | null)
+token?: (string | null)
+}
 export interface DecideParams {
 amendPolicy?: unknown
 approvalId: string
@@ -950,6 +967,13 @@ access: string
 names?: (string[] | null)
 path: string
 readOnly?: (string[] | null)
+}
+export interface ForgetMemoryParams {
+id: string
+path?: (string | null)
+projectId?: (string | null)
+token?: (string | null)
+why?: (string | null)
 }
 export interface ForkParams {
 clientMsgId: string
@@ -1113,6 +1137,11 @@ problem?: (string | null)
 ran: boolean
 reasonCode?: (string | null)
 }
+export interface GetMemoryParams {
+id: string
+path?: (string | null)
+projectId?: (string | null)
+}
 export interface GitWriteGrant {
 allow: boolean
 }
@@ -1244,6 +1273,34 @@ export interface ScheduleCheck {
 exitCode: number
 output: string
 outputBytes: number
+}
+export interface ListMemoryParams {
+path?: (string | null)
+projectId?: (string | null)
+states?: (string[] | null)
+type?: (string | null)
+}
+export interface ListMemoryResult {
+notes: (MemoryNote[] | null)
+problems: (string[] | null)
+projectId: string
+}
+export interface MemoryNote {
+acceptedBy?: (string | null)
+body: string
+createdAtMs: number
+expiresAtMs?: (number | null)
+hook: string
+id: string
+session?: (string | null)
+state: string
+taintKinds?: (string[] | null)
+tainted: boolean
+title: string
+type: string
+updatedAtMs: number
+version: string
+writer: string
 }
 export interface ListProjectsParams {
 cursor?: (string | null)
@@ -1386,6 +1443,15 @@ url: string
 export interface MCPUnsetEnvParams {
 id: string
 name?: (string | null)
+}
+export interface MemoryChangedParams {
+change: string
+id: string
+projectId: string
+state?: (string | null)
+}
+export interface MemoryResult {
+note: MemoryNote
 }
 export interface ModelAgent {
 agent: string
@@ -1889,6 +1955,17 @@ subscriptionId: string
 export interface UnwatchParams {
 subscriptionId: string
 }
+export interface UpdateMemoryParams {
+body: string
+hook?: (string | null)
+id?: (string | null)
+path?: (string | null)
+projectId?: (string | null)
+title: string
+token?: (string | null)
+type?: (string | null)
+version?: (string | null)
+}
 export interface UpdateProjectParams {
 confirm?: (boolean | null)
 defaults?: (Defaults | null)
@@ -1917,6 +1994,10 @@ source: string
 export interface VersionResult {
 protocol: number
 version: string
+}
+export interface WatchMemoryParams {
+path?: (string | null)
+projectId?: (string | null)
 }
 export interface WatchRemovedParams {
 sessionId: string
@@ -2006,6 +2087,13 @@ export interface Methods {
   'mcpAuth.signOut': { params: MCPServerRef; result: SignOutResult }
   'mcpAuth.status': { params: MCPSignInRef; result: SignInProgress }
   'mcpAuth.unsetEnv': { params: MCPUnsetEnvParams; result: Empty }
+  'memory.decide': { params: DecideMemoryParams; result: MemoryResult }
+  'memory.forget': { params: ForgetMemoryParams; result: MemoryResult }
+  'memory.get': { params: GetMemoryParams; result: MemoryResult }
+  'memory.list': { params: ListMemoryParams; result: ListMemoryResult }
+  'memory.unwatch': { params: Empty; result: Empty }
+  'memory.update': { params: UpdateMemoryParams; result: MemoryResult }
+  'memory.watch': { params: WatchMemoryParams; result: Empty }
   'model.list': { params: Empty; result: ModelListResult }
   'model.refresh': { params: ModelRefreshParams; result: ModelListResult }
   'peer.vouch': { params: PeerVouchParams; result: PeerVouchResult }
@@ -2064,6 +2152,7 @@ export interface Notifications {
   'daemon.resync': WatchResyncParams
   'daemon.session': WatchSessionParams
   'daemon.sessionRemoved': WatchRemovedParams
+  'memory.changed': MemoryChangedParams
   'session.delta': DeltaParams
   'session.entry': EntryParams
   'session.gap': GapParams

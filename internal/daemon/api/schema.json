@@ -2579,6 +2579,51 @@
       ],
       "type": "object"
     },
+    "DecideMemoryParams": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "action"
+      ],
+      "type": "object"
+    },
     "DecideParams": {
       "properties": {
         "amendPolicy": {},
@@ -3602,6 +3647,57 @@
       ],
       "type": "object"
     },
+    "ForgetMemoryParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "ForkParams": {
       "properties": {
         "clientMsgId": {
@@ -4383,6 +4479,37 @@
         "ran",
         "models",
         "listed"
+      ],
+      "type": "object"
+    },
+    "GetMemoryParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },
@@ -5495,6 +5622,94 @@
       ],
       "type": "object"
     },
+    "ListMemoryParams": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "states": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListMemoryResult": {
+      "properties": {
+        "notes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/MemoryNote"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "notes",
+        "problems"
+      ],
+      "type": "object"
+    },
     "ListProjectsParams": {
       "properties": {
         "cursor": {
@@ -6058,6 +6273,140 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "MemoryChangedParams": {
+      "properties": {
+        "change": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "projectId",
+        "id",
+        "change"
+      ],
+      "type": "object"
+    },
+    "MemoryNote": {
+      "properties": {
+        "acceptedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "createdAtMs": {
+          "type": "integer"
+        },
+        "expiresAtMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hook": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "taintKinds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tainted": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "updatedAtMs": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        },
+        "writer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "hook",
+        "body",
+        "type",
+        "state",
+        "version",
+        "writer",
+        "tainted",
+        "createdAtMs",
+        "updatedAtMs"
+      ],
+      "type": "object"
+    },
+    "MemoryResult": {
+      "properties": {
+        "note": {
+          "$ref": "#/$defs/MemoryNote"
+        }
+      },
+      "required": [
+        "note"
       ],
       "type": "object"
     },
@@ -10270,6 +10619,91 @@
       ],
       "type": "object"
     },
+    "UpdateMemoryParams": {
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "hook": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ],
+      "type": "object"
+    },
     "UpdateProjectParams": {
       "properties": {
         "confirm": {
@@ -10509,6 +10943,32 @@
         "protocol",
         "version"
       ],
+      "type": "object"
+    },
+    "WatchMemoryParams": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "WatchRemovedParams": {
@@ -11179,6 +11639,69 @@
       },
       "x-grant": "mcp.auth"
     },
+    "memory.decide": {
+      "params": {
+        "$ref": "#/$defs/DecideMemoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryResult"
+      },
+      "x-grant": "approval.decide"
+    },
+    "memory.forget": {
+      "params": {
+        "$ref": "#/$defs/ForgetMemoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryResult"
+      },
+      "x-grant": "approval.decide"
+    },
+    "memory.get": {
+      "params": {
+        "$ref": "#/$defs/GetMemoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "memory.list": {
+      "params": {
+        "$ref": "#/$defs/ListMemoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListMemoryResult"
+      },
+      "x-grant": "session.observe"
+    },
+    "memory.unwatch": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.observe"
+    },
+    "memory.update": {
+      "params": {
+        "$ref": "#/$defs/UpdateMemoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryResult"
+      },
+      "x-grant": "approval.decide"
+    },
+    "memory.watch": {
+      "params": {
+        "$ref": "#/$defs/WatchMemoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "session.observe"
+    },
     "model.list": {
       "params": {
         "$ref": "#/$defs/Empty"
@@ -11654,6 +12177,11 @@
     "daemon.sessionRemoved": {
       "params": {
         "$ref": "#/$defs/WatchRemovedParams"
+      }
+    },
+    "memory.changed": {
+      "params": {
+        "$ref": "#/$defs/MemoryChangedParams"
       }
     },
     "session.delta": {

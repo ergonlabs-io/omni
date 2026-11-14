@@ -238,6 +238,8 @@ func runSubcommand(inv *Invocation) int {
 		return runAsk(inv)
 	case "schedule":
 		return runSchedule(inv)
+	case "memory":
+		return runMemory(inv)
 	case "inbox":
 		return runInbox(inv)
 	case "tasks":

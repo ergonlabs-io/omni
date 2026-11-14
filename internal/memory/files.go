@@ -40,6 +40,51 @@ type Files struct {
 
 	// beforeRename is for a test to stop a write after its file is made.
 	beforeRename func() error
+
+	wmu       sync.Mutex
+	watchers  map[int]func(Change)
+	nextWatch int
+}
+
+// Change is what a watcher is told: something in a scope's notes changed. Op is
+// the journal's word for it: put, forget, accept, reject, purge or expire.
+type Change struct {
+	Scope Scope
+	ID    string
+	Op    string
+	State State
+}
+
+// Watch calls fn after every change this store makes, from the goroutine that made
+// it and with no lock held. fn must not block. It reports only this store's changes,
+// which are the daemon's own, and a change a person makes in an editor is seen at the
+// next read, as everything is. The returned function stops it.
+func (f *Files) Watch(fn func(Change)) (stop func()) {
+	f.wmu.Lock()
+	defer f.wmu.Unlock()
+	if f.watchers == nil {
+		f.watchers = map[int]func(Change){}
+	}
+	f.nextWatch++
+	id := f.nextWatch
+	f.watchers[id] = fn
+	return func() {
+		f.wmu.Lock()
+		defer f.wmu.Unlock()
+		delete(f.watchers, id)
+	}
+}
+
+func (f *Files) notify(c Change) {
+	f.wmu.Lock()
+	fns := make([]func(Change), 0, len(f.watchers))
+	for _, fn := range f.watchers {
+		fns = append(fns, fn)
+	}
+	f.wmu.Unlock()
+	for _, fn := range fns {
+		fn(c)
+	}
 }
 
 var _ Store = (*Files)(nil)
@@ -410,6 +455,12 @@ func (f *Files) write(s Scope, change func(dir string) (path, data string, err e
 	if err != nil {
 		return err
 	}
+	var done *Change
+	defer func() {
+		if done != nil {
+			f.notify(*done)
+		}
+	}()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -440,6 +491,7 @@ func (f *Files) write(s Scope, change func(dir string) (path, data string, err e
 	}
 	f.sweepTemps(dir)
 	f.regenerate(dir, s)
+	done = &Change{Scope: s, ID: j.ID, Op: j.Op, State: j.State}
 	return nil
 }
 

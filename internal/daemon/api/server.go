@@ -361,6 +361,9 @@ type Server struct {
 
 	mu    sync.Mutex
 	conns map[*conn]struct{}
+	// memoryWatch is the connections that asked for memory.changed, by project.
+	memoryWatch map[*conn]event.ProjectID
+	stopMemory  func()
 	bridges     []*http.Server // guarded by mu
 	// wrappedBrowsers are the browsers of wrapped sessions launched with one (BR-33).
 	wrappedBrowsers map[event.SessionID]*wrappedBrowser
@@ -404,6 +407,7 @@ func New(cfg Config) *Server {
 		killWait:      killWait,
 		grantsFor:     func(ClientInfo) []string { return []string{grantAll} },
 		conns:         map[*conn]struct{}{},
+		memoryWatch:   map[*conn]event.ProjectID{},
 		bridgeGate:    bridge.Gate,
 		peers:         kernelPeers{},
 		peerOf:        peer.Of,
@@ -419,6 +423,9 @@ func New(cfg Config) *Server {
 	s.hub.runs = runs
 	s.roster = newRoster(s)
 	s.sched = newScheduler(s)
+	if cfg.Memory != nil {
+		s.stopMemory = cfg.Memory.Watch(s.memoryChanged)
+	}
 	s.hub.changed = func(id event.SessionID) {
 		s.roster.touch(id)
 		s.sched.touched(id)
@@ -469,6 +476,9 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	stopSweep := s.stopSweep
+	if s.stopMemory != nil {
+		s.stopMemory()
+	}
 	bridges := s.bridges
 	conns := make([]*conn, 0, len(s.conns))
 	for c := range s.conns {
@@ -513,6 +523,7 @@ func (s *Server) serveConn(ws *websocket.Conn) {
 
 	s.mu.Lock()
 	delete(s.conns, c)
+	delete(s.memoryWatch, c)
 	s.mu.Unlock()
 }
 

@@ -506,3 +506,38 @@ func TestSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchersHearOfEveryChangeAfterTheLockIsGone(t *testing.T) {
+	st, s := newStore(t)
+	var got []Change
+	stop := st.Watch(func(c Change) {
+		// A watcher may call the store: the lock is not held while it runs.
+		if _, err := st.Get(ctx, s, c.ID); err != nil && c.Op != "purge" {
+			t.Errorf("get from a watcher: %v", err)
+		}
+		got = append(got, c)
+	})
+	e := mustPut(t, st, entry(s, "note"))
+	p := entry(s, "held")
+	p.State, p.Origin = Pending, Provenance{Writer: WriterModel, Tainted: true}
+	mustPut(t, st, p)
+	if _, err := st.Accept(ctx, s, "held", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	st.Forget(ctx, s, "note", "", "x")
+	st.Purge(ctx, s, "note", "alice")
+	_, _ = st.Put(ctx, Entry{ID: "bad id", Scope: s}) // refused: no change to hear of
+	stop()
+	mustPut(t, st, entry(s, "after"))
+	var ops []string
+	for _, c := range got {
+		ops = append(ops, c.Op+":"+c.ID)
+	}
+	if want := "put:note put:held accept:held forget:note purge:note"; strings.Join(ops, " ") != want {
+		t.Fatalf("%v, want %s", ops, want)
+	}
+	if got[0].Scope != s || got[0].State != Active || got[1].State != Pending || got[2].State != Active {
+		t.Fatalf("%+v", got)
+	}
+	_ = e
+}
