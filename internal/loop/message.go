@@ -27,6 +27,9 @@ type Posted struct {
 	// Redacted is what the daemon took out of the message before it went, by kind and
 	// count, never the secrets themselves.
 	Redacted []tools.SecretFound
+	// Remote says it went to a session on another device, through a relay. Nothing
+	// here knows whether that device let it in.
+	Remote bool
 	// Stopped is what a stop (inbox.Stop) interrupted: the child, and every session
 	// below it that takes interrupts. Nothing was put in anyone's inbox.
 	Stopped []event.SessionID
@@ -46,8 +49,11 @@ type Mail interface {
 // Peer is who a message is for, by the daemon's word.
 type Peer struct {
 	ID event.SessionID
-	// Name is what policy knows them as: parent, child, or their current address.
+	// Name is what policy knows them as: parent, child, or their current address. For
+	// a session on a paired device it is the name this device's person gave that
+	// device, and Key is its pinned key's fingerprint, both from the pin.
 	Name string
+	Key  string
 }
 
 // deliverable is what the inbox can hand over now. Nothing goes in after a person
@@ -224,7 +230,7 @@ func authorize(ctx context.Context, call tools.Call, in MessageInput, peer Peer,
 	}
 	verdicts := make([]policy.Verdict, 0, len(scopes))
 	for _, scope := range scopes {
-		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer.Name, Scope: scope})
+		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer.Name, PeerKey: peer.Key, Scope: scope})
 		if err != nil {
 			return err
 		}
@@ -332,13 +338,23 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 		Urgent  bool            `json:"urgent"`
 		Waiting bool            `json:"waiting,omitempty"`
 		Replied bool            `json:"replied,omitempty"`
+		Remote  bool            `json:"remote,omitempty"`
 		// Redacted tells the sender what was taken out, so that it can say so, or
 		// send what it meant some other way.
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
 		Stopped  []event.SessionID   `json:"stopped,omitempty"`
 		Summary  string              `json:"summary,omitempty"`
-	}{id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Redacted, posted.Stopped, stoppedSummary(posted)})
+	}{id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
 	return tools.Result{Output: out}, err
+}
+
+// sentSummary is what a model is told of where its message went, when that needs
+// saying.
+func sentSummary(posted Posted) string {
+	if posted.Remote {
+		return "It went to a session on another device, through a relay. That device's own policy decides whether it is let in, and nothing tells this session either way: a reply, if one comes, arrives as a message."
+	}
+	return stoppedSummary(posted)
 }
 
 // stoppedSummary is what a stop did, as the model that sent it reads it. Nothing in

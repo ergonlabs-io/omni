@@ -1517,6 +1517,7 @@ to: string
 undo?: (string | null)
 }
 export interface PeerInboundStatus {
+delivered?: (number | null)
 dropped?: ({
 [k: string]: number
 } | null)
@@ -1527,6 +1528,9 @@ held?: ({
 paused?: (boolean | null)
 pausedSince?: (string | null)
 problem?: (string | null)
+refused?: ({
+[k: string]: number
+} | null)
 stored: number
 waiting?: (number | null)
 }

@@ -1,0 +1,310 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/address"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
+	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// Messages between sessions on two paired devices. An address whose device part is
+// a name this device's person gave a paired device is a session there. Sending goes
+// the way any message does, through PrepareMessage's policy check and Post's outbound
+// checks, and then to a relay instead of a log. Taking one in is TakeRemote, which the
+// daemon's peer link calls for each message it has opened from a pinned, live device:
+// the target's own policy has to allow it before any log holds a word of it.
+
+// RemoteMail is the daemon's paired devices, for messages between sessions.
+type RemoteMail interface {
+	// Peer says who the paired device this device's person called name is: its pinned
+	// key's fingerprint, SHA256:…, while the pin is live. ok is false for a name with
+	// no pin, or one revoked or run out.
+	Peer(name string) (key string, ok bool, err error)
+	// Send seals body, as a message of type inbox.RemoteType with this id, to the
+	// paired device called name, and returns once a relay has taken it.
+	Send(ctx context.Context, name string, msgID [16]byte, body []byte) error
+}
+
+// remoteSendWait bounds how long a message waits for a relay to take it.
+const remoteSendWait = 30 * time.Second
+
+// taintRemoteReason is why a session that took in a message from another device is
+// tainted: anything a peer wrote is remote content, whatever its own daemon says.
+const taintRemoteReason = "a message from a session on another device"
+
+// routeRemote finds a session on a paired device, if that is what to names. ok is
+// false for anything else, which route goes on to resolve here.
+func (s *Server) routeRemote(to string) (r reached, ok bool, err error) {
+	if s.cfg.Names == nil {
+		return reached{}, false, nil
+	}
+	a, perr := address.Parse(to)
+	if perr != nil || a.Device == "" || a.Device == s.cfg.Names.Device() {
+		return reached{}, false, nil
+	}
+	if s.cfg.Remote == nil {
+		return reached{}, true, fmt.Errorf("%s is on another device, and this daemon has no relays to reach it through", to)
+	}
+	key, live, err := s.cfg.Remote.Peer(a.Device)
+	switch {
+	case err != nil:
+		return reached{}, true, err
+	case !live:
+		return reached{}, true, fmt.Errorf("%s is on %s, which is not a paired device, or its pairing was revoked or has run out", to, a.Device)
+	}
+	if err := (inbox.Remote{To: inbox.RemoteSession{Project: a.Project, Session: a.Session}}).CheckTo(); err != nil {
+		return reached{}, true, fmt.Errorf("%s: %v", to, err)
+	}
+	return reached{id: event.SessionID(a.String()), authority: inbox.AuthorityPeer, peer: a.Device, key: key, remote: &a}, true, nil
+}
+
+// postRemote sends a message to a session on a paired device. It gets the outbound
+// checks every message gets, and goes once a relay has taken it: whether the other
+// device lets it in is that device's to say, and the sender doesn't hear.
+func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta, from *live, r reached, env inbox.Envelope) (loop.Posted, error) {
+	if !inbox.CrossesDevices(env.Metadata.Type) {
+		return loop.Posted{}, fmt.Errorf("a %s message can't go to a session on another device", env.Metadata.Type)
+	}
+	if env.Metadata.Type == inbox.Answer {
+		entries, err := s.cfg.Sessions.Peek(ctx, n.id, 0)
+		if err != nil {
+			return loop.Posted{}, err
+		}
+		if !inbox.Asked(entries, r.id, env.Metadata.ReplyTo) {
+			return loop.Posted{}, fmt.Errorf("%s asked this session no question %q", r.id, env.Metadata.ReplyTo)
+		}
+	}
+	// No folder here is the other device's, so a ref has to be something it can read
+	// without one: a URL.
+	checked, err := s.checkOutbound(ctx, from, meta, event.SessionMeta{ID: r.id}, &fold{}, env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	_, self := s.cfg.Names.Of(meta.ID, meta.ProjectID)
+	me, err := address.Parse(self)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	body, err := inbox.Remote{
+		From:          inbox.RemoteSession{Project: me.Project, Session: me.Session},
+		To:            inbox.RemoteSession{Project: r.remote.Project, Session: r.remote.Session},
+		SenderTainted: from.w.view().tainted,
+		Envelope:      checked.env,
+	}.Marshal()
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	sctx, cancel := context.WithTimeout(ctx, remoteSendWait)
+	defer cancel()
+	if err := s.cfg.Remote.Send(sctx, r.peer, inbox.RemoteMsgID(string(n.id), env.MessageID), body); err != nil {
+		if ctx.Err() != nil {
+			return loop.Posted{}, ctx.Err()
+		}
+		return loop.Posted{}, fmt.Errorf("the message to %s didn't go: %v", r.id, err)
+	}
+	s.logf("message %s from %s sent to %s", env.MessageID, n.id, r.id)
+	return loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true}, nil
+}
+
+// RemoteInbound is a message from a session on a paired device, as the daemon's
+// peer link opened it. Peer and PeerKey are the daemon's word, from the pin of the
+// key that signed it, and never anything the message says. Body is the envelope's
+// body: inbox.Remote's wire form, still the sender's words.
+type RemoteInbound struct {
+	Peer    string
+	PeerKey string
+	Body    []byte
+}
+
+// Why a message from another device was refused, for good. A refusal is logged by
+// whoever called TakeRemote, and no session's log has anything of it.
+const (
+	RemoteMalformed  = "malformed"  // not a session message this build reads
+	RemoteNoTarget   = "no_target"  // no session here at that address
+	RemoteUnreadable = "unreadable" // a wrapped agent with no bridge, which can't read messages
+	RemoteEnded      = "ended"      // the session has ended
+	RemotePolicy     = "policy"     // the target's policy doesn't allow it
+	RemoteTooLarge   = "too_large"  // over this daemon's budget.message_max_bytes
+)
+
+// RemoteRefusal is a message from another device that is refused for good.
+type RemoteRefusal struct {
+	Reason string // one of the Remote* reasons
+	// Detail is the daemon's words on why. It can quote the target address, which is
+	// the sender's, but nothing the message says.
+	Detail string
+	// MessageID and Target are the sender's words, for the log.
+	MessageID string
+	Target    string
+}
+
+func (r *RemoteRefusal) Error() string { return r.Reason + ": " + r.Detail }
+
+// RemoteDelivered is a message that is on its target's log.
+type RemoteDelivered struct {
+	Target    event.SessionID
+	MessageID string
+	Type      string
+	// Waiting says nothing is running the target, so the message waits on its log for
+	// the next time something does.
+	Waiting bool
+}
+
+// TakeRemote is the inbound authorization for a message from a session on another
+// device, and its delivery. The caller has checked that the envelope came from a
+// pinned, live key and that inbound traffic isn't paused. This checks the rest, in
+// order, and only then writes anything a session can read:
+//
+//   - the body is a session message this build reads, complete for its type;
+//   - it names a session here that exists and can read messages;
+//   - the target's own policy (its organization's, project's, owner's, repo's and
+//     role's rules) allows a message of this type and topic from this peer, by its
+//     local name or its pinned key. Only an allow lets it in: an ask has nobody to
+//     put it to, and an allow with a budget has nothing counting it yet.
+//
+// A refusal is a *RemoteRefusal and nothing reaches the target. Any other error is
+// this daemon's, a disk say, and the message can be taken again later. Taking the same
+// message twice delivers it once.
+func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelivered, error) {
+	refuse := func(reason, detail string, m inbox.Remote) (RemoteDelivered, error) {
+		return RemoteDelivered{}, &RemoteRefusal{Reason: reason, Detail: detail, MessageID: m.Envelope.MessageID, Target: strings.TrimPrefix(m.To.Address(""), "/")}
+	}
+	if in.Peer == "" || in.PeerKey == "" {
+		return RemoteDelivered{}, errors.New("a message from another device needs the peer's local name and key from its pin")
+	}
+	m, err := inbox.ParseRemote(in.Body)
+	if err != nil {
+		return refuse(RemoteMalformed, err.Error(), inbox.Remote{})
+	}
+	// This daemon's own limit, which can be lower than the sender's.
+	limit, err := s.messageLimit()
+	if err != nil {
+		return RemoteDelivered{}, err
+	}
+	if raw, err := json.Marshal(m.Envelope); err != nil || int64(len(raw)) > limit {
+		return refuse(RemoteTooLarge, fmt.Sprintf("over budget.message_max_bytes=%d", limit), m)
+	}
+	if s.cfg.Names == nil {
+		return refuse(RemoteNoTarget, "this daemon gives sessions no addresses", m)
+	}
+	// The target's address as this device writes it. The sender's name for this
+	// device is its own business and isn't in the message.
+	id, err := s.cfg.Names.Resolve(ctx, m.To.Address(s.cfg.Names.Device()))
+	switch {
+	case errors.Is(err, address.ErrGone):
+		return refuse(RemoteNoTarget, "the session there was deleted", m)
+	case errors.Is(err, sessionlog.ErrNotFound), errors.Is(err, address.ErrInvalid), errors.Is(err, address.ErrElsewhere):
+		return refuse(RemoteNoTarget, "no session there", m)
+	case err != nil:
+		return RemoteDelivered{}, err
+	}
+	meta, err := s.cfg.Sessions.Get(ctx, id)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return refuse(RemoteNoTarget, "no session there", m)
+	}
+	if err != nil {
+		return RemoteDelivered{}, err
+	}
+	if meta.Kind != nativeKind && !s.reads(ctx, id) {
+		return refuse(RemoteUnreadable, "the session there is a wrapped agent with no bridge, so it can't read messages", m)
+	}
+	l, err := s.hub.use(ctx, id)
+	if errors.Is(err, sessionlog.ErrNotFound) {
+		return refuse(RemoteNoTarget, "no session there", m)
+	}
+	if err != nil {
+		return RemoteDelivered{}, err
+	}
+	defer s.hub.done(l)
+	view := l.w.view()
+	if view.ended {
+		return refuse(RemoteEnded, "the session there has ended", m)
+	}
+
+	verdict, err := s.remoteVerdict(ctx, meta, view, in, m)
+	if err != nil {
+		return RemoteDelivered{}, err
+	}
+	if verdict.Decision != policy.Allow || len(verdict.Budgets) > 0 {
+		return refuse(RemotePolicy, remotePolicyWords(verdict), m)
+	}
+
+	// Allowed. Only now does anything go on a log, and the taint goes first, so the
+	// log never has the words without the mark. Inbound sanitizing of what a peer
+	// wrote (C3-09) goes here, before the envelope is put on the log; until then
+	// inbox.Render's clean is what takes terminal and invisible characters out. An
+	// answer kept as an artifact (C4-01) would be taken here too.
+	from := m.From.Address(in.Peer)
+	env, err := json.Marshal(m.Envelope)
+	if err != nil {
+		return RemoteDelivered{}, err
+	}
+	message := event.PeerMessage{
+		From: from, Type: string(m.Envelope.Metadata.Type), Body: env, Authority: inbox.AuthorityPeer,
+		// Never urgent: interrupting is a permission of its own, which no peer has yet.
+		SenderTainted: true,
+	}
+	if err := taintFrom(ctx, l, event.TaintPeer, taintRemoteReason, from); err != nil {
+		return RemoteDelivered{}, err
+	}
+	item := itemIDFor("remote-message\x00" + in.PeerKey + "\x00" + in.Peer + "\x00" + m.From.Address("") + "\x00" + m.Envelope.MessageID)
+	if _, err := l.w.once(ctx, event.Item{ID: item, Body: message}, guardOpen); err != nil {
+		return RemoteDelivered{}, err
+	}
+	out := RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: message.Type}
+	// As for a message from any session that isn't a relation: one with nothing
+	// running it waits on its log. Waking it is a permission of its own, a peer's
+	// wake grant (C3-11), which would be checked here.
+	if !s.runningNow(id) {
+		out.Waiting = true
+		return out, nil
+	}
+	s.drive(l)
+	return out, nil
+}
+
+// remoteVerdict is what the target's policy says of a message from a peer. Who it is
+// from is the pin's: its local name and its key. What it is about is the message's,
+// which a rule treats as hostile already (see policy.Scope).
+func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view *fold, in RemoteInbound, m inbox.Remote) (policy.Verdict, error) {
+	if s.cfg.Policy == nil {
+		return policy.Verdict{Decision: policy.Deny, Source: "omni"}, nil
+	}
+	engine, err := s.cfg.Policy(ctx, meta, view.grants)
+	if err != nil {
+		return policy.Verdict{}, fmt.Errorf("the rules of %s can't be read: %w", meta.ID, err)
+	}
+	return engine.Check(ctx, policy.Query{
+		Session: meta.ID,
+		Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"},
+		Peer:    in.Peer,
+		PeerKey: in.PeerKey,
+		Scope:   policy.MessageScope(string(m.Envelope.Metadata.Type), m.Envelope.Metadata.Topic),
+		// The session's own state, as for any query: a rule on taint only narrows.
+		Tainted:   view.tainted,
+		TaintedBy: view.taintedBy,
+	})
+}
+
+// remotePolicyWords says why policy kept a message out, naming where the deciding
+// rule is and not the rule, which can be a repo's words.
+func remotePolicyWords(v policy.Verdict) string {
+	switch {
+	case v.Decision == policy.Allow:
+		return fmt.Sprintf("allowed with a budget (%s), which nothing counts for messages from other devices yet", v.Source)
+	case v.Decision.Asks():
+		return fmt.Sprintf("policy asks a person (%s), and a message from another device can't wait for one yet", v.Source)
+	case v.Rule == "":
+		return "no rule allows it, and a peer gets nothing it wasn't granted"
+	}
+	return fmt.Sprintf("denied by %s", v.Source)
+}

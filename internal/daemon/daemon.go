@@ -327,6 +327,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Status:           readiness.Status,
 		Settings:         settings,
 		Peers:            vouching(peers),
+		Remote:           remoteMail(peers),
 		Wrapped:          &Headless{Settings: settings, Logf: logger.Printf},
 		Writers:          p.Writers,
 		Version:          Version,
@@ -346,6 +347,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Changed:         auditTap,
 	})
 	defer srv.Close()
+	// Messages from sessions on paired devices go to their targets once the server
+	// that holds the logs is there; until then they wait in the peer inbox.
+	if peers != nil {
+		peers.StartDelivery(srv)
+	}
 
 	accepted := make(chan error, 1)
 	go func() { accepted <- srv.Serve(ln) }()

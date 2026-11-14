@@ -234,6 +234,9 @@ type Config struct {
 	// Peers sends what has to go to paired devices through the relays. Nil is a
 	// daemon with no relays.
 	Peers Peers
+	// Remote sends messages to sessions on paired devices. Nil is a daemon with no
+	// relays: an address on another device reaches nobody.
+	Remote RemoteMail
 	// Wrapped starts Claude Code and Codex for session.create. Without it a session
 	// that names an agent is refused.
 	Wrapped Wrapped

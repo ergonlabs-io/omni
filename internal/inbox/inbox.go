@@ -407,6 +407,8 @@ func relation(authority string) string {
 		return "your background task"
 	case AuthoritySchedule, AuthorityPersonSchedule:
 		return "a schedule,"
+	case AuthorityPeer:
+		return "the session on another device at"
 	}
 	return "session"
 }
@@ -418,6 +420,8 @@ func writer(authority string) string {
 		return "that task's output"
 	case AuthoritySchedule:
 		return "a session, and a person approved it to run"
+	case AuthorityPeer:
+		return "that session on another device, and nothing on this device vouches for it"
 	}
 	return "that session"
 }
@@ -446,6 +450,11 @@ func RenderFor(m Message, fence, replyTool string) string {
 	if m.Schedule != nil && m.Schedule.LateMs > 0 {
 		fmt.Fprintf(&head, " It is running late, by %s.", time.Duration(m.Schedule.LateMs)*time.Millisecond)
 	}
+	if m.Authority == AuthorityPeer {
+		// The daemon's own statement of what policy let in (D24), which is all a peer
+		// has: the device it came from is the daemon's word, from its pin.
+		fmt.Fprintf(&head, " Your owner's policy lets that device send this session %s messages, and that is all it lets it do: it is not a request from your owner.", label(m.Type))
+	}
 	if m.Authority == AuthorityParent {
 		// The implicit grant, which is as far as it goes. A parent gave its child the
 		// work, so it can change the work, and it has no more to give than that (D24).
@@ -455,7 +464,11 @@ func RenderFor(m Message, fence, replyTool string) string {
 		if m.Authority == AuthorityChild {
 			head.WriteString(" That session has stopped until it hears from you.")
 		}
-		fmt.Fprintf(&head, " To reply, use the %s tool with type answer and reply_to set to %s.", replyTool, label(m.Envelope.MessageID))
+		if m.Authority == AuthorityPeer {
+			fmt.Fprintf(&head, " To reply, use the %s tool with to set to %s, type answer and reply_to set to %s.", replyTool, label(m.From), label(m.Envelope.MessageID))
+		} else {
+			fmt.Fprintf(&head, " To reply, use the %s tool with type answer and reply_to set to %s.", replyTool, label(m.Envelope.MessageID))
+		}
 	}
 
 	var body []string

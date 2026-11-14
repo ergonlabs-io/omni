@@ -119,7 +119,10 @@ is paired, the daemon connects and drops what arrives.
 
 `peerInbound` counts what has come in since the daemon started: `stored`,
 `duplicates`, `dropped` by reason, and `held` by reason (`clock`, `inbox_full`,
-`not_stored`): the times a message couldn't be stored yet. `waiting` is how many are
+`not_stored`): the times a message couldn't be stored yet. `delivered` is how many
+messages from sessions on paired devices reached a session's log, and `refused` counts
+those kept out by reason (`not_paired`, `malformed`, `no_target`, `unreadable`, `ended`,
+`policy`, `too_large`). `waiting` is how many are
 kept on this device for the clock, and `problem` says what holds messages up. Status shows
 the relay's URL and nothing secret. A reason that came from the relay is cut to 200
 bytes, with control and formatting characters taken out.

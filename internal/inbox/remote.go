@@ -1,0 +1,178 @@
+package inbox
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"unicode"
+)
+
+// A message between sessions on two paired devices travels inside a peer envelope
+// (peerproto), sealed to the recipient device's key and signed by the sender's, as a
+// message of type RemoteType whose body is a Remote. The envelope says which device
+// sent it. The body says which session there sent it and which session here it is
+// for, in the sending daemon's words, and the message itself.
+//
+// Nothing in a Remote is trusted for who sent it. The device is the receiver's pin,
+// named by the receiver's person (D33): the body's From is only the session on that
+// device, and the address it makes always starts with the receiver's own name for
+// the device. Whether the message gets in at all is the receiver's policy, checked in
+// its daemon before any session's log holds a word of it.
+
+// RemoteType is the peer message type of a message between sessions.
+const RemoteType = "omni.session.message"
+
+// AuthorityPeer is a session on a paired device: it has no right to anything here
+// but what this device's policy gave its device, and what it says is always taint.
+const AuthorityPeer = "peer"
+
+// remoteVersion is the body's own version, inside the envelope's protocol version.
+const remoteVersion = 1
+
+// RemoteSession is a session on its own device: its project's name, if it has one,
+// and its name or ID. The device is never in it: each side has its own name for the
+// other.
+type RemoteSession struct {
+	Project string `json:"project,omitempty"`
+	Session string `json:"session"`
+}
+
+// Remote is the body of a RemoteType message.
+type Remote struct {
+	V    int           `json:"v"`
+	From RemoteSession `json:"from"`
+	To   RemoteSession `json:"to"`
+	// SenderTainted is the sending daemon's word on its session. The receiver taints
+	// the session it delivers to whatever this says: a message from another machine is
+	// remote content, always. It travels so that a peer can tell an untainted sender's
+	// message apart, later, without being able to launder a tainted one.
+	SenderTainted bool     `json:"sender_tainted,omitempty"`
+	Envelope      Envelope `json:"envelope"`
+}
+
+// maxRemoteBytes bounds a body: the envelope's limit and room for the addresses.
+const maxRemoteBytes = MaxBytes + 1024
+
+// maxSegment bounds a project or session segment in a body. An address is shown on
+// one line, and a name is 64 bytes at most here; an ID is shorter.
+const maxSegment = 128
+
+// Marshal is the wire form.
+func (r Remote) Marshal() ([]byte, error) {
+	r.V = remoteVersion
+	if err := r.check(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(r)
+}
+
+// ErrRemoteMalformed is a body that isn't a Remote this build reads.
+var ErrRemoteMalformed = errors.New("inbox: malformed session message")
+
+// ParseRemote reads a body strictly: one JSON object of the known fields and nothing
+// after it, at this version, with both sessions named and the envelope complete for
+// its type. Anything else is ErrRemoteMalformed, so a message nobody can read
+// properly is refused rather than delivered as best it can be.
+func ParseRemote(body []byte) (Remote, error) {
+	if len(body) > maxRemoteBytes {
+		return Remote{}, fmt.Errorf("%w: %d bytes", ErrRemoteMalformed, len(body))
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	var r Remote
+	if err := dec.Decode(&r); err != nil {
+		return Remote{}, fmt.Errorf("%w: %v", ErrRemoteMalformed, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Remote{}, fmt.Errorf("%w: more after the message", ErrRemoteMalformed)
+	}
+	if r.V != remoteVersion {
+		return Remote{}, fmt.Errorf("%w: version %d", ErrRemoteMalformed, r.V)
+	}
+	if err := r.check(); err != nil {
+		return Remote{}, fmt.Errorf("%w: %v", ErrRemoteMalformed, err)
+	}
+	return r, nil
+}
+
+func (r Remote) check() error {
+	for _, s := range []struct {
+		what  string
+		value string
+		empty bool
+	}{
+		{"from.project", r.From.Project, true},
+		{"from.session", r.From.Session, false},
+		{"to.project", r.To.Project, true},
+		{"to.session", r.To.Session, false},
+	} {
+		if err := checkSegment(s.value, s.empty); err != nil {
+			return fmt.Errorf("%s: %w", s.what, err)
+		}
+	}
+	if err := r.Envelope.Validate(); err != nil {
+		return err
+	}
+	if !CrossesDevices(r.Envelope.Metadata.Type) {
+		return fmt.Errorf("a %s message can't go to another device", r.Envelope.Metadata.Type)
+	}
+	if r.Envelope.Role != RoleAgent {
+		return fmt.Errorf("role %q", r.Envelope.Role)
+	}
+	return nil
+}
+
+// CheckTo refuses a To that can't be an address on another device.
+func (r Remote) CheckTo() error {
+	if err := checkSegment(r.To.Project, true); err != nil {
+		return err
+	}
+	return checkSegment(r.To.Session, false)
+}
+
+// CrossesDevices says whether a message of this type can go between devices. A result
+// and a stop are between a parent and its child, which are always on one device.
+func CrossesDevices(t Type) bool {
+	switch t {
+	case Chat, Ask, Answer, Share, Subscribe, Notify, ReviewRequest, ReviewComment:
+		return true
+	}
+	return false
+}
+
+// checkSegment refuses what can't be one part of an address.
+func checkSegment(s string, empty bool) error {
+	switch {
+	case s == "" && empty:
+		return nil
+	case s == "", s == ".", s == "..", len(s) > maxSegment, s != strings.TrimSpace(s),
+		strings.ContainsFunc(s, func(r rune) bool {
+			return r == '/' || r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+		}):
+		return fmt.Errorf("%q can't be part of an address", s)
+	}
+	return nil
+}
+
+// Address is a session on a paired device as this device writes it: the name this
+// device's person gave the device, then the session as its own device has it.
+func (s RemoteSession) Address(device string) string {
+	if s.Project == "" {
+		return device + "/" + s.Session
+	}
+	return device + "/" + s.Project + "/" + s.Session
+}
+
+// RemoteMsgID is the peer message id a session's message goes with. It is the same
+// for every try of one message, so the receiver stores it once whatever the sender's
+// daemon does in between.
+func RemoteMsgID(from, messageID string) [16]byte {
+	sum := sha256.Sum256([]byte("omni/v1/session-message\x00" + from + "\x00" + messageID))
+	var id [16]byte
+	copy(id[:], sum[:])
+	return id
+}

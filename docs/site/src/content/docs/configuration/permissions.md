@@ -103,6 +103,33 @@ as you, so only a yes from a terminal of your own counts, the way `omni approve`
 one. A program the agent runs can only say no. If the agent gives up on the call or
 its session ends first, the question is withdrawn and the message isn't sent.
 
+## Messages between devices
+
+An address `device/project/session`, where the device is the name you gave a
+[paired device](../../reference/cli/), reaches a session on that device. The same
+rules govern sending to it: a rule names the device, not the session, so
+`peer priya-mac ask allow` on your side lets your sessions ask any session there.
+
+The receiving daemon checks a message before any session sees it. It has to find
+that omni peers pause is off, the sender's pin live, a session at that address that
+can read messages, and a rule in the receiver's policy that lets that device send
+that type of message. The rule names the device by its local name or by its pinned
+key, and the first rule that matches counts:
+
+```
+peer priya-mac            ask       allow
+peer priya-mac            answer    allow
+peer key:SHA256:Zm9v...   chat      allow
+```
+
+A rule that asks, or allows within a budget, isn't enough yet: the message is
+refused, and so is one over your `budget.message_max_bytes`. A message that gets in
+always taints the session it reaches, is never urgent, and says which device it came
+from in omni's words. If nothing is running the session, it waits on the session's
+log until something does. Every refusal is logged and counted in `omni status` under
+`peerInbound.refused`, by reason (`not_paired`, `malformed`, `too_large`,
+`no_target`, `unreadable`, `ended` or `policy`).
+
 ## What happens with no rule
 
 | | |

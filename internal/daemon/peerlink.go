@@ -132,6 +132,11 @@ type PeerLink struct {
 	paused      bool
 	pausedSince time.Time
 	resumed     chan struct{} // closed and replaced when a pause is seen to end
+
+	// Delivery of session messages from the inbox: see peermail.go.
+	taker     atomic.Pointer[RemoteTaker]
+	stored    chan struct{} // has a value when something was stored since delivery last looked
+	deliverMu sync.Mutex    // one delivery pass at a time
 }
 
 // StartPeerLink opens what the protocol keeps under the home and starts a supervisor
@@ -173,7 +178,7 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	if opts.refusalsLost == nil {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
 	}
-	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{})}
+	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{}), stored: make(chan struct{}, 1)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -292,7 +297,7 @@ func (p *PeerLink) Status() ([]api.RelayStatus, *api.PeerInboundStatus) {
 	p.inMu.Lock()
 	p.countMu.Lock()
 	in := p.counts
-	in.Dropped, in.Held = maps.Clone(p.counts.Dropped), maps.Clone(p.counts.Held)
+	in.Dropped, in.Held, in.Refused = maps.Clone(p.counts.Dropped), maps.Clone(p.counts.Held), maps.Clone(p.counts.Refused)
 	p.countMu.Unlock()
 	in.Waiting = p.inbox.heldCount()
 	p.inMu.Unlock()
@@ -531,13 +536,17 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 		if got != nil && got.Type == peerproto.VouchType && !st.committed {
 			p.takeVouch(got)
 		}
+		p.noteStored()
 		return true, "", nil
 	}
 	p.noteKeyChange(err)
 	if errors.Is(err, peerproto.ErrReplay) || errors.Is(err, peerproto.ErrDuplicate) {
 		switch {
 		case staged && st.committed:
+			// Stored or taken already: a replay of it, or the relay sending it again.
+			// It is acknowledged and goes no further, and that is logged by ids alone.
 			p.count("", true)
+			logs.log(p.opts.Log, "peer envelope already taken", "duplicate", rid, len(env), "")
 			return true, "", nil
 		case staged && st.staged:
 			// An earlier try was recorded and staged and never committed: this is
@@ -546,6 +555,7 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 				return false, heldNotStored, err
 			}
 			p.count("", false)
+			p.noteStored()
 			return true, "", nil
 		}
 	}

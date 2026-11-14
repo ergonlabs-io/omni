@@ -28,6 +28,10 @@ type reached struct {
 	id        event.SessionID
 	authority string
 	peer      string // what policy knows them as
+	// key and remote are for a session on a paired device: its pinned key's
+	// fingerprint, and its address there.
+	key    string
+	remote *address.Address
 }
 
 // route finds who an address means, and by what right the sender reaches them. A
@@ -40,7 +44,10 @@ func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []c
 		if meta.Parent == nil {
 			return reached{}, errors.New("this session has no parent")
 		}
-		return reached{meta.Parent.Session, inbox.AuthorityChild, policy.PeerParent}, nil
+		return reached{id: meta.Parent.Session, authority: inbox.AuthorityChild, peer: policy.PeerParent}, nil
+	}
+	if r, ok, err := s.routeRemote(to); ok || err != nil {
+		return r, err
 	}
 	id, err := s.resolve(ctx, to)
 	switch {
@@ -49,9 +56,9 @@ func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []c
 	case id == meta.ID:
 		return reached{}, errors.New("a session can't send a message to itself")
 	case meta.Parent != nil && id == meta.Parent.Session:
-		return reached{id, inbox.AuthorityChild, policy.PeerParent}, nil
+		return reached{id: id, authority: inbox.AuthorityChild, peer: policy.PeerParent}, nil
 	case slices.ContainsFunc(children, func(c childRef) bool { return c.id == id }):
-		return reached{id, inbox.AuthorityParent, policy.PeerChild}, nil
+		return reached{id: id, authority: inbox.AuthorityParent, peer: policy.PeerChild}, nil
 	case s.cfg.Names == nil:
 		return reached{}, fmt.Errorf("no session %q that this one can reach: only its parent and its children", to)
 	}
@@ -63,7 +70,7 @@ func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []c
 		return reached{}, fmt.Errorf("%s is a wrapped agent with no bridge, so it can't read messages", to)
 	}
 	_, peer := s.cfg.Names.Of(id, target.ProjectID)
-	return reached{id, inbox.AuthoritySession, peer}, nil
+	return reached{id: id, authority: inbox.AuthoritySession, peer: peer}, nil
 }
 
 // resolve turns what a sender wrote into a session, with the reason it can't be read
@@ -100,7 +107,7 @@ func (n *nest) Find(ctx context.Context, to string) (loop.Peer, error) {
 	if err != nil {
 		return loop.Peer{}, err
 	}
-	return loop.Peer{ID: r.id, Name: r.peer}, nil
+	return loop.Peer{ID: r.id, Name: r.peer, Key: r.key}, nil
 }
 
 // Post implements loop.Mail. The daemon says who sent a message, what it may do and
@@ -129,6 +136,9 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	r, err := s.route(ctx, meta, sender.children, to)
 	if err != nil {
 		return loop.Posted{}, err
+	}
+	if r.remote != nil {
+		return s.postRemote(ctx, n, meta, from, r, env)
 	}
 	if env.Metadata.Type == inbox.Stop {
 		return s.stopChild(ctx, n.id, r, env)

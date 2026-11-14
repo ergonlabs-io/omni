@@ -270,6 +270,16 @@ type PeerInboundStatus struct {
 	Paused bool `json:"paused,omitempty"`
 	// PausedSince is when the pause began, RFC 3339. It is absent when not paused.
 	PausedSince string `json:"pausedSince,omitempty"`
+	// Delivered counts messages from sessions on paired devices that their target's
+	// policy let in and that are on its log.
+	Delivered int64 `json:"delivered,omitempty"`
+	// Refused counts messages from sessions on paired devices kept out after they were
+	// stored, by why: "not_paired" (the sender's pin is revoked or has run out since),
+	// "malformed", "too_large" (over this daemon's budget.message_max_bytes),
+	// "no_target" (no session at that address), "unreadable" (a wrapped agent with no
+	// bridge), "ended", or "policy" (the target's policy doesn't allow it). No
+	// session's log has any of them.
+	Refused map[string]int64 `json:"refused,omitempty"`
 }
 
 // LevelStatus is one level of browser or computer use. A refused level waits on

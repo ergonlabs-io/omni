@@ -6899,6 +6899,16 @@
     },
     "PeerInboundStatus": {
       "properties": {
+        "delivered": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dropped": {
           "anyOf": [
             {
@@ -6952,6 +6962,19 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
             },
             {
               "type": "null"
