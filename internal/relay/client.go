@@ -339,8 +339,13 @@ func (c *Client) readLoop() {
 			}
 			id := ID(body[:16])
 			var err error
-			if msg[0] == msgRejected && len(body) >= 17 {
+			switch {
+			case msg[0] == msgRejected && len(body) >= 17:
 				err = &RejectError{ID: id, Code: Code(body[16]), Reason: string(body[17:])}
+			case msg[0] == msgRejected:
+				// A refusal all the same: nil would read as the relay having stored it.
+				// Unavailable, as the relay gave no reason that is the envelope's.
+				err = &RejectError{ID: id, Code: CodeUnavailable, Reason: "a refusal with no code"}
 			}
 			c.resolve(id, msg[0] == msgAccepted, err)
 		case msgMailboxOK:
