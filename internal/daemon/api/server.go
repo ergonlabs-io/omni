@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -118,6 +120,8 @@ type NativeSession struct {
 	Tasks *tools.Processes
 	// Own is the servers the daemon offers a session in-process.
 	Own []mcp.Server
+	// Memory is what the session is told of its project's notes, or nil if it has none.
+	Memory func(ctx context.Context, maxBytes int) (memory.Block, error)
 }
 
 // Native runs native sessions. It is an interface because it needs a provider and
@@ -269,6 +273,9 @@ type Config struct {
 	Policy func(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error)
 	// Schedules keeps schedules. Without it there are none, and the methods say so.
 	Schedules *schedule.Store
+	// Memory keeps each project's notes. Without it sessions have no memory, and the
+	// methods say so.
+	Memory *memory.Files
 	// SessionFiles is the directory each session's files are under, the store's root.
 	// session.scrub looks there for bodies and output. Empty means it looks only at logs.
 	SessionFiles string
@@ -352,9 +359,9 @@ type Server struct {
 	paneOnce  sync.Once
 	paneState *panes
 
-	mu      sync.Mutex
-	conns   map[*conn]struct{}
-	bridges []*http.Server // guarded by mu
+	mu    sync.Mutex
+	conns map[*conn]struct{}
+	bridges     []*http.Server // guarded by mu
 	// wrappedBrowsers are the browsers of wrapped sessions launched with one (BR-33).
 	wrappedBrowsers map[event.SessionID]*wrappedBrowser
 	running         map[event.SessionID]bool             // sessions Native is running
@@ -541,7 +548,7 @@ func (s *Server) prepare(ctx context.Context, l *live) error {
 
 func (s *Server) nativeSession(ctx context.Context, meta event.SessionMeta, w *writer) NativeSession {
 	n := &nest{s: s, id: meta.ID}
-	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: n, Mail: n, Own: s.sched.servers(meta.ID)}
+	return NativeSession{Meta: meta, Tree: s.treeOf(ctx, meta), Log: w, Lease: w.lease, Delta: s.Delta, Nest: n, Mail: n, Own: slices.Concat(s.sched.servers(meta.ID), s.memoryServers(meta.ID)), Memory: s.memoryBlock(meta.ProjectID)}
 }
 
 // treeOf finds the top of a session's tree. A parent that can't be read, or a chain

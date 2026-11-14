@@ -407,6 +407,7 @@ tool message * allow
 tool mcp     * allow
 peer parent  * allow
 peer child   * allow
+tool * memory:start:*        allow
 tool * memory:read:*         allow
 tool * memory:recall:*       allow
 tool * memory:write:*        allow
@@ -436,6 +437,7 @@ var floor = mustParse(sourceOmni, `
 tool *     escalate:* ask
 tool bash  tainted    ask
 tool edit  tainted    ask
+tool *     tainted memory:start:*  allow
 tool *     tainted memory:read:*   allow
 tool *     tainted memory:recall:* allow
 tool *     tainted class:read     flow:none allow

@@ -28,6 +28,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -114,6 +115,7 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 			TreeLimits: func(event.ProjectID) api.TreeLimits { return limits },
 			Budget:     inProject(budget),
 			Schedules:  schedule.NewStore(filepath.Join(home, "schedules.json")),
+			Memory:     memory.NewFiles(home),
 			Now:        func() time.Time { return time.Now().Add(time.Duration(tr.ahead.Load())) },
 			Version:    "test",
 			Logger:     log.New(io.Discard, "", 0),

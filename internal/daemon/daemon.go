@@ -37,6 +37,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -335,6 +336,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Logger:           logger,
 		Policy:           rules.Of,
 		Schedules:        schedule.NewStore(filepath.Join(home, scheduleFile)),
+		Memory:           memory.NewFiles(home),
 
 		SessionFiles: root,
 		Blobs:        sessionlog.NewBlobs(filepath.Join(home, blobsDir), root),

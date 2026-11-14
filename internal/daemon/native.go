@@ -22,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
@@ -432,6 +433,29 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		DocGuard:        guard,
 		MCPLimits:       mcpLimits,
 		OwnServers:      s.Own,
+		Memory:          memoryUnlessOff(s.Memory, s.Meta.ProjectID, engine),
+	}
+}
+
+// memoryUnlessOff is a session's notes, unless policy turns reading them off for it: a
+// person's rule or a project's, or a repo's, which can only narrow. Then the session is
+// told nothing, and its memory tools are refused by the same rule.
+func memoryUnlessOff(block func(context.Context, int) (memory.Block, error), _ event.ProjectID, engine policy.Engine) func(context.Context, int) (memory.Block, error) {
+	if block == nil || engine == nil {
+		return block
+	}
+	return func(ctx context.Context, max int) (memory.Block, error) {
+		v, err := engine.Check(ctx, policy.Query{
+			Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + policy.MemoryServer + "/read"},
+			Memory:  policy.MemoryFact("read", memory.KindProject),
+		})
+		if err != nil {
+			return memory.Block{}, err
+		}
+		if v.Decision == policy.Deny {
+			return memory.Block{}, nil
+		}
+		return block(ctx, max)
 	}
 }
 

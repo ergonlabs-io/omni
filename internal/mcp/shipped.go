@@ -36,7 +36,11 @@ func Shipped(launcher *firstparty.Launcher) []Server {
 // can turn a server on. One that's off isn't on the list.
 func approveShipped(ctx context.Context, call tools.Call, s Server, in input, env tools.Env) error {
 	subject := event.Subject{Type: "tool", Tool: "mcp:" + s.Name + keyStart}
-	verdict, err := env.Check(ctx, policy.Query{Subject: subject, Server: s.policyOrigin()})
+	query := policy.Query{Subject: subject, Server: s.policyOrigin()}
+	if s.own != nil && s.own.Memory != nil {
+		query.Memory = s.own.Memory(ctx, "start", nil)
+	}
+	verdict, err := env.Check(ctx, query)
 	if err != nil {
 		return err
 	}

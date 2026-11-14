@@ -17,7 +17,10 @@ const toolPrefixMemory = toolPrefixMCP + MemoryServer + "/"
 // session's tools do. Forget-other is forgetting a note another session wrote. Accept,
 // reject and purge are a person's, and aren't tools at all: they are asked of policy so
 // that no rule can say a session may do them.
-var memoryActions = []string{"read", "recall", "write", "forget", "forget-other", "accept", "reject", "purge"}
+//
+// Start is the server being started for a session, which is the first thing any call of
+// it asks.
+var memoryActions = []string{"start", "read", "recall", "write", "forget", "forget-other", "accept", "reject", "purge"}
 
 // memoryScopes are the kinds of scope a note can be in. Later kinds are more of these.
 var memoryScopes = []string{"project"}
@@ -28,8 +31,11 @@ func MemoryFact(action, scope string) string { return action + ":" + scope }
 // memoryTool is the tool a memory action is asked as. Forgetting another session's note
 // is the same tool as forgetting your own: a rule on the tool covers both.
 func memoryTool(action string) string {
-	if action == "forget-other" {
+	switch action {
+	case "forget-other":
 		action = "forget"
+	case "start":
+		return toolPrefixMemory + ":start"
 	}
 	return toolPrefixMemory + action
 }
@@ -42,6 +48,9 @@ func validMemory(q Query) bool {
 	tool := q.Subject.Tool
 	if q.Memory == "" {
 		return !strings.HasPrefix(tool, toolPrefixMemory)
+	}
+	if q.Subject.Type != SubjectTool {
+		return false
 	}
 	action, scope, ok := strings.Cut(q.Memory, ":")
 	return ok && slices.Contains(memoryActions, action) && slices.Contains(memoryScopes, scope) && tool == memoryTool(action)

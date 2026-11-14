@@ -42,6 +42,16 @@ type Own struct {
 	// until this says yes they don't taint the session. It is asked after each answer,
 	// and comes down no wire. Nil means everything taints.
 	Quotes func() bool
+	// Memory says what a call does to a project's notes, as policy's memory fact reads
+	// (write:project), or nothing for a server that isn't the memory server. It is the
+	// daemon's own word from what it knows of the call, and comes down no wire. A
+	// call of the memory server it has no word for is refused by policy.
+	Memory func(ctx context.Context, tool string, args json.RawMessage) string
+	// Holds says a call answers the taint floor's ask by holding what it would do until
+	// a person has seen it, as a note from a session that holds outside content is held
+	// as pending: nobody is asked now, and nothing takes effect until somebody accepts.
+	// It is only asked when the ask is the floor's own. A rule that asks is a person's.
+	Holds func(tool string) bool
 }
 
 // OwnServer is a server of the daemon's own, as a session has it.
@@ -54,9 +64,16 @@ func OwnServer(name string, own *Own) Server {
 // gets one, even with a rule that allows it.
 func (m *Servers) approveOwn(ctx context.Context, call tools.Call, s *server, def toolDef, in input, env tools.Env) error {
 	key := in.Server + "/" + def.Name
-	verdict, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: s.policyOrigin()})
+	query := policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + key}, Server: s.policyOrigin()}
+	if s.own.Memory != nil {
+		query.Memory = s.own.Memory(ctx, def.Name, in.Arguments)
+	}
+	verdict, err := env.Check(ctx, query)
 	if err != nil {
 		return err
+	}
+	if verdict.Decision == policy.Ask && verdict.TaintGate() && s.own.Holds != nil && s.own.Holds(def.Name) {
+		verdict.Decision = policy.Allow
 	}
 	if verdict.Decision != policy.Allow && !verdict.Decision.Asks() {
 		return refused("local policy does not allow the call to %s (%s)", def.Name, verdict.Source)

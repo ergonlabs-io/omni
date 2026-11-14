@@ -10,6 +10,9 @@ import (
 
 func memoryQuery(action string, tainted bool, kinds ...event.TaintKind) Query {
 	tool := toolPrefixMemory + strings.TrimSuffix(action, "-other")
+	if action == "start" {
+		tool = toolPrefixMemory + ":start"
+	}
 	return Query{
 		Subject: event.Subject{Type: SubjectTool, Tool: tool},
 		Memory:  MemoryFact(action, "project"),
@@ -28,7 +31,7 @@ func memoryVerdict(t *testing.T, l Layers, q Query) Verdict {
 
 func TestMemoryDefaults(t *testing.T) {
 	for action, want := range map[string]Decision{
-		"read": Allow, "recall": Allow, "write": Allow, "forget": Allow,
+		"start": Allow, "read": Allow, "recall": Allow, "write": Allow, "forget": Allow,
 		"forget-other": Ask, "accept": Person, "purge": Person,
 	} {
 		if got := memoryVerdict(t, Layers{}, memoryQuery(action, false)).Decision; got != want {
@@ -52,6 +55,9 @@ tool mcp:omni.memory/read   memory:read:project   allow
 			}
 			if got := memoryVerdict(t, l, memoryQuery("forget", true, kind)).Decision; got != Ask {
 				t.Errorf("tainted:%s forget is %s", kind, got)
+			}
+			if got := memoryVerdict(t, l, memoryQuery("start", true, kind)).Decision; got != Allow {
+				t.Errorf("tainted:%s start is %s, want allow", kind, got)
 			}
 			if got := memoryVerdict(t, l, memoryQuery("read", true, kind)).Decision; got != Allow {
 				t.Errorf("tainted:%s read is %s, want allow", kind, got)
@@ -120,7 +126,7 @@ func TestMemoryLayerOrder(t *testing.T) {
 // never turn a write on or lower anything.
 func TestARepoCanOnlyNarrowMemory(t *testing.T) {
 	off := [][]Rule{mustParse("repo", "tool * memory:* deny")}
-	for _, action := range []string{"read", "recall", "write", "forget"} {
+	for _, action := range []string{"start", "read", "recall", "write", "forget"} {
 		if got := memoryVerdict(t, Layers{Repo: off}, memoryQuery(action, false)).Decision; got != Deny {
 			t.Errorf("a repo turning memory off: %s is %s", action, got)
 		}
