@@ -74,7 +74,25 @@ func checkVouch(store *peerproto.PinnedPeers, me *identity.Key, w peerproto.Pend
 	case !voucher.Live(now):
 		return v, voucher, fmt.Errorf("%q, which vouched, is revoked or its grant has run out", voucher.Name)
 	}
-	return v, voucher, v.Verify(voucher.Identity, me.Public(), now)
+	if err := v.Verify(voucher.Identity, me.Public(), now); err != nil {
+		return v, voucher, err
+	}
+	// The bundle is pinned with the device, as pairing pins one, so it is held to what
+	// pairing holds one to: signed by the subject's key, for the device the vouch
+	// names. The voucher's signature over it says only that the voucher passed it on.
+	if len(v.Bundle) > 0 {
+		b, err := identity.ParseBundle(v.Bundle)
+		if err == nil {
+			err = b.Verify(v.Subject)
+		}
+		if err == nil && b.Device != v.Device {
+			err = fmt.Errorf("it is for device %q, and the vouch names %q", b.Device, v.Device)
+		}
+		if err != nil {
+			return v, voucher, fmt.Errorf("%w: the vouched-for device's envelope key bundle: %v", peerproto.ErrBadVouch, err)
+		}
+	}
+	return v, voucher, nil
 }
 
 // AcceptVouch pins the device a waiting vouch is for, as name (required), for

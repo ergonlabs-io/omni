@@ -295,7 +295,7 @@ func TestAcceptVouchNeedsAName(t *testing.T) {
 }
 
 func TestAcceptedVouchRecordsTheVouchersKey(t *testing.T) {
-	voucherKey, subject, me := mustKey(t), mustKey(t), newMachine(t, "sam-mac")
+	voucherKey, me := mustKey(t), newMachine(t, "sam-mac")
 	meKey, err := identity.LoadDeviceKey(me.home)
 	if err != nil {
 		t.Fatal(err)
@@ -306,7 +306,12 @@ func TestAcceptedVouchRecordsTheVouchersKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	subjectBundle, err := identity.CurrentBundle(newMachine(t, "priya-phone").home, "priya-phone", now)
+	phone := newMachine(t, "priya-phone")
+	subject, err := identity.LoadDeviceKey(phone.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subjectBundle, err := identity.CurrentBundle(phone.home, "priya-phone", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,4 +342,62 @@ func mustKey(t *testing.T) *identity.Key {
 		t.Fatal(err)
 	}
 	return k
+}
+
+// A vouch's bundle is the voucher's word for the subject's envelope key, and the
+// voucher can't sign one: a bundle that isn't the subject's own, or that names
+// another device, is refused at accept, as pairing refuses one, and nothing is pinned.
+func TestAcceptVouchRefusesABundleTheSubjectDidntSign(t *testing.T) {
+	voucherKey, me := mustKey(t), newMachine(t, "sam-mac")
+	meKey, err := identity.LoadDeviceKey(me.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := me.store(t)
+	if _, err := store.PinPaired(peerproto.NewPin{Name: "priya-laptop", Device: "priya-laptop", Identity: voucherKey.Public(),
+		GrantUntil: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	phone, other := newMachine(t, "priya-phone"), newMachine(t, "mallory-box")
+	subject, err := identity.LoadDeviceKey(phone.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notTheSubjects, err := identity.CurrentBundle(other.home, "priya-phone", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anotherDevice, err := identity.CurrentBundle(phone.home, "priya-tablet", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, bundle := range map[string][]byte{
+		"signed by another key": notTheSubjects.Marshal(),
+		"for another device":    anotherDevice.Marshal(),
+		"not a bundle":          []byte("not a bundle"),
+	} {
+		v, err := peerproto.NewVouch(voucherKey, meKey.Public(), subject.Public(), "priya-phone", bundle, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddVouch(peerproto.PendingVouch{ID: v.ID(), Statement: v.Marshal(), Received: now}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AcceptVouch(me.home, v.ID(), "phone", 0, now); !errors.Is(err, peerproto.ErrBadVouch) {
+			t.Errorf("%s: accepted (%v)", name, err)
+		}
+		list, err := ListVouches(me.home, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pv := range list {
+			if pv.ID == v.ID() && pv.Problem == "" {
+				t.Errorf("%s: listed with no problem", name)
+			}
+		}
+	}
+	if _, ok, _ := store.Lookup(identity.IdentityHash(subject.Public())); ok {
+		t.Fatal("the subject was pinned")
+	}
 }
