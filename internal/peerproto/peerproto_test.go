@@ -218,7 +218,7 @@ func TestTamperingWithAnyHeaderFieldOrTheCiphertextIsRefused(t *testing.T) {
 		lo, hi int
 		want   []error
 	}{
-		{"version", 0, 1, []error{ErrMalformed}},
+		{"version", 0, 1, []error{ErrMalformed, ErrNewerVersion}},
 		{"suite", 1, 3, []error{ErrUnknownSuite}},
 		{"to", 3, 19, []error{ErrNotForMe}},
 		{"to_key_id", 19, 27, []error{ErrUnknownKeyID}},

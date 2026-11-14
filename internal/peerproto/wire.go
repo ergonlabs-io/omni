@@ -20,7 +20,8 @@ import (
 // Outer header, FixedHeaderLen bytes and then enc, whose length the suite sets. All of
 // it, enc included, is the HPKE AAD, and the sender's signature inside covers it too:
 //
-//	version   1  = Version
+//	version   1  the protocol version it was sealed with; 1 to MaxHeaderVersion share
+//	             this header (see version.go)
 //	suite     2  = SuiteXWing (0x0002): MLKEM768-X25519, HKDF-SHA256, ChaCha20-Poly1305
 //	to        16 first 16 bytes of SHA-256 of the recipient's identity public key
 //	to_key_id 8  the recipient envelope key it is sealed to (identity.KeyID)
@@ -145,8 +146,8 @@ func (o Outer) info() []byte {
 	return append(b, o.ToKeyID[:]...)
 }
 
-// ParseOuter reads an envelope's outer header, and checks only what a relay can: the
-// version, the suite (ErrUnknownSuite for any but SuiteXWing), that there is a
+// ParseOuter reads an envelope's outer header, and checks only what a relay can: a
+// version from 1 to MaxHeaderVersion (it doesn't say whether this build opens it), the suite (ErrUnknownSuite for any but SuiteXWing), that there is a
 // recipient and a relay id, and that the envelope is long enough for its suite's enc
 // and a ciphertext and no longer than MaxEnvelope. It returns the ciphertext after the
 // header too. It decrypts and verifies nothing.
@@ -160,7 +161,7 @@ func ParseOuter(env []byte) (Outer, []byte, error) {
 	}
 	o.Version = env[0]
 	o.Suite = binary.BigEndian.Uint16(env[1:3])
-	if o.Version != Version {
+	if o.Version == 0 || o.Version > MaxHeaderVersion {
 		return o, nil, fmt.Errorf("%w: version %d", ErrMalformed, o.Version)
 	}
 	encLen, ok := EncLen(o.Suite)

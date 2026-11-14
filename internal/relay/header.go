@@ -52,7 +52,7 @@ func DeviceID(pub ed25519.PublicKey) ID {
 // reads these bytes and nothing more, and takes the version, suite and sizes from
 // peerproto, so the two can't drift apart.
 //
-//	version   1  = 1
+//	version   1  1 to MaxHeaderVersion: every version that shares this header
 //	suite     2  = 0x0002
 //	to        16 recipient device id
 //	to_key_id 8  which of the recipient's keys it is sealed to
@@ -62,6 +62,12 @@ func DeviceID(pub ed25519.PublicKey) ID {
 //	ciphertext ...
 const (
 	HeaderVersion = peerproto.Version
+
+	// MaxHeaderVersion is the newest protocol version the relay routes. Versions 1 to
+	// it share this header, so the relay carries an envelope from an omni newer than
+	// itself, and leaves it to the recipient to say whether it can open it. A version
+	// past it changes the header and is refused.
+	MaxHeaderVersion = peerproto.MaxHeaderVersion
 
 	// SuiteHybrid is ML-KEM-768 + X25519, HKDF-SHA256 and ChaCha20-Poly1305: the
 	// only suite there is.
@@ -133,8 +139,8 @@ func (h Header) ExpiresAt() time.Time { return time.Unix(int64(h.Expires), 0) }
 // ErrMalformed is an envelope whose header the relay can't route by.
 var ErrMalformed = errors.New("malformed envelope")
 
-// ParseHeader reads an envelope's outer header. It refuses a version or suite it
-// doesn't know, a zero recipient or relay id, and an envelope too short to hold
+// ParseHeader reads an envelope's outer header. It refuses a version past
+// MaxHeaderVersion or 0, a suite it doesn't know, a zero recipient or relay id, and an envelope too short to hold
 // the suite's enc and a ciphertext. Enc aliases env.
 func ParseHeader(env []byte) (Header, error) {
 	var h Header
@@ -147,7 +153,7 @@ func ParseHeader(env []byte) (Header, error) {
 	copy(h.ToKeyID[:], env[19:27])
 	copy(h.RelayID[:], env[27:43])
 	h.Expires = binary.BigEndian.Uint32(env[43:47])
-	if h.Version != HeaderVersion {
+	if h.Version == 0 || h.Version > MaxHeaderVersion {
 		return h, fmt.Errorf("%w: version %d", ErrMalformed, h.Version)
 	}
 	encLen, ok := EncLen(h.Suite)

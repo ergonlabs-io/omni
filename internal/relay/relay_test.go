@@ -410,10 +410,11 @@ func TestLimits(t *testing.T) {
 		env, _ := seal(t, bob, []byte("x"), tr.clock.Now().Add(time.Hour))
 		h, _ := ParseHeader(env)
 		bad := map[string][]byte{
-			"version 2": append([]byte{2}, env[1:]...),
-			"suite 1":   append(append([]byte{1, 0, 1}, env[3:FixedHeaderLen]...), make([]byte, 32+MinCiphertext)...),
-			"suite 3":   append([]byte{1, 0, 3}, env[3:]...),
-			"short enc": env[:h.Len()-1],
+			"version 0":   append([]byte{0}, env[1:]...),
+			"version 128": append([]byte{128}, env[1:]...),
+			"suite 1":     append(append([]byte{1, 0, 1}, env[3:FixedHeaderLen]...), make([]byte, 32+MinCiphertext)...),
+			"suite 3":     append([]byte{1, 0, 3}, env[3:]...),
+			"short enc":   env[:h.Len()-1],
 		}
 		for name, b := range bad {
 			websocket.Message.Send(a.ws, frame(msgSend, b))

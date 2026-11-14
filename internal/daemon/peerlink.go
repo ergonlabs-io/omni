@@ -114,8 +114,11 @@ type PeerLink struct {
 	logs       dropLog    // for what isn't from a relay connection
 	inboxFull  atomic.Bool
 	keyChanged atomic.Bool // a key change was refused since the daemon started
-	countMu    sync.Mutex
-	counts     api.PeerInboundStatus
+	// version is why the last envelope refused for its protocol version was, in
+	// words: which omni to update.
+	version atomic.Pointer[string]
+	countMu sync.Mutex
+	counts  api.PeerInboundStatus
 
 	changeMu sync.Mutex
 	changed  chan struct{} // closed and replaced when any link's state changes
@@ -276,6 +279,8 @@ func (p *PeerLink) Status() ([]api.RelayStatus, *api.PeerInboundStatus) {
 	switch {
 	case p.keyChanged.Load():
 		in.Problem = keyChangedProblem
+	case p.version.Load() != nil:
+		in.Problem = *p.version.Load()
 	case in.Waiting > 0:
 		in.Problem = "messages from paired devices are waiting because their send time is out of range by this device's clock; if the clock is wrong, set it right and they will arrive"
 	case p.inboxFull.Load():
@@ -529,6 +534,10 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 		return false, heldNotStored, err
 	}
 	p.count(reason, false)
+	if ve := (*peerproto.VersionError)(nil); errors.As(err, &ve) {
+		msg := "a message from a paired device was refused: " + ve.Error()
+		p.version.Store(&msg)
+	}
 	logs.log(p.opts.Log, "peer envelope dropped", reason, rid, len(env), "")
 	return true, "", nil
 }
@@ -635,6 +644,8 @@ func dropReason(err error) string {
 		{peerproto.ErrMalformed, "malformed"},
 		{peerproto.ErrUnknownSuite, "malformed"},
 		{relay.ErrMalformed, "malformed"},
+		{peerproto.ErrNewerVersion, "newer_version"},
+		{peerproto.ErrOldVersion, "old_version"},
 		{peerproto.ErrTooLarge, "too_large"},
 		{peerproto.ErrExpired, "expired"},
 		{peerproto.ErrNotForMe, "not_for_me"},

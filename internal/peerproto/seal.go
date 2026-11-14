@@ -34,6 +34,9 @@ type Sender struct {
 	device   identity.DeviceID
 	counter  Counter
 	now      func() time.Time
+	// versions is what it seals with; nil is Supported. Tests simulating another
+	// build set it.
+	versions []uint8
 	// tamper, set only by tests, changes a message before it is signed, and its
 	// signature after.
 	tamper *tamper
@@ -87,8 +90,16 @@ type Sealed struct {
 	Expires  time.Time
 }
 
-// Seal seals m to r. Each call makes a new HPKE context, used for this envelope
-// alone, and takes a new sequence number.
+func (s *Sender) vers() []uint8 {
+	if s.versions == nil {
+		return Supported
+	}
+	return s.versions
+}
+
+// Seal seals m to r with the highest protocol version both this build and r's bundle
+// name (*VersionError if none). Each call makes a new HPKE context, used for this
+// envelope alone, and takes a new sequence number.
 func (s *Sender) Seal(r Recipient, m Message) (Sealed, error) {
 	now := s.now()
 	if len(r.Identity) != ed25519.PublicKeySize {
@@ -99,6 +110,10 @@ func (s *Sender) Seal(r Recipient, m Message) (Sealed, error) {
 	}
 	if !r.Bundle.ValidAt(now) {
 		return Sealed{}, fmt.Errorf("%w: bundle %s isn't valid now", ErrBadRecipient, r.Bundle.KeyID)
+	}
+	version, ok := Negotiate(s.vers(), r.Bundle.Versions())
+	if !ok {
+		return Sealed{}, &VersionError{Err: ErrNoCommonVersion, Peer: r.Bundle.Device, Theirs: r.Bundle.Versions(), Ours: s.vers()}
 	}
 	if err := checkType(m.Type); err != nil {
 		return Sealed{}, fmt.Errorf("message type %q: %w", m.Type, err)
@@ -129,7 +144,7 @@ func (s *Sender) Seal(r Recipient, m Message) (Sealed, error) {
 	if err := in.pad(); err != nil {
 		return Sealed{}, err
 	}
-	o := Outer{Version: Version, Suite: SuiteXWing, To: in.to, ToKeyID: r.Bundle.KeyID,
+	o := Outer{Version: version, Suite: SuiteXWing, To: in.to, ToKeyID: r.Bundle.KeyID,
 		Expires: uint32(now.Add(ttl).Unix())}
 	_, _ = rand.Read(o.RelayID[:])
 	if s.tamper != nil && s.tamper.before != nil {

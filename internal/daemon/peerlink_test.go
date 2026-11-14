@@ -719,3 +719,35 @@ func TestPruneDeletesExpiredEnvelopeKeys(t *testing.T) {
 }
 
 func newTestLogger(w *lockedBuffer) *log.Logger { return log.New(w, "", 0) }
+
+// An envelope from a newer omni is dropped as newer_version, not malformed, and
+// status says which omni to update.
+func TestPeerLinkSaysWhenAPeerSpeaksANewerVersion(t *testing.T) {
+	me, peer := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac")
+	me.pin(t, peer)
+	r := runRelay(t, "", "")
+	sealed, err := peer.sender(t).Seal(peerproto.Recipient{Identity: me.key.Public(), Bundle: me.bundle}, peerproto.Message{Type: "test.note", Body: []byte("from the future")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As a v2 build would send it: the relay routes it on the version byte alone.
+	env := append([]byte{2}, sealed.Envelope[1:]...)
+	if err := peer.dial(t, r.origin).Send(context.Background(), env); err != nil {
+		t.Fatalf("the relay refused a v2 envelope: %v", err)
+	}
+	link := startLink(t, me, []string{r.origin}, nil)
+	waitUntil(t, "it to be dropped", 10*time.Second, func() bool {
+		_, in := link.Status()
+		return in.Dropped["newer_version"] == 1
+	})
+	_, in := link.Status()
+	if in.Dropped["malformed"] != 0 || in.Stored != 0 {
+		t.Errorf("counts %+v", in)
+	}
+	if !strings.Contains(in.Problem, "sent with protocol v2; this omni speaks protocol v1: update omni") {
+		t.Errorf("problem %q", in.Problem)
+	}
+	if got := dropReason(&peerproto.VersionError{Err: peerproto.ErrOldVersion}); got != "old_version" {
+		t.Errorf("an old version drops as %q", got)
+	}
+}

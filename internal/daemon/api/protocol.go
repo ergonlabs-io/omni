@@ -251,7 +251,8 @@ type PeerInboundStatus struct {
 	Duplicates int64 `json:"duplicates"`
 	// Dropped is keyed by reason: "malformed", "expired", "not_for_me", "unknown_key",
 	// "undecryptable", "unknown_sender", "revoked", "bad_signature", "misaddressed",
-	// "replay", "cloned" or "too_large".
+	// "replay", "cloned", "too_large", "newer_version" (sealed with a protocol version
+	// newer than this omni opens: update it) or "old_version" (one it no longer opens).
 	Dropped map[string]int64 `json:"dropped,omitempty"`
 	// Held counts the times an envelope was left at the relay to come again, by why:
 	// "clock" (its send time is out of range, as when this device's clock is wrong),

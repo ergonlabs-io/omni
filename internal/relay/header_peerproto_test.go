@@ -38,6 +38,22 @@ func TestTheRelayReadsTheHeaderPeerprotoWrites(t *testing.T) {
 		h.Expires != o.Expires || !bytes.Equal(h.Enc, o.Enc) || h.Len() != o.Len() {
 		t.Fatalf("relay read %+v from %+v", h, o)
 	}
+	// Every version that shares the header is routed, so an omni newer than the relay
+	// still gets through; 0, and the versions reserved for a new header, are refused.
+	for v := 1; v <= 255; v++ {
+		other := bytes.Clone(env)
+		other[0] = byte(v)
+		_, rerr := ParseHeader(other)
+		_, _, perr := peerproto.ParseOuter(other)
+		if want := v <= MaxHeaderVersion; (rerr == nil) != want || (perr == nil) != want {
+			t.Errorf("version %d: relay %v, peerproto %v", v, rerr, perr)
+		}
+	}
+	zero := bytes.Clone(env)
+	zero[0] = 0
+	if _, err := ParseHeader(zero); err == nil {
+		t.Error("relay routed version 0")
+	}
 	// A suite peerproto doesn't take, the relay refuses too.
 	bad := bytes.Clone(env)
 	bad[1], bad[2] = 0x00, 0x01

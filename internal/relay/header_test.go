@@ -64,7 +64,8 @@ func TestParseHeaderRefuses(t *testing.T) {
 		"no tag":          func(b []byte) []byte { return b[:MinEnvelopeLen-1] },
 		"enc cut short":   func(b []byte) []byte { return b[:FixedHeaderLen+32+MinCiphertext] },
 		"fixed part only": func(b []byte) []byte { return b[:FixedHeaderLen-1] },
-		"version":         func(b []byte) []byte { b[0] = 2; return b },
+		"version 0":       func(b []byte) []byte { b[0] = 0; return b },
+		"version 128":     func(b []byte) []byte { b[0] = 128; return b }, // a new header
 		"suite 1":         func(b []byte) []byte { b[2] = 1; return b },
 		"suite 3":         func(b []byte) []byte { b[2] = 3; return b },
 		"suite 0x0102":    func(b []byte) []byte { b[1] = 1; return b },

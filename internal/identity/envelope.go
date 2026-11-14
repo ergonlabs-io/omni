@@ -357,8 +357,25 @@ type Bundle struct {
 	KeyID     KeyID
 	NotBefore time.Time
 	NotAfter  time.Time
-	Sig       []byte // Ed25519, by the device's identity key
+	// Ext is the signed extension: TLV records (tag 1, length 1, value). Empty for
+	// a bundle without one, which is every bundle before protocol versions, and
+	// what a device that speaks only protocol v1 still writes. Tags this build
+	// doesn't know are kept, since the signature covers them, and ignored.
+	Ext []byte
+	Sig []byte // Ed25519, by the device's identity key
 }
+
+// Extension tags.
+const (
+	// ExtVersions lists the protocol versions the device opens, each 1 to
+	// MaxProtocolVersion, strictly ascending. A bundle without it opens only v1.
+	ExtVersions = 0x01
+
+	// MaxProtocolVersion is the highest version a bundle can name. Versions 1 to 127
+	// share v1's outer envelope header (see peerproto.MaxHeaderVersion).
+	MaxProtocolVersion = 0x7f
+	maxExt             = 1024
+)
 
 const (
 	bundleContext = "omni/v1/bundle"
@@ -368,17 +385,96 @@ const (
 // ErrBadBundle is a bundle that doesn't parse, or doesn't verify.
 var ErrBadBundle = errors.New("bad key bundle")
 
-// NewBundle signs k's public half for device with the identity key.
+// NewBundle signs k's public half for device with the identity key. It publishes
+// no protocol versions, which means v1 only.
 func NewBundle(id *Key, device DeviceID, k *EnvelopeKey) (Bundle, error) {
+	return NewVersionedBundle(id, device, k, nil)
+}
+
+// NewVersionedBundle is NewBundle, publishing the protocol versions the device opens.
+// Nil or just v1 writes no extension, so the bundle is exactly what a build before
+// versions wrote.
+func NewVersionedBundle(id *Key, device DeviceID, k *EnvelopeKey, versions []uint8) (Bundle, error) {
 	if len(device) == 0 || len(device) > maxDeviceID {
 		return Bundle{}, fmt.Errorf("%w: device id of %d bytes", ErrBadBundle, len(device))
 	}
 	b := Bundle{Device: device, Suite: k.suite, KEMPub: k.Public(), KeyID: k.id, NotBefore: k.NotBefore, NotAfter: k.NotAfter}
+	if !(len(versions) == 0 || len(versions) == 1 && versions[0] == 1) {
+		if err := checkVersions(versions); err != nil {
+			return Bundle{}, err
+		}
+		b.Ext = append([]byte{ExtVersions, byte(len(versions))}, versions...)
+	}
 	b.Sig = id.Sign(b.signed())
 	return b, nil
 }
 
-// signed is what the signature covers: a context string, then every field.
+// Versions is the protocol versions the bundle's device opens, ascending: those its
+// extension lists, or just v1 when it lists none. Verify checks the list.
+func (b Bundle) Versions() []uint8 {
+	if v, ok := extRecord(b.Ext, ExtVersions); ok {
+		return bytes.Clone(v)
+	}
+	return []uint8{1}
+}
+
+// extRecord finds tag's value in ext; ok is false if it isn't there, or ext doesn't
+// parse.
+func extRecord(ext []byte, tag byte) ([]byte, bool) {
+	for len(ext) >= 2 {
+		t, n := ext[0], int(ext[1])
+		if len(ext) < 2+n {
+			return nil, false
+		}
+		if t == tag {
+			return ext[2 : 2+n], true
+		}
+		ext = ext[2+n:]
+	}
+	return nil, false
+}
+
+// checkExt checks ext is whole TLV records, each tag once, and that a versions
+// record is a good list.
+func checkExt(ext []byte) error {
+	if len(ext) > maxExt {
+		return fmt.Errorf("%w: a %d-byte extension", ErrBadBundle, len(ext))
+	}
+	seen := map[byte]bool{}
+	for len(ext) > 0 {
+		if len(ext) < 2 || len(ext) < 2+int(ext[1]) {
+			return fmt.Errorf("%w: a truncated extension", ErrBadBundle)
+		}
+		t, v := ext[0], ext[2:2+int(ext[1])]
+		if seen[t] {
+			return fmt.Errorf("%w: extension tag %#02x twice", ErrBadBundle, t)
+		}
+		seen[t] = true
+		if t == ExtVersions {
+			if err := checkVersions(v); err != nil {
+				return err
+			}
+		}
+		ext = ext[2+len(v):]
+	}
+	return nil
+}
+
+func checkVersions(vs []uint8) error {
+	if len(vs) == 0 {
+		return fmt.Errorf("%w: an empty list of protocol versions", ErrBadBundle)
+	}
+	for i, v := range vs {
+		if v == 0 || v > MaxProtocolVersion || i > 0 && v <= vs[i-1] {
+			return fmt.Errorf("%w: protocol versions %v aren't ascending, from 1 to %d", ErrBadBundle, vs, MaxProtocolVersion)
+		}
+	}
+	return nil
+}
+
+// signed is what the signature covers: a context string, then every field. Without
+// an extension it is what it was before there were extensions, so bundles signed
+// then still verify.
 func (b Bundle) signed() []byte {
 	out := []byte(bundleContext)
 	out = append(out, byte(len(b.Device)))
@@ -387,12 +483,17 @@ func (b Bundle) signed() []byte {
 	out = append(out, b.KEMPub...)
 	out = append(out, b.KeyID[:]...)
 	out = binary.BigEndian.AppendUint64(out, uint64(b.NotBefore.Unix()))
-	return binary.BigEndian.AppendUint64(out, uint64(b.NotAfter.Unix()))
+	out = binary.BigEndian.AppendUint64(out, uint64(b.NotAfter.Unix()))
+	if len(b.Ext) > 0 {
+		out = binary.BigEndian.AppendUint16(out, uint16(len(b.Ext)))
+		out = append(out, b.Ext...)
+	}
+	return out
 }
 
 // Marshal is the bundle's wire form: device_len (1), device_id, suite (2), kem_pub
 // (its length set by the suite), key_id (8), not_before and not_after (8 each, unix
-// seconds), sig (64).
+// seconds), then, only when there is an extension, ext_len (2) and ext, then sig (64).
 func (b Bundle) Marshal() []byte {
 	return append(b.signed()[len(bundleContext):], b.Sig...)
 }
@@ -416,21 +517,34 @@ func ParseBundle(data []byte) (Bundle, error) {
 		return Bundle{}, fmt.Errorf("%w: %w", ErrBadBundle, err)
 	}
 	p = p[2:]
-	if len(p) != pubLen+8+8+8+ed25519.SignatureSize {
+	fixed := pubLen + 8 + 8 + 8
+	if len(p) < fixed+ed25519.SignatureSize {
 		return Bundle{}, fmt.Errorf("%w: %d bytes", ErrBadBundle, len(data))
 	}
 	b.KEMPub = bytes.Clone(p[:pubLen])
-	p = p[pubLen:]
-	copy(b.KeyID[:], p[:8])
-	b.NotBefore = time.Unix(int64(binary.BigEndian.Uint64(p[8:16])), 0).UTC()
-	b.NotAfter = time.Unix(int64(binary.BigEndian.Uint64(p[16:24])), 0).UTC()
-	b.Sig = bytes.Clone(p[24:])
+	copy(b.KeyID[:], p[pubLen:pubLen+8])
+	b.NotBefore = time.Unix(int64(binary.BigEndian.Uint64(p[pubLen+8:pubLen+16])), 0).UTC()
+	b.NotAfter = time.Unix(int64(binary.BigEndian.Uint64(p[pubLen+16:fixed])), 0).UTC()
+	p = p[fixed:]
+	if len(p) != ed25519.SignatureSize {
+		// An extension: ext_len, at least 1, then that many bytes, then the sig.
+		if len(p) < 2+1+ed25519.SignatureSize {
+			return Bundle{}, fmt.Errorf("%w: %d bytes", ErrBadBundle, len(data))
+		}
+		n := int(binary.BigEndian.Uint16(p))
+		if n == 0 || len(p) != 2+n+ed25519.SignatureSize {
+			return Bundle{}, fmt.Errorf("%w: %d bytes", ErrBadBundle, len(data))
+		}
+		b.Ext = bytes.Clone(p[2 : 2+n])
+		p = p[2+n:]
+	}
+	b.Sig = bytes.Clone(p)
 	return b, nil
 }
 
 // Verify checks the bundle was signed by identity, is for a known suite, carries a
-// public key of that suite's length, names it by its id, and has a validity that ends
-// after it starts.
+// public key of that suite's length, names it by its id, has a validity that ends
+// after it starts, and an extension that parses.
 func (b Bundle) Verify(identity ed25519.PublicKey) error {
 	kem, _, _, err := b.Suite.HPKE()
 	if err != nil {
@@ -446,6 +560,9 @@ func (b Bundle) Verify(identity ed25519.PublicKey) error {
 		return fmt.Errorf("%w: valid from %s to %s", ErrBadBundle, b.NotBefore, b.NotAfter)
 	case !ed25519.Verify(identity, b.signed(), b.Sig):
 		return fmt.Errorf("%w: the signature doesn't verify", ErrBadBundle)
+	}
+	if err := checkExt(b.Ext); err != nil {
+		return err
 	}
 	if _, err := kem.NewPublicKey(b.KEMPub); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadBundle, err)

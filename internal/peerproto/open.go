@@ -124,7 +124,18 @@ type Receiver struct {
 	Log      *slog.Logger // nil means slog.Default()
 	Now      func() time.Time
 
+	// versions is what it opens; nil is Supported. Tests simulating another build
+	// set it.
+	versions []uint8
+
 	mu sync.Mutex
+}
+
+func (r *Receiver) vers() []uint8 {
+	if r.versions == nil {
+		return Supported
+	}
+	return r.versions
 }
 
 // Delivered is an envelope that passed every check.
@@ -142,7 +153,8 @@ type Delivered struct {
 
 const retention, skew = identity.Retention, identity.ClockSkew
 
-// Open checks env in order and returns its message, or why it was refused: expiry,
+// Open checks env in order and returns its message, or why it was refused: protocol
+// version, expiry,
 // recipient, envelope key, decryption, sender, signature, inner recipient, send time,
 // sequence window, message id. A refusal is logged without the plaintext, and none is
 // returned with it.
@@ -181,6 +193,13 @@ func (r *Receiver) now() time.Time {
 
 func (r *Receiver) open(env []byte, keep func(*Delivered) error) (*Delivered, error) {
 	now := r.now()
+	// The version comes first: an envelope from a newer omni says so, whatever else
+	// this build can't read in it.
+	if len(env) >= FixedHeaderLen && env[0] != 0 {
+		if err := checkVersion(env[0], r.vers()); err != nil {
+			return nil, err
+		}
+	}
 	o, ct, err := ParseOuter(env)
 	if err != nil {
 		return nil, err
@@ -332,7 +351,7 @@ func (r *Receiver) nack(relayID RelayID, past int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n.Bundle, err = identity.NewBundle(r.Identity, r.Device, k); err != nil {
+	if n.Bundle, err = identity.NewVersionedBundle(r.Identity, r.Device, k, r.vers()); err != nil {
 		return nil, err
 	}
 	n.Sig = r.Identity.Sign(n.signed())
