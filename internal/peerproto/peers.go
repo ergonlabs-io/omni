@@ -890,6 +890,9 @@ type PinResult struct {
 	Rotated string
 	// Again says the same key was pinned already and was renewed.
 	Again bool
+	// Unquarantined says the key had been caught cloned, and pairing it again lifted
+	// that: see ErrClonedIdentity.
+	Unquarantined bool
 }
 
 // KeyChangeError is a device presenting a key other than the one pinned for it,
@@ -992,6 +995,10 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 	})
 	if errors.Is(err, errDryRun) {
 		err = nil
+	} else if err == nil && in.VouchedByKey == "" && p.dir != nil {
+		// Pairing directly is this device's person settling which device holds the
+		// key, so it lifts a clone quarantine. A vouch is only the voucher's word.
+		res.Unquarantined, err = clearQuarantine(*p.dir, identity.IdentityHash(in.Identity), p.clock())
 	}
 	if refused != nil {
 		// Recorded apart from the refused change, which wrote nothing.

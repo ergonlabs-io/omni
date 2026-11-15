@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -260,10 +261,10 @@ func (m *MemoryReplay) Quarantined(fp [32]byte) (bool, error) {
 // smaller now and then. One process uses it at a time; the daemon's lease sees to
 // that.
 type FileReplay struct {
-	mu     sync.Mutex
-	dir    identity.PrivateDir
-	pairs  map[Pair]*journal
-	cloned map[[32]byte]bool // what quarantined has found out, either way
+	mu    sync.Mutex
+	dir   identity.PrivateDir
+	pairs map[Pair]*journal
+	quar  map[[32]byte]quarantine // what quarantined has found out, either way
 }
 
 // journal is one pair's file and what it rebuilds to. records mirrors the file
@@ -291,7 +292,7 @@ func OpenFileReplay(home string) (*FileReplay, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FileReplay{dir: d, pairs: map[Pair]*journal{}, cloned: map[[32]byte]bool{}}, nil
+	return &FileReplay{dir: d, pairs: map[Pair]*journal{}, quar: map[[32]byte]quarantine{}}, nil
 }
 
 // syncJournal makes an appended record last, and writeJournal appends it. Tests that
@@ -402,10 +403,16 @@ func (fr *FileReplay) read(name string, j *journal, now time.Time) (int64, error
 func (fr *FileReplay) Accept(p Pair, a Arrival, now time.Time) error {
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	if cloned, err := fr.quarantined(p.From); err != nil {
+	q, err := fr.quarantined(p.From)
+	switch {
+	case err != nil:
 		return err
-	} else if cloned {
+	case q.cloned:
 		return ErrClonedIdentity
+	case !q.since.IsZero() && a.SentAt.Before(q.since.Add(-skew)):
+		// The stream started afresh when the key was paired again, and this is from
+		// the one before: refused, as the journal it was in would have refused it.
+		return fmt.Errorf("%w: sent before the device was paired again", ErrReplay)
 	}
 	j, err := fr.load(p, now)
 	if err != nil {
@@ -416,7 +423,7 @@ func (fr *FileReplay) Accept(p Pair, a Arrival, now time.Time) error {
 		if err := fr.dir.WriteFile(clonedName(p.From), []byte(now.UTC().Format(time.RFC3339)+"\n")); err != nil {
 			return errors.Join(verdict, err)
 		}
-		fr.cloned[p.From] = true
+		fr.quar[p.From] = quarantine{cloned: true}
 	}
 	if !record {
 		return verdict
@@ -518,23 +525,114 @@ func (fr *FileReplay) compact(p Pair, j *journal, now time.Time) error {
 func (fr *FileReplay) Quarantined(fp [32]byte) (bool, error) {
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	return fr.quarantined(fp)
+	q, err := fr.quarantined(fp)
+	return q.cloned, err
 }
 
-func (fr *FileReplay) quarantined(fp [32]byte) (bool, error) {
-	if cloned, ok := fr.cloned[fp]; ok {
-		return cloned, nil
+// A key's quarantine file, cloned-<fp>, holds one line:
+//
+//	<time>          caught cloned then: nothing from the key is taken
+//	cleared <time>  paired again then (clearQuarantine), and its journals not yet started afresh
+//	reset <time>    paired again then, and its journals started afresh: nothing sent before
+//	                then, less ClockSkew, is taken
+//
+// Pairing runs in the CLI and only writes "cleared"; the receiver, which owns the
+// journals, starts them afresh when it next reads the file, so no process but it
+// ever writes a journal.
+type quarantine struct {
+	cloned bool
+	since  time.Time // when it was paired again
+	reset  bool
+}
+
+const (
+	quarantineCleared = "cleared "
+	quarantineReset   = "reset "
+)
+
+func parseQuarantine(data []byte) quarantine {
+	line := strings.TrimSpace(string(data))
+	for _, prefix := range []string{quarantineCleared, quarantineReset} {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			if t, err := time.Parse(time.RFC3339Nano, rest); err == nil {
+				return quarantine{since: t, reset: prefix == quarantineReset}
+			}
+		}
 	}
-	_, err := fr.dir.ReadFile(clonedName(fp), 64)
+	// A time, or anything else: refused, as damage to the file mustn't let a clone in.
+	return quarantine{cloned: true}
+}
+
+// quarantined reads the key's quarantine, starting its journals afresh if it was
+// paired again since. A quarantine is read from the file again each time, since
+// pairing in another process may have lifted it; anything else is cached.
+func (fr *FileReplay) quarantined(fp [32]byte) (quarantine, error) {
+	if q, ok := fr.quar[fp]; ok && !q.cloned {
+		return q, nil
+	}
+	data, err := fr.dir.ReadFile(clonedName(fp), 128)
 	if errors.Is(err, fs.ErrNotExist) {
-		fr.cloned[fp] = false
+		fr.quar[fp] = quarantine{}
+		return quarantine{}, nil
+	}
+	if err != nil {
+		return quarantine{cloned: true}, err
+	}
+	q := parseQuarantine(data)
+	if !q.cloned && !q.reset {
+		if err := fr.startAfresh(fp); err != nil {
+			return quarantine{cloned: true}, err
+		}
+		if err := fr.dir.WriteFile(clonedName(fp), []byte(quarantineReset+q.since.UTC().Format(time.RFC3339Nano)+"\n")); err != nil {
+			return quarantine{cloned: true}, err
+		}
+		q.reset = true
+	}
+	fr.quar[fp] = q
+	return q, nil
+}
+
+// startAfresh drops every journal of envelopes from the key fp, open or not. A crash
+// part way leaves the file saying "cleared", so it is done again.
+func (fr *FileReplay) startAfresh(fp [32]byte) error {
+	for p, j := range fr.pairs {
+		if p.From == fp {
+			j.f.Close()
+			delete(fr.pairs, p)
+		}
+	}
+	names, err := fr.dir.List()
+	if err != nil {
+		return err
+	}
+	prefix := "replay-" + hex.EncodeToString(fp[:]) + "-"
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			if err := fr.dir.Remove(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// clearQuarantine lifts the quarantine on the key whose IdentityHash is fp, if it has
+// one, because this device's person paired it again at now: they have settled which
+// device holds the key. The receiver starts the key's sequence stream afresh, as a
+// new pairing does (SP-04), and takes nothing it sent before now. dir is the peers
+// directory; pairing calls this through PinnedPeers.
+func clearQuarantine(dir identity.PrivateDir, fp [32]byte, now time.Time) (bool, error) {
+	data, err := dir.ReadFile(clonedName(fp), 128)
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	fr.cloned[fp] = true
-	return true, nil
+	if !parseQuarantine(data).cloned {
+		return false, nil
+	}
+	return true, dir.WriteFile(clonedName(fp), []byte(quarantineCleared+now.UTC().Format(time.RFC3339Nano)+"\n"))
 }
 
 // Close closes the journals.

@@ -450,6 +450,10 @@ func peersPair(home string, args []string) int {
 		fmt.Fprintf(os.Stdout, "%s rotated its key: %s -> %s, on a valid succession statement.\n",
 			p.Name, res.Rotated, identity.Fingerprint(p.Identity))
 	}
+	if res.Unquarantined {
+		fmt.Fprintf(os.Stdout, "%s's key had been caught sending from two devices at once. Pairing again lets it in; "+
+			"if a copy of it is still running, it will be caught again.\n", p.Name)
+	}
 	fmt.Fprintf(os.Stdout, "Paired with %s (it calls itself %s)\nfingerprint: %s\nsafety number: %s\ngrant until: %s\n",
 		p.Name, p.Device, identity.Fingerprint(p.Identity), res.SafetyNumber, p.GrantUntil.Local().Format(time.DateTime))
 	fmt.Fprintln(os.Stdout, "The other device shows the same safety number. Compare them out of band if you want to be sure.")

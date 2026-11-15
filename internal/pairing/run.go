@@ -118,6 +118,9 @@ type Result struct {
 	// came with a valid succession to the new one: shown, not hidden.
 	Rotated string
 	Again   bool
+	// Unquarantined says the key had been caught sending from two devices at once, and
+	// pairing again lifted that.
+	Unquarantined bool
 }
 
 // errNameRequired is a pairing or an accepted vouch with no name for the device.
@@ -198,7 +201,7 @@ func Pair(ctx context.Context, o Options) (Result, error) {
 			if err != nil {
 				return err
 			}
-			res = Result{Peer: r.Peer, SafetyNumber: f.SafetyNumber, Rotated: r.Rotated, Again: r.Again}
+			res = Result{Peer: r.Peer, SafetyNumber: f.SafetyNumber, Rotated: r.Rotated, Again: r.Again, Unquarantined: r.Unquarantined}
 			return nil
 		},
 	}

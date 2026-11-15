@@ -46,7 +46,8 @@ var (
 	// numbers one device's runs use never overlap. Two copies of one counter state
 	// hand out the same numbers, so the receiver sees two epochs whose sequence
 	// numbers interleave, or one seq used for two messages. The receiver then
-	// refuses everything from that identity key until it is pinned again.
+	// refuses everything from that identity key until this device's person pairs
+	// it again, which starts its sequence stream afresh (PinnedPeers.PinPaired).
 	ErrClonedIdentity = errors.New("two devices are sending as one identity key")
 )
 
@@ -262,7 +263,7 @@ func (r *Receiver) open(env []byte, keep func(*Delivered) error) (*Delivered, er
 	if cloned, err := r.State.Quarantined(in.fromFP); err != nil {
 		return nil, err
 	} else if cloned {
-		return nil, fmt.Errorf("%w: %s, until it is pinned again", ErrClonedIdentity, identity.Fingerprint(peer.Identity))
+		return nil, fmt.Errorf("%w: %s, until it is paired again", ErrClonedIdentity, identity.Fingerprint(peer.Identity))
 	}
 	if !ed25519.Verify(peer.Identity, signedBytes(header, plain[:len(plain)-ed25519.SignatureSize]), in.sig) {
 		return nil, ErrBadSignature
