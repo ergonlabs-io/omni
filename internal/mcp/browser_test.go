@@ -35,7 +35,7 @@ import (
 // These run omni's real browser server, from the catalog, on the installed Chrome,
 // against a site on loopback and with no model at all. They need what
 // `make browser-driver` leaves in dist/ for this platform, and a Chrome or Edge the
-// driver may drive: without either they are skipped, and say so.
+// driver may drive: without either they skip, or fail with OMNI_REQUIRE_BUNDLES=1.
 
 const browserName = "omni.browser"
 
@@ -118,16 +118,6 @@ var liveBundle = sync.OnceValues(func() (string, error) {
 	return root + "\n" + manifest, os.Rename(build, b.Dir())
 })
 
-// bundleMissing skips a test that needs the built driver, or fails it where
-// OMNI_REQUIRE_BUNDLES=1 says the bundles were built, as CI does.
-func bundleMissing(t *testing.T, err error) {
-	t.Helper()
-	if os.Getenv("OMNI_REQUIRE_BUNDLES") == "1" {
-		t.Fatal(err)
-	}
-	t.Skip(err)
-}
-
 // removeLiveBundle removes what liveBundle made, if it made anything.
 func removeLiveBundle() {
 	if liveRoot != "" {
@@ -203,16 +193,16 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 	}
 	made, err := liveBundle()
 	if err != nil {
-		bundleMissing(t, err)
+		livePrerequisiteMissing(t, err)
 	}
 	chrome, err := driver.FindChrome()
 	if err != nil {
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	// In a sandbox that denies launch services, Chrome aborts as it starts and macOS
 	// puts a crash dialog on the person's screen, so it isn't started at all.
 	if err := driver.AppsReachable(); err != nil {
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	root, manifest, _ := strings.Cut(made, "\n")
 	run, err := os.MkdirTemp(root, "run")
@@ -832,16 +822,16 @@ func seedServiceWorker(t *testing.T, site *mockSite, profile string) {
 	t.Helper()
 	made, err := liveBundle()
 	if err != nil {
-		bundleMissing(t, err)
+		livePrerequisiteMissing(t, err)
 	}
 	chrome, err := driver.FindChrome()
 	if err != nil {
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	// In a sandbox that denies launch services, Chrome aborts as it starts and macOS
 	// puts a crash dialog on the person's screen, so it isn't started at all.
 	if err := driver.AppsReachable(); err != nil {
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	root, manifest, _ := strings.Cut(made, "\n")
 	bundle := driver.Bundle{Root: filepath.Join(root, "servers"), Platform: driver.Platform(), Manifest: manifest}.Dir()

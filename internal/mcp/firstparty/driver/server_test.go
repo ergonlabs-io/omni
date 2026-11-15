@@ -20,14 +20,11 @@ func TestThePinnedBundleHoldsThisBuildsServers(t *testing.T) {
 	dir := filepath.Join("..", "..", "..", "..", "dist", "browser-driver", driver.Platform())
 	manifest, err := os.ReadFile(filepath.Join(dir, driver.ManifestName))
 	if err != nil {
-		if os.Getenv("OMNI_REQUIRE_BUNDLES") == "1" {
-			t.Fatalf("no bundle built, and OMNI_REQUIRE_BUNDLES is set: %v", err)
-		}
-		t.Skip("no bundle built: run make browser-driver")
+		livePrerequisiteMissing(t, "no bundle built: run make browser-driver")
 	}
 	sum := sha256.Sum256(manifest)
 	if hex.EncodeToString(sum[:]) != driver.Pinned().Bundle[driver.Platform()].Manifest {
-		t.Skip("the bundle built isn't the pinned one")
+		livePrerequisiteMissing(t, "the bundle built isn't the pinned one")
 	}
 	err = fs.WalkDir(driver.Servers, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

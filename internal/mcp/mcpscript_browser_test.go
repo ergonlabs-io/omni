@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -33,7 +34,7 @@ func scriptNode(t *testing.T) (string, []string) {
 	t.Helper()
 	path, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("no node on PATH to stand in for the pinned runtime")
+		livePrerequisiteMissing(t, "no node on PATH to stand in for the pinned runtime")
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -61,7 +62,7 @@ func testRunner(t *testing.T) *ScriptRunner {
 	}
 	_, cleanup, err := r.Command(probe)
 	if errors.Is(err, sandbox.ErrUnavailable) {
-		t.Skipf("no sandbox here: %v", err)
+		livePrerequisiteMissing(t, fmt.Sprintf("no sandbox here: %v", err))
 	}
 	if err != nil {
 		t.Fatal(err)
