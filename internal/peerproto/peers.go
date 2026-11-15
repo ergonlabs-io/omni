@@ -99,8 +99,14 @@ type PendingVouch struct {
 	Received  time.Time
 }
 
-// maxPendingVouches caps the vouches kept waiting; the oldest go first.
-const maxPendingVouches = 32
+// maxPendingVouches caps the vouches kept waiting, and maxVouchesPerVoucher those
+// from any one voucher. A voucher over its share loses its own oldest, and when the
+// whole is over, the voucher with the most waiting does, so one paired device sending
+// vouch after vouch never pushes out another's.
+const (
+	maxPendingVouches    = 32
+	maxVouchesPerVoucher = 8
+)
 
 // Peers is who this device will take envelopes from. PinnedPeers is the one the
 // daemon and pairing share.
@@ -1051,12 +1057,38 @@ func (p *PinnedPeers) AddVouch(v PendingVouch) error {
 				return nil
 			}
 		}
-		p.vouches = append(p.vouches, v)
-		if len(p.vouches) > maxPendingVouches {
-			p.vouches = slices.Clone(p.vouches[len(p.vouches)-maxPendingVouches:])
-		}
+		p.vouches = trimVouches(append(slices.Clone(p.vouches), v))
 		return nil
 	})
+}
+
+// trimVouches drops vouches, oldest first, from whichever voucher has more than its
+// share waiting, and then from whichever has the most, until the caps hold.
+func trimVouches(vs []PendingVouch) []PendingVouch {
+	voucherOf := func(w PendingVouch) [32]byte {
+		v, err := ParseVouch(w.Statement)
+		if err != nil {
+			return [32]byte{} // never kept so; counted together if it were
+		}
+		return v.Voucher
+	}
+	for {
+		count := map[[32]byte]int{}
+		var most [32]byte
+		for _, w := range vs {
+			who := voucherOf(w)
+			count[who]++
+			if count[who] > count[most] {
+				most = who
+			}
+		}
+		if count[most] <= maxVouchesPerVoucher && len(vs) <= maxPendingVouches {
+			return vs
+		}
+		// vs is oldest first, so the first of most's is its oldest.
+		i := slices.IndexFunc(vs, func(w PendingVouch) bool { return voucherOf(w) == most })
+		vs = slices.Delete(vs, i, i+1)
+	}
 }
 
 // Vouches are the vouches waiting, oldest first.
