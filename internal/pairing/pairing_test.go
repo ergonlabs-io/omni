@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -399,5 +400,62 @@ func TestAcceptVouchRefusesABundleTheSubjectDidntSign(t *testing.T) {
 	}
 	if _, ok, _ := store.Lookup(identity.IdentityHash(subject.Public())); ok {
 		t.Fatal("the subject was pinned")
+	}
+}
+
+// C3-18 L2: a vouch for a device already paired, and still trusted, adds nothing, and
+// accepting it must not rewrite the pin: a vouch naming another device id would leave
+// the device's envelopes refused, and one with no bundle would leave nothing to seal to.
+func TestAVouchForADevicePairedAlreadyChangesNothing(t *testing.T) {
+	voucherKey, me := mustKey(t), newMachine(t, "sam-mac")
+	meKey, err := identity.LoadDeviceKey(me.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := me.store(t)
+	now := time.Now()
+	if _, err := store.PinPaired(peerproto.NewPin{Name: "priya-laptop", Device: "priya-laptop", Identity: voucherKey.Public(),
+		GrantUntil: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	phone := newMachine(t, "priya-phone")
+	subject, err := identity.LoadDeviceKey(phone.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := identity.CurrentBundle(phone.home, "priya-phone", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PinPaired(peerproto.NewPin{Name: "phone", Device: "priya-phone", Identity: subject.Public(),
+		Bundle: bundle.Marshal(), GrantUntil: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	before, _, _ := store.ByName("phone")
+	for name, device := range map[string]identity.DeviceID{"phone": "priya-phone-2", "phone-again": "priya-phone"} {
+		v, err := peerproto.NewVouch(voucherKey, meKey.Public(), subject.Public(), device, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddVouch(peerproto.PendingVouch{ID: v.ID(), Statement: v.Marshal(), Received: now}); err != nil {
+			t.Fatal(err)
+		}
+		list, err := ListVouches(me.home, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pv := range list {
+			if pv.ID == v.ID() && !strings.Contains(pv.Problem, "already paired") {
+				t.Errorf("%s: listed with problem %q", name, pv.Problem)
+			}
+		}
+		if _, err := AcceptVouch(me.home, v.ID(), name, 0, now); err == nil || !strings.Contains(err.Error(), "already paired") {
+			t.Errorf("%s: accept: %v", name, err)
+		}
+	}
+	after, _, _ := store.ByName("phone")
+	if after.Device != before.Device || !bytes.Equal(after.Bundle, before.Bundle) || after.VouchedByKey != "" || !after.GrantUntil.Equal(before.GrantUntil) {
+		t.Fatalf("the pin changed: device %q -> %q, bundle %d -> %d bytes, vouched by %q", before.Device, after.Device,
+			len(before.Bundle), len(after.Bundle), after.VouchedByKey)
 	}
 }

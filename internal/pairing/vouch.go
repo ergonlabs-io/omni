@@ -77,6 +77,11 @@ func checkVouch(store *peerproto.PinnedPeers, me *identity.Key, w peerproto.Pend
 	if err := v.Verify(voucher.Identity, me.Public(), now); err != nil {
 		return v, voucher, err
 	}
+	if have, ok, err := store.Lookup(identity.IdentityHash(v.Subject)); err != nil {
+		return v, voucher, err
+	} else if ok && have.Live(now) {
+		return v, voucher, fmt.Errorf("%w, as %q: the vouch adds nothing; reject it", peerproto.ErrAlreadyPaired, have.Name)
+	}
 	// The bundle is pinned with the device, as pairing pins one, so it is held to what
 	// pairing holds one to: signed by the subject's key, for the device the vouch
 	// names. The voucher's signature over it says only that the voucher passed it on.

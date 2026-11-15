@@ -922,6 +922,9 @@ func (p *PinnedPeers) CheckPin(in NewPin) error {
 	return err
 }
 
+// ErrAlreadyPaired is a vouch for a key pinned already, and live.
+var ErrAlreadyPaired = errors.New("that device is already paired")
+
 // errDryRun ends a CheckPin's update without writing.
 var errDryRun = errors.New("dry run")
 
@@ -937,6 +940,11 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 	err := p.update(func() error {
 		now := p.clock().UTC()
 		newFP := identity.IdentityHash(in.Identity)
+		if have, ok := p.byFP[newFP]; ok && in.VouchedByKey != "" && have.Live(now) {
+			// A vouch adds nothing to a pin that is live, and what it says of the device
+			// (its id, its bundle) is only the voucher's word for what the pin has first hand.
+			return fmt.Errorf("%w, as %q: the vouch adds nothing; reject it", ErrAlreadyPaired, have.Name)
+		}
 		// The device's live pin with another key, if any.
 		var oldFP [32]byte
 		var old Peer
