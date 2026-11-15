@@ -154,3 +154,90 @@ jobs:
 
       # `make docs-build` deliberately does not install dependencies.
       - run: make docs-build
+
+  relay-chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm and kind
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz
+          curl -fsSLO https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz.sha256sum
+          sha256sum --check helm-v3.17.3-linux-amd64.tar.gz.sha256sum
+          tar -xzf helm-v3.17.3-linux-amd64.tar.gz
+          sudo install linux-amd64/helm /usr/local/bin/helm
+          curl -fsSL -o kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          curl -fsSL -o kind.sha256sum https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64.sha256sum
+          # The upstream checksum names kind-linux-amd64.
+          mv kind kind-linux-amd64
+          sha256sum --check kind.sha256sum
+          sudo install kind-linux-amd64 /usr/local/bin/kind
+          command -v kubectl
+
+      - name: Check and build the relay
+        run: |
+          make relay-chart-check
+          make relay-image VERSION=chart-ci
+
+      - name: Create cluster and load image
+        run: |
+          kind create cluster --name relay-chart --wait 120s
+          kind load docker-image omni-relay:chart-ci --name relay-chart
+
+      - name: Install with an existing TLS Secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl create namespace relay-test
+          # Ephemeral CI certificate only; no production credentials are needed.
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=relay.example.test -addext subjectAltName=DNS:relay.example.test \
+            -keyout "$RUNNER_TEMP/relay.key" -out "$RUNNER_TEMP/relay.crt" 2>/dev/null
+          kubectl -n relay-test create secret tls relay-tls \
+            --cert="$RUNNER_TEMP/relay.crt" --key="$RUNNER_TEMP/relay.key"
+          helm install omni-relay deploy/helm/omni-relay --namespace relay-test \
+            --set image.repository=omni-relay --set image.tag=chart-ci \
+            --set image.pullPolicy=Never --set origin=wss://relay.example.test \
+            --set tls.existingSecret=relay-tls --wait --timeout 180s
+
+      - name: Check HTTPS through the Service and after a restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          check_relay() {
+            kubectl -n relay-test port-forward service/omni-relay-relay 18443:443 >"$RUNNER_TEMP/relay-forward.log" 2>&1 &
+            forward_pid=$!
+            trap 'kill "$forward_pid" 2>/dev/null || true' EXIT
+            response=$(curl --fail --silent --show-error --noproxy '*' \
+              --retry 15 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 \
+              --cacert "$RUNNER_TEMP/relay.crt" \
+              --connect-to relay.example.test:443:127.0.0.1:18443 \
+              https://relay.example.test/healthz)
+            test "$response" = ok
+            kill "$forward_pid"
+            wait "$forward_pid" || true
+            trap - EXIT
+          }
+          check_relay
+          # Reopening the same PVC also checks private directory permissions.
+          kubectl -n relay-test rollout restart deployment/omni-relay-relay
+          kubectl -n relay-test rollout status deployment/omni-relay-relay --timeout=180s
+          check_relay
+
+      - name: Show diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n relay-test get pods,pvc,service
+          kubectl -n relay-test describe pods
+          kubectl -n relay-test logs deployment/omni-relay-relay --all-containers --tail=100
+
+      - name: Delete cluster
+        if: always()
+        run: |
+          kind delete cluster --name relay-chart
+          rm -f "$RUNNER_TEMP/relay.key" "$RUNNER_TEMP/relay.crt"

@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image
+.PHONY: bench-fixtures all build test test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -40,6 +40,11 @@ relay-image:
 	docker build -f cmd/omni-relay/Dockerfile \
 		--build-arg VERSION=$(DIST_VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t omni-relay:$(DIST_VERSION) .
+
+# Offline validation; no cluster or chart dependencies needed.
+relay-chart-check:
+	helm lint deploy/helm/omni-relay
+	helm template omni-relay deploy/helm/omni-relay >/dev/null
 
 test:
 	go test -timeout=$(TEST_TIMEOUT) ./...

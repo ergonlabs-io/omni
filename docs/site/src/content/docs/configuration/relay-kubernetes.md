@@ -1,0 +1,158 @@
+---
+title: Relay on Kubernetes
+summary: Deploy omni-relay with Helm, persistent storage and a TLS certificate you manage.
+last_updated: 2026-11-15
+related:
+  - ../configuration/self-hosted-relay/
+  - ../configuration/configuration-file/
+---
+
+# Relay on Kubernetes
+
+The chart in `deploy/helm/omni-relay` runs one relay with persistent storage. See
+[Self-hosted relay](../self-hosted-relay/) for what it keeps, its limits, and how to
+connect your devices.
+
+## Before you start
+
+You need a Kubernetes cluster (1.23 or later), Helm 3, `kubectl`, a DNS name, and a
+TLS certificate your devices trust. The cluster needs a storage class that can
+provision a writable volume, or an existing claim in the relay's namespace. Its
+volume must support Unix ownership and permissions, and `fsGroup`, or already
+allow user 65532 to create directories at its root.
+
+From a checkout of omni, build the image and push it to a registry your cluster
+can reach. Replace the registry and tag in these examples with yours:
+
+```sh
+make relay-image VERSION=relay-1
+docker tag omni-relay:relay-1 registry.example.com/omni-relay:relay-1
+docker push registry.example.com/omni-relay:relay-1
+kubectl create namespace omni-relay
+```
+
+Have your certificate manager create a TLS Secret named `relay-tls` in that
+namespace, with keys `tls.crt` (the certificate chain) and `tls.key` (the private
+key). The chart only mounts an existing Secret; keep private keys out of values
+files. Devices prove their identity with device keys, so there is no shared relay
+password or token to configure.
+
+## Install
+
+Save this as `relay-values.yaml`:
+
+```yaml
+image:
+  repository: registry.example.com/omni-relay
+  tag: relay-1
+origin: wss://relay.example.com
+tls:
+  existingSecret: relay-tls
+service:
+  type: LoadBalancer
+persistence:
+  size: 8Gi
+```
+
+Then install from the repository root:
+
+```sh
+helm install omni-relay deploy/helm/omni-relay \
+  --namespace omni-relay -f relay-values.yaml --wait --timeout 5m
+kubectl -n omni-relay get service omni-relay-relay
+```
+
+Point DNS at the load balancer. It must forward TCP port 443 to the Service
+without terminating TLS; the relay listens on 8443 inside the pod. If your
+provider needs annotations for a TCP load balancer, set `service.annotations`.
+Check that `https://relay.example.com/healthz` answers `ok`. The pod's startup,
+readiness and liveness probes use that same endpoint over HTTPS.
+
+Set each device's relay URL to the exact `origin` value. Include the external port
+if it isn't 443. Leave paths out of the public URL: devices connect at `/v1/relay`.
+
+## Values that matter
+
+- **`image.repository`, `image.tag`** name the image you built. Use a fixed tag for
+  each upgrade. `imagePullSecrets` takes a list such as `[{name: registry-auth}]`
+  naming existing registry Secrets in the namespace.
+- **`origin`** is the public `wss://` URL your devices sign when they connect. Keep
+  it stable across upgrades.
+- **`tls.existingSecret`** names the relay's certificate Secret.
+- **`persistence.storageClass`** selects a storage class. The default uses the
+  cluster's default class; `""` requests no class. `persistence.existingClaim`
+  reuses a claim instead of creating one.
+- **`relay.retention`**, **`relay.maxStoreBytes`** and **`relay.maxConnections`**
+  bound stored messages and connections. Defaults are seven days, 4 GiB and 1,000
+  connections. Leave space above the byte limit for file and allow-list overhead.
+  `relay.extraArgs` takes additional nonsecret command-line flags, such as
+  `["-rate-per-second=10", "-rate-burst=50"]`; don't override the chart's listen,
+  data directory or TLS flags.
+- **`resources`** sets CPU and memory requests and limits. Defaults request 100m
+  CPU and 128 MiB memory, with limits of one CPU and 512 MiB. Watch usage and
+  adjust for your traffic and queue size.
+
+The relay runs as user 65532, with a read-only root filesystem and no service
+account token. It creates a private `queue/` directory inside the volume for its
+store. An existing store there must belong to 65532 with directories at `0700`
+and files at `0600`. The pod uses `fsGroupChangePolicy: OnRootMismatch` so mounting
+an initialized volume doesn't make private directories group-readable again.
+Storage drivers that change permissions themselves must preserve those modes.
+
+## TLS and Ingress
+
+TLS stays enabled in the relay. Plain WebSocket mode binds only to loopback and
+can't receive traffic from a Kubernetes Service.
+
+An optional Ingress routes `/` without rewriting paths. Your controller must
+support WebSockets and either HTTPS upstreams or TLS passthrough. For example,
+an ingress-nginx controller configured for HTTPS upstreams can use:
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  host: relay.example.com
+  tlsSecretName: relay-tls
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+```
+
+Keep `service.type: ClusterIP` when using an Ingress. The controller's TLS and
+upstream certificate verification settings are controller-specific; configure
+trust for the relay's certificate if upstream verification is enabled. With
+passthrough, the relay presents its certificate directly to devices.
+
+The relay trusts a client-address header only from loopback. A separate ingress
+pod's forwarded header is ignored, so clients behind it can share the pairing
+mailbox quota for one source address. Account for that when setting
+`-max-mailboxes-per-source`, or use a network path that preserves source addresses.
+
+## Upgrade and keep the store
+
+Back up the volume before upgrading; stop the relay while taking a file copy.
+Update the image tag in your values file, then run:
+
+```sh
+helm upgrade omni-relay deploy/helm/omni-relay \
+  --namespace omni-relay -f relay-values.yaml --wait --timeout 5m
+```
+
+The Deployment uses one replica and a `Recreate` strategy. Upgrades briefly
+disconnect devices, which reconnect by themselves; queued messages survive.
+Pairing mailboxes live in memory, so restart any pairing still in progress.
+Don't scale the Deployment or share its store with another relay process.
+
+The relay reads its TLS certificate at startup. After your certificate manager
+rotates the Secret, restart the Deployment to pick it up:
+
+```sh
+kubectl -n omni-relay rollout restart deployment/omni-relay-relay
+kubectl -n omni-relay rollout status deployment/omni-relay-relay
+```
+
+A chart-created PVC is retained on `helm uninstall`. To reinstall with that
+store, set `persistence.existingClaim` to its name (`omni-relay-relay` in these
+examples). Delete the claim yourself only when you mean to discard the store.

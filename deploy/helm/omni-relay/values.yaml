@@ -1,0 +1,56 @@
+# Build with make relay-image and push to your own registry before installing.
+image:
+  repository: omni-relay
+  tag: latest
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Must exactly match the URL configured on devices, including a nonstandard port.
+origin: wss://relay.example.com
+# Existing Secret in this namespace with tls.crt and tls.key. Never put keys here.
+tls:
+  existingSecret: omni-relay-tls
+
+service:
+  type: ClusterIP
+  port: 443
+  annotations: {}
+
+# The backend always speaks HTTPS. Configure your controller for HTTPS upstreams
+# or TLS passthrough; plain HTTP upstreams cannot reach the relay.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: relay.example.com
+  # Existing edge TLS Secret. Empty omits spec.tls (e.g. TLS passthrough).
+  tlsSecretName: ""
+
+persistence:
+  # Empty creates a PVC retained on uninstall. Set to reuse an existing claim.
+  existingClaim: ""
+  size: 8Gi
+  # null uses the cluster default; "" explicitly requests no storage class.
+  storageClass: null
+  accessModes:
+    - ReadWriteOnce
+
+relay:
+  retention: 168h
+  maxStoreBytes: 4294967296
+  maxConnections: 1000
+  # Additional nonsecret flags from omni-relay -help, such as rate limits.
+  extraArgs: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

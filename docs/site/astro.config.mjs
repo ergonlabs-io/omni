@@ -54,6 +54,7 @@ export default defineConfig({
 						{ label: 'Project settings', slug: 'configuration/project-settings' },
 						{ label: 'Permissions', slug: 'configuration/permissions' },
 						{ label: 'Self-hosted relay', slug: 'configuration/self-hosted-relay' },
+						{ label: 'Relay on Kubernetes', slug: 'configuration/relay-kubernetes' },
 						{ label: 'Environment variables', slug: 'configuration/environment-variables' },
 					],
 				},

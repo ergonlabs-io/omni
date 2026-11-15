@@ -263,6 +263,8 @@ refused too; the device sends it again, or gets the message again when it next
 connects. The sender can try again later. A message
 larger than `max_envelope_bytes` ends the connection.
 
+For Kubernetes, see [Relay on Kubernetes](../relay-kubernetes/) for the Helm chart.
+
 ## In a container
 
 `cmd/omni-relay/Dockerfile` builds a static binary into a distroless image. It

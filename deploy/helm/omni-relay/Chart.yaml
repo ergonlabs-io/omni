@@ -1,0 +1,6 @@
+apiVersion: v2
+name: omni-relay
+description: A self-hosted relay for sealed messages between omni devices.
+type: application
+version: 0.1.0
+kubeVersion: ">=1.23.0-0"
