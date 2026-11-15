@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/identity"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/pairing"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"github.com/ergonlabs-io/omni/internal/relay"
@@ -50,7 +51,8 @@ func pairDevices(t *testing.T, origin string, a, b *testDevice) {
 	defer cancel()
 	codes := make(chan pairing.Code, 1)
 	opts := func(d *testDevice) pairing.Options {
-		return pairing.Options{Home: d.home, Device: d.device, Origin: origin, Dial: relay.DialOptions{AllowInsecure: true, Timeout: 5 * time.Second}}
+		return pairing.Options{Home: d.home, Device: d.device, Origin: origin, Dial: relay.DialOptions{AllowInsecure: true, Timeout: 5 * time.Second},
+			MessageVersions: inbox.RemoteVersions}
 	}
 	ao, bo := opts(a), opts(b)
 	ao.Name, bo.Name = string(b.device), string(a.device)

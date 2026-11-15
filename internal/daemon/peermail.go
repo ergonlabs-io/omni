@@ -217,6 +217,25 @@ func (s peerSending) Peer(name string) (string, bool, error) {
 	return identity.Fingerprint(peer.Identity), true, nil
 }
 
+// MessageVersion is the session-message body version to send the paired device
+// called name: the highest its pinned bundle says it reads, and 1 for a bundle that
+// says nothing, as every build before C4-01 publishes.
+func (s peerSending) MessageVersion(name string) (int, error) {
+	ps, ok := s.link.opts.Peers.(pairStore)
+	if !ok {
+		return 1, nil
+	}
+	peer, found, err := ps.ByName(name)
+	if err != nil || !found {
+		return 1, err
+	}
+	b, err := identity.ParseBundle(peer.Bundle)
+	if err != nil || b.Verify(peer.Identity) != nil {
+		return 1, nil
+	}
+	return inbox.RemoteVersionFor(b.MessageVersions()), nil
+}
+
 func (s peerSending) Send(ctx context.Context, name string, msgID [16]byte, body []byte) error {
 	to, err := s.link.liveRecipient(name)
 	if err != nil {

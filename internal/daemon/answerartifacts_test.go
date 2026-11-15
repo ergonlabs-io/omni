@@ -45,7 +45,7 @@ func TestRepeatedContractAcrossDevicesUsesArtifactWithoutModelCall(t *testing.T)
 	var backendAddr string
 	front := startPeerNode(t, fd, r.origin, "peer back-box ask:orders allow\npeer back-box answer:orders allow\n", true, func(body string) replaybackend.Exchange {
 		switch {
-		case strings.Contains(body, "served from artifact"):
+		case strings.Contains(body, "served this from artifact"):
 			return text("received saved contract")
 		case strings.Contains(body, "repeat-contract"):
 			return text("waiting for the repeated answer")
@@ -79,7 +79,7 @@ func TestRepeatedContractAcrossDevicesUsesArtifactWithoutModelCall(t *testing.T)
 		}
 		return false
 	})
-	front.waitFor(t, frontend, func(entries []event.Entry) bool { return front.modelSaw("served from artifact") })
+	front.waitFor(t, frontend, func(entries []event.Entry) bool { return front.modelSaw("served this from artifact") })
 	if got := len(back.backend.Requests()); got != before {
 		t.Fatalf("producer model calls: %d -> %d", before, got)
 	}

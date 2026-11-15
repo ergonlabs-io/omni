@@ -50,3 +50,58 @@ func TestRemoteArtifactShareNeedsMatchingVersionContent(t *testing.T) {
 		t.Fatal("accepted a content hash mismatch")
 	}
 }
+
+// Finding 1: a body for a device before C4-01 is version 1 and has none of the
+// fields that device refuses; a version 1 share's artifact:// refs are only strings,
+// as they were; and a version 1 body can't carry the new fields.
+func TestRemoteVersionOneIsWhatOlderPeersRead(t *testing.T) {
+	v := artifacts.Version{Key: "contract", Version: 1, Content: "contract", Hash: artifacts.Hash("contract")}
+	share := Remote{From: RemoteSession{Session: "producer"}, To: RemoteSession{Session: "reader"},
+		Envelope: New("share", "shared", Metadata{Type: Share, Refs: []string{v.Ref()}, Artifacts: []artifacts.Version{v}})}
+	ask := Remote{From: RemoteSession{Session: "asker"}, To: RemoteSession{Session: "producer"},
+		Envelope: New("ask", "what?", Metadata{Type: Ask, Topic: "contract", ForceFresh: true})}
+	for _, r := range []Remote{share, ask} {
+		if _, err := r.MarshalAt(1); err == nil {
+			t.Fatal("a version 1 body carried C4 fields")
+		}
+		data, err := r.ForVersion(1).MarshalAt(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{`"force_fresh"`, `"artifact"`, `"artifacts"`, `"v":2`} {
+			if strings.Contains(string(data), field) {
+				t.Fatalf("an older peer would refuse %s: %s", field, data)
+			}
+		}
+		got, err := ParseRemote(data)
+		if err != nil || got.V != 1 {
+			t.Fatalf("version 1 body: %+v %v", got, err)
+		}
+	}
+	// A share from an older peer naming an artifact:// ref, with no content.
+	old := `{"v":1,"from":{"session":"p"},"to":{"session":"r"},"envelope":{"messageId":"m","role":"ROLE_AGENT","parts":[{"text":"x"}],"metadata":{"type":"share","refs":["` + v.Ref() + `"]}}}`
+	if _, err := ParseRemote([]byte(old)); err != nil {
+		t.Fatalf("an older peer's share is refused: %v", err)
+	}
+	if _, err := ParseRemote([]byte(strings.Replace(old, `"type":"share"`, `"type":"ask","topic":"t","force_fresh":true`, 1))); err == nil {
+		t.Fatal("a version 1 body carried force_fresh")
+	}
+	if RemoteVersionFor([]uint8{1}) != 1 || RemoteVersionFor([]uint8{1, 2}) != 2 || RemoteVersionFor([]uint8{1, 2, 9}) != 2 || RemoteVersionFor(nil) != 1 {
+		t.Fatal("negotiation")
+	}
+}
+
+// Finding 9: from another device, what an artifact says of its taint is that
+// device's claim, and is never shown as fact.
+func TestRemoteArtifactTaintIsNotShownAsGiven(t *testing.T) {
+	answer := New("a", "the contract", Metadata{Type: Answer, ReplyTo: "q", Topic: "contract",
+		Artifact: &artifacts.Receipt{Ref: "artifact://x/1", Version: 1, Provenance: artifacts.Provenance{Session: "p", Tainted: false}}})
+	rendered := Render(Message{Envelope: answer, Type: string(Answer), From: "laptop/p", Authority: AuthorityPeer}, "fence")
+	if strings.Contains(rendered, "tainted: false") || !strings.Contains(rendered, "it is tainted") {
+		t.Fatal(rendered)
+	}
+	local := Render(Message{Envelope: answer, Type: string(Answer), From: "p", Authority: AuthoritySession}, "fence")
+	if !strings.Contains(local, "producer tainted: false") {
+		t.Fatal(local)
+	}
+}

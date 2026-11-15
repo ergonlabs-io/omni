@@ -108,6 +108,9 @@ type Options struct {
 	Grant time.Duration
 	Dial  relay.DialOptions
 	Now   func() time.Time
+	// MessageVersions is the session-message body versions this build reads, for
+	// the bundle the peer pins (inbox.RemoteVersions). Nil publishes v1 only.
+	MessageVersions []uint8
 }
 
 // Result is a pairing done.
@@ -149,7 +152,7 @@ func Pair(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	bundle, err := identity.CurrentBundle(o.Home, o.Device, o.Now())
+	bundle, err := identity.CurrentBundleWith(o.Home, o.Device, o.Now(), o.MessageVersions)
 	if err != nil {
 		return Result{}, err
 	}

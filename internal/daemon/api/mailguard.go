@@ -93,22 +93,6 @@ func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelo
 					return e.Hop, nil
 				}
 			}
-			// A cache hit has no pending ask on the producer's log. Its reply
-			// on the asker's log completes the same delivery reservation.
-			if env.Metadata.Type == inbox.Ask {
-				replies, err := s.cfg.Sessions.Peek(ctx, from.id, 0)
-				if err != nil {
-					return 0, err
-				}
-				for _, reply := range replies {
-					if p, ok := reply.Item.Body.(event.PeerMessage); ok && p.From == b && p.Type == string(inbox.Answer) {
-						var answer inbox.Envelope
-						if json.Unmarshal(p.Body, &answer) == nil && answer.Metadata.ReplyTo == env.MessageID && answer.Metadata.Artifact != nil {
-							return e.Hop, nil
-						}
-					}
-				}
-			}
 			copy := e
 			reserved = &copy
 			break

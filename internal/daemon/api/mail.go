@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/address"
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -153,8 +155,9 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if env.Metadata.Type == inbox.Result && authority != inbox.AuthorityChild {
 		return loop.Posted{}, errors.New("a result goes to the parent of the session sending it")
 	}
+	var askedAt time.Time
 	if env.Metadata.Type == inbox.Answer {
-		if err := s.answerTopic(ctx, n.id, target, &env); err != nil {
+		if askedAt, err = s.answerTopic(ctx, n.id, target, &env); err != nil {
 			return loop.Posted{}, err
 		}
 	}
@@ -192,6 +195,11 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	s.mailMu.Lock()
 	defer s.mailMu.Unlock()
+	// An ask answered from an artifact before is done: a retry gets that receipt,
+	// and is never delivered as well, whatever has become of the artifact since.
+	if receipt, ok, err := s.servedLocally(ctx, from, l, targetMeta, env); ok || err != nil {
+		return loop.Posted{To: target, Artifact: receipt}, err
+	}
 	if posted, ok, err := s.serveLocal(ctx, from, l, meta, targetMeta, r, env); ok || err != nil {
 		return posted, err
 	}
@@ -199,10 +207,8 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err != nil {
 		return loop.Posted{}, err
 	}
-	stored, err := s.keepAnswer(ctx, meta, env, from.w.view().tainted)
-	if err != nil {
-		return loop.Posted{}, err
-	}
+	// A notify invalidates before it goes, so a failure leaves nothing fresh that
+	// shouldn't be.
 	if err := s.invalidateSent(ctx, meta, env); err != nil {
 		return loop.Posted{}, err
 	}
@@ -222,6 +228,9 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
 		return loop.Posted{}, err
 	}
+	// Only a delivered answer is kept.
+	stored := s.keepAnswer(ctx, meta, env, from.w.view().tainted, artifacts.ForLocal, askedAt)
+	s.keepReceived(ctx, targetMeta, env, string(n.id), message.SenderTainted, askedAt)
 	posted := loop.Posted{To: target, Urgent: urgent, Redacted: checked.redacted}
 	if stored != nil {
 		posted.StoredArtifact = stored.Receipt(s.now())

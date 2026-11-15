@@ -370,6 +370,10 @@ const (
 	// ExtVersions lists the protocol versions the device opens, each 1 to
 	// MaxProtocolVersion, strictly ascending. A bundle without it opens only v1.
 	ExtVersions = 0x01
+	// ExtMessageVersions lists the session-message body versions the device reads
+	// (inbox.RemoteVersions), the same way. A bundle without it reads only v1. Builds
+	// before it keep and ignore it, as any tag they don't know.
+	ExtMessageVersions = 0x02
 
 	// MaxProtocolVersion is the highest version a bundle can name. Versions 1 to 127
 	// share v1's outer envelope header (see peerproto.MaxHeaderVersion).
@@ -395,6 +399,12 @@ func NewBundle(id *Key, device DeviceID, k *EnvelopeKey) (Bundle, error) {
 // Nil or just v1 writes no extension, so the bundle is exactly what a build before
 // versions wrote.
 func NewVersionedBundle(id *Key, device DeviceID, k *EnvelopeKey, versions []uint8) (Bundle, error) {
+	return NewBundleWith(id, device, k, versions, nil)
+}
+
+// NewBundleWith is NewVersionedBundle, publishing the session-message body versions
+// the device reads as well. Nil or just v1 of either writes no record for it.
+func NewBundleWith(id *Key, device DeviceID, k *EnvelopeKey, versions, messages []uint8) (Bundle, error) {
 	if len(device) == 0 || len(device) > maxDeviceID {
 		return Bundle{}, fmt.Errorf("%w: device id of %d bytes", ErrBadBundle, len(device))
 	}
@@ -405,6 +415,12 @@ func NewVersionedBundle(id *Key, device DeviceID, k *EnvelopeKey, versions []uin
 		}
 		b.Ext = append([]byte{ExtVersions, byte(len(versions))}, versions...)
 	}
+	if !(len(messages) == 0 || len(messages) == 1 && messages[0] == 1) {
+		if err := checkVersions(messages); err != nil {
+			return Bundle{}, err
+		}
+		b.Ext = append(append(b.Ext, ExtMessageVersions, byte(len(messages))), messages...)
+	}
 	b.Sig = id.Sign(b.signed())
 	return b, nil
 }
@@ -413,6 +429,15 @@ func NewVersionedBundle(id *Key, device DeviceID, k *EnvelopeKey, versions []uin
 // extension lists, or just v1 when it lists none. Verify checks the list.
 func (b Bundle) Versions() []uint8 {
 	if v, ok := extRecord(b.Ext, ExtVersions); ok {
+		return bytes.Clone(v)
+	}
+	return []uint8{1}
+}
+
+// MessageVersions is the session-message body versions the bundle's device reads,
+// ascending: those its extension lists, or just v1 when it lists none.
+func (b Bundle) MessageVersions() []uint8 {
+	if v, ok := extRecord(b.Ext, ExtMessageVersions); ok {
 		return bytes.Clone(v)
 	}
 	return []uint8{1}
@@ -450,7 +475,7 @@ func checkExt(ext []byte) error {
 			return fmt.Errorf("%w: extension tag %#02x twice", ErrBadBundle, t)
 		}
 		seen[t] = true
-		if t == ExtVersions {
+		if t == ExtVersions || t == ExtMessageVersions {
 			if err := checkVersions(v); err != nil {
 				return err
 			}
@@ -592,6 +617,12 @@ func NewestValid(bundles []Bundle, now time.Time) (Bundle, bool) {
 // CurrentBundle is the bundle this device publishes at now: its current envelope key,
 // made or rotated as needed, signed by its identity key for device.
 func CurrentBundle(home string, device DeviceID, now time.Time) (Bundle, error) {
+	return CurrentBundleWith(home, device, now, nil)
+}
+
+// CurrentBundleWith is CurrentBundle, publishing the session-message body versions
+// the device reads (see NewBundleWith).
+func CurrentBundleWith(home string, device DeviceID, now time.Time, messages []uint8) (Bundle, error) {
 	id, err := LoadDeviceKey(home)
 	if err != nil {
 		return Bundle{}, err
@@ -604,5 +635,5 @@ func CurrentBundle(home string, device DeviceID, now time.Time) (Bundle, error) 
 	if err != nil {
 		return Bundle{}, err
 	}
-	return NewBundle(id, device, k)
+	return NewBundleWith(id, device, k, nil, messages)
 }

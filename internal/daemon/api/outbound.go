@@ -57,28 +57,12 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 		return outbound{}, errors.New(text)
 	}
 
-	limit, err := s.messageLimit()
-	if err != nil {
-		return refuse(err.Error())
-	}
-	raw, err := json.Marshal(env)
+	reason, err := s.outboundRefusal(from, sender, target, targetView, env)
 	if err != nil {
 		return outbound{}, err
 	}
-	if int64(len(raw)) > limit {
-		return refuse(fmt.Sprintf("it is %d bytes encoded, over budget.message_max_bytes=%d: send less, or refer to a file the recipient can read", len(raw), limit))
-	}
-
-	senderFolders := project.WithGrants(sender.Folders, from.w.view().grants)
-	targetFolders := project.WithGrants(target.Folders, targetView.grants)
-	refs := slices.Clone(env.Metadata.Refs)
-	for _, v := range env.Metadata.Artifacts {
-		refs = append(refs, v.Refs...)
-	}
-	for _, ref := range refs {
-		if reason := refOutOfScope(ref, senderFolders, targetFolders); reason != "" {
-			return refuse(reason)
-		}
+	if reason != "" {
+		return refuse(reason)
 	}
 
 	out, found := redactEnvelope(env, known)
@@ -93,6 +77,35 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 	}
 	s.logf("peer delivery redacted: %s", text)
 	return outbound{env: out, redacted: found}, nil
+}
+
+// outboundRefusal is why checkOutbound would refuse env, or "", with nothing
+// written anywhere: a saved answer that would be refused goes live instead, and
+// nobody hears of it.
+func (s *Server) outboundRefusal(from *live, sender, target event.SessionMeta, targetView *fold, env inbox.Envelope) (string, error) {
+	limit, err := s.messageLimit()
+	if err != nil {
+		return err.Error(), nil
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return "", err
+	}
+	if int64(len(raw)) > limit {
+		return fmt.Sprintf("it is %d bytes encoded, over budget.message_max_bytes=%d: send less, or refer to a file the recipient can read", len(raw), limit), nil
+	}
+	senderFolders := project.WithGrants(sender.Folders, from.w.view().grants)
+	targetFolders := project.WithGrants(target.Folders, targetView.grants)
+	refs := slices.Clone(env.Metadata.Refs)
+	for _, v := range env.Metadata.Artifacts {
+		refs = append(refs, v.Refs...)
+	}
+	for _, ref := range refs {
+		if reason := refOutOfScope(ref, senderFolders, targetFolders); reason != "" {
+			return reason, nil
+		}
+	}
+	return "", nil
 }
 
 // messageLimit is budget.message_max_bytes, or its default. A budget that can't be

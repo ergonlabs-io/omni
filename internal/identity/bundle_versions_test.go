@@ -140,3 +140,31 @@ func TestBadVersionListsAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// C4-01: a bundle can say which session-message bodies its device reads. One that
+// says nothing reads only v1, and a protocol-only bundle is unchanged.
+func TestABundleCarriesItsMessageVersionsSigned(t *testing.T) {
+	id, _ := GenerateKey()
+	k, _ := GenerateEnvelopeKey(t0)
+	b, err := NewBundleWith(id, "priya-mac", k, []uint8{1, 2}, []uint8{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ParseBundle(b.Marshal())
+	if err != nil || p.Verify(id.Public()) != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+	if got := p.MessageVersions(); !slices.Equal(got, []uint8{1, 2}) {
+		t.Fatalf("message versions %v", got)
+	}
+	if got := p.Versions(); !slices.Equal(got, []uint8{1, 2}) {
+		t.Fatalf("protocol versions %v", got)
+	}
+	plain, _ := NewVersionedBundle(id, "priya-mac", k, []uint8{1, 2})
+	if got := plain.MessageVersions(); !slices.Equal(got, []uint8{1}) {
+		t.Fatalf("a bundle without the record reads %v, want [1]", got)
+	}
+	if _, err := NewBundleWith(id, "priya-mac", k, nil, []uint8{2, 1}); !errors.Is(err, ErrBadBundle) {
+		t.Fatalf("unordered message versions: %v", err)
+	}
+}

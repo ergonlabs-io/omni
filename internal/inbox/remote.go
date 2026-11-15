@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"io"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 )
 
 // A message between sessions on two paired devices travels inside a peer envelope
@@ -32,8 +33,46 @@ const RemoteType = "omni.session.message"
 // but what this device's policy gave its device, and what it says is always taint.
 const AuthorityPeer = "peer"
 
-// remoteVersion is the body's own version, inside the envelope's protocol version.
-const remoteVersion = 1
+// remoteVersion is the body's own version, inside the envelope's protocol version,
+// and the newest this build writes. Version 2 added force_fresh, artifact and
+// artifacts to the envelope's metadata (C4-01). A build before it reads only
+// version 1, strictly, and refuses those fields, so a body for a peer goes at the
+// highest version both read (RemoteVersionFor) and a version 1 body never has them.
+const remoteVersion = 2
+
+// RemoteVersions is the body versions this build reads, ascending. A device lists
+// them in its signed envelope-key bundle (identity.ExtMessageVersions); one that
+// lists none reads only version 1.
+var RemoteVersions = []uint8{1, 2}
+
+// RemoteVersionFor is the highest body version in both this build's list and
+// theirs, a peer's bundle's: 1 when there is none higher in common.
+func RemoteVersionFor(theirs []uint8) int {
+	best := 1
+	for _, v := range theirs {
+		if slices.Contains(RemoteVersions, v) && int(v) > best {
+			best = int(v)
+		}
+	}
+	return best
+}
+
+// hasArtifacts says whether metadata uses what version 1 doesn't have.
+func (m Metadata) hasArtifacts() bool {
+	return m.ForceFresh || m.Artifact != nil || len(m.Artifacts) > 0
+}
+
+// ForVersion is r as a peer reading body version v can take it. Below version 2
+// that is without force_fresh, an artifact receipt or share payloads: such a peer
+// keeps no saved answers, so every ask reaches the session anyway, and a share's
+// artifact:// refs stay the plain strings it has always had.
+func (r Remote) ForVersion(v int) Remote {
+	if v < 2 {
+		m := &r.Envelope.Metadata
+		m.ForceFresh, m.Artifact, m.Artifacts = false, nil, nil
+	}
+	return r
+}
 
 // RemoteSession is a session on its own device: its project's name, if it has one,
 // and its name or ID. The device is never in it: each side has its own name for the
@@ -63,9 +102,16 @@ const maxRemoteBytes = MaxBytes + 1024
 // one line, and a name is 64 bytes at most here; an ID is shorter.
 const maxSegment = 128
 
-// Marshal is the wire form.
-func (r Remote) Marshal() ([]byte, error) {
-	r.V = remoteVersion
+// Marshal is the wire form at this build's newest version, for a peer known to read it.
+func (r Remote) Marshal() ([]byte, error) { return r.MarshalAt(remoteVersion) }
+
+// MarshalAt is the wire form at body version v. A body for an older version has to
+// be made fit for it first (ForVersion).
+func (r Remote) MarshalAt(v int) ([]byte, error) {
+	if !slices.Contains(RemoteVersions, uint8(v)) {
+		return nil, fmt.Errorf("session message version %d", v)
+	}
+	r.V = v
 	if err := r.check(); err != nil {
 		return nil, err
 	}
@@ -76,7 +122,7 @@ func (r Remote) Marshal() ([]byte, error) {
 var ErrRemoteMalformed = errors.New("inbox: malformed session message")
 
 // ParseRemote reads a body strictly: one JSON object of the known fields and nothing
-// after it, at this version, with both sessions named and the envelope complete for
+// after it, at a version this build reads, with both sessions named and the envelope complete for
 // its type. Anything else is ErrRemoteMalformed, so a message nobody can read
 // properly is refused rather than delivered as best it can be.
 func ParseRemote(body []byte) (Remote, error) {
@@ -92,7 +138,7 @@ func ParseRemote(body []byte) (Remote, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Remote{}, fmt.Errorf("%w: more after the message", ErrRemoteMalformed)
 	}
-	if r.V != remoteVersion {
+	if r.V < 1 || !slices.Contains(RemoteVersions, uint8(r.V)) {
 		return Remote{}, fmt.Errorf("%w: version %d", ErrRemoteMalformed, r.V)
 	}
 	if err := r.check(); err != nil {
@@ -119,7 +165,11 @@ func (r Remote) check() error {
 	if err := r.Envelope.Validate(); err != nil {
 		return err
 	}
-	if r.Envelope.Metadata.Type == Share {
+	if r.V < 2 && r.Envelope.Metadata.hasArtifacts() {
+		return fmt.Errorf("version %d has no force_fresh, artifact or artifacts", r.V)
+	}
+	// A version 1 share's artifact:// refs are only strings, as they were then.
+	if r.V >= 2 && r.Envelope.Metadata.Type == Share {
 		for _, ref := range r.Envelope.Metadata.Refs {
 			if strings.HasPrefix(ref, "artifact://") && !slices.ContainsFunc(r.Envelope.Metadata.Artifacts, func(v artifacts.Version) bool { return v.Ref() == ref }) {
 				return errors.New("an artifact share needs its version content")

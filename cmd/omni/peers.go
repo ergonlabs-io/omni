@@ -16,6 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/identity"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/pairing"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"github.com/ergonlabs-io/omni/internal/relay"
@@ -427,6 +428,8 @@ func peersPair(home string, args []string) int {
 	}
 	o := pairing.Options{
 		Home: home, Device: device, Origin: origin, Name: name, Grant: grant,
+		// The peer learns which message bodies this build reads (C4-01).
+		MessageVersions: inbox.RemoteVersions,
 		// ws:// is taken only for a relay on this machine, for trying it out.
 		Dial: relay.DialOptions{AllowInsecure: true},
 		OnCode: func(c pairing.Code) {

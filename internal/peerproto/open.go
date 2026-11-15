@@ -124,6 +124,9 @@ type Receiver struct {
 	State    ReplayState
 	Log      *slog.Logger // nil means slog.Default()
 	Now      func() time.Time
+	// MessageVersions is the session-message body versions this device reads, which
+	// its bundle publishes. Nil publishes none: v1 only.
+	MessageVersions []uint8
 
 	// versions is what it opens; nil is Supported. Tests simulating another build
 	// set it.
@@ -352,7 +355,7 @@ func (r *Receiver) nack(relayID RelayID, past int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n.Bundle, err = identity.NewVersionedBundle(r.Identity, r.Device, k, r.vers()); err != nil {
+	if n.Bundle, err = identity.NewBundleWith(r.Identity, r.Device, k, r.vers(), r.MessageVersions); err != nil {
 		return nil, err
 	}
 	n.Sig = r.Identity.Sign(n.signed())

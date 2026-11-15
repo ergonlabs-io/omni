@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/address"
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -75,8 +76,10 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	if !inbox.CrossesDevices(env.Metadata.Type) {
 		return loop.Posted{}, fmt.Errorf("a %s message can't go to a session on another device", env.Metadata.Type)
 	}
+	var askedAt time.Time
 	if env.Metadata.Type == inbox.Answer {
-		if err := s.answerTopic(ctx, n.id, r.id, &env); err != nil {
+		var err error
+		if askedAt, err = s.answerTopic(ctx, n.id, r.id, &env); err != nil {
 			return loop.Posted{}, err
 		}
 	}
@@ -86,24 +89,32 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	if err != nil {
 		return loop.Posted{}, err
 	}
-	stored, err := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted)
-	if err != nil {
-		return loop.Posted{}, err
-	}
-	if err := s.invalidateSent(ctx, meta, checked.env); err != nil {
-		return loop.Posted{}, err
-	}
 	_, self := s.cfg.Names.Of(meta.ID, meta.ProjectID)
 	me, err := address.Parse(self)
 	if err != nil {
 		return loop.Posted{}, err
+	}
+	// A device that doesn't read version 2 bodies gets what it always had: an ask
+	// it answers live, and a share whose artifact:// refs are only strings.
+	version := s.remoteVersion(r.peer)
+	if version < 2 && len(checked.env.Metadata.Artifacts) > 0 {
+		s.logf("message %s from %s to %s goes without its artifact content: that device's omni doesn't take it", env.MessageID, n.id, r.id)
 	}
 	body, err := inbox.Remote{
 		From:          inbox.RemoteSession{Project: me.Project, Session: me.Session},
 		To:            inbox.RemoteSession{Project: r.remote.Project, Session: r.remote.Session},
 		SenderTainted: from.w.view().tainted,
 		Envelope:      checked.env,
-	}.Marshal()
+	}.ForVersion(version).MarshalAt(version)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	// The store's part holds mailMu, and the send doesn't. A notify invalidates
+	// before it goes, failing closed, and an ask with a topic is noted so its answer
+	// can be checked against it.
+	s.mailMu.Lock()
+	err = errors.Join(s.invalidateSent(ctx, meta, checked.env), s.noteRemoteAsk(ctx, meta, r.key, checked.env))
+	s.mailMu.Unlock()
 	if err != nil {
 		return loop.Posted{}, err
 	}
@@ -116,6 +127,10 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 		return loop.Posted{}, fmt.Errorf("the message to %s didn't go: %v", r.id, err)
 	}
 	s.logf("message %s from %s sent to %s", env.MessageID, n.id, r.id)
+	// Only an answer that went is kept, for that device alone.
+	s.mailMu.Lock()
+	stored := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted, artifacts.ForPeer(r.key), askedAt)
+	s.mailMu.Unlock()
 	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true}
 	if stored != nil {
 		posted.StoredArtifact = stored.Receipt(s.now())
@@ -242,8 +257,17 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return RemoteDelivered{}, err
 	}
 	defer s.hub.done(l)
+	// mailMu orders this with other mail and the artifact store. It is released
+	// before anything is sent to another device.
 	s.mailMu.Lock()
-	defer s.mailMu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			s.mailMu.Unlock()
+		}
+	}
+	defer unlock()
 	view := l.w.view()
 	if view.ended {
 		return refuse(RemoteEnded, "the session there has ended", m)
@@ -257,8 +281,16 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return refuse(RemotePolicy, remotePolicyWords(verdict), m)
 	}
 
-	if out, ok, err := s.serveRemoteArtifact(ctx, l, meta, in, m); ok || err != nil {
-		return out, err
+	if serve, ok := s.serveRemoteArtifact(ctx, l, meta, in, m); ok {
+		unlock()
+		sctx, cancel := context.WithTimeout(ctx, remoteSendWait)
+		defer cancel()
+		// A failure is this daemon's to try again: the receipt is kept, so the
+		// retry sends the same answer.
+		if err := s.cfg.Remote.Send(sctx, serve.peer, serve.msgID, serve.body); err != nil {
+			return RemoteDelivered{}, err
+		}
+		return serve.out, nil
 	}
 	if err := s.takeArtifacts(ctx, meta, &m.Envelope, m.From.Address(in.Peer), true); err != nil {
 		return RemoteDelivered{}, err
@@ -284,6 +316,16 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if _, err := l.w.once(ctx, event.Item{ID: item, Body: message}, guardOpen); err != nil {
 		return RemoteDelivered{}, err
 	}
+	// An answer is kept only as the answer to an ask this session sent that device,
+	// on the topic it asked about. What the peer says the topic is doesn't decide it.
+	if m.Envelope.Metadata.Type == inbox.Answer && m.Envelope.Metadata.Topic != "" {
+		if asked, ok := s.remoteAsk(meta, in.PeerKey, m.Envelope.Metadata.ReplyTo); ok && asked.Topic == m.Envelope.Metadata.Topic {
+			s.keepReceived(ctx, meta, m.Envelope, from, true, asked.At)
+		} else {
+			s.logf("answer %s from %s not saved: it answers no ask on its topic that %s sent there", m.Envelope.MessageID, in.Peer, meta.ID)
+		}
+	}
+	unlock()
 	out := RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: message.Type}
 	// As for a message from any session that isn't a relation: one with nothing
 	// running it waits on its log. Waking it is a permission of its own, a peer's
@@ -305,6 +347,13 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 // The reasons name no words of the message's.
 func (s *Server) sanitizeRemote(m *inbox.Remote, peer string) string {
 	env := inbox.Sanitize(m.Envelope)
+	// Whatever the peer says of its taint, its content is tainted here.
+	if env.Metadata.Artifact != nil {
+		env.Metadata.Artifact.Provenance.Tainted = true
+	}
+	for i := range env.Metadata.Artifacts {
+		env.Metadata.Artifacts[i].Provenance.Tainted = true
+	}
 	for _, v := range env.Metadata.Artifacts {
 		for _, ref := range v.Refs {
 			if !remoteLink(ref) {

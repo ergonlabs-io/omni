@@ -128,7 +128,7 @@ func TestContractForceFreshAndNotifyReachSession(t *testing.T) {
 	if got := peerMessages(t, parent); len(got) != 3 {
 		t.Fatalf("invalidated ask didn't reach session: %+v", got)
 	}
-	a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract"))
+	a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract", artifacts.ForLocal))
 	if err != nil || !a.Stale || len(a.Versions) != 1 {
 		t.Fatalf("invalidation lost history: %+v %v", a, err)
 	}
@@ -244,7 +244,7 @@ func TestRemoteContractChecksCurrentAskerGrantBeforeLookup(t *testing.T) {
 func TestShareTransfersImmutableContentIntoRecipientProject(t *testing.T) {
 	h, _, parent, child := artifactFamily(t)
 	seedContract(t, parent, child)
-	a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract"))
+	a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract", artifacts.ForLocal))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestContractFreshAnswerCreatesNextVersion(t *testing.T) {
 	if err != nil || posted.Artifact == nil || posted.Artifact.Version != 2 {
 		t.Fatalf("served version: %+v %v", posted, err)
 	}
-	a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract"))
+	a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract", artifacts.ForLocal))
 	if err != nil || len(a.Versions) != 2 {
 		t.Fatalf("history: %+v %v", a, err)
 	}

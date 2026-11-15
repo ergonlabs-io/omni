@@ -17,6 +17,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/identity"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"github.com/ergonlabs-io/omni/internal/relay"
 )
@@ -247,6 +248,9 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	p.recv = &peerproto.Receiver{
 		Identity: opts.Key, Device: opts.Device, Past: past, Keys: keys,
 		Peers: opts.Peers, State: replay, Now: opts.now,
+		// The bundle says which session-message bodies this build reads, so a peer
+		// sends what it can take (C4-01).
+		MessageVersions: inbox.RemoteVersions,
 		// peerproto logs a refusal with its reason, and a reason can quote what the
 		// sender wrote inside, such as its device name. receive logs ids and sizes.
 		Log: slog.New(slog.DiscardHandler),
