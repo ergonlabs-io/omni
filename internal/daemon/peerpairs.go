@@ -22,6 +22,8 @@ type pairStore interface {
 	ByName(name string) (peerproto.Peer, bool, error)
 	AddVouch(peerproto.PendingVouch) error
 	CountKeyRefusals(device identity.DeviceID, n int64) error
+	List() ([]peerproto.Peer, error)
+	RefreshBundle(fp [32]byte, n peerproto.Nack) (bool, error)
 }
 
 // pauseStore is a peers store with the kill switch (omni peers pause).

@@ -101,6 +101,9 @@ type PeerLinkOptions struct {
 	afterStore   func(c *relay.Client)  // runs between storing and acknowledging
 	// keyRefusalEvery is how often refused key changes are written to the pins.
 	keyRefusalEvery time.Duration
+	bundleEvery     time.Duration // how often the bundle is checked and sent: see peerbundle.go
+	nackEvery       time.Duration // the least time between NACKs
+	noBundles       bool          // send peers no bundles: for tests that count envelopes
 }
 
 // PeerLink is the daemon's connections to its relays.
@@ -147,6 +150,8 @@ type PeerLink struct {
 	rates     peerRates     // the per-peer receive limit: see peerrate.go
 
 	remote *remoteMux // remote control streams: see remotectl.go
+
+	bundles *bundlePush // this device's bundle, sent to its peers: see peerbundle.go
 }
 
 // StartPeerLink opens what the protocol keeps under the home and starts a supervisor
@@ -188,13 +193,19 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	if opts.allowEvery <= 0 {
 		opts.allowEvery = relayAllowEvery
 	}
+	if opts.bundleEvery <= 0 {
+		opts.bundleEvery = bundleRefreshEvery
+	}
+	if opts.nackEvery <= 0 {
+		opts.nackEvery = bundleNackEvery
+	}
 	if opts.keyRefusalEvery <= 0 {
 		opts.keyRefusalEvery = keyRefusalEvery
 	}
 	if opts.refusalsLost == nil {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
 	}
-	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{}), stored: make(chan struct{}, 1)}
+	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{}), stored: make(chan struct{}, 1), bundles: newBundlePush()}
 	p.remote = newRemoteMux(p)
 	ok := false
 	defer func() {
@@ -280,6 +291,13 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 		defer p.wg.Done()
 		p.remote.watch(ctx)
 	}()
+	if !opts.noBundles {
+		p.wg.Add(1)
+		go func() {
+			defer p.wg.Done()
+			p.refreshBundles(ctx)
+		}()
+	}
 	ok = true
 	return p, nil
 }
@@ -537,7 +555,7 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	}
 	var st stageResult
 	staged := false
-	var got, live *peerproto.Delivered
+	var got, live, bundle *peerproto.Delivered
 	_, err = p.recv.OpenKeep(env, func(d *peerproto.Delivered) error {
 		got = d
 		if p.opts.openHook != nil {
@@ -551,6 +569,12 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 			live = d
 			return nil
 		}
+		if d.Type == peerproto.BundleType {
+			// A peer's bundle is for the daemon: it goes to the pin once the replay
+			// state has it, and is never stored.
+			bundle = d
+			return nil
+		}
 		var err error
 		st, err = p.inbox.stage(d)
 		staged = err == nil
@@ -558,6 +582,10 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	})
 	if err == nil && live != nil {
 		p.remote.deliver(live.FromIdentity, live.Body)
+		return true, "", nil
+	}
+	if err == nil && bundle != nil {
+		p.takeBundle(bundle)
 		return true, "", nil
 	}
 	if err == nil {
@@ -572,6 +600,9 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 		return true, "", nil
 	}
 	p.noteKeyChange(err)
+	if uk := (*peerproto.UnknownKeyError)(nil); errors.As(err, &uk) {
+		p.noteUnknownKey(uk.RelayID)
+	}
 	if errors.Is(err, peerproto.ErrReplay) || errors.Is(err, peerproto.ErrDuplicate) {
 		switch {
 		case staged && st.committed:

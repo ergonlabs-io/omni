@@ -213,6 +213,8 @@ func startLink(t *testing.T, me *testDevice, urls []string, edit func(*PeerLinkO
 		// a stranger, a revoked or a run-out peer, which a relay holding its list
 		// would refuse first. peerallow_test.go publishes one.
 		noAllowList: true,
+		// Tests count envelopes; the bundle tests turn this off (peerbundle_test.go).
+		noBundles: true,
 	}
 	if edit != nil {
 		edit(&opts)
