@@ -139,6 +139,7 @@ type PeerLink struct {
 	taker     atomic.Pointer[RemoteTaker]
 	stored    chan struct{} // has a value when something was stored since delivery last looked
 	deliverMu sync.Mutex    // one delivery pass at a time
+	rates     peerRates     // the per-peer receive limit: see peerrate.go
 
 	remote *remoteMux // remote control streams: see remotectl.go
 }

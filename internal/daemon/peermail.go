@@ -28,7 +28,8 @@ import (
 //  2. the key that signed it is pinned and its pin is live now, not revoked and not
 //     run out, which may have changed since it was opened; the name and key policy
 //     goes by are the pin's;
-//  3. the target's policy allows it, and the rest of api.Server.TakeRemote.
+//  3. the sending device is under its rate (peerrate.go);
+//  4. the target's policy allows it, and the rest of api.Server.TakeRemote.
 //
 // A message that fails any of these is refused for good: logged, with who it was
 // from by this device's name for them, the ids and the reason, and never what it
@@ -116,6 +117,12 @@ func (p *PeerLink) deliverOne(ctx context.Context, t RemoteTaker, m PeerMessage)
 	if !ok {
 		p.refuseRemote(m, identity.Fingerprint(m.FromIdentity), &api.RemoteRefusal{
 			Reason: remoteNotPaired, Detail: "the device that sent it isn't paired now: revoked, run out or never paired",
+		})
+		return
+	}
+	if !p.rates.allow(key, p.opts.now()) { // see peerrate.go
+		p.refuseRemote(m, name, &api.RemoteRefusal{
+			Reason: remoteRateLimited, Detail: "the device that sent it is over its rate of messages delivered here",
 		})
 		return
 	}
