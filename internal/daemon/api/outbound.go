@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
@@ -70,7 +71,11 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 
 	senderFolders := project.WithGrants(sender.Folders, from.w.view().grants)
 	targetFolders := project.WithGrants(target.Folders, targetView.grants)
-	for _, ref := range env.Metadata.Refs {
+	refs := slices.Clone(env.Metadata.Refs)
+	for _, v := range env.Metadata.Artifacts {
+		refs = append(refs, v.Refs...)
+	}
+	for _, ref := range refs {
 		if reason := refOutOfScope(ref, senderFolders, targetFolders); reason != "" {
 			return refuse(reason)
 		}
@@ -133,9 +138,35 @@ func redactEnvelope(env inbox.Envelope, known *tools.Secrets) (inbox.Envelope, [
 		out.Parts[i] = inbox.Part{Text: redact(p.Text)}
 	}
 	out.Metadata.Topic = redact(env.Metadata.Topic)
+	if env.Metadata.Artifact != nil {
+		r := *env.Metadata.Artifact
+		r.Ref = redact(r.Ref)
+		r.Provenance.Session, r.Provenance.Message, r.Provenance.Peer = redact(r.Provenance.Session), redact(r.Provenance.Message), redact(r.Provenance.Peer)
+		out.Metadata.Artifact = &r
+	}
+	out.Metadata.Artifacts = slices.Clone(env.Metadata.Artifacts)
+	for i := range out.Metadata.Artifacts {
+		v := &out.Metadata.Artifacts[i]
+		oldRef := v.Ref()
+		v.Key, v.Content, v.Topic, v.SourceRef = redact(v.Key), redact(v.Content), redact(v.Topic), redact(v.SourceRef)
+		if oldRef != v.Ref() {
+			out.Metadata.Refs = slices.Clone(out.Metadata.Refs)
+			for j := range out.Metadata.Refs {
+				if out.Metadata.Refs[j] == oldRef {
+					out.Metadata.Refs[j] = v.Ref()
+				}
+			}
+		}
+		v.Provenance.Session, v.Provenance.Message, v.Provenance.Peer = redact(v.Provenance.Session), redact(v.Provenance.Message), redact(v.Provenance.Peer)
+		v.Refs = slices.Clone(v.Refs)
+		for j := range v.Refs {
+			v.Refs[j] = redact(v.Refs[j])
+		}
+		v.Hash = artifacts.Hash(v.Content)
+	}
 	if env.Metadata.Refs != nil {
-		out.Metadata.Refs = make([]string, len(env.Metadata.Refs))
-		for i, ref := range env.Metadata.Refs {
+		out.Metadata.Refs = slices.Clone(out.Metadata.Refs)
+		for i, ref := range out.Metadata.Refs {
 			out.Metadata.Refs[i] = redact(ref)
 		}
 	}

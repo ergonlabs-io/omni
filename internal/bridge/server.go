@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
@@ -131,7 +132,8 @@ const (
 	askSchema = `{"type":"object","additionalProperties":false,"required":["to","text"],"properties":{` +
 		`"to":{"type":"string","description":"A session's name, address or ID, or parent."},` +
 		`"text":{"type":"string"},` +
-		`"topic":{"type":"string"},` +
+		`"topic":{"type":"string","description":"Stable contract question key; saved answers may be reused."},` +
+		`"force_fresh":{"type":"boolean","description":"Bypass saved answers and reach the session."},` +
 		`"urgent":{"type":"boolean","description":"Ask to interrupt the recipient, which they may refuse."}}}`
 	spawnSchema = `{"type":"object","additionalProperties":false,"required":["task"],"properties":{` +
 		`"task":{"type":"string","description":"The child's whole assignment. It starts with no context but this."},` +
@@ -332,7 +334,7 @@ func ask(ctx context.Context, s Session, c call) (string, error) {
 		return "", err
 	}
 	if in.Type != "" || in.ReplyTo != "" || in.Status != "" || len(in.Refs) > 0 {
-		return "", errors.New("ask takes only to, text, topic and urgent")
+		return "", errors.New("ask takes only to, text, topic, force_fresh and urgent")
 	}
 	in.Type = inbox.Ask
 	return sent(ctx, s, c, in)
@@ -344,13 +346,15 @@ func sent(ctx context.Context, s Session, c call, in loop.MessageInput) (string,
 		return "", err
 	}
 	out, err := json.Marshal(struct {
-		ID      string          `json:"id"`
-		To      event.SessionID `json:"to"`
-		Urgent  bool            `json:"urgent"`
-		Waiting bool            `json:"waiting,omitempty"`
+		Artifact       *artifacts.Receipt `json:"artifact,omitempty"`
+		StoredArtifact *artifacts.Receipt `json:"stored_artifact,omitempty"`
+		ID             string             `json:"id"`
+		To             event.SessionID    `json:"to"`
+		Urgent         bool               `json:"urgent"`
+		Waiting        bool               `json:"waiting,omitempty"`
 		// Redacted is what the daemon took out before it went, by kind and count.
 		Redacted []omnitools.SecretFound `json:"redacted,omitempty"`
-	}{id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
+	}{posted.Artifact, posted.StoredArtifact, id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
 	return string(out), err
 }
 

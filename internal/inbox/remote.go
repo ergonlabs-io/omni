@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -116,6 +118,13 @@ func (r Remote) check() error {
 	}
 	if err := r.Envelope.Validate(); err != nil {
 		return err
+	}
+	if r.Envelope.Metadata.Type == Share {
+		for _, ref := range r.Envelope.Metadata.Refs {
+			if strings.HasPrefix(ref, "artifact://") && !slices.ContainsFunc(r.Envelope.Metadata.Artifacts, func(v artifacts.Version) bool { return v.Ref() == ref }) {
+				return errors.New("an artifact share needs its version content")
+			}
+		}
 	}
 	if !CrossesDevices(r.Envelope.Metadata.Type) {
 		return fmt.Errorf("a %s message can't go to another device", r.Envelope.Metadata.Type)

@@ -76,18 +76,21 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 		return loop.Posted{}, fmt.Errorf("a %s message can't go to a session on another device", env.Metadata.Type)
 	}
 	if env.Metadata.Type == inbox.Answer {
-		entries, err := s.cfg.Sessions.Peek(ctx, n.id, 0)
-		if err != nil {
+		if err := s.answerTopic(ctx, n.id, r.id, &env); err != nil {
 			return loop.Posted{}, err
-		}
-		if !inbox.Asked(entries, r.id, env.Metadata.ReplyTo) {
-			return loop.Posted{}, fmt.Errorf("%s asked this session no question %q", r.id, env.Metadata.ReplyTo)
 		}
 	}
 	// No folder here is the other device's, so a ref has to be something it can read
 	// without one: a URL.
 	checked, err := s.checkOutbound(ctx, from, meta, event.SessionMeta{ID: r.id}, &fold{}, env)
 	if err != nil {
+		return loop.Posted{}, err
+	}
+	stored, err := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	if err := s.invalidateSent(ctx, meta, checked.env); err != nil {
 		return loop.Posted{}, err
 	}
 	_, self := s.cfg.Names.Of(meta.ID, meta.ProjectID)
@@ -113,7 +116,11 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 		return loop.Posted{}, fmt.Errorf("the message to %s didn't go: %v", r.id, err)
 	}
 	s.logf("message %s from %s sent to %s", env.MessageID, n.id, r.id)
-	return loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true}, nil
+	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true}
+	if stored != nil {
+		posted.StoredArtifact = stored.Receipt(s.now())
+	}
+	return posted, nil
 }
 
 // RemoteInbound is a message from a session on a paired device, as the daemon's
@@ -235,6 +242,8 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return RemoteDelivered{}, err
 	}
 	defer s.hub.done(l)
+	s.mailMu.Lock()
+	defer s.mailMu.Unlock()
 	view := l.w.view()
 	if view.ended {
 		return refuse(RemoteEnded, "the session there has ended", m)
@@ -248,9 +257,15 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return refuse(RemotePolicy, remotePolicyWords(verdict), m)
 	}
 
+	if out, ok, err := s.serveRemoteArtifact(ctx, l, meta, in, m); ok || err != nil {
+		return out, err
+	}
+	if err := s.takeArtifacts(ctx, meta, &m.Envelope, m.From.Address(in.Peer), true); err != nil {
+		return RemoteDelivered{}, err
+	}
 	// Allowed. Only now does anything go on a log, and the taint goes first, so the
 	// log never has the words without the mark. What the peer wrote was sanitized
-	// above. An answer kept as an artifact (C4-01) would be taken here too.
+	// above.
 	from := m.From.Address(in.Peer)
 	env, err := json.Marshal(m.Envelope)
 	if err != nil {
@@ -290,6 +305,13 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 // The reasons name no words of the message's.
 func (s *Server) sanitizeRemote(m *inbox.Remote, peer string) string {
 	env := inbox.Sanitize(m.Envelope)
+	for _, v := range env.Metadata.Artifacts {
+		for _, ref := range v.Refs {
+			if !remoteLink(ref) {
+				return "an artifact ref is not a link"
+			}
+		}
+	}
 	for i, ref := range env.Metadata.Refs {
 		if !remoteLink(ref) {
 			return fmt.Sprintf("ref %d isn't a link, and a session on another device can only point to what this one can reach without its folders", i+1)

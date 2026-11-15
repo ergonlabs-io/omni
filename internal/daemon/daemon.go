@@ -338,6 +338,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Policy:           rules.Of,
 		Schedules:        schedule.NewStore(filepath.Join(home, scheduleFile)),
 		Memory:           memory.NewFiles(home),
+		ProjectArtifacts: artifacts.NewProjectStore(home),
 
 		SessionFiles: root,
 		Blobs:        sessionlog.NewBlobs(filepath.Join(home, blobsDir), root),

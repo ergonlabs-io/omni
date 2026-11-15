@@ -26,6 +26,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
@@ -88,12 +89,15 @@ type Part struct {
 // Metadata is what omni adds to an A2A message, in the place A2A has for it. All of
 // it is the sender's to say, including Urgent, which is only a request.
 type Metadata struct {
-	Type    Type     `json:"type"`
-	ReplyTo string   `json:"replyTo,omitempty"` // the message this answers
-	Topic   string   `json:"topic,omitempty"`   // of a subscribe or notify
-	Refs    []string `json:"refs,omitempty"`    // artifacts, or path:line for a review
-	Status  string   `json:"status,omitempty"`  // of a result
-	Urgent  bool     `json:"urgent,omitempty"`
+	ForceFresh bool                `json:"force_fresh,omitempty"` // an ask must reach the session
+	Artifact   *artifacts.Receipt  `json:"artifact,omitempty"`    // receipt of a served answer
+	Artifacts  []artifacts.Version `json:"artifacts,omitempty"`   // share payloads, filled by the daemon
+	Type       Type                `json:"type"`
+	ReplyTo    string              `json:"replyTo,omitempty"` // the message this answers
+	Topic      string              `json:"topic,omitempty"`   // stable contract question, subscription or notification
+	Refs       []string            `json:"refs,omitempty"`    // artifacts, or path:line for a review
+	Status     string              `json:"status,omitempty"`  // of a result
+	Urgent     bool                `json:"urgent,omitempty"`
 }
 
 // Envelope is a message, as an A2A Message, so a bridge to A2A has only the address
@@ -163,6 +167,17 @@ func (e Envelope) Validate() error {
 	}
 	if err != nil {
 		return err
+	}
+	if m.ForceFresh && m.Type != Ask {
+		return errors.New("force_fresh is only for an ask")
+	}
+	if len(m.Artifacts) > 0 && m.Type != Share {
+		return errors.New("artifact content is only for share")
+	}
+	for _, v := range m.Artifacts {
+		if v.Key == "" || v.Version == 0 || v.Hash != artifacts.Hash(v.Content) || !slices.Contains(m.Refs, v.Ref()) {
+			return errors.New("share artifact does not match its reference or content hash")
+		}
 	}
 	if e.MessageID == "" {
 		return errors.New("the message has no ID")
@@ -244,13 +259,23 @@ func (m Message) AnswersAnother(question string) bool {
 // is only unique per sender, which is also what stops a session answering something
 // that was put to it by anyone else.
 func Asked(entries []event.Entry, from event.SessionID, id string) bool {
-	return slices.ContainsFunc(entries, func(e event.Entry) bool {
+	_, ok := Question(entries, from, id)
+	return ok
+}
+
+// Question returns the original ask, including the contract topic it named.
+func Question(entries []event.Entry, from event.SessionID, id string) (Envelope, bool) {
+	for _, e := range entries {
 		p, ok := e.Item.Body.(event.PeerMessage)
 		if !ok || p.From != string(from) || Type(p.Type) != Ask {
-			return false
+			continue
 		}
-		return read(e, p).Envelope.MessageID == id
-	})
+		env := read(e, p).Envelope
+		if env.MessageID == id {
+			return env, true
+		}
+	}
+	return Envelope{}, false
 }
 
 // Said reports whether a log holds a message of this type from this sender.
@@ -427,10 +452,37 @@ func Sanitize(e Envelope) Envelope {
 		out.Parts[i] = Part{Text: clean(p.Text)}
 	}
 	m := &out.Metadata
+	if m.Artifact != nil {
+		r := *m.Artifact
+		r.Ref = clean(r.Ref)
+		r.Provenance.Session, r.Provenance.Message, r.Provenance.Peer = clean(r.Provenance.Session), clean(r.Provenance.Message), clean(r.Provenance.Peer)
+		m.Artifact = &r
+	}
+	m.Artifacts = slices.Clone(m.Artifacts)
+	for i := range m.Artifacts {
+		v := &m.Artifacts[i]
+		oldRef := v.Ref()
+		v.Key, v.Topic, v.Content, v.SourceRef = clean(v.Key), clean(v.Topic), clean(v.Content), clean(v.SourceRef)
+		// A cleaned key names a derived version; keep the accompanying ref in step.
+		if oldRef != v.Ref() {
+			m.Refs = slices.Clone(m.Refs)
+			for j := range m.Refs {
+				if m.Refs[j] == oldRef {
+					m.Refs[j] = v.Ref()
+				}
+			}
+		}
+		v.Hash = artifacts.Hash(v.Content)
+		v.Provenance.Session, v.Provenance.Message, v.Provenance.Peer = clean(v.Provenance.Session), clean(v.Provenance.Message), clean(v.Provenance.Peer)
+		v.Refs = slices.Clone(v.Refs)
+		for j := range v.Refs {
+			v.Refs[j] = clean(v.Refs[j])
+		}
+	}
 	m.ReplyTo, m.Topic, m.Status = clean(m.ReplyTo), clean(m.Topic), clean(m.Status)
 	if e.Metadata.Refs != nil {
-		m.Refs = make([]string, len(e.Metadata.Refs))
-		for i, ref := range e.Metadata.Refs {
+		m.Refs = slices.Clone(m.Refs)
+		for i, ref := range m.Refs {
 			m.Refs[i] = clean(ref)
 		}
 	}
@@ -531,8 +583,15 @@ func quote(e Envelope, fence string) string {
 	}
 	line("reply_to", meta.ReplyTo)
 	line("topic", meta.Topic)
+	if r := meta.Artifact; r != nil {
+		line("artifact", fmt.Sprintf("served from artifact %s, version %d, age %s, producer tainted: %t", r.Ref, r.Version, time.Duration(r.AgeMS)*time.Millisecond, r.Provenance.Tainted))
+	}
 	line("status", meta.Status)
 	line("refs", strings.Join(meta.Refs, ", "))
+	for _, v := range meta.Artifacts {
+		line("artifact version", fmt.Sprintf("%s, hash %s, producer tainted: %t", v.Ref(), v.Hash, v.Provenance.Tainted))
+		body = append(body, clean(v.Content))
+	}
 	if text := clean(e.Text()); text != "" {
 		body = append(body, text)
 	}

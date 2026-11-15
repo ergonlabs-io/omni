@@ -279,6 +279,8 @@ type Config struct {
 	// Memory keeps each project's notes. Without it sessions have no memory, and the
 	// methods say so.
 	Memory *memory.Files
+	// ProjectArtifacts keeps versioned project answers and shared knowledge. Nil disables it.
+	ProjectArtifacts *artifacts.ProjectStore
 	// SessionFiles is the directory each session's files are under, the store's root.
 	// session.scrub looks there for bodies and output. Empty means it looks only at logs.
 	SessionFiles string

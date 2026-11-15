@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/policy"
@@ -19,8 +20,10 @@ import (
 
 // Posted is what became of a message that was accepted.
 type Posted struct {
-	To     event.SessionID
-	Urgent bool // it will interrupt: asking isn't enough
+	Artifact       *artifacts.Receipt // a daemon served this answer without running its producer
+	StoredArtifact *artifacts.Receipt // a newly stored answer, available for share
+	To             event.SessionID
+	Urgent         bool // it will interrupt: asking isn't enough
 	// Waiting says nothing is running the recipient, and the message didn't start it.
 	Waiting bool
 	// Spawn is set when this was the reply a child was waiting for, and the sender's
@@ -205,14 +208,15 @@ func (messageTool) Classify(json.RawMessage) tools.Effect { return tools.Externa
 
 // MessageInput is what a session asks to send, in the words of whichever front it used.
 type MessageInput struct {
-	To      string     `json:"to"`
-	Type    inbox.Type `json:"type"`
-	Text    string     `json:"text"`
-	ReplyTo string     `json:"reply_to"`
-	Topic   string     `json:"topic"`
-	Refs    []string   `json:"refs"`
-	Status  string     `json:"status"`
-	Urgent  bool       `json:"urgent"`
+	ForceFresh bool       `json:"force_fresh"`
+	To         string     `json:"to"`
+	Type       inbox.Type `json:"type"`
+	Text       string     `json:"text"`
+	ReplyTo    string     `json:"reply_to"`
+	Topic      string     `json:"topic"`
+	Refs       []string   `json:"refs"`
+	Status     string     `json:"status"`
+	Urgent     bool       `json:"urgent"`
 }
 
 // asksParent reports whether a call is a question this session has to wait on. A
@@ -320,7 +324,7 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 // a say of its own in any of that. from is the daemon's word for who is sending.
 func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call tools.Call, in MessageInput, env tools.Env) (inbox.Envelope, Peer, error) {
 	envelope := inbox.New(inbox.NewID(from, call.ID), in.Text, inbox.Metadata{
-		Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
+		ForceFresh: in.ForceFresh, Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
 	})
 	switch {
 	case in.To == "":
@@ -335,6 +339,20 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 	if err != nil {
 		return inbox.Envelope{}, Peer{}, err
 	}
+	// The daemon can recover an answer's scope from the matched question before
+	// policy runs. This also works for a model that omitted the redundant topic.
+	if topics, ok := mail.(interface {
+		AnswerTopic(context.Context, event.SessionID, string) (string, error)
+	}); ok && in.Type == inbox.Answer {
+		topic, err := topics.AnswerTopic(ctx, peer.ID, in.ReplyTo)
+		if err != nil {
+			return inbox.Envelope{}, Peer{}, err
+		}
+		if in.Topic != "" && in.Topic != topic {
+			return inbox.Envelope{}, Peer{}, errors.New("answer topic differs from the original ask")
+		}
+		in.Topic, envelope.Metadata.Topic = topic, topic
+	}
 	if err := authorize(ctx, call, in, peer, env); err != nil {
 		return inbox.Envelope{}, Peer{}, err
 	}
@@ -343,18 +361,20 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 
 func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 	out, err := json.Marshal(struct {
-		ID      string          `json:"id"`
-		To      event.SessionID `json:"to"`
-		Urgent  bool            `json:"urgent"`
-		Waiting bool            `json:"waiting,omitempty"`
-		Replied bool            `json:"replied,omitempty"`
-		Remote  bool            `json:"remote,omitempty"`
+		Artifact       *artifacts.Receipt `json:"artifact,omitempty"`
+		StoredArtifact *artifacts.Receipt `json:"stored_artifact,omitempty"`
+		ID             string             `json:"id"`
+		To             event.SessionID    `json:"to"`
+		Urgent         bool               `json:"urgent"`
+		Waiting        bool               `json:"waiting,omitempty"`
+		Replied        bool               `json:"replied,omitempty"`
+		Remote         bool               `json:"remote,omitempty"`
 		// Redacted tells the sender what was taken out, so that it can say so, or
 		// send what it meant some other way.
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
 		Stopped  []event.SessionID   `json:"stopped,omitempty"`
 		Summary  string              `json:"summary,omitempty"`
-	}{id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
+	}{posted.Artifact, posted.StoredArtifact, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
 	return tools.Result{Output: out}, err
 }
 

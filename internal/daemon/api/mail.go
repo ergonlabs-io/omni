@@ -132,6 +132,12 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 		return loop.Posted{}, err
 	}
 	defer s.hub.done(from)
+	if err := s.prepareShare(meta, &env); err != nil {
+		return loop.Posted{}, err
+	}
+	if err := env.Validate(); err != nil {
+		return loop.Posted{}, err
+	}
 	sender := from.w.view()
 	r, err := s.route(ctx, meta, sender.children, to)
 	if err != nil {
@@ -148,13 +154,8 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 		return loop.Posted{}, errors.New("a result goes to the parent of the session sending it")
 	}
 	if env.Metadata.Type == inbox.Answer {
-		// The question is on the log of whoever it was put to, which is the sender here.
-		entries, err := s.cfg.Sessions.Peek(ctx, n.id, 0)
-		if err != nil {
+		if err := s.answerTopic(ctx, n.id, target, &env); err != nil {
 			return loop.Posted{}, err
-		}
-		if !inbox.Asked(entries, target, env.Metadata.ReplyTo) {
-			return loop.Posted{}, fmt.Errorf("%s asked this session no question %q", to, env.Metadata.ReplyTo)
 		}
 	}
 
@@ -191,19 +192,40 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	s.mailMu.Lock()
 	defer s.mailMu.Unlock()
+	if posted, ok, err := s.serveLocal(ctx, from, l, meta, targetMeta, r, env); ok || err != nil {
+		return posted, err
+	}
 	hop, err := s.admitMail(ctx, from, l, env, body)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	stored, err := s.keepAnswer(ctx, meta, env, from.w.view().tainted)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	if err := s.invalidateSent(ctx, meta, env); err != nil {
+		return loop.Posted{}, err
+	}
+	if err := s.takeArtifacts(ctx, targetMeta, &env, string(n.id), artifactTainted(env, from.w.view().tainted)); err != nil {
+		return loop.Posted{}, err
+	}
+	// Share references now name the recipient project's imported versions.
+	body, err = json.Marshal(env)
 	if err != nil {
 		return loop.Posted{}, err
 	}
 	// As late as it can be read, for a sender that took something in along the way.
 	message := event.PeerMessage{
 		Hop: hop, From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent, Quiet: quiet,
-		SenderTainted: from.w.view().tainted,
+		SenderTainted: artifactTainted(env, from.w.view().tainted),
 	}
 	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
 		return loop.Posted{}, err
 	}
 	posted := loop.Posted{To: target, Urgent: urgent, Redacted: checked.redacted}
+	if stored != nil {
+		posted.StoredArtifact = stored.Receipt(s.now())
+	}
 	switch {
 	case authority == inbox.AuthorityChild && env.Metadata.Type == inbox.Ask:
 		s.childAsked(n.id, env.MessageID)
