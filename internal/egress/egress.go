@@ -92,6 +92,7 @@ const (
 	ReasonAsk          Reason = "ask"           // nothing opens this host yet, and a person can
 	ReasonRefused      Reason = "refused"       // a person said no to this host
 	ReasonTaint        Reason = "taint"         // whether the session is tainted couldn't be read
+	ReasonNotPractice  Reason = "not_practice"  // the practice browser, and not a practice site of its run
 )
 
 // Decision is one connection, as the proxy decided it.

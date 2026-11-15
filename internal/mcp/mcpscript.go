@@ -79,6 +79,39 @@ var scriptOps = map[string]string{
 	"type":     typeTool,
 }
 
+// stepOps are the steps a recorded skill's interpreter takes (TEACH-01), by tool:
+// mcp_script's, and the practice browser's own, whose answers never reach a model.
+var stepOps = map[string]string{
+	"navigate": navigateTool,
+	"read":     "browser_read",
+	"find":     "browser_find",
+	"click":    clickTool,
+	"type":     typeTool,
+	"resolve":  "browser_resolve",
+	"extract":  "browser_extract",
+	"attr":     "browser_attr",
+	"select":   selectTool,
+	"check":    checkTool,
+}
+
+// Step takes one step on a server, as mcp_script takes each of a script's: the same
+// code, so the server's start and its approval, policy and the taint gate, the
+// question to a person, the browser's plan, action and re-check, the stop and the
+// activity log are all as they are for a script. It is how a recorded skill's
+// interpreter (package skillrun) steps, with the practice browser's ops as well as a
+// script's, and for no other server's tools: the interpreter is omni's code, and has
+// no model whose words a step could carry.
+func (m *Servers) Step(ctx context.Context, call tools.Call, server string, step scriptrun.Step, env tools.Env) (scriptrun.Reply, error) {
+	m.load()
+	m.mu.Lock()
+	s := m.all[server]
+	m.mu.Unlock()
+	if s == nil || !s.browser() {
+		return scriptrun.Reply{Refusal: fmt.Sprintf("There is no browser called %q here.", cut(server, 60))}, nil
+	}
+	return m.serverStepWith(ctx, call, server, step, env, stepOps)
+}
+
 // browserObject is omni's browser as a script names it: the steps scriptOps lists,
 // with the arguments each takes. Screenshots and takeovers aren't here: a picture has
 // nowhere to go in a script, and a takeover is a person's.
@@ -420,6 +453,14 @@ func (m *Servers) listStep(objects []scriptrun.Object) scriptrun.Reply {
 
 // serverStep takes one step on a server, as the mcp tool would take the same call.
 func (m *Servers) serverStep(ctx context.Context, sub tools.Call, server string, step scriptrun.Step, env tools.Env) (scriptrun.Reply, error) {
+	if m.practice(server) {
+		return scriptrun.Reply{Refusal: "The practice browser is a recorded skill's alone."}, nil
+	}
+	return m.serverStepWith(ctx, sub, server, step, env, scriptOps)
+}
+
+// serverStepWith is serverStep with a browser's steps from ops.
+func (m *Servers) serverStepWith(ctx context.Context, sub tools.Call, server string, step scriptrun.Step, env tools.Env, ops map[string]string) (scriptrun.Reply, error) {
 	m.mu.Lock()
 	s := m.all[server]
 	m.mu.Unlock()
@@ -430,7 +471,7 @@ func (m *Servers) serverStep(ctx context.Context, sub tools.Call, server string,
 	in := input{Server: server}
 	switch {
 	case s.browser():
-		tool, ok := scriptOps[step.Op]
+		tool, ok := ops[step.Op]
 		if !ok {
 			return scriptrun.Reply{Refusal: fmt.Sprintf("The browser has no step %q.", cut(step.Op, 40))}, nil
 		}

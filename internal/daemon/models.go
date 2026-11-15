@@ -273,6 +273,13 @@ func (m Models) LocalOCR() bool {
 	return err == nil && eff.NativeLocalOCR.V
 }
 
+// RecordedSkills says whether a person turned on native.recorded_skills (TEACH-01). A
+// config that can't be read says no.
+func (m Models) RecordedSkills() bool {
+	eff, err := m.load()
+	return err == nil && eff.NativeRecordedSkills.V
+}
+
 // MCPScript says whether a person turned on native.mcp_script. A config that can't be
 // read says no.
 func (m Models) MCPScript() bool {

@@ -22,7 +22,7 @@ var (
 		event.ClassSignIn, event.ClassSecurity, event.ClassDelete, event.ClassPay,
 		event.ClassCaptcha, event.ClassTrade,
 	}
-	tiers = []event.ActionTier{event.TierBrowse, event.TierAccounts, event.TierAsMe, event.TierFiles}
+	tiers = []event.ActionTier{event.TierBrowse, event.TierAccounts, event.TierAsMe, event.TierFiles, event.TierPractice}
 	flows = []event.ActionFlow{event.FlowNone, event.FlowRequest, event.FlowPage, event.FlowCrossOrigin, event.FlowCredential}
 )
 
@@ -212,6 +212,7 @@ var (
 		event.TierAccounts: "in this project's browser, signed in to the sites you chose",
 		event.TierAsMe:     "in your own Chrome, as you",
 		event.TierFiles:    "through omni's document worker",
+		event.TierPractice: "in the practice browser, on practice sites omni started",
 		event.TierUnknown:  "in a browser omni couldn't name",
 	}
 	flowWords = map[event.ActionFlow]string{
@@ -286,6 +287,12 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		Data:    strings.TrimSpace(flowWords[flow]),
 	}
 	c.Undo, c.UndoText = undo(class, flow)
+	if a.Tier == event.TierPractice && ClassRank(class) >= ClassRank(event.ClassSubmit) {
+		// Every button that isn't a link is classed submit, a GET form's too. In the
+		// practice browser anything but a GET is stopped before it is sent, so that is
+		// what is said, rather than that it may not be undone.
+		c.UndoText = "The practice browser blocks it before it is sent, unless it is a GET."
+	}
 	if given := req.Subject.Consequence; given != nil {
 		c.SendsTo = sendsTo(given.SendsTo, origin)
 		c.Values = shownValues(given.Values)

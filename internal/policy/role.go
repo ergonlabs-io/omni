@@ -26,6 +26,10 @@ tool * memory:forget:*        deny
 tool * memory:forget-other:*  deny
 `))
 
+// A skillrun session (TEACH-01) runs a recorded skill with no model, on pages from its
+// first step, so it gets what a browser child does: no shell, no edits, no children and
+// no notes.
+
 // roleFloor is the layers a role adds to a session's rules. A role this doesn't know
 // adds nothing, so it can only be a plain session.
 func roleFloor(role event.SessionRole) [][]Rule {
@@ -34,6 +38,8 @@ func roleFloor(role event.SessionRole) [][]Rule {
 		return append(slices.Clone(browserFloor), readOnlyMemory...)
 	case event.RoleWake:
 		return readOnlyMemory
+	case event.RoleSkillrun:
+		return append(slices.Clone(browserFloor), readOnlyMemory...)
 	}
 	return nil
 }

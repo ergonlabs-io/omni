@@ -132,13 +132,14 @@ const (
 	localOCRKey        = "native.local_ocr"
 	localOCRGPUKey     = "native.local_ocr_gpu"
 	mcpScriptKey       = "native.mcp_script"
+	recordedSkillsKey  = "native.recorded_skills"
 	sandboxExternalKey = "sandbox.external"
 )
 
 // omniConfOnly reports whether a key can only be set in omni.conf. A backend's helper
 // is here because it runs a command: nothing that can reach a -c gets to choose one.
 func omniConfOnly(path string) bool {
-	return path == realCredentialsKey || path == firstPartyKey || path == browserHeadedKey || path == localOCRKey || path == localOCRGPUKey || path == mcpScriptKey || path == sandboxExternalKey ||
+	return path == realCredentialsKey || path == firstPartyKey || path == browserHeadedKey || path == localOCRKey || path == localOCRGPUKey || path == mcpScriptKey || path == recordedSkillsKey || path == sandboxExternalKey ||
 		(strings.HasPrefix(path, "backends.") && strings.HasSuffix(path, ".api_key_helper"))
 }
 

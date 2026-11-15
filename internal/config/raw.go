@@ -115,6 +115,8 @@ type rawNative struct {
 	LocalOCRGPU *bool `toml:"local_ocr_gpu"`
 	// MCPScript gives sessions mcp_script. See Effective.NativeMCPScript.
 	MCPScript *bool `toml:"mcp_script"`
+	// RecordedSkills turns on recorded skills. See Effective.NativeRecordedSkills.
+	RecordedSkills *bool `toml:"recorded_skills"`
 	// MaxInflight limits a provider account's model requests at once, and
 	// ProviderMaxInflight sets it for one account, by family or backend name.
 	MaxInflight         *int           `toml:"max_inflight"`

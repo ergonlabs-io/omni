@@ -136,8 +136,12 @@ const (
 	TierAsMe     ActionTier = "2" // the person's own Chrome
 	// TierFiles is a step on the session's own files through omni's document worker,
 	// such as a script's _doc.read. Its origin is always FilesOrigin.
-	TierFiles   ActionTier = "files"
-	TierUnknown ActionTier = "unknown"
+	TierFiles ActionTier = "files"
+	// TierPractice is a step in the practice browser (TEACH-01): practice sites on this
+	// computer that omni started, with a fresh profile, behind an interceptor that
+	// stops anything but a GET before it is sent.
+	TierPractice ActionTier = "practice"
+	TierUnknown  ActionTier = "unknown"
 
 	// Where a step's data comes from, lowest first, with unknown above them all.
 	FlowNone        ActionFlow = "none"         // it carries none

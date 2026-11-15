@@ -82,6 +82,11 @@ type Options struct {
 	// egress.Policy has them: on top of what the level's reach refuses, never instead.
 	// The daemon names none today. Nil denies nothing more.
 	Deny []string
+	// Authorize, if set, narrows what a browser's egress proxy reaches, for a launch of
+	// def for scope: on top of its level's reach, never past it (see egress.Policy's
+	// Authorize). The practice browser's is the practice sites of its run. Nil narrows
+	// nothing.
+	Authorize func(def Definition, scope Scope) func(ctx context.Context, host string, port int) egress.Reason
 	// BrowserIdle is how long a project's browser stays up once no session holds it,
 	// so that it outlives a turn and a session. Zero is DefaultBrowserIdle.
 	BrowserIdle time.Duration
@@ -613,5 +618,9 @@ func (l *Launcher) egress(def Definition, secret string) (*egress.Proxy, error) 
 	if reach == egress.ReachNone {
 		return nil, fmt.Errorf("a browser at level %s has no egress omni can hold it to", def.Level)
 	}
-	return egress.Start(egress.Policy{Reach: reach, Deny: l.opts.Deny, Resolve: l.opts.Resolve, Dial: l.opts.Dial, Observe: l.opts.Egress}, egress.Password(secret))
+	var authorize func(ctx context.Context, host string, port int) egress.Reason
+	if l.opts.Authorize != nil {
+		authorize = l.opts.Authorize(def, l.scope)
+	}
+	return egress.Start(egress.Policy{Reach: reach, Deny: l.opts.Deny, Resolve: l.opts.Resolve, Dial: l.opts.Dial, Observe: l.opts.Egress, Authorize: authorize}, egress.Password(secret))
 }

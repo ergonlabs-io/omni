@@ -180,6 +180,11 @@ type Effective struct {
 	// each call judged as one of its own, run on omni's pinned Node in a sandbox of
 	// its own. Off by default. Read from omni.conf only, as it runs a program.
 	NativeMCPScript Value[bool]
+	// NativeRecordedSkills turns on recorded skills (teach by demonstration): the
+	// practice browser, skillrun sessions that run a skill's steps with no model, and
+	// the omni skill commands. Off by default, and with it off none of them exists.
+	// Read from omni.conf only, as it starts a browser.
+	NativeRecordedSkills Value[bool]
 	// NativeLocalOCRGPU lets that model use the GPU, through Metal on a Mac, which
 	// its sandbox otherwise keeps from it: it reads a page in about a quarter of the
 	// time, at the price of two more things it may reach, the GPU's driver and

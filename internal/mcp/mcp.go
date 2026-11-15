@@ -405,7 +405,12 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 		if err != nil {
 			return failure(err.Error())
 		}
-		res, err := safely(func() (tools.Result, error) { return m.run(ctx, call, in, env) })
+		res, err := safely(func() (tools.Result, error) {
+			if m.practice(in.Server) {
+				return tools.Result{}, refused("%s is a recorded skill's alone, and takes no calls from the mcp tool", in.Server)
+			}
+			return m.run(ctx, call, in, env)
+		})
 		var r refusal
 		var crash crashed
 		switch {
@@ -427,6 +432,17 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 		}
 		return res, err
 	})
+}
+
+// practice says whether name is the practice browser (TEACH-01), whose steps only a
+// recorded skill's interpreter takes, through Step: never a model, by the mcp tool or
+// mcp_script.
+func (m *Servers) practice(name string) bool {
+	m.load()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.all[name]
+	return s != nil && s.launcher != nil && s.launcher.Tier(s.Name) == event.TierPractice
 }
 
 // browsing says whether name is omni's own browser server.

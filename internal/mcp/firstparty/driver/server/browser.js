@@ -121,6 +121,62 @@ const TOOLS = [
   },
 ];
 
+// PRACTICE_TOOLS are the practice browser's alone (TEACH-01): it runs only for a recorded
+// skill's interpreter, in a session with no model, so nothing they answer reaches one.
+// The shipped browser doesn't have them. A locator is {role, name, within}, where within
+// is another locator the match must be inside, and they nest.
+const LOCATOR = { type: 'object', description: 'An accessibility locator: {role, name, within}.' };
+const PRACTICE_TOOLS = [
+  {
+    name: 'browser_resolve',
+    description: 'Find the one element a locator names, over the whole accessibility tree.',
+    inputSchema: { type: 'object', properties: { locator: LOCATOR }, required: ['locator'], additionalProperties: false },
+  },
+  {
+    name: 'browser_extract',
+    description: 'Read a value by its label, a table by its header names, or the text, from inside a locator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', description: 'value, table or text.' },
+        locator: LOCATOR,
+        label: { type: 'string', description: 'For value: the label the value is next to.' },
+        columns: { type: 'array', description: 'For table: the header names to read.' },
+      },
+      required: ['kind'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'browser_attr',
+    description: 'Read one attribute of the one element a locator names.',
+    inputSchema: { type: 'object', properties: { locator: LOCATOR, name: { type: 'string', description: 'data-*, id or href.' } }, required: ['locator', 'name'], additionalProperties: false },
+  },
+  {
+    name: 'browser_select',
+    description: 'Choose an option of a select by its label.',
+    inputSchema: { type: 'object', properties: { ref: { type: 'string', description: 'Ref of the select.' }, option: { type: 'string', description: 'The option\'s label.' } }, required: ['ref', 'option'], additionalProperties: false },
+  },
+  {
+    name: 'browser_check',
+    description: 'Tick or untick a checkbox, radio or switch.',
+    inputSchema: { type: 'object', properties: { ref: { type: 'string', description: 'Ref of the box.' }, on: { type: 'boolean', description: 'Ticked or not.' } }, required: ['ref', 'on'], additionalProperties: false },
+  },
+];
+
+// tools are what this browser offers: the practice browser has its own ops as well.
+function tools() {
+  return opts.practice ? TOOLS.concat(PRACTICE_TOOLS) : TOOLS;
+}
+
+// The interceptor's quiet period: a step's requests are its own until none has been
+// seen for this long, so an autosave a field sets off after typing is that step's.
+const QUIET = 300;
+const QUIET_MAX = 2500;
+// The most nodes a practice read walks: past it the page is cut, and a unique match
+// can't be shown.
+const TREE_MAX = 20000;
+
 // The daemon's own, never listed.
 const PLAN = 'omni_plan';
 const RESUME = 'omni_resume';
@@ -133,9 +189,16 @@ class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
 
 function options(argv) {
-  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false, osKeys: false };
+  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false, osKeys: false, practice: false, allow: [], intercept: 'block' };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
+      // The practice browser (TEACH-01): its own ops, the interceptor, and only the
+      // practice sites omni started, by origin.
+      case '--practice': out.practice = true; break;
+      case '--allow-origin': out.allow.push(argv[++i] || ''); break;
+      // block aborts every request that isn't a GET, or that goes off the allowed
+      // origins, before it is sent. record only notes them, for a person's recording.
+      case '--intercept': out.intercept = argv[++i] || ''; break;
       case '--profile': out.profile = argv[++i] || ''; break;
       case '--chrome': out.chrome = argv[++i] || ''; break;
       case '--headed': out.headed = true; break;
@@ -154,6 +217,14 @@ function options(argv) {
   // Every connection the browser makes goes through the daemon's egress proxy, which
   // holds it to its level at the network layer. A browser with none doesn't start.
   if (!/^127\.0\.0\.1:\d{1,5}$/.test(out.egress)) fatal('--egress must be the daemon\'s proxy on 127.0.0.1');
+  if (out.practice) {
+    if (!out.loopbackOnly) fatal('--practice needs --loopback-only');
+    if (!out.allow.length) fatal('--practice needs an --allow-origin');
+    for (const o of out.allow) if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/.test(o)) fatal('--allow-origin must be http://127.0.0.1:port');
+    if (out.intercept !== 'block' && out.intercept !== 'record') fatal('--intercept is block or record');
+  } else if (out.allow.length) {
+    fatal('--allow-origin is the practice browser\'s');
+  }
   return out;
 }
 
@@ -201,6 +272,10 @@ const state = {
   // with who opened each: what a relaunch opens again.
   last: null,
   closeAt: 0,
+  // requests is what the practice browser's interceptor saw, oldest first, and lastAt
+  // when it last saw one: a step's are the ones after its start, once they go quiet.
+  requests: [],
+  lastAt: 0,
 };
 
 // Tabs, as the pane shows them: a stable number each, and who opened it.
@@ -357,6 +432,8 @@ async function browser() {
   }
   ctx.setDefaultTimeout(ACTION_TIMEOUT);
   ctx.setDefaultNavigationTimeout(NAV_TIMEOUT);
+  // Before anything is opened: every request of the practice browser meets this.
+  await intercept(ctx);
   ctx.on('page', (p) => {
     watch(p);
     state.page = p;
@@ -389,6 +466,99 @@ async function browser() {
   if (state.last) await restoreTabs(ctx).catch((e) => process.stderr.write(`omni.browser: restoring tabs: ${firstLine(e)}\n`));
   changed();
   return ctx;
+}
+
+// ------------------------------------------------- the interceptor (TEACH-01) --
+//
+// The practice browser runs a recorded skill's steps on practice sites. A step there
+// is taken for real, so what keeps a trial from changing anything is this: a route on
+// the whole context, put in place before the first page opens, that aborts every
+// request other than a GET or HEAD, and every request to an origin outside the run's,
+// before it is sent. In record mode it notes them and lets them go, as a person is
+// acting. While the person holds the browser it stands aside, as those requests are
+// theirs, and it is back before the next step, as the hold is what it reads.
+//
+// What it can't stop it reports: a WebSocket (refused, as no socket is routed on), a
+// worker, and any request the route didn't see but the page made (a redirect's later
+// hop, say). The egress proxy is the wall behind it, by host and port.
+
+function pathOf(raw) {
+  try {
+    return new URL(raw).pathname;
+  } catch {
+    return '';
+  }
+}
+
+function seen(kind, method, raw, extra) {
+  state.requests.push({ kind, method, origin: originOf(raw), path: pathOf(raw), ...(extra || {}) });
+  if (state.requests.length > 512) state.requests.splice(0, state.requests.length - 512);
+  state.lastAt = Date.now();
+}
+
+function standingAside() {
+  return state.held || state.paused;
+}
+
+async function intercept(ctx) {
+  if (!opts.practice) return;
+  const allowed = new Set(opts.allow);
+  await ctx.route('**/*', (route) => {
+    const r = route.request();
+    const m = r.method();
+    const o = originOf(r.url());
+    const write = m !== 'GET' && m !== 'HEAD';
+    const off = !!o && !allowed.has(o);
+    const hop = r.redirectedFrom() ? { redirect: true } : undefined;
+    if (standingAside()) return route.continue();
+    if (opts.intercept === 'block' && (write || off)) {
+      r.omniBlocked = true;
+      seen('blocked', m, r.url(), { ...(hop || {}), navigation: r.isNavigationRequest() && r.frame() === r.frame().page().mainFrame() });
+      return route.abort('blockedbyclient');
+    }
+    seen(write ? 'write' : off ? 'off_origin' : 'sent', m, r.url(), hop);
+    return route.continue();
+  });
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (standingAside()) return ws.connectToServer();
+    if (opts.intercept === 'block') {
+      seen('socket_blocked', 'GET', ws.url());
+      return ws.close();
+    }
+    seen('socket', 'GET', ws.url());
+    return ws.connectToServer();
+  });
+  // Every request the page made, once it ends, routed or not: one the route should have
+  // stopped and didn't is one it couldn't, and the trial can't count on it.
+  const ended = (r) => {
+    if (opts.intercept !== 'block' || standingAside() || r.omniBlocked) return;
+    const o = originOf(r.url());
+    if (!o) return;
+    const write = r.method() !== 'GET' && r.method() !== 'HEAD';
+    if (write || !allowed.has(o)) seen('unrouted', r.method(), r.url(), r.redirectedFrom() ? { redirect: true } : undefined);
+  };
+  ctx.on('requestfinished', ended);
+  ctx.on('requestfailed', ended);
+}
+
+// quiet waits for a step's requests to stop, and says what they were.
+async function quiet(from) {
+  const start = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, QUIET));
+  while (Date.now() - state.lastAt < QUIET && Date.now() - start < QUIET_MAX) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const mine = state.requests.slice(from);
+  const out = { blocked: [], writes: [], off_origin: [], uncovered: [], sent: 0, navigation_blocked: mine.some((r) => r.kind === 'blocked' && r.navigation) };
+  for (const r of mine) {
+    const shown = { method: r.method, origin: r.origin, path: r.path, redirect: !!r.redirect };
+    if (r.kind === 'blocked' || r.kind === 'socket_blocked') out.blocked.push({ ...shown, socket: r.kind === 'socket_blocked' });
+    else if (r.kind === 'write') out.writes.push(shown);
+    else if (r.kind === 'off_origin') out.off_origin.push(shown);
+    else if (r.kind === 'unrouted' || r.kind === 'socket' || r.kind === 'worker') out.uncovered.push({ ...shown, kind: r.kind });
+    else out.sent++;
+  }
+  return out;
 }
 
 // ------------------------------------------------------------ pop-out (BR-32) --
@@ -506,6 +676,8 @@ function watch(page) {
   });
   page.on('load', changed);
   page.on('domcontentloaded', changed);
+  // A worker is a channel the practice browser's interceptor can't see into.
+  if (opts.practice) page.on('worker', (w) => seen('worker', 'GET', w.url()));
   // A dialog would hold every later step up. Nothing a page asks this way is answered.
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   page.on('close', () => {
@@ -572,6 +744,7 @@ function checkURL(raw) {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') refuse('Only http and https URLs can be opened.');
   if (u.username || u.password) refuse('A URL with a user name or password in it can\'t be opened.');
   if (opts.loopbackOnly && !loopback(u.hostname)) refuse('At this level the browser opens only sites on this computer: localhost or 127.0.0.1.');
+  if (opts.practice && !opts.allow.includes(u.origin)) refuse('The practice browser opens only the practice sites omni started for this run.');
   return u.href;
 }
 
@@ -1105,7 +1278,7 @@ function describe(p, ref) {
 async function plan(tool, args) {
   if (state.held) refuse(HELD);
   if (state.paused) refuse('The person has the browser. Wait for them to hand it back.');
-  const def = TOOLS.find((t) => t.name === tool);
+  const def = tools().find((t) => t.name === tool);
   if (!def) refuse(`There is no tool called ${JSON.stringify(tool)}.`);
   check(def, args);
   const p = await page();
@@ -1117,7 +1290,7 @@ async function plan(tool, args) {
   } else if (!out.origin) {
     refuse('No page is open yet: use browser_navigate first.');
   }
-  if (tool === 'browser_click' || tool === 'browser_type') {
+  if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
     const { handle, f } = await facts(p, args.ref);
     usable(tool, f, args.ref);
     out.handle = handle;
@@ -1140,6 +1313,8 @@ async function plan(tool, args) {
 function usable(tool, f, ref) {
   if (f.hidden) refuse(`${ref} can't be seen by a person, so omni won't act on it.`);
   if (f.disabled) refuse(`${ref} is disabled.`);
+  if (tool === 'browser_select' && f.tag !== 'SELECT') refuse(`${ref} isn't a select.`);
+  if (tool === 'browser_check' && !(f.checkable || ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(f.role))) refuse(`${ref} isn't something that ticks.`);
   if (tool !== 'browser_type') return;
   if (f.secret) refuse('omni won\'t type into a password, card or code field. Ask the person with browser_request_takeover.');
   if (!f.editable) refuse(`${ref} isn't a field that takes text.`);
@@ -1291,6 +1466,267 @@ async function act(tool, args, p) {
   return text('Nothing was done.', true);
 }
 
+// ------------------------------------------------- practice steps (TEACH-01) --
+//
+// The practice browser answers in JSON, for the interpreter, which has no model: where
+// the page is now, and what requests the step set off once they went quiet. Its reads
+// go over the whole accessibility tree, uncapped, so a unique match is sound, and a
+// tree too big to walk says so rather than being cut.
+
+function checkLocator(l, depth) {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) refuse('A locator is an object: {role, name, within}.');
+  if (depth > 8) refuse('A locator nests at most 8 deep.');
+  for (const key of Object.keys(l)) {
+    if (!['role', 'name', 'within'].includes(key)) refuse(`A locator takes no ${JSON.stringify(key)}.`);
+  }
+  for (const key of ['role', 'name']) {
+    if (l[key] !== undefined && (typeof l[key] !== 'string' || l[key].length > 400)) refuse(`A locator's ${key} is a short string.`);
+  }
+  if (l.within !== undefined) checkLocator(l.within, depth + 1);
+}
+
+function norm(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
+
+function textOf(n) {
+  if (typeof n === 'string') return norm(n);
+  if (!n || typeof n !== 'object') return '';
+  if (n.name) return norm(n.name);
+  const parts = [];
+  if (n.text) parts.push(String(n.text));
+  for (const c of n.children || []) parts.push(textOf(c));
+  return norm(parts.join(' '));
+}
+
+function matches(n, l) {
+  if (!n || typeof n !== 'object') return false;
+  if (l.role && n.role !== l.role) return false;
+  if (l.name && norm(n.name) !== norm(l.name)) return false;
+  return !!(l.role || l.name);
+}
+
+// inside reports whether chain, outermost first, has an ancestor l names, inside its
+// own within.
+function inside(chain, l) {
+  for (let i = chain.length - 1; i >= 0; i--) {
+    if (matches(chain[i], l) && (!l.within || inside(chain.slice(0, i), l.within))) return true;
+  }
+  return false;
+}
+
+// locate is every node a locator names, over the whole tree.
+function locate(tree, l) {
+  const hits = [];
+  const visit = (list, chain) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object') continue;
+      if (matches(n, l) && (!l.within || inside(chain, l.within))) hits.push(n);
+      visit(n.children || [], chain.concat([n]));
+    }
+  };
+  visit(tree, []);
+  return hits;
+}
+
+function count(tree) {
+  let n = 0;
+  const visit = (list) => {
+    for (const c of list) {
+      n++;
+      if (c && typeof c === 'object') visit(c.children || []);
+    }
+  };
+  visit(tree);
+  return n;
+}
+
+// scopeOf is the one node a locator with a role or name names, or the whole tree for
+// one without.
+function scopeOf(tree, l) {
+  if (!l || (!l.role && !l.name)) return { nodes: tree, matches: 1 };
+  const hits = locate(tree, l);
+  return { nodes: hits.length === 1 ? [hits[0]] : [], matches: hits.length };
+}
+
+// valueBy is the value next to a label: the next sibling of what says exactly the
+// label, or what follows "label:" in one text. More than one is ambiguous.
+function valueBy(nodes, label) {
+  const want = norm(label);
+  const found = [];
+  const visit = (list) => {
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      const t = textOf(n);
+      if (t === want) {
+        let next = '';
+        for (let j = i + 1; j < list.length && !next; j++) next = textOf(list[j]);
+        found.push(next);
+        continue;
+      }
+      if (typeof n === 'string' || !(n.children || []).length) {
+        if (t.startsWith(want + ':') || t.startsWith(want + ' ')) found.push(norm(t.slice(want.length).replace(/^:/, '')));
+      }
+      if (n && typeof n === 'object') visit(n.children || []);
+    }
+  };
+  visit(nodes);
+  return found;
+}
+
+function rowsOf(table) {
+  const rows = [];
+  const visit = (list) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object') continue;
+      if (n.role === 'row') {
+        rows.push((n.children || []).filter((c) => c && typeof c === 'object' && /cell|header/.test(c.role)).map(textOf));
+        continue;
+      }
+      visit(n.children || []);
+    }
+  };
+  visit(table.children || []);
+  return rows;
+}
+
+// texts are what a scope says, line by line: each text, and each link's and button's
+// name with its role.
+function texts(nodes) {
+  const out = [];
+  const visit = (list) => {
+    for (const n of list) {
+      if (out.length >= 4000) return;
+      if (typeof n === 'string') {
+        if (norm(n)) out.push({ text: norm(n) });
+        continue;
+      }
+      if (!n || typeof n !== 'object') continue;
+      if (n.role === 'link' || n.role === 'button') {
+        out.push({ role: n.role, text: textOf(n) });
+        continue;
+      }
+      if (n.role === 'row') {
+        out.push({ role: 'row', text: rowsOf({ children: [n] })[0].join(' | ') });
+        continue;
+      }
+      if (n.text) out.push({ role: n.role, text: norm(n.text) });
+      else if (n.name && !(n.children || []).length) out.push({ role: n.role, text: norm(n.name) });
+      visit(n.children || []);
+    }
+  };
+  visit(nodes);
+  return out;
+}
+
+async function practiceTree(pg) {
+  const tree = await snapshot(pg);
+  if (count(tree) > TREE_MAX) return null;
+  return tree;
+}
+
+async function practiceAct(tool, args, p) {
+  const pg = p.page;
+  const from = state.requests.length;
+  const before = pg.url();
+  const moved = async (extra, isError) => {
+    const requests = await quiet(from);
+    const now = state.page || pg;
+    if (requests.navigation_blocked && originOf(now.url()) !== originOf(before) && opts.allow.includes(originOf(before))) {
+      // A form or link that would have sent was stopped, and Chrome shows its error
+      // page: the step didn't happen, so the page is put back where it was.
+      await now.goBack({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }).catch(() => {});
+      if (now.url() !== before) await now.goto(before, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }).catch(() => {});
+      requests.restored = now.url() === before;
+    }
+    return text(JSON.stringify({ url: now.url(), changed: now.url() !== before, new_tab: now !== pg, requests, ...(extra || {}) }), isError);
+  };
+  switch (tool) {
+    case 'browser_navigate': {
+      try {
+        const res = await pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+        return moved({ status: res ? res.status() : 0 });
+      } catch (e) {
+        return moved({ error: `It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}` }, true);
+      }
+    }
+    case 'browser_click':
+    case 'browser_type':
+    case 'browser_select':
+    case 'browser_check': {
+      const loc = pg.locator(`aria-ref=${args.ref}`);
+      try {
+        if (tool === 'browser_click') await loc.click({ timeout: ACTION_TIMEOUT });
+        else if (tool === 'browser_type') {
+          await loc.fill(args.text, { timeout: ACTION_TIMEOUT });
+          if (args.submit) await loc.press('Enter', { timeout: ACTION_TIMEOUT });
+        } else if (tool === 'browser_select') await loc.selectOption({ label: args.option }, { timeout: ACTION_TIMEOUT });
+        else await loc.setChecked(args.on, { timeout: ACTION_TIMEOUT });
+      } catch (e) {
+        return moved({ error: `It wasn't done: ${clickError(e)}` }, true);
+      }
+      await settle(state.page || pg);
+      return moved();
+    }
+    case 'browser_resolve':
+    case 'browser_attr':
+    case 'browser_extract': {
+      const tree = await practiceTree(pg);
+      if (!tree) return text(JSON.stringify({ url: pg.url(), cut: true }));
+      if (tool === 'browser_resolve' || tool === 'browser_attr') {
+        const hits = locate(tree, args.locator);
+        const out = { url: pg.url(), matches: hits.length };
+        if (hits.length === 1) out.ref = hits[0].ref || '';
+        if (tool === 'browser_attr') {
+          if (!/^(data-[a-z0-9-]{1,64}|id|href)$/.test(args.name)) refuse('Only a data- attribute, id or href can be read.');
+          if (hits.length === 1 && out.ref) {
+            const value = await pg.locator(`aria-ref=${out.ref}`).getAttribute(args.name, { timeout: ACTION_TIMEOUT }).catch(() => null);
+            out.has = value !== null;
+            out.value = value === null ? '' : String(value).slice(0, 400);
+          }
+        }
+        return text(JSON.stringify(out));
+      }
+      const scope = scopeOf(tree, args.locator);
+      const out = { url: pg.url(), kind: args.kind, matches: scope.matches };
+      if (scope.matches !== 1) return text(JSON.stringify(out));
+      switch (args.kind) {
+        case 'value': {
+          const found = valueBy(scope.nodes, args.label || '');
+          out.found = found.length;
+          if (found.length === 1) out.value = found[0];
+          break;
+        }
+        case 'table': {
+          if (!args.locator || args.locator.role !== 'table') refuse('A table is read from a locator with role table.');
+          const node = scope.nodes[0];
+          const rows = rowsOf(node);
+          const header = rows.length ? rows[0] : [];
+          const want = args.columns || header;
+          const missing = want.filter((c) => !header.includes(norm(c)));
+          out.header = header;
+          out.missing = missing;
+          if (!missing.length) {
+            out.rows = rows.slice(1).map((cells) => {
+              const row = {};
+              for (const c of want) row[c] = cells[header.indexOf(norm(c))] || '';
+              return row;
+            });
+          }
+          break;
+        }
+        case 'text':
+          out.texts = texts(scope.nodes);
+          break;
+        default:
+          refuse('kind is value, table or text.');
+      }
+      return text(JSON.stringify(out));
+    }
+  }
+  return act(tool, args, p);
+}
+
 // clickError says why Playwright wouldn't act, in its own first line, which names no
 // page text beyond a selector.
 function clickError(e) {
@@ -1310,10 +1746,14 @@ function check(def, args) {
   const props = def.inputSchema.properties;
   for (const key of Object.keys(args)) {
     if (!(key in props)) refuse(`${def.name} takes no ${JSON.stringify(key)}.`);
-    if (typeof args[key] !== props[key].type) refuse(`${key} must be a ${props[key].type}.`);
+    const v = args[key];
+    const type = Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v;
+    if (type !== props[key].type) refuse(`${key} must be a ${props[key].type}.`);
   }
+  if (args.locator !== undefined) checkLocator(args.locator, 0);
+  if (args.columns !== undefined && (args.columns.length > 32 || args.columns.some((c) => typeof c !== 'string' || c.length > 200))) refuse('columns are up to 32 header names.');
   for (const key of def.inputSchema.required || []) if (!(key in args)) refuse(`${def.name} needs ${key}.`);
-  for (const key of ['url', 'ref', 'text', 'role', 'reason']) {
+  for (const key of ['url', 'ref', 'text', 'role', 'reason', 'label', 'name', 'option', 'kind']) {
     if (typeof args[key] === 'string' && args[key].length > 8192) refuse(`${key} is too long.`);
   }
 }
@@ -1706,14 +2146,14 @@ async function call(params, lease) {
       return text(hideTyped(p ? await where(p) : 'The browser is closed.'));
     });
   }
-  const def = TOOLS.find((t) => t.name === name);
+  const def = tools().find((t) => t.name === name);
   if (!def) return text(`There is no tool called ${JSON.stringify(name)}.`, true);
   return serial(async () => {
     adopt(lease);
     state.actor = 'agent';
     try {
       const p = await approved(String(meta['omni.plan'] || ''), name, args);
-      return withoutTyped(await act(name, args, p));
+      return withoutTyped(opts.practice ? await practiceAct(name, args, p) : await act(name, args, p));
     } catch (e) {
       if (e instanceof Refusal) return text(e.message, true);
       process.stderr.write(`omni.browser: ${name}: ${firstLine(e)}\n`);
@@ -1746,7 +2186,7 @@ async function handle(msg, lease) {
     case 'ping':
       return {};
     case 'tools/list':
-      return { tools: TOOLS };
+      return { tools: tools() };
     case 'tools/call':
       return call(params, lease);
   }

@@ -115,8 +115,34 @@ var catalog = []Definition{{
 	Tier:   event.TierBrowse,
 }}
 
-// Catalog is every server this build ships.
+// Catalog is every server this build ships to sessions. The practice browser isn't in
+// it: see Practice.
 func Catalog() []Definition { return slices.Clone(catalog) }
+
+// PracticeBrowserName is what the practice browser is called.
+const PracticeBrowserName = Prefix + "practice-browser"
+
+// Practice is the practice browser (TEACH-01): omni's browser at the mock level, held
+// to this computer, with the ops a recorded skill's interpreter needs and a request
+// interceptor, reaching only the practice sites omni itself started for one run (its
+// launch names them with --allow-origin, and its egress proxy holds it to their ports
+// too). It is a definition of its own, apart from the shipped browser and out of the
+// catalog, so no session with a model is ever given it: only a skillrun session's
+// launcher has it, and only while native.recorded_skills is on. It is shown as
+// "practice sites", as the mock level's title is.
+func Practice() Definition {
+	return Definition{
+		Name:   PracticeBrowserName,
+		Script: driver.BrowserScript,
+		Args:   []string{"--loopback-only", "--practice"},
+		Level:  enablement.Mock,
+		Tier:   event.TierPractice,
+	}
+}
+
+// PracticeTools are the practice browser's tools beyond BrowserTools, by exact name.
+// What they answer goes to the interpreter only, never to a model.
+var PracticeTools = []string{"browser_resolve", "browser_extract", "browser_attr", "browser_select", "browser_check"}
 
 // BrowserName is what omni's browser is called in the catalog.
 const BrowserName = Prefix + "browser"

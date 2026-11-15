@@ -44,6 +44,7 @@ var knownNativePaths = map[string]bool{
 	"local_ocr":              true,
 	"local_ocr_gpu":          true,
 	"mcp_script":             true,
+	"recorded_skills":        true,
 	"max_inflight":           true,
 	"max_depth":              true,
 	"tree_max_tokens":        true,

@@ -90,6 +90,9 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 	if r.MCPScript != nil {
 		e.NativeMCPScript = Value[bool]{*r.MCPScript, loc(mcpScriptKey)}
 	}
+	if r.RecordedSkills != nil {
+		e.NativeRecordedSkills = Value[bool]{*r.RecordedSkills, loc(recordedSkillsKey)}
+	}
 	if r.MaxInflight != nil {
 		if inflightOK(*r.MaxInflight, "native.max_inflight", loc, issues) {
 			e.NativeMaxInflight = Value[int]{*r.MaxInflight, loc("native.max_inflight")}

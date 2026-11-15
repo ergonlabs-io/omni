@@ -43,6 +43,8 @@ const (
 	navigateTool = "browser_navigate"
 	typeTool     = "browser_type"
 	clickTool    = "browser_click"
+	selectTool   = "browser_select"
+	checkTool    = "browser_check"
 	takeoverTool = "browser_request_takeover"
 
 	// resumeTimeout bounds handing the browser back, which runs even after the call
@@ -293,6 +295,9 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 		}
 	case clickTool:
 		sent = typed
+	case selectTool:
+		// The option chosen is words, as typing is.
+		sent = words
 	}
 	if plan.Target != "" && tool != navigateTool {
 		if to, err := policy.Origin(plan.Target); err != nil || to != origin {
@@ -368,6 +373,12 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: plan.Target})
 	case typeTool:
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: typedText(in)})
+	case selectTool:
+		var a struct {
+			Option string `json:"option"`
+		}
+		_ = json.Unmarshal(in.Arguments, &a)
+		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: a.Option})
 	}
 	if policy.ClassRank(action.Class) >= policy.ClassRank(event.ClassSubmit) {
 		m.mu.Lock()

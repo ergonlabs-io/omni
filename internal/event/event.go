@@ -119,6 +119,14 @@ const RoleBrowser SessionRole = "browser"
 // one yet; whatever does must set this at the start.
 const RoleWake SessionRole = "wake"
 
+// RoleSkillrun is the host of a recorded skill's run or trial (TEACH-01): no model and
+// no backend, tainted by pages from its first step, with the practice browser and
+// omni's documents as its only tools. Its steps are a Go interpreter's, each one taken
+// as the same step of mcp_script would be, and its questions go on its log for a
+// person. Policy denies it commands, edits, spawning and notes. Only the daemon starts
+// one, and only while native.recorded_skills is on.
+const RoleSkillrun SessionRole = "skillrun"
+
 // SandboxMode says what confines a native session's commands. Like every enum here
 // it is open: a run confines with omni's own sandbox unless the mode is
 // SandboxExternal, and a report never calls one it doesn't know omni's sandbox.

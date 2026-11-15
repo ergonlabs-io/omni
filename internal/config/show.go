@@ -101,6 +101,9 @@ func (e *Effective) Rows() []Row {
 	if e.NativeMCPScript.V {
 		add(mcpScriptKey, "true", e.NativeMCPScript.Source)
 	}
+	if e.NativeRecordedSkills.V {
+		add(recordedSkillsKey, "true", e.NativeRecordedSkills.Source)
+	}
 	add("native.max_inflight", fmt.Sprintf("%d", e.NativeMaxInflight.V), e.NativeMaxInflight.Source)
 	for _, name := range slices.Sorted(maps.Keys(e.NativeProviderMaxInflight.V)) {
 		add("native.provider_max_inflight."+name, fmt.Sprintf("%d", e.NativeProviderMaxInflight.V[name]), e.NativeProviderMaxInflight.Source)
