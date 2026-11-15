@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -103,5 +104,25 @@ func TestRemoteArtifactTaintIsNotShownAsGiven(t *testing.T) {
 	local := Render(Message{Envelope: answer, Type: string(Answer), From: "p", Authority: AuthoritySession}, "fence")
 	if !strings.Contains(local, "producer tainted: false") {
 		t.Fatal(local)
+	}
+}
+
+// Second review, finding 2: a body version is range-checked before it is read as
+// a byte, so 256, 257 and 258 aren't taken for 0, 1 and 2.
+func TestRemoteVersionDoesNotWrap(t *testing.T) {
+	share := `{"messageId":"m","role":"ROLE_AGENT","parts":[{"text":"x"}],"metadata":{"type":"ask","topic":"t","force_fresh":true}}`
+	for _, v := range []string{"256", "257", "258", "-255", "-254"} {
+		if _, err := ParseRemote([]byte(remoteJSON(v, `{"session":"p"}`, `{"session":"r"}`, goodEnvelope))); !errors.Is(err, ErrRemoteMalformed) {
+			t.Errorf("version %s read: %v", v, err)
+		}
+		if _, err := ParseRemote([]byte(remoteJSON(v, `{"session":"p"}`, `{"session":"r"}`, share))); !errors.Is(err, ErrRemoteMalformed) {
+			t.Errorf("version %s carried v2 fields: %v", v, err)
+		}
+	}
+	r := Remote{From: RemoteSession{Session: "p"}, To: RemoteSession{Session: "r"}, Envelope: New("m", "x", Metadata{Type: Chat})}
+	for _, v := range []int{0, 256, 257, 258} {
+		if _, err := r.MarshalAt(v); err == nil {
+			t.Errorf("marshalled at version %d", v)
+		}
 	}
 }

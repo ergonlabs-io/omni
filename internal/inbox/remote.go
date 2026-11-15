@@ -57,6 +57,12 @@ func RemoteVersionFor(theirs []uint8) int {
 	return best
 }
 
+// readsVersion says whether this build reads body version v. The range comes
+// first: a uint8 conversion would read 257 as 1.
+func readsVersion(v int) bool {
+	return v >= 1 && v <= 255 && slices.Contains(RemoteVersions, uint8(v))
+}
+
 // hasArtifacts says whether metadata uses what version 1 doesn't have.
 func (m Metadata) hasArtifacts() bool {
 	return m.ForceFresh || m.Artifact != nil || len(m.Artifacts) > 0
@@ -108,7 +114,7 @@ func (r Remote) Marshal() ([]byte, error) { return r.MarshalAt(remoteVersion) }
 // MarshalAt is the wire form at body version v. A body for an older version has to
 // be made fit for it first (ForVersion).
 func (r Remote) MarshalAt(v int) ([]byte, error) {
-	if !slices.Contains(RemoteVersions, uint8(v)) {
+	if !readsVersion(v) {
 		return nil, fmt.Errorf("session message version %d", v)
 	}
 	r.V = v
@@ -138,7 +144,7 @@ func ParseRemote(body []byte) (Remote, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Remote{}, fmt.Errorf("%w: more after the message", ErrRemoteMalformed)
 	}
-	if r.V < 1 || !slices.Contains(RemoteVersions, uint8(r.V)) {
+	if !readsVersion(r.V) {
 		return Remote{}, fmt.Errorf("%w: version %d", ErrRemoteMalformed, r.V)
 	}
 	if err := r.check(); err != nil {

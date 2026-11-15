@@ -39,10 +39,18 @@ nothing of the artifact.
 Served deliveries are recorded apart from artifacts, under
 `projects/<project ID>/deliveries/`, with the original request, so a retry gets
 the same bytes across restarts and is never delivered to the session as well, even
-once the artifact is stale. Records have no topic, so no notify reads them. Each
-expires after seven days, and a project keeps at most 4096, dropping the oldest.
-The same store notes asks with a topic sent to another device, so that device's
-answer is saved only as the answer to an ask on that topic.
+once the artifact is stale (locally, the asker's log decides that). Records have
+no topic, so no notify reads them. The same store notes asks with a topic sent to
+another device, so that device's answer is saved only as the answer to an ask on
+that topic, and when a topic with nothing saved yet was invalidated.
+
+Each kind of record is a bucket of its own, and served receipts have one per
+audience, so records of one kind or for one peer never push out another's: a
+flood of notifies fills only the invalidation markers. Each record expires after
+seven days, and a bucket keeps at most 4096 (plus up to 64 between prunes),
+dropping the oldest. A bucket keeps the latest time of anything it dropped, and a
+missing invalidation marker reads as that time, so a dropped marker errs towards
+stale.
 
 Sending an answer returns `stored_artifact` in the tool result. A later `share`
 names that receipt's `artifact://<key hash>/<version>` in `refs`; the daemon attaches

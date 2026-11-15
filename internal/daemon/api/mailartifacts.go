@@ -195,27 +195,37 @@ func (s *Server) messageVerdict(ctx context.Context, meta event.SessionMeta, vie
 
 // servedLocally finds an ask this asker already had answered from an artifact, so
 // a retry gets the same receipt and the ask is never delivered as well, even once
-// the artifact has gone stale. The same ID with other contents is refused, as a
-// live retry's would be.
+// the artifact has gone stale. The asker's log decides: only the daemon puts an
+// answer with a receipt there, and it outlasts any delivery record. When the
+// record is still kept, the same ID with other contents is refused, as a live
+// retry's would be.
 func (s *Server) servedLocally(ctx context.Context, asker, producer *live, producerMeta event.SessionMeta, ask inbox.Envelope) (*artifacts.Receipt, bool, error) {
-	if ask.Metadata.Type != inbox.Ask || s.cfg.ProjectArtifacts == nil || producerMeta.ProjectID == "" {
+	if ask.Metadata.Type != inbox.Ask || ask.Metadata.Topic == "" || s.cfg.ProjectArtifacts == nil || producerMeta.ProjectID == "" {
 		return nil, false, nil
-	}
-	env, ok, err := s.savedDelivery(producerMeta, string(asker.id), ask)
-	if !ok || err != nil {
-		return nil, false, err
 	}
 	entries, err := s.cfg.Sessions.Peek(ctx, asker.id, 0)
 	if err != nil {
 		return nil, false, err
 	}
-	item := itemIDFor("message\x00" + string(producer.id) + "\x00" + env.MessageID)
+	var receipt *artifacts.Receipt
 	for _, e := range entries {
-		if e.Item.ID == item {
-			return env.Metadata.Artifact, true, nil
+		p, ok := e.Item.Body.(event.PeerMessage)
+		if !ok || p.From != string(producer.id) || p.Type != string(inbox.Answer) {
+			continue
+		}
+		var answer inbox.Envelope
+		if json.Unmarshal(p.Body, &answer) == nil && answer.Metadata.ReplyTo == ask.MessageID && answer.Metadata.Artifact != nil {
+			receipt = answer.Metadata.Artifact
+			break
 		}
 	}
-	return nil, false, nil
+	if receipt == nil {
+		return nil, false, nil
+	}
+	if _, _, err := s.savedDelivery(producerMeta, artifacts.ForLocal, string(asker.id), ask); err != nil {
+		return nil, false, err
+	}
+	return receipt, true, nil
 }
 
 // serveLocal runs after the ask's checks and under mailMu. The producer never
@@ -263,7 +273,7 @@ func (s *Server) serveLocal(ctx context.Context, asker, producer *live, askerMet
 	if v.Decision != policy.Allow || len(v.Budgets) > 0 {
 		return goLive("policy", nil)
 	}
-	env, err := s.deliveryEnvelope(ctx, producerMeta, string(asker.id), ask, value)
+	env, err := s.deliveryEnvelope(ctx, producerMeta, artifacts.ForLocal, string(asker.id), ask, value)
 	if err != nil {
 		return goLive("receipt", err)
 	}
@@ -340,7 +350,7 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 	if key, pinned, err := s.cfg.Remote.Peer(in.Peer); err != nil || !pinned || key != in.PeerKey {
 		return goLive("pin", err)
 	}
-	env, served, err := s.savedDelivery(meta, asker, ask.Envelope)
+	env, served, err := s.savedDelivery(meta, artifacts.ForPeer(in.PeerKey), asker, ask.Envelope)
 	if err != nil {
 		return goLive("receipt", err)
 	}
@@ -349,12 +359,7 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 		if err != nil || !ok {
 			return goLive("read", err)
 		}
-		tainted := value.Provenance.Tainted || producer.w.view().tainted
-		v, err := s.messageVerdict(ctx, meta, producer.w.view(), in.Peer, in.PeerKey, inbox.Answer, ask.Envelope.Metadata.Topic, tainted)
-		if err != nil {
-			return goLive("policy", err)
-		}
-		if v.Decision != policy.Allow || len(v.Budgets) > 0 {
+		if !s.answerAllowed(ctx, producer, meta, in, ask, value.Provenance.Tainted) {
 			return goLive("policy", nil)
 		}
 		// Checked before the receipt is kept, so a refused answer leaves nothing a
@@ -362,9 +367,15 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 		if reason, err := s.outboundRefusal(producer, meta, target, &fold{}, s.artifactEnvelope(meta.ID, asker, ask.Envelope, value)); err != nil || reason != "" {
 			return goLive("outbound", err)
 		}
-		if env, err = s.deliveryEnvelope(ctx, meta, asker, ask.Envelope, value); err != nil {
+		if env, err = s.deliveryEnvelope(ctx, meta, artifacts.ForPeer(in.PeerKey), asker, ask.Envelope, value); err != nil {
 			return goLive("receipt", err)
 		}
+	}
+	// A retry of an ask served already is a new send: the producer's current policy
+	// has to allow it, as it did the first. If not, the ask goes to the session,
+	// whose own answer policy refuses it the same way.
+	if served && !s.answerAllowed(ctx, producer, meta, in, ask, env.Metadata.Artifact.Provenance.Tainted) {
+		return goLive("policy", nil)
 	}
 	tainted := env.Metadata.Artifact.Provenance.Tainted || producer.w.view().tainted
 	if reason, err := s.outboundRefusal(producer, meta, target, &fold{}, env); err != nil || reason != "" {
@@ -383,6 +394,18 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 		peer: in.Peer, msgID: inbox.RemoteMsgID(string(meta.ID), env.MessageID), body: body,
 		out: RemoteDelivered{Target: meta.ID, MessageID: ask.Envelope.MessageID, Type: string(inbox.Ask)},
 	}, true
+}
+
+// answerAllowed is whether the producer's current policy allows an answer on the
+// ask's topic to the peer with no person or budget: the only verdict a saved
+// answer goes out on.
+func (s *Server) answerAllowed(ctx context.Context, producer *live, meta event.SessionMeta, in RemoteInbound, ask inbox.Remote, tainted bool) bool {
+	v, err := s.messageVerdict(ctx, meta, producer.w.view(), in.Peer, in.PeerKey, inbox.Answer, ask.Envelope.Metadata.Topic, tainted || producer.w.view().tainted)
+	if err != nil {
+		s.logf("saved answer for %s not served to %s: its policy can't be read: %v", meta.ID, in.Peer, err)
+		return false
+	}
+	return v.Decision == policy.Allow && len(v.Budgets) == 0
 }
 
 // delivery is a served ask's record: the request it answered, and the answer, so a
@@ -409,8 +432,8 @@ func (d delivery) check(ask inbox.Envelope) (inbox.Envelope, error) {
 }
 
 // savedDelivery is the answer an ask was served already, if it was.
-func (s *Server) savedDelivery(meta event.SessionMeta, asker string, ask inbox.Envelope) (inbox.Envelope, bool, error) {
-	data, ok, err := s.cfg.ProjectArtifacts.LookupDelivery(string(meta.ProjectID), deliveryKey(meta.ID, asker, ask.MessageID))
+func (s *Server) savedDelivery(meta event.SessionMeta, audience, asker string, ask inbox.Envelope) (inbox.Envelope, bool, error) {
+	data, ok, err := s.cfg.ProjectArtifacts.LookupDelivery(string(meta.ProjectID), artifacts.BucketServed(audience), deliveryKey(meta.ID, asker, ask.MessageID))
 	if !ok || err != nil {
 		return inbox.Envelope{}, false, err
 	}
@@ -425,12 +448,12 @@ func (s *Server) savedDelivery(meta event.SessionMeta, asker string, ask inbox.E
 // deliveryEnvelope is the answer for a served ask: the one it got before, or a new
 // one from value, kept for retries. Delivery records are bounded and expire (see
 // artifacts.DeliveryTTL), and no notify reads them.
-func (s *Server) deliveryEnvelope(ctx context.Context, meta event.SessionMeta, asker string, ask inbox.Envelope, value artifacts.Version) (inbox.Envelope, error) {
+func (s *Server) deliveryEnvelope(ctx context.Context, meta event.SessionMeta, audience, asker string, ask inbox.Envelope, value artifacts.Version) (inbox.Envelope, error) {
 	request, err := json.Marshal(ask)
 	if err != nil {
 		return inbox.Envelope{}, err
 	}
-	data, err := s.cfg.ProjectArtifacts.Delivery(ctx, string(meta.ProjectID), deliveryKey(meta.ID, asker, ask.MessageID), func() ([]byte, error) {
+	data, err := s.cfg.ProjectArtifacts.Delivery(ctx, string(meta.ProjectID), artifacts.BucketServed(audience), deliveryKey(meta.ID, asker, ask.MessageID), func() ([]byte, error) {
 		return json.Marshal(delivery{Request: request, Answer: s.artifactEnvelope(meta.ID, asker, ask, value)})
 	})
 	if err != nil {
@@ -460,7 +483,7 @@ func (s *Server) noteRemoteAsk(ctx context.Context, meta event.SessionMeta, peer
 	if s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" || env.Metadata.Type != inbox.Ask || env.Metadata.Topic == "" {
 		return nil
 	}
-	_, err := s.cfg.ProjectArtifacts.Delivery(ctx, string(meta.ProjectID), remoteAskKey(meta.ID, peerKey, env.MessageID), func() ([]byte, error) {
+	_, err := s.cfg.ProjectArtifacts.Delivery(ctx, string(meta.ProjectID), artifacts.BucketAsked, remoteAskKey(meta.ID, peerKey, env.MessageID), func() ([]byte, error) {
 		return json.Marshal(remoteAsked{Topic: env.Metadata.Topic, At: time.Now().UTC()})
 	})
 	return err
@@ -472,7 +495,7 @@ func (s *Server) remoteAsk(meta event.SessionMeta, peerKey, askID string) (remot
 	if s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" || askID == "" {
 		return remoteAsked{}, false
 	}
-	data, ok, err := s.cfg.ProjectArtifacts.LookupDelivery(string(meta.ProjectID), remoteAskKey(meta.ID, peerKey, askID))
+	data, ok, err := s.cfg.ProjectArtifacts.LookupDelivery(string(meta.ProjectID), artifacts.BucketAsked, remoteAskKey(meta.ID, peerKey, askID))
 	var a remoteAsked
 	if !ok || err != nil || json.Unmarshal(data, &a) != nil {
 		return remoteAsked{}, false

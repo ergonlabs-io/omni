@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -113,10 +114,15 @@ type ProjectStore struct {
 	// deliveryLimit and deliveryTTL bound delivery records per project.
 	deliveryLimit int
 	deliveryTTL   time.Duration
+	// pruneEvery is how many writes to a delivery bucket go between prunes, and
+	// writes counts them per bucket directory. The first write after a start prunes.
+	pruneEvery int
+	pruneMu    sync.Mutex
+	writes     map[string]int
 }
 
 func NewProjectStore(home string) *ProjectStore {
-	return &ProjectStore{home: home, clock: time.Now, deliveryLimit: DeliveryLimit, deliveryTTL: DeliveryTTL}
+	return &ProjectStore{home: home, clock: time.Now, deliveryLimit: DeliveryLimit, deliveryTTL: DeliveryTTL, pruneEvery: pruneEvery, writes: map[string]int{}}
 }
 
 func (s *ProjectStore) dir(project string) (string, error) {
@@ -350,7 +356,8 @@ func (s *ProjectStore) updateIndex(ctx context.Context, project, topic string, f
 	path := filepath.Join(topics, id(topic)+".json")
 	var x topicIndex
 	var skipped []string
-	err = withLock(ctx, topics, id(topic)+".lock", func() error {
+	// One lock for every topic: a lock file per topic would be a file per notify.
+	err = withLock(ctx, topics, ".lock", func() error {
 		data, err := os.ReadFile(path)
 		bad, missing := false, false
 		switch {
@@ -406,15 +413,20 @@ func (s *ProjectStore) markInvalidated(ctx context.Context, project, topic strin
 	if err != nil {
 		return err
 	}
-	return s.setDelivery(ctx, project, invalidatedKey(topic), body)
+	return s.setDelivery(ctx, project, bucketInvalidated, invalidatedKey(topic), body)
 }
 
-// invalidatedMark is when topic was invalidated before it had an index, if it was
-// within DeliveryTTL.
+// invalidatedMark is when topic was invalidated before it had an index. Markers
+// are bounded, so one may have been dropped: then it is the latest time any was,
+// which is no earlier than this topic's. Only notifies make markers, so no other
+// record can push one out, and a dropped one errs towards stale.
 func (s *ProjectStore) invalidatedMark(project, topic string) time.Time {
 	var at time.Time
-	if body, ok, err := s.LookupDelivery(project, invalidatedKey(topic)); ok && err == nil {
+	if body, ok, err := s.LookupDelivery(project, bucketInvalidated, invalidatedKey(topic)); ok && err == nil {
 		_ = json.Unmarshal(body, &at)
+	}
+	if floor := s.floor(project, bucketInvalidated); floor.After(at) {
+		at = floor
 	}
 	return at
 }

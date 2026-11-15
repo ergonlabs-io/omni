@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,11 @@ func (r *fixRemote) messages() []inbox.Remote {
 // remoteFamily is artifactFamily with its parent reachable from paired devices
 // broad and other, both allowed to ask and be answered on the contract.
 func remoteFamily(t *testing.T) (*harness, NativeSession, NativeSession, *fixRemote) {
+	h, parent, child, r, _ := remoteFamilyRules(t)
+	return h, parent, child, r
+}
+
+func remoteFamilyRules(t *testing.T) (*harness, NativeSession, NativeSession, *fixRemote, *ruleList) {
 	t.Helper()
 	h, _, parent, child := artifactFamily(t)
 	s := h.srv
@@ -66,7 +72,7 @@ func remoteFamily(t *testing.T) (*harness, NativeSession, NativeSession, *fixRem
 	rules.set("peer broad ask:contract allow", "peer broad answer:contract allow", "peer broad answer:other allow",
 		"peer other ask:contract allow", "peer other answer:contract allow", "peer broad share allow")
 	s.cfg.Policy = rules.engine
-	return h, parent, child, r
+	return h, parent, child, r, rules
 }
 
 // askFrom is an ask from questioner on peer, in a body of version v.
@@ -384,5 +390,77 @@ func TestRemoteAnswerTaintAndTopicAreNotThePeers(t *testing.T) {
 	}
 	if got := lastEnvelope(t, parent); got.Metadata.Artifact == nil || !got.Metadata.Artifact.Provenance.Tainted {
 		t.Fatalf("the peer's taint claim was kept: %+v", got.Metadata.Artifact)
+	}
+}
+
+// Second review, finding 1: more notifies on topics with nothing saved than the
+// delivery records hold can't push out a served ask's receipt, so a retry after the
+// artifact went stale still delivers nothing.
+func TestNotifyFloodDoesNotRedeliverServedAsk(t *testing.T) {
+	flood := func(t *testing.T, h *harness, project event.ProjectID, n int) {
+		t.Helper()
+		ctx := context.Background()
+		for i := range n {
+			if _, err := h.srv.cfg.ProjectArtifacts.InvalidateTopic(ctx, string(project), fmt.Sprint("junk-", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := h.srv.cfg.ProjectArtifacts.InvalidateTopic(ctx, string(project), "contract"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("local", func(t *testing.T) {
+		h, _, parent, child := artifactFamily(t)
+		seedContract(t, parent, child)
+		if posted, err := child.Mail.Post(context.Background(), "parent", contractAsk("q2")); err != nil || posted.Artifact == nil {
+			t.Fatalf("%+v %v", posted, err)
+		}
+		// Locally the asker's log decides, whatever the records hold.
+		flood(t, h, parent.Meta.ProjectID, 64)
+		before := len(peerMessages(t, parent))
+		if _, err := child.Mail.Post(context.Background(), "parent", contractAsk("q2")); err != nil {
+			t.Fatal(err)
+		}
+		if len(peerMessages(t, parent)) != before {
+			t.Fatal("a served ask reached the producer after a notify flood")
+		}
+	})
+	t.Run("remote", func(t *testing.T) {
+		h, parent, _, r := remoteFamily(t)
+		seedRemote(t, h, parent, "broad", "Remote contract.")
+		if err := askFrom(t, h.srv, parent.Meta.ID, "broad", "q2", 2); err != nil {
+			t.Fatal(err)
+		}
+		flood(t, h, parent.Meta.ProjectID, artifacts.DeliveryLimit+pruneEveryForTest)
+		before := len(peerMessages(t, parent))
+		if err := askFrom(t, h.srv, parent.Meta.ID, "broad", "q2", 2); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.messages(); len(peerMessages(t, parent)) != before || len(got) != 3 || got[2].Envelope.MessageID != got[1].Envelope.MessageID {
+			t.Fatalf("a served remote ask after a notify flood: %d new entries, %d sends", len(peerMessages(t, parent))-before, len(got))
+		}
+	})
+}
+
+// pruneEveryForTest is past artifacts' prune interval, so a flood is pruned.
+const pruneEveryForTest = 128
+
+// Second review, finding 3: a retry of an ask served already is sent only if the
+// producer's current answer policy still allows it.
+func TestServedRetryRechecksAnswerPolicy(t *testing.T) {
+	h, parent, _, r, rules := remoteFamilyRules(t)
+	seedRemote(t, h, parent, "broad", "Remote contract.")
+	if err := askFrom(t, h.srv, parent.Meta.ID, "broad", "q2", 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.messages()) != 2 {
+		t.Fatal("not served")
+	}
+	rules.set("peer broad ask:contract allow")
+	if err := askFrom(t, h.srv, parent.Meta.ID, "broad", "q2", 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.messages()) != 2 {
+		t.Fatal("a retry was sent the saved answer after policy stopped allowing it")
 	}
 }
