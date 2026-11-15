@@ -76,13 +76,20 @@ func parse(args []string, stderr io.Writer) (relay.Config, bool, error) {
 		maxEnv      = fs.Int("max-envelope-bytes", def.MaxEnvelopeBytes, "largest envelope accepted")
 		maxQueue    = fs.Int64("max-queue-bytes", def.MaxQueueBytes, "most bytes queued for one device")
 		maxStore    = fs.Int64("max-store-bytes", def.MaxStoreBytes, "most bytes queued in all")
-		maxEntries  = fs.Int("max-queue-entries", def.MaxQueueEntries, "most envelopes and delivery records for one device")
+		maxEntries  = fs.Int("max-queue-entries", def.MaxQueueEntries, "most envelopes queued for one device")
 		rate        = fs.Float64("rate-per-second", def.RatePerSecond, "messages each device may send per second")
 		burst       = fs.Int("rate-burst", def.RateBurst, "messages each device may send in a burst")
 		authTimeout = fs.Duration("auth-timeout", def.AuthTimeout.D(), "time a connection has to sign in")
 		idleTimeout = fs.Duration("idle-timeout", def.IdleTimeout.D(), "close a connection silent this long")
 		maxConns    = fs.Int("max-connections", def.MaxConnections, "most open connections")
 		mailboxTTL  = fs.Duration("mailbox-ttl", def.MailboxTTL.D(), "how long a pairing mailbox lasts")
+
+		requireAllow   = fs.Bool("require-allow-lists", def.RequireAllowLists, "queue only for devices that published an allow-list, from senders it names")
+		maxSenderBytes = fs.Int64("max-sender-bytes", def.MaxSenderBytes, "most bytes one sender may have queued for one device")
+		maxSenderEnts  = fs.Int("max-sender-entries", def.MaxSenderEntries, "most envelopes one sender may have queued for one device")
+		dedupWindow    = fs.Duration("dedup-window", def.DedupWindow.D(), "how long a delivered envelope is remembered")
+		maxBoxesSrc    = fs.Int("max-mailboxes-per-source", def.MaxMailboxesPerSource, "most open pairing mailboxes from one network address")
+		clientIPHeader = fs.String("client-ip-header", def.ClientIPHeader, "header a local TLS proxy puts the client address in (loopback connections only)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return def, false, err
@@ -137,6 +144,18 @@ func parse(args []string, stderr io.Writer) (relay.Config, bool, error) {
 			cfg.MaxConnections = *maxConns
 		case "mailbox-ttl":
 			cfg.MailboxTTL = dur(*mailboxTTL)
+		case "require-allow-lists":
+			cfg.RequireAllowLists = *requireAllow
+		case "max-sender-bytes":
+			cfg.MaxSenderBytes = *maxSenderBytes
+		case "max-sender-entries":
+			cfg.MaxSenderEntries = *maxSenderEnts
+		case "dedup-window":
+			cfg.DedupWindow = dur(*dedupWindow)
+		case "max-mailboxes-per-source":
+			cfg.MaxMailboxesPerSource = *maxBoxesSrc
+		case "client-ip-header":
+			cfg.ClientIPHeader = *clientIPHeader
 		}
 	})
 	return cfg, false, nil

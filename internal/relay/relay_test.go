@@ -354,23 +354,30 @@ func TestLimits(t *testing.T) {
 		}
 	})
 	t.Run("queue bytes per recipient", func(t *testing.T) {
-		tr := startRelay(t, "", func(c *Config) { c.MaxEnvelopeBytes = 4096; c.MailboxMaxBytes = 512; c.MaxQueueBytes = 8192 })
-		alice, bob, carol := newDevice(t), newDevice(t), newDevice(t)
-		a := tr.dial(t, alice)
-		for i := 0; ; i++ {
-			env, _ := seal(t, bob, make([]byte, 2500), tr.clock.Now().Add(time.Hour)) // ~3.7 KB each
-			err := a.Send(ctx5(t), env)
-			if err == nil {
-				continue
+		tr := startRelay(t, "", func(c *Config) {
+			c.MaxEnvelopeBytes, c.MailboxMaxBytes, c.MaxQueueBytes, c.MaxSenderBytes = 4096, 512, 8192, 4096
+		})
+		bob, carol := newDevice(t), newDevice(t)
+		big := func(to *device) []byte {
+			env, _ := seal(t, to, make([]byte, 2500), tr.clock.Now().Add(time.Hour)) // ~3.7 KB
+			return env
+		}
+		// Each sender may have one waiting for bob; the queue holds two.
+		for i := range 2 {
+			a := tr.dial(t, newDevice(t))
+			if err := a.Send(ctx5(t), big(bob)); err != nil {
+				t.Fatalf("sender %d: %v", i, err)
 			}
-			if rejectCode(err) != CodeQueueFull || i != 2 {
-				t.Fatalf("send %d: got %v, want queue full on the third", i, err)
+			if err := a.Send(ctx5(t), big(bob)); rejectCode(err) != CodeSenderQuota {
+				t.Fatalf("sender %d's second: got %v, want its quota", i, err)
 			}
-			break
+		}
+		a := tr.dial(t, newDevice(t))
+		if err := a.Send(ctx5(t), big(bob)); rejectCode(err) != CodeQueueFull {
+			t.Fatalf("third sender: got %v, want queue full", err)
 		}
 		// Other recipients aren't affected.
-		env, _ := seal(t, carol, make([]byte, 2500), tr.clock.Now().Add(time.Hour))
-		if err := a.Send(ctx5(t), env); err != nil {
+		if err := a.Send(ctx5(t), big(carol)); err != nil {
 			t.Fatal(err)
 		}
 	})

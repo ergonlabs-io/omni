@@ -79,6 +79,14 @@ func TestOverTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
+	// The relay requires allow-lists by default: bob takes envelopes from alice.
+	list, err := SignAllowList(bob, cfg.Origin, []ID{alice.id}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PublishAllowList(ctx5(t), list); err != nil {
+		t.Fatal(err)
+	}
 	env, _ := seal(t, bob, []byte("over tls"), time.Now().Add(time.Hour))
 	if err := a.Send(ctx5(t), env); err != nil {
 		t.Fatal(err)

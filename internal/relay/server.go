@@ -32,8 +32,9 @@ const (
 	writeTimeout   = 30 * time.Second
 )
 
-// Authorizer decides who may sign in and send. The default allows any device with
-// a key; signed allow-lists and per-sender quotas (C3-15) go here.
+// Authorizer decides who may sign in and send, for an operator's own rules. The
+// default allows any device with a key. Recipients' signed allow-lists and the
+// per-sender quotas apply whatever it says.
 type Authorizer interface {
 	AllowDevice(dev ID, pub ed25519.PublicKey) error
 	AllowSend(from, to ID, size int) error
@@ -48,6 +49,7 @@ func (allowAll) AllowSend(ID, ID, int) error             { return nil }
 type Server struct {
 	cfg   Config
 	store *Store
+	allow *allowLists
 	boxes *mailboxes
 	limit *limiter // sends and mailbox messages, per device
 	acks  *limiter // acks, per device
@@ -84,10 +86,13 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 		return nil, err
 	}
 	store, err := OpenStore(cfg.DataDir, StoreLimits{
-		Retention:       cfg.Retention.D(),
-		MaxQueueBytes:   cfg.MaxQueueBytes,
-		MaxStoreBytes:   cfg.MaxStoreBytes,
-		MaxQueueEntries: cfg.MaxQueueEntries,
+		Retention:        cfg.Retention.D(),
+		MaxQueueBytes:    cfg.MaxQueueBytes,
+		MaxStoreBytes:    cfg.MaxStoreBytes,
+		MaxQueueEntries:  cfg.MaxQueueEntries,
+		MaxSenderBytes:   cfg.MaxSenderBytes,
+		MaxSenderEntries: cfg.MaxSenderEntries,
+		DedupWindow:      cfg.DedupWindow.D(),
 	})
 	if err != nil {
 		return nil, err
@@ -105,6 +110,9 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	}
 	for _, o := range opts {
 		o(s)
+	}
+	if s.allow, err = openAllowLists(cfg.DataDir, cfg, s.log); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -166,7 +174,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		ln = tls.NewListener(ln, hs.TLSConfig)
 	}
 	s.log.Info("relay listening", "addr", ln.Addr().String(), "origin", s.cfg.Origin,
-		"tls", s.cfg.TLSCert != "", "data_dir", s.cfg.DataDir, "retention", s.cfg.Retention.D().String())
+		"tls", s.cfg.TLSCert != "", "data_dir", s.cfg.DataDir, "retention", s.cfg.Retention.D().String(),
+		"require_allow_lists", s.cfg.RequireAllowLists)
 
 	done := make(chan struct{})
 	go func() {
@@ -230,6 +239,9 @@ func (s *Server) Sweep() {
 	if n := s.boxes.sweep(now); n > 0 {
 		s.log.Info("mailboxes expired", "count", n)
 	}
+	if n := s.allow.sweep(now, s.Connected); n > 0 {
+		s.log.Info("allow-lists dropped: their devices haven't signed in for the retention", "count", n)
+	}
 	s.limit.sweep(now)
 	s.acks.sweep(now)
 }
@@ -256,15 +268,16 @@ func (s *Server) serve(ws *websocket.Conn) {
 	// sign-in.
 	ws.MaxPayloadBytes = authLen
 	remote := ws.Request().RemoteAddr
+	src := sourceOf(ws.Request(), s.cfg.ClientIPHeader)
 
 	dev, err := s.authenticate(ws)
 	if err != nil {
 		s.log.Warn("sign-in refused", "remote", remote, "err", err)
 		return
 	}
-	ws.MaxPayloadBytes = 1 + s.cfg.MaxEnvelopeBytes
+	ws.MaxPayloadBytes = s.cfg.maxFrame()
 	c := &conn{
-		s: s, ws: ws, dev: dev,
+		s: s, ws: ws, dev: dev, src: src,
 		out:      make(chan []byte, outboundFrames),
 		kick:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
@@ -273,7 +286,8 @@ func (s *Server) serve(ws *websocket.Conn) {
 	if !s.register(c) {
 		return
 	}
-	s.log.Info("device connected", "device", dev.String(), "remote", remote, "queued_bytes", s.store.QueueBytes(dev))
+	s.allow.signedIn(dev, s.now())
+	s.log.Info("device connected", "device", dev.String(), "remote", remote, "source", src, "queued_bytes", s.store.QueueBytes(dev))
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
@@ -384,6 +398,7 @@ type conn struct {
 	s   *Server
 	ws  *websocket.Conn
 	dev ID
+	src string // the network address mailboxes are counted against: see sourceOf
 
 	out  chan []byte // nil stops the writer once what's ahead of it is out
 	kick chan struct{}
@@ -528,6 +543,8 @@ func (c *conn) readLoop() {
 			c.handleMailboxGet(ID(body[:16]), binary.BigEndian.Uint32(body[16:]))
 		case msgPing:
 			c.reply(frame(msgPong))
+		case msgAllowList:
+			c.handleAllowList(body)
 		default:
 			c.fail(CodeMalformed, fmt.Sprintf("unknown message type %#02x", msg[0]))
 			return
@@ -560,8 +577,18 @@ func (c *conn) handleSend(env []byte) {
 		reject(CodeDenied, "not allowed")
 		return
 	}
+	if err := s.allow.check(h.To, c.dev, s.cfg.RequireAllowLists); err != nil {
+		reject(CodeNotListed, err.Error())
+		return
+	}
 	dup, err := s.store.Put(c.dev, h, env, now)
 	switch {
+	case errors.Is(err, errSenderQuota):
+		bytes, n := s.store.SenderUsage(h.To, c.dev)
+		s.log.Warn("sender quota reached", "from", c.dev.String(), "to", h.To.String(),
+			"waiting_bytes", bytes, "waiting", n, "max_sender_bytes", s.cfg.MaxSenderBytes, "max_sender_entries", s.cfg.MaxSenderEntries)
+		reject(CodeSenderQuota, "this device has as much waiting for that recipient as one sender may")
+		return
 	case errors.Is(err, errExpired):
 		reject(CodeExpired, "past its expiry")
 		return
@@ -597,7 +624,7 @@ func (c *conn) handleAck(rid ID) {
 		c.reply(rejectFrame(rid, CodeRateLimited, "ack later"))
 		return
 	}
-	ok, err := c.s.store.Ack(c.dev, rid)
+	ok, err := c.s.store.Ack(c.dev, rid, c.s.now())
 	if err != nil {
 		c.s.log.Error("ack", "device", c.dev.String(), "relay_id", rid.String(), "err", err)
 		return
@@ -624,6 +651,8 @@ func mailboxCode(err error) Code {
 		return CodeMailboxFull
 	case errors.Is(err, errMailboxClosed):
 		return CodeMailboxClosed
+	case errors.Is(err, errTooManyBySource):
+		return CodeRateLimited
 	default:
 		return CodeUnavailable
 	}
@@ -640,7 +669,7 @@ func (c *conn) handleMailboxPut(id ID, data []byte) {
 		c.reply(rejectFrame(id, CodeRateLimited, "slow down"))
 		return
 	}
-	seq, other, hasOther, err := s.boxes.put(id, c.dev, data, now)
+	seq, other, hasOther, err := s.boxes.put(id, c.dev, c.src, data, now)
 	if err != nil {
 		s.log.Info("mailbox put refused", "device", c.dev.String(), "mailbox", mailboxTag(id), "err", err)
 		c.reply(rejectFrame(id, mailboxCode(err), err.Error()))
@@ -662,7 +691,7 @@ func (c *conn) handleMailboxGet(id ID, after uint32) {
 		c.reply(rejectFrame(id, CodeRateLimited, "slow down"))
 		return
 	}
-	msgs, err := s.boxes.get(id, c.dev, after, now)
+	msgs, err := s.boxes.get(id, c.dev, c.src, after, now)
 	if err != nil {
 		c.reply(rejectFrame(id, mailboxCode(err), err.Error()))
 		return
@@ -671,3 +700,69 @@ func (c *conn) handleMailboxGet(id ID, after uint32) {
 		c.reply(frame(msgMailboxMsg, id[:], binary.BigEndian.AppendUint32(nil, m.seq), m.data))
 	}
 }
+
+// handleAllowList takes a signed allow-list from the device it belongs to.
+func (c *conn) handleAllowList(raw []byte) {
+	s := c.s
+	refuse := func(code Code, err error) {
+		s.log.Info("allow-list refused", "device", c.dev.String(), "code", code.String(), "err", err)
+		c.reply(frame(msgAllowNo, []byte{byte(code)}, []byte(err.Error())))
+	}
+	now := s.now()
+	if !s.limit.allow(c.dev, now) {
+		refuse(CodeRateLimited, errors.New("slow down"))
+		return
+	}
+	l, err := ParseAllowList(raw)
+	if err != nil {
+		refuse(CodeMalformed, err)
+		return
+	}
+	switch err := s.allow.publish(c.dev, raw, l, now); {
+	case errors.Is(err, errAllowNotOwner), errors.Is(err, errAllowNotHere):
+		refuse(CodeDenied, err)
+		return
+	case errors.Is(err, errAllowTooLong):
+		refuse(CodeTooLarge, err)
+		return
+	case errors.Is(err, errTooManyLists):
+		refuse(CodeUnavailable, err)
+		return
+	case err != nil:
+		s.log.Error("keep an allow-list", "device", c.dev.String(), "err", err)
+		refuse(CodeUnavailable, errors.New("relay couldn't store it"))
+		return
+	}
+	s.log.Info("allow-list published", "device", c.dev.String(), "senders", len(l.Senders))
+	c.reply(frame(msgAllowOK))
+}
+
+// sourceOf is the network address a connection is counted against: its IPv4
+// address, or its IPv6 /64, which one host is usually given whole. From a
+// loopback address, with header set, it is the last address in that header, as a
+// proxy on this machine put it there.
+func sourceOf(r *http.Request, header string) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if header != "" && ip != nil && ip.IsLoopback() {
+		if vals := r.Header.Values(header); len(vals) > 0 {
+			parts := strings.Split(vals[len(vals)-1], ",")
+			if fwd := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); fwd != nil {
+				ip = fwd
+			}
+		}
+	}
+	switch {
+	case ip == nil:
+		return host
+	case ip.To4() != nil:
+		return ip.To4().String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+// AllowList is the senders dev's allow-list names here, and whether it has one.
+func (s *Server) AllowList(dev ID) ([]ID, bool) { return s.allow.Senders(dev) }

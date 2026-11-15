@@ -3,7 +3,7 @@ title: Self-hosted relay
 summary: Run omni-relay, the server your devices send each other sealed messages
   through; what it can and can't see, its settings and limits, and running it in a
   container.
-last_updated: 2026-11-07
+last_updated: 2026-11-15
 related:
   - ../configuration/configuration-file/
   - ../reference/cli/
@@ -94,8 +94,8 @@ Once it's connected, the daemon:
   Status says so, and once the clock is right the messages arrive.
 - **sends on the first relay that is connected**, in the order listed. If that
   relay is down, doesn't answer within 15 seconds, or refuses for a reason of its
-  own (queue full, rate limited, over its size limit, or its policy), the next one is
-  tried. The send fails only when every relay has refused it for good, or at once
+  own (queue full, rate limited, over its size limit, not listed, sender quota, or its
+  policy), the next one is tried. The send fails only when every relay has refused it for good, or at once
   when the message itself is malformed or has expired. A retry sends the same sealed
   message, so it is still delivered once.
 - **drops what it can't trust**, and acknowledges it so the relay stops sending it:
@@ -140,13 +140,57 @@ sealed to it can't be opened again, even by someone who later takes the device.
   stored it. The relay sends unacknowledged messages again on the next connection. A
   sender's retry of a message the relay already has, or has already delivered, is
   not delivered twice. To know that, the relay keeps a short record of each
-  delivered message until the message would have expired. Those records count
-  against the device's quota (see below).
+  delivered message for `dedup_window`, an hour by default, or until the message would
+  have expired if that is sooner. These records don't count against the device's
+  queue, so they never keep a message out. The device drops a retry that comes later
+  as a replay, so the record only saves it the work.
 - **Retention.** A message nobody picks up is deleted after `retention`, seven days
   by default, or sooner if the sender gave it an earlier expiry. The relay checks
   once a minute.
 - **Each device gets only its own messages.** A device proves it holds its key every
   time it connects. A connection that hasn't proved this can't send anything.
+- **A device takes messages only from the devices it lists.** See the next section.
+
+## Allow-lists
+
+An allow-list is the list of devices one device takes messages from. The device signs
+it with its key and gives it to the relay. The relay queues a message for a device
+only if the sender is on that device's list. So a stranger's key can't fill a device's
+queue while it's away.
+
+- **They are on by default.** `require_allow_lists` is `true`. A device that has
+  published no list gets nothing queued for it. With it off, a device with no list
+  takes messages from anyone, but a device with a list still takes them only from the
+  devices it names.
+- **A device must connect once first.** It publishes its list when it signs in. Until
+  then, nobody can queue a message for it.
+- **The daemon does this by itself.** It publishes its list of live paired devices
+  each time it connects to a relay, and again whenever that list changes, such as when
+  you pair or unpair a device. There is nothing to set.
+- **A list is good at one relay.** It names the relay's origin, and only the device it
+  belongs to can change it. The newest list replaces the last. The relay keeps it in
+  `allow/` in the data directory.
+- **A list is dropped** when its device hasn't signed in for `retention` and isn't
+  signed in now. The device publishes it again the next time it connects.
+
+A sender whose message is refused sees `not listed`. Either the recipient doesn't
+name it, or the recipient has published no list here yet. It can change: the recipient
+publishes a new list when it pairs, or when it first connects. The sender can try
+again later.
+
+`max_allow_lists` is how many lists the relay holds, and `max_allow_senders` is how
+many devices one list may name (up to 4096).
+
+### Per-sender quotas
+
+One sender can't take the whole of a device's queue. `max_sender_bytes` and
+`max_sender_entries` cap what any one sender has waiting for any one device. A sender
+over its cap is refused with `sender quota`. Other senders to the same device aren't
+affected.
+
+If the devices a list names, times these caps, fit in `max_queue_bytes` and
+`max_queue_entries`, no sender's backlog keeps another's out. The defaults are 8 MiB
+and 2,048 messages per sender, so a device that lists 8 senders is covered.
 
 Pairing a new device uses a short-lived mailbox on the relay. A mailbox has two
 sides and lasts 10 minutes. Mailboxes are held in memory only, so a relay restart
@@ -169,7 +213,13 @@ retention = "168h"            # 7 days
 max_envelope_bytes = 1049759  # largest message, overhead included: a full padded envelope
 max_queue_bytes = 67108864    # waiting for any one device, 64 MiB
 max_store_bytes = 4294967296  # waiting for everyone, 4 GiB
-max_queue_entries = 16384     # messages and delivery records for any one device
+max_queue_entries = 16384     # messages waiting for any one device
+require_allow_lists = true    # queue only for devices that published a list, from senders it names
+max_allow_lists = 20000       # lists the relay holds
+max_allow_senders = 256       # senders one list may name
+max_sender_bytes = 8388608    # one sender's waiting messages for one device, 8 MiB
+max_sender_entries = 2048     # one sender's waiting messages for one device
+dedup_window = "1h"           # how long a delivered message is remembered
 rate_per_second = 20          # messages each device may send per second
 rate_burst = 100
 ack_rate_per_second = 100     # acknowledgements each device may send per second
@@ -181,6 +231,8 @@ mailbox_ttl = "10m"
 mailbox_max_bytes = 65536
 mailbox_max_messages = 32
 max_mailboxes = 10000
+max_mailboxes_per_source = 32 # open mailboxes from one network address
+client_ip_header = ""         # header a local TLS proxy puts the client address in
 ```
 
 Every message carries about 1.2 KB of fixed overhead: a 47-byte routing header, a
@@ -190,12 +242,23 @@ it, so it can't be set below that. The default, 1,049,759 bytes, is the largest
 envelope omni seals: a 1 MiB padded message plus that overhead. A lower limit
 refuses omni's largest messages.
 
-Each record of a delivered message counts 128 bytes against `max_queue_bytes` and
-`max_store_bytes`, and one entry against `max_queue_entries`, until it expires. A
-device that floods itself with messages fills only its own quota.
+Delivery records don't count against `max_queue_bytes` or `max_queue_entries`. A
+device keeps at most `max_queue_entries` of them, and past that the oldest go. Each
+one counts 128 bytes against `max_store_bytes`, which bounds them all together.
+
+`dedup_window` is how long the relay remembers a delivered message. It must be
+positive.
+
+`max_mailboxes_per_source` caps the pairing mailboxes open from one network address,
+however many keys it signs in with. An address is an IPv4 address, or an IPv6 /64.
+Past the cap, a new mailbox is refused. If a TLS proxy on the same machine terminates
+connections for the relay, set `client_ip_header` to the header it puts the client's
+address in, such as `X-Forwarded-For`. The relay reads it only on connections from a
+loopback address, and takes the last address in it. Left empty behind such a proxy,
+every client looks like 127.0.0.1 and they all share one cap.
 
 When a limit is hit, the relay refuses that one message and says why: too large,
-queue full, rate limited or expired. An acknowledgement over the rate limit is
+queue full, sender quota, not listed, rate limited or expired. An acknowledgement over the rate limit is
 refused too; the device sends it again, or gets the message again when it next
 connects. The sender can try again later. A message
 larger than `max_envelope_bytes` ends the connection.

@@ -96,6 +96,28 @@ max_queue_bytes = 1048576
 	}
 }
 
+func TestParseQuotaFlags(t *testing.T) {
+	cfg, _, err := parse(nil, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.RequireAllowLists || cfg.MaxSenderBytes != 8<<20 || cfg.MaxSenderEntries != 2048 ||
+		cfg.DedupWindow.D() != time.Hour || cfg.MaxMailboxesPerSource != 32 || cfg.ClientIPHeader != "" {
+		t.Errorf("defaults wrong: %+v", cfg)
+	}
+	cfg, _, err = parse([]string{
+		"-require-allow-lists=false", "-max-sender-bytes", "2097152", "-max-sender-entries", "100",
+		"-dedup-window", "30m", "-max-mailboxes-per-source", "4", "-client-ip-header", "X-Forwarded-For",
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RequireAllowLists || cfg.MaxSenderBytes != 2<<20 || cfg.MaxSenderEntries != 100 ||
+		cfg.DedupWindow.D() != 30*time.Minute || cfg.MaxMailboxesPerSource != 4 || cfg.ClientIPHeader != "X-Forwarded-For" {
+		t.Errorf("flags not applied: %+v", cfg)
+	}
+}
+
 func TestParseRefusesUnknownKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.toml")
 	if err := os.WriteFile(path, []byte("retension = \"1h\"\n"), 0o600); err != nil {

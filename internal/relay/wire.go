@@ -24,6 +24,9 @@ import (
 //	relay  -> device  mailbox ok    0x34  mailbox[16] seq[4]
 //	device -> relay   ping          0x40
 //	relay  -> device  pong          0x41
+//	device -> relay   allow-list    0x50  signed allow-list (see AllowList)
+//	relay  -> device  allow ok      0x51
+//	relay  -> device  allow refused 0x52  code[1] reason (UTF-8)
 //	relay  -> device  error         0x7f  code[1] reason, and the relay hangs up
 //
 // The device signs AuthMessage(challenge, origin), where origin is the relay URL it
@@ -43,13 +46,21 @@ const (
 	msgMailboxOK  byte = 0x34
 	msgPing       byte = 0x40
 	msgPong       byte = 0x41
+	msgAllowList  byte = 0x50
+	msgAllowOK    byte = 0x51
+	msgAllowNo    byte = 0x52
 	msgError      byte = 0x7f
 
 	challengeLen = 32
 	authLen      = 1 + ed25519.PublicKeySize + ed25519.SignatureSize
 )
 
-// authContext separates relay sign-ins from anything else a device key signs.
+// authContext is the sign-in's domain tag: it separates relay sign-ins from
+// anything else a device key signs. No other context a device key signs under
+// starts with it, or is a prefix of it (TestSigningContextsArePrefixFree), so a
+// sign-in signature, over whatever challenge a hostile relay picks, never verifies
+// as an envelope's, an allow-list's, a bundle's or a vouch's, and none of those
+// verifies as a sign-in.
 const authContext = "omni/v1/relay-auth"
 
 // AuthMessage is what a device signs to sign in: the context, the relay's
@@ -77,6 +88,13 @@ const (
 	CodeUnavailable   Code = 10
 	CodeUnauthorized  Code = 11
 	CodeTimeout       Code = 12
+	// CodeNotListed: the recipient's allow-list doesn't name the sender, or the
+	// recipient has published none and the relay requires one. It can change: the
+	// recipient publishes a new list when it pairs.
+	CodeNotListed Code = 13
+	// CodeSenderQuota: the sender has as much waiting for this recipient as one
+	// sender may. Other senders to the same recipient aren't affected.
+	CodeSenderQuota Code = 14
 )
 
 func (c Code) String() string {
@@ -105,6 +123,10 @@ func (c Code) String() string {
 		return "unauthorized"
 	case CodeTimeout:
 		return "timeout"
+	case CodeNotListed:
+		return "not listed"
+	case CodeSenderQuota:
+		return "sender quota"
 	}
 	return fmt.Sprintf("code %d", byte(c))
 }

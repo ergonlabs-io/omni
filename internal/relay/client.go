@@ -58,6 +58,7 @@ type Client struct {
 	mu      sync.Mutex
 	sends   map[ID]chan error
 	puts    map[ID][]chan putResult
+	allow   chan error // the allow-list being published, if one is
 	err     error
 	closing sync.Once
 }
@@ -222,6 +223,10 @@ func (c *Client) shut(err error) {
 			}
 		}
 		c.puts = map[ID][]chan putResult{}
+		if c.allow != nil {
+			c.allow <- err
+			c.allow = nil
+		}
 		c.mu.Unlock()
 		c.ws.Close()
 		close(c.done)
@@ -264,6 +269,50 @@ func (c *Client) Send(ctx context.Context, env []byte) error {
 		delete(c.sends, h.RelayID)
 		c.mu.Unlock()
 		return ctx.Err()
+	}
+}
+
+// PublishAllowList hands the relay this device's signed allow-list (see
+// SignAllowList), and returns once the relay has kept it or refused it. From then
+// on the relay queues envelopes for this device only from the senders it names. One
+// publish at a time.
+func (c *Client) PublishAllowList(ctx context.Context, list []byte) error {
+	ch := make(chan error, 1)
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
+		return c.err
+	}
+	if c.allow != nil {
+		c.mu.Unlock()
+		return errors.New("an allow-list is already being published")
+	}
+	c.allow = ch
+	c.mu.Unlock()
+	if err := c.write(frame(msgAllowList, list)); err != nil {
+		c.shut(err)
+		return err
+	}
+	select {
+	case err := <-ch:
+		return err
+	case <-ctx.Done():
+		c.mu.Lock()
+		if c.allow == ch {
+			c.allow = nil
+		}
+		c.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+func (c *Client) resolveAllow(err error) {
+	c.mu.Lock()
+	ch := c.allow
+	c.allow = nil
+	c.mu.Unlock()
+	if ch != nil {
+		ch <- err
 	}
 }
 
@@ -362,6 +411,14 @@ func (c *Client) readLoop() {
 			case <-c.done:
 				return
 			}
+		case msgAllowOK:
+			c.resolveAllow(nil)
+		case msgAllowNo:
+			err := &RejectError{Code: CodeUnavailable, Reason: "a refusal with no code"}
+			if len(body) >= 1 {
+				err = &RejectError{Code: Code(body[0]), Reason: string(body[1:])}
+			}
+			c.resolveAllow(err)
 		case msgPong:
 			select {
 			case c.pongs <- struct{}{}:

@@ -79,6 +79,7 @@ func startRelay(t *testing.T) string {
 	cfg.Origin = "ws://" + ln.Addr().String()
 	cfg.InsecureWS = true
 	cfg.DataDir = filepath.Join(t.TempDir(), "relay")
+	cfg.RequireAllowLists = false // about versions, not who may send: no device publishes a list
 	srv, err := relay.New(cfg, relay.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
 	if err != nil {
 		ln.Close()

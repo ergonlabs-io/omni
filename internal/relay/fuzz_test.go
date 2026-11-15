@@ -78,6 +78,8 @@ func fuzzRelay(tb testing.TB) (*Server, string) {
 	cfg.DataDir = filepath.Join(tb.TempDir(), "relay")
 	cfg.SweepInterval = Duration(time.Second)
 	cfg.MaxQueueBytes = 4 << 20
+	cfg.MaxSenderBytes = 4 << 20
+	cfg.RequireAllowLists = false // the devices that check it still routes publish no lists
 	cfg.MaxStoreBytes = 64 << 20
 	cfg.MaxMailboxes = 256
 	// The devices that check the relay still works send once per input.

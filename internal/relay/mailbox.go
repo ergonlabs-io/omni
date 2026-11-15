@@ -13,10 +13,16 @@ import (
 // MailboxTTL from when it was opened, and holds a bounded amount: a relay restart
 // ends a pairing, which then starts again.
 
+//
+// Keys cost nothing, so a cap per key alone lets throwaway keys hold every mailbox
+// and stop anyone pairing through the relay (C3-18 L4). Each side is also counted
+// against the network address it came from, which costs more to have many of.
+
 var (
-	errMailboxFull   = errors.New("mailbox is full")
-	errMailboxClosed = errors.New("mailbox belongs to two other devices, or has expired")
-	errTooManyBoxes  = errors.New("too many open mailboxes")
+	errMailboxFull     = errors.New("mailbox is full")
+	errMailboxClosed   = errors.New("mailbox belongs to two other devices, or has expired")
+	errTooManyBoxes    = errors.New("too many open mailboxes")
+	errTooManyBySource = errors.New("too many open mailboxes from this address")
 )
 
 // perDeviceMailboxes caps the mailboxes any one device has open.
@@ -29,7 +35,8 @@ type mailboxMsg struct {
 }
 
 type mailbox struct {
-	sides   []ID // at most two
+	sides   []ID     // at most two
+	srcs    []string // each side's source
 	msgs    []mailboxMsg
 	bytes   int
 	expires time.Time
@@ -59,29 +66,48 @@ type mailboxes struct {
 	maxBytes    int
 	maxMessages int
 	max         int
+	maxBySource int
 
-	mu    sync.Mutex
-	boxes map[ID]*mailbox
-	open  map[ID]int // per device
+	mu       sync.Mutex
+	boxes    map[ID]*mailbox
+	open     map[ID]int     // per device
+	bySource map[string]int // per source
 }
 
 func newMailboxes(c Config) *mailboxes {
 	return &mailboxes{
 		ttl: c.MailboxTTL.D(), maxBytes: c.MailboxMaxBytes, maxMessages: c.MailboxMaxMessages, max: c.MaxMailboxes,
-		boxes: map[ID]*mailbox{}, open: map[ID]int{},
+		maxBySource: c.MaxMailboxesPerSource,
+		boxes:       map[ID]*mailbox{}, open: map[ID]int{}, bySource: map[string]int{},
 	}
 }
 
-// join opens the mailbox, or joins it as its second side. Called with mu held.
-func (b *mailboxes) join(id, dev ID, now time.Time) (*mailbox, error) {
+// room says whether dev, from src, may take a side of one more mailbox. Called
+// with mu held.
+func (b *mailboxes) room(dev ID, src string) error {
+	switch {
+	case b.open[dev] >= perDeviceMailboxes:
+		return errTooManyBoxes
+	case b.bySource[src] >= b.maxBySource:
+		return errTooManyBySource
+	}
+	return nil
+}
+
+// join opens the mailbox, or joins it as its second side, for dev connected from
+// src. Called with mu held.
+func (b *mailboxes) join(id, dev ID, src string, now time.Time) (*mailbox, error) {
 	m := b.boxes[id]
 	if m != nil && !m.expires.After(now) {
 		b.closeLocked(id, m)
 		m = nil
 	}
 	if m == nil {
-		if len(b.boxes) >= b.max || b.open[dev] >= perDeviceMailboxes {
+		if len(b.boxes) >= b.max {
 			return nil, errTooManyBoxes
+		}
+		if err := b.room(dev, src); err != nil {
+			return nil, err
 		}
 		m = &mailbox{expires: now.Add(b.ttl)}
 		b.boxes[id] = m
@@ -92,11 +118,16 @@ func (b *mailboxes) join(id, dev ID, now time.Time) (*mailbox, error) {
 	if len(m.sides) >= 2 {
 		return nil, errMailboxClosed
 	}
-	if b.open[dev] >= perDeviceMailboxes {
-		return nil, errTooManyBoxes
+	if err := b.room(dev, src); err != nil {
+		if len(m.sides) == 0 {
+			delete(b.boxes, id)
+		}
+		return nil, err
 	}
 	m.sides = append(m.sides, dev)
+	m.srcs = append(m.srcs, src)
 	b.open[dev]++
+	b.bySource[src]++
 	return m, nil
 }
 
@@ -106,15 +137,20 @@ func (b *mailboxes) closeLocked(id ID, m *mailbox) {
 			delete(b.open, d)
 		}
 	}
+	for _, src := range m.srcs {
+		if b.bySource[src]--; b.bySource[src] <= 0 {
+			delete(b.bySource, src)
+		}
+	}
 	delete(b.boxes, id)
 }
 
 // put leaves a message from dev, and returns its sequence number and the other
 // side, if there is one yet, to tell.
-func (b *mailboxes) put(id, dev ID, data []byte, now time.Time) (seq uint32, other ID, hasOther bool, err error) {
+func (b *mailboxes) put(id, dev ID, src string, data []byte, now time.Time) (seq uint32, other ID, hasOther bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	m, err := b.join(id, dev, now)
+	m, err := b.join(id, dev, src, now)
 	if err != nil {
 		return 0, ID{}, false, err
 	}
@@ -129,10 +165,10 @@ func (b *mailboxes) put(id, dev ID, data []byte, now time.Time) (seq uint32, oth
 }
 
 // get returns the other side's messages after seq.
-func (b *mailboxes) get(id, dev ID, after uint32, now time.Time) ([]mailboxMsg, error) {
+func (b *mailboxes) get(id, dev ID, src string, after uint32, now time.Time) ([]mailboxMsg, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	m, err := b.join(id, dev, now)
+	m, err := b.join(id, dev, src, now)
 	if err != nil {
 		return nil, err
 	}

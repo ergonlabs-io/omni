@@ -22,7 +22,7 @@ func putAck(t *testing.T, s *Store, to *device, now time.Time) []byte {
 	if _, err := s.Put(to.id, h, env, now); err != nil {
 		t.Fatalf("put: %v", err)
 	}
-	if ok, err := s.Ack(to.id, rid); !ok || err != nil {
+	if ok, err := s.Ack(to.id, rid, now); !ok || err != nil {
 		t.Fatalf("ack: %v %v", ok, err)
 	}
 	return env
@@ -45,17 +45,34 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 	if n := s.Tombstones(me.id); n != 5 {
 		t.Fatalf("%d delivery records, want 5", n)
 	}
-	if got, want := s.QueueBytes(me.id), int64(5*TombstoneCost); got != want || s.WaitingBytes(me.id) != 0 {
-		t.Fatalf("charged %d (waiting %d), want %d", got, s.WaitingBytes(me.id), want)
+	// Records don't count against the recipient's queue, only the store's total.
+	if got := s.QueueBytes(me.id); got != 0 || s.WaitingBytes(me.id) != 0 {
+		t.Fatalf("queue charged %d (waiting %d), want 0", got, s.WaitingBytes(me.id))
 	}
 	if got := s.TotalBytes(); got != 5*TombstoneCost {
 		t.Fatalf("store charged %d", got)
 	}
-	// At the cap, the next envelope for this device is refused, until records expire.
-	env, _ := seal(t, me, []byte("x"), now.Add(30*time.Minute))
-	h, _ := ParseHeader(env)
-	if _, err := s.Put(me.id, h, env, now); !errors.Is(err, errQueueFull) {
-		t.Fatalf("got %v, want the queue full", err)
+	// At the cap of records, the next envelope is still taken: records never keep
+	// one out (C3-18 M1).
+	acked = append(acked, putAck(t, s, me, now))
+	if n := s.Tombstones(me.id); n != 5 {
+		t.Fatalf("%d delivery records past the cap, want 5", n)
+	}
+	if got := s.TotalBytes(); got != 5*TombstoneCost {
+		t.Fatalf("store charged %d past the cap", got)
+	}
+	// The oldest record went: a retry of it is queued again, which the recipient's
+	// replay state drops. The newest is still known.
+	h0, _ := ParseHeader(acked[0])
+	if dup, err := s.Put(me.id, h0, acked[0], now); dup || err != nil {
+		t.Fatalf("retry of the dropped record: dup %v, %v", dup, err)
+	}
+	if ok, err := s.Ack(me.id, h0.RelayID, now); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	h5, _ := ParseHeader(acked[5])
+	if dup, err := s.Put(me.id, h5, acked[5], now); !dup || err != nil {
+		t.Fatalf("retry of a kept record: dup %v, %v", dup, err)
 	}
 	// Other recipients aren't affected.
 	env2, _ := seal(t, other, []byte("x"), now.Add(30*time.Minute))
@@ -76,11 +93,12 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 		}
 		t.Fatalf("recipient directory holds %q, want only %s", names, ackLogName)
 	}
-	if info, _ := os.Stat(s.ackPath(me.id)); info.Size() != int64(len(ackMagic)+5*ackRecLen) || info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(s.ackPath(me.id)); info.Size() != int64(len(ackMagic)+7*ackRecLen) || info.Mode().Perm() != 0o600 {
 		t.Fatalf("log is %d bytes, %04o", info.Size(), info.Mode().Perm())
 	}
 
-	// The records survive a restart, so retries are still recognised.
+	// The records survive a restart, cut to the cap oldest first, so retries are
+	// still recognised.
 	s, err = OpenStore(dir, limits)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +106,9 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 	if n := s.Tombstones(me.id); n != 5 {
 		t.Fatalf("after reopening, %d delivery records", n)
 	}
-	h0, _ := ParseHeader(acked[0])
+	if info, _ := os.Stat(s.ackPath(me.id)); info.Size() != int64(len(ackMagic)+5*ackRecLen) {
+		t.Fatalf("log is %d bytes after reopening, want the 5 kept", info.Size())
+	}
 	if dup, err := s.Put(me.id, h0, acked[0], now); !dup || err != nil {
 		t.Fatalf("retry after restart: dup %v, %v", dup, err)
 	}
@@ -96,7 +116,7 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 		t.Fatalf("store charged %d after reopening", got)
 	}
 
-	// Once they expire they go, the log goes with them, and the device can be sent to again.
+	// Once they expire they go, and the log goes with them.
 	if _, err := s.Sweep(now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +200,7 @@ func TestPendingKeepsOrderAcrossAcks(t *testing.T) {
 	}
 	// Ack every other one, out of order, enough to compact the index.
 	for i := len(rids) - 2; i >= 0; i -= 2 {
-		if ok, err := s.Ack(me.id, rids[i]); !ok || err != nil {
+		if ok, err := s.Ack(me.id, rids[i], now); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
 	}
@@ -201,25 +221,21 @@ func TestPendingKeepsOrderAcrossAcks(t *testing.T) {
 	}
 }
 
-func TestSendingToSelfAndAckingFillsOnlyOwnQuota(t *testing.T) {
+func TestSendingToSelfAndAckingFillsNothing(t *testing.T) {
 	tr := startRelay(t, "", func(c *Config) { c.MaxQueueEntries = 4; c.RateBurst = 1000; c.AckBurst = 1000 })
 	me, other := newDevice(t), newDevice(t)
 	c := tr.dial(t, me)
-	for i := 0; ; i++ {
+	// Acked envelopes leave records, and records never fill the queue: past the
+	// cap the oldest go.
+	for i := range 12 {
 		env, rid := seal(t, me, []byte("x"), tr.clock.Now().Add(time.Hour))
-		err := c.Send(ctx5(t), env)
-		if rejectCode(err) == CodeQueueFull {
-			if i != 4 {
-				t.Fatalf("queue full after %d, want 4", i)
-			}
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
+		if err := c.Send(ctx5(t), env); err != nil {
+			t.Fatalf("send %d: %v", i, err)
 		}
 		receive(t, c)
 		c.Ack(rid)
-		waitFor(t, "the ack", func() bool { return tr.Store().Tombstones(me.id) == i+1 })
+		want := min(i+1, 4)
+		waitFor(t, "the ack", func() bool { return tr.Store().Tombstones(me.id) == want && tr.Store().WaitingBytes(me.id) == 0 })
 	}
 	// Someone else can still be sent to.
 	env, _ := seal(t, other, []byte("x"), tr.clock.Now().Add(time.Hour))

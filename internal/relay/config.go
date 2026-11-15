@@ -40,10 +40,30 @@ type Config struct {
 	MaxQueueBytes int64 `toml:"max_queue_bytes"`
 	// MaxStoreBytes caps what waits for everyone together.
 	MaxStoreBytes int64 `toml:"max_store_bytes"`
-	// MaxQueueEntries caps how many envelopes and delivery records one device
-	// has at once. Delivery records also count TombstoneCost bytes each against
-	// MaxQueueBytes and MaxStoreBytes.
+	// MaxQueueEntries caps how many envelopes wait for any one device, and,
+	// separately, how many delivery records it keeps (past that the oldest go).
+	// Delivery records count TombstoneCost bytes each against MaxStoreBytes only.
 	MaxQueueEntries int `toml:"max_queue_entries"`
+
+	// RequireAllowLists queues envelopes only for devices that have published a
+	// signed allow-list here, and only from the senders it names (D34). Off, a
+	// device with no list takes envelopes from anyone; one with a list still takes
+	// them only from the senders it names.
+	RequireAllowLists bool `toml:"require_allow_lists"`
+	// MaxAllowLists caps the allow-lists the relay holds, and MaxAllowSenders the
+	// senders one list may name.
+	MaxAllowLists   int `toml:"max_allow_lists"`
+	MaxAllowSenders int `toml:"max_allow_senders"`
+	// MaxSenderBytes and MaxSenderEntries cap what one sender has waiting for one
+	// device, so that one sender can't take a device's whole queue. While the
+	// senders a device lists, times these, fit in MaxQueueBytes and
+	// MaxQueueEntries, no sender's backlog keeps another's out.
+	MaxSenderBytes   int64 `toml:"max_sender_bytes"`
+	MaxSenderEntries int   `toml:"max_sender_entries"`
+	// DedupWindow is how long the relay remembers an envelope it delivered, so that
+	// the sender's retry isn't delivered again. The recipient drops a retry that
+	// comes later as a replay, so this only saves it the work.
+	DedupWindow Duration `toml:"dedup_window"`
 
 	// RatePerSecond and RateBurst limit what each device sends: envelopes and
 	// mailbox messages alike.
@@ -70,6 +90,14 @@ type Config struct {
 	MailboxMaxMessages int `toml:"mailbox_max_messages"`
 	// MaxMailboxes caps open mailboxes on the relay.
 	MaxMailboxes int `toml:"max_mailboxes"`
+	// MaxMailboxesPerSource caps the mailboxes open from one network address (an
+	// IPv4 address, or an IPv6 /64), however many keys it signs in with.
+	MaxMailboxesPerSource int `toml:"max_mailboxes_per_source"`
+	// ClientIPHeader names the header, like X-Forwarded-For, that a TLS-terminating
+	// proxy on this machine puts the client's address in. It is read only on
+	// connections from a loopback address, and its last address is taken. Empty,
+	// the connection's own address is the source.
+	ClientIPHeader string `toml:"client_ip_header"`
 
 	// SweepInterval is how often expired envelopes and mailboxes are dropped.
 	SweepInterval Duration `toml:"sweep_interval"`
@@ -98,24 +126,31 @@ const DefaultRetention = 7 * 24 * time.Hour
 // DefaultConfig is what a relay runs with when nothing says otherwise.
 func DefaultConfig() Config {
 	return Config{
-		Listen:             ":8443",
-		Retention:          Duration(DefaultRetention),
-		MaxEnvelopeBytes:   peerproto.MaxEnvelope,
-		MaxQueueBytes:      64 << 20,
-		MaxStoreBytes:      4 << 30,
-		RatePerSecond:      20,
-		RateBurst:          100,
-		MaxQueueEntries:    16384,
-		AckRatePerSecond:   100,
-		AckBurst:           500,
-		AuthTimeout:        Duration(10 * time.Second),
-		IdleTimeout:        Duration(2 * time.Minute),
-		MaxConnections:     10000,
-		MailboxTTL:         Duration(10 * time.Minute),
-		MailboxMaxBytes:    64 << 10,
-		MailboxMaxMessages: 32,
-		MaxMailboxes:       10000,
-		SweepInterval:      Duration(time.Minute),
+		Listen:                ":8443",
+		Retention:             Duration(DefaultRetention),
+		MaxEnvelopeBytes:      peerproto.MaxEnvelope,
+		MaxQueueBytes:         64 << 20,
+		MaxStoreBytes:         4 << 30,
+		RatePerSecond:         20,
+		RateBurst:             100,
+		MaxQueueEntries:       16384,
+		RequireAllowLists:     true,
+		MaxAllowLists:         20000,
+		MaxAllowSenders:       256,
+		MaxSenderBytes:        8 << 20,
+		MaxSenderEntries:      2048,
+		DedupWindow:           Duration(time.Hour),
+		MaxMailboxesPerSource: 32,
+		AckRatePerSecond:      100,
+		AckBurst:              500,
+		AuthTimeout:           Duration(10 * time.Second),
+		IdleTimeout:           Duration(2 * time.Minute),
+		MaxConnections:        10000,
+		MailboxTTL:            Duration(10 * time.Minute),
+		MailboxMaxBytes:       64 << 10,
+		MailboxMaxMessages:    32,
+		MaxMailboxes:          10000,
+		SweepInterval:         Duration(time.Minute),
 	}
 }
 
@@ -191,6 +226,30 @@ func (c Config) Validate() error {
 	if c.MaxQueueEntries < 1 {
 		bad("max_queue_entries must be positive")
 	}
+	if c.MaxSenderBytes < int64(c.MaxEnvelopeBytes) || c.MaxSenderBytes > c.MaxQueueBytes {
+		bad("max_sender_bytes must hold one envelope of max_envelope_bytes, and be at most max_queue_bytes")
+	}
+	if c.MaxSenderEntries < 1 || c.MaxSenderEntries > c.MaxQueueEntries {
+		bad("max_sender_entries must be between 1 and max_queue_entries")
+	}
+	if c.DedupWindow <= 0 {
+		bad("dedup_window must be positive")
+	}
+	if c.MaxAllowLists < 1 {
+		bad("max_allow_lists must be positive")
+	}
+	if c.MaxAllowSenders < 1 || c.MaxAllowSenders > 4096 {
+		bad("max_allow_senders must be between 1 and 4096")
+	}
+	if len(strings.TrimRight(c.Origin, "/")) > MaxAllowOrigin {
+		bad("origin must be at most %d bytes", MaxAllowOrigin)
+	}
+	if c.MaxMailboxesPerSource < 1 {
+		bad("max_mailboxes_per_source must be positive")
+	}
+	if c.ClientIPHeader != "" && !validHeaderName(c.ClientIPHeader) {
+		bad("client_ip_header %q isn't a header name", c.ClientIPHeader)
+	}
 	if c.AuthTimeout <= 0 || c.IdleTimeout <= 0 || c.MailboxTTL <= 0 || c.SweepInterval <= 0 {
 		bad("timeouts, mailbox_ttl and sweep_interval must be positive")
 	}
@@ -201,6 +260,21 @@ func (c Config) Validate() error {
 		bad("mailbox_max_bytes must be positive and at most max_envelope_bytes")
 	}
 	return errors.Join(errs...)
+}
+
+func validHeaderName(s string) bool {
+	for _, r := range s {
+		if !(r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// maxFrame is the largest message a signed-in device may send: an envelope, or an
+// allow-list naming max_allow_senders.
+func (c Config) maxFrame() int {
+	return 1 + max(c.MaxEnvelopeBytes, AllowListLen(strings.TrimRight(c.Origin, "/"), c.MaxAllowSenders))
 }
 
 // isLoopbackListen reports whether addr only listens on a loopback address. An

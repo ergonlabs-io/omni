@@ -71,8 +71,15 @@ func startRelay(t *testing.T, dir string, edit func(*Config)) *testRelay {
 	cfg.InsecureWS = true
 	cfg.DataDir = dir
 	cfg.SweepInterval = Duration(time.Hour) // tests sweep by hand
+	// Most tests are about routing, not allow-lists: their devices take envelopes
+	// from anyone until they publish a list. allow_test.go turns this back on.
+	cfg.RequireAllowLists = false
 	if edit != nil {
 		edit(&cfg)
+		// A test that shrinks a queue shrinks one sender's share of it with it,
+		// unless it set that itself.
+		cfg.MaxSenderEntries = min(cfg.MaxSenderEntries, cfg.MaxQueueEntries)
+		cfg.MaxSenderBytes = min(cfg.MaxSenderBytes, cfg.MaxQueueBytes)
 	}
 	clock := newClock()
 	logs := &syncBuffer{}

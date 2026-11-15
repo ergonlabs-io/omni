@@ -45,6 +45,7 @@ func runChildRelay() int {
 	cfg := DefaultConfig()
 	cfg.Listen, cfg.Origin, cfg.InsecureWS = ln.Addr().String(), "ws://"+ln.Addr().String(), true
 	cfg.DataDir = os.Getenv(dataEnv)
+	cfg.RequireAllowLists = false // this is about what is on disk, not who may send
 	srv, err := New(cfg, WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
