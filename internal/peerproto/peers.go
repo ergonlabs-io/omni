@@ -685,6 +685,21 @@ func (p *PinnedPeers) List() ([]Peer, error) {
 	return out, err
 }
 
+// LiveIdentities are the identity keys of every pin live at now, named or not: the
+// keys whose new envelopes this device takes. The daemon publishes them to its
+// relays as its allow-list (C3-15).
+func (p *PinnedPeers) LiveIdentities(now time.Time) ([]ed25519.PublicKey, error) {
+	var out []ed25519.PublicKey
+	err := p.read(func() {
+		for _, peer := range p.byFP {
+			if peer.Live(now) {
+				out = append(out, slices.Clone(peer.Identity))
+			}
+		}
+	})
+	return out, err
+}
+
 // ByName returns the current pin called name.
 func (p *PinnedPeers) ByName(name string) (Peer, bool, error) {
 	var out Peer

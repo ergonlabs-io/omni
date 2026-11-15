@@ -71,6 +71,10 @@ func runRelayWith(t *testing.T, addr, dir string, edit func(*relay.Config), opts
 	cfg.InsecureWS = true
 	cfg.DataDir = dir
 	cfg.SweepInterval = relay.Duration(time.Hour)
+	// Most of these tests leave envelopes for a device before its daemon has ever
+	// connected, which a relay requiring allow-lists refuses. peerallow_test.go
+	// turns it back on.
+	cfg.RequireAllowLists = false
 	if edit != nil {
 		edit(&cfg)
 	}
@@ -205,6 +209,10 @@ func startLink(t *testing.T, me *testDevice, urls []string, edit func(*PeerLinkO
 		Home: me.home, URLs: urls, Key: me.key, Device: me.device, Peers: me.peers, Log: discardLog,
 		insecure: true, backoffMin: 20 * time.Millisecond, backoffMax: 200 * time.Millisecond,
 		pingEvery: time.Second, sendTimeout: 2 * time.Second,
+		// No allow-list: most of these tests check what the daemon itself does with
+		// a stranger, a revoked or a run-out peer, which a relay holding its list
+		// would refuse first. peerallow_test.go publishes one.
+		noAllowList: true,
 	}
 	if edit != nil {
 		edit(&opts)

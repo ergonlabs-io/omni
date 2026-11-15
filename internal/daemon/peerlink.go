@@ -93,6 +93,8 @@ type PeerLinkOptions struct {
 	stallAfter   time.Duration
 	recheck      time.Duration                    // how often what waits on the clock is tried again
 	pauseCheck   time.Duration                    // how often the pause switch is read, for the log and status
+	allowEvery   time.Duration                    // how often the pins are read for an allow-list to publish
+	noAllowList  bool                             // publish no allow-list: the relay passes anything on
 	openHook     func(*peerproto.Delivered) error // runs first when an envelope has opened
 	refusalsLost func(*relay.Client) uint64
 	beforeCommit func(key string) error // runs before each commit, after the replay record
@@ -176,6 +178,9 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	}
 	if opts.pauseCheck <= 0 {
 		opts.pauseCheck = relayPauseCheck
+	}
+	if opts.allowEvery <= 0 {
+		opts.allowEvery = relayAllowEvery
 	}
 	if opts.refusalsLost == nil {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
@@ -767,6 +772,8 @@ type relayLink struct {
 	next     time.Time
 	reason   string
 	failures int
+
+	noAllowLists atomic.Bool // the relay is too old to take allow-lists: see peerallow.go
 }
 
 func (l *relayLink) client() *relay.Client {
@@ -809,12 +816,29 @@ func (l *relayLink) run(ctx context.Context) {
 			}
 			continue
 		}
+		watchAllow, err := l.startAllowList(ctx, c)
+		if err != nil {
+			c.Close()
+			if ctx.Err() != nil {
+				return
+			}
+			failed++
+			if !l.wait(ctx, err, failed) {
+				return
+			}
+			continue
+		}
+		var allowDone sync.WaitGroup
+		if watchAllow != nil {
+			allowDone.Go(watchAllow)
+		}
 		l.set(func() {
 			l.c, l.state, l.next, l.reason, l.failures = c, api.RelayConnected, time.Time{}, "", 0
 		})
 		opts.Log.Info("relay connected", "relay", l.url)
 		up := time.Now()
 		err = l.serve(ctx, c)
+		allowDone.Wait() // serve has hung up, which ends it
 		l.set(func() { l.c = nil })
 		if ctx.Err() != nil {
 			return
