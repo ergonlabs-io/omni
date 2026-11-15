@@ -99,6 +99,8 @@ type PeerLinkOptions struct {
 	refusalsLost func(*relay.Client) uint64
 	beforeCommit func(key string) error // runs before each commit, after the replay record
 	afterStore   func(c *relay.Client)  // runs between storing and acknowledging
+	// keyRefusalEvery is how often refused key changes are written to the pins.
+	keyRefusalEvery time.Duration
 }
 
 // PeerLink is the daemon's connections to its relays.
@@ -115,10 +117,13 @@ type PeerLink struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 
-	inMu       sync.Mutex // one envelope in at a time, whichever relay it came from
-	logs       dropLog    // for what isn't from a relay connection
-	inboxFull  atomic.Bool
-	keyChanged atomic.Bool // a key change was refused since the daemon started
+	inMu      sync.Mutex // one envelope in at a time, whichever relay it came from
+	logs      dropLog    // for what isn't from a relay connection
+	inboxFull atomic.Bool
+	// Refused key changes counted and not yet written to the pins: see noteKeyChange.
+	refusalMu      sync.Mutex
+	refusals       map[identity.DeviceID]int64
+	refusalWritten map[identity.DeviceID]time.Time
 	// version is why the last envelope refused for its protocol version was, in
 	// words: which omni to update.
 	version atomic.Pointer[string]
@@ -182,6 +187,9 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	}
 	if opts.allowEvery <= 0 {
 		opts.allowEvery = relayAllowEvery
+	}
+	if opts.keyRefusalEvery <= 0 {
+		opts.keyRefusalEvery = keyRefusalEvery
 	}
 	if opts.refusalsLost == nil {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
@@ -281,6 +289,7 @@ func (p *PeerLink) Close() error {
 	p.remote.shutdown() // while the relays are up, so the other ends hear why
 	p.cancel()
 	p.wg.Wait()
+	p.flushKeyRefusals()
 	return p.closeStores()
 }
 
@@ -320,8 +329,6 @@ func (p *PeerLink) Status() ([]api.RelayStatus, *api.PeerInboundStatus) {
 	switch {
 	case in.Paused:
 		in.Problem = pausedProblem
-	case p.keyChanged.Load():
-		in.Problem = keyChangedProblem
 	case p.version.Load() != nil:
 		in.Problem = *p.version.Load()
 	case in.Waiting > 0:

@@ -249,43 +249,71 @@ func TestVouchFromARevokedVoucherIsRefusedAtAccept(t *testing.T) {
 	}
 }
 
-func TestEnvelopeWithAChangedKeyIsRefusedLoudly(t *testing.T) {
+// An envelope from a key that isn't pinned, naming a pinned device, is refused. Its
+// signature can't be checked (v1 names the sender's key only by its hash), so anyone
+// holding this device's bundle can send one. C3-18 M2: such envelopes only count, on
+// the pin and in status; they raise no warning and leave the pin's history alone.
+func TestEnvelopesWithAChangedKeyAreCountedNotWarned(t *testing.T) {
 	r := runRelay(t, "", "")
 	a, b := pairedDevice(t, "priya-mac"), pairedDevice(t, "sam-laptop")
 	pairDevices(t, r.origin, a, b)
-	la := startLink(t, a, []string{r.origin}, nil)
+	la := startLink(t, a, []string{r.origin}, func(o *PeerLinkOptions) { o.keyRefusalEvery = time.Nanosecond })
 	waitConnected(t, la)
 
-	// A device that calls itself sam-laptop, with a key of its own and no
+	// Devices that call themselves sam-laptop, each with a key of its own and no
 	// succession statement from the one priya-mac pinned.
 	impostor := newTestDevice(t, "sam-laptop")
 	c := impostor.dial(t, r.origin)
-	aKey := a.key.Public()
 	bundle, err := identity.CurrentBundle(a.home, a.device, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := impostor.sender(t).Seal(peerproto.Recipient{Identity: aKey, Bundle: bundle}, peerproto.Message{Type: "test.note", Body: []byte("i-am-sam")})
-	if err != nil {
-		t.Fatal(err)
+	const forged = 20
+	for range forged {
+		other := newTestDevice(t, "sam-laptop")
+		sealed, err := other.sender(t).Seal(peerproto.Recipient{Identity: a.key.Public(), Bundle: bundle}, peerproto.Message{Type: "test.note", Body: []byte("i-am-sam")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = c.Send(ctx, sealed.Envelope)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(60 * time.Millisecond) // under the relay's rate
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := c.Send(ctx, sealed.Envelope); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "the changed key refused", 5*time.Second, func() bool { return dropped(la, "key_changed") == 1 })
-	if _, in := la.Status(); !strings.HasPrefix(in.Problem, "WARNING") {
+	waitUntil(t, "the changed keys refused", 10*time.Second, func() bool { return dropped(la, "key_changed") == forged })
+	if _, in := la.Status(); strings.Contains(in.Problem, "WARNING") {
 		t.Errorf("status problem %q", in.Problem)
 	}
+	waitUntil(t, "the refusals counted on the pin", 5*time.Second, func() bool {
+		peer, _, _ := cliStore(t, a).ByName("sam-laptop")
+		return peer.KeyRefusals == forged
+	})
 	peer, _, _ := cliStore(t, a).ByName("sam-laptop")
-	// After the pairing itself, the one refusal.
-	if n := len(peer.Events); n != 2 || peer.Events[0].Kind != peerproto.EventPaired ||
-		peer.Events[1].Kind != peerproto.EventKeyRefused || peer.Events[1].Detail != impostor.key.Fingerprint() {
+	if n := len(peer.Events); n != 1 || peer.Events[0].Kind != peerproto.EventPaired {
 		t.Errorf("events: %+v", peer.Events)
 	}
-	if !peer.Identity.Equal(b.key.Public()) {
-		t.Error("the pin changed")
+	if peer.LastKeyRefusal.IsZero() || !peer.Identity.Equal(b.key.Public()) {
+		t.Errorf("the pin: %+v", peer)
+	}
+}
+
+// What a daemon counts between writes is written when it stops.
+func TestKeyRefusalsCountedBetweenWritesAreKeptAtClose(t *testing.T) {
+	r := runRelay(t, "", "")
+	a, b := pairedDevice(t, "priya-mac"), pairedDevice(t, "sam-laptop")
+	pairDevices(t, r.origin, a, b)
+	la := startLink(t, a, []string{r.origin}, func(o *PeerLinkOptions) { o.keyRefusalEvery = time.Hour })
+	for range 3 {
+		la.noteKeyChange(&peerproto.KeyChangedError{Device: b.device, FP: [32]byte{1}})
+	}
+	if err := la.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if peer, _, _ := cliStore(t, a).ByName("sam-laptop"); peer.KeyRefusals != 3 {
+		t.Errorf("counted %d", peer.KeyRefusals)
 	}
 }
 

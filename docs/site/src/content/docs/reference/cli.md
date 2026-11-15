@@ -226,7 +226,11 @@ They stay trusted unless you add `--vouched`, which revokes them with it.
 If a paired device comes back with a different key, omni refuses it and says so
 loudly (exit code 65), unless it shows a succession statement signed by its old
 key, which `omni device rotate-key` writes; then omni re-pins it and shows the
-change. `omni peers` keeps a note of both.
+change. `omni peers` keeps a note of both. Messages that name a paired device but
+come from another key are refused and only counted on its pin: their signatures
+can't be checked, so they say nothing certain about the device, and they never
+push out its history. Pairing again with a device whose key was caught sending
+from two machines at once lets it in again.
 
 `omni peers vouch DEVICE --to PEER` tells PEER that DEVICE, which is paired with
 this device too, belongs to the same person. Nothing changes on PEER until its

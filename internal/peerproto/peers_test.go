@@ -70,7 +70,7 @@ func TestLookupSeesAnotherProcesssChangeAtOnce(t *testing.T) {
 		t.Fatal("the daemon's store didn't see the revoke")
 	}
 	// A write from the daemon's copy keeps the revoke it didn't make.
-	if err := daemon.NoteKeyChange("sam-laptop", [32]byte{1}); err != nil {
+	if err := daemon.CountKeyRefusals("sam-laptop", 1); err != nil {
 		t.Fatal(err)
 	}
 	if peer, _, _ := cli.ByName("sam"); !peer.Revoked {
@@ -508,5 +508,39 @@ func TestHistoryEvents(t *testing.T) {
 	}
 	if peer, _, _ := s.ByName("pp"); len(peer.Events) != maxPeerEvents {
 		t.Fatalf("%d events", len(peer.Events))
+	}
+}
+
+// C3-18 M2: refused key changes never push out what was decided. Each refused
+// pairing is recorded, and the history keeps its pairing, its rotation and its revoke.
+func TestRefusedKeyChangesDontPushOutHistory(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	old, cur := mustKey(t), mustKey(t)
+	if _, err := s.PinPaired(NewPin{Name: "sam", Device: "sam-laptop", Identity: old.Public()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Succeed(identity.NewSuccession(old, cur, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 * maxPeerEvents {
+		var kc *KeyChangeError
+		if _, err := s.PinPaired(NewPin{Name: "sam", Device: "sam-laptop", Identity: mustKey(t).Public()}); !errors.As(err, &kc) {
+			t.Fatalf("got %v", err)
+		}
+	}
+	if _, _, err := s.RevokeName("sam", false); err != nil {
+		t.Fatal(err)
+	}
+	peer, _, _ := s.ByName("sam")
+	got := eventKinds(peer.Events)
+	if len(got) != maxPeerEvents || got[0] != EventPaired || got[1] != EventRotated || got[len(got)-1] != EventRevoked {
+		t.Fatalf("events: %v", got)
+	}
+	// An envelope's refusal is only counted.
+	if err := s.CountKeyRefusals("sam-laptop", 5); err != nil {
+		t.Fatal(err)
+	}
+	if after, _, _ := s.ByName("sam"); len(after.Events) != len(peer.Events) {
+		t.Errorf("a count added events: %v", eventKinds(after.Events))
 	}
 }

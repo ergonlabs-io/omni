@@ -256,11 +256,14 @@ func peersList(home string, args []string) int {
 		VouchedKey  string                `json:"vouched_by_key,omitempty"`
 		Events      []peerproto.PeerEvent `json:"events,omitempty"`
 		Remote      []string              `json:"remote,omitempty"`
+		KeyRefusals int64                 `json:"key_refusals,omitempty"`
+		LastRefusal time.Time             `json:"last_key_refusal,omitzero"`
 	}
 	out := []shown{}
 	for _, p := range peers {
 		out = append(out, shown{Name: p.Name, Device: string(p.Device), Fingerprint: identity.Fingerprint(p.Identity), State: peerState(p, now),
-			PairedAt: p.PairedAt, GrantUntil: p.GrantUntil, RevokedAt: p.RevokedAt, VouchedBy: p.VouchedBy, VouchedKey: p.VouchedByKey, Events: p.Events, Remote: p.Remote})
+			PairedAt: p.PairedAt, GrantUntil: p.GrantUntil, RevokedAt: p.RevokedAt, VouchedBy: p.VouchedBy, VouchedKey: p.VouchedByKey, Events: p.Events, Remote: p.Remote,
+			KeyRefusals: p.KeyRefusals, LastRefusal: p.LastKeyRefusal})
 	}
 	if flags["json"] != "" {
 		enc := json.NewEncoder(os.Stdout)
@@ -294,6 +297,9 @@ func peersList(home string, args []string) int {
 			line += "  remote: " + strings.Join(remoteWords(p.Remote), ", ")
 		}
 		fmt.Fprintln(os.Stdout, line)
+		if p.KeyRefusals > 0 {
+			fmt.Fprintf(os.Stdout, "    %s\n", keyRefusalsLine(p.KeyRefusals, p.LastRefusal))
+		}
 		for _, e := range p.Events {
 			switch e.Kind {
 			case peerproto.EventKeyRefused:
@@ -594,6 +600,14 @@ func peerHistory(p peerproto.Peer) []peerproto.PeerEvent {
 	return append([]peerproto.PeerEvent{first}, ev...)
 }
 
+// keyRefusalsLine says what the count of envelopes refused with another key means:
+// nothing certain, since anyone holding this device's envelope key can send them.
+func keyRefusalsLine(n int64, last time.Time) string {
+	return fmt.Sprintf("%d message(s) naming this device came from a key that isn't pinned and were refused, the last %s. "+
+		"They can't be verified: anyone holding this device's envelope key can send them, so they don't show the device changed its key",
+		n, localTime(last))
+}
+
 func historyLine(e peerproto.PeerEvent) string {
 	at := localTime(e.At)
 	with := func(what string) string {
@@ -681,8 +695,11 @@ func peersShow(home string, args []string) int {
 			Events         []event   `json:"events"`
 			Paused         bool      `json:"paused"`
 			Remote         []string  `json:"remote"`
+			KeyRefusals    int64     `json:"key_refusals,omitempty"`
+			LastRefusal    time.Time `json:"last_key_refusal,omitzero"`
 		}{p.Name, string(p.Device), fp, safety, peerState(p, now), p.PairedAt, p.GrantUntil, p.RevokedAt,
-			voucherName, p.VouchedByKey, haveVoucher && voucher.Revoked, evs, paused, append([]string{}, p.Remote...)}
+			voucherName, p.VouchedByKey, haveVoucher && voucher.Revoked, evs, paused, append([]string{}, p.Remote...),
+			p.KeyRefusals, p.LastKeyRefusal}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
@@ -724,6 +741,9 @@ func peersShow(home string, args []string) int {
 	fmt.Fprintln(w, "history:")
 	for _, e := range history {
 		fmt.Fprintf(w, "    %s\n", historyLine(e))
+	}
+	if p.KeyRefusals > 0 {
+		fmt.Fprintf(w, "refused: %s\n", keyRefusalsLine(p.KeyRefusals, p.LastKeyRefusal))
 	}
 	if paused {
 		fmt.Fprintln(w, "Inbound traffic is paused: nothing from any paired device is taken (omni peers resume)")

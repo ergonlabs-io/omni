@@ -21,7 +21,7 @@ import (
 type pairStore interface {
 	ByName(name string) (peerproto.Peer, bool, error)
 	AddVouch(peerproto.PendingVouch) error
-	NoteKeyChange(device identity.DeviceID, fp [32]byte) error
+	CountKeyRefusals(device identity.DeviceID, n int64) error
 }
 
 // pauseStore is a peers store with the kill switch (omni peers pause).
@@ -125,22 +125,55 @@ func (p *PeerLink) PolicyPeer(from ed25519.PublicKey) (name, key string, ok bool
 	return peer.Name, identity.Fingerprint(peer.Identity), true, nil
 }
 
-// keyChangedProblem is what status says after a key change was refused.
-const keyChangedProblem = "WARNING: a message came for a paired device's name with a different key, and was refused. " +
-	"Someone may be posing as that device. omni peers shows which one"
+// keyRefusalEvery is how often refused key changes are written to the pins. Each
+// is an envelope anyone holding this device's bundle can send, so they are counted
+// in memory and written at most this often per device, and at Close.
+const keyRefusalEvery = time.Minute
 
-// noteKeyChange records a refused key change on the pin, for omni peers to show.
+// noteKeyChange counts a refused key change, on the pin for omni peers to show.
+// Nothing in such an envelope can be checked (protocol v1 names the sender's key only
+// by its hash), so it raises no warning and adds nothing to the pin's history.
 func (p *PeerLink) noteKeyChange(err error) {
 	var kc *peerproto.KeyChangedError
 	if !errors.As(err, &kc) {
 		return
 	}
-	p.keyChanged.Store(true)
-	if s, ok := p.opts.Peers.(pairStore); ok {
-		if nerr := s.NoteKeyChange(kc.Device, kc.FP); nerr != nil {
-			p.opts.Log.Warn("recording a refused key change", "err", cleanReason(nerr.Error()))
-		}
+	p.refusalMu.Lock()
+	defer p.refusalMu.Unlock()
+	if p.refusals == nil {
+		p.refusals, p.refusalWritten = map[identity.DeviceID]int64{}, map[identity.DeviceID]time.Time{}
 	}
+	p.refusals[kc.Device]++
+	if now := time.Now(); now.Sub(p.refusalWritten[kc.Device]) >= p.opts.keyRefusalEvery {
+		p.refusalWritten[kc.Device] = now
+		p.writeRefusals(kc.Device)
+	}
+}
+
+// flushKeyRefusals writes every count not yet written.
+func (p *PeerLink) flushKeyRefusals() {
+	p.refusalMu.Lock()
+	defer p.refusalMu.Unlock()
+	for device := range p.refusals {
+		p.writeRefusals(device)
+	}
+}
+
+// writeRefusals writes device's count. Called with refusalMu held.
+func (p *PeerLink) writeRefusals(device identity.DeviceID) {
+	n := p.refusals[device]
+	if n == 0 {
+		return
+	}
+	s, ok := p.opts.Peers.(pairStore)
+	if !ok {
+		return
+	}
+	if err := s.CountKeyRefusals(device, n); err != nil {
+		p.opts.Log.Warn("counting refused key changes", "err", cleanReason(err.Error()))
+		return
+	}
+	delete(p.refusals, device)
 }
 
 // takeVouch keeps a vouch a peer sent, waiting for this device's person to accept

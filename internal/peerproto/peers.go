@@ -46,9 +46,16 @@ type Peer struct {
 	// Bundle is the peer's envelope key bundle as pairing got it (Bundle.Marshal),
 	// to seal to it.
 	Bundle []byte
-	// Events are what happened to this pin that a person should see: key changes
-	// refused, rotations accepted.
+	// Events are what happened to this pin that a person should see: pairings,
+	// rotations, revokes, key changes refused at pairing.
 	Events []PeerEvent
+	// KeyRefusals counts envelopes refused since pairing because they named this
+	// device and came from a key that isn't pinned, and LastKeyRefusal is when the
+	// last came. Their signatures can't be checked (an envelope names its sender's key
+	// only by its hash), so anyone holding this device's envelope key bundle can send
+	// them: they are counted, never kept as events, and say nothing for certain.
+	KeyRefusals    int64
+	LastKeyRefusal time.Time
 	// Remote is what this device's person lets the peer do as a client of this
 	// device's sessions, over the relay: client API grants, such as session.observe.
 	// None is nothing. Pairing again starts it empty; a key rotation keeps it.
@@ -75,8 +82,9 @@ type PeerEvent struct {
 const (
 	// EventRotated is a new key accepted on a valid succession statement.
 	EventRotated = "rotated"
-	// EventKeyRefused is a different key for this device, offered without a valid
-	// succession statement, and refused.
+	// EventKeyRefused is a different key for this device, offered at pairing without a
+	// valid succession statement, and refused. Envelopes with a different key are
+	// only counted (Peer.KeyRefusals).
 	EventKeyRefused = "key_refused"
 	// EventPaired is a pairing (or an accepted vouch) that pinned the key.
 	EventPaired = "paired"
@@ -120,7 +128,8 @@ type Peers interface {
 
 // KeyChanges is a Peers that can tell an envelope from a key it doesn't pin, for a
 // device it does pin with another key: a key change outside any succession, which
-// is refused as ErrKeyChanged rather than as a stranger.
+// is refused as ErrKeyChanged rather than as a stranger. Nothing in such an envelope
+// can be checked, so it is only counted (PinnedPeers.CountKeyRefusals).
 type KeyChanges interface {
 	// KeyChanged returns the live pin for device if its key isn't the one whose
 	// IdentityHash is fp.
@@ -345,6 +354,8 @@ type savedPeer struct {
 	Bundle       []byte            `json:"bundle,omitempty"`
 	Events       []PeerEvent       `json:"events,omitempty"`
 	Remote       []string          `json:"remote,omitempty"`
+	KeyRefusals  int64             `json:"key_refusals,omitempty"`
+	LastRefusal  time.Time         `json:"last_key_refusal,omitzero"`
 }
 
 func decodePeers(data []byte) (fileState, error) {
@@ -367,6 +378,7 @@ func decodePeers(data []byte) (fileState, error) {
 			Name: s.Name, Device: s.Device, Identity: pub, Revoked: s.Revoked, RevokedAt: s.RevokedAt,
 			SucceededAt: s.SucceededAt, PairedAt: s.PairedAt, GrantUntil: s.GrantUntil, VouchedBy: s.VouchedBy,
 			VouchedByKey: s.VouchedByKey, Bundle: s.Bundle, Events: s.Events, Remote: s.Remote,
+			KeyRefusals: s.KeyRefusals, LastKeyRefusal: s.LastRefusal,
 		}
 	}
 	return fileState{byFP: out, vouches: f.Vouches, pausedAt: f.PausedAt, pauseLog: f.PauseLog}, nil
@@ -379,7 +391,7 @@ func encodePeers(st fileState) ([]byte, error) {
 			Name: peer.Name, Device: peer.Device, Identity: base64.StdEncoding.EncodeToString(peer.Identity),
 			Revoked: peer.Revoked, RevokedAt: peer.RevokedAt, SucceededAt: peer.SucceededAt, PairedAt: peer.PairedAt,
 			GrantUntil: peer.GrantUntil, VouchedBy: peer.VouchedBy, VouchedByKey: peer.VouchedByKey, Bundle: peer.Bundle, Events: peer.Events,
-			Remote: peer.Remote,
+			Remote: peer.Remote, KeyRefusals: peer.KeyRefusals, LastRefusal: peer.LastKeyRefusal,
 		})
 	}
 	slices.SortFunc(f.Peers, func(a, b savedPeer) int {
@@ -755,9 +767,35 @@ func (p *PinnedPeers) KeyChanged(device identity.DeviceID, fp [32]byte) (Peer, b
 	return out, found, err
 }
 
-// NoteKeyChange records on device's live pin that a key whose IdentityHash is fp
-// was offered for it and refused, once per key.
-func (p *PinnedPeers) NoteKeyChange(device identity.DeviceID, fp [32]byte) error {
+// CountKeyRefusals adds n to the refused key changes counted on device's live pin:
+// envelopes that named it and came from a key that isn't pinned. Nothing is kept of
+// them but the count and when, since nothing about them can be checked.
+func (p *PinnedPeers) CountKeyRefusals(device identity.DeviceID, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	return p.update(func() error {
+		changed := false
+		for fp, peer := range p.byFP {
+			if peer.Device != device || peer.Revoked || !peer.SucceededAt.IsZero() {
+				continue
+			}
+			peer.KeyRefusals += n
+			peer.LastKeyRefusal = p.clock().UTC()
+			p.byFP[fp] = peer
+			changed = true
+		}
+		if !changed {
+			return errUnchanged
+		}
+		return nil
+	})
+}
+
+// noteKeyChange records on device's live pin that a key whose IdentityHash is fp
+// was offered for it at pairing and refused, once per key. Pairing is the person's
+// act, with the code, so this is history; an envelope's is only counted.
+func (p *PinnedPeers) noteKeyChange(device identity.DeviceID, fp [32]byte) error {
 	detail := fingerprintOfHash(fp)
 	return p.update(func() error {
 		changed := false
@@ -779,10 +817,16 @@ func (p *PinnedPeers) NoteKeyChange(device identity.DeviceID, fp [32]byte) error
 	})
 }
 
+// addEvent appends e, and keeps at most maxPeerEvents: refused key changes go first,
+// oldest first, so that what was decided (pairings, rotations, revokes) outlasts them.
 func addEvent(events []PeerEvent, e PeerEvent) []PeerEvent {
 	events = append(slices.Clone(events), e)
-	if len(events) > maxPeerEvents {
-		events = events[len(events)-maxPeerEvents:]
+	for len(events) > maxPeerEvents {
+		i := slices.IndexFunc(events[:len(events)-1], func(e PeerEvent) bool { return e.Kind == EventKeyRefused })
+		if i < 0 {
+			i = 0
+		}
+		events = slices.Delete(events, i, i+1)
 	}
 	return events
 }
@@ -994,6 +1038,7 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 		// Pairing is a new decision to trust the device, so what it may do as a
 		// remote client is given again, by omni peers allow, and not carried over.
 		peer.Remote = nil
+		peer.KeyRefusals, peer.LastKeyRefusal = 0, time.Time{}
 		if dry {
 			res.Peer = clonePeer(peer)
 			return errDryRun
@@ -1016,7 +1061,7 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 	}
 	if refused != nil {
 		// Recorded apart from the refused change, which wrote nothing.
-		if nerr := p.NoteKeyChange(in.Device, identity.IdentityHash(in.Identity)); nerr != nil {
+		if nerr := p.noteKeyChange(in.Device, identity.IdentityHash(in.Identity)); nerr != nil {
 			return PinResult{}, errors.Join(refused, nerr)
 		}
 	}
