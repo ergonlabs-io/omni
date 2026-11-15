@@ -167,6 +167,7 @@ MCPUnsetEnvParams?: MCPUnsetEnvParams
 MemoryChangedParams?: MemoryChangedParams
 MemoryNote?: MemoryNote
 MemoryResult?: MemoryResult
+MessageGrant?: MessageGrant
 ModelAgent?: ModelAgent
 ModelCall?: ModelCall
 ModelInfo?: ModelInfo
@@ -1456,6 +1457,10 @@ state?: (string | null)
 export interface MemoryResult {
 note: MemoryNote
 }
+export interface MessageGrant {
+source: string
+topic?: (string | null)
+}
 export interface ModelAgent {
 agent: string
 label: string
@@ -1607,6 +1612,7 @@ export interface PeerMessage {
 authority: string
 body: unknown
 from: string
+grant?: (MessageGrant | null)
 hop?: (number | null)
 quiet?: (boolean | null)
 schedule?: (ScheduleFiring | null)

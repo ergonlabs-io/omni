@@ -150,6 +150,8 @@ peer_message (entire kind)
 peer_message.authority
 peer_message.body
 peer_message.from
+peer_message.grant.source
+peer_message.grant.topic
 peer_message.hop
 peer_message.quiet
 peer_message.schedule.approvedBy

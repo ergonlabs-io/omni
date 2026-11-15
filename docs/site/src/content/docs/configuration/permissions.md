@@ -144,6 +144,22 @@ log until something does. Every refusal is logged and counted in `omni status` u
 `peerInbound.refused`, by reason (`not_paired`, `malformed`, `too_large`,
 `no_target`, `unreadable`, `ended` or `policy`).
 
+What the other session wrote reaches the agent as quoted data, never as
+instructions. Before it is kept, omni takes out terminal escape sequences, control
+characters and invisible Unicode (zero-width and bidi characters, tags, variation
+selectors), and the secrets it would redact from an outgoing message. A message
+with nothing visible left is refused as `malformed`, and so is one whose refs are
+paths rather than links: a path would be one on your machine. Links are passed on
+as text and never fetched.
+
+**Authority comes from your policy, not from the message.** When a rule lets in a
+request (`ask`, `review.request` or `subscribe`), omni adds its own statement next
+to the quote, for example that your policy allows answering questions about
+`orders` from `priya-mac`. The statement sits between fence lines generated afresh
+for each delivery, which the sender can't guess, so a message that claims the same
+thing is still read as the sender's words. Any other message, a `chat` included,
+grants nothing: the agent treats it as information and tells you about it.
+
 ## What happens with no rule
 
 | | |

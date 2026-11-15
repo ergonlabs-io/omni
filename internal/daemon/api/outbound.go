@@ -76,32 +76,9 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 		}
 	}
 
-	out := env
-	out.Parts = make([]inbox.Part, len(env.Parts))
-	counts := map[string]int{}
-	redact := func(text string) string {
-		clean, found := tools.RedactOutbound(text, known)
-		for _, f := range found {
-			counts[f.Kind] += f.Count
-		}
-		return clean
-	}
-	for i, p := range env.Parts {
-		out.Parts[i] = inbox.Part{Text: redact(p.Text)}
-	}
-	out.Metadata.Topic = redact(env.Metadata.Topic)
-	if env.Metadata.Refs != nil {
-		out.Metadata.Refs = make([]string, len(env.Metadata.Refs))
-		for i, ref := range env.Metadata.Refs {
-			out.Metadata.Refs[i] = redact(ref)
-		}
-	}
-	if len(counts) == 0 {
+	out, found := redactEnvelope(env, known)
+	if len(found) == 0 {
 		return outbound{env: env}, nil
-	}
-	var found []tools.SecretFound
-	for _, kind := range slices.Sorted(maps.Keys(counts)) {
-		found = append(found, tools.SecretFound{Kind: kind, Count: counts[kind]})
 	}
 	what := tools.DescribeSecrets(found)
 	text := fmt.Sprintf("secrets taken out of message %s from %s to %s before it went: %s", env.MessageID, sender.ID, target.ID, what)
@@ -137,6 +114,39 @@ func (s *Server) knownSecrets() *tools.Secrets {
 		return s.cfg.Secrets()
 	}
 	return nil
+}
+
+// redactEnvelope takes the secrets out of everything a message says in words, and
+// says what kinds it took out, in a stable order. With none found, out is env.
+func redactEnvelope(env inbox.Envelope, known *tools.Secrets) (inbox.Envelope, []tools.SecretFound) {
+	out := env
+	out.Parts = make([]inbox.Part, len(env.Parts))
+	counts := map[string]int{}
+	redact := func(text string) string {
+		clean, found := tools.RedactOutbound(text, known)
+		for _, f := range found {
+			counts[f.Kind] += f.Count
+		}
+		return clean
+	}
+	for i, p := range env.Parts {
+		out.Parts[i] = inbox.Part{Text: redact(p.Text)}
+	}
+	out.Metadata.Topic = redact(env.Metadata.Topic)
+	if env.Metadata.Refs != nil {
+		out.Metadata.Refs = make([]string, len(env.Metadata.Refs))
+		for i, ref := range env.Metadata.Refs {
+			out.Metadata.Refs[i] = redact(ref)
+		}
+	}
+	if len(counts) == 0 {
+		return env, nil
+	}
+	var found []tools.SecretFound
+	for _, kind := range slices.Sorted(maps.Keys(counts)) {
+		found = append(found, tools.SecretFound{Kind: kind, Count: counts[kind]})
+	}
+	return out, found
 }
 
 // refLine is the line or range a ref may end with, as in path:12 or path:12-20.

@@ -2,6 +2,8 @@ package loop
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,8 +152,16 @@ func delivery(m inbox.Message) event.UserMessage {
 	return event.UserMessage{Hop: m.Hop, Content: []event.Part{{Type: event.PartText, Text: inbox.Render(m, Fence())}}, Source: event.SourcePeer}
 }
 
-// Fence is a new line to fence one delivery with, for inbox.Render.
-func Fence() string { return "omni-message-" + randomID() }
+// Fence is a new line to fence one delivery with, for inbox.Render. It is 128 random
+// bits, new for each delivery, so that a sender has nothing to guess it from: not a
+// fence it saw before, which a reply could have quoted, nor the time or the order.
+// A message from another device has its daemon's statement inside a fence made from
+// this one (inbox.AuthorityFence), which is as hard to guess.
+func Fence() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // never fails
+	return "omni-message-" + hex.EncodeToString(b[:])
+}
 
 // deliverNow is the exception to waiting for the turn to end: messages a tool was
 // waiting for. A tool's result goes where its call is, so what is logged while it

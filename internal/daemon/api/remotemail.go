@@ -14,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // Messages between sessions on two paired devices. An address whose device part is
@@ -190,8 +191,17 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if err != nil {
 		return RemoteDelivered{}, err
 	}
-	if raw, err := json.Marshal(m.Envelope); err != nil || int64(len(raw)) > limit {
-		return refuse(RemoteTooLarge, fmt.Sprintf("over budget.message_max_bytes=%d", limit), m)
+	raw, err := json.Marshal(m.Envelope)
+	if err != nil {
+		return refuse(RemoteMalformed, err.Error(), m)
+	}
+	if int64(len(raw)) > limit {
+		return refuse(RemoteTooLarge, fmt.Sprintf("it is %d bytes encoded, over budget.message_max_bytes=%d", len(raw), limit), m)
+	}
+	// What the sender wrote, as it will be kept: from here on, policy, the log and the
+	// model all see this and not what came in.
+	if why := s.sanitizeRemote(&m, in.Peer); why != "" {
+		return refuse(RemoteMalformed, why, m)
 	}
 	if s.cfg.Names == nil {
 		return refuse(RemoteNoTarget, "this daemon gives sessions no addresses", m)
@@ -239,10 +249,8 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	}
 
 	// Allowed. Only now does anything go on a log, and the taint goes first, so the
-	// log never has the words without the mark. Inbound sanitizing of what a peer
-	// wrote (C3-09) goes here, before the envelope is put on the log; until then
-	// inbox.Render's clean is what takes terminal and invisible characters out. An
-	// answer kept as an artifact (C4-01) would be taken here too.
+	// log never has the words without the mark. What the peer wrote was sanitized
+	// above. An answer kept as an artifact (C4-01) would be taken here too.
 	from := m.From.Address(in.Peer)
 	env, err := json.Marshal(m.Envelope)
 	if err != nil {
@@ -252,6 +260,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		From: from, Type: string(m.Envelope.Metadata.Type), Body: env, Authority: inbox.AuthorityPeer,
 		// Never urgent: interrupting is a permission of its own, which no peer has yet.
 		SenderTainted: true,
+		Grant:         remoteGrant(m.Envelope.Metadata, verdict),
 	}
 	if err := taintFrom(ctx, l, event.TaintPeer, taintRemoteReason, from); err != nil {
 		return RemoteDelivered{}, err
@@ -270,6 +279,54 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	}
 	s.drive(l)
 	return out, nil
+}
+
+// sanitizeRemote makes what a session on another device wrote fit to keep, or says
+// why nothing of it can be. It takes out what a reader couldn't see (inbox.Sanitize),
+// and the secrets the outbound redactor finds, which no log here should hold whoever
+// leaked them. A ref has to be a link: a path would be one on this device, which the
+// sender can't see, and pointing a session here at its own files is a peer's way to
+// get them read. Nothing a ref links to is fetched, here or anywhere on delivery.
+// The reasons name no words of the message's.
+func (s *Server) sanitizeRemote(m *inbox.Remote, peer string) string {
+	env := inbox.Sanitize(m.Envelope)
+	for i, ref := range env.Metadata.Refs {
+		if !remoteLink(ref) {
+			return fmt.Sprintf("ref %d isn't a link, and a session on another device can only point to what this one can reach without its folders", i+1)
+		}
+	}
+	env, found := redactEnvelope(env, s.knownSecrets())
+	if err := env.Validate(); err != nil {
+		return "once what a reader couldn't see was taken out: " + err.Error()
+	}
+	if len(found) > 0 {
+		s.logf("secrets taken out of message %s from %s before it was kept: %s", env.MessageID, peer, tools.DescribeSecrets(found))
+	}
+	m.Envelope = env
+	return ""
+}
+
+// remoteLink reports whether a ref from another device is a link and not a path:
+// what the sending side's outbound check lets through to a device with none of its
+// folders, which this side doesn't take its word for.
+func remoteLink(ref string) bool {
+	scheme, _, ok := strings.Cut(ref, "://")
+	return ok && scheme != "" && !strings.EqualFold(scheme, "file") && !strings.ContainsAny(scheme, " /\\")
+}
+
+// remoteGrant is the daemon's statement of what an allowed message from another
+// device may have done, for the recipient to read beside it: nothing unless it is a
+// request (inbox.Requests), and then that request and no more. The topic is the one
+// the rule was put to; a review request's isn't part of its scope.
+func remoteGrant(meta inbox.Metadata, v policy.Verdict) *event.MessageGrant {
+	if !inbox.Requests(meta.Type) || v.Decision != policy.Allow {
+		return nil
+	}
+	g := &event.MessageGrant{Source: v.Source}
+	if meta.Type != inbox.ReviewRequest {
+		g.Topic = meta.Topic
+	}
+	return g
 }
 
 // remoteVerdict is what the target's policy says of a message from a peer. Who it is

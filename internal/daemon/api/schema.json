@@ -6410,6 +6410,27 @@
       ],
       "type": "object"
     },
+    "MessageGrant": {
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
     "ModelAgent": {
       "properties": {
         "agent": {
@@ -7358,6 +7379,16 @@
         "body": {},
         "from": {
           "type": "string"
+        },
+        "grant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageGrant"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "hop": {
           "anyOf": [

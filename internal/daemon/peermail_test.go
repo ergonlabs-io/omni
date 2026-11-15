@@ -53,7 +53,7 @@ type peerNode struct {
 // startPeerNode runs a daemon for dev, connected to the relay at origin, with rules as
 // its owner's policy file. With deliver false nothing takes messages out of its peer
 // inbox until the test calls StartDelivery.
-func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver bool, respond func(string) replaybackend.Exchange) *peerNode {
+func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver bool, respond func(string) replaybackend.Exchange, opts ...func(*api.Config)) *peerNode {
 	t.Helper()
 	home := dev.home
 	if err := identity.SetDeviceName(home, string(dev.device)); err != nil {
@@ -80,7 +80,7 @@ func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver 
 	})
 	rulesFiles := PolicyFiles{User: config.UserPolicyPath(home), Session: n.store.Get}
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return n.srv.Live(id) })
-	n.srv = api.New(api.Config{
+	cfg := api.Config{
 		Sessions:  n.store,
 		Projects:  projects,
 		Names:     n.names,
@@ -102,7 +102,11 @@ func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver 
 		Remote:     remoteMail(n.link),
 		Version:    "test",
 		Logger:     log.New(io.Discard, "", 0),
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	n.srv = api.New(cfg)
 	// A socket's path has a short limit, and a test's temporary directory is long.
 	sockDir, err := os.MkdirTemp("", "omni-pm")
 	if err != nil {
@@ -304,7 +308,7 @@ func TestFrontendAndBackendAgreeAContractAcrossTwoDaemons(t *testing.T) {
 		t.Fatalf("answer %+v to %q", ans, q.MessageID)
 	}
 	front.waitFor(t, frontend, func(entries []event.Entry) bool { return countNotices(entries, loop.NoticeTurnCompleted) == 2 })
-	if !front.modelSaw(reply) || !front.modelSaw("Your owner's policy lets that device send this session answer messages") {
+	if !front.modelSaw(reply) || !front.modelSaw("Your owner's policy lets backend-box send this session answer messages, and grants it nothing more.") {
 		t.Fatal("the answer never reached the frontend's model, quoted as a peer's")
 	}
 	if !back.modelSaw(question) {
@@ -335,14 +339,14 @@ type refusalPair struct {
 	frontAddr   string // a frontend session's address on its own device
 }
 
-func newRefusalPair(t *testing.T, backRules string, deliver bool) *refusalPair {
+func newRefusalPair(t *testing.T, backRules string, deliver bool, backOpts ...func(*api.Config)) *refusalPair {
 	t.Helper()
 	p := &refusalPair{r: runRelay(t, "", "")}
 	p.fd, p.bd = pairedDevice(t, "frontend-box"), pairedDevice(t, "backend-box")
 	pairDevices(t, p.r.origin, p.fd, p.bd)
 	p.back = startPeerNode(t, p.bd, p.r.origin, backRules, deliver, func(body string) replaybackend.Exchange {
 		return text("backend turn")
-	})
+	}, backOpts...)
 	p.front = startPeerNode(t, p.fd, p.r.origin, "peer backend-box * allow\n", true, func(string) replaybackend.Exchange {
 		return text("frontend turn")
 	})

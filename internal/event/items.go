@@ -577,6 +577,19 @@ type PeerMessage struct {
 	SenderTainted bool `json:"senderTainted,omitempty"`
 	// Schedule says a schedule sent this, and it is the daemon's word on whose it is.
 	Schedule *ScheduleFiring `json:"schedule,omitempty"`
+	// Grant is the daemon's word on what its owner's policy lets the recipient do for
+	// a session on another device that asked for something: set only when a rule
+	// allowed a request. A peer's message with none is information (D24).
+	Grant *MessageGrant `json:"grant,omitempty"`
+}
+
+// MessageGrant is what a rule allowed a request from another device to have done.
+// The type is the message's own; nothing here is the sender's to say but Topic, which
+// the rule matched and the daemon cleaned.
+type MessageGrant struct {
+	Topic string `json:"topic,omitempty"`
+	// Source is where the rule that allowed it is: a file and line, never the rule.
+	Source string `json:"source"`
 }
 
 // ScheduleFiring is what a firing says of itself. Who wrote a prompt never changes,
