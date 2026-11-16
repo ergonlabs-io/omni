@@ -373,17 +373,23 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if err := s.takeArtifacts(ctx, meta, &m.Envelope, m.From.Address(in.Peer), true); err != nil {
 		return RemoteDelivered{}, err
 	}
-	if meta.Kind == nativeKind && inbox.Requests(m.Envelope.Metadata.Type) && !m.Envelope.Metadata.Cancel && !s.runningNow(id) {
-		out, err := s.takeWake(ctx, l, meta, in, m, verdict)
+	// A request to a native session with nothing running it wakes a fork to answer, if
+	// the peer may wake it now (C3-11). Then nothing goes on the owner's log until the
+	// owner is told how it went.
+	var queued *wakeQueued
+	if wakes(meta, m.Envelope) && !s.runningNow(id) {
+		woke, q, err := s.tryWake(ctx, l, meta, in, m, verdict)
 		if err != nil {
 			return RemoteDelivered{}, err
 		}
-		out.Subscription = subscription
-		unlock()
-		if err := s.sendSubscriptionReceipt(ctx, in, m, subscription); err != nil {
-			return RemoteDelivered{}, err
+		if woke {
+			unlock()
+			if err := s.sendSubscriptionReceipt(ctx, in, m, subscription); err != nil {
+				return RemoteDelivered{}, err
+			}
+			return RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: string(m.Envelope.Metadata.Type), Subscription: subscription}, nil
 		}
-		return out, nil
+		queued = q
 	}
 	// Allowed. Only now does anything go on a log, and the taint goes first, so the
 	// log never has the words without the mark. What the peer wrote was sanitized
@@ -406,6 +412,12 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if _, err := l.w.once(ctx, event.Item{ID: item, Body: message}, guardOpen); err != nil {
 		return RemoteDelivered{}, err
 	}
+	// It waits for the owner, who can wake a fork to answer it once.
+	if queued != nil {
+		if err := s.queueWake(ctx, l, meta, queued, m.Envelope); err != nil {
+			return RemoteDelivered{}, err
+		}
+	}
 	// An answer is kept only as the answer to an ask this session sent that device,
 	// on the topic it asked about. What the peer says the topic is doesn't decide it.
 	if m.Envelope.Metadata.Type == inbox.Answer && m.Envelope.Metadata.Topic != "" {
@@ -420,7 +432,8 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return RemoteDelivered{}, err
 	}
 	out := RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: message.Type, Subscription: subscription}
-	// Non-requests and wrapped sessions retain their ordinary waiting delivery.
+	// As for a message from any session that isn't a relation: one with nothing
+	// running it waits on its log. Only a wake (above) starts anything for a peer.
 	if !s.runningNow(id) {
 		out.Waiting = true
 		return out, nil

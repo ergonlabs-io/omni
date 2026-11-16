@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,11 +34,14 @@ const wakePeerKey = "SHA256:fake-wake-peer"
 const wakeModel = "claude-sonnet-4-5"
 
 type wakeTransport struct {
-	mu   sync.Mutex
-	sent []inbox.Remote
+	mu      sync.Mutex
+	sent    []inbox.Remote
+	revoked atomic.Bool
 }
 
-func (*wakeTransport) Peer(string) (string, bool, error) { return wakePeerKey, true, nil }
+func (r *wakeTransport) Peer(string) (string, bool, error) {
+	return wakePeerKey, !r.revoked.Load(), nil
+}
 func (r *wakeTransport) Send(_ context.Context, _ string, _ [16]byte, body []byte) error {
 	m, err := inbox.ParseRemote(body)
 	if err != nil {
@@ -182,28 +186,43 @@ func (f *wakeFixture) approval(t *testing.T) event.ApprovalRequest {
 	return event.ApprovalRequest{}
 }
 
-func TestWakeNeedsExplicitGrantAndOwnerCanApproveOnce(t *testing.T) {
-	f := newWakeFixture(t, "peer friend-box * allow", api.Budget{}, text("An answer from copied context."), text("another"))
+// Default is ask: with no wake grant, a request lands on the session's log as any
+// message does, nothing runs, and the owner gets an approval to wake it once. The
+// owner's session is tainted by what landed, so a client with no approval token
+// can't say yes (a yes with one is in api's TestAWakeApprovalStartsOneForkWithAToken).
+func TestAnUngrantedAskWaitsOnTheLogWithAnApproval(t *testing.T) {
+	f := newWakeFixture(t, "peer friend-box * allow", api.Budget{}, text("never sent"))
 	out := f.ask(t, "q1", "please explain the project", "orders")
 	if !out.Waiting || len(f.backend.Requests()) != 0 {
 		t.Fatal("ungranted wake ran")
 	}
-	req := f.approval(t)
-	forks := f.forks(t)
-	if len(forks) != 1 {
-		t.Fatalf("forks: %d", len(forks))
+	var landed bool
+	for _, m := range peerMessagesOn(f.entries(t, f.owner.ID)) {
+		landed = landed || (m.Type == "ask" && m.Grant != nil && m.Grant.Topic == "orders")
 	}
-	if !strings.Contains(req.Title, "friend-box wants an answer") {
+	if !landed {
+		t.Fatalf("the ask didn't land on the owner's log:\n%s", describe(f.entries(t, f.owner.ID)))
+	}
+	req := f.approval(t)
+	if !strings.Contains(req.Title, "friend-box wants an answer") || !strings.Contains(req.Title, `"orders"`) || !strings.Contains(req.Title, "no wake grant") {
 		t.Fatal(req.Title)
 	}
-	nativeCall[api.SeqResult](t, f.c, "approval.decide", api.DecideParams{ClientMsgID: "approve", SessionID: f.owner.ID, ApprovalID: req.ApprovalID, Decision: event.AllowOnce})
-	f.waitNotice(t)
-	if len(f.remote.messages()) != 1 {
-		t.Fatal("answer not sent")
+	if forks := f.forks(t); len(forks) != 1 || forks[0].Role != event.RoleWake {
+		t.Fatalf("forks: %+v", forks)
 	}
-	out = f.ask(t, "q2", "another request", "")
-	if !out.Waiting || len(f.backend.Requests()) != 1 {
-		t.Fatal("one-time approval became a permanent grant")
+	if e := callErr(t, f.c, "approval.decide", api.DecideParams{ClientMsgID: "wake-yes-no-token", SessionID: f.owner.ID, ApprovalID: req.ApprovalID, Decision: event.AllowOnce}); e.Data.Code != api.CodeNotPermitted {
+		t.Fatalf("a yes with no token: %+v", e)
+	}
+	// Taken again, it is the same: one message, one approval, nothing run.
+	f.ask(t, "q1", "please explain the project", "orders")
+	approvals := 0
+	for _, e := range f.entries(t, f.owner.ID) {
+		if r, ok := e.Item.Body.(event.ApprovalRequest); ok && r.Subject.Type == api.ApprovalWake {
+			approvals++
+		}
+	}
+	if approvals != 1 || len(peerMessagesOn(f.entries(t, f.owner.ID))) != 1 || len(f.backend.Requests()) != 0 || len(f.remote.messages()) != 0 {
+		t.Fatal("a retry queued twice, or ran")
 	}
 }
 
@@ -226,6 +245,19 @@ func TestWakeForkAnswersWithoutChangingOwnerContext(t *testing.T) {
 	fork := forks[0]
 	if fork.Role != event.RoleWake || fork.ForkOf != f.owner.ID || fork.Model != wakeModel || len(fork.Folders) != 1 || fork.Folders[0].Access != event.AccessRO {
 		t.Fatalf("fork: %+v", fork)
+	}
+	// Tainted before its first turn starts.
+	taintedAt, turnAt := uint64(0), uint64(0)
+	for _, e := range f.entries(t, fork.ID) {
+		if _, ok := e.Item.Body.(event.Taint); ok && taintedAt == 0 && e.Seq > 0 {
+			taintedAt = e.Seq
+		}
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == loop.NoticeTurnStarted && turnAt == 0 {
+			turnAt = e.Seq
+		}
+	}
+	if taintedAt == 0 || turnAt == 0 || taintedAt > turnAt {
+		t.Fatalf("taint at %d, first turn at %d", taintedAt, turnAt)
 	}
 	after := f.entries(t, f.owner.ID)
 	if len(after) != len(before)+1 {
@@ -368,12 +400,59 @@ func TestWakeDailyBudgetsQueueAndCountWakesAndTokens(t *testing.T) {
 			if !f.ask(t, "q2", "second question", "").Waiting {
 				t.Fatal("exhausted wake ran")
 			}
-			if !strings.Contains(f.approval(t).Title, "budget exhausted") {
+			if !strings.Contains(f.approval(t).Title, "budget is exhausted") {
 				t.Fatal("no budget approval")
+			}
+			if len(peerMessagesOn(f.entries(t, f.owner.ID))) != 1 {
+				t.Fatal("the queued question isn't on the owner's log")
 			}
 			if len(f.backend.Requests()) != 1 {
 				t.Fatal("spent after exhaustion")
 			}
 		})
 	}
+}
+
+// A wake can search its project, and a pattern that looks like a flag is a pattern:
+// it goes to the search as --regexp=<pattern>, with the one path after --.
+func TestAWakeSearchesItsProjectWithThePatternAsData(t *testing.T) {
+	const pattern = "--pre=touch"
+	f := newWakeFixture(t, "peer friend-box ask allow\npeer friend-box wake allow", api.Budget{},
+		toolCallAs("s1", "search", map[string]any{"pattern": pattern, "path": "."}), text("Found it."))
+	if err := os.WriteFile(filepath.Join(f.root, "flags.txt"), []byte("uses --pre=touch here\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.ask(t, "q", "which file mentions the flag?", "")
+	f.waitNotice(t)
+	var found bool
+	for _, e := range f.entries(t, f.forks(t)[0].ID) {
+		if c, ok := e.Item.Body.(event.ToolCall); ok && c.ToolCallID == "s1" {
+			found = c.Status == event.ToolCompleted && strings.Contains(string(c.RawOutput), "flags.txt")
+		}
+	}
+	if !found {
+		t.Fatalf("the search failed:\n%s", describe(f.entries(t, f.forks(t)[0].ID)))
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "touch")); err == nil {
+		t.Fatal("the pattern ran as a flag")
+	}
+}
+
+// A wake whose answer can't be sent still finishes, tells the owner, and doesn't
+// hold up the peer's next wake as one still running.
+func TestAWakeWhoseAnswerCantBeSentStillFinishes(t *testing.T) {
+	f := newWakeFixture(t, "peer friend-box ask allow\npeer friend-box wake allow", api.Budget{}, text("first"), text("second"))
+	f.remote.revoked.Store(true)
+	f.ask(t, "q1", "first question", "")
+	if n := f.waitNotice(t); !strings.Contains(n.Text, "couldn't send the answer") {
+		t.Fatal(n.Text)
+	}
+	if len(f.remote.messages()) != 0 {
+		t.Fatal("sent to a revoked pairing")
+	}
+	f.remote.revoked.Store(false)
+	if out := f.ask(t, "q2", "second question", ""); out.Waiting {
+		t.Fatal("the unsent wake still holds the peer's turn")
+	}
+	wakeWait(t, "the second answer", func() bool { return len(f.remote.messages()) == 1 })
 }

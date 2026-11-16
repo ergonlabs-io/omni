@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -33,16 +34,13 @@ func (s ProjectReader) CheckRead(path string) error {
 }
 func (s ProjectReader) CheckWrite(string) error { return fmt.Errorf("a wake fork cannot write") }
 func (s ProjectReader) Confine(cmd Command) (Command, error) {
-	// The role permits only read and search. Search supplies exactly two data
-	// arguments after --: its pattern and path; no peer string becomes a flag.
-	i := 0
-	for i < len(cmd.Argv) && cmd.Argv[i] != "--" {
-		i++
+	// The role permits only read and search, and search names exactly one path, after
+	// --: its pattern goes before, as --regexp=<pattern>, so it can't be a flag either.
+	i := slices.Index(cmd.Argv, "--")
+	if i < 0 || i+2 != len(cmd.Argv) {
+		return Command{}, fmt.Errorf("a wake fork runs only a search of one path")
 	}
-	if i+3 != len(cmd.Argv) {
-		return Command{}, fmt.Errorf("wake search needs pattern and path after --")
-	}
-	path, err := resolve(cmd.Dir, cmd.Argv[i+2])
+	path, err := resolve(cmd.Dir, cmd.Argv[i+1])
 	if err != nil {
 		return Command{}, err
 	}

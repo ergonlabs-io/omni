@@ -72,10 +72,6 @@ func parse(args []string) (*options, error) {
 	opt := &options{maxCols: 0}
 	rest := false
 	for _, a := range args {
-		if rest && !opt.havePat {
-			opt.pattern, opt.havePat = a, true
-			continue
-		}
 		if rest {
 			opt.paths = append(opt.paths, a)
 			continue

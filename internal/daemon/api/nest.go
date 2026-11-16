@@ -949,9 +949,7 @@ func (s *Server) forceStop(ids []event.SessionID) {
 func (s *Server) runEnded(l *live, meta event.SessionMeta, why error) {
 	if meta.Wake != nil {
 		s.wakeEnded(l, meta, why)
-		return
 	}
-
 	if meta.Parent != nil {
 		s.childEnded(l, meta, why)
 	}

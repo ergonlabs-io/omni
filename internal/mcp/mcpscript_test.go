@@ -548,7 +548,7 @@ func TestTheScriptToolsDescriptionIsSmallAndFixed(t *testing.T) {
 // A step's env is every field of the call's, but its sink and gate.
 func TestAStepsEnvKeepsEveryField(t *testing.T) {
 	env := tools.Env{Turn: "t", Workspace: "/w", Sandbox: tools.Unconfined{}, Sink: &log{}, Gate: gate{}, Images: &tools.ImageStore{},
-		Captures: &tools.CaptureStore{}, Secrets: &tools.Secrets{}, Documents: &fakeDocs{}, Shown: &tools.Shown{},
+		Captures: &tools.CaptureStore{}, Secrets: &tools.Secrets{}, Documents: &fakeDocs{}, Shown: &tools.Shown{}, ProjectOnly: true,
 		Policy: func(context.Context, policy.Query) (policy.Verdict, error) { return policy.Verdict{}, nil }}
 	got := reflect.ValueOf(scriptStepEnv(env, "call", func() func() { return func() {} }))
 	want := reflect.ValueOf(env)
