@@ -448,6 +448,9 @@ func TestRemoteControlNeedsAGrant(t *testing.T) {
 	if e := callErr(t, rc, "session.subscribe", api.SubscribeParams{SessionID: id, From: &from}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("attach with only approve: %+v", e)
 	}
+	if logs := p.laptop.apiLogs.String(); !strings.Contains(logs, "remote call refused: peer=sam-phone method=session.subscribe why=no_grant") {
+		t.Fatalf("an attach without the observe grant wasn't logged:\n%s", logs)
+	}
 	if e := callErr(t, rc, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: "x", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "hi"}}}}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("chat with only approve: %+v", e)
 	}
