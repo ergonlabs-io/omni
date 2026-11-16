@@ -973,6 +973,7 @@ id: string
 messageId: string
 peer?: (string | null)
 refs?: (string[] | null)
+tainted: boolean
 text: string
 topic?: (string | null)
 urgent: boolean
@@ -2111,7 +2112,8 @@ protocol: number
 version: string
 }
 export interface WatchEscalationsParams {
-escalations: (Escalation[] | null)
+added?: (Escalation[] | null)
+removed?: (string[] | null)
 subscriptionId: string
 }
 export interface WatchMemoryParams {

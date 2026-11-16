@@ -55,7 +55,7 @@ You name your peers. pair and accept need a name for the other device: --name
 NAME, or, at a terminal, omni asks for one before it does anything else. Without
 a terminal and without --name, it is an error. What a device calls itself is
 shown ("it calls itself ..."), but it is never used as the name here, and policy
-never matches it. The names parent and child can't be used. A grant runs 7 days
+never matches it. The names parent, child and person can't be used. A grant runs 7 days
 unless --for says otherwise (like 12h or 30d, at most 365d); renew extends it.
 
 rename NAME NEW-NAME changes a name. Policy rules written for the old name stop

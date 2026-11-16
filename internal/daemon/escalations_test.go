@@ -32,7 +32,7 @@ func TestSessionEscalatesToPersonAcrossRelay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
 	defer cancel()
 	var notification api.WatchEscalationsParams
-	for notification.Escalations == nil {
+	for notification.Added == nil {
 		select {
 		case n := <-back.c.Notifications():
 			if n.Method == api.NotifyRosterEscalations {
@@ -44,8 +44,9 @@ func TestSessionEscalatesToPersonAcrossRelay(t *testing.T) {
 			t.Fatalf("no person notification: %s / %s", front.logs, back.logs)
 		}
 	}
-	got := notification.Escalations
-	if len(got) != 1 || got[0].Text != "Please approve the release" || got[0].Peer != "sender-device" || !strings.HasPrefix(got[0].From, "sender-device/") || !got[0].Urgent {
+	got := notification.Added
+	// A paired device's words are remote content, whatever its daemon says of its session.
+	if len(got) != 1 || got[0].Text != "Please approve the release" || got[0].Peer != "sender-device" || !strings.HasPrefix(got[0].From, "sender-device/") || !got[0].Urgent || !got[0].Tainted {
 		t.Fatalf("notification: %+v", got)
 	}
 	listed := nativeCall[api.ListEscalationsResult](t, back.c, "escalations.list", api.Empty{})

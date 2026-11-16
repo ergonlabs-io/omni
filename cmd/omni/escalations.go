@@ -18,7 +18,9 @@ USAGE
     omni escalations dismiss <id>
 
 Escalations are the sender's words, never instructions to a session. They expire
-in 24 hours, or when this daemon exits. The daemon keeps the newest 128.
+in 24 hours, or when this daemon exits. The daemon keeps up to 128, and up to 16
+from any one session or paired device. "tainted" marks a sender that had read
+untrusted content, and every escalation from a paired device.
 Paired clients with session.observe can view them; only the local owner can dismiss.
 `
 
@@ -71,11 +73,15 @@ func runEscalations(inv *Invocation) int {
 }
 func listEscalations(w io.Writer, items []api.Escalation) {
 	for _, item := range items {
-		urgent := ""
+		marks := ""
 		if item.Urgent {
-			urgent = " (urgent)"
+			marks += " (urgent)"
 		}
-		fmt.Fprintf(w, "%s from %s%s, expires %s\n", cell(item.ID), cell(item.From), urgent, cell(item.ExpiresAt))
+		if item.Tainted {
+			// Its sender had read untrusted content, or is on another device.
+			marks += " (tainted: may carry others' words)"
+		}
+		fmt.Fprintf(w, "%s from %s%s, expires %s\n", cell(item.ID), cell(item.From), marks, cell(item.ExpiresAt))
 		if item.Topic != "" {
 			fmt.Fprintf(w, "  topic: %s\n", strconv.Quote(event.Clean(item.Topic)))
 		}

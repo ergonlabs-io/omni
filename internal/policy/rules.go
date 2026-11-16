@@ -61,6 +61,9 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 		if !r.matchesPeer(q) {
 			return false
 		}
+		if q.Scope.Type == ScopeEscalate && r.outcome != Deny && !r.names(ScopeEscalate) {
+			return false
+		}
 	default:
 		return false
 	}
@@ -266,6 +269,11 @@ func (r *Rule) checkConditions() error {
 		}
 	}
 	return nil
+}
+
+// names reports whether the rule tests this scope by name, not by a catch-all.
+func (r *Rule) names(scope string) bool {
+	return slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == scope })
 }
 
 // classed reports whether the rule is about one action class.

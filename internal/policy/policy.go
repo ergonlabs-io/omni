@@ -69,7 +69,16 @@ const (
 const (
 	PeerParent = "parent"
 	PeerChild  = "child"
+	// PeerPerson is the person an escalation goes to: this device's, or with a
+	// pinned key, a paired device's. No session or paired device may be named it.
+	PeerPerson = "person"
 )
+
+// ScopeEscalate is the message scope of an escalation to a person. Only a rule
+// that names it can allow or ask for one: a catch-all such as peer person * allow,
+// written before escalations existed, says nothing about them. A deny of any
+// scope still reaches one.
+const ScopeEscalate = "escalate"
 
 // Where an MCP server was configured, for a rule's server condition.
 const (

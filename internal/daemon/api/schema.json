@@ -3506,6 +3506,9 @@
             }
           ]
         },
+        "tainted": {
+          "type": "boolean"
+        },
         "text": {
           "type": "string"
         },
@@ -3529,6 +3532,7 @@
         "from",
         "text",
         "urgent",
+        "tainted",
         "createdAt",
         "expiresAt"
       ],
@@ -11551,11 +11555,24 @@
     },
     "WatchEscalationsParams": {
       "properties": {
-        "escalations": {
+        "added": {
           "anyOf": [
             {
               "items": {
                 "$ref": "#/$defs/Escalation"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
               },
               "type": "array"
             },
@@ -11569,8 +11586,7 @@
         }
       },
       "required": [
-        "subscriptionId",
-        "escalations"
+        "subscriptionId"
       ],
       "type": "object"
     },

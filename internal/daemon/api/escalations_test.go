@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -55,11 +56,11 @@ func TestLocalEscalationIsPersonNotification(t *testing.T) {
 	if !posted.Escalation || posted.To != "person" || posted.Remote || posted.Queued {
 		t.Fatalf("posted: %+v", posted)
 	}
-	first := nextEscalations(t, a).Escalations
-	if len(first) != 1 || first[0].Text != "Need your decision" || !first[0].Urgent || first[0].From != string(child.Meta.ID) {
+	first := nextEscalations(t, a).Added
+	if len(first) != 1 || first[0].Text != "Need your decision" || !first[0].Urgent || first[0].From != string(child.Meta.ID) || first[0].Tainted {
 		t.Fatalf("items: %+v", first)
 	}
-	if got := nextEscalations(t, b).Escalations; !reflect.DeepEqual(first, got) {
+	if got := nextEscalations(t, b).Added; !reflect.DeepEqual(first, got) {
 		t.Fatalf("second watcher: %+v", got)
 	}
 	if got := rpc[ListEscalationsResult](t, a, "escalations.list", Empty{}).Escalations; !reflect.DeepEqual(first, got) {
@@ -82,11 +83,11 @@ func TestLocalEscalationIsPersonNotification(t *testing.T) {
 		t.Fatal(err)
 	}
 	rpc[Empty](t, a, "escalations.dismiss", DismissEscalationParams{ID: first[0].ID})
-	if len(nextEscalations(t, a).Escalations) != 0 {
-		t.Fatal("dismiss did not reach watcher")
+	if got := nextEscalations(t, a); len(got.Added) != 0 || !slices.Equal(got.Removed, []string{first[0].ID}) {
+		t.Fatalf("dismiss did not reach watcher: %+v", got)
 	}
-	if len(nextEscalations(t, b).Escalations) != 0 {
-		t.Fatal("dismiss did not reach second watcher")
+	if got := nextEscalations(t, b); !slices.Equal(got.Removed, []string{first[0].ID}) {
+		t.Fatalf("dismiss did not reach second watcher: %+v", got)
 	}
 	if _, err := child.Mail.Post(context.Background(), "person", env); err != nil {
 		t.Fatal(err)
@@ -98,19 +99,36 @@ func TestLocalEscalationIsPersonNotification(t *testing.T) {
 func TestEscalationBoundsAndExpiry(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	var store escalationStore
-	for i := 0; i < escalationLimit+2; i++ {
-		if _, err := store.put(now, "sender", "sender", "", escalation(fmt.Sprint(i), "decision")); err != nil {
-			t.Fatal(err)
+	put := func(sender, id, text string) (escalationChange, error) {
+		return store.put(now, sender, sender, sender, "", false, escalation(id, text))
+	}
+	// Enough senders, each at its own cap, to fill the store; then one more.
+	senders := escalationLimit/escalationPerSender + 1
+	for s := 0; s < senders; s++ {
+		for i := 0; i < escalationPerSender; i++ {
+			if _, err := put(fmt.Sprint("sender", s), fmt.Sprint(i), "decision"); err != nil {
+				t.Fatal(s, i, err)
+			}
 		}
 	}
-	if got := store.list(); len(got) != escalationLimit || got[0].MessageID != "2" {
-		t.Fatalf("count/eviction: %+v", got)
+	if got := store.list(); len(got) != escalationLimit {
+		t.Fatalf("count: %d", len(got))
 	}
-	if changed, err := store.put(now, "sender", "sender", "", escalation("0", "decision")); changed || err != nil {
-		t.Fatalf("evicted retry: %v %v", changed, err)
+	// Each newcomer took the oldest item of whoever held the most, so the full
+	// senders gave way in turn and the newcomer kept all it sent.
+	for s := 0; s < senders-1; s++ {
+		if got := store.held(fmt.Sprint("sender", s)); got != escalationPerSender-2 {
+			t.Fatalf("sender%d holds %d", s, got)
+		}
 	}
-	if _, err := store.put(now, "sender", "sender", "", escalation("2", "different")); err == nil {
-		t.Fatal("conflicting retry admitted")
+	if got := store.held(fmt.Sprint("sender", senders-1)); got != escalationPerSender {
+		t.Fatalf("newcomer holds %d", got)
+	}
+	if c, err := put("sender0", "0", "decision"); len(c.added) != 0 || err != nil {
+		t.Fatalf("evicted retry: %+v %v", c, err)
+	}
+	if _, err := put("sender1", "2", "different"); !errors.Is(err, errEscalationConflict) {
+		t.Fatalf("conflicting retry admitted: %v", err)
 	}
 	if err := escalation("too-long", strings.Repeat("x", inbox.MaxEscalationText+1)).Validate(); err == nil {
 		t.Fatal("unbounded text")
@@ -118,21 +136,66 @@ func TestEscalationBoundsAndExpiry(t *testing.T) {
 	if err := escalation("at-limit", strings.Repeat("x", inbox.MaxEscalationText)).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if store.expire(now.Add(escalationTTL - time.Nanosecond)) {
+	if c := store.expire(now.Add(escalationTTL - time.Nanosecond)); !c.empty() {
 		t.Fatal("expired early")
 	}
-	if !store.expire(now.Add(escalationTTL)) || len(store.list()) != 0 || len(store.seen) != 0 {
+	if c := store.expire(now.Add(escalationTTL)); len(c.removed) != escalationLimit || len(store.list()) != 0 || len(store.seen) != 0 || len(store.seenBy) != 0 {
 		t.Fatal("expiry retained data")
 	}
-	for i := 0; i < escalationSeenLimit; i++ {
-		if _, err := store.put(now, "sender", "sender", "", escalation(fmt.Sprint(i), "decision")); err != nil {
-			t.Fatal(err)
-		}
+}
+
+// One sender, local or a paired device, can neither push out another's items nor
+// fill the retry store for everyone.
+func TestOneSenderCannotEvictOthersOrBlockEscalations(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	var store escalationStore
+	if _, err := store.put(now, "quiet", "quiet", "quiet", "", false, escalation("keep", "decision")); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := store.put(now, "sender", "sender", "", escalation("overflow", "decision")); err == nil {
-		t.Fatal("retry bookkeeping unbounded")
+	var refused error
+	for i := 0; i < escalationLimit && refused == nil; i++ {
+		_, refused = store.put(now, "loud", "loud", "loud", "", false, escalation(fmt.Sprint(i), "decision"))
+	}
+	if !errors.Is(refused, errEscalationTooMany) || store.held("loud") != escalationPerSender {
+		t.Fatalf("loud sender: %v, holds %d", refused, store.held("loud"))
+	}
+	if !slices.ContainsFunc(store.list(), func(e Escalation) bool { return e.MessageID == "keep" }) {
+		t.Fatal("one sender evicted another's escalation")
+	}
+	// Dismissing everything it sent doesn't let it fill the retry store.
+	refused = nil
+	for i := escalationPerSender; refused == nil; i++ {
+		for _, e := range store.list() {
+			if e.From == "loud" {
+				store.dismiss(e.ID)
+			}
+		}
+		_, refused = store.put(now, "loud", "loud", "loud", "", false, escalation(fmt.Sprint(i), "decision"))
+	}
+	if !errors.Is(refused, errEscalationTooMany) || store.seenBy["loud"] != escalationSeenPerSender {
+		t.Fatalf("loud sender's retry records: %v, %d", refused, store.seenBy["loud"])
+	}
+	if _, err := store.put(now, "other", "other", "other", "", false, escalation("x", "decision")); err != nil {
+		t.Fatalf("one sender blocked another: %v", err)
+	}
+	// With the whole retry store full of many senders' records, a new sender still
+	// gets in, at the cost of the heaviest sender's oldest record.
+	var full escalationStore
+	for i := 0; len(full.seen) < escalationSeenLimit; i++ {
+		sender := fmt.Sprint("s", i/escalationSeenPerSender)
+		if _, err := full.put(now.Add(time.Duration(i)), sender, sender, sender, "", false, escalation(fmt.Sprint(i), "decision")); err != nil {
+			t.Fatal(i, err)
+		}
+		full.items = nil // as if dismissed
+	}
+	if _, err := full.put(now, "newcomer", "newcomer", "newcomer", "", false, escalation("n", "decision")); err != nil {
+		t.Fatalf("full retry store blocked a new sender: %v", err)
+	}
+	if len(full.seen) != escalationSeenLimit || full.seenBy["s0"] != escalationSeenPerSender-1 {
+		t.Fatalf("made room wrongly: %d records, s0 has %d", len(full.seen), full.seenBy["s0"])
 	}
 }
+
 func TestEscalationExpiryReachesWatchAndList(t *testing.T) {
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
@@ -145,7 +208,7 @@ func TestEscalationExpiryReachesWatchAndList(t *testing.T) {
 	if _, err := child.Mail.Post(context.Background(), "person", escalation("expiry", "choose")); err != nil {
 		t.Fatal(err)
 	}
-	item := nextEscalations(t, c).Escalations[0]
+	item := nextEscalations(t, c).Added[0]
 	expires, err := time.Parse(time.RFC3339Nano, item.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
@@ -155,8 +218,8 @@ func TestEscalationExpiryReachesWatchAndList(t *testing.T) {
 	}
 	// The roster's timer must expire the item even when no API request runs.
 	clock.Store(expires.UnixNano())
-	if len(nextEscalations(t, c).Escalations) != 0 {
-		t.Fatal("watch retained expired item")
+	if got := nextEscalations(t, c); !slices.Equal(got.Removed, []string{item.ID}) {
+		t.Fatalf("watch retained expired item: %+v", got)
 	}
 	if len(rpc[ListEscalationsResult](t, c, "escalations.list", Empty{}).Escalations) != 0 {
 		t.Fatal("list retained expired item")
@@ -291,5 +354,98 @@ func TestObserveOnlyRemoteClientCanSeeButCannotDismissEscalation(t *testing.T) {
 	rpc[Empty](t, owner, "escalations.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
 	if got := rpc[ListEscalationsResult](t, owner, "escalations.list", Empty{}); len(got.Escalations) != 0 {
 		t.Fatalf("dismiss: %+v", got)
+	}
+}
+
+// The person can tell a sender that had taken in untrusted content from one that
+// hadn't. A paired device's words always count as untrusted, as its other mail does.
+func TestEscalationCarriesItsSendersTaint(t *testing.T) {
+	_, h, parent, child := family(t)
+	c := h.client("owner")
+	if _, err := child.Mail.Post(context.Background(), "person", escalation("clean", "choose")); err != nil {
+		t.Fatal(err)
+	}
+	taint(t, h, parent.Meta.ID)
+	if _, err := parent.Mail.Post(context.Background(), "person", escalation("dirty", "choose")); err != nil {
+		t.Fatal(err)
+	}
+	tainted := map[string]bool{}
+	for _, e := range rpc[ListEscalationsResult](t, c, "escalations.list", Empty{}).Escalations {
+		tainted[e.MessageID] = e.Tainted
+	}
+	if !reflect.DeepEqual(tainted, map[string]bool{"clean": false, "dirty": true}) {
+		t.Fatalf("taint: %v", tainted)
+	}
+}
+
+func remoteEscalation(t *testing.T, id string, tainted bool) []byte {
+	t.Helper()
+	body, err := (inbox.Remote{From: inbox.RemoteSession{Session: "sender"}, To: inbox.RemoteSession{Session: "person"}, SenderTainted: tainted, Envelope: escalation(id, "choose")}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func allowingEscalations(t *testing.T, rule string) *harness {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Policy = func(context.Context, event.SessionMeta, []event.Entry) (policy.Engine, error) {
+			rules, err := policy.ParseList("owner", []string{rule})
+			return policy.New(policy.Layers{User: rules}), err
+		}
+	}
+	h.start()
+	return h
+}
+
+// A paired device past its share is refused for good, so its relay doesn't retry
+// forever, and another device still gets through.
+func TestRemoteSenderPastItsShareIsRefusedNotRetried(t *testing.T) {
+	h := allowingEscalations(t, "peer device:* escalate allow")
+	ctx := context.Background()
+	for i := 0; i < escalationPerSender; i++ {
+		if _, err := h.srv.TakeRemote(ctx, RemoteInbound{Peer: "loud", PeerKey: "key-loud", Body: remoteEscalation(t, fmt.Sprint(i), false)}); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	_, err := h.srv.TakeRemote(ctx, RemoteInbound{Peer: "loud", PeerKey: "key-loud", Body: remoteEscalation(t, "over", false)})
+	var refusal *RemoteRefusal
+	if !errors.As(err, &refusal) || refusal.Reason != RemoteTooMany {
+		t.Fatalf("over its share: %v", err)
+	}
+	if _, err := h.srv.TakeRemote(ctx, RemoteInbound{Peer: "quiet", PeerKey: "key-quiet", Body: remoteEscalation(t, "0", false)}); err != nil {
+		t.Fatalf("another device: %v", err)
+	}
+	for _, e := range rpc[ListEscalationsResult](t, h.client("owner"), "escalations.list", Empty{}).Escalations {
+		if !e.Tainted {
+			t.Fatalf("a paired device's escalation is clean: %+v", e)
+		}
+	}
+}
+
+// A local sender past its share hears why, and that sending again won't help.
+func TestLocalSenderPastItsShareIsRefused(t *testing.T) {
+	_, _, _, child := family(t)
+	var err error
+	for i := 0; i <= escalationPerSender && err == nil; i++ {
+		_, err = child.Mail.Post(context.Background(), "person", escalation(fmt.Sprint(i), "choose"))
+	}
+	if !errors.Is(err, errEscalationTooMany) || !strings.Contains(err.Error(), "dismiss") {
+		t.Fatalf("over its share: %v", err)
+	}
+}
+
+// A pin named "person" from before the name was reserved can't be told apart from
+// this device's person by a rule, so it gets nothing in and nothing out.
+func TestAPairingNamedPersonGetsNoEscalation(t *testing.T) {
+	h := allowingEscalations(t, "peer person escalate allow")
+	_, err := h.srv.TakeRemote(context.Background(), RemoteInbound{Peer: "person", PeerKey: "key-person", Body: remoteEscalation(t, "x", false)})
+	var refusal *RemoteRefusal
+	if !errors.As(err, &refusal) || refusal.Reason != RemotePolicy || !strings.Contains(refusal.Detail, "reserved") {
+		t.Fatalf("from a pin named person: %v", err)
+	}
+	if _, err := h.srv.routePerson("person/person"); err == nil {
+		t.Fatal("routed to a pin named person")
 	}
 }

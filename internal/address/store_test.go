@@ -94,3 +94,12 @@ func TestAStoreThatCantBeReadFreesNothing(t *testing.T) {
 		t.Errorf("name %q", got)
 	}
 }
+
+func TestPersonIsNotASessionNameButAnOldOneStays(t *testing.T) {
+	if err := CheckName("person"); err == nil {
+		t.Fatal(`"person" can name a session`)
+	}
+	if err := CheckName("person-2"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -196,7 +196,7 @@ You name your peers. `pair` and `accept` need a name for the other device:
 `--name NAME`, or, at a terminal, omni asks for one before it does anything else.
 Without a terminal and without `--name` it is an error. What a device calls itself
 is shown, but it is never used as a name here and never matched by policy. The
-names `parent` and `child` can't be used. A pairing trusts the other device for 7
+names `parent`, `child` and `person` can't be used. A pairing trusts the other device for 7
 days, or as long as `--for` says (like `12h` or `30d`, at most `365d`).
 `omni peers renew NAME` extends it.
 

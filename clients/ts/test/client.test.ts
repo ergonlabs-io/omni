@@ -266,14 +266,19 @@ describe('followRoster', () => {
     const c = await connect(t)
     let roster: Roster | undefined
     const opening = followRoster(c, (r) => (roster = r))
-    const item = { id: 'e', text: 'Please choose', urgent: true }
+    const item = { id: 'e', text: 'Please choose', urgent: true, tainted: false }
     t.answer({ subscriptionId: 'w', sessions: [], approvals: [], escalations: [item] })
     await opening
     expect(roster?.escalations.get('e')?.text).toBe('Please choose')
-    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', escalations: [] } })
-    expect(roster?.escalations.size).toBe(0)
-    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', escalations: [item] } })
-    expect(roster?.escalations.size).toBe(1)
+    const other = { id: 'f', text: 'Also this', urgent: false, tainted: true }
+    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', added: [other] } })
+    expect([...(roster?.escalations.keys() ?? [])]).toEqual(['e', 'f'])
+    expect(roster?.escalations.get('f')?.tainted).toBe(true)
+    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', removed: ['e'] } })
+    expect([...(roster?.escalations.keys() ?? [])]).toEqual(['f'])
+    // Eviction and an addition can come as one change.
+    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', added: [item], removed: ['f'] } })
+    expect([...(roster?.escalations.keys() ?? [])]).toEqual(['e'])
   })
 
   it('watches again after a resync, and takes the new snapshot whole', async () => {

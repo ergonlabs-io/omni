@@ -43,8 +43,12 @@ export async function followRoster(
         else pending.delete(session.id)
         update({ ...roster, sessions, approvals: pending })
       },
-      onEscalations: ({ escalations }) => {
-        update({ ...roster, escalations: new Map((escalations ?? []).map((e) => [e.id, e])) })
+      // A change adds items and names the ones gone (dismissed, evicted, expired).
+      onEscalations: ({ added, removed }) => {
+        const escalations = new Map(roster.escalations)
+        for (const id of removed ?? []) escalations.delete(id)
+        for (const e of added ?? []) escalations.set(e.id, e)
+        update({ ...roster, escalations })
       },
       onRemoved: ({ sessionId }) => {
         const sessions = new Map(roster.sessions)

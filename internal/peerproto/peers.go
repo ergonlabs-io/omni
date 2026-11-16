@@ -906,9 +906,11 @@ var peerName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // CheckPeerName refuses a name a peer can't be given.
 func CheckPeerName(name string) error {
-	// Policy uses these for a session's own tree, so no peer may answer to them.
-	if name == "parent" || name == "child" {
-		return fmt.Errorf("peer name %q is reserved: policy uses it for a session's own tree; pick another", name)
+	// Policy uses these for a session's own tree and for its person, so no peer
+	// may answer to them. A pin named "person" before that keeps its name, but
+	// escalations to or from it are refused until it is renamed.
+	if name == "parent" || name == "child" || name == "person" {
+		return fmt.Errorf("peer name %q is reserved: policy uses it for a session's own tree or its person; pick another", name)
 	}
 	if !peerName.MatchString(name) {
 		return fmt.Errorf("peer name %q: want lower case letters, digits and dashes, up to 63", name)

@@ -41,7 +41,7 @@ func TestEscalationsCLIListsAndDismisses(t *testing.T) {
 		}
 		return true
 	})
-	if item.Text != "Need your decision" || !item.Urgent {
+	if item.Text != "Need your decision" || !item.Urgent || item.Tainted {
 		t.Fatalf("item: %+v", item)
 	}
 	if out, stderr, err := omni(t, env, "escalations"); err != nil || !strings.Contains(out, `they say: "Need your decision"`) {
@@ -64,5 +64,14 @@ func TestEscalationCLIQuotesSenderText(t *testing.T) {
 	listEscalations(&out, []api.Escalation{{ID: "item", From: "session", Text: "choose\nforged heading\x1b[2J", Urgent: true}})
 	if strings.ContainsRune(out.String(), 0x1b) || !strings.Contains(out.String(), `they say: "choose\nforged heading`) {
 		t.Fatalf("unsafe text: %q", out.String())
+	}
+}
+
+func TestEscalationCLIMarksTaintedSender(t *testing.T) {
+	var out bytes.Buffer
+	listEscalations(&out, []api.Escalation{{ID: "clean", From: "a", Text: "x"}, {ID: "dirty", From: "b", Text: "y", Tainted: true}})
+	lines := strings.Split(out.String(), "\n")
+	if strings.Contains(lines[0], "tainted") || !strings.Contains(out.String(), "dirty from b (tainted") {
+		t.Fatalf("taint marks: %q", out.String())
 	}
 }

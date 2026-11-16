@@ -203,7 +203,7 @@ func eventKinds(events []PeerEvent) []string {
 }
 
 func TestParentAndChildAreNotPeerNames(t *testing.T) {
-	for _, name := range []string{"parent", "child"} {
+	for _, name := range []string{"parent", "child", "person"} {
 		if err := CheckPeerName(name); err == nil || !strings.Contains(err.Error(), "reserved") {
 			t.Errorf("%q: %v", name, err)
 		}

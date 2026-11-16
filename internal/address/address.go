@@ -77,12 +77,13 @@ func unusable(r rune) bool {
 	return r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 }
 
-// CheckName refuses what can't name a session. Policy gives "parent" and "child" a
-// meaning of their own, so a session called either could pass for someone it isn't.
+// CheckName refuses what can't name a session. Policy gives "parent", "child" and
+// "person" a meaning of their own, so a session called any of them could pass for
+// someone it isn't. A session named before "person" was reserved keeps its name.
 func CheckName(name string) error {
 	switch {
 	case name == "", name == ".", name == "..", len(name) > maxName,
-		name == policy.PeerParent, name == policy.PeerChild,
+		name == policy.PeerParent, name == policy.PeerChild, name == policy.PeerPerson,
 		strings.HasPrefix(name, sessionIDPrefix),
 		strings.HasPrefix(name, "-"),
 		name != strings.TrimSpace(name),

@@ -79,6 +79,10 @@ const (
 	MaxBytes = 64 << 10
 	// MaxEscalationText bounds the text kept in a person-facing notification.
 	MaxEscalationText = 8 << 10
+	// An escalation's refs are context for a person to open: a few, each one a
+	// link or a path. Its topic has the subscription store's bound.
+	MaxEscalationRefs     = 16
+	MaxEscalationRefBytes = 1 << 10
 	// maxDelivery is about how much text one delivery adds to a context, so that a
 	// full inbox goes in over several turns. It is always at least one message.
 	maxDelivery = 256 << 10
@@ -156,6 +160,9 @@ func (e Envelope) Validate() error {
 		if len(e.Text()) > MaxEscalationText {
 			return fmt.Errorf("escalation text exceeds %d bytes", MaxEscalationText)
 		}
+		if err == nil {
+			err = checkEscalation(m)
+		}
 	case Chat, Ask:
 		err = need(text, "text")
 	case Answer:
@@ -207,6 +214,29 @@ func (e Envelope) Validate() error {
 	}
 	if len(data) > MaxBytes {
 		return fmt.Errorf("the message is %d bytes encoded, over the limit of %d: share less, or point to a file", len(data), MaxBytes)
+	}
+	return nil
+}
+
+// checkEscalation refuses what an escalation has no use for, rather than carry it
+// silently to a person, and bounds what it does carry.
+func checkEscalation(m Metadata) error {
+	switch {
+	case m.ReplyTo != "":
+		return errors.New("an escalation takes no reply_to: it answers nothing")
+	case m.Status != "":
+		return errors.New("an escalation takes no status")
+	case m.Artifact != nil || len(m.Artifacts) > 0:
+		return errors.New("an escalation carries no artifact: put a ref to it instead")
+	case len(m.Topic) > artifacts.SubscriptionTopicBytes:
+		return fmt.Errorf("an escalation's topic is %d bytes at most", artifacts.SubscriptionTopicBytes)
+	case len(m.Refs) > MaxEscalationRefs:
+		return fmt.Errorf("an escalation takes %d refs at most", MaxEscalationRefs)
+	}
+	for _, ref := range m.Refs {
+		if ref == "" || len(ref) > MaxEscalationRefBytes {
+			return fmt.Errorf("an escalation's refs are each 1 to %d bytes", MaxEscalationRefBytes)
+		}
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
@@ -225,5 +226,33 @@ func TestEscalationRequiresBodyVersionFour(t *testing.T) {
 	}
 	if RemoteVersionFor([]uint8{1, 2, 3, 4}) != 4 || RemoteVersionFor([]uint8{1, 2, 3}) != 3 {
 		t.Fatal("version negotiation")
+	}
+}
+
+func TestEscalationRefusesUnusedFieldsAndBoundsTopicAndRefs(t *testing.T) {
+	esc := func(m Metadata) Envelope {
+		m.Type = Escalate
+		return New("escalation", "Need a person", m)
+	}
+	if err := esc(Metadata{Topic: strings.Repeat("t", artifacts.SubscriptionTopicBytes), Refs: []string{strings.Repeat("r", MaxEscalationRefBytes)}}).Validate(); err != nil {
+		t.Fatalf("at the bounds: %v", err)
+	}
+	many := make([]string, MaxEscalationRefs+1)
+	for i := range many {
+		many[i] = "https://example.test/" + strings.Repeat("x", i)
+	}
+	for name, m := range map[string]Metadata{
+		"reply_to":  {ReplyTo: "msg_1"},
+		"status":    {Status: "completed"},
+		"artifact":  {Artifact: &artifacts.Receipt{Ref: "artifact://x"}},
+		"artifacts": {Artifacts: []artifacts.Version{{Key: "k", Version: 1}}, Refs: []string{"artifact://x"}},
+		"topic":     {Topic: strings.Repeat("t", artifacts.SubscriptionTopicBytes+1)},
+		"ref count": {Refs: many},
+		"ref bytes": {Refs: []string{strings.Repeat("r", MaxEscalationRefBytes+1)}},
+		"empty ref": {Refs: []string{""}},
+	} {
+		if err := esc(m).Validate(); err == nil {
+			t.Errorf("%s: an escalation took it", name)
+		}
 	}
 }

@@ -132,3 +132,29 @@ func TestAPeersOwnNameIsNotAQueryField(t *testing.T) {
 		t.Errorf("a near name: %s", got)
 	}
 }
+
+func TestOnlyARuleNamingEscalateAllowsOne(t *testing.T) {
+	for _, c := range []struct {
+		rule string
+		q    Query
+		want Decision
+	}{
+		// Rules written for a session called person, or for everyone, before escalations.
+		{"peer person * allow", message("person", "escalate"), Deny},
+		{"peer * * allow", message("person", "escalate"), Deny},
+		{"peer person * ask", message("person", "escalate"), Deny},
+		{"peer laptop * allow", keyed("laptop", keyA, "escalate"), Deny},
+		{"peer person * allow", message("person", "chat"), Allow},
+		{"peer person escalate allow", message("person", "escalate:release"), Allow},
+		{"peer person escalate:release allow", message("person", "escalate:other"), Deny},
+		{"peer laptop escalate allow", keyed("laptop", keyA, "escalate"), Allow},
+		{"peer key:" + keyA + " escalate allow", keyed("laptop", keyA, "escalate"), Allow},
+		// A deny still reaches it, whatever it names.
+		{"peer * * deny\npeer person escalate allow", message("person", "escalate"), Deny},
+	} {
+		e := New(Layers{User: rules(t, c.rule)})
+		if got := check(t, e, c.q).Decision; got != c.want {
+			t.Errorf("%s for %+v: %s, want %s", c.rule, c.q.Scope, got, c.want)
+		}
+	}
+}

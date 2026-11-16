@@ -198,6 +198,7 @@ const (
 	RemoteEnded      = "ended"      // the session has ended
 	RemotePolicy     = "policy"     // the target's policy doesn't allow it
 	RemoteTooLarge   = "too_large"  // over this daemon's budget.message_max_bytes
+	RemoteTooMany    = "too_many"   // the sender holds all the person's notifications it may
 )
 
 // RemoteRefusal is a message from another device that is refused for good.
