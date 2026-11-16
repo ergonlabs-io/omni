@@ -71,17 +71,11 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 		return nil, err
 	}
 	if sub.c.sharingName != "" {
-		l, err := sub.s.hub.use(sub.ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		item, err := randomItemID()
-		if err == nil {
-			_, err = l.w.once(sub.ctx, event.Item{ID: item, Body: event.Sharing{Action: "attach", By: sub.c.identity}}, guardNone)
-		}
-		sub.s.hub.done(l)
-		if err != nil {
-			return nil, err
+		// Recorded beside the registry, never on the session's log: following a
+		// session takes no lease and writes nothing a wrapped agent's process owns.
+		if err := sub.s.cfg.SharingClients.attach(sub.c.sharingName, id, sub.s.now()); err != nil {
+			sub.s.logf("api: %v", err)
+			return nil, fail(rpcServerError, CodeNotPermitted, "session not shared")
 		}
 	}
 	var (

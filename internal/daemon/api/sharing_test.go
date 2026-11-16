@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -19,11 +21,46 @@ import (
 type sharingHarness struct {
 	*harness
 	socket string
+	admin  *Client // the owner's client that changes settings
+}
+
+// sharingProjects gives the fake projects settings that are written the way the
+// daemon writes them: through project.config.*, with loosenings confirmed.
+type sharingProjects struct {
+	*fakeProjects
+	home string
+}
+
+func (p *sharingProjects) ProjectConfig(ref ProjectConfigRef) (ProjectConfigResult, error) {
+	return ProjectConfigResult{}, errors.New("not in this fake")
+}
+func (p *sharingProjects) ProjectConfigHistory(ref ProjectConfigRef) (ProjectConfigHistoryResult, error) {
+	return ProjectConfigHistoryResult{}, errors.New("not in this fake")
+}
+func (p *sharingProjects) WriteProjectConfig(ref ProjectConfigRef, by, method string, ifRev *int64, confirm bool, change func(string) (string, error)) (ProjectConfigWriteResult, error) {
+	pr, err := p.store.Get(ref.ProjectID)
+	if err != nil {
+		return ProjectConfigWriteResult{}, err
+	}
+	text, err := change(pr.Settings)
+	if err != nil {
+		return ProjectConfigWriteResult{}, err
+	}
+	loosened, err := config.ProjectLoosenings(p.home, pr.Settings, text)
+	if err != nil {
+		return ProjectConfigWriteResult{}, err
+	}
+	if len(loosened) > 0 && !confirm {
+		return ProjectConfigWriteResult{}, ConfirmationRequired(loosened)
+	}
+	updated, err := p.store.SetSettings(pr.ID, text, pr.SettingsRev)
+	return ProjectConfigWriteResult{Project: updated, Loosened: loosened}, err
 }
 
 func newSharingHarness(t *testing.T) *sharingHarness {
 	h := unstartedHarness(t, nil)
 	h.tune = func(s *Server) {
+		s.cfg.Projects = &sharingProjects{s.cfg.Projects.(*fakeProjects), h.home}
 		s.cfg.SharingClients = NewSharingClients(filepath.Join(h.home, "clients.json"))
 		s.cfg.Secrets = func() *tools.Secrets {
 			return tools.NewSecrets([]string{"FAKE_API_KEY=fake-secret-sharing-0123456789"})
@@ -43,7 +80,7 @@ func newSharingHarness(t *testing.T) *sharingHarness {
 		}
 	}()
 	t.Cleanup(func() { ln.Close(); <-done })
-	return &sharingHarness{h, socket}
+	return &sharingHarness{h, socket, h.client("admin")}
 }
 func (h *sharingHarness) enroll(owner *Client, name string) RegisterClientResult {
 	return rpc[RegisterClientResult](h.t, owner, "client.register", RegisterClientParams{Name: name})
@@ -59,23 +96,19 @@ func (h *sharingHarness) shared(r RegisterClientResult) *Client {
 	h.t.Cleanup(func() { c.Close() })
 	return c
 }
+
+// shareProject sets a project's sharing through the API, as the owner would.
 func (h *sharingHarness) shareProject(id event.ProjectID, entries ...event.SharingEntry) {
 	h.t.Helper()
-	store := h.srv.cfg.Projects.(*fakeProjects).store
-	p, err := store.Get(id)
-	if err != nil {
-		h.t.Fatal(err)
-	}
 	var parts []string
 	for _, e := range entries {
 		a, _ := json.Marshal(e.Audience)
 		l, _ := json.Marshal(e.Level)
 		parts = append(parts, "{audience="+string(a)+",level="+string(l)+"}")
 	}
-	_, err = store.SetSettings(id, "sharing = ["+strings.Join(parts, ",")+"]", p.SettingsRev)
-	if err != nil {
-		h.t.Fatal(err)
-	}
+	rpc[ProjectConfigWriteResult](h.t, h.admin, "project.config.set", ProjectConfigSetParams{
+		ProjectConfigRef: ProjectConfigRef{ProjectID: id}, Key: "sharing", Value: "[" + strings.Join(parts, ",") + "]", Confirm: true,
+	})
 }
 func entry(name, level string) event.SharingEntry {
 	return event.SharingEntry{Audience: "client:" + name, Level: level}
@@ -144,12 +177,9 @@ func TestSharingDiscoveryAndGuessedIDs(t *testing.T) {
 	for _, m := range []string{"project.list", "project.get", "project.config.get", "project.config.history", "daemon.status", "model.list", "daemon.settings", "key.list", "gateway.list", "browser.watch", "inbox.list", "memory.list", "sessions.gc"} {
 		refused(t, c, m, map[string]any{"projectId": a.ProjectID, "sessionId": a.ID}, CodeNotPermitted)
 	}
-	marks := logged(t, h.harness, a.ID)
-	if !slices.ContainsFunc(marks, func(e event.Entry) bool {
-		b, ok := e.Item.Body.(event.Sharing)
-		return ok && b.Action == "attach" && b.By == clientKey("client:"+r.Name, "")
-	}) {
-		t.Fatal("missing attach audit")
+	audit, err := os.ReadFile(filepath.Join(h.home, "sharing-audit.jsonl"))
+	if err != nil || !strings.Contains(string(audit), `"name":"`+r.Name+`"`) || !strings.Contains(string(audit), string(a.ID)) {
+		t.Fatalf("missing attach audit: %s %v", audit, err)
 	}
 }
 
@@ -185,7 +215,7 @@ func TestSharingLevelsAgainstEveryMethodGrant(t *testing.T) {
 				allowedNames = append(allowedNames, "session.submit")
 			}
 			if level == "control" {
-				allowedNames = append(allowedNames, "session.create", "session.fork", "session.revert", "session.killWriter", "session.resume", "session.cancel", "session.rename", "session.interrupt", "session.compact", "session.stop", "session.grantFolder", "session.grantNetwork", "session.grantGitWrite", "approval.list", "approval.decide")
+				allowedNames = append(allowedNames, "session.create", "session.fork", "session.revert", "session.killWriter", "session.resume", "session.cancel", "session.rename", "session.interrupt", "session.compact", "session.stop", "approval.list", "approval.decide")
 			}
 			allowed := slices.Contains(allowedNames, name)
 			if (err == nil) != allowed {

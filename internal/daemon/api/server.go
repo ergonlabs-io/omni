@@ -318,8 +318,12 @@ type Config struct {
 
 // Server speaks the protocol to any number of clients.
 type Server struct {
-	sharingHTTP  *http.Server
+	sharingHTTP *http.Server
+	// sharingMu orders a named client's calls against a change to sharing: such a
+	// change waits for calls already in flight from named clients, and none starts
+	// until it is done and they are cut off. The owner's own calls never take it.
 	sharingMu    sync.RWMutex
+	sharing      sharingCache
 	cfg          Config
 	hub          *hub
 	roster       *roster

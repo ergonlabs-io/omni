@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // sharingGrants uses the protocol's grants; sharing never confers a daemon grant.
@@ -26,37 +24,12 @@ func sharingGrants(level string) []string {
 }
 
 func (c *conn) sharingLevel(id event.SessionID) string {
-	if c.sharingName == "" {
+	if c == nil || c.sharingName == "" {
 		return ""
 	}
-	sum, err := c.s.sums.latest(c.ctx, id)
-	if err != nil {
-		return ""
-	}
-	var entries []event.SharingEntry
-	if sum.fold.sharing != nil {
-		entries = sum.fold.sharing.Entries
-	} else if sum.meta.ProjectID != "" && c.s.cfg.Projects != nil {
-		p, err := c.s.cfg.Projects.GetProject(sum.meta.ProjectID)
-		if err != nil {
-			return ""
-		}
-		ps, err := config.ParseProjectSettings(p.Settings)
-		if err != nil {
-			return ""
-		}
-		entries = ps.Sharing()
-	}
-	if config.CheckSharing(entries) != nil {
-		return ""
-	}
-	for _, e := range entries {
-		if e.Audience == "client:"+c.sharingName {
-			return e.Level
-		}
-	}
-	return ""
+	return c.s.sharingLevel(c.ctx, "client:"+c.sharingName, id)
 }
+
 func (c *conn) sessionMay(id event.SessionID, grant string) bool {
 	if c == nil || c.sharingName == "" {
 		return true
@@ -68,7 +41,7 @@ func (c *conn) sessionMay(id event.SessionID, grant string) bool {
 // boundary. A new x-grant method stays refused until its scope has been reviewed.
 func sharedMethod(name string) bool {
 	switch name {
-	case "session.create", "session.fork", "session.revert", "session.killWriter", "session.get", "session.read", "session.subscribe", "session.submit", "session.interrupt", "session.compact", "session.stop", "session.resume", "session.cancel", "session.rename", "session.todo", "session.checkpoints", "session.grantFolder", "session.grantNetwork", "session.grantGitWrite", "approval.list", "approval.decide":
+	case "session.create", "session.fork", "session.revert", "session.killWriter", "session.get", "session.read", "session.subscribe", "session.submit", "session.interrupt", "session.compact", "session.stop", "session.resume", "session.cancel", "session.rename", "session.todo", "session.checkpoints", "approval.list", "approval.decide":
 		return true
 	}
 	return false
@@ -89,6 +62,14 @@ func (c *conn) sharingAuthorize(m method, raw json.RawMessage) error {
 			return denied()
 		}
 		return nil
+	case "approval.list":
+		// With no session it lists each one this client may answer for, and only those.
+		var p struct {
+			SessionID event.SessionID `json:"sessionId"`
+		}
+		if json.Unmarshal(raw, &p) == nil && p.SessionID == "" {
+			return nil
+		}
 	}
 	if m.name == "session.create" {
 		var p CreateSessionParams
@@ -255,7 +236,7 @@ func (c *call) sessionSharing(p SessionSharingParams) (SeqResult, error) {
 	defer c.s.hub.done(l)
 	seq, err := l.w.once(c.ctx, event.Item{ID: itemIDFor(key), Body: event.Sharing{Action: "override", By: c.c.identity, Entries: p.Entries, Inherit: p.Inherit}}, guardNone)
 	if err == nil {
-		c.s.cutSharingClients()
+		c.s.sharingChanged()
 	}
 	return SeqResult{Seq: seq}, err
 }
@@ -308,105 +289,16 @@ func (c *call) changeProjectSettings(pc ProjectConfig, ref ProjectConfigRef, met
 		return text, nil
 	})
 	if err == nil && changed {
-		c.s.cutSharingClients()
+		c.s.sharingChanged()
 	}
 	return out, err
 }
 
-func (c *conn) shownSession(s Session) Session {
-	// No connection is the daemon's own sweep, which has no client to scope to.
-	if c == nil {
-		return s
-	}
-	if c.sharingName != "" {
-		known := c.s.knownSecrets()
-		s.Name, _ = tools.RedactOutbound(s.Name, known)
-		s.Title.Text, _ = tools.RedactOutbound(s.Title.Text, known)
-	}
-
-	if c.sharingName != "" && s.Parent != nil && !c.sessionMay(s.Parent.Session, grantObserve) {
-		s.Parent = nil
-	}
-	return s
-}
-
-// redactShared applies the established outbound secret rules to strings, keeping
-// the event's JSON shape. An undecodable item is withheld, never passed through.
-func (c *conn) redactShared(item event.Item) event.Item {
-	raw, err := json.Marshal(item)
-	if err != nil {
-		return sharedEntryOmitted(item)
-	}
-	var value any
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if decoder.Decode(&value) != nil {
-		return sharedEntryOmitted(item)
-	}
-	known := c.s.knownSecrets()
-	var scrub func(any) any
-	scrub = func(v any) any {
-		switch v := v.(type) {
-		case string:
-			out, _ := tools.RedactOutbound(v, known)
-			return out
-		case []any:
-			for i := range v {
-				v[i] = scrub(v[i])
-			}
-			return v
-		case map[string]any:
-			for k, x := range v {
-				v[k] = scrub(x)
-			}
-			return v
-		}
-		return v
-	}
-	raw, err = json.Marshal(scrub(value))
-	if err != nil {
-		return sharedEntryOmitted(item)
-	}
-	var out event.Item
-	if json.Unmarshal(raw, &out) != nil {
-		return sharedEntryOmitted(item)
-	}
-	return out
-}
-func sharedEntryOmitted(item event.Item) event.Item {
-	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: "sharing_entry_omitted", Text: "An entry outside this client's scope was omitted."}}
-}
-
-func (c *conn) shownPending(in []PendingApproval) []PendingApproval {
-	if c.sharingName == "" {
-		return in
-	}
-	out := make([]PendingApproval, len(in))
-	for i, p := range in {
-		out[i] = p
-		out[i].Request = c.shownApprovals([]event.ApprovalRequest{p.Request})[0]
-	}
-	return out
-}
-
 func (c *conn) projectSharingLevel(id event.ProjectID) string {
-	if id == "" || c.s.cfg.Projects == nil {
+	if id == "" || c.sharingName == "" {
 		return ""
 	}
-	p, err := c.s.cfg.Projects.GetProject(id)
-	if err != nil {
-		return ""
-	}
-	ps, err := config.ParseProjectSettings(p.Settings)
-	if err != nil {
-		return ""
-	}
-	for _, e := range ps.Sharing() {
-		if e.Audience == "client:"+c.sharingName {
-			return e.Level
-		}
-	}
-	return ""
+	return c.s.projectList(id, c.s.sharingGen()).level("client:" + c.sharingName)
 }
 
 func (c *call) sharedInput(l *live, id event.ItemID, in Input) (event.Item, error) {

@@ -9,7 +9,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +69,7 @@ type conn struct {
 	sharingOnly bool
 	sharingName string
 	sharingHash string
+	ownerName   string // the name an owner's client gave, guarded by s.mu
 	identity    string
 	grants      []string
 	ready       bool
@@ -234,12 +234,14 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	if !c.ready && !m.beforeHello {
 		return nil, fail(rpcServerError, CodeNotInitialized, "the first call must be daemon.hello")
 	}
-	if strings.HasPrefix(req.Method, "project.config.") && req.Method != "project.config.get" && req.Method != "project.config.history" || req.Method == "session.sharing" || req.Method == "client.revoke" || req.Method == "client.register" {
-		c.s.sharingMu.Lock()
-		defer c.s.sharingMu.Unlock()
-	} else {
+	switch {
+	case c.sharingName != "":
+		// A named client's call runs whole before a change to sharing, or after it.
 		c.s.sharingMu.RLock()
 		defer c.s.sharingMu.RUnlock()
+	case changesSharing(req.Method):
+		c.s.sharingMu.Lock()
+		defer c.s.sharingMu.Unlock()
 	}
 	if err := c.sharingAuthorize(m, req.Params); err != nil {
 		return nil, err
@@ -252,6 +254,15 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 		return nil, err
 	}
 	return m.call(call, req.Params)
+}
+
+// changesSharing says a method can change who sees what.
+func changesSharing(method string) bool {
+	switch method {
+	case "project.config.set", "project.config.unset", "project.config.replace", "session.sharing", "client.revoke", "client.register":
+		return true
+	}
+	return false
 }
 
 func (c *conn) may(grant string) bool {

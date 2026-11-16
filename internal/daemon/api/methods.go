@@ -329,12 +329,16 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 		if remoteName(p.Client.Name) {
 			return HelloResult{}, invalidParams("client.name %q starts with %q, which is kept for clients on paired devices; choose another name", p.Client.Name, remoteClientPrefix)
 		}
-		known, authenticated, err := c.s.cfg.SharingClients.lookup(p.Client.Name, p.Credential)
-		if err != nil {
-			return HelloResult{}, fail(rpcServerError, CodeNotPermitted, "client registry unavailable")
+		// client: is how a named client is known everywhere: in decisions, taint and
+		// idempotency keys. Nothing that says hello may take it as a name of its own.
+		if sharingName(p.Client.Name) {
+			return HelloResult{}, invalidParams("client.name %q starts with %q, which is kept for named clients; choose another name", p.Client.Name, sharingClientPrefix)
 		}
-		if known || p.Credential != "" {
-			if !authenticated {
+		// Only a credential makes a named client. Without one this is the owner's
+		// socket and the owner, whatever the registry says or whether it can be read.
+		if p.Credential != "" {
+			_, authenticated, err := c.s.cfg.SharingClients.lookup(p.Client.Name, p.Credential)
+			if err != nil || !authenticated {
 				return HelloResult{}, fail(rpcServerError, CodeNotPermitted, "client authentication refused")
 			}
 			c.s.mu.Lock()
@@ -347,8 +351,12 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 		c.c.identity = clientKey(p.Client.Name, p.Client.ID)
 		c.c.grants = c.s.grantsFor(p.Client)
 		if c.c.sharingName != "" {
-			c.c.identity = clientKey("client:"+c.c.sharingName, "")
+			c.c.identity = clientKey(sharingClientPrefix+c.c.sharingName, "")
 			c.c.grants = c.c.currentSharingGrants()
+		} else {
+			c.s.mu.Lock()
+			c.c.ownerName = p.Client.Name
+			c.s.mu.Unlock()
 		}
 	}
 	c.c.ready = true
@@ -584,6 +592,11 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 	sums, err := c.s.sums.all(c.ctx)
 	if err != nil {
 		return ListSessionsResult{}, err
+	}
+	// A parent this client can't see is one it can't ask about either: its children
+	// are hidden with it, and the answer is the same as for no such session.
+	if p.Parent != "" && !c.c.sessionMay(p.Parent, grantObserve) {
+		return ListSessionsResult{Sessions: []Session{}}, nil
 	}
 	sums = slices.DeleteFunc(slices.Clone(sums), func(sum *summary) bool { return !c.c.sessionMay(sum.meta.ID, grantObserve) })
 	if p.Cursor != "" {
@@ -993,6 +1006,15 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		for i, g := range project.Taken(project.WithGrants(source.Folders, before), now) {
 			taken = append(taken, event.Item{ID: itemIDFor(fmt.Sprintf("%s\x00taken\x00%d", key, i)), Body: g})
 		}
+	}
+
+	// A source with a sharing list of its own gives the copy none: the copy is hidden
+	// whatever point it is taken from, as a list set after that point still speaks
+	// for what the source holds. The owner shares the copy on purpose, or not at all.
+	if sum, err := c.s.sums.latest(c.ctx, p.SessionID); err != nil {
+		return ForkResult{}, err
+	} else if sum.fold.sharing != nil {
+		taken = append(taken, event.Item{ID: itemIDFor(key + "\x00sharing"), Body: event.Sharing{Action: "override", By: c.c.identity}})
 	}
 
 	id := sessionIDFor(key)
@@ -1789,9 +1811,11 @@ func (c *call) openRank(id event.SessionID) int {
 func (c *call) approvalList(p ListApprovalsParams) (ListApprovalsResult, error) {
 	out := ListApprovalsResult{Approvals: []PendingApproval{}}
 	err := c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
+		var pending []PendingApproval
 		for _, r := range f.pending {
-			out.Approvals = append(out.Approvals, PendingApproval{SessionID: meta.ID, Request: r})
+			pending = append(pending, PendingApproval{SessionID: meta.ID, Request: r})
 		}
+		out.Approvals = append(out.Approvals, c.c.shownPending(pending)...)
 		return false
 	})
 	return out, err
@@ -1816,6 +1840,15 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	}
 	if len(p.Response) > maxResponseBytes {
 		return SeqResult{}, invalidParams("response is over %d bytes", maxResponseBytes)
+	}
+	// A form's answer goes to the MCP server that asked, and through it to the run,
+	// as content nobody here vouched for. A named client's word can't be that.
+	if c.c.sharingName != "" && len(p.Response) > 0 {
+		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can't answer a form")
+	}
+	// Nor can it leave a standing yes behind, or change policy: it answers once.
+	if c.c.sharingName != "" && (p.Decision == event.AllowAlways || len(p.AmendPolicy) > 0) {
+		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can only answer this once")
 	}
 	var session event.SessionID
 	var found event.SessionMeta

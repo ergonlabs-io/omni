@@ -243,7 +243,7 @@ in C3-19. They grant no new remote access in this release.
 |---|---|
 | `view` | List, read transcripts, subscribe and watch visible sessions (`session.observe`) |
 | `chat` | View access plus `session.submit` (`session.prompt`) |
-| `control` | Chat access plus approvals, create, resume, fork within the project, stop, interrupt, compact, rename, cancel, revert, kill a stuck writer, and session folder/network/git grants (`approval.decide`, `session.manage`) |
+| `control` | Chat access plus approvals, create, resume, fork within the project, stop, interrupt, compact, rename, cancel, revert, and kill a stuck writer (`approval.decide`, `session.manage`). Folder, network and git-write grants stay the owner's |
 
 Sharing never grants daemon configuration, project configuration, backend or key
 management, browser captures, or access to other projects. An approval always
@@ -268,7 +268,9 @@ already have unrestricted access to the owner's files and socket.
 `clientMsgId`, and optional `confirm`. An empty `entries` array hides a session;
 entries can share one session of a private project. `inherit: true` with empty
 entries restores project sharing. Only the local owner can change these overrides.
-Overrides and client subscription attachments are events in the session log.
+Overrides are events in the session log. A named client opening a session is
+recorded in `sharing-audit.jsonl` beside the client registry, at most once every ten
+minutes per client and session, and never on the session's own log.
 
 Adding an audience or raising its level requires the same
 `confirmation_required` / `confirm` flow as other project loosenings. Session
@@ -279,9 +281,31 @@ discarding queued data; reconnect to discover the current scope. Lists, paginati
 subscriptions, and roster updates are scoped before they are returned. A guessed
 private session ID gives the same refusal as an unknown ID.
 
-A copy of a session that has its own sharing list (a fork, or a session started to
-answer a peer from its history) starts hidden, because it holds the source's
-transcript. Share it with `session.sharing` if you mean to. A sharing entry for a
-client that was revoked since is stale rather than an error: it doesn't stop other
-settings being changed, and it can be removed, but an entry that adds or raises an
-audience must name an enrolled client.
+A session is never more visible than the session that started it: a subagent of a
+hidden session is hidden with it, however deep. A copy of a session that has its own
+sharing list (a fork from any point, or a session started to answer a peer from its
+history) starts hidden, because it holds the source's transcript, and so is any copy
+until its copying is done. Share it with `session.sharing` if you mean to. A sharing
+entry for a client that was revoked since is stale rather than an error: it doesn't
+stop other settings being changed, and it can be removed, but an entry that adds or
+raises an audience must name an enrolled client.
+
+### What a named client sees
+
+A named client gets transcripts by an allow-list of item kinds: messages, reasoning,
+tool calls, diffs, todos, tasks, approvals and decisions, compactions, and children
+and results of sessions it may see. Anything else, including MCP server and sign-in
+items, grants, model calls and any kind this daemon doesn't know, is replaced with a
+`sharing_entry_omitted` notice. Usage keeps token counts and cost without provider
+or model names; notices keep their level and code, and their text only for turn and
+session lifecycle notices. Sessions come without `folders` or `model`, and any
+session ID it may not see is blank. Every string, keys included, goes through the
+usual secret redaction.
+
+A named client answers an approval once: it can't answer a form (an approval with a
+`response`), say `allow_always`, or amend policy.
+
+On `daemon.sock` a client is the owner unless it presents a `credential`; the
+registry is only read for one. Client names starting with `client:` are refused
+there, as that is how named clients are identified, and a name an owner's client is
+connected with can't be enrolled.

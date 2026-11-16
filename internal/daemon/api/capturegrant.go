@@ -21,23 +21,7 @@ func (c *conn) seesCaptures() bool { return c.may(grantCapture) }
 // shown is an entry as this client may have it.
 func (c *conn) shown(e event.Entry) event.Entry {
 	if c.sharingName != "" {
-		omit := false
-		switch b := e.Item.Body.(type) {
-		case event.Sharing, event.ContextPrefix, event.ModelOutput, event.ModelCall, event.PeerMessage:
-			omit = true
-		case event.ApprovalRequest:
-			b.Wake = nil
-			e.Item.Body = b
-		case event.ChildSession:
-			omit = !c.sessionMay(b.SessionID, grantObserve)
-		case event.Result:
-			omit = b.SessionID != "" && !c.sessionMay(b.SessionID, grantObserve)
-		}
-		if omit {
-			e.Item = sharedEntryOmitted(e.Item)
-		} else {
-			e.Item = c.redactShared(e.Item)
-		}
+		e.Item = c.sharedItem(e.SessionID, e.Item)
 	}
 
 	if c.seesCaptures() {
@@ -49,18 +33,14 @@ func (c *conn) shown(e event.Entry) event.Entry {
 
 // shownApprovals is approvals as this client may have them.
 func (c *conn) shownApprovals(reqs []event.ApprovalRequest) []event.ApprovalRequest {
-	if c.seesCaptures() || len(reqs) == 0 {
+	if (c.seesCaptures() && c.sharingName == "") || len(reqs) == 0 {
 		return reqs
 	}
 	out := make([]event.ApprovalRequest, 0, len(reqs))
 	for _, r := range reqs {
 		item := withoutCaptures(event.Item{ID: "approval", Version: event.Version, Body: r})
 		if c.sharingName != "" {
-			item = c.redactShared(item)
-			if request, ok := item.Body.(event.ApprovalRequest); ok {
-				request.Wake = nil
-				item.Body = request
-			}
+			item = c.sharedItem("", item)
 		}
 		if scrubbed, ok := item.Body.(event.ApprovalRequest); ok {
 			out = append(out, scrubbed)

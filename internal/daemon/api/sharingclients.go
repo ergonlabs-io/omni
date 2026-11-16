@@ -2,11 +2,17 @@ package api
 
 import (
 	"crypto/rand"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +27,19 @@ import (
 type SharingClients struct {
 	mu   sync.Mutex
 	path string
+
+	// cached is the registry as last read or written, and stamp the file it came
+	// from, so a call doesn't read the file unless it has changed.
+	cached *sharingClientFile
+	stamp  os.FileInfo
+
+	// attached is when each client's attach to each session was last recorded.
+	attached map[attachKey]time.Time
+}
+
+type attachKey struct {
+	name    string
+	session event.SessionID
 }
 
 type sharingClientRecord struct {
@@ -37,14 +56,30 @@ type sharingClientFile struct {
 	Events  []sharingClientEvent           `json:"events"`
 }
 
+// sharingClientPrefix starts a named client's identity, and no other client's.
+const sharingClientPrefix = "client:"
+
+// sharingName says name is kept for named clients, in any case or with any padding.
+func sharingName(name string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), sharingClientPrefix)
+}
+
 // NewSharingClients opens an owner-managed registry. No credential is stored raw.
 func NewSharingClients(path string) *SharingClients { return &SharingClients{path: path} }
 
 func (s *SharingClients) read() (sharingClientFile, error) {
-	b, err := os.ReadFile(s.path)
+	info, err := os.Stat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		s.cached, s.stamp = nil, nil
 		return sharingClientFile{Clients: map[string]sharingClientRecord{}}, nil
 	}
+	if err != nil {
+		return sharingClientFile{}, err
+	}
+	if s.cached != nil && s.stamp != nil && os.SameFile(info, s.stamp) && info.ModTime().Equal(s.stamp.ModTime()) && info.Size() == s.stamp.Size() {
+		return s.cached.clone(), nil
+	}
+	b, err := os.ReadFile(s.path)
 	if err != nil {
 		return sharingClientFile{}, err
 	}
@@ -55,8 +90,14 @@ func (s *SharingClients) read() (sharingClientFile, error) {
 	if f.Clients == nil {
 		return f, errors.New("invalid client registry")
 	}
-	return f, nil
+	s.cached, s.stamp = &f, info
+	return f.clone(), nil
 }
+
+func (f sharingClientFile) clone() sharingClientFile {
+	return sharingClientFile{Clients: maps.Clone(f.Clients), Events: slices.Clone(f.Events)}
+}
+
 func (s *SharingClients) write(f sharingClientFile) error {
 	b, err := json.Marshal(f)
 	if err != nil {
@@ -80,6 +121,7 @@ func (s *SharingClients) write(f sharingClientFile) error {
 	if closeErr != nil {
 		return closeErr
 	}
+	s.cached, s.stamp = nil, nil
 	if err := os.Rename(tmp.Name(), s.path); err != nil {
 		return err
 	}
@@ -119,6 +161,11 @@ func (c *call) clientRegister(p RegisterClientParams) (RegisterClientResult, err
 	}
 	if p.Name == "" || strings.TrimSpace(p.Name) != p.Name || len(p.Name) > 128 || strings.ContainsAny(p.Name, "\x00\r\n:") || reservedClientName(p.Name) || p.Name == "my-devices" {
 		return RegisterClientResult{}, invalidParams("invalid client name")
+	}
+	// A name one of the owner's own clients goes by would be confusing at best in a
+	// decision's By, so it can't be enrolled while one is connected with it.
+	if c.s.ownerClientNamed(p.Name) {
+		return RegisterClientResult{}, invalidParams("a client on this device is connected as %q; choose another name", p.Name)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -164,7 +211,7 @@ func (c *call) clientRevoke(p RegisterClientParams) (Empty, error) {
 	if err := s.write(f); err != nil {
 		return Empty{}, err
 	}
-	c.s.cutSharingClients()
+	c.s.sharingChanged()
 	return Empty{}, nil
 }
 
@@ -204,4 +251,72 @@ func (s *SharingClients) known(name string) (bool, error) {
 	}
 	r, ok := f.Clients[name]
 	return ok && r.Hash != "", nil
+}
+
+// ownerClientNamed says a client of the owner's is connected under name.
+func (s *Server) ownerClientNamed(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		if c.ownerName != "" && strings.EqualFold(strings.TrimSpace(c.ownerName), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// attachEvery is how often one client's attach to one session is recorded. A client
+// that subscribes over and over is one line in the audit log, not one per call.
+const attachEvery = 10 * time.Minute
+
+// auditPath is the append-only record of named clients' attaches, beside the registry.
+func (s *SharingClients) auditPath() string {
+	return filepath.Join(filepath.Dir(s.path), "sharing-audit.jsonl")
+}
+
+// attach records that name opened session, at most once per attachEvery. It is kept
+// apart from the session's log, which a client that only reads must never write to.
+func (s *SharingClients) attach(name string, session event.SessionID, now time.Time) error {
+	if s == nil {
+		return errors.New("no client registry")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := attachKey{name, session}
+	if at, ok := s.attached[k]; ok && now.Sub(at) < attachEvery {
+		return nil
+	}
+	if s.attached == nil || len(s.attached) > 4096 {
+		kept := map[attachKey]time.Time{}
+		for k, at := range s.attached {
+			if now.Sub(at) < attachEvery {
+				kept[k] = at
+			}
+		}
+		s.attached = kept
+	}
+	line, err := json.Marshal(sharingAttach{AtMs: now.UnixMilli(), Action: "attach", Name: name, Session: session})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.auditPath(), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(line, '\n'))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("sharing audit: %w", err)
+	}
+	s.attached[k] = now
+	return nil
+}
+
+type sharingAttach struct {
+	AtMs    int64           `json:"atMs"`
+	Action  string          `json:"action"`
+	Name    string          `json:"name"`
+	Session event.SessionID `json:"session"`
 }
