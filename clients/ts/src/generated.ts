@@ -121,6 +121,7 @@ GitWriteGrant?: GitWriteGrant
 GrantFolderParams?: GrantFolderParams
 GrantGitWriteParams?: GrantGitWriteParams
 GrantNetworkParams?: GrantNetworkParams
+HeldSubscription?: HeldSubscription
 HelloParams?: HelloParams
 HelloResult?: HelloResult
 Image?: Image
@@ -149,6 +150,8 @@ ListSchedulesParams?: ListSchedulesParams
 ListSchedulesResult?: ListSchedulesResult
 ListSessionsParams?: ListSessionsParams
 ListSessionsResult?: ListSessionsResult
+ListSubscriptionsParams?: ListSubscriptionsParams
+ListSubscriptionsResult?: ListSubscriptionsResult
 ListTasksParams?: ListTasksParams
 ListTasksResult?: ListTasksResult
 Location?: Location
@@ -1168,6 +1171,16 @@ clientMsgId: string
 sessionId: string
 token?: (string | null)
 }
+export interface HeldSubscription {
+createdAt: string
+expiresAt: string
+paths: (string[] | null)
+peer?: (string | null)
+producer: string
+sentAt: string
+subscriber: string
+topic: string
+}
 export interface HelloParams {
 capabilities?: (string[] | null)
 client: ClientInfo
@@ -1371,6 +1384,12 @@ state?: (string | null)
 export interface ListSessionsResult {
 nextCursor?: (string | null)
 sessions: (Session[] | null)
+}
+export interface ListSubscriptionsParams {
+projectId: string
+}
+export interface ListSubscriptionsResult {
+subscriptions: (HeldSubscription[] | null)
 }
 export interface ListTasksParams {
 sessionId?: (string | null)
@@ -2161,6 +2180,7 @@ export interface Methods {
   'session.todo': { params: SessionRef; result: TodoResult }
   'session.unsubscribe': { params: UnsubscribeParams; result: Empty }
   'sessions.gc': { params: GCParams; result: GCResult }
+  'subscriptions.list': { params: ListSubscriptionsParams; result: ListSubscriptionsResult }
   'task.cancel': { params: TaskRef; result: Empty }
   'task.get': { params: TaskRef; result: TaskResult }
   'task.list': { params: ListTasksParams; result: ListTasksResult }

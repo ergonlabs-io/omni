@@ -33,7 +33,21 @@ type ListSubscriptionsParams struct {
 	ProjectID event.ProjectID `json:"projectId"`
 }
 type ListSubscriptionsResult struct {
-	Subscriptions []artifacts.Subscription `json:"subscriptions"`
+	Subscriptions []HeldSubscription `json:"subscriptions"`
+}
+
+// HeldSubscription is one subscription this daemon holds for a project: who
+// subscribed (a local session, or a session on a paired device), to which of the
+// project's sessions, on what topic, for which contract paths, and until when.
+type HeldSubscription struct {
+	Subscriber string   `json:"subscriber"`
+	Peer       string   `json:"peer,omitempty"`
+	Producer   string   `json:"producer"`
+	Topic      string   `json:"topic"`
+	Paths      []string `json:"paths"`
+	SentAt     string   `json:"sentAt"`
+	CreatedAt  string   `json:"createdAt"`
+	ExpiresAt  string   `json:"expiresAt"`
 }
 
 // Only the local person may enumerate subscriber identities and contract paths.
@@ -45,8 +59,18 @@ func (c *call) subscriptionsList(p ListSubscriptionsParams) (ListSubscriptionsRe
 	if p.ProjectID == "" {
 		return ListSubscriptionsResult{}, invalidParams("projectId is required")
 	}
-	out, err := c.s.cfg.ProjectArtifacts.Subscriptions(c.ctx, string(p.ProjectID), c.s.now())
-	return ListSubscriptionsResult{Subscriptions: out}, err
+	held, err := c.s.cfg.ProjectArtifacts.Subscriptions(c.ctx, string(p.ProjectID), c.s.now())
+	if err != nil {
+		return ListSubscriptionsResult{}, err
+	}
+	out := make([]HeldSubscription, 0, len(held))
+	for _, h := range held {
+		out = append(out, HeldSubscription{
+			Subscriber: h.Subscriber, Peer: h.Peer, Producer: h.Producer, Topic: h.Topic, Paths: h.Paths,
+			SentAt: rfc3339(h.SentAt), CreatedAt: rfc3339(h.CreatedAt), ExpiresAt: rfc3339(h.ExpiresAt),
+		})
+	}
+	return ListSubscriptionsResult{Subscriptions: out}, nil
 }
 
 func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMeta, producerView *fold, sub artifacts.Subscription, requested []string) (kept, dropped []string) {
@@ -862,4 +886,11 @@ func notificationTerminal(err error) bool {
 	return errors.Is(err, errNotificationRefused) || errors.Is(err, errDeliveryFinal) ||
 		errors.Is(err, sessionlog.ErrNotFound) || errors.Is(err, address.ErrGone) || errors.Is(err, address.ErrInvalid) ||
 		errors.As(err, &limit)
+}
+
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }

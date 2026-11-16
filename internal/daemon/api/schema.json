@@ -4621,6 +4621,61 @@
       ],
       "type": "object"
     },
+    "HeldSubscription": {
+      "properties": {
+        "createdAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "producer": {
+          "type": "string"
+        },
+        "sentAt": {
+          "type": "string"
+        },
+        "subscriber": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriber",
+        "producer",
+        "topic",
+        "paths",
+        "sentAt",
+        "createdAt",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
     "HelloParams": {
       "properties": {
         "capabilities": {
@@ -5923,7 +5978,7 @@
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/Subscription"
+                "$ref": "#/$defs/HeldSubscription"
               },
               "type": "array"
             },
@@ -10156,75 +10211,6 @@
       ],
       "type": "object"
     },
-    "Subscription": {
-      "properties": {
-        "created_at": {
-          "$ref": "#/$defs/Time"
-        },
-        "expires_at": {
-          "$ref": "#/$defs/Time"
-        },
-        "message": {
-          "type": "string"
-        },
-        "paths": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "peer": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "peer_key": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "producer": {
-          "type": "string"
-        },
-        "sent_at": {
-          "$ref": "#/$defs/Time"
-        },
-        "subscriber": {
-          "type": "string"
-        },
-        "topic": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "subscriber",
-        "sent_at",
-        "producer",
-        "topic",
-        "paths",
-        "created_at",
-        "expires_at",
-        "message"
-      ],
-      "type": "object"
-    },
     "Taint": {
       "properties": {
         "by": {
@@ -10408,11 +10394,6 @@
         "linkMethod",
         "confidence"
       ],
-      "type": "object"
-    },
-    "Time": {
-      "properties": {},
-      "required": [],
       "type": "object"
     },
     "Title": {

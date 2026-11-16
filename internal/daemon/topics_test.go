@@ -104,7 +104,7 @@ func TestOrdersContractEditNotifiesSubscriberAndInvalidatesAnswer(t *testing.T) 
 			if remote && (len(sub.Paths) != 1 || sub.Paths[0] != "orders.json") {
 				t.Fatalf("remote read grant widened: %+v", sub)
 			}
-			if sub.Subscriber == "" || sub.ExpiresAt.IsZero() {
+			if sub.Subscriber == "" || sub.ExpiresAt == "" {
 				t.Fatalf("missing daemon result: %+v", sub)
 			}
 			var producer string
