@@ -89,8 +89,8 @@ type Part struct {
 // Metadata is what omni adds to an A2A message, in the place A2A has for it. All of
 // it is the sender's to say, including Urgent, which is only a request.
 type Metadata struct {
-	Paths      []string            `json:"paths,omitempty"`       // subscribe contract paths, project-relative (v2)
-	Cancel     bool                `json:"cancel,omitempty"`      // cancel this sender's subscription (v2)
+	Paths      []string            `json:"paths,omitempty"`       // subscribe contract paths, project-relative (v3)
+	Cancel     bool                `json:"cancel,omitempty"`      // cancel this sender's subscription (v3)
 	ForceFresh bool                `json:"force_fresh,omitempty"` // an ask must reach the session
 	Artifact   *artifacts.Receipt  `json:"artifact,omitempty"`    // receipt of a served answer
 	Artifacts  []artifacts.Version `json:"artifacts,omitempty"`   // share payloads, filled by the daemon
@@ -173,7 +173,9 @@ func (e Envelope) Validate() error {
 	if (len(m.Paths) > 0 || m.Cancel) && m.Type != Subscribe {
 		return errors.New("paths and cancel are only for subscribe")
 	}
-	if len(m.Paths) > artifacts.SubscriptionPathLimit || len(m.Topic) > 256 {
+	// The topic bound is the subscription store's. Other types keep the topics
+	// they always had, so an older build's long-topic ask still reads.
+	if len(m.Paths) > artifacts.SubscriptionPathLimit || (m.Type == Subscribe || m.Type == Notify) && len(m.Topic) > artifacts.SubscriptionTopicBytes {
 		return errors.New("topic or paths exceed subscription bounds")
 	}
 	if m.ForceFresh && m.Type != Ask {

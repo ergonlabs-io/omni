@@ -36,16 +36,17 @@ const AuthorityPeer = "peer"
 
 // remoteVersion is the body's own version, inside the envelope's protocol version,
 // and the newest this build writes. Version 2 added force_fresh, artifact and
-// artifacts to the envelope's metadata (C4-01), and paths/cancel and subscription
-// receipts (C4-02). A build before it reads only
-// version 1, strictly, and refuses those fields, so a body for a peer goes at the
-// highest version both read (RemoteVersionFor) and a version 1 body never has them.
-const remoteVersion = 2
+// artifacts to the envelope's metadata (C4-01). Version 3 added subscribe paths and
+// cancel, and subscription receipts (C4-02). Every build reads the versions it
+// knows strictly and refuses fields from a newer one, so a body for a peer goes at
+// the highest version both read (RemoteVersionFor) and never has fields that
+// version lacks.
+const remoteVersion = 3
 
 // RemoteVersions is the body versions this build reads, ascending. A device lists
 // them in its signed envelope-key bundle (identity.ExtMessageVersions); one that
 // lists none reads only version 1.
-var RemoteVersions = []uint8{1, 2}
+var RemoteVersions = []uint8{1, 2, 3}
 
 // RemoteVersionFor is the highest body version in both this build's list and
 // theirs, a peer's bundle's: 1 when there is none higher in common.
@@ -67,19 +68,34 @@ func readsVersion(v int) bool {
 
 // hasArtifacts says whether metadata uses what version 1 doesn't have.
 func (m Metadata) hasArtifacts() bool {
-	return m.ForceFresh || m.Artifact != nil || len(m.Artifacts) > 0 || len(m.Paths) > 0 || m.Cancel
+	return m.ForceFresh || m.Artifact != nil || len(m.Artifacts) > 0
+}
+
+// hasSubscriptionOptions says whether metadata uses what version 2 doesn't have.
+func (m Metadata) hasSubscriptionOptions() bool {
+	return len(m.Paths) > 0 || m.Cancel
+}
+
+// fieldsFrom is the metadata field names first read at each body version.
+var fieldsFrom = map[int][]string{
+	2: {"force_fresh", "artifact", "artifacts"},
+	3: {"paths", "cancel"},
 }
 
 // ForVersion is r as a peer reading body version v can take it. Below version 2
 // that is without force_fresh, an artifact receipt or share payloads: such a peer
 // keeps no saved answers, so every ask reaches the session anyway, and a share's
 // artifact:// refs stay the plain strings it has always had.
+// Below version 3 it is without subscribe paths, cancel or a subscription receipt:
+// such a peer subscribes by topic only, and its subscriptions just expire.
 func (r Remote) ForVersion(v int) Remote {
-	if v < 2 {
+	m := &r.Envelope.Metadata
+	if v < 3 {
 		r.Subscription = nil
-		m := &r.Envelope.Metadata
-		m.ForceFresh, m.Artifact, m.Artifacts = false, nil, nil
 		m.Paths, m.Cancel = nil, false
+	}
+	if v < 2 {
+		m.ForceFresh, m.Artifact, m.Artifacts = false, nil, nil
 	}
 	return r
 }
@@ -93,13 +109,15 @@ type RemoteSession struct {
 }
 
 // SubscriptionReceipt acknowledges daemon admission, not model processing. It is
-// v2-only and is accepted only for a locally outstanding authenticated request.
+// version 3 only and is accepted only for a locally outstanding authenticated request.
 type SubscriptionReceipt struct {
 	Topic     string    `json:"topic"`
 	Paths     []string  `json:"paths"`
 	Dropped   []string  `json:"dropped,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 	Cancelled bool      `json:"cancelled,omitempty"`
+	// Superseded says a newer subscribe or cancel was in force: nothing changed.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 // Remote is the body of a RemoteType message.
@@ -162,7 +180,7 @@ func ParseRemote(body []byte) (Remote, error) {
 	if !readsVersion(r.V) {
 		return Remote{}, fmt.Errorf("%w: version %d", ErrRemoteMalformed, r.V)
 	}
-	if r.V < 2 {
+	if r.V < remoteVersion {
 		var fields struct {
 			Subscription json.RawMessage `json:"subscription"`
 			Envelope     struct {
@@ -172,12 +190,14 @@ func ParseRemote(body []byte) (Remote, error) {
 		if err := json.Unmarshal(body, &fields); err != nil {
 			return Remote{}, fmt.Errorf("%w: %v", ErrRemoteMalformed, err)
 		}
-		if len(fields.Subscription) > 0 {
-			return Remote{}, fmt.Errorf("%w: v1 has no subscription receipt", ErrRemoteMalformed)
+		if len(fields.Subscription) > 0 && r.V < 3 {
+			return Remote{}, fmt.Errorf("%w: v%d has no subscription receipt", ErrRemoteMalformed, r.V)
 		}
-		for _, name := range []string{"force_fresh", "artifact", "artifacts", "paths", "cancel"} {
-			if _, ok := fields.Envelope.Metadata[name]; ok {
-				return Remote{}, fmt.Errorf("%w: v1 has no %s", ErrRemoteMalformed, name)
+		for from, names := range fieldsFrom {
+			for _, name := range names {
+				if _, ok := fields.Envelope.Metadata[name]; ok && r.V < from {
+					return Remote{}, fmt.Errorf("%w: v%d has no %s", ErrRemoteMalformed, r.V, name)
+				}
 			}
 		}
 	}
@@ -188,7 +208,7 @@ func ParseRemote(body []byte) (Remote, error) {
 }
 
 func (r Remote) check() error {
-	if r.Subscription != nil && (r.V < 2 || r.Envelope.Metadata.Type != Subscribe || r.Envelope.Metadata.ReplyTo == "" || r.Subscription.Topic != r.Envelope.Metadata.Topic || len(r.Subscription.Paths) > artifacts.SubscriptionPathLimit || len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit || len(r.Subscription.Paths)+len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit) {
+	if r.Subscription != nil && (r.V < 3 || r.Envelope.Metadata.Type != Subscribe || r.Envelope.Metadata.ReplyTo == "" || r.Subscription.Topic != r.Envelope.Metadata.Topic || len(r.Subscription.Paths) > artifacts.SubscriptionPathLimit || len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit || len(r.Subscription.Paths)+len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit) {
 		return errors.New("invalid subscription receipt")
 	}
 	for _, s := range []struct {
@@ -209,7 +229,10 @@ func (r Remote) check() error {
 		return err
 	}
 	if r.V < 2 && r.Envelope.Metadata.hasArtifacts() {
-		return fmt.Errorf("version %d has no force_fresh, artifact, artifacts, paths or cancel", r.V)
+		return fmt.Errorf("version %d has no force_fresh, artifact or artifacts", r.V)
+	}
+	if r.V < 3 && r.Envelope.Metadata.hasSubscriptionOptions() {
+		return fmt.Errorf("version %d has no paths or cancel", r.V)
 	}
 	// A version 1 share's artifact:// refs are only strings, as they were then.
 	if r.V >= 2 && r.Envelope.Metadata.Type == Share {

@@ -126,7 +126,7 @@ func (p *PeerLink) deliverOne(ctx context.Context, t RemoteTaker, m PeerMessage)
 		})
 		return
 	}
-	got, err := t.TakeRemote(ctx, api.RemoteInbound{Peer: name, PeerKey: key, Body: m.Body})
+	got, err := t.TakeRemote(ctx, api.RemoteInbound{Peer: name, PeerKey: key, Body: m.Body, SentAt: m.SentAt})
 	var refused *api.RemoteRefusal
 	switch {
 	case errors.As(err, &refused):

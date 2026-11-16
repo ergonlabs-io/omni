@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,7 +75,7 @@ func (s *Server) routeRemote(to string) (r reached, ok bool, err error) {
 // device lets it in is that device's to say, and the sender doesn't hear.
 func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta, from *live, r reached, env inbox.Envelope) (loop.Posted, error) {
 	if !inbox.CrossesDevices(env.Metadata.Type) {
-		return loop.Posted{}, fmt.Errorf("a %s message can't go to a session on another device", env.Metadata.Type)
+		return loop.Posted{}, final(fmt.Errorf("a %s message can't go to a session on another device", env.Metadata.Type))
 	}
 	var askedAt time.Time
 	if env.Metadata.Type == inbox.Answer {
@@ -98,8 +99,13 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	// it answers live, and a share whose artifact:// refs are only strings.
 	version := s.remoteVersion(r.peer)
 	var artifactContentNotice string
-	if version < 2 && checked.env.Metadata.Cancel {
-		return loop.Posted{}, errors.New("this peer supports only v1: subscriptions expire and cannot be cancelled")
+	// One before version 3 takes topic-only subscriptions, which just expire.
+	if version < 3 && checked.env.Metadata.Cancel {
+		return loop.Posted{}, fmt.Errorf("that device's omni reads message version %d, which has no cancel: its subscriptions expire on their own", version)
+	}
+	var stripped []string
+	if version < 3 {
+		stripped = slices.Clone(checked.env.Metadata.Paths)
 	}
 	if version < 2 && len(checked.env.Metadata.Artifacts) > 0 {
 		artifactContentNotice = fmt.Sprintf("Only the artifact reference was sent to %s because its older omni cannot receive artifact content; update omni on %s to receive the content.", r.peer, r.peer)
@@ -124,7 +130,7 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 		return loop.Posted{}, err
 	}
 	var receipt <-chan *loop.SubscriptionResult
-	if env.Metadata.Type == inbox.Subscribe && version >= 2 {
+	if env.Metadata.Type == inbox.Subscribe && version >= 3 {
 		var done func()
 		receipt, done = s.topics.awaitSubscription(meta.ID, checked.env.Metadata.Paths, env.MessageID, r.key, string(r.id), inbox.RemoteSession{Project: me.Project, Session: me.Session}.Address(""), checked.env.Metadata.Topic)
 		defer done()
@@ -144,7 +150,8 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	s.mailMu.Unlock()
 	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true, ArtifactContentNotice: artifactContentNotice}
 	if checked.env.Metadata.Type == inbox.Subscribe {
-		posted.Subscription = &loop.SubscriptionResult{Topic: checked.env.Metadata.Topic, Paths: []string{}, Pending: true}
+		// Paths a version 2 or older device never saw are said to be dropped.
+		posted.Subscription = &loop.SubscriptionResult{Topic: checked.env.Metadata.Topic, Paths: []string{}, Dropped: stripped, Pending: true}
 		if receipt != nil {
 			select {
 			case result := <-receipt:
@@ -167,6 +174,10 @@ type RemoteInbound struct {
 	Peer    string
 	PeerKey string
 	Body    []byte
+	// SentAt is the sending device's signed envelope time. It orders subscribes
+	// from one subscriber, as a held message can be retried after a newer one.
+	// Zero means now.
+	SentAt time.Time
 }
 
 // Why a message from another device was refused, for good. A refusal is logged by
@@ -338,7 +349,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 			}
 		}
 	}
-	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey}, m.Envelope)
+	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey, SentAt: in.SentAt}, m.Envelope)
 	if err != nil {
 		return RemoteDelivered{}, err
 	}

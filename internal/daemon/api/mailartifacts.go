@@ -242,7 +242,7 @@ func (s *Server) serveLocal(ctx context.Context, asker, producer *live, askerMet
 		return loop.Posted{}, false, err
 	}
 	if v.Decision == policy.Deny {
-		return loop.Posted{}, false, errors.New("message refused: " + remotePolicyWords(v))
+		return loop.Posted{}, false, final(errors.New("message refused: " + remotePolicyWords(v)))
 	}
 	if v.Decision != policy.Allow || len(v.Budgets) > 0 {
 		return loop.Posted{}, false, nil

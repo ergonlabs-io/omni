@@ -53,6 +53,9 @@ type SubscriptionResult struct {
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 	Cancelled bool      `json:"cancelled,omitempty"`
 	Pending   bool      `json:"pending,omitempty"`
+	// Superseded says a newer subscribe or cancel from the same subscriber was in
+	// force, so this one changed nothing.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what

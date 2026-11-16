@@ -196,7 +196,7 @@ func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelo
 			}
 		}
 		s.logf("peer delivery refused: %s", text)
-		return 0, errors.New(text)
+		return 0, final(errors.New(text))
 	}
 	if hop > hops {
 		return refuse(fmt.Sprintf("message from %s to %s refused: hop %d exceeds budget.message_max_hops=%d", a, b, hop, hops), "", hops, hop)

@@ -54,7 +54,7 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 			return outbound{}, err
 		}
 		s.logf("peer delivery refused: %s", text)
-		return outbound{}, errors.New(text)
+		return outbound{}, final(errors.New(text))
 	}
 
 	reason, err := s.outboundRefusal(from, sender, target, targetView, env)

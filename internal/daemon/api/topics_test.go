@@ -96,37 +96,46 @@ func TestLocalContractSubscriptionChangeNoticeAndStaleAnswer(t *testing.T) {
 }
 
 // Make the collecting entry due without changing the server's clock while its
-// worker is running. The real delivery still runs all daemon checks.
+// worker is running. The real delivery still runs all daemon checks. Each claimed
+// subscription is marked busy, so the service's own loop doesn't deliver it too.
 func (svc *topicService) flushAtForTest(t *testing.T, now time.Time) {
 	t.Helper()
 	projects, err := svc.store.SubscriptionProjects()
 	if err != nil {
 		t.Fatal(err)
 	}
+	busy := func(key string) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return svc.busy[key]
+	}
 	for _, p := range projects {
-		pending, err := svc.store.DueNotifications(context.Background(), p, now)
+		var pending []artifacts.Notification
 		deadline := time.Now().Add(5 * time.Second)
-		for err == nil && len(pending) == 0 && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-			pending, err = svc.store.DueNotifications(context.Background(), p, now)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		subs, err := svc.store.Subscriptions(context.Background(), p, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, n := range pending {
-			for _, sub := range subs {
-				if sub.Key() == n.Subscription {
-					if err := svc.deliver(context.Background(), sub, n); err != nil {
-						t.Fatal(err)
-					}
-					if err := svc.store.CompleteNotification(context.Background(), p, n.ID, time.Now()); err != nil {
-						t.Fatal(err)
-					}
+		for len(pending) == 0 && time.Now().Before(deadline) {
+			for {
+				got, _, err := svc.store.DueNotifications(context.Background(), p, now, busy)
+				if err != nil {
+					t.Fatal(err)
 				}
+				if len(got) == 0 {
+					break
+				}
+				pending = append(pending, got...)
+				// Deliver now, so the subscription's next entry (another sender's)
+				// is claimed in order on the next round.
+				for _, n := range got {
+					svc.mu.Lock()
+					svc.busy[n.Subscription] = true
+					svc.mu.Unlock()
+					svc.deliverOne(context.Background(), p, n)
+					svc.mu.Lock()
+					delete(svc.busy, n.Subscription)
+					svc.mu.Unlock()
+				}
+			}
+			if len(pending) == 0 {
+				time.Sleep(5 * time.Millisecond)
 			}
 		}
 	}

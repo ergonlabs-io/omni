@@ -4,21 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 const NotificationWindow = 30 * time.Second
+
+// notificationWorkers bounds deliveries running at once. Each subscription has at
+// most one, so a slow or unreachable subscriber holds one slot and nobody else's.
+const notificationWorkers = 8
 
 type ListSubscriptionsParams struct {
 	ProjectID event.ProjectID `json:"projectId"`
@@ -62,6 +71,7 @@ func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMe
 			}
 		}
 	}
+	folds := caseFolds(root)
 	for _, path := range requested {
 		abs := filepath.Join(root, path)
 		allowed := artifacts.SubscriptionPath(path) && !strings.HasPrefix(path, "~") && within(realPath(abs), roots)
@@ -69,8 +79,14 @@ func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMe
 			allowed = allowed && refOutOfScope(abs, folders, targetFolders) == ""
 		} else {
 			// A topic grant never implies a file-read grant on a different machine.
-			v, err := s.messageVerdict(ctx, producer, producerView, sub.Peer, sub.PeerKey, inbox.Type("read"), path, producerView.tainted)
-			allowed = allowed && err == nil && v.Decision == policy.Allow && len(v.Budgets) == 0 && refOutOfScope(abs, folders, folders) == ""
+			// Where names differ only in case are one file, the rules have to allow
+			// the name on disk too: a deny on secrets/ isn't got round by Secrets/.
+			allowed = allowed && s.peerMayRead(ctx, producer, producerView, sub, path) && refOutOfScope(abs, folders, folders) == ""
+			if allowed && folds {
+				if disk := onDiskPath(root, path); disk != path {
+					allowed = s.peerMayRead(ctx, producer, producerView, sub, disk)
+				}
+			}
 		}
 		if allowed {
 			if !slices.Contains(kept, path) {
@@ -81,6 +97,63 @@ func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMe
 		}
 	}
 	return kept, dropped
+}
+
+// peerMayRead is whether the producer's rules let a remote subscriber read path.
+func (s *Server) peerMayRead(ctx context.Context, producer event.SessionMeta, producerView *fold, sub artifacts.Subscription, path string) bool {
+	v, err := s.messageVerdict(ctx, producer, producerView, sub.Peer, sub.PeerKey, inbox.Type("read"), path, producerView.tainted)
+	return err == nil && v.Decision == policy.Allow && len(v.Budgets) == 0
+}
+
+// caseFolds says whether the filesystem holding dir takes names that differ only
+// in case for one file. With no letter in dir's name to try, it goes by the
+// platform's default.
+func caseFolds(dir string) bool {
+	base := filepath.Base(dir)
+	swapped := strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
+		}
+		return unicode.ToUpper(r)
+	}, base)
+	if swapped == base {
+		return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	}
+	a, err := os.Stat(dir)
+	if err != nil {
+		return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	}
+	b, err := os.Stat(filepath.Join(filepath.Dir(dir), swapped))
+	return err == nil && os.SameFile(a, b)
+}
+
+// onDiskPath is rel (slash-separated, under root) with each part spelled as the
+// directory has it, as far as the parts exist.
+func onDiskPath(root, rel string) string {
+	parts := strings.Split(rel, "/")
+	dir := root
+	for i, part := range parts {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			break
+		}
+		found := ""
+		for _, e := range entries {
+			if e.Name() == part {
+				found = part
+				break
+			}
+			if found == "" && strings.EqualFold(e.Name(), part) {
+				found = e.Name()
+			}
+		}
+		if found == "" {
+			break
+		}
+		parts[i] = found
+		dir = filepath.Join(dir, found)
+	}
+	return strings.Join(parts, "/")
 }
 
 func (s *Server) recordSubscription(ctx context.Context, producer event.SessionMeta, view *fold, sub artifacts.Subscription, env inbox.Envelope) (*loop.SubscriptionResult, error) {
@@ -127,14 +200,25 @@ func (s *Server) recordSubscription(ctx context.Context, producer event.SessionM
 		}
 	}
 	sub.Producer, sub.Topic, sub.Message = string(producer.ID), env.Metadata.Topic, env.MessageID
+	if sub.SentAt.IsZero() {
+		sub.SentAt = s.now()
+	}
 	paths, dropped := s.subscriptionPaths(ctx, producer, view, sub, env.Metadata.Paths)
 	sub.Paths = paths
-	stored, err := s.cfg.ProjectArtifacts.Subscribe(ctx, string(producer.ProjectID), sub, env.Metadata.Cancel, s.now())
+	stored, superseded, err := s.cfg.ProjectArtifacts.Subscribe(ctx, string(producer.ProjectID), sub, env.Metadata.Cancel, s.now())
 	if err != nil {
 		return nil, err
 	}
 	s.topics.start(s.cfg.ProjectArtifacts)
 	result := &loop.SubscriptionResult{Topic: stored.Topic, Paths: stored.Paths, Dropped: dropped, ExpiresAt: stored.ExpiresAt, Cancelled: env.Metadata.Cancel}
+	if superseded {
+		// A newer subscribe or cancel from this subscriber is in force: this one
+		// changed nothing, and its receipt names only what it asked for.
+		result = &loop.SubscriptionResult{Topic: env.Metadata.Topic, Paths: []string{}, Dropped: slices.Clone(env.Metadata.Paths), ExpiresAt: stored.ExpiresAt, Superseded: true}
+		if len(result.Dropped) == 0 {
+			result.Dropped = nil
+		}
+	}
 	_, err = s.cfg.ProjectArtifacts.Delivery(ctx, string(producer.ProjectID), "subscriptions", string(receiptKey), func() ([]byte, error) { return json.Marshal(result) })
 	return result, err
 }
@@ -199,13 +283,15 @@ func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMe
 
 // queueTopic is before the addressed delivery. A failure for that address can
 // never prevent other subscribers from getting their independently checked mail.
-func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *live, to string, env inbox.Envelope) (addressed bool, queued bool, err error) {
+// addressed says the address is a subscriber, and queued whether its own entry
+// was queued; others counts other subscribers' entries.
+func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *live, to string, env inbox.Envelope) (addressed, queued bool, others int, err error) {
 	if env.Metadata.Type != inbox.Notify || ctx.Value(notificationContextKey{}) != nil || s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" {
-		return false, false, nil
+		return false, false, 0, nil
 	}
 	subs, err := s.cfg.ProjectArtifacts.Subscriptions(ctx, string(meta.ProjectID), s.now())
 	if err != nil {
-		return false, false, err
+		return false, false, 0, err
 	}
 	var target event.SessionID
 	if r, e := s.route(ctx, meta, from.w.view().children, to); e == nil {
@@ -215,7 +301,8 @@ func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *l
 		if sub.Topic != env.Metadata.Topic {
 			continue
 		}
-		if sub.Subscriber == string(target) {
+		mine := sub.Subscriber == string(target)
+		if mine {
 			addressed = true
 		}
 		if err := s.notificationAllowed(ctx, meta, from, sub, sub.Topic, from.w.view().tainted); err != nil {
@@ -235,20 +322,27 @@ func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *l
 
 		n := artifacts.Notification{ID: string(itemIDFor("topic\x00" + string(meta.ID) + "\x00" + sub.Key() + "\x00" + env.MessageID)), Sender: string(meta.ID), Text: clean.Text(), Refs: clean.Metadata.Refs, Tainted: from.w.view().tainted}
 		if err := s.cfg.ProjectArtifacts.QueueNotification(ctx, string(meta.ProjectID), sub, n, s.now(), s.notificationWindow()); err != nil {
-			return addressed, queued, err
+			if mine {
+				return addressed, queued, others, err
+			}
+			s.logf("topic notification for %s not queued: %v", sub.Subscriber, err)
+			continue
 		}
-		queued = true
+		if mine {
+			queued = true
+		} else {
+			others++
+		}
 	}
-	if queued {
+	if queued || others > 0 {
 		s.topics.start(s.cfg.ProjectArtifacts)
-	}
-	// Even a queued notification invalidates producer answers immediately.
-	if queued {
+		s.topics.schedule(string(meta.ProjectID), s.now().Add(s.notificationWindow()))
+		// Even a queued notification invalidates producer answers immediately.
 		s.mailMu.Lock()
 		err = s.invalidateSent(ctx, meta, env)
 		s.mailMu.Unlock()
 	}
-	return addressed, queued, err
+	return addressed, queued, others, err
 }
 
 func (s *Server) subscriptionOutbound(ctx context.Context, meta event.SessionMeta, from *live, sub artifacts.Subscription, env inbox.Envelope) (inbox.Envelope, error) {
@@ -290,6 +384,11 @@ type subscriptionWait struct {
 	peerKey, from, to, topic string
 	result                   chan *loop.SubscriptionResult
 }
+
+// topicService runs two loops: one scans session logs for contract changes, the
+// other delivers the outbox. Neither waits on the other, and a delivery runs on
+// a bounded worker, one per subscription at a time, so one slow subscriber never
+// holds up anyone else's mail or a scan.
 type topicService struct {
 	receipts map[string]subscriptionWait
 	s        *Server
@@ -297,12 +396,20 @@ type topicService struct {
 	mu       sync.Mutex
 	active   bool
 	touched  map[event.SessionID]bool
-	wake     chan struct{}
+	wake     chan struct{} // scans
+	kick     chan struct{} // deliveries
 	store    *artifacts.ProjectStore
+	// due is when each project's outbox is next worth reading; projects not in it
+	// have nothing known pending. busy is the subscriptions with a delivery running.
+	due  map[string]time.Time
+	busy map[string]bool
 }
 
 func newTopicService(s *Server) *topicService {
-	return &topicService{receipts: map[string]subscriptionWait{}, s: s, touched: map[event.SessionID]bool{}, wake: make(chan struct{}, 1)}
+	return &topicService{
+		receipts: map[string]subscriptionWait{}, s: s, touched: map[event.SessionID]bool{},
+		wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), due: map[string]time.Time{}, busy: map[string]bool{},
+	}
 }
 func (t *topicService) resume(store *artifacts.ProjectStore) {
 	if store == nil {
@@ -315,6 +422,9 @@ func (t *topicService) resume(store *artifacts.ProjectStore) {
 	}
 	if len(projects) > 0 {
 		t.start(store)
+		for _, p := range projects {
+			t.schedule(p, time.Time{})
+		}
 	}
 }
 func (t *topicService) start(store *artifacts.ProjectStore) {
@@ -327,14 +437,30 @@ func (t *topicService) start(store *artifacts.ProjectStore) {
 			t.s.mu.Unlock()
 			return
 		}
-		t.s.wg.Add(1)
+		t.s.wg.Add(2)
 		t.s.mu.Unlock()
 		t.mu.Lock()
 		t.store = store
 		t.active = true
 		t.mu.Unlock()
-		go func() { defer t.s.wg.Done(); t.run() }()
+		go func() { defer t.s.wg.Done(); t.scanLoop() }()
+		go func() { defer t.s.wg.Done(); t.deliverLoop() }()
 	})
+}
+
+// schedule says project's outbox may have something due at at (zero: now).
+func (t *topicService) schedule(project string, at time.Time) {
+	t.mu.Lock()
+	if old, ok := t.due[project]; !ok || at.Before(old) {
+		t.due[project] = at
+	}
+	t.mu.Unlock()
+	if !at.After(t.s.now()) {
+		select {
+		case t.kick <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // touched is called with the session writer locked; it never reads a log or sends.
@@ -351,16 +477,13 @@ func (t *topicService) touch(id event.SessionID) {
 	default:
 	}
 }
-func (t *topicService) run() {
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
+
+func (t *topicService) scanLoop() {
 	last := map[event.SessionID]uint64{}
 	for {
 		select {
 		case <-t.s.runs.Done():
 			return
-		case <-tick.C:
-			t.flush()
 		case <-t.wake:
 		}
 		t.mu.Lock()
@@ -374,6 +497,110 @@ func (t *topicService) run() {
 				last[id] = seq
 			}
 		}
+	}
+}
+
+// deliverLoop reads only projects that are due, from memory: an idle daemon reads
+// no outbox file at all.
+func (t *topicService) deliverLoop() {
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	slots := make(chan struct{}, notificationWorkers)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-t.s.runs.Done():
+			return
+		case <-tick.C:
+		case <-t.kick:
+		}
+		t.dispatch(&workers, slots)
+	}
+}
+
+func (t *topicService) dispatch(workers *sync.WaitGroup, slots chan struct{}) {
+	ctx := t.s.runs
+	now := t.s.now()
+	t.mu.Lock()
+	var projects []string
+	for p, at := range t.due {
+		if !at.After(now) {
+			projects = append(projects, p)
+			delete(t.due, p)
+		}
+	}
+	t.mu.Unlock()
+	for _, projectID := range projects {
+		pending, next, err := t.store.DueNotifications(ctx, projectID, now, func(key string) bool {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			return t.busy[key]
+		})
+		if err != nil {
+			t.s.logf("topic outbox for %s: %v", projectID, err)
+			t.schedule(projectID, now.Add(time.Second))
+			continue
+		}
+		if !next.IsZero() {
+			t.schedule(projectID, next)
+		}
+		for _, n := range pending {
+			select {
+			case slots <- struct{}{}:
+			default:
+				// Claimed entries stay as they are and go on the next pass.
+				t.schedule(projectID, time.Time{})
+				return
+			}
+			t.mu.Lock()
+			t.busy[n.Subscription] = true
+			t.mu.Unlock()
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				defer func() { <-slots }()
+				t.deliverOne(ctx, projectID, n)
+				t.mu.Lock()
+				delete(t.busy, n.Subscription)
+				t.mu.Unlock()
+			}()
+		}
+	}
+}
+
+// deliverOne delivers one claimed entry and records how it went. A refusal is
+// private to this delivery; others always proceed.
+func (t *topicService) deliverOne(ctx context.Context, projectID string, n artifacts.Notification) {
+	subs, err := t.store.Subscriptions(ctx, projectID, t.s.now())
+	if err == nil {
+		i := slices.IndexFunc(subs, func(sub artifacts.Subscription) bool { return sub.Key() == n.Subscription })
+		if i < 0 {
+			err = errNotificationRefused
+		} else {
+			err = t.deliver(ctx, subs[i], n)
+		}
+	}
+	if err == nil {
+		if err := t.store.CompleteNotification(ctx, projectID, n.ID, t.s.now()); err != nil {
+			t.s.logf("topic outbox completion: %v", err)
+		}
+		t.schedule(projectID, time.Time{})
+		return
+	}
+	if ctx.Err() != nil {
+		return // shutting down: the entry is tried again after restart
+	}
+	t.s.logf("topic notification %s: %v", n.ID, err)
+	next, dropped, ferr := t.store.FailNotification(ctx, projectID, n.ID, notificationTerminal(err), t.s.now())
+	switch {
+	case ferr != nil:
+		t.s.logf("topic outbox failure record: %v", ferr)
+		t.schedule(projectID, t.s.now().Add(time.Second))
+	case dropped:
+		t.schedule(projectID, time.Time{})
+	default:
+		t.schedule(projectID, next)
 	}
 }
 
@@ -399,6 +626,10 @@ func (t *topicService) scan(id event.SessionID, after uint64) (uint64, error) {
 	return after, nil
 }
 
+// fileChanges queues a notice for each subscription whose paths a turn changed.
+// One subscription's failure is logged and skipped: it never holds the cursor,
+// so it can't make every later turn be scanned again. Only reading the cursor
+// or the subscriptions fails the whole turn.
 func (t *topicService) fileChanges(id event.SessionID, end event.Entry, changes []event.FileChange) error {
 	s := t.s
 	ctx := s.runs
@@ -426,6 +657,13 @@ func (t *topicService) fileChanges(id event.SessionID, end event.Entry, changes 
 		return err
 	}
 	defer s.hub.done(l)
+	root, err := loop.Workspace(meta)
+	if err != nil && len(meta.Folders) > 0 {
+		root = meta.Folders[0].Path
+	}
+	folds := root != "" && caseFolds(root)
+	invalidated := map[string]bool{}
+	queued := false
 	for _, sub := range subs {
 		// Old log entries from before this subscription never produce new notices.
 		if time.UnixMilli(end.EmittedAtMs).Before(sub.CreatedAt.Truncate(time.Millisecond)) {
@@ -434,71 +672,53 @@ func (t *topicService) fileChanges(id event.SessionID, end event.Entry, changes 
 		var matched []string
 		allowed, _ := s.subscriptionPaths(ctx, meta, l.w.view(), sub, sub.Paths)
 		for _, path := range allowed {
-			if slices.ContainsFunc(changes, func(c event.FileChange) bool { return c.Path == path }) {
+			if slices.ContainsFunc(changes, func(c event.FileChange) bool {
+				switch {
+				case c.Path == path:
+					return true
+				case !folds || !strings.EqualFold(c.Path, path):
+					return false
+				}
+				// The same file by another spelling: the rules have to allow that
+				// spelling too for a remote subscriber.
+				return sub.PeerKey == "" || s.peerMayRead(ctx, meta, l.w.view(), sub, c.Path)
+			}) {
 				matched = append(matched, path)
 			}
 		}
 		if len(matched) == 0 {
 			continue
 		}
-		s.mailMu.Lock()
-		invalidated := s.invalidate(ctx, meta, sub.Topic)
-		s.mailMu.Unlock()
-		if invalidated != nil {
-			return invalidated
-		}
+		// Only a subscriber the producer may still notify makes its answers stale.
 		if err := s.notificationAllowed(ctx, meta, l, sub, sub.Topic, l.w.view().tainted); err != nil {
 			continue
+		}
+		if !invalidated[sub.Topic] {
+			s.mailMu.Lock()
+			err := s.invalidate(ctx, meta, sub.Topic)
+			s.mailMu.Unlock()
+			if err != nil {
+				s.logf("contract change on %s: answers not marked stale: %v", sub.Topic, err)
+			} else {
+				invalidated[sub.Topic] = true
+			}
 		}
 		// Fixed template. No file content, patch, hashes, or model words enter it.
 		n := artifacts.Notification{ID: string(itemIDFor("file-topic\x00" + string(id) + "\x00" + string(end.TurnID) + "\x00" + sub.Key())), Sender: string(id), Text: "Contract paths changed: " + strings.Join(matched, ", ") + ".", Tainted: l.w.view().tainted, Paths: matched}
 		clean, _ := redactEnvelope(inbox.Sanitize(inbox.New(n.ID, n.Text, inbox.Metadata{Type: inbox.Notify, Topic: sub.Topic})), s.knownSecrets())
 		n.Text = clean.Text()
 		if err := t.store.QueueNotification(ctx, string(meta.ProjectID), sub, n, s.now(), s.notificationWindow()); err != nil {
-			return err
+			s.logf("contract change notice for %s not queued: %v", sub.Subscriber, err)
+			continue
 		}
+		queued = true
+	}
+	if queued {
+		t.schedule(string(meta.ProjectID), s.now().Add(s.notificationWindow()))
 	}
 	return t.store.AdvanceSubscriptionCursor(ctx, string(meta.ProjectID), string(id), end.Seq, at, s.now())
 }
 
-func (t *topicService) flush() {
-	ctx := t.s.runs
-	projects, err := t.store.SubscriptionProjects()
-	if err != nil {
-		t.s.logf("topic outbox: %v", err)
-		return
-	}
-	for _, projectID := range projects {
-		pending, err := t.store.DueNotifications(ctx, projectID, t.s.now())
-		if err != nil {
-			continue
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		subs, err := t.store.Subscriptions(ctx, projectID, t.s.now())
-		if err != nil {
-			continue
-		}
-		for _, n := range pending {
-			i := slices.IndexFunc(subs, func(sub artifacts.Subscription) bool { return sub.Key() == n.Subscription })
-			if i < 0 {
-				continue
-			}
-			sub := subs[i]
-			if err := t.deliver(ctx, sub, n); err != nil {
-				t.s.logf("topic notification to %s: %v", sub.Subscriber, err)
-				if !errors.Is(err, errNotificationRefused) && !notificationTerminal(err) {
-					continue
-				}
-			}
-			// A refusal is private to this delivery. Others always proceed.
-			if err := t.store.CompleteNotification(ctx, projectID, n.ID, t.s.now()); err != nil {
-				t.s.logf("topic outbox completion: %v", err)
-			}
-		}
-	}
-}
 func (t *topicService) deliver(ctx context.Context, sub artifacts.Subscription, n artifacts.Notification) error {
 	meta, err := t.s.cfg.Sessions.Get(ctx, event.SessionID(n.Sender))
 	if err != nil {
@@ -580,7 +800,7 @@ func (t *topicService) takeReceipt(in RemoteInbound, m inbox.Remote) error {
 		e, _ := redactEnvelope(inbox.Sanitize(inbox.New("receipt", text, inbox.Metadata{})), t.s.knownSecrets())
 		return e.Text()
 	}
-	result := &loop.SubscriptionResult{Topic: clean(r.Topic), Paths: []string{}, ExpiresAt: r.ExpiresAt, Cancelled: r.Cancelled}
+	result := &loop.SubscriptionResult{Topic: clean(r.Topic), Paths: []string{}, ExpiresAt: r.ExpiresAt, Cancelled: r.Cancelled, Superseded: r.Superseded}
 	for _, p := range r.Paths {
 		result.Paths = append(result.Paths, clean(p))
 	}
@@ -594,12 +814,12 @@ func (t *topicService) takeReceipt(in RemoteInbound, m inbox.Remote) error {
 	return nil
 }
 func (s *Server) sendSubscriptionReceipt(ctx context.Context, in RemoteInbound, m inbox.Remote, result *loop.SubscriptionResult) error {
-	if result == nil || m.V < 2 || s.cfg.Remote == nil {
+	if result == nil || m.V < 3 || s.cfg.Remote == nil {
 		return nil
 	}
 	env := inbox.New("subscription-"+m.Envelope.MessageID, "", inbox.Metadata{Type: inbox.Subscribe, Topic: result.Topic, ReplyTo: m.Envelope.MessageID})
-	receipt := &inbox.SubscriptionReceipt{Topic: result.Topic, Paths: result.Paths, Dropped: result.Dropped, ExpiresAt: result.ExpiresAt, Cancelled: result.Cancelled}
-	body, err := (inbox.Remote{From: m.To, To: m.From, Envelope: env, Subscription: receipt}).MarshalAt(2)
+	receipt := &inbox.SubscriptionReceipt{Topic: result.Topic, Paths: result.Paths, Dropped: result.Dropped, ExpiresAt: result.ExpiresAt, Cancelled: result.Cancelled, Superseded: result.Superseded}
+	body, err := (inbox.Remote{From: m.To, To: m.From, Envelope: env, Subscription: receipt}).MarshalAt(3)
 	if err != nil {
 		return err
 	}
@@ -617,14 +837,29 @@ func (s *Server) sendSubscriptionReceipt(ctx context.Context, in RemoteInbound, 
 
 var errNotificationRefused = errors.New("notification no longer permitted")
 
-func notificationTerminal(err error) bool {
-	// Deterministic direct-mail refusals are final. Transport and disk errors are
-	// retried from the immutable outbox entry on the next pass (or after restart).
-	text := err.Error()
-	for _, reason := range []string{"refused", "budget", "has ended", "is gone", "can't send", "can't reach", "no session", "no longer"} {
-		if strings.Contains(text, reason) {
-			return true
-		}
+// errDeliveryFinal marks a refusal that would be the same on every retry: no
+// such session, ended, refused by policy, outbound checks or a budget.
+var errDeliveryFinal = errors.New("delivery refused for good")
+
+type finalError struct{ error }
+
+func (e finalError) Unwrap() []error { return []error{e.error, errDeliveryFinal} }
+
+// final marks err as a refusal no retry changes. Its text stays the same.
+func final(err error) error {
+	if err == nil {
+		return nil
 	}
-	return false
+	return finalError{err}
+}
+
+// notificationTerminal says whether a failed delivery is dropped now rather than
+// retried with backoff. It goes by error identity, never by words. Transport and
+// disk errors are retried from the immutable outbox entry, up to
+// artifacts.NotificationAttempts.
+func notificationTerminal(err error) bool {
+	var limit *loop.LimitError
+	return errors.Is(err, errNotificationRefused) || errors.Is(err, errDeliveryFinal) ||
+		errors.Is(err, sessionlog.ErrNotFound) || errors.Is(err, address.ErrGone) || errors.Is(err, address.ErrInvalid) ||
+		errors.As(err, &limit)
 }

@@ -81,29 +81,45 @@ Admitted `subscribe` messages now register the authenticated sender in
 same 0700 directories, 0600 files, flock, fsync, atomic rename and directory fsync
 as artifact histories. It contains subscriptions, a bounded notification outbox,
 and turn cursors; no contract file contents are stored there. A project keeps at
-most 1024 subscriptions, a subscriber at most 64, and a subscription at most 64
-exact paths. A new subscribe renews its 30-day lifetime; replaying its latest
-message ID does not renew it. `cancel: true` cancels only that authenticated
-sender's topic, including its pending notices. Expired subscriptions are pruned
-on access. Project identity is always the stable project ID.
+most 1024 subscriptions, a subscriber at most 64, one paired device at most 64
+(however many session names it uses), and a subscription at most 64 exact paths.
+A subscribe or notify topic is at most 256 bytes; other message types keep
+whatever topic they had. A new subscribe renews its 30-day lifetime and drops any
+outbox entry for it that has been failing; replaying its latest message ID does
+not renew it. `cancel: true` cancels only that authenticated sender's topic,
+including its pending notices. Subscribes are ordered by send time (a remote one
+by its signed envelope time): one sent before the subscription in force, or
+before a cancel (remembered for 30 days), changes nothing and its result says
+`superseded`. Expired subscriptions are pruned on access. Project identity is
+always the stable project ID.
 
-The v2-only `paths` field names portable project-relative paths, relative to the
+The `paths` field (body version 3) names portable project-relative paths, relative to the
 producer's primary workspace (the same root used for its turn diff). Invalid,
 escaping, credential and unreadable paths are dropped. Local subscribers need
 read access through both sessions' current folder grants. Remote subscribers
 also need an explicit producer-side peer rule such as
 `peer front-box read:api/orders.json allow`; a topic subscription alone grants no
-file access. Grants are checked again before automatic delivery, and renewal
+file access. Where the filesystem folds case, the rules must also allow the
+name as spelled on disk, and a change recorded under another spelling must be
+allowed as recorded. Grants are checked again before automatic delivery, and renewal
 cannot add back a previously dropped path without another permitted subscribe.
 
-A notify collects for 30 seconds, by project topic and subscriber, joining
+A notify collects for 30 seconds, by project topic, subscriber and sender (two
+senders never share a batch, so each goes under its own name and grants), joining
 summaries up to 8192 UTF-8 bytes. Each recipient independently passes current
 subscribe/notify policy, outbound path/size/secret checks and the existing direct
 mail delivery budgets. Approval or policy-budget requirements cannot authorize
 unattended delivery. One refusal never appears in another subscriber's message.
 The batch retains the union of its senders' taint, and is immutable once claimed
-for delivery, so retries use the same message ID. There are at most two pending
-batches per subscription; component IDs are bounded at 256 per collecting batch.
+for delivery, so retries use the same message ID. There are at most 8 pending
+batches per subscription and 4096 per project; component IDs are bounded at 256
+per collecting batch. A subscription's batches go in order, one delivery at a
+time; up to 8 subscriptions deliver at once, so a slow or unreachable subscriber
+holds only its own. A refusal that no retry changes (no such session, ended,
+policy, outbound checks, budgets) drops the batch; any other failure waits 1 s,
+doubling to at most 15 minutes, and the batch is dropped after 12 attempts.
+Contract scans run apart from delivery. The outbox is read only for projects
+with something known to be due.
 Producer answers are invalidated immediately, and recipient answers before
 notification delivery. An addressed recipient without a subscription retains
 ordinary direct delivery.
@@ -112,18 +128,23 @@ At turn completion, the daemon uses that turn's recorded `Diff` (not a filesyste
 watcher) to match each subscription's kept paths. Any session in the producer's
 project can trigger it. Its fixed summary is `Contract paths changed: <paths>.`:
 no file contents, patches or hashes enter the notice. Read grants and the kept
-path list are rechecked at delivery. Persisted turn cursors prevent replay after
-restart. Cursors are bounded at 1024 per project; evicting the oldest advances a
+path list are rechecked at delivery. Only a subscriber the producer may still
+notify makes the producer's answers on its topic stale. A subscription whose
+notice can't be queued is logged and skipped; the turn cursor still advances.
+Persisted turn cursors prevent replay after restart. Cursors are bounded at 1024 per project; evicting the oldest advances a
 time floor, so very old change records are suppressed rather than replayed.
 
 `subscriptions.list` takes `projectId` and is restricted to the local person's
 `daemon.configure` grant; a paired observer cannot enumerate other subscribers.
 The sending tool's `subscription` result reports topic, kept paths, dropped paths,
-expiry and cancellation. A v2 remote daemon sends a receipt matched to the
-outstanding request, its source/destination sessions and pinned peer key. Receipt
-content is sanitized, redacted and taints the subscriber before its tool result.
-If no receipt arrives within the relay send timeout, the result says `pending`;
-it never claims remote admission. Older v2 builds do not implement these receipts.
-V1 peers send topic-only subscriptions and receive unchanged notify envelopes;
-paths are omitted on downgrade and cancellation is refused without sending a
-renewal. Their subscribe result remains pending because v1 has no receipt shape.
+expiry and cancellation. A notify's `queued` is about the addressed subscriber
+only; if that one is refused, the send fails even when others were queued. A
+version 3 remote daemon sends a receipt matched to the outstanding request, its
+source/destination sessions and pinned peer key. Receipt content is sanitized,
+redacted and taints the subscriber before its tool result. If no receipt arrives
+within the relay send timeout, the result says `pending`; it never claims remote
+admission. Paths, cancel and receipts are body version 3, so a build that reads
+version 2 (C4-01) or 1, which parse strictly, never sees them: such a peer gets
+a topic-only subscribe and unchanged notify envelopes, its paths are reported as
+`dropped`, a cancel is refused without sending a renewal, and the result stays
+pending because those versions have no receipt.

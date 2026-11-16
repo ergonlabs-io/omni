@@ -44,7 +44,7 @@ type reached struct {
 func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []childRef, to string) (reached, error) {
 	if to == parentAddress {
 		if meta.Parent == nil {
-			return reached{}, errors.New("this session has no parent")
+			return reached{}, final(errors.New("this session has no parent"))
 		}
 		return reached{id: meta.Parent.Session, authority: inbox.AuthorityChild, peer: policy.PeerParent}, nil
 	}
@@ -56,20 +56,20 @@ func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []c
 	case err != nil:
 		return reached{}, err
 	case id == meta.ID:
-		return reached{}, errors.New("a session can't send a message to itself")
+		return reached{}, final(errors.New("a session can't send a message to itself"))
 	case meta.Parent != nil && id == meta.Parent.Session:
 		return reached{id: id, authority: inbox.AuthorityChild, peer: policy.PeerParent}, nil
 	case slices.ContainsFunc(children, func(c childRef) bool { return c.id == id }):
 		return reached{id: id, authority: inbox.AuthorityParent, peer: policy.PeerChild}, nil
 	case s.cfg.Names == nil:
-		return reached{}, fmt.Errorf("no session %q that this one can reach: only its parent and its children", to)
+		return reached{}, final(fmt.Errorf("no session %q that this one can reach: only its parent and its children", to))
 	}
 	target, err := s.cfg.Sessions.Get(ctx, id)
 	if err != nil {
 		return reached{}, err
 	}
 	if target.Kind != nativeKind && !s.reads(ctx, id) {
-		return reached{}, fmt.Errorf("%s is a wrapped agent with no bridge, so it can't read messages", to)
+		return reached{}, final(fmt.Errorf("%s is a wrapped agent with no bridge, so it can't read messages", to))
 	}
 	_, peer := s.cfg.Names.Of(id, target.ProjectID)
 	return reached{id: id, authority: inbox.AuthoritySession, peer: peer}, nil
@@ -84,11 +84,11 @@ func (s *Server) resolve(ctx context.Context, to string) (event.SessionID, error
 	id, err := s.cfg.Names.Resolve(ctx, to)
 	switch {
 	case errors.Is(err, address.ErrGone):
-		return "", fmt.Errorf("%s is gone: the session was deleted", to)
+		return "", final(fmt.Errorf("%s is gone: the session was deleted", to))
 	case errors.Is(err, address.ErrElsewhere):
-		return "", fmt.Errorf("%s is on another device, which this session can't reach", to)
+		return "", final(fmt.Errorf("%s is on another device, which this session can't reach", to))
 	case errors.Is(err, sessionlog.ErrNotFound), errors.Is(err, address.ErrInvalid):
-		return "", fmt.Errorf("no session %q: give its name, its address or its ID", to)
+		return "", final(fmt.Errorf("no session %q: give its name, its address or its ID", to))
 	}
 	return id, err
 }
@@ -143,13 +143,18 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err := env.Validate(); err != nil {
 		return loop.Posted{}, err
 	}
-	addressed, queued, err := s.queueTopic(ctx, meta, from, to, env)
+	addressed, queued, others, err := s.queueTopic(ctx, meta, from, to, env)
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	// Queued is about the address alone: another subscriber's entry says nothing
+	// about whether this one will get it.
 	if addressed {
 		if !queued {
-			return loop.Posted{}, errors.New("notification has no permitted subscription delivery")
+			if others > 0 {
+				return loop.Posted{}, final(fmt.Errorf("notification to %s refused: it has no permitted subscription delivery (other subscribers' notices were queued)", to))
+			}
+			return loop.Posted{}, final(errors.New("notification has no permitted subscription delivery"))
 		}
 		r, err := s.route(ctx, meta, from.w.view().children, to)
 		_, redacted := redactEnvelope(env, s.knownSecrets())
@@ -179,7 +184,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 
 	l, err := s.hub.use(ctx, target)
 	if errors.Is(err, sessionlog.ErrNotFound) {
-		return loop.Posted{}, fmt.Errorf("session %s is gone", target)
+		return loop.Posted{}, final(fmt.Errorf("session %s is gone", target))
 	}
 	if err != nil {
 		return loop.Posted{}, err
@@ -187,7 +192,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	defer s.hub.done(l)
 	view := l.w.view()
 	if view.ended {
-		return loop.Posted{}, fmt.Errorf("session %s has ended", target)
+		return loop.Posted{}, final(fmt.Errorf("session %s has ended", target))
 	}
 	targetMeta, err := s.cfg.Sessions.Get(ctx, target)
 	if err != nil {
@@ -250,7 +255,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	// Only a delivered answer is kept.
 	stored := s.keepAnswer(ctx, meta, env, from.w.view().tainted, artifacts.ForLocal, askedAt)
 	s.keepReceived(ctx, targetMeta, env, string(n.id), message.SenderTainted, askedAt)
-	posted := loop.Posted{Subscription: subscription, Queued: queued, To: target, Urgent: urgent, Redacted: checked.redacted}
+	posted := loop.Posted{Subscription: subscription, To: target, Urgent: urgent, Redacted: checked.redacted}
 	if stored != nil {
 		posted.StoredArtifact = stored.Receipt(s.now())
 	}

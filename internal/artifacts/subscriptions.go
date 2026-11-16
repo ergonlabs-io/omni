@@ -13,25 +13,41 @@ import (
 )
 
 const (
-	SubscriptionTTL       = 30 * 24 * time.Hour
-	SubscriptionLimit     = 1024
-	SubscriberLimit       = 64
+	SubscriptionTTL   = 30 * 24 * time.Hour
+	SubscriptionLimit = 1024
+	SubscriberLimit   = 64
+	// PeerSubscriptionLimit bounds one paired device in a project, however many
+	// session names it makes up: From on a remote subscribe is the peer's to say.
+	PeerSubscriptionLimit = 64
 	SubscriptionPathLimit = 64
 	NotificationBytes     = 8192
+	// NotificationAttempts bounds retries of one outbox entry. Each failure waits
+	// NotificationBackoff before the subscription's next attempt.
+	NotificationAttempts = 12
+	// notificationsPerSubscription bounds a subscription's outbox: an entry in
+	// flight and one collecting per sender, up to this many.
+	notificationsPerSubscription = 8
+	pendingLimit                 = 4 * SubscriptionLimit
+	// SubscriptionTopicBytes bounds a subscribe or notify topic, not other types'.
+	SubscriptionTopicBytes = 256
 )
 
 // Subscription identities and routes are supplied by the daemon, never by the
 // envelope. PeerKey pins a remote subscriber across device renames/re-pairing.
 type Subscription struct {
-	Subscriber string    `json:"subscriber"`
-	Peer       string    `json:"peer,omitempty"`
-	PeerKey    string    `json:"peer_key,omitempty"`
-	Producer   string    `json:"producer"`
-	Topic      string    `json:"topic"`
-	Paths      []string  `json:"paths"`
-	CreatedAt  time.Time `json:"created_at"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Message    string    `json:"message"`
+	Subscriber string `json:"subscriber"`
+	Peer       string `json:"peer,omitempty"`
+	PeerKey    string `json:"peer_key,omitempty"`
+	// SentAt orders subscribes from one subscriber: a remote one by its signed
+	// envelope time, a local one by admission. An older one never replaces a newer
+	// one or undoes a cancel.
+	SentAt    time.Time `json:"sent_at"`
+	Producer  string    `json:"producer"`
+	Topic     string    `json:"topic"`
+	Paths     []string  `json:"paths"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Message   string    `json:"message"`
 }
 
 func (s Subscription) Key() string { return id(s.PeerKey + "\x00" + s.Subscriber + "\x00" + s.Topic) }
@@ -50,6 +66,26 @@ type Notification struct {
 	Due          time.Time `json:"due"`
 	Messages     []string  `json:"messages,omitempty"`
 	Claimed      bool      `json:"claimed,omitempty"`
+	Attempts     int       `json:"attempts,omitempty"`
+	NextAttempt  time.Time `json:"next_attempt,omitzero"`
+}
+
+// NotificationBackoff is how long a subscription waits after attempt n (1-based)
+// of an entry failed: 1s doubling, at most 15 minutes.
+func NotificationBackoff(n int) time.Duration {
+	d := time.Second
+	for i := 1; i < n && d < 15*time.Minute; i++ {
+		d *= 2
+	}
+	return min(d, 15*time.Minute)
+}
+
+// tombstone remembers a cancel, so an older subscribe that arrives late can't
+// bring the subscription back.
+type tombstone struct {
+	Key    string    `json:"key"`
+	SentAt time.Time `json:"sent_at"`
+	At     time.Time `json:"at"`
 }
 
 type SubscriptionCursor struct {
@@ -62,6 +98,7 @@ type subscriptions struct {
 	Schema        int                           `json:"schema"`
 	Subscriptions []Subscription                `json:"subscriptions"`
 	Pending       []Notification                `json:"pending,omitempty"`
+	Cancelled     []tombstone                   `json:"cancelled,omitempty"`
 }
 
 // subscriptionsChange uses the artifact store's flock and fsync/rename helpers.
@@ -84,11 +121,12 @@ func (s *ProjectStore) subscriptionsChange(ctx context.Context, project string, 
 			if err := json.Unmarshal(data, &x); err != nil {
 				return err
 			}
-			if x.Schema != 1 || len(x.Subscriptions) > SubscriptionLimit || len(x.Pending) > 2*SubscriptionLimit {
+			if x.Schema != 1 || len(x.Subscriptions) > SubscriptionLimit || len(x.Pending) > pendingLimit || len(x.Cancelled) > SubscriptionLimit {
 				return errors.New("invalid subscriptions store")
 			}
 		}
 		x.Subscriptions = slices.DeleteFunc(x.Subscriptions, func(v Subscription) bool { return !v.ExpiresAt.After(now) })
+		x.Cancelled = slices.DeleteFunc(x.Cancelled, func(c tombstone) bool { return !c.At.Add(SubscriptionTTL).After(now) })
 		x.Pending = slices.DeleteFunc(x.Pending, func(n Notification) bool {
 			return !slices.ContainsFunc(x.Subscriptions, func(v Subscription) bool { return v.Key() == n.Subscription })
 		})
@@ -108,44 +146,78 @@ func (s *ProjectStore) subscriptionsChange(ctx context.Context, project string, 
 }
 
 // Subscribe renews or cancels exactly this authenticated subscriber's topic. A
-// retry of the same message does not renew its lifetime or replace its paths.
-func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscription, cancel bool, now time.Time) (Subscription, error) {
-	if v.Subscriber == "" || v.Producer == "" || v.Topic == "" || len(v.Topic) > 256 || len(v.Paths) > SubscriptionPathLimit {
-		return Subscription{}, errors.New("invalid subscription or subscription bounds exceeded")
+// retry of the same message does not renew its lifetime or replace its paths, and
+// a subscribe sent before the one in force (or before a cancel) changes nothing:
+// superseded is true and the result is what is in force.
+func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscription, cancel bool, now time.Time) (out Subscription, superseded bool, err error) {
+	if v.Subscriber == "" || v.Producer == "" || v.Topic == "" || len(v.Topic) > SubscriptionTopicBytes || len(v.Paths) > SubscriptionPathLimit {
+		return Subscription{}, false, errors.New("invalid subscription or subscription bounds exceeded")
 	}
-	err := s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
-		i := slices.IndexFunc(x.Subscriptions, func(old Subscription) bool { return old.Key() == v.Key() })
+	if v.SentAt.IsZero() {
+		v.SentAt = now
+	}
+	v.SentAt = v.SentAt.UTC()
+	err = s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
+		key := v.Key()
+		i := slices.IndexFunc(x.Subscriptions, func(old Subscription) bool { return old.Key() == key })
+		if !cancel && i >= 0 && x.Subscriptions[i].Message == v.Message {
+			v = x.Subscriptions[i]
+			return nil
+		}
+		if i >= 0 && x.Subscriptions[i].SentAt.After(v.SentAt) {
+			v, superseded = x.Subscriptions[i], true
+			return nil
+		}
+		t := slices.IndexFunc(x.Cancelled, func(c tombstone) bool { return c.Key == key })
+		if t >= 0 && x.Cancelled[t].SentAt.After(v.SentAt) {
+			v.Paths, v.ExpiresAt, superseded = nil, now.UTC(), true
+			return nil
+		}
 		if cancel {
 			if i >= 0 {
 				x.Subscriptions = slices.Delete(x.Subscriptions, i, i+1)
 			}
-			x.Pending = slices.DeleteFunc(x.Pending, func(n Notification) bool { return n.Subscription == v.Key() })
+			x.Pending = slices.DeleteFunc(x.Pending, func(n Notification) bool { return n.Subscription == key })
+			if t >= 0 {
+				x.Cancelled = slices.Delete(x.Cancelled, t, t+1)
+			}
+			x.Cancelled = append(x.Cancelled, tombstone{Key: key, SentAt: v.SentAt, At: now.UTC()})
+			if len(x.Cancelled) > SubscriptionLimit {
+				x.Cancelled = x.Cancelled[len(x.Cancelled)-SubscriptionLimit:]
+			}
 			v.ExpiresAt = now
 			return nil
 		}
-		if i >= 0 && x.Subscriptions[i].Message == v.Message {
-			v = x.Subscriptions[i]
-			return nil
-		}
-		count := 0
-		for _, old := range x.Subscriptions {
-			if old.Subscriber == v.Subscriber && old.PeerKey == v.PeerKey {
-				count++
+		if i < 0 {
+			subscriber, peer := 0, 0
+			for _, old := range x.Subscriptions {
+				if old.Subscriber == v.Subscriber && old.PeerKey == v.PeerKey {
+					subscriber++
+				}
+				if v.PeerKey != "" && old.PeerKey == v.PeerKey {
+					peer++
+				}
+			}
+			if subscriber >= SubscriberLimit || peer >= PeerSubscriptionLimit || len(x.Subscriptions) >= SubscriptionLimit {
+				return errors.New("subscription limit reached")
 			}
 		}
-		if i < 0 && (count >= SubscriberLimit || len(x.Subscriptions) >= SubscriptionLimit) {
-			return errors.New("subscription limit reached")
+		if t >= 0 {
+			x.Cancelled = slices.Delete(x.Cancelled, t, t+1)
 		}
 		v.Paths = slices.Clone(v.Paths)
 		v.CreatedAt, v.ExpiresAt = now.UTC(), now.Add(SubscriptionTTL).UTC()
 		if i >= 0 {
 			x.Subscriptions[i] = v
+			// A renewal shows the subscriber is there. An entry that has been failing
+			// since before it goes, so a wedged outbox never outlives a renewal.
+			x.Pending = slices.DeleteFunc(x.Pending, func(n Notification) bool { return n.Subscription == key && n.Attempts > 0 })
 		} else {
 			x.Subscriptions = append(x.Subscriptions, v)
 		}
 		return nil
 	})
-	return v, err
+	return v, superseded, err
 }
 
 func (s *ProjectStore) Subscriptions(ctx context.Context, project string, now time.Time) ([]Subscription, error) {
@@ -165,9 +237,11 @@ func capNotification(text string) string {
 	return text + "…"
 }
 
-// QueueNotification coalesces on subscriber/topic, even across producer sessions.
-// There are at most two entries per subscription: one immutable in flight and one
-// collecting its next window. File notices use only matched subscription paths.
+// QueueNotification coalesces on subscriber, topic and sender: notifies from two
+// senders never share an entry, so each is delivered under its own sender's name
+// and grants. A subscription has at most one entry collecting per sender, besides
+// those in flight, and notificationsPerSubscription in all. A claimed entry is
+// immutable. File notices use only matched subscription paths.
 func (s *ProjectStore) QueueNotification(ctx context.Context, project string, sub Subscription, n Notification, now time.Time, window time.Duration) error {
 	return s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
 		if !slices.ContainsFunc(x.Subscriptions, func(v Subscription) bool { return v.Key() == sub.Key() && v.Message == sub.Message }) {
@@ -185,11 +259,8 @@ func (s *ProjectStore) QueueNotification(ctx context.Context, project string, su
 		}
 		for i := range x.Pending {
 			p := &x.Pending[i]
-			if p.Subscription != n.Subscription || p.Claimed {
+			if p.Subscription != n.Subscription || p.Sender != n.Sender || p.Claimed {
 				continue
-			}
-			if p.ID == n.ID {
-				return nil
 			}
 			for _, path := range n.Paths {
 				if !slices.Contains(p.Paths, path) {
@@ -212,36 +283,81 @@ func (s *ProjectStore) QueueNotification(ctx context.Context, project string, su
 			}
 			return nil
 		}
-		if count >= 2 {
+		if count >= notificationsPerSubscription || len(x.Pending) >= pendingLimit {
 			return errors.New("notification outbox for subscriber is full")
 		}
 		n.Messages = []string{n.ID}
 		n.Text, n.Due = capNotification(n.Text), now.Add(window).UTC()
 		n.Refs = slices.Clone(n.Refs)
+		n.Claimed, n.Attempts, n.NextAttempt = false, 0, time.Time{}
 		x.Pending = append(x.Pending, n)
 		return nil
 	})
 }
 
-func (s *ProjectStore) DueNotifications(ctx context.Context, project string, now time.Time) ([]Notification, error) {
-	var out []Notification
-	err := s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
+// DueNotifications claims, per subscription, its oldest entry if that is due and
+// not waiting out a failure, so a subscription's mail goes in order. busy names
+// subscriptions with a delivery running, which are skipped. next is the earliest
+// time another entry here may be due (zero: none known).
+func (s *ProjectStore) DueNotifications(ctx context.Context, project string, now time.Time, busy func(subscription string) bool) (out []Notification, next time.Time, err error) {
+	err = s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
+		seen := map[string]bool{}
 		for i := range x.Pending {
-			if !x.Pending[i].Due.After(now) && !slices.ContainsFunc(out, func(n Notification) bool { return n.Subscription == x.Pending[i].Subscription }) {
-				x.Pending[i].Claimed = true
-				out = append(out, x.Pending[i])
+			p := &x.Pending[i]
+			if seen[p.Subscription] {
+				continue
 			}
+			seen[p.Subscription] = true
+			if busy != nil && busy(p.Subscription) {
+				continue
+			}
+			at := p.Due
+			if p.NextAttempt.After(at) {
+				at = p.NextAttempt
+			}
+			if at.After(now) {
+				if next.IsZero() || at.Before(next) {
+					next = at
+				}
+				continue
+			}
+			p.Claimed = true
+			out = append(out, *p)
 		}
 		return nil
 	})
-	return out, err
+	return out, next, err
 }
 
+// CompleteNotification drops a delivered entry.
 func (s *ProjectStore) CompleteNotification(ctx context.Context, project, notification string, now time.Time) error {
 	return s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
 		x.Pending = slices.DeleteFunc(x.Pending, func(n Notification) bool { return n.ID == notification && n.Claimed })
 		return nil
 	})
+}
+
+// FailNotification records a failed attempt. A final failure, or one past
+// NotificationAttempts, drops the entry; otherwise it waits NotificationBackoff,
+// keeping its exact bytes. next is when it may be tried again (zero: dropped).
+func (s *ProjectStore) FailNotification(ctx context.Context, project, notification string, final bool, now time.Time) (next time.Time, dropped bool, err error) {
+	err = s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
+		i := slices.IndexFunc(x.Pending, func(n Notification) bool { return n.ID == notification && n.Claimed })
+		if i < 0 {
+			return nil
+		}
+		p := &x.Pending[i]
+		p.Attempts++
+		if final || p.Attempts >= NotificationAttempts {
+			x.Pending = slices.Delete(x.Pending, i, i+1)
+			dropped = true
+			return nil
+		}
+		p.NextAttempt = now.Add(NotificationBackoff(p.Attempts)).UTC()
+		next = p.NextAttempt
+		return nil
+	})
+	return next, dropped, err
 }
 
 // SubscriptionProjects enumerates only ID directories, never display names.

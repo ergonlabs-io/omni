@@ -10203,6 +10203,9 @@
         "producer": {
           "type": "string"
         },
+        "sent_at": {
+          "$ref": "#/$defs/Time"
+        },
         "subscriber": {
           "type": "string"
         },
@@ -10212,6 +10215,7 @@
       },
       "required": [
         "subscriber",
+        "sent_at",
         "producer",
         "topic",
         "paths",
