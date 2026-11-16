@@ -43,7 +43,7 @@ type promptStep struct {
 	Class        string         `json:"class,omitempty"`
 	How          string         `json:"how,omitempty"`
 	Target       *promptTarget  `json:"target,omitempty"`
-	URLAfter     string         `json:"url_after,omitempty"`
+	URLAfter     string         `json:"url_after_from_page,omitempty"`
 	HeadingAfter string         `json:"heading_after_from_page,omitempty"`
 	Write        bool           `json:"sent_a_change,omitempty"`
 	Mistake      string         `json:"marked_mistake,omitempty"`
@@ -92,7 +92,7 @@ type promptNote struct {
 
 type prompt struct {
 	Goal    string       `json:"goal_in_the_persons_words,omitempty"`
-	Start   string       `json:"recording_began_at"`
+	Start   string       `json:"recording_began_at_from_page"`
 	StartAt int          `json:"start_at,omitempty"`
 	Steps   []promptStep `json:"steps"`
 	Notes   []promptNote `json:"notes_in_the_persons_words,omitempty"`
@@ -125,6 +125,11 @@ func UserPrompt(t *skillrec.Trace, frames []int) ([]byte, error) {
 				pt.Name = ""
 			}
 			for _, a := range e.Target.Ancestors {
+				// An ancestor whose name omni didn't keep can't scope anything: it isn't
+				// offered.
+				if a.Name == skillrec.Withheld {
+					continue
+				}
 				pt.Ancestors = append(pt.Ancestors, promptAncestor{Role: a.Role, Name: a.Name})
 			}
 			if e.Target.Row != nil {

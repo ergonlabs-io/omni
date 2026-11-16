@@ -10,10 +10,38 @@ import (
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 )
 
-// page is a text a page showed, as SKILL.md and a review say it: quoted, and marked as
-// the page's, never as omni's own words.
+// page is a text a page showed, as SKILL.md and a review say it: a code span, which
+// markdown renders as it is (no link, emphasis or heading in it does anything), and
+// marked as the page's, never as omni's own words.
 func page(s string) string {
-	return strconv.Quote(strings.Join(strings.Fields(s), " ")) + " (text from the page)"
+	return codeSpan(s) + " (text from the page)"
+}
+
+// codeSpan is s on one line as a markdown code span: fenced by one more backtick than
+// the longest run in it, with spaces inside the fence so a backtick at either end
+// stays text. Control characters are quoted.
+func codeSpan(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '\uFFFD'
+		}
+		return r
+	}, s)
+	run, longest := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	if s == "" {
+		return fence + " " + fence
+	}
+	return fence + " " + s + " " + fence
 }
 
 // person is the person's words, quoted and marked as theirs.
@@ -54,7 +82,7 @@ func valueText(v *skillrun.Value, p *skillrun.Plan) string {
 func stepLine(s skillrun.Step, p *skillrun.Plan) string {
 	switch s.Op {
 	case skillrun.OpNavigate:
-		return "Open " + strconv.Quote(s.Path) + "."
+		return "Open " + page(s.Path) + "."
 	case skillrun.OpClick:
 		return "Click " + locatorText(s.Target) + "."
 	case skillrun.OpType:
@@ -71,7 +99,7 @@ func stepLine(s skillrun.Step, p *skillrun.Plan) string {
 	case skillrun.OpExtractTable:
 		cols := make([]string, len(s.Columns))
 		for i, c := range s.Columns {
-			cols[i] = strconv.Quote(c)
+			cols[i] = codeSpan(c)
 		}
 		return fmt.Sprintf("Read the %s, columns %s (text from the page), as %s.", locatorText(s.Target), strings.Join(cols, ", "), s.Output)
 	}
@@ -131,7 +159,7 @@ func SkillMD(p *skillrun.Plan, t *skillrec.Trace) string {
 		if s.Post == nil {
 			continue
 		}
-		line := fmt.Sprintf("- After step %s the page is at %s", strings.TrimPrefix(s.StepID, "s"), strconv.Quote(s.Post.Path))
+		line := fmt.Sprintf("- After step %s the page is at %s", strings.TrimPrefix(s.StepID, "s"), page(s.Post.Path))
 		if s.Post.Heading != "" {
 			line += " and shows the heading " + page(s.Post.Heading)
 		}
@@ -144,7 +172,7 @@ func SkillMD(p *skillrun.Plan, t *skillrec.Trace) string {
 		fmt.Fprintf(&b, "- Values are in %s, after %s.\n", c.Expect, page(c.Prefix))
 	}
 	for _, inv := range p.Invariants {
-		fmt.Fprintf(&b, "- %s's column %s adds up to %s.\n", inv.Sum, strconv.Quote(inv.Column), inv.Equals)
+		fmt.Fprintf(&b, "- %s's column %s adds up to %s.\n", inv.Sum, codeSpan(inv.Column), inv.Equals)
 	}
 	b.WriteString("\n## Output\n\n")
 	for _, s := range p.Steps {

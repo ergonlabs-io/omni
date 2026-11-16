@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -32,6 +33,9 @@ type Recordings struct {
 	Home string
 	// ModelFor is the skill generator's model for a project. Nil has none.
 	ModelFor func(event.ProjectID) (skillgen.Model, error)
+
+	genMu      sync.Mutex
+	generating map[event.ProjectID]bool // one generation per project at a time
 
 	stopSweep func()
 }

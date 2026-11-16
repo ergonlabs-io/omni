@@ -410,13 +410,22 @@ func TestASessionWithNoCapacityIsRefused(t *testing.T) {
 // isGatewayProbe is the one other caller. A gateway's test call is a person's click, one
 // call of a few tokens with no session to count it against, so no budget or capacity slot
 // sees it, and 08-configuration.md says so. daemon's onGateway is a Provider itself, and
-// only passes on what send gave it. The skill generator's one call (TEACH-04) is the
-// other: a person's `omni skill generate`, whose body must never be a session's stored
-// request, so it can't go through send either. Nothing else gets to be here.
+// only passes on what send gave it. Nothing else gets to be here.
 func isGatewayProbe(path string) bool {
 	path = filepath.ToSlash(path)
-	return strings.HasSuffix(path, "internal/provider/probe.go") || strings.HasSuffix(path, "internal/daemon/models.go") ||
-		strings.HasSuffix(path, "internal/skillgen/model.go")
+	return strings.HasSuffix(path, "internal/provider/probe.go") || strings.HasSuffix(path, "internal/daemon/models.go")
+}
+
+// isSkillGenerator is the skill generator's one call, and only that function: a
+// person's `omni skill generate`, whose body must never be a session's stored request,
+// so it can't go through send. The daemon holds it to the project's budget before it
+// and charges the day ledger after it instead. Another call in that file is not exempt.
+func isSkillGenerator(path string, fn *ast.FuncDecl) bool {
+	if !strings.HasSuffix(filepath.ToSlash(path), "internal/skillgen/model.go") || fn == nil || fn.Name.Name != "Generate" || fn.Recv == nil || len(fn.Recv.List) != 1 {
+		return false
+	}
+	id, ok := fn.Recv.List[0].Type.(*ast.Ident)
+	return ok && id.Name == "ProviderModel"
 }
 
 func TestNothingButSendCallsAProvider(t *testing.T) {
@@ -435,9 +444,13 @@ func TestNothingButSendCallsAProvider(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		var fn *ast.FuncDecl
 		ast.Inspect(f, func(n ast.Node) bool {
+			if d, ok := n.(*ast.FuncDecl); ok {
+				fn = d
+			}
 			if c, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Stream" && !isGatewayProbe(path) {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Stream" && !isGatewayProbe(path) && !isSkillGenerator(path, fn) {
 					found = append(found, filepath.ToSlash(path))
 				}
 			}

@@ -26,8 +26,10 @@
 // review and trial; it is never active.
 //
 // The call goes through no session: its body is built here, sent once, and kept
-// nowhere, and once the call returns the recording's keyframes are deleted, sent or
-// not.
+// nowhere. The daemon holds it to the project's day budget before it and charges what
+// it used to the day ledger after it, one generation per project at a time. Once the
+// model has been called the recording's keyframes are deleted, sent or not; pictures go
+// only by the hashes the person agreed to for this generation.
 package skillgen
 
 import (

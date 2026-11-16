@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 
+	"github.com/ergonlabs-io/omni/internal/breaker"
+	"github.com/ergonlabs-io/omni/internal/ledger"
+
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
@@ -16,7 +19,15 @@ import (
 // imports this package.
 type Generator interface {
 	PrepareGenerate(ctx context.Context, project event.ProjectID, id string) (SkillGeneratePrep, error)
-	Generate(ctx context.Context, project event.ProjectID, p SkillGenerateParams) (SkillGenerateResult, error)
+	Generate(ctx context.Context, project event.ProjectID, p SkillGenerateParams, spend GenSpend) (SkillGenerateResult, error)
+}
+
+// GenSpend holds a generation's one model call to the project's budget, as a
+// session's calls are held, though it is no session's: Admit is asked just before the
+// call, and Charge puts what it used in the day ledger, with no body.
+type GenSpend struct {
+	Admit  func(model string) error
+	Charge func(u event.ModelUsage)
 }
 
 type (
@@ -136,5 +147,34 @@ func (c *call) skillGenerate(p SkillGenerateParams) (SkillGenerateResult, error)
 		return SkillGenerateResult{}, err
 	}
 	p.Token = ""
-	return g.Generate(c.ctx, project, p)
+	return g.Generate(c.ctx, project, p, c.s.genSpend(c.ctx, project))
 }
+
+// genSpend is the budget a generation in project is held to: the day's limits, which
+// every session's spending counts towards, and a dollar limit only for a model omni has
+// a price for. A generation is one call, so a session's own limits have nothing yet to
+// count.
+func (s *Server) genSpend(ctx context.Context, project event.ProjectID) GenSpend {
+	return GenSpend{
+		Admit: func(model string) error {
+			return s.admit(ctx, event.SessionMeta{ProjectID: project, Model: model}, admitGenerate)
+		},
+		Charge: func(u event.ModelUsage) {
+			if s.cfg.Spend == nil {
+				return
+			}
+			now := s.now()
+			spend := ledger.DefaultPrices().BudgetSpend(u, now)
+			if spend == (ledger.Spend{}) {
+				return
+			}
+			if err := s.cfg.Spend.Add(breaker.Entry{At: now, Session: GenSession(project), Kind: breaker.KindSkillGenerator, Spend: spend}); err != nil {
+				s.logf("skill generator in %s: add its call to the day's spending: %v", project, err)
+			}
+		},
+	}
+}
+
+// GenSession is how the day ledger names a project's skill generator: it is no
+// session, and its spending is the project's.
+func GenSession(project event.ProjectID) string { return "skill-generator/" + string(project) }

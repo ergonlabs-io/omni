@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,8 +32,12 @@ func generatorModel(m Models) func(event.ProjectID) (skillgen.Model, error) {
 		if model == "" || !own {
 			return nil, errNoGeneratorModel
 		}
-		if strings.HasSuffix(model, ":free") {
-			return nil, fmt.Errorf("%s is a free provider's model, and a recording's trace never goes to one", model)
+		base := ""
+		if eff, err := m.loadIn(id); err == nil && eff.NativeBackend.V != "" {
+			base = eff.Backends.V[eff.NativeBackend.V].BaseURL
+		}
+		if freeTier(model, base) {
+			return nil, fmt.Errorf("%s is a free provider's model, or one its backend may route to one, and a recording's trace never goes to one", strings.TrimSpace(model))
 		}
 		p, _, err := m.Provider(event.SessionMeta{ProjectID: id, Model: model})
 		if err != nil {
@@ -40,6 +45,23 @@ func generatorModel(m Models) func(event.ProjectID) (skillgen.Model, error) {
 		}
 		return skillgen.ProviderModel{P: p, Model: model}, nil
 	}
+}
+
+// freeTier says whether a model is, or may be routed to, a free provider's: a :free
+// variant by any spelling, or a router alias on a backend that routes (OpenRouter's
+// auto and free routers pick the endpoint, which the person never chose).
+func freeTier(model, base string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if strings.HasSuffix(m, ":free") || strings.Contains(m, ":free:") || strings.HasSuffix(m, "/free") || m == "free" {
+		return true
+	}
+	if u, err := url.Parse(base); err == nil {
+		host := strings.ToLower(u.Hostname())
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
+			return strings.HasPrefix(m, "openrouter/") || !strings.Contains(m, "/")
+		}
+	}
+	return false
 }
 
 func stepField(e skillrec.Event) string {
@@ -118,11 +140,18 @@ func (r *Recordings) model(project event.ProjectID) (skillgen.Model, error) {
 	return r.ModelFor(project)
 }
 
-// Generate records the person's confirmations and makes the pending version.
-func (r *Recordings) Generate(ctx context.Context, project event.ProjectID, p api.SkillGenerateParams) (api.SkillGenerateResult, error) {
+// Generate records the person's confirmations and makes the pending version. One
+// generation runs per project at a time; the confirmations and the pictures the person
+// agreed to are handed to it as they were given, never re-read from files another
+// generation could have written since.
+func (r *Recordings) Generate(ctx context.Context, project event.ProjectID, p api.SkillGenerateParams, spend api.GenSpend) (api.SkillGenerateResult, error) {
 	if err := r.on(); err != nil {
 		return api.SkillGenerateResult{}, err
 	}
+	if !r.startGenerating(project) {
+		return api.SkillGenerateResult{}, skillgen.ErrBusy
+	}
+	defer r.doneGenerating(project)
 	m, err := r.model(project)
 	if err != nil {
 		return api.SkillGenerateResult{}, err
@@ -143,15 +172,12 @@ func (r *Recordings) Generate(ctx context.Context, project event.ProjectID, p ap
 		}
 		rv.Derivations[d.Seq] = d.Tag
 	}
+	// Kept in the recording, for a review to show later; the generation itself goes by rv.
 	if _, err := r.Store.SetReview(project, p.RecordingID, rv); err != nil {
 		return api.SkillGenerateResult{}, err
 	}
-	if len(p.Frames) > 0 {
-		if err := r.Store.ConfirmFrames(project, p.RecordingID, p.Frames); err != nil {
-			return api.SkillGenerateResult{}, err
-		}
-	}
-	res, err := skillgen.Generate(ctx, skillgen.Options{Home: r.Home, Store: r.Store, Project: project, Recording: p.RecordingID, Model: m, Replace: p.Replace, Now: time.Now})
+	res, err := skillgen.Generate(ctx, skillgen.Options{Home: r.Home, Store: r.Store, Project: project, Recording: p.RecordingID, Model: m,
+		Review: rv, Frames: p.Frames, Replace: p.Replace, Admit: spend.Admit, Charge: spend.Charge, Now: time.Now})
 	if err != nil {
 		return api.SkillGenerateResult{}, err
 	}
@@ -165,4 +191,24 @@ func (r *Recordings) Generate(ctx context.Context, project event.ProjectID, p ap
 		out.Questions = append(out.Questions, q.Text)
 	}
 	return out, nil
+}
+
+// startGenerating takes the project's one generation slot, or says it is taken.
+func (r *Recordings) startGenerating(project event.ProjectID) bool {
+	r.genMu.Lock()
+	defer r.genMu.Unlock()
+	if r.generating == nil {
+		r.generating = map[event.ProjectID]bool{}
+	}
+	if r.generating[project] {
+		return false
+	}
+	r.generating[project] = true
+	return true
+}
+
+func (r *Recordings) doneGenerating(project event.ProjectID) {
+	r.genMu.Lock()
+	defer r.genMu.Unlock()
+	delete(r.generating, project)
 }

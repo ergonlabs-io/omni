@@ -173,7 +173,7 @@ func skillGenerate(ctx context.Context, d keyCaller, cmd generateCmd, in io.Read
 			fmt.Fprintln(out, "They won't be sent.")
 		}
 	}
-	fmt.Fprintln(out, "Once the generator returns, the pictures are deleted, sent or not.")
+	fmt.Fprintln(out, "Once the model has been asked, the pictures are deleted, sent or not.")
 	var res api.SkillGenerateResult
 	if err := d.call(ctx, "skill.generate", p, &res); err != nil {
 		return err

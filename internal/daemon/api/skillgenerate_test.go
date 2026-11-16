@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
 )
@@ -26,7 +29,7 @@ func (f *fakeGenerator) PrepareGenerate(_ context.Context, project event.Project
 	return SkillGeneratePrep{RecordingID: id, Skill: "read-portfolio", Model: "claude-fixture"}, nil
 }
 
-func (f *fakeGenerator) Generate(_ context.Context, project event.ProjectID, p SkillGenerateParams) (SkillGenerateResult, error) {
+func (f *fakeGenerator) Generate(_ context.Context, project event.ProjectID, p SkillGenerateParams, spend GenSpend) (SkillGenerateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, p)
@@ -72,5 +75,41 @@ func TestOnlyAPersonGeneratesASkill(t *testing.T) {
 	refused(t, phone, "skill.generate", SkillGenerateParams{SkillRecordRef: ref}, CodeNotPermitted)
 	if len(gen.calls) != 1 {
 		t.Fatal("a paired device reached the generator")
+	}
+}
+
+// A generation's call is held to the project's day budget, which every session's
+// spending counts towards, and what it used goes in the day ledger under the project's
+// skill generator, where the next generation and every session count it.
+func TestAGenerationIsHeldToTheBudget(t *testing.T) {
+	h := newHarness(t)
+	h.srv.cfg.Spend = breaker.OpenDay(filepath.Join(h.home, "spend"))
+	limit := Budget{DayTokens: 1000}
+	h.srv.cfg.Budget = func(event.ProjectID) (Budget, error) { return limit, nil }
+	spend := h.srv.genSpend(context.Background(), "prj_a")
+	if err := spend.Admit("claude-fixture"); err != nil {
+		t.Fatalf("nothing spent yet: %v", err)
+	}
+	in := int64(1200)
+	spend.Charge(event.ModelUsage{Provider: "anthropic", Model: "claude-fixture", InputTokens: &in})
+	got, err := h.srv.cfg.Spend.Today(h.srv.now(), breaker.KindSkillGenerator)
+	if err != nil || got.Tokens != 1200 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(h.home, "spend", breaker.DayOf(h.srv.now())+".jsonl"))
+	if !strings.Contains(string(data), `"session":"skill-generator/prj_a"`) || !strings.Contains(string(data), `"kind":"skill_generator"`) {
+		t.Fatalf("%s", data)
+	}
+	if err := spend.Admit("claude-fixture"); err == nil || !strings.Contains(err.Error(), "day_max_tokens") {
+		t.Fatalf("an exhausted day let a generation through: %v", err)
+	}
+	// A dollar limit can't be kept to on a model omni has no price for.
+	limit = Budget{DayDollars: 5}
+	if err := spend.Admit("model-with-no-price"); err == nil {
+		t.Fatal("an unpriced model passed a dollar budget")
+	}
+	limit = Budget{Broken: "budget.day_max_tokens"}
+	if err := spend.Admit("claude-fixture"); err == nil {
+		t.Fatal("a broken budget let a generation through")
 	}
 }

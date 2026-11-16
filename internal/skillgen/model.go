@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
@@ -27,7 +28,9 @@ type Model interface {
 	Name() string
 	// TakesImages says whether keyframes can go with the call at all.
 	TakesImages() bool
-	Generate(ctx context.Context, req Request) (string, error)
+	// Generate makes the call. Usage is what the provider said the call used, when it
+	// said, whether or not the answer is one Go takes.
+	Generate(ctx context.Context, req Request) (answer string, usage *event.ModelUsage, err error)
 }
 
 // maxAnswer is the most text an answer may have: more is no plan.
@@ -71,56 +74,66 @@ func (m ProviderModel) Body(req Request) ([]byte, error) {
 	return nil, fmt.Errorf("the skill generator doesn't speak the %s API", m.P.Family())
 }
 
-// Generate makes the call and returns the answer's visible text.
-func (m ProviderModel) Generate(ctx context.Context, req Request) (string, error) {
+// Generate makes the call and returns the answer's visible text. It is the one place
+// outside a session's send that calls a provider: the body must never become a
+// session's stored request, so the daemon holds it to the project's budget and charges
+// its usage around it instead.
+func (m ProviderModel) Generate(ctx context.Context, req Request) (string, *event.ModelUsage, error) {
 	if len(req.Images) > 0 && !m.TakesImages() {
-		return "", fmt.Errorf("%s isn't known to take pictures", m.Model)
+		return "", nil, fmt.Errorf("%s isn't known to take pictures", m.Model)
 	}
 	body, err := m.Body(req)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	s, err := m.P.Stream(ctx, provider.Request{Model: m.Model, Body: body})
 	body = nil
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer s.Close()
 	var text strings.Builder
 	for {
 		ev, err := s.Next()
 		if errors.Is(err, io.EOF) {
-			return "", errors.New("the model's answer ended before it was done")
+			return "", nil, errors.New("the model's answer ended before it was done")
 		}
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		switch ev.Type {
 		case provider.EventTextDelta:
 			var d provider.TextDelta
 			if err := json.Unmarshal(ev.Data, &d); err != nil {
-				return "", err
+				return "", nil, err
 			}
 			if text.Len()+len(d.Text) > maxAnswer {
-				return "", errors.New("the model's answer is too long to be a plan")
+				return "", nil, errors.New("the model's answer is too long to be a plan")
 			}
 			text.WriteString(d.Text)
 		case provider.EventToolCallStart:
-			return "", errors.New("the model asked for a tool, and the generator offers none")
+			return "", nil, errors.New("the model asked for a tool, and the generator offers none")
 		case provider.EventDone:
 			var d provider.Done
 			if err := json.Unmarshal(ev.Data, &d); err != nil {
-				return "", err
+				return "", nil, err
+			}
+			u := d.Usage.ModelUsage
+			if u.Model == "" {
+				u.Model = m.Model
+			}
+			if u.Provider == "" {
+				u.Provider = m.P.Family()
 			}
 			switch {
 			case len(d.ToolCalls) > 0:
-				return "", errors.New("the model asked for a tool, and the generator offers none")
+				return "", &u, errors.New("the model asked for a tool, and the generator offers none")
 			case d.StopReason == provider.StopMaxTokens:
-				return "", errors.New("the model's answer was cut off")
+				return "", &u, errors.New("the model's answer was cut off")
 			case d.StopReason != provider.StopEnd:
-				return "", fmt.Errorf("the model stopped: %s", d.StopReason)
+				return "", &u, fmt.Errorf("the model stopped: %s", d.StopReason)
 			}
-			return text.String(), nil
+			return text.String(), &u, nil
 		}
 	}
 }

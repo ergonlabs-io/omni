@@ -74,15 +74,20 @@ func (f *genPane) Do(_ context.Context, args map[string]any) (json.RawMessage, e
 }
 
 type genModel struct {
-	answer string
-	asked  int
+	answer         string
+	asked          int
+	block, started chan struct{}
 }
 
 func (g *genModel) Name() string      { return "fixture-model" }
 func (g *genModel) TakesImages() bool { return false }
-func (g *genModel) Generate(context.Context, skillgen.Request) (string, error) {
+func (g *genModel) Generate(context.Context, skillgen.Request) (string, *event.ModelUsage, error) {
 	g.asked++
-	return g.answer, nil
+	if g.block != nil {
+		g.started <- struct{}{}
+		<-g.block
+	}
+	return g.answer, nil, nil
 }
 
 // Through the daemon: what the recording asks the person, then their confirmations
@@ -129,10 +134,10 @@ func TestGenerateThroughTheDaemon(t *testing.T) {
 	}
 	ref := api.SkillRecordRef{RecordingID: rec.ID()}
 	// Without the person's yes to the account, nothing is generated and the model isn't asked.
-	if _, err := r.Generate(context.Background(), "prj_a", api.SkillGenerateParams{SkillRecordRef: ref}); !errors.Is(err, skillgen.ErrRefused) || model.asked != 0 {
+	if _, err := r.Generate(context.Background(), "prj_a", api.SkillGenerateParams{SkillRecordRef: ref}, api.GenSpend{}); !errors.Is(err, skillgen.ErrRefused) || model.asked != 0 {
 		t.Fatalf("%v %d", err, model.asked)
 	}
-	res, err := r.Generate(context.Background(), "prj_a", api.SkillGenerateParams{SkillRecordRef: ref, ConfirmIdentity: true})
+	res, err := r.Generate(context.Background(), "prj_a", api.SkillGenerateParams{SkillRecordRef: ref, ConfirmIdentity: true}, api.GenSpend{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,5 +151,52 @@ func TestGenerateThroughTheDaemon(t *testing.T) {
 	r.On = func() bool { return false }
 	if _, err := r.PrepareGenerate(context.Background(), "prj_a", rec.ID()); err == nil {
 		t.Fatal("generation answered with recorded skills off")
+	}
+}
+
+// A free provider's model is refused by any spelling, and so is a router alias on a
+// backend that picks the endpoint itself.
+func TestFreeTiersAreRefusedHoweverSpelled(t *testing.T) {
+	for model, free := range map[string]bool{
+		"vendor/some-model:free": true, "Vendor/Some-Model:FREE": true, " vendor/some-model:free ": true, "openrouter/free": true,
+		"claude-fixture": false, "vendor/some-model": false,
+	} {
+		if got := freeTier(model, ""); got != free {
+			t.Errorf("freeTier(%q) = %v", model, got)
+		}
+	}
+	for model, free := range map[string]bool{"openrouter/auto": true, "auto": true, "anthropic/claude-x": false} {
+		if got := freeTier(model, "https://openrouter.ai/api/v1"); got != free {
+			t.Errorf("on openrouter, freeTier(%q) = %v", model, got)
+		}
+	}
+}
+
+// One generation per project at a time: a second, while the first's call is out, is
+// refused, and refused before any call, it leaves the recording's pictures alone.
+func TestOneGenerationPerProject(t *testing.T) {
+	home := t.TempDir()
+	store := skillrec.NewStore(home)
+	r := &Recordings{On: func() bool { return true }, Store: store, Keys: keychaintest.New(), Home: home}
+	model := &genModel{answer: `{"steps": []}`}
+	r.ModelFor = func(event.ProjectID) (skillgen.Model, error) { return model, nil }
+	ref := api.SkillRecordRef{RecordingID: "rec_0123456789abcdef"}
+	done := make(chan error, 1)
+	// The first holds the slot while its call is out; its recording needn't exist for
+	// that, as the slot is taken first.
+	r.startGenerating("prj_a")
+	if _, err := r.Generate(context.Background(), "prj_a", api.SkillGenerateParams{SkillRecordRef: ref}, api.GenSpend{}); !errors.Is(err, skillgen.ErrBusy) {
+		t.Fatalf("%v", err)
+	}
+	go func() {
+		_, err := r.Generate(context.Background(), "prj_b", api.SkillGenerateParams{SkillRecordRef: ref}, api.GenSpend{})
+		done <- err
+	}()
+	if err := <-done; errors.Is(err, skillgen.ErrBusy) {
+		t.Fatal("another project's generation was held up")
+	}
+	r.doneGenerating("prj_a")
+	if !r.startGenerating("prj_a") {
+		t.Fatal("the slot wasn't given back")
 	}
 }

@@ -57,6 +57,7 @@ type builder struct {
 	allowed map[string]bool // every string the plan may hold, and why it may
 	plan    *skillrun.Plan
 	outSeq  map[string]int // output name -> its mark's seq
+	outOf   map[string]int // output name -> the step it was marked on
 	outOp   map[string]string
 	params  map[string]int // param -> the step it is typed into
 	columns map[string][]string
@@ -102,11 +103,19 @@ func Ready(t *skillrec.Trace) error {
 // Build turns a proposal into a plan: code's derivations, then every check. It refuses,
 // naming each reason, rather than fix anything the model wrote.
 func Build(t *skillrec.Trace, read Captures, p *Proposal) (*skillrun.Plan, error) {
+	b, err := build(t, read, p)
+	if err != nil {
+		return nil, err
+	}
+	return b.plan, nil
+}
+
+func build(t *skillrec.Trace, read Captures, p *Proposal) (*builder, error) {
 	if err := Ready(t); err != nil {
 		return nil, err
 	}
 	b := &builder{t: t, read: read, events: map[int]*skillrec.Event{}, allowed: map[string]bool{},
-		outSeq: map[string]int{}, outOp: map[string]string{}, params: map[string]int{}, columns: map[string][]string{}}
+		outSeq: map[string]int{}, outOf: map[string]int{}, outOp: map[string]string{}, params: map[string]int{}, columns: map[string][]string{}}
 	if t.Review != nil {
 		b.rv = *t.Review
 	}
@@ -150,7 +159,13 @@ func Build(t *skillrec.Trace, read Captures, p *Proposal) (*skillrun.Plan, error
 			continue
 		}
 		kept[ps.Seq] = true
+		before := len(b.errs)
 		b.step(ps, e)
+		// A kept step is in the plan, or the plan is refused with why: never left out
+		// quietly.
+		if len(b.errs) == before && !slices.ContainsFunc(b.plan.Steps, func(s skillrun.Step) bool { return s.StepID == StepID(ps.Seq) }) {
+			b.bad("step %d is kept, and isn't in the plan", ps.Seq)
+		}
 	}
 	b.drops(kept)
 	b.identity(p)
@@ -167,7 +182,7 @@ func Build(t *skillrec.Trace, read Captures, p *Proposal) (*skillrun.Plan, error
 	if len(b.errs) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrRefused, strings.Join(b.errs, "; "))
 	}
-	return b.plan, nil
+	return b, nil
 }
 
 // origins is where a plan may go: the recording's own origin, which on a practice site
@@ -297,6 +312,10 @@ func (b *builder) within(seq int, t *skillrec.Target, w *PLocator) (*skillrun.Lo
 	if w == nil {
 		return nil, true
 	}
+	if w.Name == skillrec.Withheld {
+		b.bad("step %d: within names a text omni didn't keep, which no plan can find", seq)
+		return nil, false
+	}
 	if t != nil {
 		for _, a := range t.Ancestors {
 			if a.Role != w.Role || a.Name != w.Name {
@@ -306,6 +325,7 @@ func (b *builder) within(seq int, t *skillrec.Target, w *PLocator) (*skillrun.Lo
 			if a.Name != "" {
 				name, ok := b.pageText(a.Name, a.NameRef)
 				if !ok {
+					b.bad("step %d: the name of within %s isn't one a plan can use", seq, w.Role)
 					return nil, false
 				}
 				loc.Name = name
@@ -459,7 +479,6 @@ func (b *builder) value(v *PValue, e *skillrec.Event) *skillrun.Value {
 			return nil
 		}
 		b.params[v.Param] = e.Seq
-		b.allow(v.Param)
 		prm := skillrun.Param{Type: "string"}
 		if proposed("derivation", "") != nil {
 			prm.Type = "date"
@@ -495,8 +514,15 @@ func (b *builder) value(v *PValue, e *skillrec.Event) *skillrun.Value {
 			b.bad("step %d: output %q goes into it, and the person confirmed no such link", e.Seq, v.Output)
 			return nil
 		}
-		at, ok := b.outSeq[v.Output]
-		if !ok || b.outOp[v.Output] != skillrun.OpExtractValue || at < link.AfterSeq || at > e.Seq {
+		// The link names the step after which the page showed the text: the output is
+		// the one value the person marked on that step, before this one.
+		var named []string
+		for name, at := range b.outSeq {
+			if b.outOp[name] == skillrun.OpExtractValue && b.outOf[name] == link.AfterSeq && at < e.Seq {
+				named = append(named, name)
+			}
+		}
+		if len(named) != 1 || named[0] != v.Output {
 			b.bad("step %d: output %q isn't the text the recorded link names", e.Seq, v.Output)
 			return nil
 		}
@@ -581,7 +607,7 @@ func (b *builder) extract(ps PStep, e *skillrec.Event) {
 		b.bad("step %d is an output, which is op extract_value or extract_table, not %q", e.Seq, ps.Op)
 		return
 	}
-	b.outSeq[e.Output], b.outOp[e.Output] = e.Seq, ps.Op
+	b.outSeq[e.Output], b.outOp[e.Output], b.outOf[e.Output] = e.Seq, ps.Op, e.OfSeq
 	b.plan.Steps = append(b.plan.Steps, s)
 }
 
@@ -701,14 +727,16 @@ func (b *builder) period(p *Proposal) {
 			date = name
 		}
 	}
-	prefix := p.PeriodPrefix
-	if prefix == "" {
-		for _, t := range texts {
-			if i := strings.IndexFunc(t, func(r rune) bool { return r >= '0' && r <= '9' }); i > 0 {
-				prefix = strings.TrimSpace(t[:i])
-				break
-			}
+	prefix := ""
+	for _, t := range texts {
+		if i := strings.IndexFunc(t, func(r rune) bool { return r >= '0' && r <= '9' }); i > 0 {
+			prefix = strings.TrimSpace(t[:i])
+			break
 		}
+	}
+	if p.PeriodPrefix != "" && p.PeriodPrefix != prefix {
+		b.bad("period prefix %q isn't the one code derives from the page (%q)", p.PeriodPrefix, prefix)
+		return
 	}
 	if prefix == "" {
 		return
@@ -730,14 +758,16 @@ func (b *builder) period(p *Proposal) {
 // currency is the check that the page shows values in the recorded currency.
 func (b *builder) currency(p *Proposal) {
 	texts := b.contextTexts("currency_text")
-	prefix := p.CurrencyPrefix
-	if prefix == "" {
-		for _, t := range texts {
-			if loc := currencyCode.FindStringIndex(t); loc != nil && loc[0] > 0 {
-				prefix = strings.TrimSpace(t[:loc[0]])
-				break
-			}
+	prefix := ""
+	for _, t := range texts {
+		if loc := currencyCode.FindStringIndex(t); loc != nil && loc[0] > 0 {
+			prefix = strings.TrimSpace(t[:loc[0]])
+			break
 		}
+	}
+	if p.CurrencyPrefix != "" && p.CurrencyPrefix != prefix {
+		b.bad("currency prefix %q isn't the one code derives from the page (%q)", p.CurrencyPrefix, prefix)
+		return
 	}
 	if prefix == "" {
 		return
@@ -788,28 +818,34 @@ func (b *builder) provenance() {
 		b.bad("%v", err)
 		return
 	}
-	var walk func(v any, params bool)
-	walk = func(v any, params bool) {
+	// A param's name is the one string the model writes: it may be a key of params or
+	// the value of a "param" field, and nowhere else. Every other string is checked
+	// against what Go let in.
+	param := func(s string) bool { _, ok := b.params[s]; return ok }
+	var walk func(v any, key string, params bool)
+	walk = func(v any, key string, params bool) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, e := range x {
-				// A param's name is a key of params; every other key is the plan's own.
-				if !(params && b.allowed[k]) && !planKeys[k] {
+				if !(params && param(k)) && !planKeys[k] {
 					b.bad("the plan holds %q, which is neither omni's, the recording's, nor the person's", k)
 				}
-				walk(e, k == "params" && !params)
+				walk(e, k, k == "params" && !params)
 			}
 		case []any:
 			for _, e := range x {
-				walk(e, false)
+				walk(e, key, false)
 			}
 		case string:
+			if key == "param" && param(x) {
+				return
+			}
 			if !b.allowed[x] {
 				b.bad("the plan holds %q, which is neither omni's, the recording's, nor the person's", x)
 			}
 		}
 	}
-	walk(generic, false)
+	walk(generic, "", false)
 }
 
 // planKeys are the plan's own field names.

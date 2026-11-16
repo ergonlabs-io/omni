@@ -81,6 +81,9 @@ const (
 	KindWrapped = "wrapped"
 	KindNative  = "native"
 	KindChannel = "channel"
+	// KindSkillGenerator is the skill generator's one call per generation: no
+	// session's, and counted towards the day's limits like any.
+	KindSkillGenerator = "skill_generator"
 )
 
 // Limits are what a person said a session may do. A zero limit is one nobody set.

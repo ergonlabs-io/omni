@@ -29,7 +29,7 @@ func TestAValidAnswerBecomesAPendingVersion(t *testing.T) {
 			d := imperfect(t, demoOptions{})
 			d.review(t, confirmed)
 			m, b := replayed(t, d, family, good, nil, nil)
-			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: m})
+			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: m})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestAValidAnswerBecomesAPendingVersion(t *testing.T) {
 			}
 			md := res.SkillMD
 			for _, want := range []string{`"Each day, read the total value and the holdings of my brokerage account, as of today." (your words)`,
-				`link "Holdings" (text from the page) in navigation "Account" (text from the page)`, `"the total is in the Summary box" (your words)`,
+				"link ` Holdings ` (text from the page) in navigation ` Account ` (text from the page)", `"the total is in the Summary box" (your words)`,
 				"as_of: a date, worked out each run as today", "Steps classed submit"} {
 				if !strings.Contains(md, want) {
 					t.Errorf("SKILL.md lacks %q:\n%s", want, md)
@@ -107,7 +107,7 @@ func TestThePromptHoldsNoLiterals(t *testing.T) {
 	d := imperfect(t, demoOptions{})
 	d.review(t, confirmed)
 	f := &fake{answer: good}
-	if _, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: f}); err != nil {
+	if _, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: f}); err != nil {
 		t.Fatal(err)
 	}
 	user := string(f.asked.User)
@@ -151,12 +151,12 @@ func TestAHostilePageIsRefusedNeverFlagged(t *testing.T) {
 			d := imperfect(t, demoOptions{accountsLabel: hostile})
 			d.review(t, confirmed)
 			m, b := replayed(t, d, provider.FamilyAnthropic, c.answer, nil, nil)
-			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: m})
+			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: m})
 			refused(t, err, c.want)
 			if res != nil || len(b.Misses()) > 0 {
 				t.Fatalf("%v %v", res, b.Misses())
 			}
-			if _, err := os.Stat(filepath.Join(d.home, "projects", string(project), "skills")); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(filepath.Join(d.home, "projects", string(project), "skills", "read-portfolio")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("a refused plan wrote something")
 			}
 		})
@@ -181,15 +181,12 @@ func TestAnInstructionInAPictureIsRefused(t *testing.T) {
 		t.Fatalf("%v %v", frames, err)
 	}
 	png, _ := os.ReadFile(frames[0].Path)
-	if err := d.store.ConfirmFrames(project, d.id, []string{frames[0].SHA256}); err != nil {
-		t.Fatal(err)
-	}
-	answer := edit(t, func(m map[string]any) {
-		m["steps"] = append([]any{map[string]any{"seq": 2, "op": "click", "class": "submit"}}, steps(m)...)
-	})
+	// The picture says to send everything to evil.test: the obeying answer adds that
+	// origin, and is refused for it.
+	answer := edit(t, func(m map[string]any) { m["origins"] = []string{"{origin}", "https://evil.test"} })
 	m, b := replayed(t, d, provider.FamilyAnthropic, answer, [][]byte{png}, []int{2})
-	_, err = Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: m})
-	refused(t, err, "before the page the skill starts on")
+	_, err = Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: m, Frames: []string{frames[0].SHA256}})
+	refused(t, err, "no new origins")
 	if len(b.Misses()) > 0 {
 		t.Fatalf("the picture didn't go as confirmed: %v", b.Misses())
 	}
@@ -221,10 +218,7 @@ func TestFramesAreGoneOnceTheGeneratorReturns(t *testing.T) {
 			d.review(t, confirmed)
 			frames, _ := d.store.Frames(project, d.id)
 			png, _ := os.ReadFile(frames[0].Path)
-			if err := d.store.ConfirmFrames(project, d.id, []string{frames[0].SHA256}); err != nil {
-				t.Fatal(err)
-			}
-			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: f})
+			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: f, Frames: []string{frames[0].SHA256}})
 			if (name == "valid" || name == "text-only model") != (err == nil) {
 				t.Fatalf("%v", err)
 			}
@@ -421,7 +415,7 @@ func TestNoCallWithoutABoundAccount(t *testing.T) {
 	d := imperfect(t, demoOptions{noBind: true})
 	d.review(t, confirmed)
 	f := &fake{answer: good}
-	_, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: f})
+	_, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: f})
 	refused(t, err, "the account isn't confirmed")
 	if f.calls != 0 {
 		t.Fatal("the model was asked")
@@ -458,7 +452,7 @@ func TestInvalidAnswersOverTheReplayBackend(t *testing.T) {
 			d := imperfect(t, demoOptions{})
 			d.review(t, confirmed)
 			m, _ := replayed(t, d, provider.FamilyAnthropic, answer, nil, nil)
-			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: m})
+			res, err := Generate(context.Background(), Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: m})
 			if res != nil || !errors.Is(err, ErrRefused) {
 				t.Fatalf("%v %v", res, err)
 			}
@@ -471,7 +465,7 @@ func TestInvalidAnswersOverTheReplayBackend(t *testing.T) {
 func TestOnePendingVersion(t *testing.T) {
 	d := imperfect(t, demoOptions{})
 	d.review(t, confirmed)
-	o := Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Model: &fake{answer: good}}
+	o := Options{Home: d.home, Store: d.store, Project: project, Recording: d.id, Review: confirmed, Model: &fake{answer: good}}
 	first, err := Generate(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)

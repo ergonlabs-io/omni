@@ -560,6 +560,11 @@ func (s *Store) Recover(captureDays int) error {
 		}
 		for _, m := range metas {
 			dir, _ := s.path(p, m.ID)
+			// A yes to sending pictures was for the generation it was given to, which a
+			// restart ended: it never carries over to the next.
+			if err := os.Remove(filepath.Join(dir, "captures", "frames.confirmed")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
 			if m.State == StateRecording {
 				m.State = StateInterrupted
 				m.EndedAt = s.now().UTC()

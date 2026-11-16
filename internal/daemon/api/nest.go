@@ -99,6 +99,10 @@ const (
 	admitSpawn                    // a child
 	admitEvent                    // a turn that no person or parent asked for
 	admitCommand                  // a command in the background
+	// admitGenerate is the skill generator's one call: no session's, so it has no tree,
+	// and only the day's limits, which every session's spending counts towards, can
+	// have anything to count. meta carries the project and the model.
+	admitGenerate
 )
 
 // admit is every limit on a tree of sessions, in one place, so that nothing that
@@ -138,6 +142,19 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	budget, err := s.budget(meta.ProjectID)
 	if err != nil {
 		return err
+	}
+	if asked == admitGenerate {
+		if budget.DayDollars > 0 && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
+			return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
+		}
+		if budget.DayTokens > 0 || budget.DayDollars > 0 {
+			today, err := s.dayUse(ctx)
+			if err != nil {
+				return err
+			}
+			return overBudget(scopeDay, today, budget.DayTokens, budget.DayDollars)
+		}
+		return nil
 	}
 	if asked == admitCall && meta.Parent == nil && budget == (Budget{}) && !s.sched.firingIn(meta.ID) {
 		return nil

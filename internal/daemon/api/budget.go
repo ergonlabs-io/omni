@@ -108,6 +108,12 @@ func (s *Server) dayUse(ctx context.Context) (spending, error) {
 			return spending{}, err
 		}
 		used.add(spending(wrapped))
+		// The skill generator's calls are no session's, and are only in the ledger.
+		gen, err := s.cfg.Spend.Today(s.now(), breaker.KindSkillGenerator)
+		if err != nil {
+			return spending{}, err
+		}
+		used.add(spending(gen))
 	}
 	return used, nil
 }

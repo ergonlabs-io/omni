@@ -134,6 +134,9 @@ type demoOptions struct {
 	accountsLabel string // the name of the link to the accounts page: page text
 	frame         bool   // a keyframe of the under-described step 2
 	noBind        bool
+	// link adds a third output, marked on step 4, and then a step 14 that types into
+	// an Amount field the total the page showed after step 10: a link code proposes.
+	link bool
 }
 
 // imperfect is TEACH-00a's imperfect demonstration, recorded through the real
@@ -191,6 +194,22 @@ func imperfect(t *testing.T, o demoOptions) *demo {
 	p.mu.Unlock()
 	if _, err := rec.Output(context.Background(), "holdings"); err != nil {
 		t.Fatal(err)
+	}
+	if o.link {
+		p.mu.Lock()
+		p.output = map[string]any{"seq": 13, "of": 4, "t": 3200, "target": target("definition", "three", anc{"region", "Positions"}, main),
+			"context": map[string]any{"label": "Positions", "region": "Positions"}, "value": "three"}
+		p.mu.Unlock()
+		if _, err := rec.Output(context.Background(), "positions"); err != nil {
+			t.Fatal(err)
+		}
+		p.mu.Lock()
+		p.queue = append(p.queue, step(14, skillrec.KindType, acct+"/holdings", map[string]any{"class": "type",
+			"target": target("textbox", "Amount", anc{"form", "Transfer"}, main), "value": total, "link": map[string]any{"page_text_after": 10}}))
+		p.mu.Unlock()
+		if _, err := rec.Drain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := rec.Note("the total is in the Summary box"); err != nil {
 		t.Fatal(err)
@@ -277,14 +296,22 @@ type fake struct {
 	images bool
 	calls  int
 	asked  Request
+	// block, when set, holds the call until it is closed, having said so on started.
+	block   chan struct{}
+	started chan struct{}
 }
 
 func (f *fake) Name() string      { return "fixture-model" }
 func (f *fake) TakesImages() bool { return f.images }
-func (f *fake) Generate(_ context.Context, r Request) (string, error) {
+func (f *fake) Generate(ctx context.Context, r Request) (string, *event.ModelUsage, error) {
 	f.calls++
 	f.asked = r
-	return f.answer, f.err
+	if f.block != nil {
+		f.started <- struct{}{}
+		<-f.block
+	}
+	tokens := int64(1234)
+	return f.answer, &event.ModelUsage{Provider: "anthropic", Model: "fixture-model", InputTokens: &tokens}, f.err
 }
 
 // sse is an Anthropic Messages stream whose answer is text.

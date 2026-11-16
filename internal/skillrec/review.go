@@ -105,8 +105,19 @@ func applyReview(t *Trace) {
 		return
 	}
 	for i := range t.Marks {
-		if t.Marks[i].By == "code" && slices.Contains(t.Review.Marks, t.Marks[i].Seq) {
-			t.Marks[i].Confirmed = true
+		if t.Marks[i].By == "code" {
+			t.Marks[i].Confirmed = slices.Contains(t.Review.Marks, t.Marks[i].Seq)
 		}
 	}
+}
+
+// WithReview is the trace as one review has it, whatever review the journal holds
+// now: a generation works from the confirmations it was given, never from ones
+// another wrote since.
+func (t *Trace) WithReview(rv Review) *Trace {
+	c := *t
+	c.Marks = slices.Clone(t.Marks)
+	c.Review = &rv
+	applyReview(&c)
+	return &c
 }
