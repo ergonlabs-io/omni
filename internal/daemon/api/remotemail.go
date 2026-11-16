@@ -108,6 +108,9 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	if env.Metadata.Type == inbox.Escalate && version < 4 {
 		return loop.Posted{}, final(fmt.Errorf("%s cannot receive an escalation: its omni reads message version %d; update omni on that device (version 4 required)", r.peer, version))
 	}
+	if checked.env.Metadata.Channel != "" && version < 5 {
+		return loop.Posted{}, final(fmt.Errorf("%s cannot take a channel %s: its omni reads message version %d; update omni on that device (version 5 required)", r.peer, env.Metadata.Type, version))
+	}
 	var artifactContentNotice string
 	// One before version 3 takes topic-only subscriptions, which just expire.
 	if version < 3 && checked.env.Metadata.Cancel {
@@ -202,7 +205,7 @@ const (
 	RemoteEnded      = "ended"      // the session has ended
 	RemotePolicy     = "policy"     // the target's policy doesn't allow it
 	RemoteTooLarge   = "too_large"  // over this daemon's budget.message_max_bytes
-	RemoteTooMany    = "too_many"   // the sender holds all the person's notifications it may
+	RemoteTooMany    = "too_many"   // the sender holds all the person's notifications, or channel places, it may
 )
 
 // RemoteRefusal is a message from another device that is refused for good.
@@ -371,6 +374,10 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		}
 	}
 	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey, SentAt: in.SentAt}, m.Envelope)
+	if errors.Is(err, artifacts.ErrChannelFull) {
+		// The same on every retry: refused, not taken again later.
+		return refuse(RemoteTooMany, err.Error(), m)
+	}
 	if err != nil {
 		return RemoteDelivered{}, err
 	}

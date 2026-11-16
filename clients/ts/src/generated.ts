@@ -53,6 +53,7 @@ CancelParams?: CancelParams
 CancelResult?: CancelResult
 Capture?: Capture
 Change?: Change
+ChannelMember?: ChannelMember
 CheckState?: CheckState
 CheckpointInfo?: CheckpointInfo
 CheckpointsResult?: CheckpointsResult
@@ -142,6 +143,8 @@ LevelStatus?: LevelStatus
 Limits?: Limits
 ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
+ListChannelsParams?: ListChannelsParams
+ListChannelsResult?: ListChannelsResult
 ListEscalationsResult?: ListEscalationsResult
 ListInboxParams?: ListInboxParams
 ListInboxResult?: ListInboxResult
@@ -198,6 +201,7 @@ Point?: Point
 PrefixPart?: PrefixPart
 ProcessRef?: ProcessRef
 Project?: Project
+ProjectChannel?: ProjectChannel
 ProjectConfigEntry?: ProjectConfigEntry
 ProjectConfigHistoryResult?: ProjectConfigHistoryResult
 ProjectConfigRef?: ProjectConfigRef
@@ -698,6 +702,11 @@ export interface Loosening {
 from: string
 path: string
 to: string
+}
+export interface ChannelMember {
+peer?: (string | null)
+subscriber: string
+topics: (string[] | null)
 }
 export interface CheckState {
 atMs: number
@@ -1208,6 +1217,7 @@ sessionId: string
 token?: (string | null)
 }
 export interface HeldSubscription {
+channel?: (string | null)
 createdAt: string
 expiresAt: string
 paths: (string[] | null)
@@ -1295,6 +1305,16 @@ approvals: (PendingApproval[] | null)
 export interface PendingApproval {
 request: ApprovalRequest
 sessionId: string
+}
+export interface ListChannelsParams {
+projectId: string
+}
+export interface ListChannelsResult {
+channels: (ProjectChannel[] | null)
+}
+export interface ProjectChannel {
+members: (ChannelMember[] | null)
+name: string
 }
 export interface ListEscalationsResult {
 escalations: (Escalation[] | null)
@@ -2188,6 +2208,7 @@ export interface Methods {
   'browser.unwatch': { params: UnwatchParams; result: Empty }
   'browser.watch': { params: BrowserWatchParams; result: BrowserWatchResult }
   'budget.setDayCap': { params: BudgetDayCapParams; result: BudgetCaps }
+  'channels.list': { params: ListChannelsParams; result: ListChannelsResult }
   'daemon.hello': { params: HelloParams; result: HelloResult }
   'daemon.setModel': { params: SetModelParams; result: StatusResult }
   'daemon.settings': { params: Empty; result: SettingsResult }

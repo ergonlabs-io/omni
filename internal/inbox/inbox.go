@@ -98,6 +98,7 @@ type Part struct {
 // it is the sender's to say, including Urgent, which is only a request.
 type Metadata struct {
 	Paths      []string            `json:"paths,omitempty"`       // subscribe contract paths, project-relative (v3)
+	Channel    string              `json:"channel,omitempty"`     // project channel a subscribe or notify is scoped to (v5)
 	Cancel     bool                `json:"cancel,omitempty"`      // cancel this sender's subscription (v3)
 	ForceFresh bool                `json:"force_fresh,omitempty"` // an ask must reach the session
 	Artifact   *artifacts.Receipt  `json:"artifact,omitempty"`    // receipt of a served answer
@@ -188,6 +189,14 @@ func (e Envelope) Validate() error {
 	}
 	if (len(m.Paths) > 0 || m.Cancel) && m.Type != Subscribe {
 		return errors.New("paths and cancel are only for subscribe")
+	}
+	if m.Channel != "" {
+		if m.Type != Subscribe && m.Type != Notify {
+			return errors.New("channel is only for subscribe and notify")
+		}
+		if !artifacts.ChannelName(m.Channel) {
+			return fmt.Errorf("channel %q: a channel name is 1 to %d lowercase letters, digits, '.', '_' or '-', starting with a letter or digit", m.Channel, artifacts.ChannelNameBytes)
+		}
 	}
 	// The topic bound is the subscription store's. Other types keep the topics
 	// they always had, so an older build's long-topic ask still reads.
@@ -538,7 +547,7 @@ func Sanitize(e Envelope) Envelope {
 			v.Refs[j] = clean(v.Refs[j])
 		}
 	}
-	m.ReplyTo, m.Topic, m.Status = clean(m.ReplyTo), clean(m.Topic), clean(m.Status)
+	m.ReplyTo, m.Topic, m.Status, m.Channel = clean(m.ReplyTo), clean(m.Topic), clean(m.Status), clean(m.Channel)
 	if e.Metadata.Refs != nil {
 		m.Refs = slices.Clone(m.Refs)
 		for i, ref := range m.Refs {
@@ -642,6 +651,7 @@ func quote(e Envelope, fence string, remote bool) string {
 		}
 	}
 	line("reply_to", meta.ReplyTo)
+	line("channel", meta.Channel)
 	line("topic", meta.Topic)
 	if r := meta.Artifact; r != nil {
 		if remote {

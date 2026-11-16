@@ -40,6 +40,8 @@ type Posted struct {
 	Remote bool
 	// ArtifactContentNotice tells the sender when an older peer got references only.
 	ArtifactContentNotice string
+	// Channel is what became of a notify to a channel, recipient by recipient.
+	Channel *ChannelResult
 	// Stopped is what a stop (inbox.Stop) interrupted: the child, and every session
 	// below it that takes interrupts. Nothing was put in anyone's inbox.
 	Stopped []event.SessionID
@@ -57,6 +59,23 @@ type SubscriptionResult struct {
 	// Superseded says a newer subscribe or cancel from the same subscriber was in
 	// force, so this one changed nothing.
 	Superseded bool `json:"superseded,omitempty"`
+}
+
+// ChannelResult is a notify to a channel, fanned out: each subscriber of its topic
+// there was checked on its own, and queued or refused. Queued is admission to this
+// daemon's outbox, not delivery: each is checked again when it goes, and a
+// device's own policy decides whether it is let in.
+type ChannelResult struct {
+	Channel string           `json:"channel"`
+	Topic   string           `json:"topic"`
+	Queued  []string         `json:"queued"`
+	Refused []ChannelRefusal `json:"refused,omitempty"`
+}
+
+// ChannelRefusal is one subscriber a channel notify was not queued for, and why.
+type ChannelRefusal struct {
+	To     string `json:"to"`
+	Reason string `json:"reason"`
 }
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
@@ -228,6 +247,7 @@ func (messageTool) Classify(json.RawMessage) tools.Effect { return tools.Externa
 // MessageInput is what a session asks to send, in the words of whichever front it used.
 type MessageInput struct {
 	Paths      []string   `json:"paths"`
+	Channel    string     `json:"channel"`
 	Cancel     bool       `json:"cancel"`
 	ForceFresh bool       `json:"force_fresh"`
 	To         string     `json:"to"`
@@ -352,13 +372,36 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 // a say of its own in any of that. from is the daemon's word for who is sending.
 func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call tools.Call, in MessageInput, env tools.Env) (inbox.Envelope, Peer, error) {
 	envelope := inbox.New(inbox.NewID(from, call.ID), in.Text, inbox.Metadata{
-		Paths: in.Paths, Cancel: in.Cancel, ForceFresh: in.ForceFresh, Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
+		Paths: in.Paths, Channel: in.Channel, Cancel: in.Cancel, ForceFresh: in.ForceFresh, Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
 	})
 	switch {
 	case in.To == "":
 		return inbox.Envelope{}, Peer{}, errors.New("to is empty")
 	case mail == nil:
 		return inbox.Envelope{}, Peer{}, errors.New("message is not available here: nothing is running this session that can carry one")
+	}
+	// A notify to #name goes to that channel of this session's project.
+	if name, ok := ChannelAddress(in.To); ok {
+		if in.Type != inbox.Notify {
+			return inbox.Envelope{}, Peer{}, errors.New("only a notify goes to a channel: join one with a subscribe to a session in its project, with channel set")
+		}
+		if !artifacts.ChannelName(name) {
+			return inbox.Envelope{}, Peer{}, fmt.Errorf("%q is no channel: a channel name is lowercase letters, digits, '.', '_' or '-'", in.To)
+		}
+		if in.Channel != "" && in.Channel != name {
+			return inbox.Envelope{}, Peer{}, fmt.Errorf("to names channel %s and channel names %s", name, in.Channel)
+		}
+		if in.Urgent {
+			return inbox.Envelope{}, Peer{}, errors.New("a channel notify can't be urgent")
+		}
+		envelope.Metadata.Channel = name
+		if err := envelope.Validate(); err != nil {
+			return inbox.Envelope{}, Peer{}, err
+		}
+		// No one rule decides for a whole channel: the daemon puts the notify to
+		// this session's rules once per subscriber, and only an outright allow
+		// queues it for that one. Nobody is asked.
+		return envelope, Peer{ID: event.SessionID(in.To), Name: in.To}, nil
 	}
 	if err := envelope.Validate(); err != nil {
 		return inbox.Envelope{}, Peer{}, err
@@ -397,9 +440,15 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 	return envelope, peer, nil
 }
 
+// ChannelAddress is the channel a message's to names, as #name, if it names one.
+func ChannelAddress(to string) (string, bool) {
+	return strings.CutPrefix(to, "#")
+}
+
 func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 	out, err := json.Marshal(struct {
 		Subscription          *SubscriptionResult `json:"subscription,omitempty"`
+		Channel               *ChannelResult      `json:"channel,omitempty"`
 		Queued                bool                `json:"queued,omitempty"`
 		Artifact              *artifacts.Receipt  `json:"artifact,omitempty"`
 		StoredArtifact        *artifacts.Receipt  `json:"stored_artifact,omitempty"`
@@ -415,13 +464,16 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
 		Stopped  []event.SessionID   `json:"stopped,omitempty"`
 		Summary  string              `json:"summary,omitempty"`
-	}{posted.Subscription, posted.Queued, posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, SentSummary(posted)})
+	}{posted.Subscription, posted.Channel, posted.Queued, posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, SentSummary(posted)})
 	return tools.Result{Output: out}, err
 }
 
 // SentSummary is what a model is told of where its message went, when that needs
 // saying.
 func SentSummary(posted Posted) string {
+	if c := posted.Channel; c != nil {
+		return fmt.Sprintf("Queued for %d of channel %s's %d subscriber(s) of topic %s; the rest are refused, with why. Each queued one is checked again when it goes, under its own rules, and one on another device may still refuse it there: nothing tells this session.", len(c.Queued), c.Channel, len(c.Queued)+len(c.Refused), c.Topic)
+	}
 	if posted.Escalation {
 		if posted.Remote {
 			return "Escalation queued through the relay for the person. Admission is unconfirmed: the receiving device may refuse it under its own policy. No session is started or woken."

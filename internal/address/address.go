@@ -86,6 +86,8 @@ func CheckName(name string) error {
 		name == policy.PeerParent, name == policy.PeerChild, name == policy.PeerPerson,
 		strings.HasPrefix(name, sessionIDPrefix),
 		strings.HasPrefix(name, "-"),
+		// #name is a project channel to the message tool.
+		strings.HasPrefix(name, "#"),
 		name != strings.TrimSpace(name),
 		strings.ContainsFunc(name, func(r rune) bool { return r == '/' || unusable(r) }):
 		return fmt.Errorf("%w session name %q", ErrInvalid, name)

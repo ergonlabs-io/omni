@@ -238,6 +238,7 @@ var methodTable = func() map[string]method {
 		def("escalations.list", grantObserve, (*call).escalationsList),
 		def("escalations.dismiss", grantEscalationDismiss, (*call).escalationsDismiss),
 		def("subscriptions.list", grantConfigure, (*call).subscriptionsList),
+		def("channels.list", grantConfigure, (*call).channelsList),
 
 		def("schedule.create", grantSchedule, (*call).scheduleCreate),
 		def("schedule.list", grantObserve, (*call).scheduleList),

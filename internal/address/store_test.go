@@ -95,6 +95,16 @@ func TestAStoreThatCantBeReadFreesNothing(t *testing.T) {
 	}
 }
 
+// To the message tool, #name is a project channel, so no session takes one.
+func TestAChannelAddressIsNotASessionName(t *testing.T) {
+	if err := CheckName("#web"); err == nil {
+		t.Fatal(`"#web" can name a session`)
+	}
+	if err := CheckName("web#2"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPersonIsNotASessionNameButAnOldOneStays(t *testing.T) {
 	if err := CheckName("person"); err == nil {
 		t.Fatal(`"person" can name a session`)

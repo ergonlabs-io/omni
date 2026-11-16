@@ -37,17 +37,19 @@ const AuthorityPeer = "peer"
 // remoteVersion is the body's own version, inside the envelope's protocol version,
 // and the newest this build writes. Version 2 added force_fresh, artifact and
 // artifacts to the envelope's metadata (C4-01). Version 3 added subscribe paths and
-// cancel, and subscription receipts (C4-02). Version 4 adds person escalations.
+// cancel, and subscription receipts (C4-02). Version 4 added person escalations.
+// Version 5 adds the channel a subscribe or notify is scoped to (C4-04).
 // Every build reads the versions it knows strictly and refuses fields from a newer
 // one, so a body for a peer goes at the highest version both read (RemoteVersionFor)
 // and never has fields that
-// version lacks. Escalations cannot be downgraded: MarshalAt refuses them below v4.
-const remoteVersion = 4
+// version lacks. Escalations cannot be downgraded: MarshalAt refuses them below v4,
+// and a channel below v5, as a subscribe or notify without it means something else.
+const remoteVersion = 5
 
 // RemoteVersions is the body versions this build reads, ascending. A device lists
 // them in its signed envelope-key bundle (identity.ExtMessageVersions); one that
 // lists none reads only version 1.
-var RemoteVersions = []uint8{1, 2, 3, 4}
+var RemoteVersions = []uint8{1, 2, 3, 4, 5}
 
 // RemoteVersionFor is the highest body version in both this build's list and
 // theirs, a peer's bundle's: 1 when there is none higher in common.
@@ -81,6 +83,7 @@ func (m Metadata) hasSubscriptionOptions() bool {
 var fieldsFrom = map[int][]string{
 	2: {"force_fresh", "artifact", "artifacts"},
 	3: {"paths", "cancel"},
+	5: {"channel"},
 }
 
 // ForVersion is r as a peer reading body version v can take it. Below version 2
@@ -216,6 +219,9 @@ func (r Remote) check() error {
 		if r.To.Project != "" || r.To.Session != "person" {
 			return errors.New("an escalation must address the person")
 		}
+	}
+	if r.Envelope.Metadata.Channel != "" && r.V < 5 {
+		return fmt.Errorf("version %d has no channels; update omni on that device (version 5 required)", r.V)
 	}
 	if r.Subscription != nil && (r.V < 3 || r.Envelope.Metadata.Type != Subscribe || r.Envelope.Metadata.ReplyTo == "" || r.Subscription.Topic != r.Envelope.Metadata.Topic || len(r.Subscription.Paths) > artifacts.SubscriptionPathLimit || len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit || len(r.Subscription.Paths)+len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit) {
 		return errors.New("invalid subscription receipt")

@@ -1884,6 +1884,41 @@
       ],
       "type": "object"
     },
+    "ChannelMember": {
+      "properties": {
+        "peer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subscriber": {
+          "type": "string"
+        },
+        "topics": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "subscriber",
+        "topics"
+      ],
+      "type": "object"
+    },
     "CheckState": {
       "properties": {
         "atMs": {
@@ -4716,6 +4751,16 @@
     },
     "HeldSubscription": {
       "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "createdAt": {
           "type": "string"
         },
@@ -5731,6 +5776,38 @@
       },
       "required": [
         "approvals"
+      ],
+      "type": "object"
+    },
+    "ListChannelsParams": {
+      "properties": {
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ListChannelsResult": {
+      "properties": {
+        "channels": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProjectChannel"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "channels"
       ],
       "type": "object"
     },
@@ -7877,6 +7954,31 @@
         "settings",
         "settingsRev",
         "createdAtMs"
+      ],
+      "type": "object"
+    },
+    "ProjectChannel": {
+      "properties": {
+        "members": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ChannelMember"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "members"
       ],
       "type": "object"
     },
@@ -12075,6 +12177,15 @@
         "$ref": "#/$defs/BudgetCaps"
       },
       "x-grant": "gateway.manage"
+    },
+    "channels.list": {
+      "params": {
+        "$ref": "#/$defs/ListChannelsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListChannelsResult"
+      },
+      "x-grant": "daemon.configure"
     },
     "daemon.hello": {
       "params": {

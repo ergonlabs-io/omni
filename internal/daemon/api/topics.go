@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -43,6 +44,7 @@ type HeldSubscription struct {
 	Subscriber string   `json:"subscriber"`
 	Peer       string   `json:"peer,omitempty"`
 	Producer   string   `json:"producer"`
+	Channel    string   `json:"channel,omitempty"`
 	Topic      string   `json:"topic"`
 	Paths      []string `json:"paths"`
 	SentAt     string   `json:"sentAt"`
@@ -66,11 +68,71 @@ func (c *call) subscriptionsList(p ListSubscriptionsParams) (ListSubscriptionsRe
 	out := make([]HeldSubscription, 0, len(held))
 	for _, h := range held {
 		out = append(out, HeldSubscription{
-			Subscriber: h.Subscriber, Peer: h.Peer, Producer: h.Producer, Topic: h.Topic, Paths: h.Paths,
+			Subscriber: h.Subscriber, Peer: h.Peer, Producer: h.Producer, Channel: h.Channel, Topic: h.Topic, Paths: h.Paths,
 			SentAt: rfc3339(h.SentAt), CreatedAt: rfc3339(h.CreatedAt), ExpiresAt: rfc3339(h.ExpiresAt),
 		})
 	}
 	return ListSubscriptionsResult{Subscriptions: out}, nil
+}
+
+type ListChannelsParams struct {
+	ProjectID event.ProjectID `json:"projectId"`
+}
+type ListChannelsResult struct {
+	Channels []ProjectChannel `json:"channels"`
+}
+
+// ProjectChannel is a channel of a project, as this daemon holds it: who has
+// joined, and on which topics. A channel is its subscriptions, so it lasts as long
+// as one does, and a member leaves by cancelling them.
+type ProjectChannel struct {
+	Name    string          `json:"name"`
+	Members []ChannelMember `json:"members"`
+}
+
+// ChannelMember is one subscriber in a channel: a local session, or a session on
+// a paired device (Peer is the device's local name).
+type ChannelMember struct {
+	Subscriber string   `json:"subscriber"`
+	Peer       string   `json:"peer,omitempty"`
+	Topics     []string `json:"topics"`
+}
+
+// Channel members are subscriber identities, so they need the same grant as
+// subscriptions.list.
+func (c *call) channelsList(p ListChannelsParams) (ListChannelsResult, error) {
+	if c.s.cfg.ProjectArtifacts == nil {
+		return ListChannelsResult{}, errors.New("project channels are unavailable")
+	}
+	if p.ProjectID == "" {
+		return ListChannelsResult{}, invalidParams("projectId is required")
+	}
+	held, err := c.s.cfg.ProjectArtifacts.Subscriptions(c.ctx, string(p.ProjectID), c.s.now())
+	if err != nil {
+		return ListChannelsResult{}, err
+	}
+	out := ListChannelsResult{Channels: []ProjectChannel{}}
+	for _, h := range held {
+		if h.Channel == "" {
+			continue
+		}
+		i := slices.IndexFunc(out.Channels, func(ch ProjectChannel) bool { return ch.Name == h.Channel })
+		if i < 0 {
+			out.Channels = append(out.Channels, ProjectChannel{Name: h.Channel, Members: []ChannelMember{}})
+			i = len(out.Channels) - 1
+		}
+		ch := &out.Channels[i]
+		j := slices.IndexFunc(ch.Members, func(m ChannelMember) bool { return m.Subscriber == h.Subscriber && m.Peer == h.Peer })
+		if j < 0 {
+			ch.Members = append(ch.Members, ChannelMember{Subscriber: h.Subscriber, Peer: h.Peer, Topics: []string{}})
+			j = len(ch.Members) - 1
+		}
+		if !slices.Contains(ch.Members[j].Topics, h.Topic) {
+			ch.Members[j].Topics = append(ch.Members[j].Topics, h.Topic)
+		}
+	}
+	slices.SortFunc(out.Channels, func(a, b ProjectChannel) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMeta, producerView *fold, sub artifacts.Subscription, requested []string) (kept, dropped []string) {
@@ -223,13 +285,16 @@ func (s *Server) recordSubscription(ctx context.Context, producer event.SessionM
 			}
 		}
 	}
-	sub.Producer, sub.Topic, sub.Message = string(producer.ID), env.Metadata.Topic, env.MessageID
+	sub.Producer, sub.Topic, sub.Channel, sub.Message = string(producer.ID), env.Metadata.Topic, env.Metadata.Channel, env.MessageID
 	if sub.SentAt.IsZero() {
 		sub.SentAt = s.now()
 	}
 	paths, dropped := s.subscriptionPaths(ctx, producer, view, sub, env.Metadata.Paths)
 	sub.Paths = paths
 	stored, superseded, err := s.cfg.ProjectArtifacts.Subscribe(ctx, string(producer.ProjectID), sub, env.Metadata.Cancel, s.now())
+	if errors.Is(err, artifacts.ErrChannelFull) {
+		return nil, final(err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -305,60 +370,85 @@ func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMe
 	return nil
 }
 
+// topicFanout is what queueTopic did. addressed says the address is a subscriber,
+// and queued whether its own entry was queued; others counts other subscribers'
+// entries. queuedFor and refused name every subscriber, for a channel's result.
+type topicFanout struct {
+	addressed, queued bool
+	others            int
+	queuedFor         []string
+	refused           []loop.ChannelRefusal
+}
+
 // queueTopic is before the addressed delivery. A failure for that address can
 // never prevent other subscribers from getting their independently checked mail.
-// addressed says the address is a subscriber, and queued whether its own entry
-// was queued; others counts other subscribers' entries.
-func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *live, to string, env inbox.Envelope) (addressed, queued bool, others int, err error) {
+// A notify matches the subscriptions on its topic in its channel, or in none.
+func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *live, to string, env inbox.Envelope) (out topicFanout, err error) {
 	if env.Metadata.Type != inbox.Notify || ctx.Value(notificationContextKey{}) != nil || s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" {
-		return false, false, 0, nil
+		return out, nil
 	}
 	subs, err := s.cfg.ProjectArtifacts.Subscriptions(ctx, string(meta.ProjectID), s.now())
 	if err != nil {
-		return false, false, 0, err
+		return out, err
 	}
 	var target event.SessionID
-	if r, e := s.route(ctx, meta, from.w.view().children, to); e == nil {
-		target = r.id
+	if _, channel := loop.ChannelAddress(to); !channel {
+		if r, e := s.route(ctx, meta, from.w.view().children, to); e == nil {
+			target = r.id
+		}
+	}
+	refuse := func(sub artifacts.Subscription, why string, err error) {
+		s.logf("%s for %s: %v", why, sub.Subscriber, err)
+		out.refused = append(out.refused, loop.ChannelRefusal{To: sub.Subscriber, Reason: err.Error()})
 	}
 	for _, sub := range subs {
-		if sub.Topic != env.Metadata.Topic {
+		if sub.Topic != env.Metadata.Topic || sub.Channel != env.Metadata.Channel {
 			continue
 		}
 		mine := sub.Subscriber == string(target)
 		if mine {
-			addressed = true
+			out.addressed = true
+		}
+		// A channel subscriber on a device that no longer reads channels would get
+		// a notify it can't tell from one in no channel.
+		if sub.PeerKey != "" && sub.Channel != "" && s.cfg.Remote != nil {
+			if v := s.remoteVersion(sub.Peer); v < 5 {
+				refuse(sub, "channel notification refused", fmt.Errorf("%s reads message version %d, which has no channels; update omni on that device (version 5 required)", sub.Peer, v))
+				continue
+			}
 		}
 		if err := s.notificationAllowed(ctx, meta, from, sub, sub.Topic, from.w.view().tainted); err != nil {
-			s.logf("topic notification refused for %s: %v", sub.Subscriber, err)
+			refuse(sub, "topic notification refused", err)
 			continue
 		}
 		// Every recipient gets the same outbound checks as a direct send, before
 		// any text is persisted and again at delivery under current permissions.
 		clean, err := s.subscriptionOutbound(ctx, meta, from, sub, inbox.Sanitize(env))
 		if err != nil {
-			s.logf("topic outbound refused for %s: %v", sub.Subscriber, err)
+			refuse(sub, "topic outbound refused", err)
 			continue
 		}
 		if clean.Metadata.Topic != sub.Topic {
+			refuse(sub, "topic notification refused", errors.New("the topic changed when secrets were taken out of it"))
 			continue
 		}
 
 		n := artifacts.Notification{ID: string(itemIDFor("topic\x00" + string(meta.ID) + "\x00" + sub.Key() + "\x00" + env.MessageID)), Sender: string(meta.ID), Text: clean.Text(), Refs: clean.Metadata.Refs, Tainted: from.w.view().tainted}
 		if err := s.cfg.ProjectArtifacts.QueueNotification(ctx, string(meta.ProjectID), sub, n, s.now(), s.notificationWindow()); err != nil {
 			if mine {
-				return addressed, queued, others, err
+				return out, err
 			}
-			s.logf("topic notification for %s not queued: %v", sub.Subscriber, err)
+			refuse(sub, "topic notification not queued", err)
 			continue
 		}
+		out.queuedFor = append(out.queuedFor, sub.Subscriber)
 		if mine {
-			queued = true
+			out.queued = true
 		} else {
-			others++
+			out.others++
 		}
 	}
-	if queued || others > 0 {
+	if out.queued || out.others > 0 {
 		s.topics.start(s.cfg.ProjectArtifacts)
 		s.topics.schedule(string(meta.ProjectID), s.now().Add(s.notificationWindow()))
 		// Even a queued notification invalidates producer answers immediately.
@@ -366,7 +456,36 @@ func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *l
 		err = s.invalidateSent(ctx, meta, env)
 		s.mailMu.Unlock()
 	}
-	return addressed, queued, others, err
+	return out, err
+}
+
+// postChannel is a notify to #name: one checked copy per subscriber of its topic
+// in that channel of the sender's project, and nothing else.
+func (s *Server) postChannel(ctx context.Context, meta event.SessionMeta, from *live, to string, env inbox.Envelope) (loop.Posted, error) {
+	name, _ := loop.ChannelAddress(to)
+	switch {
+	case !artifacts.ChannelName(name):
+		return loop.Posted{}, final(fmt.Errorf("%q is no channel", to))
+	case env.Metadata.Type != inbox.Notify:
+		return loop.Posted{}, final(errors.New("only a notify goes to a channel"))
+	case env.Metadata.Channel != name:
+		return loop.Posted{}, final(fmt.Errorf("to names channel %s and the message channel %s", name, env.Metadata.Channel))
+	case s.cfg.ProjectArtifacts == nil || meta.ProjectID == "":
+		return loop.Posted{}, final(errors.New("project channels are unavailable"))
+	}
+	fan, err := s.queueTopic(ctx, meta, from, to, env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	if len(fan.queuedFor) == 0 && len(fan.refused) == 0 {
+		return loop.Posted{}, final(fmt.Errorf("channel %s has no subscriber of topic %s in this project", name, env.Metadata.Topic))
+	}
+	_, redacted := redactEnvelope(env, s.knownSecrets())
+	result := &loop.ChannelResult{Channel: name, Topic: env.Metadata.Topic, Queued: fan.queuedFor, Refused: fan.refused}
+	if result.Queued == nil {
+		result.Queued = []string{}
+	}
+	return loop.Posted{To: event.SessionID(to), Queued: len(fan.queuedFor) > 0, Channel: result, Redacted: redacted}, nil
 }
 
 func (s *Server) subscriptionOutbound(ctx context.Context, meta event.SessionMeta, from *live, sub artifacts.Subscription, env inbox.Envelope) (inbox.Envelope, error) {
@@ -729,7 +848,7 @@ func (t *topicService) fileChanges(id event.SessionID, end event.Entry, changes 
 		}
 		// Fixed template. No file content, patch, hashes, or model words enter it.
 		n := artifacts.Notification{ID: string(itemIDFor("file-topic\x00" + string(id) + "\x00" + string(end.TurnID) + "\x00" + sub.Key())), Sender: string(id), Text: "Contract paths changed: " + strings.Join(matched, ", ") + ".", Tainted: l.w.view().tainted, Paths: matched}
-		clean, _ := redactEnvelope(inbox.Sanitize(inbox.New(n.ID, n.Text, inbox.Metadata{Type: inbox.Notify, Topic: sub.Topic})), s.knownSecrets())
+		clean, _ := redactEnvelope(inbox.Sanitize(inbox.New(n.ID, n.Text, inbox.Metadata{Type: inbox.Notify, Topic: sub.Topic, Channel: sub.Channel})), s.knownSecrets())
 		n.Text = clean.Text()
 		if err := t.store.QueueNotification(ctx, string(meta.ProjectID), sub, n, s.now(), s.notificationWindow()); err != nil {
 			s.logf("contract change notice for %s not queued: %v", sub.Subscriber, err)
@@ -776,7 +895,7 @@ func (t *topicService) deliver(ctx context.Context, sub artifacts.Subscription, 
 			return errNotificationRefused
 		}
 	}
-	env := inbox.New(n.ID, n.Text, inbox.Metadata{Type: inbox.Notify, Topic: sub.Topic, Refs: n.Refs})
+	env := inbox.New(n.ID, n.Text, inbox.Metadata{Type: inbox.Notify, Topic: sub.Topic, Channel: sub.Channel, Refs: n.Refs})
 	_, err = (&nest{s: t.s, id: meta.ID}).Post(context.WithValue(ctx, notificationContextKey{}, notificationDelivery{tainted: n.Tainted}), sub.Subscriber, env)
 	return err
 }

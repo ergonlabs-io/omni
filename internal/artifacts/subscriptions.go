@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,7 +31,36 @@ const (
 	pendingLimit                 = 4 * SubscriptionLimit
 	// SubscriptionTopicBytes bounds a subscribe or notify topic, not other types'.
 	SubscriptionTopicBytes = 256
+	// ChannelNameBytes bounds a channel's name. ChannelMemberLimit bounds the
+	// distinct subscribers holding a subscription in one channel, and
+	// ChannelLimit the channels in one project.
+	ChannelNameBytes   = 64
+	ChannelMemberLimit = 64
+	ChannelLimit       = 64
+	// One paired device, whatever session names it makes up, may hold members in
+	// at most PeerChannelLimit channels of a project and PeerChannelMemberLimit
+	// members in one channel, so it can't fill either bound alone.
+	PeerChannelLimit       = 16
+	PeerChannelMemberLimit = 8
 )
+
+// ChannelName says whether name can name a project channel: lowercase letters,
+// digits, '.', '_' and '-', starting with a letter or digit, so that two spellings
+// never name one channel.
+func ChannelName(name string) bool {
+	if name == "" || len(name) > ChannelNameBytes {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case i > 0 && (r == '.' || r == '_' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Subscription identities and routes are supplied by the daemon, never by the
 // envelope. PeerKey pins a remote subscriber across device renames/re-pairing.
@@ -41,8 +71,11 @@ type Subscription struct {
 	// SentAt orders subscribes from one subscriber: a remote one by its signed
 	// envelope time, a local one by admission. An older one never replaces a newer
 	// one or undoes a cancel.
-	SentAt    time.Time `json:"sent_at"`
-	Producer  string    `json:"producer"`
+	SentAt   time.Time `json:"sent_at"`
+	Producer string    `json:"producer"`
+	// Channel scopes the topic: a subscription in a channel matches only notifies
+	// in that channel, and one in none only notifies in none.
+	Channel   string    `json:"channel,omitempty"`
 	Topic     string    `json:"topic"`
 	Paths     []string  `json:"paths"`
 	CreatedAt time.Time `json:"created_at"`
@@ -50,7 +83,18 @@ type Subscription struct {
 	Message   string    `json:"message"`
 }
 
-func (s Subscription) Key() string { return id(s.PeerKey + "\x00" + s.Subscriber + "\x00" + s.Topic) }
+// Key names a subscription. One in no channel keeps the key it had before
+// channels, so a held store reads the same.
+func (s Subscription) Key() string {
+	if s.Channel == "" {
+		return id(s.PeerKey + "\x00" + s.Subscriber + "\x00" + s.Topic)
+	}
+	return id(s.PeerKey + "\x00" + s.Subscriber + "\x00" + s.Topic + "\x00#" + s.Channel)
+}
+
+// Member is who a channel membership is: the subscriber and, for a session on a
+// paired device, its pinned key.
+func (s Subscription) Member() string { return s.PeerKey + "\x00" + s.Subscriber }
 
 // Notification is a bounded outbox entry. A claimed entry is kept immutable until
 // CompleteNotification, so a crash retries the exact same envelope ID and bytes.
@@ -150,7 +194,7 @@ func (s *ProjectStore) subscriptionsChange(ctx context.Context, project string, 
 // a subscribe sent before the one in force (or before a cancel) changes nothing:
 // superseded is true and the result is what is in force.
 func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscription, cancel bool, now time.Time) (out Subscription, superseded bool, err error) {
-	if v.Subscriber == "" || v.Producer == "" || v.Topic == "" || len(v.Topic) > SubscriptionTopicBytes || len(v.Paths) > SubscriptionPathLimit {
+	if v.Subscriber == "" || v.Producer == "" || v.Topic == "" || len(v.Topic) > SubscriptionTopicBytes || len(v.Paths) > SubscriptionPathLimit || v.Channel != "" && !ChannelName(v.Channel) {
 		return Subscription{}, false, errors.New("invalid subscription or subscription bounds exceeded")
 	}
 	if v.SentAt.IsZero() {
@@ -201,6 +245,9 @@ func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscrip
 			if subscriber >= SubscriberLimit || peer >= PeerSubscriptionLimit || len(x.Subscriptions) >= SubscriptionLimit {
 				return errors.New("subscription limit reached")
 			}
+			if err := channelRoom(x.Subscriptions, v); err != nil {
+				return err
+			}
 		}
 		if t >= 0 {
 			x.Cancelled = slices.Delete(x.Cancelled, t, t+1)
@@ -218,6 +265,52 @@ func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscrip
 		return nil
 	})
 	return v, superseded, err
+}
+
+// ErrChannelFull is a join refused by a channel's bounds: the channel has
+// ChannelMemberLimit members, or the project ChannelLimit channels.
+var ErrChannelFull = errors.New("channel limit reached")
+
+// channelRoom says whether v, a new subscription, fits its channel's bounds. A
+// member taking another topic in its channel always fits.
+func channelRoom(held []Subscription, v Subscription) error {
+	if v.Channel == "" {
+		return nil
+	}
+	channels := map[string]bool{}
+	members := map[string]bool{}
+	peerChannels := map[string]bool{}
+	peerMembers := map[string]bool{}
+	for _, old := range held {
+		if old.Channel == "" {
+			continue
+		}
+		channels[old.Channel] = true
+		if old.Channel == v.Channel {
+			members[old.Member()] = true
+		}
+		if v.PeerKey != "" && old.PeerKey == v.PeerKey {
+			peerChannels[old.Channel] = true
+			if old.Channel == v.Channel {
+				peerMembers[old.Member()] = true
+			}
+		}
+	}
+	switch {
+	case members[v.Member()]:
+		return nil
+	case !channels[v.Channel] && len(channels) >= ChannelLimit:
+		return fmt.Errorf("%w: the project has %d channels", ErrChannelFull, ChannelLimit)
+	case len(members) >= ChannelMemberLimit:
+		return fmt.Errorf("%w: channel %s has %d members", ErrChannelFull, v.Channel, ChannelMemberLimit)
+	case v.PeerKey == "":
+		return nil
+	case !peerChannels[v.Channel] && len(peerChannels) >= PeerChannelLimit:
+		return fmt.Errorf("%w: that device has members in %d channels here", ErrChannelFull, PeerChannelLimit)
+	case len(peerMembers) >= PeerChannelMemberLimit:
+		return fmt.Errorf("%w: that device has %d members in channel %s", ErrChannelFull, PeerChannelMemberLimit, v.Channel)
+	}
+	return nil
 }
 
 func (s *ProjectStore) Subscriptions(ctx context.Context, project string, now time.Time) ([]Subscription, error) {

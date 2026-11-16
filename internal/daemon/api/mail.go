@@ -42,6 +42,9 @@ type reached struct {
 // which carries no authority, and goes by that address as it reads now. That is how
 // a rule comes to stop matching a session that is renamed, which fails closed.
 func (s *Server) route(ctx context.Context, meta event.SessionMeta, children []childRef, to string) (reached, error) {
+	if _, ok := loop.ChannelAddress(to); ok {
+		return reached{}, final(fmt.Errorf("%s is a channel: only a notify goes to one", to))
+	}
 	if to == parentAddress {
 		if meta.Parent == nil {
 			return reached{}, final(errors.New("this session has no parent"))
@@ -146,10 +149,14 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if env.Metadata.Type == inbox.Escalate {
 		return s.postEscalation(ctx, n, meta, from, to, env)
 	}
-	addressed, queued, others, err := s.queueTopic(ctx, meta, from, to, env)
+	if _, ok := loop.ChannelAddress(to); ok {
+		return s.postChannel(ctx, meta, from, to, env)
+	}
+	fan, err := s.queueTopic(ctx, meta, from, to, env)
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	addressed, queued, others := fan.addressed, fan.queued, fan.others
 	// Queued is about the address alone: another subscriber's entry says nothing
 	// about whether this one will get it.
 	if addressed {
