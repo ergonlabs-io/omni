@@ -102,10 +102,12 @@ func skillGenerate(ctx context.Context, d keyCaller, cmd generateCmd, in io.Read
 	p := api.SkillGenerateParams{SkillRecordRef: ref}
 	fmt.Fprintf(out, "Making %s from %s with %s. First, what omni proposed, for you to confirm.\n", clean(prep.Skill), clean(prep.RecordingID), clean(prep.Model))
 	if prep.Pending {
+		fmt.Fprintf(out, "Pending plan hash: %s\n", clean(prep.PendingHash))
 		if !yes("This skill has a pending version already. Replace it?") {
 			return errors.New("nothing was generated: the pending version stays")
 		}
 		p.Replace = true
+		p.ReplaceHash = prep.PendingHash
 	}
 	if id := prep.Identity; id == nil {
 		return errors.New("omni found no account in this recording, and a skill has to know whose data it reads: nothing was generated")

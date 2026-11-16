@@ -19,6 +19,12 @@ const skillHelp = `omni skill: recorded skills (teach by demonstration)
 Usage:
     omni skill record <name> <url> [--from typed|link|bookmark] [--site <url>]... [--project <project id>]
     omni skill generate <recording> [--project <project id>]
+    omni skill list [--project <project id>]
+    omni skill show|review|try|run|accept|reject|archive|purge <name> [--project <id>]
+    omni skill rollback <name> --version v<N> [--project <id>]
+
+try and run take --param name=value. Every change shows its plan hash and asks for
+your confirmation in your own terminal. Accept needs a passed trial of that plan.
 
 record opens the practice browser in a window at <url>, a practice site omni started,
 and records what you do there: clicks, typing and where each step went. It asks first,
@@ -41,8 +47,9 @@ project's settings name (native.model) and no other. It first asks you to confir
 omni proposed: the account, the steps that look like detours, where the skill should
 start, how each typed value is filled each run, and any masked pictures, which go with
 the request only if you say so after looking at them. A model only chooses among what
-you recorded, and omni refuses a plan that does anything else. The pending version is
-never active: reviewing, trying and accepting it come with the recorded-skill store.
+you recorded, and omni refuses a plan that does anything else. The pending version becomes active only after review, a passed trial, and accept.
+Review offers input chips and asks the generated questions. Change start pages and
+links through generate; its masked-frame preview is confirmed before model use.
 Recorded skills are off unless recorded_skills = true under [native] in omni.conf.
 `
 
@@ -60,8 +67,11 @@ func runSkill(inv *Invocation) int {
 		errorf("%v", err)
 		return exitConfig
 	}
-	if !eff.NativeRecordedSkills.V || len(args) == 0 || (args[0] != "record" && args[0] != "generate") {
+	if !eff.NativeRecordedSkills.V || len(args) == 0 {
 		return skill(os.Stderr, eff.NativeRecordedSkills.V)
+	}
+	if args[0] != "record" && args[0] != "generate" {
+		return runSkillStore(args)
 	}
 	if args[0] == "generate" {
 		return runSkillGenerate(args[1:])
@@ -95,7 +105,7 @@ func skill(errOut io.Writer, on bool) int {
 		fmt.Fprintf(errOut, "omni: %v.\n", skillrun.ErrOff)
 		return exitConfig
 	}
-	fmt.Fprintln(errOut, "omni: recorded skills are on. This build records with omni skill record and makes a pending skill with omni skill generate; reviewing, trying and running a skill come with the recorded-skill store.")
+	fmt.Fprintln(errOut, "omni: recorded skills are on. Use omni skill --help for record, generate, list, show, review, try, run, accept, reject, rollback, archive and purge.")
 	return exitUsage
 }
 

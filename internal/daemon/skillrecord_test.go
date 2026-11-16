@@ -9,6 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keychain/keychaintest"
 	"github.com/ergonlabs-io/omni/internal/skillrec"
+	"github.com/ergonlabs-io/omni/internal/skillstore"
 )
 
 // Removing a project purges its recordings and its skills' identity keys, and leaves
@@ -56,5 +57,49 @@ func TestRemovingAProjectPurgesItsRecordings(t *testing.T) {
 	}
 	if _, ok := items[string(other.ID)+"/read-portfolio"]; !ok {
 		t.Error("another project's identity key went")
+	}
+}
+
+func TestRemovingProjectPurgesVersionedSkillsAndKeys(t *testing.T) {
+	s, home := newProjects(t)
+	p, err := s.CreateProject("skill-purge", "workspace", []event.Folder{rw(folder(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateProject("skill-keep", "other", []event.Folder{rw(folder(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc := keychaintest.New()
+	recordings := skillrec.NewStore(home)
+	skills := skillstore.New(home, kc, recordings)
+	for _, id := range []event.ProjectID{p.ID, other.ID} {
+		dir := filepath.Join(home, "projects", string(id), "skills", "portfolio", "v1")
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "plan.json"), []byte(`{"fake":"plan"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err = kc.Put(string(id)+"/portfolio", "fake-key"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Recordings{Store: recordings, Keys: kc, Skills: skills}
+	s.Purge = r.Purge
+	if err = s.RemoveProject(context.Background(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(home, "projects", string(p.ID), "skills", "portfolio")); !os.IsNotExist(err) {
+		t.Fatal("workspace kept its versioned skills", err)
+	}
+	if _, ok := kc.Items()[string(p.ID)+"/portfolio"]; ok {
+		t.Fatal("workspace kept skill identity key")
+	}
+	if _, err = os.Stat(filepath.Join(home, "projects", string(other.ID), "skills", "portfolio", "v1", "plan.json")); err != nil {
+		t.Fatal("another workspace was changed", err)
+	}
+	if _, ok := kc.Items()[string(other.ID)+"/portfolio"]; !ok {
+		t.Fatal("another workspace lost its key")
 	}
 }

@@ -474,12 +474,24 @@ func TestOnePendingVersion(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	o.Replace = true
+	if _, err := Generate(context.Background(), o); err == nil {
+		t.Fatal("replacement without the shown hash succeeded")
+	}
+	o.ReplaceHash = first.PlanHash
 	if _, err := Generate(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
 	old, _ := filepath.Glob(filepath.Join(filepath.Dir(first.Dir), "superseded", "*", "plan.json"))
 	if len(old) != 1 {
 		t.Fatalf("superseded: %v", old)
+	}
+	var meta Meta
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(old[0]), "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &meta); err != nil || meta.State != "superseded" {
+		t.Fatalf("%+v %v", meta, err)
 	}
 }
 

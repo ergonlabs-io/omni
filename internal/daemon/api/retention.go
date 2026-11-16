@@ -226,6 +226,10 @@ func (c *call) sessionScrub(p ScrubParams) (ScrubResult, error) {
 	if err != nil {
 		return ScrubResult{}, err
 	}
+	skillTargets, err := c.checkSkillScrub(meta.ProjectID, p)
+	if err != nil {
+		return ScrubResult{}, err
+	}
 	hold, err := c.s.cfg.Sessions.Hold(c.ctx, meta.ID)
 	if errors.Is(err, sessionlog.ErrLeaseHeld) {
 		return ScrubResult{}, fail(rpcServerError, CodeSessionBusy, "session %s is in use: stop whatever is running or following it", meta.ID)
@@ -338,6 +342,15 @@ func (c *call) sessionScrub(p ScrubParams) (ScrubResult, error) {
 		}
 	}
 
+	if c.s.cfg.Skills != nil && meta.ProjectID != "" {
+		n, err := c.s.cfg.Skills.Scrub(meta.ProjectID, meta.ID, p.Secret, skillTargets...)
+		if err != nil {
+			return out, err
+		}
+		if n > 0 {
+			out.Removed = append(out.Removed, "recorded skill versions")
+		}
+	}
 	found := len(out.Tombstoned)+len(out.NoRoom)+len(out.Removed)+len(out.StillHeld)+out.Blobs > 0
 	if found && c.s.cfg.Checkpoints != nil {
 		removed, err := c.s.cfg.Checkpoints.RemoveCheckpoints(meta)

@@ -55,13 +55,16 @@ var errFrameTooBig = errors.New("api: frame too big to send")
 type conn struct {
 	// recordings are the skill recordings this connection started, under mu: they
 	// stop when it goes.
-	recordings []recordingLease
-	s          *Server
-	t          FrameConn
-	ctx        context.Context
-	cancel     context.CancelFunc
-	out        chan []byte
-	deltas     chan []byte
+	recordings    []recordingLease
+	skillShown    map[string]skillShown
+	generateShown map[string]string
+	skillScrub    *skillScrubShown
+	s             *Server
+	t             FrameConn
+	ctx           context.Context
+	cancel        context.CancelFunc
+	out           chan []byte
+	deltas        chan []byte
 	// frames are a browser pane's, which a slow client misses rather than queues.
 	frames chan []byte
 

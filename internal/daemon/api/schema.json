@@ -1,5 +1,63 @@
 {
   "$defs": {
+    "": {
+      "properties": {
+        "generator": {
+          "$ref": "#/$defs/"
+        },
+        "recordings": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trace_schema": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "recordings",
+        "trace_schema",
+        "generator"
+      ],
+      "type": "object"
+    },
+    "Account": {
+      "properties": {
+        "confirmed_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id_hmac": {
+          "type": "string"
+        },
+        "shown_as": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        }
+      },
+      "required": [
+        "source",
+        "id_hmac",
+        "shown_as"
+      ],
+      "type": "object"
+    },
     "Action": {
       "properties": {
         "class": {
@@ -1945,6 +2003,47 @@
       ],
       "type": "object"
     },
+    "Check": {
+      "properties": {
+        "expect": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "within": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "prefix"
+      ],
+      "type": "object"
+    },
     "CheckState": {
       "properties": {
         "atMs": {
@@ -3609,6 +3708,27 @@
       ],
       "type": "object"
     },
+    "Evidence": {
+      "properties": {
+        "outputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Output"
+          },
+          "type": "object"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "params",
+        "outputs"
+      ],
+      "type": "object"
+    },
     "FileChange": {
       "properties": {
         "added": {
@@ -4921,6 +5041,55 @@
       ],
       "type": "object"
     },
+    "Identity": {
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Account"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bootstrap": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "period": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Image": {
       "properties": {
         "capture": {
@@ -5009,6 +5178,25 @@
       },
       "required": [
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "Invariant": {
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "equals": {
+          "type": "string"
+        },
+        "sum": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sum",
+        "column",
+        "equals"
       ],
       "type": "object"
     },
@@ -6317,6 +6505,42 @@
       ],
       "type": "object"
     },
+    "Locator": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "within": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Loosening": {
       "properties": {
         "from": {
@@ -6772,6 +6996,63 @@
       },
       "required": [
         "source"
+      ],
+      "type": "object"
+    },
+    "Meta": {
+      "properties": {
+        "accepted_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "accepted_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "plan_hash": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tombstone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "created_at",
+        "plan_hash",
+        "source",
+        "accepted_at"
       ],
       "type": "object"
     },
@@ -7382,6 +7663,25 @@
       ],
       "type": "object"
     },
+    "Note": {
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id",
+        "by",
+        "text"
+      ],
+      "type": "object"
+    },
     "Notice": {
       "properties": {
         "breaker": {
@@ -7542,6 +7842,126 @@
         "reverted",
         "to",
         "exact"
+      ],
+      "type": "object"
+    },
+    "Output": {
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "period": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "account",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Param": {
+      "properties": {
+        "derive": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "tz": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type"
       ],
       "type": "object"
     },
@@ -8035,6 +8455,98 @@
       ],
       "type": "object"
     },
+    "Plan": {
+      "properties": {
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invariants": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Invariant"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ir_schema": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Note"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origins": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "params": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/Param"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Step"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ir_schema",
+        "name",
+        "origins",
+        "steps"
+      ],
+      "type": "object"
+    },
     "Point": {
       "properties": {
         "x": {
@@ -8048,6 +8560,32 @@
         "x",
         "y"
       ],
+      "type": "object"
+    },
+    "Post": {
+      "properties": {
+        "heading": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "PrefixPart": {
@@ -8715,6 +9253,25 @@
         "kind",
         "active",
         "state"
+      ],
+      "type": "object"
+    },
+    "Question": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "step_id",
+        "text"
       ],
       "type": "object"
     },
@@ -9654,6 +10211,26 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "skillHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -9732,6 +10309,25 @@
         "stillHeld",
         "blobs",
         "checkpointsRemoved"
+      ],
+      "type": "object"
+    },
+    "ScrubVersion": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "planHash": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ref",
+        "planHash"
       ],
       "type": "object"
     },
@@ -10297,6 +10893,79 @@
       ],
       "type": "object"
     },
+    "SkillConfirmTrialParams": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captureHash": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "token",
+        "planHash",
+        "sessionId",
+        "captureHash"
+      ],
+      "type": "object"
+    },
     "SkillGenFrame": {
       "properties": {
         "path": {
@@ -10496,6 +11165,16 @@
             }
           ]
         },
+        "replaceHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "startAt": {
           "anyOf": [
             {
@@ -10626,6 +11305,16 @@
         "pending": {
           "type": "boolean"
         },
+        "pendingHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "proposedMistakes": {
           "anyOf": [
             {
@@ -10734,6 +11423,92 @@
         "steps",
         "skillMd",
         "model"
+      ],
+      "type": "object"
+    },
+    "SkillListResult": {
+      "properties": {
+        "skills": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Summary"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "skills"
+      ],
+      "type": "object"
+    },
+    "SkillMutation": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "token",
+        "planHash"
       ],
       "type": "object"
     },
@@ -11077,6 +11852,387 @@
       ],
       "type": "object"
     },
+    "SkillRef": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "SkillResult": {
+      "properties": {
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Evidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "$ref": "#/$defs/Trial"
+        }
+      },
+      "required": [
+        "record"
+      ],
+      "type": "object"
+    },
+    "SkillResultParams": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "token",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SkillReviewParams": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chips": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/Param"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "token",
+        "planHash"
+      ],
+      "type": "object"
+    },
+    "SkillRunParams": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "params": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "token",
+        "planHash"
+      ],
+      "type": "object"
+    },
+    "SkillRunResult": {
+      "properties": {
+        "planHash": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "planHash"
+      ],
+      "type": "object"
+    },
+    "SkillScrubPrep": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "versions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ScrubVersion"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "versions",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "properties": {
+        "attr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "step_id",
+        "kind"
+      ],
+      "type": "object"
+    },
     "Spec": {
       "properties": {
         "at": {
@@ -11311,6 +12467,144 @@
         "providers",
         "sandbox",
         "browser"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "properties": {
+        "class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "op": {
+          "type": "string"
+        },
+        "option": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "post": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Post"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "step_id",
+        "op"
       ],
       "type": "object"
     },
@@ -11697,6 +12991,57 @@
       ],
       "type": "object"
     },
+    "Summary": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "pending": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Taint": {
       "properties": {
         "by": {
@@ -11880,6 +13225,11 @@
         "linkMethod",
         "confidence"
       ],
+      "type": "object"
+    },
+    "Time": {
+      "properties": {},
+      "required": [],
       "type": "object"
     },
     "Title": {
@@ -12225,6 +13575,79 @@
       ],
       "type": "object"
     },
+    "Trial": {
+      "properties": {
+        "capture_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "ended_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "plan_hash": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "started_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "type": "string"
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TrialStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "confirmed",
+        "plan_hash",
+        "state",
+        "session",
+        "started_at",
+        "ended_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "TrialStep": {
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "step_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id",
+        "outcome"
+      ],
+      "type": "object"
+    },
     "UnfollowedParams": {
       "properties": {
         "code": {
@@ -12546,6 +13969,42 @@
       ],
       "type": "object"
     },
+    "Value": {
+      "properties": {
+        "const": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Verdict": {
       "properties": {
         "kind": {
@@ -12593,6 +14052,77 @@
       "required": [
         "protocol",
         "version"
+      ],
+      "type": "object"
+    },
+    "View": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs_params": {
+          "type": "boolean"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Plan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "questions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Question"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "type": "string"
+        },
+        "skill_md": {
+          "type": "string"
+        },
+        "trial": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Trial"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "ref",
+        "meta",
+        "plan",
+        "skill_md",
+        "needs_params"
       ],
       "type": "object"
     },
@@ -13996,6 +15526,24 @@
       },
       "x-grant": "session.manage"
     },
+    "skill.accept": {
+      "params": {
+        "$ref": "#/$defs/SkillMutation"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.archive": {
+      "params": {
+        "$ref": "#/$defs/SkillMutation"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "skill.record"
+    },
     "skill.generate": {
       "params": {
         "$ref": "#/$defs/SkillGenerateParams"
@@ -14011,6 +15559,24 @@
       },
       "result": {
         "$ref": "#/$defs/SkillGeneratePrep"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.list": {
+      "params": {
+        "$ref": "#/$defs/SkillRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillListResult"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.purge": {
+      "params": {
+        "$ref": "#/$defs/SkillMutation"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
       },
       "x-grant": "skill.record"
     },
@@ -14038,6 +15604,87 @@
       },
       "result": {
         "$ref": "#/$defs/SkillRecordSummary"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.reject": {
+      "params": {
+        "$ref": "#/$defs/SkillMutation"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.result": {
+      "params": {
+        "$ref": "#/$defs/SkillResultParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillResult"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.review": {
+      "params": {
+        "$ref": "#/$defs/SkillReviewParams"
+      },
+      "result": {
+        "$ref": "#/$defs/View"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.rollback": {
+      "params": {
+        "$ref": "#/$defs/SkillMutation"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.run": {
+      "params": {
+        "$ref": "#/$defs/SkillRunParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillRunResult"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.scrub.prepare": {
+      "params": {
+        "$ref": "#/$defs/ScrubParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillScrubPrep"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.show": {
+      "params": {
+        "$ref": "#/$defs/SkillRef"
+      },
+      "result": {
+        "$ref": "#/$defs/View"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.trial.confirm": {
+      "params": {
+        "$ref": "#/$defs/SkillConfirmTrialParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.try": {
+      "params": {
+        "$ref": "#/$defs/SkillRunParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillRunResult"
       },
       "x-grant": "skill.record"
     },

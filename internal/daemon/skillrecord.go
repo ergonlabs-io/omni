@@ -13,9 +13,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keychain"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/skillgen"
 	"github.com/ergonlabs-io/omni/internal/skillrec"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
+	"github.com/ergonlabs-io/omni/internal/skillstore"
 )
 
 // Recordings is the daemon's recorder for omni skill record (TEACH-03), behind
@@ -30,9 +32,11 @@ type Recordings struct {
 	Keys     keychain.Keychain
 	Fixtures *skillrun.Fixtures
 	// Home is omni's home, where a skill's pending version goes.
-	Home string
+	Home   string
+	Skills *skillstore.Store
 	// ModelFor is the skill generator's model for a project. Nil has none.
-	ModelFor func(event.ProjectID) (skillgen.Model, error)
+	ModelFor    func(event.ProjectID) (skillgen.Model, error)
+	SkillPolicy func(context.Context, event.SessionID, event.ProjectID) (policy.Engine, error)
 
 	genMu      sync.Mutex
 	generating map[event.ProjectID]bool // one generation per project at a time
@@ -57,13 +61,21 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf f
 	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures})
 	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: keychain.OS(skillrec.IdentityService), Home: home, ModelFor: generatorModel(models),
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
+	r.Skills = skillstore.New(home, r.Keys, store)
+	r.Skills.Enabled = models.RecordedSkills
 	days := int(models.CaptureRetention() / (24 * time.Hour))
 	if err := store.Recover(days); err != nil {
 		logf("recordings left by a daemon that stopped: %v", err)
 	}
+	if err := r.Skills.Sweep(days, true); err != nil {
+		logf("recovering recorded skills: %v", err)
+	}
 	sweep := func() {
 		days := int(models.CaptureRetention() / (24 * time.Hour))
-		if err := store.Sweep(days, nil); err != nil {
+		if err := r.Skills.Sweep(days, false); err != nil {
+			logf("removing expired skill evidence: %v", err)
+		}
+		if err := store.Sweep(days, r.Skills.Cited); err != nil {
 			logf("removing old recordings and their captures: %v", err)
 		}
 	}
@@ -87,6 +99,15 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf f
 func (r *Recordings) on() error {
 	if r == nil || r.On == nil || !r.On() {
 		return skillrun.ErrOff
+	}
+	if r.Keys == nil {
+		return skillrec.ErrNoKeychain
+	}
+	if _, err := r.Keys.Get("probe"); err != nil && !errors.Is(err, keychain.ErrNoItem) {
+		if errors.Is(err, keychain.ErrNoKeychain) {
+			return skillrec.ErrNoKeychain
+		}
+		return err
 	}
 	return nil
 }
@@ -230,5 +251,20 @@ func (r *Recordings) Purge(project event.ProjectID) error {
 	if r.Service != nil {
 		r.Service.AbortProject(context.Background(), project)
 	}
+	if r.Skills != nil {
+		return r.Skills.PurgeProject(project)
+	}
 	return r.Store.PurgeProject(project, r.Keys)
+}
+
+// PurgeContext repeats the legacy API's empty-skill check under the publication
+// lock. Trusted workspace lifecycle callers still cascade through Purge.
+func (r *Recordings) PurgeContext(ctx context.Context, project event.ProjectID) error {
+	if r != nil && r.Skills != nil && skillstore.IsEmptyRemoval(ctx) {
+		if r.Service != nil {
+			r.Service.AbortProject(context.Background(), project)
+		}
+		return r.Skills.PurgeEmptyProject(project)
+	}
+	return r.Purge(project)
 }

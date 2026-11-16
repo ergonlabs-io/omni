@@ -49,6 +49,7 @@ type (
 		Constants   []SkillGenStep    `json:"constants,omitempty"`
 		Identity    *SkillGenIdentity `json:"identity,omitempty"`
 		Frames      []SkillGenFrame   `json:"frames,omitempty"`
+		PendingHash string            `json:"pendingHash,omitempty"`
 		Pending     bool              `json:"pending"`
 		Model       string            `json:"model,omitempty"`
 		// ModelProblem is why no skill can be generated in this project yet.
@@ -90,7 +91,8 @@ type (
 		// to send, exactly as listed.
 		Frames []string `json:"frames,omitempty"`
 		// Replace is the person agreeing to replace a pending version already there.
-		Replace bool `json:"replace,omitempty"`
+		Replace     bool   `json:"replace,omitempty"`
+		ReplaceHash string `json:"replaceHash,omitempty"`
 	}
 	// SkillGenerateResult is a pending version written.
 	SkillGenerateResult struct {
@@ -131,7 +133,19 @@ func (c *call) skillGeneratePrepare(p SkillRecordRef) (SkillGeneratePrep, error)
 	if err != nil {
 		return SkillGeneratePrep{}, err
 	}
-	return g.PrepareGenerate(c.ctx, project, p.RecordingID)
+	prep, err := g.PrepareGenerate(c.ctx, project, p.RecordingID)
+	if err == nil && prep.Pending {
+		c.c.mu.Lock()
+		if c.c.generateShown == nil {
+			c.c.generateShown = map[string]string{}
+		}
+		if len(c.c.generateShown) >= maxSubscriptions {
+			c.c.generateShown = map[string]string{}
+		}
+		c.c.generateShown[string(project)+"/"+p.RecordingID] = prep.PendingHash
+		c.c.mu.Unlock()
+	}
+	return prep, err
 }
 
 func (c *call) skillGenerate(p SkillGenerateParams) (SkillGenerateResult, error) {
@@ -145,6 +159,16 @@ func (c *call) skillGenerate(p SkillGenerateParams) (SkillGenerateResult, error)
 	project, err := c.recordProject(p.ProjectID, p.Path)
 	if err != nil {
 		return SkillGenerateResult{}, err
+	}
+	if p.Replace {
+		c.c.mu.Lock()
+		k := string(project) + "/" + p.RecordingID
+		hash := c.c.generateShown[k]
+		delete(c.c.generateShown, k)
+		c.c.mu.Unlock()
+		if hash == "" || p.ReplaceHash != hash {
+			return SkillGenerateResult{}, fail(rpcServerError, CodeNotPermitted, "review the pending plan hash before replacing it")
+		}
 	}
 	p.Token = ""
 	return g.Generate(c.ctx, project, p, c.s.genSpend(c.ctx, project))

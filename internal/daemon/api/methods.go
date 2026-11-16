@@ -19,6 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/skillstore"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -286,6 +287,7 @@ var methodTable = func() map[string]method {
 	all = append(all, documentMethods()...)
 	all = append(all, skillRecordMethods()...)
 	all = append(all, skillGenerateMethods()...)
+	all = append(all, skillStoreMethods()...)
 	table := make(map[string]method, len(all))
 	for _, m := range all {
 		table[m.name] = m
@@ -532,7 +534,7 @@ func (s *Server) aliveGiven(meta event.SessionMeta, w sessionWriter, stuck bool)
 	if stuck {
 		return false
 	}
-	if meta.Kind == nativeKind {
+	if meta.Kind == nativeKind || meta.Kind == "skillrun" {
 		return w != nil
 	}
 	if _, ok := w.(*remote); ok {
@@ -1807,7 +1809,16 @@ func (c *call) projectUpdate(p UpdateProjectParams) (ProjectResult, error) {
 // deleted first: each stores the project's ID, and none should be left naming one
 // that is gone.
 func (c *call) projectRemove(p ProjectRef) (Empty, error) {
-	return Empty{}, c.s.cfg.Projects.RemoveProject(c.ctx, p.ProjectID)
+	if c.s.cfg.Skills != nil {
+		has, err := c.s.cfg.Skills.HasSkills(p.ProjectID)
+		if err != nil {
+			return Empty{}, err
+		}
+		if has {
+			return Empty{}, fail(rpcServerError, CodeNotPermitted, "purge this workspace's recorded skills from your terminal with omni skill purge before removing the workspace")
+		}
+	}
+	return Empty{}, c.s.cfg.Projects.RemoveProject(skillstore.EmptyRemovalContext(c.ctx), p.ProjectID)
 }
 
 // projectClearBrowser deletes a project's browser profile, signing it out of

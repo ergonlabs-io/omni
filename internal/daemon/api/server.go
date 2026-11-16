@@ -28,6 +28,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/skillstore"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -208,7 +209,10 @@ type Config struct {
 	// Recordings records skills by demonstration (TEACH-03). Nil has none.
 	Recordings Recordings
 	// Generator makes skills from recordings (TEACH-04). Nil has none.
-	Generator Generator
+	Generator        Generator
+	Skills           *skillstore.Store
+	SkillRunner      SkillRunner
+	SkillCaptureDays func() int
 	// Names says what sessions are called. Nil gives them no address, and nothing
 	// that takes one works.
 	Names Names

@@ -662,6 +662,8 @@ type ReadCaptureResult struct {
 // ScrubParams asks to remove a secret from everything kept of a session. It never
 // reaches a log or the daemon's own log.
 type ScrubParams struct {
+	Token     string          `json:"token,omitempty"`
+	SkillHash string          `json:"skillHash,omitempty"`
 	SessionID event.SessionID `json:"sessionId"`
 	Secret    string          `json:"secret"`
 }

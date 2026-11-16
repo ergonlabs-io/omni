@@ -176,7 +176,26 @@ func runScrub(args []string) int {
 	}
 	var got api.ScrubResult
 	err = whenFree(ctx, d, id, func() error {
-		return d.call(ctx, "session.scrub", api.ScrubParams{SessionID: id, Secret: secret}, &got)
+		p := api.ScrubParams{SessionID: id, Secret: secret}
+		err := d.call(ctx, "session.scrub", p, &got)
+		var refused *api.Error
+		if !errors.As(err, &refused) || refused.Data.Code != api.CodeNotPermitted {
+			return err
+		}
+		var auth api.AuthenticateResult
+		if err = d.call(ctx, "approval.authenticate", api.Empty{}, &auth); err != nil {
+			return err
+		}
+		p.Token = auth.Token
+		var prep api.SkillScrubPrep
+		if err = d.call(ctx, "skill.scrub.prepare", p, &prep); err != nil {
+			return err
+		}
+		for _, v := range prep.Versions {
+			fmt.Fprintf(os.Stderr, "Tombstoning recorded skill %s %s, plan hash %s.\n", clean(v.Name), clean(v.Ref), clean(v.PlanHash))
+		}
+		p.SkillHash = prep.Hash
+		return d.call(ctx, "session.scrub", p, &got)
 	})
 	if err != nil {
 		return report(err)

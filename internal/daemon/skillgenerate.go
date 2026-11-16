@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -123,6 +124,15 @@ func (r *Recordings) PrepareGenerate(ctx context.Context, project event.ProjectI
 	if dir, err := skillgen.SkillDir(r.Home, project, t.Skill); err == nil {
 		if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil {
 			out.Pending = true
+			data, err := os.ReadFile(filepath.Join(dir, "pending", "meta.json"))
+			if err != nil {
+				return api.SkillGeneratePrep{}, err
+			}
+			var meta skillgen.Meta
+			if err = json.Unmarshal(data, &meta); err != nil {
+				return api.SkillGeneratePrep{}, err
+			}
+			out.PendingHash = meta.PlanHash
 		}
 	}
 	if m, err := r.model(project); err != nil {
@@ -177,7 +187,7 @@ func (r *Recordings) Generate(ctx context.Context, project event.ProjectID, p ap
 		return api.SkillGenerateResult{}, err
 	}
 	res, err := skillgen.Generate(ctx, skillgen.Options{Home: r.Home, Store: r.Store, Project: project, Recording: p.RecordingID, Model: m,
-		Review: rv, Frames: p.Frames, Replace: p.Replace, Admit: spend.Admit, Charge: spend.Charge, Now: time.Now})
+		Review: rv, Frames: p.Frames, Replace: p.Replace, ReplaceHash: p.ReplaceHash, Admit: spend.Admit, Charge: spend.Charge, Now: time.Now})
 	if err != nil {
 		return api.SkillGenerateResult{}, err
 	}

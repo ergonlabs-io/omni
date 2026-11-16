@@ -42,8 +42,16 @@ func (c *call) sessionStop(p StopParams) (StopResult, error) {
 	if err != nil {
 		return StopResult{}, err
 	}
-	if why := stopRefused(meta, c.s.alive(meta, nil)); meta.Kind != nativeKind && why != "" {
+	if why := stopRefused(meta, c.s.alive(meta, nil)); meta.Kind != nativeKind && meta.Kind != "skillrun" && why != "" {
 		return StopResult{}, fail(rpcServerError, CodeNotNative, "%s", why)
+	}
+	if meta.Kind == "skillrun" {
+		c.s.mu.Lock()
+		stop := c.s.stops[meta.ID]
+		c.s.mu.Unlock()
+		if stop != nil {
+			stop.cancel()
+		}
 	}
 	interrupted, err := c.s.interruptTree(c.ctx, meta.ID, key, StopText)
 	if err != nil {

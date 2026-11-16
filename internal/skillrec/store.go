@@ -678,3 +678,24 @@ func unref(e *Event) {
 		c.ValueRef, c.Refs = "", nil
 	}
 }
+
+// DropCaptures ends the evidence retained for a recording while keeping its
+// sanitised trace. The recorded-skill store calls this at accept/reject and at
+// the end of the first trial when capture retention is zero.
+func (s *Store) DropCaptures(project event.ProjectID, id string) error {
+	dir, err := s.path(project, id)
+	if err != nil {
+		return err
+	}
+	var m Meta
+	if err = readJSON(filepath.Join(dir, "meta.json"), &m); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if m.State == StateRecording {
+		return errors.New("cannot drop captures while recording")
+	}
+	return s.dropCaptures(dir, m)
+}

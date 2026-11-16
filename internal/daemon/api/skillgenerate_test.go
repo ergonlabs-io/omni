@@ -15,10 +15,11 @@ import (
 
 // fakeGenerator is the daemon's generator, as this package sees it.
 type fakeGenerator struct {
-	mu    sync.Mutex
-	calls []SkillGenerateParams
-	preps int
-	where []event.ProjectID
+	mu          sync.Mutex
+	calls       []SkillGenerateParams
+	preps       int
+	pendingHash string
+	where       []event.ProjectID
 }
 
 func (f *fakeGenerator) PrepareGenerate(_ context.Context, project event.ProjectID, id string) (SkillGeneratePrep, error) {
@@ -26,7 +27,7 @@ func (f *fakeGenerator) PrepareGenerate(_ context.Context, project event.Project
 	defer f.mu.Unlock()
 	f.preps++
 	f.where = append(f.where, project)
-	return SkillGeneratePrep{RecordingID: id, Skill: "read-portfolio", Model: "claude-fixture"}, nil
+	return SkillGeneratePrep{RecordingID: id, Skill: "read-portfolio", Model: "claude-fixture", Pending: f.pendingHash != "", PendingHash: f.pendingHash}, nil
 }
 
 func (f *fakeGenerator) Generate(_ context.Context, project event.ProjectID, p SkillGenerateParams, spend GenSpend) (SkillGenerateResult, error) {
@@ -111,5 +112,29 @@ func TestAGenerationIsHeldToTheBudget(t *testing.T) {
 	limit = Budget{Broken: "budget.day_max_tokens"}
 	if err := spend.Admit("claude-fixture"); err == nil {
 		t.Fatal("a broken budget let a generation through")
+	}
+}
+
+func TestReplacementIsBoundToThePendingHashShownOnThisConnection(t *testing.T) {
+	h, f := terminalHarness(t)
+	setup := h.client("setup")
+	session := h.session(setup, "workspace")
+	gen := &fakeGenerator{pendingHash: strings.Repeat("a", 64)}
+	h.srv.cfg.Generator = gen
+	f.connectAs(theirClient)
+	person := h.client("person")
+	p := SkillGenerateParams{SkillRecordRef: SkillRecordRef{ProjectID: session.ProjectID, RecordingID: "rec_0123456789abcdef", Token: tokenOf(t, person)}, Replace: true, ReplaceHash: gen.pendingHash}
+	refused(t, person, "skill.generate", p, CodeNotPermitted)
+	rpc[SkillGeneratePrep](t, person, "skill.generate.prepare", p.SkillRecordRef)
+	wrong := p
+	wrong.ReplaceHash = strings.Repeat("b", 64)
+	refused(t, person, "skill.generate", wrong, CodeNotPermitted)
+	if len(gen.calls) != 0 {
+		t.Fatal("unshown replacement reached generator")
+	}
+	rpc[SkillGeneratePrep](t, person, "skill.generate.prepare", p.SkillRecordRef)
+	rpc[SkillGenerateResult](t, person, "skill.generate", p)
+	if len(gen.calls) != 1 || gen.calls[0].ReplaceHash != gen.pendingHash {
+		t.Fatal("shown replacement did not reach generator")
 	}
 }

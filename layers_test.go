@@ -86,19 +86,20 @@ var layers = map[string]layer{
 	"internal/procmem":       layerServices, // a process group's memory, for docs and scriptrun
 	"internal/scriptrun":     layerServices, // the runner for the script tools, which mcp drives
 
-	"internal/docs":     layerAgents, // stages the document engine from internal/mcp/firstparty
-	"internal/gate":     layerAgents,
-	"internal/headless": layerAgents,
-	"internal/launcher": layerAgents,
-	"internal/loop":     layerAgents,
-	"internal/mcp":      layerAgents,
-	"internal/nudge":    layerAgents,
-	"internal/profile":  layerAgents,
-	"internal/proxy":    layerAgents,
-	"internal/skills":   layerAgents,
-	"internal/skillrun": layerAgents, // a recorded skill's interpreter, over mcp's Step
-	"internal/skillrec": layerAgents, // the recorder of demonstrations, over skillrun's host
-	"internal/skillgen": layerAgents, // makes a pending skill from a recording: one tool-less model call, then Go checks
+	"internal/docs":       layerAgents, // stages the document engine from internal/mcp/firstparty
+	"internal/gate":       layerAgents,
+	"internal/headless":   layerAgents,
+	"internal/launcher":   layerAgents,
+	"internal/loop":       layerAgents,
+	"internal/mcp":        layerAgents,
+	"internal/nudge":      layerAgents,
+	"internal/profile":    layerAgents,
+	"internal/proxy":      layerAgents,
+	"internal/skills":     layerAgents,
+	"internal/skillrun":   layerAgents, // a recorded skill's interpreter, over mcp's Step
+	"internal/skillrec":   layerAgents, // the recorder of demonstrations, over skillrun's host
+	"internal/skillstore": layerAgents, // versioned recorded skills, trials and identity-key lifecycle
+	"internal/skillgen":   layerAgents, // makes a pending skill from a recording: one tool-less model call, then Go checks
 
 	"internal/acp":          layerRuntime, // editor client of the daemon API
 	"internal/benchharness": layerRuntime,

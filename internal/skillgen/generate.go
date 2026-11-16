@@ -37,7 +37,8 @@ type Options struct {
 	Frames []string
 	// Replace says the person agreed to replace a pending version already there,
 	// which becomes superseded.
-	Replace bool
+	Replace     bool
+	ReplaceHash string
 	// Admit is asked, with the model's name, just before the call: an error refuses
 	// it, as an exhausted budget does. Charge is told what the call used, when the
 	// provider said.
@@ -191,8 +192,31 @@ func Generate(ctx context.Context, o Options) (res *Result, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil && !o.Replace {
-		return nil, ErrPending
+	// Publication and trial execution share the skill's run lock. Replacing a
+	// pending plan cannot detach a running trial from the version it is testing.
+	fd, err := syscall.Open(filepath.Join(filepath.Dir(dir), ".run-"+t.Skill+".lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.Close(fd)
+	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, ErrBusy
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil {
+		if !o.Replace {
+			return nil, ErrPending
+		}
+		var old Meta
+		data, err := os.ReadFile(filepath.Join(dir, "pending", "meta.json"))
+		if err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(data, &old); err != nil {
+			return nil, err
+		}
+		if o.ReplaceHash == "" || old.PlanHash != o.ReplaceHash {
+			return nil, errors.New("the pending plan changed since it was shown: review replacement again")
+		}
 	}
 	var images [][]byte
 	var seqs []int
@@ -218,6 +242,24 @@ func Generate(ctx context.Context, o Options) (res *Result, err error) {
 	defer func() {
 		if derr := o.Store.DropFrames(o.Project, o.Recording); derr != nil {
 			res, err = nil, errors.Join(err, fmt.Errorf("deleting the recording's pictures: %w", derr))
+		}
+	}()
+	attemptDir := filepath.Join(filepath.Dir(dir), ".attempts", t.Skill)
+	if err = os.MkdirAll(attemptDir, 0700); err != nil {
+		return nil, err
+	}
+	attempt := now().UTC()
+	if err = generationJournal(attemptDir, "generation", "running", "", attempt); err != nil {
+		return nil, err
+	}
+	defer func() {
+		state := "valid_ir"
+		if err != nil {
+			state = "failed"
+		}
+		if e := generationJournal(attemptDir, "generation", state, "", now()); e != nil {
+			res = nil
+			err = errors.Join(err, e)
 		}
 	}()
 	answer, usage, err := o.Model.Generate(ctx, Request{System: system, User: user, Images: images})
@@ -317,9 +359,68 @@ func writePending(dir string, files map[string][]byte, replace bool, now time.Ti
 		if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
 			return err
 		}
+		var meta Meta
+		data, err := os.ReadFile(filepath.Join(pending, "meta.json"))
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(data, &meta); err != nil {
+			return err
+		}
+		meta.State = "superseded"
+		data, err = json.MarshalIndent(meta, "", "  ")
+		if err != nil {
+			return err
+		}
+		// Replace the metadata whole before moving the old proposal.
+		f, err := os.CreateTemp(pending, ".meta-*")
+		if err != nil {
+			return err
+		}
+		tmpMeta := f.Name()
+		defer os.Remove(tmpMeta)
+		if err = f.Chmod(0600); err == nil {
+			_, err = f.Write(append(data, '\n'))
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		cerr := f.Close()
+		if err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+		if err = os.Rename(tmpMeta, filepath.Join(pending, "meta.json")); err != nil {
+			return err
+		}
+		if err = generationJournal(dir, "version", "superseded", meta.PlanHash, now); err != nil {
+			return err
+		}
 		if err := os.Rename(pending, old); err != nil {
 			return err
 		}
 	}
-	return os.Rename(tmp, pending)
+	if err := os.Rename(tmp, pending); err != nil {
+		return err
+	}
+	var meta Meta
+	if err := json.Unmarshal(files["meta.json"], &meta); err != nil {
+		return err
+	}
+	return generationJournal(dir, "version", "pending", meta.PlanHash, now)
+}
+
+func generationJournal(dir, machine, state, hash string, now time.Time) error {
+	f, err := os.OpenFile(filepath.Join(dir, "journal.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, _ := json.Marshal(map[string]any{"at": now.UTC(), "machine": machine, "state": state, "plan_hash": hash, "by": "person"})
+	if _, err = f.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
 }

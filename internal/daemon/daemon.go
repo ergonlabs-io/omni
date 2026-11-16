@@ -39,6 +39,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -261,7 +262,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// are interrupted, and retention runs, whether or not recording is on now.
 	recordings := newRecordings(home, p.Dir, models, browserDriver, logger.Printf)
 	defer recordings.Close()
-	projects.Purge = recordings.Purge
+	projects.PurgeContext = recordings.PurgeContext
 	if err := pruneBrowsers(home, projects.projects); err != nil {
 		logger.Printf("removing the browser profiles of removed projects: %v", err)
 	}
@@ -269,6 +270,13 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	auditTap, stopAudit := startAudit(ctx, home, models, secrets, sessions, logger)
 	defer stopAudit()
 	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get, Project: projects.ProjectPolicy}
+	recordings.SkillPolicy = func(ctx context.Context, id event.SessionID, project event.ProjectID) (policy.Engine, error) {
+		p, err := projects.GetProject(project)
+		if err != nil {
+			return nil, err
+		}
+		return rules.Of(ctx, event.SessionMeta{ID: id, ProjectID: project, Role: event.RoleSkillrun, Folders: p.Folders}, nil)
+	}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	// The relays in relay.urls, if any: none connects unless omni.conf lists it.
 	peers := startRelays(home, deviceKey, logger)
@@ -331,6 +339,9 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Browsers:         NewPanes(shipped, native, projects.projects),
 		Recordings:       recordings,
 		Generator:        recordings,
+		Skills:           recordings.Skills,
+		SkillRunner:      recordings,
+		SkillCaptureDays: func() int { return int(models.CaptureRetention() / (24 * time.Hour)) },
 		WrappedBrowser:   wrappedBrowser(shipped),
 		Sessions:         sessions,
 		SummaryFile:      filepath.Join(p.Dir, summaryFile),
