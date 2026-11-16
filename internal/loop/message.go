@@ -35,6 +35,8 @@ type Posted struct {
 	// Remote says it went to a session on another device, through a relay. Nothing
 	// here knows whether that device let it in.
 	Remote bool
+	// ArtifactContentNotice tells the sender when an older peer got references only.
+	ArtifactContentNotice string
 	// Stopped is what a stop (inbox.Stop) interrupted: the child, and every session
 	// below it that takes interrupts. Nothing was put in anyone's inbox.
 	Stopped []event.SessionID
@@ -361,20 +363,21 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 
 func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 	out, err := json.Marshal(struct {
-		Artifact       *artifacts.Receipt `json:"artifact,omitempty"`
-		StoredArtifact *artifacts.Receipt `json:"stored_artifact,omitempty"`
-		ID             string             `json:"id"`
-		To             event.SessionID    `json:"to"`
-		Urgent         bool               `json:"urgent"`
-		Waiting        bool               `json:"waiting,omitempty"`
-		Replied        bool               `json:"replied,omitempty"`
-		Remote         bool               `json:"remote,omitempty"`
+		Artifact              *artifacts.Receipt `json:"artifact,omitempty"`
+		StoredArtifact        *artifacts.Receipt `json:"stored_artifact,omitempty"`
+		ArtifactContentNotice string             `json:"artifact_content_notice,omitempty"`
+		ID                    string             `json:"id"`
+		To                    event.SessionID    `json:"to"`
+		Urgent                bool               `json:"urgent"`
+		Waiting               bool               `json:"waiting,omitempty"`
+		Replied               bool               `json:"replied,omitempty"`
+		Remote                bool               `json:"remote,omitempty"`
 		// Redacted tells the sender what was taken out, so that it can say so, or
 		// send what it meant some other way.
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
 		Stopped  []event.SessionID   `json:"stopped,omitempty"`
 		Summary  string              `json:"summary,omitempty"`
-	}{posted.Artifact, posted.StoredArtifact, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
+	}{posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
 	return tools.Result{Output: out}, err
 }
 

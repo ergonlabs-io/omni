@@ -97,7 +97,9 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	// A device that doesn't read version 2 bodies gets what it always had: an ask
 	// it answers live, and a share whose artifact:// refs are only strings.
 	version := s.remoteVersion(r.peer)
+	var artifactContentNotice string
 	if version < 2 && len(checked.env.Metadata.Artifacts) > 0 {
+		artifactContentNotice = fmt.Sprintf("Only the artifact reference was sent to %s because its older omni cannot receive artifact content; update omni on %s to receive the content.", r.peer, r.peer)
 		s.logf("message %s from %s to %s goes without its artifact content: that device's omni doesn't take it", env.MessageID, n.id, r.id)
 	}
 	body, err := inbox.Remote{
@@ -131,7 +133,7 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	s.mailMu.Lock()
 	stored := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted, artifacts.ForPeer(r.key), askedAt)
 	s.mailMu.Unlock()
-	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true}
+	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true, ArtifactContentNotice: artifactContentNotice}
 	if stored != nil {
 		posted.StoredArtifact = stored.Receipt(s.now())
 	}

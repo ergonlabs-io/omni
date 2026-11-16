@@ -346,15 +346,16 @@ func sent(ctx context.Context, s Session, c call, in loop.MessageInput) (string,
 		return "", err
 	}
 	out, err := json.Marshal(struct {
-		Artifact       *artifacts.Receipt `json:"artifact,omitempty"`
-		StoredArtifact *artifacts.Receipt `json:"stored_artifact,omitempty"`
-		ID             string             `json:"id"`
-		To             event.SessionID    `json:"to"`
-		Urgent         bool               `json:"urgent"`
-		Waiting        bool               `json:"waiting,omitempty"`
+		Artifact              *artifacts.Receipt `json:"artifact,omitempty"`
+		StoredArtifact        *artifacts.Receipt `json:"stored_artifact,omitempty"`
+		ArtifactContentNotice string             `json:"artifact_content_notice,omitempty"`
+		ID                    string             `json:"id"`
+		To                    event.SessionID    `json:"to"`
+		Urgent                bool               `json:"urgent"`
+		Waiting               bool               `json:"waiting,omitempty"`
 		// Redacted is what the daemon took out before it went, by kind and count.
 		Redacted []omnitools.SecretFound `json:"redacted,omitempty"`
-	}{posted.Artifact, posted.StoredArtifact, id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
+	}{posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
 	return string(out), err
 }
 

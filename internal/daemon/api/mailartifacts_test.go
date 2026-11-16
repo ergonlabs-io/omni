@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -379,6 +380,55 @@ func TestContractCacheUsesDeliveryBudgets(t *testing.T) {
 			}
 			if got := peerMessages(t, child); len(got) != 1 {
 				t.Fatalf("over-budget cached answer was delivered: %+v", got)
+			}
+		})
+	}
+}
+
+func TestRemoteShareArtifactContentNotice(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		t.Run(fmt.Sprintf("version%d", version), func(t *testing.T) {
+			h, parent, child, remote := remoteFamily(t)
+			remote.version = version
+			seedContract(t, parent, child)
+			a, err := h.srv.cfg.ProjectArtifacts.Read(string(parent.Meta.ProjectID), answerKey(parent.Meta.ID, "contract", artifacts.ForLocal))
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, _ := a.Latest()
+			share := inbox.New("share-notice", "The contract artifact.", inbox.Metadata{Type: inbox.Share, Refs: []string{v.Ref()}})
+			posted, err := parent.Mail.Post(context.Background(), "broad/questioner", share)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if version == 1 {
+				want := "Only the artifact reference was sent to broad because its older omni cannot receive artifact content; update omni on broad to receive the content."
+				if posted.ArtifactContentNotice != want {
+					t.Fatalf("notice: %q", posted.ArtifactContentNotice)
+				}
+			} else if posted.ArtifactContentNotice != "" {
+				t.Fatalf("unexpected notice: %q", posted.ArtifactContentNotice)
+			}
+			got := remote.messages()
+			if len(got) != 1 || got[0].V != version || len(got[0].Envelope.Metadata.Refs) != 1 || got[0].Envelope.Metadata.Refs[0] != v.Ref() {
+				t.Fatalf("reference not sent: %+v", got)
+			}
+			payload := got[0].Envelope.Metadata.Artifacts
+			if version == 1 && len(payload) != 0 {
+				t.Fatalf("v1 received content: %+v", payload)
+			}
+			if version == 2 && (len(payload) != 1 || payload[0].Content != v.Content) {
+				t.Fatalf("v2 lost content: %+v", payload)
+			}
+			// References without artifact content need no notice even on v1.
+			plain := inbox.New("plain-share", "A link.", inbox.Metadata{Type: inbox.Share, Refs: []string{"https://example.test/spec"}})
+			posted, err = parent.Mail.Post(context.Background(), "broad/questioner", plain)
+			if err != nil || posted.ArtifactContentNotice != "" {
+				t.Fatalf("plain reference: %+v, %v", posted, err)
+			}
+			posted, err = parent.Mail.Post(context.Background(), string(child.Meta.ID), share)
+			if err != nil || posted.ArtifactContentNotice != "" {
+				t.Fatalf("local share: %+v, %v", posted, err)
 			}
 		})
 	}

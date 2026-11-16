@@ -529,3 +529,50 @@ func TestCompactionKeepsNoMessages(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// noticeMail returns the daemon's structured send reply to the actual message tool.
+type noticeMail struct {
+	fakeMail
+	notice string
+}
+
+func (m *noticeMail) Post(ctx context.Context, to string, env inbox.Envelope) (Posted, error) {
+	posted, err := m.fakeMail.Post(ctx, to, env)
+	posted.ArtifactContentNotice = m.notice
+	return posted, err
+}
+
+func TestShareToolReportsArtifactContentNotice(t *testing.T) {
+	for _, notice := range []string{"", "Only the artifact reference was sent to broad because its older omni cannot receive artifact content; update omni on broad to receive the content."} {
+		t.Run(map[bool]string{true: "older_peer", false: "current_peer"}[notice != ""], func(t *testing.T) {
+			b := newBench(t, reply(call("c1", "message", `{"to":"ses_peer","type":"share","text":"The artifact.","refs":["artifact://contract/1"]}`)), reply(text("ok")))
+			mail := &noticeMail{notice: notice}
+			s := b.session()
+			s.cfg.Mail = mail
+			stop := b.start(s)
+			defer stop()
+			b.say("go")
+			b.waitTurns(1)
+			c := finalCall(t, b.entries(), "c1")
+			var got map[string]json.RawMessage
+			if c.Status != event.ToolCompleted || json.Unmarshal(c.RawOutput, &got) != nil {
+				t.Fatalf("tool result: %+v", c)
+			}
+			if notice == "" {
+				if _, ok := got["artifact_content_notice"]; ok {
+					t.Fatalf("unexpected notice: %s", c.RawOutput)
+				}
+			} else {
+				var value string
+				if err := json.Unmarshal(got["artifact_content_notice"], &value); err != nil || value != notice {
+					t.Fatalf("notice lost: %s", c.RawOutput)
+				}
+			}
+			mail.mu.Lock()
+			defer mail.mu.Unlock()
+			if len(mail.sent) != 1 || len(mail.sent[0].Metadata.Refs) != 1 || mail.sent[0].Metadata.Refs[0] != "artifact://contract/1" {
+				t.Fatalf("reference lost: %+v", mail.sent)
+			}
+		})
+	}
+}
