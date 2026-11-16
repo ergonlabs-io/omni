@@ -93,7 +93,7 @@ var bundle = sync.OnceValues(func() (driver.Bundle, error) {
 	return b, os.Rename(build, b.Dir())
 })
 
-// needBrowser is the bundle and a Chrome, or a skip.
+// needBrowser is the bundle and a Chrome, or a skip (fatal when required).
 func needBrowser(t *testing.T) (driver.Bundle, string) {
 	t.Helper()
 	if testing.Short() {
@@ -101,17 +101,14 @@ func needBrowser(t *testing.T) (driver.Bundle, string) {
 	}
 	b, err := bundle()
 	if err != nil {
-		if os.Getenv("OMNI_REQUIRE_BUNDLES") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	chrome, err := driver.FindChrome()
 	if err != nil {
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	if err := driver.AppsReachable(); err != nil {
-		t.Skip(err)
+		livePrerequisiteMissing(t, err)
 	}
 	return b, chrome.Path
 }

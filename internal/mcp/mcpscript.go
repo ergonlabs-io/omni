@@ -94,20 +94,16 @@ var stepOps = map[string]string{
 	"check":    checkTool,
 }
 
-// Step takes one step on a server, as mcp_script takes each of a script's: the same
-// code, so the server's start and its approval, policy and the taint gate, the
-// question to a person, the browser's plan, action and re-check, the stop and the
-// activity log are all as they are for a script. It is how a recorded skill's
-// interpreter (package skillrun) steps, with the practice browser's ops as well as a
-// script's, and for no other server's tools: the interpreter is omni's code, and has
-// no model whose words a step could carry.
+// Step takes one step on the practice browser, as mcp_script takes each of a
+// script's: the same code, so the server's start and its approval, policy and the
+// taint gate, the question to a person, the browser's plan, action and re-check,
+// the stop and the activity log are all as they are for a script. It is how a
+// recorded skill's interpreter (package skillrun) steps, with the practice browser's
+// ops as well as a script's, and for no other server: the interpreter is omni's code,
+// and has no model whose words a step could carry.
 func (m *Servers) Step(ctx context.Context, call tools.Call, server string, step scriptrun.Step, env tools.Env) (scriptrun.Reply, error) {
-	m.load()
-	m.mu.Lock()
-	s := m.all[server]
-	m.mu.Unlock()
-	if s == nil || !s.browser() {
-		return scriptrun.Reply{Refusal: fmt.Sprintf("There is no browser called %q here.", cut(server, 60))}, nil
+	if !m.practice(server) {
+		return scriptrun.Reply{Refusal: "Recorded skills can only step on the practice browser."}, nil
 	}
 	return m.serverStepWith(ctx, call, server, step, env, stepOps)
 }
