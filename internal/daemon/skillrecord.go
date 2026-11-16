@@ -12,6 +12,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keychain"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/skillgen"
 	"github.com/ergonlabs-io/omni/internal/skillrec"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 )
@@ -27,6 +28,10 @@ type Recordings struct {
 	Store    *skillrec.Store
 	Keys     keychain.Keychain
 	Fixtures *skillrun.Fixtures
+	// Home is omni's home, where a skill's pending version goes.
+	Home string
+	// ModelFor is the skill generator's model for a project. Nil has none.
+	ModelFor func(event.ProjectID) (skillgen.Model, error)
 
 	stopSweep func()
 }
@@ -46,7 +51,7 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf f
 		logf("a folder for recordings' browsers: %v", err)
 	}
 	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures})
-	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: keychain.OS(skillrec.IdentityService),
+	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: keychain.OS(skillrec.IdentityService), Home: home, ModelFor: generatorModel(models),
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
 	days := int(models.CaptureRetention() / (24 * time.Hour))
 	if err := store.Recover(days); err != nil {

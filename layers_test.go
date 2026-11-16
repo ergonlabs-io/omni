@@ -97,6 +97,7 @@ var layers = map[string]layer{
 	"internal/skills":   layerAgents,
 	"internal/skillrun": layerAgents, // a recorded skill's interpreter, over mcp's Step
 	"internal/skillrec": layerAgents, // the recorder of demonstrations, over skillrun's host
+	"internal/skillgen": layerAgents, // makes a pending skill from a recording: one tool-less model call, then Go checks
 
 	"internal/acp":          layerRuntime, // editor client of the daemon API
 	"internal/benchharness": layerRuntime,

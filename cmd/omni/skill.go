@@ -18,6 +18,7 @@ const skillHelp = `omni skill: recorded skills (teach by demonstration)
 
 Usage:
     omni skill record <name> <url> [--from typed|link|bookmark] [--site <url>]... [--project <project id>]
+    omni skill generate <recording> [--project <project id>]
 
 record opens the practice browser in a window at <url>, a practice site omni started,
 and records what you do there: clicks, typing and where each step went. It asks first,
@@ -35,7 +36,13 @@ everything on a sign-in page: pause with p before anything you'd rather omni did
 see. --from says how you reached <url> (typed by default). --site adds another
 practice site the workflow reaches, such as a frame's.
 
-The commands that review, try and run a skill come with the recorded-skill store.
+generate makes a pending version of the skill from a recording, with the model this
+project's settings name (native.model) and no other. It first asks you to confirm what
+omni proposed: the account, the steps that look like detours, where the skill should
+start, how each typed value is filled each run, and any masked pictures, which go with
+the request only if you say so after looking at them. A model only chooses among what
+you recorded, and omni refuses a plan that does anything else. The pending version is
+never active: reviewing, trying and accepting it come with the recorded-skill store.
 Recorded skills are off unless recorded_skills = true under [native] in omni.conf.
 `
 
@@ -53,8 +60,11 @@ func runSkill(inv *Invocation) int {
 		errorf("%v", err)
 		return exitConfig
 	}
-	if !eff.NativeRecordedSkills.V || len(args) == 0 || args[0] != "record" {
+	if !eff.NativeRecordedSkills.V || len(args) == 0 || (args[0] != "record" && args[0] != "generate") {
 		return skill(os.Stderr, eff.NativeRecordedSkills.V)
+	}
+	if args[0] == "generate" {
+		return runSkillGenerate(args[1:])
 	}
 	cmd, err := parseRecordArgs(args[1:])
 	if err != nil {
@@ -85,7 +95,7 @@ func skill(errOut io.Writer, on bool) int {
 		fmt.Fprintf(errOut, "omni: %v.\n", skillrun.ErrOff)
 		return exitConfig
 	}
-	fmt.Fprintln(errOut, "omni: recorded skills are on. This build records with omni skill record; reviewing, trying and running a skill come with the recorded-skill store.")
+	fmt.Fprintln(errOut, "omni: recorded skills are on. This build records with omni skill record and makes a pending skill with omni skill generate; reviewing, trying and running a skill come with the recorded-skill store.")
 	return exitUsage
 }
 

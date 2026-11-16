@@ -1,0 +1,8 @@
+{"want": "bootstrap [s2] isn't every step up to where the account is read",
+ "answer": {"start_at": 2, "bootstrap": ["s2"], "steps": [
+  {"seq": 3, "op": "click"},
+  {"seq": 4, "op": "click", "within": {"role": "navigation", "name": "Account"}},
+  {"seq": 9, "op": "type", "value": {"param": "as_of", "derive": "today"}},
+  {"seq": 10, "op": "click"},
+  {"seq": 11, "op": "extract_value", "output": "portfolio_total", "type": "money", "within": {"role": "region", "name": "Summary"}},
+  {"seq": 12, "op": "extract_table", "output": "holdings", "columns": ["Symbol", "Shares", "Value"]}]}}

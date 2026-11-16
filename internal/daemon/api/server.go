@@ -202,6 +202,8 @@ type Config struct {
 	Browsers Browsers
 	// Recordings records skills by demonstration (TEACH-03). Nil has none.
 	Recordings Recordings
+	// Generator makes skills from recordings (TEACH-04). Nil has none.
+	Generator Generator
 	// Names says what sessions are called. Nil gives them no address, and nothing
 	// that takes one works.
 	Names Names

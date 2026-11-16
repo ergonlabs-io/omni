@@ -98,3 +98,88 @@ func TestSkillRecordArgs(t *testing.T) {
 		t.Fatalf("%+v %v", cmd, err)
 	}
 }
+
+// fakeGenerateDaemon answers omni skill generate's calls and records them.
+type fakeGenerateDaemon struct {
+	calls []string
+	prep  api.SkillGeneratePrep
+}
+
+func (f *fakeGenerateDaemon) call(_ context.Context, method string, params, out any) error {
+	raw, _ := json.Marshal(params)
+	f.calls = append(f.calls, method+" "+string(raw))
+	switch o := out.(type) {
+	case *api.AuthenticateResult:
+		o.Token = "tok"
+	case *api.SkillGeneratePrep:
+		*o = f.prep
+	case *api.SkillGenerateResult:
+		*o = api.SkillGenerateResult{Dir: "/home/projects/prj_a/skills/read-portfolio/pending", Steps: 7, Outputs: []string{"portfolio_total"},
+			SkillMD: "# read-portfolio\n", Questions: []string{"How do you know there are none?"}, Model: "claude-fixture"}
+	}
+	return nil
+}
+
+// Each proposal is asked as a yes or no, page text quoted and marked as the page's,
+// and only what the person said yes to goes to the daemon.
+func TestSkillGenerateConversation(t *testing.T) {
+	d := &fakeGenerateDaemon{prep: api.SkillGeneratePrep{RecordingID: "rec_0123456789abcdef", Skill: "read-portfolio", Start: "/promo/holdings", Model: "claude-fixture",
+		Identity:    &api.SkillGenIdentity{ShownAs: "Brokerage ••{n}", Source: "path"},
+		Proposed:    []api.SkillGenStep{{Seq: 5, Reason: "undone_by_back", Field: "Activity"}, {Seq: 6, Reason: "back", Field: "/accounts/{account}/holdings"}},
+		Starts:      []api.SkillGenStep{{Seq: 2, Field: "/accounts"}},
+		Derivations: []api.SkillGenStep{{Seq: 9, Tag: "today", Field: "As of"}},
+		Constants:   []api.SkillGenStep{{Seq: 9, Field: "As of"}, {Seq: 12, Field: "Note"}},
+		Frames:      []api.SkillGenFrame{{Seq: 2, Path: "/home/x/frames/2.png", SHA256: "abc"}}}}
+	// account yes; 5 yes, 6 no; start yes; today yes; step 12 constant no; frames yes.
+	in := strings.NewReader("y\ny\nn\ny\ny\nn\ny\n")
+	var out bytes.Buffer
+	if err := skillGenerate(context.Background(), d, generateCmd{recording: "rec_0123456789abcdef", path: "/work"}, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.calls) != 3 || !strings.HasPrefix(d.calls[1], `skill.generate.prepare {"path":"/work","recordingId":"rec_0123456789abcdef","token":"tok"}`) {
+		t.Fatalf("%v", d.calls)
+	}
+	gen := d.calls[2]
+	for _, s := range []string{`"marks":[5]`, `"startAt":2`, `"derivations":[{"seq":9,"tag":"today"}]`, `"confirmIdentity":true`, `"frames":["abc"]`, `"token":"tok"`} {
+		if !strings.Contains(gen, s) {
+			t.Fatalf("generate lacks %s: %s", s, gen)
+		}
+	}
+	if strings.Contains(gen, `"constants"`) || strings.Contains(gen, `"replace"`) {
+		t.Fatalf("%s", gen)
+	}
+	said := out.String()
+	for _, s := range []string{`"Brokerage ••{n}" (text from the page)`, `Step 5 ("Activity" (text from the page)) looks like a detour`, `Start the skill at "/accounts" (step 2)`,
+		"/home/x/frames/2.png", "Wrote a pending version of read-portfolio, 7 steps", "How do you know there are none?", "It isn't active"} {
+		if !strings.Contains(said, s) {
+			t.Fatalf("output lacks %q:\n%s", s, said)
+		}
+	}
+	// No to the account, or to replacing a pending version: nothing is generated.
+	for _, c := range []struct {
+		pending bool
+		in      string
+	}{{false, "n\n"}, {true, "n\n"}} {
+		d := &fakeGenerateDaemon{prep: d.prep}
+		d.prep.Pending = c.pending
+		if err := skillGenerate(context.Background(), d, generateCmd{recording: "rec_0123456789abcdef"}, strings.NewReader(c.in), &bytes.Buffer{}); err == nil || len(d.calls) != 2 {
+			t.Fatalf("%v %v", err, d.calls)
+		}
+	}
+	// A project with no model of its own says so, and asks nothing.
+	d = &fakeGenerateDaemon{prep: api.SkillGeneratePrep{ModelProblem: "set native.model in the project's settings"}}
+	if err := skillGenerate(context.Background(), d, generateCmd{recording: "rec_0123456789abcdef"}, strings.NewReader(""), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "native.model") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSkillGenerateArgs(t *testing.T) {
+	for _, bad := range [][]string{{}, {"a", "b"}, {"a", "--nope"}, {"a", "--project"}} {
+		if _, err := parseGenerateArgs(bad); err == nil {
+			t.Errorf("%v parsed", bad)
+		}
+	}
+	if cmd, err := parseGenerateArgs([]string{"--project", "prj_a", "rec_0123456789abcdef"}); err != nil || cmd.project != "prj_a" || cmd.recording != "rec_0123456789abcdef" {
+		t.Fatalf("%+v %v", cmd, err)
+	}
+}

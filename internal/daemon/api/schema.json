@@ -9817,6 +9817,446 @@
       ],
       "type": "object"
     },
+    "SkillGenFrame": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "SkillGenIdentity": {
+      "properties": {
+        "bound": {
+          "type": "boolean"
+        },
+        "shownAs": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "shownAs",
+        "source",
+        "bound"
+      ],
+      "type": "object"
+    },
+    "SkillGenStep": {
+      "properties": {
+        "afterSeq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq"
+      ],
+      "type": "object"
+    },
+    "SkillGenerateParams": {
+      "properties": {
+        "confirmIdentity": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "constants": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "derivations": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frames": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "links": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "marks": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recordingId": {
+          "type": "string"
+        },
+        "replace": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startAt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "recordingId",
+        "token"
+      ],
+      "type": "object"
+    },
+    "SkillGeneratePrep": {
+      "properties": {
+        "constants": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "derivations": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frames": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenFrame"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkillGenIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "links": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mistakes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelProblem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pending": {
+          "type": "boolean"
+        },
+        "proposedMistakes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recordingId": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "starts": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SkillGenStep"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "recordingId",
+        "skill",
+        "state",
+        "start",
+        "pending"
+      ],
+      "type": "object"
+    },
+    "SkillGenerateResult": {
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "framesSent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "type": "string"
+        },
+        "questions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skillMd": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dir",
+        "planHash",
+        "steps",
+        "skillMd",
+        "model"
+      ],
+      "type": "object"
+    },
     "SkillRecordControlParams": {
       "properties": {
         "name": {
@@ -12976,6 +13416,24 @@
         "$ref": "#/$defs/GCResult"
       },
       "x-grant": "session.manage"
+    },
+    "skill.generate": {
+      "params": {
+        "$ref": "#/$defs/SkillGenerateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillGenerateResult"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.generate.prepare": {
+      "params": {
+        "$ref": "#/$defs/SkillRecordRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillGeneratePrep"
+      },
+      "x-grant": "skill.record"
     },
     "skill.record.control": {
       "params": {

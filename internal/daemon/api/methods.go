@@ -275,6 +275,7 @@ var methodTable = func() map[string]method {
 	all = append(all, browserMethods()...)
 	all = append(all, documentMethods()...)
 	all = append(all, skillRecordMethods()...)
+	all = append(all, skillGenerateMethods()...)
 	table := make(map[string]method, len(all))
 	for _, m := range all {
 		table[m.name] = m

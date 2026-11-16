@@ -318,6 +318,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		MCPCommands:      StdioCommands{Projects: projects.projects},
 		Browsers:         NewPanes(shipped, native, projects.projects),
 		Recordings:       recordings,
+		Generator:        recordings,
 		WrappedBrowser:   wrappedBrowser(shipped),
 		Sessions:         sessions,
 		SummaryFile:      filepath.Join(p.Dir, summaryFile),

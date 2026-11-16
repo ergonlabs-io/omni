@@ -69,6 +69,9 @@ type Trace struct {
 	// CapturesGone is a trace whose captures retention deleted: it holds no
 	// reference into them any more.
 	CapturesGone bool `json:"captures_gone,omitempty"`
+	// Review is what the person confirmed of what code proposed, for a skill to be
+	// made from the recording.
+	Review *Review `json:"review,omitempty"`
 }
 
 // Start is where the recording began, as a path template, and how the person got there.

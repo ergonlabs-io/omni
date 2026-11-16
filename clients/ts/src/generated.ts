@@ -257,6 +257,12 @@ SignInOpened?: SignInOpened
 SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
 SignOutResult?: SignOutResult
+SkillGenFrame?: SkillGenFrame
+SkillGenIdentity?: SkillGenIdentity
+SkillGenStep?: SkillGenStep
+SkillGenerateParams?: SkillGenerateParams
+SkillGeneratePrep?: SkillGeneratePrep
+SkillGenerateResult?: SkillGenerateResult
 SkillRecordControlParams?: SkillRecordControlParams
 SkillRecordRef?: SkillRecordRef
 SkillRecordStartParams?: SkillRecordStartParams
@@ -1946,6 +1952,65 @@ export interface SignOutResult {
 offered: boolean
 revoked: boolean
 }
+export interface SkillGenFrame {
+path: string
+seq: number
+sha256: string
+}
+export interface SkillGenIdentity {
+bound: boolean
+shownAs: string
+source: string
+}
+export interface SkillGenStep {
+afterSeq?: (number | null)
+field?: (string | null)
+reason?: (string | null)
+seq: number
+tag?: (string | null)
+}
+export interface SkillGenerateParams {
+confirmIdentity?: (boolean | null)
+constants?: (number[] | null)
+derivations?: (SkillGenStep[] | null)
+frames?: (string[] | null)
+links?: (number[] | null)
+marks?: (number[] | null)
+path?: (string | null)
+projectId?: (string | null)
+recordingId: string
+replace?: (boolean | null)
+startAt?: (number | null)
+token: string
+}
+export interface SkillGeneratePrep {
+constants?: (SkillGenStep[] | null)
+derivations?: (SkillGenStep[] | null)
+frames?: (SkillGenFrame[] | null)
+goal?: (string | null)
+identity?: (SkillGenIdentity | null)
+links?: (SkillGenStep[] | null)
+mistakes?: (number[] | null)
+model?: (string | null)
+modelProblem?: (string | null)
+pending: boolean
+proposedMistakes?: (SkillGenStep[] | null)
+recordingId: string
+skill: string
+start: string
+starts?: (SkillGenStep[] | null)
+state: string
+}
+export interface SkillGenerateResult {
+dir: string
+framesSent?: (number | null)
+model: string
+outputs?: (string[] | null)
+planHash: string
+questions?: (string[] | null)
+skillMd: string
+steps: number
+}
 export interface SkillRecordControlParams {
 name?: (string | null)
 op: string
@@ -2297,6 +2362,8 @@ export interface Methods {
   'session.todo': { params: SessionRef; result: TodoResult }
   'session.unsubscribe': { params: UnsubscribeParams; result: Empty }
   'sessions.gc': { params: GCParams; result: GCResult }
+  'skill.generate': { params: SkillGenerateParams; result: SkillGenerateResult }
+  'skill.generate.prepare': { params: SkillRecordRef; result: SkillGeneratePrep }
   'skill.record.control': { params: SkillRecordControlParams; result: SkillRecordStatus }
   'skill.record.start': { params: SkillRecordStartParams; result: SkillRecordStatus }
   'skill.record.stop': { params: SkillRecordRef; result: SkillRecordSummary }

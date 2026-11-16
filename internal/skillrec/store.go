@@ -208,6 +208,7 @@ type entry struct {
 	Goal      string     `json:"goal,omitempty"`
 	Proposals []Proposal `json:"proposals,omitempty"`
 	Identity  *Identity  `json:"identity,omitempty"`
+	Review    *Review    `json:"review,omitempty"`
 }
 
 // append writes one entry and syncs it, so what is in the journal is whole.
@@ -424,6 +425,8 @@ func (s *Store) compile(dir string, meta Meta) (*Trace, error) {
 			t.Identity = e.Identity
 		case "attended_only":
 			t.AttendedOnly = true
+		case "review":
+			t.Review = e.Review
 		}
 	}
 	keep := func(seq int) bool { return !gone[seq] }
@@ -443,6 +446,7 @@ func (s *Store) compile(dir string, meta Meta) (*Trace, error) {
 		t.Proposals = slices.DeleteFunc(t.Proposals, func(p Proposal) bool { return p.Kind == "link" })
 	}
 	derive(t)
+	applyReview(t)
 	if err := writeJSON(filepath.Join(dir, "trace.json"), t); err != nil {
 		return nil, err
 	}

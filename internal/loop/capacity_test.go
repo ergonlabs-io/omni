@@ -410,10 +410,13 @@ func TestASessionWithNoCapacityIsRefused(t *testing.T) {
 // isGatewayProbe is the one other caller. A gateway's test call is a person's click, one
 // call of a few tokens with no session to count it against, so no budget or capacity slot
 // sees it, and 08-configuration.md says so. daemon's onGateway is a Provider itself, and
-// only passes on what send gave it. Nothing else gets to be here.
+// only passes on what send gave it. The skill generator's one call (TEACH-04) is the
+// other: a person's `omni skill generate`, whose body must never be a session's stored
+// request, so it can't go through send either. Nothing else gets to be here.
 func isGatewayProbe(path string) bool {
 	path = filepath.ToSlash(path)
-	return strings.HasSuffix(path, "internal/provider/probe.go") || strings.HasSuffix(path, "internal/daemon/models.go")
+	return strings.HasSuffix(path, "internal/provider/probe.go") || strings.HasSuffix(path, "internal/daemon/models.go") ||
+		strings.HasSuffix(path, "internal/skillgen/model.go")
 }
 
 func TestNothingButSendCallsAProvider(t *testing.T) {
