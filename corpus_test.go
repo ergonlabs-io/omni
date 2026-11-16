@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +31,9 @@ import (
 //     the likeliest picture there is, and a file says nothing of where it came from
 //
 // Credentials are TestCorpusHasNoCredentials's, in internal/record.
+
+// demonstrationFolder is a recorded demonstration's folder, as omni names one.
+var demonstrationFolder = regexp.MustCompile(`^rec_[0-9a-f]{16}$`)
 
 // allowedPictures are picture files in a corpus that are known not to be captures, by
 // path from the module root, each with why.
@@ -70,6 +74,21 @@ func TestTheCorpusCheckFindsEachKindOfCapture(t *testing.T) {
 			path: "x/testdata/ses_1/captures/ab",
 			data: `"a page"`,
 			want: "captures folder",
+		},
+		"a recorded demonstration's trace": {
+			path: "x/testdata/trace.json",
+			data: `{"trace_schema":1,"events":[]}`,
+			want: "demonstration's trace",
+		},
+		"a recorded demonstration's journal": {
+			path: "x/testdata/journal.jsonl",
+			data: `{"op":"event","event":{"seq":1,"t_ms":0,"kind":"click"}}` + "\n",
+			want: "demonstration's journal",
+		},
+		"a recorded demonstration's folder": {
+			path: "x/testdata/rec_0123456789abcdef/notes.txt",
+			data: "anything",
+			want: "demonstration's folder",
 		},
 		"omni's browser's screenshot in a recorded request": {
 			path: "x/testdata/recordings/001.request.json",
@@ -202,6 +221,11 @@ func fileProblems(inside []string, rel string, data []byte) []string {
 	if slices.Contains(inside[:len(inside)-1], "captures") {
 		out = append(out, "a session's captures folder")
 	}
+	// A person's recorded demonstration (TEACH-03) holds what they did on a site and
+	// references into what it showed: no corpus is made from one, by folder or shape.
+	if slices.ContainsFunc(inside[:len(inside)-1], demonstrationFolder.MatchString) {
+		out = append(out, "a recorded demonstration's folder")
+	}
 	if isPicture(rel, data) {
 		if _, ok := allowedPictures[rel]; !ok {
 			out = append(out, "a picture file, which could be a screenshot: list it in allowedPictures with why it isn't one")
@@ -285,6 +309,14 @@ func (s *scan) object(m map[string]any) {
 		s.problems = append(s.problems, "a capture reference")
 	}
 	str := func(k string) string { v, _ := m[k].(string); return v }
+	if _, ok := m["trace_schema"]; ok {
+		s.problems = append(s.problems, "a recorded demonstration's trace")
+	}
+	if ev, ok := m["event"].(map[string]any); ok && str("op") == "event" {
+		if _, ok := ev["t_ms"]; ok {
+			s.problems = append(s.problems, "a recorded demonstration's journal")
+		}
+	}
 	switch {
 	case str("type") == "tool_use":
 		s.call(str("id"), str("name"), m["input"])

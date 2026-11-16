@@ -1,0 +1,180 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/keychain"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/skillrec"
+	"github.com/ergonlabs-io/omni/internal/skillrun"
+)
+
+// Recordings is the daemon's recorder for omni skill record (TEACH-03), behind
+// native.recorded_skills: with it off, every call refuses with skillrun.ErrOff's
+// sentence. A recording's browser reaches only practice sites omni itself started,
+// which Fixtures holds; the product starts none yet, so until a practice site ships a
+// recording refuses its address in the practice browser's own words.
+type Recordings struct {
+	On       func() bool
+	Service  *skillrec.Service
+	Store    *skillrec.Store
+	Keys     keychain.Keychain
+	Fixtures *skillrun.Fixtures
+}
+
+var _ api.Recordings = (*Recordings)(nil)
+
+// newRecordings is the recorder for a daemon at home: its runs' folders under the
+// daemon's own run directory, the browser driver this build has, and every recording
+// left in the middle by a daemon that stopped marked interrupted.
+func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf func(string, ...any)) *Recordings {
+	store := skillrec.NewStore(home)
+	fixtures := &skillrun.Fixtures{}
+	if err := os.MkdirAll(filepath.Join(runDir, "skills"), 0o700); err != nil {
+		logf("a folder for recordings' browsers: %v", err)
+	}
+	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures})
+	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: keychain.OS(skillrec.IdentityService),
+		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
+	days := int(models.CaptureRetention() / (24 * time.Hour))
+	if err := store.Recover(days); err != nil {
+		logf("recordings left by a daemon that stopped: %v", err)
+	}
+	if err := store.Sweep(days, nil); err != nil {
+		logf("removing old recordings and their captures: %v", err)
+	}
+	return r
+}
+
+func (r *Recordings) on() error {
+	if r == nil || r.On == nil || !r.On() {
+		return skillrun.ErrOff
+	}
+	return nil
+}
+
+func status(s skillrec.Status, seq int) api.SkillRecordStatus {
+	return api.SkillRecordStatus{RecordingID: s.ID, Steps: s.Steps, WriteSteps: s.WriteSteps, LastSeq: s.LastSeq, Paused: s.Paused, Signin: s.Signin, Seq: seq}
+}
+
+// Start begins a recording in project.
+func (r *Recordings) Start(ctx context.Context, project event.ProjectID, p api.SkillRecordStartParams) (api.SkillRecordStatus, error) {
+	if err := r.on(); err != nil {
+		return api.SkillRecordStatus{}, err
+	}
+	// No keychain, no recorded skills: a skill's identity key has nowhere else to go.
+	if _, err := r.Keys.Get("probe"); errors.Is(err, keychain.ErrNoKeychain) {
+		return api.SkillRecordStatus{}, skillrec.ErrNoKeychain
+	}
+	rec, err := r.Service.Start(ctx, skillrec.StartRequest{Project: project, Skill: p.Name, URL: p.URL, How: p.How, Goal: p.Goal, Sites: p.Sites})
+	if err != nil {
+		return api.SkillRecordStatus{}, err
+	}
+	s, err := rec.Drain(ctx)
+	return status(s, 0), err
+}
+
+// Control is one of the person's keys during a recording.
+func (r *Recordings) Control(ctx context.Context, project event.ProjectID, p api.SkillRecordControlParams) (api.SkillRecordStatus, error) {
+	if err := r.on(); err != nil {
+		return api.SkillRecordStatus{}, err
+	}
+	rec, err := r.Service.Recording(project, p.RecordingID)
+	if err != nil {
+		return api.SkillRecordStatus{}, err
+	}
+	seq := 0
+	switch p.Op {
+	case "note":
+		if _, err := rec.Drain(ctx); err != nil {
+			return api.SkillRecordStatus{}, err
+		}
+		err = rec.Note(p.Text)
+	case "output":
+		seq, err = rec.Output(ctx, p.Name)
+	case "mistake":
+		if _, err := rec.Drain(ctx); err != nil {
+			return api.SkillRecordStatus{}, err
+		}
+		seq, err = rec.Mistake()
+	case "pause":
+		err = rec.Pause(ctx)
+	case "resume":
+		err = rec.Resume(ctx)
+	case "status":
+	default:
+		return api.SkillRecordStatus{}, errors.New("a recording's controls are note, output, mistake, pause, resume and status")
+	}
+	if err != nil {
+		return api.SkillRecordStatus{}, err
+	}
+	s, err := rec.Drain(ctx)
+	return status(s, seq), err
+}
+
+// Stop ends a recording and says what it holds.
+func (r *Recordings) Stop(ctx context.Context, project event.ProjectID, id string) (api.SkillRecordSummary, error) {
+	if err := r.on(); err != nil {
+		return api.SkillRecordSummary{}, err
+	}
+	t, err := r.Service.Stop(ctx, project, id)
+	if t == nil {
+		return api.SkillRecordSummary{}, err
+	}
+	return Summary(t), err
+}
+
+// Summary is what omni skill record says of a trace when it stops.
+func Summary(t *skillrec.Trace) api.SkillRecordSummary {
+	out := api.SkillRecordSummary{RecordingID: t.ID, State: t.State, WriteSteps: t.WriteSteps}
+	for _, e := range t.Events {
+		switch e.Kind {
+		case skillrec.KindSignin:
+			out.Signins++
+		case skillrec.KindMarkOutput:
+			out.Outputs = append(out.Outputs, e.Output)
+		default:
+			out.Steps++
+			if e.Target != nil && e.Target.MatchesAtRecord > 1 {
+				out.Ambiguous = append(out.Ambiguous, e.Seq)
+			}
+			if e.FrameRef != "" {
+				out.Frames++
+			}
+		}
+	}
+	for _, m := range t.Marks {
+		if m.By == "person" && !slices.Contains(out.Mistakes, m.Seq) {
+			out.Mistakes = append(out.Mistakes, m.Seq)
+		} else if m.By == "code" && !slices.Contains(out.Proposed, m.Seq) {
+			out.Proposed = append(out.Proposed, m.Seq)
+		}
+	}
+	if t.Identity != nil {
+		out.IdentityShown = t.Identity.ShownAs
+		out.IdentitySource = t.Identity.Source.Kind
+	}
+	return out
+}
+
+// Close leaves every recording in progress interrupted.
+func (r *Recordings) Close() {
+	if r != nil && r.Service != nil {
+		r.Service.Close()
+	}
+}
+
+// Purge is a project going: its recordings and its skills' identity keys go with it.
+func (r *Recordings) Purge(project event.ProjectID) error {
+	if r == nil || r.Store == nil {
+		return nil
+	}
+	return r.Store.PurgeProject(project, r.Keys)
+}

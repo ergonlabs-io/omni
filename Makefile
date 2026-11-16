@@ -51,7 +51,7 @@ test:
 
 # Needs make browser-driver output in dist/ and an installed Chrome.
 test-live:
-	OMNI_REQUIRE_BUNDLES=1 go test -count=1 -timeout=$(TEST_TIMEOUT) ./internal/mcp ./internal/mcp/firstparty/driver ./internal/skillrun
+	OMNI_REQUIRE_BUNDLES=1 go test -count=1 -timeout=$(TEST_TIMEOUT) ./internal/mcp ./internal/mcp/firstparty/driver ./internal/skillrun ./internal/skillrec
 
 test-race:
 	go test -race -timeout=$(TEST_TIMEOUT) ./...

@@ -120,8 +120,11 @@ type RunOptions struct {
 	// started (Fixtures), or the run doesn't start.
 	Sites []string
 	// Record makes the interceptor note requests rather than stop them, for a person's
-	// own demonstration. A trial or a run never has it.
+	// own demonstration, and puts the recorder's listeners into every page. A trial or a
+	// run never has it.
 	Record bool
+	// Headed shows this run's browser in a window, as a recording's is.
+	Headed bool
 	// Rules are the person's policy layers. The role's floor is added to them.
 	Rules policy.Layers
 }
@@ -190,7 +193,7 @@ func (h *Host) Start(ctx context.Context, r RunOptions) (*HostRun, error) {
 				chrome = c.Path
 			}
 			mode := "--headless"
-			if h.o.Headed {
+			if h.o.Headed || r.Headed {
 				mode = "--headed"
 			}
 			intercept := "block"
@@ -248,6 +251,10 @@ func (h *Host) Start(ctx context.Context, r RunOptions) (*HostRun, error) {
 func (r *HostRun) Options() Options {
 	return Options{Stepper: r.Servers, Server: r.Server, Env: r.Env}
 }
+
+// View is the run's browser as a person's pane has it. A recording drives the browser
+// through it, with the server's own record op, which no session's tool can name.
+func (r *HostRun) View() (*firstparty.Viewer, error) { return r.launch.View(r.Server) }
 
 // JournalPath is where the run's journal goes.
 func (r *HostRun) JournalPath() string { return filepath.Join(r.dir, "journal") }

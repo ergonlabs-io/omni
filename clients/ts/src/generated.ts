@@ -250,6 +250,11 @@ SignInOpened?: SignInOpened
 SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
 SignOutResult?: SignOutResult
+SkillRecordControlParams?: SkillRecordControlParams
+SkillRecordRef?: SkillRecordRef
+SkillRecordStartParams?: SkillRecordStartParams
+SkillRecordStatus?: SkillRecordStatus
+SkillRecordSummary?: SkillRecordSummary
 Spec?: Spec
 Spending?: Spending
 StatusResult?: StatusResult
@@ -1886,6 +1891,52 @@ export interface SignOutResult {
 offered: boolean
 revoked: boolean
 }
+export interface SkillRecordControlParams {
+name?: (string | null)
+op: string
+path?: (string | null)
+projectId?: (string | null)
+recordingId: string
+text?: (string | null)
+}
+export interface SkillRecordRef {
+path?: (string | null)
+projectId?: (string | null)
+recordingId: string
+}
+export interface SkillRecordStartParams {
+goal?: (string | null)
+how?: (string | null)
+name: string
+path?: (string | null)
+projectId?: (string | null)
+sites?: (string[] | null)
+token: string
+url: string
+}
+export interface SkillRecordStatus {
+lastSeq: number
+paused: boolean
+recordingId: string
+seq?: (number | null)
+signin: boolean
+steps: number
+writeSteps?: (number[] | null)
+}
+export interface SkillRecordSummary {
+ambiguous?: (number[] | null)
+frames?: (number | null)
+identityShownAs?: (string | null)
+identitySource?: (string | null)
+mistakes?: (number[] | null)
+outputs?: (string[] | null)
+proposedMistakes?: (number[] | null)
+recordingId: string
+signins?: (number | null)
+state: string
+steps: number
+writeSteps?: (number[] | null)
+}
 export interface StatusResult {
 browser: (LevelStatus[] | null)
 destination?: (Destination | null)
@@ -2180,6 +2231,9 @@ export interface Methods {
   'session.todo': { params: SessionRef; result: TodoResult }
   'session.unsubscribe': { params: UnsubscribeParams; result: Empty }
   'sessions.gc': { params: GCParams; result: GCResult }
+  'skill.record.control': { params: SkillRecordControlParams; result: SkillRecordStatus }
+  'skill.record.start': { params: SkillRecordStartParams; result: SkillRecordStatus }
+  'skill.record.stop': { params: SkillRecordRef; result: SkillRecordSummary }
   'subscriptions.list': { params: ListSubscriptionsParams; result: ListSubscriptionsResult }
   'task.cancel': { params: TaskRef; result: Empty }
   'task.get': { params: TaskRef; result: TaskResult }

@@ -200,6 +200,8 @@ type Config struct {
 	Projects Projects
 	// Browsers is the projects' browsers, for the desktop app's pane. Nil has none.
 	Browsers Browsers
+	// Recordings records skills by demonstration (TEACH-03). Nil has none.
+	Recordings Recordings
 	// Names says what sessions are called. Nil gives them no address, and nothing
 	// that takes one works.
 	Names Names

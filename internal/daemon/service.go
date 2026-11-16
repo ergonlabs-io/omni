@@ -24,6 +24,9 @@ import (
 type Projects struct {
 	projects *project.Store
 	sessions sessionlog.Store
+	// Purge deletes what else a removed project kept: its recordings and its skills'
+	// identity keys (decision 4). Nil keeps nothing else.
+	Purge func(event.ProjectID) error
 	// live returns the writer of a running session. A running session's log
 	// belongs to its writer, so a nil result means nothing is running it.
 	live func(event.SessionID) sessionlog.Writer
@@ -115,7 +118,15 @@ func (s *Projects) RemoveProject(ctx context.Context, id event.ProjectID) error 
 	if n := len(left); n > 0 {
 		return fmt.Errorf("%w: %s still has %d sessions, so it can't be removed: delete them first", project.ErrHasSessions, id, n)
 	}
-	return s.Browsers.Retire(id, func() error { return s.projects.Remove(id) })
+	return s.Browsers.Retire(id, func() error {
+		if err := s.projects.Remove(id); err != nil {
+			return err
+		}
+		if s.Purge != nil {
+			return s.Purge(id)
+		}
+		return nil
+	})
 }
 
 // ClearBrowser deletes a project's browser profile, and keeps the project. Its

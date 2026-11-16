@@ -434,6 +434,8 @@ async function browser() {
   ctx.setDefaultNavigationTimeout(NAV_TIMEOUT);
   // Before anything is opened: every request of the practice browser meets this.
   await intercept(ctx);
+  // And, recording, every page has the listeners before its own scripts run.
+  if (recording()) await recorder(ctx);
   ctx.on('page', (p) => {
     watch(p);
     state.page = p;
@@ -491,13 +493,16 @@ function pathOf(raw) {
 }
 
 function seen(kind, method, raw, extra) {
-  state.requests.push({ kind, method, origin: originOf(raw), path: pathOf(raw), ...(extra || {}) });
+  state.requests.push({ kind, method, origin: originOf(raw), path: pathOf(raw), at: Date.now(), ...(extra || {}) });
   if (state.requests.length > 512) state.requests.splice(0, state.requests.length - 512);
   state.lastAt = Date.now();
 }
 
+// standingAside is the person acting, whose requests are theirs. A recording is the
+// person acting too, but there the interceptor's whole job is to note what they set
+// off, so it never stands aside: it notes, and never stops anything.
 function standingAside() {
-  return state.held || state.paused;
+  return !recording() && (state.held || state.paused);
 }
 
 async function intercept(ctx) {
@@ -559,6 +564,833 @@ async function quiet(from) {
     else out.sent++;
   }
   return out;
+}
+
+// ------------------------------------------------- recording (TEACH-03) --
+//
+// A person shows omni a workflow once, on the practice browser, and omni records it.
+// The person acts in the window themselves, so capture comes from listeners put into
+// every page before its own scripts run (addInitScript), not from the daemon's input
+// path, which a popped-out window doesn't go through. A listener notes what the
+// person did and where on the page; the driver works out the rest from the page's
+// accessibility tree as it was just before, the same full tree a recorded skill's
+// resolve uses: the target's role and name, its nearest landmarks, regions and table,
+// how many elements matched it, and its class from classify(). The interceptor, in
+// record mode, notes every request a step set off and stops none.
+//
+// What is kept out, by best-effort detection: the value of a password, card or code
+// field (secret()), of split one-character code boxes, and everything on a page that
+// is a sign-in, the first page of an identifier-first one included. A page that turns
+// out to be one later drops what was taken on it, and the step before it loses its
+// frame. A listener is the page's own code's neighbour, so a page can fool it; only
+// events the browser itself marks as the person's (isTrusted) count.
+//
+// The daemon drains whole steps through omni_pane's record op. Nothing here is written
+// anywhere: not stderr, not a file.
+
+function recording() {
+  return opts.practice && opts.intercept === 'record';
+}
+
+// The padding around a target's box in a keyframe's crop. It is filled in: only the
+// box itself is ever shown.
+const REC_PAD = 16;
+const REC_OUT_MAX = 4096;
+const REC_TEXTS_MAX = 20000;
+const REC_LANDMARKS = new Set(['main', 'navigation', 'banner', 'contentinfo', 'complementary', 'region', 'form', 'search', 'table', 'grid', 'treegrid', 'dialog', 'alertdialog', 'tabpanel']);
+const REC_FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
+
+const rec = {
+  on: false,
+  key: null,
+  binding: '',
+  paused: false,
+  seq: 0,
+  out: [], // whole steps, oldest first, until the daemon has them
+  drops: [], // {n, seqs, frames_only}: what a sign-in found later takes back
+  dropN: 0,
+  frames: new Map(), // seq -> a keyframe's crop, until the daemon fetches it
+  inbox: [], // what the person did, waiting for its requests to go quiet
+  pumping: false,
+  trees: new WeakMap(), // page -> the tree as last read
+  refreshes: new WeakMap(),
+  dirtyAt: new WeakMap(),
+  docs: new WeakMap(), // page -> its document's number
+  doc: 0,
+  credDocs: new Set(), // documents found to be a sign-in
+  signin: false,
+  hist: new WeakMap(),
+  texts: new Map(), // HMAC of a normalised text the pages showed -> the step it was first seen after
+  typingFrom: 0,
+  scrolls: 0,
+  lastStepAt: 0,
+  last: null, // the last element the person clicked: {tree, hit, seq}
+  lastFinished: 0,
+  excerpted: new Set(),
+  sentDocs: new Map(), // document -> steps on it the daemon already has
+  lastSent: null,
+};
+
+async function recorder(ctx) {
+  rec.binding = `__omni_rec_${crypto.randomBytes(8).toString('hex')}`;
+  await ctx.exposeBinding(rec.binding, (source, m) => recHeard(source, m));
+  await ctx.addInitScript({ content: `(${pageRecorder.toString()})(${JSON.stringify(rec.binding)}, ${inPage.toString()});` });
+}
+
+// pageRecorder runs in every frame of every page, before the page's own scripts. It
+// sends what the person did, and when the page changed so the driver reads it again.
+// A field's value goes only from a field no detection calls a secret.
+function pageRecorder(binding, inPage) {
+  const win = window;
+  const doc = document;
+  const call = win[binding];
+  if (typeof call !== 'function') return;
+  const send = (m) => {
+    try {
+      const r = call(m);
+      if (r && typeof r.catch === 'function') r.catch(() => {});
+    } catch {
+      // The driver is gone.
+    }
+  };
+  const top = win === win.top;
+  const now = () => Date.now();
+  const scroll = () => ({ sx: win.scrollX, sy: win.scrollY });
+  const boxOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  const ask = (el, op) => {
+    try {
+      return inPage(el, [op, '']);
+    } catch {
+      return null;
+    }
+  };
+  const targetOf = (e) => {
+    let el = (e.composedPath && e.composedPath()[0]) || e.target;
+    while (el && el.nodeType !== 1) el = el.parentNode;
+    return el || null;
+  };
+  const ACT = 'a[href],area[href],button,input,select,textarea,summary,option,label,[role],[tabindex],[contenteditable]';
+  const checkable = (el) => el && el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type || '');
+  let lastClick = null;
+  let lastClickAt = 0;
+  const typing = new WeakSet();
+  if (top) send({ k: 'doc' });
+
+  doc.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    const hit = targetOf(e);
+    if (!hit) return;
+    const el = (hit.closest && hit.closest(ACT)) || hit;
+    const f = ask(el, 'facts') || {};
+    // Focusing a field, opening a select or ticking a box: the change is the step.
+    if (f.editable || el.tagName === 'SELECT' || el.tagName === 'OPTION' || checkable(el)) return;
+    if (el.tagName === 'LABEL' && el.control && (checkable(el.control) || el.control.tagName === 'SELECT' || (ask(el.control, 'facts') || {}).editable)) return;
+    lastClick = el;
+    lastClickAt = now();
+    const b = boxOf(el);
+    // A click from the keyboard has no place: it is the element's middle.
+    const point = e.detail === 0 && e.clientX === 0 && e.clientY === 0 ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : { x: e.clientX, y: e.clientY };
+    send({ k: 'click', at: now(), top, point, box: b, ...scroll(), facts: f, cred: ask(null, 'credpage') || {}, opaque: ask(el, 'opaque') || [] });
+  }, true);
+
+  doc.addEventListener('input', (e) => {
+    if (!e.isTrusted) return;
+    const el = targetOf(e);
+    if (!el || typing.has(el)) return;
+    typing.add(el);
+    send({ k: 'typing', at: now() });
+  }, true);
+
+  doc.addEventListener('change', (e) => {
+    if (!e.isTrusted) return;
+    const el = targetOf(e);
+    if (!el) return;
+    typing.delete(el);
+    const f = ask(el, 'facts') || {};
+    const cred = ask(null, 'credpage') || {};
+    const secret = !!f.secret || !!ask(el, 'otpbox');
+    const kept = !secret && !cred.password && !cred.otp && !cred.identifier;
+    const b = boxOf(el);
+    const m = { at: now(), top, point: { x: b.x + b.w / 2, y: b.y + b.h / 2 }, box: b, ...scroll(), facts: f, cred, secret, opaque: [] };
+    if (el.tagName === 'SELECT') {
+      m.k = 'select';
+      m.option = kept ? String((el.selectedOptions[0] || {}).label || '').slice(0, 400) : null;
+    } else if (checkable(el)) {
+      m.k = 'check';
+      m.on = !!el.checked;
+    } else if (f.editable) {
+      m.k = 'type';
+      m.value = kept ? String(el.value || '').slice(0, 4096) : null;
+    } else {
+      return;
+    }
+    send(m);
+  }, true);
+
+  doc.addEventListener('submit', (e) => {
+    if (!e.isTrusted) return;
+    const s = e.submitter;
+    // A button's click, or the one Enter makes on it, was the step already.
+    if (s && s === lastClick && now() - lastClickAt < 1500) return;
+    const el = s || e.target;
+    const b = boxOf(el);
+    send({ k: 'submit', at: now(), top, point: { x: b.x + b.w / 2, y: b.y + b.h / 2 }, box: b, ...scroll(), facts: ask(el, 'facts') || {}, cred: ask(null, 'credpage') || {}, opaque: [] });
+  }, true);
+
+  let scrolled = 0;
+  win.addEventListener('scroll', (e) => {
+    if (!e.isTrusted) return;
+    const n = now();
+    if (n - scrolled > 400) {
+      scrolled = n;
+      send({ k: 'scroll', at: n });
+    }
+  }, true);
+
+  // The page changed: read it again, once it stops for a moment. The driver's own
+  // reads mark and unmark aria-hidden, and its pictures mark fields, so those aren't
+  // the page changing.
+  let due = null;
+  const dirty = () => {
+    if (due) return;
+    due = setTimeout(() => {
+      due = null;
+      send({ k: 'dirty' });
+    }, 100);
+  };
+  try {
+    new MutationObserver((list) => {
+      for (const r of list) {
+        if (r.type === 'attributes' && (r.attributeName === 'aria-hidden' || /^data-omni-|^__omni_/.test(r.attributeName || ''))) continue;
+        dirty();
+        return;
+      }
+    }).observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
+  } catch {
+    // Nothing to watch.
+  }
+  doc.addEventListener('DOMContentLoaded', dirty);
+  win.addEventListener('load', dirty);
+  doc.addEventListener('pointerdown', (e) => {
+    if (e.isTrusted) send({ k: 'soon' });
+  }, true);
+}
+
+function recHMAC(text) {
+  return crypto.createHmac('sha256', rec.key).update(String(text).replace(/\s+/g, ' ').trim().toLowerCase()).digest('hex');
+}
+
+function recHeard(source, m) {
+  if (!rec.on || !m || typeof m !== 'object' || typeof m.k !== 'string') return;
+  const pg = source && source.page;
+  if (!pg || pg.isClosed()) return;
+  const frame = source.frame;
+  switch (m.k) {
+    case 'doc':
+      if (frame === pg.mainFrame()) rec.docs.set(pg, ++rec.doc);
+      recDirty(pg);
+      return;
+    case 'dirty':
+      recDirty(pg);
+      return;
+    case 'soon':
+      recRefresh(pg);
+      return;
+    case 'scroll':
+      rec.scrolls++;
+      return;
+    case 'typing':
+      if (!rec.typingFrom) rec.typingFrom = Date.now();
+      return;
+    case 'click':
+    case 'type':
+    case 'select':
+    case 'check':
+    case 'submit': {
+      if (rec.paused) return;
+      const at = Date.now();
+      rec.inbox.push({ m, pg, frame, tree: rec.trees.get(pg) || null, doc: rec.docs.get(pg) || 0, at, from: m.k === 'type' && rec.typingFrom ? rec.typingFrom : at, scrolls: rec.scrolls });
+      if (m.k === 'type') rec.typingFrom = 0;
+      rec.scrolls = 0;
+      rec.lastStepAt = at;
+      recPump();
+    }
+  }
+}
+
+function recDirty(pg) {
+  rec.dirtyAt.set(pg, Date.now());
+  recRefresh(pg);
+}
+
+// recRefresh reads a page's tree again, once at a time, and once more if the page
+// changed while it was being read.
+function recRefresh(pg) {
+  if (!pg || pg.isClosed() || !rec.on) return Promise.resolve(null);
+  let r = rec.refreshes.get(pg);
+  if (!r) {
+    r = { busy: null, again: false };
+    rec.refreshes.set(pg, r);
+  }
+  if (r.busy) {
+    r.again = true;
+    return r.busy;
+  }
+  r.busy = (async () => {
+    do {
+      r.again = false;
+      const t = await recTree(pg).catch(() => null);
+      if (t) rec.trees.set(pg, t);
+    } while (r.again && !pg.isClosed());
+    r.busy = null;
+    return rec.trees.get(pg) || null;
+  })();
+  return r.busy;
+}
+
+// recTree is the page's tree with every node's box, as the person saw it, and where
+// it was scrolled to. A field's value is no part of it: what was typed goes only by
+// the step that typed it.
+async function recTree(pg) {
+  const at = Date.now();
+  const s = await pg.evaluate(() => [window.scrollX, window.scrollY]).catch(() => [0, 0]);
+  const nodes = await snapshot(pg, { scratch: true });
+  const strip = (list) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object') continue;
+      if (REC_FIELDS.has(n.role)) {
+        delete n.text;
+        n.children = (n.children || []).filter((c) => c && typeof c === 'object');
+      }
+      strip(n.children || []);
+    }
+  };
+  strip(nodes);
+  const cred = { password: false, otp: false, identifier: false, qr: false };
+  for (const f of pg.frames()) {
+    const c = await inFrame(f, 'credpage', '').catch(() => null);
+    if (c) for (const k of Object.keys(cred)) cred[k] = cred[k] || !!c[k];
+  }
+  const doc = rec.docs.get(pg) || 0;
+  const t = { nodes, url: pg.url(), sx: Number(s[0]) || 0, sy: Number(s[1]) || 0, at, doc, cred };
+  if (cred.password || cred.otp || cred.identifier) recCredential(doc);
+  else recTexts(t);
+  return t;
+}
+
+function credential(c) {
+  return !!(c && (c.password || c.otp || c.identifier));
+}
+
+// recCredential is a page found to be a sign-in. What was taken on it goes, the step
+// that led to it loses its frame, and the trace says a sign-in happened.
+function recCredential(doc) {
+  if (rec.credDocs.has(doc)) return;
+  rec.credDocs.add(doc);
+  const seqs = [];
+  let before = 0;
+  // A navigation that landed here has nothing of the page in it, and stays.
+  const taken = (e) => e.doc === doc && e.kind !== 'navigate' && e.kind !== 'signin';
+  for (const e of rec.out) {
+    if (taken(e)) seqs.push(e.seq);
+    else if (e.doc < doc) before = Math.max(before, e.seq);
+  }
+  // Steps the daemon already has are taken back by number.
+  for (const seq of rec.sentDocs.get(doc) || []) if (!seqs.includes(seq)) seqs.push(seq);
+  if (!before && rec.lastSent && rec.lastSent.doc < doc) before = rec.lastSent.seq;
+  rec.out = rec.out.filter((e) => !taken(e));
+  for (const seq of seqs) rec.frames.delete(seq);
+  if (before) rec.frames.delete(before);
+  if (seqs.length || before) rec.drops.push({ n: ++rec.dropN, seqs, frames_only: before ? [before] : [] });
+}
+
+// recTexts keeps the HMAC of each text a page showed, for a typed value to be linked
+// to what was read. The texts themselves stay here.
+function recTexts(t) {
+  if (!rec.key || rec.texts.size >= REC_TEXTS_MAX) return;
+  const add = (s) => {
+    const v = norm(s);
+    if (v.length < 2 || v.length > 200) return;
+    const h = recHMAC(v);
+    if (!rec.texts.has(h)) rec.texts.set(h, rec.seq);
+  };
+  const visit = (list) => {
+    for (const n of list) {
+      if (typeof n === 'string') add(n);
+      else if (n && typeof n === 'object') {
+        if (n.name) add(n.name);
+        if (n.text) add(n.text);
+        visit(n.children || []);
+      }
+    }
+  };
+  visit(t.nodes);
+}
+
+function recPump() {
+  if (rec.pumping) return;
+  rec.pumping = true;
+  (async () => {
+    while (rec.inbox.length) {
+      try {
+        await recFinish(rec.inbox[0]);
+      } catch (err) {
+        process.stderr.write(`omni.browser: recording a step: ${firstLine(err).slice(0, 120)}\n`);
+      }
+      rec.inbox.shift();
+    }
+  })().finally(() => {
+    rec.pumping = false;
+    if (rec.inbox.length) recPump();
+  });
+}
+
+// recQuiet waits for what a step set off to stop: until no request has been seen for
+// the quiet period, or the person's next step starts, whichever is first.
+async function recQuiet(e) {
+  const start = Date.now();
+  await new Promise((r) => setTimeout(r, 60));
+  while (Date.now() - start < QUIET_MAX) {
+    if (rec.inbox.length > 1) return rec.inbox[1].from;
+    if (Date.now() - Math.max(e.at, state.lastAt) >= QUIET) break;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return Date.now() + 1;
+}
+
+// recHit is the node of a tree a place on the page is in: the innermost that can be
+// acted on, or else the innermost. pt is in the tree's own viewport.
+function recHit(tree, pt) {
+  let best = null;
+  const visit = (list, chain, ox, oy) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object') continue;
+      let cx = ox;
+      let cy = oy;
+      if (n.box) {
+        const x = n.box.x + ox;
+        const y = n.box.y + oy;
+        if (n.box.width > 0 && n.box.height > 0 && pt.x >= x && pt.x <= x + n.box.width && pt.y >= y && pt.y <= y + n.box.height) {
+          const area = n.box.width * n.box.height;
+          const act = ACTIONABLE.has(n.role);
+          if (!best || (act && !best.act) || (act === best.act && area <= best.area)) best = { node: n, chain, area, act, x, y };
+        }
+        if (n.role === 'iframe') {
+          cx = x;
+          cy = y;
+        }
+      }
+      visit(n.children || [], chain.concat([n]), cx, cy);
+    }
+  };
+  visit(tree.nodes, [], 0, 0);
+  return best;
+}
+
+function recLocator(n) {
+  const name = norm(n.name || '');
+  return name ? { role: n.role, name } : { role: n.role };
+}
+
+// recTarget is a target as the trace keeps it: role, name, nearest landmarks, regions
+// and table (nearest first), and how many elements matched, over the whole tree, and
+// inside each of those. A row's cells are the step's, as a capture.
+function recTarget(tree, hit) {
+  const n = hit.node;
+  const l = recLocator(n);
+  const out = { role: n.role, name: l.name || '', matches: locate(tree.nodes, l).length, ancestors: [] };
+  for (let i = hit.chain.length - 1; i >= 0 && out.ancestors.length < 6; i--) {
+    const a = hit.chain[i];
+    if (!REC_LANDMARKS.has(a.role)) continue;
+    const al = recLocator(a);
+    out.ancestors.push({ ...al, matches: locate(tree.nodes, al).length, matches_within: locate(tree.nodes, { ...l, within: al }).length });
+  }
+  for (let i = hit.chain.length - 1; i >= 0; i--) {
+    if (hit.chain[i].role !== 'row') continue;
+    const table = hit.chain.slice(0, i).reverse().find((x) => /^(table|grid|treegrid)$/.test(x.role));
+    if (table) out.row = recRow(table, hit.chain[i]);
+    break;
+  }
+  return out;
+}
+
+function recRow(table, row) {
+  const rows = [];
+  const visit = (list) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object') continue;
+      if (n.role === 'row') rows.push(n);
+      else visit(n.children || []);
+    }
+  };
+  visit(table.children || []);
+  const cells = (r) => (r.children || []).filter((c) => c && typeof c === 'object' && /cell|header/.test(c.role));
+  const head = rows.find((r) => cells(r).length && cells(r).every((c) => c.role === 'columnheader'));
+  const data = rows.filter((r) => r !== head);
+  return {
+    position: data.indexOf(row) + 1,
+    count: data.length,
+    headers: head ? cells(head).map(textOf) : [],
+    cells: cells(row).map(textOf),
+  };
+}
+
+function recHeading(tree) {
+  let first = '';
+  let top = '';
+  const visit = (list) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object' || top) continue;
+      if (n.role === 'heading') {
+        if (!first) first = textOf(n);
+        if (n.level === 1) top = textOf(n);
+      }
+      visit(n.children || []);
+    }
+  };
+  visit(tree.nodes);
+  return top || first;
+}
+
+// recExcerpt is a page's structure only: landmarks, regions, tables and headings, by
+// role and name, with nothing a field or a cell holds. It is a capture.
+function recExcerpt(tree) {
+  const out = [];
+  const visit = (list, depth) => {
+    for (const n of list) {
+      if (!n || typeof n !== 'object' || out.length >= 400) continue;
+      if (REC_LANDMARKS.has(n.role) || n.role === 'heading') {
+        out.push({ depth, role: n.role, name: norm(n.name || (n.role === 'heading' ? textOf(n) : '')).slice(0, 200) });
+        visit(n.children || [], depth + 1);
+      } else visit(n.children || [], depth);
+    }
+  };
+  visit(tree.nodes, 0);
+  return out;
+}
+
+// recContext is what an output mark names around its element: the label before it, its
+// region, and the texts in that region that say the period and the currency.
+function recContext(tree, hit) {
+  const out = { label: '', region: '', period_text: '', currency_text: '' };
+  const parent = hit.chain[hit.chain.length - 1];
+  const sibs = parent ? parent.children || [] : tree.nodes;
+  const i = sibs.indexOf(hit.node);
+  for (let j = i - 1; j >= 0 && !out.label; j--) out.label = textOf(sibs[j]);
+  let scope = null;
+  for (let j = hit.chain.length - 1; j >= 0; j--) {
+    const a = hit.chain[j];
+    if (a.role === 'region' && a.name) {
+      out.region = norm(a.name);
+      scope = a;
+      break;
+    }
+    if (!scope && a.role === 'main') scope = a;
+  }
+  for (const t of texts(scope ? [scope] : tree.nodes)) {
+    if (!out.period_text && /\bas of\b|\bperiod\b|\bstatement\b|\b\d{4}-\d{2}-\d{2}\b/i.test(t.text)) out.period_text = t.text.slice(0, 200);
+    if (!out.currency_text && /\b(USD|EUR|GBP|JPY|CAD|AUD|CHF|INR)\b|\bcurrency\b/i.test(t.text)) out.currency_text = t.text.slice(0, 200);
+  }
+  return out;
+}
+
+const REC_TOOL = { click: 'browser_click', type: 'browser_type', select: 'browser_select', check: 'browser_check' };
+
+function recClass(kind, f) {
+  if (kind === 'navigate') return 'navigate';
+  if (kind === 'submit') return submitClass(f || {});
+  return classify(REC_TOOL[kind], f || {}, {});
+}
+
+async function recHistory(pg) {
+  try {
+    const h = await (await cdpFor(pg)).send('Page.getNavigationHistory');
+    return { index: h.currentIndex, urls: h.entries.map((x) => x.url) };
+  } catch {
+    return null;
+  }
+}
+
+// recNavigated is the main frame going somewhere. One a step of the person's set off is
+// that step's. Any other is theirs too, from the window's own controls: back, forward,
+// reload, or an address typed in.
+async function recNavigated(pg) {
+  if (!rec.on || rec.paused) return;
+  const at = Date.now();
+  const was = rec.hist.get(pg);
+  const h = await recHistory(pg);
+  if (h) rec.hist.set(pg, h);
+  if (rec.inbox.length || at - rec.lastFinished < 300) return;
+  let how = 'typed';
+  if (was && h) {
+    if (h.index < was.index) how = 'back';
+    else if (h.index === was.index && h.urls[h.index] === was.urls[was.index]) how = 'reload';
+    else if (h.index === was.index + 1 && h.urls.length === was.urls.length && was.urls[h.index] === h.urls[h.index]) how = 'forward';
+  }
+  rec.lastStepAt = at;
+  rec.inbox.push({ m: { k: 'navigate', how, top: true, facts: {}, cred: {} }, pg, frame: pg.mainFrame(), tree: null, doc: 0, at, from: at, scrolls: rec.scrolls, before: (was && was.urls[was.index]) || '' });
+  rec.scrolls = 0;
+  recPump();
+}
+
+// recFinish turns one thing the person did into a whole step, once what it set off has
+// gone quiet: its target in the tree as it was, its class, where the page is after, and
+// the requests it caused.
+async function recFinish(e) {
+  const m = e.m;
+  const pg = e.pg;
+  const kind = m.k;
+  let tree = e.tree;
+  let hit = null;
+  let pt = null;
+  if (kind !== 'navigate' && m.point) {
+    let ox = 0;
+    let oy = 0;
+    if (!m.top && e.frame) {
+      const fe = await e.frame.frameElement().catch(() => null);
+      const fb = fe ? await fe.boundingBox().catch(() => null) : null;
+      if (fb) {
+        ox = fb.x;
+        oy = fb.y;
+      }
+    }
+    const at = (t) => (m.top ? { x: m.point.x + (Number(m.sx) || 0) - t.sx, y: m.point.y + (Number(m.sy) || 0) - t.sy } : { x: m.point.x + ox, y: m.point.y + oy });
+    if (tree) {
+      pt = at(tree);
+      hit = recHit(tree, pt);
+    }
+    if (!hit && !pg.isClosed() && (rec.docs.get(pg) || 0) === e.doc) {
+      tree = await recRefresh(pg);
+      if (tree) {
+        pt = at(tree);
+        hit = recHit(tree, pt);
+      }
+    }
+  }
+  const facts = m.facts || {};
+  const cls = recClass(kind, facts);
+  const target = hit ? recTarget(tree, hit) : null;
+  const sure = !!(target && target.name && target.matches === 1 && target.role !== 'generic');
+  // A navigation keeps nothing of a page, so it is never a sign-in's: the steps on the
+  // page it lands on are.
+  let signin = kind !== 'navigate' && (credential(m.cred) || (tree && credential(tree.cred)) || rec.credDocs.has(e.doc));
+  // A keyframe, while the page is still the one acted on: only for a step its target
+  // doesn't describe, and never on a sign-in, a security step or a page with a QR code.
+  let frame = null;
+  if (hit && !sure && !signin && m.top && !(tree && tree.cred.qr) && !(m.cred && m.cred.qr) && !['signin', 'security', 'captcha', 'pay', 'trade'].includes(cls) && (rec.docs.get(pg) || 0) === e.doc) {
+    frame = await recCrop(pg, tree, hit, m).catch(() => null);
+  }
+  const end = await recQuiet(e);
+  const now = state.page && !state.page.isClosed() ? state.page : pg;
+  await settle(now);
+  const after = await recRefresh(now);
+  // A step that made its own page a sign-in, as one that shows a password field does,
+  // is that sign-in's.
+  if (kind !== 'navigate' && rec.credDocs.has(e.doc)) signin = true;
+  const mine = state.requests.filter((r) => r.at >= e.from && r.at < end);
+  const requests = { non_get: mine.filter((r) => r.kind === 'write').length, aborted: mine.filter((r) => r.kind === 'blocked' || r.kind === 'socket_blocked').length, off_origin: mine.filter((r) => r.kind === 'off_origin').length };
+  const h = await recHistory(now);
+  if (h) rec.hist.set(now, h);
+  const afterDoc = rec.docs.get(now) || 0;
+  const pathBefore = pathOf((tree && tree.url) || e.before || '');
+  const pathAfter = pathOf(now.url());
+  // On a sign-in nothing is kept but that one happened; leaving it ends it.
+  if (signin) {
+    recCredential(e.doc);
+    if (!rec.signin) {
+      rec.signin = true;
+      recEmit({ kind: 'signin', t: e.at, doc: e.doc, origin: originOf(pg.url()) });
+    }
+    return;
+  }
+  if (rec.signin && !rec.credDocs.has(afterDoc)) rec.signin = false;
+  const out = { kind, t: e.at, doc: kind === 'navigate' ? afterDoc : e.doc, class: cls, path_before: pathBefore, path_after: pathAfter, requests, scrolls: e.scrolls, idle_ms: Math.max(0, e.at - (rec.lastFinished || e.at)) };
+  if (kind === 'navigate') out.how = m.how;
+  if (target) out.target = target;
+  else if (kind !== 'navigate') out.target = null;
+  out.under = kind !== 'navigate' && !sure;
+  if (after && afterDoc && !rec.credDocs.has(afterDoc)) {
+    out.heading_after = recHeading(after);
+    if (!rec.excerpted.has(afterDoc)) {
+      rec.excerpted.add(afterDoc);
+      out.excerpt = recExcerpt(after);
+    }
+    out.attrs = await recAttrs(now);
+  }
+  if (kind === 'type' || kind === 'select') {
+    const v = kind === 'type' ? m.value : m.option;
+    out.secret = !!m.secret;
+    if (typeof v === 'string' && !m.secret) {
+      if (kind === 'type') out.value = v;
+      else out.option = v;
+      if (rec.key && v.trim()) {
+        out.value_hmac = recHMAC(v);
+        if (rec.texts.has(out.value_hmac)) out.link = { page_text_after: rec.texts.get(out.value_hmac) };
+      }
+    }
+  }
+  if (kind === 'check') out.on = !!m.on;
+  // A click on something that can't be acted on, that did nothing, is no step: it is
+  // only somewhere an output can be marked.
+  const acted = !!(hit && hit.act) || facts.href || facts.submits || facts.checkable || facts.editable;
+  if (kind === 'click' && !acted && pathAfter === pathBefore && !requests.non_get) {
+    rec.last = { tree, hit, seq: 0 };
+    return;
+  }
+  const seq = recEmit(out);
+  if (hit) rec.last = { tree, hit, seq };
+  if (frame) rec.frames.set(seq, frame);
+  rec.lastFinished = Date.now();
+}
+
+function recEmit(out) {
+  out.seq = ++rec.seq;
+  rec.out.push(out);
+  if (rec.out.length > REC_OUT_MAX) rec.out.splice(0, rec.out.length - REC_OUT_MAX);
+  return out.seq;
+}
+
+// recAttrs are the data-* attributes on the page's body and main that look like an
+// account's or a workspace's stable identifier, for an identity source.
+async function recAttrs(pg) {
+  return pg.evaluate(() => {
+    const out = {};
+    for (const el of [document.body, document.querySelector('main,[role=main]')]) {
+      if (!el) continue;
+      for (const a of el.attributes) {
+        if (/^data-[a-z0-9-]{1,40}$/.test(a.name) && /(account|acct|customer|client|user|workspace|tenant|org|portfolio)/.test(a.name) && /id\b|-id$|_id$|id$/.test(a.name)) out[a.name] = String(a.value).slice(0, 200);
+      }
+    }
+    return out;
+  }).catch(() => ({}));
+}
+
+// recCrop is a keyframe of a step: the target's box and a padding around it, as a PNG,
+// with where in it the target is (the only region shown) and what inside the target
+// is drawn with no text for a reader (filled in too). The daemon fills the rest.
+async function recCrop(pg, tree, hit, m) {
+  const s = await pg.evaluate(() => [window.scrollX, window.scrollY]).catch(() => [tree.sx, tree.sy]);
+  const vp = pg.viewportSize() || state.viewport;
+  const bx = hit.x + tree.sx - s[0];
+  const by = hit.y + tree.sy - s[1];
+  const bw = hit.node.box.width;
+  const bh = hit.node.box.height;
+  const x0 = Math.max(0, Math.floor(bx - REC_PAD));
+  const y0 = Math.max(0, Math.floor(by - REC_PAD));
+  const x1 = Math.min(vp.width, Math.ceil(bx + bw + REC_PAD));
+  const y1 = Math.min(vp.height, Math.ceil(by + bh + REC_PAD));
+  if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+  const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const image = await pg.screenshot({ type: 'png', clip, animations: 'disabled', caret: 'hide', timeout: 5000 });
+  // What inside the target has no text, measured from the element the person acted on.
+  const ex = (Number(m.box && m.box.x) || 0) + (Number(m.sx) || 0) - s[0];
+  const ey = (Number(m.box && m.box.y) || 0) + (Number(m.sy) || 0) - s[1];
+  const remove = (Array.isArray(m.opaque) ? m.opaque : []).slice(0, 64).map((r) => {
+    const x = Math.floor(ex + r.x - x0);
+    const y = Math.floor(ey + r.y - y0);
+    return { x, y, w: Math.ceil(ex + r.x + r.w - x0) - x, h: Math.ceil(ey + r.y + r.h - y0) - y };
+  });
+  // The target's box rounds inwards: only what is wholly inside it shows.
+  const ax = Math.ceil(bx - x0);
+  const ay = Math.ceil(by - y0);
+  const allowed = { x: ax, y: ay, w: Math.floor(bx + bw - x0) - ax, h: Math.floor(by + bh - y0) - ay };
+  return { png: image.toString('base64'), width: clip.width, height: clip.height, allowed, remove };
+}
+
+function recStatus() {
+  const pg = state.page;
+  const t = pg ? rec.trees.get(pg) : null;
+  const dirty = pg ? rec.dirtyAt.get(pg) || 0 : 0;
+  const busy = pg ? !!(rec.refreshes.get(pg) || {}).busy : false;
+  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, path: pg ? pathOf(pg.url()) : '' };
+}
+
+// record is the daemon's hand on a recording, through omni_pane: start it, drain whole
+// steps, fetch a keyframe, mark an output, pause and resume, and stop. While it runs the
+// person holds the browser, so no agent's step can be taken.
+async function record(args) {
+  if (!recording()) refuse('This browser doesn\'t record: only the practice browser in record mode does.');
+  const want = args.do;
+  switch (want) {
+    case 'start': {
+      if (!/^[0-9a-f]{64}$/.test(String(args.key || ''))) refuse('A recording needs its key.');
+      const url = checkURL(String(args.url || ''));
+      rec.key = Buffer.from(args.key, 'hex');
+      rec.on = true;
+      rec.paused = false;
+      state.held = true;
+      state.actor = 'person';
+      await holdOn();
+      const p = await page();
+      await p.bringToFront().catch(() => {});
+      await p.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }).catch((e) => {
+        throw new Refusal(`It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}`);
+      });
+      changed();
+      return recStatus();
+    }
+    case 'drain': {
+      const after = Number(args.after) || 0;
+      const dropsAfter = Number(args.drops_after) || 0;
+      for (const e of rec.out) {
+        if (e.seq > after) continue;
+        if (!rec.sentDocs.has(e.doc)) rec.sentDocs.set(e.doc, []);
+        rec.sentDocs.get(e.doc).push(e.seq);
+        rec.lastSent = { seq: e.seq, doc: e.doc };
+      }
+      rec.out = rec.out.filter((e) => e.seq > after);
+      rec.drops = rec.drops.filter((d) => d.n > dropsAfter);
+      return { ...recStatus(), events: rec.out.slice(0, 64), drops: rec.drops, frames: [...rec.frames.keys()] };
+    }
+    case 'frame': {
+      const f = rec.frames.get(Number(args.seq));
+      rec.frames.delete(Number(args.seq));
+      return f ? { seq: Number(args.seq), ...f } : { seq: Number(args.seq), none: true };
+    }
+    case 'output': {
+      const l = rec.last;
+      if (!l || !l.hit || !l.tree) refuse('Click the value on the page first, then mark it.');
+      return { seq: ++rec.seq, t: Date.now(), of: l.seq, target: recTarget(l.tree, l.hit), context: recContext(l.tree, l.hit), value: textOf(l.hit.node).slice(0, 400) };
+    }
+    case 'pause':
+      rec.paused = true;
+      rec.inbox = rec.inbox.slice(0, rec.pumping ? 1 : 0);
+      return recStatus();
+    case 'resume':
+      rec.paused = false;
+      return recStatus();
+    case 'status':
+      return recStatus();
+    case 'locate': {
+      // Where an element is now, for a person's own input to land on it.
+      if (!state.page) refuse('No page is open.');
+      checkLocator(args.locator, 0);
+      const t = await recTree(state.page);
+      const hits = locate(t.nodes, args.locator);
+      const out = { matches: hits.length };
+      if (hits.length === 1 && hits[0].box) {
+        const b = hits[0].box;
+        out.x = Math.round(b.x + b.width / 2);
+        out.y = Math.round(b.y + b.height / 2);
+      }
+      return out;
+    }
+    case 'stop': {
+      // What is still waiting for its requests to go quiet is finished first.
+      const until = Date.now() + QUIET_MAX + 3000;
+      while ((rec.inbox.length || rec.pumping) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+      rec.on = false;
+      state.held = false;
+      await holdOff();
+      changed();
+      return recStatus();
+    }
+  }
+  refuse(`There is no record step ${JSON.stringify(want)}.`);
+  return null;
 }
 
 // ------------------------------------------------------------ pop-out (BR-32) --
@@ -670,6 +1502,7 @@ function watch(page) {
   // Refs belong to a document. A new one starts them again.
   page.on('framenavigated', (f) => {
     if (f !== page.mainFrame()) return;
+    if (recording()) recNavigated(page).catch(() => {});
     if (state.page === page) state.shown = new Map();
     changed();
     keepTabs();
@@ -953,6 +1786,90 @@ function inPage(el, req) {
         frame: location.href,
       };
     }
+    case 'credpage': {
+      // What makes a page a sign-in for a recording (TEACH-03), by best-effort
+      // detection: a password or code field, split one-character code boxes with no
+      // label, the first page of an identifier-first sign-in (one name or email field
+      // and sign-in words), or a QR code to scan. Names nothing a field holds.
+      const fields = [];
+      let password = false;
+      let qr = false;
+      const short = [];
+      walk((e, cs, o) => {
+        if (o < 0.05) return false;
+        const tag = e.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') {
+          const type = (e.getAttribute('type') || 'text').toLowerCase();
+          if (['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color'].includes(type)) return false;
+          if (secret(e)) password = true;
+          fields.push(e);
+          const max = Number(e.getAttribute('maxlength') || 0);
+          if (max === 1 || (e.getAttribute('size') === '1')) short.push(e);
+        }
+        const said = [e.getAttribute('alt'), e.getAttribute('aria-label'), e.id, typeof e.className === 'string' ? e.className : '', tag === 'IMG' ? e.getAttribute('src') : ''].join(' ');
+        if ((tag === 'IMG' || tag === 'CANVAS' || tag === 'svg' || tag === 'SVG') && /(^|[^a-z])qr([^a-z]|$)|qr.?code/i.test(said)) qr = true;
+        return false;
+      });
+      // Split code boxes: four or more one-character fields beside each other.
+      let otp = false;
+      const groups = new Map();
+      for (const e of short) {
+        const at = parentOf(e) && parentOf(parentOf(e)) ? parentOf(parentOf(e)) : parentOf(e);
+        groups.set(at, (groups.get(at) || 0) + 1);
+      }
+      for (const n of groups.values()) if (n >= 4) otp = true;
+      let identifier = false;
+      if (!password && fields.length === 1) {
+        const e = fields[0];
+        const type = (e.getAttribute('type') || '').toLowerCase();
+        const auto = (e.getAttribute('autocomplete') || '').toLowerCase();
+        const words = [e.getAttribute('name'), e.id, e.getAttribute('aria-label'), e.getAttribute('placeholder'), auto].join(' ').toLowerCase();
+        const who = type === 'email' || /(^|\s)(username|email|webauthn)/.test(auto) || /user.?name|user.?id|e-?mail|login|identifier|sign.?in/.test(words);
+        const page = [doc.title, ...[...doc.querySelectorAll('h1,h2,button,input[type=submit i],label')].map((x) => x.innerText || x.value || '')].join(' ').toLowerCase();
+        identifier = who && /sign ?in|log ?in|log ?on|sign ?on|continue|next/.test(page);
+      }
+      return { password, otp, identifier, qr };
+    }
+    case 'otpbox': {
+      // One of a run of split code boxes, for a field's own value to go unkept.
+      const max = Number(el.getAttribute('maxlength') || 0);
+      if (max !== 1 && el.getAttribute('size') !== '1') return false;
+      const at = parentOf(el) && parentOf(parentOf(el)) ? parentOf(parentOf(el)) : parentOf(el);
+      return !!at && at.querySelectorAll('input[maxlength="1"],input[size="1"]').length >= 4;
+    }
+    case 'opaque': {
+      // Where, inside an element's box, something is drawn that has no text a reader
+      // gets: a picture, SVG, canvas, frame, video or object, a background image, or
+      // CSS content. A keyframe's crop fills those in (TEACH-03).
+      const out = [];
+      const base = el.getBoundingClientRect();
+      // Outwards: a box's edge can fall inside a pixel.
+      const rel = (r) => {
+        const x = Math.floor(r.left - base.left);
+        const y = Math.floor(r.top - base.top);
+        return { x, y, w: Math.ceil(r.right - base.left) - x, h: Math.ceil(r.bottom - base.top) - y };
+      };
+      const visit = (e) => {
+        if (out.length >= 64) return;
+        const tag = e.tagName.toUpperCase();
+        const cs = win.getComputedStyle(e);
+        if (['IMG', 'SVG', 'CANVAS', 'IFRAME', 'FRAME', 'VIDEO', 'OBJECT', 'EMBED', 'PICTURE'].includes(tag) || (cs.backgroundImage && cs.backgroundImage !== 'none')) {
+          out.push(rel(e.getBoundingClientRect()));
+          return;
+        }
+        for (const pseudo of ['::before', '::after']) {
+          const c = win.getComputedStyle(e, pseudo).content;
+          if (c && c !== 'none' && c !== 'normal' && c !== '""' && c !== "''") {
+            out.push(rel(e.getBoundingClientRect()));
+            return;
+          }
+        }
+        for (const k of e.children) visit(k);
+        if (e.shadowRoot) for (const k of e.shadowRoot.children) visit(k);
+      };
+      visit(el);
+      return out;
+    }
   }
   return null;
 }
@@ -1077,7 +1994,8 @@ function heard(events) {
 
 // snapshot is the page's accessibility tree, cut down: no text a person can't see, no
 // value of a secret field, and the refs it shows remembered, as only those can be used.
-async function snapshot(p) {
+async function snapshot(p, o) {
+  const scratch = !!(o && o.scratch);
   const token = `__omni_${crypto.randomBytes(8).toString('hex')}`;
   const frames = p.frames();
   const secrets = new Set(typedForms());
@@ -1091,13 +2009,14 @@ async function snapshot(p) {
   }
   let tree;
   try {
-    tree = await p.ariaSnapshotJSON({ mode: 'ai', timeout: 5000 });
+    tree = await p.ariaSnapshotJSON({ mode: 'ai', timeout: 5000, boxes: scratch });
   } finally {
     for (const f of frames) await inFrame(f, 'unmark', token).catch(() => {});
   }
   const shown = new Map();
   const out = clean(tree, [...secrets], shown);
-  state.shown = shown;
+  // A recording's reads are its own: they leave the refs a step would use alone.
+  if (!scratch) state.shown = shown;
   return out;
 }
 
@@ -2004,6 +2923,8 @@ async function pane(args, lease) {
       case 'signout':
         await browser();
         return json(await signOut(String(args.site || '')));
+      case 'record':
+        return json(await record(args));
       case 'popout':
         if (!state.windowed) {
           const no = popOutRefusal();

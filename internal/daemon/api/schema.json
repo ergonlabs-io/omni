@@ -9591,6 +9591,338 @@
       ],
       "type": "object"
     },
+    "SkillRecordControlParams": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "op": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recordingId": {
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recordingId",
+        "op"
+      ],
+      "type": "object"
+    },
+    "SkillRecordRef": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recordingId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "recordingId"
+      ],
+      "type": "object"
+    },
+    "SkillRecordStartParams": {
+      "properties": {
+        "goal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "how": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sites": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "token"
+      ],
+      "type": "object"
+    },
+    "SkillRecordStatus": {
+      "properties": {
+        "lastSeq": {
+          "type": "integer"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "recordingId": {
+          "type": "string"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signin": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "writeSteps": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recordingId",
+        "steps",
+        "lastSeq",
+        "paused",
+        "signin"
+      ],
+      "type": "object"
+    },
+    "SkillRecordSummary": {
+      "properties": {
+        "ambiguous": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frames": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identityShownAs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identitySource": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mistakes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposedMistakes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recordingId": {
+          "type": "string"
+        },
+        "signins": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "writeSteps": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recordingId",
+        "state",
+        "steps"
+      ],
+      "type": "object"
+    },
     "Spec": {
       "properties": {
         "at": {
@@ -12279,6 +12611,33 @@
         "$ref": "#/$defs/GCResult"
       },
       "x-grant": "session.manage"
+    },
+    "skill.record.control": {
+      "params": {
+        "$ref": "#/$defs/SkillRecordControlParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillRecordStatus"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.record.start": {
+      "params": {
+        "$ref": "#/$defs/SkillRecordStartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillRecordStatus"
+      },
+      "x-grant": "skill.record"
+    },
+    "skill.record.stop": {
+      "params": {
+        "$ref": "#/$defs/SkillRecordRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillRecordSummary"
+      },
+      "x-grant": "skill.record"
     },
     "subscriptions.list": {
       "params": {

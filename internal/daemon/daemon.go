@@ -254,6 +254,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage})
 	defer documents.Close()
 	projects.Browsers.launcher = shipped
+	// Recorded skills' recordings (TEACH-03): any a stopped daemon left in the middle
+	// are interrupted, and retention runs, whether or not recording is on now.
+	recordings := newRecordings(home, p.Dir, models, browserDriver, logger.Printf)
+	defer recordings.Close()
+	projects.Purge = recordings.Purge
 	if err := pruneBrowsers(home, projects.projects); err != nil {
 		logger.Printf("removing the browser profiles of removed projects: %v", err)
 	}
@@ -312,6 +317,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		MCPAuth:          signIns,
 		MCPCommands:      StdioCommands{Projects: projects.projects},
 		Browsers:         NewPanes(shipped, native, projects.projects),
+		Recordings:       recordings,
 		WrappedBrowser:   wrappedBrowser(shipped),
 		Sessions:         sessions,
 		SummaryFile:      filepath.Join(p.Dir, summaryFile),
