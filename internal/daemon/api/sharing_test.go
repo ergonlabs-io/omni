@@ -372,3 +372,27 @@ func TestSharingControlCreatesOnlyInItsProjectAndTaintsInitialInput(t *testing.T
 		t.Fatal("initial input lost its source")
 	}
 }
+
+// A copy of a hidden session holds its history, so it stays hidden: the project's
+// list must not bring a private transcript back for the people it was hidden from.
+func TestForkOfHiddenSessionStaysHidden(t *testing.T) {
+	h := newSharingHarness(t)
+	owner := h.client("owner")
+	r := h.enroll(owner, "guest")
+	a := h.session(owner, "a")
+	say(t, owner, a.ID, "private-text", "private text")
+	h.shareProject(a.ProjectID, entry(r.Name, "view"))
+	override(t, owner, a.ID, "hide")
+	fork := rpc[ForkResult](t, owner, "session.fork", ForkParams{SessionID: a.ID, ClientMsgID: "fork"}).Session
+	c := h.shared(r)
+	if list := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}); len(list.Sessions) != 0 {
+		t.Fatalf("fork of a hidden session is listed: %+v", list.Sessions)
+	}
+	refused(t, c, "session.read", ReadParams{SessionID: fork.ID}, CodeNotPermitted)
+	// A fork of an ordinary shared session is shared like the project.
+	b := h.session(owner, "b")
+	h.shareProject(b.ProjectID, entry(r.Name, "view"))
+	open := rpc[ForkResult](t, owner, "session.fork", ForkParams{SessionID: b.ID, ClientMsgID: "fork-open"}).Session
+	c = h.shared(r)
+	rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: open.ID})
+}

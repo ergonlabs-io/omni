@@ -181,6 +181,12 @@ result.sessionId
 result.status
 result.summary
 result.toolCallId
+sharing (entire kind)
+sharing.action
+sharing.by
+sharing.entries[].audience
+sharing.entries[].level
+sharing.inherit
 taint (entire kind)
 taint.by
 taint.reason

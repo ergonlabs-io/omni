@@ -278,3 +278,10 @@ immediately: active named-client connections and their subscriptions close,
 discarding queued data; reconnect to discover the current scope. Lists, pagination,
 subscriptions, and roster updates are scoped before they are returned. A guessed
 private session ID gives the same refusal as an unknown ID.
+
+A copy of a session that has its own sharing list (a fork, or a session started to
+answer a peer from its history) starts hidden, because it holds the source's
+transcript. Share it with `session.sharing` if you mean to. A sharing entry for a
+client that was revoked since is stale rather than an error: it doesn't stop other
+settings being changed, and it can be removed, but an entry that adds or raises an
+audience must name an enrolled client.

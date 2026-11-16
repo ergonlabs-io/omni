@@ -115,3 +115,56 @@ closed:
 		t.Fatal("project sharing expanded remote grants")
 	}
 }
+
+// A sharing entry for a client revoked since it was written must not stop the owner
+// changing anything else in the project's settings, or removing the entry.
+func TestStaleSharingEntryDoesNotBlockOtherSettingsWrites(t *testing.T) {
+	projects, p, _ := projectWith(t, "", "")
+	home := testHome(t)
+	srv := api.New(api.Config{Sessions: sessionlog.NewStore(filepath.Join(projects.home, "sessions")), Projects: projects, SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")), Secrets: func() *tools.Secrets { return tools.NewSecrets(nil) }})
+	socket := filepath.Join(home, "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	t.Cleanup(func() {
+		srv.Close()
+		<-done
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	owner, _, err := api.Dial(ctx, socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	ref := api.ProjectConfigRef{ProjectID: p.ID}
+	for _, name := range []string{"gone", "kept"} {
+		if err := owner.Call(ctx, "client.register", api.RegisterClientParams{Name: name}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := api.ProjectConfigSetParams{ProjectConfigRef: ref, Key: "sharing", Value: `[{audience="client:gone",level="view"},{audience="client:kept",level="view"}]`, Confirm: true}
+	if err := owner.Call(ctx, "project.config.set", both, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Call(ctx, "client.revoke", api.RegisterClientParams{Name: "gone"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// An unrelated change goes through while the stale entry stands.
+	if err := owner.Call(ctx, "project.config.set", api.ProjectConfigSetParams{ProjectConfigRef: ref, Key: "nudge", Value: "true"}, nil); err != nil {
+		t.Fatalf("stale entry blocked an unrelated write: %v", err)
+	}
+	// Adding a new entry for the revoked name is still refused.
+	err = owner.Call(ctx, "project.config.set", api.ProjectConfigSetParams{ProjectConfigRef: ref, Key: "sharing", Value: `[{audience="client:gone",level="chat"},{audience="client:kept",level="view"}]`, Confirm: true}, nil)
+	var refusal *api.Error
+	if !errors.As(err, &refusal) || refusal.Data.Code != api.CodeInvalidParams {
+		t.Fatalf("raised a revoked client: %v", err)
+	}
+	// Dropping the stale entry while keeping the other is a tightening.
+	if err := owner.Call(ctx, "project.config.set", api.ProjectConfigSetParams{ProjectConfigRef: ref, Key: "sharing", Value: `[{audience="client:kept",level="view"}]`}, nil); err != nil {
+		t.Fatalf("removing a stale entry failed: %v", err)
+	}
+}

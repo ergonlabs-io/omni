@@ -117,7 +117,7 @@ type fold struct {
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 10
+const checkpointVersion = 11
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -227,7 +227,12 @@ func (f *fold) apply(e event.Entry) {
 		case noticeResumed:
 			f.ended = false
 		case noticeForked:
-			f.sharing = nil
+			// A copy of a session with its own sharing list is hidden, never wider:
+			// it holds the source's history, and an override the owner set was made
+			// for the source. The owner shares the copy on purpose, or not at all.
+			if f.sharing != nil {
+				f.sharing = &event.Sharing{Action: "override", By: f.sharing.By}
+			}
 			// A fork starts live whatever its history says, and nothing is
 			// waiting for an answer to a question asked in another session.
 			// The children in that history are the source's.

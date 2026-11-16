@@ -58,7 +58,7 @@ func (c *conn) sharingLevel(id event.SessionID) string {
 	return ""
 }
 func (c *conn) sessionMay(id event.SessionID, grant string) bool {
-	if c.sharingName == "" {
+	if c == nil || c.sharingName == "" {
 		return true
 	}
 	return c.ctx.Err() == nil && c.s.cfg.SharingClients.current(c.sharingName, c.sharingHash) && slices.Contains(sharingGrants(c.sharingLevel(id)), grant)
@@ -290,7 +290,18 @@ func (c *call) changeProjectSettings(pc ProjectConfig, ref ProjectConfigRef, met
 		was, _ := config.ParseProjectSettings(old)
 		changed = !reflect.DeepEqual(was.Sharing(), ps.Sharing())
 		if changed {
-			if err := c.s.checkSharing(ps.Sharing()); err != nil {
+			// Entries already there may name a client revoked since; only what this
+			// write adds or raises has to resolve.
+			if err := config.CheckSharing(ps.Sharing()); err != nil {
+				return "", err
+			}
+			var fresh []event.SharingEntry
+			for _, e := range ps.Sharing() {
+				if !slices.Contains(was.Sharing(), e) {
+					fresh = append(fresh, e)
+				}
+			}
+			if err := c.s.checkSharing(fresh); err != nil {
 				return "", err
 			}
 		}
@@ -303,6 +314,10 @@ func (c *call) changeProjectSettings(pc ProjectConfig, ref ProjectConfigRef, met
 }
 
 func (c *conn) shownSession(s Session) Session {
+	// No connection is the daemon's own sweep, which has no client to scope to.
+	if c == nil {
+		return s
+	}
 	if c.sharingName != "" {
 		known := c.s.knownSecrets()
 		s.Name, _ = tools.RedactOutbound(s.Name, known)
