@@ -47,7 +47,8 @@ const NotifyRemoteClosed = "remote.closed"
 
 // RemoteGrantable is what a paired device can be given, which is what a person on
 // it needs to follow a session, talk to it and answer its approvals. Anything else
-// is this device's own business, for its local owner.
+// is this device's own business, for its local owner. session.observe also sees
+// person escalations; dismissal is local-owner-only and is never grantable here.
 var RemoteGrantable = []string{grantApproval, grantObserve, grantPrompt}
 
 // RemoteGrants is the grants of grants that a remote client can hold, sorted, once

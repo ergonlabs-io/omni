@@ -15,9 +15,10 @@ const jsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
 
 // notificationTypes are the messages the daemon sends unasked.
 var notificationTypes = map[string]reflect.Type{
-	NotifyEntry: reflect.TypeFor[EntryParams](),
-	NotifyDelta: reflect.TypeFor[DeltaParams](),
-	NotifyGap:   reflect.TypeFor[GapParams](),
+	NotifyRosterEscalations: reflect.TypeFor[WatchEscalationsParams](),
+	NotifyEntry:             reflect.TypeFor[EntryParams](),
+	NotifyDelta:             reflect.TypeFor[DeltaParams](),
+	NotifyGap:               reflect.TypeFor[GapParams](),
 
 	NotifyUnfollowed: reflect.TypeFor[UnfollowedParams](),
 

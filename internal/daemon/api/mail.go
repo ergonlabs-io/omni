@@ -122,7 +122,7 @@ func (n *nest) Find(ctx context.Context, to string) (loop.Peer, error) {
 // ask: this answers to nothing but who can be reached at all.
 func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Posted, error) {
 	s := n.s
-	if env.Metadata.Type == inbox.Subscribe || env.Metadata.Type == inbox.Notify {
+	if env.Metadata.Type == inbox.Subscribe || env.Metadata.Type == inbox.Notify || env.Metadata.Type == inbox.Escalate {
 		env = inbox.Sanitize(env)
 	}
 	if err := env.Validate(); err != nil {
@@ -142,6 +142,9 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	if err := env.Validate(); err != nil {
 		return loop.Posted{}, err
+	}
+	if env.Metadata.Type == inbox.Escalate {
+		return s.postEscalation(ctx, n, meta, from, to, env)
 	}
 	addressed, queued, others, err := s.queueTopic(ctx, meta, from, to, env)
 	if err != nil {

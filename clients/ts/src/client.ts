@@ -14,6 +14,7 @@ import {
   type SubscribeParams,
   type SubscribeResult,
   type UnfollowedParams,
+  type WatchEscalationsParams,
   type WatchRemovedParams,
   type WatchResult,
   type WatchSessionParams,
@@ -63,6 +64,7 @@ export type SubscriptionHandlers = {
 }
 
 export type WatchHandlers = {
+  onEscalations?: (change: WatchEscalationsParams) => void
   onSession?: (change: WatchSessionParams) => void
   onRemoved?: (change: WatchRemovedParams) => void
   // The daemon closed this watch. Watch again for a full snapshot.
@@ -249,6 +251,7 @@ export class OmniClient {
     if (watch) {
       if (method === 'daemon.session') watch.onSession?.(params as WatchSessionParams)
       else if (method === 'daemon.sessionRemoved') watch.onRemoved?.(params as WatchRemovedParams)
+      else if (method === 'daemon.escalations') watch.onEscalations?.(params as WatchEscalationsParams)
       else if (method === 'daemon.resync') {
         this.watches.delete(params.subscriptionId)
         watch.onResync?.()

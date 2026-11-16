@@ -125,10 +125,11 @@ const (
 	sendSchema = `{"type":"object","additionalProperties":false,"required":["to","text"],"properties":{` +
 		`"to":{"type":"string","description":"A session's name, address or ID, or parent."},` +
 		`"text":{"type":"string"},` +
-		`"type":{"type":"string","enum":["chat","answer"],"description":"chat, unless this replies to an ask."},` +
+		`"type":{"type":"string","enum":["chat","answer","escalate"],"description":"chat, answer to an ask, or escalate to a person (to person locally, or device/person remotely)."},` +
+		`"refs":{"type":"array","items":{"type":"string"},"description":"Optional context references for an escalation."},` +
 		`"reply_to":{"type":"string","description":"For an answer, the ID of the message it answers."},` +
 		`"topic":{"type":"string"},` +
-		`"urgent":{"type":"boolean","description":"Ask to interrupt the recipient, which they may refuse."}}}`
+		`"urgent":{"type":"boolean","description":"Ask to interrupt the recipient, which they may refuse. For escalate, only mark the notification urgent."}}}`
 	askSchema = `{"type":"object","additionalProperties":false,"required":["to","text"],"properties":{` +
 		`"to":{"type":"string","description":"A session's name, address or ID, or parent."},` +
 		`"text":{"type":"string"},` +
@@ -152,7 +153,7 @@ const (
 var tools = []tool{
 	{
 		name:        "send_message",
-		description: "Send a message to another omni session. Local policy decides whether it may be sent.",
+		description: "Send a message to an omni session, or escalate to its person as a notification. Escalations never start or wake a session. Local policy decides whether it may be sent.",
 		schema:      sendSchema,
 		run:         send,
 	},
@@ -319,11 +320,11 @@ func send(ctx context.Context, s Session, c call) (string, error) {
 	if in.Type == "" {
 		in.Type = inbox.Chat
 	}
-	if in.Type != inbox.Chat && in.Type != inbox.Answer {
-		return "", fmt.Errorf("send_message can't send a %q message: only chat and answer", in.Type)
+	if in.Type != inbox.Chat && in.Type != inbox.Answer && in.Type != inbox.Escalate {
+		return "", fmt.Errorf("send_message can't send a %q message: only chat, answer and escalate", in.Type)
 	}
-	if in.Status != "" || len(in.Refs) > 0 {
-		return "", errors.New("send_message takes no status or refs")
+	if in.Status != "" || len(in.Refs) > 0 && in.Type != inbox.Escalate {
+		return "", errors.New("send_message takes no status; refs are only for escalate")
 	}
 	return sent(ctx, s, c, in)
 }
@@ -349,13 +350,16 @@ func sent(ctx context.Context, s Session, c call, in loop.MessageInput) (string,
 		Artifact              *artifacts.Receipt `json:"artifact,omitempty"`
 		StoredArtifact        *artifacts.Receipt `json:"stored_artifact,omitempty"`
 		ArtifactContentNotice string             `json:"artifact_content_notice,omitempty"`
+		Queued                bool               `json:"queued,omitempty"`
+		Remote                bool               `json:"remote,omitempty"`
+		Summary               string             `json:"summary,omitempty"`
 		ID                    string             `json:"id"`
 		To                    event.SessionID    `json:"to"`
 		Urgent                bool               `json:"urgent"`
 		Waiting               bool               `json:"waiting,omitempty"`
 		// Redacted is what the daemon took out before it went, by kind and count.
 		Redacted []omnitools.SecretFound `json:"redacted,omitempty"`
-	}{posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
+	}{posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, posted.Queued, posted.Remote, loop.SentSummary(posted), id, posted.To, posted.Urgent, posted.Waiting, posted.Redacted})
 	return string(out), err
 }
 

@@ -45,7 +45,7 @@ func cliStore(t *testing.T, d *testDevice) *peerproto.PinnedPeers {
 
 // pairDevices pairs a and b through the relay at origin, as two runs of omni peers
 // pair would, and fails the test if it doesn't work.
-func pairDevices(t *testing.T, origin string, a, b *testDevice) {
+func pairDevices(t *testing.T, origin string, a, b *testDevice, options ...func(*pairing.Options)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -55,6 +55,10 @@ func pairDevices(t *testing.T, origin string, a, b *testDevice) {
 			MessageVersions: inbox.RemoteVersions}
 	}
 	ao, bo := opts(a), opts(b)
+	for _, option := range options {
+		option(&ao)
+		option(&bo)
+	}
 	ao.Name, bo.Name = string(b.device), string(a.device)
 	ao.OnCode = func(c pairing.Code) { codes <- c }
 	var wg sync.WaitGroup

@@ -1,7 +1,8 @@
 import type { OmniClient } from './client.js'
-import type { ApprovalRequest, PendingApproval, Session, WatchResult } from './generated.js'
+import type { ApprovalRequest, Escalation, PendingApproval, Session, WatchResult } from './generated.js'
 
 export type Roster = {
+  escalations: Map<string, Escalation>
   sessions: Map<string, Session>
   approvals: Map<string, ApprovalRequest[]> // by session; a session with none has no key
 }
@@ -13,6 +14,7 @@ const group = (pending: PendingApproval[]): Map<string, ApprovalRequest[]> => {
 }
 
 const fromSnapshot = (r: WatchResult): Roster => ({
+  escalations: new Map((r.escalations ?? []).map((e) => [e.id, e])),
   sessions: new Map((r.sessions ?? []).map((s) => [s.id, s])),
   approvals: group(r.approvals ?? []),
 })
@@ -39,14 +41,17 @@ export async function followRoster(
         const pending = new Map(roster.approvals)
         if (approvals?.length) pending.set(session.id, approvals.map((a) => a.request))
         else pending.delete(session.id)
-        update({ sessions, approvals: pending })
+        update({ ...roster, sessions, approvals: pending })
+      },
+      onEscalations: ({ escalations }) => {
+        update({ ...roster, escalations: new Map((escalations ?? []).map((e) => [e.id, e])) })
       },
       onRemoved: ({ sessionId }) => {
         const sessions = new Map(roster.sessions)
         const pending = new Map(roster.approvals)
         sessions.delete(sessionId)
         pending.delete(sessionId)
-        update({ sessions, approvals: pending })
+        update({ ...roster, sessions, approvals: pending })
       },
       onResync: () => {
         if (!stopped) void open().catch(() => {}) // only a closed connection fails this

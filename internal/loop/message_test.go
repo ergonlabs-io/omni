@@ -576,3 +576,69 @@ func TestShareToolReportsArtifactContentNotice(t *testing.T) {
 		})
 	}
 }
+
+type personMail struct {
+	fakeMail
+	peer   Peer
+	remote bool
+}
+
+func (m *personMail) FindPerson(context.Context, string) (Peer, error) { return m.peer, nil }
+func (m *personMail) Post(ctx context.Context, to string, env inbox.Envelope) (Posted, error) {
+	posted, err := m.fakeMail.Post(ctx, to, env)
+	posted.Escalation, posted.Remote, posted.Queued = true, m.remote, m.remote
+	return posted, err
+}
+func TestEscalationUsesPersonPolicyAndTruthfulResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules           string
+		remote, allowed bool
+	}{
+		"local allowed":                       {"peer person escalate:release allow", false, true},
+		"local denied":                        {"peer person escalate deny", false, false},
+		"remote default deny":                 {"", true, false},
+		"remote explicitly allowed":           {"peer phone escalate:release allow", true, true},
+		"remote local wildcard gives nothing": {"peer * * allow", true, false},
+		"topic denied":                        {"peer person escalate:release deny\npeer person * allow", false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			peer := Peer{ID: "person", Name: "person"}
+			if tc.remote {
+				peer = Peer{ID: "phone/person", Name: "phone", Key: "SHA256:test"}
+			}
+			mail := &personMail{peer: peer, remote: tc.remote}
+			b := newBench(t, reply(call("c1", "message", `{"to":"person","type":"escalate","text":"Need a decision","topic":"release","urgent":true}`)), reply(text("done")))
+			s := b.session()
+			s.cfg.Mail = mail
+			s.cfg.Policy = policyOf(t, tc.rules)
+			stop := b.start(s)
+			b.say("go")
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			result := finalCall(t, b.entries(), "c1")
+			if (len(mail.sent) == 1) != tc.allowed {
+				t.Fatalf("sent %d, result %+v", len(mail.sent), result)
+			}
+			if !tc.allowed {
+				if result.Status != event.ToolFailed {
+					t.Fatalf("refusal: %+v", result)
+				}
+				return
+			}
+			if mail.to[0] != string(peer.ID) {
+				t.Fatal("post did not use authorized person address")
+			}
+			if result.Status != event.ToolCompleted || !strings.Contains(string(result.RawOutput), "Escalation") {
+				t.Fatalf("result: %+v", result)
+			}
+			if tc.remote && (!strings.Contains(string(result.RawOutput), `"queued":true`) || !strings.Contains(string(result.RawOutput), "Admission is unconfirmed")) {
+				t.Fatalf("untruthful remote result: %+v", result)
+			}
+			if !tc.remote && !strings.Contains(string(result.RawOutput), "delivered") {
+				t.Fatalf("missing local delivery result: %+v", result)
+			}
+		})
+	}
+}

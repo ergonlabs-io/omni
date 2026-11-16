@@ -20,12 +20,13 @@ import (
 
 // Posted is what became of a message that was accepted.
 type Posted struct {
+	Escalation     bool                // a notification for a person, never session mail
 	Subscription   *SubscriptionResult // daemon-held subscribe result
-	Queued         bool                // notification is collecting its coalescing window
+	Queued         bool                // topic coalescing or remote person admission is pending
 	Artifact       *artifacts.Receipt  // a daemon served this answer without running its producer
 	StoredArtifact *artifacts.Receipt  // a newly stored answer, available for share
 	To             event.SessionID
-	Urgent         bool // it will interrupt: asking isn't enough
+	Urgent         bool // mail may interrupt; an escalation only marks a notification
 	// Waiting says nothing is running the recipient, and the message didn't start it.
 	Waiting bool
 	// Spawn is set when this was the reply a child was waiting for, and the sender's
@@ -259,7 +260,7 @@ func who(peer Peer) string {
 func authorize(ctx context.Context, call tools.Call, in MessageInput, peer Peer, env tools.Env) error {
 	subject := event.Subject{Type: policy.SubjectMessage, Tool: "message", Command: string(call.Input)}
 	scopes := []policy.Scope{policy.MessageScope(string(in.Type), in.Topic)}
-	if in.Urgent {
+	if in.Urgent && in.Type != inbox.Escalate {
 		scopes = append(scopes, policy.Scope{Type: scopeUrgent})
 	}
 	verdicts := make([]policy.Verdict, 0, len(scopes))
@@ -271,8 +272,15 @@ func authorize(ctx context.Context, call tools.Call, in MessageInput, peer Peer,
 		verdicts = append(verdicts, v)
 	}
 	verdict := policy.Strictest(verdicts...)
-	title := fmt.Sprintf("Local policy asks before this session sends a %s message to %s (%s).", in.Type, who(peer), verdict.Source)
-	if in.Urgent {
+	target := who(peer)
+	if in.Type == inbox.Escalate {
+		target = "this daemon's person"
+		if peer.Key != "" {
+			target = "the person on " + peer.Name
+		}
+	}
+	title := fmt.Sprintf("Local policy asks before this session sends a %s message to %s (%s).", in.Type, target, verdict.Source)
+	if in.Urgent && in.Type != inbox.Escalate {
 		title += " It would interrupt them."
 	}
 	req := event.ApprovalRequest{
@@ -355,7 +363,17 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 	if err := envelope.Validate(); err != nil {
 		return inbox.Envelope{}, Peer{}, err
 	}
-	peer, err := mail.Find(ctx, in.To)
+	find := mail.Find
+	if in.Type == inbox.Escalate {
+		person, ok := mail.(interface {
+			FindPerson(context.Context, string) (Peer, error)
+		})
+		if !ok {
+			return inbox.Envelope{}, Peer{}, errors.New("person escalation is not available here")
+		}
+		find = person.FindPerson
+	}
+	peer, err := find(ctx, in.To)
 	if err != nil {
 		return inbox.Envelope{}, Peer{}, err
 	}
@@ -397,13 +415,19 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
 		Stopped  []event.SessionID   `json:"stopped,omitempty"`
 		Summary  string              `json:"summary,omitempty"`
-	}{posted.Subscription, posted.Queued, posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
+	}{posted.Subscription, posted.Queued, posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, SentSummary(posted)})
 	return tools.Result{Output: out}, err
 }
 
-// sentSummary is what a model is told of where its message went, when that needs
+// SentSummary is what a model is told of where its message went, when that needs
 // saying.
-func sentSummary(posted Posted) string {
+func SentSummary(posted Posted) string {
+	if posted.Escalation {
+		if posted.Remote {
+			return "Escalation queued through the relay for the person. Admission is unconfirmed: the receiving device may refuse it under its own policy. No session is started or woken."
+		}
+		return "Escalation delivered to the person’s notifications. No session is started or woken."
+	}
 	if posted.Remote {
 		return "It went to a session on another device, through a relay. That device's own policy decides whether it is let in, and nothing tells this session either way: a reply, if one comes, arrives as a message."
 	}

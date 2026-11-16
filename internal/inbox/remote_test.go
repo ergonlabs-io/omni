@@ -85,7 +85,7 @@ func TestParseRemoteRefusesWhatItCannotReadProperly(t *testing.T) {
 		"unknown envelope field":  remoteJSON("1", ok, ok, strings.Replace(goodEnvelope, `"parts"`, `"extra":1,"parts"`, 1)),
 		"trailing data":           remoteJSON("1", ok, ok, goodEnvelope) + ` {}`,
 		"trailing garbage":        remoteJSON("1", ok, ok, goodEnvelope) + `x`,
-		"wrong version":           remoteJSON("4", ok, ok, goodEnvelope),
+		"wrong version":           remoteJSON("5", ok, ok, goodEnvelope),
 		"no version":              `{"from":` + ok + `,"to":` + ok + `,"envelope":` + goodEnvelope + `}`,
 		"empty from.session":      remoteJSON("1", `{"session":""}`, ok, goodEnvelope),
 		"empty to.session":        remoteJSON("1", ok, `{"session":""}`, goodEnvelope),
@@ -197,4 +197,33 @@ func peerParts(t *testing.T, got, fence string) (head, authority, quoted string)
 		t.Fatalf("fences at %v and %v of %d lines:\n%s", at, ft, len(lines), got)
 	}
 	return strings.Join(lines[:at[0]], "\n"), strings.Join(lines[at[0]+1:at[1]], "\n"), strings.Join(lines[ft[0]+1:ft[1]], "\n")
+}
+
+func TestEscalationRequiresBodyVersionFour(t *testing.T) {
+	r := Remote{From: RemoteSession{Session: "sender"}, To: RemoteSession{Session: "person"}, Envelope: New("escalation", "Need a person", Metadata{Type: Escalate})}
+	for _, v := range []int{1, 2, 3} {
+		if _, err := r.ForVersion(v).MarshalAt(v); err == nil {
+			t.Fatalf("escalation downgraded to %d", v)
+		}
+		old := r
+		old.V = v
+		raw, _ := json.Marshal(old)
+		if _, err := ParseRemote(raw); err == nil {
+			t.Fatalf("old body version %d admitted new type", v)
+		}
+	}
+	raw, err := r.MarshalAt(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ParseRemote(raw); err != nil || got.Envelope.Metadata.Type != Escalate {
+		t.Fatalf("v4: %+v %v", got, err)
+	}
+	r.To.Session = "agent"
+	if _, err := r.MarshalAt(4); err == nil {
+		t.Fatal("escalation addressed to session")
+	}
+	if RemoteVersionFor([]uint8{1, 2, 3, 4}) != 4 || RemoteVersionFor([]uint8{1, 2, 3}) != 3 {
+		t.Fatal("version negotiation")
+	}
 }

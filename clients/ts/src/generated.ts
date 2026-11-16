@@ -79,6 +79,7 @@ DeltaParams?: DeltaParams
 Destination?: Destination
 DevServer?: DevServer
 Diff?: Diff
+DismissEscalationParams?: DismissEscalationParams
 DocumentAsk?: DocumentAsk
 DocumentAsksResult?: DocumentAsksResult
 DocumentCheck?: DocumentCheck
@@ -94,6 +95,7 @@ Empty?: Empty
 Entry?: Entry
 EntryParams?: EntryParams
 ErrorData?: ErrorData
+Escalation?: Escalation
 FileChange?: FileChange
 FileSeen?: FileSeen
 Firing?: Firing
@@ -140,6 +142,7 @@ LevelStatus?: LevelStatus
 Limits?: Limits
 ListApprovalsParams?: ListApprovalsParams
 ListApprovalsResult?: ListApprovalsResult
+ListEscalationsResult?: ListEscalationsResult
 ListInboxParams?: ListInboxParams
 ListInboxResult?: ListInboxResult
 ListMemoryParams?: ListMemoryParams
@@ -290,6 +293,7 @@ Usage?: Usage
 UserMessage?: UserMessage
 Verdict?: Verdict
 VersionResult?: VersionResult
+WatchEscalationsParams?: WatchEscalationsParams
 WatchMemoryParams?: WatchMemoryParams
 WatchRemovedParams?: WatchRemovedParams
 WatchResult?: WatchResult
@@ -869,6 +873,9 @@ patch?: (string | null)
 path: string
 removed?: (number | null)
 }
+export interface DismissEscalationParams {
+id: string
+}
 export interface DocumentAsk {
 hash: string
 path: string
@@ -957,6 +964,18 @@ loosened?: (Loosening[] | null)
 reasonCode?: (string | null)
 retryAfterMs?: (number | null)
 supported?: (number[] | null)
+}
+export interface Escalation {
+createdAt: string
+expiresAt: string
+from: string
+id: string
+messageId: string
+peer?: (string | null)
+refs?: (string[] | null)
+text: string
+topic?: (string | null)
+urgent: boolean
 }
 export interface FileSeen {
 hash: string
@@ -1264,6 +1283,9 @@ approvals: (PendingApproval[] | null)
 export interface PendingApproval {
 request: ApprovalRequest
 sessionId: string
+}
+export interface ListEscalationsResult {
+escalations: (Escalation[] | null)
 }
 export interface ListInboxParams {
 sessionId?: (string | null)
@@ -2088,6 +2110,10 @@ export interface VersionResult {
 protocol: number
 version: string
 }
+export interface WatchEscalationsParams {
+escalations: (Escalation[] | null)
+subscriptionId: string
+}
 export interface WatchMemoryParams {
 path?: (string | null)
 projectId?: (string | null)
@@ -2098,6 +2124,7 @@ subscriptionId: string
 }
 export interface WatchResult {
 approvals: (PendingApproval[] | null)
+escalations: (Escalation[] | null)
 sessions: (Session[] | null)
 subscriptionId: string
 }
@@ -2157,6 +2184,8 @@ export interface Methods {
   'document.pages': { params: DocumentPagesParams; result: DocumentPagesResult }
   'document.password': { params: DocumentPasswordParams; result: Empty }
   'document.passwordAsks': { params: SessionRef; result: DocumentAsksResult }
+  'escalations.dismiss': { params: DismissEscalationParams; result: Empty }
+  'escalations.list': { params: Empty; result: ListEscalationsResult }
   'gateway.list': { params: Empty; result: GatewayListResult }
   'gateway.refresh': { params: GatewayRef; result: GatewayRefreshResult }
   'gateway.remove': { params: GatewayRef; result: StatusResult }
@@ -2247,6 +2276,7 @@ export interface Methods {
 export interface Notifications {
   'browser.frame': BrowserFrameParams
   'browser.state': BrowserStateParams
+  'daemon.escalations': WatchEscalationsParams
   'daemon.resync': WatchResyncParams
   'daemon.session': WatchSessionParams
   'daemon.sessionRemoved': WatchRemovedParams

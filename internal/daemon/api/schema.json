@@ -2839,6 +2839,17 @@
       ],
       "type": "object"
     },
+    "DismissEscalationParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "DocumentAsk": {
       "properties": {
         "hash": {
@@ -3452,6 +3463,74 @@
       },
       "required": [
         "code"
+      ],
+      "type": "object"
+    },
+    "Escalation": {
+      "properties": {
+        "createdAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "peer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "urgent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "messageId",
+        "from",
+        "text",
+        "urgent",
+        "createdAt",
+        "expiresAt"
       ],
       "type": "object"
     },
@@ -5638,6 +5717,27 @@
       },
       "required": [
         "approvals"
+      ],
+      "type": "object"
+    },
+    "ListEscalationsResult": {
+      "properties": {
+        "escalations": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Escalation"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "escalations"
       ],
       "type": "object"
     },
@@ -11449,6 +11549,31 @@
       ],
       "type": "object"
     },
+    "WatchEscalationsParams": {
+      "properties": {
+        "escalations": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Escalation"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "escalations"
+      ],
+      "type": "object"
+    },
     "WatchMemoryParams": {
       "properties": {
         "path": {
@@ -11505,6 +11630,19 @@
             }
           ]
         },
+        "escalations": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Escalation"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessions": {
           "anyOf": [
             {
@@ -11524,6 +11662,7 @@
       },
       "required": [
         "subscriptionId",
+        "escalations",
         "sessions",
         "approvals"
       ],
@@ -11935,6 +12074,24 @@
         "$ref": "#/$defs/DocumentAsksResult"
       },
       "x-grant": "document.password"
+    },
+    "escalations.dismiss": {
+      "params": {
+        "$ref": "#/$defs/DismissEscalationParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "escalations.dismiss"
+    },
+    "escalations.list": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/ListEscalationsResult"
+      },
+      "x-grant": "session.observe"
     },
     "gateway.list": {
       "params": {
@@ -12711,6 +12868,11 @@
     "browser.state": {
       "params": {
         "$ref": "#/$defs/BrowserStateParams"
+      }
+    },
+    "daemon.escalations": {
+      "params": {
+        "$ref": "#/$defs/WatchEscalationsParams"
       }
     },
     "daemon.resync": {

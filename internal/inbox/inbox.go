@@ -34,6 +34,8 @@ import (
 type Type string
 
 const (
+	// Escalate addresses a person, never a session. It is notification data only.
+	Escalate      Type = "escalate"
 	Chat          Type = "chat"
 	Ask           Type = "ask"
 	Answer        Type = "answer"
@@ -75,6 +77,8 @@ const (
 const (
 	// MaxBytes bounds one envelope, encoded.
 	MaxBytes = 64 << 10
+	// MaxEscalationText bounds the text kept in a person-facing notification.
+	MaxEscalationText = 8 << 10
 	// maxDelivery is about how much text one delivery adds to a context, so that a
 	// full inbox goes in over several turns. It is always at least one message.
 	maxDelivery = 256 << 10
@@ -147,6 +151,11 @@ func (e Envelope) Validate() error {
 	}
 	var err error
 	switch m.Type {
+	case Escalate:
+		err = need(strings.TrimSpace(e.Text()) != "", "text")
+		if len(e.Text()) > MaxEscalationText {
+			return fmt.Errorf("escalation text exceeds %d bytes", MaxEscalationText)
+		}
 	case Chat, Ask:
 		err = need(text, "text")
 	case Answer:

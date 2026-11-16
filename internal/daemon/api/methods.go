@@ -23,12 +23,14 @@ import (
 
 // Grants, as a client holds them.
 const (
-	grantAll      = "*"
-	grantObserve  = "session.observe"
-	grantPrompt   = "session.prompt"
-	grantManage   = "session.manage"
-	grantApproval = "approval.decide"
-	grantTask     = "task.manage"
+	// Dismissing a person’s notifications belongs to the local owner.
+	grantEscalationDismiss = "escalations.dismiss"
+	grantAll               = "*"
+	grantObserve           = "session.observe"
+	grantPrompt            = "session.prompt"
+	grantManage            = "session.manage"
+	grantApproval          = "approval.decide"
+	grantTask              = "task.manage"
 	// grantMCPAuth is a person's own sign-ins, so nothing but the local owner holds
 	// it. A paired phone doesn't get to bind a token to a URL.
 	grantMCPAuth = "mcp.auth"
@@ -233,6 +235,8 @@ var methodTable = func() map[string]method {
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
+		def("escalations.list", grantObserve, (*call).escalationsList),
+		def("escalations.dismiss", grantEscalationDismiss, (*call).escalationsDismiss),
 		def("subscriptions.list", grantConfigure, (*call).subscriptionsList),
 
 		def("schedule.create", grantSchedule, (*call).scheduleCreate),
@@ -326,7 +330,7 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	return HelloResult{
 		Protocol:     ProtocolVersion,
 		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.device()},
-		Capabilities: []string{"sessions", "approvals", "tasks", "roster", "attachments"},
+		Capabilities: []string{"sessions", "approvals", "tasks", "roster", "attachments", "escalations"},
 		Grants:       c.c.grants,
 	}, nil
 }

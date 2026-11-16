@@ -69,6 +69,7 @@ SUBCOMMANDS
     acp          serve editors over ACP v1 on stdin and stdout
     ask          put a question to a session, and print its answer
     inbox        list the messages sessions haven't read yet
+    escalations  list or dismiss notifications for you
     tasks        list background commands and child sessions, with cost
     schedule     run a prompt later, once or again and again
     memory       the notes a project's sessions keep; accept what a session proposed

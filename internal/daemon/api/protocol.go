@@ -1186,11 +1186,12 @@ type (
 )
 
 type (
-	// WatchResult is every session on the daemon and every pending approval, which
+	// WatchResult is every session, person escalation and pending approval, which
 	// is the state a client starts from. Changes follow it. approvals stays empty for
 	// a client without approval.decide.
 	WatchResult struct {
 		SubscriptionID string            `json:"subscriptionId"`
+		Escalations    []Escalation      `json:"escalations"`
 		Sessions       []Session         `json:"sessions"`
 		Approvals      []PendingApproval `json:"approvals"`
 	}

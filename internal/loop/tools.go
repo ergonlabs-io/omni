@@ -79,7 +79,7 @@ func Specs(set map[string]tools.Tool, model string) []tools.ToolSpec {
 const (
 	spawnDescription   = "Start a child and wait for its result. background: don't wait; wake (on_result, on_event, silent) sets what starts your turn. Fresh unless fork; shares files unless worktree."
 	spawnSchema        = `{"type":"object","properties":{"task":{"type":"string"},"model":{"type":"string"},"fork":{"type":"boolean"},"worktree":{"type":"boolean"},"background":{"type":"boolean"},"wake":{"type":"string"}},"required":["task"]}`
-	messageDescription = "Message parent, child or address. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result."
+	messageDescription = "Message parent, child or address. type: chat, ask, answer, share, subscribe, notify, review.request, review.comment, result, escalate (to \"person\" or a device: notifies its person)."
 	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"type":{"type":"string"},"text":{"type":"string"},"reply_to":{"type":"string"},"topic":{"type":"string","description":"Stable contract question key for ask/answer; notify invalidates stored answers."},"paths":{"type":"array","items":{"type":"string"}},"cancel":{"type":"boolean"},"force_fresh":{"type":"boolean","description":"For ask: bypass stored answers and reach the session."},"refs":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"urgent":{"type":"boolean"}},"required":["to"]}`
 )
 

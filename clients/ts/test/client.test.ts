@@ -261,6 +261,21 @@ describe('followRoster', () => {
     expect(roster?.sessions.size).toBe(0)
   })
 
+  it('tracks person escalations from snapshots and watch changes', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let roster: Roster | undefined
+    const opening = followRoster(c, (r) => (roster = r))
+    const item = { id: 'e', text: 'Please choose', urgent: true }
+    t.answer({ subscriptionId: 'w', sessions: [], approvals: [], escalations: [item] })
+    await opening
+    expect(roster?.escalations.get('e')?.text).toBe('Please choose')
+    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', escalations: [] } })
+    expect(roster?.escalations.size).toBe(0)
+    t.push({ method: 'daemon.escalations', params: { subscriptionId: 'w', escalations: [item] } })
+    expect(roster?.escalations.size).toBe(1)
+  })
+
   it('watches again after a resync, and takes the new snapshot whole', async () => {
     const t = fake()
     const c = await connect(t)

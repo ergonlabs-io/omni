@@ -43,6 +43,8 @@ type roster struct {
 	mu       sync.Mutex
 	dirty    map[event.SessionID]struct{}
 
+	escalations escalationStore // owned by this goroutine, like the rows
+
 	rows     map[event.SessionID]*rosterRow // what watchers were last told
 	watchers map[*watcher]struct{}
 }
@@ -82,8 +84,8 @@ func (r *roster) touch(id event.SessionID) {
 
 func (r *roster) start() {
 	r.once.Do(func() {
-		// Only a connection gets here, and the server waits for those, so it can't
-		// be waiting yet.
+		// Watches, notification APIs and inbound escalations share this loop.
+		// The server owns it until its run context ends.
 		r.s.wg.Go(r.run)
 	})
 }
@@ -99,6 +101,7 @@ func (r *roster) run() {
 		case <-r.kick:
 			r.scanTouched(ctx)
 		case <-tick.C:
+			r.expireEscalations()
 			if len(r.watchers) > 0 {
 				r.scan(ctx)
 			}
@@ -233,6 +236,8 @@ func (r *roster) join(w *watcher) (WatchResult, error) {
 		if sums == nil && w.ctx.Err() != nil {
 			return
 		}
+		r.expireEscalations()
+		out.Escalations = r.escalations.list()
 		r.watchers[w] = struct{}{}
 		for _, sum := range sums {
 			row := r.rows[sum.meta.ID]

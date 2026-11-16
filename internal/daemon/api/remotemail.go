@@ -90,14 +90,20 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	if err != nil {
 		return loop.Posted{}, err
 	}
-	_, self := s.cfg.Names.Of(meta.ID, meta.ProjectID)
-	me, err := address.Parse(self)
-	if err != nil {
-		return loop.Posted{}, err
+	me := address.Address{Session: string(meta.ID)}
+	if s.cfg.Names != nil {
+		_, self := s.cfg.Names.Of(meta.ID, meta.ProjectID)
+		me, err = address.Parse(self)
+		if err != nil {
+			return loop.Posted{}, err
+		}
 	}
 	// A device that doesn't read version 2 bodies gets what it always had: an ask
 	// it answers live, and a share whose artifact:// refs are only strings.
 	version := s.remoteVersion(r.peer)
+	if env.Metadata.Type == inbox.Escalate && version < 4 {
+		return loop.Posted{}, final(fmt.Errorf("%s cannot receive an escalation: its omni reads message version %d; update omni on that device (version 4 required)", r.peer, version))
+	}
 	var artifactContentNotice string
 	// One before version 3 takes topic-only subscriptions, which just expire.
 	if version < 3 && checked.env.Metadata.Cancel {
@@ -149,6 +155,9 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	stored := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted, artifacts.ForPeer(r.key), askedAt)
 	s.mailMu.Unlock()
 	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true, ArtifactContentNotice: artifactContentNotice}
+	if checked.env.Metadata.Type == inbox.Escalate {
+		posted.Escalation, posted.Queued, posted.Urgent = true, true, checked.env.Metadata.Urgent
+	}
 	if checked.env.Metadata.Type == inbox.Subscribe {
 		// Paths a version 2 or older device never saw are said to be dropped.
 		posted.Subscription = &loop.SubscriptionResult{Topic: checked.env.Metadata.Topic, Paths: []string{}, Dropped: stripped, Pending: true}
@@ -263,6 +272,9 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	// model all see this and not what came in.
 	if why := s.sanitizeRemote(&m, in.Peer); why != "" {
 		return refuse(RemoteMalformed, why, m)
+	}
+	if m.Envelope.Metadata.Type == inbox.Escalate {
+		return s.takeEscalation(ctx, in, m)
 	}
 	if s.cfg.Names == nil {
 		return refuse(RemoteNoTarget, "this daemon gives sessions no addresses", m)
