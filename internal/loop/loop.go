@@ -358,6 +358,10 @@ type activeTurn struct {
 
 // New returns a Session. Nothing happens until Prepare or Run.
 func New(cfg Config) (*Session, error) {
+	if cfg.Meta.Role == event.RoleWake && cfg.Sandbox != nil && len(cfg.Meta.Folders) > 0 {
+		cfg.Sandbox = tools.ProjectReader{Sandbox: cfg.Sandbox, Root: cfg.Meta.Folders[0].Path}
+	}
+
 	workspace, err := Workspace(cfg.Meta)
 	if err != nil {
 		return nil, err
@@ -480,6 +484,10 @@ func StdioServer(workspace, userSettings, name string) (mcp.Server, error) {
 
 // folders is what the session can reach right now, grants included.
 func (s *Session) folders() []event.Folder {
+	if s.cfg.Meta.Role == event.RoleWake {
+		return s.cfg.Meta.Folders
+	}
+
 	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
 	if err != nil {
 		return s.cfg.Meta.Folders
@@ -491,7 +499,7 @@ func (s *Session) folders() []event.Folder {
 // relative paths against it, so a session without one can't run.
 func Workspace(meta event.SessionMeta) (string, error) {
 	for _, f := range meta.Folders {
-		if f.Access == event.AccessRW {
+		if f.Access == event.AccessRW || meta.Role == event.RoleWake {
 			return f.Path, nil
 		}
 	}
@@ -816,7 +824,7 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			idle.Reset(s.lim.IdleTimeout)
 			continue
 		}
-		if s.cfg.Meta.Parent != nil {
+		if s.cfg.Meta.Parent != nil || s.cfg.Meta.Role == event.RoleWake {
 			done, err := s.childDone(entries, &waiting)
 			if err != nil {
 				return s.ending(ctx, err)

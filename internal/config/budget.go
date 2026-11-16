@@ -15,6 +15,8 @@ type Budget struct {
 	// its tree's limits and native.max_steps instead.
 	SessionMinutes int64
 	// Message and channel limits are enforced on peer delivery, with defaults when unset.
+	WakeDayWakes       int64
+	WakeDayTokens      int64
 	MessageMaxHops     int64
 	ChannelDayMessages int64
 	ChannelDayTokens   int64
@@ -58,12 +60,18 @@ func (e *Effective) Budget() Budget {
 		DayTokens:          e.BudgetDayTokens.V,
 		DayDollars:         e.BudgetDayDollars.V,
 		SessionMinutes:     e.BudgetSessionMinutes.V,
+		WakeDayWakes:       e.BudgetWakeDayWakes.V,
+		WakeDayTokens:      e.BudgetWakeDayTokens.V,
 		MessageMaxHops:     e.BudgetMessageMaxHops.V,
 		ChannelDayMessages: e.BudgetChannelDayMessages.V,
 		ChannelDayTokens:   e.BudgetChannelDayTokens.V,
 		MessageMaxBytes:    e.BudgetMessageMaxBytes.V,
 	}
 	switch {
+	case e.BudgetWakeDayWakes.Source != "" && b.WakeDayWakes < 1:
+		b.Broken = "budget.wake_day_max_wakes"
+	case e.BudgetWakeDayTokens.Source != "" && b.WakeDayTokens < 1:
+		b.Broken = "budget.wake_day_max_tokens"
 	case e.BudgetMessageMaxHops.Source != "" && b.MessageMaxHops < 1:
 		b.Broken = "budget.message_max_hops"
 	case e.BudgetChannelDayMessages.Source != "" && b.ChannelDayMessages < 1:
@@ -127,6 +135,8 @@ func applyBudget(e *Effective, r rawBudget, loc locator, issues *[]Issue) {
 	dollars(r.SessionMaxDollars, "budget.session_max_dollars", &e.BudgetSessionDollars)
 	tokens(r.DayMaxTokens, "budget.day_max_tokens", &e.BudgetDayTokens)
 	dollars(r.DayMaxDollars, "budget.day_max_dollars", &e.BudgetDayDollars)
+	tokens(r.WakeDayMaxWakes, "budget.wake_day_max_wakes", &e.BudgetWakeDayWakes)
+	tokens(r.WakeDayMaxTokens, "budget.wake_day_max_tokens", &e.BudgetWakeDayTokens)
 	tokens(r.MessageMaxHops, "budget.message_max_hops", &e.BudgetMessageMaxHops)
 	tokens(r.ChannelDayMaxMessages, "budget.channel_day_max_messages", &e.BudgetChannelDayMessages)
 	tokens(r.ChannelDayMaxTokens, "budget.channel_day_max_tokens", &e.BudgetChannelDayTokens)

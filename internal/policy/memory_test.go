@@ -174,7 +174,11 @@ tool mcp:omni.memory/forget memory:forget:project allow
 				}
 			}
 			for _, action := range []string{"read", "recall"} {
-				if got := memoryVerdict(t, Layers{Role: role}, memoryQuery(action, tainted)).Decision; got != Allow {
+				want := Allow
+				if role == event.RoleWake {
+					want = Deny
+				}
+				if got := memoryVerdict(t, Layers{Role: role}, memoryQuery(action, tainted)).Decision; got != want {
 					t.Errorf("%s (tainted %v) is %s for role %s", action, tainted, got, role)
 				}
 			}

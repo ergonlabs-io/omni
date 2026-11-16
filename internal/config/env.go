@@ -249,6 +249,8 @@ func setRawMCPField(m *rawMCP, path, v string) (known bool, err error) {
 func setRawBudgetField(b *rawBudget, path, v string) (known bool, err error) {
 	tokens := map[string]**int64{
 		"message_max_hops":         &b.MessageMaxHops,
+		"wake_day_max_wakes":       &b.WakeDayMaxWakes,
+		"wake_day_max_tokens":      &b.WakeDayMaxTokens,
 		"channel_day_max_messages": &b.ChannelDayMaxMessages,
 		"channel_day_max_tokens":   &b.ChannelDayMaxTokens,
 		"message_max_bytes":        &b.MessageMaxBytes,

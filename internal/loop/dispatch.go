@@ -363,7 +363,7 @@ func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
 // stopped here would lose more than the one call. ctx is the call's, which a message
 // sent now can end, and turn is its turn's.
 func (s *Session) run(turn, ctx context.Context, p *pending) {
-	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
+	env := tools.Env{ProjectOnly: s.cfg.Meta.Role == event.RoleWake, Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}
@@ -421,6 +421,10 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 // here, so a tool can't say otherwise. If the log can't say whether the session is
 // tainted there is no answer, and whatever asked doesn't go ahead.
 func (s *Session) check(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+	if s.cfg.Meta.Role == event.RoleWake && (q.Subject.Type != policy.SubjectTool || (q.Subject.Tool != "read" && q.Subject.Tool != "search")) {
+		return policy.Verdict{Decision: policy.Deny, Source: "wake role"}, nil
+	}
+
 	if err := s.readTaint(ctx); err != nil {
 		return policy.Verdict{}, fmt.Errorf("loop: read the session's taint: %w", err)
 	}

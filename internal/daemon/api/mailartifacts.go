@@ -81,7 +81,7 @@ func (s *Server) keepAnswer(ctx context.Context, meta event.SessionMeta, env inb
 	if s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" || env.Metadata.Type != inbox.Answer || env.Metadata.Topic == "" {
 		return nil
 	}
-	v, err := s.cfg.ProjectArtifacts.Append(ctx, string(meta.ProjectID), answerKey(meta.ID, env.Metadata.Topic, audience), artifacts.Version{
+	v, err := s.cfg.ProjectArtifacts.Append(ctx, string(meta.ProjectID), answerKey(answerProducer(meta), env.Metadata.Topic, audience), artifacts.Version{
 		Topic: env.Metadata.Topic, Content: env.Text(), Refs: env.Metadata.Refs, CreatedAt: s.now(), AskedAt: askedAt,
 		Provenance: artifacts.Provenance{Session: string(meta.ID), Message: env.MessageID, For: audience, Tainted: tainted},
 	})
@@ -536,4 +536,12 @@ func importedKey(peer, ref string) string {
 		ref = ref[:i]
 	}
 	return "import/" + peer + "/" + ref
+}
+
+// A wake answers on behalf of its source, but keeps fork provenance.
+func answerProducer(meta event.SessionMeta) event.SessionID {
+	if meta.Wake != nil {
+		return meta.ForkOf
+	}
+	return meta.ID
 }

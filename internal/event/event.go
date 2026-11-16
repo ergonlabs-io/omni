@@ -91,11 +91,23 @@ type SessionMeta struct {
 	// session. Only the daemon sets it, at the start, and it never changes, so policy
 	// can go by it: nothing a model or a page says reaches it.
 	Role SessionRole `json:"role,omitempty"`
+	// Wake identifies a daemon-created answer fork, never a model-supplied route.
+	Wake *WakeRef `json:"wake,omitempty"`
 	// Headless is a wrapped session a client started, with no terminal. Its launch
 	// process runs the agent in the agent's own headless mode and reads what a client
 	// sends from the log, so it takes messages, interrupts and cancels as a native
 	// session does. A wrapped session a person started in a terminal doesn't.
 	Headless bool `json:"headless,omitempty"`
+}
+
+// WakeRef binds an answer fork to the authenticated peer and original request.
+// The request itself is quoted peer data on the fork's log.
+type WakeRef struct {
+	Peer      string `json:"peer"`
+	PeerKey   string `json:"peerKey"`
+	From      string `json:"from"`
+	MessageID string `json:"messageId"`
+	Topic     string `json:"topic,omitempty"`
 }
 
 // ModelSource says what chose a session's model.
@@ -115,8 +127,7 @@ const RoleBrowser SessionRole = "browser"
 
 // RoleWake is a fork started by a wake: a session a peer's message, or anything else
 // a person didn't write, started on a fork of an owner's session (D31). It has no
-// browser (BR-11), and nor do its children, which inherit the role. Nothing starts
-// one yet; whatever does must set this at the start.
+// browser (BR-11), and nor do its children, which inherit the role. The remote-mail admission path sets this at the start.
 const RoleWake SessionRole = "wake"
 
 // RoleSkillrun is the host of a recorded skill's run or trial (TEACH-01): no model and

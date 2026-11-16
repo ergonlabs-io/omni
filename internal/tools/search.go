@@ -98,6 +98,10 @@ func (s Search) Run(ctx context.Context, call Call, env Env) (Result, error) {
 }
 
 func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error) {
+	if env.ProjectOnly && in.Glob != "" {
+		return failure("wake searches use a path rather than a glob")
+	}
+
 	if in.Pattern == "" {
 		return failure("pattern is required")
 	}

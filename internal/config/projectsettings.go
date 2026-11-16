@@ -196,7 +196,7 @@ func globalOnly(path string) string {
 // session spends.
 func peerBudgetKey(path string) bool {
 	switch path {
-	case "budget.message_max_hops", "budget.channel_day_max_messages", "budget.channel_day_max_tokens", "budget.message_max_bytes":
+	case "budget.wake_day_max_wakes", "budget.wake_day_max_tokens", "budget.message_max_hops", "budget.channel_day_max_messages", "budget.channel_day_max_tokens", "budget.message_max_bytes":
 		return true
 	}
 	return false

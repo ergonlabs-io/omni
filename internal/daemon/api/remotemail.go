@@ -90,9 +90,13 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	if err != nil {
 		return loop.Posted{}, err
 	}
-	me := address.Address{Session: string(meta.ID)}
+	sender := meta.ID
+	if meta.Wake != nil {
+		sender = meta.ForkOf
+	}
+	me := address.Address{Session: string(sender)}
 	if s.cfg.Names != nil {
-		_, self := s.cfg.Names.Of(meta.ID, meta.ProjectID)
+		_, self := s.cfg.Names.Of(sender, meta.ProjectID)
 		me, err = address.Parse(self)
 		if err != nil {
 			return loop.Posted{}, err
@@ -369,6 +373,18 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if err := s.takeArtifacts(ctx, meta, &m.Envelope, m.From.Address(in.Peer), true); err != nil {
 		return RemoteDelivered{}, err
 	}
+	if meta.Kind == nativeKind && inbox.Requests(m.Envelope.Metadata.Type) && !m.Envelope.Metadata.Cancel && !s.runningNow(id) {
+		out, err := s.takeWake(ctx, l, meta, in, m, verdict)
+		if err != nil {
+			return RemoteDelivered{}, err
+		}
+		out.Subscription = subscription
+		unlock()
+		if err := s.sendSubscriptionReceipt(ctx, in, m, subscription); err != nil {
+			return RemoteDelivered{}, err
+		}
+		return out, nil
+	}
 	// Allowed. Only now does anything go on a log, and the taint goes first, so the
 	// log never has the words without the mark. What the peer wrote was sanitized
 	// above.
@@ -404,9 +420,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return RemoteDelivered{}, err
 	}
 	out := RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: message.Type, Subscription: subscription}
-	// As for a message from any session that isn't a relation: one with nothing
-	// running it waits on its log. Waking it is a permission of its own, a peer's
-	// wake grant (C3-11), which would be checked here.
+	// Non-requests and wrapped sessions retain their ordinary waiting delivery.
 	if !s.runningNow(id) {
 		out.Waiting = true
 		return out, nil

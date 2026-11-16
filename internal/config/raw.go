@@ -50,6 +50,8 @@ type rawAudit struct {
 // rawBudget mirrors omni.conf's [budget] table. Like [native] it is global only: a repo
 // has no say in what an account spends.
 type rawBudget struct {
+	WakeDayMaxWakes       *int64   `toml:"wake_day_max_wakes"`
+	WakeDayMaxTokens      *int64   `toml:"wake_day_max_tokens"`
 	MessageMaxHops        *int64   `toml:"message_max_hops"`
 	ChannelDayMaxMessages *int64   `toml:"channel_day_max_messages"`
 	ChannelDayMaxTokens   *int64   `toml:"channel_day_max_tokens"`

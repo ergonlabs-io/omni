@@ -33,7 +33,11 @@ func roleFloor(role event.SessionRole) [][]Rule {
 	case event.RoleBrowser:
 		return append(slices.Clone(browserFloor), readOnlyMemory...)
 	case event.RoleWake:
-		return readOnlyMemory
+		return append([][]Rule{mustParse(sourceOmni, `
+tool read * allow
+tool search * allow
+tool * * deny
+`)}, readOnlyMemory...)
 	case event.RoleSkillrun:
 		// A skillrun session (TEACH-01) runs a recorded skill with no model, on pages from its
 		// first step, so it gets what a browser child does: no shell, no edits, no children and

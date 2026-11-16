@@ -78,6 +78,8 @@ var mcpProbes = map[string]string{
 
 // budgetProbes are probes for [budget].
 var budgetProbes = map[string]string{
+	"wake_day_max_wakes":       "3",
+	"wake_day_max_tokens":      "99",
 	"message_max_hops":         "12",
 	"channel_day_max_messages": "90",
 	"channel_day_max_tokens":   "999",

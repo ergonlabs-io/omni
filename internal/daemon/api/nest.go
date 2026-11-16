@@ -129,6 +129,12 @@ const (
 // It takes no part in whether an event can start a turn: a turn is a session's, and a tree
 // full of commands has to be able to hear from them, or none could ever be dealt with.
 func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admission) error {
+	if meta.Wake != nil && asked == admitCall {
+		if err := s.wakeAdmit(ctx, meta); err != nil {
+			return err
+		}
+	}
+
 	budget, err := s.budget(meta.ProjectID)
 	if err != nil {
 		return err
@@ -402,7 +408,11 @@ func (n *nest) Charged(ctx context.Context, u event.Usage) {
 	if spend == (spending{}) {
 		return
 	}
-	if err := day.Add(breaker.Entry{At: now, Session: string(n.id), Kind: breaker.KindNative, Spend: ledger.Spend(spend)}); err != nil {
+	peer := ""
+	if meta, err := n.s.cfg.Sessions.Get(ctx, n.id); err == nil && meta.Wake != nil {
+		peer = meta.Wake.PeerKey
+	}
+	if err := day.Add(breaker.Entry{At: now, Session: string(n.id), Peer: peer, Kind: breaker.KindNative, Spend: ledger.Spend(spend)}); err != nil {
 		n.s.logf("session %s: add a call to the day's spending: %v", n.id, err)
 	}
 }
@@ -937,6 +947,11 @@ func (s *Server) forceStop(ids []event.SessionID) {
 
 // runEnded is a run being over, for the sessions around it.
 func (s *Server) runEnded(l *live, meta event.SessionMeta, why error) {
+	if meta.Wake != nil {
+		s.wakeEnded(l, meta, why)
+		return
+	}
+
 	if meta.Parent != nil {
 		s.childEnded(l, meta, why)
 	}

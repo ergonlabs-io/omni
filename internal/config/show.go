@@ -178,6 +178,8 @@ func (e *Effective) Rows() []Row {
 		value Value[int64]
 	}{
 		{"budget.message_max_hops", e.BudgetMessageMaxHops},
+		{"budget.wake_day_max_wakes", e.BudgetWakeDayWakes},
+		{"budget.wake_day_max_tokens", e.BudgetWakeDayTokens},
 		{"budget.channel_day_max_messages", e.BudgetChannelDayMessages},
 		{"budget.channel_day_max_tokens", e.BudgetChannelDayTokens},
 		{"budget.message_max_bytes", e.BudgetMessageMaxBytes},

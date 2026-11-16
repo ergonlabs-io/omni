@@ -70,6 +70,8 @@ func ProjectLoosenings(home, oldText, newText string) ([]Loosening, error) {
 	caps("budget.day_max_dollars", before.BudgetDayDollars.V, after.BudgetDayDollars.V)
 	caps("budget.session_max_minutes", float64(before.BudgetSessionMinutes.V), float64(after.BudgetSessionMinutes.V))
 	caps("budget.message_max_hops", float64(before.BudgetMessageMaxHops.V), float64(after.BudgetMessageMaxHops.V))
+	caps("budget.wake_day_max_wakes", float64(before.BudgetWakeDayWakes.V), float64(after.BudgetWakeDayWakes.V))
+	caps("budget.wake_day_max_tokens", float64(before.BudgetWakeDayTokens.V), float64(after.BudgetWakeDayTokens.V))
 	caps("budget.channel_day_max_messages", float64(before.BudgetChannelDayMessages.V), float64(after.BudgetChannelDayMessages.V))
 	caps("budget.channel_day_max_tokens", float64(before.BudgetChannelDayTokens.V), float64(after.BudgetChannelDayTokens.V))
 	caps("budget.message_max_bytes", float64(before.BudgetMessageMaxBytes.V), float64(after.BudgetMessageMaxBytes.V))

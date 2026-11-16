@@ -274,6 +274,8 @@ type Effective struct {
 	// BudgetSessionMinutes is how long a wrapped agent may run, from when omni started it.
 	BudgetSessionMinutes     Value[int64]
 	BudgetMessageMaxHops     Value[int64]
+	BudgetWakeDayWakes       Value[int64]
+	BudgetWakeDayTokens      Value[int64]
 	BudgetChannelDayMessages Value[int64]
 	BudgetChannelDayTokens   Value[int64]
 	// BudgetMessageMaxBytes bounds one message between sessions. Global config only.

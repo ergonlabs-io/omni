@@ -58,6 +58,11 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 			return false
 		}
 	case r.kind == kindPeer && q.Subject.Type == SubjectMessage:
+		// Waking requires a rule naming wake explicitly. A broad mail allow
+		// cannot silently authorize spending on a stopped session.
+		if q.Scope.Type == "wake" && r.outcome != Deny && !slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key == "wake" }) {
+			return false
+		}
 		if !r.matchesPeer(q) {
 			return false
 		}

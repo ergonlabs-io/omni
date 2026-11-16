@@ -26,6 +26,8 @@ const keepDays = 31
 
 // Entry is one model call's spending, as a day ledger keeps it.
 type Entry struct {
+	Peer string `json:"peer,omitempty"` // pinned peer identity responsible for a wake
+
 	At      time.Time `json:"-"`
 	AtMs    int64     `json:"at"`
 	Session string    `json:"session"`

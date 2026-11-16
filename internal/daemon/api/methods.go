@@ -1802,7 +1802,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		By:         c.c.identity,
 		Response:   p.Response,
 	}}
-	seq, err := l.w.once(c.ctx, item, g)
+	seq, err := c.s.writeWakeDecision(c.ctx, l, item, g)
 	if err != nil {
 		return SeqResult{}, err
 	}

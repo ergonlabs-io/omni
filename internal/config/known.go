@@ -80,6 +80,8 @@ var knownMCPPaths = map[string]bool{
 
 // knownBudgetPaths are the recognized keys of omni.conf's [budget] table.
 var knownBudgetPaths = map[string]bool{
+	"wake_day_max_wakes":       true,
+	"wake_day_max_tokens":      true,
 	"message_max_hops":         true,
 	"channel_day_max_messages": true,
 	"channel_day_max_tokens":   true,
