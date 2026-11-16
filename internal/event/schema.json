@@ -2298,6 +2298,16 @@
             }
           ]
         },
+        "peerKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "quiet": {
           "anyOf": [
             {

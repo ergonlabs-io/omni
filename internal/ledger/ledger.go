@@ -90,6 +90,13 @@ type Tokens struct {
 
 // Row is one model call.
 type Row struct {
+	// Source identifies the kind of model work. Empty means a session turn for
+	// older rows; other sources need not have a Session or Turn.
+	Source string `json:"source,omitempty"`
+	Turn   string `json:"turn,omitempty"`
+	// Peer is the authenticated asking device's key fingerprint, never model
+	// text or an outbound estimate. Empty means local or unattributed work.
+	Peer     string    `json:"peer,omitempty"`
 	Seq      int       `json:"seq"` // the exchange's number in the recording
 	Session  string    `json:"session"`
 	Agent    string    `json:"agent"`

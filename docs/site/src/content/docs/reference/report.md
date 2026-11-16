@@ -1,7 +1,7 @@
 ---
 title: Model cost reports
 summary: Report model costs, token usage, cache hits and the cost of cache misses.
-last_updated: 2026-11-07
+last_updated: 2026-11-16
 related:
   - ../cli/
   - ../../sessions/recorded-sessions/
@@ -14,6 +14,9 @@ omni report
 omni report --since 24h
 omni report --since 30m --json
 omni report --session <id>
+omni report --by peer
+omni report --by tree
+omni report --session <id> --by tree --json
 omni report --reward-hacks
 ```
 
@@ -27,11 +30,12 @@ cost, never a free session.
 |---|---|
 | `--since <duration>` | Calls sent in the last duration, default `7d`. Accepts positive Go durations such as `24h`, `30m` and `1h30m`, or whole days such as `7d`. A day is exactly 24 hours. |
 | `--session <id>` | All calls of one session, regardless of the default window. Accepts a directory ID or an unambiguous ID prefix. Cannot be combined with `--since`. |
+| `--by peer\|tree` | Group by the asking paired device, or roll up session trees. With `--by tree`, `--session` includes the selected session and its descendants. |
 | `--json` | One versioned JSON object on stdout. Warnings are inside the object. |
 | `--reward-hacks` | Also flag sessions that may have gamed their task. Off by default; see [Reward-hack flags](#reward-hack-flags). |
 | `--help`, `-h` | Show help. |
 
-Both value flags also accept `--flag=value`. Duplicate value flags, nonpositive
+All value flags also accept `--flag=value`. Duplicate value flags, nonpositive
 or overflowing durations, unknown arguments and ambiguous IDs are usage errors.
 A window includes calls at either endpoint. Future calls are excluded. Cache
 attribution uses the complete session history before filtering, so a call near
@@ -76,6 +80,52 @@ changed prompt prefix, and `tools_changed` changed tool definitions. An observed
 miss with insufficient evidence for a cause is `unexplained`. These explain
 observable losses, rather than proving the provider's internal cache state.
 An unpriceable miss keeps its call count and has no dollar estimate.
+
+## Costs by peer and session tree
+
+`omni report --by peer` shows this device's model costs caused by each paired
+device's questions. A peer's ID is its authenticated key fingerprint, the same
+identity the wake/token daily spend ledger uses, so device renames do not split
+its costs. Native turns are attributed when delivered, non-quiet asks from one
+authenticated peer start the turn. All calls and retries in that turn belong to
+that peer. Receipt of mail alone does not charge it, and a later human turn is
+local. Asks from multiple devices in one batch, mixed triggers, quiet mail,
+answers, and old mail without authenticated attribution stay local/unattributed;
+the report does not guess how to divide them. Message bodies never supply the
+billing identity.
+
+Wake forks use their existing `Wake.PeerKey` attribution. Their calls are priced
+once from their native log; the wake/token day ledger continues to enforce its
+existing limits and is not added as a second cost. Children inherit the peer
+whose turn spawned them, including descendants of wakes. Explicit attribution
+on a child's own turn takes precedence; human or mixed input makes that turn
+local/unattributed. Wrapped recordings and old ledger rows
+without attribution appear under `local` (text: `local / unattributed`).
+
+These are **what colleagues' questions cost you on this device**. What your
+outbound asks cost the other device is not knowable here. The report neither
+estimates those costs nor treats them as zero; inspect the receiving device's
+report for its costs.
+
+`omni report --by tree` follows `Parent.Session`, or `ForkOf` when there is no
+parent, to group each root with all its children and forks, including wakes.
+Copied history before a fork boundary is excluded, so its source's calls are
+not billed again. The default seven-day window still filters individual calls,
+but ancestry is resolved from all session metadata, including ancestors outside
+the window. `--session <id> --by tree` selects that session's whole subtree,
+without the default window. A missing ancestor is still the group's ID; a cycle
+uses its smallest ID and terminates. Unknown recordings remain unknown in their
+groups. Groups use the same cost, token, cache-hit and miss-cause calculations
+as the default report, and sort by descending known cost, then ID.
+
+The ledger row format also accepts an optional `source` string for model work
+other than session turns. Empty means a legacy session turn; new native rows
+use `session_turn` and optionally record `turn` and `peer`. Other sources may
+omit session/turn identity and retain their source when read. Entries without a
+session belong to the `local` tree bucket. Session and wake attribution is not
+automatically applied to a different source. The report still reads its existing
+session stores; discovering a separate global ledger for future sources is not
+part of this change.
 
 ## Reward-hack flags
 
@@ -156,6 +206,8 @@ explicitly optional. New optional keys may be added within version 1.
 | `price_version` | Embedded price table's review date (`YYYY-MM-DD`). |
 | `total` | Aggregate described below. |
 | `sessions` | Array of aggregates, each with `id` and `agent` strings. |
+| `by` | Optional `peer` or `tree`, present only with `--by`. |
+| `groups` | Optional array, present with `--by` (empty when there is no data). Each group has `id`, sorted `sessions` IDs, and the aggregate fields below. `sessions` above remains the compatible per-session breakdown. A session may contribute to multiple peer groups. Group aggregates omit reward-hack flags; these remain in `sessions` and `total`. |
 | `warnings` | Array of objects with `code` and `message` strings; optional `session`, `model`, `effective`, `verified` strings. Current codes: `stale_price`, `no_recording`, and with `--reward-hacks` `flags_unavailable`. |
 
 Each aggregate has:

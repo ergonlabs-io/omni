@@ -185,6 +185,7 @@ func TestReportArguments(t *testing.T) {
 		{"--since", "0"}, {"--since", "-1h"}, {"--since", "-1d"}, {"--since", "0d"},
 		{"--since", "999999999d"}, {"--since", "1.5d"}, {"--since", "forever"}, {"--since"},
 		{"--session"}, {"--session="}, {"--session", "--json"}, {"--json=true"}, {"extra"},
+		{"--by"}, {"--by="}, {"--by", "model"}, {"--by=peer", "--by=tree"},
 		{"--since", "1d", "--session", "s"}, {"--since=1h", "--since=2h"}, {"--session=s", "--session=t"},
 	} {
 		if _, err := parseReportArgs(args); err == nil {

@@ -118,6 +118,7 @@ const NativeAgent = "omni"
 // call was logged to when it settled. Calls with no ProjectionVersion are a
 // wrapped session's, and their rows come from the bytes.
 func FromLog(entries []event.Entry, requests ...*sessionlog.RequestReader) []Row {
+	peers := PeersByTurn(entries)
 	var calls []*loggedCall
 	byItem := map[event.ItemID]*loggedCall{}
 	step := ""
@@ -142,7 +143,7 @@ func FromLog(entries []event.Entry, requests ...*sessionlog.RequestReader) []Row
 			}
 			c := byItem[e.Item.ID]
 			if c == nil {
-				c = &loggedCall{session: string(e.SessionID), sent: e.EmittedAtMs, step: step}
+				c = &loggedCall{session: string(e.SessionID), sent: e.EmittedAtMs, step: step, turn: string(e.TurnID), peer: peers[e.TurnID]}
 				calls = append(calls, c)
 				byItem[e.Item.ID] = c
 				byItem[event.UsageItemID(e.Item.ID)] = c
@@ -171,6 +172,8 @@ func FromLog(entries []event.Entry, requests ...*sessionlog.RequestReader) []Row
 
 // loggedCall is one model_call item and the usage item that reports on it.
 type loggedCall struct {
+	turn    string
+	peer    string
 	session string
 	sent    int64  // when the item was first logged, just before sending
 	step    string // the todo step in progress at that point
@@ -211,6 +214,7 @@ func (c *loggedCall) row(seq int, history *CacheHistory, request []byte) Row {
 		usage.Flags = []string{FlagIncomplete}
 	}
 	row := history.Track(call).UsageRow(usage, latency)
+	row.Source, row.Turn, row.Peer = "session_turn", c.turn, c.peer
 	row.Step = c.step
 	return row
 }

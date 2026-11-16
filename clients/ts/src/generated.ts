@@ -1699,6 +1699,7 @@ body: unknown
 from: string
 grant?: (MessageGrant | null)
 hop?: (number | null)
+peerKey?: (string | null)
 quiet?: (boolean | null)
 schedule?: (ScheduleFiring | null)
 senderTainted?: (boolean | null)

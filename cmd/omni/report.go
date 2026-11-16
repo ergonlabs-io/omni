@@ -24,11 +24,13 @@ import (
 const reportHelp = `omni report — model costs and prompt cache misses
 
 USAGE
-    omni report [--since <duration> | --session <id>] [--json] [--reward-hacks]
+    omni report [--since <duration> | --session <id>] [--by peer|tree] [--json] [--reward-hacks]
 
 FLAGS
     --since <duration>  calls in the last 7d by default; also 24h, 30m
     --session <id>      all calls of one session ID or unambiguous ID prefix
+    --by peer|tree      group by asking device fingerprint or session tree;
+                        --session with --by tree includes descendants
     --json              one versioned object; see the report CLI reference
     --reward-hacks      also flag sessions that may have gamed their task: edited
                         tests, hard-coded expected values, or "done" with no
@@ -47,6 +49,7 @@ calls. Warnings go to stderr, or the JSON warnings array. Usage errors exit 2.
 const reportUsage = 2
 
 type reportArgs struct {
+	by      string
 	since   time.Duration
 	session string
 	json    bool
@@ -67,6 +70,8 @@ type reportArgs struct {
 // totals count them; without it those fields are absent.
 // New optional fields may be added without changing schema_version.
 type reportDocument struct {
+	By            string          `json:"by,omitempty"`
+	Groups        *[]reportGroup  `json:"groups,omitempty"`
 	SchemaVersion int             `json:"schema_version"`
 	Since         *time.Time      `json:"since"`
 	Until         time.Time       `json:"until"`
@@ -163,7 +168,7 @@ func parseReportArgs(args []string) (reportArgs, error) {
 			a.flags = true
 			continue
 		}
-		if name != "--since" && name != "--session" {
+		if name != "--since" && name != "--session" && name != "--by" {
 			return a, fmt.Errorf("unknown report argument %q", args[i])
 		}
 		if seen[name] {
@@ -182,6 +187,13 @@ func parseReportArgs(args []string) (reportArgs, error) {
 		}
 		if name == "--session" {
 			a.session = value
+			continue
+		}
+		if name == "--by" {
+			if value != "peer" && value != "tree" {
+				return a, fmt.Errorf("invalid --by %q: use peer or tree", value)
+			}
+			a.by = value
 			continue
 		}
 		var err error
@@ -247,6 +259,10 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 	if err != nil {
 		return doc, err
 	}
+	grouping, err := readReportGrouping(ctx, store, ids, a.by)
+	if err != nil {
+		return doc, err
+	}
 	if a.session != "" {
 		var matches []event.SessionID
 		for _, id := range ids {
@@ -265,6 +281,10 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			return doc, &failure{code: reportUsage, msg: fmt.Sprintf("session %q is ambiguous; give more of its ID", a.session)}
 		}
 		ids = matches
+		if a.by == "tree" {
+			grouping.selected = matches[0]
+			ids = grouping.descendants(matches[0])
+		}
 	}
 	var all []ledger.Row
 	missingRecording := false
@@ -284,7 +304,11 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		var detect func() ([]flags.Flag, error)
 		agent := strings.TrimPrefix(string(meta.Kind), "wrapped:")
 		if metaErr == nil && meta.Kind == "native" {
-			entries, err := store.Peek(ctx, id, 0)
+			entries, cached := grouping.entries[id]
+			var err error
+			if !cached {
+				entries, err = store.Peek(ctx, id, 0)
+			}
 			if err != nil {
 				return doc, fmt.Errorf("session %s: %w", id, err)
 			}
@@ -319,7 +343,11 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			}
 		}
 		selected := []ledger.Row{}
+		grouping.attribute(id, rows)
 		for _, row := range rows {
+			if row.Session == "" && (row.Source == "" || row.Source == "session_turn") {
+				row.Session = string(id)
+			}
 			if doc.Since != nil && row.Time.Before(*doc.Since) || row.Time.After(doc.Until) {
 				continue
 			}
@@ -366,6 +394,11 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		all = append(all, selected...)
 	}
 	doc.Total = totalReport(prices, all)
+	if a.by != "" {
+		doc.By = a.by
+		groups := grouping.groups(a.by, prices, all, doc.Sessions)
+		doc.Groups = &groups
+	}
 	if a.flags {
 		doc.Total.FlagCount, doc.Total.FlaggedSessions = &flagTotal, &flagged
 	}
@@ -520,6 +553,17 @@ func printReport(out, diagnostics io.Writer, doc reportDocument, asJSON bool) er
 	printReportTotals(out, "TOTAL", doc.Total)
 	if doc.Total.FlagCount != nil {
 		writeReportText(out, fmt.Sprintf("  reward-hack flags: %d in %d sessions", *doc.Total.FlagCount, *doc.Total.FlaggedSessions))
+	}
+	if doc.By != "" && doc.Groups != nil {
+		for _, g := range *doc.Groups {
+			label := g.ID
+			if doc.By == "peer" && label == "local" {
+				label = "local / unattributed"
+			}
+			writeReportText(out, fmt.Sprintf("%s (%s)", cell(label), doc.By))
+			printReportTotals(out, "", g.reportTotals)
+		}
+		return nil
 	}
 	for _, s := range doc.Sessions {
 		writeReportText(out, fmt.Sprintf("%s (%s)", cell(s.ID), cell(s.Agent)))

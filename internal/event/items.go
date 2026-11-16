@@ -570,6 +570,9 @@ func Expired(id ApprovalID, why ApprovalReason) ApprovalDecision {
 // daemon, never claimed by the peer, and so is Urgent: that it may interrupt the
 // turn it finds running. A request for that in Body counts for nothing here.
 type PeerMessage struct {
+	// PeerKey is the paired device's authenticated fingerprint, set by remote
+	// admission. Local and older messages leave it empty.
+	PeerKey string `json:"peerKey,omitempty"`
 	// Hop is daemon-owned causal depth, independent of anything in Body.
 	Hop       int64           `json:"hop,omitempty"`
 	From      string          `json:"from"`

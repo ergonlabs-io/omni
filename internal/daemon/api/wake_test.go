@@ -36,10 +36,17 @@ func TestAWakeApprovalStartsOneForkWithAToken(t *testing.T) {
 		t.Fatalf("delivered %+v, %v", out, err)
 	}
 	var req *event.ApprovalRequest
+	var peerKey string
 	for _, e := range logged(t, h, owner.ID) {
+		if m, ok := e.Item.Body.(event.PeerMessage); ok {
+			peerKey = m.PeerKey
+		}
 		if r, ok := e.Item.Body.(event.ApprovalRequest); ok && r.Subject.Type == ApprovalWake {
 			req = &r
 		}
+	}
+	if peerKey != "key-friend" {
+		t.Fatalf("inbound mail lost authenticated peer: %q", peerKey)
 	}
 	if req == nil {
 		t.Fatal("no wake approval")

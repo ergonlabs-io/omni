@@ -428,7 +428,8 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return RemoteDelivered{}, err
 	}
 	message := event.PeerMessage{
-		From: from, Type: string(m.Envelope.Metadata.Type), Body: env, Authority: inbox.AuthorityPeer,
+		PeerKey: in.PeerKey,
+		From:    from, Type: string(m.Envelope.Metadata.Type), Body: env, Authority: inbox.AuthorityPeer,
 		// Never urgent: interrupting is a permission of its own, which no peer has yet.
 		SenderTainted: true,
 		Grant:         remoteGrant(m.Envelope.Metadata, verdict),

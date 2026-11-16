@@ -160,7 +160,7 @@ func (s *Server) tryWake(ctx context.Context, owner *live, target event.SessionM
 	if reason != "" {
 		return false, &wakeQueued{wake: wake, reason: reason}, nil
 	}
-	question := event.PeerMessage{From: wake.From, Type: string(m.Envelope.Metadata.Type), Body: body, Authority: inbox.AuthorityPeer, SenderTainted: true, Grant: remoteGrant(m.Envelope.Metadata, allowed)}
+	question := event.PeerMessage{PeerKey: wake.PeerKey, From: wake.From, Type: string(m.Envelope.Metadata.Type), Body: body, Authority: inbox.AuthorityPeer, SenderTainted: true, Grant: remoteGrant(m.Envelope.Metadata, allowed)}
 	fork, meta, err := s.wakeFork(ctx, owner, target, wake, question, request, 0)
 	if err != nil {
 		return false, nil, err
