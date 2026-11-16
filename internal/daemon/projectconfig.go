@@ -95,7 +95,7 @@ func (s *Projects) WriteProjectConfig(ref api.ProjectConfigRef, by, method strin
 	if text == p.Settings {
 		return api.ProjectConfigWriteResult{Project: p, Loosened: loosened, Note: api.AppliesNote}, nil
 	}
-	if err := s.projects.LogChange(p.ID, project.Change{By: by, Method: method, Rev: p.SettingsRev + 1, Loosened: loosened, Confirmed: len(loosened) > 0}); err != nil {
+	if err := s.projects.LogChange(p.ID, project.Change{SharingBefore: sharingOf(p.Settings), SharingAfter: sharingOf(text), By: by, Method: method, Rev: p.SettingsRev + 1, Loosened: loosened, Confirmed: len(loosened) > 0}); err != nil {
 		return api.ProjectConfigWriteResult{}, fmt.Errorf("project settings: the change wasn't made, as it couldn't be logged: %w", err)
 	}
 	updated, err := s.projects.SetSettings(p.ID, text, p.SettingsRev)
@@ -114,6 +114,13 @@ func (s *Projects) checkSettings(old, text string) ([]config.Loosening, error) {
 	ps, err := config.ParseProjectSettings(text)
 	if err != nil {
 		return nil, err
+	}
+	if s.validateSharing != nil {
+		if err := s.validateSharing(ps.Sharing()); err != nil {
+			return nil, err
+		}
+	} else if len(ps.Sharing()) > 0 {
+		return nil, fmt.Errorf("%w: sharing requires the daemon's audience registry", project.ErrSettings)
 	}
 	if _, err := policy.ParseList("project settings policy", ps.Policy()); err != nil {
 		return nil, fmt.Errorf("%w: policy: %w", project.ErrSettings, err)
@@ -197,4 +204,12 @@ func LayerOf(source string) string {
 		return "repo"
 	}
 	return "global"
+}
+
+func sharingOf(text string) []event.SharingEntry {
+	ps, err := config.ParseProjectSettings(text)
+	if err != nil {
+		return nil
+	}
+	return ps.Sharing()
 }

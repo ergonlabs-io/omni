@@ -1613,6 +1613,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "sharing"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Sharing"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "taint"
               }
             },
@@ -1741,6 +1756,7 @@
             "peer_message",
             "reasoning",
             "result",
+            "sharing",
             "taint",
             "task",
             "todo",
@@ -2604,6 +2620,59 @@
       ],
       "type": "object"
     },
+    "Sharing": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "entries": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inherit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "by"
+      ],
+      "type": "object"
+    },
+    "SharingEntry": {
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "audience",
+        "level"
+      ],
+      "type": "object"
+    },
     "Subject": {
       "properties": {
         "action": {
@@ -2953,6 +3022,7 @@
                 "peer_message",
                 "reasoning",
                 "result",
+                "sharing",
                 "taint",
                 "task",
                 "todo",

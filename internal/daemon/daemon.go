@@ -38,6 +38,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/memory"
+	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -89,10 +90,11 @@ const (
 
 // Paths locates the daemon's files under an omni home.
 type Paths struct {
-	Dir    string // run directory, 0700
-	Socket string // client socket, 0600
-	Lock   string // single-instance lock, holding the owner's pid
-	Log    string // an autostarted daemon's stdout and stderr
+	Dir     string // run directory, 0700
+	Socket  string // client socket, 0600
+	Sharing string // credential-only client socket, 0600
+	Lock    string // single-instance lock, holding the owner's pid
+	Log     string // an autostarted daemon's stdout and stderr
 
 	Writers string // the launch processes' sockets, one per running session, 0700
 	Servers string // first-party MCP server launches, each in a directory of its own, 0700
@@ -114,10 +116,11 @@ type Paths struct {
 func PathsFor(home string) Paths {
 	dir := filepath.Join(home, "run")
 	return Paths{
-		Dir:    dir,
-		Socket: filepath.Join(dir, "daemon.sock"),
-		Lock:   filepath.Join(dir, "daemon.lock"),
-		Log:    filepath.Join(dir, "daemon.log"),
+		Dir:     dir,
+		Socket:  filepath.Join(dir, "daemon.sock"),
+		Sharing: filepath.Join(dir, "sharing.sock"),
+		Lock:    filepath.Join(dir, "daemon.lock"),
+		Log:     filepath.Join(dir, "daemon.log"),
 
 		Writers: filepath.Join(dir, "writers"),
 		Servers: filepath.Join(dir, "mcp"),
@@ -314,6 +317,16 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Tesseract: func() []string { return docs.FindTesseract(nil) },
 	}
 	srv = api.New(api.Config{
+		SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")),
+		SharingPeerKnown: func(name string) (bool, error) {
+			// Pairing is local state, including while no relay is configured or online.
+			pins, err := peerproto.OpenPinnedPeers(home)
+			if err != nil {
+				return false, err
+			}
+			peer, found, err := pins.ByName(name)
+			return found && peer.Live(time.Now()), err
+		},
 		MCPAuth:          signIns,
 		MCPCommands:      StdioCommands{Projects: projects.projects},
 		Browsers:         NewPanes(shipped, native, projects.projects),
@@ -367,6 +380,16 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		peers.StartRemoteControl(srv)
 	}
 
+	shared, _, err := listen(p.Sharing)
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	defer shared.Close()
+	go func() {
+		if err := srv.ServeSharing(shared); err != nil {
+			logger.Printf("sharing: %v", err)
+		}
+	}()
 	accepted := make(chan error, 1)
 	go func() { accepted <- srv.Serve(ln) }()
 	// A browser's captures are kept for days, not until someone runs gc (BR-15).

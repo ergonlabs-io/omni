@@ -1874,6 +1874,32 @@
         },
         "rev": {
           "type": "integer"
+        },
+        "sharingAfter": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sharingBefore": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4832,6 +4858,16 @@
         "client": {
           "$ref": "#/$defs/ClientInfo"
         },
+        "credential": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "protocol": {
           "type": "integer"
         }
@@ -5282,6 +5318,21 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "sharing"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/Sharing"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "taint"
               }
             },
@@ -5410,6 +5461,7 @@
             "peer_message",
             "reasoning",
             "result",
+            "sharing",
             "taint",
             "task",
             "todo",
@@ -8601,6 +8653,32 @@
       "required": [],
       "type": "object"
     },
+    "RegisterClientParams": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "RegisterClientResult": {
+      "properties": {
+        "credential": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "credential"
+      ],
+      "type": "object"
+    },
     "RelayStatus": {
       "properties": {
         "failures": {
@@ -9633,6 +9711,55 @@
       ],
       "type": "object"
     },
+    "SessionSharingParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entries": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inherit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "entries",
+        "clientMsgId"
+      ],
+      "type": "object"
+    },
     "SessionState": {
       "properties": {
         "headSeq": {
@@ -9736,6 +9863,59 @@
       "required": [
         "sandbox",
         "data"
+      ],
+      "type": "object"
+    },
+    "Sharing": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "entries": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inherit": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "by"
+      ],
+      "type": "object"
+    },
+    "SharingEntry": {
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "audience",
+        "level"
       ],
       "type": "object"
     },
@@ -11593,6 +11773,7 @@
                 "peer_message",
                 "reasoning",
                 "result",
+                "sharing",
                 "taint",
                 "task",
                 "todo",
@@ -12637,6 +12818,24 @@
       },
       "x-grant": "daemon.configure"
     },
+    "client.register": {
+      "params": {
+        "$ref": "#/$defs/RegisterClientParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RegisterClientResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "client.revoke": {
+      "params": {
+        "$ref": "#/$defs/RegisterClientParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      },
+      "x-grant": "daemon.configure"
+    },
     "daemon.hello": {
       "params": {
         "$ref": "#/$defs/HelloParams"
@@ -13372,6 +13571,15 @@
         "$ref": "#/$defs/ScrubResult"
       },
       "x-grant": "session.manage"
+    },
+    "session.sharing": {
+      "params": {
+        "$ref": "#/$defs/SessionSharingParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SeqResult"
+      },
+      "x-grant": "daemon.configure"
     },
     "session.stop": {
       "params": {

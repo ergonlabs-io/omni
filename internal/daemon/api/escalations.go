@@ -246,6 +246,9 @@ func (r *roster) publishEscalations(c escalationChange) {
 		return
 	}
 	for w := range r.watchers {
+		if w.c.sharingName != "" {
+			continue
+		}
 		p := WatchEscalationsParams{SubscriptionID: w.id, Removed: slices.Clone(c.removed)}
 		for _, e := range c.added {
 			p.Added = append(p.Added, cloneEscalation(e))

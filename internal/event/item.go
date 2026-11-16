@@ -20,6 +20,7 @@ const Version = 1
 type Kind string
 
 const (
+	KindSharing          Kind = "sharing"
 	KindUserMessage      Kind = "user_message"
 	KindAssistantMessage Kind = "assistant_message"
 	KindReasoning        Kind = "reasoning"
@@ -52,6 +53,7 @@ const (
 // bodyTypes is the one place kinds are registered. Anything not listed
 // decodes to Unknown.
 var bodyTypes = map[Kind]bodyType{
+	KindSharing:          bodyOf[Sharing](),
 	KindUserMessage:      bodyOf[UserMessage](),
 	KindAssistantMessage: bodyOf[AssistantMessage](),
 	KindReasoning:        bodyOf[Reasoning](),

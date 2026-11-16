@@ -237,13 +237,19 @@ func (r *roster) join(w *watcher) (WatchResult, error) {
 			return
 		}
 		r.expireEscalations()
-		out.Escalations = r.escalations.list()
+		if w.c.sharingName == "" {
+			out.Escalations = r.escalations.list()
+		}
 		r.watchers[w] = struct{}{}
 		for _, sum := range sums {
 			row := r.rows[sum.meta.ID]
-			out.Sessions = append(out.Sessions, row.session)
-			if w.approvals {
-				out.Approvals = append(out.Approvals, row.approvals...)
+			if !w.c.sessionMay(sum.meta.ID, grantObserve) {
+				continue
+			}
+			w.visible[sum.meta.ID] = true
+			out.Sessions = append(out.Sessions, w.c.shownSession(row.session))
+			if w.approvals && w.c.sessionMay(sum.meta.ID, grantApproval) {
+				out.Approvals = append(out.Approvals, w.c.shownPending(row.approvals)...)
 			}
 		}
 		close(w.joined)
@@ -274,7 +280,8 @@ type watcher struct {
 	id        string
 	r         *roster
 	c         *conn
-	approvals bool // this client may see them
+	approvals bool                     // this client may see them
+	visible   map[event.SessionID]bool // roster goroutine only
 	backlog   int
 
 	ctx    context.Context
@@ -302,6 +309,7 @@ func newWatcher(c *conn, approvals bool) *watcher {
 		r:         c.s.roster,
 		c:         c,
 		approvals: approvals,
+		visible:   map[event.SessionID]bool{},
 		backlog:   c.s.watchBacklog,
 		ctx:       ctx,
 		cancel:    cancel,
@@ -314,14 +322,25 @@ func newWatcher(c *conn, approvals bool) *watcher {
 }
 
 func (w *watcher) changed(row *rosterRow) {
-	p := WatchSessionParams{SubscriptionID: w.id, Session: row.session, Approvals: []PendingApproval{}}
-	if w.approvals {
-		p.Approvals = row.approvals
+	if !w.c.sessionMay(row.session.ID, grantObserve) {
+		if w.visible[row.session.ID] {
+			w.removed(row.session.ID)
+		}
+		return
+	}
+	w.visible[row.session.ID] = true
+	p := WatchSessionParams{SubscriptionID: w.id, Session: w.c.shownSession(row.session), Approvals: []PendingApproval{}}
+	if w.approvals && w.c.sessionMay(row.session.ID, grantApproval) {
+		p.Approvals = w.c.shownPending(row.approvals)
 	}
 	w.offer(watchNote{NotifyRosterSession, p})
 }
 
 func (w *watcher) removed(id event.SessionID) {
+	if w.c.sharingName != "" && !w.visible[id] {
+		return
+	}
+	delete(w.visible, id)
 	w.offer(watchNote{NotifyRosterRemoved, WatchRemovedParams{SubscriptionID: w.id, SessionID: id}})
 }
 

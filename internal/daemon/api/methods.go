@@ -181,6 +181,9 @@ var methodTable = func() map[string]method {
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 
+		def("client.register", grantConfigure, (*call).clientRegister),
+		def("client.revoke", grantConfigure, (*call).clientRevoke),
+		def("session.sharing", grantConfigure, (*call).sessionSharing),
 		def("session.list", grantObserve, (*call).sessionList),
 		def("session.get", grantObserve, (*call).sessionGet),
 		def("session.create", grantManage, (*call).sessionCreate),
@@ -305,6 +308,9 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 		err.Data.Supported = []int{ProtocolVersion}
 		return HelloResult{}, err
 	}
+	if c.c.sharingOnly && p.Credential == "" {
+		return HelloResult{}, fail(rpcServerError, CodeNotPermitted, "a named client credential is required")
+	}
 	if p.Client.Name == "" {
 		return HelloResult{}, invalidParams("client.name is required")
 	}
@@ -323,9 +329,27 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 		if remoteName(p.Client.Name) {
 			return HelloResult{}, invalidParams("client.name %q starts with %q, which is kept for clients on paired devices; choose another name", p.Client.Name, remoteClientPrefix)
 		}
+		known, authenticated, err := c.s.cfg.SharingClients.lookup(p.Client.Name, p.Credential)
+		if err != nil {
+			return HelloResult{}, fail(rpcServerError, CodeNotPermitted, "client registry unavailable")
+		}
+		if known || p.Credential != "" {
+			if !authenticated {
+				return HelloResult{}, fail(rpcServerError, CodeNotPermitted, "client authentication refused")
+			}
+			c.s.mu.Lock()
+			digest := sha256.Sum256([]byte(p.Credential))
+			c.c.sharingHash = hex.EncodeToString(digest[:])
+			c.c.sharingName = p.Client.Name
+			c.s.mu.Unlock()
+		}
 		// Always both fields, so nothing in a name can pass for an ID.
 		c.c.identity = clientKey(p.Client.Name, p.Client.ID)
 		c.c.grants = c.s.grantsFor(p.Client)
+		if c.c.sharingName != "" {
+			c.c.identity = clientKey("client:"+c.c.sharingName, "")
+			c.c.grants = c.c.currentSharingGrants()
+		}
 	}
 	c.c.ready = true
 	c.c.helloDue.Stop()
@@ -545,7 +569,7 @@ func (c *call) sessionOf(sum *summary) Session {
 	if stuck {
 		s.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
 	}
-	return s
+	return c.c.shownSession(s)
 }
 
 func (c *call) sessionByID(id event.SessionID) (Session, error) {
@@ -561,6 +585,7 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 	if err != nil {
 		return ListSessionsResult{}, err
 	}
+	sums = slices.DeleteFunc(slices.Clone(sums), func(sum *summary) bool { return !c.c.sessionMay(sum.meta.ID, grantObserve) })
 	if p.Cursor != "" {
 		i := slices.IndexFunc(sums, func(s *summary) bool { return string(s.meta.ID) == p.Cursor })
 		if i < 0 {
@@ -694,7 +719,11 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 		if err != nil {
 			return SessionResult{}, err
 		}
-		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), in), guardNone); err != nil {
+		item, err := c.sharedInput(l, itemIDFor(key), in)
+		if err != nil {
+			return SessionResult{}, err
+		}
+		if _, err := l.w.once(c.ctx, item, guardNone); err != nil {
 			return SessionResult{}, err
 		}
 		c.s.drive(l)
@@ -735,7 +764,11 @@ func (c *call) createWrapped(key string, p CreateSessionParams) (SessionResult, 
 		if err != nil {
 			return SessionResult{}, err
 		}
-		if _, err := l.w.once(c.ctx, userMessage(itemIDFor(key), in), guardNone); err != nil {
+		item, err := c.sharedInput(l, itemIDFor(key), in)
+		if err != nil {
+			return SessionResult{}, err
+		}
+		if _, err := l.w.once(c.ctx, item, guardNone); err != nil {
 			return SessionResult{}, err
 		}
 	}
@@ -1078,6 +1111,7 @@ func (c *call) sessionSubscribe(p SubscribeParams) (SubscribeResult, error) {
 	if err := c.c.roomToFollow(); err != nil {
 		return SubscribeResult{}, err
 	}
+
 	ctx, cancel := context.WithCancel(c.c.ctx)
 	sub := &subscription{
 		id:        c.c.newSubID(),
@@ -1186,6 +1220,9 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
+	if c.c.sharingName != "" && mode == event.ModeNow {
+		return SubmitResult{}, fail(rpcServerError, CodeNotPermitted, "shared messages cannot interrupt a turn")
+	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
 	if err != nil {
 		return SubmitResult{}, err
@@ -1209,6 +1246,12 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	}
 	item := userMessage(itemIDFor(key), in)
 	msg := item.Body.(event.UserMessage)
+	if c.c.sharingName != "" {
+		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer}); err != nil {
+			return SubmitResult{}, err
+		}
+		msg.Source = event.SourcePeer
+	}
 	msg.Mode = mode
 	item.Body = msg
 	seq, err := l.w.once(c.ctx, item, guardOpen)
@@ -1721,6 +1764,13 @@ func (c *call) eachSession(id event.SessionID, fn func(event.SessionMeta, *fold)
 		return c.openRank(a.meta.ID) - c.openRank(b.meta.ID)
 	})
 	for _, sum := range sums {
+		grant := grantObserve
+		if strings.HasPrefix(c.method, "approval.") {
+			grant = grantApproval
+		}
+		if !c.c.sessionMay(sum.meta.ID, grant) {
+			continue
+		}
 		f, _ := c.look(sum, c.s.hub.stuck(sum.meta.ID))
 		if fn(sum.meta, f) {
 			return nil

@@ -43,7 +43,7 @@ func describeLoosened(loosened []config.Loosening) string {
 
 // AppliesNote is what every write says about when it takes effect.
 const AppliesNote = "Changes apply when a session next starts. A running native session picks up a new model and budget at its next turn, and logs that it did. " +
-	"A running Claude Code or Codex session keeps the flags it was launched with until it is relaunched."
+	"A running Claude Code or Codex session keeps the flags it was launched with until it is relaunched. Sharing changes apply immediately and close named-client connections; reconnect to refresh access."
 
 type (
 	// ProjectConfigRef names a project, by ID or by an absolute path it holds.
@@ -167,7 +167,7 @@ func (c *call) projectConfigSet(p ProjectConfigSetParams) (ProjectConfigWriteRes
 	if err != nil {
 		return ProjectConfigWriteResult{}, err
 	}
-	return pc.WriteProjectConfig(p.ProjectConfigRef, c.c.identity, "project.config.set", p.IfRev, p.Confirm, func(text string) (string, error) {
+	return c.changeProjectSettings(pc, p.ProjectConfigRef, "project.config.set", p.IfRev, p.Confirm, func(text string) (string, error) {
 		return config.SetProjectSetting(text, p.Key, p.Value)
 	})
 }
@@ -183,7 +183,7 @@ func (c *call) projectConfigUnset(p ProjectConfigUnsetParams) (ProjectConfigWrit
 	if err != nil {
 		return ProjectConfigWriteResult{}, err
 	}
-	return pc.WriteProjectConfig(p.ProjectConfigRef, c.c.identity, "project.config.unset", p.IfRev, p.Confirm, func(text string) (string, error) {
+	return c.changeProjectSettings(pc, p.ProjectConfigRef, "project.config.unset", p.IfRev, p.Confirm, func(text string) (string, error) {
 		return config.UnsetProjectSetting(text, p.Key)
 	})
 }
@@ -196,7 +196,7 @@ func (c *call) projectConfigReplace(p ProjectConfigReplaceParams) (ProjectConfig
 	if err != nil {
 		return ProjectConfigWriteResult{}, err
 	}
-	return pc.WriteProjectConfig(p.ProjectConfigRef, c.c.identity, "project.config.replace", p.IfRev, p.Confirm, func(string) (string, error) {
+	return c.changeProjectSettings(pc, p.ProjectConfigRef, "project.config.replace", p.IfRev, p.Confirm, func(string) (string, error) {
 		return p.Settings, nil
 	})
 }

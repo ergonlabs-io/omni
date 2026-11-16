@@ -223,6 +223,8 @@ ReadParams?: ReadParams
 ReadResult?: ReadResult
 Reasoning?: Reasoning
 RebuildEstimate?: RebuildEstimate
+RegisterClientParams?: RegisterClientParams
+RegisterClientResult?: RegisterClientResult
 RelayStatus?: RelayStatus
 RemoteClosedParams?: RemoteClosedParams
 RemoteConnectParams?: RemoteConnectParams
@@ -250,9 +252,12 @@ SeqResult?: SeqResult
 Session?: Session
 SessionRef?: SessionRef
 SessionResult?: SessionResult
+SessionSharingParams?: SessionSharingParams
 SessionState?: SessionState
 SetModelParams?: SetModelParams
 SettingsResult?: SettingsResult
+Sharing?: Sharing
+SharingEntry?: SharingEntry
 SignInOpened?: SignInOpened
 SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
@@ -703,11 +708,17 @@ confirmed?: (boolean | null)
 loosened?: (Loosening[] | null)
 method: string
 rev: number
+sharingAfter?: (SharingEntry[] | null)
+sharingBefore?: (SharingEntry[] | null)
 }
 export interface Loosening {
 from: string
 path: string
 to: string
+}
+export interface SharingEntry {
+audience: string
+level: string
 }
 export interface ChannelMember {
 peer?: (string | null)
@@ -1236,6 +1247,7 @@ topic: string
 export interface HelloParams {
 capabilities?: (string[] | null)
 client: ClientInfo
+credential?: (string | null)
 protocol: number
 }
 export interface HelloResult {
@@ -1811,6 +1823,13 @@ next: number
 export interface Reasoning {
 summary: string
 }
+export interface RegisterClientParams {
+name: string
+}
+export interface RegisterClientResult {
+credential: string
+name: string
+}
 export interface RelayStatus {
 failures?: (number | null)
 nextTry?: (string | null)
@@ -1909,6 +1928,13 @@ sessionId: string
 export interface SessionResult {
 session: Session
 }
+export interface SessionSharingParams {
+clientMsgId: string
+confirm?: (boolean | null)
+entries: (SharingEntry[] | null)
+inherit?: (boolean | null)
+sessionId: string
+}
 export interface SessionState {
 headSeq: number
 pendingApprovals: (ApprovalRequest[] | null)
@@ -1933,6 +1959,12 @@ model: string
 export interface SettingsResult {
 data: DataSettings
 sandbox: SandboxSettings
+}
+export interface Sharing {
+action: string
+by: string
+entries?: (SharingEntry[] | null)
+inherit?: (boolean | null)
 }
 export interface SignInOpened {
 authorizationHost: string
@@ -2275,6 +2307,8 @@ export interface Methods {
   'browser.watch': { params: BrowserWatchParams; result: BrowserWatchResult }
   'budget.setDayCap': { params: BudgetDayCapParams; result: BudgetCaps }
   'channels.list': { params: ListChannelsParams; result: ListChannelsResult }
+  'client.register': { params: RegisterClientParams; result: RegisterClientResult }
+  'client.revoke': { params: RegisterClientParams; result: Empty }
   'daemon.hello': { params: HelloParams; result: HelloResult }
   'daemon.setModel': { params: SetModelParams; result: StatusResult }
   'daemon.settings': { params: Empty; result: SettingsResult }
@@ -2357,6 +2391,7 @@ export interface Methods {
   'session.resume': { params: ResumeParams; result: SessionResult }
   'session.revert': { params: RevertParams; result: Outcome }
   'session.scrub': { params: ScrubParams; result: ScrubResult }
+  'session.sharing': { params: SessionSharingParams; result: SeqResult }
   'session.stop': { params: StopParams; result: StopResult }
   'session.submit': { params: SubmitParams; result: SubmitResult }
   'session.subscribe': { params: SubscribeParams; result: SubscribeResult }

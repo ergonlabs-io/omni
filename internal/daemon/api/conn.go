@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -66,9 +67,12 @@ type conn struct {
 	frames chan []byte
 
 	// Set by the handshake, before anything reads them concurrently.
-	identity string
-	grants   []string
-	ready    bool
+	sharingOnly bool
+	sharingName string
+	sharingHash string
+	identity    string
+	grants      []string
+	ready       bool
 
 	peer connPeer // who opened this connection, which never changes
 	// remote, for a connection from a paired device over the relay, is that device
@@ -230,7 +234,17 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	if !c.ready && !m.beforeHello {
 		return nil, fail(rpcServerError, CodeNotInitialized, "the first call must be daemon.hello")
 	}
-	if m.grant != "" && !c.may(m.grant) {
+	if strings.HasPrefix(req.Method, "project.config.") && req.Method != "project.config.get" && req.Method != "project.config.history" || req.Method == "session.sharing" || req.Method == "client.revoke" || req.Method == "client.register" {
+		c.s.sharingMu.Lock()
+		defer c.s.sharingMu.Unlock()
+	} else {
+		c.s.sharingMu.RLock()
+		defer c.s.sharingMu.RUnlock()
+	}
+	if err := c.sharingAuthorize(m, req.Params); err != nil {
+		return nil, err
+	}
+	if m.grant != "" && c.sharingName == "" && !c.may(m.grant) {
 		c.remoteRefused(req.Method, "no_grant")
 		return nil, fail(rpcServerError, CodeNotPermitted, "%s needs the %s grant", req.Method, m.grant)
 	}
@@ -292,6 +306,9 @@ func (c *conn) toWire(err error) *wireError {
 		// can't act on it.
 		c.s.logf("api: %v", err)
 		e.Message = "internal error"
+	}
+	if c.sharingName != "" {
+		e.Message = "call refused (" + e.Data.Code + ")"
 	}
 	return &wireError{Code: e.RPC, Message: e.Message, Data: e.Data}
 }
@@ -379,7 +396,11 @@ func (c *conn) writePump() {
 			c.cancel()
 			return
 		}
-		if err := c.t.Send(frame, time.Now().Add(c.s.writeTimeout)); err != nil {
+		if c.ctx.Err() != nil {
+			return
+		}
+		err := c.t.Send(frame, time.Now().Add(c.s.writeTimeout))
+		if err != nil {
 			c.cancel()
 			return
 		}

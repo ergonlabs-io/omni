@@ -54,6 +54,9 @@ type subscription struct {
 // be followed is left out and reported. late says the client can't have seen any of
 // this session, so nor can it have seen what's below.
 func (sub *subscription) add(id event.SessionID, from *uint64, states *[]SessionState, late bool) (*node, error) {
+	if !sub.c.sessionMay(id, grantObserve) {
+		return nil, fail(rpcServerError, CodeNotPermitted, "session not shared")
+	}
 	sub.mu.Lock()
 	seen := sub.claimed[id]
 	sub.claimed[id] = true
@@ -66,6 +69,20 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 	meta, err := sub.s.cfg.Sessions.Get(sub.ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if sub.c.sharingName != "" {
+		l, err := sub.s.hub.use(sub.ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		item, err := randomItemID()
+		if err == nil {
+			_, err = l.w.once(sub.ctx, event.Item{ID: item, Body: event.Sharing{Action: "attach", By: sub.c.identity}}, guardNone)
+		}
+		sub.s.hub.done(l)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var (
 		l      *live
@@ -96,7 +113,7 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 			view.abandon()
 		}
 		state := view.state(meta, alive, epoch)
-		state.Session = sub.s.named(state.Session)
+		state.Session = sub.c.shownSession(sub.s.named(state.Session))
 		*states = append(*states, state)
 	}
 	if sub.tree {
@@ -150,7 +167,9 @@ func (sub *subscription) addChildren(parent *node, view *fold, states *[]Session
 	for _, child := range view.children {
 		n, err := sub.add(child.id, sub.childFrom(child.id, late), states, late)
 		if err != nil {
-			sub.unfollowed(child.id, err)
+			if sub.c.sharingName == "" {
+				sub.unfollowed(child.id, err)
+			}
 			continue
 		}
 		if n != nil && child.seq < parent.start {
@@ -226,6 +245,10 @@ func (sub *subscription) start(n *node) {
 func (sub *subscription) forward(n *node) {
 	defer sub.wg.Done()
 	for e := range n.sub.Entries() {
+		if !sub.c.sessionMay(n.id, grantObserve) {
+			sub.c.cancel()
+			return
+		}
 		if !sub.c.notifyEntry(sub.id, e) {
 			return
 		}
@@ -266,7 +289,9 @@ func (sub *subscription) announce(id event.SessionID) {
 	}
 	n, err := sub.addLate(id)
 	if err != nil {
-		sub.unfollowed(id, err)
+		if sub.c.sharingName == "" {
+			sub.unfollowed(id, err)
+		}
 		return
 	}
 	if n != nil {

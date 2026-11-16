@@ -193,7 +193,9 @@ func Writable(ps *config.ProjectSettings) ([]event.Folder, error) {
 // Change is one entry in a project's settings log: who changed what, and what that
 // loosened, if anything.
 type Change struct {
-	AtMs int64 `json:"atMs"`
+	SharingBefore []event.SharingEntry `json:"sharingBefore,omitempty"`
+	SharingAfter  []event.SharingEntry `json:"sharingAfter,omitempty"`
+	AtMs          int64                `json:"atMs"`
 	// By is the client, or "omni" for the CLI.
 	By string `json:"by"`
 	// Method is the call that changed them.

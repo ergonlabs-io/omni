@@ -117,7 +117,7 @@ export class OmniClient {
   // connect takes over a transport and says hello, which has to be the first call.
   static async connect(
     transport: Transport,
-    hello: { client: ClientInfo; capabilities?: string[] },
+    hello: { client: ClientInfo; capabilities?: string[]; credential?: string },
   ): Promise<OmniClient> {
     const client = new OmniClient(transport)
     try {

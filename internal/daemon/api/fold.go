@@ -95,6 +95,7 @@ type fold struct {
 	stale     bool // clients were told the list has fallen behind, and it hasn't changed since
 	tasks     []event.Task
 	children  []childRef
+	sharing   *event.Sharing
 	forkedAt  uint64 // the seq of the notice that made this a fork, if it is one
 	grants    []event.Entry
 	network   bool                // the latest network_grant's, which no session starts with
@@ -116,7 +117,7 @@ type fold struct {
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 9
+const checkpointVersion = 10
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -133,7 +134,7 @@ func foldOf(entries []event.Entry) *fold {
 // It is how a reader of a long log skips decoding most of it.
 func (f *fold) wants(k event.Kind) bool {
 	switch k {
-	case event.KindApprovalRequest, event.KindApprovalDecision, event.KindTodo, event.KindTask,
+	case event.KindSharing, event.KindApprovalRequest, event.KindApprovalDecision, event.KindTodo, event.KindTask,
 		event.KindChildSession, event.KindTaint, event.KindFolderGrant, event.KindNetworkGrant, event.KindGitWriteGrant,
 		event.KindUsage, event.KindNotice, event.KindPeerMessage, event.KindUserMessage:
 		return true
@@ -188,6 +189,14 @@ func (f *fold) apply(e event.Entry) {
 		} else {
 			f.children = append(f.children, childRef{b.SessionID, e.Seq, b.State})
 		}
+	case event.Sharing:
+		if b.Action == "override" {
+			if b.Inherit {
+				f.sharing = nil
+			} else {
+				f.sharing = &b
+			}
+		}
 	case event.Taint:
 		f.tainted = true
 		if k := b.Known(); !slices.Contains(f.taintedBy, k) {
@@ -218,6 +227,7 @@ func (f *fold) apply(e event.Entry) {
 		case noticeResumed:
 			f.ended = false
 		case noticeForked:
+			f.sharing = nil
 			// A fork starts live whatever its history says, and nothing is
 			// waiting for an answer to a question asked in another session.
 			// The children in that history are the source's.
@@ -305,6 +315,7 @@ func (f *fold) abandon() {
 
 // foldFile is a fold as it is kept on disk.
 type foldFile struct {
+	Sharing    *event.Sharing                              `json:"sharing,omitempty"`
 	LastSeq    uint64                                      `json:"lastSeq"`
 	Tainted    bool                                        `json:"tainted,omitempty"`
 	TaintedBy  []event.TaintKind                           `json:"taintedBy,omitempty"`
@@ -347,7 +358,7 @@ func (f *fold) file() foldFile {
 		children[i] = childFile{c.id, c.seq, c.state}
 	}
 	return foldFile{
-		LastSeq: f.lastSeq, Tainted: f.tainted, TaintedBy: f.taintedBy, Ended: f.ended, Running: f.running, Waiting: f.waiting,
+		Sharing: f.sharing, LastSeq: f.lastSeq, Tainted: f.tainted, TaintedBy: f.taintedBy, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Context: f.context,
 		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
@@ -359,7 +370,7 @@ func (f *fold) file() foldFile {
 
 func (s foldFile) fold() *fold {
 	f := &fold{
-		lastSeq: s.LastSeq, tainted: s.Tainted, taintedBy: s.TaintedBy, ended: s.Ended, running: s.Running, waiting: s.Waiting,
+		sharing: s.Sharing, lastSeq: s.LastSeq, tainted: s.Tainted, taintedBy: s.TaintedBy, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, context: s.Context,
 		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,

@@ -196,8 +196,12 @@ type WrappedStart struct {
 
 // Config is what a Server is built from.
 type Config struct {
-	Sessions sessionlog.Store
-	Projects Projects
+	// SharingClients is the owner-enrolled local client registry. Nil disables enrollment.
+	SharingClients *SharingClients
+	// SharingPeerKnown resolves live paired names for settings only; remote enforcement is separate.
+	SharingPeerKnown func(string) (bool, error)
+	Sessions         sessionlog.Store
+	Projects         Projects
 	// Browsers is the projects' browsers, for the desktop app's pane. Nil has none.
 	Browsers Browsers
 	// Recordings records skills by demonstration (TEACH-03). Nil has none.
@@ -314,6 +318,8 @@ type Config struct {
 
 // Server speaks the protocol to any number of clients.
 type Server struct {
+	sharingHTTP  *http.Server
+	sharingMu    sync.RWMutex
 	cfg          Config
 	hub          *hub
 	roster       *roster
@@ -324,8 +330,8 @@ type Server struct {
 	watchBacklog int
 	// settleAtStart clears up what the last daemon left, as Serve starts.
 	settleAtStart bool
-	// grantsFor says what a client may do. Everyone reaching the Unix socket is
-	// the local owner, so that is everything, until there are remote clients.
+	// grantsFor supplies the trusted owner socket grants. Enrolled clients and
+	// paired-device clients have separate authenticated, scoped grants.
 	grantsFor func(ClientInfo) []string
 
 	// peers, peerOf, self, tokenKey and now are what a tainted session's approvals
@@ -435,6 +441,11 @@ func New(cfg Config) *Server {
 	if cfg.Now != nil {
 		s.now = cfg.Now
 	}
+	if projects, ok := cfg.Projects.(interface {
+		SetSharingValidator(func([]event.SharingEntry) error)
+	}); ok {
+		projects.SetSharingValidator(s.checkSharing)
+	}
 	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
 	s.hub.runs = runs
@@ -457,6 +468,12 @@ func New(cfg Config) *Server {
 		ReadHeaderTimeout: headerTimeout,
 		ErrorLog:          cfg.Logger,
 		ConnContext:       s.connContext,
+	}
+	s.sharingHTTP = &http.Server{
+		Handler: websocket.Server{Handshake: checkOrigin, Handler: func(ws *websocket.Conn) {
+			ws.MaxPayloadBytes = maxFrame
+			s.serveFrames(wsFrames{ws}, func(c *conn) { c.sharingOnly = true })
+		}}, ReadHeaderTimeout: headerTimeout, ErrorLog: cfg.Logger,
 	}
 	return s
 }
@@ -508,7 +525,7 @@ func (s *Server) Close() error {
 	if stopSweep != nil {
 		stopSweep()
 	}
-	err := s.http.Close()
+	err := errors.Join(s.http.Close(), s.sharingHTTP.Close())
 	for _, b := range bridges {
 		b.Close()
 	}

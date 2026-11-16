@@ -172,7 +172,7 @@ func (s *Server) tokenFor(t terminal, expires int64) string {
 
 // approvalAuthenticate gives a client at a terminal its token.
 func (c *call) approvalAuthenticate(Empty) (AuthenticateResult, error) {
-	if c.c.remote != nil {
+	if c.c.remote != nil || c.c.sharingName != "" {
 		c.c.remoteRefused(c.method, "remote_token")
 		return AuthenticateResult{}, fail(rpcServerError, CodeNotPermitted,
 			"a client on another device can't get an approval token: a yes to a tainted session's approval needs a person at a terminal on this device")

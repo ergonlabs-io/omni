@@ -16,6 +16,7 @@ import type {
   PeerMessage,
   Reasoning,
   Result,
+  Sharing,
   Taint,
   Task,
   Todo,
@@ -42,6 +43,7 @@ export type KnownItem =
   | Tagged<'result', Result>
   | Tagged<'usage', Usage>
   | Tagged<'compaction', Compaction>
+  | Tagged<'sharing', Sharing>
   | Tagged<'taint', Taint>
   | Tagged<'notice', Notice>
   | Tagged<'folder_grant', FolderGrant>

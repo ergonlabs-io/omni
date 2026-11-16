@@ -39,6 +39,17 @@ func ProjectLoosenings(home, oldText, newText string) ([]Loosening, error) {
 	add := func(path string, from, to any) {
 		out = append(out, Loosening{Path: path, From: fmt.Sprint(from), To: fmt.Sprint(to)})
 	}
+	for _, entry := range newPS.Sharing() {
+		previous := ""
+		for _, old := range oldPS.Sharing() {
+			if old.Audience == entry.Audience {
+				previous = old.Level
+			}
+		}
+		if SharingRank(entry.Level) > SharingRank(previous) {
+			add("sharing."+entry.Audience, previous, entry.Level)
+		}
+	}
 	if !before.Bridge.V && after.Bridge.V {
 		add("bridge", false, true)
 	}

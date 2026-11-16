@@ -142,6 +142,7 @@ type ClientInfo struct {
 
 // HelloParams opens a connection.
 type HelloParams struct {
+	Credential   string     `json:"credential,omitempty"`
 	Protocol     int        `json:"protocol"`
 	Client       ClientInfo `json:"client"`
 	Capabilities []string   `json:"capabilities,omitempty"`

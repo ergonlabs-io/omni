@@ -3,7 +3,7 @@ title: Project settings
 summary: Settings you set once for a project and omni applies to every session in
   it, native and wrapped, in all its folders. Where they sit among the layers, what
   they may hold, and what they can never loosen.
-last_updated: 2026-11-07
+last_updated: 2026-11-16
 related:
   - ../configuration/configuration-file/
   - ../configuration/per-project-config/
@@ -75,6 +75,7 @@ omni: project: settings refused: project settings:
 | `sandbox.env.inherit`, `sandbox.env.exclude`, `[sandbox.env.set]` | [command environment](../configuration-file/#command-environment) |
 | `[mcp.<server>]` | [MCP server limits](../configuration-file/#mcp-server-limits) |
 | `mode`, `[[route]]` | interception and routing. A project's rules may name a backend |
+| `sharing` | explicit audiences and levels; see [sharing](#sharing-with-named-clients-and-devices) |
 | `bridge`, `nudge` | the bridge and nudging, for Claude Code and Codex in the project |
 | `schedule.time_zone`, `schedule.on_missed`, `schedule.expires_in`, `schedule.max_tokens_per_firing`, `schedule.max_tokens_total` | what a schedule made in the project starts with, where its own settings say nothing |
 
@@ -193,7 +194,7 @@ Writes replace the record in one step.
 
 ## When changes apply
 
-At the next session start. A native session that's running picks up a new
+Sharing changes apply immediately. Other settings apply at the next session start. A native session that's running picks up a new
 `native.model`, if its model came from the project's settings, and a new budget, at
 its next turn, and logs a `project_settings_applied` notice saying so. A session
 whose model you named when you started it keeps it. Claude Code and Codex keep the
@@ -217,3 +218,63 @@ layer: `builtin`, `global`, `repo`, `project`, `env` or `command`, and its sourc
 `confirmation_required`, with what it loosens in `data.loosened`, until it's sent
 again with `confirm`. `ifRev` guards against writing over a change made since the
 settings were read: a stale one gets `settings_changed`.
+
+## Sharing with named clients and devices
+
+Projects start private: only clients on the owner's trusted local socket can see
+sessions. Sharing is an explicit list of audiences and levels, never a public link:
+
+```toml
+sharing = [
+  { audience = "client:reviewer", level = "view" },
+  { audience = "my-devices", level = "control" },
+  { audience = "peer:work-laptop", level = "chat" },
+]
+```
+
+`client:<name>` names an enrolled local client. `peer:<name>` names a live paired
+device or peer by this device's name for it. The prefixes distinguish clients from
+paired peers with the same name. Unknown names, duplicate audiences, and unknown
+levels are refused. `my-devices` reserves the audience for the person's own paired
+devices. Device audiences can be stored now; enforcing them over the relay follows
+in C3-19. They grant no new remote access in this release.
+
+| Level | Session access |
+|---|---|
+| `view` | List, read transcripts, subscribe and watch visible sessions (`session.observe`) |
+| `chat` | View access plus `session.submit` (`session.prompt`) |
+| `control` | Chat access plus approvals, create, resume, fork within the project, stop, interrupt, compact, rename, cancel, revert, kill a stuck writer, and session folder/network/git grants (`approval.decide`, `session.manage`) |
+
+Sharing never grants daemon configuration, project configuration, backend or key
+management, browser captures, or access to other projects. An approval always
+records the enrolled client's identity. A shared client's message marks the session
+as peer taint, with that client as its source, before the message enters the log.
+Shared clients cannot obtain a terminal approval token. The usual taint gate still
+refuses approvals that need one.
+
+The owner enrolls a local client with `client.register` on `daemon.sock`, providing
+`name`. The result contains its name and a credential returned once; keep that
+credential private. The client connects to `run/sharing.sock` with
+`daemon.hello`'s `client.name` and `credential`. That socket always requires an
+enrolled credential and never falls back to owner access. `client.revoke` ends the
+client's connections and invalidates its credential; enrolled names cannot be reused.
+The registry stores hashes, with enrollment and revocation audit records.
+
+The owner socket and the omni home remain trusted OS-user resources. Sharing
+credentials scope API connections; they cannot isolate arbitrary processes that
+already have unrestricted access to the owner's files and socket.
+
+`session.sharing` replaces a session's sharing list. It takes `sessionId`, `entries`,
+`clientMsgId`, and optional `confirm`. An empty `entries` array hides a session;
+entries can share one session of a private project. `inherit: true` with empty
+entries restores project sharing. Only the local owner can change these overrides.
+Overrides and client subscription attachments are events in the session log.
+
+Adding an audience or raising its level requires the same
+`confirmation_required` / `confirm` flow as other project loosenings. Session
+loosening requires confirmation too. Project history records the sharing lists
+before and after each change, including revocations. Sharing changes apply
+immediately: active named-client connections and their subscriptions close,
+discarding queued data; reconnect to discover the current scope. Lists, pagination,
+subscriptions, and roster updates are scoped before they are returned. A guessed
+private session ID gives the same refusal as an unknown ID.

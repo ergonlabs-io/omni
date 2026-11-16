@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 // Project settings are a project's own layer of configuration: what a person set once
@@ -89,18 +90,19 @@ func (t Tightening) String() string {
 // name omni.conf gives it, and the few with no global counterpart (bridge, nudge,
 // read_only, policy, sandbox.writable, [schedule]) are what a project alone can say.
 type rawProjectSettings struct {
-	Mode     *string             `toml:"mode"`
-	Route    []rawRoute          `toml:"route"`
-	Native   rawNative           `toml:"native"`
-	Models   map[string]rawModel `toml:"models"`
-	Sandbox  rawProjectSandbox   `toml:"sandbox"`
-	MCP      map[string]rawMCP   `toml:"mcp"`
-	Budget   rawBudget           `toml:"budget"`
-	Policy   []string            `toml:"policy"`
-	ReadOnly []string            `toml:"read_only"`
-	Bridge   *bool               `toml:"bridge"`
-	Nudge    *bool               `toml:"nudge"`
-	Schedule rawScheduleDefaults `toml:"schedule"`
+	Sharing  []event.SharingEntry `toml:"sharing"`
+	Mode     *string              `toml:"mode"`
+	Route    []rawRoute           `toml:"route"`
+	Native   rawNative            `toml:"native"`
+	Models   map[string]rawModel  `toml:"models"`
+	Sandbox  rawProjectSandbox    `toml:"sandbox"`
+	MCP      map[string]rawMCP    `toml:"mcp"`
+	Budget   rawBudget            `toml:"budget"`
+	Policy   []string             `toml:"policy"`
+	ReadOnly []string             `toml:"read_only"`
+	Bridge   *bool                `toml:"bridge"`
+	Nudge    *bool                `toml:"nudge"`
+	Schedule rawScheduleDefaults  `toml:"schedule"`
 }
 
 type rawProjectSandbox struct {
@@ -132,7 +134,7 @@ var projectSettingsNative = []string{
 // mcp.*, sandbox.env.set.* and route are checked on their own.
 var projectSettingsScalars = func() map[string]bool {
 	out := map[string]bool{
-		"mode": true, "bridge": true, "nudge": true, "policy": true, "read_only": true,
+		"sharing": true, "mode": true, "bridge": true, "nudge": true, "policy": true, "read_only": true,
 		"sandbox.network": true, "sandbox.writable": true,
 		"sandbox.env.inherit": true, "sandbox.env.exclude": true,
 		"schedule.time_zone": true, "schedule.on_missed": true, "schedule.expires_in": true,
@@ -210,6 +212,42 @@ type ProjectSettings struct {
 }
 
 // Raw values a client or the daemon reads without loading the whole config.
+
+// Sharing returns the explicit sharing audiences. No entries means owner only.
+func (p *ProjectSettings) Sharing() []event.SharingEntry {
+	if p == nil {
+		return nil
+	}
+	return slices.Clone(p.raw.Sharing)
+}
+
+// SharingRank orders the three sharing levels. Unknown levels have no authority.
+func SharingRank(level string) int {
+	switch level {
+	case "view":
+		return 1
+	case "chat":
+		return 2
+	case "control":
+		return 3
+	}
+	return 0
+}
+
+// CheckSharing rejects malformed entries and duplicate audiences.
+func CheckSharing(entries []event.SharingEntry) error {
+	if len(entries) > maxListEntries {
+		return fmt.Errorf("%w: too many sharing entries", ErrProjectSettings)
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.Audience == "" || looksLikeCredential(e.Audience) || strings.TrimSpace(e.Audience) != e.Audience || len(e.Audience) > maxEntryBytes || strings.ContainsAny(e.Audience, "\x00\n\r") || seen[e.Audience] || SharingRank(e.Level) == 0 {
+			return fmt.Errorf("%w: invalid or duplicate sharing audience or level", ErrProjectSettings)
+		}
+		seen[e.Audience] = true
+	}
+	return nil
+}
 
 // Bridge says the project turns the bridge on.
 func (p *ProjectSettings) Bridge() bool { return p != nil && p.raw.Bridge != nil && *p.raw.Bridge }
@@ -324,6 +362,9 @@ func checkProjectLeaf(path string, v interface{}) string {
 	if where := globalOnly(path); where != "" {
 		return fmt.Sprintf("%s can't be set for a project: %s", path, where)
 	}
+	if path == "sharing" {
+		return ""
+	}
 	if path == "route" {
 		if issues := checkRouteKeys(v, "route", ""); len(issues) > 0 {
 			return issues[0].Message
@@ -363,6 +404,9 @@ func (p *ProjectSettings) semanticProblems() []string {
 	var issues []Issue
 	applyProjectSettings(e, p, func(string) string { return "" }, &issues)
 	var out []string
+	if err := CheckSharing(p.raw.Sharing); err != nil {
+		out = append(out, err.Error())
+	}
 	for _, is := range issues {
 		if is.Level >= LevelError {
 			out = append(out, fmt.Sprintf("%s: %s", is.Path, is.Message))
