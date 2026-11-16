@@ -281,6 +281,8 @@ type Config struct {
 	Memory *memory.Files
 	// ProjectArtifacts keeps versioned project answers and shared knowledge. Nil disables it.
 	ProjectArtifacts *artifacts.ProjectStore
+	// NotificationWindow replaces the default 30-second topic coalescing window.
+	NotificationWindow time.Duration
 	// SessionFiles is the directory each session's files are under, the store's root.
 	// session.scrub looks there for bodies and output. Empty means it looks only at logs.
 	SessionFiles string
@@ -359,7 +361,8 @@ type Server struct {
 	// see endWithLaunch.
 	launchTrees sync.Map
 
-	sched *scheduler
+	topics *topicService
+	sched  *scheduler
 
 	paneOnce  sync.Once
 	paneState *panes
@@ -428,10 +431,12 @@ func New(cfg Config) *Server {
 	s.hub.runs = runs
 	s.roster = newRoster(s)
 	s.sched = newScheduler(s)
+	s.topics = newTopicService(s)
 	if cfg.Memory != nil {
 		s.stopMemory = cfg.Memory.Watch(s.memoryChanged)
 	}
 	s.hub.changed = func(id event.SessionID) {
+		s.topics.touch(id)
 		s.roster.touch(id)
 		s.sched.touched(id)
 		if cfg.Changed != nil {
@@ -467,6 +472,7 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.startSweep()
 	s.sums.start()
 	s.sched.start()
+	s.topics.resume(s.cfg.ProjectArtifacts)
 	s.settleSessions()
 	err := s.http.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {

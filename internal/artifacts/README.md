@@ -72,3 +72,58 @@ version 2 body is served from an artifact, so an older peer always gets a live
 answer, as it did before. From another device, a receipt's or version's taint is
 that device's claim: it is always marked tainted here, and shown as the other
 device's word.
+
+Daemon-held topic subscriptions
+-------------------------------
+
+Admitted `subscribe` messages now register the authenticated sender in
+`<omni home>/projects/<project ID>/subscriptions/state.json`. This file uses the
+same 0700 directories, 0600 files, flock, fsync, atomic rename and directory fsync
+as artifact histories. It contains subscriptions, a bounded notification outbox,
+and turn cursors; no contract file contents are stored there. A project keeps at
+most 1024 subscriptions, a subscriber at most 64, and a subscription at most 64
+exact paths. A new subscribe renews its 30-day lifetime; replaying its latest
+message ID does not renew it. `cancel: true` cancels only that authenticated
+sender's topic, including its pending notices. Expired subscriptions are pruned
+on access. Project identity is always the stable project ID.
+
+The v2-only `paths` field names portable project-relative paths, relative to the
+producer's primary workspace (the same root used for its turn diff). Invalid,
+escaping, credential and unreadable paths are dropped. Local subscribers need
+read access through both sessions' current folder grants. Remote subscribers
+also need an explicit producer-side peer rule such as
+`peer front-box read:api/orders.json allow`; a topic subscription alone grants no
+file access. Grants are checked again before automatic delivery, and renewal
+cannot add back a previously dropped path without another permitted subscribe.
+
+A notify collects for 30 seconds, by project topic and subscriber, joining
+summaries up to 8192 UTF-8 bytes. Each recipient independently passes current
+subscribe/notify policy, outbound path/size/secret checks and the existing direct
+mail delivery budgets. Approval or policy-budget requirements cannot authorize
+unattended delivery. One refusal never appears in another subscriber's message.
+The batch retains the union of its senders' taint, and is immutable once claimed
+for delivery, so retries use the same message ID. There are at most two pending
+batches per subscription; component IDs are bounded at 256 per collecting batch.
+Producer answers are invalidated immediately, and recipient answers before
+notification delivery. An addressed recipient without a subscription retains
+ordinary direct delivery.
+
+At turn completion, the daemon uses that turn's recorded `Diff` (not a filesystem
+watcher) to match each subscription's kept paths. Any session in the producer's
+project can trigger it. Its fixed summary is `Contract paths changed: <paths>.`:
+no file contents, patches or hashes enter the notice. Read grants and the kept
+path list are rechecked at delivery. Persisted turn cursors prevent replay after
+restart. Cursors are bounded at 1024 per project; evicting the oldest advances a
+time floor, so very old change records are suppressed rather than replayed.
+
+`subscriptions.list` takes `projectId` and is restricted to the local person's
+`daemon.configure` grant; a paired observer cannot enumerate other subscribers.
+The sending tool's `subscription` result reports topic, kept paths, dropped paths,
+expiry and cancellation. A v2 remote daemon sends a receipt matched to the
+outstanding request, its source/destination sessions and pinned peer key. Receipt
+content is sanitized, redacted and taints the subscriber before its tool result.
+If no receipt arrives within the relay send timeout, the result says `pending`;
+it never claims remote admission. Older v2 builds do not implement these receipts.
+V1 peers send topic-only subscriptions and receive unchanged notify envelopes;
+paths are omitted on downgrade and cancellation is refused without sending a
+renewal. Their subscribe result remains pending because v1 has no receipt shape.

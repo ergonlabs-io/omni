@@ -20,8 +20,10 @@ import (
 
 // Posted is what became of a message that was accepted.
 type Posted struct {
-	Artifact       *artifacts.Receipt // a daemon served this answer without running its producer
-	StoredArtifact *artifacts.Receipt // a newly stored answer, available for share
+	Subscription   *SubscriptionResult // daemon-held subscribe result
+	Queued         bool                // notification is collecting its coalescing window
+	Artifact       *artifacts.Receipt  // a daemon served this answer without running its producer
+	StoredArtifact *artifacts.Receipt  // a newly stored answer, available for share
 	To             event.SessionID
 	Urgent         bool // it will interrupt: asking isn't enough
 	// Waiting says nothing is running the recipient, and the message didn't start it.
@@ -40,6 +42,17 @@ type Posted struct {
 	// Stopped is what a stop (inbox.Stop) interrupted: the child, and every session
 	// below it that takes interrupts. Nothing was put in anyone's inbox.
 	Stopped []event.SessionID
+}
+
+// SubscriptionResult is what the receiving daemon recorded. Pending is used for
+// a relay send, whose admission the transport does not acknowledge.
+type SubscriptionResult struct {
+	Topic     string    `json:"topic"`
+	Paths     []string  `json:"paths"`
+	Dropped   []string  `json:"dropped,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Cancelled bool      `json:"cancelled,omitempty"`
+	Pending   bool      `json:"pending,omitempty"`
 }
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
@@ -210,6 +223,8 @@ func (messageTool) Classify(json.RawMessage) tools.Effect { return tools.Externa
 
 // MessageInput is what a session asks to send, in the words of whichever front it used.
 type MessageInput struct {
+	Paths      []string   `json:"paths"`
+	Cancel     bool       `json:"cancel"`
 	ForceFresh bool       `json:"force_fresh"`
 	To         string     `json:"to"`
 	Type       inbox.Type `json:"type"`
@@ -326,7 +341,7 @@ func (t messageTool) Run(ctx context.Context, call tools.Call, env tools.Env) (t
 // a say of its own in any of that. from is the daemon's word for who is sending.
 func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call tools.Call, in MessageInput, env tools.Env) (inbox.Envelope, Peer, error) {
 	envelope := inbox.New(inbox.NewID(from, call.ID), in.Text, inbox.Metadata{
-		ForceFresh: in.ForceFresh, Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
+		Paths: in.Paths, Cancel: in.Cancel, ForceFresh: in.ForceFresh, Type: in.Type, ReplyTo: in.ReplyTo, Topic: in.Topic, Refs: in.Refs, Status: in.Status, Urgent: in.Urgent,
 	})
 	switch {
 	case in.To == "":
@@ -363,21 +378,23 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 
 func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 	out, err := json.Marshal(struct {
-		Artifact              *artifacts.Receipt `json:"artifact,omitempty"`
-		StoredArtifact        *artifacts.Receipt `json:"stored_artifact,omitempty"`
-		ArtifactContentNotice string             `json:"artifact_content_notice,omitempty"`
-		ID                    string             `json:"id"`
-		To                    event.SessionID    `json:"to"`
-		Urgent                bool               `json:"urgent"`
-		Waiting               bool               `json:"waiting,omitempty"`
-		Replied               bool               `json:"replied,omitempty"`
-		Remote                bool               `json:"remote,omitempty"`
+		Subscription          *SubscriptionResult `json:"subscription,omitempty"`
+		Queued                bool                `json:"queued,omitempty"`
+		Artifact              *artifacts.Receipt  `json:"artifact,omitempty"`
+		StoredArtifact        *artifacts.Receipt  `json:"stored_artifact,omitempty"`
+		ArtifactContentNotice string              `json:"artifact_content_notice,omitempty"`
+		ID                    string              `json:"id"`
+		To                    event.SessionID     `json:"to"`
+		Urgent                bool                `json:"urgent"`
+		Waiting               bool                `json:"waiting,omitempty"`
+		Replied               bool                `json:"replied,omitempty"`
+		Remote                bool                `json:"remote,omitempty"`
 		// Redacted tells the sender what was taken out, so that it can say so, or
 		// send what it meant some other way.
 		Redacted []tools.SecretFound `json:"redacted,omitempty"`
 		Stopped  []event.SessionID   `json:"stopped,omitempty"`
 		Summary  string              `json:"summary,omitempty"`
-	}{posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
+	}{posted.Subscription, posted.Queued, posted.Artifact, posted.StoredArtifact, posted.ArtifactContentNotice, id, posted.To, posted.Urgent, posted.Waiting, replied, posted.Remote, posted.Redacted, posted.Stopped, sentSummary(posted)})
 	return tools.Result{Output: out}, err
 }
 

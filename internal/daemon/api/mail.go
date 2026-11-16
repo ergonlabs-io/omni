@@ -122,6 +122,9 @@ func (n *nest) Find(ctx context.Context, to string) (loop.Peer, error) {
 // ask: this answers to nothing but who can be reached at all.
 func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Posted, error) {
 	s := n.s
+	if env.Metadata.Type == inbox.Subscribe || env.Metadata.Type == inbox.Notify {
+		env = inbox.Sanitize(env)
+	}
 	if err := env.Validate(); err != nil {
 		return loop.Posted{}, err
 	}
@@ -139,6 +142,18 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	if err := env.Validate(); err != nil {
 		return loop.Posted{}, err
+	}
+	addressed, queued, err := s.queueTopic(ctx, meta, from, to, env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	if addressed {
+		if !queued {
+			return loop.Posted{}, errors.New("notification has no permitted subscription delivery")
+		}
+		r, err := s.route(ctx, meta, from.w.view().children, to)
+		_, redacted := redactEnvelope(env, s.knownSecrets())
+		return loop.Posted{To: r.id, Queued: true, Redacted: redacted}, err
 	}
 	sender := from.w.view()
 	r, err := s.route(ctx, meta, sender.children, to)
@@ -212,7 +227,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err := s.invalidateSent(ctx, meta, env); err != nil {
 		return loop.Posted{}, err
 	}
-	if err := s.takeArtifacts(ctx, targetMeta, &env, string(n.id), artifactTainted(env, from.w.view().tainted)); err != nil {
+	if err := s.takeArtifacts(ctx, targetMeta, &env, string(n.id), artifactTainted(env, notificationTainted(ctx, from.w.view().tainted))); err != nil {
 		return loop.Posted{}, err
 	}
 	// Share references now name the recipient project's imported versions.
@@ -220,10 +235,14 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	subscription, err := s.recordSubscription(ctx, targetMeta, view, artifacts.Subscription{Subscriber: string(n.id)}, env)
+	if err != nil {
+		return loop.Posted{}, err
+	}
 	// As late as it can be read, for a sender that took something in along the way.
 	message := event.PeerMessage{
 		Hop: hop, From: string(n.id), Type: string(env.Metadata.Type), Body: body, Authority: authority, Urgent: urgent, Quiet: quiet,
-		SenderTainted: artifactTainted(env, from.w.view().tainted),
+		SenderTainted: artifactTainted(env, notificationTainted(ctx, from.w.view().tainted)),
 	}
 	if err := receive(ctx, l, itemIDFor("message\x00"+string(n.id)+"\x00"+env.MessageID), message); err != nil {
 		return loop.Posted{}, err
@@ -231,7 +250,7 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	// Only a delivered answer is kept.
 	stored := s.keepAnswer(ctx, meta, env, from.w.view().tainted, artifacts.ForLocal, askedAt)
 	s.keepReceived(ctx, targetMeta, env, string(n.id), message.SenderTainted, askedAt)
-	posted := loop.Posted{To: target, Urgent: urgent, Redacted: checked.redacted}
+	posted := loop.Posted{Subscription: subscription, Queued: queued, To: target, Urgent: urgent, Redacted: checked.redacted}
 	if stored != nil {
 		posted.StoredArtifact = stored.Receipt(s.now())
 	}

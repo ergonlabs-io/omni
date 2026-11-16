@@ -5906,6 +5906,38 @@
       ],
       "type": "object"
     },
+    "ListSubscriptionsParams": {
+      "properties": {
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ListSubscriptionsResult": {
+      "properties": {
+        "subscriptions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Subscription"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "subscriptions"
+      ],
+      "type": "object"
+    },
     "ListTasksParams": {
       "properties": {
         "sessionId": {
@@ -10124,6 +10156,71 @@
       ],
       "type": "object"
     },
+    "Subscription": {
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "message": {
+          "type": "string"
+        },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peer_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "producer": {
+          "type": "string"
+        },
+        "subscriber": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriber",
+        "producer",
+        "topic",
+        "paths",
+        "created_at",
+        "expires_at",
+        "message"
+      ],
+      "type": "object"
+    },
     "Taint": {
       "properties": {
         "by": {
@@ -10307,6 +10404,11 @@
         "linkMethod",
         "confidence"
       ],
+      "type": "object"
+    },
+    "Time": {
+      "properties": {},
+      "required": [],
       "type": "object"
     },
     "Title": {
@@ -12192,6 +12294,15 @@
         "$ref": "#/$defs/GCResult"
       },
       "x-grant": "session.manage"
+    },
+    "subscriptions.list": {
+      "params": {
+        "$ref": "#/$defs/ListSubscriptionsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListSubscriptionsResult"
+      },
+      "x-grant": "daemon.configure"
     },
     "task.cancel": {
       "params": {

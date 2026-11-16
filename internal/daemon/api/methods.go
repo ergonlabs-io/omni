@@ -233,6 +233,7 @@ var methodTable = func() map[string]method {
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
+		def("subscriptions.list", grantConfigure, (*call).subscriptionsList),
 
 		def("schedule.create", grantSchedule, (*call).scheduleCreate),
 		def("schedule.list", grantObserve, (*call).scheduleList),

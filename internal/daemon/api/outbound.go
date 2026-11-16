@@ -151,6 +151,10 @@ func redactEnvelope(env inbox.Envelope, known *tools.Secrets) (inbox.Envelope, [
 		out.Parts[i] = inbox.Part{Text: redact(p.Text)}
 	}
 	out.Metadata.Topic = redact(env.Metadata.Topic)
+	out.Metadata.Paths = slices.Clone(env.Metadata.Paths)
+	for i := range out.Metadata.Paths {
+		out.Metadata.Paths[i] = redact(out.Metadata.Paths[i])
+	}
 	if env.Metadata.Artifact != nil {
 		r := *env.Metadata.Artifact
 		r.Ref = redact(r.Ref)

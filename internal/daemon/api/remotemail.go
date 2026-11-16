@@ -98,6 +98,9 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	// it answers live, and a share whose artifact:// refs are only strings.
 	version := s.remoteVersion(r.peer)
 	var artifactContentNotice string
+	if version < 2 && checked.env.Metadata.Cancel {
+		return loop.Posted{}, errors.New("this peer supports only v1: subscriptions expire and cannot be cancelled")
+	}
 	if version < 2 && len(checked.env.Metadata.Artifacts) > 0 {
 		artifactContentNotice = fmt.Sprintf("Only the artifact reference was sent to %s because its older omni cannot receive artifact content; update omni on %s to receive the content.", r.peer, r.peer)
 		s.logf("message %s from %s to %s goes without its artifact content: that device's omni doesn't take it", env.MessageID, n.id, r.id)
@@ -105,7 +108,7 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	body, err := inbox.Remote{
 		From:          inbox.RemoteSession{Project: me.Project, Session: me.Session},
 		To:            inbox.RemoteSession{Project: r.remote.Project, Session: r.remote.Session},
-		SenderTainted: from.w.view().tainted,
+		SenderTainted: notificationTainted(ctx, from.w.view().tainted),
 		Envelope:      checked.env,
 	}.ForVersion(version).MarshalAt(version)
 	if err != nil {
@@ -119,6 +122,12 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	s.mailMu.Unlock()
 	if err != nil {
 		return loop.Posted{}, err
+	}
+	var receipt <-chan *loop.SubscriptionResult
+	if env.Metadata.Type == inbox.Subscribe && version >= 2 {
+		var done func()
+		receipt, done = s.topics.awaitSubscription(meta.ID, checked.env.Metadata.Paths, env.MessageID, r.key, string(r.id), inbox.RemoteSession{Project: me.Project, Session: me.Session}.Address(""), checked.env.Metadata.Topic)
+		defer done()
 	}
 	sctx, cancel := context.WithTimeout(ctx, remoteSendWait)
 	defer cancel()
@@ -134,6 +143,16 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	stored := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted, artifacts.ForPeer(r.key), askedAt)
 	s.mailMu.Unlock()
 	posted := loop.Posted{To: r.id, Redacted: checked.redacted, Remote: true, ArtifactContentNotice: artifactContentNotice}
+	if checked.env.Metadata.Type == inbox.Subscribe {
+		posted.Subscription = &loop.SubscriptionResult{Topic: checked.env.Metadata.Topic, Paths: []string{}, Pending: true}
+		if receipt != nil {
+			select {
+			case result := <-receipt:
+				posted.Subscription = result
+			case <-sctx.Done():
+			}
+		}
+	}
 	if stored != nil {
 		posted.StoredArtifact = stored.Receipt(s.now())
 	}
@@ -176,9 +195,10 @@ func (r *RemoteRefusal) Error() string { return r.Reason + ": " + r.Detail }
 
 // RemoteDelivered is a message that is on its target's log.
 type RemoteDelivered struct {
-	Target    event.SessionID
-	MessageID string
-	Type      string
+	Subscription *loop.SubscriptionResult
+	Target       event.SessionID
+	MessageID    string
+	Type         string
 	// Waiting says nothing is running the target, so the message waits on its log for
 	// the next time something does.
 	Waiting bool
@@ -209,6 +229,12 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	m, err := inbox.ParseRemote(in.Body)
 	if err != nil {
 		return refuse(RemoteMalformed, err.Error(), inbox.Remote{})
+	}
+	if m.Subscription != nil {
+		if err := s.topics.takeReceipt(in, m); err != nil {
+			return refuse(RemoteMalformed, err.Error(), m)
+		}
+		return RemoteDelivered{MessageID: m.Envelope.MessageID, Type: string(inbox.Subscribe)}, nil
 	}
 	// This daemon's own limit, which can be lower than the sender's.
 	limit, err := s.messageLimit()
@@ -294,6 +320,28 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		}
 		return serve.out, nil
 	}
+	if m.Envelope.Metadata.Type == inbox.Subscribe {
+		entries, e := s.cfg.Sessions.Peek(ctx, id, 0)
+		if e != nil {
+			return RemoteDelivered{}, e
+		}
+		for _, entry := range entries {
+			if p, ok := entry.Item.Body.(event.PeerMessage); ok && p.From == m.From.Address(in.Peer) {
+				var old inbox.Envelope
+				if json.Unmarshal(p.Body, &old) == nil && old.MessageID == m.Envelope.MessageID {
+					before, _ := json.Marshal(old)
+					after, _ := json.Marshal(m.Envelope)
+					if string(before) != string(after) {
+						return refuse(RemoteMalformed, "subscription message ID already used with different contents", m)
+					}
+				}
+			}
+		}
+	}
+	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey}, m.Envelope)
+	if err != nil {
+		return RemoteDelivered{}, err
+	}
 	if err := s.takeArtifacts(ctx, meta, &m.Envelope, m.From.Address(in.Peer), true); err != nil {
 		return RemoteDelivered{}, err
 	}
@@ -328,7 +376,10 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		}
 	}
 	unlock()
-	out := RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: message.Type}
+	if err := s.sendSubscriptionReceipt(ctx, in, m, subscription); err != nil {
+		return RemoteDelivered{}, err
+	}
+	out := RemoteDelivered{Target: id, MessageID: m.Envelope.MessageID, Type: message.Type, Subscription: subscription}
 	// As for a message from any session that isn't a relation: one with nothing
 	// running it waits on its log. Waking it is a permission of its own, a peer's
 	// wake grant (C3-11), which would be checked here.

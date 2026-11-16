@@ -89,6 +89,8 @@ type Part struct {
 // Metadata is what omni adds to an A2A message, in the place A2A has for it. All of
 // it is the sender's to say, including Urgent, which is only a request.
 type Metadata struct {
+	Paths      []string            `json:"paths,omitempty"`       // subscribe contract paths, project-relative (v2)
+	Cancel     bool                `json:"cancel,omitempty"`      // cancel this sender's subscription (v2)
 	ForceFresh bool                `json:"force_fresh,omitempty"` // an ask must reach the session
 	Artifact   *artifacts.Receipt  `json:"artifact,omitempty"`    // receipt of a served answer
 	Artifacts  []artifacts.Version `json:"artifacts,omitempty"`   // share payloads, filled by the daemon
@@ -167,6 +169,12 @@ func (e Envelope) Validate() error {
 	}
 	if err != nil {
 		return err
+	}
+	if (len(m.Paths) > 0 || m.Cancel) && m.Type != Subscribe {
+		return errors.New("paths and cancel are only for subscribe")
+	}
+	if len(m.Paths) > artifacts.SubscriptionPathLimit || len(m.Topic) > 256 {
+		return errors.New("topic or paths exceed subscription bounds")
 	}
 	if m.ForceFresh && m.Type != Ask {
 		return errors.New("force_fresh is only for an ask")
@@ -458,6 +466,10 @@ func Sanitize(e Envelope) Envelope {
 		out.Parts[i] = Part{Text: clean(p.Text)}
 	}
 	m := &out.Metadata
+	m.Paths = slices.Clone(m.Paths)
+	for i := range m.Paths {
+		m.Paths[i] = clean(m.Paths[i])
+	}
 	if m.Artifact != nil {
 		r := *m.Artifact
 		r.Ref = clean(r.Ref)
