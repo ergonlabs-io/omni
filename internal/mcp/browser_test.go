@@ -135,26 +135,52 @@ type live struct {
 	profile  string
 	launcher *firstparty.Launcher
 	gate     *stepGate
-	tainted  atomic.Bool
 	mu       sync.Mutex
-	// by is what tainted the session once tainted is set: a page, unless a test says.
-	by      []event.TaintKind
-	queries []policy.Query
+	queries  []policy.Query
 	// egress is every connection the browser's egress proxy decided.
 	egress []egress.Decision
 }
 
-// taintedBy is what tainted the session, if it is.
-func (l *live) taintedBy() []event.TaintKind {
-	if !l.tainted.Load() {
-		return nil
-	}
+// taint reads the session's marks afresh before each step, as the native loop does.
+// This in-memory log cannot fail to read.
+func (l *log) taint() (bool, []event.TaintKind) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.by == nil {
-		return []event.TaintKind{event.TaintPage}
+	var by []event.TaintKind
+	for _, item := range l.items {
+		if mark, ok := item.Body.(event.Taint); ok {
+			if k := mark.Known(); !slices.Contains(by, k) {
+				by = append(by, k)
+			}
+		}
 	}
-	return slices.Clone(l.by)
+	return len(by) > 0, by
+}
+
+// markTaint lets a test bring in outside content explicitly, through the same log.
+func (l *live) markTaint(mark event.Taint) {
+	l.t.Helper()
+	if err := tools.MarkTaint(l.env, mark); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+func TestLiveTaintComesFromItsLog(t *testing.T) {
+	l := &live{bench: newBench(t)}
+	if tainted, by := l.log.taint(); tainted || len(by) != 0 {
+		t.Fatalf("empty log: tainted %v, by %v", tainted, by)
+	}
+	for _, kind := range []event.TaintKind{event.TaintPage, event.TaintPage, event.TaintFile, "unknown"} {
+		l.markTaint(event.Taint{Source: "test:" + string(kind), By: kind})
+	}
+	tainted, by := l.log.taint()
+	if !tainted || !slices.Equal(by, []event.TaintKind{event.TaintPage, event.TaintFile, event.TaintPeer}) {
+		t.Fatalf("tainted %v, by %v", tainted, by)
+	}
+	by[0] = event.TaintPeer
+	if _, again := l.log.taint(); again[0] != event.TaintPage {
+		t.Fatalf("a caller changed the log's taint: %v", again)
+	}
 }
 
 // heard is the egress proxy's observer.
@@ -231,11 +257,11 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 // wire gives l a session of its own, on launcher.
 func (l *live) wire(t *testing.T, launcher *firstparty.Launcher) {
 	l.bench = newBench(t, Shipped(launcher)...)
-	l.servers.opts.Tainted = l.tainted.Load
-	l.servers.opts.TaintedBy = l.taintedBy
+	l.servers.opts.Tainted = func() bool { tainted, _ := l.log.taint(); return tainted }
+	l.servers.opts.TaintedBy = func() []event.TaintKind { _, by := l.log.taint(); return by }
 	rules := policy.New(policy.Layers{})
 	l.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
-		q.Tainted, q.TaintedBy = l.tainted.Load(), l.taintedBy()
+		q.Tainted, q.TaintedBy = l.log.taint()
 		l.mu.Lock()
 		l.queries = append(l.queries, q)
 		l.mu.Unlock()
@@ -414,6 +440,33 @@ func (l *live) taints() int {
 		}
 	}
 	return n
+}
+
+func TestAPageReadTaintsTheLiveSessionAndTypingAsks(t *testing.T) {
+	site := newMockSite(t)
+	first := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	first.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	first.servers.Close()
+	// A fresh session inherits the page, but has not read any of its content yet.
+	l := first.next(t, "ses_read")
+	if l.servers.opts.Tainted() || len(l.servers.opts.TaintedBy()) != 0 {
+		t.Fatal("the fresh session inherited the previous session's taint")
+	}
+	read := l.text("browser_read", map[string]any{})
+	if !l.servers.opts.Tainted() || !slices.Equal(l.servers.opts.TaintedBy(), []event.TaintKind{event.TaintPage}) {
+		t.Fatal("reading the page didn't taint the session by page")
+	}
+	if l.gate.count() != 0 {
+		t.Fatal("reading the page asked for approval")
+	}
+	l.gate.answer = event.RejectOnce
+	out := l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "person@example.invalid"})
+	if !strings.Contains(out, "not approved") || l.gate.count() != 1 {
+		t.Fatalf("typing after a page read: %s; asked %d times", out, l.gate.count())
+	}
+	if asked := l.gate.last(); asked.Subject.Action == nil || asked.Subject.Action.Class != event.ClassType || asked.Subject.Action.Flow != event.FlowPage {
+		t.Errorf("asked %+v", asked)
+	}
 }
 
 // What makes a first-party server safe to leave a socket open holds of this one.
@@ -632,7 +685,6 @@ func TestEveryStepIsJudgedAsAnAction(t *testing.T) {
 	if !strings.Contains(read, "Untrusted content from "+origin) {
 		t.Errorf("not marked as untrusted:\n%s", read)
 	}
-	l.tainted.Store(true)
 
 	email := ref(t, read, "textbox", "Email")
 	if out := l.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); !strings.Contains(out, "Now at") {

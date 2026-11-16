@@ -150,7 +150,6 @@ for (const [name, f] of Object.entries(tries)) {
 	// Once the session has taken in a page, a script still reads, and goes anywhere on
 	// that site, with nobody asked: neither carries anything out. Going to another
 	// site would, so a person is asked, and says no here.
-	l.tainted.Store(true)
 	out, failed = l.script(`
 await _browser.navigate(` + jsString(site.url("/article")) + `);
 const headings = (await _browser.read()).split('\n').filter(l => l.startsWith('- heading')).length;

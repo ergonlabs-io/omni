@@ -95,8 +95,8 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	if out := l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name on order"), "text": "Ada Lovelace"}); !strings.Contains(out, "Now at") {
 		t.Fatalf("type: %s", out)
 	}
-	if n := l.gate.count(); n != 0 {
-		t.Fatalf("a clean session's typing asked: %+v", l.gate.last())
+	if n := l.gate.count(); n != 1 || l.gate.last().Subject.Action == nil || l.gate.last().Subject.Action.Class != event.ClassType {
+		t.Fatalf("typing after a page read wasn't put to a person: %+v", l.log.requests())
 	}
 
 	// The button is a payment, whatever it says of itself, and it posts elsewhere.
@@ -138,7 +138,7 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	}{
 		{navigateTool, event.StepDone, "Went to " + origin + "."},
 		{"browser_read", event.StepDone, "Read a page on " + origin + "."},
-		{typeTool, event.StepDone, "Typed into a page on " + origin + ", without sending it."},
+		{typeTool, event.StepDone, "Typed into a page on " + origin + ", without sending it. You said yes first."},
 		{clickTool, event.StepRejected, "Didn't pay on " + origin + ": nobody said yes."},
 	}
 	got := l.steps()
@@ -146,7 +146,7 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 		t.Fatalf("activity: %+v", got)
 	}
 	for i, w := range want {
-		if got[i].Tool != w.tool || got[i].Outcome != w.outcome || got[i].Text != w.text || got[i].Asked != (i == 3) {
+		if got[i].Tool != w.tool || got[i].Outcome != w.outcome || got[i].Text != w.text || got[i].Asked != (i == 2 || i == 3) {
 			t.Errorf("step %d: %+v, want %+v", i, got[i], w)
 		}
 	}
