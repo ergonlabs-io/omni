@@ -217,9 +217,6 @@ func superseded(t *Trace, steps []int, marks *[]Mark) {
 // else only the label of the account that was chosen. The person confirms it.
 func identitySource(t *Trace) *Identity {
 	for i, e := range t.Events {
-		if len(e.URLTemplateVars) == 0 {
-			continue
-		}
 		names, _ := templateVars(e.URLAfter)
 		if len(names) == 0 {
 			continue
@@ -240,13 +237,19 @@ func identitySource(t *Trace) *Identity {
 }
 
 // shownAs is the label an account was shown by, for display: the name of the element
-// clicked to get there, or the heading after.
+// clicked to get there, or the heading after, with its digits shown as {n}.
 func shownAs(events []Event, i int) string {
+	shown, _ := shownLabel(events, i)
+	return shown
+}
+
+// shownLabel is shownAs and the capture of the whole label, when it held a number.
+func shownLabel(events []Event, i int) (string, string) {
 	e := events[i]
 	if (e.Kind == KindClick || e.Kind == KindSelect) && e.Target != nil && e.Target.Name != Withheld && e.Target.Name != "" {
-		return e.Target.Name
+		return e.Target.Name, e.Target.NameRef
 	}
-	return e.HeadingAfter
+	return e.HeadingAfter, e.HeadingRef
 }
 
 func templateVars(tmpl string) ([]string, error) {

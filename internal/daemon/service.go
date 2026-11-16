@@ -119,13 +119,14 @@ func (s *Projects) RemoveProject(ctx context.Context, id event.ProjectID) error 
 		return fmt.Errorf("%w: %s still has %d sessions, so it can't be removed: delete them first", project.ErrHasSessions, id, n)
 	}
 	return s.Browsers.Retire(id, func() error {
-		if err := s.projects.Remove(id); err != nil {
-			return err
-		}
+		// What it kept goes first: a purge that fails leaves the project there, so the
+		// removal can be tried again and nothing is left with no project to find it by.
 		if s.Purge != nil {
-			return s.Purge(id)
+			if err := s.Purge(id); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.projects.Remove(id)
 	})
 }
 

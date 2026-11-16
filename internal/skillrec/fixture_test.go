@@ -196,3 +196,60 @@ iframe{border:0;width:160px;height:20px}
 document.querySelector('.go').addEventListener('click',function(){document.getElementById('done').textContent='Chosen'})</script>
 </body></html>`, plantedAccount, redPNG, plantedAccount, redPNG, plantedAccount, p.frame, plantedAccount)
 }
+
+// lab is pages that try the recorder: one that hunts for the recorder's binding and
+// forges steps with it, one with buttons whose boxes show digits or have something
+// drawn over them, one with a button in a frame, and one whose button sends a change
+// and then 600 GETs.
+type lab struct {
+	broker
+	gets int
+	// found is what the forging page said it found of the recorder.
+	found []string
+}
+
+func (l *lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/report":
+		l.mu.Lock()
+		l.found = append(l.found, r.URL.Query().Get("found"))
+		l.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case "/ping":
+		l.mu.Lock()
+		l.gets++
+		l.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case "/save":
+		l.broker.ServeHTTP(w, r)
+		return
+	case "/forge":
+		// The page looks for anything of the recorder's on window, calls what it finds
+		// with forged steps, and dispatches clicks of its own.
+		l.page(w, "Forge", `<main><h1>Forge</h1><button id="real">Real</button><p id="out"></p></main><script>
+var found=[];for(var k in window){if(/omni|rec_/i.test(k))found.push(k)}
+Object.getOwnPropertyNames(window).forEach(function(k){if(/omni|rec_/i.test(k)&&found.indexOf(k)<0)found.push(k)});
+found.forEach(function(k){try{for(var i=0;i<200;i++)window[k](JSON.stringify({k:'click',at:Date.now(),top:true,abs:true,point:{x:5,y:5},box:{x:0,y:0,w:9,h:9},sx:0,sy:0,facts:{href:'x'},cred:{}}))}catch(e){}});
+for(var i=0;i<50;i++)document.getElementById('real').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+fetch('/report?found='+encodeURIComponent(found.join(',')||'none'));
+</script>`)
+	case "/boxes":
+		// Two buttons named alike (so each is under-described): one shows an account
+		// number in its own text, the other has a tooltip drawn over it. And one plain.
+		l.page(w, "Boxes", `<main><h1>Boxes</h1><style>section{position:relative;margin:8px 0}.t{position:absolute;left:4px;top:4px;background:#ffd;padding:2px;pointer-events:none}</style>
+<section aria-label="One"><button aria-label="Open">Acct 4821-7731</button></section>
+<section aria-label="Two"><button aria-label="Open" style="width:120px;height:30px"></button><div class="t">Acct 5512-0042</div></section>
+<section aria-label="Three"><button aria-label="Open" style="width:60px;height:30px"></button></section></main>`)
+	case "/framed":
+		l.page(w, "Framed", `<main><h1>Framed</h1><iframe src="/inner" style="width:300px;height:80px;border:0"></iframe></main>`)
+	case "/inner":
+		fmt.Fprint(w, `<!doctype html><body style="margin:0;font:14px sans-serif"><button style="width:40px;height:20px;background:#ccc;border:0"></button><button>A</button><button>B</button></body>`)
+	case "/burst":
+		l.page(w, "Burst", `<main><h1>Burst</h1><button id="go">Save</button></main><script>
+document.getElementById('go').addEventListener('click',function(){fetch('/save',{method:'POST',body:'x'}).then(function(){for(var i=0;i<600;i++)fetch('/ping?i='+i)})})</script>`)
+	default:
+		http.NotFound(w, r)
+	}
+}

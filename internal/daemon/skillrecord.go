@@ -27,7 +27,12 @@ type Recordings struct {
 	Store    *skillrec.Store
 	Keys     keychain.Keychain
 	Fixtures *skillrun.Fixtures
+
+	stopSweep func()
 }
+
+// sweepEvery is how often retention runs while the daemon is up, as well as at start.
+const sweepEvery = time.Hour
 
 var _ api.Recordings = (*Recordings)(nil)
 
@@ -47,9 +52,26 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf f
 	if err := store.Recover(days); err != nil {
 		logf("recordings left by a daemon that stopped: %v", err)
 	}
-	if err := store.Sweep(days, nil); err != nil {
-		logf("removing old recordings and their captures: %v", err)
+	sweep := func() {
+		days := int(models.CaptureRetention() / (24 * time.Hour))
+		if err := store.Sweep(days, nil); err != nil {
+			logf("removing old recordings and their captures: %v", err)
+		}
 	}
+	sweep()
+	t := time.NewTicker(sweepEvery)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				sweep()
+			}
+		}
+	}()
+	r.stopSweep = func() { t.Stop(); close(done) }
 	return r
 }
 
@@ -78,7 +100,21 @@ func (r *Recordings) Start(ctx context.Context, project event.ProjectID, p api.S
 		return api.SkillRecordStatus{}, err
 	}
 	s, err := rec.Drain(ctx)
-	return status(s, 0), err
+	if err != nil {
+		// A recording that can't take its first steps would run on with nobody
+		// reading it: it stops here.
+		_ = r.Service.Abort(context.WithoutCancel(ctx), project, rec.ID())
+		return api.SkillRecordStatus{}, err
+	}
+	return status(s, 0), nil
+}
+
+// Abort stops a recording whose client went: it ends interrupted.
+func (r *Recordings) Abort(ctx context.Context, project event.ProjectID, id string) error {
+	if r == nil || r.Service == nil {
+		return nil
+	}
+	return r.Service.Abort(ctx, project, id)
 }
 
 // Control is one of the person's keys during a recording.
@@ -164,9 +200,15 @@ func Summary(t *skillrec.Trace) api.SkillRecordSummary {
 	return out
 }
 
-// Close leaves every recording in progress interrupted.
+// Close leaves every recording in progress interrupted, and stops the sweeps.
 func (r *Recordings) Close() {
-	if r != nil && r.Service != nil {
+	if r == nil {
+		return
+	}
+	if r.stopSweep != nil {
+		r.stopSweep()
+	}
+	if r.Service != nil {
 		r.Service.Close()
 	}
 }
@@ -175,6 +217,9 @@ func (r *Recordings) Close() {
 func (r *Recordings) Purge(project event.ProjectID) error {
 	if r == nil || r.Store == nil {
 		return nil
+	}
+	if r.Service != nil {
+		r.Service.AbortProject(context.Background(), project)
 	}
 	return r.Store.PurgeProject(project, r.Keys)
 }

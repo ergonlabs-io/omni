@@ -61,6 +61,8 @@ type Recorder struct {
 	stop    chan struct{}
 	done    chan struct{}
 	err     error
+	// abort is a recording whose person went: it stops interrupted.
+	abort bool
 }
 
 var hows = []string{"typed", "link_from_outside", "bookmark"}
@@ -132,11 +134,9 @@ func (rec *Recorder) loop() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		_, err := rec.drain(ctx)
 		cancel()
-		if err != nil {
-			rec.mu.Lock()
-			rec.err = err
-			rec.mu.Unlock()
-		}
+		rec.mu.Lock()
+		rec.err = err
+		rec.mu.Unlock()
 	}
 }
 
@@ -247,20 +247,21 @@ func (rec *Recorder) drain(ctx context.Context) (Status, error) {
 			if dr.N <= rec.drops {
 				continue
 			}
-			rec.drops = dr.N
-			var gone []int
 			for _, seq := range dr.Seqs {
 				rec.r.forget(seq, false)
 				if rec.kept[seq] {
-					gone = append(gone, seq)
 					delete(rec.kept, seq)
+					rec.steps--
+					rec.writes = slices.DeleteFunc(rec.writes, func(x int) bool { return x == seq })
 				}
 			}
 			for _, seq := range dr.FramesOnly {
 				rec.r.forget(seq, true)
 			}
 			if len(dr.Seqs) > 0 {
-				if err := rec.r.append(entry{Op: "drop", Seqs: dr.Seqs}); err != nil {
+				// The journal is written again without them: a sign-in's steps keep
+				// nothing, not even their targets or HMACs.
+				if err := rec.r.unwrite(dr.Seqs); err != nil {
 					return Status{}, err
 				}
 			}
@@ -269,22 +270,24 @@ func (rec *Recorder) drain(ctx context.Context) (Status, error) {
 					return Status{}, err
 				}
 			}
-			_ = gone
+			// Taken in only once it is applied, so a failure leaves it for the next drain.
+			rec.drops = dr.N
 		}
 		for _, w := range d.Events {
 			if w.Seq <= rec.after {
 				continue
 			}
-			rec.after = w.Seq
 			if err := rec.take(w); err != nil {
+				// Not taken: its captures go, and the next drain asks for it again.
+				rec.r.forget(w.Seq, false)
 				return Status{}, err
 			}
+			rec.after = w.Seq
 		}
+		// Every frame the browser holds is fetched, so none waits there: one the trace
+		// doesn't want is fetched and thrown away.
 		for _, seq := range d.Frames {
-			if !rec.kept[seq] || rec.noFrame[seq] {
-				continue
-			}
-			if err := rec.frame(ctx, seq); err != nil {
+			if err := rec.frame(ctx, seq, rec.kept[seq] && !rec.noFrame[seq]); err != nil {
 				return Status{}, err
 			}
 		}
@@ -342,8 +345,10 @@ func (rec *Recorder) take(w wire) error {
 			e.URLTemplateVars[names[i]] = ref
 		}
 	}
-	if h := clean(w.HeadingAfter); h != "" && !isValue(h) {
-		e.HeadingAfter = h
+	if h, ref, err := r.pageText(w.Seq, "heading", w.HeadingAfter); err != nil {
+		return err
+	} else if h != "" {
+		e.HeadingAfter, e.HeadingRef = h, ref
 	}
 	req := w.Requests
 	e.Requests = &Requests{NonGet: max(0, req.NonGet), Aborted: max(0, req.Aborted), OffOrigin: max(0, req.OffOrigin)}
@@ -362,6 +367,13 @@ func (rec *Recorder) take(w wire) error {
 			e.Secret = w.Secret
 			break
 		}
+		// The browser's detection is best-effort, so the daemon looks too: a value that
+		// is shaped like a credential, personal data, a card number or a short code is
+		// kept as nothing, with no HMAC (a code's would be found by trying them all).
+		if sensitiveValue(*w.Value) {
+			e.ValueWithheld = true
+			break
+		}
 		ref, err := r.capture(w.Seq, "lit", *w.Value)
 		if err != nil {
 			return err
@@ -377,7 +389,9 @@ func (rec *Recorder) take(w wire) error {
 			props = append(props, Proposal{Seq: w.Seq, Kind: "derivation", Tag: tag})
 		}
 	case KindSelect:
-		if w.Option != nil && !w.Secret {
+		if w.Option != nil && !w.Secret && sensitiveValue(*w.Option) {
+			e.ValueWithheld = true
+		} else if w.Option != nil && !w.Secret {
 			ref, err := r.capture(w.Seq, "opt", *w.Option)
 			if err != nil {
 				return err
@@ -414,13 +428,9 @@ func (rec *Recorder) take(w wire) error {
 }
 
 func (rec *Recorder) keep(e Event, props []Proposal) error {
-	if err := rec.r.append(entry{Op: "event", Event: &e}); err != nil {
+	// One line, so a step and its proposals are whole together or not at all.
+	if err := rec.r.append(entry{Op: "event", Event: &e, Proposals: props}); err != nil {
 		return err
-	}
-	if len(props) > 0 {
-		if err := rec.r.append(entry{Op: "proposals", Proposals: props}); err != nil {
-			return err
-		}
 	}
 	rec.kept[e.Seq] = true
 	if e.Kind != KindSignin {
@@ -433,43 +443,38 @@ func (rec *Recorder) keep(e Event, props []Proposal) error {
 	return nil
 }
 
-// target is a driver's target as the trace keeps it. A name that is a value on the
-// page, such as an amount, goes to a capture; one the scans refuse is Withheld. A row's
-// cells are a capture; its header names stay, scanned.
+// target is a driver's target as the trace keeps it. A page's text that holds a
+// digit (an amount, a date, the last digits of an account) is kept with each run of
+// digits as {n}, and the whole text as a capture; one the scans refuse is Withheld. A
+// row's cells are a capture; its header names stay, scanned and with digits masked.
 func (rec *Recorder) target(seq int, w *wireTarget) (*Target, bool, error) {
 	noFrame := longDigits(w.Name)
 	t := &Target{Ancestors: []Ancestor{}, MatchesAtRecord: max(0, w.Matches)}
 	if roleWord.MatchString(w.Role) {
 		t.Role = w.Role
 	}
-	switch name := clean(w.Name); {
-	case name != "" && name != Withheld && isValue(name):
-		ref, err := rec.r.capture(seq, "name", w.Name)
-		if err != nil {
-			return nil, false, err
-		}
-		t.NameRef = ref
+	name, ref, err := rec.r.pageText(seq, "name", w.Name)
+	if err != nil {
+		return nil, false, err
+	}
+	t.Name, t.NameRef = name, ref
+	if name == Withheld {
 		noFrame = true
-	default:
-		t.Name = name
-		if name == Withheld {
-			noFrame = true
-		}
 	}
 	for _, a := range w.Ancestors {
 		if !roleWord.MatchString(a.Role) {
 			continue
 		}
-		name := clean(a.Name)
-		if isValue(name) {
-			name = Withheld
+		name, ref, err := rec.r.pageText(seq, "name", a.Name)
+		if err != nil {
+			return nil, false, err
 		}
-		t.Ancestors = append(t.Ancestors, Ancestor{Role: a.Role, Name: name, Matches: max(0, a.Matches), MatchesWithin: max(0, a.MatchesWithin)})
+		t.Ancestors = append(t.Ancestors, Ancestor{Role: a.Role, Name: name, NameRef: ref, Matches: max(0, a.Matches), MatchesWithin: max(0, a.MatchesWithin)})
 	}
 	if w.Row != nil {
 		row := &Row{Position: max(0, w.Row.Position), Count: max(0, w.Row.Count)}
 		for _, h := range w.Row.Headers {
-			row.Headers = append(row.Headers, clean(h))
+			row.Headers = append(row.Headers, maskDigits(clean(h)))
 		}
 		if len(w.Row.Cells) > 0 {
 			ref, err := rec.r.capture(seq, "row", w.Row.Cells)
@@ -484,9 +489,9 @@ func (rec *Recorder) target(seq int, w *wireTarget) (*Target, bool, error) {
 }
 
 // frame fetches a step's keyframe, masks it, and keeps the masked bytes only.
-func (rec *Recorder) frame(ctx context.Context, seq int) error {
+func (rec *Recorder) frame(ctx context.Context, seq int, want bool) error {
 	raw, err := rec.o.Pane.Do(ctx, map[string]any{"op": "record", "do": "frame", "seq": seq})
-	if err != nil {
+	if err != nil || !want {
 		return err
 	}
 	var f struct {
@@ -572,9 +577,22 @@ func (rec *Recorder) Output(ctx context.Context, name string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	ctxOut := &OutputContext{Label: clean(o.Context.Label), Region: clean(o.Context.Region), PeriodText: clean(o.Context.PeriodText), CurrencyText: clean(o.Context.CurrencyText)}
-	if isValue(ctxOut.Label) {
-		ctxOut.Label = Withheld
+	ctxOut := &OutputContext{}
+	for _, f := range []struct {
+		name, text string
+		to         *string
+	}{{"label", o.Context.Label, &ctxOut.Label}, {"region", o.Context.Region, &ctxOut.Region}, {"period_text", o.Context.PeriodText, &ctxOut.PeriodText}, {"currency_text", o.Context.CurrencyText, &ctxOut.CurrencyText}} {
+		shown, ref, err := rec.r.pageText(o.Seq, "context", f.text)
+		if err != nil {
+			return 0, err
+		}
+		*f.to = shown
+		if ref != "" {
+			if ctxOut.Refs == nil {
+				ctxOut.Refs = map[string]string{}
+			}
+			ctxOut.Refs[f.name] = ref
+		}
 	}
 	if o.Value != "" {
 		ref, err := rec.r.capture(o.Seq, "out", o.Value)
@@ -637,8 +655,10 @@ func (rec *Recorder) Stop(ctx context.Context) (*Trace, error) {
 	_, drainErr := rec.drain(ctx)
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
+	// A recording that couldn't take every step is interrupted, never recorded: what
+	// it has is all up to the step it last took whole.
 	state := StateRecorded
-	if stopErr != nil || drainErr != nil {
+	if stopErr != nil || drainErr != nil || rec.abort {
 		state = StateInterrupted
 	}
 	t, err := rec.r.finish(state)

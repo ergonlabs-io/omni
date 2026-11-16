@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -239,6 +240,63 @@ func (r *Recording) capture(seq int, kind string, v any) (string, error) {
 	return ref, nil
 }
 
+// pageText is a page's text as the trace keeps it: inline when it holds no digit;
+// otherwise each run of digits shows as {n} and the whole text is a capture. A text
+// the scans refuse is Withheld, and kept nowhere.
+func (r *Recording) pageText(seq int, kind, s string) (string, string, error) {
+	c := clean(s)
+	if c == "" || c == Withheld || !strings.ContainsFunc(c, unicode.IsDigit) {
+		return c, "", nil
+	}
+	ref, err := r.capture(seq, kind, c)
+	if err != nil {
+		return "", "", err
+	}
+	return maskDigits(c), ref, nil
+}
+
+// unwrite takes steps out of the journal itself, written again whole through a
+// rename, and notes the take-back so marks and notes on them go too.
+func (r *Recording) unwrite(seqs []int) error {
+	path := filepath.Join(r.dir, "journal.jsonl")
+	entries, err := readJournal(path)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	for _, e := range entries {
+		if e.Op == "event" && e.Event != nil && slices.Contains(seqs, e.Event.Seq) {
+			continue
+		}
+		if e.Op == "proposals" {
+			e.Proposals = slices.DeleteFunc(e.Proposals, func(p Proposal) bool { return slices.Contains(seqs, p.Seq) })
+			if len(e.Proposals) == 0 {
+				continue
+			}
+		}
+		data, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		buf.Write(append(data, '\n'))
+	}
+	data, _ := json.Marshal(entry{Op: "drop", Seqs: seqs})
+	buf.Write(append(data, '\n'))
+	if r.j != nil {
+		r.j.Close()
+		r.j = nil
+	}
+	if err := writeFile(path, buf.Bytes()); err != nil {
+		return err
+	}
+	j, err := openJournal(r.dir)
+	if err != nil {
+		return err
+	}
+	r.j = j
+	return nil
+}
+
 // idCapture is an identifier's capture: the same identifier is the same reference.
 func (r *Recording) idCapture(seq int, id string) (string, error) {
 	if ref, ok := r.ids[id]; ok {
@@ -328,6 +386,7 @@ func (s *Store) compile(dir string, meta Meta) (*Trace, error) {
 			if e.Event != nil {
 				t.Events = append(t.Events, *e.Event)
 			}
+			t.Proposals = append(t.Proposals, e.Proposals...)
 		case "drop":
 			for _, seq := range e.Seqs {
 				gone[seq] = true
@@ -372,10 +431,16 @@ func (s *Store) compile(dir string, meta Meta) (*Trace, error) {
 	t.Notes = slices.DeleteFunc(t.Notes, func(n Note) bool { return !keep(n.Seq) })
 	t.Proposals = slices.DeleteFunc(t.Proposals, func(p Proposal) bool { return !keep(p.Seq) })
 	if !meta.CapturesGone.IsZero() {
-		// The captures are gone, and every reference with them.
+		// The captures are gone, and every reference with them, and the HMACs, whose
+		// key went too.
+		t.CapturesGone = true
 		for i := range t.Events {
-			t.Events[i].FrameRef = ""
+			unref(&t.Events[i])
 		}
+		if t.Identity != nil {
+			t.Identity.IDRef = ""
+		}
+		t.Proposals = slices.DeleteFunc(t.Proposals, func(p Proposal) bool { return p.Kind == "link" })
 	}
 	derive(t)
 	if err := writeJSON(filepath.Join(dir, "trace.json"), t); err != nil {
@@ -585,4 +650,22 @@ func (s *Store) Skills(project event.ProjectID) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// unref clears every capture reference an event holds.
+func unref(e *Event) {
+	e.FrameRef, e.ExcerptRef, e.ValueRef, e.OptionRef, e.ValueHMAC, e.HeadingRef = "", "", "", "", "", ""
+	e.URLTemplateVars, e.Attrs = nil, nil
+	if t := e.Target; t != nil {
+		t.NameRef = ""
+		for i := range t.Ancestors {
+			t.Ancestors[i].NameRef = ""
+		}
+		if t.Row != nil {
+			t.Row.CellsRef = ""
+		}
+	}
+	if c := e.Context; c != nil {
+		c.ValueRef, c.Refs = "", nil
+	}
 }

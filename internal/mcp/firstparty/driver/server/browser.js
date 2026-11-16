@@ -438,6 +438,7 @@ async function browser() {
   if (recording()) await recorder(ctx);
   ctx.on('page', (p) => {
     watch(p);
+    if (recording()) recAttach(p).catch(() => {});
     state.page = p;
     if (state.viewport.width !== VIEWPORT.width || state.viewport.height !== VIEWPORT.height) p.setViewportSize(state.viewport).catch(() => {});
     changed();
@@ -493,6 +494,10 @@ function pathOf(raw) {
 }
 
 function seen(kind, method, raw, extra) {
+  if (recording() && kind !== 'sent') {
+    rec.reqs.push({ kind, at: Date.now() });
+    if (rec.reqs.length > 8192) rec.reqs.splice(0, rec.reqs.length - 8192);
+  }
   state.requests.push({ kind, method, origin: originOf(raw), path: pathOf(raw), at: Date.now(), ...(extra || {}) });
   if (state.requests.length > 512) state.requests.splice(0, state.requests.length - 512);
   state.lastAt = Date.now();
@@ -629,12 +634,48 @@ const rec = {
   excerpted: new Set(),
   sentDocs: new Map(), // document -> steps on it the daemon already has
   lastSent: null,
+  source: '',
+  attached: new WeakSet(),
+  // reqs are the requests a step can count, oldest first: every one that wasn't a plain
+  // GET to a run's origin. Kept apart from the interceptor's own list, which a busy
+  // page rolls over.
+  reqs: [],
+  rate: new WeakMap(), // page -> {at, n}: step messages in the current second
+  lost: 0, // step messages refused because the inbox was full or too fast
 };
+
+// A page's messages are bounded: so many waiting steps, so many a second, so big.
+const REC_INBOX_MAX = 64;
+const REC_RATE = 20;
+const REC_MESSAGE_MAX = 64 * 1024;
+const REC_FRAMES_MAX = 32;
+
+// The listeners run in an isolated world of every page, a script context of the
+// driver's own beside the page's: they see the same DOM and events, and the page sees
+// none of them. The binding is exposed only in that world, so no page script can call
+// it, forge a step or flood the driver with them. (Chrome's isolated worlds; the page's
+// main world has nothing of the recorder in it.)
+const REC_WORLD = 'omni_recorder';
 
 async function recorder(ctx) {
   rec.binding = `__omni_rec_${crypto.randomBytes(8).toString('hex')}`;
-  await ctx.exposeBinding(rec.binding, (source, m) => recHeard(source, m));
-  await ctx.addInitScript({ content: `(${pageRecorder.toString()})(${JSON.stringify(rec.binding)}, ${inPage.toString()});` });
+  rec.source = `(${pageRecorder.toString()})(${JSON.stringify(rec.binding)}, ${inPage.toString()});`;
+  for (const p of ctx.pages()) await recAttach(p).catch(() => {});
+}
+
+// recAttach puts the listeners into a page's isolated world, for its every document
+// from now, and the one it has.
+async function recAttach(pg) {
+  if (!recording() || !rec.source || rec.attached.has(pg)) return;
+  rec.attached.add(pg);
+  const cdp = await cdpFor(pg);
+  cdp.on('Runtime.bindingCalled', (ev) => {
+    if (ev && ev.name === rec.binding) recHeard(pg, ev.payload);
+  });
+  await cdp.send('Runtime.enable');
+  await cdp.send('Runtime.addBinding', { name: rec.binding, executionContextName: REC_WORLD });
+  await cdp.send('Page.enable');
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: rec.source, worldName: REC_WORLD, runImmediately: true });
 }
 
 // pageRecorder runs in every frame of every page, before the page's own scripts. It
@@ -647,18 +688,80 @@ function pageRecorder(binding, inPage) {
   if (typeof call !== 'function') return;
   const send = (m) => {
     try {
-      const r = call(m);
-      if (r && typeof r.catch === 'function') r.catch(() => {});
+      call(JSON.stringify(m));
     } catch {
       // The driver is gone.
     }
   };
   const top = win === win.top;
   const now = () => Date.now();
-  const scroll = () => ({ sx: win.scrollX, sy: win.scrollY });
+  // lift is where this frame's viewport sits in the top one, through each frame
+  // element above it, or null for a frame of another origin.
+  const lift = () => {
+    let x = 0;
+    let y = 0;
+    try {
+      for (let w = win; w !== w.top; w = w.parent) {
+        const fe = w.frameElement;
+        if (!fe) return null;
+        const r = fe.getBoundingClientRect();
+        x += r.left + fe.clientLeft;
+        y += r.top + fe.clientTop;
+      }
+    } catch {
+      return null;
+    }
+    return { x, y };
+  };
+  // Places are the top viewport's, and the scroll the top window's, where they can be:
+  // abs says so. A frame of another origin has only its own.
+  const scroll = () => {
+    const off = lift();
+    if (!off) return { sx: win.scrollX, sy: win.scrollY, abs: false };
+    return { sx: win.top.scrollX, sy: win.top.scrollY, abs: true, ox: off.x, oy: off.y };
+  };
   const boxOf = (el) => {
     const r = el.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
+    const off = lift() || { x: 0, y: 0 };
+    return { x: r.left + off.x, y: r.top + off.y, w: r.width, h: r.height };
+  };
+  const pointOf = (x, y) => {
+    const off = lift() || { x: 0, y: 0 };
+    return { x: x + off.x, y: y + off.y };
+  };
+  // vouch is what a keyframe of el would show, read from everything there, not only
+  // its accessible name: the digits in its text, its values and its pictures' words,
+  // and whether anything else is drawn over its box (a sticky header, a tooltip).
+  const vouch = (el) => {
+    const parts = [el.innerText || '', el.value || ''];
+    for (const x of el.querySelectorAll('*')) {
+      for (const a of ['alt', 'title', 'aria-label', 'placeholder', 'value']) if (x.getAttribute && x.getAttribute(a)) parts.push(x.getAttribute(a));
+      if (x.value) parts.push(String(x.value));
+    }
+    for (const pseudo of ['::before', '::after']) parts.push(String(win.getComputedStyle(el, pseudo).content || ''));
+    // Anything visible whose box meets the target's, other than the target, what is in
+    // it and what it is in, may be drawn over it: by box, not by hit-testing, which
+    // doesn't see what takes no pointer events. Too many to look at is no frame.
+    let over = false;
+    const r = el.getBoundingClientRect();
+    let n = 0;
+    for (const x of doc.querySelectorAll('body *')) {
+      if (++n > 5000) {
+        over = true;
+        break;
+      }
+      if (x === el || el.contains(x) || x.contains(el)) continue;
+      const q = x.getBoundingClientRect();
+      const w = Math.min(r.right, q.right) - Math.max(r.left, q.left);
+      const h = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top);
+      if (w <= 1 || h <= 1) continue;
+      const cs = win.getComputedStyle(x);
+      if (cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) continue;
+      over = true;
+      break;
+    }
+    const digits = (parts.join(' ').match(/\d/g) || []).length;
+    return { digits, over };
   };
   const ask = (el, op) => {
     try {
@@ -677,7 +780,7 @@ function pageRecorder(binding, inPage) {
   let lastClick = null;
   let lastClickAt = 0;
   const typing = new WeakSet();
-  if (top) send({ k: 'doc' });
+  if (top) send({ k: 'doc', top: true });
 
   doc.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
@@ -692,8 +795,14 @@ function pageRecorder(binding, inPage) {
     lastClickAt = now();
     const b = boxOf(el);
     // A click from the keyboard has no place: it is the element's middle.
-    const point = e.detail === 0 && e.clientX === 0 && e.clientY === 0 ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : { x: e.clientX, y: e.clientY };
-    send({ k: 'click', at: now(), top, point, box: b, ...scroll(), facts: f, cred: ask(null, 'credpage') || {}, opaque: ask(el, 'opaque') || [] });
+    const point = e.detail === 0 && e.clientX === 0 && e.clientY === 0 ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : pointOf(e.clientX, e.clientY);
+    let v = null;
+    try {
+      v = vouch(el);
+    } catch {
+      v = null;
+    }
+    send({ k: 'click', at: now(), top, point, box: b, ...scroll(), facts: f, cred: ask(null, 'credpage') || {}, opaque: ask(el, 'opaque') || [], vouch: v });
   }, true);
 
   doc.addEventListener('input', (e) => {
@@ -783,14 +892,18 @@ function recHMAC(text) {
   return crypto.createHmac('sha256', rec.key).update(String(text).replace(/\s+/g, ' ').trim().toLowerCase()).digest('hex');
 }
 
-function recHeard(source, m) {
-  if (!rec.on || !m || typeof m !== 'object' || typeof m.k !== 'string') return;
-  const pg = source && source.page;
-  if (!pg || pg.isClosed()) return;
-  const frame = source.frame;
+function recHeard(pg, raw) {
+  if (!rec.on || typeof raw !== 'string' || raw.length > REC_MESSAGE_MAX || !pg || pg.isClosed()) return;
+  let m;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!m || typeof m !== 'object' || typeof m.k !== 'string') return;
   switch (m.k) {
     case 'doc':
-      if (frame === pg.mainFrame()) rec.docs.set(pg, ++rec.doc);
+      if (m.top === true) rec.docs.set(pg, ++rec.doc);
       recDirty(pg);
       return;
     case 'dirty':
@@ -812,7 +925,17 @@ function recHeard(source, m) {
     case 'submit': {
       if (rec.paused) return;
       const at = Date.now();
-      rec.inbox.push({ m, pg, frame, tree: rec.trees.get(pg) || null, doc: rec.docs.get(pg) || 0, at, from: m.k === 'type' && rec.typingFrom ? rec.typingFrom : at, scrolls: rec.scrolls });
+      // A page acting faster than a person, or a backlog, is refused, and counted.
+      let r = rec.rate.get(pg);
+      if (!r || at - r.at >= 1000) {
+        r = { at, n: 0 };
+        rec.rate.set(pg, r);
+      }
+      if (++r.n > REC_RATE || rec.inbox.length >= REC_INBOX_MAX) {
+        rec.lost++;
+        return;
+      }
+      rec.inbox.push({ m, pg, tree: rec.trees.get(pg) || null, doc: rec.docs.get(pg) || 0, at, from: m.k === 'type' && rec.typingFrom ? rec.typingFrom : at, scrolls: rec.scrolls });
       if (m.k === 'type') rec.typingFrom = 0;
       rec.scrolls = 0;
       rec.lastStepAt = at;
@@ -938,7 +1061,8 @@ function recPump() {
       try {
         await recFinish(rec.inbox[0]);
       } catch (err) {
-        process.stderr.write(`omni.browser: recording a step: ${firstLine(err).slice(0, 120)}\n`);
+        // Nothing of the error: it may name an address, with its query.
+        process.stderr.write('omni.browser: a step of the recording couldn\'t be read\n');
       }
       rec.inbox.shift();
     }
@@ -988,6 +1112,24 @@ function recHit(tree, pt) {
   };
   visit(tree.nodes, [], 0, 0);
   return best;
+}
+
+// recPlace is a node's box in the top viewport, through the frames it is in.
+function recPlace(tree, want) {
+  let out = null;
+  const visit = (list, ox, oy) => {
+    for (const n of list) {
+      if (out || !n || typeof n !== 'object') continue;
+      if (n === want) {
+        if (n.box) out = { x: n.box.x + ox, y: n.box.y + oy, w: n.box.width, h: n.box.height };
+        return;
+      }
+      const inner = n.role === 'iframe' && n.box ? [n.box.x + ox, n.box.y + oy] : [ox, oy];
+      visit(n.children || [], inner[0], inner[1]);
+    }
+  };
+  visit(tree.nodes, 0, 0);
+  return out;
 }
 
 function recLocator(n) {
@@ -1131,7 +1273,11 @@ async function recNavigated(pg) {
     else if (h.index === was.index + 1 && h.urls.length === was.urls.length && was.urls[h.index] === h.urls[h.index]) how = 'forward';
   }
   rec.lastStepAt = at;
-  rec.inbox.push({ m: { k: 'navigate', how, top: true, facts: {}, cred: {} }, pg, frame: pg.mainFrame(), tree: null, doc: 0, at, from: at, scrolls: rec.scrolls, before: (was && was.urls[was.index]) || '' });
+  if (rec.inbox.length >= REC_INBOX_MAX) {
+    rec.lost++;
+    return;
+  }
+  rec.inbox.push({ m: { k: 'navigate', how, top: true, abs: true, facts: {}, cred: {} }, pg, tree: null, doc: 0, at, from: at, scrolls: rec.scrolls, before: (was && was.urls[was.index]) || '' });
   rec.scrolls = 0;
   recPump();
 }
@@ -1146,18 +1292,10 @@ async function recFinish(e) {
   let tree = e.tree;
   let hit = null;
   let pt = null;
-  if (kind !== 'navigate' && m.point) {
-    let ox = 0;
-    let oy = 0;
-    if (!m.top && e.frame) {
-      const fe = await e.frame.frameElement().catch(() => null);
-      const fb = fe ? await fe.boundingBox().catch(() => null) : null;
-      if (fb) {
-        ox = fb.x;
-        oy = fb.y;
-      }
-    }
-    const at = (t) => (m.top ? { x: m.point.x + (Number(m.sx) || 0) - t.sx, y: m.point.y + (Number(m.sy) || 0) - t.sy } : { x: m.point.x + ox, y: m.point.y + oy });
+  // Only a place in the top viewport can be found in the tree: a frame of another
+  // origin's steps keep no target.
+  if (kind !== 'navigate' && m.point && m.abs) {
+    const at = (t) => ({ x: m.point.x + (Number(m.sx) || 0) - t.sx, y: m.point.y + (Number(m.sy) || 0) - t.sy });
     if (tree) {
       pt = at(tree);
       hit = recHit(tree, pt);
@@ -1180,7 +1318,10 @@ async function recFinish(e) {
   // A keyframe, while the page is still the one acted on: only for a step its target
   // doesn't describe, and never on a sign-in, a security step or a page with a QR code.
   let frame = null;
-  if (hit && !sure && !signin && m.top && !(tree && tree.cred.qr) && !(m.cred && m.cred.qr) && !['signin', 'security', 'captcha', 'pay', 'trade'].includes(cls) && (rec.docs.get(pg) || 0) === e.doc) {
+  // The listener read what the box would show: no digits in any of it, and nothing
+  // drawn over it, or no frame. Only a click is framed: a field's frame shows its value.
+  const vouched = kind === 'click' && m.vouch && typeof m.vouch === 'object' && m.vouch.digits === 0 && m.vouch.over === false;
+  if (hit && !sure && vouched && !signin && m.abs && !(tree && tree.cred.qr) && !(m.cred && m.cred.qr) && !['signin', 'security', 'captcha', 'pay', 'trade'].includes(cls) && (rec.docs.get(pg) || 0) === e.doc) {
     frame = await recCrop(pg, tree, hit, m).catch(() => null);
   }
   const end = await recQuiet(e);
@@ -1190,7 +1331,7 @@ async function recFinish(e) {
   // A step that made its own page a sign-in, as one that shows a password field does,
   // is that sign-in's.
   if (kind !== 'navigate' && rec.credDocs.has(e.doc)) signin = true;
-  const mine = state.requests.filter((r) => r.at >= e.from && r.at < end);
+  const mine = rec.reqs.filter((r) => r.at >= e.from && r.at < end);
   const requests = { non_get: mine.filter((r) => r.kind === 'write').length, aborted: mine.filter((r) => r.kind === 'blocked' || r.kind === 'socket_blocked').length, off_origin: mine.filter((r) => r.kind === 'off_origin').length };
   const h = await recHistory(now);
   if (h) rec.hist.set(now, h);
@@ -1242,7 +1383,11 @@ async function recFinish(e) {
   }
   const seq = recEmit(out);
   if (hit) rec.last = { tree, hit, seq };
-  if (frame) rec.frames.set(seq, frame);
+  if (frame) {
+    rec.frames.set(seq, frame);
+    // Frames the daemon never fetched don't pile up: the oldest go.
+    while (rec.frames.size > REC_FRAMES_MAX) rec.frames.delete(rec.frames.keys().next().value);
+  }
   rec.lastFinished = Date.now();
 }
 
@@ -1305,7 +1450,7 @@ function recStatus() {
   const t = pg ? rec.trees.get(pg) : null;
   const dirty = pg ? rec.dirtyAt.get(pg) || 0 : 0;
   const busy = pg ? !!(rec.refreshes.get(pg) || {}).busy : false;
-  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, path: pg ? pathOf(pg.url()) : '' };
+  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '' };
 }
 
 // record is the daemon's hand on a recording, through omni_pane: start it, drain whole
@@ -1371,10 +1516,10 @@ async function record(args) {
       const t = await recTree(state.page);
       const hits = locate(t.nodes, args.locator);
       const out = { matches: hits.length };
-      if (hits.length === 1 && hits[0].box) {
-        const b = hits[0].box;
-        out.x = Math.round(b.x + b.width / 2);
-        out.y = Math.round(b.y + b.height / 2);
+      const at = hits.length === 1 ? recPlace(t, hits[0]) : null;
+      if (at) {
+        out.x = Math.round(at.x + at.w / 2);
+        out.y = Math.round(at.y + at.h / 2);
       }
       return out;
     }
@@ -2713,7 +2858,7 @@ function broadcast(msg) {
 
 const cdps = new WeakMap();
 async function cdpFor(p) {
-  if (!cdps.has(p)) cdps.set(p, state.ctx.newCDPSession(p));
+  if (!cdps.has(p)) cdps.set(p, p.context().newCDPSession(p));
   return cdps.get(p);
 }
 

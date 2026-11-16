@@ -95,3 +95,57 @@ func longDigits(s string) bool {
 	}
 	return false
 }
+
+// digitRun is a number as a page writes one: digits, perhaps grouped.
+var digitRun = regexp.MustCompile(`\d+(?:[.,'\x{2009}\x{00a0} ]\d+)*`)
+
+// maskDigits shows each number in a text as {n}.
+func maskDigits(s string) string {
+	if s == Withheld {
+		return s
+	}
+	return digitRun.ReplaceAllString(s, "{n}")
+}
+
+var shortCode = regexp.MustCompile(`^\d{4,8}$`)
+
+// sensitiveValue reports a typed value the trace keeps nothing of, not even an HMAC:
+// credential-shaped, personal data, a card number, or a short code such as a PIN or a
+// one-time code.
+func sensitiveValue(v string) bool {
+	t := strings.TrimSpace(v)
+	if t == "" {
+		return false
+	}
+	return secretShaped(t) || pii(t) || luhn(t) || shortCode.MatchString(strings.Join(strings.Fields(t), ""))
+}
+
+// luhn reports a card number: 12 to 19 digits, spaces and dashes aside, that pass the
+// Luhn check.
+func luhn(s string) bool {
+	var d []int
+	for _, r := range s {
+		switch {
+		case unicode.IsDigit(r):
+			d = append(d, int(r-'0'))
+		case r == ' ' || r == '-':
+		default:
+			return false
+		}
+	}
+	if len(d) < 12 || len(d) > 19 {
+		return false
+	}
+	sum := 0
+	for i := range d {
+		v := d[len(d)-1-i]
+		if i%2 == 1 {
+			v *= 2
+			if v > 9 {
+				v -= 9
+			}
+		}
+		sum += v
+	}
+	return sum%10 == 0
+}

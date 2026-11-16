@@ -66,6 +66,9 @@ type Trace struct {
 	// AttendedOnly is a skill whose account can be told only by an ambiguous label:
 	// it never runs unattended, and each run asks the person to choose.
 	AttendedOnly bool `json:"attended_only,omitempty"`
+	// CapturesGone is a trace whose captures retention deleted: it holds no
+	// reference into them any more.
+	CapturesGone bool `json:"captures_gone,omitempty"`
 }
 
 // Start is where the recording began, as a path template, and how the person got there.
@@ -88,6 +91,7 @@ type Event struct {
 	URLAfter        string            `json:"url_after,omitempty"`
 	URLTemplateVars map[string]string `json:"url_template_vars,omitempty"`
 	HeadingAfter    string            `json:"heading_after,omitempty"`
+	HeadingRef      string            `json:"heading_ref,omitempty"`
 	Requests        *Requests         `json:"requests,omitempty"`
 	// Write is a step that set off a request that wasn't a GET.
 	Write bool `json:"write,omitempty"`
@@ -102,6 +106,9 @@ type Event struct {
 	// Secret is a field detection called a password, card or code field: nothing of
 	// it is kept.
 	Secret bool `json:"secret,omitempty"`
+	// ValueWithheld is a value the daemon's own scan found sensitive: nothing of it,
+	// not even its HMAC, is kept.
+	ValueWithheld bool `json:"value_withheld,omitempty"`
 	// UndoneBy and SupersededBy are code's: offered to the person as pre-ticked mistake
 	// marks, never applied silently.
 	UndoneBy     int    `json:"undone_by,omitempty"`
@@ -128,8 +135,8 @@ type Event struct {
 type Target struct {
 	Role string `json:"role"`
 	Name string `json:"name"`
-	// NameRef is the name as a capture, when it was a value (an amount, a number)
-	// rather than a label.
+	// NameRef is the whole name as a capture, when it held a number: Name then shows
+	// each run of digits as {n}.
 	NameRef string `json:"name_ref,omitempty"`
 	// Ancestors are the nearest landmarks, regions and table, nearest first, from the
 	// same full tree a run's resolve uses.
@@ -145,6 +152,7 @@ type Target struct {
 type Ancestor struct {
 	Role          string `json:"role"`
 	Name          string `json:"name,omitempty"`
+	NameRef       string `json:"name_ref,omitempty"`
 	Matches       int    `json:"matches"`
 	MatchesWithin int    `json:"matches_within"`
 }
@@ -180,6 +188,8 @@ type OutputContext struct {
 	PeriodText   string `json:"period_text,omitempty"`
 	CurrencyText string `json:"currency_text,omitempty"`
 	ValueRef     string `json:"value_ref,omitempty"`
+	// Refs are the whole texts, as captures, of the fields above that held a number.
+	Refs map[string]string `json:"refs,omitempty"`
 }
 
 // Identity is which account the steps were about: the source code found for it,

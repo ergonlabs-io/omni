@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
@@ -33,6 +34,13 @@ func (f *fakeRecordings) Control(_ context.Context, project event.ProjectID, p S
 	defer f.mu.Unlock()
 	f.ops = append(f.ops, p.Op)
 	return SkillRecordStatus{RecordingID: p.RecordingID, Seq: 3}, nil
+}
+
+func (f *fakeRecordings) Abort(_ context.Context, project event.ProjectID, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ops = append(f.ops, "abort "+id)
+	return nil
 }
 
 func (f *fakeRecordings) Stop(_ context.Context, project event.ProjectID, id string) (SkillRecordSummary, error) {
@@ -94,11 +102,48 @@ func TestOnlyAPersonStartsARecording(t *testing.T) {
 	if got.RecordingID == "" || len(rec.starts) != 1 || rec.starts[0].Token != "" || rec.where[0] != s.ProjectID {
 		t.Fatalf("%+v %+v", got, rec.starts)
 	}
-	ctl := rpc[SkillRecordStatus](t, person, "skill.record.control", SkillRecordControlParams{SkillRecordRef: SkillRecordRef{ProjectID: s.ProjectID, RecordingID: got.RecordingID}, Op: "mistake"})
-	sum := rpc[SkillRecordSummary](t, person, "skill.record.stop", SkillRecordRef{ProjectID: s.ProjectID, RecordingID: got.RecordingID})
+	// Controls need the token too: without it, a process in a session can't steer or
+	// stop the person's recording.
+	ref := SkillRecordRef{ProjectID: s.ProjectID, RecordingID: got.RecordingID}
+	refused(t, inside, "skill.record.control", SkillRecordControlParams{SkillRecordRef: ref, Op: "pause"}, CodeNotPermitted)
+	refused(t, inside, "skill.record.stop", ref, CodeNotPermitted)
+	if len(rec.ops) != 0 {
+		t.Fatalf("a control with no token reached the recorder: %v", rec.ops)
+	}
+	ref.Token = start.Token
+	ctl := rpc[SkillRecordStatus](t, person, "skill.record.control", SkillRecordControlParams{SkillRecordRef: ref, Op: "mistake"})
+	sum := rpc[SkillRecordSummary](t, person, "skill.record.stop", ref)
 	if ctl.Seq != 3 || sum.Steps != 4 || !slices.Equal(rec.ops, []string{"mistake", "stop"}) {
 		t.Fatalf("%+v %+v %v", ctl, sum, rec.ops)
 	}
 	// A project that isn't there is refused before the recorder hears of it.
-	refused(t, person, "skill.record.stop", SkillRecordRef{ProjectID: "prj_nowhere", RecordingID: got.RecordingID}, CodeNotFound)
+	refused(t, person, "skill.record.stop", SkillRecordRef{ProjectID: "prj_nowhere", RecordingID: got.RecordingID, Token: start.Token}, CodeNotFound)
+}
+
+// A recording is its client's: when the connection goes, a terminal closed or killed,
+// the recording stops, interrupted, rather than run on with nobody reading it.
+func TestARecordingStopsWithItsConnection(t *testing.T) {
+	h, f := terminalHarness(t)
+	rec := &fakeRecordings{}
+	h.srv.cfg.Recordings = rec
+	c := h.client("person")
+	s := h.session(c, "s")
+	f.connectAs(theirClient)
+	person := h.client("theirs")
+	start := SkillRecordStartParams{ProjectID: s.ProjectID, Name: "read-portfolio", URL: "http://127.0.0.1:1/accounts", Token: tokenOf(t, person)}
+	got := rpc[SkillRecordStatus](t, person, "skill.record.start", start)
+	person.Close()
+	deadline := time.Now().Add(testTimeout)
+	for {
+		rec.mu.Lock()
+		ops := slices.Clone(rec.ops)
+		rec.mu.Unlock()
+		if slices.Contains(ops, "abort "+got.RecordingID) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the recording outlived its connection: %v", ops)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

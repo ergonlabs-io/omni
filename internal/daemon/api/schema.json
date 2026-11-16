@@ -9638,10 +9638,14 @@
               "type": "null"
             }
           ]
+        },
+        "token": {
+          "type": "string"
         }
       },
       "required": [
         "recordingId",
+        "token",
         "op"
       ],
       "type": "object"
@@ -9670,10 +9674,14 @@
         },
         "recordingId": {
           "type": "string"
+        },
+        "token": {
+          "type": "string"
         }
       },
       "required": [
-        "recordingId"
+        "recordingId",
+        "token"
       ],
       "type": "object"
     },

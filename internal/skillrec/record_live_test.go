@@ -93,9 +93,9 @@ func TestRecordTheImperfectDemonstration(t *testing.T) {
 		return out
 	}
 	// Targets: role, name, ancestors from the full tree, unique match, driver's class.
-	acct := byName(KindClick, accountLabel)
+	acct := byName(KindClick, "Brokerage ••{n}")
 	if len(acct) != 1 || acct[0].DriverClass != "navigate" || acct[0].Target.MatchesAtRecord != 1 || acct[0].URLAfter != "/accounts/{account}" ||
-		acct[0].Target.Row == nil || acct[0].Target.Row.Position != 1 || acct[0].Target.Row.Count != 2 || !slices.Equal(acct[0].Target.Row.Headers, []string{"Account", "Balance"}) {
+		acct[0].Target.NameRef == "" || acct[0].Target.Row == nil || acct[0].Target.Row.Position != 1 || acct[0].Target.Row.Count != 2 || !slices.Equal(acct[0].Target.Row.Headers, []string{"Account", "Balance"}) {
 		t.Fatalf("account click: %s", dump(t, tr))
 	}
 	if len(acct[0].Target.Ancestors) < 2 || acct[0].Target.Ancestors[0].Role != "table" || acct[0].Target.Ancestors[0].Name != "Accounts" || acct[0].Target.Ancestors[1].Role != "main" {
@@ -163,19 +163,19 @@ func TestRecordTheImperfectDemonstration(t *testing.T) {
 	// The output mark, with its context.
 	outs := eventsOf(tr, KindMarkOutput)
 	if len(outs) != 1 || outs[0].Output != "portfolio_total" || outs[0].Context == nil || outs[0].Context.Label != "Total value" || outs[0].Context.Region != "Summary" ||
-		!strings.HasPrefix(outs[0].Context.PeriodText, "Prices as of") || outs[0].Context.CurrencyText != "All values in USD" {
+		outs[0].Context.PeriodText != "Prices as of {n}-{n}-{n}" || outs[0].Context.CurrencyText != "All values in USD" {
 		t.Fatalf("output: %s", dump(t, tr))
 	}
 	if len(tr.Notes) != 1 || tr.Notes[0].By != "person" {
 		t.Fatalf("notes: %+v", tr.Notes)
 	}
 	// The identity source code found, for the person to confirm.
-	if tr.Identity == nil || tr.Identity.Source.Kind != "path" || tr.Identity.Source.Template != "/accounts/{account}" || tr.Identity.ShownAs != accountLabel {
+	if tr.Identity == nil || tr.Identity.Source.Kind != "path" || tr.Identity.Source.Template != "/accounts/{account}" || tr.Identity.ShownAs != "Brokerage ••{n}" {
 		t.Fatalf("identity: %+v", tr.Identity)
 	}
 	// No literal anywhere in the trace: no account id, no typed value.
 	for path, data := range traceFiles(t, dir) {
-		for _, lit := range []string{accountID, "2026-11-13", "Kestrel Fund", ownBalance} {
+		for _, lit := range []string{accountID, "2026-11-13", "2026-11-14", "Kestrel Fund", ownBalance, "4821"} {
 			if i := strings.Index(data, lit); i >= 0 {
 				t.Fatalf("%s holds %q: %s", path, lit, data[max(0, i-300):min(len(data), i+100)])
 			}

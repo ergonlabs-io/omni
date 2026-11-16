@@ -136,6 +136,41 @@ func (s *Service) Stop(ctx context.Context, project event.ProjectID, id string) 
 	return t, err
 }
 
+// Abort stops a recording whose person went, as when their terminal closed: it ends
+// interrupted, with what it had, and its browser closes.
+func (s *Service) Abort(ctx context.Context, project event.ProjectID, id string) error {
+	s.mu.Lock()
+	l := s.live[id]
+	if l == nil || l.project != project {
+		s.mu.Unlock()
+		return fmt.Errorf("%w in progress: %s", ErrNotFound, id)
+	}
+	delete(s.live, id)
+	s.mu.Unlock()
+	l.rec.mu.Lock()
+	l.rec.abort = true
+	l.rec.mu.Unlock()
+	_, err := l.rec.Stop(ctx)
+	l.view.Close()
+	l.run.Close()
+	return err
+}
+
+// AbortProject stops every recording in progress in a project, as it is going.
+func (s *Service) AbortProject(ctx context.Context, project event.ProjectID) {
+	s.mu.Lock()
+	var ids []string
+	for id, l := range s.live {
+		if l.project == project {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		_ = s.Abort(ctx, project, id)
+	}
+}
+
 // Close is the daemon stopping: every recording in progress is left interrupted, up
 // to its last whole step, and its browser closed.
 func (s *Service) Close() {

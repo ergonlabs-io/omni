@@ -53,12 +53,15 @@ var errFrameTooBig = errors.New("api: frame too big to send")
 // go out alongside them, through one writer, because a WebSocket takes one frame at
 // a time.
 type conn struct {
-	s      *Server
-	t      FrameConn
-	ctx    context.Context
-	cancel context.CancelFunc
-	out    chan []byte
-	deltas chan []byte
+	// recordings are the skill recordings this connection started, under mu: they
+	// stop when it goes.
+	recordings []recordingLease
+	s          *Server
+	t          FrameConn
+	ctx        context.Context
+	cancel     context.CancelFunc
+	out        chan []byte
+	deltas     chan []byte
 	// frames are a browser pane's, which a slow client misses rather than queues.
 	frames chan []byte
 
@@ -131,6 +134,7 @@ func (c *conn) run() {
 		w.stop()
 	}
 	c.s.dropTakeovers(c)
+	c.s.dropRecordings(c)
 	pump.Wait()
 }
 

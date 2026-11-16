@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -131,7 +133,14 @@ func (s *Store) BindIdentity(project event.ProjectID, id string, kc keychain.Key
 		if err := s.Capture(project, id, ref, &v); err != nil {
 			return nil, err
 		}
-		label := shownAs(t.Events, i)
+		// The whole label, from its capture: masked, two different accounts' digits
+		// would look alike.
+		label, lref := shownLabel(t.Events, i)
+		if lref != "" {
+			if err := s.Capture(project, id, lref, &label); err != nil {
+				return nil, err
+			}
+		}
 		if label == "" {
 			continue
 		}
@@ -145,6 +154,11 @@ func (s *Store) BindIdentity(project event.ProjectID, id string, kc keychain.Key
 	}
 	var raw string
 	if err := s.Capture(project, id, in.IDRef, &raw); err != nil {
+		return nil, err
+	}
+	// The skill is listed before its key is made, so a purge finds every key, even
+	// once retention has taken the recording.
+	if err := s.noteKey(project, t.Skill); err != nil {
 		return nil, err
 	}
 	key, err := IdentityKey(kc, project, t.Skill, true)
@@ -180,6 +194,15 @@ func (s *Store) PurgeProject(project event.ProjectID, kc keychain.Keychain) erro
 	if err != nil {
 		return err
 	}
+	keyed, err := s.keyedSkills(project)
+	if err != nil {
+		return err
+	}
+	for _, sk := range keyed {
+		if !slices.Contains(skills, sk) {
+			skills = append(skills, sk)
+		}
+	}
 	var errs []error
 	if kc != nil {
 		for _, sk := range skills {
@@ -188,10 +211,47 @@ func (s *Store) PurgeProject(project event.ProjectID, kc keychain.Keychain) erro
 			}
 		}
 	}
+	if err := errors.Join(errs...); err != nil {
+		// The list stays, so the purge can be done again.
+		return err
+	}
 	dir, err := s.Dir(project)
 	if err != nil {
 		return err
 	}
-	errs = append(errs, removeAll(dir))
-	return errors.Join(errs...)
+	return removeAll(dir)
+}
+
+// keysFile lists the skills of a project that have an identity key. Retention never
+// deletes it: only a purge does, after the keys.
+func (s *Store) keysFile(project event.ProjectID) (string, error) {
+	dir, err := s.Dir(project)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "identity-keys.json"), nil
+}
+
+func (s *Store) keyedSkills(project event.ProjectID) ([]string, error) {
+	path, err := s.keysFile(project)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if err := readJSON(path, &out); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) noteKey(project event.ProjectID, skill string) error {
+	have, err := s.keyedSkills(project)
+	if err != nil || slices.Contains(have, skill) {
+		return err
+	}
+	path, _ := s.keysFile(project)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeJSON(path, append(have, skill))
 }

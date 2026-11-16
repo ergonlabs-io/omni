@@ -180,6 +180,8 @@ func skillRecord(ctx context.Context, d keyCaller, cmd recordCmd, in io.Reader, 
 		return err
 	}
 	ref.RecordingID = st.RecordingID
+	// Every control is the person's too: a process inside a session can't steer it.
+	ref.Token = auth.Token
 	fmt.Fprintf(out, "Recording %s in the practice browser's window. Do the workflow there, as you would.\n", clean(cmd.name))
 	fmt.Fprintln(out, "Type n <words> for a note, o <name> to mark what you last clicked as an output, m to mark a mistake, p to pause, or press Enter to stop.")
 	control := func(op, text, name string) (api.SkillRecordStatus, error) {
