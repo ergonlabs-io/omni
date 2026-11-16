@@ -479,9 +479,11 @@ func TestAMessageStoredBeforeARevokeIsRefusedAtDelivery(t *testing.T) {
 	p.back.link.StartDelivery(p.back.srv)
 	waitUntil(t, "the refusal", nativeTimeout, func() bool { _, in := p.back.link.Status(); return in.Refused[remoteNotPaired] == 1 })
 	p.waitLogged(t, `msg="peer message refused" why=not_paired`)
-	if msgs, err := p.back.link.Inbox().Messages(); err != nil || len(msgs) != 0 {
-		t.Fatalf("left in the inbox: %v %d", err, len(msgs))
-	}
+	// The refusal is counted and logged before the message leaves the inbox.
+	waitUntil(t, "the inbox emptied", nativeTimeout, func() bool {
+		msgs, err := p.back.link.Inbox().Messages()
+		return err == nil && len(msgs) == 0
+	})
 	p.neverSeen(t, words)
 }
 
