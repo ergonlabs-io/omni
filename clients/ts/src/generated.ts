@@ -1898,11 +1898,13 @@ path?: (string | null)
 projectId?: (string | null)
 recordingId: string
 text?: (string | null)
+token: string
 }
 export interface SkillRecordRef {
 path?: (string | null)
 projectId?: (string | null)
 recordingId: string
+token: string
 }
 export interface SkillRecordStartParams {
 goal?: (string | null)
