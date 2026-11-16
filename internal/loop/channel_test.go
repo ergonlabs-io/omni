@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/inbox"
@@ -32,6 +33,15 @@ func TestPrepareMessageToAChannel(t *testing.T) {
 	} {
 		if _, _, err := prepare(in); err == nil {
 			t.Errorf("%s: taken", name)
+		}
+	}
+	// A channel on a notify to a session would reach the channel unannounced.
+	for name, in := range map[string]MessageInput{
+		"notify": {To: "ses_other", Type: inbox.Notify, Topic: "orders", Text: "v2", Channel: "web"},
+		"chat":   {To: "ses_other", Type: inbox.Chat, Text: "hi", Channel: "web"},
+	} {
+		if _, _, err := prepare(in); err == nil || !strings.Contains(err.Error(), "channel is for a subscribe") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

@@ -62,13 +62,18 @@ func TestChannelNotifyIsCheckedPerRecipient(t *testing.T) {
 	if c == nil || c.Channel != "web" || c.Topic != "orders" {
 		t.Fatalf("result: %+v", posted)
 	}
-	if !slices.Contains(c.Queued, string(first.Meta.ID)) || !slices.Contains(c.Queued, "broad/questioner") || len(c.Queued) != 2 {
+	if !slices.Contains(c.Queued, string(first.Meta.ID)) || !slices.Contains(c.Queued, "session 1 on broad") || len(c.Queued) != 2 {
 		t.Fatalf("queued: %+v", c)
 	}
-	if len(c.Refused) != 1 || c.Refused[0].To != string(second.Meta.ID) || !strings.Contains(c.Refused[0].Reason, "subscription grant") {
+	// Refused by the subscriber's own grant: named, as the sender may notify it,
+	// but nothing of the subscriber's rules is said.
+	if len(c.Refused) != 1 || c.Refused[0].To != string(second.Meta.ID) || c.Refused[0].Reason != loop.ChannelRefusedReason {
 		t.Fatalf("refused: %+v", c.Refused)
 	}
-	if s := loop.SentSummary(posted); !strings.Contains(s, "Queued for 2 of channel web's 3") {
+	if !strings.Contains(h.logged(), "subscription grant no longer allows this topic") {
+		t.Fatal("the daemon's log lost why")
+	}
+	if s := loop.SentSummary(posted); !strings.Contains(s, "Queued for 2 subscriber(s) of topic orders in channel web; 1 refused") {
 		t.Fatalf("summary: %s", s)
 	}
 	got := waitTopicMessages(t, first, 1)
@@ -110,8 +115,11 @@ func TestChannelSkipsAPeerOnAnOlderBodyVersion(t *testing.T) {
 	if c == nil || len(c.Queued) != 1 || c.Queued[0] != string(local.Meta.ID) {
 		t.Fatalf("queued: %+v", c)
 	}
-	if len(c.Refused) != 1 || c.Refused[0].To != "broad/questioner" || !strings.Contains(c.Refused[0].Reason, "version 4") || !strings.Contains(c.Refused[0].Reason, "update omni") {
+	if len(c.Refused) != 1 || c.Refused[0].To != "session 1 on broad" || c.Refused[0].Reason != loop.ChannelRefusedReason {
 		t.Fatalf("refused: %+v", c.Refused)
+	}
+	if !strings.Contains(h.logged(), "broad reads message version 4") {
+		t.Fatal("the daemon's log lost the version")
 	}
 	waitTopicMessages(t, local, 1)
 	if slices.ContainsFunc(remote.messages(), func(m inbox.Remote) bool { return m.Envelope.Metadata.Type == inbox.Notify }) {
@@ -163,7 +171,7 @@ func TestChannelTopicsDoNotCross(t *testing.T) {
 			t.Fatalf("%s got %+v", want.text, got)
 		}
 	}
-	if _, err := producer.Mail.Post(ctx, "#nobody", channelNotify("to-nobody", "nobody", "orders", "x")); err == nil || !strings.Contains(err.Error(), "no subscriber") {
+	if _, err := producer.Mail.Post(ctx, "#nobody", channelNotify("to-nobody", "nobody", "orders", "x")); err == nil || !strings.Contains(err.Error(), "nobody this session may notify") {
 		t.Fatalf("empty channel: %v", err)
 	}
 	listed := rpc[ListChannelsResult](t, h.client("person"), "channels.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})

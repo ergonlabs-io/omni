@@ -157,6 +157,11 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 		return loop.Posted{}, fmt.Errorf("the message to %s didn't go: %v", r.id, err)
 	}
 	s.logf("message %s from %s sent to %s", env.MessageID, n.id, r.id)
+	if checked.env.Metadata.Type == inbox.Subscribe && checked.env.Metadata.Channel != "" && !checked.env.Metadata.Cancel {
+		if err := s.noteJoined(ctx, meta, r.key, checked.env.Metadata.Channel, checked.env.Metadata.Topic); err != nil {
+			s.logf("channel join %s not noted: %v", env.MessageID, err)
+		}
+	}
 	// Only an answer that went is kept, for that device alone.
 	s.mailMu.Lock()
 	stored := s.keepAnswer(ctx, meta, checked.env, from.w.view().tainted, artifacts.ForPeer(r.key), askedAt)
@@ -336,6 +341,12 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return refuse(RemoteEnded, "the session there has ended", m)
 	}
 
+	// A channel on a notify is only a label, and only one this session asked for:
+	// kept if it joined that channel on that device, taken off otherwise.
+	if m.Envelope.Metadata.Type == inbox.Notify && m.Envelope.Metadata.Channel != "" && !s.joinedRemote(meta, in.PeerKey, m.Envelope.Metadata.Channel, m.Envelope.Metadata.Topic) {
+		s.logf("channel %s taken off notify %s from %s: %s joined no such channel there", m.Envelope.Metadata.Channel, m.Envelope.MessageID, in.Peer, meta.ID)
+		m.Envelope.Metadata.Channel = ""
+	}
 	verdict, err := s.remoteVerdict(ctx, meta, view, in, m)
 	if err != nil {
 		return RemoteDelivered{}, err
@@ -374,8 +385,14 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		}
 	}
 	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey, SentAt: in.SentAt}, m.Envelope)
-	if errors.Is(err, artifacts.ErrChannelFull) {
-		// The same on every retry: refused, not taken again later.
+	if errors.Is(err, artifacts.ErrSubscriptionLimit) {
+		// The same on every retry: refused, not taken again later. A version 5
+		// subscriber hears so in a receipt; nothing went on any log.
+		unlock()
+		refused := &loop.SubscriptionResult{Topic: m.Envelope.Metadata.Topic, Paths: []string{}, Refused: inbox.ReceiptTooMany}
+		if rerr := s.sendSubscriptionReceipt(ctx, in, m, refused); rerr != nil {
+			s.logf("refused subscription receipt to %s: %v", in.Peer, rerr)
+		}
 		return refuse(RemoteTooMany, err.Error(), m)
 	}
 	if err != nil {

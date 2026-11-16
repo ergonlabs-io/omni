@@ -38,7 +38,8 @@ const AuthorityPeer = "peer"
 // and the newest this build writes. Version 2 added force_fresh, artifact and
 // artifacts to the envelope's metadata (C4-01). Version 3 added subscribe paths and
 // cancel, and subscription receipts (C4-02). Version 4 added person escalations.
-// Version 5 adds the channel a subscribe or notify is scoped to (C4-04).
+// Version 5 adds the channel a subscribe or notify is scoped to, and a refused
+// subscription receipt (C4-04).
 // Every build reads the versions it knows strictly and refuses fields from a newer
 // one, so a body for a peer goes at the highest version both read (RemoteVersionFor)
 // and never has fields that
@@ -122,7 +123,13 @@ type SubscriptionReceipt struct {
 	Cancelled bool      `json:"cancelled,omitempty"`
 	// Superseded says a newer subscribe or cancel was in force: nothing changed.
 	Superseded bool `json:"superseded,omitempty"`
+	// Refused says the subscribe was refused for good, and why: only
+	// ReceiptTooMany, a bound. Version 5 only.
+	Refused string `json:"refused,omitempty"`
 }
+
+// ReceiptTooMany is a subscribe refused by a subscription or channel bound.
+const ReceiptTooMany = "too_many"
 
 // Remote is the body of a RemoteType message.
 type Remote struct {
@@ -197,6 +204,15 @@ func ParseRemote(body []byte) (Remote, error) {
 		if len(fields.Subscription) > 0 && r.V < 3 {
 			return Remote{}, fmt.Errorf("%w: v%d has no subscription receipt", ErrRemoteMalformed, r.V)
 		}
+		if len(fields.Subscription) > 0 && r.V < 5 {
+			var receipt map[string]json.RawMessage
+			if err := json.Unmarshal(fields.Subscription, &receipt); err != nil {
+				return Remote{}, fmt.Errorf("%w: %v", ErrRemoteMalformed, err)
+			}
+			if _, ok := receipt["refused"]; ok {
+				return Remote{}, fmt.Errorf("%w: v%d has no refused receipt", ErrRemoteMalformed, r.V)
+			}
+		}
 		for from, names := range fieldsFrom {
 			for _, name := range names {
 				if _, ok := fields.Envelope.Metadata[name]; ok && r.V < from {
@@ -222,6 +238,9 @@ func (r Remote) check() error {
 	}
 	if r.Envelope.Metadata.Channel != "" && r.V < 5 {
 		return fmt.Errorf("version %d has no channels; update omni on that device (version 5 required)", r.V)
+	}
+	if r.Subscription != nil && r.Subscription.Refused != "" && (r.V < 5 || r.Subscription.Refused != ReceiptTooMany || len(r.Subscription.Paths) > 0) {
+		return errors.New("invalid refused subscription receipt")
 	}
 	if r.Subscription != nil && (r.V < 3 || r.Envelope.Metadata.Type != Subscribe || r.Envelope.Metadata.ReplyTo == "" || r.Subscription.Topic != r.Envelope.Metadata.Topic || len(r.Subscription.Paths) > artifacts.SubscriptionPathLimit || len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit || len(r.Subscription.Paths)+len(r.Subscription.Dropped) > artifacts.SubscriptionPathLimit) {
 		return errors.New("invalid subscription receipt")

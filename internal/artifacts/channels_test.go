@@ -2,8 +2,11 @@ package artifacts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +131,116 @@ func TestOnePeerCannotFillChannels(t *testing.T) {
 	}
 	if err := join("other-key", "x", "one-too-many"); err != nil {
 		t.Fatalf("another device's new channel: %v", err)
+	}
+}
+
+// A store holding a channel subscription is schema 2, which a build from before
+// channels refuses (it reads only schema 1), so it fails closed rather than read
+// channel members as plain subscribers. With no channel left it is schema 1 again.
+func TestAStoreWithChannelsIsSchemaTwo(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	s := NewProjectStore(home)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	schema := func() int {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(home, "projects", "prj_orders", "subscriptions", "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var x struct{ Schema int }
+		if err := json.Unmarshal(data, &x); err != nil {
+			t.Fatal(err)
+		}
+		return x.Schema
+	}
+	plain := Subscription{Subscriber: "a", Producer: "backend", Topic: "orders", Message: "1"}
+	if _, _, err := s.Subscribe(ctx, "prj_orders", plain, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if schema() != 1 {
+		t.Fatal("a store with no channel is not schema 1")
+	}
+	web := Subscription{Subscriber: "a", Producer: "backend", Channel: "web", Topic: "orders", Message: "2"}
+	if _, _, err := s.Subscribe(ctx, "prj_orders", web, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if schema() != 2 {
+		t.Fatal("a store with a channel is not schema 2")
+	}
+	// This build reads it back.
+	if all, err := NewProjectStore(home).Subscriptions(ctx, "prj_orders", now); err != nil || len(all) != 2 {
+		t.Fatalf("reread: %+v %v", all, err)
+	}
+	web.Message = "3"
+	if _, _, err := s.Subscribe(ctx, "prj_orders", web, true, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if schema() != 1 {
+		t.Fatal("no channel left, yet not schema 1")
+	}
+}
+
+// All paired devices together, however many keys, leave half the channels and
+// half of each channel's members to this device's sessions.
+func TestPairedDevicesTogetherLeaveRoomForLocalSessions(t *testing.T) {
+	ctx := context.Background()
+	s := NewProjectStore(t.TempDir())
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	join := func(peerKey, subscriber, channel string) error {
+		_, _, err := s.Subscribe(ctx, "prj_orders", Subscription{Subscriber: subscriber, PeerKey: peerKey, Producer: "backend", Channel: channel, Topic: "orders", Message: "m"}, false, now)
+		return err
+	}
+	// Channels with no local member: 16 per key, 32 in all.
+	for i := range RemoteChannelLimit {
+		if err := join(fmt.Sprintf("key-%d", i/PeerChannelLimit), "s", fmt.Sprintf("far-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := join("key-new", "s", "far-new"); !errors.Is(err, ErrChannelFull) {
+		t.Fatalf("a fresh key past the devices' share: %v", err)
+	}
+	if err := join("", "local", "near"); err != nil {
+		t.Fatalf("a local session's channel: %v", err)
+	}
+	if err := join("key-new", "s", "near"); err != nil {
+		t.Fatalf("joining a channel with a local member: %v", err)
+	}
+	// Members of one channel: 8 per key, 32 from devices in all.
+	for i := range RemoteChannelMemberLimit - 1 { // key-new is in "near" already
+		if err := join(fmt.Sprintf("member-key-%d", i/PeerChannelMemberLimit), fmt.Sprintf("m%d", i), "near"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := join("member-key-new", "m", "near"); !errors.Is(err, ErrChannelFull) {
+		t.Fatalf("a device member past the devices' share: %v", err)
+	}
+	if err := join("", "local-2", "near"); err != nil {
+		t.Fatalf("a local member: %v", err)
+	}
+}
+
+// Every bound is an ErrSubscriptionLimit, so the daemon refuses each for good.
+func TestEveryBoundIsASubscriptionLimit(t *testing.T) {
+	ctx := context.Background()
+	s := NewProjectStore(t.TempDir())
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range SubscriberLimit {
+		if _, _, err := s.Subscribe(ctx, "prj_orders", Subscription{Subscriber: "a", Producer: "backend", Topic: fmt.Sprintf("t%d", i), Message: "m"}, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	over := Subscription{Subscriber: "a", Producer: "backend", Topic: "over", Message: "m"}
+	if _, _, err := s.Subscribe(ctx, "prj_orders", over, false, now); !errors.Is(err, ErrSubscriptionLimit) {
+		t.Fatalf("subscriber bound: %v", err)
+	}
+	if err := s.SubscriptionRoom(ctx, "prj_orders", over, now); !errors.Is(err, ErrSubscriptionLimit) {
+		t.Fatalf("room: %v", err)
+	}
+	if err := s.SubscriptionRoom(ctx, "prj_orders", Subscription{Subscriber: "a", Topic: "t0"}, now); err != nil {
+		t.Fatalf("room for one held: %v", err)
+	}
+	if !errors.Is(ErrChannelFull, ErrSubscriptionLimit) {
+		t.Fatal("a channel bound is not a subscription limit")
 	}
 }

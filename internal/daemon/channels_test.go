@@ -110,7 +110,17 @@ func TestOneChannelNotifyReachesSubscribersOnTwoOtherDevices(t *testing.T) {
 		}
 	}
 	// The sender was told who it was queued for, recipient by recipient.
-	if !back.modelSaw("front-box/") || !back.modelSaw("mobile-box/") || !back.modelSaw("Queued for 2 of channel web") {
+	// In this device's words only: the other devices' session names never reach it.
+	if !back.modelSaw("session 1 on front-box") || !back.modelSaw("session 1 on mobile-box") || !back.modelSaw("Queued for 2 subscriber(s) of topic orders in channel web") {
 		t.Fatal("the announcer was not told the per-recipient result")
+	}
+	// The announcer's own log, its tool result included, holds no session name the
+	// other devices chose, and it is not tainted by the result.
+	logged, err := json.Marshal(back.entries(t, announcer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), "session 1 on mobile-box") || strings.Contains(string(logged), "phone") || strings.Contains(string(logged), "frontend") {
+		t.Fatalf("announcer log: %s", logged)
 	}
 }

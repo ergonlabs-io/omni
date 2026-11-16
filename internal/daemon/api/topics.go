@@ -275,7 +275,7 @@ func (s *Server) recordSubscription(ctx context.Context, producer event.SessionM
 				}
 				result := &loop.SubscriptionResult{Topic: env.Metadata.Topic, Paths: []string{}, ExpiresAt: s.now(), Cancelled: env.Metadata.Cancel}
 				for _, v := range current {
-					if v.Subscriber == sub.Subscriber && v.PeerKey == sub.PeerKey && v.Topic == env.Metadata.Topic {
+					if v.Subscriber == sub.Subscriber && v.PeerKey == sub.PeerKey && v.Topic == env.Metadata.Topic && v.Channel == env.Metadata.Channel {
 						result.Paths = v.Paths
 						result.ExpiresAt = v.ExpiresAt
 						break
@@ -292,7 +292,7 @@ func (s *Server) recordSubscription(ctx context.Context, producer event.SessionM
 	paths, dropped := s.subscriptionPaths(ctx, producer, view, sub, env.Metadata.Paths)
 	sub.Paths = paths
 	stored, superseded, err := s.cfg.ProjectArtifacts.Subscribe(ctx, string(producer.ProjectID), sub, env.Metadata.Cancel, s.now())
-	if errors.Is(err, artifacts.ErrChannelFull) {
+	if errors.Is(err, artifacts.ErrSubscriptionLimit) {
 		return nil, final(err)
 	}
 	if err != nil {
@@ -317,20 +317,27 @@ func (s *Server) recordSubscription(ctx context.Context, producer event.SessionM
 type notificationDelivery struct{ tainted bool }
 type notificationContextKey struct{}
 
+// senderRefused is a notification refused before the sender's own rules allowed
+// it: the subscriber can't be reached from here, or those rules don't let the
+// sender notify it unattended. A channel result doesn't name such a subscriber.
+type senderRefused struct{ error }
+
+func (e senderRefused) Unwrap() error { return e.error }
+
 func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMeta, from *live, sub artifacts.Subscription, topic string, tainted bool) error {
 	r, err := s.route(ctx, sender, from.w.view().children, sub.Subscriber)
 	if err != nil {
-		return err
+		return senderRefused{err}
 	}
 	if sub.PeerKey != "" && (r.key != sub.PeerKey || r.peer != sub.Peer) {
-		return errors.New("subscription peer pin changed")
+		return senderRefused{errors.New("subscription peer pin changed")}
 	}
 	v, err := s.messageVerdict(ctx, sender, from.w.view(), r.peer, r.key, inbox.Notify, topic, tainted || from.w.view().tainted)
 	if err != nil {
-		return err
+		return senderRefused{err}
 	}
 	if v.Decision != policy.Allow || len(v.Budgets) > 0 {
-		return errors.New("notification policy did not allow unattended delivery")
+		return senderRefused{errors.New("notification policy did not allow unattended delivery")}
 	}
 	// The original subscribe must still be permitted. Local fronts normally check
 	// their own policy; a remote subscriber is checked against the producer's rules.
@@ -372,17 +379,24 @@ func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMe
 
 // topicFanout is what queueTopic did. addressed says the address is a subscriber,
 // and queued whether its own entry was queued; others counts other subscribers'
-// entries. queuedFor and refused name every subscriber, for a channel's result.
+// entries. queuedFor and refused name, in the daemon's words, the subscribers
+// the sender's rules allow it to notify; unnamed counts the rest.
 type topicFanout struct {
 	addressed, queued bool
 	others            int
 	queuedFor         []string
 	refused           []loop.ChannelRefusal
+	unnamed           int
 }
 
 // queueTopic is before the addressed delivery. A failure for that address can
 // never prevent other subscribers from getting their independently checked mail.
-// A notify matches the subscriptions on its topic in its channel, or in none.
+// A notify matches the subscriptions on its topic in its channel, or in none. The
+// sender is never its own recipient.
+//
+// Invalidation (invalidateSent) is by the sender and topic, whatever the channel:
+// a stored answer is the producer's word on a topic, not a channel's, so a notify
+// on that topic anywhere makes it stale. That only ever errs towards asking again.
 func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *live, to string, env inbox.Envelope) (out topicFanout, err error) {
 	if env.Metadata.Type != inbox.Notify || ctx.Value(notificationContextKey{}) != nil || s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" {
 		return out, nil
@@ -397,39 +411,60 @@ func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *l
 			target = r.id
 		}
 	}
-	refuse := func(sub artifacts.Subscription, why string, err error) {
+	// A subscriber is named only once the sender's rules allow notifying it, and
+	// only in words of this device's: a remote subscriber's project and session
+	// are what its device chose, so they never reach the sender.
+	perDevice := map[string]int{}
+	name := func(sub artifacts.Subscription) string {
+		if sub.PeerKey == "" {
+			return sub.Subscriber
+		}
+		perDevice[sub.Peer]++
+		return fmt.Sprintf("session %d on %s", perDevice[sub.Peer], sub.Peer)
+	}
+	refuse := func(sub artifacts.Subscription, named, why string, err error) {
 		s.logf("%s for %s: %v", why, sub.Subscriber, err)
-		out.refused = append(out.refused, loop.ChannelRefusal{To: sub.Subscriber, Reason: err.Error()})
+		out.refused = append(out.refused, loop.ChannelRefusal{To: named, Reason: loop.ChannelRefusedReason})
 	}
 	for _, sub := range subs {
 		if sub.Topic != env.Metadata.Topic || sub.Channel != env.Metadata.Channel {
+			continue
+		}
+		if sub.PeerKey == "" && sub.Subscriber == string(meta.ID) {
 			continue
 		}
 		mine := sub.Subscriber == string(target)
 		if mine {
 			out.addressed = true
 		}
+		if err := s.notificationAllowed(ctx, meta, from, sub, sub.Topic, from.w.view().tainted); err != nil {
+			var unnamed senderRefused
+			if errors.As(err, &unnamed) {
+				s.logf("topic notification refused for %s: %v", sub.Subscriber, err)
+				out.unnamed++
+				continue
+			}
+			refuse(sub, name(sub), "topic notification refused", err)
+			continue
+		}
+		named := name(sub)
 		// A channel subscriber on a device that no longer reads channels would get
 		// a notify it can't tell from one in no channel.
 		if sub.PeerKey != "" && sub.Channel != "" && s.cfg.Remote != nil {
 			if v := s.remoteVersion(sub.Peer); v < 5 {
-				refuse(sub, "channel notification refused", fmt.Errorf("%s reads message version %d, which has no channels; update omni on that device (version 5 required)", sub.Peer, v))
+				refuse(sub, named, "channel notification refused", fmt.Errorf("%s reads message version %d, which has no channels; it needs omni with version 5", sub.Peer, v))
 				continue
 			}
-		}
-		if err := s.notificationAllowed(ctx, meta, from, sub, sub.Topic, from.w.view().tainted); err != nil {
-			refuse(sub, "topic notification refused", err)
-			continue
 		}
 		// Every recipient gets the same outbound checks as a direct send, before
 		// any text is persisted and again at delivery under current permissions.
 		clean, err := s.subscriptionOutbound(ctx, meta, from, sub, inbox.Sanitize(env))
 		if err != nil {
-			refuse(sub, "topic outbound refused", err)
+			refuse(sub, named, "topic outbound refused", err)
 			continue
 		}
 		if clean.Metadata.Topic != sub.Topic {
-			refuse(sub, "topic notification refused", errors.New("the topic changed when secrets were taken out of it"))
+			refuse(sub, named, "topic notification refused", errors.New("the topic changed when secrets were taken out of it"))
 			continue
 		}
 
@@ -438,10 +473,10 @@ func (s *Server) queueTopic(ctx context.Context, meta event.SessionMeta, from *l
 			if mine {
 				return out, err
 			}
-			refuse(sub, "topic notification not queued", err)
+			refuse(sub, named, "topic notification not queued", err)
 			continue
 		}
-		out.queuedFor = append(out.queuedFor, sub.Subscriber)
+		out.queuedFor = append(out.queuedFor, named)
 		if mine {
 			out.queued = true
 		} else {
@@ -477,11 +512,13 @@ func (s *Server) postChannel(ctx context.Context, meta event.SessionMeta, from *
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	// The same words whether the channel or topic has no subscriber at all or
+	// only ones this session may not notify: neither is the sender's to learn.
 	if len(fan.queuedFor) == 0 && len(fan.refused) == 0 {
-		return loop.Posted{}, final(fmt.Errorf("channel %s has no subscriber of topic %s in this project", name, env.Metadata.Topic))
+		return loop.Posted{}, final(fmt.Errorf("nobody this session may notify subscribes to topic %s in channel %s", env.Metadata.Topic, name))
 	}
 	_, redacted := redactEnvelope(env, s.knownSecrets())
-	result := &loop.ChannelResult{Channel: name, Topic: env.Metadata.Topic, Queued: fan.queuedFor, Refused: fan.refused}
+	result := &loop.ChannelResult{Channel: name, Topic: env.Metadata.Topic, Queued: fan.queuedFor, Refused: fan.refused, Unnamed: fan.unnamed}
 	if result.Queued == nil {
 		result.Queued = []string{}
 	}
@@ -943,7 +980,7 @@ func (t *topicService) takeReceipt(in RemoteInbound, m inbox.Remote) error {
 		e, _ := redactEnvelope(inbox.Sanitize(inbox.New("receipt", text, inbox.Metadata{})), t.s.knownSecrets())
 		return e.Text()
 	}
-	result := &loop.SubscriptionResult{Topic: clean(r.Topic), Paths: []string{}, ExpiresAt: r.ExpiresAt, Cancelled: r.Cancelled, Superseded: r.Superseded}
+	result := &loop.SubscriptionResult{Topic: clean(r.Topic), Paths: []string{}, ExpiresAt: r.ExpiresAt, Cancelled: r.Cancelled, Superseded: r.Superseded, Refused: r.Refused}
 	for _, p := range r.Paths {
 		result.Paths = append(result.Paths, clean(p))
 	}
@@ -957,12 +994,16 @@ func (t *topicService) takeReceipt(in RemoteInbound, m inbox.Remote) error {
 	return nil
 }
 func (s *Server) sendSubscriptionReceipt(ctx context.Context, in RemoteInbound, m inbox.Remote, result *loop.SubscriptionResult) error {
-	if result == nil || m.V < 3 || s.cfg.Remote == nil {
+	version := 3
+	if result != nil && result.Refused != "" {
+		version = 5 // only a version 5 reader knows a refused receipt
+	}
+	if result == nil || m.V < version || s.cfg.Remote == nil {
 		return nil
 	}
 	env := inbox.New("subscription-"+m.Envelope.MessageID, "", inbox.Metadata{Type: inbox.Subscribe, Topic: result.Topic, ReplyTo: m.Envelope.MessageID})
-	receipt := &inbox.SubscriptionReceipt{Topic: result.Topic, Paths: result.Paths, Dropped: result.Dropped, ExpiresAt: result.ExpiresAt, Cancelled: result.Cancelled, Superseded: result.Superseded}
-	body, err := (inbox.Remote{From: m.To, To: m.From, Envelope: env, Subscription: receipt}).MarshalAt(3)
+	receipt := &inbox.SubscriptionReceipt{Topic: result.Topic, Paths: result.Paths, Dropped: result.Dropped, ExpiresAt: result.ExpiresAt, Cancelled: result.Cancelled, Superseded: result.Superseded, Refused: result.Refused}
+	body, err := (inbox.Remote{From: m.To, To: m.From, Envelope: env, Subscription: receipt}).MarshalAt(version)
 	if err != nil {
 		return err
 	}

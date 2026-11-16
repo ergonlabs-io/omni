@@ -503,6 +503,31 @@ func (s *Server) remoteAsk(meta event.SessionMeta, peerKey, askID string) (remot
 	return a, true
 }
 
+// joinedKey names a channel join a session sent to a paired device.
+func joinedKey(session event.SessionID, peerKey, channel, topic string) string {
+	key, _ := json.Marshal([]string{string(session), peerKey, channel, topic})
+	return string(key)
+}
+
+// noteJoined records that a session joined channel on topic on the paired device
+// with peerKey. A renewal notes it again, so it lasts while the member renews
+// within artifacts.DeliveryTTL.
+func (s *Server) noteJoined(ctx context.Context, meta event.SessionMeta, peerKey, channel, topic string) error {
+	if s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" {
+		return nil
+	}
+	return s.cfg.ProjectArtifacts.NoteDelivery(ctx, string(meta.ProjectID), artifacts.BucketJoined, joinedKey(meta.ID, peerKey, channel, topic), []byte("{}"))
+}
+
+// joinedRemote says whether a session joined channel on topic on that device.
+func (s *Server) joinedRemote(meta event.SessionMeta, peerKey, channel, topic string) bool {
+	if s.cfg.ProjectArtifacts == nil || meta.ProjectID == "" {
+		return false
+	}
+	_, ok, err := s.cfg.ProjectArtifacts.LookupDelivery(string(meta.ProjectID), artifacts.BucketJoined, joinedKey(meta.ID, peerKey, channel, topic))
+	return ok && err == nil
+}
+
 // remoteVersion is the body version to send the paired device called peer.
 func (s *Server) remoteVersion(peer string) int {
 	if v, ok := s.cfg.Remote.(interface {

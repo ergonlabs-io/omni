@@ -42,7 +42,17 @@ const (
 	// members in one channel, so it can't fill either bound alone.
 	PeerChannelLimit       = 16
 	PeerChannelMemberLimit = 8
+	// All paired devices together, however many keys they have or had, may hold
+	// at most RemoteChannelLimit channels with no member on this device, and
+	// RemoteChannelMemberLimit members of one channel: the rest stay for this
+	// device's sessions.
+	RemoteChannelLimit       = ChannelLimit / 2
+	RemoteChannelMemberLimit = ChannelMemberLimit / 2
 )
+
+// ErrSubscriptionLimit is a subscribe refused by a bound: the same on every
+// retry until something is cancelled or expires. ErrChannelFull is one of these.
+var ErrSubscriptionLimit = errors.New("subscription limit reached")
 
 // ChannelName says whether name can name a project channel: lowercase letters,
 // digits, '.', '_' and '-', starting with a letter or digit, so that two spellings
@@ -136,6 +146,16 @@ type SubscriptionCursor struct {
 	Seq uint64    `json:"seq"`
 	At  time.Time `json:"at"`
 }
+
+// A store holding a channel subscription is schema 2. A build from before channels
+// reads only schema 1 and refuses the store, failing closed: read as schema 1 its
+// channel subscriptions would match notifies in no channel, and its next write
+// would drop the channels for good.
+const (
+	schemaPlain    = 1
+	schemaChannels = 2
+)
+
 type subscriptions struct {
 	Cursors       map[string]SubscriptionCursor `json:"cursors,omitempty"`
 	Floor         time.Time                     `json:"floor,omitempty"`
@@ -157,7 +177,7 @@ func (s *ProjectStore) subscriptionsChange(ctx context.Context, project string, 
 		path := filepath.Join(dir, "state.json")
 		data, err := os.ReadFile(path)
 		dataBeforePrune := slices.Clone(data)
-		x := subscriptions{Schema: 1}
+		x := subscriptions{Schema: schemaPlain}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -165,7 +185,7 @@ func (s *ProjectStore) subscriptionsChange(ctx context.Context, project string, 
 			if err := json.Unmarshal(data, &x); err != nil {
 				return err
 			}
-			if x.Schema != 1 || len(x.Subscriptions) > SubscriptionLimit || len(x.Pending) > pendingLimit || len(x.Cancelled) > SubscriptionLimit {
+			if x.Schema != schemaPlain && x.Schema != schemaChannels || len(x.Subscriptions) > SubscriptionLimit || len(x.Pending) > pendingLimit || len(x.Cancelled) > SubscriptionLimit {
 				return errors.New("invalid subscriptions store")
 			}
 		}
@@ -177,6 +197,10 @@ func (s *ProjectStore) subscriptionsChange(ctx context.Context, project string, 
 		before, _ := json.Marshal(x)
 		if err := fn(&x); err != nil {
 			return err
+		}
+		x.Schema = schemaPlain
+		if slices.ContainsFunc(x.Subscriptions, func(v Subscription) bool { return v.Channel != "" }) {
+			x.Schema = schemaChannels
 		}
 		data, err = json.Marshal(x)
 		if err != nil {
@@ -233,19 +257,7 @@ func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscrip
 			return nil
 		}
 		if i < 0 {
-			subscriber, peer := 0, 0
-			for _, old := range x.Subscriptions {
-				if old.Subscriber == v.Subscriber && old.PeerKey == v.PeerKey {
-					subscriber++
-				}
-				if v.PeerKey != "" && old.PeerKey == v.PeerKey {
-					peer++
-				}
-			}
-			if subscriber >= SubscriberLimit || peer >= PeerSubscriptionLimit || len(x.Subscriptions) >= SubscriptionLimit {
-				return errors.New("subscription limit reached")
-			}
-			if err := channelRoom(x.Subscriptions, v); err != nil {
+			if err := room(x.Subscriptions, v); err != nil {
 				return err
 			}
 		}
@@ -267,9 +279,37 @@ func (s *ProjectStore) Subscribe(ctx context.Context, project string, v Subscrip
 	return v, superseded, err
 }
 
-// ErrChannelFull is a join refused by a channel's bounds: the channel has
-// ChannelMemberLimit members, or the project ChannelLimit channels.
-var ErrChannelFull = errors.New("channel limit reached")
+// ErrChannelFull is a join refused by a channel's bounds. It is an
+// ErrSubscriptionLimit.
+var ErrChannelFull = fmt.Errorf("channel %w", ErrSubscriptionLimit)
+
+// room says whether v, a subscription not yet held, fits every bound.
+func room(held []Subscription, v Subscription) error {
+	subscriber, peer := 0, 0
+	for _, old := range held {
+		if old.Subscriber == v.Subscriber && old.PeerKey == v.PeerKey {
+			subscriber++
+		}
+		if v.PeerKey != "" && old.PeerKey == v.PeerKey {
+			peer++
+		}
+	}
+	if subscriber >= SubscriberLimit || peer >= PeerSubscriptionLimit || len(held) >= SubscriptionLimit {
+		return ErrSubscriptionLimit
+	}
+	return channelRoom(held, v)
+}
+
+// SubscriptionRoom says, changing nothing, whether a subscribe for v would be
+// refused by a bound now: nil for one already held. Subscribe still decides.
+func (s *ProjectStore) SubscriptionRoom(ctx context.Context, project string, v Subscription, now time.Time) error {
+	return s.subscriptionsChange(ctx, project, now, func(x *subscriptions) error {
+		if slices.ContainsFunc(x.Subscriptions, func(old Subscription) bool { return old.Key() == v.Key() }) {
+			return nil
+		}
+		return room(x.Subscriptions, v)
+	})
+}
 
 // channelRoom says whether v, a new subscription, fits its channel's bounds. A
 // member taking another topic in its channel always fits.
@@ -278,7 +318,9 @@ func channelRoom(held []Subscription, v Subscription) error {
 		return nil
 	}
 	channels := map[string]bool{}
+	local := map[string]bool{} // channels with a member on this device
 	members := map[string]bool{}
+	remoteMembers := map[string]bool{}
 	peerChannels := map[string]bool{}
 	peerMembers := map[string]bool{}
 	for _, old := range held {
@@ -286,8 +328,14 @@ func channelRoom(held []Subscription, v Subscription) error {
 			continue
 		}
 		channels[old.Channel] = true
+		if old.PeerKey == "" {
+			local[old.Channel] = true
+		}
 		if old.Channel == v.Channel {
 			members[old.Member()] = true
+			if old.PeerKey != "" {
+				remoteMembers[old.Member()] = true
+			}
 		}
 		if v.PeerKey != "" && old.PeerKey == v.PeerKey {
 			peerChannels[old.Channel] = true
@@ -305,6 +353,10 @@ func channelRoom(held []Subscription, v Subscription) error {
 		return fmt.Errorf("%w: channel %s has %d members", ErrChannelFull, v.Channel, ChannelMemberLimit)
 	case v.PeerKey == "":
 		return nil
+	case !channels[v.Channel] && len(channels)-len(local) >= RemoteChannelLimit:
+		return fmt.Errorf("%w: paired devices hold %d channels here", ErrChannelFull, RemoteChannelLimit)
+	case len(remoteMembers) >= RemoteChannelMemberLimit:
+		return fmt.Errorf("%w: paired devices hold %d members of channel %s", ErrChannelFull, RemoteChannelMemberLimit, v.Channel)
 	case !peerChannels[v.Channel] && len(peerChannels) >= PeerChannelLimit:
 		return fmt.Errorf("%w: that device has members in %d channels here", ErrChannelFull, PeerChannelLimit)
 	case len(peerMembers) >= PeerChannelMemberLimit:

@@ -32,6 +32,9 @@ const (
 const (
 	// BucketAsked is asks with a topic sent to another device.
 	BucketAsked = "asked"
+	// BucketJoined is channel subscribes sent to another device, so a notify
+	// from there keeps its channel only if this session joined it.
+	BucketJoined = "joined"
 	// bucketInvalidated is invalidations of topics with no index.
 	bucketInvalidated = "invalidated"
 )
@@ -89,6 +92,12 @@ func (s *ProjectStore) Delivery(ctx context.Context, project, bucket, key string
 }
 
 // setDelivery replaces key's record in bucket with body.
+// NoteDelivery writes body as key's record in bucket, replacing any, so its
+// lifetime starts again.
+func (s *ProjectStore) NoteDelivery(ctx context.Context, project, bucket, key string, body []byte) error {
+	return s.setDelivery(ctx, project, bucket, key, body)
+}
+
 func (s *ProjectStore) setDelivery(ctx context.Context, project, bucket, key string, body []byte) error {
 	_, err := s.delivery(ctx, project, bucket, key, true, func() ([]byte, error) { return body, nil })
 	return err

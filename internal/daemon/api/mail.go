@@ -152,6 +152,11 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if _, ok := loop.ChannelAddress(to); ok {
 		return s.postChannel(ctx, meta, from, to, env)
 	}
+	// A channel goes on a notify only as the daemon delivers a channel's copy:
+	// one addressed to a session would reach the channel unannounced.
+	if env.Metadata.Type == inbox.Notify && env.Metadata.Channel != "" && ctx.Value(notificationContextKey{}) == nil {
+		return loop.Posted{}, final(errors.New("a notify goes to a channel as to \"#name\"; one to a session has no channel"))
+	}
 	fan, err := s.queueTopic(ctx, meta, from, to, env)
 	if err != nil {
 		return loop.Posted{}, err
@@ -235,6 +240,16 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	}
 	if posted, ok, err := s.serveLocal(ctx, from, l, meta, targetMeta, r, env); ok || err != nil {
 		return posted, err
+	}
+	// A subscribe a bound refuses is refused before it counts as mail.
+	if env.Metadata.Type == inbox.Subscribe && !env.Metadata.Cancel && s.cfg.ProjectArtifacts != nil && targetMeta.ProjectID != "" {
+		probe := artifacts.Subscription{Subscriber: string(n.id), Producer: string(target), Channel: env.Metadata.Channel, Topic: env.Metadata.Topic}
+		if err := s.cfg.ProjectArtifacts.SubscriptionRoom(ctx, string(targetMeta.ProjectID), probe, s.now()); err != nil {
+			if errors.Is(err, artifacts.ErrSubscriptionLimit) {
+				return loop.Posted{}, final(err)
+			}
+			return loop.Posted{}, err
+		}
 	}
 	hop, err := s.admitMail(ctx, from, l, env, body)
 	if err != nil {

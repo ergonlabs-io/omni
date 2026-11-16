@@ -59,24 +59,36 @@ type SubscriptionResult struct {
 	// Superseded says a newer subscribe or cancel from the same subscriber was in
 	// force, so this one changed nothing.
 	Superseded bool `json:"superseded,omitempty"`
+	// Refused says the receiving daemon refused it for good: too_many, a bound.
+	Refused string `json:"refused,omitempty"`
 }
 
 // ChannelResult is a notify to a channel, fanned out: each subscriber of its topic
-// there was checked on its own, and queued or refused. Queued is admission to this
-// daemon's outbox, not delivery: each is checked again when it goes, and a
-// device's own policy decides whether it is let in.
+// there was checked on its own. Only subscribers this session's rules allow it to
+// notify are named, in the daemon's words: a session here by its ID, one on a
+// paired device as "session N on <device>", N counting in this result only. The
+// rest are a count. Queued is admission to this daemon's outbox, not delivery:
+// each is checked again when it goes, and a device's own policy decides whether
+// it is let in.
 type ChannelResult struct {
 	Channel string           `json:"channel"`
 	Topic   string           `json:"topic"`
 	Queued  []string         `json:"queued"`
 	Refused []ChannelRefusal `json:"refused,omitempty"`
+	// Unnamed counts subscribers this session's rules don't let it notify.
+	Unnamed int `json:"unnamed,omitempty"`
 }
 
-// ChannelRefusal is one subscriber a channel notify was not queued for, and why.
+// ChannelRefusal is a subscriber this session may notify that the notify was
+// not queued for. Reason is the daemon's, and says nothing of the recipient's
+// rules or state: ChannelRefusedReason.
 type ChannelRefusal struct {
 	To     string `json:"to"`
 	Reason string `json:"reason"`
 }
+
+// ChannelRefusedReason is the only reason a channel result gives.
+const ChannelRefusedReason = "refused by the recipient's rules or state"
 
 // Mail is the daemon's side of the message tool. Who a session can reach, and what
 // it may do to them, is nothing a session can decide for itself.
@@ -380,7 +392,11 @@ func PrepareMessage(ctx context.Context, mail Mail, from event.SessionID, call t
 	case mail == nil:
 		return inbox.Envelope{}, Peer{}, errors.New("message is not available here: nothing is running this session that can carry one")
 	}
-	// A notify to #name goes to that channel of this session's project.
+	// A notify to #name goes to that channel of this session's project. A notify
+	// to anyone else has no channel: it would reach the channel unannounced.
+	if _, ok := ChannelAddress(in.To); !ok && in.Channel != "" && in.Type != inbox.Subscribe {
+		return inbox.Envelope{}, Peer{}, errors.New("channel is for a subscribe; a notify goes to a channel as to \"#name\"")
+	}
 	if name, ok := ChannelAddress(in.To); ok {
 		if in.Type != inbox.Notify {
 			return inbox.Envelope{}, Peer{}, errors.New("only a notify goes to a channel: join one with a subscribe to a session in its project, with channel set")
@@ -472,7 +488,7 @@ func sent(id string, posted Posted, replied bool) (tools.Result, error) {
 // saying.
 func SentSummary(posted Posted) string {
 	if c := posted.Channel; c != nil {
-		return fmt.Sprintf("Queued for %d of channel %s's %d subscriber(s) of topic %s; the rest are refused, with why. Each queued one is checked again when it goes, under its own rules, and one on another device may still refuse it there: nothing tells this session.", len(c.Queued), c.Channel, len(c.Queued)+len(c.Refused), c.Topic)
+		return fmt.Sprintf("Queued for %d subscriber(s) of topic %s in channel %s; %d refused by the recipient's rules or state, and %d this session's rules don't let it notify. Each queued one is checked again when it goes, and one on another device may still refuse it there: nothing tells this session.", len(c.Queued), c.Topic, c.Channel, len(c.Refused), c.Unnamed)
 	}
 	if posted.Escalation {
 		if posted.Remote {
