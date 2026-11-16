@@ -251,6 +251,16 @@
               "type": "null"
             }
           ]
+        },
+        "wake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WakeRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2197,6 +2207,16 @@
             }
           ]
         },
+        "tainted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
           "type": "string"
         }
@@ -3193,6 +3213,59 @@
       "required": [
         "content",
         "source"
+      ],
+      "type": "object"
+    },
+    "WakeRef": {
+      "properties": {
+        "fork": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "item": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "peer": {
+          "type": "string"
+        },
+        "peerKey": {
+          "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "peer",
+        "peerKey",
+        "from",
+        "messageId"
       ],
       "type": "object"
     }

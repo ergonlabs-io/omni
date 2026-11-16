@@ -363,7 +363,7 @@ func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
 // stopped here would lose more than the one call. ctx is the call's, which a message
 // sent now can end, and turn is its turn's.
 func (s *Session) run(turn, ctx context.Context, p *pending) {
-	env := tools.Env{ProjectOnly: s.cfg.Meta.Role == event.RoleWake, Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
+	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}

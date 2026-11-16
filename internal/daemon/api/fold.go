@@ -472,6 +472,8 @@ func (f *fold) approvalRefused(meta event.SessionMeta) *ApprovalRefusal {
 // headless one reads the log. live is as for session.
 func inputRefused(meta event.SessionMeta, live bool) string {
 	switch {
+	case meta.Wake != nil:
+		return "This session answers a peer's question by itself, and takes no messages."
 	case meta.Kind == nativeKind:
 		return ""
 	case live && meta.Headless:

@@ -64,6 +64,7 @@ func allBodies() []Body {
 			},
 			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,
+			Wake: &WakeRef{Peer: "priya-mac", PeerKey: "SHA256:fake", From: "priya-mac/shop/frontend", MessageID: "msg_1", Topic: "orders", Fork: "ses_2", Item: "itm_c_1"},
 		},
 		Activity{
 			ToolCallID: "tc_1", Tool: "browser_click", Outcome: StepRejected, Asked: true, Text: "Didn't pay on https://shop.example: nobody said yes.",
@@ -109,7 +110,7 @@ func allBodies() []Body {
 		Notice{Level: "warn", Code: "drift", Text: "drift detected", Breaker: &Breaker{
 			Cap: "session_max_tokens", Unit: "tokens", Limit: 100, Value: &limit, NewLimit: &limit, Allow: &limit, By: "someone",
 		}, DocumentAsk: &DocumentAsk{Path: "/p/locked.pdf", Hash: "sha256:ab", Wrong: true},
-			Route: &Route{Segment: "child", From: "big", To: "small", Receipt: "rcpt", Evidence: "receipt rcpt"}},
+			Route: &Route{Segment: "child", From: "big", To: "small", Receipt: "rcpt", Evidence: "receipt rcpt"}, Tainted: true},
 	}
 }
 

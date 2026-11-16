@@ -777,6 +777,8 @@ message_max_hops = 32
 channel_day_max_messages = 1000
 channel_day_max_tokens = 1000000
 message_max_bytes = 65536
+wake_day_max_wakes = 10      # a paired device's wakes of your sessions, a day
+wake_day_max_tokens = 100000 # what those wakes may spend, a day
 ```
 
 The daemon records `hop` on the `peer_message` delivery, outside the sender's envelope.

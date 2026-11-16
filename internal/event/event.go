@@ -108,6 +108,10 @@ type WakeRef struct {
 	From      string `json:"from"`
 	MessageID string `json:"messageId"`
 	Topic     string `json:"topic,omitempty"`
+	// Fork is the session that answers, or would. Item is the question's item on the
+	// owner's log, for a question that waited there for the owner.
+	Fork SessionID `json:"fork,omitempty"`
+	Item ItemID    `json:"item,omitempty"`
 }
 
 // ModelSource says what chose a session's model.

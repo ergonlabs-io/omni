@@ -26,6 +26,13 @@ approval_decision.response
 approval_request.approvalId
 approval_request.expiresAtMs
 approval_request.taskId
+approval_request.wake.fork
+approval_request.wake.from
+approval_request.wake.item
+approval_request.wake.messageId
+approval_request.wake.peer
+approval_request.wake.peerKey
+approval_request.wake.topic
 assistant_message.content[].artifact.encrypted
 assistant_message.content[].artifact.hasMacros
 assistant_message.content[].artifact.id
@@ -146,6 +153,7 @@ notice.route.from
 notice.route.receipt
 notice.route.segment
 notice.route.to
+notice.tainted
 peer_message (entire kind)
 peer_message.authority
 peer_message.body

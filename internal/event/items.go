@@ -379,6 +379,10 @@ type ApprovalRequest struct {
 	Justification string           `json:"justification,omitempty"`
 	Options       []ApprovalOption `json:"options"`
 	ExpiresAtMs   *int64           `json:"expiresAtMs,omitempty"`
+	// Wake is set on an approval to wake a fork of the session to answer a peer's
+	// question that waits on its log (subject type "wake"). Every field is a daemon
+	// fact: the paired peer, its pinned key, and the question's item on this log.
+	Wake *WakeRef `json:"wake,omitempty"`
 }
 
 // Subject is what an approval is about. Type is open: "tool", "message" and
@@ -961,6 +965,9 @@ type Notice struct {
 	// Route is set on a child's NoticeRouted: the model it would have run on, the one a
 	// route sent it to, and the receipt that route stood on (L-09).
 	Route *Route `json:"route,omitempty"`
+	// Tainted says Text holds words a peer chose (a question's topic or first
+	// words), so a client shows them as quoted data, not as omni's.
+	Tainted bool `json:"tainted,omitempty"`
 }
 
 // NoticeRouted is a child that runs on another model than its parent's, by a route.

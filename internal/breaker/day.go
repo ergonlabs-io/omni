@@ -26,7 +26,9 @@ const keepDays = 31
 
 // Entry is one model call's spending, as a day ledger keeps it.
 type Entry struct {
-	Peer string `json:"peer,omitempty"` // pinned peer identity responsible for a wake
+	// Peer is the pinned key of the peer whose wake made the call, or that started a
+	// wake, for an entry of KindWake.
+	Peer string `json:"peer,omitempty"`
 
 	At      time.Time `json:"-"`
 	AtMs    int64     `json:"at"`
@@ -46,6 +48,7 @@ type Day struct {
 	file   string
 	off    int64
 	byKind map[string]ledger.Spend
+	byPeer map[string]PeerDay
 	pruned string
 }
 
@@ -101,7 +104,7 @@ func (d *Day) Today(now time.Time, kind string) (ledger.Spend, error) {
 	defer d.mu.Unlock()
 	name := DayOf(now) + ".jsonl"
 	if name != d.file {
-		d.file, d.off, d.byKind = name, 0, map[string]ledger.Spend{}
+		d.file, d.off, d.byKind, d.byPeer = name, 0, map[string]ledger.Spend{}, map[string]PeerDay{}
 	}
 	if err := d.catchUp(); err != nil {
 		return ledger.Spend{}, err
@@ -148,5 +151,34 @@ func (d *Day) catchUp() error {
 		s := d.byKind[e.Kind]
 		s.Add(e.Spend)
 		d.byKind[e.Kind] = s
+		if e.Peer != "" {
+			p := d.byPeer[e.Peer]
+			if e.Kind == KindWake {
+				p.Wakes++
+			}
+			p.Spend.Add(e.Spend)
+			d.byPeer[e.Peer] = p
+		}
 	}
+}
+
+// KindWake is an entry that a peer's wake started, with no spending of its own: the
+// wake's model calls are entries of their session's kind, with the same Peer.
+const KindWake = "wake"
+
+// PeerDay is what a peer's wakes used on a day: how many started, and what their
+// model calls spent.
+type PeerDay struct {
+	Wakes int
+	ledger.Spend
+}
+
+// PeerToday is what the peer pinned to key has used on now's day.
+func (d *Day) PeerToday(now time.Time, key string) (PeerDay, error) {
+	if _, err := d.Today(now, ""); err != nil {
+		return PeerDay{}, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.byPeer[key], nil
 }

@@ -812,8 +812,6 @@ func envWith(env tools.Env, sink event.Sink, gate tools.Gate) tools.Env {
 		Secrets:   env.Secrets,
 		Documents: env.Documents,
 		Shown:     env.Shown,
-		// A wake's steps search as its own calls do.
-		ProjectOnly: env.ProjectOnly,
 	}
 }
 

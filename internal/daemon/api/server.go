@@ -343,6 +343,11 @@ type Server struct {
 	mailMu    sync.Mutex
 	mailLogs  map[string][]breaker.ChannelEntry
 	mailTrips map[string]breaker.Trip
+	// wakesRunning is each peer's wake that is running now, by pinned key, under
+	// mailMu: one at a time per peer, so two asks can't spend the same budget.
+	wakesRunning map[string]event.SessionID
+	// wakeMu has one wake's ending written at a time, so a wake's answer goes once.
+	wakeMu sync.Mutex
 	// gcMu has one sessions.gc run at a time, the daemon's own or a person's.
 	gcMu sync.Mutex
 	// wrappedMu is createMu for sessions with an agent, whose start takes longer.
@@ -607,6 +612,11 @@ func (s *Server) drive(l *live) {
 	if w == nil {
 		return
 	}
+	// A wake's fork runs only once startWake has started it, and never after it
+	// finished, whatever else asks.
+	if meta.Wake != nil && (!w.has(wakeStarted) || w.has(wakeFinished)) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if asked, ok := s.settling[l.id]; ok && !asked {
@@ -719,6 +729,8 @@ func (s *Server) settleSessions() {
 				awaited = append(awaited, meta.ID)
 			}
 		}
+		// Wakes a crash or a stop cut off end now, before anything could drive them.
+		s.recoverWakes(metas)
 		// Unlike a turn a person was waiting on, nobody is going to ask for these, and
 		// they only go on spending what their tree allows. They wait for every session
 		// to be settled, so that none runs into a log that is being cleared up.

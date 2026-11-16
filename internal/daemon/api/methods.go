@@ -849,6 +849,9 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 	if err != nil {
 		return SessionResult{}, err
 	}
+	if meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID); err == nil && meta.Wake != nil {
+		return SessionResult{}, fail(rpcServerError, CodeNotPermitted, "a session that answers a peer runs only when the daemon starts it")
+	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
 	if err != nil {
 		return SessionResult{}, err
@@ -883,6 +886,9 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	source, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
 	if err != nil {
 		return ForkResult{}, err
+	}
+	if source.Wake != nil {
+		return ForkResult{}, fail(rpcServerError, CodeNotPermitted, "a session that answers a peer can't be forked")
 	}
 	// The source is read twice, a stream each time, and never held: once for what the
 	// fork is given, and again to copy it. It is copied as far as the first read got,

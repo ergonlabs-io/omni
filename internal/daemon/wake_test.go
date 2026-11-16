@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -207,8 +208,13 @@ func TestAnUngrantedAskWaitsOnTheLogWithAnApproval(t *testing.T) {
 	if !strings.Contains(req.Title, "friend-box wants an answer") || !strings.Contains(req.Title, `"orders"`) || !strings.Contains(req.Title, "no wake grant") {
 		t.Fatal(req.Title)
 	}
-	if forks := f.forks(t); len(forks) != 1 || forks[0].Role != event.RoleWake {
-		t.Fatalf("forks: %+v", forks)
+	// Nothing is copied for a question that only waits: a fork is made when a wake
+	// starts, and the approval carries what it needs.
+	if forks := f.forks(t); len(forks) != 0 {
+		t.Fatalf("forks for a waiting question: %+v", forks)
+	}
+	if req.Wake == nil || req.Wake.PeerKey != wakePeerKey || req.Wake.Fork == "" || req.Wake.Item == "" {
+		t.Fatalf("the approval's wake: %+v", req.Wake)
 	}
 	if e := callErr(t, f.c, "approval.decide", api.DecideParams{ClientMsgID: "wake-yes-no-token", SessionID: f.owner.ID, ApprovalID: req.ApprovalID, Decision: event.AllowOnce}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("a yes with no token: %+v", e)
@@ -223,6 +229,43 @@ func TestAnUngrantedAskWaitsOnTheLogWithAnApproval(t *testing.T) {
 	}
 	if approvals != 1 || len(peerMessagesOn(f.entries(t, f.owner.ID))) != 1 || len(f.backend.Requests()) != 0 || len(f.remote.messages()) != 0 {
 		t.Fatal("a retry queued twice, or ran")
+	}
+	// A peer gets a few approvals waiting at most. Its further questions still land,
+	// as any message does, with none.
+	for i := range api.MaxPendingWakes + 2 {
+		f.ask(t, fmt.Sprintf("more-%d", i), "and another thing", "")
+	}
+	approvals = 0
+	for _, e := range f.entries(t, f.owner.ID) {
+		if r, ok := e.Item.Body.(event.ApprovalRequest); ok && r.Subject.Type == api.ApprovalWake {
+			approvals++
+		}
+	}
+	if approvals != api.MaxPendingWakes || len(peerMessagesOn(f.entries(t, f.owner.ID))) != api.MaxPendingWakes+3 || len(f.forks(t)) != 0 {
+		t.Fatalf("%d approvals, %d forks", approvals, len(f.forks(t)))
+	}
+}
+
+// Nothing but the daemon's start runs a wake's fork: a client can't give it input,
+// resume it or fork it, and a session can't send it mail, once it has answered or
+// before.
+func TestAWakesForkRunsOnlyWhenTheDaemonStartsIt(t *testing.T) {
+	f := newWakeFixture(t, "peer friend-box ask allow\npeer friend-box wake allow", api.Budget{}, text("the answer"), text("spent without asking"))
+	f.ask(t, "q1", "what is the contract?", "")
+	f.waitNotice(t)
+	fork := f.forks(t)[0].ID
+	if e := callErr(t, f.c, "session.submit", api.SubmitParams{SessionID: fork, ClientMsgID: "push", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "carry on"}}}}); e.Data.Code != api.CodeNotNative {
+		t.Fatalf("submit: %+v", e)
+	}
+	if e := callErr(t, f.c, "session.resume", api.ResumeParams{SessionID: fork, ClientMsgID: "resume"}); e.Data.Code != api.CodeNotPermitted {
+		t.Fatalf("resume: %+v", e)
+	}
+	if e := callErr(t, f.c, "session.fork", api.ForkParams{SessionID: fork, ClientMsgID: "copy"}); e.Data.Code != api.CodeNotPermitted {
+		t.Fatalf("fork: %+v", e)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := len(f.backend.Requests()); n != 1 {
+		t.Fatalf("%d model requests, want the wake's one", n)
 	}
 }
 
@@ -270,13 +313,13 @@ func TestWakeForkAnswersWithoutChangingOwnerContext(t *testing.T) {
 		}
 	}
 	answer := f.remote.messages()[0]
-	if answer.Envelope.Metadata.Type != inbox.Answer || answer.Envelope.Metadata.ReplyTo != "q1" || answer.Envelope.Metadata.Topic != "orders" || strings.Contains(answer.Envelope.Text(), "From history") {
+	if answer.Envelope.Metadata.Type != inbox.Answer || answer.Envelope.Metadata.ReplyTo != "q1" || answer.Envelope.Metadata.Topic != "orders" || !strings.HasPrefix(answer.Envelope.Text(), "From history, with fresh reads of contract.txt: ") {
 		t.Fatalf("answer: %+v", answer)
 	}
 	if answer.From != f.to {
 		t.Fatalf("answer identity %+v, want %+v", answer.From, f.to)
 	}
-	if !strings.Contains(notice.Text, "friend-box woke") || !strings.Contains(notice.Text, "orders") || !strings.Contains(notice.Text, "~$") || !strings.Contains(notice.Text, "(estimate)") {
+	if !strings.Contains(notice.Text, "friend-box woke") || !strings.Contains(notice.Text, "orders") || !strings.Contains(notice.Text, "~$") || !strings.Contains(notice.Text, "(estimate)") || !notice.Tainted {
 		t.Fatal(notice.Text)
 	}
 	// Inspect actual model requests: peer words occur in the fenced inbox delivery,

@@ -201,6 +201,9 @@ func (n *nest) Post(ctx context.Context, to string, env inbox.Envelope) (loop.Po
 	if err != nil {
 		return loop.Posted{}, err
 	}
+	if targetMeta.Wake != nil {
+		return loop.Posted{}, final(fmt.Errorf("session %s answers a peer's question and takes no messages", target))
+	}
 	checked, err := s.checkOutbound(ctx, from, meta, targetMeta, view, env)
 	if err != nil {
 		return loop.Posted{}, err

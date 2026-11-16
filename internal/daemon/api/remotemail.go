@@ -302,6 +302,10 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if err != nil {
 		return RemoteDelivered{}, err
 	}
+	if meta.Wake != nil {
+		// A wake's fork answers one question and takes no others.
+		return refuse(RemoteNoTarget, "no session there", m)
+	}
 	if meta.Kind != nativeKind && !s.reads(ctx, id) {
 		return refuse(RemoteUnreadable, "the session there is a wrapped agent with no bridge, so it can't read messages", m)
 	}
@@ -414,7 +418,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	}
 	// It waits for the owner, who can wake a fork to answer it once.
 	if queued != nil {
-		if err := s.queueWake(ctx, l, meta, queued, m.Envelope); err != nil {
+		if err := s.queueWake(ctx, l, meta, queued, item, m.Envelope); err != nil {
 			return RemoteDelivered{}, err
 		}
 	}

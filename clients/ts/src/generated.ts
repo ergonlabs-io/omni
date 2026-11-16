@@ -293,6 +293,7 @@ Usage?: Usage
 UserMessage?: UserMessage
 Verdict?: Verdict
 VersionResult?: VersionResult
+WakeRef?: WakeRef
 WatchEscalationsParams?: WatchEscalationsParams
 WatchMemoryParams?: WatchMemoryParams
 WatchRemovedParams?: WatchRemovedParams
@@ -372,6 +373,7 @@ subject: Subject
 taskId?: (string | null)
 title: string
 toolCallId?: (string | null)
+wake?: (WakeRef | null)
 }
 export interface Subject {
 action?: (Action | null)
@@ -410,6 +412,15 @@ omitted?: (number | null)
 patch: string
 path: string
 source?: (string | null)
+}
+export interface WakeRef {
+fork?: (string | null)
+from: string
+item?: (string | null)
+messageId: string
+peer: string
+peerKey: string
+topic?: (string | null)
 }
 export interface Artifact {
 encrypted?: (boolean | null)
@@ -1616,6 +1627,7 @@ code: string
 documentAsk?: (DocumentAsk | null)
 level: string
 route?: (Route | null)
+tainted?: (boolean | null)
 text: string
 }
 export interface Route {

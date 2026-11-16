@@ -160,6 +160,47 @@ for each delivery, which the sender can't guess, so a message that claims the sa
 thing is still read as the sender's words. Any other message, a `chat` included,
 grants nothing: the agent treats it as information and tells you about it.
 
+## Waking a session for a peer
+
+An `ask` or `review.request` from a paired device to an omni session with nothing
+running it waits on the session's log, as any message does. Beside it you get an
+approval to wake the session once to answer it. A yes needs a terminal of your own,
+because the waiting question has tainted the session. A rule that names `wake` lets
+that device wake the session without you:
+
+```
+peer priya-mac ask   allow
+peer priya-mac wake  allow
+```
+
+A broad rule such as `peer priya-mac * allow` is not a wake grant. A wake runs in a
+fork of the session, never in the session itself: your session gets no words of the
+peer's from it, only a notice once it's over, with the peer, the question's topic or
+first words, how it ended and its tokens and estimated cost. The fork:
+
+- is tainted before it runs, and can only read and search, inside the session's
+  project folder. It can't edit, run commands, start children, send messages or
+  keep notes, and it takes no input from you or other sessions;
+- answers on the session's own model, and the answer goes back the way any answer
+  does;
+- labels its answer "From history", naming any files it read afresh and cited, as
+  "From history, with fresh reads of orders.go: ...". The daemon decides that from
+  the fork's own reads, not from what the model says.
+
+**The fork starts with the session's whole conversation so far, and may repeat any
+of it in its answer**: files it read outside the project, other peers' messages,
+pages it fetched. Only new reads are confined to the project. Grant `wake`, or
+approve a wake, only for sessions whose history you would let that device see.
+
+Each device's wakes count against `budget.wake_day_max_wakes` (10 a day by default)
+and `budget.wake_day_max_tokens` (100000), and a `budget=…wakes/day` or
+`budget=…tokens/day` on the `wake` rule can only lower them. One wake per device
+runs at a time. A question over budget, or asked while another wake of that device
+runs, waits for you as an ungranted one does, and a device has at most 3 questions
+waiting for a wake on one session; more still reach the log, with no approval. A wake
+stops when the device's pairing is revoked, and one a crash or restart cut off ends at
+the next start, telling the asker there's no answer.
+
 ## What happens with no rule
 
 | | |
