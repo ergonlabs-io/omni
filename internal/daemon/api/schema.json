@@ -6999,63 +6999,6 @@
       ],
       "type": "object"
     },
-    "Meta": {
-      "properties": {
-        "accepted_at": {
-          "$ref": "#/$defs/Time"
-        },
-        "accepted_by": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "created_at": {
-          "$ref": "#/$defs/Time"
-        },
-        "plan_hash": {
-          "type": "string"
-        },
-        "source": {
-          "$ref": "#/$defs/"
-        },
-        "state": {
-          "type": "string"
-        },
-        "tombstone": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "version": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "state",
-        "created_at",
-        "plan_hash",
-        "source",
-        "accepted_at"
-      ],
-      "type": "object"
-    },
     "ModelAgent": {
       "properties": {
         "agent": {
@@ -14040,6 +13983,63 @@
       ],
       "type": "object"
     },
+    "VersionMeta": {
+      "properties": {
+        "accepted_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "accepted_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Time"
+        },
+        "plan_hash": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tombstone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "created_at",
+        "plan_hash",
+        "source",
+        "accepted_at"
+      ],
+      "type": "object"
+    },
     "VersionResult": {
       "properties": {
         "protocol": {
@@ -14068,7 +14068,7 @@
           ]
         },
         "meta": {
-          "$ref": "#/$defs/Meta"
+          "$ref": "#/$defs/VersionMeta"
         },
         "name": {
           "type": "string"

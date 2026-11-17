@@ -24,7 +24,7 @@ func (d *storeDaemon) call(_ context.Context, method string, p, out any) error {
 	case *api.AuthenticateResult:
 		o.Token = "fake-terminal"
 	case *skillstore.View:
-		*o = skillstore.View{Name: "portfolio", Ref: "pending", Meta: skillstore.Meta{Meta: skillgen.Meta{State: "pending", PlanHash: strings.Repeat("a", 64)}}, Plan: &skillrun.Plan{Params: map[string]skillrun.Param{"date": {Type: "date"}}}, Questions: []skillgen.Question{{Text: "What shows that it worked?"}}}
+		*o = skillstore.View{Name: "portfolio", Ref: "pending", Meta: skillstore.VersionMeta{Meta: skillgen.Meta{State: "pending", PlanHash: strings.Repeat("a", 64)}}, Plan: &skillrun.Plan{Params: map[string]skillrun.Param{"date": {Type: "date"}}}, Questions: []skillgen.Question{{Text: "What shows that it worked?"}}}
 	case *api.SkillRunResult:
 		*o = api.SkillRunResult{SessionID: "ses_fake", PlanHash: strings.Repeat("a", 64)}
 	case *api.SkillResult:

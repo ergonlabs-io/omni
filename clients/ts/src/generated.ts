@@ -184,7 +184,6 @@ MemoryChangedParams?: MemoryChangedParams
 MemoryNote?: MemoryNote
 MemoryResult?: MemoryResult
 MessageGrant?: MessageGrant
-Meta?: Meta
 ModelAgent?: ModelAgent
 ModelCall?: ModelCall
 ModelInfo?: ModelInfo
@@ -249,7 +248,6 @@ RelayStatus?: RelayStatus
 RemoteClosedParams?: RemoteClosedParams
 RemoteConnectParams?: RemoteConnectParams
 RemoteConnectResult?: RemoteConnectResult
-RemoveProjectParams?: RemoveProjectParams
 RenameSessionParams?: RenameSessionParams
 ResolveAddressParams?: ResolveAddressParams
 ResolveParams?: ResolveParams
@@ -347,6 +345,7 @@ Usage?: Usage
 UserMessage?: UserMessage
 Value?: Value
 Verdict?: Verdict
+VersionMeta?: VersionMeta
 VersionResult?: VersionResult
 View?: View
 WakeRef?: WakeRef
@@ -1675,19 +1674,6 @@ export interface MessageGrant {
 source: string
 topic?: (string | null)
 }
-export interface Meta {
-accepted_at: Time
-accepted_by?: (string | null)
-created_at: Time
-plan_hash: string
-source: $Defs
-state: string
-tombstone?: (string | null)
-version?: (number | null)
-}
-export interface Time {
-
-}
 export interface ModelAgent {
 agent: string
 label: string
@@ -2070,10 +2056,6 @@ export interface RemoteConnectResult {
 device: string
 key: string
 }
-export interface RemoveProjectParams {
-projectId: string
-token?: (string | null)
-}
 export interface RenameSessionParams {
 name: string
 sessionId: string
@@ -2377,6 +2359,9 @@ started_at: Time
 state: string
 steps?: (TrialStep[] | null)
 }
+export interface Time {
+
+}
 export interface TrialStep {
 outcome: string
 step_id: string
@@ -2567,13 +2552,23 @@ hop?: (number | null)
 mode?: (string | null)
 source: string
 }
+export interface VersionMeta {
+accepted_at: Time
+accepted_by?: (string | null)
+created_at: Time
+plan_hash: string
+source: $Defs
+state: string
+tombstone?: (string | null)
+version?: (number | null)
+}
 export interface VersionResult {
 protocol: number
 version: string
 }
 export interface View {
 active?: (string | null)
-meta: Meta
+meta: VersionMeta
 name: string
 needs_params: boolean
 plan: (Plan | null)
@@ -2708,7 +2703,7 @@ export interface Methods {
   'project.create': { params: CreateProjectParams; result: ProjectResult }
   'project.get': { params: ProjectRef; result: ProjectResult }
   'project.list': { params: ListProjectsParams; result: ListProjectsResult }
-  'project.remove': { params: RemoveProjectParams; result: Empty }
+  'project.remove': { params: ProjectRef; result: Empty }
   'project.resolve': { params: ResolveParams; result: ResolveResult }
   'project.update': { params: UpdateProjectParams; result: ProjectResult }
   'remote.connect': { params: RemoteConnectParams; result: RemoteConnectResult }

@@ -38,7 +38,7 @@ func fixture(t *testing.T) (*Store, *View, *keychaintest.Fake) {
 	if err = os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := Meta{}
+	m := VersionMeta{}
 	m.State = "pending"
 	m.CreatedAt = now
 	m.PlanHash = skillgen.PlanHash(p)
@@ -150,7 +150,7 @@ func TestHashChangesAndChipsInvalidateTrial(t *testing.T) {
 	if err = accept(s, changed); !errors.Is(err, ErrTrial) {
 		t.Fatal(err)
 	}
-	var meta Meta
+	var meta VersionMeta
 	if err = read(filepath.Join(old[0], "meta.json"), &meta); err != nil || meta.State != "superseded" {
 		t.Fatalf("%+v %v", meta, err)
 	}
@@ -376,7 +376,7 @@ func TestSessionScrubTombstonesVersion(t *testing.T) {
 		t.Fatalf("%d %v", n, err)
 	}
 	dir, _ := s.dir(testProject, v.Name)
-	var m Meta
+	var m VersionMeta
 	if err = read(filepath.Join(dir, "v1", "meta.json"), &m); err != nil || m.Tombstone != "session.scrub" {
 		t.Fatalf("%+v %v", m, err)
 	}
@@ -433,5 +433,36 @@ func TestTwoActiveRunsCannotOverlap(t *testing.T) {
 	another := New(s.Home, s.Keys, s.Recordings)
 	if _, err = another.BeginRun(testProject, v.Name, "v1", v.Meta.PlanHash, false, "ses_run2", map[string]string{"date": "2026-11-16"}); !errors.Is(err, ErrBusy) {
 		t.Fatal(err)
+	}
+}
+
+func TestZeroRetentionKeepsTrialOutputsUntilRestart(t *testing.T) {
+	s, v, _ := fixture(t)
+	r, err := s.BeginRun(testProject, v.Name, "pending", v.Meta.PlanHash, true, "ses_zero", map[string]string{"date": "2026-11-16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Finish(result(v, skillrun.Passed), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Sweep(0, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Show(testProject, v.Name, "pending")
+	if err != nil || got.Trial == nil || got.Trial.CaptureHash == "" || got.NeedsParams {
+		t.Fatalf("zero retention dropped the outputs before the person could confirm: %+v %v", got, err)
+	}
+	if err = s.ConfirmTrial(testProject, v.Name, "pending", v.Meta.PlanHash, got.Trial.CaptureHash, "ses_zero"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Sweep(0, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = accept(s, v); !errors.Is(err, ErrTrial) {
+		t.Fatalf("a restart must drop zero-retention outputs: %v", err)
+	}
+	got, err = s.Show(testProject, v.Name, "pending")
+	if err != nil || got.Meta.State != "pending" || !got.NeedsParams {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

@@ -218,8 +218,13 @@ func (r *RunLease) Finish(res *skillrun.Result, captureDays int) error {
 				}
 			}
 		}
-		if captureDays > 0 {
-			t.ExpiresAt = r.started.Add(time.Duration(captureDays) * 24 * time.Hour)
+		// Zero retention keeps a trial's confirmed outputs only until accept, reject
+		// or the next daemon restart; without them accept could never pass.
+		if captureDays > 0 || r.Trial {
+			t.ExpiresAt = r.started.Add(PendingLifetime)
+			if captureDays > 0 {
+				t.ExpiresAt = r.started.Add(time.Duration(captureDays) * 24 * time.Hour)
+			}
 			b, _ := json.Marshal(Evidence{res.Params, res.Outputs})
 			if err = os.MkdirAll(filepath.Join(path, "captures"), 0700); err != nil {
 				return err
@@ -284,7 +289,7 @@ func (s *Store) sweepProject(project event.ProjectID, days int, restart bool) er
 		if d.Name() != "meta.json" {
 			return nil
 		}
-		var m Meta
+		var m VersionMeta
 		if err = read(path, &m); err != nil {
 			return err
 		}
@@ -323,8 +328,8 @@ func (s *Store) sweepProject(project event.ProjectID, days int, restart bool) er
 					return err
 				}
 			}
-			expiry := t.StartedAt.Add(time.Duration(days) * 24 * time.Hour)
-			if !s.now().Before(t.ExpiresAt) || !s.now().Before(expiry) || (restart && days == 0) {
+			aged := days > 0 && !s.now().Before(t.StartedAt.Add(time.Duration(days)*24*time.Hour))
+			if !s.now().Before(t.ExpiresAt) || aged || (restart && days == 0) {
 				if err = os.RemoveAll(filepath.Join(dir, "captures")); err != nil {
 					return err
 				}

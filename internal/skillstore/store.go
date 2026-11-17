@@ -198,7 +198,7 @@ func read(path string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-type Meta struct {
+type VersionMeta struct {
 	skillgen.Meta
 	Version    int       `json:"version,omitempty"`
 	AcceptedBy string    `json:"accepted_by,omitempty"`
@@ -208,7 +208,7 @@ type Meta struct {
 type View struct {
 	Name        string              `json:"name"`
 	Ref         string              `json:"ref"`
-	Meta        Meta                `json:"meta"`
+	Meta        VersionMeta         `json:"meta"`
 	Plan        *skillrun.Plan      `json:"plan"`
 	SkillMD     string              `json:"skill_md"`
 	Questions   []skillgen.Question `json:"questions,omitempty"`
@@ -357,7 +357,7 @@ func (s *Store) List(project event.ProjectID) ([]Summary, error) {
 		}
 		row := Summary{Name: e.Name(), Active: active(dir)}
 		if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil {
-			var meta Meta
+			var meta VersionMeta
 			if err = read(filepath.Join(dir, "pending", "meta.json"), &meta); err != nil {
 				return nil, err
 			}
@@ -380,7 +380,7 @@ func (s *Store) List(project event.ProjectID) ([]Summary, error) {
 			if versionRE.MatchString(version.Name()) {
 				n, e := strconv.Atoi(version.Name()[1:])
 				if e == nil && n > latest {
-					var meta Meta
+					var meta VersionMeta
 					if err = read(filepath.Join(dir, version.Name(), "meta.json"), &meta); err != nil {
 						return nil, err
 					}
@@ -568,7 +568,7 @@ func (s *Store) Cited(project event.ProjectID, id string) bool {
 			return err
 		}
 		if d.Name() == "meta.json" {
-			var m Meta
+			var m VersionMeta
 			if err = read(path, &m); err != nil {
 				return err
 			}

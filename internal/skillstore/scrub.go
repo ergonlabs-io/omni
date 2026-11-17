@@ -36,7 +36,7 @@ func (s *Store) affected(project event.ProjectID, secret string) ([]ScrubVersion
 		if d.Name() != "meta.json" {
 			return nil
 		}
-		var m Meta
+		var m VersionMeta
 		if err = read(path, &m); err != nil {
 			return err
 		}
@@ -123,7 +123,7 @@ func (s *Store) Scrub(project event.ProjectID, session event.SessionID, secret s
 		skillDir := filepath.Join(root, v.Name)
 		dir := filepath.Join(skillDir, v.Ref)
 		path := filepath.Join(dir, "meta.json")
-		var m Meta
+		var m VersionMeta
 		if err = read(path, &m); err != nil {
 			return count, err
 		}
