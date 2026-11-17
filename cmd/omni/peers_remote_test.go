@@ -21,7 +21,7 @@ func TestParseRemoteWords(t *testing.T) {
 	if got, err := parseRemoteWords(nil); err != nil || len(got) != 0 {
 		t.Fatalf("none: %v %v", got, err)
 	}
-	if _, err := parseRemoteWords([]string{"attach", "admin"}); err == nil || !strings.Contains(err.Error(), "attach, chat or approve") {
+	if _, err := parseRemoteWords([]string{"attach", "admin"}); err == nil || !strings.Contains(err.Error(), "attach, chat, approve or control") {
 		t.Fatalf("unknown word: %v", err)
 	}
 	if w := remoteWords([]string{"approval.decide", "session.prompt"}); !slices.Equal(w, []string{"chat", "approve"}) {

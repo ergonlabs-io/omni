@@ -9876,6 +9876,19 @@
         },
         "title": {
           "$ref": "#/$defs/Title"
+        },
+        "watchers": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Watcher"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10114,6 +10127,16 @@
       "properties": {
         "audience": {
           "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "level": {
           "type": "string"
@@ -12753,6 +12776,21 @@
         "subscriptionId",
         "session",
         "approvals"
+      ],
+      "type": "object"
+    },
+    "Watcher": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
       ],
       "type": "object"
     },

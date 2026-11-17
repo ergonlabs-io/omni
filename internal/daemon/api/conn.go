@@ -235,7 +235,7 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 		return nil, fail(rpcServerError, CodeNotInitialized, "the first call must be daemon.hello")
 	}
 	switch {
-	case c.sharingName != "":
+	case c.scoped():
 		// A named client's call runs whole before a change to sharing, or after it.
 		c.s.sharingMu.RLock()
 		defer c.s.sharingMu.RUnlock()
@@ -318,6 +318,8 @@ func (c *conn) toWire(err error) *wireError {
 		c.s.logf("api: %v", err)
 		e.Message = "internal error"
 	}
+	// A paired device is the owner on another device, and is told why; a named
+	// client gets the code only.
 	if c.sharingName != "" {
 		e.Message = "call refused (" + e.Data.Code + ")"
 	}

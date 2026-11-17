@@ -22,7 +22,7 @@ import (
 // clientKey is the client's identity with its clientMsgId, which is what makes a
 // retry find the first attempt.
 type Projects struct {
-	validateSharing func([]event.SharingEntry) error
+	validateSharing func(entries, previous []event.SharingEntry) error
 	projects        *project.Store
 	sessions        sessionlog.Store
 	// Purge deletes what else a removed project kept: its recordings and its skills'
@@ -424,6 +424,6 @@ func (s *Projects) ProjectPolicy(id event.ProjectID) ([]string, string, error) {
 }
 
 // SetSharingValidator installs the daemon-owned audience resolver.
-func (s *Projects) SetSharingValidator(check func([]event.SharingEntry) error) {
+func (s *Projects) SetSharingValidator(check func(entries, previous []event.SharingEntry) error) {
 	s.validateSharing = check
 }

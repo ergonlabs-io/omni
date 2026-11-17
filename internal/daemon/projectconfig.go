@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -120,17 +119,7 @@ func (s *Projects) checkSettings(old, text string) ([]config.Loosening, error) {
 		// Only entries this write adds or raises are resolved: an entry for a client
 		// revoked since it was written is stale, not a reason to refuse an unrelated
 		// change, and the owner can still remove it. The whole list is checked for shape.
-		if err := config.CheckSharing(ps.Sharing()); err != nil {
-			return nil, err
-		}
-		was := sharingOf(old)
-		var fresh []event.SharingEntry
-		for _, e := range ps.Sharing() {
-			if !slices.Contains(was, e) {
-				fresh = append(fresh, e)
-			}
-		}
-		if err := s.validateSharing(fresh); err != nil {
+		if err := s.validateSharing(ps.Sharing(), sharingOf(old)); err != nil {
 			return nil, err
 		}
 	} else if len(ps.Sharing()) > 0 {

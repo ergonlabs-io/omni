@@ -760,3 +760,53 @@ func fakeDaemon(t *testing.T, home string, handle func(*fakeCall) bool, refuseHe
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 }
+
+// omni sessions shows who follows a session through sharing: here a named client,
+// enrolled and given the project, following it over the sharing socket.
+func TestSessionsShowWhoIsWatching(t *testing.T) {
+	home := serveHome(t)
+	env := []string{config.HomeEnvVar + "=" + home}
+	if _, _, err := omni(t, env, "sessions"); err != nil {
+		t.Fatal(err)
+	}
+	c := dialDaemon(t, home)
+	s := createSession(t, c, "shared-work")
+	ctx := context.Background()
+	var enrolled api.RegisterClientResult
+	if err := c.Call(ctx, "client.register", api.RegisterClientParams{Name: "reviewer"}, &enrolled); err != nil {
+		t.Fatal(err)
+	}
+	set := api.ProjectConfigSetParams{ProjectConfigRef: api.ProjectConfigRef{ProjectID: s.ProjectID}, Key: "sharing", Value: `[{audience="client:reviewer",level="view"}]`, Confirm: true}
+	if err := c.Call(ctx, "project.config.set", set, nil); err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _, err := api.Dial(ctx, daemon.PathsFor(home).Sharing, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: enrolled.Name}, Credential: enrolled.Credential})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reviewer.Close()
+	if err := reviewer.Call(ctx, "session.subscribe", api.SubscribeParams{SessionID: s.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := omni(t, env, "sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	if len(rows) != 2 || !strings.HasSuffix(strings.TrimSpace(rows[0]), "WATCHING") || !strings.HasSuffix(strings.TrimSpace(rows[1]), "client:reviewer") {
+		t.Fatalf("table: %q", stdout)
+	}
+	reviewer.Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		stdout, _, _ = omni(t, env, "sessions", "--json")
+		if !strings.Contains(stdout, `"watchers"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still watching: %s", stdout)
+		}
+	}
+	if _, stderr, err := omni(t, env, "sessions", "--device"); err == nil || !strings.Contains(stderr, "--device takes") {
+		t.Fatalf("%v %s", err, stderr)
+	}
+}

@@ -330,7 +330,15 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 		// A paired device's client: who it is and what it may do are this device's
 		// word, from the pin, and never what it says of itself.
 		c.c.identity = remoteIdentity(c.c.remote, p.Client)
-		c.c.grants = slices.Clone(c.c.remote.Grants)
+		// What its pin allows, as far as anything is shared with it: a device that
+		// nothing is shared with can list, and gets nothing.
+		shared := c.c.currentSharingGrants()
+		c.c.grants = []string{}
+		for _, g := range c.c.remote.Grants {
+			if slices.Contains(shared, g) {
+				c.c.grants = append(c.c.grants, g)
+			}
+		}
 	} else {
 		if remoteName(p.Client.Name) {
 			return HelloResult{}, invalidParams("client.name %q starts with %q, which is kept for clients on paired devices; choose another name", p.Client.Name, remoteClientPrefix)
@@ -1248,7 +1256,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	if c.c.sharingName != "" && mode == event.ModeNow {
+	if c.c.scoped() && mode == event.ModeNow {
 		return SubmitResult{}, fail(rpcServerError, CodeNotPermitted, "shared messages cannot interrupt a turn")
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
@@ -1564,6 +1572,7 @@ func (s *Server) device() string {
 // about a name has to be replayed. A session given no name here keeps any title it
 // came with, a child's task for one, as that says what it is and not how to reach it.
 func (s *Server) named(out Session) Session {
+	out.Watchers = s.watching.of(out.ID)
 	if s.cfg.Names == nil {
 		return out
 	}
@@ -1623,6 +1632,11 @@ func (c *call) sessionResolve(p ResolveAddressParams) (SessionResult, error) {
 		return SessionResult{}, err
 	}
 	id, err := names.Resolve(c.ctx, p.Address)
+	// A scoped client is answered the same way for an address it may not see as for
+	// one that names nothing, or names something gone.
+	if c.c.scoped() && (err != nil || !c.c.sessionMay(id, grantObserve)) {
+		return SessionResult{}, fail(rpcServerError, CodeNotPermitted, "session not shared")
+	}
 	if err != nil {
 		return SessionResult{}, err
 	}
@@ -1849,11 +1863,11 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	}
 	// A form's answer goes to the MCP server that asked, and through it to the run,
 	// as content nobody here vouched for. A named client's word can't be that.
-	if c.c.sharingName != "" && len(p.Response) > 0 {
+	if c.c.scoped() && len(p.Response) > 0 {
 		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can't answer a form")
 	}
 	// Nor can it leave a standing yes behind, or change policy: it answers once.
-	if c.c.sharingName != "" && (p.Decision == event.AllowAlways || len(p.AmendPolicy) > 0) {
+	if c.c.scoped() && (p.Decision == event.AllowAlways || len(p.AmendPolicy) > 0) {
 		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can only answer this once")
 	}
 	var session event.SessionID

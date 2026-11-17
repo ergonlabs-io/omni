@@ -187,6 +187,7 @@ sharing (entire kind)
 sharing.action
 sharing.by
 sharing.entries[].audience
+sharing.entries[].key
 sharing.entries[].level
 sharing.inherit
 taint (entire kind)

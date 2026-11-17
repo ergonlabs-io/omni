@@ -549,6 +549,19 @@ type Session struct {
 	// GitWrite says its commands may write git's config in its repositories, by a
 	// grant on its log. Hooks stay locked either way.
 	GitWrite bool `json:"gitWrite"`
+	// Watchers is who follows the session through sharing now: named clients and
+	// paired devices, each once, for a client to show. The owner's own clients aren't
+	// listed, and a shared client is never told who else is watching.
+	Watchers []Watcher `json:"watchers,omitempty"`
+}
+
+// Watcher is one shared client or paired device following a session.
+type Watcher struct {
+	// Kind is "client" for a named local client, or "device" for a paired device
+	// over the relay.
+	Kind string `json:"kind"`
+	// Name is the client's enrolled name, or this device's name for the paired one.
+	Name string `json:"name"`
 }
 
 // ApprovalRefusal is what a client with no token can't answer, and what a person

@@ -30,9 +30,29 @@ var sharedNoticeText = map[string]bool{
 	NoticeEntryTooBig:          true,
 }
 
+// ownerView says this scoped client is the owner on another of their devices: a
+// paired device, which sharing reaches only as my-devices or a peer: entry bound to
+// one of the person's own (bindSharing refuses anyone else's). It is scoped like a
+// named client, to the sessions, children and methods shared with it, and within
+// that sees what the owner sees, so a session reads the same there as here.
+func (c *conn) ownerView() bool { return c != nil && c.remote != nil }
+
 // sharedItem is an item as a named client may have it. session is the session the
 // item is in, or "" where there is none.
 func (c *conn) sharedItem(session event.SessionID, item event.Item) event.Item {
+	if c.ownerView() {
+		switch b := item.Body.(type) {
+		case event.ChildSession:
+			if !c.sessionMay(b.SessionID, grantObserve) {
+				return sharedEntryOmitted(item)
+			}
+		case event.Result:
+			if b.SessionID != "" && !c.sessionMay(b.SessionID, grantObserve) {
+				return sharedEntryOmitted(item)
+			}
+		}
+		return c.redactShared(session, item)
+	}
 	switch b := item.Body.(type) {
 	case event.UserMessage, event.AssistantMessage, event.Reasoning, event.ToolCall,
 		event.Diff, event.Todo, event.Task, event.Tombstone:
@@ -94,7 +114,10 @@ var sessionKeys = map[string]bool{"session": true, "sessionId": true, "parentSes
 
 // redactShared applies the outbound secret rules to every string, keys included,
 // keeping the item's JSON shape. An item that doesn't survive that is withheld.
+// In the owner's view only a session this client can't see is blanked, and an item
+// naming none goes as it is.
 func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item {
+	owner := c.ownerView()
 	raw, err := json.Marshal(item)
 	if err != nil {
 		return sharedEntryOmitted(item)
@@ -106,7 +129,11 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 		return sharedEntryOmitted(item)
 	}
 	known := c.s.knownSecrets()
+	changed := false
 	redact := func(s string) string {
+		if owner {
+			return s
+		}
 		out, _ := tools.RedactOutbound(s, known)
 		return out
 	}
@@ -124,7 +151,7 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 			out := make(map[string]any, len(v))
 			for k, x := range v {
 				if id, ok := x.(string); ok && sessionKeys[k] && id != "" && event.SessionID(id) != session && !c.sessionMay(event.SessionID(id), grantObserve) {
-					x = ""
+					x, changed = "", true
 				}
 				out[redact(k)] = scrub(x)
 			}
@@ -132,7 +159,11 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 		}
 		return v
 	}
-	raw, err = json.Marshal(scrub(value))
+	scrubbed := scrub(value)
+	if owner && !changed {
+		return item
+	}
+	raw, err = json.Marshal(scrubbed)
 	if err != nil {
 		return sharedEntryOmitted(item)
 	}
@@ -147,7 +178,14 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 // folders and no model: where the work is and what serves it are the owner's.
 func (c *conn) shownSession(s Session) Session {
 	// No connection is the daemon's own sweep, which has no client to scope to.
-	if c == nil || c.sharingName == "" {
+	if !c.scoped() {
+		return s
+	}
+	s.Watchers = nil // who else is watching is the owner's to know
+	if s.Parent != nil && !c.sessionMay(s.Parent.Session, grantObserve) {
+		s.Parent = nil
+	}
+	if c.ownerView() {
 		return s
 	}
 	known := c.s.knownSecrets()
@@ -155,16 +193,13 @@ func (c *conn) shownSession(s Session) Session {
 	s.Title.Text, _ = tools.RedactOutbound(s.Title.Text, known)
 	s.Folders = []event.Folder{}
 	s.Model = ""
-	if s.Parent != nil && !c.sessionMay(s.Parent.Session, grantObserve) {
-		s.Parent = nil
-	}
 	return s
 }
 
 // shownPending is pending approvals as this client may have them. One that doesn't
 // survive the scrubbing is left out, never sent as it was.
 func (c *conn) shownPending(in []PendingApproval) []PendingApproval {
-	if c == nil || c.sharingName == "" {
+	if !c.scoped() {
 		return in
 	}
 	out := make([]PendingApproval, 0, len(in))

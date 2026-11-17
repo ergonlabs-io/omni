@@ -74,7 +74,7 @@ which of the two is stopping it.
 | `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and `config` start it in the background if it isn't running. Agents don't need it. |
 | `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
 | `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
-| `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `sessions kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `sessions request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. `sessions gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `sessions scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. See [Recorded sessions](../../sessions/recorded-sessions/). |
+| `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `sessions kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `sessions request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. WATCHING shows who follows a session through sharing now (`client:NAME`, `device:NAME`), and `sessions --device NAME` lists a paired device's sessions that it shares with this one. `sessions gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `sessions scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. See [Recorded sessions](../../sessions/recorded-sessions/). |
 | `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. |
 | `revert <session>` | Undo what a native session did to your files: its latest turn, or with `--to <turn>` everything after that turn. Only what the session changed goes back. If something else changed a file the session did too, it stops before changing anything and lists them, and `--force` goes ahead, keeping a copy. `--dry-run` says what would happen, and `--list` shows the checkpoints. Secrets such as `.env`, what `.gitignore` names, `node_modules` and files over 16 MiB aren't kept, so they can't be put back, and it says if one changed. Exits 1 if it stopped at a conflict. |
 | `eval fork <session> --at <turn> --variant <setting> [--baseline] [--runs 5]` | Fork a recorded native session after one of its turns, run variants of what it was given next at least 5 times each in scratch folders, paired against a re-run of the original, and report success rates and cost deltas with confidence intervals and what the sample size can and cannot show. Refuses to start without a per-session budget cap, and says how many model calls it could make first. See [Replay as eval](../eval/). |
@@ -252,11 +252,21 @@ WHAT is one or more of:
 | `attach` | `session.observe` | list and watch sessions (`omni attach`) |
 | `chat` | `session.prompt` | send a session prompts (`omni chat`) |
 | `approve` | `approval.decide` | list and answer approvals (`omni approve`) |
+| `control` | `session.manage` | stop, interrupt, compact, rename or resume a session, or start one in a project |
 
 The grant names work in place of the words. `allow` adds to what the peer may
 already do; `deny` removes the ones named, or every one if none is named.
 `omni peers`, and `omni peers show NAME` with its `--json` (key `remote`), say what
 each peer may do. Pairing again clears it.
+
+A device you allow is one of your own devices, and what you allow it is a ceiling,
+not access of its own. It sees only the sessions you share with your devices: those
+whose project's (or session's own) [sharing](../../configuration/project-settings/#sharing-with-named-clients-and-devices)
+lists `my-devices`, or that device by name as `peer:NAME`, and on each it gets no
+more than the level shared and no more than you allowed. A device nothing is shared
+with sees nothing, not even that a project exists. Within what is shared it sees a
+session as you do here, and its messages don't taint the session.
+`omni sessions --device NAME` lists what a paired device shares with this one.
 
 From the other device, address a session by your name for the device it is on:
 `laptop/shop-api/backend-orders`, or `laptop/backend-orders` if it has no
@@ -272,8 +282,8 @@ that owns the session, so from a remote device only a no works there. `approve`
 for a peer therefore lets it say no to those, and yes to the rest.
 
 `omni peers pause` and `omni peers revoke` cut a remote client off at once, and so
-does `deny` of what it was using; the client is told why and its connection
-closes. Everything between the devices is end-to-end encrypted: the relay sees
+does `deny` of what it was using, or any change to sharing; the client is told why
+and its connection closes. Everything between the devices is end-to-end encrypted: the relay sees
 routing metadata only, not what is watched, sent or answered.
 
 ## Exit codes

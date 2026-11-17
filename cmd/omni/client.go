@@ -236,6 +236,25 @@ func remoteDevice(arg, local string) string {
 	return a.Device
 }
 
+// toDevice makes d a connection to the paired device this one calls device,
+// through the local daemon. On an error d is closed.
+func (d *daemonConn) toDevice(ctx context.Context, device string) error {
+	d.close()
+	d.remote = device
+	wait, cancel := context.WithTimeout(ctx, connectWait)
+	defer cancel()
+	if _, err := d.client(wait); err != nil {
+		d.close()
+		var refused *api.Error
+		if errors.As(err, &refused) || ctx.Err() != nil {
+			return err
+		}
+		return &failure{code: exitUnavailable, msg: fmt.Sprintf("cannot reach %s: %v", device, err),
+			hints: []string{"it must be paired, online, and allow this device: omni peers allow on that device"}}
+	}
+	return nil
+}
+
 // connectFor connects to the daemon that arg, a session address, belongs to: the
 // local one for a bare name or this device's own address, or a paired device's,
 // through the local daemon. In the second case it rewrites *arg to carry the
@@ -249,18 +268,8 @@ func connectFor(ctx context.Context, arg *string) (*daemonConn, error) {
 	if device == "" {
 		return d, nil
 	}
-	d.close()
-	d.remote = device
-	wait, cancel := context.WithTimeout(ctx, connectWait)
-	defer cancel()
-	if _, err := d.client(wait); err != nil {
-		d.close()
-		var refused *api.Error
-		if errors.As(err, &refused) || ctx.Err() != nil {
-			return nil, err
-		}
-		return nil, &failure{code: exitUnavailable, msg: fmt.Sprintf("cannot reach %s: %v", device, err),
-			hints: []string{"it must be paired, online, and allow this device: omni peers allow on that device"}}
+	if err := d.toDevice(ctx, device); err != nil {
+		return nil, err
 	}
 	if d.remoteName != "" {
 		*arg = rewriteAddress(*arg, d.remoteName)

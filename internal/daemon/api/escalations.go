@@ -68,7 +68,8 @@ type DismissEscalationParams struct {
 // WatchEscalationsParams is one change to the person's notifications, as
 // daemon.session is to a session's row: items added, and the IDs of items gone
 // by dismissal, eviction or expiry. The watch's snapshot holds the whole list,
-// and a resync starts over from a new one. session.observe sees it remotely too.
+// and a resync starts over from a new one. Only the local owner's clients get it:
+// a named client or paired device sees only the sessions shared with it.
 type WatchEscalationsParams struct {
 	SubscriptionID string       `json:"subscriptionId"`
 	Added          []Escalation `json:"added,omitempty"`
@@ -246,7 +247,7 @@ func (r *roster) publishEscalations(c escalationChange) {
 		return
 	}
 	for w := range r.watchers {
-		if w.c.sharingName != "" {
+		if w.c.scoped() {
 			continue
 		}
 		p := WatchEscalationsParams{SubscriptionID: w.id, Removed: slices.Clone(c.removed)}

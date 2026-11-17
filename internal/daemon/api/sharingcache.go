@@ -35,16 +35,18 @@ type sharedList struct {
 	ok      bool
 }
 
-func (l sharedList) level(audience string) string {
+// level is the highest level the list gives entries that match name.
+func (l sharedList) level(names func(event.SharingEntry) bool) string {
 	if !l.ok {
 		return ""
 	}
+	level := ""
 	for _, e := range l.entries {
-		if e.Audience == audience {
-			return e.Level
+		if names(e) && config.SharingRank(e.Level) > config.SharingRank(level) {
+			level = e.Level
 		}
 	}
-	return ""
+	return level
 }
 
 // sharingChanged is called after a write that can change who sees what has been
@@ -68,7 +70,7 @@ func (s *Server) sharingGen() uint64 {
 // sharingLevel is the level audience has on a session: the lowest of the session's
 // own and every parent's, so a session is never more visible than the one that
 // started it. A session that can't be read, or is still being copied, has none.
-func (s *Server) sharingLevel(ctx context.Context, audience string, id event.SessionID) string {
+func (s *Server) sharingLevel(ctx context.Context, audience func(event.SharingEntry) bool, id event.SessionID) string {
 	level := "control"
 	seen := map[event.SessionID]bool{}
 	for depth := 0; ; depth++ {

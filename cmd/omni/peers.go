@@ -84,11 +84,15 @@ shows a succession statement signed by its old key (omni device rotate-key
 writes one); then it is re-pinned, and the change is shown.
 
 allow and deny set what a paired device may do on this one as a remote client.
-WHAT is any of attach (watch a session), chat (send it prompts) and approve
-(answer its approvals), or the grants' own names: session.observe,
-session.prompt, approval.decide. allow adds to what the device may already do;
-deny takes away the ones named, or every one if none is named. Nothing is allowed
-until you say so, and pairing again clears it. From the other device, address a
+WHAT is any of attach (watch a session), chat (send it prompts), approve
+(answer its approvals) and control (stop, interrupt, start one in a project), or
+the grants' own names: session.observe, session.prompt, approval.decide,
+session.manage. allow adds to what the device may already do; deny takes away
+the ones named, or every one if none is named. Nothing is allowed until you say
+so, and pairing again clears it. A device you allow is one of your own devices:
+it still sees only the sessions you share with my-devices (or with it by name,
+peer:NAME) in a project's sharing setting, at most at the level shared, and a
+device nothing is shared with sees nothing. From the other device, address a
 session as DEVICE/PROJECT/SESSION (DEVICE/SESSION if it has no project) in omni
 attach, omni chat and omni approve --session. The traffic goes through the relay,
 end to end encrypted. A yes to an approval on a session that took in outside
@@ -865,24 +869,26 @@ var remoteWordFor = map[string]string{
 	"attach":          "session.observe",
 	"chat":            "session.prompt",
 	"approve":         "approval.decide",
+	"control":         "session.manage",
 	"session.observe": "session.observe",
 	"session.prompt":  "session.prompt",
 	"approval.decide": "approval.decide",
+	"session.manage":  "session.manage",
 }
 
 // remoteWords are the words for grants, in a fixed order.
 var remoteOrder = []struct{ word, grant string }{
-	{"attach", "session.observe"}, {"chat", "session.prompt"}, {"approve", "approval.decide"},
+	{"attach", "session.observe"}, {"chat", "session.prompt"}, {"approve", "approval.decide"}, {"control", "session.manage"},
 }
 
-// parseRemoteWords turns attach, chat and approve (or the grant names) into
+// parseRemoteWords turns attach, chat, approve and control (or the grant names) into
 // grants, without repeats, in a fixed order.
 func parseRemoteWords(words []string) ([]string, error) {
 	got := map[string]bool{}
 	for _, w := range words {
 		g, ok := remoteWordFor[w]
 		if !ok {
-			return nil, fmt.Errorf("unknown remote permission %q: use attach, chat or approve", w)
+			return nil, fmt.Errorf("unknown remote permission %q: use attach, chat, approve or control", w)
 		}
 		got[g] = true
 	}
@@ -927,7 +933,7 @@ func remoteResult(p peerproto.Peer) {
 func peersAllow(home string, args []string) int {
 	_, pos, err := peerFlags(args, nil, 1<<10)
 	if err != nil || len(pos) < 2 {
-		return usage(errors.Join(err, errors.New("allow takes the peer's name and what to allow: attach, chat, approve")))
+		return usage(errors.Join(err, errors.New("allow takes the peer's name and what to allow: attach, chat, approve, control")))
 	}
 	add, err := parseRemoteWords(pos[1:])
 	if err != nil {
@@ -952,7 +958,7 @@ func peersAllow(home string, args []string) int {
 func peersDeny(home string, args []string) int {
 	_, pos, err := peerFlags(args, nil, 1<<10)
 	if err != nil || len(pos) < 1 {
-		return usage(errors.Join(err, errors.New("deny takes the peer's name, and what to deny: attach, chat, approve (all if none)")))
+		return usage(errors.Join(err, errors.New("deny takes the peer's name, and what to deny: attach, chat, approve, control (all if none)")))
 	}
 	drop, err := parseRemoteWords(pos[1:])
 	if err != nil {

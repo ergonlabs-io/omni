@@ -232,12 +232,34 @@ sharing = [
 ]
 ```
 
-`client:<name>` names an enrolled local client. `peer:<name>` names a live paired
-device or peer by this device's name for it. The prefixes distinguish clients from
-paired peers with the same name. Unknown names, duplicate audiences, and unknown
-levels are refused. `my-devices` reserves the audience for the person's own paired
-devices. Device audiences can be stored now; enforcing them over the relay follows
-in C3-19. They grant no new remote access in this release.
+`client:<name>` names an enrolled local client. `my-devices` is the person's own
+paired devices: every paired device this one lets drive sessions over the relay
+(`omni peers allow`). `peer:<name>` is one of those devices, by this device's name
+for it. The prefixes distinguish clients from paired devices with the same name.
+Unknown names, duplicate audiences, and unknown levels are refused.
+
+A `peer:` entry is bound to the device's pinned key when it is added: the daemon
+writes it as `key` beside the entry, and the entry reaches only the device holding
+that key. A device paired again under the same name has a new key and gets nothing
+from the old entry; writing the list again keeps the old key, and raising the entry
+is refused. Take the entry out and add it again to share with the device paired now.
+A `key` a client writes is never taken.
+
+Sharing with another person's peer is off for now. A `peer:` entry for a paired
+device that isn't allowed remote control here may name someone else's device, and
+is refused with a message saying so; allow it first if it is yours.
+
+A paired device reaches this daemon through the relay ([remote
+control](../../reference/cli/#remote-control)) as a client scoped exactly like a
+named client: it lists, resolves, watches, reads and drives only the sessions shared
+with it, through the same allow-list of methods and the same checks on every call
+and every streamed entry, and gets no escalations, projects or daemon settings. Each
+grant it uses needs both the sharing level and what its pin allows. A device nothing
+is shared with sees nothing, not even that the project exists. Within what is shared
+it is the person on another of their own devices: it sees sessions and entries as
+the owner does here (scoped children and session IDs aside), and its messages don't
+taint the session. Like a named client it answers approvals once, can't answer a
+form, and can't get an approval token.
 
 | Level | Session access |
 |---|---|
@@ -268,7 +290,7 @@ already have unrestricted access to the owner's files and socket.
 `clientMsgId`, and optional `confirm`. An empty `entries` array hides a session;
 entries can share one session of a private project. `inherit: true` with empty
 entries restores project sharing. Only the local owner can change these overrides.
-Overrides are events in the session log. A named client opening a session is
+Overrides are events in the session log. A named client or paired device opening a session is
 recorded in `sharing-audit.jsonl` beside the client registry, at most once every ten
 minutes per client and session, and never on the session's own log.
 
@@ -276,8 +298,16 @@ Adding an audience or raising its level requires the same
 `confirmation_required` / `confirm` flow as other project loosenings. Session
 loosening requires confirmation too. Project history records the sharing lists
 before and after each change, including revocations. Sharing changes apply
-immediately: active named-client connections and their subscriptions close,
-discarding queued data; reconnect to discover the current scope. Lists, pagination,
+immediately: active named-client and paired-device connections and their
+subscriptions close, discarding queued data; a device is told `sharing_changed`.
+Reconnect to discover the current scope. Revoking or pausing a device cuts it off
+the same way.
+
+Sessions as the owner's clients see them carry `watchers`: who follows the session
+through sharing now, each once, as `{kind, name}` with kind `client` (a named
+client) or `device` (a paired device, by this device's name for it). `omni sessions`
+shows them under WATCHING, and `daemon.watch` sends a change when one comes or
+goes. A shared client is never told who else is watching. Lists, pagination,
 subscriptions, and roster updates are scoped before they are returned. A guessed
 private session ID gives the same refusal as an unknown ID.
 

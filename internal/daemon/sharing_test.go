@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 func TestProjectSharingWritesConfirmValidateAuditAndRevoke(t *testing.T) {
 	projects, p, _ := projectWith(t, "", "")
 	home := testHome(t)
-	srv := api.New(api.Config{Sessions: sessionlog.NewStore(filepath.Join(projects.home, "sessions")), Projects: projects, SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")), SharingPeerKnown: func(name string) (bool, error) { return name == "own-laptop", nil }, Secrets: func() *tools.Secrets { return tools.NewSecrets(nil) }})
+	srv := api.New(api.Config{Sessions: sessionlog.NewStore(filepath.Join(projects.home, "sessions")), Projects: projects, SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")), SharingPeer: func(name string) (api.SharingPeer, error) {
+		return api.SharingPeer{Found: name == "own-laptop", Live: true, Key: "SHA256:own-laptop", Remote: []string{"session.observe"}}, nil
+	}, Secrets: func() *tools.Secrets { return tools.NewSecrets(nil) }})
 	socket := filepath.Join(home, "s.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -111,8 +114,11 @@ closed:
 	if err := owner.Call(ctx, "project.config.set", set, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.RemoteGrantable) != 3 {
-		t.Fatal("project sharing expanded remote grants")
+	// C3-19 added session.manage, deliberately: a pin's grants are a ceiling over
+	// what sharing gives the device, and control needs it. Anything more is a change
+	// to review.
+	if !slices.Equal(api.RemoteGrantable, []string{"approval.decide", "session.observe", "session.prompt", "session.manage"}) {
+		t.Fatalf("remote grants changed: %v", api.RemoteGrantable)
 	}
 }
 

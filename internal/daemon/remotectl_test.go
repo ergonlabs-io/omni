@@ -95,12 +95,20 @@ func startCtlNode(t *testing.T, dev *testDevice, origin, rules string, respond f
 			Policy:   rulesFiles.For,
 			Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond, AskCheck: 20 * time.Millisecond},
 		},
-		TreeLimits:  func(event.ProjectID) api.TreeLimits { return api.DefaultTreeLimits() },
-		Policy:      rulesFiles.Of,
-		Peers:       vouching(n.link),
-		PeerControl: peerControl(n.link),
-		Version:     "test",
-		Logger:      log.New(n.apiLogs, "", 0),
+		TreeLimits:     func(event.ProjectID) api.TreeLimits { return api.DefaultTreeLimits() },
+		Policy:         rulesFiles.Of,
+		Peers:          vouching(n.link),
+		PeerControl:    peerControl(n.link),
+		SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")),
+		SharingPeer: func(name string) (api.SharingPeer, error) {
+			pins, err := peerproto.OpenPinnedPeers(home)
+			if err != nil {
+				return api.SharingPeer{}, err
+			}
+			return sharingPeer(pins, name)
+		},
+		Version: "test",
+		Logger:  log.New(n.apiLogs, "", 0),
 	})
 	// A socket's path has a short limit, and a test's temporary directory is long.
 	sockDir, err := os.MkdirTemp("", "omni-rc")
@@ -324,11 +332,32 @@ func makeAFile(body string) replaybackend.Exchange {
 	return text("ok")
 }
 
+// session is a session on the laptop that the laptop's person shares with their
+// own devices, at control.
 func (p *controlPair) session(t *testing.T) event.SessionID {
 	t.Helper()
+	id := p.privateSession(t, "make", "work")
+	p.laptop.share(t, id, event.SharingEntry{Audience: "my-devices", Level: "control"})
+	return id
+}
+
+// privateSession is a session on the laptop that nothing is shared with.
+func (p *controlPair) privateSession(t *testing.T, key, name string) event.SessionID {
+	t.Helper()
 	return nativeCall[api.SessionResult](t, p.laptop.c, "session.create", api.CreateSessionParams{
-		ClientMsgID: "make", Path: folder(t), Model: "claude-test", Name: "work",
+		ClientMsgID: key, Path: folder(t), Model: "claude-test", Name: name,
 	}).Session.ID
+}
+
+// share sets a session's own sharing list, as its owner, confirming the loosening.
+func (n *ctlNode) share(t *testing.T, id event.SessionID, entries ...event.SharingEntry) {
+	t.Helper()
+	if entries == nil {
+		entries = []event.SharingEntry{}
+	}
+	nativeCall[api.SeqResult](t, n.c, "session.sharing", api.SessionSharingParams{
+		SessionID: id, Entries: entries, Confirm: true, ClientMsgID: "share-" + string(id) + "-" + time.Now().Format("150405.000000000"),
+	})
 }
 
 func submit(t *testing.T, c *api.Client, id event.SessionID, key, line string) {
@@ -455,11 +484,13 @@ func TestRemoteControlNeedsAGrant(t *testing.T) {
 		t.Fatalf("chat with only approve: %+v", e)
 	}
 	// Nothing a pin lists makes a remote client hold more than RemoteGrantable.
-	allow(t, p.laptop.dev, "sam-phone", "*", "session.manage", "approval.decide")
+	allow(t, p.laptop.dev, "sam-phone", "*", "session.manage", "approval.decide", "daemon.configure")
 	rc, h = p.phone.mustRemote(t, "sam-laptop")
-	if !slices.Equal(h.Grants, []string{"approval.decide"}) {
+	if !slices.Equal(h.Grants, []string{"approval.decide", "session.manage"}) {
 		t.Fatalf("%+v", h)
 	}
+	// And control is only over what is shared: never a session in a folder of its
+	// choosing.
 	if e := callErr(t, rc, "session.create", api.CreateSessionParams{ClientMsgID: "c", Path: folder(t), Model: "claude-test"}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("%+v", e)
 	}

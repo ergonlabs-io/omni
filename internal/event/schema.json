@@ -2663,6 +2663,16 @@
         "audience": {
           "type": "string"
         },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "level": {
           "type": "string"
         }

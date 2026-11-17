@@ -318,14 +318,13 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	srv = api.New(api.Config{
 		SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")),
-		SharingPeerKnown: func(name string) (bool, error) {
+		SharingPeer: func(name string) (api.SharingPeer, error) {
 			// Pairing is local state, including while no relay is configured or online.
 			pins, err := peerproto.OpenPinnedPeers(home)
 			if err != nil {
-				return false, err
+				return api.SharingPeer{}, err
 			}
-			peer, found, err := pins.ByName(name)
-			return found && peer.Live(time.Now()), err
+			return sharingPeer(pins, name)
 		},
 		MCPAuth:          signIns,
 		MCPCommands:      StdioCommands{Projects: projects.projects},

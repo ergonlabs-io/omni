@@ -321,6 +321,7 @@ WatchRemovedParams?: WatchRemovedParams
 WatchResult?: WatchResult
 WatchResyncParams?: WatchResyncParams
 WatchSessionParams?: WatchSessionParams
+Watcher?: Watcher
 WriteStdinParams?: WriteStdinParams
 }
 export interface Action {
@@ -726,6 +727,7 @@ to: string
 }
 export interface SharingEntry {
 audience: string
+key?: (string | null)
 level: string
 }
 export interface ChannelMember {
@@ -1088,6 +1090,7 @@ state: string
 stuckWriter?: (StuckWriter | null)
 tainted: boolean
 title: Title
+watchers?: (Watcher[] | null)
 }
 export interface LastTurn {
 atMs: number
@@ -1105,6 +1108,10 @@ pid: number
 export interface Title {
 source: string
 text: string
+}
+export interface Watcher {
+kind: string
+name: string
 }
 export interface GCParams {
 dryRun?: (boolean | null)

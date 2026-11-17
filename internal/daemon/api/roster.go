@@ -237,7 +237,7 @@ func (r *roster) join(w *watcher) (WatchResult, error) {
 			return
 		}
 		r.expireEscalations()
-		if w.c.sharingName == "" {
+		if !w.c.scoped() {
 			out.Escalations = r.escalations.list()
 		}
 		r.watchers[w] = struct{}{}
@@ -337,7 +337,7 @@ func (w *watcher) changed(row *rosterRow) {
 }
 
 func (w *watcher) removed(id event.SessionID) {
-	if w.c.sharingName != "" && !w.visible[id] {
+	if w.c.scoped() && !w.visible[id] {
 		return
 	}
 	delete(w.visible, id)

@@ -27,7 +27,7 @@ const deleteWait = 5 * time.Second
 const sessionsHelp = `omni sessions — list the daemon's sessions
 
 USAGE
-    omni sessions [--json]
+    omni sessions [--device <device>] [--json]
     omni sessions rename <session> <name>
     omni sessions compact <session>
     omni sessions delete <session> --yes
@@ -37,12 +37,19 @@ USAGE
     omni sessions request <session> <exchange>
 
 FLAGS
+    --device  list a paired device's sessions instead: those it shares with
+              this one (your devices, or this one by name), through the relay
     --json    one session per line, as the daemon sent it
     --yes     delete it; without this, delete only says what it would remove.
               For kill-writer, skip the question
 
 The list comes from the daemon, which is started if it isn't running. A
 recording from before the session log isn't a session and doesn't show.
+
+WATCHING shows who follows a session through sharing now: named clients
+(client:NAME) and paired devices (device:NAME). Your own clients on this device
+aren't listed. A paired device listed with --device sees only what is shared
+with it, and is never told who else is watching.
 
 A session's name is unique on this device. After a rename the old name and the
 old address still reach it, and neither can go to another session.
@@ -150,10 +157,19 @@ func runSessions(inv *Invocation) int {
 		}
 	}
 	asJSON := false
-	for _, arg := range inv.SubcommandArgs {
-		switch arg {
+	device := ""
+	for i := 0; i < len(inv.SubcommandArgs); i++ {
+		switch arg := inv.SubcommandArgs[i]; arg {
 		case "--json":
 			asJSON = true
+		case "--device":
+			if i+1 >= len(inv.SubcommandArgs) || inv.SubcommandArgs[i+1] == "" {
+				errorf("--device takes the paired device's name\n")
+				fmt.Fprint(os.Stderr, sessionsHelp)
+				return exitUsage
+			}
+			i++
+			device = inv.SubcommandArgs[i]
 		case "--help", "-h":
 			fmt.Fprint(os.Stdout, sessionsHelp)
 			return exitOK
@@ -169,6 +185,11 @@ func runSessions(inv *Invocation) int {
 	d, err := connect(ctx)
 	if err != nil {
 		return report(err)
+	}
+	if device != "" {
+		if err := d.toDevice(ctx, device); err != nil {
+			return report(err)
+		}
 	}
 	defer d.close()
 
@@ -191,18 +212,30 @@ func runSessions(inv *Invocation) int {
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS\tTAINTED\tSTUCK")
+	fmt.Fprintln(w, "ID\tSTATE\tKIND\tMODEL\tSEQ\tCREATED\tNAME\tADDRESS\tTAINTED\tSTUCK\tWATCHING")
 	for _, s := range sessions {
 		created := time.UnixMilli(s.CreatedAtMs).Format("2006-01-02 15:04")
 		tainted := ""
 		if s.Tainted {
 			tainted = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
-			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address), tainted, stuckCell(s.StuckWriter))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(string(s.ID)), cell(s.State), cell(string(s.Kind)),
+			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address), tainted, stuckCell(s.StuckWriter), watchingCell(s.Watchers))
 	}
 	w.Flush()
 	return exitOK
+}
+
+// watchingCell says who follows a session through sharing, as kind:name.
+func watchingCell(watchers []api.Watcher) string {
+	names := make([]string, 0, len(watchers))
+	for _, w := range watchers {
+		names = append(names, w.Kind+":"+w.Name)
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return cell(strings.Join(names, ","))
 }
 
 // stuckCell says whether a session's writer has stopped answering, and who it is.

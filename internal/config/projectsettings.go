@@ -244,6 +244,10 @@ func CheckSharing(entries []event.SharingEntry) error {
 		if e.Audience == "" || looksLikeCredential(e.Audience) || strings.TrimSpace(e.Audience) != e.Audience || len(e.Audience) > maxEntryBytes || strings.ContainsAny(e.Audience, "\x00\n\r") || seen[e.Audience] || SharingRank(e.Level) == 0 {
 			return fmt.Errorf("%w: invalid or duplicate sharing audience or level", ErrProjectSettings)
 		}
+		// Only a peer: entry is bound to a key, and the daemon writes it.
+		if e.Key != "" && (!strings.HasPrefix(e.Audience, "peer:") || len(e.Key) > maxEntryBytes || strings.ContainsAny(e.Key, "\x00\n\r \t")) {
+			return fmt.Errorf("%w: invalid sharing key", ErrProjectSettings)
+		}
 		seen[e.Audience] = true
 	}
 	return nil
@@ -617,6 +621,30 @@ func SetProjectSetting(text, key, value string) (string, error) {
 	if err := setPath(doc, key, v); err != nil {
 		return "", err
 	}
+	return encodeSettings(doc)
+}
+
+// SetProjectSharing replaces the sharing list in a project's settings, keeping
+// everything else, and returns the new text, checked. The daemon uses it to write
+// the keys it binds peer: entries to.
+func SetProjectSharing(text string, entries []event.SharingEntry) (string, error) {
+	doc, err := decodeSettings(text)
+	if err != nil {
+		return "", err
+	}
+	if len(entries) == 0 {
+		delete(doc, "sharing")
+		return encodeSettings(doc)
+	}
+	list := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		m := map[string]any{"audience": e.Audience, "level": e.Level}
+		if e.Key != "" {
+			m["key"] = e.Key
+		}
+		list = append(list, m)
+	}
+	doc["sharing"] = list
 	return encodeSettings(doc)
 }
 

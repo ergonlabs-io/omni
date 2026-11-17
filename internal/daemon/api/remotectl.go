@@ -46,10 +46,16 @@ const CodeUnreachable = "unreachable"
 const NotifyRemoteClosed = "remote.closed"
 
 // RemoteGrantable is what a paired device can be given, which is what a person on
-// it needs to follow a session, talk to it and answer its approvals. Anything else
-// is this device's own business, for its local owner. session.observe also sees
-// person escalations; dismissal is local-owner-only and is never grantable here.
-var RemoteGrantable = []string{grantApproval, grantObserve, grantPrompt}
+// it needs to follow a session, talk to it, answer its approvals and run it (stop,
+// interrupt, start one in a project). Anything else is this device's own business,
+// for its local owner.
+//
+// A pin's grants are a ceiling, never access of their own: a paired device is a
+// scoped client, and gets each grant only on the sessions that sharing gives its
+// person's devices (my-devices, or a peer: entry bound to its key) at a level that
+// includes it, through the same checks as a named client. A device nothing is shared
+// with sees nothing. Escalations and their dismissal stay the local owner's.
+var RemoteGrantable = []string{grantApproval, grantObserve, grantPrompt, grantManage}
 
 // RemoteGrants is the grants of grants that a remote client can hold, sorted, once
 // each. A pin that somehow lists more gives no more than this.
@@ -157,7 +163,7 @@ type RemoteConnectResult struct {
 }
 
 // RemoteClosedParams is why a connection to a paired device ended. Reason is a
-// code: paused, revoked, grants_changed, refused, lost, left, closed, or others.
+// code: paused, revoked, grants_changed, sharing_changed, refused, lost, left, closed, or others.
 type RemoteClosedParams struct {
 	Device  string `json:"device"`
 	Reason  string `json:"reason"`
@@ -270,6 +276,8 @@ func remoteClosedWords(device, reason string) string {
 		return "peer traffic is paused (omni peers pause) on one of the two devices, which cuts off remote control"
 	case "revoked":
 		return "one of the two devices no longer pairs with the other (revoked, or its grant ran out)"
+	case RemoteWhySharingChanged:
+		return "what " + device + " shares with this device may have changed: connect again to see what it shares now"
 	case "grants_changed":
 		return "what " + device + " lets this device do changed: connect again to go on with what it allows now"
 	case "lost":

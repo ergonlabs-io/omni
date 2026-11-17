@@ -198,10 +198,11 @@ type WrappedStart struct {
 type Config struct {
 	// SharingClients is the owner-enrolled local client registry. Nil disables enrollment.
 	SharingClients *SharingClients
-	// SharingPeerKnown resolves live paired names for settings only; remote enforcement is separate.
-	SharingPeerKnown func(string) (bool, error)
-	Sessions         sessionlog.Store
-	Projects         Projects
+	// SharingPeer looks up a paired device by this device's name for it, for a
+	// peer: sharing entry. Nil knows of none.
+	SharingPeer func(name string) (SharingPeer, error)
+	Sessions    sessionlog.Store
+	Projects    Projects
 	// Browsers is the projects' browsers, for the desktop app's pane. Nil has none.
 	Browsers Browsers
 	// Recordings records skills by demonstration (TEACH-03). Nil has none.
@@ -325,8 +326,10 @@ type Server struct {
 	// sharingMu orders a named client's calls against a change to sharing: such a
 	// change waits for calls already in flight from named clients, and none starts
 	// until it is done and they are cut off. The owner's own calls never take it.
-	sharingMu    sync.RWMutex
-	sharing      sharingCache
+	sharingMu sync.RWMutex
+	sharing   sharingCache
+	// watching is who follows each session from a shared client or paired device.
+	watching     watching
 	cfg          Config
 	hub          *hub
 	roster       *roster
@@ -449,7 +452,7 @@ func New(cfg Config) *Server {
 		s.now = cfg.Now
 	}
 	if projects, ok := cfg.Projects.(interface {
-		SetSharingValidator(func([]event.SharingEntry) error)
+		SetSharingValidator(func(entries, previous []event.SharingEntry) error)
 	}); ok {
 		projects.SetSharingValidator(s.checkSharing)
 	}
@@ -457,6 +460,7 @@ func New(cfg Config) *Server {
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
 	s.hub.runs = runs
 	s.roster = newRoster(s)
+	s.watching.touch = s.roster.touch
 	s.sched = newScheduler(s)
 	s.topics = newTopicService(s)
 	if cfg.Memory != nil {

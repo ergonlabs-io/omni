@@ -587,6 +587,10 @@ func (c servedConn) Close() error {
 	return nil
 }
 
+// CloseWith ends the stream for why, telling the other daemon: the API cuts a
+// paired device off this way when what is shared with it may have changed.
+func (c servedConn) CloseWith(why string) { c.s.end(why, true) }
+
 // dialedStream is a stream dialed from here, as remote.connect pipes it.
 type dialedStream struct{ s *rstream }
 
@@ -694,4 +698,19 @@ func peerControl(link *PeerLink) api.PeerControl {
 		return nil
 	}
 	return link.remote
+}
+
+// sharingPeer is the paired device this device calls name, as a peer: sharing entry
+// sees it: whether its pin is live, its key, and what it may do as a remote client.
+func sharingPeer(pins *peerproto.PinnedPeers, name string) (api.SharingPeer, error) {
+	peer, found, err := pins.ByName(name)
+	if err != nil || !found {
+		return api.SharingPeer{}, err
+	}
+	return api.SharingPeer{
+		Found:  true,
+		Live:   peer.Live(time.Now()),
+		Key:    identity.Fingerprint(peer.Identity),
+		Remote: api.RemoteGrants(peer.Remote),
+	}, nil
 }

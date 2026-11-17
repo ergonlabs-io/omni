@@ -19,6 +19,8 @@ type node struct {
 	forked  uint64 // entries up to here were copied from another session
 	started bool   // guarded by subscription.mu
 	last    atomic.Uint64
+	// watcher is who follows it, if that is shown: a scoped client.
+	watcher *Watcher
 }
 
 // subscription is one call to session.subscribe: a session and, with tree, the
@@ -70,10 +72,10 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 	if err != nil {
 		return nil, err
 	}
-	if sub.c.sharingName != "" {
+	if sub.c.scoped() {
 		// Recorded beside the registry, never on the session's log: following a
 		// session takes no lease and writes nothing a wrapped agent's process owns.
-		if err := sub.s.cfg.SharingClients.attach(sub.c.sharingName, id, sub.s.now()); err != nil {
+		if err := sub.s.cfg.SharingClients.attach(sub.c.watcher().audit(), id, sub.s.now()); err != nil {
 			sub.s.logf("api: %v", err)
 			return nil, fail(rpcServerError, CodeNotPermitted, "session not shared")
 		}
@@ -93,6 +95,10 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 		return nil, err
 	}
 	n := &node{id: id, l: l, sub: stream, start: start, forked: view.forkedAt}
+	if sub.c.scoped() {
+		n.watcher = sub.c.watcher()
+		sub.s.watching.add(id, *n.watcher)
+	}
 	sub.mu.Lock()
 	sub.nodes[id] = n
 	sub.mu.Unlock()
@@ -161,7 +167,7 @@ func (sub *subscription) addChildren(parent *node, view *fold, states *[]Session
 	for _, child := range view.children {
 		n, err := sub.add(child.id, sub.childFrom(child.id, late), states, late)
 		if err != nil {
-			if sub.c.sharingName == "" {
+			if !sub.c.scoped() {
 				sub.unfollowed(child.id, err)
 			}
 			continue
@@ -283,7 +289,7 @@ func (sub *subscription) announce(id event.SessionID) {
 	}
 	n, err := sub.addLate(id)
 	if err != nil {
-		if sub.c.sharingName == "" {
+		if !sub.c.scoped() {
 			sub.unfollowed(id, err)
 		}
 		return
@@ -307,6 +313,9 @@ func (sub *subscription) stop() {
 		sub.cancel()
 		sub.wg.Wait()
 		for _, n := range sub.nodes {
+			if n.watcher != nil {
+				sub.s.watching.remove(n.id, *n.watcher)
+			}
 			if n.l == nil {
 				continue
 			}

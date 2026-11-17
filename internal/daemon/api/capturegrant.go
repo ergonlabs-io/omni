@@ -20,7 +20,7 @@ func (c *conn) seesCaptures() bool { return c.may(grantCapture) }
 
 // shown is an entry as this client may have it.
 func (c *conn) shown(e event.Entry) event.Entry {
-	if c.sharingName != "" {
+	if c.scoped() {
 		e.Item = c.sharedItem(e.SessionID, e.Item)
 	}
 
@@ -33,13 +33,13 @@ func (c *conn) shown(e event.Entry) event.Entry {
 
 // shownApprovals is approvals as this client may have them.
 func (c *conn) shownApprovals(reqs []event.ApprovalRequest) []event.ApprovalRequest {
-	if (c.seesCaptures() && c.sharingName == "") || len(reqs) == 0 {
+	if (c.seesCaptures() && !c.scoped()) || len(reqs) == 0 {
 		return reqs
 	}
 	out := make([]event.ApprovalRequest, 0, len(reqs))
 	for _, r := range reqs {
 		item := withoutCaptures(event.Item{ID: "approval", Version: event.Version, Body: r})
-		if c.sharingName != "" {
+		if c.scoped() {
 			item = c.sharedItem("", item)
 		}
 		if scrubbed, ok := item.Body.(event.ApprovalRequest); ok {

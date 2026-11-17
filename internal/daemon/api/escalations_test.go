@@ -317,7 +317,11 @@ func (f *escalationFrames) request(t *testing.T, method string, p any) map[strin
 		}
 	}
 }
-func TestObserveOnlyRemoteClientCanSeeButCannotDismissEscalation(t *testing.T) {
+
+// A paired device is a scoped client: escalations aren't a session it is shared, and
+// their sender and text come from sessions it may not see, so it gets none, by list
+// or by watch, and can't dismiss one. They stay the local owner's.
+func TestRemoteClientsGetNoEscalations(t *testing.T) {
 	_, h, _, child := family(t)
 	if _, err := child.Mail.Post(context.Background(), "person", escalation("observe", "choose")); err != nil {
 		t.Fatal(err)
@@ -332,25 +336,27 @@ func TestObserveOnlyRemoteClientCanSeeButCannotDismissEscalation(t *testing.T) {
 	if got := f.request(t, "daemon.hello", HelloParams{Protocol: ProtocolVersion, Client: ClientInfo{Name: "phone"}}); got["error"] != nil {
 		t.Fatalf("hello: %s", got["error"])
 	}
-	listed := f.request(t, "escalations.list", Empty{})
-	var list ListEscalationsResult
-	if err := json.Unmarshal(listed["result"], &list); err != nil || len(list.Escalations) != 1 {
-		t.Fatalf("list: %s %v", listed, err)
+	var rpcErr Error
+	if listed := f.request(t, "escalations.list", Empty{}); json.Unmarshal(listed["error"], &rpcErr) != nil || rpcErr.Data.Code != CodeNotPermitted {
+		t.Fatalf("list: %s", listed)
 	}
 	watched := f.request(t, "daemon.watch", Empty{})
 	var snapshot WatchResult
-	if err := json.Unmarshal(watched["result"], &snapshot); err != nil || len(snapshot.Escalations) != 1 {
+	if err := json.Unmarshal(watched["result"], &snapshot); err != nil || len(snapshot.Escalations) != 0 || len(snapshot.Sessions) != 0 {
 		t.Fatalf("watch: %s %v", watched, err)
 	}
+	owner := h.client("owner")
+	list := rpc[ListEscalationsResult](t, owner, "escalations.list", Empty{})
+	if len(list.Escalations) != 1 {
+		t.Fatalf("%+v", list)
+	}
 	denied := f.request(t, "escalations.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
-	var rpcErr Error
 	if err := json.Unmarshal(denied["error"], &rpcErr); err != nil || rpcErr.Data.Code != CodeNotPermitted {
 		t.Fatalf("dismiss: %s %v", denied, err)
 	}
 	if slices.Contains(RemoteGrantable, grantEscalationDismiss) {
 		t.Fatal("remote device can grant itself dismissal")
 	}
-	owner := h.client("owner")
 	rpc[Empty](t, owner, "escalations.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
 	if got := rpc[ListEscalationsResult](t, owner, "escalations.list", Empty{}); len(got.Escalations) != 0 {
 		t.Fatalf("dismiss: %+v", got)
