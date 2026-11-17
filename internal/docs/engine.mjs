@@ -10,8 +10,18 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const MAX_LIST = 2000;
 
+// failCode is an engine's error code as omni's worker names them: capitals,
+// digits and underscores. The xlsx and pptx packages pass their raw failures
+// through as lowercase words with hyphens (stale-version, locked-target), which
+// are the same codes spelled another way.
+function failCode(code) {
+  let c = String(code || '');
+  if (/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(c)) c = c.toUpperCase().replaceAll('-', '_');
+  return (c.match(/^[A-Z0-9_]{1,40}/) || ['ENGINE_FAILED'])[0];
+}
+
 function fail(code) {
-  process.stdout.write(JSON.stringify({ ok: false, code: (String(code || '').match(/^[A-Z0-9_]{1,40}/) || ['ENGINE_FAILED'])[0] }) + '\n');
+  process.stdout.write(JSON.stringify({ ok: false, code: failCode(code) }) + '\n');
   process.exit(0);
 }
 process.on('uncaughtException', (e) => fail(e && e.code));
@@ -23,14 +33,107 @@ async function stdin() {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+// slidesOf is every slide with every one of its shapes. An outline page holds
+// the first few shapes of each slide and says where the rest start
+// (nextShapeOffset); a shape the page left out is a shape an edit couldn't find.
 function slidesOf(p) {
-  let o = p.outline({ limit: 100 });
+  let o = p.outline({ limit: 100, shapeLimit: 100 });
   const slides = [...o.slides];
   while (o.nextOffset != null && slides.length < MAX_LIST) {
-    o = p.outline({ offset: o.nextOffset, limit: 100 });
+    o = p.outline({ offset: o.nextOffset, limit: 100, shapeLimit: 100 });
     slides.push(...o.slides);
   }
+  for (const s of slides) {
+    for (let pages = 0; s.nextShapeOffset != null; pages++) {
+      if (pages >= 1000) fail('TEXT_TRUNCATED');
+      const more = p.outline({ offset: s.index - 1, limit: 1, shapeOffset: s.nextShapeOffset, shapeLimit: 100 }).slides[0];
+      if (!more || more.index !== s.index || !more.shapes.length) fail('TEXT_TRUNCATED');
+      s.shapes.push(...more.shapes);
+      s.nextShapeOffset = more.nextShapeOffset;
+    }
+  }
   return slides;
+}
+
+// sheetsOf is every sheet of a workbook. An outline page stops at a character
+// budget, so it can hold fewer than asked for; nextOffset says where to go on.
+function sheetsOf(wb) {
+  const items = [];
+  let offset = 0;
+  for (let pages = 0; offset != null; pages++) {
+    if (pages >= 1000) fail('TEXT_TRUNCATED');
+    const o = wb.outline({ offset, limit: 100 });
+    items.push(...o.items);
+    offset = o.nextOffset;
+  }
+  return items;
+}
+
+// A text the engine hands over cut short comes back whole by asking for it in
+// windows, or not at all: nothing is compared, matched or written from a prefix.
+const WINDOWS = 1000;
+
+// docxText is a paragraph's whole text: one read stops at 4000 characters or 100
+// runs, by default, and says where to go on (nextStart).
+function docxRead(doc, ref) {
+  let r = doc.read(ref, { length: 16000 });
+  const whole = { ...r };
+  for (let n = 0; r.nextStart != null; n++) {
+    if (n >= WINDOWS) fail('TEXT_TRUNCATED');
+    r = doc.read(ref, { start: r.nextStart, length: 16000 });
+    if (r.start > whole.text.length) fail('TEXT_TRUNCATED');
+    whole.text = whole.text.slice(0, r.start) + r.text;
+  }
+  whole.nextStart = null;
+  return whole;
+}
+
+// xlsxField is a cell's whole displayText, formula or text value.
+function xlsxField(wb, ref, field) {
+  let text = '';
+  let start = 0;
+  for (let n = 0; ; n++) {
+    if (n >= WINDOWS) fail('TEXT_TRUNCATED');
+    const r = wb.read(ref, { field, start, length: 16000 });
+    text = text.slice(0, r.start) + r.text;
+    if (r.nextStart == null) return text;
+    start = r.nextStart;
+  }
+}
+
+// wholeCell is a cell as readCells gave it, with what it cut at 400 characters put back.
+function wholeCell(wb, c) {
+  if (!c.truncated) return c;
+  const whole = { ...c, displayText: xlsxField(wb, c.ref, 'displayText') };
+  if (c.formula != null) whole.formula = xlsxField(wb, c.ref, 'formula');
+  if (c.value?.kind === 'text') whole.value = whole.computed = { kind: 'text', value: xlsxField(wb, c.ref, 'value') };
+  return whole;
+}
+
+// shapeText is a shape's whole text: an outline gives the first 160 characters.
+function shapeText(doc, slide, shape) {
+  if (!shape.text?.truncated) return shape.text?.text ?? '';
+  const stories = [];
+  for (let k = 0; ; k++) {
+    if (k >= WINDOWS) fail('TEXT_TRUNCATED');
+    let text = '';
+    let start = 0;
+    let count = 0;
+    for (let n = 0; ; n++) {
+      if (n >= WINDOWS) fail('TEXT_TRUNCATED');
+      const r = doc.readSlide({ slide: slide.id, shape: shape.id, limit: 100, storyOffset: k, textStart: start, textLength: 4000 });
+      const node = r.shapes?.find((x) => x.id === shape.id);
+      const st = node?.stories?.[0];
+      if (!st) fail('TEXT_TRUNCATED');
+      count = node.storyCount;
+      text = text.slice(0, st.start) + st.text;
+      if (st.nextStart == null) break;
+      start = st.nextStart;
+    }
+    stories.push(text);
+    if (k + 1 >= count) break;
+  }
+  return stories.join('\n');
 }
 
 function scalar(v) {
@@ -61,16 +164,22 @@ async function betteroffice(req, bytes) {
           let offset = 0;
           while (offset != null && paragraphs.length < MAX_LIST) {
             const page = doc.list({ offset, limit: 100 });
-            for (const p of page.items ?? page.paragraphs ?? []) paragraphs.push({ ref: p.ref, text: p.text ?? '', style: p.style ?? '' });
+            for (const p of page.items ?? page.paragraphs ?? []) {
+              // A list item's text is its first 120 characters; length is the whole.
+              const text = p.length > (p.text ?? '').length ? docxRead(doc, p.ref).text : p.text ?? '';
+              paragraphs.push({ ref: p.ref, text, style: p.style ?? '' });
+            }
             offset = page.nextOffset;
           }
           out.paragraphs = paragraphs;
         } else if (fmt === 'xlsx') {
-          const o = doc.outline({ limit: 100 });
-          out.sheets = o.items.map((s) => ({ name: s.name, range: s.usedRange ?? '' }));
+          out.sheets = sheetsOf(doc).map((s) => ({ name: s.name, range: s.usedRange ?? '' }));
           if (req.sheet && req.range) out.cells = cells(doc, req.sheet, req.range);
         } else {
-          out.slides = slidesOf(doc).map((s) => ({ index: s.index, title: s.title ?? '', text: s.shapes.map((x) => x.text?.text ?? '').filter(Boolean) }));
+          out.slides = slidesOf(doc).map((s) => {
+            if (s.titleTruncated) fail('TEXT_TRUNCATED');
+            return { index: s.index, title: s.title ?? '', text: s.shapes.map((x) => shapeText(doc, s, x)).filter(Boolean) };
+          });
         }
         break;
       case 'recalculate':
@@ -142,7 +251,10 @@ function cells(wb, sheet, range) {
   let offset = 0;
   while (offset != null && found.length < MAX_LIST) {
     const r = wb.readCells({ sheet, range, offset, limit: 100 });
-    for (const c of r.cells) found.push({ sheet, cell: c.a1, value: scalar(c.computed ?? c.value), formula: c.formula ?? '', text: c.displayText ?? '' });
+    for (const w of r.cells) {
+      const c = wholeCell(wb, w);
+      found.push({ sheet, cell: c.a1, value: scalar(c.computed ?? c.value), formula: c.formula ?? '', text: c.displayText ?? '' });
+    }
     offset = r.nextOffset;
   }
   return found;
@@ -162,7 +274,7 @@ function paged(read) {
 // recalcBoth gives each formula cell's value as BetterOffice computed it on
 // opening, and as IronCalc computes it from the same cells and names.
 async function recalcBoth(wb, maxCells) {
-  const sheets = paged((offset) => wb.outline({ offset, limit: 100 })).filter((s) => s.kind === 'worksheet' || s.kind == null);
+  const sheets = sheetsOf(wb).filter((s) => s.kind === 'worksheet' || s.kind == null);
   const all = [];
   let count = 0;
   for (const s of sheets) {
@@ -171,8 +283,9 @@ async function recalcBoth(wb, maxCells) {
     let offset = 0;
     while (offset != null) {
       const r = wb.readCells({ sheet: s.name, range: s.usedRange, offset, limit: 100 });
-      for (const c of r.cells) {
-        if (c.formula == null && (!c.value || c.value.kind === 'empty')) continue;
+      for (const w of r.cells) {
+        if (w.formula == null && (!w.value || w.value.kind === 'empty')) continue;
+        const c = wholeCell(wb, w);
         cells.push(c);
         if (++count > maxCells) return { tooLarge: true, cellCount: count };
       }
@@ -263,7 +376,7 @@ function bodyParagraph(doc, e) {
   const page = doc.list({ story, offset: Math.max(0, e.para - 1), limit: 1 });
   const p = page.items.find((x) => x.paragraph === e.para);
   if (!p) fail('ANCHOR_MISMATCH');
-  const read = doc.read(p.ref);
+  const read = docxRead(doc, p.ref);
   if (letters(read.text) !== letters(e.placeText)) fail('ANCHOR_MISMATCH');
   return read;
 }
@@ -319,14 +432,16 @@ function anchoredPptx(doc, e) {
   let edit;
   if (e.op === 'replace_text') {
     const slide = at(e.slide);
-    let shapes = slide.shapes.filter((x) => (x.text?.text ?? '').includes(e.find));
+    const whole = new Map();
+    const textOf = (x) => { if (!whole.has(x)) whole.set(x, shapeText(doc, slide, x)); return whole.get(x); };
+    let shapes = slide.shapes.filter((x) => textOf(x).includes(e.find));
     if (e.shape !== undefined && e.shape !== '' || e.placeText) {
-      shapes = slide.shapes.filter((x) => x.name === e.shape && letters(x.text?.text) === letters(e.placeText));
+      shapes = slide.shapes.filter((x) => x.name === e.shape && letters(textOf(x)) === letters(e.placeText));
       if (shapes.length !== 1) fail('ANCHOR_MISMATCH');
     }
     if (!shapes.length) fail('NOT_FOUND');
     if (shapes.length > 1) fail('AMBIGUOUS_MATCH');
-    onceIn(shapes[0].text?.text ?? '', e.find);
+    onceIn(textOf(shapes[0]), e.find);
     edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shapes[0].id };
   } else if (e.op === 'add_slide') {
     const to = e.to ?? 0;
@@ -344,7 +459,19 @@ function anchoredPptx(doc, e) {
     fail('UNSUPPORTED');
   }
   const r = doc.edit({ version, edits: [edit] });
-  return { op: e.op, changes: r.applied ? 1 : 0 };
+  return { op: e.op, changes: pptxChanges(r, edit) };
+}
+
+// pptxChanges is what a deck edit changed. A batch says applied: true even when
+// a find_replace found nothing, so that edit's hits are counted, and none is
+// a text that isn't there.
+function pptxChanges(r, edit) {
+  if (edit.op === 'find_replace') {
+    const hits = Number(r.results?.[0]?.replacements) || 0;
+    if (!hits) fail('NOT_FOUND');
+    return hits;
+  }
+  return r.applied ? 1 : 0;
 }
 
 async function editBO(doc, fmt, e) {
@@ -372,7 +499,7 @@ async function editBO(doc, fmt, e) {
     // it calculate and write every formula of the sheet, so each sheet with one
     // gets that, and ends as it began but for the values.
     let touched = 0;
-    for (const s of doc.outline({ limit: 100 }).items) {
+    for (const s of sheetsOf(doc)) {
       if (!s.usedRange) continue;
       let f = null;
       for (let offset = 0; offset != null && !f;) {
@@ -380,6 +507,8 @@ async function editBO(doc, fmt, e) {
         f = r.cells.find((c) => c.formula) ?? null;
         offset = r.nextOffset;
       }
+      // The formula is written back, so it is written back whole.
+      if (f) f = wholeCell(doc, f);
       if (!f) continue;
       for (const formula of ['=0', '=' + f.formula]) {
         doc.writeRanges({ version: doc.outline({ limit: 1 }).version, edits: [{ sheet: s.name, range: f.a1, formulas: [[formula]] }] });
@@ -405,7 +534,7 @@ async function editBO(doc, fmt, e) {
     else if (e.op === 'move_slide') edit = { op: 'move_slide', slide: slide(e.slide), after: slide(e.to) };
     if (edit) {
       const r = doc.edit({ version, edits: [edit] });
-      return { op: e.op, changes: r.applied ? 1 : 0 };
+      return { op: e.op, changes: pptxChanges(r, edit) };
     }
   }
   fail('UNSUPPORTED');

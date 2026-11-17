@@ -371,7 +371,12 @@ func engineSentence(op Op, code string) *Error {
 		e.Sentence = "The document engine couldn't read this document."
 	case code == "ANCHOR_MISMATCH":
 		e.Sentence = "The document engine reads that anchor's place differently from the view, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
-	case code == "AMBIGUOUS_MATCH":
+	case code == "STALE_VERSION" || code == "STALE_TARGET" || code == "STALE_CURSOR":
+		// The engine's own version or revision no longer matches what the edit
+		// read: the document changed between the read and the edit.
+		e.Kind = Stale
+		e.Sentence = "The document changed since it was read, so nothing was changed. Read the document again and make the edit against the new view."
+	case code == "AMBIGUOUS_MATCH" || code == "AMBIGUOUS_TEXT":
 		e.Sentence = "The text to change is there more than once, so nothing was changed. Give more of it, so that it is there once."
 	case code == "NOT_FOUND" || code == "UNKNOWN_MATCH":
 		e.Sentence = "The text to change isn't in the document."
@@ -383,12 +388,17 @@ func engineSentence(op Op, code string) *Error {
 		e.Sentence = "The document engine doesn't support that change."
 	case code == "LAST_SLIDE" || code == "LAST_SHEET" || code == "LAST_PARAGRAPH":
 		e.Sentence = "That would leave the document empty, so nothing was changed."
-	case code == "PROTECTED_CONTENT" || code == "LOCKED_SHEET":
+	case code == "PROTECTED_CONTENT" || code == "LOCKED_SHEET" || code == "LOCKED_TARGET":
 		e.Sentence = "That part of the document is protected, so nothing was changed."
 	case code == "FILE_TOO_LARGE" || code == "PAGE_TOO_LARGE" || strings.HasSuffix(code, "_LIMIT"):
 		e.Kind = Limit
 		e.Sentence = "The document or the change is larger than the document engine allows."
-	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_EDITS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
+	case code == "TEXT_TRUNCATED":
+		// The engine could not hand over all of a text, and omni won't compare
+		// or edit against part of one.
+		e.Kind = Limit
+		e.Sentence = "The document engine can't read all of that text at once, so nothing was changed."
+	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_EDITS" || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
 		e.Sentence = "The change isn't valid for this document, so nothing was changed."
 	default:
 		e.Kind = Failed
