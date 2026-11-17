@@ -178,6 +178,12 @@ var methodTable = func() map[string]method {
 		def("budget.setDayCap", grantGateway, (*call).budgetSetDayCap),
 		// Vouching speaks for this device to another, so it's the local owner's.
 		def("peer.vouch", grantConfigure, (*call).peerVouch),
+		// A link grants a paired device what it may do in a project, so it is the
+		// local owner's to make or end.
+		def("peer.links", grantConfigure, (*call).peerLinks),
+		def("peer.linkOffer", grantConfigure, (*call).peerLinkOffer),
+		def("peer.linkAccept", grantConfigure, (*call).peerLinkAccept),
+		def("peer.linkRevoke", grantConfigure, (*call).peerLinkRevoke),
 		def("daemon.watch", grantObserve, (*call).daemonWatch),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 

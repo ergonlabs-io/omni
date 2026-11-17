@@ -421,7 +421,10 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 // here, so a tool can't say otherwise. If the log can't say whether the session is
 // tainted there is no answer, and whatever asked doesn't go ahead.
 func (s *Session) check(ctx context.Context, q policy.Query) (policy.Verdict, error) {
-	if s.cfg.Meta.Role == event.RoleWake && (q.Subject.Type != policy.SubjectTool || (q.Subject.Tool != "read" && q.Subject.Tool != "search")) {
+	if s.cfg.Meta.Role == event.RoleWake && (q.Subject.Type != policy.SubjectTool || (q.Subject.Tool != "read" && q.Subject.Tool != "search") ||
+		// A wake through a project link that doesn't grant read answers from its
+		// history alone.
+		(s.cfg.Meta.Wake != nil && s.cfg.Meta.Wake.NoReads)) {
 		return policy.Verdict{Decision: policy.Deny, Source: "wake role"}, nil
 	}
 

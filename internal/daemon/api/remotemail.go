@@ -15,6 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/projectlink"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -67,7 +68,17 @@ func (s *Server) routeRemote(to string) (r reached, ok bool, err error) {
 	if err := (inbox.Remote{To: inbox.RemoteSession{Project: a.Project, Session: a.Session}}).CheckTo(); err != nil {
 		return reached{}, true, fmt.Errorf("%s: %v", to, err)
 	}
-	return reached{id: event.SessionID(a.String()), authority: inbox.AuthorityPeer, peer: a.Device, key: key, remote: &a}, true, nil
+	r = reached{id: event.SessionID(a.String()), authority: inbox.AuthorityPeer, peer: a.Device, key: key, remote: &a}
+	// The middle of the address may be this device's name for a project there that
+	// a link binds: then the message goes through the link.
+	link, linked, err := s.linkNamed(key, a.Project)
+	if err != nil {
+		return reached{}, true, fmt.Errorf("%s: %v", to, err)
+	}
+	if linked {
+		r.link = &link
+	}
+	return r, true, nil
 }
 
 // postRemote sends a message to a session on a paired device. It gets the outbound
@@ -124,10 +135,21 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 		artifactContentNotice = fmt.Sprintf("Only the artifact reference was sent to %s because its older omni cannot receive artifact content; update omni on %s to receive the content.", r.peer, r.peer)
 		s.logf("message %s from %s to %s goes without its artifact content: that device's omni doesn't take it", env.MessageID, n.id, r.id)
 	}
+	self := inbox.RemoteSession{Project: me.Project, Session: me.Session}
+	there := inbox.RemoteSession{Project: r.remote.Project, Session: r.remote.Session}
+	link, err := s.sendThrough(meta, r, version)
+	if err != nil {
+		return loop.Posted{}, err
+	}
+	if link != "" {
+		// Neither project's name goes: each side has its own for the other's.
+		self.Project, there.Project = "", ""
+	}
 	body, err := inbox.Remote{
-		From:          inbox.RemoteSession{Project: me.Project, Session: me.Session},
-		To:            inbox.RemoteSession{Project: r.remote.Project, Session: r.remote.Session},
+		From:          self,
+		To:            there,
 		SenderTainted: notificationTainted(ctx, from.w.view().tainted),
+		Link:          link,
 		Envelope:      checked.env,
 	}.ForVersion(version).MarshalAt(version)
 	if err != nil {
@@ -145,7 +167,7 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	var receipt <-chan *loop.SubscriptionResult
 	if env.Metadata.Type == inbox.Subscribe && version >= 3 {
 		var done func()
-		receipt, done = s.topics.awaitSubscription(meta.ID, checked.env.Metadata.Paths, env.MessageID, r.key, string(r.id), inbox.RemoteSession{Project: me.Project, Session: me.Session}.Address(""), checked.env.Metadata.Topic)
+		receipt, done = s.topics.awaitSubscription(meta.ID, checked.env.Metadata.Paths, env.MessageID, r.key, string(r.id), self.Address(""), checked.env.Metadata.Topic)
 		defer done()
 	}
 	sctx, cancel := context.WithTimeout(ctx, remoteSendWait)
@@ -187,6 +209,39 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	return posted, nil
 }
 
+// sendThrough is the link a message from sender to r goes through, or "" for none.
+// The link is read again here, so a revoke holds from the next message. A session
+// in a linked project reaches other devices' sessions only through a link of its
+// project's, and a link carries only its own project's sessions; a person, which
+// an escalation goes to, is no project's.
+func (s *Server) sendThrough(sender event.SessionMeta, r reached, version int) (string, error) {
+	if r.link == nil {
+		if r.remote != nil && r.remote.Session == policy.PeerPerson && r.remote.Project == "" {
+			return "", nil
+		}
+		linked, err := s.projectLinked(sender.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		if linked {
+			return "", final(fmt.Errorf("this session's project is linked to other devices' projects, so it reaches sessions on %s only through a project link: address device/<your name for the linked project>/session", r.peer))
+		}
+		return "", nil
+	}
+	link, ok, err := s.activeLink(r.link.ID, r.key)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+		return "", final(fmt.Errorf("the project link %s is no longer active", r.link.Name))
+	case version < inbox.LinkVersion:
+		return "", final(fmt.Errorf("%s cannot take a message through a project link: its omni reads message version %d; update omni on that device (version %d required)", r.peer, version, inbox.LinkVersion))
+	case link.Project != sender.ProjectID:
+		return "", final(fmt.Errorf("the project link %s binds another project here: only that project's sessions use it", link.Name))
+	}
+	return link.ID, nil
+}
+
 // RemoteInbound is a message from a session on a paired device, as the daemon's
 // peer link opened it. Peer and PeerKey are the daemon's word, from the pin of the
 // key that signed it, and never anything the message says. Body is the envelope's
@@ -211,6 +266,7 @@ const (
 	RemotePolicy     = "policy"     // the target's policy doesn't allow it
 	RemoteTooLarge   = "too_large"  // over this daemon's budget.message_max_bytes
 	RemoteTooMany    = "too_many"   // the sender holds all the person's notifications, or channel places, it may
+	RemoteNoLink     = "no_link"    // it came through a project link that isn't active here, or a linked project's session was addressed without one
 )
 
 // RemoteRefusal is a message from another device that is refused for good.
@@ -263,6 +319,21 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if err != nil {
 		return refuse(RemoteMalformed, err.Error(), inbox.Remote{})
 	}
+	// Through a link, it has to be one that is active here now, with the device the
+	// pin says sent it. From then on the sender is device/<this device's name for
+	// its project>/session, here as everywhere: its own project's name never came.
+	var link *projectlink.Record
+	if m.Link != "" {
+		l, ok, err := s.activeLink(m.Link, in.PeerKey)
+		if err != nil {
+			return RemoteDelivered{}, err
+		}
+		if !ok {
+			return refuse(RemoteNoLink, "it came through a project link that isn't active here", m)
+		}
+		link = &l
+		m.From.Project = l.Name
+	}
 	if m.Subscription != nil {
 		if err := s.topics.takeReceipt(in, m); err != nil {
 			return refuse(RemoteMalformed, err.Error(), m)
@@ -293,8 +364,13 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return refuse(RemoteNoTarget, "this daemon gives sessions no addresses", m)
 	}
 	// The target's address as this device writes it. The sender's name for this
-	// device is its own business and isn't in the message.
-	id, err := s.cfg.Names.Resolve(ctx, m.To.Address(s.cfg.Names.Device()))
+	// device is its own business and isn't in the message. Through a link it is a
+	// session in the link's project, which is checked once it is found.
+	target := m.To.Address(s.cfg.Names.Device())
+	if link != nil {
+		target = m.To.Session
+	}
+	id, err := s.cfg.Names.Resolve(ctx, target)
 	switch {
 	case errors.Is(err, address.ErrGone):
 		return refuse(RemoteNoTarget, "the session there was deleted", m)
@@ -313,6 +389,20 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 	if meta.Wake != nil {
 		// A wake's fork answers one question and takes no others.
 		return refuse(RemoteNoTarget, "no session there", m)
+	}
+	// A link reaches its own project's sessions, and a session in a linked project
+	// is reached only through a link.
+	if link != nil && meta.ProjectID != link.Project {
+		return refuse(RemoteNoTarget, "no session there", m)
+	}
+	if link == nil {
+		linked, err := s.projectLinked(meta.ProjectID)
+		if err != nil {
+			return RemoteDelivered{}, err
+		}
+		if linked {
+			return refuse(RemoteNoLink, "the session there is in a linked project, which is reached only through a project link", m)
+		}
 	}
 	if meta.Kind != nativeKind && !s.reads(ctx, id) {
 		return refuse(RemoteUnreadable, "the session there is a wrapped agent with no bridge, so it can't read messages", m)
@@ -347,7 +437,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		s.logf("channel %s taken off notify %s from %s: %s joined no such channel there", m.Envelope.Metadata.Channel, m.Envelope.MessageID, in.Peer, meta.ID)
 		m.Envelope.Metadata.Channel = ""
 	}
-	verdict, err := s.remoteVerdict(ctx, meta, view, in, m)
+	verdict, err := s.remoteVerdict(ctx, meta, view, in, m, link)
 	if err != nil {
 		return RemoteDelivered{}, err
 	}
@@ -536,7 +626,7 @@ func remoteGrant(meta inbox.Metadata, v policy.Verdict) *event.MessageGrant {
 // remoteVerdict is what the target's policy says of a message from a peer. Who it is
 // from is the pin's: its local name and its key. What it is about is the message's,
 // which a rule treats as hostile already (see policy.Scope).
-func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view *fold, in RemoteInbound, m inbox.Remote) (policy.Verdict, error) {
+func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view *fold, in RemoteInbound, m inbox.Remote, link *projectlink.Record) (policy.Verdict, error) {
 	if s.cfg.Policy == nil {
 		return policy.Verdict{Decision: policy.Deny, Source: "omni"}, nil
 	}
@@ -549,6 +639,7 @@ func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view
 		Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"},
 		Peer:    in.Peer,
 		PeerKey: in.PeerKey,
+		Link:    receiveLink(link),
 		Scope:   policy.MessageScope(string(m.Envelope.Metadata.Type), m.Envelope.Metadata.Topic),
 		// The session's own state, as for any query: a rule on taint only narrows.
 		Tainted:   view.tainted,

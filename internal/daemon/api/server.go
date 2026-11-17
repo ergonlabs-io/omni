@@ -249,6 +249,9 @@ type Config struct {
 	// Remote sends messages to sessions on paired devices. Nil is a daemon with no
 	// relays: an address on another device reaches nobody.
 	Remote RemoteMail
+	// Links is the project links with paired devices. Nil is a daemon with no
+	// relays, which has none: no project is linked, and the peer.link* methods say so.
+	Links Links
 	// PeerControl opens remote control streams to paired devices, for
 	// remote.connect. Nil is a daemon with no relays.
 	PeerControl PeerControl

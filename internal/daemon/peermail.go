@@ -11,6 +11,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
+	"github.com/ergonlabs-io/omni/internal/projectlink"
 )
 
 // Messages between sessions on paired devices, as the peer link carries them.
@@ -92,7 +93,7 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 		return
 	}
 	for _, m := range msgs {
-		if m.Type != inbox.RemoteType {
+		if m.Type != inbox.RemoteType && m.Type != projectlink.MessageType {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -100,6 +101,16 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 		}
 		if paused, err := p.checkPause(); paused || err != nil {
 			return // they wait in the inbox, unread, for resume
+		}
+		if m.Type == projectlink.MessageType {
+			// In the same pass and order as session messages, so a revoke holds for
+			// what the same device sent after it (see projectlinks.go).
+			if err := p.takeLink(ctx, m); err != nil {
+				p.logs.log(p.opts.Log, "project link statement not taken yet", heldNotStored, m.RelayID, len(m.Body), cleanReason(err.Error()))
+				continue
+			}
+			p.removeTaken(m)
+			continue
 		}
 		p.deliverOne(ctx, *tp, m)
 	}

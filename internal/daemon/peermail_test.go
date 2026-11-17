@@ -55,6 +55,12 @@ type peerNode struct {
 // inbox until the test calls StartDelivery.
 func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver bool, respond func(string) replaybackend.Exchange, opts ...func(*api.Config)) *peerNode {
 	t.Helper()
+	return startPeerNodeLink(t, dev, origin, rules, deliver, respond, nil, opts...)
+}
+
+// startPeerNodeLink is startPeerNode with edit changing its peer link's options.
+func startPeerNodeLink(t *testing.T, dev *testDevice, origin, rules string, deliver bool, respond func(string) replaybackend.Exchange, edit func(*PeerLinkOptions), opts ...func(*api.Config)) *peerNode {
+	t.Helper()
 	home := dev.home
 	if err := identity.SetDeviceName(home, string(dev.device)); err != nil {
 		t.Fatal(err)
@@ -77,6 +83,9 @@ func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver 
 	n.link = startLink(t, dev, []string{origin}, func(o *PeerLinkOptions) {
 		o.Log = slog.New(slog.NewTextHandler(n.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		o.pauseCheck, o.recheck = 20*time.Millisecond, 100*time.Millisecond
+		if edit != nil {
+			edit(o)
+		}
 	})
 	rulesFiles := PolicyFiles{User: config.UserPolicyPath(home), Session: n.store.Get}
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return n.srv.Live(id) })
@@ -100,6 +109,7 @@ func startPeerNode(t *testing.T, dev *testDevice, origin, rules string, deliver 
 		Policy:     rulesFiles.Of,
 		Peers:      vouching(n.link),
 		Remote:     remoteMail(n.link),
+		Links:      linking(n.link),
 		Version:    "test",
 		Logger:     log.New(io.Discard, "", 0),
 	}

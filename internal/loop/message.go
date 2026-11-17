@@ -109,6 +109,10 @@ type Peer struct {
 	// device, and Key is its pinned key's fingerprint, both from the pin.
 	Name string
 	Key  string
+	// Link is the project link a message to a session on a paired device goes
+	// through, with what the other side granted this one: policy then goes by its
+	// grants, and no rule on the device can add to them.
+	Link *policy.Link
 }
 
 // deliverable is what the inbox can hand over now. Nothing goes in after a person
@@ -297,7 +301,7 @@ func authorize(ctx context.Context, call tools.Call, in MessageInput, peer Peer,
 	}
 	verdicts := make([]policy.Verdict, 0, len(scopes))
 	for _, scope := range scopes {
-		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer.Name, PeerKey: peer.Key, Scope: scope})
+		v, err := env.Check(ctx, policy.Query{Subject: subject, Peer: peer.Name, PeerKey: peer.Key, Link: peer.Link, Scope: scope})
 		if err != nil {
 			return err
 		}

@@ -360,7 +360,7 @@ func (s *Server) takeEscalation(ctx context.Context, in RemoteInbound, m inbox.R
 	}
 	// With no target session, only the daemon's organization/owner policy applies.
 	// The standard Policy factory accepts empty meta to load just those layers.
-	v, err := s.remoteVerdict(ctx, event.SessionMeta{}, &fold{}, in, m)
+	v, err := s.remoteVerdict(ctx, event.SessionMeta{}, &fold{}, in, m, nil)
 	if err != nil {
 		return RemoteDelivered{}, err
 	}

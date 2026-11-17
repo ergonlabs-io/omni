@@ -39,18 +39,24 @@ const AuthorityPeer = "peer"
 // artifacts to the envelope's metadata (C4-01). Version 3 added subscribe paths and
 // cancel, and subscription receipts (C4-02). Version 4 added person escalations.
 // Version 5 adds the channel a subscribe or notify is scoped to, and a refused
-// subscription receipt (C4-04).
+// subscription receipt (C4-04). Version 6 adds the project link a message goes
+// through (C3-17), in place of either side's project name.
 // Every build reads the versions it knows strictly and refuses fields from a newer
 // one, so a body for a peer goes at the highest version both read (RemoteVersionFor)
 // and never has fields that
 // version lacks. Escalations cannot be downgraded: MarshalAt refuses them below v4,
 // and a channel below v5, as a subscribe or notify without it means something else.
-const remoteVersion = 5
+// Nor can a link: MarshalAt refuses one below v6, as a message without it would
+// address a project the link exists to keep out of reach.
+const remoteVersion = 6
+
+// LinkVersion is the first body version with a project link.
+const LinkVersion = 6
 
 // RemoteVersions is the body versions this build reads, ascending. A device lists
 // them in its signed envelope-key bundle (identity.ExtMessageVersions); one that
 // lists none reads only version 1.
-var RemoteVersions = []uint8{1, 2, 3, 4, 5}
+var RemoteVersions = []uint8{1, 2, 3, 4, 5, 6}
 
 // RemoteVersionFor is the highest body version in both this build's list and
 // theirs, a peer's bundle's: 1 when there is none higher in common.
@@ -141,8 +147,24 @@ type Remote struct {
 	// the session it delivers to whatever this says: a message from another machine is
 	// remote content, always. It travels so that a peer can tell an untainted sender's
 	// message apart, later, without being able to launder a tainted one.
-	SenderTainted bool     `json:"sender_tainted,omitempty"`
-	Envelope      Envelope `json:"envelope"`
+	SenderTainted bool `json:"sender_tainted,omitempty"`
+	// Link is the project link the message goes through, by its ID: the sender's
+	// session is in the link's project on its device, and the receiver's in the
+	// link's project on its own. Neither project's name travels with it: From and To
+	// then name sessions alone, and each side calls the other's project what its own
+	// person chose. Version 6 only.
+	Link     string   `json:"link,omitempty"`
+	Envelope Envelope `json:"envelope"`
+}
+
+// Reply is the body of a message back to the session that sent r, from the one it
+// was for, through the same link if r came through one.
+func (r Remote) Reply() Remote {
+	out := Remote{From: r.To, To: r.From, Link: r.Link}
+	if r.Link != "" {
+		out.From.Project, out.To.Project = "", ""
+	}
+	return out
 }
 
 // maxRemoteBytes bounds a body: the envelope's limit and room for the addresses.
@@ -193,6 +215,7 @@ func ParseRemote(body []byte) (Remote, error) {
 	}
 	if r.V < remoteVersion {
 		var fields struct {
+			Link         json.RawMessage `json:"link"`
 			Subscription json.RawMessage `json:"subscription"`
 			Envelope     struct {
 				Metadata map[string]json.RawMessage `json:"metadata"`
@@ -200,6 +223,9 @@ func ParseRemote(body []byte) (Remote, error) {
 		}
 		if err := json.Unmarshal(body, &fields); err != nil {
 			return Remote{}, fmt.Errorf("%w: %v", ErrRemoteMalformed, err)
+		}
+		if len(fields.Link) > 0 && r.V < LinkVersion {
+			return Remote{}, fmt.Errorf("%w: v%d has no link", ErrRemoteMalformed, r.V)
 		}
 		if len(fields.Subscription) > 0 && r.V < 3 {
 			return Remote{}, fmt.Errorf("%w: v%d has no subscription receipt", ErrRemoteMalformed, r.V)
@@ -234,6 +260,20 @@ func (r Remote) check() error {
 		}
 		if r.To.Project != "" || r.To.Session != "person" {
 			return errors.New("an escalation must address the person")
+		}
+	}
+	if r.Link != "" {
+		if r.V < LinkVersion {
+			return fmt.Errorf("version %d has no project links; update omni on that device (version %d required)", r.V, LinkVersion)
+		}
+		if !linkID(r.Link) {
+			return errors.New("link: not a link ID")
+		}
+		if r.From.Project != "" || r.To.Project != "" {
+			return errors.New("a message through a link names no project")
+		}
+		if r.Envelope.Metadata.Type == Escalate {
+			return errors.New("an escalation goes to a person, not through a link")
 		}
 	}
 	if r.Envelope.Metadata.Channel != "" && r.V < 5 {
@@ -283,6 +323,12 @@ func (r Remote) check() error {
 		return fmt.Errorf("role %q", r.Envelope.Role)
 	}
 	return nil
+}
+
+// linkID says whether s is a link ID as projectlink writes one: 32 lowercase hex
+// digits.
+func linkID(s string) bool {
+	return len(s) == 32 && !strings.ContainsFunc(s, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') })
 }
 
 // CheckTo refuses a To that can't be an address on another device.

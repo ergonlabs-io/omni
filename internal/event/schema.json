@@ -3321,8 +3321,28 @@
             }
           ]
         },
+        "link": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "messageId": {
           "type": "string"
+        },
+        "noReads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "peer": {
           "type": "string"

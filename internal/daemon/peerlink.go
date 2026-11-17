@@ -19,6 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
+	"github.com/ergonlabs-io/omni/internal/projectlink"
 	"github.com/ergonlabs-io/omni/internal/relay"
 )
 
@@ -153,6 +154,8 @@ type PeerLink struct {
 	remote *remoteMux // remote control streams: see remotectl.go
 
 	bundles *bundlePush // this device's bundle, sent to its peers: see peerbundle.go
+
+	plinks *projectlink.Store // project links with paired devices: see projectlinks.go
 }
 
 // StartPeerLink opens what the protocol keeps under the home and starts a supervisor
@@ -208,6 +211,8 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	}
 	p := &PeerLink{opts: opts, changed: make(chan struct{}), resumed: make(chan struct{}), stored: make(chan struct{}, 1), bundles: newBundlePush()}
 	p.remote = newRemoteMux(p)
+	p.plinks = projectlink.Open(opts.Home)
+	p.plinks.SetClock(opts.now)
 	ok := false
 	defer func() {
 		if !ok {

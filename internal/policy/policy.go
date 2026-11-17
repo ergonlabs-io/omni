@@ -120,11 +120,50 @@ type Query struct {
 	// nobody said the kind of: peer is the kind no rule should relax anything for. As
 	// with Tainted, a rule that tests these can only make an answer stricter.
 	TaintedBy []event.TaintKind
+	// Link is the project link a message from a paired device came through, as the
+	// daemon's link store has it, never as the message says. It is set only with
+	// PeerKey. A query with one is decided by the link's grants: no rule can allow or
+	// ask for it, as a peer's grants attach to the link and not to the peer (D37),
+	// and any rule that denies it still does. See LinkNeeds.
+	Link *Link
 	// Memory says what a call of omni's memory server does, as <action>:<scope>, such
 	// as write:project, and rules test it as memory:. The daemon sets it from what it
 	// knows of the call, as with an action, so a model can't name one and nothing can
 	// vouch for a call that isn't memory's: see validMemory.
 	Memory string
+}
+
+// Link is a project link's grants to the peer, in the project the query is about.
+type Link struct {
+	ID string
+	// Grants are the words: ask, read, wake.
+	Grants []string
+}
+
+// LinkNeeds is the link grant a message of this scope needs: wake to wake a
+// session, read to subscribe to the project's paths, and ask for anything else
+// that starts something (chat, ask, share, a review request). A reply (an answer,
+// a notify, a review comment) needs only the link, which is "": it answers what
+// this side sent through it.
+func LinkNeeds(s Scope) string {
+	switch {
+	case s.Type == "wake":
+		return "wake"
+	case s.Type == "subscribe", s.Type == "read":
+		return "read"
+	case s.Type == "answer", s.Type == "notify", s.Type == "review" && s.Value == "comment":
+		return ""
+	}
+	return "ask"
+}
+
+// linkVerdict is what a link says of a query that came through it.
+func linkVerdict(q Query) Verdict {
+	need := LinkNeeds(q.Scope)
+	if need == "" || slices.Contains(q.Link.Grants, need) {
+		return Verdict{Decision: Allow, Rule: "link " + need, Source: "link " + q.Link.ID}
+	}
+	return Verdict{Decision: Deny, Source: sourceOmni}
 }
 
 // taintKinds is what a tainted query's taint is, as rules see it.
@@ -394,6 +433,9 @@ func firstMatch(rules []Rule, q Query, facts []fact) *Rule {
 func fallback(q Query) Verdict {
 	if q.Subject.Type == SubjectTool {
 		return Verdict{Decision: Ask, Source: sourceOmni}
+	}
+	if q.Link != nil && q.PeerKey != "" {
+		return linkVerdict(q)
 	}
 	return Verdict{Decision: Deny, Source: sourceOmni}
 }

@@ -349,6 +349,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Settings:         settings,
 		Peers:            vouching(peers),
 		Remote:           remoteMail(peers),
+		Links:            linking(peers),
 		PeerControl:      peerControl(peers),
 		Wrapped:          &Headless{Settings: settings, Logf: logger.Printf},
 		Writers:          p.Writers,

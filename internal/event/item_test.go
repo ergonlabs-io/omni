@@ -65,7 +65,7 @@ func allBodies() []Body {
 			},
 			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,
-			Wake: &WakeRef{Peer: "priya-mac", PeerKey: "SHA256:fake", From: "priya-mac/shop/frontend", MessageID: "msg_1", Topic: "orders", Fork: "ses_2", Item: "itm_c_1"},
+			Wake: &WakeRef{Peer: "priya-mac", PeerKey: "SHA256:fake", From: "priya-mac/shop/frontend", MessageID: "msg_1", Topic: "orders", Fork: "ses_2", Item: "itm_c_1", Link: "0123456789abcdef0123456789abcdef", NoReads: true},
 		},
 		Activity{
 			ToolCallID: "tc_1", Tool: "browser_click", Outcome: StepRejected, Asked: true, Text: "Didn't pay on https://shop.example: nobody said yes.",

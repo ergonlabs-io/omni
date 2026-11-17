@@ -86,7 +86,7 @@ func TestParseRemoteRefusesWhatItCannotReadProperly(t *testing.T) {
 		"unknown envelope field":  remoteJSON("1", ok, ok, strings.Replace(goodEnvelope, `"parts"`, `"extra":1,"parts"`, 1)),
 		"trailing data":           remoteJSON("1", ok, ok, goodEnvelope) + ` {}`,
 		"trailing garbage":        remoteJSON("1", ok, ok, goodEnvelope) + `x`,
-		"wrong version":           remoteJSON("6", ok, ok, goodEnvelope),
+		"wrong version":           remoteJSON("7", ok, ok, goodEnvelope),
 		"no version":              `{"from":` + ok + `,"to":` + ok + `,"envelope":` + goodEnvelope + `}`,
 		"empty from.session":      remoteJSON("1", `{"session":""}`, ok, goodEnvelope),
 		"empty to.session":        remoteJSON("1", ok, `{"session":""}`, goodEnvelope),

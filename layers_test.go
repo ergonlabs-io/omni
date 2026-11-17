@@ -77,6 +77,7 @@ var layers = map[string]layer{
 	"internal/memory":        layerServices, // a project's notes, as files; the memory server and the CLI stand on it
 	"internal/policy":        layerServices,
 	"internal/project":       layerServices,
+	"internal/projectlink":   layerServices, // project links between paired devices: signed terms and the store
 	"internal/provider":      layerServices,
 	"internal/record":        layerServices,
 	"internal/replaybackend": layerServices,

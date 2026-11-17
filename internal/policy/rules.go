@@ -92,6 +92,11 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 // local session is matched as it always was, and never by key: or device:.
 func (r *Rule) matchesPeer(q Query) bool {
 	remote := q.PeerKey != ""
+	if remote && q.Link != nil && r.outcome != Deny {
+		// A message through a project link is decided by the link's grants: a rule
+		// on the peer can take away from them, and never add to them.
+		return false
+	}
 	if key, ok := strings.CutPrefix(r.name, keyPrefix); ok {
 		// Compared as written, and only to the pin: a local name that happens to
 		// start with key: can't reach it.

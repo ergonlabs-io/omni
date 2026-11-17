@@ -201,6 +201,35 @@ waiting for a wake on one session; more still reach the log, with no approval. A
 stops when the device's pairing is revoked, and one a crash or restart cut off ends at
 the next start, telling the asker there's no answer.
 
+## Project links
+
+A project is never shared between devices. Instead, you and the other device's
+owner each bind a project of your own with a **project link**, which both of you
+sign. One of you offers it, saying what you give the other side in your project and
+what you want in theirs; the other accepts it as it stands, picking which of their
+projects it binds. For now this goes through the daemon's client API
+(`peer.linkOffer`, `peer.linkAccept`, `peer.linkRevoke` and `peer.links`). Each side names the other's project as it likes: if you call it
+`orders-api`, its sessions are `backend-box/orders-api/<session>` to you. Neither
+project's name or folders ever leave its device.
+
+A link grants three things, each one way:
+
+- `ask`: send chat, asks, shares and review requests to the project's sessions;
+- `read`: subscribe to the project's paths, and let a woken session read and search
+  the project. Without it a wake answers from its history alone;
+- `wake`: wake a session with nothing running, as a `wake` rule does, within the same
+  daily budget. It needs `ask`.
+
+Replies (answers, notifies, review comments) need only the link. Once a project has
+a link, the link is the only way in: `peer` rules can't add to what it grants, though
+a rule that denies still does, and another device can't reach the project's sessions
+by its name or around the link. Its sessions likewise reach other devices only
+through its links. Either side revokes a link alone, and the next message through it
+is refused. Your own devices link the same way.
+
+To change what a link grants, make a new one and revoke the old one: neither side can
+change one alone. Links need omni on both devices to read message version 6.
+
 ## What happens with no rule
 
 | | |

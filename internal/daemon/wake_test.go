@@ -73,6 +73,12 @@ type wakeFixture struct {
 
 func newWakeFixture(t *testing.T, rules string, budget api.Budget, script ...replaybackend.Exchange) *wakeFixture {
 	t.Helper()
+	return newWakeFixtureWith(t, rules, budget, nil, script...)
+}
+
+// newWakeFixtureWith is newWakeFixture with edit changing the server's config last.
+func newWakeFixtureWith(t *testing.T, rules string, budget api.Budget, edit func(*wakeFixture, *api.Config), script ...replaybackend.Exchange) *wakeFixture {
+	t.Helper()
 	home, err := os.MkdirTemp("", "omni-wake-")
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +118,9 @@ func newWakeFixture(t *testing.T, rules string, budget api.Budget, script ...rep
 		c.Budget = func(event.ProjectID) (api.Budget, error) { return budget, nil }
 		c.ProjectArtifacts = f.artifacts
 		c.Spend = breaker.OpenDay(filepath.Join(home, "spend"))
+		if edit != nil {
+			edit(f, c)
+		}
 	})
 	f.owner = nativeCall[api.SessionResult](t, f.c, "session.create", api.CreateSessionParams{ClientMsgID: "owner", Path: f.root, Model: wakeModel}).Session
 	names := NewNames(home, f.store)

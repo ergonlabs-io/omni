@@ -7712,6 +7712,113 @@
       ],
       "type": "object"
     },
+    "PeerLinkAcceptParams": {
+      "properties": {
+        "linkId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "linkId",
+        "projectId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PeerLinkOfferParams": {
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "give": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "want": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "device",
+        "projectId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PeerLinkRef": {
+      "properties": {
+        "linkId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "linkId"
+      ],
+      "type": "object"
+    },
+    "PeerLinkResult": {
+      "properties": {
+        "link": {
+          "$ref": "#/$defs/ProjectLink"
+        }
+      },
+      "required": [
+        "link"
+      ],
+      "type": "object"
+    },
+    "PeerLinksResult": {
+      "properties": {
+        "links": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProjectLink"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "links"
+      ],
+      "type": "object"
+    },
     "PeerMessage": {
       "properties": {
         "authority": {
@@ -8362,6 +8469,105 @@
         "project",
         "loosened",
         "note"
+      ],
+      "type": "object"
+    },
+    "ProjectLink": {
+      "properties": {
+        "created": {
+          "type": "string"
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gives": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peer": {
+          "type": "string"
+        },
+        "peerKey": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "receives": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revokedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "peer",
+        "peerKey",
+        "role",
+        "state",
+        "gives",
+        "receives",
+        "created"
       ],
       "type": "object"
     },
@@ -12331,8 +12537,28 @@
             }
           ]
         },
+        "link": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "messageId": {
           "type": "string"
+        },
+        "noReads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "peer": {
           "type": "string"
@@ -13227,6 +13453,42 @@
       },
       "result": {
         "$ref": "#/$defs/ModelListResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "peer.linkAccept": {
+      "params": {
+        "$ref": "#/$defs/PeerLinkAcceptParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PeerLinkResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "peer.linkOffer": {
+      "params": {
+        "$ref": "#/$defs/PeerLinkOfferParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PeerLinkResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "peer.linkRevoke": {
+      "params": {
+        "$ref": "#/$defs/PeerLinkRef"
+      },
+      "result": {
+        "$ref": "#/$defs/PeerLinkResult"
+      },
+      "x-grant": "daemon.configure"
+    },
+    "peer.links": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/PeerLinksResult"
       },
       "x-grant": "daemon.configure"
     },

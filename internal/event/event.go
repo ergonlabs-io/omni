@@ -112,6 +112,11 @@ type WakeRef struct {
 	// owner's log, for a question that waited there for the owner.
 	Fork SessionID `json:"fork,omitempty"`
 	Item ItemID    `json:"item,omitempty"`
+	// Link is the project link the question came through, if any: the wake's grant,
+	// and the way its answer goes back. NoReads says the link doesn't grant read, so
+	// the fork reads and searches nothing and answers from its history alone.
+	Link    string `json:"link,omitempty"`
+	NoReads bool   `json:"noReads,omitempty"`
 }
 
 // ModelSource says what chose a session's model.

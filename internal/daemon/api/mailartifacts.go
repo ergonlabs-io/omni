@@ -179,7 +179,7 @@ func (s *Server) cachedAnswer(meta event.SessionMeta, env inbox.Envelope, audien
 
 // messageVerdict is the same query a live message's front makes. An automatic
 // answer can use only an unconditional allow; approval or budget goes live.
-func (s *Server) messageVerdict(ctx context.Context, meta event.SessionMeta, view *fold, peer, key string, kind inbox.Type, topic string, tainted bool) (policy.Verdict, error) {
+func (s *Server) messageVerdict(ctx context.Context, meta event.SessionMeta, view *fold, peer, key string, link *policy.Link, kind inbox.Type, topic string, tainted bool) (policy.Verdict, error) {
 	if s.cfg.Policy == nil {
 		return policy.Verdict{Decision: policy.Ask}, nil
 	}
@@ -188,7 +188,7 @@ func (s *Server) messageVerdict(ctx context.Context, meta event.SessionMeta, vie
 		return policy.Verdict{}, err
 	}
 	return engine.Check(ctx, policy.Query{Session: meta.ID,
-		Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"}, Peer: peer, PeerKey: key,
+		Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"}, Peer: peer, PeerKey: key, Link: link,
 		Scope: policy.MessageScope(string(kind), topic), Tainted: tainted, TaintedBy: view.taintedBy,
 	})
 }
@@ -237,7 +237,7 @@ func (s *Server) serveLocal(ctx context.Context, asker, producer *live, askerMet
 	if ask.Metadata.Type != inbox.Ask || ask.Metadata.Topic == "" || s.cfg.ProjectArtifacts == nil {
 		return loop.Posted{}, false, nil
 	}
-	v, err := s.messageVerdict(ctx, askerMeta, asker.w.view(), r.peer, "", inbox.Ask, ask.Metadata.Topic, asker.w.view().tainted)
+	v, err := s.messageVerdict(ctx, askerMeta, asker.w.view(), r.peer, "", nil, inbox.Ask, ask.Metadata.Topic, asker.w.view().tainted)
 	if err != nil {
 		return loop.Posted{}, false, err
 	}
@@ -266,7 +266,7 @@ func (s *Server) serveLocal(ctx context.Context, asker, producer *live, askerMet
 		return goLive("route", err)
 	}
 	tainted := value.Provenance.Tainted || producer.w.view().tainted
-	v, err = s.messageVerdict(ctx, producerMeta, producer.w.view(), back.peer, "", inbox.Answer, ask.Metadata.Topic, tainted)
+	v, err = s.messageVerdict(ctx, producerMeta, producer.w.view(), back.peer, "", nil, inbox.Answer, ask.Metadata.Topic, tainted)
 	if err != nil {
 		return goLive("policy", err)
 	}
@@ -386,7 +386,9 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 		return goLive("outbound", err)
 	}
 	version := min(ask.V, inbox.RemoteVersionFor(inbox.RemoteVersions))
-	body, err := (inbox.Remote{From: ask.To, To: ask.From, SenderTainted: tainted, Envelope: checked.env}).MarshalAt(version)
+	reply := ask.Reply()
+	reply.SenderTainted, reply.Envelope = tainted, checked.env
+	body, err := reply.MarshalAt(version)
 	if err != nil {
 		return goLive("encode", err)
 	}
@@ -400,7 +402,7 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 // ask's topic to the peer with no person or budget: the only verdict a saved
 // answer goes out on.
 func (s *Server) answerAllowed(ctx context.Context, producer *live, meta event.SessionMeta, in RemoteInbound, ask inbox.Remote, tainted bool) bool {
-	v, err := s.messageVerdict(ctx, meta, producer.w.view(), in.Peer, in.PeerKey, inbox.Answer, ask.Envelope.Metadata.Topic, tainted || producer.w.view().tainted)
+	v, err := s.messageVerdict(ctx, meta, producer.w.view(), in.Peer, in.PeerKey, s.messageLink(in.PeerKey, ask.Link), inbox.Answer, ask.Envelope.Metadata.Topic, tainted || producer.w.view().tainted)
 	if err != nil {
 		s.logf("saved answer for %s not served to %s: its policy can't be read: %v", meta.ID, in.Peer, err)
 		return false

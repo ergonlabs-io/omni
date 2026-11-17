@@ -187,7 +187,7 @@ func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMe
 
 // peerMayRead is whether the producer's rules let a remote subscriber read path.
 func (s *Server) peerMayRead(ctx context.Context, producer event.SessionMeta, producerView *fold, sub artifacts.Subscription, path string) bool {
-	v, err := s.messageVerdict(ctx, producer, producerView, sub.Peer, sub.PeerKey, inbox.Type("read"), path, producerView.tainted)
+	v, err := s.messageVerdict(ctx, producer, producerView, sub.Peer, sub.PeerKey, s.subscriberLink(sub), inbox.Type("read"), path, producerView.tainted)
 	return err == nil && v.Decision == policy.Allow && len(v.Budgets) == 0
 }
 
@@ -332,7 +332,7 @@ func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMe
 	if sub.PeerKey != "" && (r.key != sub.PeerKey || r.peer != sub.Peer) {
 		return senderRefused{errors.New("subscription peer pin changed")}
 	}
-	v, err := s.messageVerdict(ctx, sender, from.w.view(), r.peer, r.key, inbox.Notify, topic, tainted || from.w.view().tainted)
+	v, err := s.messageVerdict(ctx, sender, from.w.view(), r.peer, r.key, r.sendLink(), inbox.Notify, topic, tainted || from.w.view().tainted)
 	if err != nil {
 		return senderRefused{err}
 	}
@@ -351,7 +351,7 @@ func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMe
 			return e
 		}
 		defer s.hub.done(producer)
-		v, err = s.messageVerdict(ctx, original, producer.w.view(), sub.Peer, sub.PeerKey, inbox.Subscribe, topic, producer.w.view().tainted)
+		v, err = s.messageVerdict(ctx, original, producer.w.view(), sub.Peer, sub.PeerKey, s.subscriberLink(sub), inbox.Subscribe, topic, producer.w.view().tainted)
 	} else {
 		subscriber, e := s.cfg.Sessions.Get(ctx, event.SessionID(sub.Subscriber))
 		if e != nil {
@@ -366,7 +366,7 @@ func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMe
 		if e != nil {
 			return e
 		}
-		v, err = s.messageVerdict(ctx, subscriber, l.w.view(), back.peer, "", inbox.Subscribe, topic, l.w.view().tainted)
+		v, err = s.messageVerdict(ctx, subscriber, l.w.view(), back.peer, "", nil, inbox.Subscribe, topic, l.w.view().tainted)
 	}
 	if err != nil {
 		return err
@@ -998,12 +998,17 @@ func (s *Server) sendSubscriptionReceipt(ctx context.Context, in RemoteInbound, 
 	if result != nil && result.Refused != "" {
 		version = 5 // only a version 5 reader knows a refused receipt
 	}
+	if m.Link != "" {
+		version = inbox.LinkVersion // a link's receipt goes back through it
+	}
 	if result == nil || m.V < version || s.cfg.Remote == nil {
 		return nil
 	}
 	env := inbox.New("subscription-"+m.Envelope.MessageID, "", inbox.Metadata{Type: inbox.Subscribe, Topic: result.Topic, ReplyTo: m.Envelope.MessageID})
 	receipt := &inbox.SubscriptionReceipt{Topic: result.Topic, Paths: result.Paths, Dropped: result.Dropped, ExpiresAt: result.ExpiresAt, Cancelled: result.Cancelled, Superseded: result.Superseded, Refused: result.Refused}
-	body, err := (inbox.Remote{From: m.To, To: m.From, Envelope: env, Subscription: receipt}).MarshalAt(version)
+	reply := m.Reply()
+	reply.Envelope, reply.Subscription = env, receipt
+	body, err := reply.MarshalAt(version)
 	if err != nil {
 		return err
 	}

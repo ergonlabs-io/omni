@@ -141,8 +141,11 @@ func (s *Server) tryWake(ctx context.Context, owner *live, target event.SessionM
 		return false, nil, nil // queued before, and the approval is there
 	}
 
-	wake := event.WakeRef{Peer: in.Peer, PeerKey: in.PeerKey, From: m.From.Address(in.Peer), MessageID: m.Envelope.MessageID, Topic: m.Envelope.Metadata.Topic, Fork: id}
-	v, err := s.wakeVerdict(ctx, target, owner.w.view(), wake.Peer, wake.PeerKey, wake.Topic)
+	wake := event.WakeRef{Peer: in.Peer, PeerKey: in.PeerKey, From: m.From.Address(in.Peer), MessageID: m.Envelope.MessageID, Topic: m.Envelope.Metadata.Topic, Fork: id, Link: m.Link}
+	if l := s.messageLink(in.PeerKey, m.Link); l != nil && !slices.Contains(l.Grants, "read") {
+		wake.NoReads = true
+	}
+	v, err := s.wakeVerdict(ctx, target, owner.w.view(), wake)
 	if err != nil {
 		return false, nil, err
 	}
@@ -331,7 +334,7 @@ func wakeTopic(env inbox.Envelope) string {
 
 // wakeVerdict is whether the peer may wake target: only a rule naming wake allows it
 // (policy.Rule.matches), so a broad grant to ask isn't one to wake.
-func (s *Server) wakeVerdict(ctx context.Context, target event.SessionMeta, view *fold, peer, peerKey, topic string) (policy.Verdict, error) {
+func (s *Server) wakeVerdict(ctx context.Context, target event.SessionMeta, view *fold, wake event.WakeRef) (policy.Verdict, error) {
 	if s.cfg.Policy == nil {
 		return policy.Verdict{Decision: policy.Ask}, nil
 	}
@@ -339,7 +342,7 @@ func (s *Server) wakeVerdict(ctx context.Context, target event.SessionMeta, view
 	if err != nil {
 		return policy.Verdict{}, err
 	}
-	return engine.Check(ctx, policy.Query{Session: target.ID, Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"}, Peer: peer, PeerKey: peerKey, Scope: policy.Scope{Type: "wake", Value: topic}, Tainted: view.tainted, TaintedBy: view.taintedBy})
+	return engine.Check(ctx, policy.Query{Session: target.ID, Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"}, Peer: wake.Peer, PeerKey: wake.PeerKey, Link: s.messageLink(wake.PeerKey, wake.Link), Scope: policy.Scope{Type: "wake", Value: wake.Topic}, Tainted: view.tainted, TaintedBy: view.taintedBy})
 }
 
 // wakeLimits is a peer's daily wake budget: omni.conf's, narrowed by any budget on
@@ -431,6 +434,12 @@ func (s *Server) wakeAdmit(ctx context.Context, meta event.SessionMeta) error {
 	if key, live, err := s.cfg.Remote.Peer(meta.Wake.Peer); err != nil || !live || key != meta.Wake.PeerKey {
 		return refuse("the asker's pairing is gone")
 	}
+	// A revoked link ends the wake, as a revoked pairing does, approved or not.
+	if meta.Wake.Link != "" {
+		if _, ok, err := s.activeLink(meta.Wake.Link, meta.Wake.PeerKey); err != nil || !ok {
+			return refuse("the project link the question came through is gone")
+		}
+	}
 	if approved {
 		return nil
 	}
@@ -442,7 +451,7 @@ func (s *Server) wakeAdmit(ctx context.Context, meta event.SessionMeta) error {
 	if err != nil {
 		return err
 	}
-	v, err := s.wakeVerdict(ctx, target, owner.w.view(), meta.Wake.Peer, meta.Wake.PeerKey, meta.Wake.Topic)
+	v, err := s.wakeVerdict(ctx, target, owner.w.view(), *meta.Wake)
 	s.hub.done(owner)
 	if err != nil {
 		return err
@@ -495,6 +504,11 @@ func (s *Server) writeWakeDecision(ctx context.Context, owner *live, item event.
 	}
 	if key, live, err := s.cfg.Remote.Peer(wake.Peer); err != nil || !live || key != wake.PeerKey {
 		return 0, fail(rpcServerError, CodeNotPermitted, "%s is no longer paired on the key it asked with", wake.Peer)
+	}
+	if wake.Link != "" {
+		if _, ok, err := s.activeLink(wake.Link, wake.PeerKey); err != nil || !ok {
+			return 0, fail(rpcServerError, CodeNotPermitted, "the project link %s asked through is no longer active", wake.Peer)
+		}
 	}
 	if id, ok := s.wakesRunning[wake.PeerKey]; ok && s.runningNow(id) {
 		return 0, fail(rpcServerError, CodeNotPermitted, "another of %s's wakes is running; approve this once it has finished", wake.Peer)
@@ -680,6 +694,13 @@ func (s *Server) sendWakeAnswer(ctx context.Context, l *live, meta event.Session
 	}
 	answer := inbox.New(inbox.NewID(meta.ID, "wake-answer"), text, inbox.Metadata{Type: kind, ReplyTo: meta.Wake.MessageID, Topic: question.Metadata.Topic})
 	r := reached{id: event.SessionID(asker.String()), peer: meta.Wake.Peer, key: key, remote: &asker, authority: inbox.AuthorityPeer}
+	if meta.Wake.Link != "" {
+		link, ok, err := s.activeLink(meta.Wake.Link, key)
+		if err != nil || !ok {
+			return errors.New("the project link the question came through is no longer active")
+		}
+		r.link = &link
+	}
 	_, err = s.postRemote(ctx, &nest{s: s, id: meta.ID}, meta, l, r, answer)
 	return err
 }

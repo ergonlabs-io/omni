@@ -29,7 +29,9 @@ approval_request.taskId
 approval_request.wake.fork
 approval_request.wake.from
 approval_request.wake.item
+approval_request.wake.link
 approval_request.wake.messageId
+approval_request.wake.noReads
 approval_request.wake.peer
 approval_request.wake.peerKey
 approval_request.wake.topic

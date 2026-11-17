@@ -192,6 +192,11 @@ Outcome?: Outcome
 ParentRef?: ParentRef
 Part?: Part
 PeerInboundStatus?: PeerInboundStatus
+PeerLinkAcceptParams?: PeerLinkAcceptParams
+PeerLinkOfferParams?: PeerLinkOfferParams
+PeerLinkRef?: PeerLinkRef
+PeerLinkResult?: PeerLinkResult
+PeerLinksResult?: PeerLinksResult
 PeerMessage?: PeerMessage
 PeerVouchParams?: PeerVouchParams
 PeerVouchResult?: PeerVouchResult
@@ -210,6 +215,7 @@ ProjectConfigResult?: ProjectConfigResult
 ProjectConfigSetParams?: ProjectConfigSetParams
 ProjectConfigUnsetParams?: ProjectConfigUnsetParams
 ProjectConfigWriteResult?: ProjectConfigWriteResult
+ProjectLink?: ProjectLink
 ProjectRef?: ProjectRef
 ProjectResult?: ProjectResult
 ProjectTightening?: ProjectTightening
@@ -432,7 +438,9 @@ export interface WakeRef {
 fork?: (string | null)
 from: string
 item?: (string | null)
+link?: (string | null)
 messageId: string
+noReads?: (boolean | null)
 peer: string
 peerKey: string
 topic?: (string | null)
@@ -1705,6 +1713,41 @@ refused?: ({
 stored: number
 waiting?: (number | null)
 }
+export interface PeerLinkAcceptParams {
+linkId: string
+name: string
+projectId: string
+}
+export interface PeerLinkOfferParams {
+device: string
+give?: (string[] | null)
+name: string
+projectId: string
+want?: (string[] | null)
+}
+export interface PeerLinkRef {
+linkId: string
+}
+export interface PeerLinkResult {
+link: ProjectLink
+}
+export interface ProjectLink {
+created: string
+expires?: (string | null)
+gives: (string[] | null)
+id: string
+name?: (string | null)
+peer: string
+peerKey: string
+projectId?: (string | null)
+receives: (string[] | null)
+revokedBy?: (string | null)
+role: string
+state: string
+}
+export interface PeerLinksResult {
+links: (ProjectLink[] | null)
+}
 export interface PeerMessage {
 authority: string
 body: unknown
@@ -2353,6 +2396,10 @@ export interface Methods {
   'memory.watch': { params: WatchMemoryParams; result: Empty }
   'model.list': { params: Empty; result: ModelListResult }
   'model.refresh': { params: ModelRefreshParams; result: ModelListResult }
+  'peer.linkAccept': { params: PeerLinkAcceptParams; result: PeerLinkResult }
+  'peer.linkOffer': { params: PeerLinkOfferParams; result: PeerLinkResult }
+  'peer.linkRevoke': { params: PeerLinkRef; result: PeerLinkResult }
+  'peer.links': { params: Empty; result: PeerLinksResult }
   'peer.vouch': { params: PeerVouchParams; result: PeerVouchResult }
   'project.clearBrowser': { params: ProjectRef; result: Empty }
   'project.config.get': { params: ProjectConfigRef; result: ProjectConfigResult }

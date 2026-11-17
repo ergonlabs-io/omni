@@ -14,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/projectlink"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -34,6 +35,18 @@ type reached struct {
 	// fingerprint, and its address there.
 	key    string
 	remote *address.Address
+	// link is the project link the address names, for a session in a linked
+	// project on a paired device.
+	link *projectlink.Record
+}
+
+// sendLink is what policy goes by for a message to r: the grants the other side
+// gave this one on r's link.
+func (r reached) sendLink() *policy.Link {
+	if r.link == nil {
+		return nil
+	}
+	return &policy.Link{ID: r.link.ID, Grants: r.link.Receives.Names()}
 }
 
 // route finds who an address means, and by what right the sender reaches them. A
@@ -112,7 +125,7 @@ func (n *nest) Find(ctx context.Context, to string) (loop.Peer, error) {
 	if err != nil {
 		return loop.Peer{}, err
 	}
-	return loop.Peer{ID: r.id, Name: r.peer, Key: r.key}, nil
+	return loop.Peer{ID: r.id, Name: r.peer, Key: r.key, Link: r.sendLink()}, nil
 }
 
 // Post implements loop.Mail. The daemon says who sent a message, what it may do and
