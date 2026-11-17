@@ -75,6 +75,9 @@ const (
 	// CodeAttachmentRefused is a file the daemon won't take. data.reasonCode says why,
 	// and the message is written to be shown.
 	CodeAttachmentRefused = "attachment_refused"
+	// CodeSkillBusy is a recorded skill another run, generation or change holds for
+	// now: asking again later can succeed.
+	CodeSkillBusy = "skill_busy"
 )
 
 // Error is a failed call.

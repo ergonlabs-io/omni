@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ergonlabs-io/omni/internal/skillstore"
 	"io"
 	"io/fs"
 	"os"
@@ -238,6 +239,16 @@ func (c *call) sessionScrub(p ScrubParams) (ScrubResult, error) {
 		return ScrubResult{}, err
 	}
 	defer hold.Release()
+	// The recorded-skill side is checked and locked before the session changes, so a
+	// busy or changed skill leaves the whole scrub undone rather than half done.
+	var skillLease *skillstore.ScrubLease
+	if c.s.cfg.Skills != nil && meta.ProjectID != "" {
+		skillLease, err = c.s.cfg.Skills.BeginScrub(meta.ProjectID, p.Secret, skillTargets...)
+		if err != nil {
+			return ScrubResult{}, skillErr(err)
+		}
+		defer skillLease.Close()
+	}
 	defer func() {
 		// What the daemon keeps of the session is rebuilt from the log as it is now.
 		if _, err := c.s.sums.rebuild(c.ctx, meta.ID); err == nil {
@@ -342,8 +353,8 @@ func (c *call) sessionScrub(p ScrubParams) (ScrubResult, error) {
 		}
 	}
 
-	if c.s.cfg.Skills != nil && meta.ProjectID != "" {
-		n, err := c.s.cfg.Skills.Scrub(meta.ProjectID, meta.ID, p.Secret, skillTargets...)
+	if skillLease != nil {
+		n, err := skillLease.Apply()
 		if err != nil {
 			return out, err
 		}

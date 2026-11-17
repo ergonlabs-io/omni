@@ -2201,6 +2201,7 @@ revoked: boolean
 export interface SkillConfirmTrialParams {
 active?: (string | null)
 captureHash: string
+inventory?: (string | null)
 name?: (string | null)
 path?: (string | null)
 planHash: string
@@ -2279,9 +2280,11 @@ latest?: (string | null)
 name: string
 pending?: (string | null)
 state?: (string | null)
+stranded?: (boolean | null)
 }
 export interface SkillMutation {
 active?: (string | null)
+inventory?: (string | null)
 name?: (string | null)
 path?: (string | null)
 planHash: string
@@ -2353,6 +2356,7 @@ capture_hash?: (string | null)
 confirmed: boolean
 ended_at: Time
 expires_at: Time
+mac?: (string | null)
 plan_hash: string
 session: string
 started_at: Time
@@ -2380,6 +2384,7 @@ answers?: (string[] | null)
 chips?: ({
 [k: string]: Param
 } | null)
+inventory?: (string | null)
 name?: (string | null)
 path?: (string | null)
 planHash: string
@@ -2389,6 +2394,7 @@ version?: (string | null)
 }
 export interface SkillRunParams {
 active?: (string | null)
+inventory?: (string | null)
 name?: (string | null)
 params?: ({
 [k: string]: string
@@ -2568,6 +2574,7 @@ version: string
 }
 export interface View {
 active?: (string | null)
+inventory: string
 meta: VersionMeta
 name: string
 needs_params: boolean
@@ -2575,6 +2582,7 @@ plan: (Plan | null)
 questions?: (Question[] | null)
 ref: string
 skill_md: string
+stranded?: (string | null)
 trial?: (Trial | null)
 }
 export interface WatchEscalationsParams {

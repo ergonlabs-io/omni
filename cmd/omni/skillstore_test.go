@@ -83,3 +83,82 @@ func TestSkillStoreArgs(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 }
+
+// planDaemon shows a plan and outputs longer than any excerpt, with terminal
+// controls in page text, and a stranded skill when asked to.
+type planDaemon struct {
+	storeDaemon
+	stranded bool
+	busy     int
+}
+
+var longTail = strings.Repeat("x", 300) + "-end-of-the-text"
+
+func (d *planDaemon) call(ctx context.Context, method string, p, out any) error {
+	if method == "skill.result" && d.busy > 0 {
+		d.busy--
+		d.calls = append(d.calls, method+":busy")
+		return &api.Error{Data: api.ErrorData{Code: api.CodeSkillBusy}}
+	}
+	if err := d.storeDaemon.call(ctx, method, p, out); err != nil {
+		return err
+	}
+	switch o := out.(type) {
+	case *skillstore.View:
+		if d.stranded {
+			*o = skillstore.View{Name: "portfolio", Inventory: strings.Repeat("b", 64), Stranded: "no such skill version"}
+			return nil
+		}
+		o.SkillMD = "# portfolio\n\nLine two " + longTail + "\nLine three"
+		o.Plan.Origins = []string{"{origin}"}
+		o.Plan.Steps = []skillrun.Step{
+			{StepID: "s1", Op: skillrun.OpNavigate, Path: "/accounts", Class: "navigate"},
+			{StepID: "s2", Op: skillrun.OpExtractValue, Label: "Total \x1b[31m" + longTail, Output: "total", Class: "read"},
+		}
+		o.Inventory = strings.Repeat("c", 64)
+	case *api.SkillResult:
+		o.Evidence.Outputs["total"].Value = "fake $42.00 " + longTail
+		o.Evidence.Outputs["rows"] = &skillrun.Output{Name: "rows", Status: skillrun.StatusOK, Rows: []map[string]string{{"fund": "Fake fund " + longTail}}}
+	}
+	return nil
+}
+
+// The person sees the whole plan the hash covers, every step with its class, and
+// every output whole, with nothing that can steer the terminal.
+func TestSkillCLIShowsTheWholePlanAndOutputs(t *testing.T) {
+	d := &planDaemon{busy: 2}
+	var out bytes.Buffer
+	if err := skillStoreCLI(context.Background(), d, skillStoreCmd{op: "try", name: "portfolio", params: map[string]string{}}, strings.NewReader("2026-11-16\ny\ny\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"Line two " + longTail, "Line three", "s1 navigate, class navigate", "s2 extract_value, class read", longTail + `\"`, "Steps (2):", "date (date): asked at each run", "fake $42.00 " + longTail, "Fake fund " + longTail, strings.Repeat("c", 64)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(got, "\x1b") {
+		t.Error("a terminal control reached the terminal")
+	}
+	if !strings.Contains(strings.Join(d.calls, ","), "skill.result:busy,skill.result:busy,skill.result") {
+		t.Errorf("a busy result wasn't waited out: %v", d.calls)
+	}
+}
+
+// A stranded skill is shown, refuses everything but purge, and is purged by the
+// inventory shown.
+func TestSkillCLIPurgesAStrandedSkillByInventory(t *testing.T) {
+	d := &planDaemon{stranded: true}
+	var out bytes.Buffer
+	if err := skillStoreCLI(context.Background(), d, skillStoreCmd{op: "accept", name: "portfolio"}, strings.NewReader("y\n"), &out); err == nil {
+		t.Fatal("accepted a stranded skill")
+	}
+	d = &planDaemon{stranded: true}
+	out.Reset()
+	if err := skillStoreCLI(context.Background(), d, skillStoreCmd{op: "purge", name: "portfolio"}, strings.NewReader("y\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if d.mutation.Inventory != strings.Repeat("b", 64) || !strings.Contains(out.String(), strings.Repeat("b", 64)) {
+		t.Fatalf("%+v %s", d.mutation, out.String())
+	}
+}

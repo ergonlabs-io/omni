@@ -41,6 +41,18 @@ type Store struct {
 	Recordings *skillrec.Store
 	Now        func() time.Time
 	Enabled    func() bool
+	// Logf takes cleanup the sweep will retry, after a change has already been made.
+	Logf func(string, ...any)
+	// LockWait bounds the wait for the publication lock; zero is skillgen.PublishWait.
+	LockWait time.Duration
+
+	beforeFinalCheck func() // tests: runs between accept's two evidence checks
+}
+
+func (s *Store) warnf(format string, args ...any) {
+	if s.Logf != nil {
+		s.Logf(format, args...)
+	}
 }
 
 func New(home string, keys keychain.Keychain, recordings *skillrec.Store) *Store {
@@ -115,8 +127,10 @@ func fileLock(path string) (func(), error) {
 	return func() { syscall.Close(fd) }, nil
 }
 
-// LockProject is shared with the generator's .generate.lock. Holding it serializes
-// publication, review changes, expiry and acceptance across store instances.
+// lock is the project's publication lock, shared with the generator, which holds it
+// only to check and write a pending version, never across its model call. Holding it
+// serializes publication, review changes, expiry and acceptance across store
+// instances. It waits a bounded time for another holder before ErrBusy.
 func (s *Store) lock(project event.ProjectID) (func(), error) { return s.lockMode(project, false) }
 func (s *Store) lockMode(project event.ProjectID, wait bool) (func(), error) {
 	root, err := s.root(project)
@@ -126,9 +140,20 @@ func (s *Store) lockMode(project event.ProjectID, wait bool) (func(), error) {
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(root, ".generate.lock")
+	path := filepath.Join(root, skillgen.PublishLockName)
 	if !wait {
-		return fileLock(path)
+		limit := s.LockWait
+		if limit <= 0 {
+			limit = skillgen.PublishWait
+		}
+		deadline := time.Now().Add(limit)
+		for {
+			release, err := fileLock(path)
+			if !errors.Is(err, ErrBusy) || !time.Now().Before(deadline) {
+				return release, err
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
 	}
 	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
@@ -206,8 +231,13 @@ type VersionMeta struct {
 	Tombstone  string    `json:"tombstone,omitempty"`
 }
 type View struct {
-	Name        string              `json:"name"`
-	Ref         string              `json:"ref"`
+	Name string `json:"name"`
+	Ref  string `json:"ref"`
+	// Inventory is the hash of every version's metadata and the active pointer:
+	// what a purge is bound to, so a skill none of whose versions loads can still go.
+	Inventory string `json:"inventory"`
+	// Stranded says why no version of this skill can be shown; only purge is offered.
+	Stranded    string              `json:"stranded,omitempty"`
 	Meta        VersionMeta         `json:"meta"`
 	Plan        *skillrun.Plan      `json:"plan"`
 	SkillMD     string              `json:"skill_md"`
@@ -222,6 +252,8 @@ type Summary struct {
 	Pending string `json:"pending,omitempty"`
 	Latest  string `json:"latest,omitempty"`
 	State   string `json:"state,omitempty"`
+	// Stranded is a skill with no version that loads: it can be shown and purged.
+	Stranded bool `json:"stranded,omitempty"`
 }
 
 func active(dir string) string {
@@ -321,6 +353,9 @@ func (s *Store) load(project event.ProjectID, name, ref string) (*View, error) {
 	v.NeedsParams = v.Trial == nil || !s.evidence(path, v.Trial)
 	return v, nil
 }
+
+// Show is a version of a skill. Asked for no particular version, a skill none of
+// whose versions loads is shown stranded, with the inventory a purge needs.
 func (s *Store) Show(project event.ProjectID, name, ref string) (*View, error) {
 	if err := s.Available(); err != nil {
 		return nil, err
@@ -330,7 +365,63 @@ func (s *Store) Show(project event.ProjectID, name, ref string) (*View, error) {
 		return nil, err
 	}
 	defer unlock()
-	return s.load(project, name, ref)
+	v, err := s.load(project, name, ref)
+	if err != nil && ref != "" {
+		return nil, err
+	}
+	inv, ierr := s.inventory(project, name)
+	if ierr != nil {
+		return nil, errors.Join(err, ierr)
+	}
+	if err != nil {
+		dir, _ := s.dir(project, name)
+		return &View{Name: name, Active: active(dir), Inventory: inv, Stranded: err.Error()}, nil
+	}
+	v.Inventory = inv
+	return v, nil
+}
+
+// inventory hashes every version's metadata, wherever it lies under the skill, and
+// the active pointer. Captures are not part of it: they come and go with retention.
+func (s *Store) inventory(project event.ProjectID, name string) (string, error) {
+	dir, err := s.dir(project, name)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !st.IsDir() {
+		return "", errors.New("recorded skill path is not a folder")
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "active\x00%s\x00", active(dir))
+	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return errors.New("recorded skill path is a symlink")
+		}
+		if d.IsDir() && d.Name() == "captures" {
+			return filepath.SkipDir
+		}
+		if d.Name() != "meta.json" {
+			return nil
+		}
+		b, err := readBytes(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		fmt.Fprintf(h, "%s\x00%s\x00", rel, digest(b))
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func (s *Store) List(project event.ProjectID) ([]Summary, error) {
 	if err := s.Available(); err != nil {
@@ -356,18 +447,18 @@ func (s *Store) List(project event.ProjectID) ([]Summary, error) {
 			return nil, err
 		}
 		row := Summary{Name: e.Name(), Active: active(dir)}
+		if _, err := s.load(project, e.Name(), ""); err != nil {
+			row.Stranded = true
+		}
 		if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil {
 			var meta VersionMeta
 			if err = read(filepath.Join(dir, "pending", "meta.json"), &meta); err != nil {
-				return nil, err
-			}
-			if meta.Tombstone != "" {
+				row.Pending = "unreadable"
+			} else if meta.Tombstone != "" {
 				row.Pending = meta.State
+			} else if v, err := s.load(project, e.Name(), "pending"); err != nil {
+				row.Pending = "unreadable"
 			} else {
-				v, err := s.load(project, e.Name(), "pending")
-				if err != nil {
-					return nil, err
-				}
 				row.Pending = v.Meta.State
 			}
 		}
@@ -381,18 +472,17 @@ func (s *Store) List(project event.ProjectID) ([]Summary, error) {
 				n, e := strconv.Atoi(version.Name()[1:])
 				if e == nil && n > latest {
 					var meta VersionMeta
-					if err = read(filepath.Join(dir, version.Name(), "meta.json"), &meta); err != nil {
-						return nil, err
-					}
 					latest = n
 					row.Latest = version.Name()
-					row.State = meta.State
+					if err = read(filepath.Join(dir, version.Name(), "meta.json"), &meta); err != nil {
+						row.State = "unreadable"
+					} else {
+						row.State = meta.State
+					}
 				}
 			}
 		}
-		if row.Active != "" || row.Pending != "" || row.Latest != "" {
-			out = append(out, row)
-		}
+		out = append(out, row)
 	}
 	return out, nil
 }
@@ -445,7 +535,7 @@ func (s *Store) Mutate(project event.ProjectID, name, ref, hash, op, expectedAct
 	}
 	switch op {
 	case "accept":
-		if v.Ref != "pending" || v.Meta.State != "pending" || !s.passed(path, v) {
+		if v.Ref != "pending" || v.Meta.State != "pending" || !s.passed(project, path, v) {
 			return ErrTrial
 		}
 		n := 1
@@ -460,8 +550,11 @@ func (s *Store) Mutate(project event.ProjectID, name, ref, hash, op, expectedAct
 			}
 		}
 		target := fmt.Sprintf("v%d", n)
+		if s.beforeFinalCheck != nil {
+			s.beforeFinalCheck()
+		}
 		// No changes precede the final evidence check, including the clock check.
-		if !s.passed(path, v) {
+		if !s.passed(project, path, v) {
 			return ErrTrial
 		}
 		if err = s.journal(dir, "version", "accepted", hash); err != nil {
@@ -480,10 +573,10 @@ func (s *Store) Mutate(project event.ProjectID, name, ref, hash, op, expectedAct
 		if err = writeBytes(filepath.Join(dir, "active"), []byte(target+"\n")); err != nil {
 			return err
 		}
-		if err = s.dropRecordingEvidence(project, v); err != nil {
-			return err
-		}
-		return os.RemoveAll(filepath.Join(dir, target, "captures"))
+		// The version is active. What is left is evidence cleanup, which the sweep
+		// retries: failing it doesn't make the accept fail.
+		s.dropEvidence(project, dir, v, filepath.Join(dir, target))
+		return nil
 	case "reject":
 		if v.Ref != "pending" || v.Meta.State != "pending" {
 			return errors.New("only a pending version can be rejected")
@@ -502,30 +595,6 @@ func (s *Store) Mutate(project event.ProjectID, name, ref, hash, op, expectedAct
 		return writeBytes(filepath.Join(dir, "active"), []byte(v.Ref+"\n"))
 	case "archive":
 		v.Meta.State = "archived"
-	case "purge":
-		if err = s.journal(dir, "version", "purged", hash); err != nil {
-			return err
-		}
-		if err = s.Keys.Delete(string(project) + "/" + name); err != nil && !errors.Is(err, keychain.ErrNoItem) {
-			return err
-		}
-		if s.Recordings != nil {
-			ms, err := s.Recordings.List(project)
-			if err != nil {
-				return err
-			}
-			for _, m := range ms {
-				if m.Skill == name {
-					if err = s.Recordings.Purge(project, m.ID); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if err = os.RemoveAll(filepath.Join(filepath.Dir(dir), ".attempts", name)); err != nil {
-			return err
-		}
-		return os.RemoveAll(dir)
 	default:
 		return errors.New("unknown skill mutation")
 	}
@@ -540,12 +609,7 @@ func (s *Store) Mutate(project event.ProjectID, name, ref, hash, op, expectedAct
 			return err
 		}
 	}
-	if err = s.dropRecordingEvidence(project, v); err != nil {
-		return err
-	}
-	if err = os.RemoveAll(filepath.Join(path, "captures")); err != nil {
-		return err
-	}
+	s.dropEvidence(project, dir, v, path)
 	if v.Ref == "pending" {
 		dst := filepath.Join(dir, v.Meta.State)
 		if err = os.MkdirAll(dst, 0700); err != nil {
@@ -554,6 +618,74 @@ func (s *Store) Mutate(project event.ProjectID, name, ref, hash, op, expectedAct
 		return os.Rename(path, filepath.Join(dst, s.now().Format("20060102T150405.000000000Z")))
 	}
 	return nil
+}
+
+// Purge removes a skill whole: every version, its recordings, captures and identity
+// key. It is bound to the inventory the person was shown, not to one version, so a
+// skill none of whose versions loads can still be purged.
+func (s *Store) Purge(project event.ProjectID, name, inventory string) error {
+	if err := s.Available(); err != nil {
+		return err
+	}
+	unlock, err := s.lock(project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	release, err := s.runLock(project, name)
+	if err != nil {
+		return err
+	}
+	defer release()
+	inv, err := s.inventory(project, name)
+	if err != nil {
+		return err
+	}
+	if inventory == "" || inventory != inv {
+		return ErrChanged
+	}
+	dir, _ := s.dir(project, name)
+	if err = s.journal(dir, "skill", "purged", inv); err != nil {
+		return err
+	}
+	if err = s.Keys.Delete(string(project) + "/" + name); err != nil && !errors.Is(err, keychain.ErrNoItem) {
+		return err
+	}
+	if s.Recordings != nil {
+		ms, err := s.Recordings.List(project)
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			if m.Skill == name {
+				if err = s.Recordings.Purge(project, m.ID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if err = os.RemoveAll(filepath.Join(filepath.Dir(dir), ".attempts", name)); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+// dropEvidence ends the trial evidence of a version that is no longer pending: its
+// own captures, any superseded copy's, and its recordings' captures. It runs after
+// the change it follows is made, so failures are logged and the sweep retries them.
+func (s *Store) dropEvidence(project event.ProjectID, dir string, v *View, path string) {
+	if err := s.dropRecordingEvidence(project, v); err != nil {
+		s.warnf("recorded skill %s: dropping its recordings' captures: %v", v.Name, err)
+	}
+	if err := os.RemoveAll(filepath.Join(path, "captures")); err != nil {
+		s.warnf("recorded skill %s: dropping its trial captures: %v", v.Name, err)
+	}
+	old, _ := filepath.Glob(filepath.Join(dir, "superseded", "*", "captures"))
+	for _, c := range old {
+		if err := os.RemoveAll(c); err != nil {
+			s.warnf("recorded skill %s: dropping a superseded version's captures: %v", v.Name, err)
+		}
+	}
 }
 
 // Cited retains sanitised traces while any surviving version cites them.

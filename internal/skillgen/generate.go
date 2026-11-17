@@ -105,8 +105,16 @@ func SkillDir(home string, project event.ProjectID, skill string) (string, error
 	return filepath.Join(home, "projects", name, "skills", skill), nil
 }
 
+// PublishLockName is the lock the skill store and the generator share for changing a
+// project's published skill files. It is held briefly, never across a model call.
+const PublishLockName = ".publish.lock"
+
+// PublishWait bounds how long a publication waits for another to finish.
+const PublishWait = 15 * time.Second
+
 // lock is a project's generation lock, across processes: one generation at a time
-// per project, from the pending check to the write.
+// per project, from the pending check to the write. It is not the publication lock,
+// so the store can be read and changed while a model call is out.
 func lock(home string, project event.ProjectID) (func(), error) {
 	dir := filepath.Join(home, "projects", string(project), "skills")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -192,31 +200,10 @@ func Generate(ctx context.Context, o Options) (res *Result, err error) {
 	if err != nil {
 		return nil, err
 	}
-	// Publication and trial execution share the skill's run lock. Replacing a
-	// pending plan cannot detach a running trial from the version it is testing.
-	fd, err := syscall.Open(filepath.Join(filepath.Dir(dir), ".run-"+t.Skill+".lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
-	if err != nil {
+	// Checked before the call and again, under the same locks, at the write: the
+	// locks are not held while the model is out.
+	if err = checkPending(o, dir, t.Skill, nil); err != nil {
 		return nil, err
-	}
-	defer syscall.Close(fd)
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return nil, ErrBusy
-	}
-	if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil {
-		if !o.Replace {
-			return nil, ErrPending
-		}
-		var old Meta
-		data, err := os.ReadFile(filepath.Join(dir, "pending", "meta.json"))
-		if err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(data, &old); err != nil {
-			return nil, err
-		}
-		if o.ReplaceHash == "" || old.PlanHash != o.ReplaceHash {
-			return nil, errors.New("the pending plan changed since it was shown: review replacement again")
-		}
 	}
 	var images [][]byte
 	var seqs []int
@@ -303,11 +290,95 @@ func Generate(ctx context.Context, o Options) (res *Result, err error) {
 		return nil, err
 	}
 	res.Dir = filepath.Join(dir, "pending")
-	if err := writePending(dir, map[string][]byte{"plan.json": append(planJSON, '\n'), "meta.json": append(metaJSON, '\n'),
-		"SKILL.md": []byte(res.SkillMD), "questions.json": append(qJSON, '\n')}, o.Replace, now()); err != nil {
+	write := func() error {
+		return writePending(dir, map[string][]byte{"plan.json": append(planJSON, '\n'), "meta.json": append(metaJSON, '\n'),
+			"SKILL.md": []byte(res.SkillMD), "questions.json": append(qJSON, '\n')}, o.Replace, now())
+	}
+	if err := checkPending(o, dir, t.Skill, write); err != nil {
 		return nil, err
 	}
 	return res, nil
+}
+
+// checkPending takes the publication lock and the skill's run lock, checks the
+// pending version is still the one the person agreed to replace (or that there is
+// none), and then runs then, if given, under both. A running trial keeps the run
+// lock, so a replacement never detaches it from the version it is testing.
+func checkPending(o Options, dir, skill string, then func() error) error {
+	release, err := publishLocks(o.Home, o.Project, skill)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if _, err := os.Stat(filepath.Join(dir, "pending")); err == nil {
+		if !o.Replace {
+			return ErrPending
+		}
+		var old Meta
+		data, err := os.ReadFile(filepath.Join(dir, "pending", "meta.json"))
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(data, &old); err != nil {
+			return err
+		}
+		if o.ReplaceHash == "" || old.PlanHash != o.ReplaceHash {
+			return errors.New("the pending plan changed since it was shown: review replacement again")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if then == nil {
+		return nil
+	}
+	return then()
+}
+
+// publishLocks is the project's publication lock, waited for up to PublishWait, and
+// then the skill's run lock, which a running trial or run holds.
+func publishLocks(home string, project event.ProjectID, skill string) (func(), error) {
+	dir := filepath.Join(home, "projects", string(project), "skills")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	open := func(name string) (int, error) {
+		path := filepath.Join(dir, name)
+		fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return -1, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		return fd, nil
+	}
+	pub, err := open(PublishLockName)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(PublishWait)
+	for {
+		err = syscall.Flock(pub, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+			syscall.Close(pub)
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				return nil, ErrBusy
+			}
+			return nil, err
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	run, err := open(".run-" + skill + ".lock")
+	if err != nil {
+		syscall.Close(pub)
+		return nil, err
+	}
+	if err = syscall.Flock(run, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		syscall.Close(run)
+		syscall.Close(pub)
+		return nil, ErrBusy
+	}
+	return func() { syscall.Close(run); syscall.Close(pub) }, nil
 }
 
 // PlanHash is the hash of a plan's canonical JSON: what a trial and an accept are
@@ -393,6 +464,11 @@ func writePending(dir string, files map[string][]byte, replace bool, now time.Ti
 			return err
 		}
 		if err = os.Rename(tmpMeta, filepath.Join(pending, "meta.json")); err != nil {
+			return err
+		}
+		// A superseded version keeps no trial evidence: it would outlive the
+		// retention that applies to it.
+		if err = os.RemoveAll(filepath.Join(pending, "captures")); err != nil {
 			return err
 		}
 		if err = generationJournal(dir, "version", "superseded", meta.PlanHash, now); err != nil {

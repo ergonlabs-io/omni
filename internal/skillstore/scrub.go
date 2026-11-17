@@ -85,58 +85,98 @@ func (s *Store) PrepareScrub(project event.ProjectID, secret string) ([]ScrubVer
 // Scrub requires the exact set of version hashes shown by PrepareScrub. Its caller
 // checks the person's terminal token; the compare-and-swap is repeated under lock.
 func (s *Store) Scrub(project event.ProjectID, session event.SessionID, secret string, shown ...ScrubVersion) (int, error) {
-	unlock, err := s.lock(project)
+	l, err := s.BeginScrub(project, secret, shown...)
 	if err != nil {
 		return 0, err
 	}
-	defer unlock()
+	defer l.Close()
+	return l.Apply()
+}
+
+// ScrubLease holds the publication lock and the affected skills' run locks from the
+// compare-and-swap to the tombstones. session.scrub takes it before it changes the
+// session, so a busy or changed skill stops the scrub before anything is removed.
+type ScrubLease struct {
+	s        *Store
+	project  event.ProjectID
+	targets  []ScrubVersion
+	releases []func()
+}
+
+// BeginScrub checks the shown versions are exactly those the secret affects now,
+// and takes every lock the tombstones need. Close it whether or not it is applied.
+func (s *Store) BeginScrub(project event.ProjectID, secret string, shown ...ScrubVersion) (*ScrubLease, error) {
+	unlock, err := s.lock(project)
+	if err != nil {
+		return nil, err
+	}
+	l := &ScrubLease{s: s, project: project, releases: []func(){unlock}}
+	ok := false
+	defer func() {
+		if !ok {
+			l.Close()
+		}
+	}()
 	targets, err := s.affected(project, secret)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	a, _ := json.Marshal(targets)
 	b, _ := json.Marshal(shown)
 	if len(targets) != len(shown) || string(a) != string(b) {
-		return 0, ErrChanged
+		return nil, ErrChanged
 	}
-	root, _ := s.root(project)
-	count := 0
-	releases := []func(){}
-	defer func() {
-		for _, r := range releases {
-			r()
-		}
-	}()
 	locked := map[string]bool{}
-	// Acquire all locks before any tombstone, so a busy run changes nothing.
+	// Every lock before any tombstone, so a busy run changes nothing.
 	for _, v := range targets {
 		if !locked[v.Name] {
 			r, err := s.runLock(project, v.Name)
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
-			releases = append(releases, r)
+			l.releases = append(l.releases, r)
 			locked[v.Name] = true
 		}
 	}
-	for _, v := range targets {
+	l.targets = targets
+	ok = true
+	return l, nil
+}
+
+// Close releases the locks, run locks first.
+func (l *ScrubLease) Close() {
+	if l == nil {
+		return
+	}
+	for i := len(l.releases) - 1; i >= 0; i-- {
+		l.releases[i]()
+	}
+	l.releases = nil
+}
+
+// Apply tombstones the checked versions.
+func (l *ScrubLease) Apply() (int, error) {
+	s, project := l.s, l.project
+	root, _ := s.root(project)
+	count := 0
+	for _, v := range l.targets {
 		skillDir := filepath.Join(root, v.Name)
 		dir := filepath.Join(skillDir, v.Ref)
 		path := filepath.Join(dir, "meta.json")
 		var m VersionMeta
-		if err = read(path, &m); err != nil {
+		if err := read(path, &m); err != nil {
 			return count, err
 		}
-		if err = s.journal(skillDir, "version", "scrubbed", m.PlanHash); err != nil {
+		if err := s.journal(skillDir, "version", "scrubbed", m.PlanHash); err != nil {
 			return count, err
 		}
 		m.Tombstone = "session.scrub"
 		m.State = "scrubbed"
-		if err = write(path, m); err != nil {
+		if err := write(path, m); err != nil {
 			return count, err
 		}
 		if active(skillDir) == v.Ref {
-			if err = os.Remove(filepath.Join(skillDir, "active")); err != nil {
+			if err := os.Remove(filepath.Join(skillDir, "active")); err != nil {
 				return count, err
 			}
 		}

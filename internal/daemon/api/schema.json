@@ -10851,6 +10851,16 @@
         "captureHash": {
           "type": "string"
         },
+        "inventory": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "anyOf": [
             {
@@ -11393,6 +11403,16 @@
     "SkillMutation": {
       "properties": {
         "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inventory": {
           "anyOf": [
             {
               "type": "string"
@@ -11960,6 +11980,16 @@
             }
           ]
         },
+        "inventory": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "anyOf": [
             {
@@ -12016,6 +12046,16 @@
     "SkillRunParams": {
       "properties": {
         "active": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inventory": {
           "anyOf": [
             {
               "type": "string"
@@ -12978,6 +13018,16 @@
               "type": "null"
             }
           ]
+        },
+        "stranded": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -13539,6 +13589,16 @@
         "expires_at": {
           "$ref": "#/$defs/Time"
         },
+        "mac": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "plan_hash": {
           "type": "string"
         },
@@ -14067,6 +14127,9 @@
             }
           ]
         },
+        "inventory": {
+          "type": "string"
+        },
         "meta": {
           "$ref": "#/$defs/VersionMeta"
         },
@@ -14105,6 +14168,16 @@
         "skill_md": {
           "type": "string"
         },
+        "stranded": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "trial": {
           "anyOf": [
             {
@@ -14119,6 +14192,7 @@
       "required": [
         "name",
         "ref",
+        "inventory",
         "meta",
         "plan",
         "skill_md",

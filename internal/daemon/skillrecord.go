@@ -37,6 +37,9 @@ type Recordings struct {
 	// ModelFor is the skill generator's model for a project. Nil has none.
 	ModelFor    func(event.ProjectID) (skillgen.Model, error)
 	SkillPolicy func(context.Context, event.SessionID, event.ProjectID) (policy.Engine, error)
+	// PracticeSite is the live practice site for a skill recorded on recorded, when
+	// whoever starts practice sites can say. Nil is the site still running there.
+	PracticeSite func(project event.ProjectID, skill, recorded string) (string, error)
 
 	genMu      sync.Mutex
 	generating map[event.ProjectID]bool // one generation per project at a time
@@ -63,6 +66,7 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf f
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
 	r.Skills = skillstore.New(home, r.Keys, store)
 	r.Skills.Enabled = models.RecordedSkills
+	r.Skills.Logf = logf
 	days := int(models.CaptureRetention() / (24 * time.Hour))
 	if err := store.Recover(days); err != nil {
 		logf("recordings left by a daemon that stopped: %v", err)

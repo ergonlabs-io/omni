@@ -6,6 +6,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/skillgen"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 	"github.com/ergonlabs-io/omni/internal/skillstore"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -27,6 +28,9 @@ type SkillMutation struct {
 	SkillRef
 	PlanHash string `json:"planHash"`
 	Active   string `json:"active,omitempty"`
+	// Inventory is what skill.show returned for the skill as a whole: purge is bound
+	// to it, not to one version.
+	Inventory string `json:"inventory,omitempty"`
 }
 type SkillReviewParams struct {
 	SkillMutation
@@ -54,9 +58,17 @@ type SkillResult struct {
 }
 
 type skillShown struct {
-	hash, active string
-	capture      string
-	session      event.SessionID
+	hash, active, inventory string
+	capture                 string
+	session                 event.SessionID
+}
+
+// skillErr gives a busy skill a code a client can wait on and ask again.
+func skillErr(err error) error {
+	if errors.Is(err, skillstore.ErrBusy) || errors.Is(err, skillgen.ErrBusy) {
+		return fail(rpcServerError, CodeSkillBusy, "%s", err.Error())
+	}
+	return err
 }
 
 func skillShownKey(project event.ProjectID, name, ref string) string {
@@ -85,16 +97,27 @@ func (c *call) showSkill(project event.ProjectID, v *skillstore.View) {
 	if len(c.c.skillShown) >= maxSubscriptions {
 		c.c.skillShown = map[string]skillShown{}
 	}
-	c.c.skillShown[skillShownKey(project, v.Name, v.Ref)] = skillShown{hash: v.Meta.PlanHash, active: v.Active}
+	c.c.skillShown[skillShownKey(project, v.Name, v.Ref)] = skillShown{hash: v.Meta.PlanHash, active: v.Active, inventory: v.Inventory}
 }
 func (c *call) requireSkillShown(project event.ProjectID, p SkillMutation) error {
+	return c.requireShown(project, p, false)
+}
+
+// requireShown consumes what skill.show showed on this connection. A purge is bound
+// to the whole inventory, which a stranded skill has without any plan hash.
+func (c *call) requireShown(project event.ProjectID, p SkillMutation, purge bool) error {
 	c.c.mu.Lock()
 	defer c.c.mu.Unlock()
 	k := skillShownKey(project, p.Name, p.Version)
 	shown, ok := c.c.skillShown[k]
 	// Consume before dispatch; a failed mutation requires a fresh review too.
 	delete(c.c.skillShown, k)
-	if !ok || p.PlanHash == "" || p.PlanHash != shown.hash || p.Active != shown.active {
+	if purge {
+		ok = ok && p.Inventory != "" && p.Inventory == shown.inventory && p.PlanHash == shown.hash
+	} else {
+		ok = ok && p.PlanHash != "" && p.PlanHash == shown.hash
+	}
+	if !ok || p.Active != shown.active {
 		return fail(rpcServerError, CodeNotPermitted, "review this exact skill version and hash from this terminal before changing it")
 	}
 	return nil
@@ -113,7 +136,7 @@ func skillStoreMethods() []method {
 		def("skill.reject", grantRecord, func(c *call, p SkillMutation) (Empty, error) { return c.skillMutate(p, "reject") }),
 		def("skill.rollback", grantRecord, func(c *call, p SkillMutation) (Empty, error) { return c.skillMutate(p, "rollback") }),
 		def("skill.archive", grantRecord, func(c *call, p SkillMutation) (Empty, error) { return c.skillMutate(p, "archive") }),
-		def("skill.purge", grantRecord, func(c *call, p SkillMutation) (Empty, error) { return c.skillMutate(p, "purge") }),
+		def("skill.purge", grantRecord, (*call).skillPurge),
 	}
 }
 func (c *call) skillList(p SkillRef) (SkillListResult, error) {
@@ -122,7 +145,7 @@ func (c *call) skillList(p SkillRef) (SkillListResult, error) {
 		return SkillListResult{}, err
 	}
 	rows, err := s.List(prj)
-	return SkillListResult{rows}, err
+	return SkillListResult{rows}, skillErr(err)
 }
 func (c *call) skillShow(p SkillRef) (*skillstore.View, error) {
 	s, prj, err := c.skillAccess(p)
@@ -133,7 +156,7 @@ func (c *call) skillShow(p SkillRef) (*skillstore.View, error) {
 	if err == nil {
 		c.showSkill(prj, v)
 	}
-	return v, err
+	return v, skillErr(err)
 }
 func (c *call) skillReview(p SkillReviewParams) (*skillstore.View, error) {
 	s, prj, err := c.skillAccess(p.SkillRef)
@@ -147,7 +170,7 @@ func (c *call) skillReview(p SkillReviewParams) (*skillstore.View, error) {
 	if err == nil {
 		c.showSkill(prj, v)
 	}
-	return v, err
+	return v, skillErr(err)
 }
 func (c *call) skillMutate(p SkillMutation, op string) (Empty, error) {
 	s, prj, err := c.skillAccess(p.SkillRef)
@@ -157,7 +180,17 @@ func (c *call) skillMutate(p SkillMutation, op string) (Empty, error) {
 	if err = c.requireSkillShown(prj, p); err != nil {
 		return Empty{}, err
 	}
-	return Empty{}, s.Mutate(prj, p.Name, p.Version, p.PlanHash, op, p.Active)
+	return Empty{}, skillErr(s.Mutate(prj, p.Name, p.Version, p.PlanHash, op, p.Active))
+}
+func (c *call) skillPurge(p SkillMutation) (Empty, error) {
+	s, prj, err := c.skillAccess(p.SkillRef)
+	if err != nil {
+		return Empty{}, err
+	}
+	if err = c.requireShown(prj, p, true); err != nil {
+		return Empty{}, err
+	}
+	return Empty{}, skillErr(s.Purge(prj, p.Name, p.Inventory))
 }
 func (c *call) skillTry(p SkillRunParams) (SkillRunResult, error) { return c.startSkill(p, true) }
 func (c *call) skillRun(p SkillRunParams) (SkillRunResult, error) { return c.startSkill(p, false) }
@@ -179,7 +212,7 @@ func (c *call) startSkill(p SkillRunParams, trial bool) (SkillRunResult, error) 
 	id := sessionIDFor(string(callID))
 	lease, err := s.BeginRun(prj, p.Name, p.Version, p.PlanHash, trial, id, p.Params)
 	if err != nil {
-		return SkillRunResult{}, err
+		return SkillRunResult{}, skillErr(err)
 	}
 	meta := event.SessionMeta{ID: id, Kind: "skillrun", Role: event.RoleSkillrun, ProjectID: prj, Name: p.Name, CreatedAtMs: c.s.now().UnixMilli()}
 	log, hold, err := c.s.cfg.Sessions.Create(c.ctx, meta)
@@ -199,6 +232,14 @@ func (c *call) startSkill(p SkillRunParams, trial bool) (SkillRunResult, error) 
 		c.s.hub.done(l)
 		return SkillRunResult{}, err
 	}
+	// A run shows what a skill reads from the person's account: it is shared with
+	// nobody, whatever the workspace shares, until its owner says otherwise.
+	if _, err = w.once(c.ctx, event.Item{ID: itemIDFor(string(id) + "\x00sharing"), Body: event.Sharing{Action: "override", By: c.c.identity}}, guardNone); err != nil {
+		lease.Close()
+		c.s.hub.done(l)
+		return SkillRunResult{}, err
+	}
+	c.s.sharingChanged()
 	ctx, cancel := context.WithCancel(c.s.runs)
 	stop := &runStop{cancel: cancel, done: make(chan struct{})}
 	c.s.mu.Lock()
@@ -273,7 +314,7 @@ func (c *call) skillResult(p SkillResultParams) (SkillResult, error) {
 	if err == nil && evidence != nil {
 		v, e := s.Show(prj, p.Name, p.Version)
 		if e != nil {
-			return SkillResult{}, e
+			return SkillResult{}, skillErr(e)
 		}
 		c.showSkill(prj, v)
 		c.c.mu.Lock()
@@ -284,7 +325,7 @@ func (c *call) skillResult(p SkillResultParams) (SkillResult, error) {
 		c.c.skillShown[k] = shown
 		c.c.mu.Unlock()
 	}
-	return SkillResult{record, evidence}, err
+	return SkillResult{record, evidence}, skillErr(err)
 }
 
 type SkillConfirmTrialParams struct {
@@ -307,5 +348,5 @@ func (c *call) skillConfirmTrial(p SkillConfirmTrialParams) (Empty, error) {
 	if err = c.requireSkillShown(prj, p.SkillMutation); err != nil {
 		return Empty{}, err
 	}
-	return Empty{}, s.ConfirmTrial(prj, p.Name, p.Version, p.PlanHash, p.CaptureHash, p.SessionID)
+	return Empty{}, skillErr(s.ConfirmTrial(prj, p.Name, p.Version, p.PlanHash, p.CaptureHash, p.SessionID))
 }

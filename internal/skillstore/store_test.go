@@ -2,8 +2,10 @@ package skillstore
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,27 +180,33 @@ func TestCaptureExpiryDegradesPendingAndRefusesRacingAccept(t *testing.T) {
 	if err != nil || got.Meta.State != "expired" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	// Expiry between the initial evidence check and the final check leaves all
-	// publication files byte-for-byte unchanged.
+	// Expiry between accept's first evidence check and its final one: the final
+	// check refuses, and no publication file changes, the listing, the active
+	// pointer and the journal included.
 	s, v, _ = fixture(t)
 	trial(t, s, v, skillrun.Passed)
 	base = s.now()
-	calls := 0
-	s.Now = func() time.Time {
-		calls++
-		if calls > 2 {
-			return base.Add(8 * 24 * time.Hour)
-		}
-		return base
+	s.Now = func() time.Time { return base }
+	jumped := false
+	s.beforeFinalCheck = func() {
+		jumped = true
+		s.Now = func() time.Time { return base.Add(8 * 24 * time.Hour) }
 	}
-	path := filepath.Join(s.Home, "projects", string(testProject), "skills", v.Name, "pending", "meta.json")
-	before, _ := os.ReadFile(path)
+	dir := filepath.Join(s.Home, "projects", string(testProject), "skills", v.Name)
+	before := snapshot(t, dir)
+	listed, _ := s.List(testProject)
 	if err = accept(s, v); !errors.Is(err, ErrTrial) {
 		t.Fatal(err)
 	}
-	after, _ := os.ReadFile(path)
-	if string(before) != string(after) {
-		t.Fatal("racing expiry changed pending metadata")
+	if !jumped {
+		t.Fatal("the clock never moved between the two checks")
+	}
+	if after := snapshot(t, dir); !maps.Equal(before, after) {
+		t.Fatalf("racing expiry changed publication files:\n%v\n%v", before, after)
+	}
+	s.Now = func() time.Time { return base }
+	if again, _ := s.List(testProject); !slices.Equal(listed, again) {
+		t.Fatalf("racing expiry changed the listing: %v %v", listed, again)
 	}
 }
 func TestRunLockWorkspaceAndMissingKey(t *testing.T) {
@@ -295,7 +303,14 @@ func TestArchiveRollbackAndPurge(t *testing.T) {
 	if _, err = s.BeginRun(testProject, v.Name, "v1", v.Meta.PlanHash, false, "ses_no", nil); err == nil {
 		t.Fatal("ran archived version")
 	}
-	if err = s.Mutate(testProject, v.Name, "v1", v.Meta.PlanHash, "purge", ""); err != nil {
+	if err = s.Purge(testProject, v.Name, ""); !errors.Is(err, ErrChanged) {
+		t.Fatal("purged without the shown inventory", err)
+	}
+	shown, err := s.Show(testProject, v.Name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Purge(testProject, v.Name, shown.Inventory); err != nil {
 		t.Fatal(err)
 	}
 	if len(kc.Items()) != 0 {

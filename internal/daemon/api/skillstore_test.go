@@ -140,6 +140,18 @@ func TestSkillRunApprovalReachesInterpreterAndAllowsAccept(t *testing.T) {
 	rpc[*skillstore.View](t, person, "skill.show", ref)
 	p := SkillMutation{SkillRef: ref, PlanHash: v.Meta.PlanHash}
 	started := rpc[SkillRunResult](t, person, "skill.try", SkillRunParams{SkillMutation: p})
+	// The run's log shows what the skill reads from the account: it is shared with
+	// nobody, whatever the workspace shares.
+	sum, err := h.srv.sums.latest(context.Background(), started.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.fold.sharing == nil || len(sum.fold.sharing.Entries) != 0 || sum.fold.sharing.Inherit {
+		t.Fatalf("the skill run inherits the workspace's sharing: %+v", sum.fold.sharing)
+	}
+	if own, ok := h.srv.sharedSession(context.Background(), started.SessionID); !ok || len(own.list.entries) != 0 {
+		t.Fatalf("the skill run is shared: %+v", own)
+	}
 	var approval event.ApprovalID
 	waitUntil(t, "skill approval", func() bool {
 		var got ListApprovalsResult
@@ -179,8 +191,7 @@ func TestSkillRunApprovalReachesInterpreterAndAllowsAccept(t *testing.T) {
 	}
 	// A passed output is a capture, never an item on the session log.
 	if err := h.store.Walk(context.Background(), started.SessionID, 0, func(line sessionlog.Line) error {
-		b, _ := json.Marshal(line.Item())
-		if strings.Contains(string(b), "fake $42.00") {
+		if strings.Contains(string(line.Item()), "fake $42.00") {
 			t.Fatal("output was put on session log")
 		}
 		return nil
@@ -215,8 +226,80 @@ func TestManagementMethodsCannotBypassSkillPersonAndShownHash(t *testing.T) {
 	if err != nil || got.Meta.Tombstone != "session.scrub" || got.Plan != nil {
 		t.Fatalf("%+v %v", got, err)
 	}
-	// A tombstone can still be explicitly purged, with the shown plan hash.
+	// A tombstone can still be explicitly purged, with the shown inventory.
 	ref := SkillRef{ProjectID: s.ProjectID, Name: v.Name, Version: "pending", Token: p.Token}
+	shown := rpc[*skillstore.View](t, person, "skill.show", ref)
+	refused(t, person, "skill.purge", SkillMutation{SkillRef: ref, PlanHash: v.Meta.PlanHash}, CodeNotPermitted)
+	shown = rpc[*skillstore.View](t, person, "skill.show", ref)
+	rpc[Empty](t, person, "skill.purge", SkillMutation{SkillRef: ref, PlanHash: shown.Meta.PlanHash, Inventory: shown.Inventory})
+}
+
+// A rejected pending version with nothing accepted strands the skill: it is shown
+// with its inventory, and purged by it, after which the workspace has no skills.
+func TestStrandedSkillPurgesThroughTheAPI(t *testing.T) {
+	h, f := terminalHarness(t)
+	c := h.client("setup")
+	s := h.session(c, "workspace")
+	v := apiSkillFixture(t, h, s.ProjectID)
+	f.connectAs(theirClient)
+	person := h.client("person")
+	ref := SkillRef{ProjectID: s.ProjectID, Name: v.Name, Version: "pending", Token: tokenOf(t, person)}
 	rpc[*skillstore.View](t, person, "skill.show", ref)
-	rpc[Empty](t, person, "skill.purge", SkillMutation{SkillRef: ref, PlanHash: v.Meta.PlanHash})
+	rpc[Empty](t, person, "skill.reject", SkillMutation{SkillRef: ref, PlanHash: v.Meta.PlanHash})
+	if err := person.Call(context.Background(), "skill.show", ref, nil); err == nil {
+		t.Fatal("the rejected version was shown as pending")
+	}
+	ref.Version = ""
+	list := rpc[SkillListResult](t, person, "skill.list", ref)
+	if len(list.Skills) != 1 || !list.Skills[0].Stranded {
+		t.Fatalf("%+v", list)
+	}
+	shown := rpc[*skillstore.View](t, person, "skill.show", ref)
+	if shown.Stranded == "" || shown.Inventory == "" {
+		t.Fatalf("%+v", shown)
+	}
+	// Bound to the inventory, not to a plan hash a stranded skill hasn't got.
+	refused(t, person, "skill.purge", SkillMutation{SkillRef: ref, Inventory: strings.Repeat("0", 64)}, CodeNotPermitted)
+	shown = rpc[*skillstore.View](t, person, "skill.show", ref)
+	rpc[Empty](t, person, "skill.purge", SkillMutation{SkillRef: ref, Inventory: shown.Inventory})
+	if has, err := h.srv.cfg.Skills.HasSkills(s.ProjectID); err != nil || has {
+		t.Fatalf("%v %v", has, err)
+	}
+}
+
+// A scrub that a running skill would block refuses before it changes the session.
+func TestScrubRefusedByABusySkillLeavesTheSessionAlone(t *testing.T) {
+	h, f := terminalHarness(t)
+	c := h.client("setup")
+	s := h.session(c, "workspace")
+	v := apiSkillFixture(t, h, s.ProjectID)
+	secret := "Fake recorded skill"
+	say(t, c, s.ID, "with-secret", "the note says "+secret)
+	waitIdle(t, h, s.ID)
+	f.connectAs(theirClient)
+	person := h.client("person")
+	p := ScrubParams{SessionID: s.ID, Secret: secret, Token: tokenOf(t, person)}
+	prep := rpc[SkillScrubPrep](t, person, "skill.scrub.prepare", p)
+	p.SkillHash = prep.Hash
+	lease, err := h.srv.cfg.Skills.BeginRun(s.ProjectID, v.Name, "pending", v.Meta.PlanHash, true, "ses_busy", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(t, person, "session.scrub", p, CodeSkillBusy)
+	held := false
+	if err = h.store.Walk(context.Background(), s.ID, 0, func(line sessionlog.Line) error {
+		if strings.Contains(string(line.Item()), secret) {
+			held = true
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !held {
+		t.Fatal("the refused scrub tombstoned the session's entries")
+	}
+	lease.Close()
+	prep = rpc[SkillScrubPrep](t, person, "skill.scrub.prepare", p)
+	p.SkillHash = prep.Hash
+	rpc[ScrubResult](t, person, "session.scrub", p)
 }

@@ -39,6 +39,11 @@ type Options struct {
 	// Origins say where each of the plan's origins is in this run. A plan origin
 	// missing from it is its own.
 	Origins map[string]string
+	// Bound says, for a plan origin, the origin its account was bound on when it was
+	// recorded, which the identity check uses: a practice site started again on
+	// another port is still the site the binding was made on. A plan origin missing
+	// from it was bound on itself.
+	Bound map[string]string
 	// Key is the skill's identity key, and Scope the workspace it is bound in.
 	Key   []byte
 	Scope string
@@ -372,6 +377,14 @@ func (in *interp) read(stepID, op string, args map[string]any) (*answer, error) 
 
 func (in *interp) real(origin string) string {
 	if o, ok := in.o.Origins[origin]; ok {
+		return o
+	}
+	return origin
+}
+
+// bound is the origin a plan origin's account was bound on.
+func (in *interp) bound(origin string) string {
+	if o, ok := in.o.Bound[origin]; ok {
 		return o
 	}
 	return origin
@@ -730,7 +743,7 @@ func (in *interp) checkIdentity(stepID string) error {
 		}
 		id = r.Value
 	}
-	got := IdentityHMAC(in.o.Key, origin, in.o.Scope, id)
+	got := IdentityHMAC(in.o.Key, in.bound(origin), in.o.Scope, id)
 	if !hmac.Equal([]byte(got), []byte(a.IDHMAC)) {
 		return stopf(StopIdentity, "this looks like a different account from %q", a.ShownAs)
 	}
@@ -762,7 +775,7 @@ func (in *interp) template(p string) string {
 		if un, err := url.PathUnescape(seg); err == nil {
 			seg = un
 		}
-		if hmac.Equal([]byte(IdentityHMAC(in.o.Key, origin, in.o.Scope, seg)), []byte(a.IDHMAC)) {
+		if hmac.Equal([]byte(IdentityHMAC(in.o.Key, in.bound(origin), in.o.Scope, seg)), []byte(a.IDHMAC)) {
 			segs[i] = "{account}"
 		}
 	}

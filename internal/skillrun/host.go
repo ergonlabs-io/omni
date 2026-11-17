@@ -72,6 +72,9 @@ func (x *Fixture) Close() error {
 	return x.srv.Close()
 }
 
+// Running reports whether origin is a practice site omni started and runs now.
+func (f *Fixtures) Running(origin string) bool { return f != nil && f.started(origin) }
+
 // started reports whether origin is a practice site running now.
 func (f *Fixtures) started(origin string) bool {
 	f.mu.Lock()

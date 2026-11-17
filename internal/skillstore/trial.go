@@ -1,6 +1,9 @@
 package skillstore
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +19,14 @@ import (
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 )
 
+// ZeroRetentionTrial is how long a trial's outputs live when capture retention is
+// zero: long enough for the person to confirm them right after the trial, never
+// beyond a daemon restart.
+const ZeroRetentionTrial = 2 * time.Hour
+
+// Trial is a trial's or run's record. MAC covers the rest of it under a key derived
+// from the skill's identity key, which only the daemon reads from the keychain: a
+// process that can write omni's home still can't forge a passed, confirmed trial.
 type Trial struct {
 	Confirmed   bool            `json:"confirmed"`
 	PlanHash    string          `json:"plan_hash"`
@@ -26,7 +37,36 @@ type Trial struct {
 	ExpiresAt   time.Time       `json:"expires_at,omitzero"`
 	Steps       []TrialStep     `json:"steps,omitempty"`
 	CaptureHash string          `json:"capture_hash,omitempty"`
+	MAC         string          `json:"mac,omitempty"`
 }
+
+// trialMAC binds a record to its workspace and skill. The record carries the capture
+// hash, so the capture bytes are covered too.
+func trialMAC(key []byte, project event.ProjectID, name string, t Trial) string {
+	t.MAC = ""
+	b, _ := json.Marshal(t)
+	sub := hmac.New(sha256.New, key)
+	sub.Write([]byte("omni recorded-skill trial record v1"))
+	m := hmac.New(sha256.New, sub.Sum(nil))
+	m.Write([]byte(string(project) + "\x00" + name + "\x00"))
+	m.Write(b)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// sealed is a record whose MAC checks under the skill's identity key.
+func (s *Store) sealed(project event.ProjectID, name string, t *Trial) bool {
+	if t == nil || t.MAC == "" {
+		return false
+	}
+	key, err := skillrec.IdentityKey(s.Keys, project, name, false)
+	if err != nil {
+		return false
+	}
+	defer clear(key)
+	want := trialMAC(key, project, name, *t)
+	return hmac.Equal([]byte(want), []byte(t.MAC))
+}
+
 type TrialStep struct {
 	StepID  string           `json:"step_id"`
 	Outcome skillrun.Outcome `json:"outcome"`
@@ -48,12 +88,12 @@ func (s *Store) evidence(path string, t *Trial) bool {
 	b, err := os.ReadFile(p)
 	return err == nil && digest(b) == t.CaptureHash
 }
-func (s *Store) passed(path string, v *View) bool {
-	return v.Trial != nil && v.Trial.Confirmed && s.verifiedTrial(path, v)
+func (s *Store) passed(project event.ProjectID, path string, v *View) bool {
+	return v.Trial != nil && v.Trial.Confirmed && s.verifiedTrial(project, path, v)
 }
-func (s *Store) verifiedTrial(path string, v *View) bool {
+func (s *Store) verifiedTrial(project event.ProjectID, path string, v *View) bool {
 	t := v.Trial
-	if t == nil || t.State != skillrun.Passed || t.PlanHash != v.Meta.PlanHash || !s.evidence(path, t) || len(t.Steps) != len(v.Plan.Steps) {
+	if t == nil || t.State != skillrun.Passed || t.PlanHash != v.Meta.PlanHash || !s.sealed(project, v.Name, t) || !s.evidence(path, t) || len(t.Steps) != len(v.Plan.Steps) {
 		return false
 	}
 	for i, step := range t.Steps {
@@ -131,7 +171,7 @@ func (s *Store) BeginRun(project event.ProjectID, name, ref, hash string, trial 
 	params := map[string]string{}
 	// Reuse inputs only while evidence of this very plan lives; otherwise the CLI
 	// prompts. Outputs are never treated as new input parameters.
-	if v.Trial != nil && v.Trial.PlanHash == hash && s.evidence(filepath.Join(s.Home, "projects", string(project), "skills", name, v.Ref), v.Trial) {
+	if v.Trial != nil && v.Trial.PlanHash == hash && s.sealed(project, name, v.Trial) && s.evidence(filepath.Join(s.Home, "projects", string(project), "skills", name, v.Ref), v.Trial) {
 		var e Evidence
 		if read(filepath.Join(s.Home, "projects", string(project), "skills", name, v.Ref, "captures", "trial.json"), &e) == nil {
 			params = e.Params
@@ -221,7 +261,7 @@ func (r *RunLease) Finish(res *skillrun.Result, captureDays int) error {
 		// Zero retention keeps a trial's confirmed outputs only until accept, reject
 		// or the next daemon restart; without them accept could never pass.
 		if captureDays > 0 || r.Trial {
-			t.ExpiresAt = r.started.Add(PendingLifetime)
+			t.ExpiresAt = r.started.Add(ZeroRetentionTrial)
 			if captureDays > 0 {
 				t.ExpiresAt = r.started.Add(time.Duration(captureDays) * 24 * time.Hour)
 			}
@@ -247,6 +287,7 @@ func (r *RunLease) Finish(res *skillrun.Result, captureDays int) error {
 	if err = s.journal(dir, machine, t.State, t.PlanHash); err != nil {
 		return err
 	}
+	t.MAC = trialMAC(r.Key, r.Project, r.View.Name, t)
 	return write(filepath.Join(path, machine+".json"), t)
 }
 
@@ -260,18 +301,71 @@ func (s *Store) Sweep(captureDays int, restart bool) error {
 	if err != nil {
 		return err
 	}
+	// One project's trouble, a busy lock included, doesn't stop the others: the
+	// errors are returned together for the daemon to log, and the next sweep retries.
+	var errs []error
 	for _, p := range projects {
 		if !p.IsDir() || !projectRE.MatchString(p.Name()) {
 			continue
 		}
 		project := event.ProjectID(p.Name())
+		root, err := s.root(project)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if _, err = os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		unlock, err := s.lock(project)
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("%s: %w", project, err))
+			continue
 		}
-		err = s.sweepProject(project, captureDays, restart)
+		err = s.repairAccepts(project)
+		if err == nil {
+			err = s.sweepProject(project, captureDays, restart)
+		}
 		unlock()
 		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", project, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// repairAccepts finishes an accept a crash interrupted after the pending version's
+// metadata said accepted: the version is moved into place and made active, as the
+// person asked. The accept had already passed every check.
+func (s *Store) repairAccepts(project event.ProjectID) error {
+	root, _ := s.root(project)
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if !e.IsDir() || !nameRE.MatchString(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		var m VersionMeta
+		if err = read(filepath.Join(dir, "pending", "meta.json"), &m); err != nil {
+			continue
+		}
+		if m.State != "accepted" || m.Version < 1 {
+			continue
+		}
+		target := fmt.Sprintf("v%d", m.Version)
+		if _, err = os.Lstat(filepath.Join(dir, target)); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("recorded skill %s: an interrupted accept can't be finished: %s exists", e.Name(), target)
+		}
+		if err = os.Rename(filepath.Join(dir, "pending"), filepath.Join(dir, target)); err != nil {
+			return err
+		}
+		if err = writeBytes(filepath.Join(dir, "active"), []byte(target+"\n")); err != nil {
+			return err
+		}
+		if err = s.journal(dir, "version", "active", m.PlanHash); err != nil {
 			return err
 		}
 	}
@@ -310,6 +404,31 @@ func (s *Store) sweepProject(project event.ProjectID, days int, restart bool) er
 				return err
 			}
 		}
+		// A version no longer pending keeps no trial evidence. An accepted one keeps
+		// only the captures of its latest run, until they expire like any capture.
+		switch m.State {
+		case "pending":
+		case "accepted":
+			var run Trial
+			b, rerr := readBytes(filepath.Join(dir, "captures", "trial.json"))
+			if rerr == nil && (read(filepath.Join(dir, "run.json"), &run) != nil || run.CaptureHash != digest(b)) {
+				if err = os.RemoveAll(filepath.Join(dir, "captures")); err != nil {
+					return err
+				}
+			}
+		default:
+			if err = os.RemoveAll(filepath.Join(dir, "captures")); err != nil {
+				return err
+			}
+		}
+		// Retried here when the accept, reject or archive that dropped them failed to.
+		if (m.State == "accepted" || m.State == "rejected" || m.State == "archived") && s.Recordings != nil {
+			for _, id := range m.Source.Recordings {
+				if err := s.Recordings.DropCaptures(project, id); err != nil {
+					s.warnf("recorded skill %s: dropping recording %s's captures: %v", parts[0], id, err)
+				}
+			}
+		}
 		for _, machine := range []string{"trial", "run"} {
 			f := filepath.Join(dir, machine+".json")
 			var t Trial
@@ -321,6 +440,7 @@ func (s *Store) sweepProject(project event.ProjectID, days int, restart bool) er
 			}
 			if restart && t.State == "running" {
 				t.State = skillrun.Incomplete
+				t.MAC = ""
 				if err = s.journal(skillDir, machine, t.State, t.PlanHash); err != nil {
 					return err
 				}
@@ -419,6 +539,10 @@ func (s *Store) Review(project event.ProjectID, name, hash string, chips map[str
 	if err = write(filepath.Join(path, "meta.json"), oldMeta); err != nil {
 		return nil, err
 	}
+	// A superseded version keeps no trial evidence.
+	if err = os.RemoveAll(filepath.Join(path, "captures")); err != nil {
+		return nil, err
+	}
 	if err = os.Rename(path, old); err != nil {
 		return nil, err
 	}
@@ -483,12 +607,18 @@ func (s *Store) ConfirmTrial(project event.ProjectID, name, ref, hash, captureHa
 	}
 	dir, _ := s.dir(project, name)
 	path := filepath.Join(dir, v.Ref)
-	if v.Ref != "pending" || v.Meta.State != "pending" || v.Meta.PlanHash != hash || v.Trial == nil || v.Trial.Session != session || v.Trial.CaptureHash != captureHash || !s.verifiedTrial(path, v) {
+	if v.Ref != "pending" || v.Meta.State != "pending" || v.Meta.PlanHash != hash || v.Trial == nil || v.Trial.Session != session || v.Trial.CaptureHash != captureHash || !s.verifiedTrial(project, path, v) {
 		return ErrTrial
 	}
+	key, err := skillrec.IdentityKey(s.Keys, project, name, false)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
 	if err = s.journal(dir, "trial", "confirmed", hash); err != nil {
 		return err
 	}
 	v.Trial.Confirmed = true
+	v.Trial.MAC = trialMAC(key, project, name, *v.Trial)
 	return write(filepath.Join(path, "trial.json"), v.Trial)
 }
