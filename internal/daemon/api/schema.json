@@ -6197,6 +6197,19 @@
               "type": "null"
             }
           ]
+        },
+        "sharingNotes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingNote"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -8312,6 +8325,19 @@
         "settings": {
           "type": "string"
         },
+        "sharingNotes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SharingNote"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tightened": {
           "anyOf": [
             {
@@ -10145,6 +10171,41 @@
       "required": [
         "audience",
         "level"
+      ],
+      "type": "object"
+    },
+    "SharingNote": {
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "audience",
+        "problem"
       ],
       "type": "object"
     },

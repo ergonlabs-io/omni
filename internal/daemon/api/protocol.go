@@ -758,6 +758,9 @@ type (
 	ListSessionsResult struct {
 		Sessions   []Session `json:"sessions"`
 		NextCursor string    `json:"nextCursor,omitempty"`
+		// SharingNotes, for the owner's clients only, are the sharing entries of the
+		// listed sessions' projects, and of their own lists, that reach nobody now.
+		SharingNotes []SharingNote `json:"sharingNotes,omitempty"`
 	}
 	// CreateSessionParams starts a session in a project, or in the project path
 	// resolves to, which is created if there is none.

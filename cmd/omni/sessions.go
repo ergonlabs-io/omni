@@ -49,7 +49,8 @@ recording from before the session log isn't a session and doesn't show.
 WATCHING shows who follows a session through sharing now: named clients
 (client:NAME) and paired devices (device:NAME). Your own clients on this device
 aren't listed. A paired device listed with --device sees only what is shared
-with it, and is never told who else is watching.
+with it, and is never told who else is watching. A note on stderr names any
+sharing entry of these sessions that reaches nobody now, and why.
 
 A session's name is unique on this device. After a rename the old name and the
 old address still reach it, and neither can go to another session.
@@ -193,7 +194,7 @@ func runSessions(inv *Invocation) int {
 	}
 	defer d.close()
 
-	raw, err := listSessions(ctx, d)
+	raw, notes, err := listSessionsNoted(ctx, d)
 	if err != nil {
 		return report(err)
 	}
@@ -223,7 +224,30 @@ func runSessions(inv *Invocation) int {
 			cell(s.Model), s.LastSeq, created, cell(s.Name), cell(s.Address), tainted, stuckCell(s.StuckWriter), watchingCell(s.Watchers))
 	}
 	w.Flush()
+	for _, n := range notes {
+		fmt.Fprintln(os.Stderr, sharingNoteLine(n))
+	}
 	return exitOK
+}
+
+// sharingNoteLine says, for a person, that a sharing entry reaches nobody and why.
+func sharingNoteLine(n api.SharingNote) string {
+	where := "project " + cell(string(n.ProjectID))
+	if n.SessionID != "" {
+		where = "session " + cell(string(n.SessionID))
+	}
+	why := n.Problem
+	switch n.Problem {
+	case "unkeyed":
+		why = "it was written without a device key; take it out and add it again"
+	case "stale":
+		why = "its device is no longer paired under that name; take it out and add it again"
+	case "not_yours":
+		why = "its device isn't marked as yours (omni peers mine)"
+	case "revoked":
+		why = "it was revoked, or its pairing ran out"
+	}
+	return fmt.Sprintf("note: %s shares with %s, which reaches nobody: %s", where, cell(n.Audience), why)
 }
 
 // watchingCell says who follows a session through sharing, as kind:name.
@@ -261,19 +285,33 @@ func cell(s string) string {
 // listSessions returns every session as the daemon sent it, so --json loses
 // nothing this build doesn't know about.
 func listSessions(ctx context.Context, d *daemonConn) ([]json.RawMessage, error) {
+	all, _, err := listSessionsNoted(ctx, d)
+	return all, err
+}
+
+// listSessionsNoted is listSessions with the daemon's notes on sharing entries that
+// reach nobody.
+func listSessionsNoted(ctx context.Context, d *daemonConn) ([]json.RawMessage, []api.SharingNote, error) {
 	var all []json.RawMessage
+	var notes []api.SharingNote
 	cursor := ""
 	for {
 		var page struct {
-			Sessions   []json.RawMessage `json:"sessions"`
-			NextCursor string            `json:"nextCursor"`
+			Sessions     []json.RawMessage `json:"sessions"`
+			NextCursor   string            `json:"nextCursor"`
+			SharingNotes []api.SharingNote `json:"sharingNotes"`
 		}
 		if err := d.call(ctx, "session.list", api.ListSessionsParams{Cursor: cursor}, &page); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		all = append(all, page.Sessions...)
+		for _, n := range page.SharingNotes {
+			if !slices.Contains(notes, n) {
+				notes = append(notes, n)
+			}
+		}
 		if page.NextCursor == "" {
-			return all, nil
+			return all, notes, nil
 		}
 		cursor = page.NextCursor
 	}

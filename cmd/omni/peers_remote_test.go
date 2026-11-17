@@ -108,3 +108,35 @@ func TestRewriteAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestPeersMine(t *testing.T) {
+	home := t.TempDir()
+	env := []string{config.HomeEnvVar + "=" + home}
+	pin(t, openPeers(t, home), "laptop", "laptop-dev", newKey(t), "", nil)
+	if _, _, err := omni(t, env, "peers", "mine"); exitCode(t, err) != exitUsage {
+		t.Errorf("no name: %v", err)
+	}
+	out, _, err := omni(t, env, "peers", "mine", "laptop")
+	if err != nil || !strings.Contains(out, "marked as one of your own devices") || !strings.Contains(out, "warning: only do this for a device that is yours") {
+		t.Fatalf("mine: %v %q", err, out)
+	}
+	if p, _, _ := openPeers(t, home).ByName("laptop"); !p.Own {
+		t.Fatal("not stored")
+	}
+	if out, _, _ := omni(t, env, "peers"); !strings.Contains(out, "yours") {
+		t.Errorf("list: %q", out)
+	}
+	var shown []struct {
+		Own bool `json:"own"`
+	}
+	out, _, _ = omni(t, env, "peers", "--json")
+	if json.Unmarshal([]byte(out), &shown) != nil || len(shown) != 1 || !shown[0].Own {
+		t.Errorf("json: %q", out)
+	}
+	if _, _, err := omni(t, env, "peers", "notmine", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, _ := openPeers(t, home).ByName("laptop"); p.Own {
+		t.Fatal("still marked")
+	}
+}

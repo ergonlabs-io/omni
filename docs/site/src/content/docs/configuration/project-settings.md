@@ -233,33 +233,51 @@ sharing = [
 ```
 
 `client:<name>` names an enrolled local client. `my-devices` is the person's own
-paired devices: every paired device this one lets drive sessions over the relay
-(`omni peers allow`). `peer:<name>` is one of those devices, by this device's name
-for it. The prefixes distinguish clients from paired devices with the same name.
-Unknown names, duplicate audiences, and unknown levels are refused.
+paired devices: each paired device marked as theirs with `omni peers mine NAME`.
+Nothing else marks one, not pairing and not `omni peers allow`; pairing again
+clears the mark, and a key rotation keeps it. `peer:<name>` is one of those
+devices, by this device's name for it. The prefixes distinguish clients from paired
+devices with the same name. Unknown names, duplicate audiences, and unknown levels
+are refused.
 
 A `peer:` entry is bound to the device's pinned key when it is added: the daemon
 writes it as `key` beside the entry, and the entry reaches only the device holding
-that key. A device paired again under the same name has a new key and gets nothing
-from the old entry; writing the list again keeps the old key, and raising the entry
-is refused. Take the entry out and add it again to share with the device paired now.
-A `key` a client writes is never taken.
+that key, or the same device after a verified key rotation (the next write moves
+the entry to the new key). A device paired again under the same name has a new key
+and gets nothing from the old entry; writing the list again keeps the old key, and
+raising the entry is refused. An entry written without a key reaches nobody either,
+and raising it is refused with a message saying so. Take the entry out and add it
+again to share with the device paired now. A `key` a client writes is never taken.
+A session's own list written while it inherits binds its `peer:` entries to the
+devices paired now, never to keys from the project's list.
+
+`project.config.get` returns `sharingNotes` for entries that reach nobody now, and
+`session.list` returns them for the listed sessions' projects and own lists (to
+the owner only); `omni sessions` prints them. Each has the `audience` and a
+`problem`: `unkeyed`, `stale` (no longer paired under that name with that key),
+`not_yours` (not marked with `omni peers mine`) or `revoked`.
 
 Sharing with another person's peer is off for now. A `peer:` entry for a paired
-device that isn't allowed remote control here may name someone else's device, and
-is refused with a message saying so; allow it first if it is yours.
+device that isn't marked as the person's own may name someone else's device, and is
+refused with a message saying so; mark it first if it is yours.
 
 A paired device reaches this daemon through the relay ([remote
 control](../../reference/cli/#remote-control)) as a client scoped exactly like a
 named client: it lists, resolves, watches, reads and drives only the sessions shared
 with it, through the same allow-list of methods and the same checks on every call
 and every streamed entry, and gets no escalations, projects or daemon settings. Each
-grant it uses needs both the sharing level and what its pin allows. A device nothing
-is shared with sees nothing, not even that the project exists. Within what is shared
-it is the person on another of their own devices: it sees sessions and entries as
-the owner does here (scoped children and session IDs aside), and its messages don't
-taint the session. Like a named client it answers approvals once, can't answer a
-form, and can't get an approval token.
+grant it uses needs both the sharing level and what its pin allows; stopping,
+interrupting and compacting need the pin's `control` too. A device not marked as the
+person's own matches nothing, and a device nothing is shared with sees nothing, not
+even that the project exists.
+
+Entries, approvals and strings reach a device through the same allow-list and secret
+redaction as a named client (see below). The person's own device differs only in
+this: it sees a session's `folders` and `model`; its messages don't taint the
+session; it may answer a form; and at `control`, with the pin's `control`, it may
+send a message that interrupts the turn. No client from elsewhere may answer
+`allow_always` or amend policy, which are this device's configuration, and none
+gets an approval token.
 
 | Level | Session access |
 |---|---|
@@ -300,14 +318,17 @@ loosening requires confirmation too. Project history records the sharing lists
 before and after each change, including revocations. Sharing changes apply
 immediately: active named-client and paired-device connections and their
 subscriptions close, discarding queued data; a device is told `sharing_changed`.
-Reconnect to discover the current scope. Revoking or pausing a device cuts it off
-the same way.
+Reconnect to discover the current scope. Revoking, pausing or unmarking a device
+cuts it off the same way. While a change to sharing is being written, entries and
+roster changes for shared clients wait for it, so none goes out under the list it
+replaces.
 
 Sessions as the owner's clients see them carry `watchers`: who follows the session
 through sharing now, each once, as `{kind, name}` with kind `client` (a named
 client) or `device` (a paired device, by this device's name for it). `omni sessions`
 shows them under WATCHING, and `daemon.watch` sends a change when one comes or
-goes. A shared client is never told who else is watching. Lists, pagination,
+goes. A shared client is never told who else is watching, nor when someone starts
+or stops. Lists, pagination,
 subscriptions, and roster updates are scoped before they are returned. A guessed
 private session ID gives the same refusal as an unknown ID.
 

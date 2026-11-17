@@ -264,14 +264,39 @@ func (f *feed) waitEnded(t *testing.T, within time.Duration) *api.RemoteClosedPa
 	return f.closed
 }
 
-// sameAs fails unless f holds exactly the entries other does, 1 to head, byte for
-// byte.
+// sameAs fails unless f, a paired device's feed, holds the same typed events as
+// other, a local one, 1 to head: every entry in its place, of the same kind, and
+// the conversation itself byte for byte. What a shared client isn't shown (a model
+// call, say) is in its place as a sharing_entry_omitted notice, and other items
+// keep their kind with fields scrubbed.
 func (f *feed) sameAs(t *testing.T, other *feed, head uint64) {
 	t.Helper()
 	waitUntil(t, "both feeds to reach the head", nativeTimeout, func() bool { return f.has(head) && other.has(head) })
+	kind := func(raw json.RawMessage) (string, string) {
+		var e struct {
+			Item struct {
+				Kind string `json:"kind"`
+				Code string `json:"code"`
+			} `json:"item"`
+		}
+		json.Unmarshal(raw, &e)
+		return e.Item.Kind, e.Item.Code
+	}
 	for seq := uint64(1); seq <= head; seq++ {
 		a, b := f.get(seq), other.get(seq)
-		if a == nil || string(a) != string(b) {
+		if a == nil {
+			t.Fatalf("entry %d missing remotely", seq)
+		}
+		ak, code := kind(a)
+		bk, _ := kind(b)
+		switch {
+		case ak == "notice" && code == "sharing_entry_omitted":
+			if bk == "user_message" || bk == "assistant_message" {
+				t.Fatalf("entry %d, a %s, was withheld", seq, bk)
+			}
+		case ak != bk:
+			t.Fatalf("entry %d differs in kind:\nremote %s\nlocal  %s", seq, a, b)
+		case (ak == "user_message" || ak == "assistant_message") && string(a) != string(b):
 			t.Fatalf("entry %d differs:\nremote %s\nlocal  %s", seq, a, b)
 		}
 	}
@@ -316,6 +341,10 @@ func newControlPair(t *testing.T, rules string, respond func(string) replaybacke
 	p.laptop = startCtlNode(t, ld, r.origin, rules, respond)
 	p.phone = startCtlNode(t, pd, r.origin, "", func(string) replaybackend.Exchange { return text("nothing here") })
 	waitConnected(t, p.laptop.link, p.phone.link)
+	// The phone is the laptop's person's own, as omni peers mine says.
+	if _, err := cliStore(t, ld).SetOwn("sam-phone", true); err != nil {
+		t.Fatal(err)
+	}
 	return p
 }
 

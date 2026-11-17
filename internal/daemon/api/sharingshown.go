@@ -30,29 +30,16 @@ var sharedNoticeText = map[string]bool{
 	NoticeEntryTooBig:          true,
 }
 
-// ownerView says this scoped client is the owner on another of their devices: a
-// paired device, which sharing reaches only as my-devices or a peer: entry bound to
-// one of the person's own (bindSharing refuses anyone else's). It is scoped like a
-// named client, to the sessions, children and methods shared with it, and within
-// that sees what the owner sees, so a session reads the same there as here.
-func (c *conn) ownerView() bool { return c != nil && c.remote != nil }
+// ownDevice says this scoped client is a paired device its person marked as one of
+// their own (omni peers mine). It gets every item, approval and string through the
+// same allow-list and redaction as a named client, and differs only where marked:
+// a session's folders and model (shownSession), its messages not counting as
+// outside content, a message that interrupts at control, and answering a form.
+func (c *conn) ownDevice() bool { return c != nil && c.remote != nil && c.remote.Own }
 
-// sharedItem is an item as a named client may have it. session is the session the
-// item is in, or "" where there is none.
+// sharedItem is an item as a named client or paired device may have it. session is
+// the session the item is in, or "" where there is none.
 func (c *conn) sharedItem(session event.SessionID, item event.Item) event.Item {
-	if c.ownerView() {
-		switch b := item.Body.(type) {
-		case event.ChildSession:
-			if !c.sessionMay(b.SessionID, grantObserve) {
-				return sharedEntryOmitted(item)
-			}
-		case event.Result:
-			if b.SessionID != "" && !c.sessionMay(b.SessionID, grantObserve) {
-				return sharedEntryOmitted(item)
-			}
-		}
-		return c.redactShared(session, item)
-	}
 	switch b := item.Body.(type) {
 	case event.UserMessage, event.AssistantMessage, event.Reasoning, event.ToolCall,
 		event.Diff, event.Todo, event.Task, event.Tombstone:
@@ -114,10 +101,7 @@ var sessionKeys = map[string]bool{"session": true, "sessionId": true, "parentSes
 
 // redactShared applies the outbound secret rules to every string, keys included,
 // keeping the item's JSON shape. An item that doesn't survive that is withheld.
-// In the owner's view only a session this client can't see is blanked, and an item
-// naming none goes as it is.
 func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item {
-	owner := c.ownerView()
 	raw, err := json.Marshal(item)
 	if err != nil {
 		return sharedEntryOmitted(item)
@@ -129,11 +113,7 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 		return sharedEntryOmitted(item)
 	}
 	known := c.s.knownSecrets()
-	changed := false
 	redact := func(s string) string {
-		if owner {
-			return s
-		}
 		out, _ := tools.RedactOutbound(s, known)
 		return out
 	}
@@ -151,7 +131,7 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 			out := make(map[string]any, len(v))
 			for k, x := range v {
 				if id, ok := x.(string); ok && sessionKeys[k] && id != "" && event.SessionID(id) != session && !c.sessionMay(event.SessionID(id), grantObserve) {
-					x, changed = "", true
+					x = ""
 				}
 				out[redact(k)] = scrub(x)
 			}
@@ -159,11 +139,7 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 		}
 		return v
 	}
-	scrubbed := scrub(value)
-	if owner && !changed {
-		return item
-	}
-	raw, err = json.Marshal(scrubbed)
+	raw, err = json.Marshal(scrub(value))
 	if err != nil {
 		return sharedEntryOmitted(item)
 	}
@@ -185,14 +161,14 @@ func (c *conn) shownSession(s Session) Session {
 	if s.Parent != nil && !c.sessionMay(s.Parent.Session, grantObserve) {
 		s.Parent = nil
 	}
-	if c.ownerView() {
-		return s
-	}
 	known := c.s.knownSecrets()
 	s.Name, _ = tools.RedactOutbound(s.Name, known)
 	s.Title.Text, _ = tools.RedactOutbound(s.Title.Text, known)
-	s.Folders = []event.Folder{}
-	s.Model = ""
+	// Where the work is and what serves it: the person's own, on their own device.
+	if !c.ownDevice() {
+		s.Folders = []event.Folder{}
+		s.Model = ""
+	}
 	return s
 }
 

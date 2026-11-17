@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -627,6 +628,7 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 	limit = min(limit, maxSessionPage)
 
 	out := ListSessionsResult{Sessions: []Session{}}
+	notedProjects := map[event.ProjectID]bool{}
 	for _, sum := range sums {
 		m := sum.meta
 		if p.ProjectID != "" && m.ProjectID != p.ProjectID {
@@ -644,8 +646,37 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 			break
 		}
 		out.Sessions = append(out.Sessions, s)
+		if !c.c.scoped() {
+			out.SharingNotes = append(out.SharingNotes, c.s.listNotes(sum, notedProjects)...)
+		}
 	}
 	return out, nil
+}
+
+// listNotes are the sharing notes a listed session adds: its project's, once per
+// project (noted), and its own list's.
+func (s *Server) listNotes(sum *summary, noted map[event.ProjectID]bool) []SharingNote {
+	var out []SharingNote
+	if id := sum.meta.ProjectID; id != "" && !noted[id] {
+		noted[id] = true
+		if s.cfg.Projects != nil {
+			if pr, err := s.cfg.Projects.GetProject(id); err == nil {
+				if ps, err := config.ParseProjectSettings(pr.Settings); err == nil {
+					for _, n := range s.sharingNotes(ps.Sharing()) {
+						n.ProjectID = id
+						out = append(out, n)
+					}
+				}
+			}
+		}
+	}
+	if sum.fold.sharing != nil {
+		for _, n := range s.sharingNotes(sum.fold.sharing.Entries) {
+			n.SessionID = sum.meta.ID
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (c *call) sessionGet(p SessionRef) (SessionResult, error) {
@@ -1256,7 +1287,9 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	if c.c.scoped() && mode == event.ModeNow {
+	// A message now interrupts the turn, which is control's. Only the person, on a
+	// device marked theirs and allowed control, may do that from elsewhere.
+	if c.c.scoped() && mode == event.ModeNow && !(c.c.ownDevice() && slices.Contains(c.c.remote.Grants, grantManage) && c.c.sharingLevel(p.SessionID) == "control") {
 		return SubmitResult{}, fail(rpcServerError, CodeNotPermitted, "shared messages cannot interrupt a turn")
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
@@ -1282,7 +1315,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	}
 	item := userMessage(itemIDFor(key), in)
 	msg := item.Body.(event.UserMessage)
-	if c.c.sharingName != "" {
+	if c.c.taints() {
 		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer}); err != nil {
 			return SubmitResult{}, err
 		}
@@ -1862,11 +1895,13 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		return SeqResult{}, invalidParams("response is over %d bytes", maxResponseBytes)
 	}
 	// A form's answer goes to the MCP server that asked, and through it to the run,
-	// as content nobody here vouched for. A named client's word can't be that.
-	if c.c.scoped() && len(p.Response) > 0 {
+	// as content nobody here vouched for. A named client's word can't be that; the
+	// person's, on a device marked theirs, can.
+	if c.c.taints() && len(p.Response) > 0 {
 		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can't answer a form")
 	}
-	// Nor can it leave a standing yes behind, or change policy: it answers once.
+	// Nor can any client from elsewhere leave a standing yes behind, or change policy:
+	// that is this device's configuration, which sharing never gives. It answers once.
 	if c.c.scoped() && (p.Decision == event.AllowAlways || len(p.AmendPolicy) > 0) {
 		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can only answer this once")
 	}

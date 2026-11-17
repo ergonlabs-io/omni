@@ -88,7 +88,7 @@ which of the two is stopping it.
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
-| `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `allow`, `deny`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing) and [Remote control](#remote-control). |
+| `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `allow`, `deny`, `mine`, `notmine`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing) and [Remote control](#remote-control). |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
 | `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
@@ -259,13 +259,15 @@ already do; `deny` removes the ones named, or every one if none is named.
 `omni peers`, and `omni peers show NAME` with its `--json` (key `remote`), say what
 each peer may do. Pairing again clears it.
 
-A device you allow is one of your own devices, and what you allow it is a ceiling,
-not access of its own. It sees only the sessions you share with your devices: those
-whose project's (or session's own) [sharing](../../configuration/project-settings/#sharing-with-named-clients-and-devices)
-lists `my-devices`, or that device by name as `peer:NAME`, and on each it gets no
-more than the level shared and no more than you allowed. A device nothing is shared
-with sees nothing, not even that a project exists. Within what is shared it sees a
-session as you do here, and its messages don't taint the session.
+What you allow is a ceiling, not access of its own. A device sees sessions only
+once you mark it as yours with `omni peers mine NAME` (`notmine` unmarks it; pairing
+again clears it, a key rotation keeps it), and then only those whose project's (or
+session's own) [sharing](../../configuration/project-settings/#sharing-with-named-clients-and-devices)
+lists `my-devices`, or that device by name as `peer:NAME`. On each it gets no more
+than the level shared and no more than you allowed. A device nothing is shared with,
+or not marked as yours, sees nothing, not even that a project exists. What it sees
+goes through the same allow-list and redaction as for a named client, with the
+session's folders and model added, and its messages don't taint the session.
 `omni sessions --device NAME` lists what a paired device shares with this one.
 
 From the other device, address a session by your name for the device it is on:

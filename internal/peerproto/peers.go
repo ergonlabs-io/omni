@@ -60,6 +60,15 @@ type Peer struct {
 	// device's sessions, over the relay: client API grants, such as session.observe.
 	// None is nothing. Pairing again starts it empty; a key rotation keeps it.
 	Remote []string
+	// Own says this device's person marked the peer as one of their own devices
+	// (omni peers mine): it is what my-devices means, and what lets a peer: sharing
+	// entry name it. Only that command sets it, never pairing or a grant, and pairing
+	// again clears it; a key rotation keeps it.
+	Own bool
+	// PriorKeys are the fingerprints of keys this pin succeeded, oldest first, each
+	// by a verified succession statement: the same device under an earlier key.
+	// Pairing again starts it empty.
+	PriorKeys []string
 }
 
 // Expired says the peer's grant has run out at now.
@@ -98,6 +107,9 @@ const (
 )
 
 const maxPeerEvents = 16
+
+// maxPriorKeys bounds how many earlier keys a pin remembers.
+const maxPriorKeys = 16
 
 // PendingVouch is a vouch a peer sent for another device, waiting for this
 // device's person to accept or reject it. Nothing is pinned until they accept.
@@ -354,6 +366,8 @@ type savedPeer struct {
 	Bundle       []byte            `json:"bundle,omitempty"`
 	Events       []PeerEvent       `json:"events,omitempty"`
 	Remote       []string          `json:"remote,omitempty"`
+	Own          bool              `json:"own,omitempty"`
+	PriorKeys    []string          `json:"prior_keys,omitempty"`
 	KeyRefusals  int64             `json:"key_refusals,omitempty"`
 	LastRefusal  time.Time         `json:"last_key_refusal,omitzero"`
 }
@@ -378,6 +392,7 @@ func decodePeers(data []byte) (fileState, error) {
 			Name: s.Name, Device: s.Device, Identity: pub, Revoked: s.Revoked, RevokedAt: s.RevokedAt,
 			SucceededAt: s.SucceededAt, PairedAt: s.PairedAt, GrantUntil: s.GrantUntil, VouchedBy: s.VouchedBy,
 			VouchedByKey: s.VouchedByKey, Bundle: s.Bundle, Events: s.Events, Remote: s.Remote,
+			Own: s.Own, PriorKeys: s.PriorKeys,
 			KeyRefusals: s.KeyRefusals, LastKeyRefusal: s.LastRefusal,
 		}
 	}
@@ -391,7 +406,7 @@ func encodePeers(st fileState) ([]byte, error) {
 			Name: peer.Name, Device: peer.Device, Identity: base64.StdEncoding.EncodeToString(peer.Identity),
 			Revoked: peer.Revoked, RevokedAt: peer.RevokedAt, SucceededAt: peer.SucceededAt, PairedAt: peer.PairedAt,
 			GrantUntil: peer.GrantUntil, VouchedBy: peer.VouchedBy, VouchedByKey: peer.VouchedByKey, Bundle: peer.Bundle, Events: peer.Events,
-			Remote: peer.Remote, KeyRefusals: peer.KeyRefusals, LastRefusal: peer.LastKeyRefusal,
+			Remote: peer.Remote, Own: peer.Own, PriorKeys: peer.PriorKeys, KeyRefusals: peer.KeyRefusals, LastRefusal: peer.LastKeyRefusal,
 		})
 	}
 	slices.SortFunc(f.Peers, func(a, b savedPeer) int {
@@ -684,6 +699,26 @@ func (p *PinnedPeers) SetRemote(name string, grants []string) (Peer, error) {
 	return out, err
 }
 
+// SetOwn marks the peer called name as one of this device's person's own devices,
+// or unmarks it.
+func (p *PinnedPeers) SetOwn(name string, own bool) (Peer, error) {
+	var out Peer
+	err := p.update(func() error {
+		fp, peer, ok := p.current(name)
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: %q", ErrNoSuchPeer, name)
+		case peer.Revoked && own:
+			return fmt.Errorf("%q was revoked; pair it again instead", name)
+		}
+		peer.Own = own
+		p.byFP[fp] = peer
+		out = clonePeer(peer)
+		return nil
+	})
+	return out, err
+}
+
 // List is the current pin of every name, by name.
 func (p *PinnedPeers) List() ([]Peer, error) {
 	var out []Peer
@@ -734,6 +769,7 @@ func clonePeer(peer Peer) Peer {
 	peer.Bundle = slices.Clone(peer.Bundle)
 	peer.Events = slices.Clone(peer.Events)
 	peer.Remote = slices.Clone(peer.Remote)
+	peer.PriorKeys = slices.Clone(peer.PriorKeys)
 	return peer
 }
 
@@ -866,6 +902,10 @@ func (p *PinnedPeers) succeed(s identity.Succession) error {
 	next.Identity = slices.Clone(s.NewPub)
 	next.SucceededAt = time.Time{}
 	next.Bundle = nil // sealed to the old identity; a new one comes with the next pairing or NACK
+	next.PriorKeys = append(slices.Clone(old.PriorKeys), identity.Fingerprint(old.Identity))
+	if len(next.PriorKeys) > maxPriorKeys {
+		next.PriorKeys = next.PriorKeys[len(next.PriorKeys)-maxPriorKeys:]
+	}
 	next.Events = addEvent(old.Events, PeerEvent{At: s.TS, Kind: EventRotated,
 		Detail: identity.Fingerprint(old.Identity) + " -> " + identity.Fingerprint(s.NewPub)})
 	old.SucceededAt = s.TS
@@ -1040,6 +1080,7 @@ func (p *PinnedPeers) pinPaired(in NewPin, dry bool) (PinResult, error) {
 		// Pairing is a new decision to trust the device, so what it may do as a
 		// remote client is given again, by omni peers allow, and not carried over.
 		peer.Remote = nil
+		peer.Own, peer.PriorKeys = false, nil
 		peer.KeyRefusals, peer.LastKeyRefusal = 0, time.Time{}
 		if dry {
 			res.Peer = clonePeer(peer)

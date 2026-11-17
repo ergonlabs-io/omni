@@ -20,6 +20,11 @@ type sharingCache struct {
 	gen      uint64
 	sessions map[event.SessionID]sharedSession
 	projects map[event.ProjectID]sharedList
+	// changing counts writes to sharing in progress, and settled is closed when the
+	// last ends. A write lands on disk before it is committed here, so while one is
+	// in progress no decision is made from what may be the list before it.
+	changing int
+	settled  chan struct{}
 }
 
 // sharedSession is one session's own sharing, before its parents are counted.
@@ -59,6 +64,50 @@ func (s *Server) sharingChanged() {
 	s.sharing.projects = nil
 	s.sharing.mu.Unlock()
 	s.cutSharingClients()
+}
+
+// beginSharingChange is called before a write that can change who sees what, and
+// endSharingChange after it, whether or not it was made. Between them sessionMay
+// waits: an entry streamed or a roster row pushed in that window is decided by the
+// list as written, never by the one cached before it.
+func (s *Server) beginSharingChange() {
+	s.sharing.mu.Lock()
+	defer s.sharing.mu.Unlock()
+	s.sharing.changing++
+	if s.sharing.settled == nil {
+		s.sharing.settled = make(chan struct{})
+	}
+	s.sharing.gen++
+	s.sharing.sessions, s.sharing.projects = nil, nil
+}
+
+func (s *Server) endSharingChange() {
+	s.sharing.mu.Lock()
+	defer s.sharing.mu.Unlock()
+	s.sharing.changing--
+	s.sharing.gen++
+	s.sharing.sessions, s.sharing.projects = nil, nil
+	if s.sharing.changing == 0 && s.sharing.settled != nil {
+		close(s.sharing.settled)
+		s.sharing.settled = nil
+	}
+}
+
+// sharingSettled waits for any write to sharing in progress to end. It reports
+// false if ctx ends first.
+func (s *Server) sharingSettled(ctx context.Context) bool {
+	s.sharing.mu.Lock()
+	ch := s.sharing.settled
+	s.sharing.mu.Unlock()
+	if ch == nil {
+		return true
+	}
+	select {
+	case <-ch:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (s *Server) sharingGen() uint64 {

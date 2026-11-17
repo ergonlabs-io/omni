@@ -247,9 +247,14 @@ func (r *roster) join(w *watcher) (WatchResult, error) {
 				continue
 			}
 			w.visible[sum.meta.ID] = true
-			out.Sessions = append(out.Sessions, w.c.shownSession(row.session))
+			shown := WatchSessionParams{SubscriptionID: w.id, Session: w.c.shownSession(row.session), Approvals: []PendingApproval{}}
 			if w.approvals && w.c.sessionMay(sum.meta.ID, grantApproval) {
-				out.Approvals = append(out.Approvals, w.c.shownPending(row.approvals)...)
+				shown.Approvals = w.c.shownPending(row.approvals)
+			}
+			out.Sessions = append(out.Sessions, shown.Session)
+			out.Approvals = append(out.Approvals, shown.Approvals...)
+			if w.c.scoped() {
+				w.shown[sum.meta.ID] = shown
 			}
 		}
 		close(w.joined)
@@ -282,7 +287,11 @@ type watcher struct {
 	c         *conn
 	approvals bool                     // this client may see them
 	visible   map[event.SessionID]bool // roster goroutine only
-	backlog   int
+	// shown is what a scoped watcher was last sent of each session, roster goroutine
+	// only. A row changed only in what it isn't shown (who else is watching) is not
+	// sent again: that it changed would tell it something.
+	shown   map[event.SessionID]WatchSessionParams
+	backlog int
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -310,6 +319,7 @@ func newWatcher(c *conn, approvals bool) *watcher {
 		c:         c,
 		approvals: approvals,
 		visible:   map[event.SessionID]bool{},
+		shown:     map[event.SessionID]WatchSessionParams{},
 		backlog:   c.s.watchBacklog,
 		ctx:       ctx,
 		cancel:    cancel,
@@ -333,6 +343,12 @@ func (w *watcher) changed(row *rosterRow) {
 	if w.approvals && w.c.sessionMay(row.session.ID, grantApproval) {
 		p.Approvals = w.c.shownPending(row.approvals)
 	}
+	if w.c.scoped() {
+		if was, ok := w.shown[row.session.ID]; ok && reflect.DeepEqual(was, p) {
+			return
+		}
+		w.shown[row.session.ID] = p
+	}
 	w.offer(watchNote{NotifyRosterSession, p})
 }
 
@@ -341,6 +357,7 @@ func (w *watcher) removed(id event.SessionID) {
 		return
 	}
 	delete(w.visible, id)
+	delete(w.shown, id)
 	w.offer(watchNote{NotifyRosterRemoved, WatchRemovedParams{SubscriptionID: w.id, SessionID: id}})
 }
 

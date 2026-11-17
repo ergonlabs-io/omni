@@ -3,6 +3,7 @@ package peerproto
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -542,5 +543,41 @@ func TestRefusedKeyChangesDontPushOutHistory(t *testing.T) {
 	}
 	if after, _, _ := s.ByName("sam"); len(after.Events) != len(peer.Events) {
 		t.Errorf("a count added events: %v", eventKinds(after.Events))
+	}
+}
+
+// Only SetOwn marks a peer as the person's own. A verified rotation keeps the mark
+// and remembers the key it succeeded; pairing again clears both, and the mark
+// survives the file.
+func TestOwnIsMarkedOnlyOnPurposeAndFollowsARotation(t *testing.T) {
+	home := t.TempDir()
+	s := openStore(t, home)
+	old, next := mustKey(t), mustKey(t)
+	pinAs(t, s, "sam", "sam-laptop", old, "", nil)
+	if _, err := s.SetRemote("sam", []string{"session.observe"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, _ := s.ByName("sam"); p.Own {
+		t.Fatal("a remote grant marked the peer as the person's own")
+	}
+	if _, err := s.SetOwn("sam", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Succeed(identity.NewSuccession(old, next, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	p, _, _ := openStore(t, home).ByName("sam")
+	if !p.Own || !slices.Equal(p.PriorKeys, []string{identity.Fingerprint(old.Public())}) {
+		t.Fatalf("after a rotation: own=%v prior=%v", p.Own, p.PriorKeys)
+	}
+	// Pairing again, with the key it has now.
+	if _, err := s.PinPaired(NewPin{Name: "sam", Device: "sam-laptop", Identity: next.Public()}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, _ := s.ByName("sam"); p.Own || len(p.PriorKeys) != 0 {
+		t.Fatalf("pairing again kept own=%v prior=%v", p.Own, p.PriorKeys)
+	}
+	if _, err := s.SetOwn("nobody", true); err == nil {
+		t.Fatal("marked an unknown peer")
 	}
 }

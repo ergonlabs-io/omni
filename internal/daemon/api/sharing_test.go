@@ -32,7 +32,8 @@ type sharingProjects struct {
 }
 
 func (p *sharingProjects) ProjectConfig(ref ProjectConfigRef) (ProjectConfigResult, error) {
-	return ProjectConfigResult{}, errors.New("not in this fake")
+	pr, err := p.store.Get(ref.ProjectID)
+	return ProjectConfigResult{Project: pr, Settings: pr.Settings, Rev: pr.SettingsRev}, err
 }
 func (p *sharingProjects) ProjectConfigHistory(ref ProjectConfigRef) (ProjectConfigHistoryResult, error) {
 	return ProjectConfigHistoryResult{}, errors.New("not in this fake")

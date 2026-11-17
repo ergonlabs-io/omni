@@ -27,10 +27,13 @@ type SharingPeer struct {
 	Found bool
 	// Live is a pin that isn't revoked, replaced or run out.
 	Live bool
+	// Own says this device's person marked it as one of their own devices.
+	Own bool
 	// Key is the fingerprint of its pinned identity key.
 	Key string
-	// Remote is what its pin lets it do as a remote client here. A device with none
-	// isn't one this device's person drives sessions from.
+	// PriorKeys are the keys its pin succeeded, by verified succession.
+	PriorKeys []string
+	// Remote is what its pin lets it do as a remote client here.
 	Remote []string
 }
 
@@ -40,20 +43,21 @@ func (c *conn) scoped() bool { return c != nil && (c.sharingName != "" || c.remo
 
 // audience says which sharing entries name this connection.
 //
-// A named client is its client: entry. A paired device is any of the person's own
-// devices, my-devices, and the peer: entry bound to its pinned key: never one by its
-// name alone, which a device paired again could have. A device only gets this far if
-// its pin lets it drive sessions here, which is what makes it one of the person's own.
+// A named client is its client: entry. A paired device marked as the person's own
+// (omni peers mine) is my-devices, and the peer: entry bound to its pinned key or a
+// key that key succeeded: never one by its name alone, which a device paired again
+// could have. A device not marked as theirs matches nothing: sharing with another
+// person's peer isn't available.
 func (c *conn) audience() func(event.SharingEntry) bool {
 	switch {
 	case c == nil:
 	case c.sharingName != "":
 		want := sharingClientPrefix + c.sharingName
 		return func(e event.SharingEntry) bool { return e.Audience == want }
-	case c.remote != nil && c.remote.Key != "":
-		key := c.remote.Key
+	case c.remote != nil && c.remote.Own && c.remote.Key != "":
+		keys := append([]string{c.remote.Key}, c.remote.PriorKeys...)
 		return func(e event.SharingEntry) bool {
-			return e.Audience == "my-devices" || (strings.HasPrefix(e.Audience, remoteClientPrefix) && e.Key == key)
+			return e.Audience == "my-devices" || (strings.HasPrefix(e.Audience, remoteClientPrefix) && e.Key != "" && slices.Contains(keys, e.Key))
 		}
 	}
 	return func(event.SharingEntry) bool { return false }
@@ -88,7 +92,7 @@ func (c *conn) sessionMay(id event.SessionID, grant string) bool {
 	if !c.scoped() {
 		return true
 	}
-	return c.stillCurrent(grant) && slices.Contains(sharingGrants(c.sharingLevel(id)), grant)
+	return c.s.sharingSettled(c.ctx) && c.stillCurrent(grant) && slices.Contains(sharingGrants(c.sharingLevel(id)), grant)
 }
 
 // sharedMethod confines broad protocol grants to methods with a reviewed session
@@ -187,9 +191,16 @@ func (c *conn) sharingAuthorize(m method, raw json.RawMessage) error {
 		}
 	}
 	// Prompt is deliberately broader in the legacy API. A chat sharing level may
-	// submit messages only; stopping or changing a run requires control.
-	if m.grant == grantPrompt && m.name != "session.submit" && c.sharingLevel(p.SessionID) != "control" {
-		return denied()
+	// submit messages only; stopping or changing a run requires control, and from a
+	// paired device the control grant in its pin too.
+	if m.grant == grantPrompt && m.name != "session.submit" {
+		if c.sharingLevel(p.SessionID) != "control" {
+			return denied()
+		}
+		if c.remote != nil && !slices.Contains(c.remote.Grants, grantManage) {
+			why = "no_grant"
+			return denied()
+		}
 	}
 	return nil
 }
@@ -210,12 +221,7 @@ func (s *Server) bindSharing(entries, previous []event.SharingEntry) ([]event.Sh
 	}
 	out := make([]event.SharingEntry, 0, len(entries))
 	for _, e := range entries {
-		var was *event.SharingEntry
-		for i := range previous {
-			if previous[i].Audience == e.Audience {
-				was = &previous[i]
-			}
-		}
+		was := previousEntry(previous, e.Audience)
 		fresh := was == nil || was.Level != e.Level
 		e.Key = ""
 		if was != nil {
@@ -235,17 +241,28 @@ func (s *Server) bindSharing(entries, previous []event.SharingEntry) ([]event.Sh
 				return nil, invalidParams("unknown sharing audience %q", e.Audience)
 			}
 		case strings.HasPrefix(e.Audience, remoteClientPrefix):
+			name := strings.TrimPrefix(e.Audience, remoteClientPrefix)
 			if !fresh {
+				// An entry that stays follows its device to a key it rotated to, by a
+				// verified succession: the pin's prior keys.
+				if was.Key != "" && s.cfg.SharingPeer != nil {
+					if peer, err := s.cfg.SharingPeer(name); err == nil && peer.Found && peer.Key != "" && peer.holds(was.Key) {
+						e.Key = peer.Key
+					}
+				}
 				break
 			}
-			key, err := s.sharingPeerKey(strings.TrimPrefix(e.Audience, remoteClientPrefix))
+			peer, err := s.sharingPeer(name)
 			if err != nil {
 				return nil, err
 			}
-			if was != nil && was.Key != key {
+			switch {
+			case was != nil && was.Key == "":
+				return nil, invalidParams("%s was written without a device key, so it reaches no device: take the entry out, then add it again", e.Audience)
+			case was != nil && !peer.holds(was.Key):
 				return nil, invalidParams("%s was shared with a device that is no longer paired under that name: take the entry out, then add it again to share with the one paired now", e.Audience)
 			}
-			e.Key = key
+			e.Key = peer.Key
 		default:
 			return nil, invalidParams("unknown sharing audience %q", e.Audience)
 		}
@@ -254,39 +271,106 @@ func (s *Server) bindSharing(entries, previous []event.SharingEntry) ([]event.Sh
 	return out, nil
 }
 
+func previousEntry(previous []event.SharingEntry, audience string) *event.SharingEntry {
+	for i := range previous {
+		if previous[i].Audience == audience {
+			return &previous[i]
+		}
+	}
+	return nil
+}
+
+// holds says key is this device's: its pinned key, or one its pin succeeded.
+func (p SharingPeer) holds(key string) bool {
+	return key != "" && (key == p.Key || slices.Contains(p.PriorKeys, key))
+}
+
 // checkSharing checks a sharing list about to be written over previous, by any
 // path. An entry may lack the key bindSharing gives it (one written by hand, which
-// then matches no device), but never carry another.
+// then matches no device), or keep the one it had, but never carry another.
 func (s *Server) checkSharing(entries, previous []event.SharingEntry) error {
 	bound, err := s.bindSharing(entries, previous)
 	if err != nil {
 		return err
 	}
 	for i, e := range entries {
-		if e.Key != "" && e.Key != bound[i].Key {
+		was := previousEntry(previous, e.Audience)
+		if e.Key != "" && e.Key != bound[i].Key && (was == nil || e.Key != was.Key) {
 			return invalidParams("%s: a sharing entry's key is the daemon's to write, from the device's pin", e.Audience)
 		}
 	}
 	return nil
 }
 
-// sharingPeerKey is the key a peer: entry for name is bound to, or why there is none.
-func (s *Server) sharingPeerKey(name string) (string, error) {
+// sharingPeer is the paired device a fresh peer: entry for name names, or why it
+// can't be named.
+func (s *Server) sharingPeer(name string) (SharingPeer, error) {
 	if s.cfg.SharingPeer == nil {
-		return "", invalidParams("unknown sharing audience %q", remoteClientPrefix+name)
+		return SharingPeer{}, invalidParams("unknown sharing audience %q", remoteClientPrefix+name)
 	}
 	peer, err := s.cfg.SharingPeer(name)
 	switch {
 	case err != nil:
-		return "", err
+		return SharingPeer{}, err
 	case !peer.Found:
-		return "", invalidParams("unknown sharing audience %q: no paired device has that name", remoteClientPrefix+name)
+		return SharingPeer{}, invalidParams("unknown sharing audience %q: no paired device has that name", remoteClientPrefix+name)
 	case !peer.Live || peer.Key == "":
-		return "", invalidParams("%s%s: its pairing was revoked or has run out", remoteClientPrefix, name)
-	case len(RemoteGrants(peer.Remote)) == 0:
-		return "", invalidParams("%s%s isn't allowed remote control here, so it may be another person's device, and sharing with another person's peer isn't available yet. If it is one of yours, allow it first: omni peers allow %s attach", remoteClientPrefix, name, name)
+		return SharingPeer{}, invalidParams("%s%s: its pairing was revoked or has run out", remoteClientPrefix, name)
+	case !peer.Own:
+		return SharingPeer{}, invalidParams("%s%s isn't marked as one of your own devices, so it may be another person's, and sharing with another person's peer isn't available yet. If it is yours, mark it first: omni peers mine %s", remoteClientPrefix, name, name)
 	}
-	return peer.Key, nil
+	return peer, nil
+}
+
+// SharingNote is a sharing entry that reaches nobody now, for the owner to see.
+type SharingNote struct {
+	// ProjectID is the project whose list holds it, or empty for a session's own.
+	ProjectID event.ProjectID `json:"projectId,omitempty"`
+	// SessionID is the session whose own list holds it, or empty for a project's.
+	SessionID event.SessionID `json:"sessionId,omitempty"`
+	Audience  string          `json:"audience"`
+	// Problem is a code: unkeyed (a peer: entry written without a device key),
+	// stale (its device is no longer paired under that name, or not with that key),
+	// not_yours (its device isn't marked as the person's own), or revoked (a named
+	// client revoked since, or a device's pairing revoked or run out).
+	Problem string `json:"problem"`
+}
+
+// sharingNotes says which entries of a list reach nobody now. A lookup that fails
+// says nothing: this is advice, not a check.
+func (s *Server) sharingNotes(entries []event.SharingEntry) []SharingNote {
+	var out []SharingNote
+	for _, e := range entries {
+		problem := ""
+		switch {
+		case strings.HasPrefix(e.Audience, sharingClientPrefix):
+			if known, err := s.cfg.SharingClients.known(strings.TrimPrefix(e.Audience, sharingClientPrefix)); err == nil && !known {
+				problem = "revoked"
+			}
+		case strings.HasPrefix(e.Audience, remoteClientPrefix):
+			if e.Key == "" {
+				problem = "unkeyed"
+				break
+			}
+			if s.cfg.SharingPeer == nil {
+				break
+			}
+			peer, err := s.cfg.SharingPeer(strings.TrimPrefix(e.Audience, remoteClientPrefix))
+			switch {
+			case err != nil:
+			case !peer.Found || !peer.holds(e.Key):
+				problem = "stale"
+			case !peer.Live:
+				problem = "revoked"
+			case !peer.Own:
+				problem = "not_yours"
+			}
+		}
+		if problem != "" {
+			out = append(out, SharingNote{Audience: e.Audience, Problem: problem})
+		}
+	}
+	return out
 }
 
 // cutSharingClients fails closed on policy changes, discarding queued snapshots
@@ -345,7 +429,14 @@ func (c *call) sessionSharing(p SessionSharingParams) (SeqResult, error) {
 			return SeqResult{}, err
 		}
 	}
-	next, err := c.s.bindSharing(p.Entries, previous)
+	// Keys carry over only from the session's own list. Entries written while it
+	// inherits are its first, and bind to the devices paired now, never to a key the
+	// project's list may hold for a device gone since.
+	var own []event.SharingEntry
+	if sum.fold.sharing != nil {
+		own = sum.fold.sharing.Entries
+	}
+	next, err := c.s.bindSharing(p.Entries, own)
 	if err != nil {
 		return SeqResult{}, err
 	}
@@ -454,9 +545,13 @@ func (c *conn) projectSharingLevel(id event.ProjectID) string {
 	return c.s.projectList(id, c.s.sharingGen()).level(c.audience())
 }
 
+// taints says this client's words are outside content: a named client's, or a
+// paired device's not marked as the person's own.
+func (c *conn) taints() bool { return c.scoped() && !c.ownDevice() }
+
 func (c *call) sharedInput(l *live, id event.ItemID, in Input) (event.Item, error) {
 	item := userMessage(id, in)
-	if c.c.sharingName != "" {
+	if c.c.taints() {
 		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer}); err != nil {
 			return event.Item{}, err
 		}

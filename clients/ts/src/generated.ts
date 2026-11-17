@@ -264,6 +264,7 @@ SetModelParams?: SetModelParams
 SettingsResult?: SettingsResult
 Sharing?: Sharing
 SharingEntry?: SharingEntry
+SharingNote?: SharingNote
 SignInOpened?: SignInOpened
 SignInProgress?: SignInProgress
 SignInPrompt?: SignInPrompt
@@ -1476,6 +1477,13 @@ state?: (string | null)
 export interface ListSessionsResult {
 nextCursor?: (string | null)
 sessions: (Session[] | null)
+sharingNotes?: (SharingNote[] | null)
+}
+export interface SharingNote {
+audience: string
+problem: string
+projectId?: (string | null)
+sessionId?: (string | null)
 }
 export interface ListSubscriptionsParams {
 projectId: string
@@ -1803,6 +1811,7 @@ note: string
 project: Project
 rev: number
 settings: string
+sharingNotes?: (SharingNote[] | null)
 tightened: (ProjectTightening[] | null)
 }
 export interface ProjectTightening {

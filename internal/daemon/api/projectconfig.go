@@ -78,6 +78,10 @@ type (
 		Tightened []ProjectTightening  `json:"tightened"`
 		Keys      []string             `json:"keys"`
 		Note      string               `json:"note"`
+		// SharingNotes are the project's sharing entries that reach nobody now:
+		// unkeyed or stale peer: entries, devices not marked as the person's own,
+		// revoked clients and devices.
+		SharingNotes []SharingNote `json:"sharingNotes,omitempty"`
 	}
 	// ProjectConfigSetParams sets one key. value is TOML, as written after `key = `,
 	// and a bare word is a string. ifRev, when given, has to be the settings' current
@@ -153,7 +157,17 @@ func (c *call) projectConfigGet(p ProjectConfigRef) (ProjectConfigResult, error)
 	if err != nil {
 		return ProjectConfigResult{}, err
 	}
-	return pc.ProjectConfig(p)
+	out, err := pc.ProjectConfig(p)
+	if err != nil {
+		return out, err
+	}
+	if ps, perr := config.ParseProjectSettings(out.Settings); perr == nil {
+		out.SharingNotes = c.s.sharingNotes(ps.Sharing())
+		for i := range out.SharingNotes {
+			out.SharingNotes[i].ProjectID = out.Project.ID
+		}
+	}
+	return out, nil
 }
 
 func (c *call) projectConfigSet(p ProjectConfigSetParams) (ProjectConfigWriteResult, error) {

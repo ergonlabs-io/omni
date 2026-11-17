@@ -275,6 +275,8 @@ type escalationFrames struct {
 	in, out chan []byte
 	done    chan struct{}
 	once    sync.Once
+	// notes are the notifications that came while waiting for a reply.
+	notes [][]byte
 }
 
 func (f *escalationFrames) Receive() ([]byte, error) {
@@ -294,6 +296,21 @@ func (f *escalationFrames) Send(b []byte, _ time.Time) error {
 	}
 }
 func (f *escalationFrames) Close() error { f.once.Do(func() { close(f.done) }); return nil }
+
+// drain is every notification sent so far, those met while waiting for replies
+// first, and takes them.
+func (f *escalationFrames) drain() [][]byte {
+	for {
+		select {
+		case raw := <-f.out:
+			f.notes = append(f.notes, raw)
+		default:
+			out := f.notes
+			f.notes = nil
+			return out
+		}
+	}
+}
 func (f *escalationFrames) request(t *testing.T, method string, p any) map[string]json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": p})
@@ -311,6 +328,7 @@ func (f *escalationFrames) request(t *testing.T, method string, p any) map[strin
 			if _, ok := out["id"]; ok {
 				return out
 			}
+			f.notes = append(f.notes, raw)
 		case <-time.After(testTimeout):
 			t.Fatal("remote reply timed out")
 			return nil

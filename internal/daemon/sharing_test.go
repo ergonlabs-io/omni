@@ -18,7 +18,7 @@ func TestProjectSharingWritesConfirmValidateAuditAndRevoke(t *testing.T) {
 	projects, p, _ := projectWith(t, "", "")
 	home := testHome(t)
 	srv := api.New(api.Config{Sessions: sessionlog.NewStore(filepath.Join(projects.home, "sessions")), Projects: projects, SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")), SharingPeer: func(name string) (api.SharingPeer, error) {
-		return api.SharingPeer{Found: name == "own-laptop", Live: true, Key: "SHA256:own-laptop", Remote: []string{"session.observe"}}, nil
+		return api.SharingPeer{Found: name == "own-laptop", Live: true, Own: true, Key: "SHA256:own-laptop", Remote: []string{"session.observe"}}, nil
 	}, Secrets: func() *tools.Secrets { return tools.NewSecrets(nil) }})
 	socket := filepath.Join(home, "s.sock")
 	ln, err := net.Listen("unix", socket)

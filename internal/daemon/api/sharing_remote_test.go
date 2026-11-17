@@ -40,7 +40,7 @@ func (p *pins) lookup(name string) (SharingPeer, error) {
 
 // ownDevice is a pin this device's person lets drive sessions here.
 func ownDevice(key string) SharingPeer {
-	return SharingPeer{Found: true, Live: true, Key: key, Remote: []string{grantObserve, grantPrompt}}
+	return SharingPeer{Found: true, Live: true, Own: true, Key: key, Remote: []string{grantObserve, grantPrompt}}
 }
 
 func newRemoteSharingHarness(t *testing.T) (*sharingHarness, *pins) {
@@ -57,12 +57,23 @@ type device struct {
 	t *testing.T
 }
 
+// device is one of the person's own devices; stranger is one not marked so.
 func (h *sharingHarness) device(peer, key string, grants ...string) *device {
+	h.t.Helper()
+	return h.remoteClient(RemoteClient{Peer: peer, Key: key, Own: true, Grants: grants})
+}
+
+func (h *sharingHarness) stranger(peer, key string, grants ...string) *device {
+	h.t.Helper()
+	return h.remoteClient(RemoteClient{Peer: peer, Key: key, Grants: grants})
+}
+
+func (h *sharingHarness) remoteClient(rc RemoteClient) *device {
 	h.t.Helper()
 	f := &escalationFrames{in: make(chan []byte, 4), out: make(chan []byte, 256), done: make(chan struct{})}
 	done := make(chan struct{})
 	go func() {
-		h.srv.ServeRemote(f, RemoteClient{Peer: peer, Key: key, Grants: grants})
+		h.srv.ServeRemote(f, rc)
 		close(done)
 	}()
 	h.t.Cleanup(func() { f.Close(); <-done })
@@ -203,7 +214,8 @@ func TestSharingWithAnotherPersonsPeerIsRefused(t *testing.T) {
 	h, p := newRemoteSharingHarness(t)
 	owner := h.client("owner")
 	s := h.session(owner, "s")
-	p.set("alice-laptop", SharingPeer{Found: true, Live: true, Key: "SHA256:alice"})
+	// Allowed remote control, even, but not marked as the person's own.
+	p.set("alice-laptop", SharingPeer{Found: true, Live: true, Key: "SHA256:alice", Remote: []string{grantObserve}})
 	p.set("old-phone", SharingPeer{Found: true, Live: false, Key: "SHA256:old", Remote: []string{grantObserve}})
 
 	for name, want := range map[string]string{

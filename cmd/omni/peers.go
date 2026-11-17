@@ -36,6 +36,8 @@ USAGE
     omni peers renew NAME [--for DURATION]
     omni peers allow NAME WHAT...
     omni peers deny NAME [WHAT...]
+    omni peers mine NAME
+    omni peers notmine NAME
     omni peers vouch DEVICE --to PEER
     omni peers vouches
     omni peers accept ID [--name NAME] [--for DURATION]
@@ -89,10 +91,17 @@ WHAT is any of attach (watch a session), chat (send it prompts), approve
 the grants' own names: session.observe, session.prompt, approval.decide,
 session.manage. allow adds to what the device may already do; deny takes away
 the ones named, or every one if none is named. Nothing is allowed until you say
-so, and pairing again clears it. A device you allow is one of your own devices:
-it still sees only the sessions you share with my-devices (or with it by name,
+so, and pairing again clears it. What you allow is a ceiling, not access: a
+device sees only the sessions you share with my-devices (or with it by name,
 peer:NAME) in a project's sharing setting, at most at the level shared, and a
-device nothing is shared with sees nothing. From the other device, address a
+device nothing is shared with sees nothing.
+
+mine marks a paired device as one of your own devices, and notmine unmarks it.
+Only a device marked yours is in my-devices or can be named in peer: sharing,
+so a device that isn't sees nothing here; sharing with another person's peer
+isn't available yet. Pairing again clears the mark; a key rotation keeps it.
+Mark only devices that are yours: their messages count as yours, not as
+outside content. From the other device, address a
 session as DEVICE/PROJECT/SESSION (DEVICE/SESSION if it has no project) in omni
 attach, omni chat and omni approve --session. The traffic goes through the relay,
 end to end encrypted. A yes to an approval on a session that took in outside
@@ -139,6 +148,10 @@ func runPeers(inv *Invocation) int {
 		return peersAllow(home, args)
 	case "deny":
 		return peersDeny(home, args)
+	case "mine":
+		return peersMine(home, args, true)
+	case "notmine":
+		return peersMine(home, args, false)
 	case "vouch":
 		return peersVouch(args)
 	case "vouches":
@@ -261,13 +274,14 @@ func peersList(home string, args []string) int {
 		VouchedKey  string                `json:"vouched_by_key,omitempty"`
 		Events      []peerproto.PeerEvent `json:"events,omitempty"`
 		Remote      []string              `json:"remote,omitempty"`
+		Own         bool                  `json:"own,omitempty"`
 		KeyRefusals int64                 `json:"key_refusals,omitempty"`
 		LastRefusal time.Time             `json:"last_key_refusal,omitzero"`
 	}
 	out := []shown{}
 	for _, p := range peers {
 		out = append(out, shown{Name: p.Name, Device: string(p.Device), Fingerprint: identity.Fingerprint(p.Identity), State: peerState(p, now),
-			PairedAt: p.PairedAt, GrantUntil: p.GrantUntil, RevokedAt: p.RevokedAt, VouchedBy: p.VouchedBy, VouchedKey: p.VouchedByKey, Events: p.Events, Remote: p.Remote,
+			PairedAt: p.PairedAt, GrantUntil: p.GrantUntil, RevokedAt: p.RevokedAt, VouchedBy: p.VouchedBy, VouchedKey: p.VouchedByKey, Events: p.Events, Remote: p.Remote, Own: p.Own,
 			KeyRefusals: p.KeyRefusals, LastRefusal: p.LastKeyRefusal})
 	}
 	if flags["json"] != "" {
@@ -297,6 +311,9 @@ func peersList(home string, args []string) int {
 		}
 		if p.VouchedBy != "" {
 			line += "  vouched for by " + p.VouchedBy
+		}
+		if p.Own {
+			line += "  yours"
 		}
 		if len(p.Remote) > 0 {
 			line += "  remote: " + strings.Join(remoteWords(p.Remote), ", ")
@@ -702,11 +719,12 @@ func peersShow(home string, args []string) int {
 			Events         []event   `json:"events"`
 			Paused         bool      `json:"paused"`
 			Remote         []string  `json:"remote"`
+			Own            bool      `json:"own"`
 			KeyRefusals    int64     `json:"key_refusals,omitempty"`
 			LastRefusal    time.Time `json:"last_key_refusal,omitzero"`
 		}{p.Name, string(p.Device), fp, safety, peerState(p, now), p.PairedAt, p.GrantUntil, p.RevokedAt,
 			voucherName, p.VouchedByKey, haveVoucher && voucher.Revoked, evs, paused, append([]string{}, p.Remote...),
-			p.KeyRefusals, p.LastKeyRefusal}
+			p.Own, p.KeyRefusals, p.LastKeyRefusal}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
@@ -745,6 +763,9 @@ func peersShow(home string, args []string) int {
 		fmt.Fprintln(w, line)
 	}
 	fmt.Fprintf(w, "remote control: %s\n", remoteSummary(p.Remote))
+	if p.Own {
+		fmt.Fprintln(w, "yours: marked as one of your own devices (omni peers mine)")
+	}
 	fmt.Fprintln(w, "history:")
 	for _, e := range history {
 		fmt.Fprintf(w, "    %s\n", historyLine(e))
@@ -981,5 +1002,36 @@ func peersDeny(home string, args []string) int {
 		return report(err)
 	}
 	remoteResult(p)
+	return exitOK
+}
+
+// peersMine marks a paired device as one of this person's own devices, or unmarks
+// it. Nothing else does: not pairing, and not a remote grant.
+func peersMine(home string, args []string, own bool) int {
+	_, pos, err := peerFlags(args, nil, 1)
+	if err != nil || len(pos) != 1 {
+		return usage(errors.Join(err, errors.New("mine and notmine take the peer's name")))
+	}
+	store, err := peerproto.OpenPinnedPeers(home)
+	if err != nil {
+		return report(err)
+	}
+	cur, err := findPeer(store, pos[0])
+	if err != nil {
+		return report(err)
+	}
+	p, err := store.SetOwn(cur.Name, own)
+	if err != nil {
+		return report(err)
+	}
+	if !own {
+		fmt.Fprintf(os.Stdout, "%s is no longer marked as yours: it leaves my-devices, and peer:%s sharing entries reach it no more\n", p.Name, p.Name)
+		return exitOK
+	}
+	fmt.Fprintf(os.Stdout, "%s is now marked as one of your own devices.\n", p.Name)
+	fmt.Fprintf(os.Stdout, "warning: only do this for a device that is yours. Projects shared with my-devices, or with peer:%s, reach it, and as you: its messages don't count as outside content.\n", p.Name)
+	if len(p.Remote) == 0 {
+		fmt.Fprintf(os.Stdout, "It may do nothing as a remote client yet: omni peers allow %s attach\n", p.Name)
+	}
 	return exitOK
 }

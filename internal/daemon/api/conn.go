@@ -242,6 +242,8 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	case changesSharing(req.Method):
 		c.s.sharingMu.Lock()
 		defer c.s.sharingMu.Unlock()
+		c.s.beginSharingChange()
+		defer c.s.endSharingChange()
 	}
 	if err := c.sharingAuthorize(m, req.Params); err != nil {
 		return nil, err

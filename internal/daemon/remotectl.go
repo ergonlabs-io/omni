@@ -130,6 +130,7 @@ type rstream struct {
 	fp     string // the peer's pinned key's fingerprint
 	to     peerproto.Recipient
 	grants []string // serving: what the pin allowed when it opened
+	own    bool     // serving: whether the pin was marked the person's own when it opened
 
 	inMu   sync.Mutex
 	next   uint64 // the next seq expected from the other side
@@ -215,7 +216,7 @@ func (m *remoteMux) check(s *rstream) string {
 		return remoteWhyUnreadable
 	case !found || !peer.Live(m.p.opts.now()) || peer.Name == "":
 		return remoteWhyRevoked
-	case s.served && !slices.Equal(api.RemoteGrants(peer.Remote), s.grants):
+	case s.served && (!slices.Equal(api.RemoteGrants(peer.Remote), s.grants) || peer.Own != s.own):
 		return remoteWhyGrantsChanged
 	}
 	return ""
@@ -355,6 +356,7 @@ func (m *remoteMux) open(from ed25519.PublicKey, key streamKey, part remotePart)
 		return
 	}
 	s := m.newStream(key, true, peer.Name, fp, to, grants)
+	s.own = peer.Own
 	s.next = 1
 	if why := m.add(s); why != "" {
 		s.cancel()
@@ -374,7 +376,7 @@ func (m *remoteMux) open(from ed25519.PublicKey, key streamKey, part remotePart)
 			defer m.wg.Done()
 			s.sendLoop()
 		}()
-		rc := api.RemoteClient{Peer: peer.Name, Key: fp, Grants: grants, Check: func(grant string) error {
+		rc := api.RemoteClient{Peer: peer.Name, Key: fp, PriorKeys: slices.Clone(peer.PriorKeys), Own: peer.Own, Grants: grants, Check: func(grant string) error {
 			if why := m.check(s); why != "" {
 				s.end(why, true)
 				return fmt.Errorf("this device no longer lets yours in (%s)", why)
@@ -708,9 +710,11 @@ func sharingPeer(pins *peerproto.PinnedPeers, name string) (api.SharingPeer, err
 		return api.SharingPeer{}, err
 	}
 	return api.SharingPeer{
-		Found:  true,
-		Live:   peer.Live(time.Now()),
-		Key:    identity.Fingerprint(peer.Identity),
-		Remote: api.RemoteGrants(peer.Remote),
+		Found:     true,
+		Live:      peer.Live(time.Now()),
+		Own:       peer.Own,
+		Key:       identity.Fingerprint(peer.Identity),
+		PriorKeys: slices.Clone(peer.PriorKeys),
+		Remote:    api.RemoteGrants(peer.Remote),
 	}, nil
 }

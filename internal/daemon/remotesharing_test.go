@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -195,5 +196,32 @@ func TestAPeerEntryReachesTheDeviceItNames(t *testing.T) {
 	rc, _ := p.phone.mustRemote(t, "sam-laptop")
 	if got := listedOn(t, rc); !slices.Equal(got, []event.SessionID{id}) {
 		t.Fatalf("listed %v", got)
+	}
+}
+
+// A device the laptop's person allowed remote control but never marked as theirs
+// sees nothing shared with my-devices; unmarking a device cuts it off at once.
+func TestOnlyADeviceMarkedYoursIsInMyDevices(t *testing.T) {
+	p := newControlPair(t, "", makeAFile)
+	allow(t, p.laptop.dev, "sam-phone", "session.observe")
+	id := p.session(t)
+	rc, _ := p.phone.mustRemote(t, "sam-laptop")
+	f, _ := follow(t, rc, id)
+	if _, err := cliStore(t, p.laptop.dev).SetOwn("sam-phone", false); err != nil {
+		t.Fatal(err)
+	}
+	if why := f.waitEnded(t, 5*time.Second); why == nil || why.Reason != remoteWhyGrantsChanged {
+		t.Fatalf("closed with %+v", why)
+	}
+	rc2, _ := p.phone.mustRemote(t, "sam-laptop")
+	if got := listedOn(t, rc2); len(got) != 0 {
+		t.Fatalf("a device not marked yours sees %v", got)
+	}
+	// Nor can it be named.
+	err := p.laptop.c.Call(context.Background(), "session.sharing", api.SessionSharingParams{
+		SessionID: id, Entries: []event.SharingEntry{{Audience: "peer:sam-phone", Level: "view"}}, Confirm: true, ClientMsgID: "name-it",
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "omni peers mine") {
+		t.Fatalf("naming it: %v", err)
 	}
 }

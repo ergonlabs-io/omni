@@ -103,6 +103,12 @@ type RemoteClient struct {
 	Peer string
 	// Key is the fingerprint of its pinned identity key.
 	Key string
+	// PriorKeys are fingerprints of keys its pin succeeded, by verified succession:
+	// the same device, so a peer: entry bound to one of them still reaches it.
+	PriorKeys []string
+	// Own says this device's person marked it as one of their own devices (omni
+	// peers mine). Only then is it in my-devices or can a peer: entry name it.
+	Own bool
 	// Grants is what its pin allowed when the stream opened.
 	Grants []string
 	// Check reads the pin now and says why the device may no longer do what grant
