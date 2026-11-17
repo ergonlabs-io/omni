@@ -50,7 +50,7 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 			return ModelPinned(s.cfg.Meta.ID, prefix.Model, s.model)
 		}
 		s.tools = s.build()
-		if err := s.freeze(ctx, prefix.System, prefix.Params, "forked to "+s.model); err != nil {
+		if err := s.freeze(ctx, promptFor(s.model), prefix.Params, "forked to "+s.model); err != nil {
 			return err
 		}
 		return o.catchUp(ctx, s.cfg.Log)
@@ -64,7 +64,7 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 	if err != nil {
 		return err
 	}
-	if err := s.freeze(ctx, systemPrompt, params, ""); err != nil {
+	if err := s.freeze(ctx, promptFor(s.model), params, ""); err != nil {
 		return err
 	}
 	if err := o.catchUp(ctx, s.cfg.Log); err != nil {

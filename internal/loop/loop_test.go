@@ -1445,43 +1445,59 @@ func (p probeTool) Run(_ context.Context, call tools.Call, env tools.Env) (tools
 // prose, so bytes over three stands in for tokens, which overestimates both.
 func TestFrozenPrefixFitsTheBudget(t *testing.T) {
 	const budget = 2000
-	for _, c := range []struct{ family, model string }{
-		{provider.FamilyAnthropic, "claude-test"},
-		{provider.FamilyOpenAI, "gpt-test"},
-		{provider.FamilyOpenAI, "grok-test"}, // hash anchors, the longest edit tool
-	} {
-		t.Run(c.model, func(t *testing.T) {
-			b := newBench(t)
-			b.family, b.model = c.family, c.model
-			s := b.session()
-			if err := s.Prepare(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			b.say("hi")
-			if len(s.tools) != 8 {
-				t.Fatalf("%d tools", len(s.tools))
-			}
-			req, err := project.Project(b.entries(), project.Policy{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			names := map[string]bool{}
-			var prefix event.ContextPrefix
-			for _, e := range b.entries() {
-				if p, ok := e.Item.Body.(event.ContextPrefix); ok {
-					prefix = p
-				}
-			}
-			for _, tool := range prefix.Tools {
-				names[tool.Name] = true
-			}
-			for _, name := range []string{"read", "edit", "bash", "search", "spawn", "todo", "message", "mcp"} {
-				if !names[name] {
-					t.Fatalf("%s is not in the prefix", name)
-				}
-			}
-			if tokens := req.PrefixLen / 3; tokens >= budget {
-				t.Fatalf("prefix is about %d tokens (%d bytes), over the budget of %d", tokens, req.PrefixLen, budget)
+	registerTestPrompt(t, "grok-test", "Test budget prompt.")
+	for _, p := range modelPrompts {
+		name := p.prefix
+		if name == "" {
+			name = "shared"
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, c := range []struct{ family, model string }{
+				{provider.FamilyAnthropic, "claude-test"},
+				{provider.FamilyAnthropicVertex, "claude-test"},
+				{provider.FamilyOpenAI, "gpt-test"},
+				{provider.FamilyOpenAI, "grok-test"}, // hash anchors, the longest edit tool
+			} {
+				t.Run(c.family+"/"+c.model, func(t *testing.T) {
+					b := newBench(t)
+					b.family, b.model = c.family, c.model
+					s := b.session()
+					s.family = c.family
+					s.tools = s.build()
+					params, err := s.params()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := s.freeze(context.Background(), p.text(), params, ""); err != nil {
+						t.Fatal(err)
+					}
+					b.say("hi")
+					if len(s.tools) != 8 {
+						t.Fatalf("%d tools", len(s.tools))
+					}
+					req, err := project.Project(b.entries(), project.Policy{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					names := map[string]bool{}
+					var prefix event.ContextPrefix
+					for _, e := range b.entries() {
+						if p, ok := e.Item.Body.(event.ContextPrefix); ok {
+							prefix = p
+						}
+					}
+					for _, tool := range prefix.Tools {
+						names[tool.Name] = true
+					}
+					for _, name := range []string{"read", "edit", "bash", "search", "spawn", "todo", "message", "mcp"} {
+						if !names[name] {
+							t.Fatalf("%s is not in the prefix", name)
+						}
+					}
+					if tokens := req.PrefixLen / 3; tokens >= budget {
+						t.Fatalf("prefix is about %d tokens (%d bytes), over the budget of %d", tokens, req.PrefixLen, budget)
+					}
+				})
 			}
 		})
 	}
