@@ -281,11 +281,127 @@ func TestIncomingOffersAreBoundedAndDropOut(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("%d kept", len(all))
 	}
-	// Declining one drops it: an offer never accepted granted nothing.
-	if _, err := s.Revoke(all[1].ID, ByMe); err != nil {
+	// Declining one keeps its tombstone until the offer would have run out, so the
+	// same offer delivered again doesn't come back.
+	declined := all[1]
+	if _, err := s.Revoke(declined.ID, ByMe); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := s.Get(all[1].ID); ok {
-		t.Fatal("a declined offer kept")
+	if err := s.AddIncoming(declined); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok, _ := s.Get(declined.ID); !ok || r.State != Revoked {
+		t.Fatalf("a declined offer came back: %+v %v", r, ok)
+	}
+	now = declined.Expires.Add(time.Minute)
+	if err := s.AddIncoming(Record{ID: NewID().String(), PeerKey: "K", Statement: []byte("w"), Expires: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Get(declined.ID); ok {
+		t.Fatal("a declined offer's tombstone outlived the offer")
+	}
+}
+
+// An offer of this device's that ran out stops holding its name.
+func TestAnExpiredOfferFreesItsName(t *testing.T) {
+	s := Open(t.TempDir())
+	now := time.Now()
+	s.SetClock(func() time.Time { return now })
+	r := record("01", "K", "backend", "prj_a")
+	r.Expires = now.Add(time.Hour)
+	if err := s.AddOffered(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddOffered(record("02", "K", "backend", "prj_b")); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("a live offer's name: %v", err)
+	}
+	now = now.Add(2 * time.Hour)
+	if err := s.AddOffered(record("02", "K", "backend", "prj_b")); err != nil {
+		t.Fatalf("an expired offer still held its name: %v", err)
+	}
+}
+
+// A link is bound to the pairing it was made under: gone with it, suspended while
+// it isn't live, and never brought back by a pairing made later.
+func TestALinkGoesWithItsPairing(t *testing.T) {
+	s := Open(t.TempDir())
+	pin := PinLive
+	s.SetPinCheck(func(Record) Pin { return pin })
+	if err := s.AddOffered(record("01", "K", "backend", "prj_a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Activate("01", []byte("link")); err != nil {
+		t.Fatal(err)
+	}
+	pin = PinSuspended
+	if _, ok, _ := s.ActiveLink("01", "K"); ok {
+		t.Fatal("a suspended pairing's link granted")
+	}
+	if r, _, _ := s.Named("K", "backend"); r.State != Suspended {
+		t.Fatalf("named: %s", r.State)
+	}
+	if linked, _ := s.Linked("prj_a"); !linked {
+		t.Fatal("a suspended link unlinked its project")
+	}
+	pin = PinLive
+	if _, ok, _ := s.ActiveLink("01", "K"); !ok {
+		t.Fatal("a renewed pairing's link didn't hold again")
+	}
+	pin = PinGone
+	if _, ok, _ := s.ActiveLink("01", "K"); ok {
+		t.Fatal("a gone pairing's link granted")
+	}
+	pin = PinLive
+	r, _, _ := s.Get("01")
+	if r.State != Revoked || r.RevokedBy != ByPin {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok, _ := s.ActiveLink("01", "K"); ok {
+		t.Fatal("a later pairing brought the link back")
+	}
+}
+
+// What was sent through a link is remembered by link, session and request, and
+// forgotten with the link.
+func TestRequestsSentThroughALink(t *testing.T) {
+	home := t.TempDir()
+	s := Open(home)
+	ask := Sent{Link: "L1", Session: "ses_a", Kind: SentAsk, MessageID: "msg_1"}
+	sub := Sent{Link: "L1", Session: "ses_a", Kind: SentSubscribe, Topic: "contract"}
+	for _, v := range []Sent{ask, sub} {
+		if err := s.NoteSent(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		v    Sent
+		want bool
+	}{
+		"the ask":              {ask, true},
+		"the subscription":     {sub, true},
+		"another link":         {Sent{Link: "L2", Session: "ses_a", Kind: SentAsk, MessageID: "msg_1"}, false},
+		"another session":      {Sent{Link: "L1", Session: "ses_b", Kind: SentAsk, MessageID: "msg_1"}, false},
+		"another message":      {Sent{Link: "L1", Session: "ses_a", Kind: SentAsk, MessageID: "msg_2"}, false},
+		"a review of that ask": {Sent{Link: "L1", Session: "ses_a", Kind: SentReview, MessageID: "msg_1"}, false},
+		"another topic":        {Sent{Link: "L1", Session: "ses_a", Kind: SentSubscribe, Topic: "billing"}, false},
+	} {
+		if got, err := Open(home).Solicited(c.v); err != nil || got != c.want {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+	if err := s.ForgetSent(sub); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Solicited(sub); got {
+		t.Fatal("a cancelled subscription still solicits")
+	}
+	if err := s.AddOffered(record("L1", "K", "backend", "prj_a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Revoke("L1", ByMe); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Solicited(ask); got {
+		t.Fatal("a revoked link's ask still solicits")
 	}
 }

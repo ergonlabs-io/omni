@@ -122,9 +122,10 @@ type Query struct {
 	TaintedBy []event.TaintKind
 	// Link is the project link a message from a paired device came through, as the
 	// daemon's link store has it, never as the message says. It is set only with
-	// PeerKey. A query with one is decided by the link's grants: no rule can allow or
-	// ask for it, as a peer's grants attach to the link and not to the peer (D37),
-	// and any rule that denies it still does. See LinkNeeds.
+	// PeerKey. A query with one is decided by the link's grants, as a peer's grants
+	// attach to the link and not to the peer (D37). A rule can only take away from
+	// them: one that asks or denies still does, and an allow's budget still counts,
+	// but no allow adds to what the link grants. See LinkNeeds.
 	Link *Link
 	// Memory says what a call of omni's memory server does, as <action>:<scope>, such
 	// as write:project, and rules test it as memory:. The daemon sets it from what it
@@ -138,13 +139,18 @@ type Link struct {
 	ID string
 	// Grants are the words: ask, read, wake.
 	Grants []string
+	// Solicited says the daemon matched a reply (an answer, a review comment, a
+	// notify) to something this side sent through the link: an ask or review
+	// request it names, or a subscription on its topic. A reply that matches nothing
+	// is an unsolicited message, and needs ask.
+	Solicited bool
 }
 
 // LinkNeeds is the link grant a message of this scope needs: wake to wake a
 // session, read to subscribe to the project's paths, and ask for anything else
 // that starts something (chat, ask, share, a review request). A reply (an answer,
-// a notify, a review comment) needs only the link, which is "": it answers what
-// this side sent through it.
+// a notify, a review comment) needs only the link, which is "", when it answers
+// what this side sent through it (Link.Solicited); otherwise it needs ask.
 func LinkNeeds(s Scope) string {
 	switch {
 	case s.Type == "wake":
@@ -160,6 +166,9 @@ func LinkNeeds(s Scope) string {
 // linkVerdict is what a link says of a query that came through it.
 func linkVerdict(q Query) Verdict {
 	need := LinkNeeds(q.Scope)
+	if need == "" && !q.Link.Solicited {
+		need = "ask"
+	}
 	if need == "" || slices.Contains(q.Link.Grants, need) {
 		return Verdict{Decision: Allow, Rule: "link " + need, Source: "link " + q.Link.ID}
 	}
@@ -400,7 +409,12 @@ func (r *Rules) decide(q Query) Verdict {
 	out := fallback(q)
 	for _, layer := range r.deciding {
 		if rule := firstMatch(layer, q, facts); rule != nil {
-			out = rule.verdict()
+			if q.Link != nil && q.PeerKey != "" {
+				// Through a link the rule only narrows what the link said.
+				out = Strictest(out, rule.verdict())
+			} else {
+				out = rule.verdict()
+			}
 			break
 		}
 	}

@@ -46,7 +46,9 @@ func (r reached) sendLink() *policy.Link {
 	if r.link == nil {
 		return nil
 	}
-	return &policy.Link{ID: r.link.ID, Grants: r.link.Receives.Names()}
+	// What this side sends back is the other side's to check against what it
+	// sent; here only the grants it gave count.
+	return &policy.Link{ID: r.link.ID, Grants: r.link.Receives.Names(), Solicited: true}
 }
 
 // route finds who an address means, and by what right the sender reaches them. A

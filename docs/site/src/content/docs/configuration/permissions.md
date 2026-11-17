@@ -220,15 +220,41 @@ A link grants three things, each one way:
 - `wake`: wake a session with nothing running, as a `wake` rule does, within the same
   daily budget. It needs `ask`.
 
-Replies (answers, notifies, review comments) need only the link. Once a project has
-a link, the link is the only way in: `peer` rules can't add to what it grants, though
-a rule that denies still does, and another device can't reach the project's sessions
-by its name or around the link. Its sessions likewise reach other devices only
-through its links. Either side revokes a link alone, and the next message through it
-is refused. Your own devices link the same way.
+A reply needs only the link when it answers something sent through that same link:
+an answer to one of your session's asks, a review comment on its review request, or a
+notify on a topic it subscribed to. Any other answer, comment or notify counts as a
+new message and needs `ask`.
+
+Once a project has a link, the link is the only way in. Another device can't reach
+the project's sessions by its name or around the link, and its sessions reach other
+devices only through its links. Your `peer` rules can still narrow what a link
+grants, but never widen it: a rule that denies keeps a message out, a rule that asks
+keeps out a message from another device (which can't wait for a person) and queues a
+wake for you, and a `budget=` on an allow still counts. An allow rule adds nothing to
+the link. A name you give a linked project is never also taken as that device's own
+name for a project it sends from without a link.
+
+Either side revokes a link alone, and the next message through it is refused. What
+was subscribed through it is dropped, and a later link under the same names doesn't
+bring it back. A link also ends with the pairing it was made under: revoking the
+device, or pairing it again, ends its links, and a pairing that runs out suspends
+them until it's renewed. Your own devices link the same way.
 
 To change what a link grants, make a new one and revoke the old one: neither side can
-change one alone. Links need omni on both devices to read message version 6.
+change one alone. Grants add up across links, so revoke the old one. Links need omni
+on both devices to read message version 6.
+
+**What links don't change.** A project with no link still follows your `peer` rules,
+as before links. A broad rule such as `peer device:* * allow` or
+`peer priya-mac wake allow` still reaches every unlinked project, including ones on a
+device you also link with. There is no setting yet that makes links the only way in;
+until there is, keep peer rules narrow, or link the projects you share.
+
+**What `read` doesn't cover.** `read` bounds what a subscription and a woken fork can
+read. A session that is running when an `ask` arrives answers it with everything that
+session can reach, and a wake fork with no `read` still starts from the session's
+whole history, which may quote files. Grant `ask` only for sessions whose work you
+would let that device see.
 
 ## What happens with no rule
 

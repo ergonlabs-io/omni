@@ -402,7 +402,11 @@ func (s *Server) serveRemoteArtifact(ctx context.Context, producer *live, meta e
 // ask's topic to the peer with no person or budget: the only verdict a saved
 // answer goes out on.
 func (s *Server) answerAllowed(ctx context.Context, producer *live, meta event.SessionMeta, in RemoteInbound, ask inbox.Remote, tainted bool) bool {
-	v, err := s.messageVerdict(ctx, meta, producer.w.view(), in.Peer, in.PeerKey, s.messageLink(in.PeerKey, ask.Link), inbox.Answer, ask.Envelope.Metadata.Topic, tainted || producer.w.view().tainted)
+	link := s.messageLink(in.PeerKey, ask.Link)
+	if link != nil {
+		link.Solicited = true // it answers the ask that came through the link
+	}
+	v, err := s.messageVerdict(ctx, meta, producer.w.view(), in.Peer, in.PeerKey, link, inbox.Answer, ask.Envelope.Metadata.Topic, tainted || producer.w.view().tainted)
 	if err != nil {
 		s.logf("saved answer for %s not served to %s: its policy can't be read: %v", meta.ID, in.Peer, err)
 		return false

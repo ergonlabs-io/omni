@@ -106,8 +106,10 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 			// In the same pass and order as session messages, so a revoke holds for
 			// what the same device sent after it (see projectlinks.go).
 			if err := p.takeLink(ctx, m); err != nil {
+				// Nothing after it is delivered until it is taken: a revoke that
+				// couldn't be kept must not let what followed it through.
 				p.logs.log(p.opts.Log, "project link statement not taken yet", heldNotStored, m.RelayID, len(m.Body), cleanReason(err.Error()))
-				continue
+				return
 			}
 			p.removeTaken(m)
 			continue

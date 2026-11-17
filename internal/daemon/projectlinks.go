@@ -51,6 +51,49 @@ func (p *PeerLink) linkRecipient(pub ed25519.PublicKey) (peerproto.Peer, peerpro
 	return peer, to, nil
 }
 
+// linkPin is what the pairing a link was made under is now (projectlink.PinCheck).
+// A pin revoked, replaced or paired again is gone, and its links with it; one run
+// out is only suspended, and its links hold again when it is renewed. A store that
+// can't be read suspends: it grants nothing and revokes nothing.
+func (p *PeerLink) linkPin(r projectlink.Record) projectlink.Pin {
+	peer, found, err := p.opts.Peers.Lookup(identity.IdentityHash(r.PeerIdentity))
+	switch {
+	case err != nil:
+		return projectlink.PinSuspended
+	case !found, peer.Revoked, !peer.SucceededAt.IsZero(), !peer.PairedAt.Equal(r.PairedAt):
+		return projectlink.PinGone
+	case !peer.Live(p.opts.now()):
+		return projectlink.PinSuspended
+	}
+	return projectlink.PinLive
+}
+
+// linkRevoked tells the API a link is over, so what it held goes now.
+func (p *PeerLink) linkRevoked(ctx context.Context, r projectlink.Record) {
+	t := p.taker.Load()
+	if t == nil {
+		return
+	}
+	if h, ok := (*t).(interface {
+		LinkRevoked(context.Context, projectlink.Record)
+	}); ok {
+		h.LinkRevoked(ctx, r)
+	}
+}
+
+// revokeBack tells a device that a link it holds is over here.
+func (p *PeerLink) revokeBack(ctx context.Context, from ed25519.PublicKey, id projectlink.ID) {
+	_, to, err := p.linkRecipient(from)
+	if err != nil {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, linkSendTimeout)
+	defer cancel()
+	if err := p.sendLink(sctx, to, projectlink.Revoke(p.opts.Key, id, p.opts.now())); err != nil {
+		p.opts.Log.Warn("a project link revoke wasn't sent", "link", id.String(), "reason", cleanReason(err.Error()))
+	}
+}
+
 func (p *PeerLink) sendLink(ctx context.Context, to peerproto.Recipient, s projectlink.Statement) error {
 	_, err := p.Send(ctx, to, peerproto.Message{Type: projectlink.MessageType, Body: s.Marshal(), TTL: projectlink.OfferLifetime})
 	return err
@@ -85,7 +128,7 @@ func (p *PeerLink) OfferLink(ctx context.Context, peerName string, project event
 		return projectlink.Record{}, err
 	}
 	r := projectlink.Record{
-		ID: terms.ID.String(), PeerKey: identity.Fingerprint(peer.Identity), PeerIdentity: peer.Identity, Peer: peer.Name,
+		ID: terms.ID.String(), PeerKey: identity.Fingerprint(peer.Identity), PeerIdentity: peer.Identity, Peer: peer.Name, PairedAt: peer.PairedAt,
 		Project: project, Name: name, Gives: give, Receives: want, Statement: offer.Marshal(), Created: now, Expires: terms.Expires,
 	}
 	// Kept before it goes, so an accept that comes straight back finds it.
@@ -167,11 +210,9 @@ func (p *PeerLink) RevokeLink(ctx context.Context, id string) (projectlink.Recor
 		return r, err
 	}
 	p.opts.Log.Info("project link revoked", "link", id, "peer", r.Peer)
-	if _, to, err := p.linkRecipient(r.PeerIdentity); err == nil {
-		lid, _ := projectlink.ParseID(id)
-		if err := p.sendLink(ctx, to, projectlink.Revoke(p.opts.Key, lid, p.opts.now())); err != nil {
-			p.opts.Log.Warn("a project link revoke wasn't sent", "link", id, "reason", cleanReason(err.Error()))
-		}
+	p.linkRevoked(ctx, r)
+	if lid, err := projectlink.ParseID(id); err == nil {
+		p.revokeBack(ctx, r.PeerIdentity, lid)
 	}
 	return r, nil
 }
@@ -202,8 +243,12 @@ func (p *PeerLink) takeLink(ctx context.Context, m PeerMessage) error {
 		if err := s.VerifyOffer(from, p.opts.Key.Public(), p.opts.now()); err != nil {
 			return drop(err.Error())
 		}
+		pin, _, err := p.opts.Peers.Lookup(identity.IdentityHash(from))
+		if err != nil {
+			return err
+		}
 		r := projectlink.Record{
-			ID: id, PeerKey: key, PeerIdentity: from, Peer: name,
+			ID: id, PeerKey: key, PeerIdentity: from, Peer: name, PairedAt: pin.PairedAt,
 			// This device is the acceptor: it gives what the terms grant the proposer.
 			Gives: s.Terms.ToProposer, Receives: s.Terms.ToAcceptor,
 			Statement: m.Body, Created: p.opts.now().UTC(), Expires: s.Terms.Expires,
@@ -228,9 +273,11 @@ func (p *PeerLink) takeLink(ctx context.Context, m PeerMessage) error {
 		if !found || r.PeerKey != key {
 			return drop("it revokes no link with that device")
 		}
-		if _, err := p.plinks.Revoke(id, projectlink.ByPeer); err != nil {
+		revoked, err := p.plinks.Revoke(id, projectlink.ByPeer)
+		if err != nil {
 			return err
 		}
+		p.linkRevoked(ctx, revoked)
 		p.opts.Log.Info("project link revoked by the other side", "link", id, "peer", name)
 	}
 	return nil
@@ -252,7 +299,13 @@ func (p *PeerLink) takeAccept(ctx context.Context, name, key string, from ed2551
 	switch {
 	case err != nil:
 		return err
-	case !found || r.Role != projectlink.Proposer || r.PeerKey != key:
+	case !found:
+		// Signed by this device and that one, for an offer this device no longer
+		// has (one forgotten as unsent, say): the other side holds a link that
+		// works nowhere, so it hears the link is over.
+		p.revokeBack(ctx, from, s.Terms.ID)
+		return drop("it accepts an offer this device doesn't have")
+	case r.Role != projectlink.Proposer || r.PeerKey != key:
 		return drop("it accepts no offer this device made to that device")
 	case r.State == projectlink.Active:
 		return nil // taken before
@@ -262,19 +315,22 @@ func (p *PeerLink) takeAccept(ctx context.Context, name, key string, from ed2551
 	if string(s.Offered().Marshal()) != string(r.Statement) {
 		return drop("it signed terms other than this device's offer")
 	}
-	if r.State != projectlink.Offered || m.SentAt.After(r.Expires.Add(identity.ClockSkew)) {
+	// Late by the sender's clock or by this one's: the send time is the other
+	// side's word, and when it came here isn't.
+	received := m.ReceivedAt
+	if received.IsZero() {
+		received = p.opts.now()
+	}
+	deadline := r.Expires.Add(identity.ClockSkew)
+	if r.State != projectlink.Offered || m.SentAt.After(deadline) || received.After(deadline) {
 		if r.State == projectlink.Offered {
-			if _, err := p.plinks.Revoke(id, projectlink.ByMe); err != nil {
+			revoked, err := p.plinks.Revoke(id, projectlink.ByMe)
+			if err != nil {
 				return err
 			}
+			p.linkRevoked(ctx, revoked)
 		}
-		if _, to, err := p.linkRecipient(from); err == nil {
-			sctx, cancel := context.WithTimeout(ctx, linkSendTimeout)
-			defer cancel()
-			if err := p.sendLink(sctx, to, projectlink.Revoke(p.opts.Key, s.Terms.ID, p.opts.now())); err != nil {
-				p.opts.Log.Warn("a project link revoke wasn't sent", "link", id, "reason", cleanReason(err.Error()))
-			}
-		}
+		p.revokeBack(ctx, from, s.Terms.ID)
 		return drop("the offer is over here: revoked or run out")
 	}
 	if _, err := p.plinks.Activate(id, m.Body); err != nil {

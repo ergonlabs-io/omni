@@ -9,6 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/projectlink"
 )
@@ -63,7 +64,7 @@ type ProjectLink struct {
 	Receives []string `json:"receives"`
 	Created  string   `json:"created"`           // RFC 3339
 	Expires  string   `json:"expires,omitempty"` // an offer's deadline
-	// RevokedBy is me or peer.
+	// RevokedBy is me, peer, or pin: the pairing it was made under is gone.
 	RevokedBy string `json:"revokedBy,omitempty"`
 }
 
@@ -305,23 +306,114 @@ func (s *Server) messageLink(peerKey, id string) *policy.Link {
 	return receiveLink(&r)
 }
 
-// subscriberLink is what policy goes by for a remote subscriber: the link its
-// address names, with the grants this side gave it, or none once the link isn't
-// active. Nil for a subscriber that came through no link.
+// subscriberLink is what policy goes by for a remote subscriber: the link it
+// subscribed through, by the ID kept with the subscription, with the grants this
+// side gave it, or none once that link isn't active. Nil for a subscriber that
+// came through no link, which the peer's own rules decide, path by path.
 func (s *Server) subscriberLink(sub artifacts.Subscription) *policy.Link {
+	if sub.PeerKey == "" || sub.Link == "" {
+		return nil
+	}
+	return s.messageLink(sub.PeerKey, sub.Link)
+}
+
+// noteLinkSent remembers a request a session sends through link, so its reply can
+// be told from an unsolicited message: an ask or review request by its ID, a
+// subscription by its topic. A cancelled subscription is forgotten. The caller
+// holds mailMu, before the message goes.
+func (s *Server) noteLinkSent(link string, session event.SessionID, env inbox.Envelope) error {
+	if link == "" || s.cfg.Links == nil {
+		return nil
+	}
+	v := projectlink.Sent{Link: link, Session: string(session)}
+	switch env.Metadata.Type {
+	case inbox.Ask:
+		v.Kind, v.MessageID = projectlink.SentAsk, env.MessageID
+	case inbox.ReviewRequest:
+		v.Kind, v.MessageID = projectlink.SentReview, env.MessageID
+	case inbox.Subscribe:
+		v.Kind, v.Topic = projectlink.SentSubscribe, env.Metadata.Topic
+		if env.Metadata.Cancel {
+			return s.cfg.Links.Store().ForgetSent(v)
+		}
+	default:
+		return nil
+	}
+	return s.cfg.Links.Store().NoteSent(v)
+}
+
+// solicited says whether a reply that came through link to session answers
+// something that session sent through the same link: an answer its ask, a review
+// comment its review request, a notify its subscription's topic. Other messages
+// aren't replies, and policy asks nothing of this.
+func (s *Server) solicited(link string, session event.SessionID, env inbox.Envelope) (bool, error) {
+	v := projectlink.Sent{Link: link, Session: string(session)}
+	switch env.Metadata.Type {
+	case inbox.Answer:
+		v.Kind, v.MessageID = projectlink.SentAsk, env.Metadata.ReplyTo
+	case inbox.ReviewComment:
+		v.Kind, v.MessageID = projectlink.SentReview, env.Metadata.ReplyTo
+	case inbox.Notify:
+		v.Kind, v.Topic = projectlink.SentSubscribe, env.Metadata.Topic
+	default:
+		return false, nil
+	}
+	if v.MessageID == "" && v.Topic == "" {
+		return false, nil
+	}
+	return s.cfg.Links.Store().Solicited(v)
+}
+
+// linkSubscriptionGone checks a remote subscription against the link it was made
+// through. One made through a link that isn't active now is cancelled, for good:
+// a later link, even under the same name, never brings it back. One made through
+// no link is refused when its address now names a link, as the two are different
+// projects of that device's.
+func (s *Server) linkSubscriptionGone(ctx context.Context, producer event.SessionMeta, sub artifacts.Subscription, r reached) error {
 	if sub.PeerKey == "" {
 		return nil
 	}
-	a, err := address.Parse(sub.Subscriber)
+	if sub.Link == "" {
+		if r.link != nil {
+			return errors.New("the subscriber's address now names a project link it didn't subscribe through")
+		}
+		return nil
+	}
+	if _, ok, err := s.activeLink(sub.Link, sub.PeerKey); err != nil {
+		return err
+	} else if ok && r.link != nil && r.link.ID == sub.Link {
+		return nil
+	}
+	s.dropSubscription(ctx, producer, sub)
+	return errors.New("the project link the subscription was made through is gone")
+}
+
+// dropSubscription cancels a remote subscription here, as of now.
+func (s *Server) dropSubscription(ctx context.Context, producer event.SessionMeta, sub artifacts.Subscription) {
+	if s.cfg.ProjectArtifacts == nil || producer.ProjectID == "" {
+		return
+	}
+	sub.SentAt = s.now()
+	if _, _, err := s.cfg.ProjectArtifacts.Subscribe(ctx, string(producer.ProjectID), sub, true, s.now()); err != nil {
+		s.logf("subscription of %s through a revoked link not dropped: %v", sub.Subscriber, err)
+	}
+}
+
+// LinkRevoked drops what a link held here once it is revoked: the subscriptions
+// made through it, in its project. Anything it misses is dropped the next time it
+// would be used.
+func (s *Server) LinkRevoked(ctx context.Context, r projectlink.Record) {
+	if s.cfg.ProjectArtifacts == nil || r.Project == "" {
+		return
+	}
+	subs, err := s.cfg.ProjectArtifacts.Subscriptions(ctx, string(r.Project), s.now())
 	if err != nil {
-		return nil
+		s.logf("subscriptions through revoked link %s not dropped: %v", r.ID, err)
+		return
 	}
-	r, ok, err := s.linkNamed(sub.PeerKey, a.Project)
-	switch {
-	case err != nil:
-		return &policy.Link{ID: r.ID}
-	case !ok:
-		return nil
+	for _, sub := range subs {
+		if sub.Link == r.ID {
+			s.dropSubscription(ctx, event.SessionMeta{ProjectID: r.Project}, sub)
+		}
 	}
-	return receiveLink(&r)
 }

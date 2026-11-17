@@ -20,6 +20,10 @@ const linksFile = "project-links.json"
 // device's person. More are dropped until some are accepted, declined or expire.
 const MaxIncoming = 16
 
+// MaxDeclined bounds the tombstones of one paired device's declined or withdrawn
+// offers, which are kept until those offers would have run out.
+const MaxDeclined = 4 * MaxIncoming
+
 // Role is which side of a link this device is.
 type Role string
 
@@ -44,13 +48,34 @@ const (
 	// Expired is an offer nobody accepted in time. It is never stored: it is what
 	// Record.StateAt says of an offer past its deadline.
 	Expired State = "expired"
+	// Suspended is an active link whose peer's pairing isn't live just now (its
+	// grant ran out, say). It is never stored, and grants nothing while it lasts.
+	Suspended State = "suspended"
 )
 
 // Who ended a link.
 const (
 	ByMe   = "me"
 	ByPeer = "peer"
+	// ByPin is a link ended because its peer's pairing was revoked or replaced, or
+	// the device was paired again: a new pairing doesn't bring old links back.
+	ByPin = "pin"
 )
+
+// Pin is what the peers store says of a link's peer now.
+type Pin int
+
+const (
+	// PinLive is the pairing the link was made under, live.
+	PinLive Pin = iota
+	// PinSuspended is that pairing, not live just now: run out, say.
+	PinSuspended
+	// PinGone is that pairing revoked or replaced, or the device paired again.
+	PinGone
+)
+
+// PinCheck says what the pairing a link was made under is now.
+type PinCheck func(r Record) Pin
 
 // Record is a link as this device keeps it. Project and Name are this device's and
 // never leave it.
@@ -65,6 +90,9 @@ type Record struct {
 	PeerKey      string `json:"peerKey"`
 	PeerIdentity []byte `json:"peerIdentity"`
 	Peer         string `json:"peer"`
+	// PairedAt is when the pin the link was made under was paired: a later pairing
+	// of the same key is another pairing, and doesn't carry the link.
+	PairedAt time.Time `json:"pairedAt,omitzero"`
 	// Project is this device's project the link is bound to, and Name this device's
 	// name for the other side's project. Both are empty for an incoming offer.
 	Project event.ProjectID `json:"project,omitempty"`
@@ -91,8 +119,11 @@ func (r Record) StateAt(now time.Time) State {
 	return r.State
 }
 
-// named says whether r holds name for its peer: an offer or an active link.
-func (r Record) named() bool { return r.Name != "" && (r.State == Offered || r.State == Active) }
+// named says whether r holds name for its peer at now: an offer still in date, or
+// an active link.
+func (r Record) named(now time.Time) bool {
+	return r.Name != "" && (r.StateAt(now) == Offered || r.State == Active)
+}
 
 var (
 	// ErrNotFound is a link ID this device doesn't have.
@@ -114,17 +145,47 @@ type file struct {
 // kept in memory; every change is written before it is kept. A file that can't be
 // read refuses every lookup, and so every link, rather than start again empty.
 type Store struct {
-	path string
-	now  func() time.Time
+	path     string
+	sentPath string
+	now      func() time.Time
+	pin      PinCheck
 
 	mu     sync.Mutex
 	loaded bool
 	links  []Record
+
+	sentLoaded bool
+	sent       []Sent
 }
 
 // Open returns the store under home.
 func Open(home string) *Store {
-	return &Store{path: filepath.Join(home, linksFile), now: time.Now}
+	return &Store{path: filepath.Join(home, linksFile), sentPath: filepath.Join(home, sentFile), now: time.Now}
+}
+
+// SetPinCheck has every lookup check a link's pairing: a link whose pairing is
+// gone is revoked, and one whose pairing isn't live just now grants nothing until
+// it is. With none, pairings aren't checked.
+func (s *Store) SetPinCheck(f PinCheck) { s.pin = f }
+
+// pinOf is what the pin check says of r. Called without mu: it reads another store.
+func (s *Store) pinOf(r Record) Pin {
+	if s.pin == nil || r.State != Active {
+		return PinLive
+	}
+	return s.pin(r)
+}
+
+// settle is r as it stands with its pairing: revoked here for good if the pairing
+// is gone, and Suspended (not stored) if it isn't live just now.
+func (s *Store) settle(r Record) (Record, error) {
+	switch s.pinOf(r) {
+	case PinGone:
+		return s.Revoke(r.ID, ByPin)
+	case PinSuspended:
+		r.State = Suspended
+	}
+	return r, nil
 }
 
 // SetClock replaces the store's clock, for tests.
@@ -149,15 +210,20 @@ func (s *Store) load() error {
 }
 
 func (s *Store) save(links []Record) error {
-	data, err := json.MarshalIndent(file{Links: links}, "", "  ")
+	return writeFile(s.path, file{Links: links})
+}
+
+// writeFile replaces path with v as JSON in one step.
+func writeFile(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.path)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, linksFile+".*")
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
@@ -169,7 +235,7 @@ func (s *Store) save(links []Record) error {
 	if err := errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), s.path); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
 	d, err := os.Open(dir)
@@ -232,6 +298,9 @@ func (s *Store) ActiveLink(id, peerKey string) (Record, bool, error) {
 	if err != nil || !ok || r.State != Active || r.PeerKey != peerKey {
 		return Record{}, false, err
 	}
+	if r, err = s.settle(r); err != nil || r.State != Active {
+		return Record{}, false, err
+	}
 	return r, true, nil
 }
 
@@ -255,25 +324,53 @@ func (s *Store) Named(peerKey, name string) (Record, bool, error) {
 			}
 		}
 	})
+	if err == nil && found {
+		out, err = s.settle(out)
+	}
 	return out, found, err
 }
 
-// Linked says whether project has an active link with any paired device.
-func (s *Store) Linked(project event.ProjectID) (bool, error) {
-	linked := false
+// NameUsed says whether name is, or was, this device's name for a project of the
+// paired device whose key is peerKey, in any state. Such a name is never also
+// taken as the peer's own name for a project it sends from without a link: the two
+// would be one address here.
+func (s *Store) NameUsed(peerKey, name string) (bool, error) {
+	used := false
 	err := s.read(func(links []Record) {
-		linked = slices.ContainsFunc(links, func(r Record) bool { return r.State == Active && r.Project == project })
+		used = name != "" && slices.ContainsFunc(links, func(r Record) bool { return r.PeerKey == peerKey && r.Name == name })
 	})
-	return linked, err
+	return used, err
+}
+
+// Linked says whether project has an active link with any paired device.
+// A suspended link still links its project.
+func (s *Store) Linked(project event.ProjectID) (bool, error) {
+	var active []Record
+	err := s.read(func(links []Record) {
+		for _, r := range links {
+			if r.State == Active && r.Project == project {
+				active = append(active, r)
+			}
+		}
+	})
+	for _, r := range active {
+		if err != nil {
+			break
+		}
+		if r, err = s.settle(r); err == nil && r.State != Revoked {
+			return true, nil
+		}
+	}
+	return false, err
 }
 
 func index(links []Record, id string) int {
 	return slices.IndexFunc(links, func(r Record) bool { return r.ID == id })
 }
 
-func nameTaken(links []Record, peerKey, name, except string) bool {
+func nameTaken(links []Record, peerKey, name, except string, now time.Time) bool {
 	return slices.ContainsFunc(links, func(r Record) bool {
-		return r.ID != except && r.PeerKey == peerKey && r.Name == name && r.named()
+		return r.ID != except && r.PeerKey == peerKey && r.Name == name && r.named(now)
 	})
 }
 
@@ -283,7 +380,7 @@ func (s *Store) AddOffered(r Record) error {
 		if index(links, r.ID) >= 0 {
 			return nil, fmt.Errorf("%w: link %s exists", ErrState, r.ID)
 		}
-		if nameTaken(links, r.PeerKey, r.Name, "") {
+		if nameTaken(links, r.PeerKey, r.Name, "", s.now()) {
 			return nil, ErrNameTaken
 		}
 		r.Role, r.State = Proposer, Offered
@@ -307,20 +404,28 @@ func (s *Store) Forget(id string) error {
 func (s *Store) AddIncoming(r Record) error {
 	now := s.now()
 	return s.change(func(links []Record) ([]Record, error) {
-		links = slices.DeleteFunc(links, func(l Record) bool { return l.State == Incoming && l.StateAt(now) == Expired })
+		// An offer that ran out goes, and so does the tombstone of a declined one
+		// once the offer it stands for would have run out: it can't come back then.
+		links = slices.DeleteFunc(links, func(l Record) bool {
+			return (l.State == Incoming || l.declined()) && now.After(l.Expires)
+		})
 		if i := index(links, r.ID); i >= 0 {
 			if links[i].PeerKey != r.PeerKey || (links[i].State == Incoming && string(links[i].Statement) != string(r.Statement)) {
 				return nil, fmt.Errorf("%w: link %s exists", ErrState, r.ID)
 			}
 			return links, nil // taken before, or since accepted or revoked
 		}
-		waiting := 0
+		waiting, declined := 0, 0
 		for _, l := range links {
-			if l.State == Incoming && l.PeerKey == r.PeerKey {
+			switch {
+			case l.PeerKey != r.PeerKey:
+			case l.State == Incoming:
 				waiting++
+			case l.declined():
+				declined++
 			}
 		}
-		if waiting >= MaxIncoming {
+		if waiting >= MaxIncoming || declined >= MaxDeclined {
 			return nil, ErrTooMany
 		}
 		r.Role, r.State = Acceptor, Incoming
@@ -341,7 +446,7 @@ func (s *Store) Accept(id string, project event.ProjectID, name string, statemen
 			return nil, ErrNotFound
 		case links[i].StateAt(now) != Incoming:
 			return nil, fmt.Errorf("%w: link %s is %s, not an offer waiting here", ErrState, id, links[i].StateAt(now))
-		case nameTaken(links, links[i].PeerKey, name, id):
+		case nameTaken(links, links[i].PeerKey, name, id, now):
 			return nil, ErrNameTaken
 		}
 		r := &links[i]
@@ -372,9 +477,11 @@ func (s *Store) Activate(id string, statement []byte) (Record, error) {
 	return out, err
 }
 
-// Revoke ends a link or an offer, for good. by is ByMe or ByPeer. An incoming
-// offer that was never accepted is dropped rather than kept: it never granted
-// anything, and the peer can offer again whenever it likes.
+// Revoke ends a link or an offer, for good. by is ByMe, ByPeer or ByPin. An
+// incoming offer that was never accepted is kept as a tombstone until it would
+// have run out, so the same offer delivered again can't come back as incoming.
+// What was sent through the link is forgotten: no reply through it is solicited
+// any more.
 func (s *Store) Revoke(id, by string) (Record, error) {
 	var out Record
 	err := s.change(func(links []Record) ([]Record, error) {
@@ -389,10 +496,15 @@ func (s *Store) Revoke(id, by string) (Record, error) {
 		}
 		r.State, r.RevokedAt, r.RevokedBy = Revoked, s.now().UTC(), by
 		out = *r
-		if r.Role == Acceptor && r.Activated.IsZero() {
-			links = slices.Delete(links, i, i+1)
-		}
 		return links, nil
 	})
+	if err == nil {
+		err = s.forgetSent(id)
+	}
 	return out, err
+}
+
+// declined says whether r is the tombstone of an incoming offer never accepted.
+func (r Record) declined() bool {
+	return r.Role == Acceptor && r.State == Revoked && r.Activated.IsZero()
 }

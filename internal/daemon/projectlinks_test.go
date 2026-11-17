@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/artifacts"
+	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -38,8 +41,13 @@ func linkScript(body string) replaybackend.Exchange {
 	}
 	if m := sendLine.FindStringSubmatch(body); m != nil {
 		in := map[string]any{"to": m[1], "type": m[2], "text": m[3]}
-		if m[2] == "ask" {
+		switch m[2] {
+		case "ask":
 			in["topic"] = "orders"
+		case "subscribe":
+			in["topic"], in["paths"] = "contract", []string{"contract.md"}
+		case "notify":
+			in["topic"] = "contract"
 		}
 		return toolCall("message", in)
 	}
@@ -71,14 +79,26 @@ func (w *wireLog) all() []string {
 // linkPair is two paired daemons, a project on each, and an idle session called
 // backend in the back's.
 type linkPair struct {
-	r                 *testRelay
-	fd, bd            *testDevice
-	front, back       *peerNode
-	frontDir, backDir string
-	frontPrj, backPrj event.ProjectID
-	backend           event.SessionID
-	wire              *wireLog
-	n                 int
+	r                   *testRelay
+	fd, bd              *testDevice
+	front, back         *peerNode
+	frontDir, backDir   string
+	frontPrj, backPrj   event.ProjectID
+	frontend, backend   event.SessionID
+	frontArts, backArts *artifacts.ProjectStore
+	wire                *wireLog
+	n                   int
+}
+
+// withStores gives a node a project artifact store, for subscriptions, and a day
+// ledger, for wakes.
+func withStores(d *testDevice, arts **artifacts.ProjectStore) func(*api.Config) {
+	return func(c *api.Config) {
+		*arts = artifacts.NewProjectStore(d.home)
+		c.ProjectArtifacts = *arts
+		c.Spend = breaker.OpenDay(filepath.Join(d.home, "spend"))
+		c.NotificationWindow = 20 * time.Millisecond
+	}
 }
 
 func newLinkPair(t *testing.T, frontName, backName, frontRules, backRules string, pairOpts ...func(*pairing.Options)) *linkPair {
@@ -86,11 +106,12 @@ func newLinkPair(t *testing.T, frontName, backName, frontRules, backRules string
 	p := &linkPair{r: runRelay(t, "", ""), wire: &wireLog{}}
 	p.fd, p.bd = pairedDevice(t, frontName), pairedDevice(t, backName)
 	pairDevices(t, p.r.origin, p.fd, p.bd, pairOpts...)
-	p.front = startPeerNodeLink(t, p.fd, p.r.origin, frontRules, true, linkScript, p.wire.hook)
-	p.back = startPeerNodeLink(t, p.bd, p.r.origin, backRules, true, linkScript, p.wire.hook)
+	p.front = startPeerNodeLink(t, p.fd, p.r.origin, frontRules, true, linkScript, p.wire.hook, withStores(p.fd, &p.frontArts))
+	p.back = startPeerNodeLink(t, p.bd, p.r.origin, backRules, true, linkScript, p.wire.hook, withStores(p.bd, &p.backArts))
 	waitConnected(t, p.front.link, p.back.link)
 	p.frontDir, p.backDir = folder(t), folder(t)
-	p.frontPrj = p.front.sessionIn(t, p.frontDir, "frontend", "").ProjectID
+	frontend := p.front.sessionIn(t, p.frontDir, "frontend", "")
+	p.frontend, p.frontPrj = frontend.ID, frontend.ProjectID
 	backend := p.back.sessionIn(t, p.backDir, "backend", "")
 	p.backend, p.backPrj = backend.ID, backend.ProjectID
 	return p
@@ -568,7 +589,7 @@ func newLinkedWake(t *testing.T, rules string, gives projectlink.Grants, script 
 func (f *wakeFixture) askThrough(t *testing.T, link, id, text string) api.RemoteDelivered {
 	t.Helper()
 	body, err := (inbox.Remote{From: inbox.RemoteSession{Session: "asker"}, To: inbox.RemoteSession{Session: f.to.Session}, Link: link,
-		Envelope: inbox.New(id, text, inbox.Metadata{Type: inbox.Ask, Topic: "orders"})}).Marshal()
+		Envelope: inbox.New(id, text, inbox.Metadata{Type: inbox.Ask, Topic: "orders-" + id})}).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,5 +637,251 @@ func TestAPeerWakeRuleDoesNotWakeALinkedProject(t *testing.T) {
 	}
 	if req := f.approval(t); !strings.Contains(req.Title, "no wake grant") || req.Wake == nil || req.Wake.Link != link || req.Wake.NoReads {
 		t.Fatalf("%s %+v", req.Title, req.Wake)
+	}
+}
+
+// craftTo is a crafted message from the front through link to a session on the
+// back.
+func craftTo(link, to, id string, meta inbox.Metadata) inbox.Remote {
+	return inbox.Remote{From: inbox.RemoteSession{Session: "frontend"}, To: inbox.RemoteSession{Session: to}, Link: link,
+		Envelope: inbox.New(id, "words", meta)}
+}
+
+func askedID(t *testing.T, entries []event.Entry, kind string) string {
+	t.Helper()
+	for _, m := range peerMessagesOn(entries) {
+		if m.Type == kind {
+			var env inbox.Envelope
+			if err := json.Unmarshal(m.Body, &env); err != nil {
+				t.Fatal(err)
+			}
+			return env.MessageID
+		}
+	}
+	t.Fatalf("no %s", kind)
+	return ""
+}
+
+// A reply through a link counts as one only when it answers something sent through
+// that link: an answer this session's ask, a review comment its review request, a
+// notify its subscription's topic. Anything else is an unsolicited message and
+// needs the link's ask grant, which the back here doesn't give.
+func TestAnUnsolicitedReplyThroughALinkNeedsAsk(t *testing.T) {
+	p := newLinkPair(t, "frontend-box", "backend-box", "", "")
+	link := p.link(t, []string{"ask", "read"}, []string{"read"}) // the back gives the front read alone
+	p.craft(t, craftTo(link, "backend", "a1", inbox.Metadata{Type: inbox.Answer, ReplyTo: "msg_never_asked"}))
+	p.waitRefused(t, api.RemotePolicy, 1)
+	p.craft(t, craftTo(link, "backend", "r1", inbox.Metadata{Type: inbox.ReviewComment, ReplyTo: "msg_never_asked"}))
+	p.waitRefused(t, api.RemotePolicy, 2)
+	p.craft(t, craftTo(link, "backend", "n1", inbox.Metadata{Type: inbox.Notify, Topic: "contract"}))
+	p.waitRefused(t, api.RemotePolicy, 3)
+	if n := len(peerMessagesOn(p.back.entries(t, p.backend))); n != 0 {
+		t.Fatalf("%d unsolicited replies got in", n)
+	}
+
+	// The back asks and subscribes through the link; the replies to those get in,
+	// and only to the session that sent them.
+	asker, call := p.send(t, p.back, p.backDir, "frontend-box/storefront/frontend", "ask")
+	if call.Status != event.ToolCompleted {
+		t.Fatalf("%s %s", call.Status, call.RawOutput)
+	}
+	askerName := fmt.Sprintf("sender-%d", p.n)
+	asked := askedID(t, p.front.waitFor(t, p.frontend, peerMessageOfType("ask")), "ask")
+	if err := os.WriteFile(filepath.Join(p.frontDir, "contract.md"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subscriber, call := p.send(t, p.back, p.backDir, "frontend-box/storefront/frontend", "subscribe")
+	if call.Status != event.ToolCompleted {
+		t.Fatalf("%s %s", call.Status, call.RawOutput)
+	}
+	subscriberName := fmt.Sprintf("sender-%d", p.n)
+
+	p.craft(t, craftTo(link, "backend", "a2", inbox.Metadata{Type: inbox.Answer, ReplyTo: asked}))
+	p.waitRefused(t, api.RemotePolicy, 4) // another session's ask
+	p.craft(t, craftTo(link, askerName, "a3", inbox.Metadata{Type: inbox.Answer, ReplyTo: asked}))
+	p.back.waitFor(t, asker, peerMessageOfType("answer"))
+	p.craft(t, craftTo(link, subscriberName, "n2", inbox.Metadata{Type: inbox.Notify, Topic: "contract"}))
+	p.back.waitFor(t, subscriber, peerMessageOfType("notify"))
+	p.craft(t, craftTo(link, subscriberName, "n3", inbox.Metadata{Type: inbox.Notify, Topic: "billing"}))
+	p.waitRefused(t, api.RemotePolicy, 5) // a topic it didn't subscribe to
+}
+
+// The owner's rules still narrow a link: a rule that asks a person keeps a message
+// out that the link would let in, as a message from another device can't wait for
+// a person.
+func TestAnOwnerAskRuleStillNarrowsALink(t *testing.T) {
+	p := newLinkPair(t, "frontend-box", "backend-box", "", "peer frontend-box chat ask\n")
+	link := p.link(t, nil, []string{"ask"})
+	p.craft(t, craftTo(link, "backend", "c1", inbox.Metadata{Type: inbox.Chat}))
+	p.waitRefused(t, api.RemotePolicy, 1)
+	if err := writeRules(p.back, ""); err != nil {
+		t.Fatal(err)
+	}
+	p.craft(t, craftTo(link, "backend", "c2", inbox.Metadata{Type: inbox.Chat}))
+	p.back.waitFor(t, p.backend, peerMessageOfType("chat"))
+}
+
+// A name this device gives a project link is never also the peer's own name for a
+// project it sends from without one: such a message would read here as one from
+// the linked project.
+func TestALinkNameIsNeverAnUnlinkedProjectsName(t *testing.T) {
+	p := newLinkPair(t, "frontend-box", "backend-box", "", "peer frontend-box * allow\n")
+	p.link(t, []string{"ask"}, []string{"ask"}) // the back calls the front's project storefront
+	other := p.back.sessionIn(t, folder(t), "other", "")
+	otherProject, _ := p.back.project(t, other.ProjectID)
+	posing := inbox.Remote{From: inbox.RemoteSession{Project: "storefront", Session: "x"}, To: inbox.RemoteSession{Project: otherProject.Name, Session: "other"},
+		Envelope: inbox.New("posing", "hello", inbox.Metadata{Type: inbox.Chat})}
+	p.craft(t, posing)
+	p.waitRefused(t, api.RemoteNoLink, 1)
+	posing.Envelope = inbox.New("posing-sub", "", inbox.Metadata{Type: inbox.Subscribe, Topic: "contract", Paths: []string{"contract.md"}})
+	p.craft(t, posing)
+	p.waitRefused(t, api.RemoteNoLink, 2)
+	if subs, err := p.backArts.Subscriptions(context.Background(), string(other.ProjectID), time.Now()); err != nil || len(subs) != 0 {
+		t.Fatalf("%+v %v", subs, err)
+	}
+	// Another name is the peer's own, as before links.
+	honest := posing
+	honest.From.Project, honest.Envelope = "elsewhere", inbox.New("honest", "hello", inbox.Metadata{Type: inbox.Chat})
+	p.craft(t, honest)
+	got := p.back.waitFor(t, other.ID, peerMessageOfType("chat"))
+	if peerMessagesFrom(got, "frontend-box/elsewhere/x") != 1 {
+		t.Fatalf("%+v", peerMessagesOn(got))
+	}
+}
+
+// A subscription made through a link goes with that link, and a new link under the
+// same names doesn't bring it back.
+func TestASubscriptionGoesWithItsLink(t *testing.T) {
+	p := newLinkPair(t, "frontend-box", "backend-box", "", "")
+	link := p.link(t, []string{"ask"}, []string{"ask", "read"})
+	if err := os.WriteFile(filepath.Join(p.backDir, "contract.md"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, call := p.send(t, p.front, p.frontDir, "backend-box/orders-api/backend", "subscribe"); call.Status != event.ToolCompleted {
+		t.Fatalf("%s %s", call.Status, call.RawOutput)
+	}
+	subs := func() []artifacts.Subscription {
+		got, err := p.backArts.Subscriptions(context.Background(), string(p.backPrj), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	waitUntil(t, "the subscription", nativeTimeout, func() bool { return len(subs()) == 1 })
+	if got := subs()[0]; got.Link != link || got.Subscriber != "frontend-box/storefront/sender-1" {
+		t.Fatalf("%+v", got)
+	}
+	nativeCall[api.PeerLinkResult](t, p.front.c, "peer.linkRevoke", api.PeerLinkRef{LinkID: link})
+	waitUntil(t, "the subscription dropped", nativeTimeout, func() bool { return len(subs()) == 0 })
+	// A new link, under the same names both sides.
+	p.link(t, []string{"ask"}, []string{"ask", "read"})
+	time.Sleep(100 * time.Millisecond)
+	if n := len(subs()); n != 0 {
+		t.Fatalf("%d subscriptions came back with a new link", n)
+	}
+}
+
+// Nothing any linked message sends names either project or a folder: asks, the
+// answer a woken session sends back, subscriptions with their paths and receipts,
+// notifies, and an escalation to the other side's person.
+func TestNoLinkedMessageNamesAProject(t *testing.T) {
+	p := newLinkPair(t, "frontend-box", "backend-box", "peer backend-box escalate allow\n", "peer frontend-box escalate allow\n")
+	link := p.link(t, []string{"ask", "read"}, []string{"ask", "read", "wake"})
+	rename := func(n *peerNode, id event.ProjectID, name string) {
+		nativeCall[api.ProjectResult](t, n.c, "project.update", api.UpdateProjectParams{ProjectID: id, Name: &name})
+	}
+	rename(p.front, p.frontPrj, "zebra-front-secret")
+	rename(p.back, p.backPrj, "yak-back-secret")
+	if err := os.WriteFile(filepath.Join(p.backDir, "contract.md"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("back log:\n%s\nbackend:%s", p.back.logs, describe(p.back.entries(t, p.backend)))
+		}
+	})
+	// An ask wakes the idle backend, and its answer comes back through the link.
+	asker, call := p.send(t, p.front, p.frontDir, "backend-box/orders-api/backend", "ask")
+	if call.Status != event.ToolCompleted {
+		t.Fatalf("ask: %s %s", call.Status, call.RawOutput)
+	}
+	p.front.waitFor(t, asker, peerMessageOfType("answer"))
+	// A subscription with paths, and its receipt.
+	subscriber, call := p.send(t, p.front, p.frontDir, "backend-box/orders-api/backend", "subscribe")
+	if call.Status != event.ToolCompleted || !strings.Contains(string(call.RawOutput), "contract.md") {
+		t.Fatalf("subscribe: %s %s", call.Status, call.RawOutput)
+	}
+	// A notify back to it.
+	if _, call := p.send(t, p.back, p.backDir, fmt.Sprintf("frontend-box/storefront/sender-%d", p.n), "notify"); call.Status != event.ToolCompleted {
+		t.Fatalf("notify: %s %s", call.Status, call.RawOutput)
+	}
+	p.front.waitFor(t, subscriber, peerMessageOfType("notify"))
+	// An escalation from the linked project to the back's person.
+	if _, call := p.send(t, p.front, p.frontDir, "backend-box", "escalate"); call.Status != event.ToolCompleted {
+		t.Fatalf("escalate: %s %s", call.Status, call.RawOutput)
+	}
+	waitUntil(t, "the escalation", nativeTimeout, func() bool {
+		return len(nativeCall[api.ListEscalationsResult](t, p.back.c, "escalations.list", api.Empty{}).Escalations) == 1
+	})
+
+	secret := []string{p.frontDir, p.backDir, string(p.frontPrj), string(p.backPrj), "zebra-front-secret", "yak-back-secret", p.fd.home, p.bd.home}
+	kinds := map[string]bool{}
+	for _, body := range p.wire.all() {
+		for _, k := range []string{`"ask"`, `"answer"`, `"subscribe"`, `"subscription"`, `"notify"`, `"escalate"`} {
+			if strings.Contains(body, k) {
+				kinds[k] = true
+			}
+		}
+		for _, s := range secret {
+			if strings.Contains(body, s) {
+				t.Fatalf("%q crossed the wire in %q", s, body)
+			}
+		}
+	}
+	if len(kinds) != 6 {
+		t.Fatalf("saw only %v on the wire", kinds)
+	}
+	_ = link
+}
+
+// The owner's wake rules still narrow a link's wake grant: a rule that asks queues
+// the wake for the owner, and an allow's budget counts.
+func TestOwnerWakeRulesNarrowALinksWake(t *testing.T) {
+	f, link := newLinkedWake(t, "peer friend-box wake ask", projectlink.Ask|projectlink.Wake, text("never sent"))
+	if out := f.askThrough(t, link, "q1", "what does POST /orders return?"); !out.Waiting || len(f.forks(t)) != 0 {
+		t.Fatal("a link woke past the owner's ask rule")
+	}
+	g, link := newLinkedWake(t, "peer friend-box wake allow budget=1wakes/day", projectlink.Ask|projectlink.Wake, text("the answer"), text("never sent"))
+	if out := g.askThrough(t, link, "q1", "first?"); out.Waiting {
+		t.Fatal("the first wake within budget queued")
+	}
+	g.waitNotice(t)
+	if out := g.askThrough(t, link, "q2", "second?"); !out.Waiting {
+		t.Fatal("a second wake went past the rule's budget")
+	}
+	if req := g.approval(t); !strings.Contains(req.Title, "budget") {
+		t.Fatal(req.Title)
+	}
+}
+
+// A link goes with the pairing it was made under: once the pin is revoked, pairing
+// the same device again doesn't bring the link or its grants back.
+func TestALinkDoesNotOutliveItsPairing(t *testing.T) {
+	p := newLinkPair(t, "frontend-box", "backend-box", "", "")
+	link := p.link(t, nil, []string{"ask"})
+	if err := cliStore(t, p.bd).Revoke(identity.IdentityHash(p.fd.key.Public())); err != nil {
+		t.Fatal(err)
+	}
+	pairDevices(t, p.r.origin, p.fd, p.bd)
+	p.craft(t, craftTo(link, "backend", "after-repair", inbox.Metadata{Type: inbox.Chat}))
+	p.waitRefused(t, api.RemoteNoLink, 1)
+	for _, l := range p.back.links(t) {
+		if l.ID == link && (l.State != "revoked" || l.RevokedBy != "pin") {
+			t.Fatalf("%+v", l)
+		}
+	}
+	if n := len(peerMessagesOn(p.back.entries(t, p.backend))); n != 0 {
+		t.Fatalf("%d messages through a link from an old pairing", n)
 	}
 }

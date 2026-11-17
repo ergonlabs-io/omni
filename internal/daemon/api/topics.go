@@ -327,10 +327,19 @@ func (e senderRefused) Unwrap() error { return e.error }
 func (s *Server) notificationAllowed(ctx context.Context, sender event.SessionMeta, from *live, sub artifacts.Subscription, topic string, tainted bool) error {
 	r, err := s.route(ctx, sender, from.w.view().children, sub.Subscriber)
 	if err != nil {
+		// A subscription through a link that is gone goes with it.
+		if sub.Link != "" {
+			if _, ok, lerr := s.activeLink(sub.Link, sub.PeerKey); lerr == nil && !ok {
+				s.dropSubscription(ctx, sender, sub)
+			}
+		}
 		return senderRefused{err}
 	}
 	if sub.PeerKey != "" && (r.key != sub.PeerKey || r.peer != sub.Peer) {
 		return senderRefused{errors.New("subscription peer pin changed")}
+	}
+	if err := s.linkSubscriptionGone(ctx, sender, sub, r); err != nil {
+		return senderRefused{err}
 	}
 	v, err := s.messageVerdict(ctx, sender, from.w.view(), r.peer, r.key, r.sendLink(), inbox.Notify, topic, tainted || from.w.view().tainted)
 	if err != nil {

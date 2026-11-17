@@ -213,6 +213,7 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	p.remote = newRemoteMux(p)
 	p.plinks = projectlink.Open(opts.Home)
 	p.plinks.SetClock(opts.now)
+	p.plinks.SetPinCheck(p.linkPin)
 	ok := false
 	defer func() {
 		if !ok {

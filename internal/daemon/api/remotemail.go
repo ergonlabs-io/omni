@@ -144,6 +144,16 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	if link != "" {
 		// Neither project's name goes: each side has its own for the other's.
 		self.Project, there.Project = "", ""
+	} else if env.Metadata.Type == inbox.Escalate && self.Project != "" {
+		// An escalation goes to a person around any link; a linked project's name
+		// still never leaves this device.
+		linked, err := s.projectLinked(meta.ProjectID)
+		if err != nil {
+			return loop.Posted{}, err
+		}
+		if linked {
+			self.Project = ""
+		}
 	}
 	body, err := inbox.Remote{
 		From:          self,
@@ -159,7 +169,7 @@ func (s *Server) postRemote(ctx context.Context, n *nest, meta event.SessionMeta
 	// before it goes, failing closed, and an ask with a topic is noted so its answer
 	// can be checked against it.
 	s.mailMu.Lock()
-	err = errors.Join(s.invalidateSent(ctx, meta, checked.env), s.noteRemoteAsk(ctx, meta, r.key, checked.env))
+	err = errors.Join(s.invalidateSent(ctx, meta, checked.env), s.noteRemoteAsk(ctx, meta, r.key, checked.env), s.noteLinkSent(link, sender, checked.env))
 	s.mailMu.Unlock()
 	if err != nil {
 		return loop.Posted{}, err
@@ -333,6 +343,17 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		}
 		link = &l
 		m.From.Project = l.Name
+	} else if s.cfg.Links != nil && m.From.Project != "" {
+		// Without a link, the sender's project name is its own; one this device
+		// gives a linked project of that device's would make its sessions look
+		// like the link's here.
+		used, err := s.cfg.Links.Store().NameUsed(in.PeerKey, m.From.Project)
+		if err != nil {
+			return RemoteDelivered{}, err
+		}
+		if used {
+			return refuse(RemoteNoLink, "it came without a link from a project whose name this device gives a project link with that device", m)
+		}
 	}
 	if m.Subscription != nil {
 		if err := s.topics.takeReceipt(in, m); err != nil {
@@ -437,7 +458,14 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		s.logf("channel %s taken off notify %s from %s: %s joined no such channel there", m.Envelope.Metadata.Channel, m.Envelope.MessageID, in.Peer, meta.ID)
 		m.Envelope.Metadata.Channel = ""
 	}
-	verdict, err := s.remoteVerdict(ctx, meta, view, in, m, link)
+	var linkGrant *policy.Link
+	if link != nil {
+		linkGrant = receiveLink(link)
+		if linkGrant.Solicited, err = s.solicited(link.ID, meta.ID, m.Envelope); err != nil {
+			return RemoteDelivered{}, err
+		}
+	}
+	verdict, err := s.remoteVerdict(ctx, meta, view, in, m, linkGrant)
 	if err != nil {
 		return RemoteDelivered{}, err
 	}
@@ -474,7 +502,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 			}
 		}
 	}
-	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey, SentAt: in.SentAt}, m.Envelope)
+	subscription, err := s.recordSubscription(ctx, meta, view, artifacts.Subscription{Subscriber: m.From.Address(in.Peer), Peer: in.Peer, PeerKey: in.PeerKey, Link: m.Link, SentAt: in.SentAt}, m.Envelope)
 	if errors.Is(err, artifacts.ErrSubscriptionLimit) {
 		// The same on every retry: refused, not taken again later. A version 5
 		// subscriber hears so in a receipt; nothing went on any log.
@@ -626,7 +654,7 @@ func remoteGrant(meta inbox.Metadata, v policy.Verdict) *event.MessageGrant {
 // remoteVerdict is what the target's policy says of a message from a peer. Who it is
 // from is the pin's: its local name and its key. What it is about is the message's,
 // which a rule treats as hostile already (see policy.Scope).
-func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view *fold, in RemoteInbound, m inbox.Remote, link *projectlink.Record) (policy.Verdict, error) {
+func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view *fold, in RemoteInbound, m inbox.Remote, link *policy.Link) (policy.Verdict, error) {
 	if s.cfg.Policy == nil {
 		return policy.Verdict{Decision: policy.Deny, Source: "omni"}, nil
 	}
@@ -639,7 +667,7 @@ func (s *Server) remoteVerdict(ctx context.Context, meta event.SessionMeta, view
 		Subject: event.Subject{Type: policy.SubjectMessage, Tool: "message"},
 		Peer:    in.Peer,
 		PeerKey: in.PeerKey,
-		Link:    receiveLink(link),
+		Link:    link,
 		Scope:   policy.MessageScope(string(m.Envelope.Metadata.Type), m.Envelope.Metadata.Topic),
 		// The session's own state, as for any query: a rule on taint only narrows.
 		Tainted:   view.tainted,

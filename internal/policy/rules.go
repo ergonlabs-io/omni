@@ -92,9 +92,10 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 // local session is matched as it always was, and never by key: or device:.
 func (r *Rule) matchesPeer(q Query) bool {
 	remote := q.PeerKey != ""
-	if remote && q.Link != nil && r.outcome != Deny {
+	if remote && q.Link != nil && r.outcome == Allow && r.budget == nil {
 		// A message through a project link is decided by the link's grants: a rule
-		// on the peer can take away from them, and never add to them.
+		// on the peer can take away from them (ask, person, deny, or an allow's
+		// budget), and a plain allow, which could only add, is passed over.
 		return false
 	}
 	if key, ok := strings.CutPrefix(r.name, keyPrefix); ok {

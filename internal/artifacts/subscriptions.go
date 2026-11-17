@@ -78,6 +78,10 @@ type Subscription struct {
 	Subscriber string `json:"subscriber"`
 	Peer       string `json:"peer,omitempty"`
 	PeerKey    string `json:"peer_key,omitempty"`
+	// Link is the project link a remote subscriber subscribed through, by its ID:
+	// the subscription lives and dies with that link, whatever its name comes to
+	// mean later.
+	Link string `json:"link,omitempty"`
 	// SentAt orders subscribes from one subscriber: a remote one by its signed
 	// envelope time, a local one by admission. An older one never replaces a newer
 	// one or undoes a cancel.
