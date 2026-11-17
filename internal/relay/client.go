@@ -51,6 +51,8 @@ type Client struct {
 	deliveries chan []byte
 	mailbox    chan MailboxMessage
 	pongs      chan struct{}
+	orgPolicy  chan []byte
+	orgMu      sync.Mutex // one ask for the org's policy at a time
 	refusals   chan *RejectError
 	lost       atomic.Uint64 // refusals dropped for want of room
 	done       chan struct{}
@@ -135,6 +137,7 @@ func Dial(ctx context.Context, origin string, key Signer, opts DialOptions) (*Cl
 		deliveries: make(chan []byte, 256),
 		mailbox:    make(chan MailboxMessage, 64),
 		pongs:      make(chan struct{}, 1),
+		orgPolicy:  make(chan []byte, 1),
 		refusals:   make(chan *RejectError, 64),
 		done:       make(chan struct{}),
 		sends:      map[ID]chan error{},
@@ -364,6 +367,33 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 }
 
+// OrgPolicy asks the relay for the organization's signed policy. Nil with no error
+// means the relay has none. The relay can hand over anything, so what comes back is
+// only bytes to check: see org.Install.
+func (c *Client) OrgPolicy(ctx context.Context) ([]byte, error) {
+	c.orgMu.Lock()
+	defer c.orgMu.Unlock()
+	// One the relay sent unasked, or late for an ask that gave up, isn't an answer.
+	select {
+	case <-c.orgPolicy:
+	default:
+	}
+	if err := c.write(frame(msgOrgGet)); err != nil {
+		return nil, err
+	}
+	select {
+	case p := <-c.orgPolicy:
+		if len(p) == 0 {
+			return nil, nil
+		}
+		return p, nil
+	case <-c.done:
+		return nil, c.Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (c *Client) readLoop() {
 	for {
 		var msg []byte
@@ -419,6 +449,11 @@ func (c *Client) readLoop() {
 				err = &RejectError{Code: Code(body[0]), Reason: string(body[1:])}
 			}
 			c.resolveAllow(err)
+		case msgOrgPolicy:
+			select {
+			case c.orgPolicy <- body:
+			default:
+			}
 		case msgPong:
 			select {
 			case c.pongs <- struct{}{}:

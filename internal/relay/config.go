@@ -101,6 +101,13 @@ type Config struct {
 
 	// SweepInterval is how often expired envelopes and mailboxes are dropped.
 	SweepInterval Duration `toml:"sweep_interval"`
+
+	// OrgPolicy is a file holding the organization's signed policy, which the relay
+	// hands any signed-in device that asks. The relay doesn't check it and needn't
+	// be trusted with it: a device keeps it only if a key its org installed signed
+	// it. It is read on each ask, so a new one goes out without a restart. Empty,
+	// devices are told there is none.
+	OrgPolicy string `toml:"org_policy"`
 }
 
 // Duration is a time.Duration that TOML spells like "168h".

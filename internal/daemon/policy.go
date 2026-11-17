@@ -10,13 +10,16 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // PolicyFiles says where the layers of policy above a repo live.
 type PolicyFiles struct {
-	Org, User string
+	// Org is where the organization's policy is. The zero Source is none.
+	Org  org.Source
+	User string
 	// Session reads a session's record, to find its ancestors. Nil means no session
 	// has any.
 	Session func(context.Context, event.SessionID) (event.SessionMeta, error)
@@ -44,8 +47,16 @@ func (f PolicyFiles) For(ctx context.Context, s api.NativeSession) (policy.Engin
 func (f PolicyFiles) Of(ctx context.Context, meta event.SessionMeta, entries []event.Entry) (policy.Engine, error) {
 	l := policy.Layers{Role: meta.Role}
 	var err error
-	if l.Org, err = policy.Load(f.Org); err != nil {
-		return nil, fmt.Errorf("organization policy: %w", err)
+	// An enrolled device with no policy it can trust runs nothing, rather than run
+	// as if the organization had said nothing.
+	st := org.Load(f.Org)
+	if st.Err != nil {
+		return nil, st.Err
+	}
+	if p := st.Policy; p != nil {
+		if l.Org, err = policy.ParseList(fmt.Sprintf("%s %s v%d", p.Path, p.Org, p.Version), p.Rules); err != nil {
+			return nil, fmt.Errorf("organization policy: %w", err)
+		}
 	}
 	if l.User, err = policy.Load(f.User); err != nil {
 		return nil, fmt.Errorf("policy: %w", err)

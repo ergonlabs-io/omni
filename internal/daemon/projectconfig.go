@@ -197,6 +197,8 @@ func LayerOf(source string) string {
 	switch {
 	case source == "(built-in default)":
 		return "builtin"
+	case strings.HasPrefix(source, config.OrgSourcePrefix):
+		return "org"
 	case config.IsProjectSource(source):
 		return "project"
 	case source == config.OverrideSource, source == "command line", strings.HasPrefix(source, "(cli"):

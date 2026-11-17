@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
 
 // AgentDefaults supplies the profile facts used by semantic checks. It is the
@@ -85,6 +87,11 @@ func LoadFromWith(home, agent string, defaults AgentDefaults, opts LoadOptions) 
 	}
 	loadEnvLayer(e, agent)
 
+	src := org.System(home)
+	if opts.Org != nil {
+		src = *opts.Org
+	}
+	e.org = org.Load(src)
 	runChecks(e)
 
 	if e.HasFatal() {

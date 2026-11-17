@@ -50,6 +50,7 @@ func runChecks(e *Effective) {
 	// the same *Effective, and every derived check would otherwise report
 	// its finding once per call.
 	e.checkIssues = nil
+	applyOrg(e)
 	scanCredentials(e)
 	checkUpstream(e)
 	checkRoutingCapability(e)

@@ -233,6 +233,7 @@ mailbox_max_messages = 32
 max_mailboxes = 10000
 max_mailboxes_per_source = 32 # open mailboxes from one network address
 client_ip_header = ""         # header a local TLS proxy puts the client address in
+org_policy = ""               # file with the organization's signed policy, handed to devices
 ```
 
 Every message carries about 1.2 KB of fixed overhead: a 47-byte routing header, a
@@ -262,6 +263,10 @@ queue full, sender quota, not listed, rate limited or expired. An acknowledgemen
 refused too; the device sends it again, or gets the message again when it next
 connects. The sender can try again later. A message
 larger than `max_envelope_bytes` ends the connection.
+
+`org_policy` names a file with the organization's signed policy. The relay reads it
+each time a device asks, and doesn't check it: devices accept it only with the
+organization's signature. See [Organization policy](../organization-policy/).
 
 For Kubernetes, see [Relay on Kubernetes](../relay-kubernetes/) for the Helm chart.
 

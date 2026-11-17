@@ -40,6 +40,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -269,7 +270,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
 	auditTap, stopAudit := startAudit(ctx, home, models, secrets, sessions, logger)
 	defer stopAudit()
-	rules := PolicyFiles{Org: config.OrgPolicyPath, User: config.UserPolicyPath(home), Session: sessions.Get, Project: projects.ProjectPolicy}
+	rules := PolicyFiles{Org: org.System(home), User: config.UserPolicyPath(home), Session: sessions.Get, Project: projects.ProjectPolicy}
 	recordings.SkillPolicy = func(ctx context.Context, id event.SessionID, project event.ProjectID) (policy.Engine, error) {
 		p, err := projects.GetProject(project)
 		if err != nil {

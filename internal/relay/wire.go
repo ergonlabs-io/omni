@@ -27,6 +27,8 @@ import (
 //	device -> relay   allow-list    0x50  signed allow-list (see AllowList)
 //	relay  -> device  allow ok      0x51
 //	relay  -> device  allow refused 0x52  code[1] reason (UTF-8)
+//	device -> relay   org policy?   0x60
+//	relay  -> device  org policy    0x61  signed policy, or nothing (see Config.OrgPolicy)
 //	relay  -> device  error         0x7f  code[1] reason, and the relay hangs up
 //
 // The device signs AuthMessage(challenge, origin), where origin is the relay URL it
@@ -49,6 +51,8 @@ const (
 	msgAllowList  byte = 0x50
 	msgAllowOK    byte = 0x51
 	msgAllowNo    byte = 0x52
+	msgOrgGet     byte = 0x60
+	msgOrgPolicy  byte = 0x61
 	msgError      byte = 0x7f
 
 	challengeLen = 32

@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -545,11 +547,47 @@ func (c *conn) readLoop() {
 			c.reply(frame(msgPong))
 		case msgAllowList:
 			c.handleAllowList(body)
+		case msgOrgGet:
+			c.handleOrgGet()
 		default:
 			c.fail(CodeMalformed, fmt.Sprintf("unknown message type %#02x", msg[0]))
 			return
 		}
 	}
+}
+
+// handleOrgGet hands over the org's signed policy, or nothing. What can't be read
+// is nothing as well, and so is an ask over the device's rate: the device keeps the
+// policy it had, and asks again later.
+func (c *conn) handleOrgGet() {
+	path := c.s.cfg.OrgPolicy
+	if path == "" || !c.s.limit.allow(c.dev, c.s.now()) {
+		c.reply(frame(msgOrgPolicy))
+		return
+	}
+	data, err := readOrgPolicy(path, c.s.cfg.maxFrame()-1)
+	if err != nil {
+		c.s.log.Warn("org policy: can't hand it out", "error", err)
+		c.reply(frame(msgOrgPolicy))
+		return
+	}
+	c.reply(frame(msgOrgPolicy, data))
+}
+
+func readOrgPolicy(path string, max int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > max {
+		return nil, fmt.Errorf("%s is over %d bytes", path, max)
+	}
+	return data, nil
 }
 
 func (c *conn) handleSend(env []byte) {

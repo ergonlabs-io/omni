@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
 
 // Mode controls how much omni does to a session's intercepted traffic.
@@ -323,6 +325,8 @@ type Effective struct {
 	// home is the omni home this was loaded from, where a client key has to be. Empty
 	// for an Effective that wasn't built by LoadFrom, which refuses any key.
 	home string
+	// org is the organization's policy, which applyOrg narrows everything to.
+	org org.Status
 }
 
 // OmniHome is the omni home this configuration was loaded from.

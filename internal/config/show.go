@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
 
 // Row is one printable line of `omni config show`: a dotted key, its
@@ -26,6 +28,14 @@ func (e *Effective) Rows() []Row {
 	var rows []Row
 	add := func(path, val, source string) { rows = append(rows, Row{path, val, source}) }
 
+	if st := e.org; st.Enrolled {
+		switch {
+		case st.Policy != nil:
+			add("org.policy", st.Policy.Label(), OrgSourcePrefix+" ("+st.Policy.Path+")")
+		default:
+			add("org.policy", "none it can trust: nothing runs", OrgSourcePrefix+" ("+org.SystemDir+")")
+		}
+	}
 	add("mode", fmt.Sprintf("%q", string(e.Mode.V)), e.Mode.Source)
 	add("record.enabled", fmt.Sprintf("%v", e.RecordEnabled.V), e.RecordEnabled.Source)
 	add("redact", fmt.Sprintf("%v", e.Redact.V), e.Redact.Source)

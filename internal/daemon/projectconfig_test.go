@@ -301,13 +301,15 @@ func TestARunningSessionFollowsItsProjectUntilPinned(t *testing.T) {
 
 func TestLayerOf(t *testing.T) {
 	for source, want := range map[string]string{
-		"(built-in default)":               "builtin",
-		"project settings of shop (prj_X)": "project",
-		"-c":                               "command",
-		"command line":                     "command",
-		"$OMNI_MODE":                       "env",
-		"/repo/.omni.conf:3":               "repo",
-		"/home/me/.omni/omni.conf:12":      "global",
+		"(built-in default)":                     "builtin",
+		"project settings of shop (prj_X)":       "project",
+		"-c":                                     "command",
+		"command line":                           "command",
+		"$OMNI_MODE":                             "env",
+		"/repo/.omni.conf:3":                     "repo",
+		"/home/me/.omni/omni.conf:12":            "global",
+		"org policy (acme v7)":                   "org",
+		"org policy (/etc/omni/org/policy.toml)": "org",
 	} {
 		if got := LayerOf(source); got != want {
 			t.Errorf("%q: %s, want %s", source, got, want)

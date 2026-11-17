@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
 
 // Project settings are a project's own layer of configuration: what a person set once
@@ -58,6 +59,8 @@ func IsProjectSource(source string) bool { return strings.HasPrefix(source, "pro
 type LoadOptions struct {
 	// Project is the settings of the project the session belongs to, or nil for none.
 	Project *ProjectLayer
+	// Org is where the organization's policy is. Nil is this device's: see org.System.
+	Org *org.Source
 }
 
 // LoadWith is Load with options.

@@ -14,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -43,6 +44,15 @@ func writePolicyFile(t *testing.T, path, text string) {
 	}
 }
 
+// writeOrgPolicy installs an org policy with one rule, as MDM would.
+func writeOrgPolicy(t *testing.T, src org.Source, rule string) {
+	t.Helper()
+	if err := os.MkdirAll(src.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePolicyFile(t, filepath.Join(src.Dir, org.MDMFile), fmt.Sprintf("org = \"acme\"\nversion = 1\nrules = [%q]\n", rule))
+}
+
 func decideBash(t *testing.T, e policy.Engine) policy.Decision {
 	t.Helper()
 	v, err := e.Check(context.Background(), policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "bash"}})
@@ -54,7 +64,7 @@ func decideBash(t *testing.T, e policy.Engine) policy.Decision {
 
 func TestPolicyFilesLayer(t *testing.T) {
 	dir := t.TempDir()
-	files := PolicyFiles{Org: filepath.Join(dir, "org"), User: filepath.Join(dir, "user")}
+	files := PolicyFiles{Org: org.ForTests(filepath.Join(dir, "org"), filepath.Join(dir, "cache"), dir), User: filepath.Join(dir, "user")}
 	rw, ro, granted := t.TempDir(), t.TempDir(), t.TempDir()
 	session := api.NativeSession{
 		Meta: event.SessionMeta{Folders: []event.Folder{{Path: rw, Access: event.AccessRW}, {Path: ro, Access: event.AccessRO}}},
@@ -78,7 +88,7 @@ func TestPolicyFilesLayer(t *testing.T) {
 	expect("no files", policy.Allow)
 	writePolicyFile(t, files.User, "tool bash * ask\n")
 	expect("the owner's", policy.Ask)
-	writePolicyFile(t, files.Org, "tool bash * allow\n")
+	writeOrgPolicy(t, files.Org, "tool bash * allow")
 	expect("the org beats the owner", policy.Allow)
 	writePolicyFile(t, config.ProjectConfigPath(ro), "policy = [\"tool bash * deny\"]\n")
 	expect("a read-only folder has no say", policy.Allow)
@@ -113,7 +123,12 @@ func TestAChildKeepsTheRulesAboveIt(t *testing.T) {
 func TestPolicyThatCantBeReadIsAnError(t *testing.T) {
 	bad := "tool bash * perhaps\n"
 	for name, setup := range map[string]func(t *testing.T, f PolicyFiles, repo string){
-		"org":  func(t *testing.T, f PolicyFiles, _ string) { writePolicyFile(t, f.Org, bad) },
+		"org": func(t *testing.T, f PolicyFiles, _ string) { writeOrgPolicy(t, f.Org, strings.TrimSpace(bad)) },
+		"org enrolled, no policy": func(t *testing.T, f PolicyFiles, _ string) {
+			if err := os.Mkdir(f.Org.Dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"user": func(t *testing.T, f PolicyFiles, _ string) { writePolicyFile(t, f.User, bad) },
 		"repo": func(t *testing.T, _ PolicyFiles, repo string) {
 			writePolicyFile(t, config.ProjectConfigPath(repo), "policy = [\"perhaps\"]\n")
@@ -127,7 +142,7 @@ func TestPolicyThatCantBeReadIsAnError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, repo := t.TempDir(), t.TempDir()
-			f := PolicyFiles{Org: filepath.Join(dir, "org"), User: filepath.Join(dir, "user")}
+			f := PolicyFiles{Org: org.ForTests(filepath.Join(dir, "org"), filepath.Join(dir, "cache"), dir), User: filepath.Join(dir, "user")}
 			setup(t, f, repo)
 			s := api.NativeSession{
 				Meta: event.SessionMeta{Folders: []event.Folder{{Path: repo, Access: event.AccessRW}}},
@@ -227,7 +242,7 @@ func TestPolicyFilesGiveABrowserChildNoShell(t *testing.T) {
 	dir := t.TempDir()
 	user := filepath.Join(dir, "user")
 	writePolicyFile(t, user, "tool bash * allow\ntool edit * allow\n")
-	files := PolicyFiles{Org: filepath.Join(dir, "org"), User: user}
+	files := PolicyFiles{Org: org.ForTests(filepath.Join(dir, "org"), filepath.Join(dir, "cache"), dir), User: user}
 	for role, want := range map[event.SessionRole]policy.Decision{"": policy.Allow, event.RoleBrowser: policy.Deny} {
 		e, err := files.Of(context.Background(), event.SessionMeta{Role: role}, nil)
 		if err != nil {

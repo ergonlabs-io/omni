@@ -19,6 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/projectlink"
 	"github.com/ergonlabs-io/omni/internal/relay"
 )
@@ -106,6 +107,8 @@ type PeerLinkOptions struct {
 	bundleEvery     time.Duration // how often the bundle is checked and sent: see peerbundle.go
 	nackEvery       time.Duration // the least time between NACKs
 	noBundles       bool          // send peers no bundles: for tests that count envelopes
+	org             *org.Source   // where the org's policy is; nil is this device's
+	orgEvery        time.Duration // how often a connected relay is asked for the org's policy
 }
 
 // PeerLink is the daemon's connections to its relays.
@@ -205,6 +208,13 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	}
 	if opts.keyRefusalEvery <= 0 {
 		opts.keyRefusalEvery = keyRefusalEvery
+	}
+	if opts.org == nil {
+		src := org.System(opts.Home)
+		opts.org = &src
+	}
+	if opts.orgEvery <= 0 {
+		opts.orgEvery = orgPolicyEvery
 	}
 	if opts.refusalsLost == nil {
 		opts.refusalsLost = (*relay.Client).RefusalsLost
@@ -881,6 +891,7 @@ func (l *relayLink) run(ctx context.Context) {
 		if watchAllow != nil {
 			allowDone.Go(watchAllow)
 		}
+		allowDone.Go(func() { l.watchOrgPolicy(ctx, c) })
 		l.set(func() {
 			l.c, l.state, l.next, l.reason, l.failures = c, api.RelayConnected, time.Time{}, "", 0
 		})

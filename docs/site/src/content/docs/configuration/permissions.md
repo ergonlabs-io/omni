@@ -269,7 +269,7 @@ would let that device see.
 
 | Layer | Where | Effect |
 |---|---|---|
-| Organization | `/etc/omni/policy` | Beats yours, in both directions |
+| Organization | `rules` in the [organization policy](../organization-policy/) | Beats yours and the project's, in both directions |
 | You | `~/.omni/policy` | Decides, where the organization doesn't |
 | Repository | `policy` in [`.omni.conf`](../per-project-config/) | Can only make an answer stricter |
 

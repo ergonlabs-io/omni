@@ -7,6 +7,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
@@ -385,7 +386,15 @@ func policyIssues(homes []string) []config.Issue {
 			out = append(out, config.Issue{Path: "policy", Message: err.Error(), Source: source, Level: config.LevelError})
 		}
 	}
-	files := []string{config.OrgPolicyPath}
+	// The org's policy is read by Load, which reports whether it can be trusted: see
+	// config.Effective.OrgPolicy. Its rules are parsed here, as the daemon will.
+	if home := firstOf(homes); home != "" {
+		if p := org.Load(org.System(home)).Policy; p != nil {
+			_, err := policy.ParseList(p.Path+" rules", p.Rules)
+			bad(p.Path, err)
+		}
+	}
+	var files []string
 	for _, home := range homes {
 		files = append(files, config.UserPolicyPath(home))
 	}
@@ -404,6 +413,13 @@ func policyIssues(homes []string) []config.Issue {
 	}
 	bad(path, err)
 	return out
+}
+
+func firstOf(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
 }
 
 func agentDefaults(agent string) config.AgentDefaults {

@@ -52,7 +52,7 @@ type (
 		Path      string          `json:"path,omitempty"`
 	}
 	// ProjectConfigEntry is one effective value for a session in the project, and
-	// what set it. layer is one of builtin, global, repo, project, env and command,
+	// what set it. layer is one of builtin, global, repo, project, env, command and org,
 	// and source names the file, variable or project.
 	ProjectConfigEntry struct {
 		Key    string `json:"key"`

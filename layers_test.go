@@ -49,6 +49,7 @@ var layers = map[string]layer{
 	"internal/enablement":   layerCore,
 	"internal/event":        layerCore,
 	"internal/glob":         layerCore,
+	"internal/policy/org":   layerCore, // the org's policy, read and checked; config narrows to it, policy applies its rules
 	"internal/keychain":     layerCore, // the OS keychain, for MCP sign-ins and provider keys
 	"internal/sessionbus":   layerCore,
 	"internal/sessionlog":   layerCore,
