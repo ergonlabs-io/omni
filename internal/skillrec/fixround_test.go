@@ -105,6 +105,10 @@ func TestTypedValuesTheDaemonFindsSensitiveKeepNothing(t *testing.T) {
 		}
 	}
 	for path, data := range files(t, rec.r.dir) {
+		// The capture key is random hex, which can hold a short digit string by chance.
+		if filepath.Base(path) == "key" && filepath.Base(filepath.Dir(path)) == "captures" {
+			continue
+		}
 		for _, v := range vals[:len(vals)-1] {
 			if strings.Contains(data, v) {
 				t.Fatalf("%s holds %q", path, v)
