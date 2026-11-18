@@ -1,12 +1,17 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/apikeys"
+	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
@@ -99,5 +104,107 @@ func TestOrgRetentionBindsTheSweep(t *testing.T) {
 	}
 	if days, err := m.RetentionDays(); err != nil || days != 20 {
 		t.Errorf("RetentionDays = %d, %v", days, err)
+	}
+}
+
+// H1: a native session on a Vertex backend that sets its own base_url is sent there,
+// so that is what allow.providers judges.
+func TestOrgProvidersGoByAVertexBackendsBaseURL(t *testing.T) {
+	conf := "[native]\nbackend = \"gcp\"\nmodel = \"claude-sonnet-5-5\"\n[backends.gcp]\napi_style = \"anthropic-vertex\"\nvertex_project = \"acme-prod-123\"\napi_key_helper = [\"/opt/bin/token\"]\n"
+	for name, c := range map[string]struct {
+		base string
+		ok   bool
+	}{
+		"its location's host": {"", true},
+		"another host":        {"base_url = \"https://evil.example\"\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := modelsIn(t, conf+c.base)
+			m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[allow]\nproviders = [\"vertex\"]\n")
+			err := m.ModelAllowed("", "claude-sonnet-5-5")
+			if (err == nil) != c.ok {
+				t.Fatalf("ModelAllowed = %v, want allowed %v", err, c.ok)
+			}
+			if !c.ok {
+				if _, _, err := m.Provider(event.SessionMeta{Model: "claude-sonnet-5-5"}); err == nil || !strings.Contains(err.Error(), "organization's policy") {
+					t.Fatalf("Provider = %v", err)
+				}
+			}
+		})
+	}
+}
+
+// H2: a mistake in the person's own config that the org refuses (here a model it
+// doesn't allow, which stops every session) doesn't turn the sweep off or loosen the
+// capture window: the org's ceiling is read from its policy alone.
+func TestOrgRetentionHoldsThroughAUsersMistake(t *testing.T) {
+	m := modelsIn(t, "[native]\nmodel = \"gpt-test\"\n[sessions]\nretention_days = 0\ncapture_retention_days = 30\n")
+	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[allow]\nmodels = [\"claude-*\"]\n[caps]\n\"sessions.retention_days\" = 20\n\"sessions.capture_retention_days\" = 2\n")
+	if _, err := m.load(); err == nil {
+		t.Fatal("the config should be refused for its model")
+	}
+	day := 24 * time.Hour
+	if got := m.Retention(); got != 20*day {
+		t.Errorf("Retention = %v, want the org's 20 days", got)
+	}
+	if got := m.CaptureRetention(); got != 2*day {
+		t.Errorf("CaptureRetention = %v, want the org's 2 days", got)
+	}
+	// A config that can't be read at all still gets the ceiling.
+	if err := os.WriteFile(config.GlobalConfigPath(m.Home), []byte("[sessions\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Retention(); got != 20*day {
+		t.Errorf("unreadable config: Retention = %v, want 20 days", got)
+	}
+	if got := m.CaptureRetention(); got != 2*day {
+		t.Errorf("unreadable config: CaptureRetention = %v, want 2 days", got)
+	}
+}
+
+// A policy that stops being trusted keeps the sweep going at the last ceiling read,
+// or, with none read, at omni's defaults: never off, never looser.
+func TestOrgRetentionHoldsWhenThePolicyCantBeRead(t *testing.T) {
+	day := 24 * time.Hour
+	m := modelsIn(t, "[sessions]\nretention_days = 0\ncapture_retention_days = 30\n")
+	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[caps]\n\"sessions.retention_days\" = 20\n\"sessions.capture_retention_days\" = 2\n")
+	if got := m.Retention(); got != 20*day {
+		t.Fatalf("Retention = %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(m.org.Dir, org.MDMFile), []byte("org = \"acme\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, capt := m.Retention(), m.CaptureRetention(); got != 20*day || capt != 2*day {
+		t.Errorf("after the policy broke: %v, %v, want the last ceilings 20 and 2 days", got, capt)
+	}
+
+	fresh := modelsIn(t, "[sessions]\nretention_days = 0\ncapture_retention_days = 30\n")
+	fresh.org = orgFiles(t, "org = \"acme\"\n")
+	if got, capt := fresh.Retention(), fresh.CaptureRetention(); got != config.DefaultRetentionDays*day || capt != config.DefaultCaptureRetentionDays*day {
+		t.Errorf("never read: %v, %v, want omni's defaults", got, capt)
+	}
+}
+
+// L2: the hourly sweep goes by the org's ceiling though omni.conf says never, and it
+// takes a wrapped agent's session whole, its recording with it.
+func TestOrgRetentionSweepsAWrappedSession(t *testing.T) {
+	m := modelsIn(t, "[sessions]\nretention_days = 0\n")
+	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[caps]\n\"sessions.retention_days\" = 20\n")
+	d := newRetentionDaemonKeeping(t, m.Retention)
+	d.session(t, event.SessionMeta{ID: "ses_wrapped", Kind: "claude"}, false, event.Item{ID: "itm_end", Body: event.Notice{Level: "info", Code: api.NoticeEnded, Text: "ended"}})
+	rec := filepath.Join(d.root, "ses_wrapped", "exchanges.jsonl")
+	if err := os.WriteFile(rec, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.srv.SweepSessions(ctx(t)); err != nil || len(got.Removed) != 0 {
+		t.Fatalf("today: %+v %v", got, err)
+	}
+	d.clock.Store(time.Now().Add(21 * 24 * time.Hour).UnixMilli())
+	got, err := d.srv.SweepSessions(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Removed) != 1 || !d.gone("ses_wrapped") {
+		t.Fatalf("after 21 days: %+v, gone %v", got, d.gone("ses_wrapped"))
 	}
 }

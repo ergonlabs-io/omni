@@ -741,6 +741,17 @@ var (
 	RequireKeys = []string{"sandbox.env.exclude", "read_only"}
 )
 
+// maxRetentionDays bounds a retention window: a hundred years.
+const maxRetentionDays = 36500
+
+// capMax is the largest value a cap can take.
+func capMax(key string) float64 {
+	if strings.HasSuffix(key, "_retention_days") || key == "sessions.retention_days" {
+		return maxRetentionDays
+	}
+	return maxBudgetUSD
+}
+
 // zeroCaps are the caps whose 0 is a limit of its own, not "none set": no nested
 // sessions, and captures removed as soon as nothing runs their session.
 var zeroCaps = map[string]bool{"native.max_depth": true, "sessions.capture_retention_days": true}
@@ -768,8 +779,13 @@ func parse(data []byte, path string) (*Policy, error) {
 	}
 	for k, v := range f.Caps {
 		switch {
+		case math.IsNaN(v) || math.IsInf(v, 0):
+			return nil, fmt.Errorf("%s: caps.%s has to be a number", path, k)
 		case v < 0:
 			return nil, fmt.Errorf("%s: caps.%s can't be below 0", path, k)
+		case v > capMax(k):
+			// A value past what an int holds would wrap below 0, which reads as no cap.
+			return nil, fmt.Errorf("%s: caps.%s can't be above %.0f", path, k, capMax(k))
 		case v == 0 && !zeroCaps[k]:
 			// 0 is "none set" for these, so an org's 0 could only read as no cap.
 			return nil, fmt.Errorf("%s: caps.%s has to be above 0: 0 would be no cap at all", path, k)

@@ -166,7 +166,7 @@ func applyOrg(e *Effective) {
 	if p.Restricts("providers") {
 		backends := maps.Clone(e.Backends.V)
 		for name, b := range backends {
-			if why := p.ProviderRefusal(b.Destination(), b.APIStyle); why != "" {
+			if why := p.ProviderRefusal(b.BaseURL); why != "" {
 				delete(backends, name)
 				e.checkIssues = append(e.checkIssues, Issue{
 					Path: "backends." + name, Message: why + ", so this backend is left out",
@@ -182,7 +182,7 @@ func applyOrg(e *Effective) {
 			upstream = e.agentDefaults.Upstream
 		}
 		if upstream != "" {
-			if why := p.ProviderRefusal(upstream, ""); why != "" {
+			if why := p.ProviderRefusal(upstream); why != "" {
 				e.checkIssues = append(e.checkIssues, Issue{Path: "upstream", Message: why, Source: src, Level: LevelError})
 			}
 		}
@@ -231,15 +231,6 @@ func (e *Effective) OrgDropped(name string) string {
 		}
 	}
 	return ""
-}
-
-// Destination is where a backend's requests go: Vertex's host for its location, or
-// its base URL.
-func (b Backend) Destination() string {
-	if b.APIStyle == APIStyleAnthropicVertex {
-		return VertexHost(b.VertexLocationOf())
-	}
-	return b.BaseURL
 }
 
 // HostOf is a URL's host without its port, or the text itself if it has none.

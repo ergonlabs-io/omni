@@ -139,48 +139,45 @@ func (m Models) orgAllows(eff *config.Effective, model string) error {
 	if !p.Restricts("hosts") && !p.Restricts("providers") {
 		return nil
 	}
-	base, style, err := m.destFor(eff, model)
+	base, err := m.destFor(eff, model)
 	if err != nil {
 		return err
 	}
 	if host := config.HostOf(base); !p.Allowed("hosts", host) {
 		return fmt.Errorf("the organization's policy doesn't allow %s, where %s would be sent, so nothing was", host, model)
 	}
-	if why := p.ProviderRefusal(base, style); why != "" {
+	if why := p.ProviderRefusal(base); why != "" {
 		return fmt.Errorf("%s, so nothing was sent for %s", why, model)
 	}
 	return nil
 }
 
-// destFor is where a session on model sends its requests, and in which API style:
-// its backend's, or its family's own API's.
-func (m Models) destFor(eff *config.Effective, model string) (base, style string, err error) {
+// destFor is where a session on model sends its requests: its backend's base URL,
+// which a Vertex backend's is too (its location's host unless it set its own), or
+// its family's own API's.
+func (m Models) destFor(eff *config.Effective, model string) (string, error) {
 	if name := eff.NativeBackend.V; name != "" {
 		b, ok := eff.Backends.V[name]
 		if !ok {
 			if why := eff.OrgDropped(name); why != "" {
-				return "", "", fmt.Errorf("native.backend names %q: %s", name, why)
+				return "", fmt.Errorf("native.backend names %q: %s", name, why)
 			}
-			return "", "", fmt.Errorf("native.backend names %q, and there is no such backend", name)
+			return "", fmt.Errorf("native.backend names %q, and there is no such backend", name)
 		}
-		if b.VertexProject.Source != "" {
-			return config.VertexHost(b.VertexLocationOf()), config.APIStyleAnthropicVertex, nil
-		}
-		style, _ := b.StyleFor(model)
-		return b.BaseURL, style, nil
+		return b.BaseURL, nil
 	}
 	family, ok := provider.FamilyOf(model)
 	if !ok {
-		return "", "", fmt.Errorf("omni can't tell which API serves model %q", model)
+		return "", fmt.Errorf("omni can't tell which API serves model %q", model)
 	}
-	base = m.bases[family]
+	base := m.bases[family]
 	if base == "" {
 		base = provider.DefaultBase(family)
 	}
 	if base == "" {
-		return "", "", fmt.Errorf("omni can't tell where the %s API is", family)
+		return "", fmt.Errorf("omni can't tell where the %s API is", family)
 	}
-	return base, family, nil
+	return base, nil
 }
 
 // Default is the model of a session that names none, or nothing if config has none.
@@ -517,13 +514,85 @@ func (m Models) SandboxEnvIn(id event.ProjectID) config.SandboxEnv {
 // Retention is sessions.retention_days, and 0 when nothing is to be deleted for
 // its age on its own. A config that can't be read gives 0 too: deleting can't be
 // undone, so it waits for a setting that reads, rather than going by a default
-// the person may have changed.
+// the person may have changed. The organization's ceiling holds whatever the
+// person's config says, or whether it reads: see retentionCeilings.
 func (m Models) Retention() time.Duration {
-	eff, err := m.load()
-	if err != nil || eff.SessionsRetentionDays.V < 1 {
-		return 0
+	days, _ := m.retentionDays()
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// retentionDays is the retention in days, after the org's ceiling, and why the
+// person's own setting couldn't be read, if it couldn't.
+func (m Models) retentionDays() (int, error) {
+	days := 0
+	eff, err := m.userConfig()
+	if err == nil {
+		days = max(eff.SessionsRetentionDays.V, 0)
 	}
-	return time.Duration(eff.SessionsRetentionDays.V) * 24 * time.Hour
+	if ceil, ok := m.retentionCeilings().days(); ok && (days < 1 || days > ceil) {
+		days = ceil
+	}
+	return days, err
+}
+
+// userConfig is config as it is now, with what the org refuses left in: what omni
+// keeps and deletes isn't a session, and a person's mistake (a model the org doesn't
+// allow, say) mustn't turn the org's retention off. A config that can't be read at
+// all is an error.
+func (m Models) userConfig() (*config.Effective, error) {
+	src := m.orgSource()
+	eff, err := config.LoadFromWith(m.Home, NativeAgent, config.AgentDefaults{}, config.LoadOptions{Org: &src})
+	if err != nil {
+		return nil, err
+	}
+	if err := eff.Override(m.Overrides, config.OverrideSource); err != nil {
+		return nil, err
+	}
+	return eff, nil
+}
+
+// orgRetention is the org's retention ceilings, in days. A field below 0 is none.
+type orgRetention struct{ sessions, captures int }
+
+func (r orgRetention) days() (int, bool)    { return r.sessions, r.sessions > 0 }
+func (r orgRetention) capture() (int, bool) { return r.captures, r.captures >= 0 }
+
+// lastRetention is the last ceiling each org source was read with, so a policy that
+// stops being readable (expired, say) doesn't turn the sweep off or loosen it.
+var (
+	lastRetentionMu sync.Mutex
+	lastRetention   = map[string]orgRetention{}
+)
+
+// retentionCeilings reads the org's retention caps from its policy alone, apart from
+// the person's config. An enrolled device with no policy it can trust keeps the last
+// ceilings it read, or, with none, omni's defaults: the sweep goes on, never looser.
+func (m Models) retentionCeilings() orgRetention {
+	src := m.orgSource()
+	key := src.Dir + "\x00" + src.Cache
+	st := org.Load(src)
+	switch {
+	case !st.Enrolled:
+		return orgRetention{-1, -1}
+	case st.Err != nil:
+		lastRetentionMu.Lock()
+		defer lastRetentionMu.Unlock()
+		if r, ok := lastRetention[key]; ok {
+			return r
+		}
+		return orgRetention{config.DefaultRetentionDays, config.DefaultCaptureRetentionDays}
+	}
+	r := orgRetention{-1, -1}
+	if c, ok := st.Policy.Caps["sessions.retention_days"]; ok {
+		r.sessions = int(c)
+	}
+	if c, ok := st.Policy.Caps["sessions.capture_retention_days"]; ok {
+		r.captures = int(c)
+	}
+	lastRetentionMu.Lock()
+	lastRetention[key] = r
+	lastRetentionMu.Unlock()
+	return r
 }
 
 // Audit is the [audit] table of omni.conf: where the audit trail goes, if anywhere.
@@ -537,14 +606,10 @@ func (m Models) Audit() config.Audit {
 	return eff.Audit
 }
 
-// RetentionDays is sessions.retention_days as omni.conf says, or why it can't be
-// read.
+// RetentionDays is sessions.retention_days as omni.conf says, under the org's
+// ceiling, or why it can't be read.
 func (m Models) RetentionDays() (int, error) {
-	eff, err := m.load()
-	if err != nil {
-		return 0, err
-	}
-	return eff.SessionsRetentionDays.V, nil
+	return m.retentionDays()
 }
 
 // CheckpointRetention is how old a native session's checkpoint can get: the
@@ -560,13 +625,17 @@ func (m Models) CheckpointRetention() time.Duration {
 }
 
 // CaptureRetention is sessions.capture_retention_days. A config that can't be read
-// gives the default, the week omni states, not something longer.
+// gives the default, the week omni states, not something longer, and the org's
+// ceiling holds over either.
 func (m Models) CaptureRetention() time.Duration {
-	eff, err := m.load()
-	if err != nil || eff.SessionsCaptureRetentionDays.V < 0 {
-		return api.DefaultCaptureRetention
+	keep := api.DefaultCaptureRetention
+	if eff, err := m.userConfig(); err == nil && eff.SessionsCaptureRetentionDays.V >= 0 {
+		keep = time.Duration(eff.SessionsCaptureRetentionDays.V) * 24 * time.Hour
 	}
-	return time.Duration(eff.SessionsCaptureRetentionDays.V) * 24 * time.Hour
+	if ceil, ok := m.retentionCeilings().capture(); ok {
+		keep = min(keep, time.Duration(ceil)*24*time.Hour)
+	}
+	return keep
 }
 
 // SandboxExternal is sandbox.external. A config that can't be read says no: it is

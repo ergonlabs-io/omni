@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -309,7 +311,12 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitUnavailable
 	}
 	defer guard.close()
-	own, err := profile.JoinSettings(append(append(append(limits, reach.restrictions()...), guard.flags()...), idle.flags()...))
+	pinned, err := orgPinnedEnv(eff, p, srv.URL(), inv.AgentArgs)
+	if err != nil {
+		errorf("%v", err)
+		return exitConfig
+	}
+	own, err := profile.JoinSettings(append(append(append(append(limits, reach.restrictions()...), guard.flags()...), idle.flags()...), pinned...))
 	if err != nil {
 		errorf("%v", err)
 		return exitSoftware
@@ -722,8 +729,36 @@ func orgProviderGate(eff *config.Effective, upstream *url.URL) []proxy.RawMiddle
 		return nil
 	}
 	return []proxy.RawMiddleware{proxy.DestinationGateMiddleware(upstream, func(dest *url.URL) string {
-		return org.ProviderRefusal(dest.String(), "")
+		return org.ProviderRefusal(dest.String())
 	})}
+}
+
+// orgPinnedEnv keeps a wrapped Claude Code on omni's proxy under a provider list.
+// Its own settings files can set env too (CLAUDE_CODE_USE_BEDROCK, ANTHROPIC_BASE_URL),
+// which would send it around the proxy. Settings given with --settings come ahead of
+// the user's, the project's and the local ones, so omni gives its own there: the base
+// URL is the proxy, and no provider is called directly. Claude Code keeps only the
+// last --settings, so one the person typed would undo this, and the launch refuses.
+// An organization's managed settings still come first: they are its own.
+func orgPinnedEnv(eff *config.Effective, p *profile.Profile, proxyURL string, agentArgs []string) ([]string, error) {
+	if p.Name != "claude" || !eff.OrgPolicy().Policy.Restricts("providers") {
+		return nil, nil
+	}
+	if slices.ContainsFunc(agentArgs, typedSettings) {
+		return nil, errors.New("the organization's policy allows only some providers, and your --settings would replace the ones that keep Claude Code on omni's proxy: leave it off")
+	}
+	env := map[string]string{}
+	for _, name := range directProviderEnv {
+		env[name] = "0"
+	}
+	if p.BaseURLEnv != "" {
+		env[p.BaseURLEnv] = proxyURL
+	}
+	data, err := json.Marshal(map[string]any{"env": env})
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--settings=" + string(data)}, nil
 }
 
 // directProviderEnv are the variables that send Claude Code to a provider itself,

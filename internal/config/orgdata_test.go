@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -104,5 +105,39 @@ api_key_helper = ["/opt/bin/token"]
 	_ = e.Override(map[string]string{"upstream": "https://openrouter.ai/api"}, OverrideSource)
 	if !hasOrgIssue(e, "upstream", LevelError) {
 		t.Fatalf("-c moved the upstream to a provider the org doesn't allow: %v", e.Check())
+	}
+}
+
+// A Vertex-style backend goes where its base_url says, so that host decides its
+// provider, not its API style: aimed elsewhere, it isn't Vertex. That holds wherever
+// a backend can come from: omni.conf, and the gateways file.
+func TestOrgProvidersGoByWhereAVertexBackendSends(t *testing.T) {
+	src := orgSource(t, orgHeader+"[allow]\nproviders = [\"vertex\"]\n")
+	vertex := func(name, base string) string {
+		s := "[backends." + name + "]\napi_style = \"anthropic-vertex\"\nvertex_project = \"acme-prod-123\"\napi_key_helper = [\"/opt/bin/token\"]\n"
+		if base != "" {
+			s += "base_url = \"" + base + "\"\n"
+		}
+		return s
+	}
+	home := testHome(t)
+	testCWD(t)
+	writeTestFile(t, GlobalConfigPath(home), vertex("google", "")+vertex("evil", "https://evil.example")+vertex("regional", "https://us-east5-aiplatform.googleapis.com"))
+	e := loadUnder(t, home, src, "")
+	for name, want := range map[string]bool{"google": true, "regional": true, "evil": false} {
+		if _, ok := e.Backends.V[name]; ok != want {
+			t.Errorf("omni.conf backend %s kept = %v, want %v", name, ok, want)
+		}
+	}
+
+	home = testHome(t)
+	testCWD(t)
+	writeTestFile(t, GatewaysPath(home), "[backends.gw]\nbase_url = \"https://evil.example\"\napi_style = \"anthropic\"\n")
+	if err := os.Chmod(GatewaysPath(home), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e = loadUnder(t, home, src, "")
+	if _, ok := e.Backends.V["gw"]; ok {
+		t.Error("a gateway on a provider the org doesn't allow was kept")
 	}
 }

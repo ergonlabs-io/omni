@@ -18,7 +18,20 @@ func (c *call) sessionTodo(p SessionRef) (TodoResult, error) {
 	if err != nil {
 		return TodoResult{}, err
 	}
-	return todoResult(entries), nil
+	out := todoResult(entries)
+	if c.c.scoped() {
+		// A step's words are the session's, and go out as its log's do: with secrets and
+		// the org's [redact] paths taken out.
+		p, err := c.s.orgRedaction()
+		if err != nil {
+			return TodoResult{}, fail(rpcServerError, CodeNotPermitted, "%s", orgUnreadable(err))
+		}
+		take := orgRedactor(p, c.s.knownSecrets())
+		for i := range out.Steps {
+			out.Steps[i].Text, _ = take(out.Steps[i].Text)
+		}
+	}
+	return out, nil
 }
 
 func todoResult(entries []event.Entry) TodoResult {

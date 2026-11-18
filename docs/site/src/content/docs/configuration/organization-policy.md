@@ -110,7 +110,8 @@ Dotted keys go in quotes. Caps can also be set on every key in `[budget]` and on
 `native.tree_max_tokens`, `native.tree_max_minutes`, `native.tree_max_tasks` and
 `native.max_steps`. A cap has to be above 0, except `native.max_depth`, where 0 means
 no nested sessions, and `sessions.capture_retention_days`, where 0 removes captures
-at once. Every cap but the dollar ones is a whole number. A key omni doesn't know makes the whole policy untrusted, so a
+at once. Every cap but the dollar ones is a whole number, none can be infinite, and
+a retention window is at most 36500 days. A key omni doesn't know makes the whole policy untrusted, so a
 setting the device can't enforce never looks enforced.
 
 What each setting binds:
@@ -156,13 +157,20 @@ host they are sent to, not by the model's name: the same model can be on more th
 |---|---|
 | `anthropic` | `api.anthropic.com` |
 | `openai` | `api.openai.com`, and `chatgpt.com` for Codex |
-| `bedrock` | Amazon Bedrock: `bedrock*.amazonaws.com`, `bedrock*.api.aws` |
-| `vertex` | Google Vertex AI: the `aiplatform` hosts of `googleapis.com`, and any backend with `api_style = "anthropic-vertex"` |
+| `bedrock` | Amazon Bedrock's runtime: `bedrock-runtime.<region>.amazonaws.com` (and `-fips`, and `.com.cn`), its VPC endpoints `vpce-….bedrock-runtime.<region>.vpce.amazonaws.com`, and `bedrock-mantle.<region>.api.aws`. Nothing else under `amazonaws.com` |
+| `vertex` | Google Vertex AI: the `aiplatform` hosts of `googleapis.com` |
 | `azure` | `*.openai.azure.com`, `*.services.ai.azure.com`, `*.cognitiveservices.azure.com` |
 | `gemini` | `generativelanguage.googleapis.com` |
 | `openrouter` | `openrouter.ai` |
 | `local` | this device: `localhost`, `127.0.0.0/8`, `::1` |
-| `other` | any other host, such as your own gateway. Allowing it allows every such host, so pin them with `allow.hosts` |
+| `other` | any other host, such as your own gateway |
+
+The provider is the host a request is sent to, whatever API style it speaks: a
+backend with `api_style = "anthropic-vertex"` and its own `base_url` is that host's
+provider, not `vertex`. `local`, `other` and `azure` are broad: `local` is anything
+listening on this device, `other` any host omni doesn't know, and `azure` any
+customer's Azure endpoint. An organization that allows one of them should pin the
+hosts with `allow.hosts`.
 
 Any other name, a pattern like `"*"`, or a different case makes the policy untrusted.
 The list is checked:
@@ -178,7 +186,13 @@ The list is checked:
   with `X-Omni-Error: org-provider`.
 - `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` and `CLAUDE_CODE_USE_FOUNDRY`
   make Claude Code call a provider itself, around omni's proxy, where nothing can see
-  where its requests go. Under a provider list, a launch with any of them set refuses.
+  where its requests go. Under a provider list, a launch with any of them set in the
+  environment or in `env` refuses. Claude Code's own settings files can set them, and
+  `ANTHROPIC_BASE_URL`, too, so omni gives Claude Code its own `--settings` that turn
+  them off and point it at the proxy. Those come ahead of the user's, the project's
+  and the local settings. A `--settings` you type would replace omni's, so under a
+  provider list the launch refuses it. Managed settings, which an organization
+  installs, still come first.
 
 Every refusal says it is the organization's rule. Codex's own `[model_providers]`
 config can also send its model calls around omni's proxy, which omni can't see from
@@ -194,8 +208,11 @@ outside; `providers` holds for what passes omni.
 - A relative pattern holds inside any folder, at any depth: `secrets/**` is
   `**/secrets/**`, and `**/*.pem` is any `.pem` file.
 - Paths are cleaned first, so `a/../secrets` is `secrets`, matched without regard to
-  case, and, where omni resolves a path (a ref, a file a tool call names), also with
-  its links followed. A path omni can't resolve counts as one of them.
+  case or Unicode form (NFC), and, where omni resolves a path (a ref, a file a tool
+  call names), also with its links followed. A path omni can't resolve counts as one.
+- In a message's words, only a word with a `/` or a `.` in it is taken for a path, so
+  `secrets/` and `key.pem` are taken out and the bare word `secrets` isn't.
+- A pattern starting with `~` is refused: write the absolute path.
 
 What they bind:
 
@@ -204,10 +221,13 @@ What they bind:
   artifact whose content came from one, refuses the message. A path named in a
   message's words is taken out (`[path withheld by organization policy]`), and the
   sender is told, as for a secret. A topic subscription never covers one.
-- **A shared session,** as a named client or paired device sees it: a tool call or
-  approval that names one of these paths, or a diff of one, is withheld whole, as
-  what it carries can be the file. Every other entry has the paths taken out of its
-  words. The owner's own clients see everything.
+- **A shared session,** as a named client or paired device sees it, and its to-do
+  list: **every command a session runs is withheld whole**, with its output, as soon as
+  the policy names any path. What a command reads can't be told from its words
+  (`cat link/key`, `cat sec*/key` and `grep -r pw .` all read one), so none goes.
+  A tool call or approval that names one of these paths in its input or output, or a
+  diff of one, is withheld whole too. Every other entry has the paths taken out of
+  its words. The owner's own clients see everything.
 
 It doesn't keep the files out of a session's own model context: a session can read
 them, and what it reads goes to the model provider, which `providers` chooses. To keep
@@ -229,9 +249,23 @@ other key in `[caps]`. A person can keep things for less time, never for more:
   browser, and the stored requests that carried them to a model. A cap of 0 removes
   them as soon as nothing runs their session.
 
-omni's own sweep does the deleting, every hour, as it does without a policy. Each cap
-is a whole number of days. While a policy can't be trusted, the sweep deletes nothing:
-deleting can't be undone, and nothing runs to make more.
+omni's own sweep does the deleting, every hour, as it does without a policy. A session
+goes whole, a wrapped agent's recording with it, and a session a schedule started goes
+like any other. Captures, and the stored requests that carried them, go by the capture
+window. Each cap is a whole number of days, at most
+36500.
+
+The org's caps are read from its policy alone, so a mistake in a person's own config
+(a model the policy doesn't allow, a file that won't parse) doesn't turn the sweep off
+or lengthen the windows. While the policy can't be trusted, the sweep keeps going
+under the last caps it read, or, with none, omni's defaults (90 days, and 7 for
+captures).
+
+The sweep leaves some sessions, whatever their age, and the caps don't change that: a
+session that is still running, or whose writer stopped without ending it (recovery
+works from it), one waiting for an approval, one whose log can't be read, one a
+client follows, and every session in a tree with one of those. `omni sessions gc`
+says which it left and why.
 
 ## Teams and budgets
 

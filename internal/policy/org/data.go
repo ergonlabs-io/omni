@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Data controls: which providers a model request may go to, which paths never leave
@@ -18,7 +20,7 @@ import (
 const (
 	ProviderAnthropic  = "anthropic"  // api.anthropic.com
 	ProviderOpenAI     = "openai"     // api.openai.com, and chatgpt.com for Codex
-	ProviderBedrock    = "bedrock"    // Amazon Bedrock: bedrock*.amazonaws.com, bedrock*.api.aws
+	ProviderBedrock    = "bedrock"    // Amazon Bedrock's runtime endpoints: see bedrockHost
 	ProviderVertex     = "vertex"     // Google Vertex AI: the aiplatform hosts of googleapis.com
 	ProviderAzure      = "azure"      // Azure OpenAI and AI Foundry
 	ProviderGemini     = "gemini"     // generativelanguage.googleapis.com
@@ -36,17 +38,11 @@ var Providers = []string{
 	ProviderGemini, ProviderOpenRouter, ProviderLocal, ProviderOther,
 }
 
-// apiStyleVertex is config's anthropic-vertex style: a backend that has it calls
-// Vertex AI wherever its base URL says.
-const apiStyleVertex = "anthropic-vertex"
-
-// ProviderOf says which provider a request to base goes to. style is the API style
-// the request is sent in, which only Vertex's tells apart. A base that can't be read
-// is ProviderOther, which a list without it refuses.
-func ProviderOf(base, style string) string {
-	if style == apiStyleVertex {
-		return ProviderVertex
-	}
+// ProviderOf says which provider a request to base goes to, by its host alone: the
+// host it is sent to, whatever API style it speaks, so a Vertex-style backend aimed
+// at another host is that host's. A base that can't be read is ProviderOther, which
+// a list without it refuses.
+func ProviderOf(base string) string {
 	return ProviderOfHost(hostOf(base))
 }
 
@@ -54,7 +50,6 @@ func ProviderOf(base, style string) string {
 // to case or a trailing dot.
 func ProviderOfHost(host string) string {
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
-	first, _, _ := strings.Cut(h, ".")
 	switch {
 	case h == "":
 		return ProviderOther
@@ -66,7 +61,7 @@ func ProviderOfHost(host string) string {
 		return ProviderAnthropic
 	case h == "api.openai.com" || h == "chatgpt.com":
 		return ProviderOpenAI
-	case strings.HasPrefix(first, "bedrock") && (strings.HasSuffix(h, ".amazonaws.com") || strings.HasSuffix(h, ".api.aws")):
+	case bedrockHost.MatchString(h):
 		return ProviderBedrock
 	case h == "aiplatform.googleapis.com" || strings.HasSuffix(h, "-aiplatform.googleapis.com") ||
 		(strings.HasPrefix(h, "aiplatform.") && strings.HasSuffix(h, ".rep.googleapis.com")):
@@ -81,6 +76,18 @@ func ProviderOfHost(host string) string {
 	}
 	return ProviderOther
 }
+
+// bedrockHost is Amazon Bedrock's own endpoints, and nothing else under amazonaws.com:
+// the runtime (FIPS too) in a region, its interface VPC endpoints, and the
+// OpenAI-compatible bedrock-mantle endpoints.
+var bedrockHost = regexp.MustCompile(`^(?:` +
+	`bedrock-runtime(?:-fips)?\.` + awsRegion + `\.amazonaws\.com(?:\.cn)?` +
+	`|vpce-[a-z0-9-]+\.bedrock-runtime\.` + awsRegion + `\.vpce\.amazonaws\.com(?:\.cn)?` +
+	`|bedrock-mantle\.` + awsRegion + `\.api\.aws` +
+	`)$`)
+
+// awsRegion is an AWS region's name: us-east-1, us-gov-west-1, cn-north-1.
+const awsRegion = `[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+`
 
 func loopback(h string) bool {
 	ip := net.ParseIP(strings.Trim(h, "[]"))
@@ -107,11 +114,11 @@ func (p *Policy) ProviderAllowed(provider string) bool {
 
 // ProviderRefusal is what a refusal of a request to base says, or "" if the policy
 // allows it. It names the org's rule, so nobody takes it for a fault of their own.
-func (p *Policy) ProviderRefusal(base, style string) string {
+func (p *Policy) ProviderRefusal(base string) string {
 	if !p.Restricts("providers") {
 		return ""
 	}
-	prov := ProviderOf(base, style)
+	prov := ProviderOf(base)
 	if p.ProviderAllowed(prov) {
 		return ""
 	}
@@ -148,17 +155,21 @@ func (p *Policy) Redacted(path string) bool {
 func (p *Policy) redactPatterns() []string {
 	out := make([]string, len(p.RedactPaths))
 	for i, pat := range p.RedactPaths {
-		out[i] = strings.ToLower(pat)
+		out[i] = foldName(pat)
 	}
 	return out
 }
 
 // RedactMatch says whether one [redact] pattern holds path, as Redacted matches.
-func RedactMatch(pattern, path string) bool { return matchRedact(strings.ToLower(pattern), path) }
+func RedactMatch(pattern, path string) bool { return matchRedact(foldName(pattern), path) }
 
-// matchRedact matches a lower-cased pattern against path.
+// foldName is a name as [redact] compares it: in NFC, so an é a Mac spells as e and
+// an accent is the é typed, and in lower case.
+func foldName(s string) string { return strings.ToLower(norm.NFC.String(s)) }
+
+// matchRedact matches a folded pattern against path.
 func matchRedact(pat, path string) bool {
-	path = filepath.Clean(strings.ToLower(path))
+	path = filepath.Clean(foldName(path))
 	if filepath.IsAbs(pat) {
 		return filepath.IsAbs(path) && MatchPath(pat, path)
 	}
@@ -228,6 +239,8 @@ func parseRedact(path string, in []string) ([]string, error) {
 			return nil, fmt.Errorf("%s: redact.paths %q is empty, padded or not one line", path, pat)
 		case filepath.Clean(pat) != pat || pat == "." || pat == "/":
 			return nil, fmt.Errorf("%s: redact.paths %q has to be a clean path pattern", path, pat)
+		case strings.HasPrefix(pat, "~"):
+			return nil, fmt.Errorf("%s: redact.paths %q: ~ is nobody's home in particular; write the absolute path, or a pattern relative to the folders", path, pat)
 		case !filepath.IsAbs(pat) && !filepath.IsLocal(pat):
 			return nil, fmt.Errorf("%s: redact.paths %q has to be absolute, or inside a folder (no ..)", path, pat)
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/policy/org"
+	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/proxy"
 )
 
@@ -78,5 +80,45 @@ func TestALaunchAroundTheProxyIsRefused(t *testing.T) {
 	}
 	if err := orgDirectProvider(orgEff(t, ""), []string{"CLAUDE_CODE_USE_BEDROCK=1"}); err != nil {
 		t.Errorf("no provider list: %v", err)
+	}
+}
+
+// M4: Claude Code's own settings files can set env that sends it around the proxy, so
+// under a provider list omni pins it in its own --settings, which come ahead of them.
+// A --settings the person types would replace omni's, so the launch refuses it.
+func TestALaunchPinsClaudeCodeToTheProxy(t *testing.T) {
+	eff := orgEff(t, "[allow]\nproviders = [\"bedrock\"]\n")
+	claude := profile.Lookup("claude")
+	args, err := orgPinnedEnv(eff, claude, "http://127.0.0.1:4242", []string{"-p", "hi"})
+	if err != nil || len(args) != 1 {
+		t.Fatalf("%v %v", args, err)
+	}
+	joined, err := profile.JoinSettings(append([]string{`--settings={"permissions":{"deny":["x"]}}`}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Env         map[string]string `json:"env"`
+		Permissions map[string]any    `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(joined[0], "--settings=")), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Env[claude.BaseURLEnv] != "http://127.0.0.1:4242" || settings.Permissions == nil {
+		t.Fatalf("settings %+v", settings)
+	}
+	for _, name := range directProviderEnv {
+		if settings.Env[name] != "0" {
+			t.Errorf("%s = %q", name, settings.Env[name])
+		}
+	}
+	if _, err := orgPinnedEnv(eff, claude, "http://127.0.0.1:4242", []string{"--settings", "mine.json"}); err == nil || !strings.Contains(err.Error(), "organization's policy") {
+		t.Fatalf("a typed --settings: %v", err)
+	}
+	if a, _ := orgPinnedEnv(orgEff(t, ""), claude, "http://x", nil); a != nil {
+		t.Fatal("pinned with no provider list")
+	}
+	if a, _ := orgPinnedEnv(eff, profile.Lookup("codex"), "http://x", nil); a != nil {
+		t.Fatal("pinned codex's settings")
 	}
 }

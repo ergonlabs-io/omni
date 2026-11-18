@@ -143,6 +143,11 @@ func TestOrgRedactionOnASharedSession(t *testing.T) {
 		"its location":    event.ToolCall{ToolCallID: "t2", Tool: "read", Title: "Read", Locations: []event.Location{{Path: "/work/app/secrets/db.yaml"}}},
 		"what it saw":     event.ToolCall{ToolCallID: "t3", Tool: "read", Title: "Read", Seen: &event.FileSeen{Path: "/work/app/Secrets/db.yaml", Hash: "h"}},
 		"a command":       event.ToolCall{ToolCallID: "t4", Tool: "bash", Title: "cat certs/web.pem", RawInput: json.RawMessage(`{"command":"cat certs/web.pem"}`)},
+		"a link":          event.ToolCall{ToolCallID: "t7", Tool: "bash", ToolKind: event.ToolKindExecute, Title: "cat link/key", RawInput: json.RawMessage(`{"command":"cat link/key"}`)},
+		"a glob":          event.ToolCall{ToolCallID: "t8", Tool: "bash", ToolKind: event.ToolKindExecute, Title: "cat sec*/key", RawInput: json.RawMessage(`{"command":"cat sec*/key"}`)},
+		"a search":        event.ToolCall{ToolCallID: "t9", Tool: "bash", ToolKind: event.ToolKindExecute, Title: "grep -r pw .", RawInput: json.RawMessage(`{"command":"grep -r pw ."}`)},
+		"a background":    event.ToolCall{ToolCallID: "t10", Tool: "shell", Title: "run", Process: &event.ProcessRef{}},
+		"a search's hits": event.ToolCall{ToolCallID: "t11", Tool: "search", ToolKind: event.ToolKindSearch, Title: "Search pw", RawInput: json.RawMessage(`{"pattern":"pw"}`), RawOutput: json.RawMessage(`"secrets/db.yaml:3: pw: hunter2"`)},
 		"a diff":          event.Diff{Changes: []event.FileChange{{Path: "/work/app/secrets/db.yaml", Patch: "+password: x"}}},
 		"an approval ask": event.ApprovalRequest{ToolCallID: "t5", Title: "Write /work/app/secrets/new.yaml", Subject: event.Subject{Type: "tool", Tool: "write"}},
 	} {
@@ -186,4 +191,34 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// M3: session.todo, which a shared client may call, gives a step's words as the log
+// would: with the org's [redact] paths taken out. The owner gets them whole.
+func TestSessionTodoIsRedactedForASharedClient(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = redacting
+	h.start()
+	c := h.client("a")
+	s := h.session(c, "a")
+	h.seed(s.ID, event.Todo{Steps: []event.TodoStep{{Text: "rotate the key in secrets/db.yaml", Status: event.StepPending}}})
+	todo := func(conn *conn) TodoResult {
+		t.Helper()
+		got, err := (&call{ctx: context.Background(), s: h.srv, c: conn}).sessionTodo(SessionRef{SessionID: s.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := todo(&conn{s: h.srv, sharingName: "viewer"}); len(got.Steps) != 1 || strings.Contains(got.Steps[0].Text, "secrets/db.yaml") || !strings.Contains(got.Steps[0].Text, org.RedactedMarker) {
+		t.Fatalf("shared: %+v", got.Steps)
+	}
+	if got := todo(&conn{s: h.srv}); got.Steps[0].Text != "rotate the key in secrets/db.yaml" {
+		t.Fatalf("owner: %+v", got.Steps)
+	}
+	untrustedOrg(h.srv)
+	h.srv.orgPolicy = orgCache{}
+	if _, err := (&call{ctx: context.Background(), s: h.srv, c: &conn{s: h.srv, sharingName: "viewer"}}).sessionTodo(SessionRef{SessionID: s.ID}); err == nil {
+		t.Fatal("an untrusted org let a shared client read the list")
+	}
 }

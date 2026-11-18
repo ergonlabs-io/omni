@@ -103,16 +103,23 @@ func orgRedactor(p *org.Policy, known *tools.Secrets) func(string) (string, []to
 	}
 }
 
-// orgWithholds says whether a shared entry names a path the org keeps from being
-// shared where what it carries could be that file: a tool call whose input or
-// locations name one, or a diff of one. Such an entry is withheld whole, as its
-// output can be the file. Every other entry has the paths in its words taken out.
+// orgWithholds says whether a shared entry could carry a file the org keeps from
+// being shared: any command (what a command reads can't be told from its words:
+// cat link/key, cat sec*/key and grep -r pw . all read one), a tool call whose input,
+// locations or output name one, or a diff of one. Such an entry is withheld whole.
+// Every other entry has the paths in its words taken out.
 func orgWithholds(p *org.Policy, item event.Item) bool {
 	if !p.Redacts() {
 		return false
 	}
 	switch b := item.Body.(type) {
 	case event.ToolCall:
+		if b.ToolKind == event.ToolKindExecute || b.Process != nil {
+			return true
+		}
+		if rawNamesRedacted(p, b.RawOutput) {
+			return true
+		}
 		for _, l := range b.Locations {
 			if project.OrgRedacted(p, l.Path) {
 				return true
