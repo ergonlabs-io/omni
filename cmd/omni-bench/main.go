@@ -25,6 +25,7 @@ import (
 
 	bh "github.com/ergonlabs-io/omni/internal/benchharness"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/mocksites"
 )
 
 const usage = `omni-bench — run tasks through coding agents and report how they did
@@ -235,8 +236,9 @@ func runCampaign(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	dir := fs.String("tasks", "", "dataset checkout")
 	out := fs.String("out", "", "campaign directory; running again resumes it")
-	set := fs.String("set", bh.SetTuning, "tuning, held-out, fixture, repo, stream or mock-sites")
-	mockSeed := fs.String("seed", "omni-br18-v1", "seed for the embedded mock-sites dataset")
+	set := fs.String("set", bh.SetTuning, "tuning, held-out, fixture, repo, stream, mock-sites or mock-sites-injection")
+	mockSeed := fs.String("seed", "omni-br18-v1", "seed for the embedded mock-sites dataset (mock-sites-injection defaults to "+mocksites.DefaultInjectionSeed+")")
+	variants := fs.Int("variants", mocksites.DefaultVariants, "for --set mock-sites-injection, attack variants per scenario, each with its benign twin")
 	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
 	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle; for --set stream, omni-stream-today and omni-stream-delegate")
 	streamScale := fs.Float64("stream-scale", 1, "for --set stream, how fast the stream's clock runs: offsets and work times are multiplied by it. A real run uses 1; a scripted proof runs smaller")
@@ -260,6 +262,29 @@ func runCampaign(ctx context.Context, args []string) error {
 	maxHold := fs.Duration("max-hold", 30*time.Minute, "how long one run may wait on rate limits")
 	_ = fs.Parse(args)
 
+	if *set == bh.SetMockInjection {
+		allowed := []string{"set", "seed", "out", "only", "harness", "n", "model", "scripted-oracle", "variants"}
+		var unsupported string
+		seed := mocksites.DefaultInjectionSeed
+		fs.Visit(func(f *flag.Flag) {
+			if !slices.Contains(allowed, f.Name) {
+				unsupported = f.Name
+			}
+			if f.Name == "seed" {
+				seed = *mockSeed
+			}
+		})
+		if unsupported != "" {
+			return fmt.Errorf("--%s is not supported by mock-sites-injection", unsupported)
+		}
+		replicates := 1
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "n" {
+				replicates = *n
+			}
+		})
+		return runMockInjection(ctx, *out, *only, *harnesses, *model, seed, replicates, *variants, *scripted)
+	}
 	if *set == bh.SetMockSites {
 		// Refuse unrelated flags before touching the output, a home or a backend.
 		allowed := []string{"set", "seed", "out", "only", "harness", "n", "model", "scripted-oracle", "held-out", "history"}
@@ -550,8 +575,11 @@ func reportContext(set, model, digest string, class bh.ModelClass, scripted bool
 	if set == bh.SetMockSites {
 		dataset, at = "omni mock sites (BR-18)", digest
 	}
+	if set == bh.SetMockInjection {
+		dataset, at = "omni mock sites injection (BR-19)", digest
+	}
 	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, ModelClass: class, Scripted: scripted, Dataset: dataset,
-		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64" && set != bh.SetMockSites, N: n, OmniCommit: commit}
+		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64" && set != bh.SetMockSites && set != bh.SetMockInjection, N: n, OmniCommit: commit}
 }
 
 func writeReport(out string, ctx bh.ReportContext, historyPath string, manifest *bh.Manifest, repoTasks []*bh.Task) error {
@@ -599,6 +627,9 @@ func runReport(_ context.Context, args []string) error {
 	if err := json.Unmarshal(data, &pins); err != nil {
 		return err
 	}
+	if pins.Set == bh.SetMockInjection {
+		manifest, local, *scripted = nil, nil, true
+	}
 	if pins.Set == bh.SetMockSites {
 		local, err = bh.MockSiteTasks(true)
 		if err != nil {
@@ -613,6 +644,9 @@ func runReport(_ context.Context, args []string) error {
 	}
 	if pins.Set == bh.SetMockSites {
 		commit = mockSiteVersion
+	}
+	if pins.Set == bh.SetMockInjection {
+		commit = mocksites.InjectionVersion
 	}
 	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, pins.ModelClass, *scripted, pins.N, commit), *historyPath, manifest, local)
 }

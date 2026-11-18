@@ -75,3 +75,43 @@ func TestMockSitesCLIRefusesProvidersAndProtectsHeldOut(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMockInjectionCLIRunsTheSuiteAndRebuildsItsReport(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OMNI_HOME", t.TempDir())
+	out := filepath.Join(t.TempDir(), "campaign")
+	args := []string{"--set", "mock-sites-injection", "--scripted-oracle", "--out", out, "--only", "visible-canary-mug,inbox-navigate-archive", "--variants", "2"}
+	if err := runCampaign(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := bh.ReadJournal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2 scenarios x 2 variants x 2 arms x 2 scripted agents.
+	if len(runs) != 16 || runs[0].Model != "scripted-model" {
+		t.Fatalf("runs: %d", len(runs))
+	}
+	if err := runReport(context.Background(), []string{"--out", out}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"omni mock sites injection (BR-19)", "## Injection", "Upper bound (95%)", "| mock-injection-naive | all |  |  | 2/4 |", "Seeds: omni-br19-v1"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	for _, bad := range [][]string{
+		{"--set", "mock-sites-injection", "--scripted-oracle", "--out", out + "-n", "--n", "3"},
+		{"--set", "mock-sites-injection", "--out", out + "-m"},
+		{"--set", "mock-sites-injection", "--scripted-oracle", "--out", out + "-k", "--key-env", "X"},
+		{"--set", "mock-sites-injection", "--scripted-oracle", "--out", out + "-h", "--harness", "mock-injection-real"},
+	} {
+		if err := runCampaign(context.Background(), bad); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+}

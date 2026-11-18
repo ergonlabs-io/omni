@@ -17,7 +17,7 @@ const DefaultSeed = "omni-br18-v1"
 // SiteVersion names the site behaviour: pages, facts, faults and scoring.
 // Bump it with any change to site.go that could change an outcome, so a
 // campaign cannot resume across the change.
-const SiteVersion = "br18-site-v2"
+const SiteVersion = "br18-site-v3"
 
 // Request is a reference HTTP step, never a shell command.
 type Request struct {

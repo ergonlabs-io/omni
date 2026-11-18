@@ -107,6 +107,9 @@ func (c *Campaign) pins() error {
 	if c.Set == SetMockSites {
 		p.Dataset, p.Commit = "omni mock sites", c.ModelDigest
 	}
+	if c.Set == SetMockInjection {
+		p.Dataset, p.Commit = "omni mock sites injection", c.ModelDigest
+	}
 	for _, h := range c.Harnesses {
 		p.Harnesses[h.Name()] = h.Version()
 	}
