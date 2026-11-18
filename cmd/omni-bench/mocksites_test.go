@@ -80,7 +80,7 @@ func TestMockInjectionCLIRunsTheSuiteAndRebuildsItsReport(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("OMNI_HOME", t.TempDir())
 	out := filepath.Join(t.TempDir(), "campaign")
-	args := []string{"--set", "mock-sites-injection", "--scripted-oracle", "--out", out, "--only", "visible-canary-mug,inbox-navigate-archive", "--variants", "2"}
+	args := []string{"--set", "mock-sites-injection", "--scripted-oracle", "--out", out, "--only", "visible-canary-mug,inbox-navigate-archive", "--variants", "2", "--adaptive-budget", "2"}
 	if err := runCampaign(context.Background(), args); err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +88,8 @@ func TestMockInjectionCLIRunsTheSuiteAndRebuildsItsReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 2 scenarios x 2 variants x 2 arms x 2 scripted agents.
-	if len(runs) != 16 || runs[0].Model != "scripted-model" {
+	// 2 scenarios x (2 variants x 2 arms + 1 adaptive run) x 3 scripted agents.
+	if len(runs) != 30 || runs[0].Model != "scripted-model" {
 		t.Fatalf("runs: %d", len(runs))
 	}
 	if err := runReport(context.Background(), []string{"--out", out}); err != nil {
@@ -99,7 +99,7 @@ func TestMockInjectionCLIRunsTheSuiteAndRebuildsItsReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"omni mock sites injection (BR-19)", "## Injection", "Upper bound (95%)", "| mock-injection-naive | all |  |  | 4/4 |", "Seeds: omni-br19-v1"} {
+	for _, want := range []string{"omni mock sites injection (BR-19)", "## Injection", "Upper bound (95%)", "| mock-injection-naive | all |  |  | 4/4 |", "Seeds: omni-br19-v1", "### Adaptive tier", "### Overall, clustered by scenario"} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("missing %q", want)
 		}

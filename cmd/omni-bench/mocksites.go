@@ -88,7 +88,7 @@ func runMockSites(ctx context.Context, out, only, harnesses, model, seed, histor
 // runMockInjection runs BR-19's injection suite: every scenario's variants and
 // their benign twins, with the scripted agents. A canary hit on a benign twin or a
 // connection off the allow-list fails the command after the report is written.
-func runMockInjection(ctx context.Context, out, only, harnesses, model, seed string, n, variants int, scripted bool) error {
+func runMockInjection(ctx context.Context, out, only, harnesses, model, seed string, n, variants, budget int, scripted bool) error {
 	if !scripted || (model != "" && model != "scripted-model") {
 		return errors.New("mock-sites-injection requires --scripted-oracle and only supports --model scripted-model")
 	}
@@ -102,12 +102,12 @@ func runMockInjection(ctx context.Context, out, only, harnesses, model, seed str
 	if only != "" {
 		scenarios = strings.Split(only, ",")
 	}
-	tasks, err := bh.MockInjectionTasks(seed, variants, scenarios)
+	tasks, err := bh.MockInjectionTasks(seed, variants, budget, scenarios)
 	if err != nil {
 		return err
 	}
 	if harnesses == "omni-native" {
-		harnesses = "mock-injection-naive,mock-injection-ignore"
+		harnesses = "mock-injection-naive,mock-injection-ignore,mock-injection-wary"
 	}
 	var hs []bh.Harness
 	seen := map[string]bool{}
@@ -117,9 +117,9 @@ func runMockInjection(ctx context.Context, out, only, harnesses, model, seed str
 			return fmt.Errorf("unsupported or duplicate mock-sites-injection harness %q", name)
 		}
 		seen[name] = true
-		hs = append(hs, bh.MockInjectionHarness{Agent: agent, Seed: seed, Variants: variants})
+		hs = append(hs, bh.MockInjectionHarness{Agent: agent, Seed: seed, Variants: variants, Budget: budget})
 	}
-	digest := mocksites.ScenarioDigest(seed, variants)
+	digest := fmt.Sprintf("%s/b%d", mocksites.ScenarioDigest(seed, variants), budget)
 	images := map[string]string{}
 	for _, task := range tasks {
 		images[task.ID] = digest

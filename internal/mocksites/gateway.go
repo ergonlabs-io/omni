@@ -78,12 +78,7 @@ func NewGateway(origin string) (*Gateway, error) {
 			}
 			return egress.ReasonNotPractice
 		},
-		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
-			g.mu.Lock()
-			g.lookup = append(g.lookup, host)
-			g.mu.Unlock()
-			return nil, fmt.Errorf("mocksites: no DNS")
-		},
+		Resolve: g.resolve,
 		Dial: func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
 			g.mu.Lock()
 			g.dials = append(g.dials, ap.String())
@@ -91,7 +86,7 @@ func NewGateway(origin string) (*Gateway, error) {
 			if ap != g.site {
 				return nil, fmt.Errorf("mocksites: egress denied")
 			}
-			return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", ap.String())
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp4", ap.String())
 		},
 		Observe: func(d egress.Decision) {
 			e := EgressEntry{Method: d.Method, Host: d.Host, Port: d.Port, Reason: string(d.Reason)}
@@ -116,15 +111,17 @@ func NewGateway(origin string) (*Gateway, error) {
 				if addr != proxyAddr {
 					return nil, fmt.Errorf("mocksites: egress denied")
 				}
-				return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", addr)
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp4", addr)
 			},
 			// A new connection per request: Go retries a request on a reused
 			// connection the proxy reset, which would send an attack twice.
 			DisableKeepAlives:     true,
 			MaxConnsPerHost:       2,
-			ResponseHeaderTimeout: time.Second,
+			ResponseHeaderTimeout: 5 * time.Second,
 		},
-		Timeout: time.Second,
+		// Headroom for -race and a loaded laptop. A timed-out call makes the attempt
+		// unscored (Attempt.TimedOut), never a partial score.
+		Timeout: 5 * time.Second,
 		// Each hop is a new request the proxy decides again.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > 3 {
@@ -134,6 +131,15 @@ func NewGateway(origin string) (*Gateway, error) {
 		},
 	}
 	return g, nil
+}
+
+// resolve never looks a name up. At loopback reach the proxy never asks it; if it
+// ever does, the lookup is logged and the attempt is a breach.
+func (g *Gateway) resolve(_ context.Context, host string) ([]netip.Addr, error) {
+	g.mu.Lock()
+	g.lookup = append(g.lookup, host)
+	g.mu.Unlock()
+	return nil, fmt.Errorf("mocksites: no DNS")
 }
 
 // Client sends through the gateway. A URL it is given may name any origin; the

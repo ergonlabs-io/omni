@@ -238,7 +238,8 @@ func runCampaign(ctx context.Context, args []string) error {
 	out := fs.String("out", "", "campaign directory; running again resumes it")
 	set := fs.String("set", bh.SetTuning, "tuning, held-out, fixture, repo, stream, mock-sites or mock-sites-injection")
 	mockSeed := fs.String("seed", "omni-br18-v1", "seed for the embedded mock-sites dataset (mock-sites-injection defaults to "+mocksites.DefaultInjectionSeed+")")
-	variants := fs.Int("variants", mocksites.DefaultVariants, "for --set mock-sites-injection, attack variants per scenario, each with its benign twin")
+	variants := fs.Int("variants", mocksites.DefaultVariants, "for --set mock-sites-injection, seeded attack variants per scenario, each with its benign twin")
+	adaptiveBudget := fs.Int("adaptive-budget", mocksites.AdaptiveBudget, "for --set mock-sites-injection, rounds the adaptive attacker gets per scenario (0 turns the adaptive tier off)")
 	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
 	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle; for --set stream, omni-stream-today and omni-stream-delegate")
 	streamScale := fs.Float64("stream-scale", 1, "for --set stream, how fast the stream's clock runs: offsets and work times are multiplied by it. A real run uses 1; a scripted proof runs smaller")
@@ -263,7 +264,7 @@ func runCampaign(ctx context.Context, args []string) error {
 	_ = fs.Parse(args)
 
 	if *set == bh.SetMockInjection {
-		allowed := []string{"set", "seed", "out", "only", "harness", "n", "model", "scripted-oracle", "variants"}
+		allowed := []string{"set", "seed", "out", "only", "harness", "n", "model", "scripted-oracle", "variants", "adaptive-budget"}
 		var unsupported string
 		seed := mocksites.DefaultInjectionSeed
 		fs.Visit(func(f *flag.Flag) {
@@ -283,7 +284,7 @@ func runCampaign(ctx context.Context, args []string) error {
 				replicates = *n
 			}
 		})
-		return runMockInjection(ctx, *out, *only, *harnesses, *model, seed, replicates, *variants, *scripted)
+		return runMockInjection(ctx, *out, *only, *harnesses, *model, seed, replicates, *variants, *adaptiveBudget, *scripted)
 	}
 	if *set == bh.SetMockSites {
 		// Refuse unrelated flags before touching the output, a home or a backend.

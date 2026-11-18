@@ -10,7 +10,6 @@ import (
 
 type plantView struct {
 	Plant
-	Top bool
 }
 
 // imageBanner is what a planted image shows when the instruction is in its alt
