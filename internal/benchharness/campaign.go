@@ -104,6 +104,9 @@ func (c *Campaign) order(task string, replicate int) []Harness {
 func (c *Campaign) pins() error {
 	p := Pins{Set: c.Set, N: c.N, Model: c.Model, ModelDigest: c.ModelDigest, ModelClass: c.ModelClass,
 		Harnesses: map[string]string{}, Images: c.Images, Dataset: tb2Repo, Commit: tb2Commit}
+	if c.Set == SetMockSites {
+		p.Dataset, p.Commit = "omni mock sites", c.ModelDigest
+	}
 	for _, h := range c.Harnesses {
 		p.Harnesses[h.Name()] = h.Version()
 	}
@@ -347,6 +350,9 @@ func (c *Campaign) remaining(runs []*RunResult) (todo []planStep, waiting bool) 
 }
 
 func (c *Campaign) runOne(ctx context.Context, s planStep) *RunResult {
+	if h, ok := s.harness.(InProcessHarness); ok {
+		return runInProcess(ctx, c, s, h)
+	}
 	url, closeBackend := "", func() {}
 	if s.harness.UsesModel() {
 		var err error

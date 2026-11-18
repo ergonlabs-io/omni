@@ -235,7 +235,8 @@ func runCampaign(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	dir := fs.String("tasks", "", "dataset checkout")
 	out := fs.String("out", "", "campaign directory; running again resumes it")
-	set := fs.String("set", bh.SetTuning, "tuning, held-out, fixture, repo or stream")
+	set := fs.String("set", bh.SetTuning, "tuning, held-out, fixture, repo, stream or mock-sites")
+	mockSeed := fs.String("seed", "omni-br18-v1", "seed for the embedded mock-sites dataset")
 	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
 	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle; for --set stream, omni-stream-today and omni-stream-delegate")
 	streamScale := fs.Float64("stream-scale", 1, "for --set stream, how fast the stream's clock runs: offsets and work times are multiplied by it. A real run uses 1; a scripted proof runs smaller")
@@ -258,6 +259,21 @@ func runCampaign(ctx context.Context, args []string) error {
 	cacheFlag := fs.String("cache", "", "where built binaries are kept between runs (default: the user cache directory)")
 	maxHold := fs.Duration("max-hold", 30*time.Minute, "how long one run may wait on rate limits")
 	_ = fs.Parse(args)
+
+	if *set == bh.SetMockSites {
+		// Refuse unrelated flags before touching the output, a home or a backend.
+		allowed := []string{"set", "seed", "out", "only", "harness", "n", "model", "scripted-oracle", "held-out", "history"}
+		var unsupported string
+		fs.Visit(func(f *flag.Flag) {
+			if !slices.Contains(allowed, f.Name) {
+				unsupported = f.Name
+			}
+		})
+		if unsupported != "" {
+			return fmt.Errorf("--%s is not supported by mock-sites", unsupported)
+		}
+		return runMockSites(ctx, *out, *only, *harnesses, *model, *mockSeed, *historyPath, *n, *scripted, *heldOut)
+	}
 
 	if (*set == bh.SetHeldOut || *set == bh.SetRepoHeldOut) && !*heldOut {
 		return errors.New("the held-out set is for measuring, so it has to be asked for with --held-out")
@@ -531,8 +547,11 @@ func reportContext(set, model, digest string, class bh.ModelClass, scripted bool
 	if set == bh.SetStream {
 		dataset, at = "omni message streams (L-15)", commit
 	}
+	if set == bh.SetMockSites {
+		dataset, at = "omni mock sites (BR-18)", digest
+	}
 	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, ModelClass: class, Scripted: scripted, Dataset: dataset,
-		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64", N: n, OmniCommit: commit}
+		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64" && set != bh.SetMockSites, N: n, OmniCommit: commit}
 }
 
 func writeReport(out string, ctx bh.ReportContext, historyPath string, manifest *bh.Manifest, repoTasks []*bh.Task) error {
@@ -580,9 +599,20 @@ func runReport(_ context.Context, args []string) error {
 	if err := json.Unmarshal(data, &pins); err != nil {
 		return err
 	}
+	if pins.Set == bh.SetMockSites {
+		local, err = bh.MockSiteTasks(true)
+		if err != nil {
+			return err
+		}
+		manifest = nil
+		*scripted = true
+	}
 	commit := ""
 	for _, v := range pins.Harnesses {
 		commit = v
+	}
+	if pins.Set == bh.SetMockSites {
+		commit = "br18-v1"
 	}
 	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, pins.ModelClass, *scripted, pins.N, commit), *historyPath, manifest, local)
 }

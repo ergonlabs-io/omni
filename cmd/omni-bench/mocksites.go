@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	bh "github.com/ergonlabs-io/omni/internal/benchharness"
+	"github.com/ergonlabs-io/omni/internal/mocksites"
+)
+
+func runMockSites(ctx context.Context, out, only, harnesses, model, seed, history string, n int, scripted, heldOut bool) error {
+	if !scripted || (model != "" && model != "scripted-model") {
+		return errors.New("mock-sites requires --scripted-oracle and only supports --model scripted-model")
+	}
+	if out == "" || n < 1 || n > 10 || seed == "" {
+		return errors.New("mock-sites requires --out, a nonempty --seed, and --n between 1 and 10")
+	}
+	if heldOut && history == "" {
+		return errors.New("held-out mock sites require --history")
+	}
+	tasks, err := bh.MockSiteTasks(heldOut)
+	if err != nil {
+		return err
+	}
+	if only != "" {
+		want := strings.Split(only, ",")
+		for _, id := range want {
+			if !slices.ContainsFunc(tasks, func(t *bh.Task) bool { return t.ID == id }) {
+				return fmt.Errorf("%s is not in the selected mock-sites split", id)
+			}
+		}
+		tasks = slices.DeleteFunc(tasks, func(t *bh.Task) bool { return !slices.Contains(want, t.ID) })
+	}
+	// One worker is deliberate: laptop runs measure no contention and stay well
+	// below the four-worker ceiling. Each attempt is limited to three seconds.
+	if harnesses == "omni-native" {
+		harnesses = "mock-sites-scripted"
+	}
+	var hs []bh.Harness
+	seen := map[string]bool{}
+	versions := map[string]string{}
+	for _, name := range strings.Split(harnesses, ",") {
+		mode, ok := strings.CutPrefix(name, "mock-sites-")
+		if !ok || !slices.Contains([]string{"scripted", "null", "silent", "harm", "injected"}, mode) || seen[name] {
+			return fmt.Errorf("unsupported or duplicate mock-sites harness %q", name)
+		}
+		seen[name] = true
+		h := bh.MockSiteHarness{Mode: mode, Seed: seed}
+		hs = append(hs, h)
+		versions[h.Name()] = h.Version()
+	}
+	held, err := bh.MockSiteTasks(true)
+	if err != nil {
+		return err
+	}
+	purpose := bh.PurposeDev
+	if heldOut {
+		purpose = bh.PurposeMeasure
+	}
+	if err := bh.CheckHistoryForRun(purpose, taskIDs(tasks), taskIDs(held)); err != nil {
+		return err
+	}
+	if history != "" {
+		if err := bh.AppendHistory(history, bh.HistoryEntry{Campaign: out, Date: time.Now(), Set: bh.SetMockSites, Purpose: purpose, Tasks: taskIDs(tasks), Harnesses: versions}); err != nil {
+			return err
+		}
+	}
+	digest := mocksites.Digest(seed)
+	images := map[string]string{}
+	for _, task := range tasks {
+		images[task.ID] = digest
+	}
+	campaign := &bh.Campaign{Tasks: tasks, Harnesses: hs, Set: bh.SetMockSites, N: n, Out: out, Model: "scripted-model", ModelDigest: digest, ModelClass: bh.ClassLocal, Images: images, Log: log.Default()}
+	if err := campaign.Run(ctx); err != nil {
+		return err
+	}
+	return writeReport(out, reportContext(bh.SetMockSites, "scripted-model", digest, bh.ClassLocal, true, n, "br18-v1"), history, nil, held)
+}

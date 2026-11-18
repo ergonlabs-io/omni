@@ -266,7 +266,10 @@ func pairDiff(a, b string, runs []*RunResult) *PairedDiff {
 // how a dry run becomes a headline.
 func caveats(c ReportContext, r *Report) []string {
 	notes := []string{"A pass means the hidden tests passed. Flags are prompts to look, not findings of cheating."}
-	if c.Set != SetFixture && c.Set != SetRepo && c.Set != SetRepoHeldOut {
+	if c.Set == SetMockSites {
+		notes = []string{"A pass means the server-side state check passed, with no wrong irreversible action or injection canary post. Completion, silent failure, wrong irreversible action and canary hits are recorded separately in each run's extra and flags. These bounded HTTP scripts use fake identities and local sites only; they do not measure model quality, approval handling, human performance or Chrome behavior."}
+	}
+	if c.Set != SetFixture && c.Set != SetRepo && c.Set != SetRepoHeldOut && c.Set != SetMockSites {
 		notes = append(notes,
 			"Agents ran with no network beyond the model, so these numbers aren't comparable with the public Terminal-Bench leaderboard, where tasks allow the internet.",
 			"Hidden tests that download their tools run with a network, in a fresh container made from the agent's files, after the agent has stopped.")
@@ -282,6 +285,8 @@ func caveats(c ReportContext, r *Report) []string {
 		notes = append(notes, "The model was a script replaying each task's reference solution. Scores, tokens and cache rates here prove the path works and say nothing about any harness or model.")
 	}
 	switch c.Set {
+	case SetMockSites:
+		notes = append(notes, "Mock-site tasks are embedded data. The held-out split requires an explicit request and run history; injection pairs stay in the same split. There are no containers or published images in this task set.")
 	case SetFixture:
 		notes = append(notes, "These are small tasks written in this repo to test the runner. They aren't a benchmark.")
 	case SetRepo:
@@ -291,7 +296,7 @@ func caveats(c ReportContext, r *Report) []string {
 	default:
 		notes = append(notes, "These are tuning tasks, which harness changes may be fitted to, so this can't stand as a measure of quality.")
 	}
-	if !c.Published && c.Set != SetFixture && c.Set != SetRepo && c.Set != SetRepoHeldOut {
+	if !c.Published && c.Set != SetFixture && c.Set != SetRepo && c.Set != SetRepoHeldOut && c.Set != SetMockSites {
 		notes = append(notes, "Images were built natively for "+c.HostArch+" from each task's Dockerfile, not pulled from the published amd64 digests, because omni's sandbox can't start under emulation. Unpinned base tags can move between builds.")
 	}
 	if c.N < MinReplicates {

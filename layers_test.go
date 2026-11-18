@@ -75,6 +75,7 @@ var layers = map[string]layer{
 	"internal/keyhelper":     layerServices,
 	"internal/ledger":        layerServices,
 	"internal/memory":        layerServices, // a project's notes, as files; the memory server and the CLI stand on it
+	"internal/mocksites":     layerServices, // seeded loopback fixtures and state checks, independent of agents
 	"internal/policy":        layerServices,
 	"internal/project":       layerServices,
 	"internal/projectlink":   layerServices, // project links between paired devices: signed terms and the store

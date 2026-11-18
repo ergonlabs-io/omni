@@ -346,3 +346,13 @@ work didn't have.
   harness is tuned, and running `validate` on each in a container.
 - **Docker-backed tests.** The fixture campaign (`make bench-fixtures`) needs Docker and was not run
   for this work.
+
+## Mock browser sites (BR-18)
+
+`--set mock-sites --scripted-oracle` runs 48 seeded fake-site tasks without
+Docker, Chrome, credentials or a real model. It uses this runner's campaign,
+journal, paired statistics and reports, with server-side state checkers and
+separate completion, silent-failure, wrong-action and injection flags. Runs use
+one worker with three-second attempts. The default split has 36 tasks;
+`--held-out --history <file>` selects the other 12. See
+[the dataset and controls](../mocksites/README.md) for commands and limitations.
