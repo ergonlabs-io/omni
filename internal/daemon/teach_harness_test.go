@@ -162,6 +162,11 @@ func newTeachRig(t *testing.T) *teachRig {
 	headed := os.Getenv("OMNI_TEST_HEADED") == "1"
 	rig.r.Service.Headed = headed
 	rig.r.Headless = !headed
+	// One fixed clock for the recorder, every run and the practice site, so a test
+	// that crosses midnight still agrees on today.
+	clock := func() time.Time { return teachNow }
+	rig.r.Now, rig.r.Zone = clock, time.UTC
+	rig.r.Service.Now, rig.r.Service.Zone = clock, time.UTC
 	rig.r.Site = func(name string) (http.Handler, error) {
 		if name != practicesite.Portfolio {
 			return nil, fmt.Errorf("no practice site %q", name)
@@ -169,6 +174,7 @@ func newTeachRig(t *testing.T) *teachRig {
 		rig.mu.Lock()
 		defer rig.mu.Unlock()
 		s := practicesite.NewVariant(rig.variant)
+		s.Now, s.Zone = func() time.Time { return teachNow }, time.UTC
 		rig.started = append(rig.started, s)
 		return s, nil
 	}
@@ -349,8 +355,11 @@ func (p *person) stop() api.SkillRecordSummary {
 	return sum
 }
 
+// teachNow is the fixed clock of the recorder, every run and the practice site.
+var teachNow = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+
 // today is the date a run derives, where the person is.
-func today() string { return time.Now().Format(time.DateOnly) }
+func today() string { return teachNow.Format(time.DateOnly) }
 
 // demonstrate is the imperfect demonstration of reading the brokerage's total and
 // holdings: it starts on the offer page, reached from a link in an email; goes to the

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/practicesite"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 	"github.com/ergonlabs-io/omni/internal/skillstore"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -65,6 +66,7 @@ func (r *Recordings) RunSkill(ctx context.Context, session event.SessionID, sink
 	opts.Given = lease.Given
 	opts.Journal = journal
 	opts.RunID = id
+	opts.Now, opts.Zone = r.Now, r.Zone
 	return skillrun.Run(ctx, p, opts)
 }
 
@@ -76,11 +78,11 @@ type runSites struct {
 	Bound   map[string]string // plan origin -> the recorded origin the identity HMAC uses
 }
 
-// runSites reads the recorded origin from the recordings the version cites, all of
-// one skill and one origin in this workspace. A skill recorded on a practice site omni
-// ships has that site started again for the run, on a port of its own; stop stops it
-// when the run ends. Otherwise only a site still running on the recorded origin is
-// the live one.
+// runSites reads the recorded origin and site from the recordings the version cites,
+// all of one skill, one origin and one site in this workspace. The practice site omni
+// ships is started again for the run, by name, on a port of its own; stop stops it
+// when the run ends. A recording with no site name is refused: its origin's port may
+// be another site's by now.
 func (r *Recordings) runSites(lease *skillstore.RunLease) (_ runSites, stop func(), _ error) {
 	out := runSites{Origins: map[string]string{}, Bound: map[string]string{}}
 	stop = func() {}
@@ -107,18 +109,14 @@ func (r *Recordings) runSites(lease *skillstore.RunLease) (_ runSites, stop func
 	if recorded == "" || recorded == skillrun.LogicalOrigin {
 		return out, stop, errRebindSite
 	}
-	live := ""
-	switch {
-	case site != "":
-		origin, end, err := r.startPractice(site)
-		if err != nil {
-			return out, stop, err
-		}
-		live, stop = origin, end
-	case r.Fixtures.Running(recorded):
-		live = recorded
-	default:
-		return out, stop, errors.New("the practice site this skill was recorded on isn't running: start it again, then run the skill")
+	// The site is known by its name, never by its port: a port the recording used
+	// may be another site's now.
+	if site == "" {
+		return out, stop, errors.New("this skill was recorded on a site omni can't start again by name: record it again on " + practicesite.Address(practicesite.Portfolio))
+	}
+	live, stop, err := r.startPractice(site)
+	if err != nil {
+		return out, func() {}, err
 	}
 	out.Origins[skillrun.LogicalOrigin] = live
 	out.Bound[skillrun.LogicalOrigin] = recorded

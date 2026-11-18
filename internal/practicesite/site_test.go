@@ -38,7 +38,7 @@ func TestThePracticeSiteAsksForNothingFromAnywhereElse(t *testing.T) {
 	outside := regexp.MustCompile(`(?i)(src|href|action|srcset|poster|data)\s*=\s*["']?\s*(https?:|//|ws)|url\(\s*["']?\s*(https?:|//)|fetch\(\s*["'](https?:|//)|@import|<iframe|<object|<embed|<link\b`)
 	for name, v := range variants {
 		s := NewVariant(v)
-		s.Now = func() time.Time { return fixed }
+		s.Now, s.Zone = func() time.Time { return fixed }, time.UTC
 		for _, p := range pages {
 			w := get(t, s, http.MethodGet, p, "127.0.0.1:4100")
 			if w.Code == http.StatusNotFound && strings.Contains(p, SwitchedID) && !v.Switched {

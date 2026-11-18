@@ -47,6 +47,10 @@ type Recordings struct {
 	// Headless keeps runs' browsers out of sight, as tests run them. The daemon
 	// shows them in a window, as omni skill record does.
 	Headless bool
+	// Now and Zone are a run's clock and the person's zone, for a derived date. Nil
+	// is the system's; a test fixes them, with the practice site's and the recorder's.
+	Now  func() time.Time
+	Zone *time.Location
 
 	genMu      sync.Mutex
 	generating map[event.ProjectID]bool // one generation per project at a time
