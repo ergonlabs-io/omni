@@ -183,3 +183,31 @@ func TestSkillGenerateArgs(t *testing.T) {
 		t.Fatalf("%+v %v", cmd, err)
 	}
 }
+
+// omni skill record takes the shipped practice site's address as it is: the daemon
+// starts the site for the recording. With recorded skills off (no omni.conf says so),
+// the command refuses before it reaches a daemon, so neither the command nor the site
+// is there.
+func TestSkillRecordTakesAPracticeAddress(t *testing.T) {
+	if !strings.Contains(skillHelp, "practice://portfolio/") {
+		t.Fatalf("the help doesn't name the practice site:\n%s", skillHelp)
+	}
+	d := &fakeRecordDaemon{}
+	cmd, err := parseRecordArgs([]string{"read-portfolio", "practice://portfolio/promo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := skillRecord(context.Background(), d, cmd, strings.NewReader("Read my total\n\n"), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.calls[1], `"url":"practice://portfolio/promo"`) {
+		t.Fatalf("start: %s", d.calls[1])
+	}
+
+	t.Setenv("OMNI_HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	inv := &Invocation{Subcommand: "skill", SubcommandArgs: []string{"record", "read-portfolio", "practice://portfolio/promo"}}
+	if got := runSkill(inv); got != exitConfig {
+		t.Fatalf("with recorded skills off, omni skill record exited %d", got)
+	}
+}

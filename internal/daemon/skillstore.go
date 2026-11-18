@@ -23,10 +23,11 @@ func (r *Recordings) RunSkill(ctx context.Context, session event.SessionID, sink
 	if r.Service == nil || r.Service.Host == nil {
 		return nil, errors.New("recorded skill browser host is unavailable")
 	}
-	sites, err := r.runSites(lease)
+	sites, stopSite, err := r.runSites(lease)
 	if err != nil {
 		return nil, err
 	}
+	defer stopSite()
 	p := lease.View.Plan
 	live := make([]string, 0, len(p.Origins))
 	for _, o := range p.Origins {
@@ -37,7 +38,7 @@ func (r *Recordings) RunSkill(ctx context.Context, session event.SessionID, sink
 		}
 	}
 	id := fmt.Sprintf("run-%d", time.Now().UnixNano())
-	run, err := r.Service.Host.Start(ctx, skillrun.RunOptions{ID: id, Session: session, Sink: sink, Gate: gate, Sites: live, Headed: true})
+	run, err := r.Service.Host.Start(ctx, skillrun.RunOptions{ID: id, Session: session, Sink: sink, Gate: gate, Sites: live, Headed: !r.Headless})
 	if err != nil {
 		return nil, err
 	}
@@ -76,49 +77,52 @@ type runSites struct {
 }
 
 // runSites reads the recorded origin from the recordings the version cites, all of
-// one skill and one origin in this workspace, and finds the practice site running for
-// it now. PracticeSite says which live site that is; without it, only a site still
-// running on the recorded origin is.
-func (r *Recordings) runSites(lease *skillstore.RunLease) (runSites, error) {
+// one skill and one origin in this workspace. A skill recorded on a practice site omni
+// ships has that site started again for the run, on a port of its own; stop stops it
+// when the run ends. Otherwise only a site still running on the recorded origin is
+// the live one.
+func (r *Recordings) runSites(lease *skillstore.RunLease) (_ runSites, stop func(), _ error) {
 	out := runSites{Origins: map[string]string{}, Bound: map[string]string{}}
+	stop = func() {}
 	if !slices.Contains(lease.View.Plan.Origins, skillrun.LogicalOrigin) {
-		return out, nil
+		return out, stop, nil
 	}
 	if r.Store == nil {
-		return out, errRebindSite
+		return out, stop, errRebindSite
 	}
-	recorded := ""
-	for _, id := range lease.View.Meta.Source.Recordings {
+	recorded, site := "", ""
+	for i, id := range lease.View.Meta.Source.Recordings {
 		trace, err := r.Store.Trace(lease.Project, id)
 		if err != nil {
-			return out, err
+			return out, stop, err
 		}
 		if trace.Skill != lease.View.Name {
-			return out, errors.New("the cited recording belongs to another skill")
+			return out, stop, errors.New("the cited recording belongs to another skill")
 		}
-		if recorded != "" && recorded != trace.Origin {
-			return out, errors.New("the cited recordings disagree about the practice site")
+		if i > 0 && (recorded != trace.Origin || site != trace.Site) {
+			return out, stop, errors.New("the cited recordings disagree about the practice site")
 		}
-		recorded = trace.Origin
+		recorded, site = trace.Origin, trace.Site
 	}
 	if recorded == "" || recorded == skillrun.LogicalOrigin {
-		return out, errRebindSite
+		return out, stop, errRebindSite
 	}
 	live := ""
-	if r.PracticeSite != nil {
-		var err error
-		if live, err = r.PracticeSite(lease.Project, lease.View.Name, recorded); err != nil {
-			return out, err
+	switch {
+	case site != "":
+		origin, end, err := r.startPractice(site)
+		if err != nil {
+			return out, stop, err
 		}
-	} else if r.Fixtures.Running(recorded) {
+		live, stop = origin, end
+	case r.Fixtures.Running(recorded):
 		live = recorded
-	}
-	if live == "" {
-		return out, errors.New("the practice site this skill was recorded on isn't running: start it again, then run the skill")
+	default:
+		return out, stop, errors.New("the practice site this skill was recorded on isn't running: start it again, then run the skill")
 	}
 	out.Origins[skillrun.LogicalOrigin] = live
 	out.Bound[skillrun.LogicalOrigin] = recorded
-	return out, nil
+	return out, stop, nil
 }
 
 var errRebindSite = errors.New("the practice site's recording is unavailable: record and bind it again")

@@ -17,7 +17,7 @@ import (
 const skillHelp = `omni skill: recorded skills (teach by demonstration)
 
 Usage:
-    omni skill record <name> <url> [--from typed|link|bookmark] [--site <url>]... [--project <project id>]
+    omni skill record <name> <practice url> [--from typed|link|bookmark] [--site <url>]... [--project <project id>]
     omni skill generate <recording> [--project <project id>]
     omni skill list [--project <project id>]
     omni skill show|review|try|run|accept|reject|archive|purge <name> [--project <id>]
@@ -26,8 +26,11 @@ Usage:
 try and run take --param name=value. Every change shows its plan hash and asks for
 your confirmation in your own terminal. Accept needs a passed trial of that plan.
 
-record opens the practice browser in a window at <url>, a practice site omni started,
-and records what you do there: clicks, typing and where each step went. It asks first,
+record opens the practice browser in a window at <practice url> and records what you
+do there: clicks, typing and where each step went. The practice site omni ships is a
+made-up brokerage, practice://portfolio/ (start at practice://portfolio/promo to
+start on its offer page). omni serves it on this computer only, for the recording,
+and again for each try or run of a skill recorded there; it stops when they end. It asks first,
 in one sentence, what the workflow is for. While it records, type one of these and
 press Enter:
 

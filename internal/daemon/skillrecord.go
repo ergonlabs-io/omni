@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/keychain"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/practicesite"
 	"github.com/ergonlabs-io/omni/internal/skillgen"
 	"github.com/ergonlabs-io/omni/internal/skillrec"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
@@ -23,8 +25,10 @@ import (
 // Recordings is the daemon's recorder for omni skill record (TEACH-03), behind
 // native.recorded_skills: with it off, every call refuses with skillrun.ErrOff's
 // sentence. A recording's browser reaches only practice sites omni itself started,
-// which Fixtures holds; the product starts none yet, so until a practice site ships a
-// recording refuses its address in the practice browser's own words.
+// which Fixtures holds. omni ships one (practicesite): a recording at its practice
+// address, practice://portfolio/..., starts it on loopback for that recording alone,
+// and a run of a skill recorded there starts it again for that run; each stops when
+// its recording or run ends. With recorded skills off, no site starts.
 type Recordings struct {
 	On       func() bool
 	Service  *skillrec.Service
@@ -37,9 +41,12 @@ type Recordings struct {
 	// ModelFor is the skill generator's model for a project. Nil has none.
 	ModelFor    func(event.ProjectID) (skillgen.Model, error)
 	SkillPolicy func(context.Context, event.SessionID, event.ProjectID) (policy.Engine, error)
-	// PracticeSite is the live practice site for a skill recorded on recorded, when
-	// whoever starts practice sites can say. Nil is the site still running there.
-	PracticeSite func(project event.ProjectID, skill, recorded string) (string, error)
+	// Site is the handler of a shipped practice site by name. Nil is the site as
+	// practicesite ships it; a test serves a variant of it.
+	Site func(name string) (http.Handler, error)
+	// Headless keeps runs' browsers out of sight, as tests run them. The daemon
+	// shows them in a window, as omni skill record does.
+	Headless bool
 
 	genMu      sync.Mutex
 	generating map[event.ProjectID]bool // one generation per project at a time
@@ -52,6 +59,10 @@ const sweepEvery = time.Hour
 
 var _ api.Recordings = (*Recordings)(nil)
 
+// skillKeys is where recorded skills' identity keys are: the OS keychain. A test
+// binary gets no keychain from keychain.OS, and puts a fake one here.
+var skillKeys = func() keychain.Keychain { return keychain.OS(skillrec.IdentityService) }
+
 // newRecordings is the recorder for a daemon at home: its runs' folders under the
 // daemon's own run directory, the browser driver this build has, and every recording
 // left in the middle by a daemon that stopped marked interrupted.
@@ -62,8 +73,9 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, rules 
 		logf("a folder for recordings' browsers: %v", err)
 	}
 	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures, Rules: rules})
-	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: keychain.OS(skillrec.IdentityService), Home: home, ModelFor: generatorModel(models),
+	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: skillKeys(), Home: home, ModelFor: generatorModel(models),
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
+	r.Service.Practice = r.startPractice
 	r.Skills = skillstore.New(home, r.Keys, store)
 	r.Skills.Enabled = models.RecordedSkills
 	r.Skills.Logf = logf
@@ -114,6 +126,36 @@ func (r *Recordings) on() error {
 		return err
 	}
 	return nil
+}
+
+// startPractice serves a shipped practice site on loopback, on a port of its own, for
+// one recording or run: its origin, and how to stop it. With recorded skills off it
+// starts nothing.
+func (r *Recordings) startPractice(name string) (string, func(), error) {
+	if err := r.on(); err != nil {
+		return "", nil, err
+	}
+	if r.Fixtures == nil {
+		return "", nil, errors.New("this omni serves no practice sites")
+	}
+	var h http.Handler
+	if r.Site != nil {
+		var err error
+		if h, err = r.Site(name); err != nil {
+			return "", nil, err
+		}
+	} else {
+		s, err := practicesite.New(name)
+		if err != nil {
+			return "", nil, err
+		}
+		h = s
+	}
+	x, err := r.Fixtures.Start(h)
+	if err != nil {
+		return "", nil, err
+	}
+	return x.Origin(), func() { _ = x.Close() }, nil
 }
 
 func status(s skillrec.Status, seq int) api.SkillRecordStatus {

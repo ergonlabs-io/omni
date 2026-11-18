@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -74,6 +75,18 @@ func (x *Fixture) Close() error {
 
 // Running reports whether origin is a practice site omni started and runs now.
 func (f *Fixtures) Running(origin string) bool { return f != nil && f.started(origin) }
+
+// Origins are the practice sites running now.
+func (f *Fixtures) Origins() []string {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := slices.Collect(maps.Keys(f.sites))
+	slices.Sort(out)
+	return out
+}
 
 // started reports whether origin is a practice site running now.
 func (f *Fixtures) started(origin string) bool {

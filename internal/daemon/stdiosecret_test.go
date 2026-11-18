@@ -41,7 +41,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == docs.Arg {
 		os.Exit(docs.Worker(os.Stdin, os.Stdout))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	// The browser driver the teach-by-demonstration tests staged, if they ran.
+	if teachBundleRoot != "" {
+		os.RemoveAll(teachBundleRoot)
+	}
+	os.Exit(code)
 }
 
 func serveSecretServer() {

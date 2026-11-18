@@ -59,10 +59,12 @@ type Meta struct {
 	Project     event.ProjectID `json:"project"`
 	Skill       string          `json:"skill"`
 	Origin      string          `json:"origin"`
-	How         string          `json:"how"`
-	State       string          `json:"state"`
-	StartedAt   time.Time       `json:"started_at"`
-	EndedAt     time.Time       `json:"ended_at,omitzero"`
+	// Site is the shipped practice site Origin was, by name, when it was one.
+	Site      string    `json:"site,omitempty"`
+	How       string    `json:"how"`
+	State     string    `json:"state"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at,omitzero"`
 	// CapturesGone is when the captures were deleted, by retention or a restart.
 	CapturesGone time.Time `json:"captures_gone,omitzero"`
 }
@@ -149,7 +151,7 @@ type Recording struct {
 }
 
 // create makes a new recording, with its key.
-func (s *Store) create(project event.ProjectID, skill, origin, how string) (*Recording, error) {
+func (s *Store) create(project event.ProjectID, skill, origin, site, how string) (*Recording, error) {
 	if !skillName.MatchString(skill) {
 		return nil, errors.New("a skill's name is lower-case letters, digits and dashes, starting with a letter")
 	}
@@ -177,7 +179,7 @@ func (s *Store) create(project event.ProjectID, skill, origin, how string) (*Rec
 		return nil, err
 	}
 	r := &Recording{s: s, dir: path, key: key, refs: map[int][]string{}, ids: map[string]string{},
-		meta: Meta{TraceSchema: TraceSchema, ID: id, Project: project, Skill: skill, Origin: origin, How: how, State: StateRecording, StartedAt: s.now().UTC()}}
+		meta: Meta{TraceSchema: TraceSchema, ID: id, Project: project, Skill: skill, Origin: origin, Site: site, How: how, State: StateRecording, StartedAt: s.now().UTC()}}
 	if err := writeJSON(filepath.Join(path, "meta.json"), r.meta); err != nil {
 		return nil, err
 	}
@@ -379,7 +381,7 @@ func (s *Store) compile(dir string, meta Meta) (*Trace, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Trace{TraceSchema: TraceSchema, ID: meta.ID, Skill: meta.Skill, Origin: meta.Origin, State: meta.State, StartedAt: meta.StartedAt, Start: Start{How: meta.How}}
+	t := &Trace{TraceSchema: TraceSchema, ID: meta.ID, Skill: meta.Skill, Origin: meta.Origin, Site: meta.Site, State: meta.State, StartedAt: meta.StartedAt, Start: Start{How: meta.How}}
 	gone := map[int]bool{}
 	for _, e := range entries {
 		switch e.Op {

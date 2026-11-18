@@ -49,7 +49,10 @@ type Trace struct {
 	ID          string `json:"id"`
 	Skill       string `json:"skill"`
 	Origin      string `json:"origin"`
-	State       string `json:"state"`
+	// Site is the shipped practice site the recording was made on, by name, when it
+	// was one: its port is the recording's, and a run starts the site again.
+	Site  string `json:"site,omitempty"`
+	State string `json:"state"`
 	// Goal is the person's sentence of what the workflow is for, in their words.
 	Goal      string    `json:"goal,omitempty"`
 	StartedAt time.Time `json:"started_at"`

@@ -647,6 +647,27 @@ func (b *builder) drops(kept map[int]bool) {
 	}
 }
 
+// shownAs is the account's label as the person saw it: the trace keeps a label with
+// a number in it masked, as "Brokerage ••{n}", and its whole text as a capture, which
+// the plan's targets already read. A run's outputs name the account by it.
+func (b *builder) shownAs(in *skillrec.Identity) string {
+	e := b.events[in.Source.Seq]
+	if e == nil {
+		return in.ShownAs
+	}
+	label, ref := e.HeadingAfter, e.HeadingRef
+	if (e.Kind == skillrec.KindClick || e.Kind == skillrec.KindSelect) && e.Target != nil && e.Target.Name != "" && e.Target.Name != skillrec.Withheld {
+		label, ref = e.Target.Name, e.Target.NameRef
+	}
+	if label != in.ShownAs || ref == "" {
+		return in.ShownAs
+	}
+	if whole, ok := b.pageText(label, ref); ok {
+		return whole
+	}
+	return in.ShownAs
+}
+
 // identity is code's: the account's source and binding from the trace, the bootstrap up
 // to it, and the period and currency from the page's texts around the outputs.
 func (b *builder) identity(p *Proposal) {
@@ -658,7 +679,7 @@ func (b *builder) identity(p *Proposal) {
 	}
 	pattern := strings.Replace(in.Source.Template, "{"+in.Source.Var+"}", "{account}", 1)
 	b.allow(pattern, in.IDHMAC, in.ShownAs, "{account}")
-	acct := &skillrun.Account{Source: skillrun.Source{StepID: src, Kind: "path", Pattern: pattern}, IDHMAC: in.IDHMAC, ShownAs: in.ShownAs, ConfirmedBy: "person"}
+	acct := &skillrun.Account{Source: skillrun.Source{StepID: src, Kind: "path", Pattern: pattern}, IDHMAC: in.IDHMAC, ShownAs: b.shownAs(in), ConfirmedBy: "person"}
 	b.plan.Identity = &skillrun.Identity{Account: acct}
 	b.plan.Identity.Bootstrap = skillrun.DerivedBootstrap(b.plan)
 	b.allow(b.plan.Identity.Bootstrap...)

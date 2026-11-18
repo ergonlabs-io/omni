@@ -78,6 +78,7 @@ var layers = map[string]layer{
 	"internal/memory":        layerServices, // a project's notes, as files; the memory server and the CLI stand on it
 	"internal/mocksites":     layerServices, // seeded loopback fixtures and state checks, independent of agents
 	"internal/policy":        layerServices,
+	"internal/practicesite":  layerServices, // the practice site omni ships for recorded skills, served on loopback
 	"internal/project":       layerServices,
 	"internal/projectlink":   layerServices, // project links between paired devices: signed terms and the store
 	"internal/provider":      layerServices,

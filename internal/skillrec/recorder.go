@@ -33,6 +33,9 @@ type Options struct {
 	// typed, link_from_outside or bookmark.
 	URL string
 	How string
+	// Site names the shipped practice site URL is on, when it is one: a run starts
+	// that site again, wherever it is then.
+	Site string
 	// Goal is the person's sentence of what the workflow is for.
 	Goal string
 	Pane Pane
@@ -92,7 +95,7 @@ func Begin(ctx context.Context, o Options) (*Recorder, error) {
 	if o.Poll <= 0 {
 		o.Poll = 150 * time.Millisecond
 	}
-	r, err := o.Store.create(o.Project, o.Skill, u.Scheme+"://"+u.Host, o.How)
+	r, err := o.Store.create(o.Project, o.Skill, u.Scheme+"://"+u.Host, o.Site, o.How)
 	if err != nil {
 		return nil, err
 	}

@@ -536,3 +536,25 @@ func TestAConfirmedConstantComesFromTheCapture(t *testing.T) {
 		t.Fatalf("%s", user)
 	}
 }
+
+// The account is shown as the person saw it: the trace keeps its label masked, with
+// the whole label as a capture, and the plan (and every output a run reviews) names
+// the account by the whole label, as the plan's own targets do. The stable identifier
+// stays out.
+func TestTheAccountIsShownAsThePersonSawIt(t *testing.T) {
+	d := imperfect(t, demoOptions{})
+	tr := d.review(t, confirmed)
+	if tr.Identity == nil || strings.Contains(tr.Identity.ShownAs, "4821") {
+		t.Fatalf("the trace's label isn't masked: %+v", tr.Identity)
+	}
+	plan, err := Build(tr, d.captures(), mustParse(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan.Identity.Account.ShownAs; got != accountLabel {
+		t.Fatalf("the account is shown as %q", got)
+	}
+	if b, _ := json.Marshal(plan); strings.Contains(string(b), accountID) {
+		t.Fatalf("the plan holds the account's identifier: %s", b)
+	}
+}

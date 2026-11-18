@@ -49,10 +49,11 @@ func TestRunSitesKeepTheLogicalOriginAndBindToTheRecordedOne(t *testing.T) {
 	r := &Recordings{Store: store, Fixtures: fixtures}
 	lease := &skillstore.RunLease{Project: project, View: v}
 
-	sites, err := r.runSites(lease)
+	sites, stop, err := r.runSites(lease)
 	if err != nil {
 		t.Fatal(err)
 	}
+	stop()
 	if sites.Origins[skillrun.LogicalOrigin] != recorded || sites.Bound[skillrun.LogicalOrigin] != recorded {
 		t.Fatalf("%+v", sites)
 	}
@@ -60,34 +61,21 @@ func TestRunSitesKeepTheLogicalOriginAndBindToTheRecordedOne(t *testing.T) {
 		t.Fatal("resolving the site edited the stored plan")
 	}
 
-	// The site started again on another port: without someone to say which live site
-	// it is, the run refuses rather than guess.
+	// The site started again on another port: with no name to start it by, the run
+	// refuses rather than guess which live site it is.
 	if err = old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r.runSites(lease); err == nil {
+	if _, _, err = r.runSites(lease); err == nil {
 		t.Fatal("ran against a practice site that isn't running")
-	}
-	again, err := fixtures.Start(http.NotFoundHandler())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
-	r.PracticeSite = func(event.ProjectID, string, string) (string, error) { return again.Origin(), nil }
-	sites, err = r.runSites(lease)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sites.Origins[skillrun.LogicalOrigin] != again.Origin() || sites.Bound[skillrun.LogicalOrigin] != recorded {
-		t.Fatalf("the live site or the bound origin is wrong: %+v", sites)
 	}
 
 	v.Name = "different-skill"
-	if _, err = r.runSites(lease); err == nil {
+	if _, _, err = r.runSites(lease); err == nil {
 		t.Fatal("used another skill's recording")
 	}
 	v.Name = trace.Skill
-	if _, err = r.runSites(&skillstore.RunLease{Project: "prj_other", View: v}); err == nil {
+	if _, _, err = r.runSites(&skillstore.RunLease{Project: "prj_other", View: v}); err == nil {
 		t.Fatal("resolved through another workspace's recording")
 	}
 }

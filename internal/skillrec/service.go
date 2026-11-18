@@ -13,6 +13,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/practicesite"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 )
 
@@ -28,6 +29,10 @@ type Service struct {
 	Headed bool
 	Now    func() time.Time
 	Zone   *time.Location
+	// Practice starts a practice site omni ships, by name, for one recording: its
+	// loopback origin, and how to stop it, which the recording's end does whichever
+	// way it ends. Nil starts none, and a practice address is refused.
+	Practice func(name string) (origin string, stop func(), err error)
 
 	mu   sync.Mutex
 	live map[string]*live
@@ -38,15 +43,26 @@ type live struct {
 	rec     *Recorder
 	run     *skillrun.HostRun
 	view    *firstparty.Viewer
+	// sites stops the practice sites started for this recording.
+	sites func()
+}
+
+// close shuts a recording's browser, then the practice sites it was on.
+func (l *live) close() {
+	l.view.Close()
+	l.run.Close()
+	l.sites()
 }
 
 // StartRequest is a recording to start.
 type StartRequest struct {
 	Project event.ProjectID
 	Skill   string
-	URL     string
-	How     string
-	Goal    string
+	// URL is where it starts: a practice address, practice://<site>/<path>, whose
+	// site is started for this recording alone, or a practice site already running.
+	URL  string
+	How  string
+	Goal string
 	// Sites are further practice sites the workflow reaches, as a frame's.
 	Sites []string
 }
@@ -64,17 +80,52 @@ func (noGate) Wait(_ context.Context, r event.ApprovalRequest) (event.ApprovalDe
 	return event.ApprovalDecision{ApprovalID: r.ApprovalID, Decision: event.RejectOnce}, nil
 }
 
-// Start opens the practice browser at the start and begins recording.
-func (s *Service) Start(ctx context.Context, q StartRequest) (*Recorder, error) {
+// Start opens the practice browser at the start and begins recording. A practice
+// address's site is started first, on loopback, and stops when the recording ends.
+func (s *Service) Start(ctx context.Context, q StartRequest) (_ *Recorder, err error) {
 	if s.Host == nil || s.Store == nil {
 		return nil, skillrun.ErrOff
 	}
-	u, err := url.Parse(q.URL)
+	var stops []func()
+	stopSites := func() {
+		for _, stop := range slices.Backward(stops) {
+			stop()
+		}
+	}
+	defer func() {
+		if err != nil {
+			stopSites()
+		}
+	}()
+	// practice turns a practice address into the address of its site, started now.
+	practice := func(raw string) (string, string, error) {
+		name, path, ok, err := practicesite.Parse(raw)
+		if !ok || err != nil {
+			return raw, "", err
+		}
+		if s.Practice == nil {
+			return "", "", errors.New("this omni serves no practice sites")
+		}
+		origin, stop, err := s.Practice(name)
+		if err != nil {
+			return "", "", err
+		}
+		stops = append(stops, stop)
+		return origin + path, name, nil
+	}
+	start, site, err := practice(q.URL)
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(start)
 	if err != nil || u.Host == "" {
-		return nil, errors.New("a recording starts at a practice site's address")
+		return nil, errors.New("a recording starts at a practice site's address, such as " + practicesite.Address(practicesite.Portfolio))
 	}
 	sites := []string{u.Scheme + "://" + u.Host}
 	for _, x := range q.Sites {
+		if x, _, err = practice(x); err != nil {
+			return nil, err
+		}
 		if v, err := url.Parse(x); err == nil && v.Host != "" && !slices.Contains(sites, v.Scheme+"://"+v.Host) {
 			sites = append(sites, v.Scheme+"://"+v.Host)
 		}
@@ -93,7 +144,7 @@ func (s *Service) Start(ctx context.Context, q StartRequest) (*Recorder, error) 
 		run.Close()
 		return nil, err
 	}
-	rec, err := Begin(ctx, Options{Store: s.Store, Project: q.Project, Skill: q.Skill, URL: q.URL, How: q.How, Goal: q.Goal, Pane: view, Now: s.Now, Zone: s.Zone})
+	rec, err := Begin(ctx, Options{Store: s.Store, Project: q.Project, Skill: q.Skill, URL: start, Site: site, How: q.How, Goal: q.Goal, Pane: view, Now: s.Now, Zone: s.Zone})
 	if err != nil {
 		view.Close()
 		run.Close()
@@ -103,9 +154,21 @@ func (s *Service) Start(ctx context.Context, q StartRequest) (*Recorder, error) 
 	if s.live == nil {
 		s.live = map[string]*live{}
 	}
-	s.live[rec.ID()] = &live{project: q.Project, rec: rec, run: run, view: view}
+	s.live[rec.ID()] = &live{project: q.Project, rec: rec, run: run, view: view, sites: stopSites}
 	s.mu.Unlock()
 	return rec, nil
+}
+
+// View is a recording's browser as the person's pane has it: their own clicks and
+// keys go to it there, as a window's would.
+func (s *Service) View(project event.ProjectID, id string) (*firstparty.Viewer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.live[id]
+	if l == nil || l.project != project {
+		return nil, fmt.Errorf("%w in progress: %s", ErrNotFound, id)
+	}
+	return l.view, nil
 }
 
 // Recording is a recording in progress in a project. One in another project isn't
@@ -131,8 +194,7 @@ func (s *Service) Stop(ctx context.Context, project event.ProjectID, id string) 
 	delete(s.live, id)
 	s.mu.Unlock()
 	t, err := l.rec.Stop(ctx)
-	l.view.Close()
-	l.run.Close()
+	l.close()
 	return t, err
 }
 
@@ -151,8 +213,7 @@ func (s *Service) Abort(ctx context.Context, project event.ProjectID, id string)
 	l.rec.abort = true
 	l.rec.mu.Unlock()
 	_, err := l.rec.Stop(ctx)
-	l.view.Close()
-	l.run.Close()
+	l.close()
 	return err
 }
 
@@ -181,7 +242,6 @@ func (s *Service) Close() {
 	for _, l := range all {
 		l.rec.Abandon()
 		_, _ = l.rec.r.finish(StateInterrupted)
-		l.view.Close()
-		l.run.Close()
+		l.close()
 	}
 }
