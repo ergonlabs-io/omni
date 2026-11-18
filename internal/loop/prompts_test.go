@@ -10,6 +10,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
+	"github.com/ergonlabs-io/omni/internal/modelname"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
@@ -76,6 +77,35 @@ func TestRegisteredPromptsShareSafety(t *testing.T) {
 	}
 }
 
+func TestPromptForQualifiedModels(t *testing.T) {
+	claude := registerTestPrompt(t, "claude", "Test Claude prompt.")
+	opus := registerTestPrompt(t, "claude-opus-5-5-v1", "Test Opus version prompt.")
+	gpt := registerTestPrompt(t, "gpt", "Test GPT prompt.")
+	nemotron := registerTestPrompt(t, "nemotron", "Test Nemotron prompt.")
+	for _, c := range []struct{ model, want string }{
+		{"anthropic/claude-sonnet-5-5", claude},
+		{"us.anthropic.claude-opus-5-5-v1:0", opus},
+		{"anthropic.claude-opus-5-5-v1:0", opus},
+		{"eu.anthropic.claude-sonnet-5-5-v1:0", claude},
+		{"apac.anthropic.claude-sonnet-5-5-v1:0", claude},
+		{"global.anthropic.claude-sonnet-5-5-v1:0", claude},
+		{"claude-opus-5-5@20261101", claude},
+		{"  OpenAI/GPT-6.1:free  ", gpt},
+		{"openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", nemotron},
+		{"unknown", systemPrompt},
+		{"openai/unknown:free", systemPrompt},
+		{"anthropic.unknown@20261101", systemPrompt},
+		{"", systemPrompt},
+		{" \t ", systemPrompt},
+	} {
+		t.Run(c.model, func(t *testing.T) {
+			if got := promptFor(c.model); got != c.want {
+				t.Errorf("promptFor(%q) = %q, want %q", c.model, got, c.want)
+			}
+		})
+	}
+}
+
 // The compiled-in registry: one shared fallback, unique prefixes in the form
 // promptFor compares, and every chosen prompt ending in the shared safety text.
 func TestPromptRegistryIsWellFormed(t *testing.T) {
@@ -88,8 +118,8 @@ func TestPromptRegistryIsWellFormed(t *testing.T) {
 			t.Errorf("prefix %q registered twice: the later entry would never be chosen", p.prefix)
 		}
 		seen[p.prefix] = true
-		if p.prefix != strings.ToLower(strings.TrimSpace(p.prefix)) {
-			t.Errorf("prefix %q must be lower case and trimmed, or no model name matches it", p.prefix)
+		if p.prefix != modelname.Base(p.prefix) {
+			t.Errorf("prefix %q must be a normalized base model name, or no model name matches it", p.prefix)
 		}
 	}
 	if fallbacks != 1 {

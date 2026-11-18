@@ -1,6 +1,10 @@
 package edit
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/modelname"
+)
 
 // Format is how a model writes an edit.
 type Format string
@@ -30,7 +34,7 @@ var familyFormats = []struct {
 
 // FormatFor picks the format for a model family or model name.
 func FormatFor(family string) Format {
-	f := strings.ToLower(strings.TrimSpace(family))
+	f := modelname.Base(family)
 	for _, e := range familyFormats {
 		if strings.HasPrefix(f, e.prefix) {
 			return e.format

@@ -1,6 +1,10 @@
 package loop
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/modelname"
+)
 
 const sharedInstructions = "You are omni, a coding agent working in the user's project. " +
 	"Use the tools to look at the code, change it and run it, and check your work before saying it is done. " +
@@ -35,7 +39,7 @@ var modelPrompts = []modelPrompt{{instructions: sharedInstructions}}
 // wire family: different model makers can share the same protocol. It is used
 // only when freezing a prefix; resumed sessions keep the text in their log.
 func promptFor(model string) string {
-	model = strings.ToLower(strings.TrimSpace(model))
+	model = modelname.Base(model)
 	text, longest := systemPrompt, -1
 	for _, p := range modelPrompts {
 		if len(p.prefix) > longest && strings.HasPrefix(model, p.prefix) {
