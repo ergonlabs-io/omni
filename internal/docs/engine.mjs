@@ -48,6 +48,8 @@ function slidesOf(p) {
     o = p.outline({ offset: o.nextOffset, limit: 100, shapeLimit: 100 });
     slides.push(...o.slides);
   }
+  // A deck past MAX_LIST slides is read to there; the read says so.
+  slides.cut = o.nextOffset != null;
   for (const s of slides) {
     for (let pages = 0; s.nextShapeOffset != null; pages++) {
       if (pages >= 1000) fail('PAGE_LIMIT');
@@ -150,12 +152,14 @@ function shapeText(doc, slide, shape) {
   for (const it of deckParagraphs(doc).get(shape.id) ?? []) {
     const text = it.length > (it.text ?? '').length ? windowed((start) => doc.read(it.ref, { start, length: 16000 })).text : it.text ?? '';
     if (!index.has(it.story)) { index.set(it.story, []); stories.push(index.get(it.story)); }
-    index.get(it.story).push(text);
+    // The list writes a line break inside a paragraph as a newline; the outline
+    // writes it as a vertical tab, and a newline only between paragraphs.
+    index.get(it.story).push(text.replaceAll('\n', '\v'));
   }
   const whole = stories.map((ps) => ps.join('\n')).join('\n');
-  // What the list gave must be what the outline cut: a text of another length
-  // isn't one to compare or edit against.
-  if (whole.length !== shape.text.length) fail('TEXT_TRUNCATED');
+  // What the list gave must be what the outline cut: a text of another length,
+  // or that doesn't begin with the outline's, isn't one to compare or edit against.
+  if (whole.length !== shape.text.length || !letters(whole).startsWith(letters(shape.text.text ?? ''))) fail('TEXT_TRUNCATED');
   return whole;
 }
 
@@ -195,12 +199,18 @@ async function betteroffice(req, bytes) {
             offset = page.nextOffset;
           }
           out.paragraphs = paragraphs;
+          if (offset != null) out.truncated = 'paragraphs';
         } else if (fmt === 'xlsx') {
           out.sheets = sheetsOf(doc).map((s) => ({ name: s.name, range: s.usedRange ?? '' }));
-          if (req.sheet && req.range) out.cells = cells(doc, req.sheet, req.range);
+          if (req.sheet && req.range) {
+            out.cells = cells(doc, req.sheet, req.range);
+            if (out.cells.cut) out.truncated = 'cells';
+          }
         } else {
           // A title is for display, and its first 160 characters say what it is.
-          out.slides = slidesOf(doc).map((s) => ({ index: s.index, title: (s.title ?? '') + (s.titleTruncated ? '…' : ''), text: s.shapes.map((x) => shapeText(doc, s, x)).filter(Boolean) }));
+          const all = slidesOf(doc);
+          if (all.cut) out.truncated = 'slides';
+          out.slides = all.map((s) => ({ index: s.index, title: (s.title ?? '') + (s.titleTruncated ? '…' : ''), text: s.shapes.map((x) => shapeText(doc, s, x)).filter(Boolean) }));
         }
         break;
       case 'recalculate':
@@ -278,6 +288,8 @@ function cells(wb, sheet, range) {
     }
     offset = r.nextOffset;
   }
+  // A range of more than MAX_LIST cells is read to there; the read says so.
+  found.cut = offset != null;
   return found;
 }
 

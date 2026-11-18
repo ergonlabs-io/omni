@@ -213,8 +213,11 @@ type Result struct {
 	Sheets     []Sheet    `json:"sheets,omitempty"`
 	Cells      []Cell     `json:"cells,omitempty"`
 	Slides     []Slide    `json:"slides,omitempty"`
-	Pages      []Page     `json:"pages,omitempty"`
-	PageCount  int        `json:"pageCount,omitempty"`
+	// Truncated is what a read gave only the first of, when the document has more
+	// than one read returns: "paragraphs", "cells" or "slides".
+	Truncated string `json:"truncated,omitempty"`
+	Pages     []Page `json:"pages,omitempty"`
+	PageCount int    `json:"pageCount,omitempty"`
 	// PDF is what an inventory or view found in a PDF besides its text.
 	PDF *PDFInfo `json:"pdf,omitempty"`
 	// Text is a read PDF's pages.

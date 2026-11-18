@@ -81,6 +81,8 @@ type engineReply struct {
 	PageCount  int            `json:"pageCount"`
 	Applied    []Applied      `json:"applied"`
 	Saved      bool           `json:"saved"`
+	// Truncated names what a read stopped short of: paragraphs, cells or slides.
+	Truncated string `json:"truncated"`
 	// A check's recalculation: each formula cell as both engines computed it,
 	// or TooLarge with the workbook's CellCount.
 	Formulas  []engineFormula `json:"formulas"`
@@ -184,7 +186,7 @@ func work(stdin io.Reader) (*Result, error) {
 		return nil, err
 	}
 	res.Paragraphs, res.Sheets, res.Cells, res.Slides = reply.Paragraphs, reply.Sheets, reply.Cells, reply.Slides
-	res.PageCount, res.Applied = reply.PageCount, reply.Applied
+	res.PageCount, res.Applied, res.Truncated = reply.PageCount, reply.Applied, reply.Truncated
 	for _, p := range reply.Pages {
 		if !okOutput(out, p.File) {
 			return nil, errorf(Failed, "The document engine wrote a page omni didn't ask for, so the result was discarded.")
