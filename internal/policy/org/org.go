@@ -93,7 +93,28 @@ type Policy struct {
 	Allow map[string][]string
 	// Require are entries every layer below has, by config path.
 	Require map[string][]string
+	// Teams are the org's teams, for reports: which projects and peers are whose, and
+	// what each may spend a month. They bind nothing: omni only reports against them.
+	Teams []Team
 }
+
+// Team is a group of the org's projects and peers, and its monthly budget.
+type Team struct {
+	Name string
+	// Projects are project IDs, or absolute path patterns (as allow.sandbox.writable
+	// has) matched against a session's folders.
+	Projects []string
+	// Peers are paired devices, by fingerprint (SHA256:...) or by this device's name
+	// for them.
+	Peers []string
+	// BudgetUSD is the team's budget for a UTC calendar month, in whole dollars.
+	// Nil is none.
+	BudgetUSD *int64
+}
+
+// Unassigned is the name spend that belongs to no team is shown under. A team can't
+// be called that.
+const Unassigned = "unassigned"
 
 // Label is how a policy is shown: its org, version and how it came.
 func (p *Policy) Label() string {
@@ -680,6 +701,16 @@ type file struct {
 	Caps    map[string]float64  `toml:"caps"`
 	Allow   map[string][]string `toml:"allow"`
 	Require map[string][]string `toml:"require"`
+	Teams   []teamFile          `toml:"teams"`
+}
+
+// teamFile is one [[teams]] table. The budget is read as a float, so that a
+// fraction is seen and refused and not cut.
+type teamFile struct {
+	Name             string   `toml:"name"`
+	Projects         []string `toml:"projects"`
+	Peers            []string `toml:"peers"`
+	MonthlyBudgetUSD *float64 `toml:"monthly_budget_usd"`
 }
 
 // What a policy can name. A key omni doesn't know is an error, not one to skip: an
@@ -758,10 +789,94 @@ func parse(data []byte, path string) (*Policy, error) {
 			return nil, fmt.Errorf("%s: rules[%d] is empty", path, i)
 		}
 	}
+	teams, err := parseTeams(path, f.Teams)
+	if err != nil {
+		return nil, err
+	}
 	return &Policy{
 		Org: f.Org, Version: f.Version, Expires: f.Expires, Path: path, Rules: f.Rules, Audience: f.Audience,
-		Set: f.Set, Caps: f.Caps, Allow: f.Allow, Require: f.Require,
+		Set: f.Set, Caps: f.Caps, Allow: f.Allow, Require: f.Require, Teams: teams,
 	}, nil
+}
+
+// maxBudgetUSD keeps a budget a whole number a float holds exactly, and far above any
+// real one.
+const maxBudgetUSD = 1 << 40
+
+// parseTeams checks the [[teams]] tables as strictly as the rest of a policy: a team
+// is named once, a project or peer belongs to one team, and a budget is a whole
+// number of dollars above 0 (a 0 would read as no budget).
+func parseTeams(path string, in []teamFile) ([]Team, error) {
+	var out []Team
+	names := map[string]string{}
+	owner := map[string]string{} // "project x" or "peer x" -> the team that has it
+	for i, t := range in {
+		at := fmt.Sprintf("%s: teams[%d]", path, i)
+		switch {
+		case strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Name) != t.Name:
+			return nil, fmt.Errorf("%s: name is missing, or has spaces around it", at)
+		case len(t.Name) > 64 || strings.ContainsAny(t.Name, "\x00\n\r\t"):
+			return nil, fmt.Errorf("%s: name %q has to be a single line of at most 64 bytes", at, t.Name)
+		case strings.EqualFold(t.Name, Unassigned):
+			return nil, fmt.Errorf("%s: %q is what spend with no team is shown as, so no team can have it", at, t.Name)
+		}
+		if prev, dup := names[strings.ToLower(t.Name)]; dup {
+			return nil, fmt.Errorf("%s: team %q is already declared (as %q)", at, t.Name, prev)
+		}
+		names[strings.ToLower(t.Name)] = t.Name
+		at = fmt.Sprintf("%s: team %q", path, t.Name)
+		if len(t.Projects)+len(t.Peers) == 0 {
+			return nil, fmt.Errorf("%s has no projects or peers", at)
+		}
+		claim := func(kind, v string) error {
+			if strings.TrimSpace(v) == "" || strings.TrimSpace(v) != v || strings.ContainsAny(v, "\x00\n\r") {
+				return fmt.Errorf("%s: a %s is empty, padded or not one line: %q", at, kind, v)
+			}
+			if prev, taken := owner[kind+" "+v]; taken {
+				if prev == t.Name {
+					return fmt.Errorf("%s names %s %q twice", at, kind, v)
+				}
+				return fmt.Errorf("%s: %s %q is already %q's, and a %s belongs to one team", at, kind, v, prev, kind)
+			}
+			owner[kind+" "+v] = t.Name
+			return nil
+		}
+		for _, v := range t.Projects {
+			if err := claim("project", v); err != nil {
+				return nil, err
+			}
+			if strings.HasPrefix(v, "/") {
+				if filepath.Clean(v) != v {
+					return nil, fmt.Errorf("%s: project path %q has to be an absolute, clean path pattern", at, v)
+				}
+				if _, err := filepath.Match(v, ""); err != nil {
+					return nil, fmt.Errorf("%s: project path %q: %w", at, v, err)
+				}
+			} else if strings.ContainsAny(v, "/\\ *?[") {
+				return nil, fmt.Errorf("%s: project %q is neither a project ID nor an absolute path pattern", at, v)
+			}
+		}
+		for _, v := range t.Peers {
+			if err := claim("peer", v); err != nil {
+				return nil, err
+			}
+		}
+		team := Team{Name: t.Name, Projects: slices.Clone(t.Projects), Peers: slices.Clone(t.Peers)}
+		if b := t.MonthlyBudgetUSD; b != nil {
+			switch {
+			case *b < 0:
+				return nil, fmt.Errorf("%s: monthly_budget_usd can't be below 0", at)
+			case *b == 0:
+				return nil, fmt.Errorf("%s: monthly_budget_usd has to be above 0: leave it out for no budget", at)
+			case *b != math.Trunc(*b) || *b > maxBudgetUSD:
+				return nil, fmt.Errorf("%s: monthly_budget_usd has to be a whole number of dollars", at)
+			}
+			n := int64(*b)
+			team.BudgetUSD = &n
+		}
+		out = append(out, team)
+	}
+	return out, nil
 }
 
 func known[V any](path, table string, m map[string]V, keys []string) error {

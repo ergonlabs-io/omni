@@ -8,6 +8,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -16,9 +17,28 @@ type reportGroup struct {
 	ID       string   `json:"id"`
 	Sessions []string `json:"sessions"`
 	reportTotals
+	// Budget is a team's standing against its budget for the month, with --by team. It
+	// is absent for a team with no budget and for spend no team claims.
+	Budget *reportBudget `json:"budget,omitempty"`
 }
 
+// reportBudget is a team's spend this UTC month against its budget. Spent is the known
+// part of it: with complete false some calls couldn't be priced, so the spend is a
+// floor, and an ok status only says it was ok so far.
+type reportBudget struct {
+	Month        string  `json:"month"`
+	BudgetUSD    int64   `json:"budget_usd"`
+	SpentUSD     float64 `json:"spent_usd"`
+	RemainingUSD float64 `json:"remaining_usd"` // negative when over
+	Status       string  `json:"status"`        // ok, near or over
+	Complete     bool    `json:"complete"`
+}
+
+// noProject is the --by project group for work that ran in no project.
+const noProject = "none"
+
 type reportGrouping struct {
+	teams    *ledger.Chargeback
 	meta     map[event.SessionID]event.SessionMeta
 	entries  map[event.SessionID][]event.Entry
 	selected event.SessionID
@@ -38,7 +58,7 @@ func readReportGrouping(ctx context.Context, store sessionlog.Store, ids []event
 			return g, err
 		}
 		g.meta[id] = m
-		if by == "peer" && m.Kind == "native" {
+		if (by == "peer" || by == "team") && m.Kind == "native" {
 			g.entries[id], err = store.Peek(ctx, id, 0)
 			if err != nil {
 				return g, err
@@ -124,8 +144,13 @@ func (g reportGrouping) groups(by string, prices *ledger.PriceTable, rows []ledg
 	groupRows := map[string][]ledger.Row{}
 	members := map[string]map[string]bool{}
 	key := func(session string, row ledger.Row) string {
-		if by == "peer" {
+		switch by {
+		case "peer":
 			return cmp.Or(row.Peer, "local")
+		case "project":
+			return cmp.Or(string(g.meta[event.SessionID(session)].ProjectID), noProject)
+		case "team":
+			return g.team(session, row.Peer)
 		}
 		if session == "" {
 			return "local"
@@ -181,4 +206,57 @@ func (g reportGrouping) groups(by string, prices *ledger.PriceTable, rows []ledg
 		return cmp.Or(compareReportCost(a.CostUSD, b.CostUSD), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+// team is the team some work is charged to: its session's project or folders, or else
+// the device that asked for it. Work no team claims is unassigned.
+func (g reportGrouping) team(session, peer string) string {
+	m := g.meta[event.SessionID(session)]
+	var folders []string
+	for _, f := range m.Folders {
+		if f.Access == event.AccessRW {
+			folders = append(folders, f.Path)
+		}
+	}
+	if name, ok := g.teams.Team(string(m.ProjectID), folders, peer); ok {
+		return name
+	}
+	return org.Unassigned
+}
+
+// budgets puts every team the policy declares among the groups, and gives each that
+// has a budget its standing for the month: what the team spent from the start of the
+// UTC month, in calls of any session, against it.
+func (g reportGrouping) budgets(prices *ledger.PriceTable, groups []reportGroup, month []ledger.Row, monthName string) []reportGroup {
+	have := map[string]bool{}
+	for _, grp := range groups {
+		have[grp.ID] = true
+	}
+	for _, t := range g.teams.Teams() {
+		if !have[t.Name] {
+			groups = append(groups, reportGroup{ID: t.Name, Sessions: []string{}, reportTotals: totalReport(prices, nil)})
+		}
+	}
+	spent := map[string][]ledger.Row{}
+	for _, row := range month {
+		name := g.team(row.Session, row.Peer)
+		spent[name] = append(spent[name], row)
+	}
+	for _, t := range g.teams.Teams() {
+		if t.BudgetUSD == nil {
+			continue
+		}
+		i := slices.IndexFunc(groups, func(grp reportGroup) bool { return grp.ID == t.Name })
+		total := totalReport(prices, spent[t.Name])
+		b := reportBudget{Month: monthName, BudgetUSD: *t.BudgetUSD, Complete: total.CostComplete && groups[i].CostComplete}
+		if total.CostUSD != nil {
+			b.SpentUSD = *total.CostUSD
+		}
+		b.Status, b.RemainingUSD = ledger.BudgetStatus(b.SpentUSD, b.BudgetUSD)
+		groups[i].Budget = &b
+	}
+	slices.SortFunc(groups, func(a, b reportGroup) int {
+		return cmp.Or(compareReportCost(a.CostUSD, b.CostUSD), cmp.Compare(a.ID, b.ID))
+	})
+	return groups
 }

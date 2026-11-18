@@ -16,6 +16,8 @@ omni report --since 30m --json
 omni report --session <id>
 omni report --by peer
 omni report --by tree
+omni report --by project
+omni report --by team
 omni report --session <id> --by tree --json
 omni report --reward-hacks
 ```
@@ -30,7 +32,7 @@ cost, never a free session.
 |---|---|
 | `--since <duration>` | Calls sent in the last duration, default `7d`. Accepts positive Go durations such as `24h`, `30m` and `1h30m`, or whole days such as `7d`. A day is exactly 24 hours. |
 | `--session <id>` | All calls of one session, regardless of the default window. Accepts a directory ID or an unambiguous ID prefix. Cannot be combined with `--since`. |
-| `--by peer\|tree` | Group by the asking paired device, or roll up session trees. With `--by tree`, `--session` includes the selected session and its descendants. |
+| `--by peer\|tree\|project\|team` | Group by the asking paired device, roll up session trees, group by project, or by the organization's team with its monthly budget (see [Costs by team](#costs-by-team-and-budgets)). With `--by tree`, `--session` includes the selected session and its descendants. `--by team` cannot be combined with `--session`. |
 | `--json` | One versioned JSON object on stdout. Warnings are inside the object. |
 | `--reward-hacks` | Also flag sessions that may have gamed their task. Off by default; see [Reward-hack flags](#reward-hack-flags). |
 | `--help`, `-h` | Show help. |
@@ -117,6 +119,37 @@ without the default window. A missing ancestor is still the group's ID; a cycle
 uses its smallest ID and terminates. Unknown recordings remain unknown in their
 groups. Groups use the same cost, token, cache-hit and miss-cause calculations
 as the default report, and sort by descending known cost, then ID.
+
+## Costs by team and budgets
+
+`omni report --by project` groups calls by the project their session belongs to;
+work from a session with no project is the `none` group.
+
+`omni report --by team` groups calls by the teams an organization's policy declares
+with `[[teams]]` (see [Organization policy](../../configuration/organization-policy/#teams-and-budgets)).
+It needs a device with an organization policy it can trust; without teams there is
+nothing to group by, and it says so. A call is charged to the first team that claims
+its session's project, by ID or by a folder pattern the session could write in, and
+failing that the first team that lists the paired device that asked for it, by
+fingerprint or by the name this device gives that device. Everything else is
+`unassigned`. Teams with no calls still appear, so a budget with nothing spent shows.
+
+A team with a budget also shows where it stands for the **current UTC calendar month**,
+whatever `--since` says: the month's spend from midnight UTC on the 1st to now, the
+budget, what is left, and a status. `ok` is under 80% of the budget, `near` is 80% up
+to and including the whole budget, and `over` is more than the budget. Amounts are
+US dollars at the ledger's list prices, like every cost here. A `+` after the spend,
+and `complete: false` in JSON, mean some calls could not be priced, so the spend is a
+floor and `ok` only holds so far. The totals beside each team still use the `--since`
+window.
+
+```
+platform (team)
+                $60.0000          0          0          0    4000000       -
+  budget 2026-11: $90.0000 of $90, $0.0000 left, near
+```
+
+Budgets are reported only. Nothing stops or slows a session that goes over one.
 
 The ledger row format also accepts an optional `source` string for model work
 other than session turns. Empty means a legacy session turn; new native rows
@@ -206,8 +239,9 @@ explicitly optional. New optional keys may be added within version 1.
 | `price_version` | Embedded price table's review date (`YYYY-MM-DD`). |
 | `total` | Aggregate described below. |
 | `sessions` | Array of aggregates, each with `id` and `agent` strings. |
-| `by` | Optional `peer` or `tree`, present only with `--by`. |
-| `groups` | Optional array, present with `--by` (empty when there is no data). Each group has `id`, sorted `sessions` IDs, and the aggregate fields below. `sessions` above remains the compatible per-session breakdown. A session may contribute to multiple peer groups. Group aggregates omit reward-hack flags; these remain in `sessions` and `total`. |
+| `by` | Optional `peer`, `tree`, `project` or `team`, present only with `--by`. |
+| `month` | Optional UTC month (`YYYY-MM`) the budgets are for, present only with `--by team`. |
+| `groups` | Optional array, present with `--by` (empty when there is no data). Each group has `id`, sorted `sessions` IDs, and the aggregate fields below. `sessions` above remains the compatible per-session breakdown. With `--by team` a group may also have a `budget` object: `month`, `budget_usd`, `spent_usd`, `remaining_usd` (negative when over), `status` and `complete`. A session may contribute to multiple peer groups. Group aggregates omit reward-hack flags; these remain in `sessions` and `total`. |
 | `warnings` | Array of objects with `code` and `message` strings; optional `session`, `model`, `effective`, `verified` strings. Current codes: `stale_price`, `no_recording`, and with `--reward-hacks` `flags_unavailable`. |
 
 Each aggregate has:

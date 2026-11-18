@@ -24,18 +24,26 @@ import (
 const reportHelp = `omni report — model costs and prompt cache misses
 
 USAGE
-    omni report [--since <duration> | --session <id>] [--by peer|tree] [--json] [--reward-hacks]
+    omni report [--since <duration> | --session <id>] [--by peer|tree|project|team] [--json] [--reward-hacks]
 
 FLAGS
     --since <duration>  calls in the last 7d by default; also 24h, 30m
     --session <id>      all calls of one session ID or unambiguous ID prefix
-    --by peer|tree      group by asking device fingerprint or session tree;
-                        --session with --by tree includes descendants
+    --by peer|tree|project|team
+                        group by asking device fingerprint, session tree, project,
+                        or the organization's team; --session with --by tree
+                        includes descendants. Team needs an organization policy
+                        with [[teams]] and cannot be used with --session
     --json              one versioned object; see the report CLI reference
     --reward-hacks      also flag sessions that may have gamed their task: edited
                         tests, hard-coded expected values, or "done" with no
                         passing test run. Off by default; flags are leads to
                         check, not findings
+
+--by team shows each team's budget for the current UTC month, whatever --since
+says: spend, budget, what is left, and ok, near (80% or more) or over. Spend that no
+team claims is shown as unassigned. Budgets are reported only; omni does not stop a
+session that goes over one.
 
 Reads local recordings and native logs without changing them or starting the
 daemon. --since and --session cannot be combined. Input excludes cache writes
@@ -54,6 +62,9 @@ type reportArgs struct {
 	session string
 	json    bool
 	flags   bool
+	// teams maps work to the org's teams, for --by team. It comes from the org's
+	// policy, not from the command line.
+	teams *ledger.Chargeback
 }
 
 // reportDocument is the stable version-1 JSON object emitted by omni report.
@@ -70,7 +81,9 @@ type reportArgs struct {
 // totals count them; without it those fields are absent.
 // New optional fields may be added without changing schema_version.
 type reportDocument struct {
-	By            string          `json:"by,omitempty"`
+	By string `json:"by,omitempty"`
+	// Month is the UTC month the groups' budgets are for, with --by team.
+	Month         string          `json:"month,omitempty"`
 	Groups        *[]reportGroup  `json:"groups,omitempty"`
 	SchemaVersion int             `json:"schema_version"`
 	Since         *time.Time      `json:"since"`
@@ -190,8 +203,8 @@ func parseReportArgs(args []string) (reportArgs, error) {
 			continue
 		}
 		if name == "--by" {
-			if value != "peer" && value != "tree" {
-				return a, fmt.Errorf("invalid --by %q: use peer or tree", value)
+			if !slices.Contains([]string{"peer", "tree", "project", "team"}, value) {
+				return a, fmt.Errorf("invalid --by %q: use peer, tree, project or team", value)
 			}
 			a.by = value
 			continue
@@ -215,6 +228,9 @@ func parseReportArgs(args []string) (reportArgs, error) {
 	if seen["--since"] && seen["--session"] {
 		return a, errors.New("--since and --session cannot be combined")
 	}
+	if a.by == "team" && seen["--session"] {
+		return a, errors.New("--by team and --session cannot be combined: a budget is for the month's whole spend")
+	}
 	return a, nil
 }
 
@@ -235,6 +251,11 @@ func runReport(inv *Invocation) int {
 	if err != nil {
 		return report(err)
 	}
+	if a.by == "team" {
+		if a.teams, err = orgTeams(home); err != nil {
+			return report(err)
+		}
+	}
 	ctx, stop := signalContext()
 	defer stop()
 	doc, err := buildReport(ctx, filepath.Join(home, "sessions"), a, time.Now().UTC(), ledger.DefaultPrices())
@@ -254,6 +275,9 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		since := doc.Until.Add(-a.since)
 		doc.Since = &since
 	}
+	if a.by == "team" && a.teams == nil {
+		return doc, &failure{code: reportUsage, msg: "--by team needs an organization policy with [[teams]]"}
+	}
 	store := sessionlog.NewStore(root)
 	ids, err := store.IDs(ctx)
 	if err != nil {
@@ -263,6 +287,9 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 	if err != nil {
 		return doc, err
 	}
+	grouping.teams = a.teams
+	monthStart := ledger.MonthStart(doc.Until)
+	var monthRows []ledger.Row // this month's calls, whatever --since is, for a team's budget
 	if a.session != "" {
 		var matches []event.SessionID
 		for _, id := range ids {
@@ -348,6 +375,9 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			if row.Session == "" && (row.Source == "" || row.Source == "session_turn") {
 				row.Session = string(id)
 			}
+			if a.by == "team" && !row.Time.IsZero() && !row.Time.Before(monthStart) && !row.Time.After(doc.Until) {
+				monthRows = append(monthRows, row)
+			}
 			if doc.Since != nil && row.Time.Before(*doc.Since) || row.Time.After(doc.Until) {
 				continue
 			}
@@ -397,6 +427,10 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 	if a.by != "" {
 		doc.By = a.by
 		groups := grouping.groups(a.by, prices, all, doc.Sessions)
+		if a.by == "team" {
+			doc.Month = ledger.MonthName(doc.Until)
+			groups = grouping.budgets(prices, groups, monthRows, doc.Month)
+		}
 		doc.Groups = &groups
 	}
 	if a.flags {
@@ -560,8 +594,12 @@ func printReport(out, diagnostics io.Writer, doc reportDocument, asJSON bool) er
 			if doc.By == "peer" && label == "local" {
 				label = "local / unattributed"
 			}
+			if doc.By == "project" && label == noProject {
+				label = "(no project)"
+			}
 			writeReportText(out, fmt.Sprintf("%s (%s)", cell(label), doc.By))
 			printReportTotals(out, "", g.reportTotals)
+			printReportBudget(out, g)
 		}
 		return nil
 	}

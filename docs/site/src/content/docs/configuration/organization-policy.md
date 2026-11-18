@@ -92,6 +92,12 @@ hosts = ["*.amazonaws.com"]             # backends and upstreams by host
 [require]      # always in the list; another layer can't take them out
 "sandbox.env.exclude" = ["*_TOKEN"]
 read_only = ["secrets/**"]
+
+[[teams]]      # who spends what, for `omni report --by team`; binds nothing
+name = "platform"
+projects = ["prj_4f2a", "/work/platform/**"]   # project IDs, or folder patterns
+peers = ["SHA256:Qm9v...", "alice-laptop"]     # paired devices, by fingerprint or name
+monthly_budget_usd = 500                       # optional; whole dollars, above 0
 ```
 
 Dotted keys go in quotes. Caps can also be set on every key in `[budget]` and on
@@ -131,6 +137,29 @@ What each setting binds:
 
 Recorded skills run under the organization's rules as well, and `omni doc` reads
 folders under its policy as commands do.
+
+## Teams and budgets
+
+`[[teams]]` tells `omni report --by team` which spend is whose, and what each team
+may spend in a UTC month. It is for reporting: it never stops, slows or refuses a
+session, and no other layer reads it.
+
+| Key | Meaning |
+|---|---|
+| `name` | The team's name: one line, at most 64 bytes, not `unassigned`, and used once (a name differing only in case counts as the same). |
+| `projects` | Project IDs, or absolute path patterns written as `sandbox.writable`'s are. A path pattern matches a session whose read-write folders include a matching one. |
+| `peers` | Paired devices, by fingerprint (`SHA256:...`) or by the name this device gives them. |
+| `monthly_budget_usd` | Optional. The team's budget for a UTC calendar month, in whole US dollars, above 0. Leave it out for no budget. |
+
+A team needs at least one project or peer. A project ID, path pattern or peer can
+belong to one team only, and a team can't list the same one twice. Work is charged to
+the first team that claims its project or folders, and only if none does, to the first
+that claims the device that asked for it. Spend that no team claims is `unassigned`.
+
+A key omni doesn't know, a negative, zero or fractional budget, a duplicate team and a
+project or peer in two teams all make the whole policy untrusted, like any other
+mistake in it. `omni report --by team` shows each budget's spend, what is left, and
+`ok`, `near` (80% or more) or `over`; see [Costs by team and budgets](../../reference/report/#costs-by-team-and-budgets).
 
 ## Signing a policy
 
