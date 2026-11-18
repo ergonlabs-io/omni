@@ -157,7 +157,7 @@ func TestTeachByDemonstrationEndToEnd(t *testing.T) {
 	// is sent, the step isn't executed, the trial is incomplete, and accept is refused.
 	rig.use(practicesite.Variant{Autosave: true})
 	auto := rig.run("pending", k.hash, true)
-	if auto.res.Outcome != skillrun.Incomplete || auto.res.Blocked < 1 || auto.trial.State == skillrun.Passed {
+	if auto.res.Outcome != skillrun.Stopped || auto.res.StopKind != skillrun.StopBlocked || auto.res.Blocked < 1 || len(auto.res.Outputs) != 0 || auto.trial.State == skillrun.Passed {
 		t.Fatalf("autosave trial: %s", dumpRun(auto))
 	}
 	if err := rig.r.Skills.ConfirmTrial(teachProject, "read-portfolio", "pending", k.hash, auto.trial.CaptureHash, auto.session); err == nil {
@@ -188,11 +188,11 @@ func TestTeachByDemonstrationEndToEnd(t *testing.T) {
 		t.Fatalf("outputs: %s", dumpRun(got))
 	}
 	want := practicesite.Money(practicesite.Total(got.site.Holdings(practicesite.AccountID)))
-	if total.Value != want || total.Status != skillrun.StatusOK || total.Account != practicesite.AccountLabel || total.Period != today() || total.Currency != "USD" ||
+	if total.Value != want || total.Status != skillrun.StatusOK || total.Account != "Brokerage ••{n}" || total.Period != today() || total.Currency != "USD" ||
 		total.Source != `/accounts/{account}/holdings, "Total value"` {
 		t.Fatalf("total: %+v (want %s)", total, want)
 	}
-	if hold.Status != skillrun.StatusOK || len(hold.Rows) != 4 || hold.Rows[0]["Symbol"] != "AAPL" || hold.Account != practicesite.AccountLabel || !strings.HasPrefix(hold.Source, "/accounts/{account}/holdings") {
+	if hold.Status != skillrun.StatusOK || len(hold.Rows) != 4 || hold.Rows[0]["Symbol"] != "AAPL" || hold.Account != "Brokerage ••{n}" || !strings.HasPrefix(hold.Source, "/accounts/{account}/holdings") {
 		t.Fatalf("holdings: %+v", hold)
 	}
 	// The activity log reads in plain language: one sentence per step, in omni's words,

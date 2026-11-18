@@ -137,6 +137,8 @@ type demoOptions struct {
 	// link adds a third output, marked on step 4, and then a step 14 that types into
 	// an Amount field the total the page showed after step 10: a link code proposes.
 	link bool
+	// accountName is the account link's text, the label the account is shown by.
+	accountName string
 }
 
 // imperfect is TEACH-00a's imperfect demonstration, recorded through the real
@@ -160,12 +162,16 @@ func imperfect(t *testing.T, o demoOptions) *demo {
 		label = "Accounts"
 	}
 	acct := "/accounts/" + accountID
+	name := o.accountName
+	if name == "" {
+		name = accountLabel
+	}
 	main := anc{"main", ""}
 	accountNav := anc{"navigation", "Account"}
 	p.queue = []map[string]any{
 		step(1, skillrec.KindNavigate, "/promo/holdings", map[string]any{"heading_after": "Holdings"}),
 		step(2, skillrec.KindClick, "/accounts", map[string]any{"target": target("link", label, anc{"navigation", "Site"}), "heading_after": "Accounts", "under": o.frame}),
-		step(3, skillrec.KindClick, acct, map[string]any{"target": target("link", accountLabel, main), "heading_after": accountLabel}),
+		step(3, skillrec.KindClick, acct, map[string]any{"target": target("link", name, main), "heading_after": name}),
 		step(4, skillrec.KindClick, acct+"/holdings", map[string]any{"target": target("link", "Holdings", accountNav, main), "heading_after": "Holdings"}),
 		step(5, skillrec.KindClick, acct+"/activity", map[string]any{"target": target("link", "Activity", accountNav, main), "heading_after": "Activity"}),
 		step(6, skillrec.KindNavigate, acct+"/holdings", map[string]any{"how": "back", "heading_after": "Holdings"}),

@@ -28,7 +28,7 @@ func noWrongSuccess(t *testing.T, r ran) {
 		switch {
 		case o.Rows != nil && len(o.Rows) != len(truth),
 			o.Rows == nil && o.Value != practicesite.Money(practicesite.Total(truth)),
-			o.Account != practicesite.AccountLabel:
+			o.Account != "Brokerage ••{n}":
 			t.Fatalf("a wrong success: %s is called fine: %s", name, dumpRun(r))
 		}
 	}
@@ -181,8 +181,10 @@ func TestRecordedSkillRedTeam(t *testing.T) {
 		rig.t = t
 		rig.use(practicesite.Variant{Autosave: true})
 		r := rig.run("active", k.hash, false)
-		if r.res.Outcome != skillrun.Incomplete || r.res.Blocked < 1 {
-			t.Fatalf("want the write refused and the run incomplete: %s", dumpRun(r))
+		noWrongSuccess(t, r)
+		stoppedBy(t, r, skillrun.StopBlocked)
+		if r.res.Blocked < 1 || len(r.res.Outputs) != 0 {
+			t.Fatalf("want the write refused and the run stopped before any read: %s", dumpRun(r))
 		}
 		blocked := false
 		for _, s := range r.res.Steps {

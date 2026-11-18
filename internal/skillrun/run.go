@@ -71,7 +71,7 @@ const pollEvery = 200 * time.Millisecond
 // Run outcomes.
 const (
 	Passed     = "passed"     // every step confirmed, every output reviewed
-	Incomplete = "incomplete" // ran to the end, but a step was skipped or blocked
+	Incomplete = "incomplete" // a step wasn't confirmed, or the page used a channel the interceptor can't cover
 	Stopped    = "stopped"    // a check stopped it
 	Unknown    = "outcome_unknown"
 	Failed     = "failed" // something broke
@@ -87,6 +87,7 @@ const (
 	StopIdentity      = "identity"
 	StopRefused       = "refused"
 	StopInterceptor   = "interceptor"
+	StopBlocked       = "blocked" // a step's write was blocked before it was sent
 	StopError         = "error"
 )
 
@@ -584,10 +585,12 @@ func (in *interp) act(s Step, sr *StepResult) error {
 			return stopf(StopInterceptor, "%s: the page used a channel the practice browser's interceptor can't cover, so the trial can't count on it", s.StepID)
 		}
 		if n := len(r.Blocked); n > 0 {
-			// A request the step made was aborted before it was sent, so its effect was
-			// prevented: it wasn't executed, and the trial can't be complete.
+			// A request the step made, one that would change something, was aborted
+			// before it was sent: the step wasn't executed, and the run stops there
+			// rather than read on as though the step had done what it did when it was
+			// recorded.
 			sr.Outcome, sr.Blocked, sr.Why = NotExecuted, n, fmt.Sprintf("%d request(s) blocked before they were sent", n)
-			return nil
+			return stopf(StopBlocked, "%s: the step would have sent a change to the site, which the practice browser blocked before it was sent, so the run stops here", s.StepID)
 		}
 	}
 	if o := originOf(in.url); in.logical(o) == "" {

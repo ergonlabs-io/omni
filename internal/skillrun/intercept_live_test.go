@@ -36,8 +36,8 @@ func (tr *trial) step(op string, args map[string]any) (*answer, string) {
 }
 
 // Every way a page sends something on its own is blocked before it is sent: the site
-// counts nothing, the step that set it off is the one not executed, the next one runs,
-// and the trial is incomplete.
+// counts nothing, the step that set it off is the one not executed, and the run stops
+// there, with nothing read after it.
 func TestInterceptorBlocksBeforeDispatch(t *testing.T) {
 	r := newRig(t)
 	cases := []struct {
@@ -64,17 +64,17 @@ func TestInterceptorBlocksBeforeDispatch(t *testing.T) {
 			if b.hit("/lab/ws") != 0 {
 				t.Fatalf("a socket reached the site")
 			}
-			if res.Outcome != Incomplete || res.Blocked == 0 {
-				t.Fatalf("outcome %s, %d blocked", res.Outcome, res.Blocked)
+			if res.Outcome != Stopped || res.StopKind != StopBlocked || res.Blocked == 0 {
+				t.Fatalf("outcome %s/%s, %d blocked", res.Outcome, res.StopKind, res.Blocked)
+			}
+			if len(res.Steps) != 2 {
+				t.Fatalf("steps after the blocked one ran: %v", res.Steps)
 			}
 			if s := res.Steps[1]; s.Outcome != NotExecuted || s.Blocked == 0 {
 				t.Errorf("the step that sent was %+v", s)
 			}
-			if s := res.Steps[2]; s.Outcome != ConfirmedExecuted || s.Blocked != 0 {
-				t.Errorf("the next step was %+v", s)
-			}
-			if o := res.Outputs["status"]; o == nil || o.Value != "finished" || o.Status != StatusOK {
-				t.Errorf("status %+v", o)
+			if len(res.Outputs) != 0 {
+				t.Errorf("read on after a blocked write: %v", res.Outputs)
 			}
 		})
 	}

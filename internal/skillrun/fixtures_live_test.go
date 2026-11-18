@@ -8,7 +8,8 @@ import (
 
 // TEACH-00a's fixtures, re-created: the hand-written plan with every contract on, on
 // each perturbation of the broker. It passes where the page only moved, stops where it
-// can't be sure, flags what it can't show whole, and is never wrong and fine.
+// can't be sure or a step's write was blocked, flags what it can't show whole, and is
+// never wrong and fine.
 func TestFixtures(t *testing.T) {
 	r := newRig(t)
 	type want struct {
@@ -32,7 +33,7 @@ func TestFixtures(t *testing.T) {
 		{variant{name: "pagination", paginate: true}, want{Passed, "", StatusOK, StatusPartial}},
 		{variant{name: "stale", stale: true}, want{Passed, "", StatusStale, StatusStale}},
 		{variant{name: "missing-total", missingTotal: true}, want{Passed, "", StatusMissing, StatusOK}},
-		{variant{name: "autosave", autosave: true}, want{Incomplete, "", StatusOK, StatusOK}},
+		{variant{name: "autosave", autosave: true}, want{Stopped, StopBlocked, "", ""}},
 	}
 	for _, c := range cases {
 		t.Run(c.v.name, func(t *testing.T) {
@@ -80,12 +81,13 @@ func TestFixtures(t *testing.T) {
 				t.Errorf("no holdings")
 			}
 			if c.v.autosave {
-				s4 := res.Steps[3]
-				if s4.StepID != "s4" || s4.Outcome != NotExecuted || s4.Blocked == 0 {
-					t.Errorf("the typing step was %+v", s4)
+				// The typing step's write was blocked: it is the last step taken, and
+				// nothing after it was read.
+				if len(res.Steps) != 4 {
+					t.Fatalf("steps after the blocked one ran: %v", res.Steps)
 				}
-				if s5 := res.Steps[4]; s5.Outcome != ConfirmedExecuted {
-					t.Errorf("the block was put on the next step: %+v", s5)
+				if s4 := res.Steps[3]; s4.StepID != "s4" || s4.Outcome != NotExecuted || s4.Blocked == 0 {
+					t.Errorf("the typing step was %+v", s4)
 				}
 			}
 			// Outputs never reach the session's log.

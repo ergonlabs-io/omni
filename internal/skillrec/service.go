@@ -36,6 +36,9 @@ type Service struct {
 
 	mu   sync.Mutex
 	live map[string]*live
+	// closed is the daemon stopping: a recording still starting is closed again,
+	// browser and practice site, rather than left running with nobody to stop it.
+	closed bool
 }
 
 type live struct {
@@ -86,6 +89,12 @@ func (s *Service) Start(ctx context.Context, q StartRequest) (_ *Recorder, err e
 	if s.Host == nil || s.Store == nil {
 		return nil, skillrun.ErrOff
 	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, errors.New("omni is stopping, so the recording didn't start")
+	}
 	var stops []func()
 	stopSites := func() {
 		for _, stop := range slices.Backward(stops) {
@@ -123,8 +132,11 @@ func (s *Service) Start(ctx context.Context, q StartRequest) (_ *Recorder, err e
 	}
 	sites := []string{u.Scheme + "://" + u.Host}
 	for _, x := range q.Sites {
-		if x, _, err = practice(x); err != nil {
-			return nil, err
+		// A further site is one already running, such as a frame's: a shipped practice
+		// site is only ever a recording's start, which the trace names and a run starts
+		// again.
+		if _, _, ok, _ := practicesite.Parse(x); ok {
+			return nil, errors.New("--site takes a practice site that is already running; a practice address such as " + practicesite.Address(practicesite.Portfolio) + " is only where a recording starts")
 		}
 		if v, err := url.Parse(x); err == nil && v.Host != "" && !slices.Contains(sites, v.Scheme+"://"+v.Host) {
 			sites = append(sites, v.Scheme+"://"+v.Host)
@@ -150,11 +162,22 @@ func (s *Service) Start(ctx context.Context, q StartRequest) (_ *Recorder, err e
 		run.Close()
 		return nil, err
 	}
+	l := &live{project: q.Project, rec: rec, run: run, view: view, sites: stopSites}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		// Close ran while this was starting, and couldn't see it: it ends here, as
+		// Close would have ended it, and its site with it.
+		rec.Abandon()
+		_, _ = rec.r.finish(StateInterrupted)
+		view.Close()
+		run.Close()
+		return nil, errors.New("omni is stopping, so the recording didn't start")
+	}
 	if s.live == nil {
 		s.live = map[string]*live{}
 	}
-	s.live[rec.ID()] = &live{project: q.Project, rec: rec, run: run, view: view, sites: stopSites}
+	s.live[rec.ID()] = l
 	s.mu.Unlock()
 	return rec, nil
 }
@@ -238,6 +261,7 @@ func (s *Service) Close() {
 	s.mu.Lock()
 	all := s.live
 	s.live = nil
+	s.closed = true
 	s.mu.Unlock()
 	for _, l := range all {
 		l.rec.Abandon()

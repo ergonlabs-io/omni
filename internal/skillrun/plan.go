@@ -13,7 +13,8 @@
 //   - the account is checked by a stable identifier, kept only as an HMAC, before the
 //     first step past the bootstrap and after every navigation from then on;
 //   - a request a step sets off that the practice browser's interceptor blocked makes
-//     the step not executed, and the trial incomplete.
+//     the step not executed, and stops the run there: no output after it is read, and
+//     the trial doesn't pass.
 //
 // Each step is journalled before it is sent and again when it ends, with one of three
 // outcomes, so a restart can say what a step that never ended may have done. Outputs

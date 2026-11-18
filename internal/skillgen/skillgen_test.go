@@ -537,22 +537,32 @@ func TestAConfirmedConstantComesFromTheCapture(t *testing.T) {
 	}
 }
 
-// The account is shown as the person saw it: the trace keeps its label masked, with
-// the whole label as a capture, and the plan (and every output a run reviews) names
-// the account by the whole label, as the plan's own targets do. The stable identifier
-// stays out.
-func TestTheAccountIsShownAsThePersonSawIt(t *testing.T) {
-	d := imperfect(t, demoOptions{})
+// The account is shown masked wherever it is kept or shown: the identity's label in
+// the plan, and so every output a run reviews, is the trace's masked one, never the
+// whole label with its number. Only the click's own target keeps the whole link text,
+// which a run needs to find the link; the stable identifier is in neither.
+func TestTheAccountIsShownMasked(t *testing.T) {
+	const whole = "Checking 123456"
+	d := imperfect(t, demoOptions{accountName: whole})
 	tr := d.review(t, confirmed)
-	if tr.Identity == nil || strings.Contains(tr.Identity.ShownAs, "4821") {
+	if tr.Identity == nil || tr.Identity.ShownAs != "Checking {n}" {
 		t.Fatalf("the trace's label isn't masked: %+v", tr.Identity)
 	}
 	plan, err := Build(tr, d.captures(), mustParse(t, good))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := plan.Identity.Account.ShownAs; got != accountLabel {
+	if got := plan.Identity.Account.ShownAs; got != "Checking {n}" {
 		t.Fatalf("the account is shown as %q", got)
+	}
+	if b, _ := json.Marshal(plan.Identity); strings.Contains(string(b), "123456") {
+		t.Fatalf("the plan's identity holds the number: %s", b)
+	}
+	md := SkillMD(plan, tr)
+	for _, line := range strings.Split(md, "\n") {
+		if strings.HasPrefix(line, "- The account:") && strings.Contains(line, "123456") {
+			t.Fatalf("SKILL.md shows the account's number: %s", line)
+		}
 	}
 	if b, _ := json.Marshal(plan); strings.Contains(string(b), accountID) {
 		t.Fatalf("the plan holds the account's identifier: %s", b)
