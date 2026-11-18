@@ -259,51 +259,9 @@ func TestEngineReadOpGivesWholeWordParagraphs(t *testing.T) {
 	}
 }
 
-func TestEngineFollowsTheWorkbookOutline(t *testing.T) {
-	var sheets []map[string]any
-	for _, n := range []string{"A", "B", "C", "D", "E"} {
-		sheets = append(sheets, map[string]any{"name": n, "usedRange": "A1:A1", "cells": []map[string]any{{"a1": "A1", "text": n}}})
-	}
-	reply, _ := runStub(t, map[string]any{"sheets": sheets}, map[string]any{"op": "read", "format": "xlsx"})
-	if got := len(reply["sheets"].([]any)); got != 5 {
-		t.Fatalf("read gave %d sheets of 5", got)
-	}
-	// The recalculation touches a sheet's formula, last sheet included.
-	for i := range sheets {
-		sheets[i]["cells"] = []map[string]any{{"a1": "A1", "formula": "SUM(B1:B2)"}}
-	}
-	_, saved := runStub(t, map[string]any{"sheets": sheets}, map[string]any{"op": "edit", "format": "xlsx", "edits": []map[string]any{{"op": "recalculate"}}})
-	seen := map[string]bool{}
-	for _, w := range saved["writes"].([]any) {
-		seen[w.(map[string]any)["sheet"].(string)] = true
-	}
-	if len(seen) != 5 {
-		t.Fatalf("recalculated sheets %v", seen)
-	}
-}
-
-// A cell cut at 400 characters is read whole, and a formula is written back whole.
-func TestEngineReadsALongCellWhole(t *testing.T) {
-	text := words("", 1500)
-	formula := "IF(A1=\"" + words("", 600) + "\",1,0)"
-	sheets := []map[string]any{{"name": "S", "usedRange": "A1:B1", "cells": []map[string]any{{"a1": "A1", "text": text}, {"a1": "B1", "formula": formula}}}}
-	reply, _ := runStub(t, map[string]any{"sheets": sheets}, map[string]any{"op": "read", "format": "xlsx", "sheet": "S", "range": "A1:B1"})
-	if reply["ok"] != true {
-		t.Fatalf("reply %v", reply)
-	}
-	cs := reply["cells"].([]any)
-	if got := cs[0].(map[string]any)["text"]; got != text {
-		t.Fatalf("text is %d characters, want %d", len(got.(string)), len(text))
-	}
-	if got := cs[1].(map[string]any)["formula"]; got != formula {
-		t.Fatalf("formula is %d characters, want %d", len(got.(string)), len(formula))
-	}
-	_, saved := runStub(t, map[string]any{"sheets": sheets}, map[string]any{"op": "edit", "format": "xlsx", "edits": []map[string]any{{"op": "recalculate"}}})
-	w := saved["writes"].([]any)
-	if last := w[len(w)-1].(map[string]any)["formulas"].([]any)[0].([]any)[0]; last != "="+formula {
-		t.Fatalf("formula written back is %d characters, want %d", len(last.(string)), len(formula)+1)
-	}
-}
+// The workbook paths no longer go through the agents stand-in: they run on the raw
+// xlsx package, and engine_differential_test.go and the real-engine tests cover
+// their sheets, long cells and formulas.
 
 func deckFixture(shapes int, longText string) map[string]any {
 	var sh []map[string]any

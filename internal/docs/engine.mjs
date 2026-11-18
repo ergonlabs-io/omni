@@ -1,3 +1,14 @@
+// Apache-2.0 attribution. The workbook operations (the xlsx() section) and the page
+// renders (renderDocx, renderPptx) below are derived from @betteroffice/agents 0.3.0,
+// Copyright OpenOOXML, licensed under the Apache License, Version 2.0
+// (https://www.apache.org/licenses/LICENSE-2.0); the licence text and this notice are in
+// THIRD_PARTY_NOTICES.md at the repository root. agents 0.3.0 ships no NOTICE file.
+//
+// Modified by Ergonlabs, Inc., 2026: rewritten on the raw @betteroffice/xlsx, docx and
+// pptx packages, with the error contract, limits, paging and truncation flag changed to
+// omni's, and the document laid out once per render.
+// Copyright 2026 Ergonlabs, Inc. (for these modifications).
+//
 // omni's document engine script. The worker runs it with the staged, pinned Node,
 // inside the sandbox and under Node's own permission model. It reads one request
 // as JSON on stdin and prints one JSON line. The document it opens is the copy
@@ -62,20 +73,6 @@ function slidesOf(p) {
   return slides;
 }
 
-// sheetsOf is every sheet of a workbook. An outline page stops at a character
-// budget, so it can hold fewer than asked for; nextOffset says where to go on.
-function sheetsOf(wb) {
-  const items = [];
-  let offset = 0;
-  for (let pages = 0; offset != null; pages++) {
-    if (pages >= 1000) fail('PAGE_LIMIT');
-    const o = wb.outline({ offset, limit: 100 });
-    items.push(...o.items);
-    offset = o.nextOffset;
-  }
-  return items;
-}
-
 // A text the engine hands over cut short comes back whole by asking for it in
 // windows, or not at all: nothing is compared, matched or written from a prefix.
 const WINDOWS = 1000;
@@ -103,20 +100,6 @@ function windowed(readAt) {
 function docxRead(doc, ref) {
   const { text, first } = windowed((start) => doc.read(ref, { start, length: 16000 }));
   return { ...first, text, nextStart: null };
-}
-
-// xlsxField is a cell's whole displayText, formula or text value.
-function xlsxField(wb, ref, field) {
-  return windowed((start) => wb.read(ref, { field, start, length: 16000 })).text;
-}
-
-// wholeCell is a cell as readCells gave it, with what it cut at 400 characters put back.
-function wholeCell(wb, c) {
-  if (!c.truncated) return c;
-  const whole = { ...c, displayText: xlsxField(wb, c.ref, 'displayText') };
-  if (c.formula != null) whole.formula = xlsxField(wb, c.ref, 'formula');
-  if (c.value?.kind === 'text') whole.value = whole.computed = { kind: 'text', value: xlsxField(wb, c.ref, 'value') };
-  return whole;
 }
 
 // deckParagraphs is every paragraph of a deck, by the shape it is in. A list
@@ -163,25 +146,382 @@ function shapeText(doc, slide, shape) {
   return whole;
 }
 
-function scalar(v) {
-  if (!v || v.kind === 'empty') return null;
-  return { kind: v.kind, value: v.value ?? null };
+async function openBO(fmt, bytes) {
+  const bo = await import('@betteroffice/agents');
+  if (fmt === 'docx') return bo.openDocx(bytes, {});
+  return bo.openPptx(bytes);
 }
 
-async function openBO(fmt, bytes, render) {
-  const bo = await import('@betteroffice/agents');
-  if (fmt === 'docx') {
-    const opts = {};
-    if (render) opts.renderer = (await import('@betteroffice/agents/render')).renderDocxPage;
-    return bo.openDocx(bytes, opts);
+// ---- DOC-35: workbooks on @betteroffice/xlsx, page renders on @betteroffice/docx and /pptx ----
+// ---- what we own: A1 ranges and the write limits agents enforced ----
+const colNumber = (s) => [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+function colName(i) { let s = ''; for (let n = i + 1; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
+function corners(range) {
+  const m = /^\$?([A-Z]{1,3})\$?([1-9]\d*)(?::\$?([A-Z]{1,3})\$?([1-9]\d*))?$/i.exec(range);
+  if (!m) fail('INVALID_RANGE');
+  const start = { row: +m[2] - 1, col: colNumber(m[1]) };
+  const end = { row: +(m[4] ?? m[2]) - 1, col: colNumber(m[3] ?? m[1]) };
+  if (start.row > end.row || start.col > end.col || end.row >= 1048576 || end.col >= 16384) fail('INVALID_RANGE');
+  return { start, end, rows: end.row - start.row + 1, cols: end.col - start.col + 1 };
+}
+const a1 = (row, col) => `${colName(col)}${row + 1}`;
+const plain = (v) => { if (typeof v !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(v)) fail('INVALID_ARGUMENT'); };
+function scalar(v) {
+  if (v === null) return { kind: 'empty' };
+  if (typeof v === 'number') { if (!Number.isFinite(v)) fail('INVALID_VALUE'); return { kind: 'number', value: v }; }
+  if (typeof v === 'boolean') return { kind: 'bool', value: v };
+  plain(v);
+  if (v.length > 16000) fail('EDIT_LIMIT');
+  return { kind: 'text', value: v };
+}
+const cellValue = (v) => (!v || v.kind === 'empty' ? null : { kind: v.kind, value: v.value ?? null });
+
+// ---- what we own: opening the workbook (agents' initialize + openXlsx) ----
+async function open(bytes) {
+  const { initWasm, openWorkbook } = await import('@betteroffice/xlsx');
+  const entry = import.meta.resolve('@betteroffice/xlsx');
+  await initWasm(await readFile(new URL('./generated/xlsx_wasm_bg.wasm', entry)));
+  return openWorkbook(bytes);
+}
+const ok = (r) => { if (!r.ok) fail(r.failure.code); return r; };
+const sheetsOf = (h) => { const i = h.sheetInfo(); return i.sheetNames.map((name, k) => ({ name, id: i.sheetIds[k], index: k })); };
+const sheetNamed = (h, name) => sheetsOf(h).find((s) => s.name === name) ?? fail('UNKNOWN_SHEET');
+
+// usedRange and kind of each sheet, as agents' outline gets them.
+function outline(h) {
+  return sheetsOf(h).map((s) => {
+    const x = ok(h.exportStructured({ scope: [{ sheet: s.index }], includeHiddenSheets: true, includeHiddenRows: true, includeHiddenColumns: true, includeDefinedNames: false, maxCells: 1, maxBytes: 64000 })).content.sheets[0];
+    return { ...s, kind: x.kind, usedRange: x.usedRange ?? '' };
+  });
+}
+
+// cells in a range, row-major, a row at a time (the raw read has no page size of
+// its own, so the cap and the truncation flag are ours).
+function* cellsOf(h, sheet, range) {
+  const { start, end } = corners(range);
+  for (let r = start.row; r <= end.row; r++) {
+    const row = ok(h.readCells({ ranges: [{ sheetId: sheet.id, range: { kind: 'a1', a1: `${a1(r, start.col)}:${a1(r, end.col)}` } }] })).ranges[0].cells[0];
+    yield* row;
   }
-  if (fmt === 'xlsx') return bo.openXlsx(bytes);
-  return bo.openPptx(bytes);
+}
+function readRange(h, sheetName, range) {
+  const sheet = sheetNamed(h, sheetName);
+  const found = [];
+  let cut = false;
+  for (const c of cellsOf(h, sheet, range)) {
+    if (found.length >= MAX_LIST) { cut = true; break; }
+    found.push({ sheet: sheetName, cell: c.a1, value: cellValue(c.value), formula: c.formula ?? '', text: c.displayText ?? '' });
+  }
+  found.cut = cut;
+  return found;
+}
+
+// ---- what we own: the write path (agents' writeXlsx, version check and limits) ----
+function write(h, sheetName, range, matrix, kind) {
+  const sheet = sheetNamed(h, sheetName);
+  const b = corners(range);
+  if (b.rows * b.cols > 1024) fail('RANGE_LIMIT');
+  if (!Array.isArray(matrix) || matrix.length !== b.rows || matrix.some((r) => !Array.isArray(r) || r.length !== b.cols)) fail('INVALID_MATRIX');
+  const target = { sheetId: sheet.id, range: { kind: 'a1', a1: range } };
+  const step = kind === 'values'
+    ? { op: 'setCellValues', target, values: matrix.map((r) => r.map(scalar)) }
+    : { op: 'setFormulas', target, formulas: matrix.map((r) => r.map((f) => { plain(f); if (!f.length || f.length > 16000) fail('INVALID_FORMULA'); return f.replace(/^=/, ''); })) };
+  return ok(h.applyEdits({ expectVersion: h.version(), source: 'agent', steps: [step] }));
+}
+
+// recalculate: one formula per sheet changed and put back makes the sheet write
+// every formula's value; the formula comes back whole, as the raw read gives it.
+function recalculate(h) {
+  let touched = 0;
+  for (const s of outline(h)) {
+    if (!s.usedRange) continue;
+    const f = [...cellsOf(h, s, s.usedRange)].find((c) => c.formula);
+    if (!f) continue;
+    for (const formula of ['=0', '=' + f.formula.replace(/^=/, '')]) write(h, s.name, f.a1, [[formula]], 'formulas');
+    touched++;
+  }
+  return touched;
+}
+
+// ---- check: each formula cell as the workbook has it, then IronCalc (unchanged) ----
+async function recalcBoth(h, maxCells) {
+  const sheets = outline(h).filter((s) => s.kind === 'worksheet' || s.kind == null);
+  const all = [];
+  let count = 0;
+  for (const s of sheets) {
+    const cells = [];
+    if (s.usedRange) {
+      for (const c of cellsOf(h, s, s.usedRange)) {
+        if (c.formula == null && (!c.value || c.value.kind === 'empty')) continue;
+        cells.push(c);
+        if (++count > maxCells) return { tooLarge: true, cellCount: count };
+      }
+    }
+    all.push(cells);
+  }
+  const ic = await import('@ironcalc/wasm');
+  ic.initSync({ module: await readFile(new URL('wasm_bg.wasm', import.meta.resolve('@ironcalc/wasm'))) });
+  const m = new ic.Model('workbook', 'en', 'UTC', 'en');
+  m.pauseEvaluation();
+  sheets.forEach((s, i) => { if (i > 0) m.newSheet(); m.renameSheet(i, s.name); });
+  const names = [];
+  try { for (let o = 0; o != null;) { const r = h.listDefinedNames({ offset: o, limit: 100 }); names.push(...r.items); o = r.nextOffset; } } catch { /* none */ }
+  for (const n of names) { try { m.newDefinedName(n.name, n.scope ?? null, String(n.refersTo).replace(/^=/, '')); } catch { /* disagrees */ } }
+  const pos = (a) => { const x = /^([A-Z]+)(\d+)$/.exec(a); return x ? [+x[2], ic.columnNumberFromName(x[1])] : null; };
+  all.forEach((cells, i) => {
+    for (const c of cells) {
+      const p = pos(c.a1);
+      if (!p) continue;
+      let input;
+      if (c.formula != null) input = '=' + String(c.formula).replace(/^=/, '');
+      else if (c.value.kind === 'number') input = String(c.value.value);
+      else if (c.value.kind === 'bool') input = c.value.value ? 'TRUE' : 'FALSE';
+      else if (c.value.kind === 'error') input = String(c.value.value);
+      else input = "'" + String(c.value.value ?? '');
+      try { m.setUserInput(i, p[0], p[1], input); } catch { /* disagrees */ }
+    }
+  });
+  m.resumeEvaluation();
+  m.evaluate();
+  const formulas = [];
+  all.forEach((cells, i) => {
+    const fs = cells.filter((c) => c.formula != null);
+    if (!fs.length) return;
+    let r0 = Infinity, r1 = 0, c0 = Infinity, c1 = 0;
+    for (const c of fs) { const p = pos(c.a1); if (!p) continue; r0 = Math.min(r0, p[0]); r1 = Math.max(r1, p[0]); c0 = Math.min(c0, p[1]); c1 = Math.max(c1, p[1]); }
+    if (r1 >= r0) m.updateRangeStyle({ sheet: i, row: r0, column: c0, width: c1 - c0 + 1, height: r1 - r0 + 1 }, 'num_fmt', '0.00000000000000E+00');
+    for (const c of fs) {
+      const p = pos(c.a1);
+      let icv = null;
+      if (p) {
+        const t = m.getCellType(i, p[0], p[1]);
+        const text = m.getFormattedCellValue(i, p[0], p[1]);
+        if (t === 1) icv = text === '' ? null : { kind: 'number', value: Number(text) };
+        else if (t === 2) icv = { kind: 'text', value: text };
+        else if (t === 4) icv = { kind: 'bool', value: text === 'TRUE' };
+        else if (t === 16) icv = { kind: 'error', value: text };
+      }
+      formulas.push({ sheet: sheets[i].name, cell: c.a1, formula: String(c.formula), bo: cellValue(c.value), ic: icv });
+    }
+  });
+  m.free?.();
+  return { formulas, cellCount: count };
+}
+
+// ---- the operations ----
+async function xlsx(req, bytes) {
+  const h = await open(bytes);
+  const res = {};
+  try {
+    switch (req.op) {
+      case 'read':
+        res.sheets = outline(h).map((s) => ({ name: s.name, range: s.usedRange }));
+        if (req.sheet && req.range) { res.cells = readRange(h, req.sheet, req.range); if (res.cells.cut) res.truncated = 'cells'; }
+        break;
+      case 'recalculate':
+        res.cells = [];
+        for (const c of req.cells ?? []) res.cells.push(...readRange(h, c.sheet, c.range));
+        break;
+      case 'edit':
+        res.applied = [];
+        for (const e of req.edits ?? []) {
+          if (e.op === 'recalculate') res.applied.push({ op: e.op, changes: recalculate(h) });
+          else if (e.op === 'set_cells') {
+            const r = write(h, e.sheet, e.range, e.formulas ?? e.values, e.formulas ? 'formulas' : 'values');
+            res.applied.push({ op: e.op, changes: r.applied ? 1 : 0 });
+          } else fail('UNSUPPORTED');
+        }
+        await writeFile(`${req.out}/document.xlsx`, h.save());
+        res.saved = true;
+        break;
+      case 'save':
+        await writeFile(`${req.out}/document.xlsx`, h.save());
+        res.saved = true;
+        break;
+      case 'check':
+        Object.assign(res, await recalcBoth(h, req.maxCells || 200000));
+        break;
+      case 'render':
+        fail('UNSUPPORTED_FORMAT');
+        break;
+      default:
+        fail('UNKNOWN_OP');
+    }
+  } finally {
+    h.dispose();
+  }
+  return res;
+}
+
+// ---- docx: lay the whole document out once, paint the pages asked for ----
+async function renderDocx(req, bytes) {
+  const { createCanvas, loadImage, Path2D } = await import('@napi-rs/canvas');
+  const { imageSize } = await import('image-size');
+  const { createFontProvider } = await import('@betteroffice/fonts');
+  const { createYrsSession } = await import('@betteroffice/docx/yrs');
+  const { buildResidentRegionLayoutRequest, computeLayout, getLayoutKernelInputs } = await import('@betteroffice/docx/editor');
+  const { createRustMeasureSource } = await import('@betteroffice/docx/layout');
+  const { buildRustDisplayList, drawDisplayPage, GlyphCache } = await import('@betteroffice/docx/layout/render');
+  const session = await createYrsSession();
+  try {
+    session.seedFromDocx(bytes);
+    const document = session.materializeDocx();
+    const source = createRustMeasureSource({ engine: session, bundled: createFontProvider() });
+    const request = buildResidentRegionLayoutRequest(document, 0, {});
+    const requirements = JSON.parse(session.layoutFontRequirementsJson(JSON.stringify(request)));
+    await source.prepareFontRequirements(requirements);
+    const measurement = source.measurementConfigForRequirements(requirements);
+    if (!measurement) fail('FONT_UNAVAILABLE');
+    const { layout, notesConverged } = computeLayout({ document, pageGap: 0, session, renderEnv: {}, measurement });
+    const display = await buildRustDisplayList({ ...getLayoutKernelInputs(layout), layout, fontChains: measurement.fontChains }, session);
+    const glyphCache = new GlyphCache({ provider: (font, glyph) => session.outlineGlyphJson(font, glyph), createPath: () => new Path2D() });
+    const media = document.package.media;
+    const bySource = new Map([...media?.values() ?? []].map((f) => [f.dataUrl, f]));
+    const out = { pages: [], pageCount: display.pages.length };
+    const want = new Set(req.pages ?? []);
+    const max = req.maxPages || 12;
+    const order = want.size ? [...want].sort((a, b) => a - b) : null;
+    for (let k = 0; out.pages.length < max; k++) {
+      const i = order ? order[k] : k + 1;
+      if (i === undefined) break;
+      // A first page past the end is an error, as agents' renderer made it; a later one ends the run.
+      if (i > display.pages.length) { if (!out.pages.length) fail('PAGE_OUT_OF_RANGE'); break; }
+      const page = display.pages[i - 1];
+      if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || Math.ceil(page.width) * Math.ceil(page.height) > 16e6) fail('PAGE_TOO_LARGE');
+      const canvas = createCanvas(Math.ceil(page.width), Math.ceil(page.height));
+      const warnings = new Set(['Preview uses BetterOffice layout and bundled substitute fonts; compare with the target Office application when exact fidelity matters.']);
+      if (!notesConverged) warnings.add('Footnote pagination did not converge.');
+      const prims = [...page.primitives, ...page.header?.primitives ?? [], ...page.footer?.primitives ?? [], ...(page.noteAreas ?? []).flatMap((a) => [...a.separatorPrimitives ?? [], ...a.primitives ?? []])];
+      if (prims.some((p) => p.kind === 'glyphRun' && p.glyphs.some((g) => g.id === 0))) warnings.add('Some characters have no glyph in the available fonts. Their preview may show replacement boxes.');
+      const images = new Map();
+      let decoded = 0;
+      await drawDisplayPage(canvas.getContext('2d'), { ...page, background: page.background ?? '#ffffff' }, {
+        glyphCache,
+        resolveImage: async (id) => {
+          if (images.has(id)) return images.get(id);
+          const rel = document.package.relationships?.get(id);
+          const target = rel?.target.replace(/^\//, '').replace(/^\.\//, '');
+          const file = bySource.get(id) ?? media?.get(id) ?? (target ? media?.get(target) ?? media?.get(`word/${target}`) : undefined);
+          let image = null;
+          try {
+            if (!file) throw new Error('Image unavailable in the embedded document media.');
+            if (file.data.byteLength > 16 * 1024 * 1024) throw new Error('An embedded image exceeds the preview image limits.');
+            const size = imageSize(new Uint8Array(file.data));
+            const px = size.width * size.height;
+            if (!['png', 'jpg', 'gif', 'webp', 'bmp', 'ico'].includes(size.type ?? '')) throw new Error('An embedded image uses an unsupported encoding; previews support raster images only.');
+            if (!Number.isSafeInteger(px) || px <= 0 || px > 16e6 || decoded + px > 64e6) throw new Error('An embedded image exceeds the preview image limits.');
+            decoded += px;
+            image = await loadImage(Buffer.from(file.data));
+          } catch (e) { warnings.add(e.message); }
+          images.set(id, image);
+          return image;
+        },
+      });
+      out.pages.push(await png(req.out, i, { png: await canvas.encode('png'), width: canvas.width, height: canvas.height, warnings: [...warnings] }));
+    }
+    return out;
+  } finally {
+    session.destroy();
+  }
+}
+
+// ---- pptx: one slide at a time, fonts registered with the canvas and the deck ----
+async function paintPptx(handle, page, scale, provider) {
+  const { createCanvas, GlobalFonts, loadImage } = await import('@napi-rs/canvas');
+  const { imageSize } = await import('image-size');
+  const { resolveGlyphFallbackFace } = await import('@betteroffice/fonts');
+  const { paintSlide } = await import('@betteroffice/pptx');
+  const deck = handle.snapshot();
+  const slide = deck.slides[page - 1];
+  const warnings = new Set(['Preview uses the presentation engine and bundled substitute fonts.']);
+  const faces = new Map([['Arial:false:false', { family: 'Arial', bold: false, italic: false }]]);
+  (function collect(shapes) {
+    for (const s of shapes) {
+      for (const st of s.textStories) for (const p of st.paragraphs) for (const r of p.runs) {
+        const f = { family: r.style.fontFamily ?? 'Arial', bold: r.style.bold ?? false, italic: r.style.italic ?? false };
+        faces.set(`${f.family}:${f.bold}:${f.italic}`, f);
+      }
+      collect(s.children);
+    }
+  })(slide.shapes);
+  if (faces.size > 64) fail('FONT_LIMIT');
+  const covered = new Set();
+  for (const f of faces.values()) {
+    let buffer;
+    try { buffer = await provider.resolve(f.family, f.bold, f.italic)?.(); } catch { /* last resort */ }
+    buffer ??= await provider.resolveLastResort(f.family, f.bold, f.italic, 'powerpoint')();
+    const bytes = new Uint8Array(buffer);
+    handle.registerFont({ ...f, bytes });
+    GlobalFonts.register(Buffer.from(bytes), f.family);
+    const cf = resolveGlyphFallbackFace(f.family, f.bold, f.italic, 'powerpoint');
+    const cover = provider.resolveGlyphFallback?.(f.family, f.bold, f.italic, 'powerpoint');
+    const key = cf && `${cf.file}:${cf.weight === 700}:${f.italic}`;
+    if (cover && cf && key && !covered.has(key)) {
+      let fb;
+      try { fb = new Uint8Array(await cover()); } catch { continue; }
+      covered.add(key);
+      handle.registerFallbackFont({ family: cf.family, bold: cf.weight === 700, italic: f.italic, bytes: fb });
+      GlobalFonts.register(Buffer.from(fb), cf.family);
+    }
+  }
+  const list = handle.layoutSlide(page - 1);
+  const width = Math.ceil(list.width * scale);
+  const height = Math.ceil(list.height * scale);
+  if (![width, height].every((n) => Number.isSafeInteger(n) && n > 0) || width * height > 16e6) fail('PAGE_TOO_LARGE');
+  const canvas = createCanvas(width, height);
+  const cache = new Map();
+  let pixels = 0;
+  const resolveImage = async (asset) => {
+    if (cache.has(asset)) return cache.get(asset);
+    let result = null;
+    try {
+      const b = handle.mediaBytes(asset);
+      if (b.length > 8 * 1024 * 1024) throw new Error('Image exceeds the 8 MiB preview limit.');
+      const info = imageSize(b);
+      if (!['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(info.type ?? '')) throw new Error('Image preview supports raster images only.');
+      const px = info.width * info.height;
+      if (!Number.isSafeInteger(px) || px <= 0 || px > 16e6 || pixels + px > 32e6) throw new Error('Image exceeds the preview pixel limit.');
+      pixels += px;
+      result = await loadImage(Buffer.from(b));
+    } catch (e) { warnings.add(e.message); }
+    cache.set(asset, result);
+    return result;
+  };
+  await paintSlide(canvas.getContext('2d'), list, 1, scale, { resolveImage, maxShadowPixels: 0 });
+  return { png: new Uint8Array(await canvas.encode('png')), width, height, warnings: [...warnings, 'Shadow effects are omitted in server previews.'] };
+}
+
+async function renderPptx(req, bytes) {
+  if (bytes.length > 64 * 1024 * 1024) fail('FILE_TOO_LARGE');
+  const { initWasm, openPresentation } = await import('@betteroffice/pptx');
+  const { createFontProvider } = await import('@betteroffice/fonts');
+  await initWasm(await readFile(new URL('./generated/pptx_wasm_bg.wasm', import.meta.resolve('@betteroffice/pptx'))));
+  const handle = openPresentation(bytes.slice());
+  try {
+    const deck = handle.snapshot();
+    const px1 = (deck.widthEmu / 12700 * 96 / 72) * (deck.heightEmu / 12700 * 96 / 72);
+    const scale = Math.max(0.25, Math.min(3, 150 / 96, Math.sqrt(16e6 / px1) * 0.995));
+    const provider = createFontProvider();
+    const out = { pages: [], pageCount: deck.slides.length };
+    const want = new Set(req.pages ?? []);
+    const max = req.maxPages || 12;
+    for (let i = 1; i <= deck.slides.length && out.pages.length < max; i++) {
+      if (want.size && !want.has(i)) continue;
+      out.pages.push(await png(req.out, i, await paintPptx(handle, i, scale, provider)));
+    }
+    return out;
+  } finally {
+    handle.dispose();
+  }
 }
 
 async function betteroffice(req, bytes) {
   const fmt = req.format;
-  const doc = await openBO(fmt, bytes, req.op === 'render');
+  // Workbooks and page renders run on the raw packages (DOC-35); the rest is agents.
+  if (fmt === 'xlsx') return xlsx(req, bytes);
+  if (req.op === 'render' && fmt === 'docx') return renderDocx(req, bytes);
+  if (req.op === 'render' && fmt === 'pptx') return renderPptx(req, bytes);
+  const doc = await openBO(fmt, bytes);
   const out = {};
   try {
     switch (req.op) {
@@ -200,12 +540,6 @@ async function betteroffice(req, bytes) {
           }
           out.paragraphs = paragraphs;
           if (offset != null) out.truncated = 'paragraphs';
-        } else if (fmt === 'xlsx') {
-          out.sheets = sheetsOf(doc).map((s) => ({ name: s.name, range: s.usedRange ?? '' }));
-          if (req.sheet && req.range) {
-            out.cells = cells(doc, req.sheet, req.range);
-            if (out.cells.cut) out.truncated = 'cells';
-          }
         } else {
           // A title is for display, and its first 160 characters say what it is.
           const all = slidesOf(doc);
@@ -214,42 +548,11 @@ async function betteroffice(req, bytes) {
         }
         break;
       case 'recalculate':
-        if (fmt !== 'xlsx') fail('UNSUPPORTED_FORMAT');
-        out.cells = [];
-        for (const c of req.cells ?? []) out.cells.push(...cells(doc, c.sheet, c.range));
+        fail('UNSUPPORTED_FORMAT');
         break;
-      case 'render': {
-        out.pages = [];
-        const want = new Set(req.pages ?? []);
-        const max = req.maxPages || 12;
-        if (fmt === 'docx') {
-          let count = Infinity;
-          const order = want.size ? [...want].sort((a, b) => a - b) : null;
-          for (let k = 0; out.pages.length < max; k++) {
-            const i = order ? order[k] : k + 1;
-            if (i === undefined || i > count) break;
-            const r = await doc.render(i);
-            count = r.pageCount;
-            out.pages.push(await png(req.out, i, r));
-          }
-          out.pageCount = count === Infinity ? 0 : count;
-        } else if (fmt === 'pptx') {
-          const o = doc.outline({ limit: 1 });
-          const slides = slidesOf(doc);
-          const { width, height } = o.size.points;
-          const px1 = (width * 96 / 72) * (height * 96 / 72);
-          const scale = Math.max(0.25, Math.min(3, 150 / 96, Math.sqrt(16e6 / px1) * 0.995));
-          for (const s of slides) {
-            if (out.pages.length >= max) break;
-            if (want.size && !want.has(s.index)) continue;
-            out.pages.push(await png(req.out, s.index, await doc.preview(s.id, { scale })));
-          }
-          out.pageCount = slides.length;
-        } else {
-          fail('UNSUPPORTED_FORMAT');
-        }
+      case 'render':
+        fail('UNSUPPORTED_FORMAT');
         break;
-      }
       case 'edit': {
         // Every place is found before any edit is made: the anchors were read off
         // the document as it was, and an earlier edit of the batch moves what an
@@ -266,11 +569,8 @@ async function betteroffice(req, bytes) {
         out.saved = true;
         break;
       case 'check':
-        // Opening it is the first check. A workbook is then recalculated by a
-        // second engine, since BetterOffice keeps a saved value for a function
-        // it can't calculate and says nothing (DOC-01).
-        if (fmt === 'xlsx') Object.assign(out, await recalcBoth(doc, req.maxCells || 200000));
-        else if (fmt === 'pptx') slidesOf(doc);
+        // Opening it is the first check (a workbook's second one is in xlsx()).
+        if (fmt === 'pptx') slidesOf(doc);
         else doc.overview();
         break;
       default:
@@ -280,107 +580,6 @@ async function betteroffice(req, bytes) {
     doc.close();
   }
   return out;
-}
-
-function cells(wb, sheet, range) {
-  const found = [];
-  let offset = 0;
-  while (offset != null && found.length < MAX_LIST) {
-    const r = wb.readCells({ sheet, range, offset, limit: 100 });
-    for (const w of r.cells) {
-      const c = wholeCell(wb, w);
-      found.push({ sheet, cell: c.a1, value: scalar(c.computed ?? c.value), formula: c.formula ?? '', text: c.displayText ?? '' });
-    }
-    offset = r.nextOffset;
-  }
-  // A range of more than MAX_LIST cells is read to there; the read says so.
-  found.cut = offset != null;
-  return found;
-}
-
-function paged(read) {
-  const items = [];
-  let offset = 0;
-  while (offset != null) {
-    const r = read(offset);
-    items.push(...(r.items ?? r.cells ?? []));
-    offset = r.nextOffset;
-  }
-  return items;
-}
-
-// recalcBoth gives each formula cell's value as BetterOffice computed it on
-// opening, and as IronCalc computes it from the same cells and names.
-async function recalcBoth(wb, maxCells) {
-  const sheets = sheetsOf(wb).filter((s) => s.kind === 'worksheet' || s.kind == null);
-  const all = [];
-  let count = 0;
-  for (const s of sheets) {
-    if (!s.usedRange) { all.push([]); continue; }
-    const cells = [];
-    let offset = 0;
-    while (offset != null) {
-      const r = wb.readCells({ sheet: s.name, range: s.usedRange, offset, limit: 100 });
-      for (const w of r.cells) {
-        if (w.formula == null && (!w.value || w.value.kind === 'empty')) continue;
-        const c = wholeCell(wb, w);
-        cells.push(c);
-        if (++count > maxCells) return { tooLarge: true, cellCount: count };
-      }
-      offset = r.nextOffset;
-    }
-    all.push(cells);
-  }
-  const ic = await import('@ironcalc/wasm');
-  ic.initSync({ module: await readFile(new URL('wasm_bg.wasm', import.meta.resolve('@ironcalc/wasm'))) });
-  const m = new ic.Model('workbook', 'en', 'UTC', 'en');
-  m.pauseEvaluation();
-  sheets.forEach((s, i) => { if (i > 0) m.newSheet(); m.renameSheet(i, s.name); });
-  let names = [];
-  try { names = paged((offset) => wb.listDefinedNames({ offset, limit: 100 })); } catch { names = []; }
-  for (const n of names) {
-    try { m.newDefinedName(n.name, n.scope ?? null, String(n.refersTo).replace(/^=/, '')); } catch { /* IronCalc can't take it; cells using it disagree */ }
-  }
-  const pos = (a1) => { const x = /^([A-Z]+)(\d+)$/.exec(a1); return x ? [+x[2], ic.columnNumberFromName(x[1])] : null; };
-  all.forEach((cells, i) => {
-    for (const c of cells) {
-      const p = pos(c.a1);
-      if (!p) continue;
-      let input;
-      if (c.formula != null) input = '=' + String(c.formula).replace(/^=/, '');
-      else if (c.value.kind === 'number') input = String(c.value.value);
-      else if (c.value.kind === 'bool') input = c.value.value ? 'TRUE' : 'FALSE';
-      else if (c.value.kind === 'error') input = String(c.value.value);
-      else input = "'" + String(c.value.value ?? '');
-      try { m.setUserInput(i, p[0], p[1], input); } catch { /* left empty: it will disagree */ }
-    }
-  });
-  m.resumeEvaluation();
-  m.evaluate();
-  const formulas = [];
-  all.forEach((cells, i) => {
-    const fs = cells.filter((c) => c.formula != null);
-    if (!fs.length) return;
-    let r0 = Infinity, r1 = 0, c0 = Infinity, c1 = 0;
-    for (const c of fs) { const p = pos(c.a1); if (!p) continue; r0 = Math.min(r0, p[0]); r1 = Math.max(r1, p[0]); c0 = Math.min(c0, p[1]); c1 = Math.max(c1, p[1]); }
-    // Every digit IronCalc has, whatever format the cell had.
-    if (r1 >= r0) m.updateRangeStyle({ sheet: i, row: r0, column: c0, width: c1 - c0 + 1, height: r1 - r0 + 1 }, 'num_fmt', '0.00000000000000E+00');
-    for (const c of fs) {
-      const p = pos(c.a1);
-      let icv = null;
-      if (p) {
-        const t = m.getCellType(i, p[0], p[1]);
-        const text = m.getFormattedCellValue(i, p[0], p[1]);
-        if (t === 1) icv = text === '' ? null : { kind: 'number', value: Number(text) };
-        else if (t === 2) icv = { kind: 'text', value: text };
-        else if (t === 4) icv = { kind: 'bool', value: text === 'TRUE' };
-        else if (t === 16) icv = { kind: 'error', value: text };
-      }
-      formulas.push({ sheet: sheets[i].name, cell: c.a1, formula: String(c.formula), bo: scalar(c.computed ?? c.value), ic: icv });
-    }
-  });
-  m.free();
-  return { formulas, cellCount: count };
 }
 
 async function png(dir, n, r) {
@@ -639,37 +838,6 @@ async function editBO(doc, fmt, e) {
       await doc.edit({ version, edits: [{ op: 'insert_paragraphs', after: hits[0].ref, paragraphs: [{ text: e.text, ...(e.style ? { style: e.style } : {}) }], runFormat: 'anchor' }] });
       return { op: e.op, changes: 1 };
     }
-  }
-  if (fmt === 'xlsx' && e.op === 'recalculate') {
-    // BetterOffice saves a sheet it hasn't changed as it was, cached values and
-    // all, missing ones included. Changing one formula and putting it back makes
-    // it calculate and write every formula of the sheet, so each sheet with one
-    // gets that, and ends as it began but for the values.
-    let touched = 0;
-    for (const s of sheetsOf(doc)) {
-      if (!s.usedRange) continue;
-      let f = null;
-      for (let offset = 0; offset != null && !f;) {
-        const r = doc.readCells({ sheet: s.name, range: s.usedRange, offset, limit: 100 });
-        f = r.cells.find((c) => c.formula) ?? null;
-        offset = r.nextOffset;
-      }
-      // The formula is written back, so it is written back whole.
-      if (f) f = wholeCell(doc, f);
-      if (!f) continue;
-      for (const formula of ['=0', '=' + f.formula]) {
-        doc.writeRanges({ version: doc.outline({ limit: 1 }).version, edits: [{ sheet: s.name, range: f.a1, formulas: [[formula]] }] });
-      }
-      touched++;
-    }
-    return { op: e.op, changes: touched };
-  }
-  if (fmt === 'xlsx' && e.op === 'set_cells') {
-    const version = doc.outline({ limit: 1 }).version;
-    const edit = { sheet: e.sheet, range: e.range };
-    if (e.formulas) edit.formulas = e.formulas; else edit.values = e.values;
-    const r = doc.writeRanges({ version, edits: [edit] });
-    return { op: e.op, changes: r.applied ? 1 : 0 };
   }
   if (fmt === 'pptx' && e.op === 'replace_text') {
     // Not anchored: every place in the deck that holds the text.
