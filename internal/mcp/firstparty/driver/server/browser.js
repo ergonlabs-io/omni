@@ -173,6 +173,7 @@ function tools() {
 // seen for this long, so an autosave a field sets off after typing is that step's.
 const QUIET = 300;
 const QUIET_MAX = 2500;
+const REC_NAV_WAIT = 150; // 20 ms each: three seconds
 // The most nodes a practice read walks: past it the page is cut, and a unique match
 // can't be shown.
 const TREE_MAX = 20000;
@@ -631,6 +632,7 @@ const rec = {
   lastStepAt: 0,
   last: null, // the last element the person clicked: {tree, hit, seq}
   lastFinished: 0,
+  navs: 0, // navigations whose history is being read
   excerpted: new Set(),
   sentDocs: new Map(), // document -> steps on it the daemon already has
   lastSent: null,
@@ -1058,6 +1060,9 @@ function recPump() {
   rec.pumping = true;
   (async () => {
     while (rec.inbox.length) {
+      // A navigation still being read goes in its place first; bounded, so a call that
+      // never comes back holds nothing for long.
+      for (let i = 0; rec.navs > 0 && i < REC_NAV_WAIT; i++) await new Promise((r) => setTimeout(r, 20));
       try {
         await recFinish(rec.inbox[0]);
       } catch (err) {
@@ -1263,23 +1268,38 @@ async function recNavigated(pg) {
   if (!rec.on || rec.paused) return;
   const at = Date.now();
   const was = rec.hist.get(pg);
-  const h = await recHistory(pg);
-  if (h) rec.hist.set(pg, h);
-  if (rec.inbox.length || at - rec.lastFinished < 300) return;
-  let how = 'typed';
-  if (was && h) {
-    if (h.index < was.index) how = 'back';
-    else if (h.index === was.index && h.urls[h.index] === was.urls[was.index]) how = 'reload';
-    else if (h.index === was.index + 1 && h.urls.length === was.urls.length && was.urls[h.index] === h.urls[h.index]) how = 'forward';
+  // Whether a step of the person's set this off is settled by what the recorder held when
+  // the page moved, not when the history call comes back: on a busy machine that can be
+  // long after, with the person's next step already in the inbox.
+  const theirs = rec.inbox.length > 0 || at - rec.lastFinished < 300;
+  // Until the call is back, the pump starts no step and the status shows one pending, so
+  // this step takes its place in the order things happened.
+  rec.navs++;
+  try {
+    const h = await recHistory(pg);
+    if (h) rec.hist.set(pg, h);
+    if (theirs) return;
+    let how = 'typed';
+    if (was && h) {
+      if (h.index < was.index) how = 'back';
+      else if (h.index === was.index && h.urls[h.index] === was.urls[was.index]) how = 'reload';
+      else if (h.index === was.index + 1 && h.urls.length === was.urls.length && was.urls[h.index] === h.urls[h.index]) how = 'forward';
+    }
+    rec.lastStepAt = at;
+    if (rec.inbox.length >= REC_INBOX_MAX) {
+      rec.lost++;
+      return;
+    }
+    const entry = { m: { k: 'navigate', how, top: true, abs: true, facts: {}, cred: {} }, pg, tree: null, doc: 0, at, from: at, scrolls: rec.scrolls, before: (was && was.urls[was.index]) || '' };
+    rec.scrolls = 0;
+    // A step the person took while the call was out comes after this one.
+    const later = rec.inbox.findIndex((x) => x.at > at);
+    if (later < 0) rec.inbox.push(entry);
+    else rec.inbox.splice(later, 0, entry);
+  } finally {
+    rec.navs--;
+    recPump();
   }
-  rec.lastStepAt = at;
-  if (rec.inbox.length >= REC_INBOX_MAX) {
-    rec.lost++;
-    return;
-  }
-  rec.inbox.push({ m: { k: 'navigate', how, top: true, abs: true, facts: {}, cred: {} }, pg, tree: null, doc: 0, at, from: at, scrolls: rec.scrolls, before: (was && was.urls[was.index]) || '' });
-  rec.scrolls = 0;
-  recPump();
 }
 
 // recFinish turns one thing the person did into a whole step, once what it set off has
@@ -1450,7 +1470,7 @@ function recStatus() {
   const t = pg ? rec.trees.get(pg) : null;
   const dirty = pg ? rec.dirtyAt.get(pg) || 0 : 0;
   const busy = pg ? !!(rec.refreshes.get(pg) || {}).busy : false;
-  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '' };
+  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length + rec.navs, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '' };
 }
 
 // record is the daemon's hand on a recording, through omni_pane: start it, drain whole

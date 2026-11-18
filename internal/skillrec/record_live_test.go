@@ -3,6 +3,7 @@ package skillrec
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -174,11 +175,17 @@ func TestRecordTheImperfectDemonstration(t *testing.T) {
 		t.Fatalf("identity: %+v", tr.Identity)
 	}
 	// No literal anywhere in the trace: no account id, no typed value.
+	// The account's four digits are looked for as a number of their own: inside a random
+	// id, a key or a timestamp's fraction they turn up by chance now and then.
+	lone := regexp.MustCompile(`(^|[^0-9A-Za-z.])4821($|[^0-9A-Za-z])`)
 	for path, data := range traceFiles(t, dir) {
-		for _, lit := range []string{accountID, "2026-11-13", "2026-11-14", "Kestrel Fund", ownBalance, "4821"} {
+		for _, lit := range []string{accountID, "2026-11-13", "2026-11-14", "Kestrel Fund", ownBalance} {
 			if i := strings.Index(data, lit); i >= 0 {
 				t.Fatalf("%s holds %q: %s", path, lit, data[max(0, i-300):min(len(data), i+100)])
 			}
+		}
+		if loc := lone.FindStringIndex(data); loc != nil {
+			t.Fatalf("%s holds the account's digits: %s", path, data[max(0, loc[0]-300):min(len(data), loc[1]+100)])
 		}
 	}
 }

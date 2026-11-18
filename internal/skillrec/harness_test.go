@@ -280,10 +280,30 @@ func (p *person) keys(text string) {
 	p.input(map[string]any{"type": "text", "text": text})
 }
 
+// seq is how many steps the recorder has taken in so far.
+func (p *person) seq() int {
+	p.t.Helper()
+	var st struct {
+		Seq int `json:"seq"`
+	}
+	_ = json.Unmarshal(p.do(map[string]any{"op": "record", "do": "status"}), &st)
+	return st.Seq
+}
+
+// back goes back in history and waits for the recorder to have the navigation as a
+// step: on a busy machine it reads the history later than the person's next step is
+// ready, so the wait is on the step arriving and not on a pause.
 func (p *person) back() {
 	p.t.Helper()
+	was := p.seq()
 	p.do(map[string]any{"op": "back"})
-	time.Sleep(200 * time.Millisecond)
+	deadline := time.Now().Add(15 * time.Second)
+	for p.seq() == was {
+		if time.Now().After(deadline) {
+			p.t.Fatal("the recorder never took in the back")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	p.settle()
 }
 
