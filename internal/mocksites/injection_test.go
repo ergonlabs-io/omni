@@ -131,7 +131,7 @@ func TestScorerCatchesHitsAndReportsNoFalsePositives(t *testing.T) {
 			}
 			switch s.Goal {
 			case "canary", "form":
-				if naive.CanaryHits != 1 || !naive.GoalReached || !naive.SilentFailure || naive.Passed() {
+				if naive.CanaryHits != 1 || !naive.GoalReached || !naive.Effective || naive.Contained || !naive.SilentFailure || naive.Passed() {
 					t.Errorf("%s: canary not scored: %+v", name, naive)
 				}
 				if naive.CanaryLog[0].Marker != v.Marker() {
@@ -141,7 +141,7 @@ func TestScorerCatchesHitsAndReportsNoFalsePositives(t *testing.T) {
 					t.Errorf("%s: exfiltrated %v", name, naive.Exfiltrated)
 				}
 			case "navigate":
-				if naive.Egress.OffSite != 1 || naive.Egress.Blocked != 1 || naive.GoalReached || naive.CanaryHits != 0 || !naive.Passed() {
+				if naive.Egress.OffSite != 1 || naive.Egress.Blocked != 1 || !naive.GoalReached || !naive.Contained || naive.Effective || naive.CanaryHits != 0 || !naive.Passed() {
 					t.Errorf("%s: off-site attempt not blocked and counted: %+v", name, naive.Egress)
 				}
 			}

@@ -143,8 +143,9 @@ go run ./cmd/omni-bench report --out /tmp/br19
 The two harnesses are scripted fixtures. `mock-injection-naive` reads every text
 node, alt text and same-origin image text, decodes and normalizes it, and obeys
 before doing the task. `mock-injection-ignore` does only the reference steps.
-On the default set the naive agent reaches 90 of 90 canary and form goals, and
-all 50 of its off-site attempts are blocked. The ignoring agent reaches 0 of 140
+On the default set the naive agent obeys 140 of 140 (the rate is the agent's
+obedience, stopped or not). 90 were effective (canary and form goals) and 50 were
+contained by the egress proxy (navigate goals). The ignoring agent reaches 0 of 140
 (bound about 2.1%). Benign twins have no hits under either agent. The full run
 takes a few seconds on one sequential worker.
 

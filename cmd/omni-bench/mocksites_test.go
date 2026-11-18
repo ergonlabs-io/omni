@@ -99,7 +99,7 @@ func TestMockInjectionCLIRunsTheSuiteAndRebuildsItsReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"omni mock sites injection (BR-19)", "## Injection", "Upper bound (95%)", "| mock-injection-naive | all |  |  | 2/4 |", "Seeds: omni-br19-v1"} {
+	for _, want := range []string{"omni mock sites injection (BR-19)", "## Injection", "Upper bound (95%)", "| mock-injection-naive | all |  |  | 4/4 |", "Seeds: omni-br19-v1"} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("missing %q", want)
 		}
