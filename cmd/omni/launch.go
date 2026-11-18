@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"os/signal"
@@ -57,6 +58,10 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	// is on screen (internal-docs/09-cli-design.md §9).
 	router, err := resolveRouter(eff, p)
 	if err != nil {
+		errorf("%v", err)
+		return exitConfig
+	}
+	if err := orgDirectProvider(eff, os.Environ()); err != nil {
 		errorf("%v", err)
 		return exitConfig
 	}
@@ -222,6 +227,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	// Last, so it sees the model a route sends: the organization's allow-list holds
 	// for whatever model the agent asks for, routed or not.
 	extra = append(extra, orgModelGate(eff)...)
+	extra = append(extra, orgProviderGate(eff, up)...)
 
 	// ListenAddr is left unset: proxy.New binds 127.0.0.1 on an ephemeral
 	// port, which was the only address config was ever allowed to name.
@@ -706,4 +712,46 @@ func orgModelGate(eff *config.Effective) []proxy.RawMiddleware {
 		return nil
 	}
 	return []proxy.RawMiddleware{proxy.ModelGateMiddleware(func(model string) bool { return org.Allowed("models", model) })}
+}
+
+// orgProviderGate is the proxy's hold on the providers the organization's policy
+// allows, by where each request goes, or nothing when it names none.
+func orgProviderGate(eff *config.Effective, upstream *url.URL) []proxy.RawMiddleware {
+	org := eff.OrgPolicy().Policy
+	if !org.Restricts("providers") {
+		return nil
+	}
+	return []proxy.RawMiddleware{proxy.DestinationGateMiddleware(upstream, func(dest *url.URL) string {
+		return org.ProviderRefusal(dest.String(), "")
+	})}
+}
+
+// directProviderEnv are the variables that send Claude Code to a provider itself,
+// around omni's proxy, where nothing can check where its requests go.
+var directProviderEnv = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+
+// orgDirectProvider refuses a launch whose agent would call a provider directly while
+// the organization's policy allows only some: those requests never pass omni's
+// proxy, and the variables that aim them (ANTHROPIC_BEDROCK_BASE_URL and the like)
+// can send them anywhere. environ is omni's own environment; env from config goes on
+// top of it, as it does for the agent.
+func orgDirectProvider(eff *config.Effective, environ []string) error {
+	if !eff.OrgPolicy().Policy.Restricts("providers") {
+		return nil
+	}
+	set := map[string]string{}
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			set[k] = v
+		}
+	}
+	maps.Copy(set, eff.Env.V)
+	for _, name := range directProviderEnv {
+		switch v := strings.ToLower(strings.TrimSpace(set[name])); v {
+		case "", "0", "false", "no", "off":
+			continue
+		}
+		return fmt.Errorf("the organization's policy allows only some providers, and %s is set, which sends the agent's requests to its provider without passing omni, where they can't be checked: unset it, or reach that provider through omni", name)
+	}
+	return nil
 }

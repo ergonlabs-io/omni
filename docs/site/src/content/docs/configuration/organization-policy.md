@@ -2,7 +2,7 @@
 title: Organization policy
 summary: How an organization sets policy for every device it manages, through MDM or
   its relay, so that no user, project or repository can loosen it.
-last_updated: 2026-11-17
+last_updated: 2026-11-18
 related:
   - ../configuration/permissions/
   - ../configuration/self-hosted-relay/
@@ -82,16 +82,22 @@ redact = true
 [caps]         # upper limits: another layer can only go lower
 "budget.day_max_dollars" = 50
 "native.max_depth" = 2
+"sessions.retention_days" = 30          # days; see Data controls
+"sessions.capture_retention_days" = 3
 
 [allow]        # only these are allowed; another layer can't add to them
 models = ["claude-*"]
 hosts = ["*.amazonaws.com"]             # backends and upstreams by host
+providers = ["bedrock"]                 # where model requests may go; see Data controls
 "sandbox.env.inherit" = ["PATH", "LANG"]
 "sandbox.writable" = ["/work/**"]
 
 [require]      # always in the list; another layer can't take them out
 "sandbox.env.exclude" = ["*_TOKEN"]
 read_only = ["secrets/**"]
+
+[redact]       # paths that never leave the device; see Data controls
+paths = ["secrets/**", "**/*.pem", "/srv/keys/**"]
 
 [[teams]]      # who spends what, for `omni report --by team`; binds nothing
 name = "platform"
@@ -103,7 +109,8 @@ monthly_budget_usd = 500                       # optional; whole dollars, above 
 Dotted keys go in quotes. Caps can also be set on every key in `[budget]` and on
 `native.tree_max_tokens`, `native.tree_max_minutes`, `native.tree_max_tasks` and
 `native.max_steps`. A cap has to be above 0, except `native.max_depth`, where 0 means
-no nested sessions. Every cap but the dollar ones is a whole number. A key omni doesn't know makes the whole policy untrusted, so a
+no nested sessions, and `sessions.capture_retention_days`, where 0 removes captures
+at once. Every cap but the dollar ones is a whole number. A key omni doesn't know makes the whole policy untrusted, so a
 setting the device can't enforce never looks enforced.
 
 What each setting binds:
@@ -137,6 +144,94 @@ What each setting binds:
 
 Recorded skills run under the organization's rules as well, and `omni doc` reads
 folders under its policy as commands do.
+
+## Data controls
+
+### Providers
+
+`allow.providers` names where model requests may go, by the provider that serves the
+host they are sent to, not by the model's name: the same model can be on more than one.
+
+| Name | Hosts |
+|---|---|
+| `anthropic` | `api.anthropic.com` |
+| `openai` | `api.openai.com`, and `chatgpt.com` for Codex |
+| `bedrock` | Amazon Bedrock: `bedrock*.amazonaws.com`, `bedrock*.api.aws` |
+| `vertex` | Google Vertex AI: the `aiplatform` hosts of `googleapis.com`, and any backend with `api_style = "anthropic-vertex"` |
+| `azure` | `*.openai.azure.com`, `*.services.ai.azure.com`, `*.cognitiveservices.azure.com` |
+| `gemini` | `generativelanguage.googleapis.com` |
+| `openrouter` | `openrouter.ai` |
+| `local` | this device: `localhost`, `127.0.0.0/8`, `::1` |
+| `other` | any other host, such as your own gateway. Allowing it allows every such host, so pin them with `allow.hosts` |
+
+Any other name, a pattern like `"*"`, or a different case makes the policy untrusted.
+The list is checked:
+
+- **Native sessions:** when one is created or forked, when `daemon.setModel` changes
+  the model, and again before every run, against the API the session would call (its
+  `native.backend`, or its model's own API). Listing a provider's models is held too.
+- **Wrapped agents (Claude Code, Codex):** a backend on a provider the list leaves out
+  is dropped, so no route reaches it. An agent whose upstream is on one doesn't
+  launch: Claude Code's own upstream is `anthropic` and Codex's is `openai`, so an
+  organization that leaves those out has to give them an `upstream` it allows. omni's
+  proxy checks every request again where it is about to go, after routing, and refuses
+  with `X-Omni-Error: org-provider`.
+- `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` and `CLAUDE_CODE_USE_FOUNDRY`
+  make Claude Code call a provider itself, around omni's proxy, where nothing can see
+  where its requests go. Under a provider list, a launch with any of them set refuses.
+
+Every refusal says it is the organization's rule. Codex's own `[model_providers]`
+config can also send its model calls around omni's proxy, which omni can't see from
+outside; `providers` holds for what passes omni.
+
+### Paths that are never shared
+
+`[redact] paths` are path patterns that never leave the device:
+
+- An absolute pattern is matched as `sandbox.writable`'s are: one folder at a time,
+  `**` for any number of them, and both as written and with the part before its first
+  wildcard resolved (so `/tmp/**` holds `/private/tmp` on a Mac).
+- A relative pattern holds inside any folder, at any depth: `secrets/**` is
+  `**/secrets/**`, and `**/*.pem` is any `.pem` file.
+- Paths are cleaned first, so `a/../secrets` is `secrets`, matched without regard to
+  case, and, where omni resolves a path (a ref, a file a tool call names), also with
+  its links followed. A path omni can't resolve counts as one of them.
+
+What they bind:
+
+- **Messages between sessions,** local or to a peer through the relay: answers, shares,
+  notifications, artifacts and review requests. A ref to one of these paths, or an
+  artifact whose content came from one, refuses the message. A path named in a
+  message's words is taken out (`[path withheld by organization policy]`), and the
+  sender is told, as for a secret. A topic subscription never covers one.
+- **A shared session,** as a named client or paired device sees it: a tool call or
+  approval that names one of these paths, or a diff of one, is withheld whole, as
+  what it carries can be the file. Every other entry has the paths taken out of its
+  words. The owner's own clients see everything.
+
+It doesn't keep the files out of a session's own model context: a session can read
+them, and what it reads goes to the model provider, which `providers` chooses. To keep
+a session out of a folder, don't give it the folder. A path named in other words, or a
+file's content pasted under another name, isn't something a pattern can find.
+
+A policy that can't be read stops all of it: no message leaves a session, and a shared
+session shows no entries, until omni has a policy it can trust.
+
+### Retention
+
+`sessions.retention_days` and `sessions.capture_retention_days` can be capped like any
+other key in `[caps]`. A person can keep things for less time, never for more:
+
+- `sessions.retention_days` covers session logs and recordings, and the checkpoints
+  kept with them. A `retention_days = 0` ("never on its own") gets the organization's
+  cap. The cap has to be above 0.
+- `sessions.capture_retention_days` covers captures: page text and pictures from omni's
+  browser, and the stored requests that carried them to a model. A cap of 0 removes
+  them as soon as nothing runs their session.
+
+omni's own sweep does the deleting, every hour, as it does without a policy. Each cap
+is a whole number of days. While a policy can't be trusted, the sweep deletes nothing:
+deleting can't be undone, and nothing runs to make more.
 
 ## Teams and budgets
 

@@ -110,6 +110,9 @@ func (m Models) ModelAllowed(id event.ProjectID, model string) error {
 	return m.orgAllows(eff, model)
 }
 
+// OrgStatus is the organization's policy as it is now.
+func (m Models) OrgStatus() org.Status { return org.Load(m.orgSource()) }
+
 // NetworkAllowed says why the organization's policy keeps every session's commands
 // off the network, or nil if it doesn't.
 func (m Models) NetworkAllowed() error {
@@ -123,8 +126,8 @@ func (m Models) NetworkAllowed() error {
 	return nil
 }
 
-// orgAllows checks a model, and the host its requests would go to, against the
-// organization's allow-lists.
+// orgAllows checks a model, and where its requests would go, against the
+// organization's allow-lists: the model, the host, and the provider.
 func (m Models) orgAllows(eff *config.Effective, model string) error {
 	p := eff.OrgPolicy().Policy
 	if p == nil {
@@ -133,43 +136,51 @@ func (m Models) orgAllows(eff *config.Effective, model string) error {
 	if !p.Allowed("models", model) {
 		return fmt.Errorf("the organization's policy doesn't allow the model %s, so nothing was sent", model)
 	}
-	if p.Restricts("hosts") {
-		host, err := m.hostFor(eff, model)
-		if err != nil {
-			return err
-		}
-		if !p.Allowed("hosts", host) {
-			return fmt.Errorf("the organization's policy doesn't allow %s, where %s would be sent, so nothing was", host, model)
-		}
+	if !p.Restricts("hosts") && !p.Restricts("providers") {
+		return nil
+	}
+	base, style, err := m.destFor(eff, model)
+	if err != nil {
+		return err
+	}
+	if host := config.HostOf(base); !p.Allowed("hosts", host) {
+		return fmt.Errorf("the organization's policy doesn't allow %s, where %s would be sent, so nothing was", host, model)
+	}
+	if why := p.ProviderRefusal(base, style); why != "" {
+		return fmt.Errorf("%s, so nothing was sent for %s", why, model)
 	}
 	return nil
 }
 
-// hostFor is the host a session on model sends its requests to: its backend's, or
-// its family's own API's.
-func (m Models) hostFor(eff *config.Effective, model string) (string, error) {
+// destFor is where a session on model sends its requests, and in which API style:
+// its backend's, or its family's own API's.
+func (m Models) destFor(eff *config.Effective, model string) (base, style string, err error) {
 	if name := eff.NativeBackend.V; name != "" {
 		b, ok := eff.Backends.V[name]
 		if !ok {
-			return "", fmt.Errorf("native.backend names %q, and there is no such backend", name)
+			if why := eff.OrgDropped(name); why != "" {
+				return "", "", fmt.Errorf("native.backend names %q: %s", name, why)
+			}
+			return "", "", fmt.Errorf("native.backend names %q, and there is no such backend", name)
 		}
 		if b.VertexProject.Source != "" {
-			return config.HostOf(config.VertexHost(b.VertexLocationOf())), nil
+			return config.VertexHost(b.VertexLocationOf()), config.APIStyleAnthropicVertex, nil
 		}
-		return config.HostOf(b.BaseURL), nil
+		style, _ := b.StyleFor(model)
+		return b.BaseURL, style, nil
 	}
 	family, ok := provider.FamilyOf(model)
 	if !ok {
-		return "", fmt.Errorf("omni can't tell which API serves model %q", model)
+		return "", "", fmt.Errorf("omni can't tell which API serves model %q", model)
 	}
-	base := m.bases[family]
+	base = m.bases[family]
 	if base == "" {
 		base = provider.DefaultBase(family)
 	}
 	if base == "" {
-		return "", fmt.Errorf("omni can't tell where the %s API is", family)
+		return "", "", fmt.Errorf("omni can't tell where the %s API is", family)
 	}
-	return config.HostOf(base), nil
+	return base, family, nil
 }
 
 // Default is the model of a session that names none, or nothing if config has none.

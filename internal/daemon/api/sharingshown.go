@@ -6,7 +6,6 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
-	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // What a named client is shown is decided by allow-list: a kind or a field not
@@ -40,6 +39,12 @@ func (c *conn) ownDevice() bool { return c != nil && c.remote != nil && c.remote
 // sharedItem is an item as a named client or paired device may have it. session is
 // the session the item is in, or "" where there is none.
 func (c *conn) sharedItem(session event.SessionID, item event.Item) event.Item {
+	switch p, err := c.s.orgRedaction(); {
+	case err != nil:
+		return orgUnreadableEntry(item)
+	case orgWithholds(p, item):
+		return orgWithheld(item)
+	}
 	switch b := item.Body.(type) {
 	case event.UserMessage, event.AssistantMessage, event.Reasoning, event.ToolCall,
 		event.Diff, event.Todo, event.Task, event.Tombstone:
@@ -112,9 +117,13 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 	if decoder.Decode(&value) != nil {
 		return sharedEntryOmitted(item)
 	}
-	known := c.s.knownSecrets()
+	p, err := c.s.orgRedaction()
+	if err != nil {
+		return orgUnreadableEntry(item)
+	}
+	take := orgRedactor(p, c.s.knownSecrets())
 	redact := func(s string) string {
-		out, _ := tools.RedactOutbound(s, known)
+		out, _ := take(s)
 		return out
 	}
 	var scrub func(any) any
@@ -161,9 +170,14 @@ func (c *conn) shownSession(s Session) Session {
 	if s.Parent != nil && !c.sessionMay(s.Parent.Session, grantObserve) {
 		s.Parent = nil
 	}
-	known := c.s.knownSecrets()
-	s.Name, _ = tools.RedactOutbound(s.Name, known)
-	s.Title.Text, _ = tools.RedactOutbound(s.Title.Text, known)
+	p, err := c.s.orgRedaction()
+	if err != nil {
+		// Its name and title are words the session chose, and can name anything.
+		s.Name, s.Title.Text = "", ""
+	}
+	take := orgRedactor(p, c.s.knownSecrets())
+	s.Name, _ = take(s.Name)
+	s.Title.Text, _ = take(s.Title.Text)
 	// Where the work is and what serves it: the person's own, on their own device.
 	if !c.ownDevice() {
 		s.Folders = []event.Folder{}

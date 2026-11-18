@@ -358,6 +358,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		APIStyle:         models.APIStyle,
 		ModelAllowed:     models.ModelAllowed,
 		NetworkAllowed:   models.NetworkAllowed,
+		OrgPolicy:        models.OrgStatus,
 		Status:           readiness.Status,
 		Settings:         settings,
 		Peers:            vouching(peers),

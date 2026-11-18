@@ -640,6 +640,9 @@ session's captures go as soon as nothing runs it. It's never longer than a
 `[sessions]` is global, and a repo can't set it. A `retention_days` or
 `capture_retention_days` under 0 is refused, and the default stands.
 
+An [organization policy](../organization-policy/#retention) can cap both: then
+neither can be longer than its cap, and `retention_days = 0` gets the cap.
+
 ## Relays
 
 `[relay]` lists the relays the daemon keeps a connection to, so your other devices

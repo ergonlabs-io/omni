@@ -158,6 +158,7 @@ func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMe
 		}
 	}
 	folds := caseFolds(root)
+	orgP, orgErr := s.orgRedaction()
 	for _, path := range requested {
 		abs := filepath.Join(root, path)
 		allowed := artifacts.SubscriptionPath(path) && !strings.HasPrefix(path, "~") && within(realPath(abs), roots)
@@ -173,6 +174,11 @@ func (s *Server) subscriptionPaths(ctx context.Context, producer event.SessionMe
 					allowed = s.peerMayRead(ctx, producer, producerView, sub, disk)
 				}
 			}
+		}
+		// The org's [redact] paths go to no subscriber, and none does while its
+		// policy can't be read.
+		if orgErr != nil || orgRefRefusal(orgP, abs, folders) != "" {
+			allowed = false
 		}
 		if allowed {
 			if !slices.Contains(kept, path) {

@@ -65,7 +65,11 @@ func (s *Server) checkOutbound(ctx context.Context, from *live, sender, target e
 		return refuse(reason)
 	}
 
-	out, found := redactEnvelope(env, known)
+	p, err := s.orgRedaction()
+	if err != nil {
+		return refuse(orgUnreadable(err))
+	}
+	out, found := redactEnvelopeBy(env, orgRedactor(p, known))
 	if len(found) == 0 {
 		return outbound{env: env}, nil
 	}
@@ -100,12 +104,40 @@ func (s *Server) outboundRefusal(from *live, sender, target event.SessionMeta, t
 	for _, v := range env.Metadata.Artifacts {
 		refs = append(refs, v.Refs...)
 	}
+	p, err := s.orgRedaction()
+	if err != nil {
+		return orgUnreadable(err), nil
+	}
 	for _, ref := range refs {
 		if reason := refOutOfScope(ref, senderFolders, targetFolders); reason != "" {
 			return reason, nil
 		}
+		if reason := orgRefRefusal(p, ref, senderFolders); reason != "" {
+			return reason, nil
+		}
+	}
+	// Where an artifact's content came from goes with it, and so does the content.
+	sources := []string{}
+	if a := env.Metadata.Artifact; a != nil {
+		sources = append(sources, a.Ref)
+	}
+	for _, v := range env.Metadata.Artifacts {
+		sources = append(sources, v.SourceRef)
+	}
+	for _, ref := range sources {
+		if ref == "" {
+			continue
+		}
+		if reason := orgRefRefusal(p, ref, senderFolders); reason != "" {
+			return reason, nil
+		}
 	}
 	return "", nil
+}
+
+// orgUnreadable is why nothing goes out while the org's policy can't be trusted.
+func orgUnreadable(err error) string {
+	return err.Error() + "; nothing leaves a session until omni has a policy it can trust"
 }
 
 // messageLimit is budget.message_max_bytes, or its default. A budget that can't be
@@ -137,11 +169,16 @@ func (s *Server) knownSecrets() *tools.Secrets {
 // redactEnvelope takes the secrets out of everything a message says in words, and
 // says what kinds it took out, in a stable order. With none found, out is env.
 func redactEnvelope(env inbox.Envelope, known *tools.Secrets) (inbox.Envelope, []tools.SecretFound) {
+	return redactEnvelopeBy(env, func(text string) (string, []tools.SecretFound) { return tools.RedactOutbound(text, known) })
+}
+
+// redactEnvelopeBy is redactEnvelope with what takes things out of each text.
+func redactEnvelopeBy(env inbox.Envelope, take func(string) (string, []tools.SecretFound)) (inbox.Envelope, []tools.SecretFound) {
 	out := env
 	out.Parts = make([]inbox.Part, len(env.Parts))
 	counts := map[string]int{}
 	redact := func(text string) string {
-		clean, found := tools.RedactOutbound(text, known)
+		clean, found := take(text)
 		for _, f := range found {
 			counts[f.Kind] += f.Count
 		}

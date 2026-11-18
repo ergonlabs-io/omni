@@ -97,6 +97,9 @@ type Policy struct {
 	// Teams are the org's teams, for reports: which projects and peers are whose, and
 	// what each may spend a month. They bind nothing: omni only reports against them.
 	Teams []Team
+	// RedactPaths are [redact] paths: patterns for paths that never leave the device.
+	// See Redacted.
+	RedactPaths []string
 }
 
 // Team is a group of the org's projects and peers, and its monthly budget.
@@ -703,6 +706,12 @@ type file struct {
 	Allow   map[string][]string `toml:"allow"`
 	Require map[string][]string `toml:"require"`
 	Teams   []teamFile          `toml:"teams"`
+	Redact  *redactFile         `toml:"redact"`
+}
+
+// redactFile is the [redact] table.
+type redactFile struct {
+	Paths []string `toml:"paths"`
 }
 
 // teamFile is one [[teams]] table. The budget is read as a float, so that a
@@ -724,11 +733,17 @@ var (
 		"budget.session_max_minutes", "budget.message_max_hops", "budget.wake_day_max_wakes", "budget.wake_day_max_tokens",
 		"budget.channel_day_max_messages", "budget.channel_day_max_tokens", "budget.message_max_bytes",
 		"native.max_depth", "native.tree_max_tokens", "native.tree_max_minutes", "native.tree_max_tasks", "native.max_steps",
+		"sessions.retention_days", "sessions.capture_retention_days",
 	}
-	// AllowKeys: models are model names, hosts are the hosts of backends' base URLs.
-	AllowKeys   = []string{"models", "hosts", "sandbox.env.inherit", "sandbox.writable"}
+	// AllowKeys: models are model names, hosts are the hosts of backends' base URLs,
+	// providers are names from Providers.
+	AllowKeys   = []string{"models", "hosts", "providers", "sandbox.env.inherit", "sandbox.writable"}
 	RequireKeys = []string{"sandbox.env.exclude", "read_only"}
 )
+
+// zeroCaps are the caps whose 0 is a limit of its own, not "none set": no nested
+// sessions, and captures removed as soon as nothing runs their session.
+var zeroCaps = map[string]bool{"native.max_depth": true, "sessions.capture_retention_days": true}
 
 func parse(data []byte, path string) (*Policy, error) {
 	var f file
@@ -755,7 +770,7 @@ func parse(data []byte, path string) (*Policy, error) {
 		switch {
 		case v < 0:
 			return nil, fmt.Errorf("%s: caps.%s can't be below 0", path, k)
-		case v == 0 && k != "native.max_depth":
+		case v == 0 && !zeroCaps[k]:
 			// 0 is "none set" for these, so an org's 0 could only read as no cap.
 			return nil, fmt.Errorf("%s: caps.%s has to be above 0: 0 would be no cap at all", path, k)
 		case !strings.HasSuffix(k, "_dollars") && v != math.Trunc(v):
@@ -769,6 +784,15 @@ func parse(data []byte, path string) (*Policy, error) {
 	}
 	if err := known(path, "require", f.Require, RequireKeys); err != nil {
 		return nil, err
+	}
+	if err := parseProviders(path, f.Allow["providers"]); err != nil {
+		return nil, err
+	}
+	var redact []string
+	if f.Redact != nil {
+		if redact, err = parseRedact(path, f.Redact.Paths); err != nil {
+			return nil, err
+		}
 	}
 	for _, pat := range f.Allow["sandbox.writable"] {
 		if !filepath.IsAbs(pat) || filepath.Clean(pat) != pat {
@@ -796,7 +820,7 @@ func parse(data []byte, path string) (*Policy, error) {
 	}
 	return &Policy{
 		Org: f.Org, Version: f.Version, Expires: f.Expires, Path: path, Rules: f.Rules, Audience: f.Audience,
-		Set: f.Set, Caps: f.Caps, Allow: f.Allow, Require: f.Require, Teams: teams,
+		Set: f.Set, Caps: f.Caps, Allow: f.Allow, Require: f.Require, Teams: teams, RedactPaths: redact,
 	}, nil
 }
 

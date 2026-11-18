@@ -25,6 +25,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -252,6 +253,9 @@ type Config struct {
 	// one may: the organization's policy, read as it is now. session.grantNetwork
 	// asks it. Nil allows it.
 	NetworkAllowed func() error
+	// OrgPolicy is the organization's policy as it is now: its [redact] paths are kept
+	// out of everything that leaves the device. Nil is no organization.
+	OrgPolicy func() org.Status
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
 	Status func() StatusResult
@@ -341,6 +345,8 @@ type Server struct {
 	// until it is done and they are cut off. The owner's own calls never take it.
 	sharingMu sync.RWMutex
 	sharing   sharingCache
+	// orgPolicy is the last read of the org's policy, for what goes out.
+	orgPolicy orgCache
 	// watching is who follows each session from a shared client or paired device.
 	watching     watching
 	cfg          Config

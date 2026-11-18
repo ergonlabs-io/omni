@@ -159,3 +159,31 @@ func join(a, b string) string {
 	}
 	return a + "; " + b
 }
+
+// OrgRedacted says whether the org's policy keeps path from leaving the device: as
+// written, and as it is on disk, with links resolved and spelled as the disk spells
+// it, against each pattern as written and with its literal part resolved the same
+// way, as OrgWritable does. A relative path is matched as written only. A path that
+// can't be resolved is held to be one: the policy has to hold, and nothing says where
+// that path leads.
+func OrgRedacted(p *org.Policy, path string) bool {
+	if !p.Redacts() {
+		return false
+	}
+	if p.Redacted(path) {
+		return true
+	}
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	canon, err := Canonical(path)
+	if err != nil {
+		return true
+	}
+	for _, pat := range p.RedactPaths {
+		if org.RedactMatch(pat, canon) || (filepath.IsAbs(pat) && org.RedactMatch(canonicalPattern(pat), canon)) {
+			return true
+		}
+	}
+	return false
+}

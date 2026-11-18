@@ -95,6 +95,13 @@ func applyOrg(e *Effective) {
 	capInt("native.tree_max_minutes", &e.NativeTreeMaxMinutes)
 	capInt("native.tree_max_tasks", &e.NativeTreeMaxTasks)
 	capInt("native.max_steps", &e.NativeMaxSteps)
+	// Retention is a ceiling: a person can keep things for less time, never more. A
+	// retention of 0 is "never on its own", so it gets the org's. A capture retention
+	// of 0 removes captures at once, which is as short as it goes.
+	capInt("sessions.retention_days", &e.SessionsRetentionDays)
+	if c, ok := p.Caps["sessions.capture_retention_days"]; ok && float64(e.SessionsCaptureRetentionDays.V) > c {
+		e.SessionsCaptureRetentionDays = Value[int]{int(c), src}
+	}
 
 	keep := func(key string, v *Value[[]string]) {
 		if _, ok := p.Allow[key]; !ok {
@@ -154,6 +161,32 @@ func applyOrg(e *Effective) {
 			})
 		}
 	}
+	// allow.providers is checked like hosts, by where a request goes: a backend the
+	// org doesn't allow isn't there, and an upstream it doesn't allow stops a launch.
+	if p.Restricts("providers") {
+		backends := maps.Clone(e.Backends.V)
+		for name, b := range backends {
+			if why := p.ProviderRefusal(b.Destination(), b.APIStyle); why != "" {
+				delete(backends, name)
+				e.checkIssues = append(e.checkIssues, Issue{
+					Path: "backends." + name, Message: why + ", so this backend is left out",
+					Source: src, Level: LevelWarning,
+				})
+			}
+		}
+		if len(backends) != len(e.Backends.V) {
+			e.Backends = Value[map[string]Backend]{backends, src}
+		}
+		upstream := e.Upstream.V
+		if upstream == "" {
+			upstream = e.agentDefaults.Upstream
+		}
+		if upstream != "" {
+			if why := p.ProviderRefusal(upstream, ""); why != "" {
+				e.checkIssues = append(e.checkIssues, Issue{Path: "upstream", Message: why, Source: src, Level: LevelError})
+			}
+		}
+	}
 	if _, ok := p.Allow["models"]; ok {
 		model := func(path, name string) {
 			if name != "" && !p.Allowed("models", name) {
@@ -187,6 +220,26 @@ func (e *Effective) OrgError() error {
 		}
 	}
 	return nil
+}
+
+// OrgDropped is why the organization's policy left out the backend name, or "" if
+// it didn't.
+func (e *Effective) OrgDropped(name string) string {
+	for _, is := range e.checkIssues {
+		if is.Path == "backends."+name && strings.HasPrefix(is.Source, OrgSourcePrefix) {
+			return is.Message
+		}
+	}
+	return ""
+}
+
+// Destination is where a backend's requests go: Vertex's host for its location, or
+// its base URL.
+func (b Backend) Destination() string {
+	if b.APIStyle == APIStyleAnthropicVertex {
+		return VertexHost(b.VertexLocationOf())
+	}
+	return b.BaseURL
 }
 
 // HostOf is a URL's host without its port, or the text itself if it has none.

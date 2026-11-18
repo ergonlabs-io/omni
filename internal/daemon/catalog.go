@@ -207,7 +207,7 @@ func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family
 			problem: fmt.Sprintf("omni didn't ask %s for its models: the organization's policy doesn't let omni use real provider credentials.", familyLabel(family))})
 		return
 	}
-	if p := eff.OrgPolicy().Policy; p.Restricts("hosts") {
+	if p := eff.OrgPolicy().Policy; p.Restricts("hosts") || p.Restricts("providers") {
 		to := base
 		if to == "" {
 			to = provider.DefaultBase(family)
@@ -215,6 +215,11 @@ func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family
 		if host := config.HostOf(to); !p.Allowed("hosts", host) {
 			s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
 				problem: fmt.Sprintf("omni didn't ask %s for its models: the organization's policy doesn't allow %s.", familyLabel(family), host)})
+			return
+		}
+		if why := p.ProviderRefusal(to, family); why != "" {
+			s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
+				problem: fmt.Sprintf("omni didn't ask %s for its models: %s.", familyLabel(family), why)})
 			return
 		}
 	}
