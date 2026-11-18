@@ -55,13 +55,13 @@ var _ api.Recordings = (*Recordings)(nil)
 // newRecordings is the recorder for a daemon at home: its runs' folders under the
 // daemon's own run directory, the browser driver this build has, and every recording
 // left in the middle by a daemon that stopped marked interrupted.
-func newRecordings(home, runDir string, models Models, drv driver.Bundle, logf func(string, ...any)) *Recordings {
+func newRecordings(home, runDir string, models Models, drv driver.Bundle, rules func() (policy.Layers, error), logf func(string, ...any)) *Recordings {
 	store := skillrec.NewStore(home)
 	fixtures := &skillrun.Fixtures{}
 	if err := os.MkdirAll(filepath.Join(runDir, "skills"), 0o700); err != nil {
 		logf("a folder for recordings' browsers: %v", err)
 	}
-	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures})
+	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures, Rules: rules})
 	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: keychain.OS(skillrec.IdentityService), Home: home, ModelFor: generatorModel(models),
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
 	r.Skills = skillstore.New(home, r.Keys, store)

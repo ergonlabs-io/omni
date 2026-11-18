@@ -261,7 +261,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	projects.Browsers.launcher = shipped
 	// Recorded skills' recordings (TEACH-03): any a stopped daemon left in the middle
 	// are interrupted, and retention runs, whether or not recording is on now.
-	recordings := newRecordings(home, p.Dir, models, browserDriver, logger.Printf)
+	recordings := newRecordings(home, p.Dir, models, browserDriver, PolicyFiles{Org: org.System(home), User: config.UserPolicyPath(home)}.Base, logger.Printf)
 	defer recordings.Close()
 	projects.PurgeContext = recordings.PurgeContext
 	if err := pruneBrowsers(home, projects.projects); err != nil {
@@ -356,6 +356,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		ScheduleDefaults: models.ScheduleDefaultsIn,
 		Secrets:          models.Known,
 		APIStyle:         models.APIStyle,
+		ModelAllowed:     models.ModelAllowed,
+		NetworkAllowed:   models.NetworkAllowed,
 		Status:           readiness.Status,
 		Settings:         settings,
 		Peers:            vouching(peers),

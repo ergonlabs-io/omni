@@ -428,6 +428,9 @@ func (c *call) daemonSetModel(p SetModelParams) (StatusResult, error) {
 	if g, ok := s.(GatewayNames); ok && p.Backend != "" && g.IsGateway(p.Backend) && !c.c.may(grantGateway) {
 		return StatusResult{}, fail(rpcServerError, CodeNotPermitted, "choosing a gateway needs the %s grant", grantGateway)
 	}
+	if err := c.modelAllowed("", p.Model); err != nil {
+		return StatusResult{}, err
+	}
 	return s.SetModel(p)
 }
 
@@ -880,6 +883,9 @@ func (c *call) startOrFind(id event.SessionID, p CreateSessionParams) (*live, er
 	if err != nil {
 		return nil, err
 	}
+	if err := c.modelAllowed(meta.ProjectID, meta.Model); err != nil {
+		return nil, err
+	}
 	c.s.sandboxMode(&meta)
 
 	c.s.createMu.Lock()
@@ -1028,6 +1034,13 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		if style, ok := c.s.cfg.APIStyle(p.Model); ok && style != family {
 			return ForkResult{}, invalidParams("%v", loop.StyleChange(p.SessionID, family, style))
 		}
+	}
+	forkModel := p.Model
+	if forkModel == "" {
+		forkModel = source.Model
+	}
+	if err := c.modelAllowed(source.ProjectID, forkModel); err != nil {
+		return ForkResult{}, err
 	}
 	source.Inherited = project.Inherit(source, grants)
 	now := project.WithGrants(source.Folders, grants)
@@ -1554,7 +1567,24 @@ func (c *call) sessionGrantFolder(p GrantFolderParams) (SeqResult, error) {
 	return SeqResult{seq}, err
 }
 
+// modelAllowed refuses a model the organization's policy doesn't allow a session in
+// project to run on. An empty model is for whoever runs the session to say.
+func (c *call) modelAllowed(project event.ProjectID, model string) error {
+	if model == "" || c.s.cfg.ModelAllowed == nil {
+		return nil
+	}
+	if err := c.s.cfg.ModelAllowed(project, model); err != nil {
+		return fail(rpcServerError, CodeNotPermitted, "%v", err)
+	}
+	return nil
+}
+
 func (c *call) sessionGrantNetwork(p GrantNetworkParams) (SeqResult, error) {
+	if p.Allow && c.s.cfg.NetworkAllowed != nil {
+		if err := c.s.cfg.NetworkAllowed(); err != nil {
+			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "%v", err)
+		}
+	}
 	return c.grantSandbox(p.SessionID, p.ClientMsgID, p.Token, event.NetworkGrant{Allow: p.Allow})
 }
 

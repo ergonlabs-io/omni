@@ -29,7 +29,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -42,10 +45,16 @@ const SystemDir = "/etc/omni/org"
 
 // Files in the org directory and in the daemon's home.
 const (
-	MDMFile    = "policy.toml"   // the policy MDM installed, in the org directory
-	KeysFile   = "org.pub"       // the keys a delivered policy has to be signed by
-	SignedFile = "policy.signed" // a delivered policy, in CacheDir
+	MDMFile      = "policy.toml"   // the policy MDM installed, in the org directory
+	KeysFile     = "org.pub"       // the keys a delivered policy has to be signed by
+	AudienceFile = "audience"      // the groups this device is in, in the org directory
+	SignedFile   = "policy.signed" // a delivered policy, in CacheDir
+	HighestFile  = "highest"       // the newest version this device has had, in CacheDir
+	lockFile     = ".lock"         // held while a delivered policy is put in place
 )
+
+// Everyone is the audience every device of the org is in.
+const Everyone = "*"
 
 // CacheDir is where the daemon keeps the policy the relay delivered.
 func CacheDir(home string) string { return filepath.Join(home, "org") }
@@ -66,6 +75,10 @@ type Policy struct {
 	Expires time.Time // zero means none, which only an MDM policy may have
 	Via     string
 	Path    string
+	// Audience are the groups of devices a policy is for: one is Everyone, or a group
+	// named in this device's audience file. A delivered policy has to name some, as the
+	// same key signs the policies of every group.
+	Audience []string
 
 	// Rules are permission rules, which decide ahead of every other layer. They are
 	// parsed by whatever applies them: see policy.ParseList.
@@ -100,6 +113,74 @@ func (p *Policy) Allowed(key, v string) bool {
 		return true
 	}
 	return slices.ContainsFunc(patterns, func(pat string) bool { return glob.Match(pat, v) })
+}
+
+// SetValue is the value the policy fixes a switch at, and whether it fixes it.
+func (p *Policy) SetValue(key string) (on, set bool) {
+	if p == nil {
+		return false, false
+	}
+	on, set = p.Set[key]
+	return on, set
+}
+
+// Restricts says whether the policy has an allow-list named key.
+func (p *Policy) Restricts(key string) bool {
+	if p == nil {
+		return false
+	}
+	_, ok := p.Allow[key]
+	return ok
+}
+
+// PathAllowed says whether a path is in the path allow-list named key. path has to be
+// absolute; it is cleaned, and so are the patterns, which are matched a folder at a
+// time: * and ? stay within one name, and a ** of its own takes any number of them.
+// So /work/** holds /work and everything under it, and /work/../etc is /etc. Whoever
+// asks should pass a canonical path, with links resolved, as patterns are matched
+// as written. With no list, anything is allowed.
+func (p *Policy) PathAllowed(key, path string) bool {
+	if !p.Restricts(key) {
+		return true
+	}
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	return slices.ContainsFunc(p.Allow[key], func(pat string) bool { return MatchPath(pat, path) })
+}
+
+// MatchPath matches a cleaned absolute path against a pattern, a folder at a time.
+func MatchPath(pattern, path string) bool {
+	return matchSegments(segments(pattern), segments(path))
+}
+
+func segments(p string) []string {
+	p = filepath.Clean(p)
+	if p == string(filepath.Separator) {
+		return nil
+	}
+	return strings.Split(strings.TrimPrefix(p, string(filepath.Separator)), string(filepath.Separator))
+}
+
+func matchSegments(pat, name []string) bool {
+	for len(pat) > 0 {
+		if pat[0] == "**" {
+			for i := 0; i <= len(name); i++ {
+				if matchSegments(pat[1:], name[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(name) == 0 {
+			return false
+		}
+		if ok, err := filepath.Match(pat[0], name[0]); err != nil || !ok {
+			return false
+		}
+		pat, name = pat[1:], name[1:]
+	}
+	return len(name) == 0
 }
 
 // Status is what a device's org policy is.
@@ -155,6 +236,9 @@ func Load(s Source) Status {
 	}
 	st := Status{Enrolled: true}
 	p, err := s.load()
+	if err == nil {
+		err = s.notOlder(p)
+	}
 	if err != nil {
 		st.Err = fmt.Errorf("organization policy: %w", err)
 		return st
@@ -189,6 +273,97 @@ func (s Source) load() (*Policy, error) {
 		return relayed, nil
 	}
 	return mdm, nil
+}
+
+// highest is the newest version each org's policy has been seen at in this process,
+// by cache: what a file says can be put back by the daemon's own user, and this can't.
+var (
+	highestMu sync.Mutex
+	highest   = map[string]highMark{}
+)
+
+type highMark struct {
+	org     string
+	version int64
+}
+
+// notOlder refuses a policy older than one this device has had: one put back in the
+// cache, or the cache deleted to leave an older MDM policy. It remembers the newest
+// it has seen, in this process and in HighestFile. Only the process can't be talked
+// out of it: the daemon's user can edit the file, and then only an expiry bounds an
+// older policy, from the daemon's next start.
+func (s Source) notOlder(p *Policy) error {
+	if s.Cache == "" {
+		return nil
+	}
+	highestMu.Lock()
+	defer highestMu.Unlock()
+	mark := highest[s.Cache]
+	if file, err := readHighest(s.Cache); err != nil {
+		return err
+	} else if file.org == p.Org && file.version > mark.version {
+		mark = file
+	}
+	if mark.org != p.Org {
+		mark = highMark{}
+	}
+	if p.Version < mark.version {
+		return fmt.Errorf("%s v%d is older than v%d, which this device has had; omni won't go back to it", p.Org, p.Version, mark.version)
+	}
+	if p.Version > mark.version || highest[s.Cache] != mark {
+		highest[s.Cache] = highMark{p.Org, p.Version}
+		if p.Version > mark.version {
+			return writeHighest(s.Cache, highMark{p.Org, p.Version})
+		}
+	}
+	return nil
+}
+
+func readHighest(cache string) (highMark, error) {
+	data, err := readFile(filepath.Join(cache, HighestFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return highMark{}, nil
+	}
+	if err != nil {
+		return highMark{}, err
+	}
+	f := strings.Fields(string(data))
+	if len(f) != 2 {
+		return highMark{}, fmt.Errorf("%s can't be read", filepath.Join(cache, HighestFile))
+	}
+	v, err := strconv.ParseInt(f[1], 10, 64)
+	if err != nil || v <= 0 {
+		return highMark{}, fmt.Errorf("%s can't be read", filepath.Join(cache, HighestFile))
+	}
+	return highMark{f[0], v}, nil
+}
+
+func writeHighest(cache string, m highMark) error {
+	return writeAtomic(cache, HighestFile, []byte(fmt.Sprintf("%s %d\n", m.org, m.version)))
+}
+
+// writeAtomic puts data in dir/name in one step, readable by its owner alone.
+func writeAtomic(dir, name string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
 func (s Source) loadMDM(dir string) (*Policy, error) {
@@ -250,7 +425,51 @@ func (s Source) verifySigned(dir string, data []byte, path string) (*Policy, err
 	if p.Expires.IsZero() {
 		return nil, fmt.Errorf("%s: a delivered policy has to say when it expires", path)
 	}
+	if err := s.forThisDevice(dir, p); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return p, nil
+}
+
+// forThisDevice refuses a delivered policy meant for other devices of the org: the
+// org's one key signs every group's, so a lax one could be handed to a strict device.
+// A policy names its audience; this device's groups are in its audience file, which
+// only root can write, and every device is in Everyone.
+func (s Source) forThisDevice(dir string, p *Policy) error {
+	if len(p.Audience) == 0 {
+		return errors.New("a delivered policy has to name its audience")
+	}
+	if slices.Contains(p.Audience, Everyone) {
+		return nil
+	}
+	groups, err := s.audience(dir)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if slices.Contains(p.Audience, g) {
+			return nil
+		}
+	}
+	return fmt.Errorf("it is for %s, and this device is in none of them", strings.Join(p.Audience, ", "))
+}
+
+// audience reads the groups this device is in. No file is none.
+func (s Source) audience(dir string) ([]string, error) {
+	data, err := s.readTrusted(filepath.Join(dir, AudienceFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, line)
+		}
+	}
+	return out, nil
 }
 
 // fresh refuses a policy past its expiry: an org that stops sending one means it.
@@ -353,51 +572,76 @@ func Install(s Source, signed []byte) (*Policy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("organization policy: %w", err)
 	}
-	path := filepath.Join(s.Cache, SignedFile)
 	p, err := s.verify(dir, signed, "the delivered policy")
 	if err != nil {
 		return nil, fmt.Errorf("organization policy: %w", err)
 	}
+	// Two relays can deliver at once, and the check and the rename have to be one step,
+	// or the older of two could land last.
+	unlock, err := lockCache(s.Cache)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	path := filepath.Join(s.Cache, SignedFile)
 	// The one kept already counts though it has expired: a newer one replaces it,
 	// and an older one, which a relay could replay, never does.
 	if old, err := readFile(path); err == nil {
 		if have, err := s.verifySigned(dir, old, path); err == nil {
 			switch {
 			case bytes.Equal(old, signed):
+				have.Path = path
 				return have, nil
 			case have.Org != p.Org:
 				return nil, fmt.Errorf("organization policy: the delivered one is %q's, and this device's is %q's", p.Org, have.Org)
 			case p.Version < have.Version:
 				return nil, fmt.Errorf("organization policy: v%d is older than v%d, which this device has", p.Version, have.Version)
-			case p.Version == have.Version && !bytes.Equal(old, signed):
+			case p.Version == have.Version:
 				return nil, fmt.Errorf("organization policy: a different v%d is already here", p.Version)
 			}
 		}
 	}
-	if err := os.MkdirAll(s.Cache, 0o700); err != nil {
-		return nil, err
-	}
-	tmp, err := os.CreateTemp(s.Cache, ".policy-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(signed); err != nil {
-		tmp.Close()
-		return nil, err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return nil, err
-	}
 	p.Path = path
+	if err := s.notOlder(p); err != nil {
+		return nil, fmt.Errorf("organization policy: %w", err)
+	}
+	if installPause != nil {
+		installPause(p.Version)
+	}
+	if err := writeAtomic(s.Cache, SignedFile, signed); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+// installMu and the cache's lock file keep Install to one at a time, in this process
+// and across processes.
+var installMu sync.Mutex
+
+// installPause runs between Install's checks and its write. Only a test sets it.
+var installPause func(version int64)
+
+func lockCache(cache string) (func(), error) {
+	installMu.Lock()
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		installMu.Unlock()
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(cache, lockFile), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		installMu.Unlock()
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		installMu.Unlock()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+		installMu.Unlock()
+	}, nil
 }
 
 func readFile(path string) ([]byte, error) {
@@ -425,10 +669,11 @@ func readFile(path string) ([]byte, error) {
 
 // file is a policy's text.
 type file struct {
-	Org     string    `toml:"org"`
-	Version int64     `toml:"version"`
-	Expires time.Time `toml:"expires"`
-	Rules   []string  `toml:"rules"`
+	Org      string    `toml:"org"`
+	Version  int64     `toml:"version"`
+	Expires  time.Time `toml:"expires"`
+	Audience []string  `toml:"audience"`
+	Rules    []string  `toml:"rules"`
 
 	Set     map[string]bool     `toml:"set"`
 	Caps    map[string]float64  `toml:"caps"`
@@ -474,8 +719,12 @@ func parse(data []byte, path string) (*Policy, error) {
 		return nil, err
 	}
 	for k, v := range f.Caps {
-		if v < 0 {
+		switch {
+		case v < 0:
 			return nil, fmt.Errorf("%s: caps.%s can't be below 0", path, k)
+		case v == 0 && k != "native.max_depth":
+			// 0 is "none set" for these, so an org's 0 could only read as no cap.
+			return nil, fmt.Errorf("%s: caps.%s has to be above 0: 0 would be no cap at all", path, k)
 		}
 	}
 	if err := known(path, "allow", f.Allow, AllowKeys); err != nil {
@@ -483,6 +732,19 @@ func parse(data []byte, path string) (*Policy, error) {
 	}
 	if err := known(path, "require", f.Require, RequireKeys); err != nil {
 		return nil, err
+	}
+	for _, pat := range f.Allow["sandbox.writable"] {
+		if !filepath.IsAbs(pat) || filepath.Clean(pat) != pat {
+			return nil, fmt.Errorf("%s: allow.sandbox.writable %q has to be an absolute, clean path pattern", path, pat)
+		}
+		if _, err := filepath.Match(pat, ""); err != nil {
+			return nil, fmt.Errorf("%s: allow.sandbox.writable %q: %w", path, pat, err)
+		}
+	}
+	for i, a := range f.Audience {
+		if strings.TrimSpace(a) == "" || strings.TrimSpace(a) != a {
+			return nil, fmt.Errorf("%s: audience[%d] is empty or padded", path, i)
+		}
 	}
 	// The rules are read by what applies them, which refuses to run under one it
 	// can't parse: this package sits below the engine's.
@@ -492,7 +754,7 @@ func parse(data []byte, path string) (*Policy, error) {
 		}
 	}
 	return &Policy{
-		Org: f.Org, Version: f.Version, Expires: f.Expires, Path: path, Rules: f.Rules,
+		Org: f.Org, Version: f.Version, Expires: f.Expires, Path: path, Rules: f.Rules, Audience: f.Audience,
 		Set: f.Set, Caps: f.Caps, Allow: f.Allow, Require: f.Require,
 	}, nil
 }

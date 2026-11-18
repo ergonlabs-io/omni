@@ -24,6 +24,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
@@ -43,6 +45,9 @@ type Native struct {
 	// OmniHome is omni's home, where the document worker stages its engine.
 	// Empty means the default.
 	OmniHome string
+	// Org is the organization's policy as it is now, which binds a run's folders and
+	// network. Nil is this device's, for OmniHome.
+	Org func() org.Status
 	// DocumentEngine is the installed document engine that `omni doc` uses. With
 	// none installed, `omni doc` reads and compares documents but can't edit,
 	// render or open them in the engine.
@@ -197,6 +202,47 @@ const externalText = "omni is not sandboxing this session's commands. sandbox.ex
 // overrideText is what a session logs for a run that only the override let start.
 const overrideText = "native.allow_real_credentials in omni.conf is letting this run use real provider credentials, which native sessions are otherwise refused"
 
+// orgPolicy is the organization's policy now, or why a session can't run under one.
+func (n *Native) orgPolicy() (*org.Policy, error) {
+	src := n.Org
+	if src == nil {
+		src = func() org.Status { return org.Load(org.System(n.OmniHome)) }
+	}
+	st := src()
+	if st.Err != nil {
+		return nil, st.Err
+	}
+	return st.Policy, nil
+}
+
+// orgBound holds what a run's commands can reach to the organization's policy as it
+// is when each one starts, whatever the session's record or its grants say: a folder
+// outside its writable allow-list is read-only, its read_only rules hold, and with
+// sandbox.network off nothing turns the network on. With no policy it can trust, no
+// command runs.
+func (n *Native) orgBound(base func() (sandbox.Policy, error)) func() (sandbox.Policy, error) {
+	return func() (sandbox.Policy, error) {
+		p, err := base()
+		if err != nil {
+			return p, err
+		}
+		pol, err := n.orgPolicy()
+		if err != nil {
+			return sandbox.Policy{}, err
+		}
+		if pol == nil {
+			return p, nil
+		}
+		if p.Folders, _, err = project.NarrowOrg(p.Folders, p.Project, pol); err != nil {
+			return sandbox.Policy{}, err
+		}
+		if on, set := pol.Set["sandbox.network"]; set && !on {
+			p.Network = false
+		}
+		return p, nil
+	}
+}
+
 // confine makes a run's sandbox. Grants are read from the log, so one takes effect
 // on the next command with no restart. It never falls back to no sandbox.
 func (n *Native) confine(s api.NativeSession) (Confinement, error) {
@@ -204,7 +250,7 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 		return n.Confine(s)
 	}
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
-	opts := sandbox.Options{Policy: sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)}
+	opts := sandbox.Options{Policy: n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))}
 	opts.External = n.external(s)
 	if !opts.External {
 		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}

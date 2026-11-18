@@ -48,9 +48,12 @@ const (
 // bridgeAsked is who turned the bridge on, or "" if nobody did. Only a person's
 // own words count: the --bridge flag for one session, or the project's record in
 // omni's own files, which no repository can write. The environment and config files
-// have no say.
+// have no say, and the organization's policy can keep it off whatever a person says.
 func bridgeAsked(inv *Invocation, plan daemon.WrappedPlan) string {
 	switch {
+	case plan.BridgeOff:
+		// The organization's policy keeps it off, which --bridge can't change.
+		return ""
 	case inv.Has("--bridge"):
 		return bridgeFromSession
 	case plan.Bridge:
@@ -76,6 +79,9 @@ func browserServer(ticket *bridge.Issued) string { return ticket.Server + "-brow
 // reason, never started without them (D32). It records the opt-in on the session's
 // log. headless is a session a client started, which no person's --browser reaches.
 func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, inv *Invocation, eff *config.Effective, headless bool) (*bridgeLaunch, error) {
+	if plan.BridgeOff && inv.Has("--bridge") {
+		return nil, errors.New("the organization's policy keeps the bridge off, so --bridge can't turn it on")
+	}
 	source := bridgeAsked(inv, *plan)
 	browser := browserAsked(inv)
 	if source == "" && !browser {

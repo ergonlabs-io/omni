@@ -104,6 +104,19 @@ func (n *Native) Worktree(ctx context.Context, s api.NativeSession, child event.
 	if err != nil {
 		return api.Worktree{}, err
 	}
+	orgPolicy, err := n.orgPolicy()
+	if err != nil {
+		return api.Worktree{}, err
+	}
+	folders, more, err := project.NarrowOrg(folders, folders, orgPolicy)
+	if err != nil {
+		return api.Worktree{}, err
+	}
+	if ignored == "" {
+		ignored = more
+	} else if more != "" {
+		ignored += "; " + more
+	}
 	return api.Worktree{Folders: folders, Path: target, Branch: branch, Ignored: ignored}, nil
 }
 

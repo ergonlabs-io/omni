@@ -53,10 +53,8 @@ func (f PolicyFiles) Of(ctx context.Context, meta event.SessionMeta, entries []e
 	if st.Err != nil {
 		return nil, st.Err
 	}
-	if p := st.Policy; p != nil {
-		if l.Org, err = policy.ParseList(fmt.Sprintf("%s %s v%d", p.Path, p.Org, p.Version), p.Rules); err != nil {
-			return nil, fmt.Errorf("organization policy: %w", err)
-		}
+	if l.Org, err = orgRules(st.Policy); err != nil {
+		return nil, err
 	}
 	if l.User, err = policy.Load(f.User); err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
@@ -95,6 +93,46 @@ func (f PolicyFiles) Of(ctx context.Context, meta event.SessionMeta, entries []e
 		l.Repo = append(l.Repo, parsed)
 	}
 	return policy.New(l), nil
+}
+
+// Base is the layers above any session's own: the organization's and the owner's.
+// An enrolled device with no policy it can trust has none, and an error.
+func (f PolicyFiles) Base() (policy.Layers, error) {
+	st := org.Load(f.Org)
+	if st.Err != nil {
+		return policy.Layers{}, st.Err
+	}
+	var l policy.Layers
+	var err error
+	if l.Org, err = orgRules(st.Policy); err != nil {
+		return policy.Layers{}, err
+	}
+	if l.User, err = policy.Load(f.User); err != nil {
+		return policy.Layers{}, fmt.Errorf("policy: %w", err)
+	}
+	return l, nil
+}
+
+// orgRules are the organization's rules, and the ones its settings imply: with
+// sandbox.network off no command may ask for the network, and with a writable
+// allow-list none may ask to write anywhere. A person's yes to an escalation can't
+// lift what the org set, so these deny ahead of the floor's ask.
+func orgRules(p *org.Policy) ([]policy.Rule, error) {
+	if p == nil {
+		return nil, nil
+	}
+	var implied []string
+	if on, set := p.Set["sandbox.network"]; set && !on {
+		implied = append(implied, "tool * escalate:network deny", "tool * escalate:full deny")
+	}
+	if p.Restricts("sandbox.writable") {
+		implied = append(implied, "tool * escalate:full deny")
+	}
+	rules, err := policy.ParseList(fmt.Sprintf("%s %s v%d", p.Path, p.Org, p.Version), append(implied, p.Rules...))
+	if err != nil {
+		return nil, fmt.Errorf("organization policy: %w", err)
+	}
+	return rules, nil
 }
 
 // above lists the folders of every session a session came from, for a session too

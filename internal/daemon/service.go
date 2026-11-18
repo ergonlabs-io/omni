@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -44,7 +45,24 @@ type Projects struct {
 	// Config loads what a native session in a project runs with, for project.config.
 	// Nil loads it from the home with no -c.
 	Config func(event.ProjectID) (*config.Effective, error)
-	home   string
+	// Org is the organization's policy as it is now, which binds the folders a session
+	// gets and grants. Nil is this device's.
+	Org  func() org.Status
+	home string
+}
+
+// orgPolicy is the organization's policy now, or why there is none a session can run
+// under: an enrolled device with no policy it can trust starts nothing.
+func (s *Projects) orgPolicy() (*org.Policy, error) {
+	src := s.Org
+	if src == nil {
+		src = func() org.Status { return org.Load(org.System(s.home)) }
+	}
+	st := src()
+	if st.Err != nil {
+		return nil, st.Err
+	}
+	return st.Policy, nil
 }
 
 // NewProjects returns the operations for an omni home. live may be nil.
@@ -173,6 +191,10 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	if err != nil {
 		return event.SessionMeta{}, "", fmt.Errorf("%w: project %s: %w", project.ErrSettings, p.Name, err)
 	}
+	orgPolicy, err := s.orgPolicy()
+	if err != nil {
+		return event.SessionMeta{}, "", err
+	}
 	folders, err := project.SessionFolders(p, path)
 	if err != nil {
 		return event.SessionMeta{}, "", err
@@ -183,6 +205,8 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	if err != nil {
 		return event.SessionMeta{}, "", err
 	}
+	// One the org doesn't let sessions write isn't added at all.
+	writable = project.OrgWritableOnly(writable, orgPolicy)
 	for _, w := range writable {
 		if !slices.ContainsFunc(folders, func(f event.Folder) bool { return f.Path == w.Path }) {
 			folders = append(folders, w)
@@ -203,6 +227,16 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 		ignored = ignoredProject
 	} else if ignoredProject != "" {
 		ignored += "; " + ignoredProject
+	}
+	// Last, so nothing above can give back what the org's policy takes.
+	folders, ignoredOrg, err := project.NarrowOrg(folders, p.Folders, orgPolicy)
+	if err != nil {
+		return event.SessionMeta{}, "", err
+	}
+	if ignored == "" {
+		ignored = ignoredOrg
+	} else if ignoredOrg != "" {
+		ignored += "; " + ignoredOrg
 	}
 
 	meta.ProjectID = p.ID
@@ -349,6 +383,26 @@ func (s *Projects) PlanFolderGrant(ctx context.Context, id event.SessionID, clie
 		} else if !errors.Is(err, project.ErrNotFound) {
 			return api.FolderGrantPlan{}, err
 		}
+	}
+	// And the org's, which nothing a grant says can undo.
+	orgPolicy, err := s.orgPolicy()
+	if err != nil {
+		return api.FolderGrantPlan{}, err
+	}
+	base := meta.Folders
+	if meta.ProjectID != "" {
+		if p, err := s.projects.Get(meta.ProjectID); err == nil {
+			base = p.Folders
+		}
+	}
+	grant, more, err := project.NarrowGrantOrg(grant, base, orgPolicy)
+	if err != nil {
+		return api.FolderGrantPlan{}, err
+	}
+	if ignored == "" {
+		ignored = more
+	} else if more != "" {
+		ignored += "; " + more
 	}
 	plan := api.FolderGrantPlan{
 		Grant:  event.Item{ID: itemID, Body: grant},

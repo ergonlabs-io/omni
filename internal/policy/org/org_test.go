@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -77,7 +78,7 @@ func (f *fixture) relayed(signed []byte) {
 }
 
 func body(version int, extra string) string {
-	return "org = \"acme\"\nversion = " + itoa(version) + "\nexpires = 2026-12-01T00:00:00Z\n" + extra
+	return "org = \"acme\"\nversion = " + itoa(version) + "\nexpires = 2026-12-01T00:00:00Z\naudience = [\"*\"]\n" + extra
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
@@ -350,7 +351,7 @@ func TestInstall(t *testing.T) {
 	f.src.Now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
 	wantErr(t, Load(f.src), "expired")
 	late := func(v int) []byte {
-		return Sign(f.key, []byte("org = \"acme\"\nversion = "+itoa(v)+"\nexpires = 2027-02-01T00:00:00Z\n"))
+		return Sign(f.key, []byte("org = \"acme\"\nversion = "+itoa(v)+"\nexpires = 2027-02-01T00:00:00Z\naudience = [\"*\"]\n"))
 	}
 	if _, err := Install(f.src, late(3)); err == nil {
 		t.Fatal("an older policy came back once the newer one expired")
@@ -359,4 +360,164 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("a fresh v5: %v", err)
 	}
 	wantPolicy(t, Load(f.src), ViaRelay, 5)
+}
+
+// M1: the daemon's own user can put an older signed policy back in the cache, or
+// delete it to leave an older MDM one. Neither is taken.
+func TestARolledBackPolicyIsRefused(t *testing.T) {
+	t.Run("older bytes in the cache", func(t *testing.T) {
+		f := newFixture(t)
+		f.writeKeys(f.key)
+		v3 := Sign(f.key, []byte(body(3, "")))
+		if _, err := Install(f.src, Sign(f.key, []byte(body(2, "")))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Install(f.src, v3); err != nil {
+			t.Fatal(err)
+		}
+		wantPolicy(t, Load(f.src), ViaRelay, 3)
+		f.relayed(Sign(f.key, []byte(body(2, "")))) // written straight over the cache
+		wantErr(t, Load(f.src), "older than v3")
+	})
+	t.Run("cache deleted, older MDM left", func(t *testing.T) {
+		f := newFixture(t)
+		f.writeKeys(f.key)
+		f.mdm(body(2, ""))
+		if _, err := Install(f.src, Sign(f.key, []byte(body(5, "")))); err != nil {
+			t.Fatal(err)
+		}
+		wantPolicy(t, Load(f.src), ViaRelay, 5)
+		if err := os.Remove(filepath.Join(f.src.Cache, SignedFile)); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, Load(f.src), "older than v5")
+	})
+	t.Run("the mark file edited too", func(t *testing.T) {
+		f := newFixture(t)
+		f.writeKeys(f.key)
+		if _, err := Install(f.src, Sign(f.key, []byte(body(7, "")))); err != nil {
+			t.Fatal(err)
+		}
+		f.relayed(Sign(f.key, []byte(body(4, ""))))
+		f.write(filepath.Join(f.src.Cache, HighestFile), "acme 1\n", 0o600)
+		// This process remembers v7 whatever the file says.
+		wantErr(t, Load(f.src), "older than v7")
+	})
+	t.Run("the mark survives a restart", func(t *testing.T) {
+		f := newFixture(t)
+		f.writeKeys(f.key)
+		if _, err := Install(f.src, Sign(f.key, []byte(body(6, "")))); err != nil {
+			t.Fatal(err)
+		}
+		highestMu.Lock()
+		delete(highest, f.src.Cache) // as a new process would start
+		highestMu.Unlock()
+		f.relayed(Sign(f.key, []byte(body(4, ""))))
+		wantErr(t, Load(f.src), "older than v6")
+	})
+}
+
+// M2: one key signs every group's policy, so a delivered one is taken only by the
+// devices it names.
+func TestADeliveredPolicyIsForItsAudience(t *testing.T) {
+	withAudience := func(aud string) []byte {
+		return []byte("org = \"acme\"\nversion = 2\nexpires = 2026-12-01T00:00:00Z\naudience = " + aud + "\n")
+	}
+	f := newFixture(t)
+	f.writeKeys(f.key)
+	for name, c := range map[string]struct {
+		audience, device string
+		ok               bool
+	}{
+		"none named":          {"[]", "", false},
+		"another group":       {`["contractors"]`, "engineering\n", false},
+		"a group, no file":    {`["engineering"]`, "", false},
+		"this device's group": {`["contractors", "engineering"]`, "# groups\nengineering\n", true},
+		"everyone":            {`["*"]`, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(f.src.Dir, AudienceFile)
+			os.Remove(path)
+			if c.device != "" {
+				f.write(path, c.device, 0o644)
+			}
+			os.Remove(filepath.Join(f.src.Cache, SignedFile))
+			highestMu.Lock()
+			delete(highest, f.src.Cache)
+			highestMu.Unlock()
+			os.Remove(filepath.Join(f.src.Cache, HighestFile))
+			_, err := Install(f.src, Sign(f.key, withAudience(c.audience)))
+			if (err == nil) != c.ok {
+				t.Fatalf("install: %v, want ok=%v", err, c.ok)
+			}
+		})
+	}
+	// The audience file is the org's, so others writing it is refused.
+	f.write(filepath.Join(f.src.Dir, AudienceFile), "engineering\n", 0o666)
+	if _, err := Install(f.src, Sign(f.key, withAudience(`["engineering"]`))); err == nil {
+		t.Fatal("an audience file anyone can write was believed")
+	}
+}
+
+// L3: two relays delivering at once can't leave the older of two policies in place:
+// the older one is held between its checks and its write while the newer one comes.
+func TestInstallsAtOnceKeepTheNewest(t *testing.T) {
+	f := newFixture(t)
+	f.writeKeys(f.key)
+	if _, err := Install(f.src, Sign(f.key, []byte(body(3, "")))); err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan struct{})
+	installPause = func(v int64) {
+		if v == 4 {
+			close(held)
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	t.Cleanup(func() { installPause = nil })
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = Install(f.src, Sign(f.key, []byte(body(4, "")))) })
+	<-held
+	wg.Go(func() { _, _ = Install(f.src, Sign(f.key, []byte(body(5, "")))) })
+	wg.Wait()
+	wantPolicy(t, Load(f.src), ViaRelay, 5)
+}
+
+// L4: an org's cap of 0 can't quietly mean no cap.
+func TestAZeroCapIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.mdm("org = \"acme\"\nversion = 1\n[caps]\n\"budget.day_max_dollars\" = 0\n")
+	wantErr(t, Load(f.src), "above 0")
+	f.mdm("org = \"acme\"\nversion = 2\n[caps]\n\"native.max_depth\" = 0\n")
+	if p := wantPolicy(t, Load(f.src), ViaMDM, 2); p.Caps["native.max_depth"] != 0 {
+		t.Fatalf("caps %v", p.Caps)
+	}
+}
+
+func TestPathAllowed(t *testing.T) {
+	p := &Policy{Allow: map[string][]string{"sandbox.writable": {"/work/**", "/tmp/build-?", "/srv/*/out"}}}
+	for path, want := range map[string]bool{
+		"/work":             true,
+		"/work/a/b":         true,
+		"/work/../Users/me": false,
+		"/workshop":         false,
+		"/tmp/build-1":      true,
+		"/tmp/build-1/x":    false,
+		"/srv/a/out":        true,
+		"/srv/a/b/out":      false,
+		"/":                 false,
+		"work/a":            false,
+	} {
+		if got := p.PathAllowed("sandbox.writable", path); got != want {
+			t.Errorf("%s: got %v, want %v", path, got, want)
+		}
+	}
+	if !p.PathAllowed("sandbox.other", "/anything") {
+		t.Error("a list nobody set restricted something")
+	}
+	f := newFixture(t)
+	f.mdm("org = \"acme\"\nversion = 1\n[allow]\n\"sandbox.writable\" = [\"work/**\"]\n")
+	wantErr(t, Load(f.src), "absolute")
+	f.mdm("org = \"acme\"\nversion = 1\n[allow]\n\"sandbox.writable\" = [\"/work/../**\"]\n")
+	wantErr(t, Load(f.src), "clean")
 }

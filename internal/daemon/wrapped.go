@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
@@ -22,6 +23,10 @@ type WrappedPlan struct {
 	Bridge bool
 	// Nudge says a person has turned nudging on for this project (D23).
 	Nudge bool
+	// BridgeOff says the organization's policy keeps the bridge off, or that there is
+	// no policy this enrolled device can trust: then nothing turns it on, --bridge
+	// included.
+	BridgeOff bool
 
 	projectID event.ProjectID
 	folders   []event.Folder
@@ -31,15 +36,19 @@ type WrappedPlan struct {
 // that has no project goes on without one and says why, because neither is a reason
 // to stop an agent. Its folders are only as good as the agent's own controls, which
 // Session.folderEnforcement tells a client.
-func PlanWrapped(home, path string) WrappedPlan {
+func PlanWrapped(home, path string) WrappedPlan { return planWrapped(home, path, nil) }
+
+// planWrapped is PlanWrapped under an org's policy: nil is this device's.
+func planWrapped(home, path string, orgStatus func() org.Status) WrappedPlan {
 	s := NewProjects(home, nil)
+	s.Org = orgStatus
 	meta, ignored, err := s.PlanSession(event.SessionMeta{}, path)
 	if err != nil {
-		w := WrappedPlan{Warning: noProject(err, path)}
+		w := WrappedPlan{Warning: noProject(err, path), BridgeOff: s.bridgeForbidden()}
 		w.Notice("no_project", w.Warning)
 		return w
 	}
-	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID), Nudge: s.nudgeOn(meta.ProjectID)}
+	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID), Nudge: s.nudgeOn(meta.ProjectID), BridgeOff: s.bridgeForbidden()}
 	if ignored != "" {
 		w.Notice("repo_rule_ignored", ignored)
 	}
@@ -47,10 +56,28 @@ func PlanWrapped(home, path string) WrappedPlan {
 }
 
 // bridgeOn says whether a project has the bridge turned on. One that can't be read
-// doesn't.
+// doesn't. The organization's bridge setting is the answer wherever it has one.
 func (s *Projects) bridgeOn(id event.ProjectID) bool {
+	pol, err := s.orgPolicy()
+	if err != nil {
+		return false
+	}
+	if on, set := pol.SetValue("bridge"); set {
+		return on
+	}
 	ps, _, err := s.projects.Settings(id)
 	return err == nil && ps.Bridge()
+}
+
+// bridgeForbidden says nothing may turn the bridge on: the org keeps it off, or this
+// enrolled device has no org policy it can trust.
+func (s *Projects) bridgeForbidden() bool {
+	pol, err := s.orgPolicy()
+	if err != nil {
+		return true
+	}
+	on, set := pol.SetValue("bridge")
+	return set && !on
 }
 
 // nudgeOn says whether a project has nudging turned on. One that can't be read

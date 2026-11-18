@@ -17,6 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/schedule"
@@ -45,6 +46,15 @@ type Models struct {
 
 	// bases moves a family's own API, for a test. Config has no way to.
 	bases map[string]string
+	// org is where the organization's policy is, for a test. Nil is this device's.
+	org *org.Source
+}
+
+func (m Models) orgSource() org.Source {
+	if m.org != nil {
+		return *m.org
+	}
+	return org.System(m.Home)
 }
 
 // gatewayMoving keeps a gateway's address and its key together. A move drops the key and
@@ -62,7 +72,8 @@ func (m Models) load() (*config.Effective, error) { return m.loadIn("") }
 // and the empty one is none. A record that can't be read is an error: going on
 // without its settings could be running with less care than they ask for.
 func (m Models) loadIn(id event.ProjectID) (*config.Effective, error) {
-	var opts config.LoadOptions
+	src := m.orgSource()
+	opts := config.LoadOptions{Org: &src}
 	if id != "" {
 		p, err := project.NewStore(m.Home).Get(id)
 		switch {
@@ -76,7 +87,89 @@ func (m Models) loadIn(id event.ProjectID) (*config.Effective, error) {
 	if err != nil {
 		return nil, err
 	}
-	return eff, eff.Override(m.Overrides, config.OverrideSource)
+	if err := eff.Override(m.Overrides, config.OverrideSource); err != nil {
+		return eff, err
+	}
+	// What the organization's policy refuses is an error here, not a line in config
+	// show: an enrolled device with no policy it can trust, or a model or upstream the
+	// policy doesn't allow, runs nothing.
+	if err := eff.OrgError(); err != nil {
+		return nil, err
+	}
+	return eff, nil
+}
+
+// ModelAllowed says why a session in project can't run on model under the
+// organization's policy, or nil if it can: the model has to be on its allow-list, and
+// the API it would be sent to on a host the policy allows.
+func (m Models) ModelAllowed(id event.ProjectID, model string) error {
+	eff, err := m.loadIn(id)
+	if err != nil {
+		return err
+	}
+	return m.orgAllows(eff, model)
+}
+
+// NetworkAllowed says why the organization's policy keeps every session's commands
+// off the network, or nil if it doesn't.
+func (m Models) NetworkAllowed() error {
+	st := org.Load(m.orgSource())
+	if st.Err != nil {
+		return st.Err
+	}
+	if on, set := st.Policy.SetValue("sandbox.network"); set && !on {
+		return errors.New("the organization's policy keeps sessions' commands off the network")
+	}
+	return nil
+}
+
+// orgAllows checks a model, and the host its requests would go to, against the
+// organization's allow-lists.
+func (m Models) orgAllows(eff *config.Effective, model string) error {
+	p := eff.OrgPolicy().Policy
+	if p == nil {
+		return nil
+	}
+	if !p.Allowed("models", model) {
+		return fmt.Errorf("the organization's policy doesn't allow the model %s, so nothing was sent", model)
+	}
+	if p.Restricts("hosts") {
+		host, err := m.hostFor(eff, model)
+		if err != nil {
+			return err
+		}
+		if !p.Allowed("hosts", host) {
+			return fmt.Errorf("the organization's policy doesn't allow %s, where %s would be sent, so nothing was", host, model)
+		}
+	}
+	return nil
+}
+
+// hostFor is the host a session on model sends its requests to: its backend's, or
+// its family's own API's.
+func (m Models) hostFor(eff *config.Effective, model string) (string, error) {
+	if name := eff.NativeBackend.V; name != "" {
+		b, ok := eff.Backends.V[name]
+		if !ok {
+			return "", fmt.Errorf("native.backend names %q, and there is no such backend", name)
+		}
+		if b.VertexProject.Source != "" {
+			return config.HostOf(config.VertexHost(b.VertexLocationOf())), nil
+		}
+		return config.HostOf(b.BaseURL), nil
+	}
+	family, ok := provider.FamilyOf(model)
+	if !ok {
+		return "", fmt.Errorf("omni can't tell which API serves model %q", model)
+	}
+	base := m.bases[family]
+	if base == "" {
+		base = provider.DefaultBase(family)
+	}
+	if base == "" {
+		return "", fmt.Errorf("omni can't tell where the %s API is", family)
+	}
+	return config.HostOf(base), nil
 }
 
 // Default is the model of a session that names none, or nothing if config has none.
@@ -133,7 +226,17 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 	if meta.Model == "" {
 		return nil, false, errors.New("this session has no model: set native.model in omni.conf, or name one when you create it")
 	}
+	// Whatever chose the model (a person creating the session, a fork, a change of
+	// model, a project's default), it is checked here, as every run gets its API here.
+	if err := m.orgAllows(eff, meta.Model); err != nil {
+		return nil, false, err
+	}
 	hold := credentialHold(eff, meta.Model)
+	if hold != nil && orgHoldsCredentials(eff) {
+		// Before the added key: the org's no is to every real credential, one a person
+		// added to omni included.
+		return nil, false, errors.New("the organization's policy doesn't let native sessions use real provider credentials, so nothing was sent")
+	}
 	if hold != nil && eff.NativeBackend.V == "" {
 		// A provider's own API, on a key a person added to omni. That is the key a
 		// session uses, whatever else is about: a variable that happens to be set was
@@ -517,6 +620,12 @@ const holdFix = "omni keeps real provider credentials from native sessions until
 // the backend names one: nothing says that variable isn't a real key, or that what's
 // listening doesn't pass it on. Config ForModel refuses gets past here, and reads no
 // credential.
+// orgHoldsCredentials says the organization's policy set native.real_credentials off.
+func orgHoldsCredentials(eff *config.Effective) bool {
+	on, set := eff.OrgPolicy().Policy.SetValue("native.real_credentials")
+	return set && !on
+}
+
 func credentialHold(eff *config.Effective, model string) error {
 	name := eff.NativeBackend.V
 	if name == "" {

@@ -102,6 +102,10 @@ type HostOptions struct {
 	Fixtures *Fixtures
 	// Egress hears what the practice browser's egress proxy decides. Nil hears nothing.
 	Egress func(egress.Decision)
+	// Rules are the layers above every run's own, the organization's and the owner's,
+	// read as each run starts. An error refuses the run: an enrolled device with no
+	// org policy it can trust runs nothing. Nil adds none.
+	Rules func() (policy.Layers, error)
 }
 
 // Host starts skillrun sessions' browsers and servers.
@@ -147,6 +151,16 @@ type HostRun struct {
 func (h *Host) Start(ctx context.Context, r RunOptions) (*HostRun, error) {
 	if h.o.Enabled == nil || !h.o.Enabled() {
 		return nil, ErrOff
+	}
+	if h.o.Rules != nil {
+		base, err := h.o.Rules()
+		if err != nil {
+			return nil, err
+		}
+		// The org's and the owner's go in under whatever the run brought, which can
+		// only add to them.
+		r.Rules.Org = append(slices.Clone(base.Org), r.Rules.Org...)
+		r.Rules.User = append(slices.Clone(base.User), r.Rules.User...)
 	}
 	if r.Sink == nil {
 		return nil, errors.New("a skill run needs a session log for its questions")

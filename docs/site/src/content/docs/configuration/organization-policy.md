@@ -22,6 +22,7 @@ Everything the organization owns is in `/etc/omni/org`, which only root can writ
 |---|---|
 | `policy.toml` | The policy, installed by MDM or by an administrator |
 | `org.pub` | The keys that a policy delivered through the relay has to be signed by |
+| `audience` | The groups this device is in, one per line (optional) |
 
 omni trusts these files only if the files, `/etc/omni/org` and every folder above it
 belong to root, and nobody else can write to them. Links aren't followed.
@@ -39,8 +40,17 @@ minutes after that. They keep it, in `~/.omni/org/policy.signed`, only if:
 
 - a key in `org.pub` signed it;
 - it says when it expires, and hasn't yet;
+- its `audience` includes `"*"` or one of the groups in this device's `audience` file.
+  One key signs every group's policy, so a policy for one group can't be handed to a
+  device in another;
 - it is for the same organization, and its version isn't older than the one the
   device already has. A relay can't roll a device back to an older policy.
+
+omni also remembers the newest version it has used, in the daemon and in
+`~/.omni/org/highest`, and refuses to run under an older one. That covers an older
+policy written back into `~/.omni/org/policy.signed`, or that file being deleted to fall
+back to an older MDM policy. The daemon's own user can still edit both files and restart
+the daemon. What then bounds an older policy is its expiry, so keep `expires` short.
 
 The relay doesn't need to be trusted with the policy, and a local process can't forge
 one, because it would need the organization's signing key. A device with no
@@ -55,6 +65,7 @@ They have to belong to the same organization.
 org = "acme"
 version = 12                     # whole number; a newer policy has a higher one
 expires = 2026-12-31T00:00:00Z   # required for a delivered policy
+audience = ["*"]                 # required for a delivered policy: "*" or groups
 
 # Permission rules. They decide ahead of yours and the project's, and a repository
 # can still only make an answer stricter.
@@ -84,11 +95,33 @@ read_only = ["secrets/**"]
 
 Dotted keys go in quotes. Caps can also be set on every key in `[budget]` and on
 `native.tree_max_tokens`, `native.tree_max_minutes`, `native.tree_max_tasks` and
-`native.max_steps`. A key omni doesn't know makes the whole policy untrusted, so a
+`native.max_steps`. A cap has to be above 0, except `native.max_depth`, where 0 means
+no nested sessions. A key omni doesn't know makes the whole policy untrusted, so a
 setting the device can't enforce never looks enforced.
 
-A backend on a host that isn't allowed is dropped. A model that isn't allowed, or an
-upstream on a host that isn't allowed, is an error that stops a launch.
+What each setting binds:
+
+- `sandbox.writable` is where sessions may write at all. Every read-write folder a
+  session gets (its project's folders, `sandbox.writable`, folder grants, a child's
+  worktree) is read-only if it is outside the list. This is checked again before each
+  command. Patterns are absolute paths, matched one folder at a time: `*` stays within
+  one name, and `**` matches any number of folders. Paths are resolved first, so
+  `/work/../etc` is `/etc`. No command can ask to write anywhere.
+- `read_only` holds as a project's `read_only` does, for folder grants too.
+- `sandbox.network = false` keeps every command off the network. `session.grantNetwork`
+  is refused, and no command can ask for the network.
+- `bridge = false` keeps the bridge off. `--bridge` refuses the launch.
+- `models` and `hosts` hold for the model API a native session is given, whoever chose
+  the model, and are checked again when a session is created or forked. A wrapped
+  agent's requests go through omni's proxy, which refuses any other model, even after
+  a route rewrites it. A request whose model can't be read, and a WebSocket, are
+  refused. A backend on a host that isn't allowed is dropped.
+- `native.real_credentials = false` covers keys added with `omni key add` too.
+- `sandbox.env.exclude` drops a variable even if `sandbox.env.set` sets it.
+  `sandbox.env.inherit` also limits the variables the sandbox would otherwise keep,
+  such as `PATH` and `LANG`.
+
+Recorded skills run under the organization's rules as well.
 
 ## Signing a policy
 

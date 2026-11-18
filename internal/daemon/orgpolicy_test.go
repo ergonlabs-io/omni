@@ -28,7 +28,7 @@ func TestPeerLinkTakesTheOrgPolicyFromTheRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := func(signer ed25519.PrivateKey, version, rule string) []byte {
-		return org.Sign(signer, []byte("org = \"acme\"\nversion = "+version+"\nexpires = 2099-01-01T00:00:00Z\nrules = [\""+rule+"\"]\n"))
+		return org.Sign(signer, []byte("org = \"acme\"\nversion = "+version+"\nexpires = 2099-01-01T00:00:00Z\naudience = [\"*\"]\nrules = [\""+rule+"\"]\n"))
 	}
 	served := filepath.Join(t.TempDir(), "org-policy.signed")
 	serve := func(b []byte) {

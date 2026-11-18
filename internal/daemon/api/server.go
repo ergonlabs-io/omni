@@ -243,6 +243,15 @@ type Config struct {
 	// that can't be told. session.fork asks it, so a fork to a model of another style
 	// is refused at the call. Nil means no fork is refused for its model.
 	APIStyle func(model string) (string, bool)
+	// ModelAllowed says why a session in a project can't run on a model, or nil if it
+	// can: the organization's allow-list, read as it is now. session.create and
+	// session.fork ask it, so a model the org doesn't allow is refused at the call,
+	// as well as when the session runs. Nil allows any.
+	ModelAllowed func(project event.ProjectID, model string) error
+	// NetworkAllowed says why no session may have the network turned on, or nil if
+	// one may: the organization's policy, read as it is now. session.grantNetwork
+	// asks it. Nil allows it.
+	NetworkAllowed func() error
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
 	Status func() StatusResult

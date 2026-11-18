@@ -46,6 +46,17 @@ func ForModel(eff *config.Effective, model string, helpers *keyhelper.Set) (Prov
 	return New(eff, family)
 }
 
+// DefaultBase is where a family's own API is, or "" for a family omni doesn't know.
+func DefaultBase(family string) string {
+	switch family {
+	case FamilyAnthropic:
+		return anthropicBase
+	case FamilyOpenAI:
+		return openaiBase
+	}
+	return ""
+}
+
 // New builds the adapter for a family's own API.
 func New(eff *config.Effective, family string) (Provider, error) {
 	return NewAt(eff, family, "")

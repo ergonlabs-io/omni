@@ -23,6 +23,13 @@ type SandboxEnv struct {
 	Exclude []string
 	// Set is variables to give a command, whatever it would have had.
 	Set map[string]string
+	// OrgExclude are the organization's globs for variables to drop. Unlike Exclude
+	// they beat Set too: no layer below the org can give a command one.
+	OrgExclude []string
+	// OrgInherit, when OrgRestricts is set, are the only names a command inherits, the
+	// sandbox's own list included: the organization's allow-list.
+	OrgInherit   []string
+	OrgRestricts bool
 }
 
 // ownedCommandEnv are the variables the sandbox gives every command, which is what
@@ -190,6 +197,12 @@ func (e *Effective) SandboxEnv() SandboxEnv {
 			out.Set = map[string]string{}
 		}
 		out.Set[name] = v.V
+	}
+	if p := e.org.Policy; p != nil {
+		out.OrgExclude = slices.Clone(p.Require["sandbox.env.exclude"])
+		if p.Restricts("sandbox.env.inherit") {
+			out.OrgInherit, out.OrgRestricts = slices.Clone(p.Allow["sandbox.env.inherit"]), true
+		}
 	}
 	return out
 }

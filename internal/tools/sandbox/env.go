@@ -24,6 +24,9 @@ var keptEnv = []string{
 // config.RefusedCommandEnv is asked again here, as this is what a setting has to get
 // past, and a value shaped like a key says what a name it was inherited under doesn't.
 func (s *Sandbox) keeps(k, v string) bool {
+	if s.orgDrops(k) || (s.env.OrgRestricts && !s.orgInherits(k)) {
+		return false
+	}
 	if slices.ContainsFunc(s.env.Exclude, func(pattern string) bool { return glob.Match(pattern, k) }) {
 		return false
 	}
@@ -32,6 +35,16 @@ func (s *Sandbox) keeps(k, v string) bool {
 	}
 	return slices.Contains(s.env.Inherit, k) && config.RefusedCommandEnv(k) == "" && !config.LooksLikeCredential(v)
 }
+
+// orgDrops says the organization excludes a variable, which nothing below it can give
+// a command back, Set included.
+func (s *Sandbox) orgDrops(k string) bool {
+	return slices.ContainsFunc(s.env.OrgExclude, func(pattern string) bool { return glob.Match(pattern, k) })
+}
+
+// orgInherits says a variable is on the organization's allow-list of what a command
+// may inherit, which holds for the sandbox's own list too.
+func (s *Sandbox) orgInherits(k string) bool { return slices.Contains(s.env.OrgInherit, k) }
 
 // stripEnv reduces environ to keptEnv and what [sandbox.env] adds, and points what a
 // command writes for itself into the session's scratch directory. HOME moves too: the
@@ -49,7 +62,7 @@ func (s *Sandbox) stripEnv(environ []string) []string {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(s.env.Set)) {
-		if config.RefusedCommandEnv(k) == "" {
+		if config.RefusedCommandEnv(k) == "" && !s.orgDrops(k) {
 			last[k] = s.env.Set[k]
 		}
 	}

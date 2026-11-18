@@ -220,7 +220,7 @@ func TestOrgPolicyVersionIsShown(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src.Dir, org.KeysFile), []byte(org.FormatKey(key.Public().(ed25519.PublicKey))+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := org.Install(*src, org.Sign(key, []byte("org = \"acme\"\nversion = 12\nexpires = 2099-01-01T00:00:00Z\n"))); err != nil {
+	if _, err := org.Install(*src, org.Sign(key, []byte("org = \"acme\"\nversion = 12\nexpires = 2099-01-01T00:00:00Z\naudience = [\"*\"]\n"))); err != nil {
 		t.Fatal(err)
 	}
 	out = loadUnder(t, home, src, "").Show()

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
@@ -100,7 +101,12 @@ func applyOrg(e *Effective) {
 		}
 	}
 	keep("sandbox.env.inherit", &e.SandboxInherit)
-	keep("sandbox.writable", &e.SandboxWritable)
+	if p.Restricts("sandbox.writable") {
+		kept := slices.DeleteFunc(slices.Clone(e.SandboxWritable.V), func(w string) bool { return !p.PathAllowed("sandbox.writable", w) })
+		if len(kept) != len(e.SandboxWritable.V) {
+			e.SandboxWritable = Value[[]string]{kept, src}
+		}
+	}
 
 	require := func(key string, v *Value[[]string]) {
 		out := slices.Clone(v.V)
@@ -162,6 +168,24 @@ func applyOrg(e *Effective) {
 		}
 	}
 }
+
+// OrgError is why the organization's policy stops what this configuration would run:
+// a policy that can't be trusted, or a model or upstream it doesn't allow. Whatever
+// runs a session asks it, as config show's warnings bind nothing on their own.
+func (e *Effective) OrgError() error {
+	if e.org.Err != nil {
+		return e.org.Err
+	}
+	for _, is := range e.checkIssues {
+		if is.Level >= LevelError && (is.Path == "org" || strings.HasPrefix(is.Source, OrgSourcePrefix)) {
+			return fmt.Errorf("%s: %s", is.Path, is.Message)
+		}
+	}
+	return nil
+}
+
+// HostOf is a URL's host without its port, or the text itself if it has none.
+func HostOf(raw string) string { return hostOf(raw) }
 
 // hostOf is a URL's host without its port, or the text itself if it has none.
 func hostOf(raw string) string {

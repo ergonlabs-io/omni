@@ -219,6 +219,9 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		defer func() { _ = store.Forget(brk.id) }()
 	}
 	extra = append(extra, proxy.BreakerMiddleware(brk.Breaker))
+	// Last, so it sees the model a route sends: the organization's allow-list holds
+	// for whatever model the agent asks for, routed or not.
+	extra = append(extra, orgModelGate(eff)...)
 
 	// ListenAddr is left unset: proxy.New binds 127.0.0.1 on an ephemeral
 	// port, which was the only address config was ever allowed to name.
@@ -693,4 +696,14 @@ func (sb *sessionBreaker) log(n event.Notice) {
 	if _, err := h.Append(context.Background(), 0, item); err != nil {
 		errorf("warning: session log: %v", err)
 	}
+}
+
+// orgModelGate is the proxy's hold on the models the organization's policy allows, or
+// nothing when it names none.
+func orgModelGate(eff *config.Effective) []proxy.RawMiddleware {
+	org := eff.OrgPolicy().Policy
+	if !org.Restricts("models") {
+		return nil
+	}
+	return []proxy.RawMiddleware{proxy.ModelGateMiddleware(func(model string) bool { return org.Allowed("models", model) })}
 }
