@@ -1,7 +1,9 @@
 package org
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -9,7 +11,7 @@ const teamsTOML = `
 [[teams]]
 name = "platform"
 projects = ["prj_platform", "/work/platform/**"]
-peers = ["SHA256:abc", "alice-laptop"]
+peers = ["SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "alice-laptop"]
 monthly_budget_usd = 500
 
 [[teams]]
@@ -26,7 +28,7 @@ func TestTeamsAreRead(t *testing.T) {
 	}
 	a, b := p.Teams[0], p.Teams[1]
 	if a.Name != "platform" || !slices.Equal(a.Projects, []string{"prj_platform", "/work/platform/**"}) ||
-		!slices.Equal(a.Peers, []string{"SHA256:abc", "alice-laptop"}) || a.BudgetUSD == nil || *a.BudgetUSD != 500 {
+		!slices.Equal(a.Peers, []string{"SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "alice-laptop"}) || a.BudgetUSD == nil || *a.BudgetUSD != 500 {
 		t.Fatalf("platform: %+v", a)
 	}
 	if b.Name != "research" || b.BudgetUSD != nil || len(b.Peers) != 0 {
@@ -55,11 +57,21 @@ func TestTeamsAreRefusedAsStrictlyAsTheRest(t *testing.T) {
 		"peer in two teams":       {"[[teams]]\nname = \"a\"\npeers = [\"x\"]\n[[teams]]\nname = \"b\"\npeers = [\"x\"]\n", "already \"a\"'s"},
 		"relative path":           {"[[teams]]\nname = \"a\"\nprojects = [\"work/x\"]\n", "neither a project ID"},
 		"unclean path":            {"[[teams]]\nname = \"a\"\nprojects = [\"/work/../x\"]\n", "clean path"},
+		"nested patterns":         {"[[teams]]\nname = \"a\"\nprojects = [\"/work/**\"]\n[[teams]]\nname = \"b\"\nprojects = [\"/work/platform/**\"]\n", "overlaps"},
+		"nested the other way":    {"[[teams]]\nname = \"a\"\nprojects = [\"/work/platform/*\"]\n[[teams]]\nname = \"b\"\nprojects = [\"/work/**\"]\n", "overlaps"},
+		"same pattern":            {"[[teams]]\nname = \"a\"\nprojects = [\"/work/x\"]\n[[teams]]\nname = \"b\"\nprojects = [\"/work/x\"]\n", "already"},
+		"fingerprint in a case":   {"[[teams]]\nname = \"a\"\npeers = [\"%s\"]\n[[teams]]\nname = \"b\"\npeers = [\"%s\"]\n", "already"},
+		"short fingerprint":       {"[[teams]]\nname = \"a\"\npeers = [\"SHA256:abc\"]\n", "neither a fingerprint"},
+		"peer name in capitals":   {"[[teams]]\nname = \"a\"\npeers = [\"Alice\"]\n", "neither a fingerprint"},
 		"bad pattern":             {"[[teams]]\nname = \"a\"\nprojects = [\"/work/[\"]\n", "project path"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			f.mdm("org = \"acme\"\nversion = 1\n" + tc.toml)
+			toml := tc.toml
+			if strings.Contains(toml, "%s") {
+				toml = fmt.Sprintf(toml, "SHA256:"+strings.Repeat("a", 43), "SHA256:"+strings.Repeat("A", 43))
+			}
+			f.mdm("org = \"acme\"\nversion = 1\n" + toml)
 			wantErr(t, Load(f.src), tc.want)
 		})
 	}

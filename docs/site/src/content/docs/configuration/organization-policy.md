@@ -148,17 +148,27 @@ session, and no other layer reads it.
 |---|---|
 | `name` | The team's name: one line, at most 64 bytes, not `unassigned`, and used once (a name differing only in case counts as the same). |
 | `projects` | Project IDs, or absolute path patterns written as `sandbox.writable`'s are. A path pattern matches a session whose read-write folders include a matching one. |
-| `peers` | Paired devices, by fingerprint (`SHA256:...`) or by the name this device gives them. |
+| `peers` | Paired devices, by fingerprint (`SHA256:` and 43 characters) or by the name this device gives a live paired device: lower case letters, digits and dashes. A name is this device's own label, so it can mean another peer on another device, and a revoked, replaced or expired pin's name matches nothing. |
 | `monthly_budget_usd` | Optional. The team's budget for a UTC calendar month, in whole US dollars, above 0. Leave it out for no budget. |
 
 A team needs at least one project or peer. A project ID, path pattern or peer can
-belong to one team only, and a team can't list the same one twice. Work is charged to
-the first team that claims its project or folders, and only if none does, to the first
-that claims the device that asked for it. Spend that no team claims is `unassigned`.
+belong to one team only, and a team can't list the same one twice. A path pattern
+that holds another team's (`/work/**` and `/work/platform/**`) is refused, and so is a
+fingerprint listed twice in different case. Patterns that overlap without one holding
+the other (`/work/*/api` and `/work/platform/**`) can't be told apart without the
+folders, so there the first team in the policy wins. Folder patterns are matched
+against a session's read-write folders as omni spells them: the part before the first
+wildcard has its symlinks resolved, so `/tmp/x` is `/private/tmp/x` on macOS.
 
-A key omni doesn't know, a negative, zero or fractional budget, a duplicate team and a
-project or peer in two teams all make the whole policy untrusted, like any other
-mistake in it. `omni report --by team` shows each budget's spend, what is left, and
+Work is charged to the first team in the policy, in its order, that claims its
+project, whether by ID or by a folder pattern, and only if none does, to the first
+that claims the device that asked for it. Spend that no team claims is `unassigned`.
+A report refuses to run when one paired device is claimed by two teams, one by
+fingerprint and the other by name, and says which.
+
+A key omni doesn't know (a typo in `[[teams]]` included), a negative, zero or
+fractional budget, a duplicate team and a project or peer in two teams all make the
+whole policy untrusted, like any other mistake in it. `omni report --by team` shows each budget's spend, what is left, and
 `ok`, `near` (80% or more) or `over`; see [Costs by team and budgets](../../reference/report/#costs-by-team-and-budgets).
 
 ## Signing a policy

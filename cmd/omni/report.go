@@ -290,6 +290,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 	grouping.teams = a.teams
 	monthStart := ledger.MonthStart(doc.Until)
 	var monthRows []ledger.Row // this month's calls, whatever --since is, for a team's budget
+	monthUntimed := false      // a call with no time may be this month's, so no budget is complete
 	if a.session != "" {
 		var matches []event.SessionID
 		for _, id := range ids {
@@ -375,8 +376,12 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			if row.Session == "" && (row.Source == "" || row.Source == "session_turn") {
 				row.Session = string(id)
 			}
-			if a.by == "team" && !row.Time.IsZero() && !row.Time.Before(monthStart) && !row.Time.After(doc.Until) {
-				monthRows = append(monthRows, row)
+			if a.by == "team" {
+				if row.Time.IsZero() {
+					monthUntimed = true
+				} else if !row.Time.Before(monthStart) && !row.Time.After(doc.Until) {
+					monthRows = append(monthRows, row)
+				}
 			}
 			if doc.Since != nil && row.Time.Before(*doc.Since) || row.Time.After(doc.Until) {
 				continue
@@ -429,7 +434,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		groups := grouping.groups(a.by, prices, all, doc.Sessions)
 		if a.by == "team" {
 			doc.Month = ledger.MonthName(doc.Until)
-			groups = grouping.budgets(prices, groups, monthRows, doc.Month)
+			groups = grouping.budgets(prices, groups, monthRows, doc.Month, doc.Sessions, monthUntimed)
 		}
 		doc.Groups = &groups
 	}

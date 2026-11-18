@@ -2,7 +2,9 @@ package ledger
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/policy/org"
@@ -11,18 +13,20 @@ import (
 // Chargeback maps work to the org's teams, so spend can be reported by team and held
 // against the team's budget. It only reports: nothing here stops a call.
 //
-// A piece of work belongs to the first team that claims its project, and failing
-// that, the first that claims the device that asked for it. The project is where the
+// A piece of work belongs to the first team, in the policy's order, that claims its
+// project (by ID, or by a folder pattern matching one it could write in), and failing
+// that the first that claims the device that asked for it. The project is where the
 // work ran, so a team's own projects stay its own whoever asks.
 type Chargeback struct {
 	teams []org.Team
-	// names are the paired devices' names, by fingerprint, so a team can list a device
-	// the way a person knows it.
+	// names are the live paired devices' names, by fingerprint, so a team can list a
+	// device the way a person knows it. A name is this device's own label for a device:
+	// the same name on another device can be another peer.
 	names map[string]string
 }
 
-// NewChargeback maps to teams. peerNames is this device's name for each paired peer,
-// by fingerprint; it may be nil, and then only fingerprints match.
+// NewChargeback maps to teams. peerNames is this device's name for each live paired
+// peer, by fingerprint; it may be nil, and then only fingerprints match.
 func NewChargeback(teams []org.Team, peerNames map[string]string) *Chargeback {
 	return &Chargeback{teams: teams, names: peerNames}
 }
@@ -31,17 +35,13 @@ func NewChargeback(teams []org.Team, peerNames map[string]string) *Chargeback {
 func (c *Chargeback) Teams() []org.Team { return c.teams }
 
 // Team is the team some work belongs to, and false when none claims it. project is
-// the session's project ID, folders the paths it could write, and peer the
+// the session's project ID, folders the canonical paths it could write, and peer the
 // fingerprint of the device that asked for it, if one did.
 func (c *Chargeback) Team(project string, folders []string, peer string) (string, bool) {
-	if project != "" {
-		for _, t := range c.teams {
-			if slices.Contains(t.Projects, project) {
-				return t.Name, true
-			}
-		}
-	}
 	for _, t := range c.teams {
+		if project != "" && slices.Contains(t.Projects, project) {
+			return t.Name, true
+		}
 		for _, pat := range t.Projects {
 			if pat == "" || pat[0] != '/' {
 				continue
@@ -52,14 +52,38 @@ func (c *Chargeback) Team(project string, folders []string, peer string) (string
 		}
 	}
 	if peer != "" {
-		name := c.names[peer]
 		for _, t := range c.teams {
-			if slices.Contains(t.Peers, peer) || (name != "" && slices.Contains(t.Peers, name)) {
+			if c.claims(t, peer) {
 				return t.Name, true
 			}
 		}
 	}
 	return "", false
+}
+
+// claims says whether a team lists the peer, by fingerprint or by its name here.
+func (c *Chargeback) claims(t org.Team, peer string) bool {
+	name := c.names[peer]
+	return slices.Contains(t.Peers, peer) || (name != "" && slices.Contains(t.Peers, name))
+}
+
+// PeerConflicts are the paired devices that more than one team claims, one by
+// fingerprint and another by name: a policy can't know they are one device, so this
+// does. Each is a message naming the device and the teams.
+func (c *Chargeback) PeerConflicts() []string {
+	var out []string
+	for _, fp := range slices.Sorted(maps.Keys(c.names)) {
+		var owners []string
+		for _, t := range c.teams {
+			if c.claims(t, fp) {
+				owners = append(owners, t.Name)
+			}
+		}
+		if len(owners) > 1 {
+			out = append(out, fmt.Sprintf("the device %s (%s) is claimed by teams %s", c.names[fp], fp, strings.Join(owners, " and ")))
+		}
+	}
+	return out
 }
 
 // Budget statuses. A team is near its budget from 80% of it, and over it once it has

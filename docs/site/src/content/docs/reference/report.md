@@ -128,10 +128,10 @@ work from a session with no project is the `none` group.
 `omni report --by team` groups calls by the teams an organization's policy declares
 with `[[teams]]` (see [Organization policy](../../configuration/organization-policy/#teams-and-budgets)).
 It needs a device with an organization policy it can trust; without teams there is
-nothing to group by, and it says so. A call is charged to the first team that claims
+nothing to group by, and it says so. A call is charged to the first team, in the policy's order, that claims
 its session's project, by ID or by a folder pattern the session could write in, and
 failing that the first team that lists the paired device that asked for it, by
-fingerprint or by the name this device gives that device. Everything else is
+fingerprint or by the name this device gives that live paired device. Everything else is
 `unassigned`. Teams with no calls still appear, so a budget with nothing spent shows.
 
 A team with a budget also shows where it stands for the **current UTC calendar month**,
@@ -139,8 +139,9 @@ whatever `--since` says: the month's spend from midnight UTC on the 1st to now, 
 budget, what is left, and a status. `ok` is under 80% of the budget, `near` is 80% up
 to and including the whole budget, and `over` is more than the budget. Amounts are
 US dollars at the ledger's list prices, like every cost here. A `+` after the spend,
-and `complete: false` in JSON, mean some calls could not be priced, so the spend is a
-floor and `ok` only holds so far. The totals beside each team still use the `--since`
+and `complete: false` in JSON, mean that this month had calls that could not be priced,
+a call with no time, or a session with no recording in the team's work, so the spend
+is a floor and `ok` only holds so far. Unpriced calls of another month don't count. The totals beside each team still use the `--since`
 window.
 
 ```

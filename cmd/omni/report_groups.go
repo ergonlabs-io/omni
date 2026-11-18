@@ -9,6 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/policy/org"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -39,13 +40,14 @@ const noProject = "none"
 
 type reportGrouping struct {
 	teams    *ledger.Chargeback
+	spelled  map[string]string // folders as project.Canonical spells them
 	meta     map[event.SessionID]event.SessionMeta
 	entries  map[event.SessionID][]event.Entry
 	selected event.SessionID
 }
 
 func readReportGrouping(ctx context.Context, store sessionlog.Store, ids []event.SessionID, by string) (reportGrouping, error) {
-	g := reportGrouping{meta: map[event.SessionID]event.SessionMeta{}, entries: map[event.SessionID][]event.Entry{}}
+	g := reportGrouping{spelled: map[string]string{}, meta: map[event.SessionID]event.SessionMeta{}, entries: map[event.SessionID][]event.Entry{}}
 	if by == "" {
 		return g, nil
 	}
@@ -210,12 +212,12 @@ func (g reportGrouping) groups(by string, prices *ledger.PriceTable, rows []ledg
 
 // team is the team some work is charged to: its session's project or folders, or else
 // the device that asked for it. Work no team claims is unassigned.
-func (g reportGrouping) team(session, peer string) string {
+func (g *reportGrouping) team(session, peer string) string {
 	m := g.meta[event.SessionID(session)]
 	var folders []string
 	for _, f := range m.Folders {
 		if f.Access == event.AccessRW {
-			folders = append(folders, f.Path)
+			folders = append(folders, g.canonical(f.Path))
 		}
 	}
 	if name, ok := g.teams.Team(string(m.ProjectID), folders, peer); ok {
@@ -227,7 +229,7 @@ func (g reportGrouping) team(session, peer string) string {
 // budgets puts every team the policy declares among the groups, and gives each that
 // has a budget its standing for the month: what the team spent from the start of the
 // UTC month, in calls of any session, against it.
-func (g reportGrouping) budgets(prices *ledger.PriceTable, groups []reportGroup, month []ledger.Row, monthName string) []reportGroup {
+func (g *reportGrouping) budgets(prices *ledger.PriceTable, groups []reportGroup, month []ledger.Row, monthName string, sessions []reportSession, untimed bool) []reportGroup {
 	have := map[string]bool{}
 	for _, grp := range groups {
 		have[grp.ID] = true
@@ -235,6 +237,14 @@ func (g reportGrouping) budgets(prices *ledger.PriceTable, groups []reportGroup,
 	for _, t := range g.teams.Teams() {
 		if !have[t.Name] {
 			groups = append(groups, reportGroup{ID: t.Name, Sessions: []string{}, reportTotals: totalReport(prices, nil)})
+		}
+	}
+	// A session with no recording has a cost that is unknown, and no time to say it is
+	// not this month's: its team's budget is a floor.
+	unknown := map[string]bool{}
+	for _, s := range sessions {
+		if s.Calls == 0 && !s.CostComplete {
+			unknown[g.team(s.ID, g.inheritedPeer(event.SessionID(s.ID), map[event.SessionID]bool{}))] = true
 		}
 	}
 	spent := map[string][]ledger.Row{}
@@ -248,7 +258,7 @@ func (g reportGrouping) budgets(prices *ledger.PriceTable, groups []reportGroup,
 		}
 		i := slices.IndexFunc(groups, func(grp reportGroup) bool { return grp.ID == t.Name })
 		total := totalReport(prices, spent[t.Name])
-		b := reportBudget{Month: monthName, BudgetUSD: *t.BudgetUSD, Complete: total.CostComplete && groups[i].CostComplete}
+		b := reportBudget{Month: monthName, BudgetUSD: *t.BudgetUSD, Complete: total.CostComplete && !unknown[t.Name] && !untimed}
 		if total.CostUSD != nil {
 			b.SpentUSD = *total.CostUSD
 		}
@@ -259,4 +269,21 @@ func (g reportGrouping) budgets(prices *ledger.PriceTable, groups []reportGroup,
 		return cmp.Or(compareReportCost(a.CostUSD, b.CostUSD), cmp.Compare(a.ID, b.ID))
 	})
 	return groups
+}
+
+// canonical is a folder spelled as project folders are: symlinks resolved, and the
+// way the disk spells it. One it can't resolve stays as it was.
+func (g *reportGrouping) canonical(path string) string {
+	if got, ok := g.spelled[path]; ok {
+		return got
+	}
+	got, err := project.Canonical(path)
+	if err != nil {
+		got = path
+	}
+	if g.spelled == nil {
+		g.spelled = map[string]string{}
+	}
+	g.spelled[path] = got
+	return got
 }

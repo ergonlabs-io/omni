@@ -173,7 +173,8 @@ function tools() {
 // seen for this long, so an autosave a field sets off after typing is that step's.
 const QUIET = 300;
 const QUIET_MAX = 2500;
-const REC_NAV_WAIT = 150; // 20 ms each: three seconds
+const REC_HISTORY_MS = 2000; // the longest a history read is waited for
+const REC_NAV_WAIT = 150; // 20 ms each: three seconds, past REC_HISTORY_MS
 // The most nodes a practice read walks: past it the page is cut, and a unique match
 // can't be shown.
 const TREE_MAX = 20000;
@@ -633,6 +634,9 @@ const rec = {
   last: null, // the last element the person clicked: {tree, hit, seq}
   lastFinished: 0,
   navs: 0, // navigations whose history is being read
+  stallMs: 0, // tests only: while above 0, a history read is held after it comes back
+  gen: 0, // counts starts, pauses and stops: a read begun under another one is dropped
+  current: null, // the inbox entry being finished, which nothing goes ahead of
   excerpted: new Set(),
   sentDocs: new Map(), // document -> steps on it the daemon already has
   lastSent: null,
@@ -1063,16 +1067,22 @@ function recPump() {
       // A navigation still being read goes in its place first; bounded, so a call that
       // never comes back holds nothing for long.
       for (let i = 0; rec.navs > 0 && i < REC_NAV_WAIT; i++) await new Promise((r) => setTimeout(r, 20));
+      const e = rec.inbox[0];
+      rec.current = e;
       try {
-        await recFinish(rec.inbox[0]);
+        await recFinish(e);
       } catch (err) {
         // Nothing of the error: it may name an address, with its query.
         process.stderr.write('omni.browser: a step of the recording couldn\'t be read\n');
       }
-      rec.inbox.shift();
+      // This step, by identity: a pause may have taken it out already.
+      const at = rec.inbox.indexOf(e);
+      if (at >= 0) rec.inbox.splice(at, 1);
+      rec.current = null;
     }
   })().finally(() => {
     rec.pumping = false;
+    rec.current = null;
     if (rec.inbox.length) recPump();
   });
 }
@@ -1252,12 +1262,19 @@ function recClass(kind, f) {
   return classify(REC_TOOL[kind], f || {}, {});
 }
 
+// recHistory is the page's navigation history, or null if Chrome doesn't say within
+// REC_HISTORY_MS: a step waits on it, so it can't be left open.
 async function recHistory(pg) {
+  let timer;
   try {
-    const h = await (await cdpFor(pg)).send('Page.getNavigationHistory');
-    return { index: h.currentIndex, urls: h.entries.map((x) => x.url) };
+    const call = (async () => (await cdpFor(pg)).send('Page.getNavigationHistory'))();
+    call.catch(() => {});
+    const h = await Promise.race([call, new Promise((r) => { timer = setTimeout(() => r(null), REC_HISTORY_MS); })]);
+    return h ? { index: h.currentIndex, urls: h.entries.map((x) => x.url) } : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1274,9 +1291,14 @@ async function recNavigated(pg) {
   const theirs = rec.inbox.length > 0 || at - rec.lastFinished < 300;
   // Until the call is back, the pump starts no step and the status shows one pending, so
   // this step takes its place in the order things happened.
+  const gen = rec.gen;
   rec.navs++;
   try {
     const h = await recHistory(pg);
+    // Held until released, or ten seconds.
+    for (let i = 0; rec.stallMs > 0 && i < 500; i++) await new Promise((r) => setTimeout(r, 20));
+    // Paused or stopped meanwhile: what was read isn't a step of this recording.
+    if (gen !== rec.gen || !rec.on || rec.paused) return;
     if (h) rec.hist.set(pg, h);
     if (theirs) return;
     let how = 'typed';
@@ -1293,11 +1315,13 @@ async function recNavigated(pg) {
     const entry = { m: { k: 'navigate', how, top: true, abs: true, facts: {}, cred: {} }, pg, tree: null, doc: 0, at, from: at, scrolls: rec.scrolls, before: (was && was.urls[was.index]) || '' };
     rec.scrolls = 0;
     // A step the person took while the call was out comes after this one.
-    const later = rec.inbox.findIndex((x) => x.at > at);
+    // Never ahead of the step being finished: that one is already read.
+    let later = rec.inbox.findIndex((x) => x.at > at);
+    if (rec.current) later = Math.max(later < 0 ? rec.inbox.length : later, rec.inbox.indexOf(rec.current) + 1);
     if (later < 0) rec.inbox.push(entry);
     else rec.inbox.splice(later, 0, entry);
   } finally {
-    rec.navs--;
+    if (gen === rec.gen) rec.navs--;
     recPump();
   }
 }
@@ -1470,7 +1494,7 @@ function recStatus() {
   const t = pg ? rec.trees.get(pg) : null;
   const dirty = pg ? rec.dirtyAt.get(pg) || 0 : 0;
   const busy = pg ? !!(rec.refreshes.get(pg) || {}).busy : false;
-  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length + rec.navs, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '' };
+  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length + rec.navs, working: !!rec.current, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '' };
 }
 
 // record is the daemon's hand on a recording, through omni_pane: start it, drain whole
@@ -1486,6 +1510,8 @@ async function record(args) {
       rec.key = Buffer.from(args.key, 'hex');
       rec.on = true;
       rec.paused = false;
+      rec.gen++;
+      rec.navs = 0;
       state.held = true;
       state.actor = 'person';
       await holdOn();
@@ -1522,10 +1548,17 @@ async function record(args) {
     }
     case 'pause':
       rec.paused = true;
+        rec.gen++;
+      rec.navs = 0;
       rec.inbox = rec.inbox.slice(0, rec.pumping ? 1 : 0);
       return recStatus();
     case 'resume':
       rec.paused = false;
+      return recStatus();
+    case 'stall':
+      // For the daemon's tests of a slow machine: the practice browser's alone.
+      if (!opts.practice) refuse('Only the practice browser can be slowed.');
+      rec.stallMs = args.hold === true ? 1 : 0;
       return recStatus();
     case 'status':
       return recStatus();
@@ -1546,8 +1579,10 @@ async function record(args) {
     case 'stop': {
       // What is still waiting for its requests to go quiet is finished first.
       const until = Date.now() + QUIET_MAX + 3000;
-      while ((rec.inbox.length || rec.pumping) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+      while ((rec.inbox.length || rec.pumping || rec.navs) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
       rec.on = false;
+      rec.gen++;
+      rec.navs = 0;
       state.held = false;
       await holdOff();
       changed();

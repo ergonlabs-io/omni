@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,8 +14,11 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"github.com/ergonlabs-io/omni/internal/policy/org"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -324,5 +328,115 @@ func TestReportHelpSaysBudgetsAreOnlyReported(t *testing.T) {
 		if !strings.Contains(reportHelp, want) {
 			t.Errorf("help doesn't say %q", want)
 		}
+	}
+}
+
+func TestOnlyLivePinsGiveTheirNames(t *testing.T) {
+	key := func(b byte) ed25519.PublicKey {
+		return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{b}, 32)).Public().(ed25519.PublicKey)
+	}
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	list := []peerproto.Peer{
+		{Name: "live", Identity: key(1)},
+		{Name: "revoked", Identity: key(2), Revoked: true},
+		{Name: "replaced", Identity: key(3), SucceededAt: now.Add(-time.Hour)},
+		{Name: "expired", Identity: key(4), GrantUntil: now.Add(-time.Hour)},
+		{Identity: key(5)},
+	}
+	got := liveNames(list, now)
+	if len(got) != 1 || got[identity.Fingerprint(key(1))] != "live" {
+		t.Fatalf("names: %v", got)
+	}
+}
+
+func TestTeamFolderPatternsAreSpelledLikeSessionFolders(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := project.Canonical(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	teams, err := canonicalTeams([]org.Team{{Name: "a", Projects: []string{"prj_x", link + "/svc/**", link}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"prj_x", canon + "/svc/**", canon}
+	if !reflect.DeepEqual(teams[0].Projects, want) {
+		t.Fatalf("projects: %v; want %v", teams[0].Projects, want)
+	}
+	// A session in the folder by either name is the team's.
+	c := ledger.NewChargeback(teams, nil)
+	g := &reportGrouping{spelled: map[string]string{}}
+	if got, ok := c.Team("", []string{g.canonical(filepath.Join(link, "svc", "api"))}, ""); !ok || got != "a" {
+		t.Fatalf("by the link: %q %v", got, ok)
+	}
+}
+
+// A call with no time may be this month's, and a session with no recording has no
+// time at all: neither can leave a budget looking complete. Another month's unpriced
+// call doesn't make this month's incomplete.
+func TestBudgetCompletenessIsThisMonths(t *testing.T) {
+	zero, out := int64(0), int64(1000)
+	unpriced := func(at time.Time) ledger.Row {
+		return ledger.Row{Seq: 9, Agent: "claude", Provider: ledger.ProviderAnthropic, Model: "model-nobody-priced", Status: 200, Time: at,
+			Tokens: ledger.Tokens{Uncached: &zero, CacheRead: &zero, CacheWrite: &zero, Output: &out}}
+	}
+	add := func(root string, row ledger.Row) {
+		dir, _ := sessionlog.Dir(root, "plat")
+		line, _ := json.Marshal(row)
+		f, err := os.OpenFile(filepath.Join(dir, ledger.RowsFile), os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Write(append(line, '\n'))
+		f.Close()
+	}
+	run := func(root string) *reportBudget {
+		a, _ := parseReportArgs([]string{"--by", "team"})
+		a.teams = teamsChargeback()
+		doc, err := buildReport(context.Background(), root, a, teamsNow, ledger.DefaultPrices())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return groupByID(t, doc, "platform").Budget
+	}
+	// Last month's unpriced call, inside a 30-day window: this month is still complete.
+	root := teamsRoot(t)
+	add(root, unpriced(time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)))
+	a, _ := parseReportArgs([]string{"--by", "team", "--since", "30d"})
+	a.teams = teamsChargeback()
+	doc, err := buildReport(context.Background(), root, a, teamsNow, ledger.DefaultPrices())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := groupByID(t, doc, "platform"); g.CostComplete || !g.Budget.Complete {
+		t.Fatalf("the window is incomplete and the month isn't: %+v %+v", g.CostComplete, g.Budget)
+	}
+	// An unpriced call this month.
+	root = teamsRoot(t)
+	add(root, unpriced(teamsNow.Add(-time.Hour)))
+	if b := run(root); b.Complete {
+		t.Fatalf("an unpriced call this month: %+v", b)
+	}
+	// A call with no time.
+	root = teamsRoot(t)
+	add(root, unpriced(time.Time{}))
+	if b := run(root); b.Complete {
+		t.Fatalf("an untimed call: %+v", b)
+	}
+	// A session with no recording, in the team's project.
+	root = teamsRoot(t)
+	store := sessionlog.NewStore(root)
+	log, lease, err := store.Create(context.Background(), event.SessionMeta{ID: "gone", Kind: "wrapped:claude", ProjectID: "prj_platform"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	lease.Release()
+	if b := run(root); b.Complete {
+		t.Fatalf("a session with no recording: %+v", b)
 	}
 }

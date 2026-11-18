@@ -280,25 +280,39 @@ func (p *person) keys(text string) {
 	p.input(map[string]any{"type": "text", "text": text})
 }
 
-// seq is how many steps the recorder has taken in so far.
-func (p *person) seq() int {
+// status is the recorder's own count of what it holds.
+func (p *person) status() (seq, pending int) {
 	p.t.Helper()
 	var st struct {
-		Seq int `json:"seq"`
+		Seq     int `json:"seq"`
+		Pending int `json:"pending"`
 	}
 	_ = json.Unmarshal(p.do(map[string]any{"op": "record", "do": "status"}), &st)
-	return st.Seq
+	return st.Seq, st.Pending
 }
 
-// back goes back in history and waits for the recorder to have the navigation as a
-// step: on a busy machine it reads the history later than the person's next step is
-// ready, so the wait is on the step arriving and not on a pause.
+// backs is how many back navigations the recording's journal holds.
+func (p *person) backs() int {
+	p.t.Helper()
+	if _, err := p.rec.Drain(context.Background()); err != nil {
+		p.t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(p.rec.r.dir, "journal.jsonl"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return strings.Count(string(data), `"how":"back"`)
+}
+
+// back goes back in history and waits for the recording to hold it as a back step: on
+// a busy machine the recorder reads the history later than the person's next step is
+// ready, so the wait is on that step, and not on a pause or on any step at all.
 func (p *person) back() {
 	p.t.Helper()
-	was := p.seq()
+	was := p.backs()
 	p.do(map[string]any{"op": "back"})
 	deadline := time.Now().Add(15 * time.Second)
-	for p.seq() == was {
+	for p.backs() == was {
 		if time.Now().After(deadline) {
 			p.t.Fatal("the recorder never took in the back")
 		}

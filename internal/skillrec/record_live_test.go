@@ -3,7 +3,6 @@ package skillrec
 import (
 	"encoding/json"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -174,18 +173,62 @@ func TestRecordTheImperfectDemonstration(t *testing.T) {
 	if tr.Identity == nil || tr.Identity.Source.Kind != "path" || tr.Identity.Source.Template != "/accounts/{account}" || tr.Identity.ShownAs != "Brokerage ••{n}" {
 		t.Fatalf("identity: %+v", tr.Identity)
 	}
-	// No literal anywhere in the trace: no account id, no typed value.
-	// The account's four digits are looked for as a number of their own: inside a random
-	// id, a key or a timestamp's fraction they turn up by chance now and then.
-	lone := regexp.MustCompile(`(^|[^0-9A-Za-z.])4821($|[^0-9A-Za-z])`)
+	// No literal anywhere in the trace: no account id, no typed value, and not the
+	// account's four digits in any form. Only the fields that are random or timed, by
+	// name, are left out of the digits' check: they hold digits by chance.
 	for path, data := range traceFiles(t, dir) {
 		for _, lit := range []string{accountID, "2026-11-13", "2026-11-14", "Kestrel Fund", ownBalance} {
 			if i := strings.Index(data, lit); i >= 0 {
 				t.Fatalf("%s holds %q: %s", path, lit, data[max(0, i-300):min(len(data), i+100)])
 			}
 		}
-		if loc := lone.FindStringIndex(data); loc != nil {
-			t.Fatalf("%s holds the account's digits: %s", path, data[max(0, loc[0]-300):min(len(data), loc[1]+100)])
+		if text := withoutChanceFields(data); strings.Contains(text, "4821") {
+			i := strings.Index(text, "4821")
+			t.Fatalf("%s holds the account's digits: %s", path, text[max(0, i-300):min(len(text), i+100)])
 		}
 	}
+}
+
+// chanceFields are the fields of a recording's files that hold digits by chance: ids,
+// the keyed hashes, clocks and the step's time. Nothing else is left out.
+var chanceFields = []string{"id", "started_at", "ended_at", "captures_gone", "value_hmac", "id_hmac", "t_ms", "wait_ms"}
+
+// withoutChanceFields is a file with those fields taken out of every JSON line.
+func withoutChanceFields(data string) string {
+	var drop func(v any) any
+	drop = func(v any) any {
+		switch x := v.(type) {
+		case map[string]any:
+			for _, f := range chanceFields {
+				delete(x, f)
+			}
+			for k, e := range x {
+				x[k] = drop(e)
+			}
+		case []any:
+			for i, e := range x {
+				x[i] = drop(e)
+			}
+		}
+		return v
+	}
+	lines := strings.Split(data, "\n")
+	for i, line := range lines {
+		var v any
+		if json.Unmarshal([]byte(line), &v) == nil {
+			if out, err := json.Marshal(drop(v)); err == nil {
+				lines[i] = string(out)
+			}
+		}
+	}
+	// A whole file of indented JSON is one value.
+	if len(lines) > 1 {
+		var v any
+		if json.Unmarshal([]byte(data), &v) == nil {
+			if out, err := json.Marshal(drop(v)); err == nil {
+				return string(out)
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }

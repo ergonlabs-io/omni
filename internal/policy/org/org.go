@@ -29,6 +29,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -799,6 +800,16 @@ func parse(data []byte, path string) (*Policy, error) {
 	}, nil
 }
 
+// teamPattern is a path pattern and the team that has it.
+type teamPattern struct{ team, pat string }
+
+// A peer is a fingerprint, as identity.Fingerprint spells one, or the name this device
+// gives a paired device.
+var (
+	peerFingerprint = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+	peerName        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+)
+
 // maxBudgetUSD keeps a budget a whole number a float holds exactly, and far above any
 // real one.
 const maxBudgetUSD = 1 << 40
@@ -810,6 +821,7 @@ func parseTeams(path string, in []teamFile) ([]Team, error) {
 	var out []Team
 	names := map[string]string{}
 	owner := map[string]string{} // "project x" or "peer x" -> the team that has it
+	var patterns []teamPattern
 	for i, t := range in {
 		at := fmt.Sprintf("%s: teams[%d]", path, i)
 		switch {
@@ -829,16 +841,20 @@ func parseTeams(path string, in []teamFile) ([]Team, error) {
 			return nil, fmt.Errorf("%s has no projects or peers", at)
 		}
 		claim := func(kind, v string) error {
+			key := kind + " " + v
+			if kind == "peer" {
+				key = kind + " " + strings.ToLower(v)
+			}
 			if strings.TrimSpace(v) == "" || strings.TrimSpace(v) != v || strings.ContainsAny(v, "\x00\n\r") {
 				return fmt.Errorf("%s: a %s is empty, padded or not one line: %q", at, kind, v)
 			}
-			if prev, taken := owner[kind+" "+v]; taken {
+			if prev, taken := owner[key]; taken {
 				if prev == t.Name {
 					return fmt.Errorf("%s names %s %q twice", at, kind, v)
 				}
 				return fmt.Errorf("%s: %s %q is already %q's, and a %s belongs to one team", at, kind, v, prev, kind)
 			}
-			owner[kind+" "+v] = t.Name
+			owner[key] = t.Name
 			return nil
 		}
 		for _, v := range t.Projects {
@@ -852,6 +868,14 @@ func parseTeams(path string, in []teamFile) ([]Team, error) {
 				if _, err := filepath.Match(v, ""); err != nil {
 					return nil, fmt.Errorf("%s: project path %q: %w", at, v, err)
 				}
+				// A pattern that holds another team's would make the first team in the
+				// file take everything of the second's, so none is.
+				for _, o := range patterns {
+					if o.team != t.Name && (MatchPath(o.pat, v) || MatchPath(v, o.pat)) {
+						return nil, fmt.Errorf("%s: project path %q overlaps %q, which is %q's, and a folder belongs to one team", at, v, o.pat, o.team)
+					}
+				}
+				patterns = append(patterns, teamPattern{t.Name, v})
 			} else if strings.ContainsAny(v, "/\\ *?[") {
 				return nil, fmt.Errorf("%s: project %q is neither a project ID nor an absolute path pattern", at, v)
 			}
@@ -859,6 +883,9 @@ func parseTeams(path string, in []teamFile) ([]Team, error) {
 		for _, v := range t.Peers {
 			if err := claim("peer", v); err != nil {
 				return nil, err
+			}
+			if !peerFingerprint.MatchString(v) && !peerName.MatchString(v) {
+				return nil, fmt.Errorf("%s: peer %q is neither a fingerprint (SHA256: and 43 characters) nor a device name (lower case letters, digits and dashes)", at, v)
 			}
 		}
 		team := Team{Name: t.Name, Projects: slices.Clone(t.Projects), Peers: slices.Clone(t.Peers)}

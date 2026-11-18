@@ -1,15 +1,20 @@
 package ledger
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
 
+const (
+	fpA = "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
+
 func teamsFixture() *Chargeback {
 	return NewChargeback([]org.Team{
-		{Name: "platform", Projects: []string{"prj_platform", "/work/platform/**"}, Peers: []string{"SHA256:aaa", "alice-laptop"}},
+		{Name: "platform", Projects: []string{"prj_platform", "/work/platform/**"}, Peers: []string{fpA, "alice-laptop"}},
 		{Name: "research", Projects: []string{"prj_research", "/work/research"}, Peers: []string{"bob-desktop"}},
 	}, map[string]string{"SHA256:bbb": "alice-laptop", "SHA256:ccc": "bob-desktop", "SHA256:zzz": "carol"})
 }
@@ -28,11 +33,11 @@ func TestTeamMapping(t *testing.T) {
 		"the folder itself":                  {"", []string{"/work/research"}, "", "research", true},
 		"a sibling isn't under it":           {"", []string{"/work/researchlab"}, "", "", false},
 		"a folder past the pattern":          {"", []string{"/work/research/x"}, "", "", false},
-		"peer by fingerprint":                {"", nil, "SHA256:aaa", "platform", true},
+		"peer by fingerprint":                {"", nil, fpA, "platform", true},
 		"peer by device name":                {"", nil, "SHA256:ccc", "research", true},
 		"a named peer of no team":            {"", nil, "SHA256:zzz", "", false},
 		"an unknown peer":                    {"", nil, "SHA256:nope", "", false},
-		"the project wins over a peer":       {"prj_research", nil, "SHA256:aaa", "research", true},
+		"the project wins over a peer":       {"prj_research", nil, fpA, "research", true},
 		"a folder wins over a peer":          {"", []string{"/work/platform/x"}, "SHA256:ccc", "platform", true},
 		"an unmapped project, a mapped peer": {"prj_unmapped", []string{"/elsewhere"}, "SHA256:bbb", "platform", true},
 		"nothing at all":                     {"", nil, "", "", false},
@@ -49,7 +54,7 @@ func TestTeamMapping(t *testing.T) {
 	if got, ok := bare.Team("", nil, "SHA256:bbb"); ok {
 		t.Fatalf("a name was matched with none known: %q", got)
 	}
-	if got, ok := bare.Team("", nil, "SHA256:aaa"); !ok || got != "platform" {
+	if got, ok := bare.Team("", nil, fpA); !ok || got != "platform" {
 		t.Fatalf("a fingerprint: %q, %v", got, ok)
 	}
 }
@@ -93,5 +98,35 @@ func TestMonthsAreUTC(t *testing.T) {
 	}
 	if got := MonthStart(time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)); got.Month() != time.January || got.Day() != 1 {
 		t.Fatalf("january: %v", got)
+	}
+}
+
+// The first team in the policy's order wins, whether it claims by ID or by folder.
+func TestTheFirstTeamWinsWhateverItClaimsBy(t *testing.T) {
+	c := NewChargeback([]org.Team{
+		{Name: "first", Projects: []string{"/work/**"}},
+		{Name: "second", Projects: []string{"prj_second"}},
+	}, nil)
+	if got, _ := c.Team("prj_second", []string{"/work/x"}, ""); got != "first" {
+		t.Fatalf("an earlier folder pattern lost to a later ID: %q", got)
+	}
+	if got, _ := c.Team("prj_second", []string{"/elsewhere"}, ""); got != "second" {
+		t.Fatalf("by ID: %q", got)
+	}
+}
+
+func TestPeerConflictsAreNamed(t *testing.T) {
+	names := map[string]string{fpA: "alice-laptop", "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "bob-desktop"}
+	teams := []org.Team{
+		{Name: "a", Peers: []string{fpA}},
+		{Name: "b", Peers: []string{"alice-laptop", "bob-desktop"}},
+	}
+	got := NewChargeback(teams, names).PeerConflicts()
+	if len(got) != 1 || !strings.Contains(got[0], "alice-laptop") || !strings.Contains(got[0], "a and b") {
+		t.Fatalf("conflicts: %v", got)
+	}
+	// With the device's names unknown, nothing can be said to overlap.
+	if got := NewChargeback(teams, nil).PeerConflicts(); len(got) != 0 {
+		t.Fatalf("without names: %v", got)
 	}
 }
