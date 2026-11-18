@@ -16,7 +16,12 @@ const MAX_LIST = 2000;
 // are the same codes spelled another way.
 function failCode(code) {
   let c = String(code || '');
-  if (/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(c)) c = c.toUpperCase().replaceAll('-', '_');
+  if (/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(c)) {
+    c = c.toUpperCase().replaceAll('-', '_');
+    // A raw package's not-found is about whatever it was asked for, a sheet or a
+    // slide as likely as text, so it isn't omni's NOT_FOUND (the text to change).
+    if (c === 'NOT_FOUND') c = 'UNKNOWN_TARGET';
+  }
   return (c.match(/^[A-Z0-9_]{1,40}/) || ['ENGINE_FAILED'])[0];
 }
 
@@ -45,7 +50,7 @@ function slidesOf(p) {
   }
   for (const s of slides) {
     for (let pages = 0; s.nextShapeOffset != null; pages++) {
-      if (pages >= 1000) fail('TEXT_TRUNCATED');
+      if (pages >= 1000) fail('PAGE_LIMIT');
       const more = p.outline({ offset: s.index - 1, limit: 1, shapeOffset: s.nextShapeOffset, shapeLimit: 100 }).slides[0];
       if (!more || more.index !== s.index || !more.shapes.length) fail('TEXT_TRUNCATED');
       s.shapes.push(...more.shapes);
@@ -61,7 +66,7 @@ function sheetsOf(wb) {
   const items = [];
   let offset = 0;
   for (let pages = 0; offset != null; pages++) {
-    if (pages >= 1000) fail('TEXT_TRUNCATED');
+    if (pages >= 1000) fail('PAGE_LIMIT');
     const o = wb.outline({ offset, limit: 100 });
     items.push(...o.items);
     offset = o.nextOffset;
@@ -73,32 +78,34 @@ function sheetsOf(wb) {
 // windows, or not at all: nothing is compared, matched or written from a prefix.
 const WINDOWS = 1000;
 
-// docxText is a paragraph's whole text: one read stops at 4000 characters or 100
+// windowed is a text read in windows until the engine says there is no more.
+// readAt(start) gives {text, start, nextStart}; a window may begin a character
+// early, to keep a surrogate pair whole, so it is laid over the text so far.
+function windowed(readAt) {
+  let text = '';
+  let first = null;
+  let start = 0;
+  for (let n = 0; ; n++) {
+    if (n >= WINDOWS) fail('PAGE_LIMIT');
+    const r = readAt(start);
+    first ??= r;
+    if (r.start > text.length) fail('TEXT_TRUNCATED');
+    text = text.slice(0, r.start) + r.text;
+    if (r.nextStart == null) return { text, first };
+    start = r.nextStart;
+  }
+}
+
+// docxRead is a paragraph read whole: one read stops at 4000 characters or 100
 // runs, by default, and says where to go on (nextStart).
 function docxRead(doc, ref) {
-  let r = doc.read(ref, { length: 16000 });
-  const whole = { ...r };
-  for (let n = 0; r.nextStart != null; n++) {
-    if (n >= WINDOWS) fail('TEXT_TRUNCATED');
-    r = doc.read(ref, { start: r.nextStart, length: 16000 });
-    if (r.start > whole.text.length) fail('TEXT_TRUNCATED');
-    whole.text = whole.text.slice(0, r.start) + r.text;
-  }
-  whole.nextStart = null;
-  return whole;
+  const { text, first } = windowed((start) => doc.read(ref, { start, length: 16000 }));
+  return { ...first, text, nextStart: null };
 }
 
 // xlsxField is a cell's whole displayText, formula or text value.
 function xlsxField(wb, ref, field) {
-  let text = '';
-  let start = 0;
-  for (let n = 0; ; n++) {
-    if (n >= WINDOWS) fail('TEXT_TRUNCATED');
-    const r = wb.read(ref, { field, start, length: 16000 });
-    text = text.slice(0, r.start) + r.text;
-    if (r.nextStart == null) return text;
-    start = r.nextStart;
-  }
+  return windowed((start) => wb.read(ref, { field, start, length: 16000 })).text;
 }
 
 // wholeCell is a cell as readCells gave it, with what it cut at 400 characters put back.
@@ -110,30 +117,46 @@ function wholeCell(wb, c) {
   return whole;
 }
 
+// deckParagraphs is every paragraph of a deck, by the shape it is in. A list
+// item gives the first 120 characters of a paragraph and its whole length. One
+// pass over the list serves every shape; reading a deck's content costs a
+// snapshot, so it is done a page at a time, not once per shape or story.
+const paragraphsOfDeck = new WeakMap();
+function deckParagraphs(doc) {
+  let by = paragraphsOfDeck.get(doc);
+  if (by) return by;
+  by = new Map();
+  let offset = 0;
+  for (let pages = 0; offset != null; pages++) {
+    if (pages >= 1000) fail('PAGE_LIMIT');
+    const r = doc.list({ offset, limit: 100 });
+    for (const it of r.items ?? []) {
+      if (!by.has(it.shapeId)) by.set(it.shapeId, []);
+      by.get(it.shapeId).push(it);
+    }
+    offset = r.nextOffset;
+  }
+  paragraphsOfDeck.set(doc, by);
+  return by;
+}
+
 // shapeText is a shape's whole text: an outline gives the first 160 characters.
+// Its paragraphs are joined by a line break within a story and its stories by
+// another, as the outline does.
 function shapeText(doc, slide, shape) {
   if (!shape.text?.truncated) return shape.text?.text ?? '';
   const stories = [];
-  for (let k = 0; ; k++) {
-    if (k >= WINDOWS) fail('TEXT_TRUNCATED');
-    let text = '';
-    let start = 0;
-    let count = 0;
-    for (let n = 0; ; n++) {
-      if (n >= WINDOWS) fail('TEXT_TRUNCATED');
-      const r = doc.readSlide({ slide: slide.id, shape: shape.id, limit: 100, storyOffset: k, textStart: start, textLength: 4000 });
-      const node = r.shapes?.find((x) => x.id === shape.id);
-      const st = node?.stories?.[0];
-      if (!st) fail('TEXT_TRUNCATED');
-      count = node.storyCount;
-      text = text.slice(0, st.start) + st.text;
-      if (st.nextStart == null) break;
-      start = st.nextStart;
-    }
-    stories.push(text);
-    if (k + 1 >= count) break;
+  const index = new Map();
+  for (const it of deckParagraphs(doc).get(shape.id) ?? []) {
+    const text = it.length > (it.text ?? '').length ? windowed((start) => doc.read(it.ref, { start, length: 16000 })).text : it.text ?? '';
+    if (!index.has(it.story)) { index.set(it.story, []); stories.push(index.get(it.story)); }
+    index.get(it.story).push(text);
   }
-  return stories.join('\n');
+  const whole = stories.map((ps) => ps.join('\n')).join('\n');
+  // What the list gave must be what the outline cut: a text of another length
+  // isn't one to compare or edit against.
+  if (whole.length !== shape.text.length) fail('TEXT_TRUNCATED');
+  return whole;
 }
 
 function scalar(v) {
@@ -176,10 +199,8 @@ async function betteroffice(req, bytes) {
           out.sheets = sheetsOf(doc).map((s) => ({ name: s.name, range: s.usedRange ?? '' }));
           if (req.sheet && req.range) out.cells = cells(doc, req.sheet, req.range);
         } else {
-          out.slides = slidesOf(doc).map((s) => {
-            if (s.titleTruncated) fail('TEXT_TRUNCATED');
-            return { index: s.index, title: s.title ?? '', text: s.shapes.map((x) => shapeText(doc, s, x)).filter(Boolean) };
-          });
+          // A title is for display, and its first 160 characters say what it is.
+          out.slides = slidesOf(doc).map((s) => ({ index: s.index, title: (s.title ?? '') + (s.titleTruncated ? '…' : ''), text: s.shapes.map((x) => shapeText(doc, s, x)).filter(Boolean) }));
         }
         break;
       case 'recalculate':
@@ -434,10 +455,13 @@ function anchoredPptx(doc, e) {
     const slide = at(e.slide);
     const whole = new Map();
     const textOf = (x) => { if (!whole.has(x)) whole.set(x, shapeText(doc, slide, x)); return whole.get(x); };
-    let shapes = slide.shapes.filter((x) => textOf(x).includes(e.find));
+    let shapes;
     if (e.shape !== undefined && e.shape !== '' || e.placeText) {
-      shapes = slide.shapes.filter((x) => x.name === e.shape && letters(textOf(x)) === letters(e.placeText));
+      // By name first: only the shapes of that name have their text read whole.
+      shapes = slide.shapes.filter((x) => x.name === e.shape).filter((x) => letters(textOf(x)) === letters(e.placeText));
       if (shapes.length !== 1) fail('ANCHOR_MISMATCH');
+    } else {
+      shapes = slide.shapes.filter((x) => textOf(x).includes(e.find));
     }
     if (!shapes.length) fail('NOT_FOUND');
     if (shapes.length > 1) fail('AMBIGUOUS_MATCH');
@@ -459,7 +483,11 @@ function anchoredPptx(doc, e) {
     fail('UNSUPPORTED');
   }
   const r = doc.edit({ version, edits: [edit] });
-  return { op: e.op, changes: pptxChanges(r, edit) };
+  const changes = pptxChanges(r, edit);
+  // The text was found once, and a replace that changed more than one place
+  // isn't the edit that was asked for. Nothing is saved when this fails.
+  if (edit.op === 'find_replace' && changes !== 1) fail('AMBIGUOUS_MATCH');
+  return { op: e.op, changes };
 }
 
 // pptxChanges is what a deck edit changed. A batch says applied: true even when

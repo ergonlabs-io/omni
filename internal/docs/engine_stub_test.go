@@ -21,10 +21,18 @@ const stubAgents = `
 import { readFileSync } from 'node:fs';
 const fx = JSON.parse(readFileSync(process.env.STUB_FIXTURE, 'utf8'));
 const fail = (code) => { const e = new Error('stub ' + code); e.code = code; throw e; };
-const win = (text, o = {}, def = 4000, max = 16000) => {
-  const start = o.start ?? 0;
-  const len = Math.min(o.length ?? def, max);
-  const end = Math.min(text.length, start + len);
+const calls = { list: 0, read: 0, readSlide: 0 };
+const split = (t, i) => /[\uD800-\uDBFF]/.test(t.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(t.charAt(i));
+// win is a window of a text as the package cuts one: a window that would split a
+// surrogate pair backs off one unit, and fx.window caps it, as 100 runs of
+// fx.runLen characters do on a Word paragraph.
+const win = (text, o = {}, def = 4000, max = 16000, cap = fx.window) => {
+  let start = o.start ?? 0;
+  if (split(text, start)) start--;
+  let len = Math.min(o.length ?? def, max);
+  if (cap) len = Math.min(len, cap);
+  let end = Math.min(text.length, start + len);
+  if (split(text, end)) end--;
   return { text: text.slice(start, end), start, end, length: text.length, nextStart: end < text.length ? end : null };
 };
 let proposed = [];
@@ -35,7 +43,7 @@ const docx = () => {
   return {
     overview: () => ({ version: 7, stories: [{ story: 'body' }], nextOffset: null }),
     list: (o = {}) => { const off = o.offset ?? 0, lim = o.limit ?? 30; return { items: ps.slice(off, off + lim).map((p, k) => item(p, off + k)), nextOffset: off + lim < ps.length ? off + lim : null, total: ps.length }; },
-    read: (ref, o) => { const i = Number(ref.slice(1)) - 1; return { ref, revision: 1, story: 'body', style: '', ...win(ps[i].text, o) }; },
+    read: (ref, o) => { const i = Number(ref.slice(1)) - 1; return { ref, revision: 1, story: 'body', style: '', ...win(ps[i].text, o, 4000, 16000, fx.runLen ? 100 * fx.runLen : fx.window) }; },
     propose: (i) => { proposed.push(i.edits[0]); return { id: 'p1' }; },
     accept: () => ({ changes: 1 }),
     export: () => Buffer.from(JSON.stringify({ proposed })),
@@ -60,29 +68,38 @@ const xlsx = () => {
   };
 };
 const pptx = () => {
-  const slides = fx.slides;
+  // A shape's text is its stories joined by a line break; a story is paragraphs.
+  const stories = (x) => x.stories ?? [x.text];
+  const textOf = (x) => stories(x).join('\n');
+  const slides = fx.slides.map((s) => ({ ...s, shapes: s.shapes.map((x) => ({ ...x, text: textOf(x) })) }));
   const flat = (s) => s.shapes;
-  const sum = (x) => ({ id: x.id, name: x.name, text: { text: x.text.slice(0, 160), length: x.text.length, truncated: x.text.length > 160 } });
+  const sum = (x) => ({ id: x.id, name: x.name, parentId: x.parent ?? null, text: { text: x.text.slice(0, 160), length: x.text.length, truncated: x.text.length > 160 } });
   const outline = (o = {}) => {
     const off = o.offset ?? 0, lim = o.limit ?? 10, so = o.shapeOffset ?? 0, sl = o.shapeLimit ?? 10;
     const items = slides.slice(off, off + lim).map((s, k) => { const sel = flat(s).slice(so, so + sl).map(sum); return { index: off + k + 1, id: s.id, layoutId: 'L', title: s.title.slice(0, 160), titleTruncated: s.title.length > 160, shapes: sel, shapeCount: flat(s).length, nextShapeOffset: so + sel.length < flat(s).length ? so + sel.length : null }; });
     return { version: 'dv1', size: { points: { width: 720, height: 540 } }, slides: items, total: slides.length, nextOffset: off + items.length < slides.length ? off + items.length : null };
   };
+  // The paragraphs of the deck, as the package lists them: every shape's every
+  // story's every paragraph, with the first 120 characters.
+  const paras = [];
+  slides.forEach((s) => flat(s).forEach((x) => stories(x).forEach((st, si) => st.split('\n').forEach((t) => paras.push({ ref: 'p' + (paras.length + 1), slideId: s.id, shapeId: x.id, story: x.id + ':st' + si, text: t })))));
   return {
     outline,
-    readSlide: (o) => { const s = slides.find((x) => x.id === o.slide); const x = flat(s).find((y) => y.id === o.shape); const w = win(x.text, { start: o.textStart, length: o.textLength }, 1000, 4000); return { shapes: [{ ...sum(x), stories: [{ id: 'st', ...w }], storyCount: 1 }] }; },
+    list: (o = {}) => { calls.list++; const off = o.offset ?? 0, lim = o.limit ?? 30; return { items: paras.slice(off, off + lim).map((p) => ({ ref: p.ref, slideId: p.slideId, shapeId: p.shapeId, story: p.story, text: p.text.slice(0, 120), length: p.text.length })), total: paras.length, nextOffset: off + lim < paras.length ? off + lim : null }; },
+    read: (ref, o) => { calls.read++; const p = paras.find((x) => x.ref === ref); return { ref, ...win(p.text, o) }; },
+    readSlide: () => { calls.readSlide++; fail('STUB_NO_READSLIDE'); },
     edit: (i) => {
       if (i.version !== 'dv1') fail('STALE_TARGET');
       if (fx.rawFail) fail(fx.rawFail);
       const e = i.edits[0];
       writes.push(e);
       if (e.op === 'find_replace') {
-        const n = slides.flatMap((s) => (e.slide && s.id !== e.slide ? [] : flat(s))).filter((x) => !e.shape || x.id === e.shape).reduce((a, x) => a + x.text.split(e.query).length - 1, 0);
+        const n = slides.flatMap((s) => (e.slide && s.id !== e.slide ? [] : flat(s))).filter((x) => !e.shape || x.id === e.shape).reduce((a, x) => a + (x.real ?? x.text).split(e.query).length - 1, 0);
         return { applied: true, version: 'dv1', results: [{ index: 0, op: e.op, changed: n > 0, replacements: n }] };
       }
       return { applied: true, version: 'dv1', results: [{ index: 0, op: e.op }] };
     },
-    export: () => Buffer.from(JSON.stringify({ writes })),
+    export: () => Buffer.from(JSON.stringify({ writes, calls })),
     close: () => {},
   };
 };
@@ -343,6 +360,110 @@ func TestEngineSentenceMapsStaleAndAmbiguousCodes(t *testing.T) {
 		t.Errorf("AMBIGUOUS_TEXT says %q", s)
 	}
 	if s := engineSentence(OpEdit, "STALE_TARGET").Sentence; !strings.Contains(s, "Read the document again") {
+		t.Errorf("STALE_TARGET says %q", s)
+	}
+}
+
+func oneEdit(op map[string]any, format string) map[string]any {
+	return map[string]any{"op": "edit", "format": format, "edits": []map[string]any{op}}
+}
+
+// Word text is read whole where a read stops at 100 runs, and where a window
+// would split a surrogate pair.
+func TestEngineReadsWordTextAcrossRunCutsAndSurrogates(t *testing.T) {
+	long := words("", 9000) + " NEEDLE tail"
+	fx := map[string]any{"runLen": 10, "paragraphs": []map[string]any{{"text": long}}}
+	reply, saved := runStub(t, fx, oneEdit(map[string]any{"op": "replace_text", "at": "p1", "para": 1, "story": "body", "find": "NEEDLE", "replace": "PIN", "placeText": long}, "docx"))
+	if reply["ok"] != true || int(saved["proposed"].([]any)[0].(map[string]any)["start"].(float64)) != strings.Index(long, "NEEDLE") {
+		t.Fatalf("run cut: %v %v", reply, saved)
+	}
+	emoji := words("", 3990) + "abcdefghi😀" + words("", 100) + " NEEDLE"
+	fx = map[string]any{"paragraphs": []map[string]any{{"text": emoji}}}
+	reply, _ = runStub(t, fx, map[string]any{"op": "read", "format": "docx"})
+	if got := reply["paragraphs"].([]any)[0].(map[string]any)["text"]; got != emoji {
+		t.Fatalf("surrogate window: text of %d characters, want %d", len(got.(string)), len(emoji))
+	}
+}
+
+// A text that would take more windows than the engine will page through is a
+// page limit, not a truncated text.
+func TestEngineReportsAPageLimitApart(t *testing.T) {
+	fx := map[string]any{"window": 1, "paragraphs": []map[string]any{{"text": words("", 2000)}}}
+	reply, _ := runStub(t, fx, map[string]any{"op": "read", "format": "docx"})
+	if reply["code"] != "PAGE_LIMIT" {
+		t.Fatalf("reply %v", reply)
+	}
+	if e := engineSentence(OpRead, "PAGE_LIMIT"); e.Kind != Limit {
+		t.Fatalf("PAGE_LIMIT is %s", e.Kind)
+	}
+}
+
+// A slide whose derived title is long doesn't stop the deck being read.
+func TestEngineReadsADeckWithALongTitle(t *testing.T) {
+	fx := deckFixture(2, "")
+	fx["slides"].([]map[string]any)[0]["title"] = words("", 200)
+	reply, _ := runStub(t, fx, map[string]any{"op": "read", "format": "pptx"})
+	if reply["ok"] != true {
+		t.Fatalf("reply %v", reply)
+	}
+	title := reply["slides"].([]any)[0].(map[string]any)["title"].(string)
+	if !strings.HasPrefix(title, words("", 160)) || !strings.HasSuffix(title, "…") || len([]rune(title)) != 161 {
+		t.Fatalf("title %q", title)
+	}
+}
+
+// Shapes are found by name before any text is read whole, and a deck's text comes
+// from a page of its list, not a snapshot per shape or story.
+func TestEngineReadsOnlyTheNamedShapesWholeText(t *testing.T) {
+	long := words("", 700) + " MARK end"
+	fx := deckFixture(13, long)
+	shapes := fx["slides"].([]map[string]any)[0]["shapes"].([]map[string]any)
+	for i := range shapes {
+		shapes[i]["text"] = words("", 700) + " other"
+		if i >= 11 {
+			shapes[i]["parent"] = "group"
+		}
+	}
+	// The target is a table-like shape of three stories, a child of a group.
+	shapes[12]["stories"] = []string{words("", 300) + " MARK", words("", 250), words("", 250)}
+	whole := strings.Join(shapes[12]["stories"].([]string), "\n")
+	reply, saved := runStub(t, fx, oneEdit(map[string]any{"op": "replace_text", "at": "s1.sp5", "slide": 1, "shape": "Box " + string(rune('A'+13)), "find": "MARK", "replace": "DONE", "placeText": whole}, "pptx"))
+	if reply["ok"] != true {
+		t.Fatalf("reply %v", reply)
+	}
+	calls := saved["calls"].(map[string]any)
+	if n := calls["list"].(float64) + calls["read"].(float64); n > 6 || calls["readSlide"].(float64) != 0 {
+		t.Fatalf("calls %v, want a list page and the target's reads only", calls)
+	}
+}
+
+// A replace that changed more than the one place found is refused and saved nothing.
+func TestEngineRefusesAnAnchoredReplaceThatHitsTwice(t *testing.T) {
+	fx := map[string]any{"slides": []map[string]any{{"id": "slide:0:1", "title": "T", "shapes": []map[string]any{{"id": "a", "name": "A", "text": "one cat", "real": "cat cat"}}}}}
+	reply, saved := runStub(t, fx, oneEdit(map[string]any{"op": "replace_text", "at": "s1.sp1", "slide": 1, "shape": "A", "find": "cat", "replace": "dog", "placeText": "one cat"}, "pptx"))
+	if reply["ok"] != false || reply["code"] != "AMBIGUOUS_MATCH" || saved["writes"] != nil {
+		t.Fatalf("reply %v saved %v", reply, saved)
+	}
+}
+
+// A raw package's not-found isn't the text to change being missing.
+func TestEngineRawNotFoundIsNotMissingText(t *testing.T) {
+	fx := deckFixture(1, "")
+	fx["rawFail"] = "not-found"
+	reply, _ := runStub(t, fx, oneEdit(map[string]any{"op": "replace_text", "find": "text", "replace": "x"}, "pptx"))
+	if reply["code"] != "UNKNOWN_TARGET" {
+		t.Fatalf("reply %v", reply)
+	}
+	if s := engineSentence(OpEdit, "UNKNOWN_TARGET").Sentence; strings.Contains(s, "text to change") {
+		t.Fatalf("says %q", s)
+	}
+}
+
+func TestEngineSentencesFitTheirCalls(t *testing.T) {
+	if s := engineSentence(OpRead, "TEXT_TRUNCATED").Sentence; strings.Contains(s, "nothing was changed") {
+		t.Errorf("a read says %q", s)
+	}
+	if s := engineSentence(OpEdit, "STALE_TARGET").Sentence; !strings.Contains(s, "if it happens again") || strings.Contains(s, "since it was read") {
 		t.Errorf("STALE_TARGET says %q", s)
 	}
 }

@@ -375,7 +375,7 @@ func engineSentence(op Op, code string) *Error {
 		// The engine's own version or revision no longer matches what the edit
 		// read: the document changed between the read and the edit.
 		e.Kind = Stale
-		e.Sentence = "The document changed since it was read, so nothing was changed. Read the document again and make the edit against the new view."
+		e.Sentence = "The document engine finds the document different from the view this edit was made against, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
 	case code == "AMBIGUOUS_MATCH" || code == "AMBIGUOUS_TEXT":
 		e.Sentence = "The text to change is there more than once, so nothing was changed. Give more of it, so that it is there once."
 	case code == "NOT_FOUND" || code == "UNKNOWN_MATCH":
@@ -397,7 +397,7 @@ func engineSentence(op Op, code string) *Error {
 		// The engine could not hand over all of a text, and omni won't compare
 		// or edit against part of one.
 		e.Kind = Limit
-		e.Sentence = "The document engine can't read all of that text at once, so nothing was changed."
+		e.Sentence = "The document engine can't hand over all of that text, so omni won't read or change it from a part of it."
 	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_EDITS" || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
 		e.Sentence = "The change isn't valid for this document, so nothing was changed."
 	default:
