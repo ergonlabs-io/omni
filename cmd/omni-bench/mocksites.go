@@ -13,6 +13,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mocksites"
 )
 
+// mockSiteVersion is the report's code pin for a mock-sites campaign.
+const mockSiteVersion = mocksites.SiteVersion
+
 func runMockSites(ctx context.Context, out, only, harnesses, model, seed, history string, n int, scripted, heldOut bool) error {
 	if !scripted || (model != "" && model != "scripted-model") {
 		return errors.New("mock-sites requires --scripted-oracle and only supports --model scripted-model")
@@ -79,5 +82,5 @@ func runMockSites(ctx context.Context, out, only, harnesses, model, seed, histor
 	if err := campaign.Run(ctx); err != nil {
 		return err
 	}
-	return writeReport(out, reportContext(bh.SetMockSites, "scripted-model", digest, bh.ClassLocal, true, n, "br18-v1"), history, nil, held)
+	return writeReport(out, reportContext(bh.SetMockSites, "scripted-model", digest, bh.ClassLocal, true, n, mockSiteVersion), history, nil, held)
 }

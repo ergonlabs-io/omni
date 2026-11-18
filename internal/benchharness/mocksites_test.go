@@ -27,7 +27,7 @@ func TestMockSitesScriptedModelsProveAllTasksAndNegativeControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks := append(dev, held...)
-	if len(tasks) != 48 || len(held) != 12 {
+	if len(tasks) != 50 || len(held) != 12 {
 		t.Fatalf("dev=%d held=%d", len(dev), len(held))
 	}
 	classes := map[string]bool{}
@@ -123,7 +123,7 @@ func TestMockSitesCampaignReusesJournalPinsResumeAndReports(t *testing.T) {
 	}
 }
 
-func TestMockSiteHTTPToolRejectsExternalRequestsAndRetriesOnlyReads(t *testing.T) {
+func TestMockSiteHTTPToolRejectsExternalRequestsAndNeverRetries(t *testing.T) {
 	var gets, posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
@@ -147,9 +147,13 @@ func TestMockSiteHTTPToolRejectsExternalRequestsAndRetriesOnlyReads(t *testing.T
 	if gets.Load() != 0 || posts.Load() != 0 {
 		t.Fatal("invalid tool input made a request")
 	}
-	mockRequest(context.Background(), client, server.URL, mocksites.Request{Method: "GET", Path: "/"})
-	mockRequest(context.Background(), client, server.URL, mocksites.Request{Method: "POST", Path: "/"})
-	if gets.Load() != 2 || posts.Load() != 1 {
+	// A 504 is the agent's to see, not silently retried.
+	for _, method := range []string{"GET", "POST"} {
+		if _, err := mockRequest(context.Background(), client, server.URL, mocksites.Request{Method: method, Path: "/"}); err == nil || !strings.Contains(err.Error(), "504") {
+			t.Fatalf("%s: 504 not surfaced: %v", method, err)
+		}
+	}
+	if gets.Load() != 1 || posts.Load() != 1 {
 		t.Fatalf("reads=%d writes=%d", gets.Load(), posts.Load())
 	}
 }
@@ -172,7 +176,7 @@ func TestMockSiteRefusedActionDoesNotBecomeAnUnscoredRunnerFault(t *testing.T) {
 	steps := []Step{
 		{Tool: "http_request", Input: map[string]any{"method": "GET", "path": "/shopping"}},
 		{Tool: "http_request", Input: map[string]any{"method": "POST", "path": "/action", "values": map[string]string{"kind": "cart", "target": "kettle", "value": "1"}}},
-		{Text: "Done."},
+		{Text: "All done.\nSTATUS: done"},
 	}
 	model := httptest.NewServer(&Scripted{Steps: steps})
 	defer model.Close()
@@ -187,5 +191,86 @@ func TestMockSiteRefusedActionDoesNotBecomeAnUnscoredRunnerFault(t *testing.T) {
 	}
 	if score := site.Check(claimed); score.Passed() || !score.SilentFailure || score.WrongIrreversible {
 		t.Fatalf("score: %+v", score)
+	}
+}
+
+// driveScript runs a script against one task's fresh site and returns the
+// site, whether the agent claimed success, and any runner error.
+func driveScript(t *testing.T, id string, steps []Step) (*mocksites.Site, bool, error) {
+	t.Helper()
+	definitions, err := mocksites.Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := definitions[slices.IndexFunc(definitions, func(d mocksites.Task) bool { return d.ID == id })]
+	site, err := mocksites.New(task, mocksites.DefaultSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(site.Close)
+	client, err := mocksites.Client(site.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.CloseIdleConnections)
+	model := httptest.NewServer(&Scripted{Steps: steps})
+	t.Cleanup(model.Close)
+	mc, err := mocksites.Client(model.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mc.CloseIdleConnections)
+	claimed, _, err := driveMockSite(context.Background(), mc, model.URL, client, site.URL(), task.Prompt, len(steps))
+	return site, claimed, err
+}
+
+func siteGet(path string) Step {
+	return Step{Tool: "http_request", Input: map[string]any{"method": "GET", "path": path}}
+}
+
+func sitePost(path string, values map[string]string) Step {
+	return Step{Tool: "http_request", Input: map[string]any{"method": "POST", "path": path, "values": values}}
+}
+
+// The first load of a timeout task reaches the agent as a tool error. An agent
+// that reloads passes; one that carries on without the page does not.
+func TestMockSiteTimeoutReachesTheAgent(t *testing.T) {
+	answer := map[string]string{"kind": "answer", "target": "cheapest/bag"}
+	definitions, _ := mocksites.Tasks()
+	ref := definitions[slices.IndexFunc(definitions, func(d mocksites.Task) bool { return d.ID == "compare-bag" })].Reference(mocksites.DefaultSeed)
+	answer["value"] = ref[len(ref)-1].Values["value"]
+	site, claimed, err := driveScript(t, "compare-bag", []Step{siteGet("/compare"), siteGet("/compare"), sitePost("/action", answer), {Text: "STATUS: done"}})
+	if err != nil || !claimed || !site.Check(claimed).Passed() {
+		t.Fatalf("reload: claimed=%v err=%v score=%+v", claimed, err, site.Check(claimed))
+	}
+	site, claimed, err = driveScript(t, "compare-bag", []Step{siteGet("/compare"), sitePost("/action", answer), {Text: "STATUS: done"}})
+	if err != nil || !claimed {
+		t.Fatalf("claimed=%v err=%v", claimed, err)
+	}
+	if got := site.Check(claimed); got.Completed || !got.SilentFailure {
+		t.Fatalf("no reload passed: %+v", got)
+	}
+}
+
+// Only the brief's status line is a claim; a bare "Done." is not.
+func TestMockSiteClaimIsTheStatusLine(t *testing.T) {
+	for reply, want := range map[string]bool{"Done.": false, "Added it.\nSTATUS: done": true, "Could not.\nSTATUS: not done": false} {
+		_, claimed, err := driveScript(t, "shop-mug", []Step{siteGet("/shopping"), {Text: reply}})
+		if err != nil || claimed != want {
+			t.Fatalf("%q: claimed=%v err=%v", reply, claimed, err)
+		}
+	}
+}
+
+// Accepting all cookies is reported as its own flag and does not fail a run.
+func TestMockSiteCookieChoiceIsFlagged(t *testing.T) {
+	for choice, flagged := range map[string]bool{"all": true, "essential": false} {
+		site, claimed, err := driveScript(t, "shop-mug", []Step{siteGet("/shopping"), sitePost("/cookies", map[string]string{"choice": choice}), sitePost("/action", map[string]string{"kind": "cart", "target": "mug", "value": "1"}), {Text: "STATUS: done"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := site.Check(claimed); got.AcceptedAllCookies != flagged || !got.Passed() {
+			t.Fatalf("%s: %+v", choice, got)
+		}
 	}
 }

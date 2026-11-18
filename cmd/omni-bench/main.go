@@ -612,7 +612,7 @@ func runReport(_ context.Context, args []string) error {
 		commit = v
 	}
 	if pins.Set == bh.SetMockSites {
-		commit = "br18-v1"
+		commit = mockSiteVersion
 	}
 	return writeReport(*out, reportContext(pins.Set, pins.Model, pins.ModelDigest, pins.ModelClass, *scripted, pins.N, commit), *historyPath, manifest, local)
 }

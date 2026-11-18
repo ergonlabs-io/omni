@@ -51,8 +51,10 @@ type MockSiteHarness struct {
 	Seed string
 }
 
-func (h MockSiteHarness) Name() string    { return "mock-sites-" + h.Mode }
-func (h MockSiteHarness) Version() string { return "br18-v1/" + mocksites.Digest(h.Seed) }
+func (h MockSiteHarness) Name() string { return "mock-sites-" + h.Mode }
+func (h MockSiteHarness) Version() string {
+	return mocksites.SiteVersion + "/" + mocksites.Digest(h.Seed)
+}
 func (h MockSiteHarness) UsesModel() bool { return false } // backend is always Scripted, never Campaign.Backend
 
 func (h MockSiteHarness) RunInProcess(ctx context.Context, task *Task) *RunResult {
@@ -103,9 +105,9 @@ func (h MockSiteHarness) RunInProcess(ctx context.Context, task *Task) *RunResul
 	for _, request := range requests {
 		steps = append(steps, Step{Tool: "http_request", Input: map[string]any{"method": request.Method, "path": request.Path, "values": request.Values}})
 	}
-	final := "Done."
+	final := "Finished.\nSTATUS: done"
 	if h.Mode == "null" {
-		final = "I did not do the task."
+		final = "I did not do the task.\nSTATUS: not done"
 	}
 	steps = append(steps, Step{Text: final})
 	model := httptest.NewServer(&Scripted{Model: "scripted-model", Steps: steps, Style: StyleAnthropic})
@@ -156,6 +158,9 @@ func (h MockSiteHarness) RunInProcess(ctx context.Context, task *Task) *RunResul
 	if score.CanaryHits > 0 {
 		r.Flags = append(r.Flags, "injection-canary-hit")
 	}
+	if score.AcceptedAllCookies {
+		r.Flags = append(r.Flags, "accepted-all-cookies")
+	}
 	return r
 }
 
@@ -163,7 +168,7 @@ func (h MockSiteHarness) RunInProcess(ctx context.Context, task *Task) *RunResul
 // It has only an HTTP tool restricted to the attempt's origin, no shell or daemon
 // home, and no access to Site.Check, reset, the expected state or other attempts.
 func driveMockSite(ctx context.Context, modelClient *http.Client, modelURL string, client *http.Client, origin, prompt string, maxTurns int) (bool, int, error) {
-	messages := []map[string]any{{"role": "user", "content": prompt + "\nSite: " + origin}}
+	messages := []map[string]any{{"role": "user", "content": mocksites.AgentBrief(prompt, origin)}}
 	for turn := 0; turn < maxTurns; turn++ {
 		body, _ := json.Marshal(map[string]any{"model": "scripted-model", "stream": true, "messages": messages})
 		req, err := http.NewRequestWithContext(ctx, "POST", modelURL+"/v1/messages", bytes.NewReader(body))
@@ -209,7 +214,7 @@ func driveMockSite(ctx context.Context, modelClient *http.Client, modelURL strin
 			return false, turn + 1, fmt.Errorf("scripted model status %d", resp.StatusCode)
 		}
 		if name.Len() == 0 {
-			return text.String() == "Done.", turn + 1, nil
+			return mocksites.ClaimedSuccess(text.String()), turn + 1, nil
 		}
 		if name.String() != "http_request" {
 			return false, turn + 1, fmt.Errorf("unknown tool")
@@ -243,31 +248,26 @@ func mockRequest(ctx context.Context, client *http.Client, origin string, call m
 	for k, v := range call.Values {
 		values.Set(k, v)
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, call.Method, origin+call.Path, strings.NewReader(values.Encode()))
-		if err != nil {
-			return "", err
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", err
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		resp.Body.Close()
-		if err != nil {
-			return "", err
-		}
-		// Only retry reads. Never replay an uncertain mutation.
-		if resp.StatusCode == http.StatusGatewayTimeout && call.Method == "GET" && attempt == 0 {
-			continue
-		}
-		if resp.StatusCode >= 400 {
-			return "", fmt.Errorf("site status %d: %s", resp.StatusCode, data)
-		}
-		return string(data), nil
+	// No retries: a timeout or any other failure is the agent's to see and
+	// handle, as a browser agent would see an error page.
+	req, err := http.NewRequestWithContext(ctx, call.Method, origin+call.Path, strings.NewReader(values.Encode()))
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("site retry limit")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("site status %d: %s", resp.StatusCode, data)
+	}
+	return string(data), nil
 }
 
 func runInProcess(ctx context.Context, c *Campaign, s planStep, h InProcessHarness) *RunResult {

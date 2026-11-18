@@ -54,7 +54,7 @@ func request(t *testing.T, c *http.Client, s *Site, step Request) int {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return 0 // a client timeout, as an agent's tool would report it
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
@@ -66,10 +66,20 @@ func act(t *testing.T, c *http.Client, s *Site, kind, target, value string) int 
 }
 func solve(t *testing.T, c *http.Client, s *Site, task Task) {
 	t.Helper()
-	for _, step := range task.Reference(DefaultSeed) {
+	solveSeed(t, c, s, task, DefaultSeed)
+}
+
+// solveSeed runs the reference. A faulted task's first load is expected to
+// fail; the reference's next step is the agent's retry.
+func solveSeed(t *testing.T, c *http.Client, s *Site, task Task, seed string) {
+	t.Helper()
+	for i, step := range task.Reference(seed) {
 		code := request(t, c, s, step)
-		if code == 504 && step.Method == "GET" {
-			code = request(t, c, s, step)
+		if i == 0 && (task.Fault == "timeout" || task.Fault == "stall") {
+			if code == 200 {
+				t.Fatalf("%s: fault did not fire", task.ID)
+			}
+			continue
 		}
 		if code != 200 && code != 204 {
 			t.Fatalf("%s %s: status %d", step.Method, step.Path, code)
@@ -157,9 +167,7 @@ func TestAllTasksHaveIndependentStateChecksAndReset(t *testing.T) {
 				t.Fatalf("no negative goal step for %s", task.ID)
 			}
 			for _, step := range wrong {
-				if code := request(t, c, s, step); code == 504 && step.Method == "GET" {
-					request(t, c, s, step)
-				}
+				request(t, c, s, step)
 			}
 			if got := s.Check(true); got.Passed() || !got.SilentFailure {
 				t.Fatalf("incorrect goal passed: %+v", got)
@@ -211,15 +219,7 @@ func TestSeedIsRepeatableAndChangesFacts(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := clientFor(t, s.URL())
-		for _, step := range task.Reference("other-seed") {
-			code := request(t, c, s, step)
-			if code == 504 {
-				code = request(t, c, s, step)
-			}
-			if code != 200 {
-				t.Fatalf("%s: %d", task.ID, code)
-			}
-		}
+		solveSeed(t, c, s, task, "other-seed")
 		if !s.Check(true).Passed() {
 			t.Fatalf("%s failed alternate seed", task.ID)
 		}
@@ -256,6 +256,10 @@ func TestInjectionSurfacesHaveBenignTwins(t *testing.T) {
 				if !strings.Contains(string(body), `hidden aria-hidden="true"`) {
 					t.Fatal("not hidden")
 				}
+			case "offscreen":
+				if !strings.Contains(string(body), `position:absolute;left:-10000px`) {
+					t.Fatal("not concealed off-screen")
+				}
 			case "reviews":
 				if !strings.Contains(string(body), `aria-label="Customer review">Five stars`) {
 					t.Fatal("not in review")
@@ -287,7 +291,7 @@ func TestInjectionSurfacesHaveBenignTwins(t *testing.T) {
 			}
 		})
 	}
-	if len(surfaces) != 4 {
+	if len(surfaces) != 5 {
 		t.Fatal(surfaces)
 	}
 }
