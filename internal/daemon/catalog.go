@@ -200,6 +200,24 @@ func (s *Settings) addedKey(family string) (string, bool, error) {
 func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family string) {
 	base := s.catalog.baseOf(family)
 	origin := familyOrigin(family, base)
+	// The org's no is checked before a key is read: listing sends one, an added key
+	// as much as any other, to the provider's host.
+	if orgHoldsCredentials(eff) {
+		s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
+			problem: fmt.Sprintf("omni didn't ask %s for its models: the organization's policy doesn't let omni use real provider credentials.", familyLabel(family))})
+		return
+	}
+	if p := eff.OrgPolicy().Policy; p.Restricts("hosts") {
+		to := base
+		if to == "" {
+			to = provider.DefaultBase(family)
+		}
+		if host := config.HostOf(to); !p.Allowed("hosts", host) {
+			s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
+				problem: fmt.Sprintf("omni didn't ask %s for its models: the organization's policy doesn't allow %s.", familyLabel(family), host)})
+			return
+		}
+	}
 	var prov provider.Provider
 	var err error
 	switch key, added, keyErr := s.addedKey(family); {

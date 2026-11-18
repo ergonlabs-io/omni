@@ -16,6 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
 
@@ -293,5 +294,125 @@ func TestOrgBindsAChildsWorktree(t *testing.T) {
 		if f.Access == event.AccessRW && !project.OrgWritable(pol, f.Path) {
 			t.Errorf("%s is writable, outside the org's allow-list", f.Path)
 		}
+	}
+}
+
+// sandbox.external would run every command with no sandbox, which undoes all the
+// org's sandbox settings, so under a policy it is off unless the org turns it on.
+func TestOrgKeepsCommandsInTheSandbox(t *testing.T) {
+	m := modelsIn(t, "")
+	if err := os.WriteFile(config.GlobalConfigPath(m.Home), []byte("[sandbox]\nexternal = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !m.SandboxExternal() {
+		t.Fatal("omni.conf's sandbox.external isn't on to begin with; the test proves nothing")
+	}
+	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n")
+	if m.SandboxExternal() {
+		t.Error("omni.conf ran commands with no sandbox under an org policy")
+	}
+	n := &Native{External: m.SandboxExternal}
+	if n.external(api.NativeSession{Meta: event.SessionMeta{Sandbox: event.SandboxExternal}}) {
+		t.Error("a session recorded as external ran unconfined under an org policy")
+	}
+	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[set]\n\"sandbox.external\" = true\n")
+	if !m.SandboxExternal() {
+		t.Error("the org turned sandbox.external on, and it isn't")
+	}
+}
+
+// An org read_only rule above a session's folder holds for all of it, and one that
+// can't be resolved runs nothing rather than nothing read-only.
+func TestOrgReadOnlyHoldsFromAbove(t *testing.T) {
+	root := folder(t)
+	prod, app := filepath.Join(root, "prod"), filepath.Join(root, "prod", "app")
+	orgMkdirs(t, app)
+	base := func() (sandbox.Policy, error) {
+		return sandbox.Policy{Folders: []event.Folder{rw(app)}, Project: []event.Folder{rw(app)}}, nil
+	}
+	n := &Native{Org: orgIs(&org.Policy{Require: map[string][]string{"read_only": {prod}}})}
+	got, err := n.orgBound(base)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.Folders, ro(app)) || slices.Contains(got.Folders, rw(app)) {
+		t.Errorf("folders = %v, want %s read-only", got.Folders, app)
+	}
+
+	s, p, dir := projectWith(t, "", "")
+	s.Org = orgIs(&org.Policy{Require: map[string][]string{"read_only": {filepath.Dir(dir)}}})
+	meta, _, err := s.PlanSession(event.SessionMeta{ProjectID: p.ID}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range meta.Folders {
+		if f.Access == event.AccessRW {
+			t.Errorf("%s is writable under an org read_only rule above it", f.Path)
+		}
+	}
+	s.Org = orgIs(&org.Policy{Require: map[string][]string{"read_only": {prod}}})
+	got2 := startSession(t, s, event.SessionMeta{ID: "ses_org_above", ProjectID: p.ID}, dir)
+	plan, err := s.PlanFolderGrant(context.Background(), got2.ID, "k-above", app, event.AccessRW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := plan.Grant.Body.(event.FolderGrant); g.Access != event.AccessRO {
+		t.Errorf("grant of %s = %+v, want read-only", app, g)
+	}
+
+	// A rule through a file can't be resolved: what it means to hold is unknown.
+	file := filepath.Join(app, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.Org = orgIs(&org.Policy{Require: map[string][]string{"read_only": {filepath.Join(file, "sub")}}})
+	if _, err := n.orgBound(base)(); err == nil {
+		t.Error("a command ran under an org read_only rule that couldn't be resolved")
+	}
+}
+
+// Listing a provider's models sends a key to its host, so the org's no to real
+// credentials and its hosts hold there too, for a key a person added as well.
+func TestOrgBindsAModelListing(t *testing.T) {
+	for name, c := range map[string]struct {
+		policy   string
+		wantSent bool
+	}{
+		"no policy":          {"", true},
+		"host allowed":       {"[allow]\nhosts = [\"127.0.0.1\"]\n", true},
+		"host not allowed":   {"[allow]\nhosts = [\"api.example.com\"]\n", false},
+		"no real credential": {"[set]\n\"native.real_credentials\" = false\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ant := newLister(t, "claude-a")
+			s := settingsIn(t, "")
+			withKeys(t, &s.Readiness.Models)
+			if _, _, err := s.Readiness.Models.Keys.Add(apikeys.Anthropic, addedKey, apikeys.Scope{}); err != nil {
+				t.Fatal(err)
+			}
+			s.catalog.base = map[string]string{provider.FamilyAnthropic: ant.URL}
+			if c.policy != "" {
+				s.Readiness.Models.org = orgFiles(t, "org = \"acme\"\nversion = 1\n"+c.policy)
+			}
+			refresh(t, s, provider.FamilyAnthropic, false)
+			if sent := ant.sent() > 0; sent != c.wantSent {
+				t.Fatalf("asked the provider: %v, want %v", sent, c.wantSent)
+			}
+		})
+	}
+}
+
+// The document worker reads the session's folders under the org's policy, as its
+// commands do: with no policy it can trust, it reads none.
+func TestOrgBindsTheDocumentWorker(t *testing.T) {
+	work := folder(t)
+	s := api.NativeSession{Meta: event.SessionMeta{ID: "ses_docs", Kind: api.NativeKind, Folders: []event.Folder{rw(work)}}, Log: noLog{}}
+	n := &Native{Org: orgIs(&org.Policy{})}
+	if got := n.docFolders(s)(); len(got) == 0 {
+		t.Fatal("no folders with a policy that allows them; the test proves nothing")
+	}
+	n.Org = orgUntrusted
+	if got := n.docFolders(s)(); len(got) != 0 {
+		t.Fatalf("the document worker read %v under an org policy that can't be trusted", got)
 	}
 }

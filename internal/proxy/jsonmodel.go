@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // errNoModel means the body is well-formed JSON but has no top-level
@@ -42,6 +43,7 @@ func modelField(body []byte) (start, end int, model string, err error) {
 		return 0, 0, "", errors.New("body is not a JSON object")
 	}
 
+	found := false
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
@@ -56,7 +58,16 @@ func modelField(body []byte) (start, end int, model string, err error) {
 			return 0, 0, "", fmt.Errorf("decode value for %q: %w", key, err)
 		}
 
+		// A second model, or one spelled in another case that a decoder could take
+		// for it, makes the request two models at once: which one a server reads isn't
+		// for omni to guess, so it isn't routed or let through as either.
+		if strings.EqualFold(key, "model") && (found || key != "model") {
+			return 0, 0, "", errors.New("more than one model field")
+		}
 		if d, ok := valTok.(json.Delim); ok && (d == '{' || d == '[') {
+			if key == "model" {
+				return 0, 0, "", fmt.Errorf("model is %c, want string", d)
+			}
 			// Token() descends into composites; consume to the matching
 			// close so the next iteration sees the following top-level key.
 			if err := skipComposite(dec); err != nil {
@@ -88,9 +99,12 @@ func modelField(body []byte) (start, end int, model string, err error) {
 		if vs >= len(body) || body[vs] != '"' {
 			return 0, 0, "", errors.New("malformed object: model value is not a string literal")
 		}
-		return vs, int(dec.InputOffset()), s, nil
+		start, end, model, found = vs, int(dec.InputOffset()), s, true
 	}
-	return 0, 0, "", errNoModel
+	if !found {
+		return 0, 0, "", errNoModel
+	}
+	return start, end, model, nil
 }
 
 // skipComposite consumes tokens until the object or array whose opening

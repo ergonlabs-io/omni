@@ -67,6 +67,18 @@ func NarrowOrg(folders, base []event.Folder, p *org.Policy) ([]event.Folder, str
 			held = append(held, out[i].Path)
 		}
 	}
+	for i := range out {
+		if out[i].Access != event.AccessRW {
+			continue
+		}
+		under, err := orgReadOnlyAbove(p, out[i].Path)
+		if err != nil {
+			return nil, "", err
+		}
+		if under {
+			out[i].Access = event.AccessRO
+		}
+	}
 	out, ignored, err := NarrowProject(out, base, p.Require["read_only"])
 	if err != nil {
 		return nil, "", fmt.Errorf("organization policy: %w", err)
@@ -83,11 +95,45 @@ func NarrowGrantOrg(g event.FolderGrant, base []event.Folder, p *org.Policy) (ev
 		g.Access, g.ReadOnly, g.Names = event.AccessRO, nil, nil
 		return g, orgNotice([]string{g.Path}), nil
 	}
+	under, err := orgReadOnlyAbove(p, g.Path)
+	if err != nil {
+		return event.FolderGrant{}, "", err
+	}
+	if under {
+		g.Access, g.ReadOnly, g.Names = event.AccessRO, nil, nil
+		return g, "", nil
+	}
 	g, ignored, err := NarrowGrantProject(g, base, p.Require["read_only"])
 	if err != nil {
 		return event.FolderGrant{}, "", fmt.Errorf("organization policy: %w", err)
 	}
 	return g, ignored, nil
+}
+
+// orgReadOnlyAbove says whether one of the org's absolute read_only rules names path
+// or a folder above it, which a project's rules, read inside each folder, never see.
+// A rule that can't be resolved is an error, not one to skip: the org's rule has to
+// hold, and nothing says where it would land.
+func orgReadOnlyAbove(p *org.Policy, path string) (bool, error) {
+	var canon string
+	for _, rule := range p.Require["read_only"] {
+		if !filepath.IsAbs(rule) {
+			continue
+		}
+		at, err := Canonical(filepath.Clean(rule))
+		if err != nil {
+			return false, fmt.Errorf("organization policy: read_only %q can't be resolved, so no session runs: %w", rule, err)
+		}
+		if canon == "" {
+			if canon, err = Canonical(path); err != nil {
+				return false, fmt.Errorf("organization policy: %w", err)
+			}
+		}
+		if contains(at, canon) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // OrgWritableOnly keeps the folders the org lets a session write.

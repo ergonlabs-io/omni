@@ -10,8 +10,9 @@ import (
 // ModelGateMiddleware refuses a request for a model allowed says no to, which is the
 // organization's allow-list. It goes after routing, so it sees the model a request
 // will be sent for, and refuses what it can't read a model from rather than guess:
-// a request with a body that isn't JSON, and a WebSocket, whose messages it doesn't
-// read. A request with no body names no model, and goes on. Nil allowed is no gate.
+// a request with a body that isn't JSON or has no model, or two, and a WebSocket,
+// whose messages it doesn't read. A request with no body names no model, and goes on.
+// Nil allowed is no gate.
 func ModelGateMiddleware(allowed func(model string) bool) RawMiddleware {
 	if allowed == nil {
 		return func(next RawHandler) RawHandler { return next }
@@ -37,9 +38,10 @@ func ModelGateMiddleware(allowed func(model string) bool) RawMiddleware {
 				next(w, r)
 				return
 			}
+			// A body with no model in it is refused too: the model can be somewhere omni
+			// doesn't read, such as the path, and a gate that guesses isn't one.
 			_, _, model, err := modelField(body)
 			switch {
-			case err == errNoModel:
 			case err != nil:
 				refuseModel(w, "the organization's policy allows only some models, and omni can't read which one this request asks for")
 				return

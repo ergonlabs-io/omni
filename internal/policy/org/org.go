@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -685,7 +686,7 @@ type file struct {
 // org that sets something means it to hold, and a device that can't hold it mustn't
 // run as though it did.
 var (
-	SetKeys = []string{"bridge", "sandbox.network", "redact", "native.real_credentials", "native.mcp_script"}
+	SetKeys = []string{"bridge", "sandbox.network", "sandbox.external", "redact", "native.real_credentials", "native.mcp_script"}
 	CapKeys = []string{
 		"budget.session_max_tokens", "budget.session_max_dollars", "budget.day_max_tokens", "budget.day_max_dollars",
 		"budget.session_max_minutes", "budget.message_max_hops", "budget.wake_day_max_wakes", "budget.wake_day_max_tokens",
@@ -725,6 +726,10 @@ func parse(data []byte, path string) (*Policy, error) {
 		case v == 0 && k != "native.max_depth":
 			// 0 is "none set" for these, so an org's 0 could only read as no cap.
 			return nil, fmt.Errorf("%s: caps.%s has to be above 0: 0 would be no cap at all", path, k)
+		case !strings.HasSuffix(k, "_dollars") && v != math.Trunc(v):
+			// The rest are counts, and a fraction would be cut to a lower one, down to
+			// 0, which is no cap.
+			return nil, fmt.Errorf("%s: caps.%s has to be a whole number", path, k)
 		}
 	}
 	if err := known(path, "allow", f.Allow, AllowKeys); err != nil {

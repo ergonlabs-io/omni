@@ -54,6 +54,11 @@ func applyOrg(e *Effective) {
 	set("redact", &e.Redact)
 	set("native.real_credentials", &e.NativeRealCredentials)
 	set("native.mcp_script", &e.NativeMCPScript)
+	// sandbox.external runs commands with no sandbox at all, which would undo every
+	// sandbox setting above. Under a policy it is off unless the org turns it on.
+	if want := p.Set["sandbox.external"]; e.SandboxExternal.V != want {
+		e.SandboxExternal = Value[bool]{want, src}
+	}
 
 	// Most caps of 0 are none set, so 0 below is the org's cap and an org cap of 0
 	// adds nothing. A depth of 0 is a limit of its own.

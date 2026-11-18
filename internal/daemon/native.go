@@ -261,25 +261,32 @@ func (n *Native) confine(s api.NativeSession) (Confinement, error) {
 	return sandbox.New(opts)
 }
 
+// docFolders are the folders the document worker reads, as the log has them at each
+// call, held to the org's policy as commands are. A worker whose folders can't be
+// worked out, the org's policy included, gets none.
+func (n *Native) docFolders(s api.NativeSession) func() []event.Folder {
+	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
+	policy := n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))
+	return func() []event.Folder {
+		p, err := policy()
+		if err != nil {
+			return nil
+		}
+		return p.Folders
+	}
+}
+
 // documents serves `omni doc` to a run's commands. Its worker reads what the
 // session's commands can read, as the log has it at each call, and nothing else.
 // Renders go in the run's scratch, which its commands can read.
 func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
-	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
-	policy := sandbox.FromLog(s.Log, s.Meta.Folders, false, reach)
 	client := docs.New(docs.Options{
 		Engine:    n.DocumentEngine,
 		Stage:     n.DocumentStage,
 		OmniHome:  n.OmniHome,
 		Passwords: n.passwordsOf(s.Meta.ID),
 		OCR:       n.tesseract(),
-		Folders: func() []event.Folder {
-			p, err := policy()
-			if err != nil {
-				return nil
-			}
-			return p.Folders
-		},
+		Folders:   n.docFolders(s),
 	})
 	svc := &docs.Service{Client: client, Fetched: fetchedBy(s.Log)}
 	if sb != nil {

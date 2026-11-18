@@ -494,6 +494,19 @@ func TestAZeroCapIsRefused(t *testing.T) {
 	}
 }
 
+// A count's cap is whole: 0.5 tokens would be cut to 0, which is no cap at all.
+func TestAFractionalCountCapIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.mdm("org = \"acme\"\nversion = 1\n[caps]\n\"budget.session_max_tokens\" = 0.5\n")
+	wantErr(t, Load(f.src), "whole number")
+	f.mdm("org = \"acme\"\nversion = 2\n[caps]\n\"native.max_steps\" = 10.5\n")
+	wantErr(t, Load(f.src), "whole number")
+	f.mdm("org = \"acme\"\nversion = 3\n[caps]\n\"budget.day_max_dollars\" = 0.5\n")
+	if p := wantPolicy(t, Load(f.src), ViaMDM, 3); p.Caps["budget.day_max_dollars"] != 0.5 {
+		t.Fatalf("caps %v", p.Caps)
+	}
+}
+
 func TestPathAllowed(t *testing.T) {
 	p := &Policy{Allow: map[string][]string{"sandbox.writable": {"/work/**", "/tmp/build-?", "/srv/*/out"}}}
 	for path, want := range map[string]bool{

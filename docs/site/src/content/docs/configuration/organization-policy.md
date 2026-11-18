@@ -2,7 +2,7 @@
 title: Organization policy
 summary: How an organization sets policy for every device it manages, through MDM or
   its relay, so that no user, project or repository can loosen it.
-last_updated: 2026-11-16
+last_updated: 2026-11-17
 related:
   - ../configuration/permissions/
   - ../configuration/self-hosted-relay/
@@ -74,6 +74,7 @@ rules = ["tool * class:pay deny", "peer device:* * ask"]
 [set]          # the value, whatever any other layer says
 bridge = false
 "sandbox.network" = false
+"sandbox.external" = false       # off under any policy unless the org sets it true
 redact = true
 "native.real_credentials" = false
 "native.mcp_script" = false
@@ -96,7 +97,7 @@ read_only = ["secrets/**"]
 Dotted keys go in quotes. Caps can also be set on every key in `[budget]` and on
 `native.tree_max_tokens`, `native.tree_max_minutes`, `native.tree_max_tasks` and
 `native.max_steps`. A cap has to be above 0, except `native.max_depth`, where 0 means
-no nested sessions. A key omni doesn't know makes the whole policy untrusted, so a
+no nested sessions. Every cap but the dollar ones is a whole number. A key omni doesn't know makes the whole policy untrusted, so a
 setting the device can't enforce never looks enforced.
 
 What each setting binds:
@@ -107,21 +108,29 @@ What each setting binds:
   command. Patterns are absolute paths, matched one folder at a time: `*` stays within
   one name, and `**` matches any number of folders. Paths are resolved first, so
   `/work/../etc` is `/etc`. No command can ask to write anywhere.
-- `read_only` holds as a project's `read_only` does, for folder grants too.
+- `read_only` holds as a project's `read_only` does, for folder grants too. An absolute
+  rule also holds for every folder under it: `read_only = ["/srv/prod"]` makes
+  `/srv/prod/app` read-only. A rule omni can't resolve, such as one that goes through a
+  file, runs nothing.
+- `sandbox.external` runs commands with no sandbox, which would undo every sandbox
+  setting here. Under a policy it is off, whatever `omni.conf` says, unless the policy
+  sets it to `true`.
 - `sandbox.network = false` keeps every command off the network. `session.grantNetwork`
   is refused, and no command can ask for the network.
 - `bridge = false` keeps the bridge off. `--bridge` refuses the launch.
 - `models` and `hosts` hold for the model API a native session is given, whoever chose
   the model, and are checked again when a session is created or forked. A wrapped
   agent's requests go through omni's proxy, which refuses any other model, even after
-  a route rewrites it. A request whose model can't be read, and a WebSocket, are
-  refused. A backend on a host that isn't allowed is dropped.
-- `native.real_credentials = false` covers keys added with `omni key add` too.
+  a route rewrites it. A request whose model can't be read, one with no model or two
+  of them, and a WebSocket, are refused. A backend on a host that isn't allowed is dropped.
+- `native.real_credentials = false` covers keys added with `omni key add` too, and
+  listing a provider's models. So does `hosts`.
 - `sandbox.env.exclude` drops a variable even if `sandbox.env.set` sets it.
   `sandbox.env.inherit` also limits the variables the sandbox would otherwise keep,
   such as `PATH` and `LANG`.
 
-Recorded skills run under the organization's rules as well.
+Recorded skills run under the organization's rules as well, and `omni doc` reads
+folders under its policy as commands do.
 
 ## Signing a policy
 
