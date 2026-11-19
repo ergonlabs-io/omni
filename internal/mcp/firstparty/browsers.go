@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -107,9 +108,15 @@ func (l *Launcher) Open(ctx context.Context, name string) (*Lease, error) {
 		return &Lease{p: p, release: p.Stop}, nil
 	}
 	// A browser already running for the project is nobody's to use that a launch
-	// would refuse, so this asks before the lease does.
+	// would refuse, so this asks before the lease does: a view with no browser, and
+	// every level the view needs, the real model's included, as Launch would.
 	if l.noBrowser != "" {
 		return nil, browserOffError(l.noBrowser)
+	}
+	if i := slices.IndexFunc(l.opts.Catalog, func(d Definition) bool { return d.Name == name }); i >= 0 {
+		if err := l.refused(l.opts.Catalog[i]); err != nil {
+			return nil, err
+		}
 	}
 	return l.lease(ctx, name)
 }

@@ -338,3 +338,23 @@ func TestAViewWithNoBrowserIsRefusedEveryWay(t *testing.T) {
 	}
 	r.must(t, "prj_a", "ses_owner")
 }
+
+// A browser a local model's session left running in the project is no way past the
+// real-model level: a session on a hosted model is refused it on lease as it is on
+// launch, and the browser stays the other session's (BR-22 review of BR-40).
+func TestAHostedModelCantLeaseARunningBrowser(t *testing.T) {
+	r := newBrowserRig(t, time.Hour)
+	held := r.must(t, "prj_a", "ses_local")
+	held.Close()
+	hosted := r.l.ForSession("prj_a", "ses_hosted").OnRealModel()
+	if c, err := hosted.Open(context.Background(), name); err == nil || !strings.Contains(err.Error(), "hosted AI model") {
+		if c != nil {
+			c.Close()
+		}
+		t.Fatalf("a hosted model leased the running browser: %v", err)
+	}
+	if got := hosted.Enabled(); len(got) != 0 {
+		t.Errorf("offered to a hosted model: %v", got)
+	}
+	r.must(t, "prj_a", "ses_local")
+}

@@ -227,10 +227,11 @@ func (m Models) APIStyle(model string) (string, bool) {
 type Reach struct {
 	// Hosted is a model a real credential reaches: a provider's own API on a key a
 	// person added, a backend native.allow_real_credentials let through, or any other
-	// backend credentialHold holds. Every such run is on a hosted model, whatever let
-	// it start, and enablement.RealModel applies to it. A keyless backend on a
-	// loopback address isn't, as far as omni can tell: what it forwards to is its own
-	// business, which real_model's status says.
+	// backend credentialHold holds. So is a backend that forwards whatever it holds: a
+	// gateway, or one with headers of its own (see forwards). Every such run is on a
+	// hosted model, whatever let it start, and enablement.RealModel applies to it. A
+	// plain keyless backend on a loopback address isn't, as far as omni can tell: what
+	// it forwards to is its own business, which real_model's status says.
 	Hosted bool
 	// Overridden says native.allow_real_credentials is what let the run start, which
 	// the session has to log.
@@ -284,7 +285,7 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, erro
 	if err != nil {
 		return p, Reach{}, err
 	}
-	return p, Reach{Hosted: hold != nil, Overridden: hold != nil}, nil
+	return p, Reach{Hosted: hold != nil || forwards(eff), Overridden: hold != nil}, nil
 }
 
 // Sending says where pictures of a document's pages would go from a session on
@@ -819,6 +820,18 @@ func familyHold(family string) error {
 	return fmt.Errorf("native sessions call the %s API only on a key you added to omni, and there isn't one. "+
 		"Add one with: omni key add %s, or in the app's settings. "+
 		"omni doesn't use a key from the environment or ~/.omni/credentials for this", family, family)
+}
+
+// forwards says native.backend names a backend that, with no credential of omni's,
+// still passes what it gets on to a model elsewhere, as far as its config shows: a
+// gateway, which a person adds as a router to models by definition, whatever it
+// holds itself; or one that sets headers, which may carry a credential of their own
+// (config refuses only a value shaped like a key or bearer token) and are no sign of
+// a model on this computer. A run on one is
+// on a hosted model for the browser, though no hold applies to it.
+func forwards(eff *config.Effective) bool {
+	b, ok := eff.Backends.V[eff.NativeBackend.V]
+	return ok && eff.NativeBackend.V != "" && (b.Gateway || len(b.Headers) > 0)
 }
 
 func backendHold(b config.Backend) error {

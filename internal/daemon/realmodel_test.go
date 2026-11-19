@@ -71,4 +71,9 @@ func TestAnAddedKeyIsARealModelTheBrowserDoesntOffer(t *testing.T) {
 	if _, _, reach, err := n.resolve(api.NativeSession{Meta: meta}); err == nil || reach.Hosted {
 		t.Fatalf("with no key: %+v %v", reach, err)
 	}
+	// The pane can't tell what a session that can't resolve would run on, so it takes
+	// it for a hosted model and offers no browser.
+	if !(&Panes{native: n}).realModel(meta) {
+		t.Fatal("the pane fails open on a session it can't resolve")
+	}
 }

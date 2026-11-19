@@ -391,9 +391,10 @@ What still waits, and why:
 - **A hosted model in a native session.** Until the browser review, a native session
   drives the browser only with a model on your computer, or a scripted one. A
   provider's API on a key you added with `omni key add` is a hosted model too, as is
-  one `native.allow_real_credentials` lets through. omni takes a backend on your
-  computer that needs no key for a local model, but can't tell where it sends what it
-  gets: a local proxy or gateway may pass it on to a hosted model. Claude Code and
+  one `native.allow_real_credentials` lets through, any gateway, and a backend that
+  sets headers. omni takes any other backend on your computer that needs no key for
+  a local model, but can't tell where it sends what it gets: a local proxy may pass
+  it on to a hosted model. Claude Code and
   Codex can use the browser on your own plan with `--browser`.
 
 Each start is its own launch:

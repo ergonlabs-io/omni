@@ -242,3 +242,36 @@ func TestLocalOCRIsOffUnlessOmniConfTurnsItOn(t *testing.T) {
 		t.Fatal("a repo turned it on")
 	}
 }
+
+// A keyless backend on this computer that, by its config, passes what it gets on is a
+// hosted model for the browser, though nothing holds it: a gateway, which is a router
+// by definition, and a backend that sets headers of its own, which may carry a
+// credential (BR-22 review of BR-40).
+func TestALoopbackBackendThatForwardsIsHosted(t *testing.T) {
+	const url = "http://127.0.0.1:1"
+	t.Run("headers", func(t *testing.T) {
+		// Config refuses a value shaped like a key or bearer token; one it can't tell
+		// from any other value loads, and may be a team's token all the same.
+		conf := backendAt(url, "") + "\n[backends.b.headers]\nX-Proxy-Team = \"team-a\"\n"
+		p, reach, err := keepingKeys(t, conf).Provider(event.SessionMeta{Model: "m"})
+		if err != nil || p == nil {
+			t.Fatalf("%v %v", p, err)
+		}
+		if !reach.Hosted || reach.Overridden {
+			t.Errorf("a backend with headers: %+v", reach)
+		}
+	})
+	t.Run("gateway", func(t *testing.T) {
+		m := keepingKeys(t, "[native]\nbackend = \"gw\"\n")
+		if err := config.SaveGateways(m.Home, map[string]config.Gateway{"gw": {BaseURL: url, APIStyle: "openai", Model: "m"}}); err != nil {
+			t.Fatal(err)
+		}
+		p, reach, err := m.Provider(event.SessionMeta{Model: "m"})
+		if err != nil || p == nil {
+			t.Fatalf("%v %v", p, err)
+		}
+		if !reach.Hosted || reach.Overridden {
+			t.Errorf("a keyless gateway on loopback: %+v", reach)
+		}
+	})
+}

@@ -127,8 +127,9 @@ var rules = map[Level]rule{
 		meantime: "Until then only a model running on this computer, or a scripted one, can use omni's browser in a native session. " +
 			"Claude Code or Codex launched with --browser can use it on your own plan. " +
 			"native.allow_real_credentials in omni.conf doesn't change this, and nor does a key you added with omni key add. " +
-			"omni takes a backend on this computer that needs no key for a local model, but it can't tell where that backend " +
-			"sends what it gets: a local proxy or gateway may pass it on to a hosted model.",
+			"A gateway counts as a hosted model, as does a backend that sets headers. " +
+			"omni takes any other backend on this computer that needs no key for a local model, but it can't tell where that " +
+			"backend sends what it gets: a local proxy may pass it on to a hosted model.",
 	},
 	RealChrome: {
 		name:     "real_chrome",

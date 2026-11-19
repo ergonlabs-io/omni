@@ -76,9 +76,11 @@ func (p *Panes) realModel(meta event.SessionMeta) bool {
 		return false
 	}
 	// The run's own answer, so the pane and the run never disagree: an added key is
-	// a hosted model as much as the override is.
+	// a hosted model as much as the override is. One that can't be told (no model, a
+	// key since removed, config that won't load) is taken as hosted: the pane has no
+	// way to say it isn't, and the level is the one that stays closed.
 	_, _, reach, err := p.native.resolve(api.NativeSession{Meta: meta})
-	return err == nil && reach.Hosted
+	return err != nil || reach.Hosted
 }
 
 // DevServers implements api.Browsers: what listens on a loopback port, from a
