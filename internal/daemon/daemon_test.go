@@ -520,7 +520,7 @@ func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.ExpectDaemon(secret)
+	host.ExpectDaemon(secret, PathsFor(home).Lock)
 	ln, err := ListenWriter(home, "w1")
 	if err != nil {
 		t.Fatal(err)

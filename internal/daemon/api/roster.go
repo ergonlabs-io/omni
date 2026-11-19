@@ -195,6 +195,8 @@ func (r *roster) rowOf(sum *summary) *rosterRow {
 	row := &rosterRow{session: r.s.named(f.session(sum.meta, alive)), approvals: []PendingApproval{}}
 	if stuck {
 		row.session.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
+	} else if why := r.s.hub.unverifiedWhy(id); why != "" {
+		row.session.UnverifiedWriter = &UnverifiedWriter{Reason: why}
 	}
 	for _, req := range f.pending {
 		row.approvals = append(row.approvals, PendingApproval{SessionID: id, Request: req})

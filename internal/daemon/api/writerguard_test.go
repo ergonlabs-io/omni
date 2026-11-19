@@ -13,7 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -30,9 +32,12 @@ const (
 	// listen socket item guard: a stranger, which serves listen ("" for nothing)
 	// while it submits item with guard over socket, and prints the code.
 	helperSubmitFlag = "-writer-guard-submit"
-	// socket id secretHex guard item: the daemon's own dial and proof from a process
-	// of its own, then a submit, and prints the code.
+	// socket id secretHex guard item lock: the daemon's own dial and proof from a
+	// process of its own, holding the daemon's lock at lock as the daemon does
+	// ("" for not), then a submit, and prints the code.
 	helperDaemonFlag = "-writer-guard-daemon"
+	// nothing: waits until stdin closes, standing for the agent a launch started.
+	helperIdleFlag = "-writer-guard-idle"
 	// listen target: passes every connection to listen on to target, until stdin
 	// closes.
 	helperRelayFlag = "-writer-guard-relay"
@@ -65,6 +70,23 @@ func writerGuardHelper(flag string, args []string) bool {
 			fmt.Println("error", err)
 			os.Exit(1)
 		}
+		if args[5] != "" {
+			f, err := os.OpenFile(args[5], os.O_RDWR|os.O_CREATE, 0o600)
+			if err == nil {
+				err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			}
+			if err == nil {
+				err = f.Truncate(0)
+			}
+			if err == nil {
+				_, err = fmt.Fprintf(f, "%d\n", os.Getpid())
+			}
+			if err != nil {
+				fmt.Println("error", err)
+				os.Exit(1)
+			}
+			defer f.Close()
+		}
 		r, err := dialWriter(ctx, event.SessionID(args[1]), args[0], testTimeout, func(event.SessionID) {}, nil, secret)
 		if err != nil {
 			fmt.Println(codeOf(err))
@@ -73,6 +95,9 @@ func writerGuardHelper(flag string, args []string) bool {
 		defer r.close()
 		_, err = r.once(ctx, helperItem(args[4]), guard(args[3]))
 		fmt.Println(codeOf(err))
+	case helperIdleFlag:
+		fmt.Println("ready")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	case helperRelayFlag:
 		ln, err := net.Listen("unix", args[0])
 		if err != nil {
@@ -142,7 +167,7 @@ var testSecret = []byte("0123456789abcdef0123456789abcdef")
 func expecting(secret []byte) func(*Host) {
 	return func(host *Host) {
 		host.self = -1
-		host.ExpectDaemon(secret)
+		host.ExpectDaemon(secret, "")
 	}
 }
 
@@ -360,11 +385,34 @@ func TestTheWriterTakesOnlyTheDaemonsProof(t *testing.T) {
 	if got := prove(right(challenge())); got != "ok" {
 		t.Fatalf("the right proof: %s", got)
 	}
-	if err := submit(c, yesTo("apr_person"), guardDecision); err != nil {
-		t.Fatalf("the daemon's token guard, proved: %v", err)
+	// Proved, it reads and writes the session. This process holds no daemon's lock,
+	// so it still answers only as a client with no token would.
+	if err := wcall(c, methodWriterSubscribe, writerSubscribe{0}, nil); err != nil {
+		t.Fatalf("subscribe, proved: %v", err)
 	}
-	if d, ok := decided(w, "apr_person"); !ok || d.Decision != event.AllowOnce {
-		t.Fatalf("not answered: %+v", d)
+	if got := codeOf(submit(c, yesTo("apr_person"), guardDecision)); got != CodeNotPermitted {
+		t.Fatalf("a yes to a person-only question from a proof not the daemon's: %s", got)
+	}
+	if _, ok := decided(w, "apr_person"); ok {
+		t.Fatal("answered")
+	}
+}
+
+// The writer proves itself to the daemon too, over the daemon's own nonce, so a
+// writer without the secret is never taken at its word.
+func TestTheWriterAnswersTheDaemonsChallenge(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrapAs("wrapped", expecting(testSecret))
+	c := writerClient(t, h, w.id)
+	var ch writerChallenge
+	if err := wcall(c, methodWriterChallenge, writerChallengeParams{"mine"}, &ch); err != nil {
+		t.Fatal(err)
+	}
+	if ch.MAC != writerHostMAC(testSecret, w.id, "mine", c.server, os.Getpid()) {
+		t.Fatalf("the writer's answer %q", ch.MAC)
+	}
+	if ch.MAC == writerProofMAC(testSecret, w.id, "mine", os.Getpid(), c.server) {
+		t.Fatal("the writer's answer is the daemon's")
 	}
 }
 
@@ -405,14 +453,23 @@ func TestADaemonInAnotherProcessProvesItself(t *testing.T) {
 	personOnlyIn(t, w, true)
 	socket := writerSocketOf(h, w.id)
 
-	wrong := run(t, helperDaemonFlag, socket, string(w.id), hex.EncodeToString([]byte("another secret, as long as it is")), string(guardDecision), itemJSON(t, yesTo("apr_person")))
-	if !strings.Contains(wrong, CodeNotPermitted) {
+	lock := filepath.Join(h.home, "daemon.lock")
+	w.host.lock = lock
+	// The agent is a process of its own, which this daemon wasn't started from.
+	w.host.agentRoot = helper(t, helperIdleFlag)
+
+	wrong := run(t, helperDaemonFlag, socket, string(w.id), hex.EncodeToString([]byte("another secret, as long as it is")), string(guardDecision), itemJSON(t, yesTo("apr_person")), lock)
+	if !strings.Contains(wrong, "can't verify") {
 		t.Fatalf("a daemon with another secret: %s", wrong)
 	}
 	if _, ok := decided(w, "apr_person"); ok {
 		t.Fatal("answered by a daemon with another secret")
 	}
-	if got := run(t, helperDaemonFlag, socket, string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person"))); got != "ok" {
+	// Without the lock, the proof holds and the yes doesn't: it isn't the daemon.
+	if got := run(t, helperDaemonFlag, socket, string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), ""); got != CodeNotPermitted {
+		t.Fatalf("a proved process not holding the lock: %s", got)
+	}
+	if got := run(t, helperDaemonFlag, socket, string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), lock); got != "ok" {
 		t.Fatalf("the daemon: %s", got)
 	}
 	if d, ok := decided(w, "apr_person"); !ok || d.Decision != event.AllowOnce {
@@ -437,24 +494,65 @@ func TestARelayCantPassTheDaemonsProofOn(t *testing.T) {
 		r.close()
 		t.Fatal("the daemon's proof went through a relay")
 	}
-	if codeOf(err) != CodeNotPermitted && !strings.Contains(err.Error(), CodeNotPermitted) {
+	var unverified *unverifiedError
+	if !errors.As(err, &unverified) {
 		t.Fatalf("refused with %v", err)
 	}
 }
 
-// The old way of telling the daemon was whoever served the daemon's socket, which
-// anything in the run directory could put itself at. Serving it counts for nothing now.
-func TestServingTheDaemonsSocketIsntTrusted(t *testing.T) {
+// BR-41 re-review: Claude Code with its sandbox off can read the secret. A process
+// the agent started, that read it, holds the daemon's lock (as one can when no daemon
+// runs) and proves itself with its own PID, still can't say yes to a person-only
+// question: it is in the agent's process tree.
+func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 	h := newHarness(t)
 	w := h.wrapAs("wrapped", expecting(testSecret))
 	personOnlyIn(t, w, true)
-	daemonSock := filepath.Join(h.home, "daemon.sock")
-	got := run(t, helperSubmitFlag, daemonSock, writerSocketOf(h, w.id), itemJSON(t, yesTo("apr_person")), string(guardDecision))
+	lock := filepath.Join(h.home, "daemon.lock")
+	w.host.lock = lock
+	// The agent is this test process, and the helper its child.
+	w.host.agentRoot = os.Getpid()
+	got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), lock)
 	if got != CodeNotPermitted {
-		t.Fatalf("a yes from the process at the daemon's socket: %s", got)
+		t.Fatalf("a yes from the agent's child: %s", got)
+	}
+	grant := event.Item{ID: "grant_net", Version: event.Version, Body: event.NetworkGrant{Allow: true}}
+	if got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardNone), itemJSON(t, grant), lock); got != CodeNotPermitted {
+		t.Fatalf("a grant from the agent's child: %s", got)
 	}
 	if _, ok := decided(w, "apr_person"); ok {
 		t.Fatal("answered")
+	}
+}
+
+// A writer that answers and can't be verified, here one with another secret, is shown
+// as that with the reason, never as stuck, however many sweeps go by, and can't be
+// killed.
+func TestAnUnverifiedWriterIsntStuck(t *testing.T) {
+	h := newHarness(t)
+	h.tune = tuneForStuck
+	h.restart()
+	child := startWriterChild(t, h, "other", "stop", "API_WRITER_SECRET=another secret, as long as it is")
+	c := h.client("owner")
+	var s Session
+	for deadline := time.Now().Add(testTimeout); ; time.Sleep(20 * time.Millisecond) {
+		s = rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "other"}).Session
+		if s.UnverifiedWriter != nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if s.UnverifiedWriter == nil || !strings.Contains(s.UnverifiedWriter.Reason, "secret") {
+		t.Fatalf("not shown as unverified: %+v", s)
+	}
+	// Many more sweeps than make a writer stuck.
+	time.Sleep(20 * 5 * time.Millisecond * time.Duration(h.srv.hub.stuckProbes))
+	s = rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "other"}).Session
+	if s.StuckWriter != nil || s.UnverifiedWriter == nil {
+		t.Fatalf("after sweeps: %+v", s)
+	}
+	refused(t, c, "session.killWriter", KillWriterParams{SessionID: "other", PID: child.cmd.Process.Pid}, CodeWriterNotStuck)
+	if err := syscall.Kill(child.cmd.Process.Pid, 0); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -462,7 +560,7 @@ func TestServingTheDaemonsSocketIsntTrusted(t *testing.T) {
 // with no guard.
 func TestAnotherProcessCantAnswerOverTheWriterSocket(t *testing.T) {
 	h := newHarness(t)
-	w := h.wrapAs("wrapped", func(host *Host) { host.ExpectDaemon(testSecret) })
+	w := h.wrapAs("wrapped", func(host *Host) { host.ExpectDaemon(testSecret, "") })
 	personOnlyIn(t, w, true)
 	if got := run(t, helperSubmitFlag, "", writerSocketOf(h, w.id), itemJSON(t, yesTo("apr_person")), string(guardNone)); got != CodeNotPermitted {
 		t.Fatalf("a yes from another process: %s", got)

@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,26 +128,52 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 // on the way, and a connection that didn't prove itself can take nothing.
 const proveTries = 3
 
-// prove shows the writer at the other end of c that this is the daemon, with the
-// secret and the PIDs the kernel gave each end (Host.ExpectDaemon). With no secret it
-// does nothing, and only a writer in this process takes anything on c.
+// unverifiedError is a writer that answers, but that this daemon and it couldn't show
+// each other they are this home's: one has another secret, or something stands
+// between them. It isn't stuck, and nothing about it is for killing.
+type unverifiedError struct{ reason string }
+
+func (e *unverifiedError) Error() string { return "can't verify the writer: " + e.reason }
+
+// prove shows the writer at the other end of c that this is the daemon, and has the
+// writer show it is this home's, each with the secret and the PIDs the kernel gave
+// each end (Host.ExpectDaemon). With no secret it does nothing, and only a writer in
+// this process takes anything on c. A writer in this process needs no proof either.
 func (r *remote) prove(ctx context.Context, c *Client) error {
 	if len(r.secret) == 0 {
 		return nil
 	}
+	daemon := os.Getpid()
 	if c.server <= 0 {
-		return fmt.Errorf("api: writer of %s: the kernel didn't say which process serves %s", r.id, r.socket)
+		return &unverifiedError{fmt.Sprintf("the kernel didn't say which process serves %s", r.socket)}
+	}
+	if c.server == daemon {
+		return nil
 	}
 	var err error
 	for range proveTries {
+		var b [32]byte
+		if _, err = rand.Read(b[:]); err != nil {
+			return err
+		}
+		mine := hex.EncodeToString(b[:])
 		var ch writerChallenge
-		if err = c.Call(ctx, methodWriterChallenge, struct{}{}, &ch); err != nil {
+		if err = c.Call(ctx, methodWriterChallenge, writerChallengeParams{mine}, &ch); err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
-		daemon := os.Getpid()
+		if !hmac.Equal([]byte(ch.MAC), []byte(writerHostMAC(r.secret, r.id, mine, c.server, daemon))) {
+			return &unverifiedError{"the writer couldn't show it has this home's secret"}
+		}
 		p := writerProof{MAC: writerProofMAC(r.secret, r.id, ch.Nonce, daemon, c.server), Daemon: daemon, Host: c.server}
 		if err = c.Call(ctx, methodWriterProve, p, nil); err == nil {
 			return nil
+		}
+		var e *Error
+		if errors.As(err, &e) && e.Data.Code == CodeNotPermitted {
+			return &unverifiedError{"the writer refused this daemon's proof: " + e.Message}
 		}
 		if ctx.Err() != nil {
 			break

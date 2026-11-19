@@ -10442,6 +10442,16 @@
         "title": {
           "$ref": "#/$defs/Title"
         },
+        "unverifiedWriter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnverifiedWriter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "watchers": {
           "anyOf": [
             {
@@ -13682,6 +13692,17 @@
       },
       "required": [
         "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "UnverifiedWriter": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
       ],
       "type": "object"
     },

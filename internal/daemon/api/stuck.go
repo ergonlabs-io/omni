@@ -84,6 +84,14 @@ func (h *hub) dial(ctx context.Context, id event.SessionID) (sessionWriter, erro
 		sum, _ = h.sums.latest(ctx, id)
 	}
 	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout, h.changed, sum, h.secret)
+	var unverified *unverifiedError
+	h.mu.Lock()
+	if errors.As(err, &unverified) {
+		h.unverified[id] = unverified.reason
+	} else {
+		delete(h.unverified, id)
+	}
+	h.mu.Unlock()
 	if err != nil {
 		if !h.failing(id) {
 			h.logf("api: writer of %s: %v", id, err)
@@ -113,10 +121,19 @@ func (h *hub) keep(l *live, r *remote) {
 func (h *hub) forget(id event.SessionID) {
 	h.mu.Lock()
 	delete(h.misses, id)
+	delete(h.unverified, id)
 	h.mu.Unlock()
 	if h.writers != "" {
 		_ = os.Remove(h.socket(id))
 	}
+}
+
+// unverifiedWhy is why a session's writer answers and couldn't be verified, or "".
+// Such a writer is alive: it is never stuck, and never one to kill.
+func (h *hub) unverifiedWhy(id event.SessionID) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.unverified[id]
 }
 
 // failing reports whether a session's writer missed its last probe, which is when
@@ -155,7 +172,8 @@ func (h *hub) probe(ctx context.Context, id event.SessionID) bool {
 		return true
 	}
 	if err != nil {
-		return false
+		// A writer that answered and couldn't be verified answered all the same.
+		return h.unverifiedWhy(id) != ""
 	}
 	defer h.done(l)
 	r, ok := l.w.(*remote)

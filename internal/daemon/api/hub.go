@@ -72,6 +72,9 @@ type hub struct {
 	mu       sync.Mutex
 	sessions map[event.SessionID]*live
 	misses   map[event.SessionID]int // probes in a row its writer failed
+	// unverified is why the writer of a session that answers couldn't be verified as
+	// this home's, or this daemon to it, as of the last dial. Under hub.mu.
+	unverified map[event.SessionID]string
 }
 
 func newHub(store sessionlog.Store, sums *summaries, writers string, logf func(string, ...any)) *hub {
@@ -86,6 +89,7 @@ func newHub(store sessionlog.Store, sums *summaries, writers string, logf func(s
 		changed:      func(event.SessionID) {},
 		sessions:     map[event.SessionID]*live{},
 		misses:       map[event.SessionID]int{},
+		unverified:   map[event.SessionID]string{},
 	}
 }
 

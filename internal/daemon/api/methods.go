@@ -596,6 +596,8 @@ func (c *call) sessionOf(sum *summary) Session {
 	s := c.s.named(f.session(sum.meta, live))
 	if stuck {
 		s.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
+	} else if why := c.s.hub.unverifiedWhy(sum.meta.ID); why != "" {
+		s.UnverifiedWriter = &UnverifiedWriter{Reason: why}
 	}
 	return c.c.shownSession(s)
 }

@@ -851,10 +851,10 @@ type writerChild struct {
 	mode  string
 }
 
-func startWriterChild(t *testing.T, h *harness, id event.SessionID, mode string) *writerChild {
+func startWriterChild(t *testing.T, h *harness, id event.SessionID, mode string, env ...string) *writerChild {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestWriterChildProcess$")
-	cmd.Env = append(os.Environ(), "API_WRITER_CHILD="+string(id), "API_WRITER_HOME="+h.home)
+	cmd.Env = append(append(os.Environ(), "API_WRITER_CHILD="+string(id), "API_WRITER_HOME="+h.home), env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -909,7 +909,11 @@ func TestWriterChildProcess(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	host.ExpectDaemon(testSecret) // the harness daemon's
+	secret := testSecret // the harness daemon's, which runs in the test
+	if other := os.Getenv("API_WRITER_SECRET"); other != "" {
+		secret = []byte(other)
+	}
+	host.ExpectDaemon(secret, "")
 	dir := filepath.Join(home, "w")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		panic(err)

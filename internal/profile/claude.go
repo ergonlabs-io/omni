@@ -44,6 +44,16 @@ func claudeLimit(r Reach) (Limits, error) {
 			l.Args = append(l.Args, "--add-dir="+f.Path)
 		}
 	}
+	// omni doesn't turn Claude Code's sandbox on, so its commands reach the denied
+	// paths: the identity directory among them, and with it the secret the daemon
+	// proves itself with to this session's writer. The writer still takes a yes from
+	// a person-only question only from the daemon's own process, but an agent that
+	// set out to could stand in for that.
+	if len(r.Deny) > 0 {
+		l.Reachable = append(l.Reachable, fmt.Sprintf("Claude Code's commands can reach %s unless you have turned on Claude Code's sandbox, "+
+			"which omni doesn't: they could read the key that lets omni's daemon answer this session's approvals, so a question only a person "+
+			"should answer can't be kept from this agent's commands", listed(r.Deny)))
+	}
 	if len(kept) > 0 {
 		l.Gaps = append(l.Gaps, fmt.Sprintf("Claude Code's own file tools won't change %s, but commands it runs still can, "+
 			"unless you have turned on Claude Code's sandbox", listed(kept)))

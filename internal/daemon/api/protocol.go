@@ -538,6 +538,10 @@ type Session struct {
 	// StuckWriter is set while the process writing this session has stopped
 	// answering. It is what session.killWriter needs.
 	StuckWriter *StuckWriter `json:"stuckWriter,omitempty"`
+	// UnverifiedWriter is set while the process writing this session answers, and it
+	// and this daemon can't show each other they are this home's. It isn't stuck, and
+	// session.killWriter refuses it.
+	UnverifiedWriter *UnverifiedWriter `json:"unverifiedWriter,omitempty"`
 	// InputRefused is why session.submit refuses this session, in words a client
 	// shows a person. It is absent on a session that can read a message. Whatever has
 	// it can't be interrupted either: nothing on the log reaches its agent.
@@ -614,6 +618,11 @@ const (
 // process didn't say who it is.
 type StuckWriter struct {
 	PID int `json:"pid"`
+}
+
+// UnverifiedWriter is a writer that answers and couldn't be verified, and Reason why.
+type UnverifiedWriter struct {
+	Reason string `json:"reason"`
 }
 
 // GCParams asks to remove what has been kept past retention.

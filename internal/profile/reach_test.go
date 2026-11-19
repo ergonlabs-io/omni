@@ -71,6 +71,10 @@ func TestClaudesToolsAreDeniedAPath(t *testing.T) {
 	if got.Sandbox.Enabled != nil {
 		t.Error("the sandbox was switched")
 	}
+	// So the launch says what its commands can reach, and what that costs.
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "/h/.omni/run") || !strings.Contains(l.Reachable[0], "only a person") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
 }
 
 func TestClaudeStartsWithTheSessionsFolders(t *testing.T) {
