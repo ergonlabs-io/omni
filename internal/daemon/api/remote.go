@@ -42,6 +42,7 @@ var _ sessionWriter = (*remote)(nil)
 type remote struct {
 	id     event.SessionID
 	socket string
+	secret []byte // what proves each connection is the daemon's; nil for none
 	info   WriterInfo
 	calls  *Client
 	mirror *Client
@@ -61,7 +62,7 @@ type remote struct {
 // connecting. It starts from sum, the session's summary, if there is one and the log
 // is as far on as that: then only what is past it comes over the socket. The caller
 // owns the result, which ends with close.
-func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout time.Duration, changed func(event.SessionID), sum *summary) (*remote, error) {
+func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout time.Duration, changed func(event.SessionID), sum *summary, secret []byte) (*remote, error) {
 	hello, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	calls, err := connect(hello, socket)
@@ -71,6 +72,7 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 	r := &remote{
 		id:      id,
 		socket:  socket,
+		secret:  secret,
 		changed: changed,
 		calls:   calls,
 		fold:    foldOf(nil),
@@ -86,8 +88,16 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 		calls.Close()
 		return nil, fmt.Errorf("api: socket %s is session %s", socket, r.info.Session)
 	}
+	if err := r.prove(hello, calls); err != nil {
+		calls.Close()
+		return nil, err
+	}
 	if r.mirror, err = connect(hello, socket); err != nil {
 		calls.Close()
+		return nil, err
+	}
+	if err := r.prove(hello, r.mirror); err != nil {
+		r.hangUp()
 		return nil, err
 	}
 	var from uint64
@@ -108,6 +118,39 @@ func dialWriter(ctx context.Context, id event.SessionID, socket string, timeout 
 		return nil, err
 	}
 	return r, nil
+}
+
+// proveTries is how often a connection answers a writer's challenge before giving up
+// on it. A proof can't come out wrong one time and right the next, but a call can fail
+// on the way, and a connection that didn't prove itself can take nothing.
+const proveTries = 3
+
+// prove shows the writer at the other end of c that this is the daemon, with the
+// secret and the PIDs the kernel gave each end (Host.ExpectDaemon). With no secret it
+// does nothing, and only a writer in this process takes anything on c.
+func (r *remote) prove(ctx context.Context, c *Client) error {
+	if len(r.secret) == 0 {
+		return nil
+	}
+	if c.server <= 0 {
+		return fmt.Errorf("api: writer of %s: the kernel didn't say which process serves %s", r.id, r.socket)
+	}
+	var err error
+	for range proveTries {
+		var ch writerChallenge
+		if err = c.Call(ctx, methodWriterChallenge, struct{}{}, &ch); err != nil {
+			continue
+		}
+		daemon := os.Getpid()
+		p := writerProof{MAC: writerProofMAC(r.secret, r.id, ch.Nonce, daemon, c.server), Daemon: daemon, Host: c.server}
+		if err = c.Call(ctx, methodWriterProve, p, nil); err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return fmt.Errorf("api: writer of %s: proving this is the daemon: %w", r.id, err)
 }
 
 // follow keeps the fold up to date until the writer goes. A gap here isn't worth
@@ -310,6 +353,10 @@ func (r *remote) Subscribe(ctx context.Context, from uint64) (sessionlog.Subscri
 	c, err := connect(dial, r.socket)
 	if err != nil {
 		return nil, fmt.Errorf("%w: writer of %s: %v", sessionlog.ErrLeaseHeld, r.id, err)
+	}
+	if err := r.prove(dial, c); err != nil {
+		c.Close()
+		return nil, err
 	}
 	if err := c.Call(dial, methodWriterSubscribe, writerSubscribe{from}, nil); err != nil {
 		c.Close()

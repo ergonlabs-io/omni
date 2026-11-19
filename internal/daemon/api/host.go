@@ -2,11 +2,16 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -29,6 +34,8 @@ const (
 	methodWriterTaint     = "writer.taint"
 	methodWriterSubscribe = "writer.subscribe"
 	methodWriterPing      = "writer.ping"
+	methodWriterChallenge = "writer.challenge"
+	methodWriterProve     = "writer.prove"
 
 	noteWriterEntry = "writer.entry"
 	noteWriterEnd   = "writer.end"
@@ -72,6 +79,19 @@ type writerSubscribe struct {
 	From uint64 `json:"from"`
 }
 
+type writerChallenge struct {
+	Nonce string `json:"nonce"`
+}
+
+type writerProof struct {
+	// MAC is writerProofMAC of the last challenge on this connection.
+	MAC string `json:"mac"`
+	// Daemon is the daemon's PID, as it says, and Host the PID the kernel told the
+	// daemon is at the other end of the connection.
+	Daemon int `json:"daemon"`
+	Host   int `json:"host"`
+}
+
 type writerEnd struct {
 	Reason string `json:"reason"`
 }
@@ -93,12 +113,12 @@ type Host struct {
 	// pid is the process this says it is, which tests set to one they can end. Zero is
 	// this one.
 	pid int
-	// daemonSocket is the daemon's own socket, set before Serve: whatever process serves
-	// it is the daemon, and a connection from that process may choose its guards.
-	daemonSocket string
-	// fromDaemon says whether the process that opened a connection is the daemon, or
-	// this one. Tests replace it to be someone else.
-	fromDaemon func(pid int) bool
+	// secret is what only the daemon and this process can read, set before Serve: a
+	// connection that proves it holds it is the daemon's (ExpectDaemon).
+	secret []byte
+	// self is the PID trusted as this process's own, 0 for os.Getpid(). A test sets
+	// -1 to be a stranger from inside the process.
+	self int
 
 	http *http.Server
 	wg   sync.WaitGroup
@@ -133,7 +153,6 @@ func NewHostFrom(ctx context.Context, id event.SessionID, log sessionlog.Log, le
 		return nil, err
 	}
 	h := &Host{Log: log, id: id, w: w, conns: map[*hostConn]struct{}{}}
-	h.fromDaemon = h.isDaemon
 	h.http = &http.Server{
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: h.serveConn},
 		ReadHeaderTimeout: headerTimeout,
@@ -150,44 +169,78 @@ func hostConnContext(ctx context.Context, nc net.Conn) context.Context {
 	return context.WithValue(ctx, hostPeerKey{}, peer.Of(nc))
 }
 
-// ExpectDaemon names the daemon's own socket, so that the daemon can be told from
-// anything else that reaches the writer socket. Call it before Serve.
+// ExpectDaemon takes the secret the daemon proves itself with (WriterSecret). Call
+// it before Serve.
 //
 // The writer socket is under the daemon's run directory, and what keeps a wrapped
 // agent from reaching it is the agent's own sandbox, told at launch to deny that
-// directory. That is the agent's to enforce, not omni's, and it can be off or have
-// gaps, as can a command the agent runs outside it. So the socket doesn't take the
-// guard a caller names on its word: only the daemon, which checks a person's approval
-// token before it names a weaker guard, can choose one (see once).
-func (h *Host) ExpectDaemon(socket string) { h.daemonSocket = socket }
+// directory and the identity directory where the secret is. That is the agent's to
+// enforce, not omni's, and it can be off or have gaps, as can a command the agent runs
+// outside it. So the socket takes nothing that writes or reads the session from a
+// connection until it has proved to be the daemon's, by answering a challenge with the
+// secret. Anything that could serve the run directory's sockets in the daemon's place
+// still can't answer one.
+//
+// The proof also names the two processes at its ends as the kernel gave them to each,
+// so it can't be relayed: something that put its own socket at this one's path, and
+// passed the daemon's answer on, is a third process, and neither end's PID is its.
+//
+// None of this holds against a process of the same user outside every sandbox: that
+// can read the secret, or the daemon's memory. It is for a sandbox with gaps.
+func (h *Host) ExpectDaemon(secret []byte) { h.secret = secret }
 
-// daemonDialTimeout bounds asking the kernel who serves the daemon's socket.
-const daemonDialTimeout = 2 * time.Second
+// isSelf says the kernel named this process as the one that connected. A PID it won't
+// give, as from another PID namespace, is nobody.
+func (h *Host) isSelf(pid int) bool {
+	self := h.self
+	if self == 0 {
+		self = os.Getpid()
+	}
+	return pid > 0 && pid == self
+}
 
-// isDaemon says pid is this process, or the one serving the daemon's socket. The kernel
-// gives both PIDs, the second on a connection this makes to the socket, so a caller
-// can't claim either. Whoever serves that socket is already who every omni command
-// trusts as the daemon: a process that could serve it in the daemon's place could
-// stand in for it everywhere, and gains nothing more here. A PID the kernel won't give,
-// as from another PID namespace, is never the daemon.
-func (h *Host) isDaemon(pid int) bool {
-	if pid <= 0 {
-		return false
+// writerProofMAC is the daemon's answer to nonce on a connection from daemon to host,
+// both PIDs as the kernel gave them.
+func writerProofMAC(secret []byte, id event.SessionID, nonce string, daemon, host int) string {
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte("omni writer proof v1\x00" + string(id) + "\x00" + nonce + "\x00" + strconv.Itoa(daemon) + "\x00" + strconv.Itoa(host)))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// challenge is a new nonce for this connection, which the next proof answers.
+func (c *hostConn) challenge() (writerChallenge, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return writerChallenge{}, err
 	}
-	if pid == os.Getpid() {
-		return true
+	c.nonce = hex.EncodeToString(b[:])
+	return writerChallenge{c.nonce}, nil
+}
+
+// prove checks an answer to the last challenge, which it uses up either way. A failed
+// one leaves the connection as it was, and the daemon can ask again.
+func (c *hostConn) prove(p writerProof) error {
+	nonce := c.nonce
+	c.nonce = ""
+	// The kernel already named this process as the one that connected, which is
+	// more than a proof says.
+	if c.daemon {
+		return nil
 	}
-	if h.daemonSocket == "" {
-		return false
+	h := c.h
+	ok := nonce != "" && len(h.secret) > 0 && c.peer > 0 && p.Daemon == c.peer && p.Host == os.Getpid() &&
+		hmac.Equal([]byte(p.MAC), []byte(writerProofMAC(h.secret, h.id, nonce, p.Daemon, p.Host)))
+	if !ok {
+		return fail(rpcServerError, CodeNotPermitted, "not the daemon's proof")
 	}
-	d := net.Dialer{Timeout: daemonDialTimeout}
-	nc, err := d.Dial("unix", h.daemonSocket)
-	if err != nil {
-		return false
-	}
-	defer nc.Close()
-	server := peer.Of(nc)
-	return server > 0 && server == pid
+	c.daemon = true
+	return nil
+}
+
+// strangerRefused is what a connection gets for anything but saying hello, until it
+// has proved to be the daemon's.
+func strangerRefused(method string) error {
+	return fail(rpcServerError, CodeNotPermitted, "only the daemon can use %s on a session's writer socket", method)
 }
 
 func (h *Host) processID() int {
@@ -327,8 +380,8 @@ func (h *Host) serveConn(ws *websocket.Conn) {
 	h.mu.Unlock()
 	defer h.wg.Done()
 
-	pid, _ := ws.Request().Context().Value(hostPeerKey{}).(int)
-	c.daemon = h.fromDaemon(pid)
+	c.peer, _ = ws.Request().Context().Value(hostPeerKey{}).(int)
+	c.daemon = h.isSelf(c.peer)
 
 	c.run()
 
@@ -350,9 +403,13 @@ type hostConn struct {
 	sendMu sync.Mutex
 	pump   sync.WaitGroup
 	sub    bool
-	// daemon says the daemon opened this connection, so its guards are its own to
-	// choose. Anything else gets the guards a client with no approval token gets.
+	// peer is the PID the kernel gave as this connection arrived, 0 for none.
+	peer int
+	// daemon says the connection is the daemon's, proved or from this very process.
+	// Until it is, all it can do is say hello and be challenged. Requests run one at a
+	// time, so these need no lock.
 	daemon bool
+	nonce  string
 }
 
 func (c *hostConn) run() {
@@ -395,19 +452,26 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		return WriterInfo{Protocol: WriterProtocol, Session: c.h.id, PID: c.h.processID(), Epoch: w.epoch(), Head: w.ping(), BridgeKey: c.h.bridgeKey, BrowserKey: c.h.browserKey}, nil, nil
 	case methodWriterPing:
 		return writerSeq{w.ping()}, nil, nil
+	case methodWriterChallenge:
+		ch, err := c.challenge()
+		return ch, nil, err
+	case methodWriterProve:
+		var p writerProof
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, nil, invalidParams("%v", err)
+		}
+		return Empty{}, nil, c.prove(p)
+	}
+	if !c.daemon {
+		return nil, nil, strangerRefused(req.Method)
+	}
+	switch req.Method {
 	case methodWriterSubmit:
 		var p writerSubmit
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, nil, invalidParams("%v", err)
 		}
-		g := p.Guard
-		if !c.daemon {
-			var err error
-			if g, err = guardForStranger(p.Item.Body); err != nil {
-				return nil, nil, err
-			}
-		}
-		seq, err := w.once(c.ctx, p.Item, g)
+		seq, err := w.once(c.ctx, p.Item, p.Guard)
 		return writerSeq{seq}, nil, err
 	case methodWriterTaint:
 		var t event.Taint
@@ -434,24 +498,6 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		}, nil
 	}
 	return nil, nil, fail(rpcMethodNotFound, CodeMethodNotFound, "no method %q", req.Method)
-}
-
-// guardForStranger is the guard on what a process other than the daemon submits,
-// whatever guard it named. It may answer an approval or change a grant as a client of
-// the daemon with no approval token may, so a yes to a person-only question or in a
-// tainted session is refused, as is more access for a tainted session. The daemon
-// writes everything else, and checks it on its own socket first, so nothing else
-// takes it from here.
-func guardForStranger(b event.Body) (guard, error) {
-	switch b.(type) {
-	case event.ApprovalDecision:
-		return guardCleanDecision, nil
-	case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
-		return guardCleanGrant, nil
-	case nil:
-		return guardNone, invalidParams("an item needs a body")
-	}
-	return guardNone, fail(rpcServerError, CodeNotPermitted, "only the daemon writes %s to a session over its writer socket", b.ItemKind())
 }
 
 func (c *hostConn) forward(sub sessionlog.Subscription) {

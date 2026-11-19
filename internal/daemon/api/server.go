@@ -279,9 +279,13 @@ type Config struct {
 	// Artifacts keeps attached files. Without it a file is refused.
 	Artifacts *artifacts.Store
 	Writers   string // where launch processes put their sockets; empty for none
-	Version   string // the daemon's build
-	Device    string // this machine's name, where there's no Names to say
-	Logger    *log.Logger
+	// WriterSecret is what this daemon proves itself with to a launch process's
+	// writer socket (Host.ExpectDaemon). Without it, only a writer in this process
+	// takes anything from it.
+	WriterSecret []byte
+	Version      string // the daemon's build
+	Device       string // this machine's name, where there's no Names to say
+	Logger       *log.Logger
 	// Spend is the day ledger every session's spending goes in, wrapped agents' from
 	// their proxies and native sessions' from here. Breakers is where trips and the
 	// clearances a person gives are kept. Nil keeps neither: a day then counts native
@@ -477,6 +481,7 @@ func New(cfg Config) *Server {
 	}
 	s.sums = newSummaries(cfg.Sessions, cfg.SummaryFile, cfg.Logger)
 	s.hub = newHub(cfg.Sessions, s.sums, cfg.Writers, s.logf)
+	s.hub.secret = cfg.WriterSecret
 	s.hub.runs = runs
 	s.roster = newRoster(s)
 	s.watching.touch = s.roster.touch

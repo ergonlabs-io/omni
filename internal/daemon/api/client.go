@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/peer"
 )
 
 // notificationBuffer is how many notifications a Client holds for a slow reader.
@@ -28,7 +29,10 @@ type Notification struct {
 
 // Client is a connection to the daemon, past its handshake.
 type Client struct {
-	ws     *websocket.Conn
+	ws *websocket.Conn
+	// server is the PID the kernel gave for the process serving the socket, as this
+	// connected, 0 for none.
+	server int
 	nextID atomic.Int64
 	notes  chan Notification
 	done   chan struct{}
@@ -61,6 +65,7 @@ func connect(ctx context.Context, socket string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	server := peer.Of(nc)
 	cfg, err := websocket.NewConfig("ws://omni/", localOrigin)
 	if err != nil {
 		nc.Close()
@@ -77,6 +82,7 @@ func connect(ctx context.Context, socket string) (*Client, error) {
 	nc.SetDeadline(time.Time{})
 	c := &Client{
 		ws:      ws,
+		server:  server,
 		notes:   make(chan Notification, notificationBuffer),
 		done:    make(chan struct{}),
 		pending: map[string]chan response{},

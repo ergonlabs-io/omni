@@ -138,7 +138,7 @@ func TestARemoteWriterIsMetFromItsSummary(t *testing.T) {
 	marked.fold.prompt = "from the summary"
 	meet := func(sum *summary) *fold {
 		t.Helper()
-		r, err := dialWriter(context.Background(), w.id, WriterSocket(filepath.Join(h.home, "w"), w.id), 5*time.Second, func(event.SessionID) {}, sum)
+		r, err := dialWriter(context.Background(), w.id, WriterSocket(filepath.Join(h.home, "w"), w.id), 5*time.Second, func(event.SessionID) {}, sum, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

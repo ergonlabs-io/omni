@@ -423,9 +423,11 @@ func planSession(home string) daemon.WrappedPlan {
 // the path it names.
 //
 // This deny is what keeps the session's writer socket, under the run directory, out
-// of the agent's reach, and it is the agent's sandbox that enforces it. Where that
-// sandbox is off or has gaps, the writer still takes only what a client with no
-// approval token could do from anything but the daemon (api.Host.ExpectDaemon).
+// of the agent's reach, and the identity directory's is what keeps the writer secret,
+// which the daemon proves itself with there, out of it too. It is the agent's sandbox
+// that enforces both. Where it has a gap into the run directory alone, the writer
+// socket still takes nothing from anything but the daemon (api.Host.ExpectDaemon). An
+// agent with no sandbox at all can read the secret, as it can anything of this user's.
 func runLimits(p *profile.Profile, home string, folders []event.Folder, userEnv map[string]string, agentArgs []string) (profile.Limits, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -495,7 +497,13 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *t
 			return host
 		}
 		reach.offer(host)
-		host.ExpectDaemon(daemon.PathsFor(home).Socket)
+		// Without the secret the daemon can't prove itself here, so it can't read
+		// or write the session: a warning, as with no socket.
+		if secret, err := daemon.WriterSecret(home); err != nil {
+			warnNoDaemon(err)
+		} else {
+			host.ExpectDaemon(secret)
+		}
 		host.Serve(ln)
 		taint.served.Store(true)
 		return host

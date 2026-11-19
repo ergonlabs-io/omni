@@ -83,7 +83,7 @@ func (h *hub) dial(ctx context.Context, id event.SessionID) (sessionWriter, erro
 	if h.sums != nil {
 		sum, _ = h.sums.latest(ctx, id)
 	}
-	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout, h.changed, sum)
+	r, err := dialWriter(ctx, id, h.socket(id), h.probeTimeout, h.changed, sum, h.secret)
 	if err != nil {
 		if !h.failing(id) {
 			h.logf("api: writer of %s: %v", id, err)

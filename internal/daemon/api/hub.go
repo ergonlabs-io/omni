@@ -56,6 +56,7 @@ type hub struct {
 	store   sessionlog.Store
 	sums    *summaries
 	writers string // the directory of writer sockets; empty if there are none
+	secret  []byte // what proves this is the daemon to a writer (Host.ExpectDaemon)
 	logf    func(string, ...any)
 
 	// runs is what opening a session is under. Whoever gets there first does the

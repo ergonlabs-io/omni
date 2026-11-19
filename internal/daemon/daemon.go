@@ -190,6 +190,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
+	// What proves this is the daemon to a wrapped session's writer, kept with the key.
+	writerSecret, err := WriterSecret(home)
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	raiseFileLimit(logger)
 	if err := prepareServers(p); err != nil {
 		return fmt.Errorf("daemon: %w", err)
@@ -367,6 +372,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		PeerControl:      peerControl(peers),
 		Wrapped:          &Headless{Settings: settings, Logf: logger.Printf},
 		Writers:          p.Writers,
+		WriterSecret:     writerSecret,
 		Version:          Version,
 		Names:            names,
 		Logger:           logger,

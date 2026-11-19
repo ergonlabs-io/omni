@@ -909,6 +909,7 @@ func TestWriterChildProcess(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
+	host.ExpectDaemon(testSecret) // the harness daemon's
 	dir := filepath.Join(home, "w")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		panic(err)
