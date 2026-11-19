@@ -5,7 +5,7 @@
 Portions of `internal/docs/engine.mjs` (the workbook operations and the docx and pptx
 page renders) are derived from `@betteroffice/agents` 0.3.0.
 
-Copyright OpenOOXML. Licensed under the Apache License, Version 2.0 (the text is below).
+Copyright 2026 Elia Hilse, The OpenOOXML Project. Licensed under the Apache License, Version 2.0 (the text is below).
 The package ships no NOTICE file, so there is none to carry over.
 
 Modified by Ergonlabs, Inc., 2026: rewritten on the raw `@betteroffice/xlsx`,

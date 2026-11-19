@@ -207,8 +207,9 @@ install: build
 	install -m 0755 bin/$(BIN) $(PREFIX)/bin/$(BIN)
 
 # Release artifacts. install.sh downloads exactly these names, so the two
-# must change together: omni_<version>_<os>_<arch>.tar.gz containing a bare
-# `omni`, plus a checksums.txt the installer verifies against.
+# must change together: omni_<version>_<os>_<arch>.tar.gz containing `omni` and
+# THIRD_PARTY_NOTICES.md (the binary embeds Apache-2.0 derived code, whose notice
+# must travel with it), plus a checksums.txt the installer verifies against.
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 
 dist:
@@ -219,7 +220,9 @@ dist:
 		echo "  $$os/$$arch"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
 			go build -ldflags "$(LDFLAGS)" -o dist/$(BIN) $(PKG) || exit 1; \
-		tar -czf dist/$(BIN)_$(DIST_VERSION)_$${os}_$${arch}.tar.gz -C dist $(BIN) || exit 1; \
+		cp THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md || exit 1; \
+		tar -czf dist/$(BIN)_$(DIST_VERSION)_$${os}_$${arch}.tar.gz -C dist $(BIN) THIRD_PARTY_NOTICES.md || exit 1; \
+		rm -f dist/THIRD_PARTY_NOTICES.md; \
 		rm -f dist/$(BIN); \
 	done
 	@cd dist && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt

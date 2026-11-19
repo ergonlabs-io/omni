@@ -1,8 +1,9 @@
 // Apache-2.0 attribution. The workbook operations (the xlsx() section) and the page
 // renders (renderDocx, renderPptx) below are derived from @betteroffice/agents 0.3.0,
-// Copyright OpenOOXML, licensed under the Apache License, Version 2.0
-// (https://www.apache.org/licenses/LICENSE-2.0); the licence text and this notice are in
-// THIRD_PARTY_NOTICES.md at the repository root. agents 0.3.0 ships no NOTICE file.
+// Copyright 2026 Elia Hilse, The OpenOOXML Project, licensed under the Apache License,
+// Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0); the licence text and this
+// notice are in THIRD_PARTY_NOTICES.md at the repository root. agents 0.3.0 ships no
+// NOTICE file.
 //
 // Modified by Ergonlabs, Inc., 2026: rewritten on the raw @betteroffice/xlsx, docx and
 // pptx packages, with the error contract, limits, paging and truncation flag changed to
@@ -185,6 +186,8 @@ async function open(bytes) {
 }
 const ok = (r) => { if (!r.ok) fail(r.failure.code); return r; };
 const sheetsOf = (h) => { const i = h.sheetInfo(); return i.sheetNames.map((name, k) => ({ name, id: i.sheetIds[k], index: k })); };
+// Sheets are named by their names: the worker never sends agents' sheet:N ids (nothing in
+// omni's Go side builds one), so they are not accepted here.
 const sheetNamed = (h, name) => sheetsOf(h).find((s) => s.name === name) ?? fail('UNKNOWN_SHEET');
 
 // usedRange and kind of each sheet, as agents' outline gets them.
@@ -218,6 +221,9 @@ function readRange(h, sheetName, range) {
 
 // ---- what we own: the write path (agents' writeXlsx, version check and limits) ----
 function write(h, sheetName, range, matrix, kind) {
+  // The batch's size is checked before anything in it, as agents' batch() did: the
+  // edit as it was given, serialized, must fit in 64000 characters.
+  if (JSON.stringify([{ sheet: sheetName, range, [kind]: matrix }]).length > 64e3) fail('EDIT_LIMIT');
   const sheet = sheetNamed(h, sheetName);
   const b = corners(range);
   if (b.rows * b.cols > 1024) fail('RANGE_LIMIT');
@@ -235,7 +241,9 @@ function recalculate(h) {
   let touched = 0;
   for (const s of outline(h)) {
     if (!s.usedRange) continue;
-    const f = [...cellsOf(h, s, s.usedRange)].find((c) => c.formula);
+    // Read a row at a time and stop at the first formula: a used range can reach XFD1048576.
+    let f = null;
+    for (const c of cellsOf(h, s, s.usedRange)) if (c.formula) { f = c; break; }
     if (!f) continue;
     for (const formula of ['=0', '=' + f.formula.replace(/^=/, '')]) write(h, s.name, f.a1, [[formula]], 'formulas');
     touched++;
@@ -320,7 +328,11 @@ async function xlsx(req, bytes) {
         break;
       case 'recalculate':
         res.cells = [];
-        for (const c of req.cells ?? []) res.cells.push(...readRange(h, c.sheet, c.range));
+        for (const c of req.cells ?? []) {
+          const found = readRange(h, c.sheet, c.range);
+          if (found.cut) res.truncated = 'cells';
+          res.cells.push(...found);
+        }
         break;
       case 'edit':
         res.applied = [];
@@ -353,6 +365,19 @@ async function xlsx(req, bytes) {
   return res;
 }
 
+// Warning is one of our own sentences about an image. Any other failure (a decoder's
+// message can carry the document's bytes or a path) is replaced by a fixed sentence.
+class Warning extends Error {}
+
+// How this differs from agents' render, on purpose: agents rendered a fork of the session
+// (openDocx + loadState) and laid the document out again for each page, and made a new font
+// provider for each slide, counting a deck's slides with a paged outline that could stop with
+// TEXT_TRUNCATED or PAGE_LIMIT. Here the session is the one just seeded from the bytes (no
+// edit has been made, so a fork is the same document, tracked changes included), the layout
+// is done once, one font provider serves the deck, and the slide count is the snapshot's.
+// The differential tests compare the PNGs byte for byte, with tracked changes and a slide of
+// 150 shapes among the cases.
+
 // ---- docx: lay the whole document out once, paint the pages asked for ----
 async function renderDocx(req, bytes) {
   const { createCanvas, loadImage, Path2D } = await import('@napi-rs/canvas');
@@ -364,8 +389,11 @@ async function renderDocx(req, bytes) {
   const { buildRustDisplayList, drawDisplayPage, GlyphCache } = await import('@betteroffice/docx/layout/render');
   const session = await createYrsSession();
   try {
+    // A page named must be a whole number from 1 to 100000, as agents' render() checked.
+    for (const n of req.pages ?? []) if (!Number.isSafeInteger(n) || n < 1 || n > 1e5) fail('INVALID_ARGUMENT');
     session.seedFromDocx(bytes);
     const document = session.materializeDocx();
+    if (!document) fail('UNSUPPORTED');
     const source = createRustMeasureSource({ engine: session, bundled: createFontProvider() });
     const request = buildResidentRegionLayoutRequest(document, 0, {});
     const requirements = JSON.parse(session.layoutFontRequirementsJson(JSON.stringify(request)));
@@ -387,7 +415,7 @@ async function renderDocx(req, bytes) {
       // A first page past the end is an error, as agents' renderer made it; a later one ends the run.
       if (i > display.pages.length) { if (!out.pages.length) fail('PAGE_OUT_OF_RANGE'); break; }
       const page = display.pages[i - 1];
-      if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || Math.ceil(page.width) * Math.ceil(page.height) > 16e6) fail('PAGE_TOO_LARGE');
+      if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || page.height <= 0 || Math.ceil(page.width) * Math.ceil(page.height) > 16e6) fail('PAGE_TOO_LARGE');
       const canvas = createCanvas(Math.ceil(page.width), Math.ceil(page.height));
       const warnings = new Set(['Preview uses BetterOffice layout and bundled substitute fonts; compare with the target Office application when exact fidelity matters.']);
       if (!notesConverged) warnings.add('Footnote pagination did not converge.');
@@ -404,15 +432,15 @@ async function renderDocx(req, bytes) {
           const file = bySource.get(id) ?? media?.get(id) ?? (target ? media?.get(target) ?? media?.get(`word/${target}`) : undefined);
           let image = null;
           try {
-            if (!file) throw new Error('Image unavailable in the embedded document media.');
-            if (file.data.byteLength > 16 * 1024 * 1024) throw new Error('An embedded image exceeds the preview image limits.');
+            if (!file) throw new Warning('Image unavailable in the embedded document media.');
+            if (file.data.byteLength > 16 * 1024 * 1024) throw new Warning('An embedded image exceeds the preview image limits.');
             const size = imageSize(new Uint8Array(file.data));
             const px = size.width * size.height;
-            if (!['png', 'jpg', 'gif', 'webp', 'bmp', 'ico'].includes(size.type ?? '')) throw new Error('An embedded image uses an unsupported encoding; previews support raster images only.');
-            if (!Number.isSafeInteger(px) || px <= 0 || px > 16e6 || decoded + px > 64e6) throw new Error('An embedded image exceeds the preview image limits.');
+            if (!['png', 'jpg', 'gif', 'webp', 'bmp', 'ico'].includes(size.type ?? '')) throw new Warning('An embedded image uses an unsupported encoding; previews support raster images only.');
+            if (!Number.isSafeInteger(px) || px <= 0 || px > 16e6 || decoded + px > 64e6) throw new Warning('An embedded image exceeds the preview image limits.');
             decoded += px;
             image = await loadImage(Buffer.from(file.data));
-          } catch (e) { warnings.add(e.message); }
+          } catch (e) { warnings.add(e instanceof Warning ? e.message : 'An embedded image could not be decoded.'); }
           images.set(id, image);
           return image;
         },
@@ -476,14 +504,14 @@ async function paintPptx(handle, page, scale, provider) {
     let result = null;
     try {
       const b = handle.mediaBytes(asset);
-      if (b.length > 8 * 1024 * 1024) throw new Error('Image exceeds the 8 MiB preview limit.');
+      if (b.length > 8 * 1024 * 1024) throw new Warning('Image exceeds the 8 MiB preview limit.');
       const info = imageSize(b);
-      if (!['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(info.type ?? '')) throw new Error('Image preview supports raster images only.');
+      if (!['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(info.type ?? '')) throw new Warning('Image preview supports raster images only.');
       const px = info.width * info.height;
-      if (!Number.isSafeInteger(px) || px <= 0 || px > 16e6 || pixels + px > 32e6) throw new Error('Image exceeds the preview pixel limit.');
+      if (!Number.isSafeInteger(px) || px <= 0 || px > 16e6 || pixels + px > 32e6) throw new Warning('Image exceeds the preview pixel limit.');
       pixels += px;
       result = await loadImage(Buffer.from(b));
-    } catch (e) { warnings.add(e.message); }
+    } catch (e) { warnings.add(e instanceof Warning ? e.message : 'Image could not be decoded.'); }
     cache.set(asset, result);
     return result;
   };
