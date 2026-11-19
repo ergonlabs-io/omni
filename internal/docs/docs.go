@@ -89,6 +89,9 @@ const (
 	OpRead Op = "read"
 	// OpEdit applies Edits in order and saves the result. It names the Hash
 	// of the view it was made from, and is refused if the file has changed.
+	// Every anchor and slide number is that view's: the engine finds each place
+	// before it makes the first edit, so an earlier edit doesn't renumber a
+	// later one's, and a place an earlier edit changed or removed is refused.
 	OpEdit Op = "edit"
 	// OpRender draws pages or slides as PNG files.
 	OpRender Op = "render"
@@ -373,7 +376,9 @@ func engineSentence(op Op, code string) *Error {
 		e.Kind = Unreadable
 		e.Sentence = "The document engine couldn't read this document."
 	case code == "ANCHOR_MISMATCH":
-		e.Sentence = "The document engine reads that anchor's place differently from the view, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
+		// Also a place an earlier edit of the same call changed or removed: every
+		// anchor names its place as the view showed it, before any of the edits.
+		e.Sentence = "The document engine reads that anchor's place differently from the view, or an earlier edit in the same call changed or removed it, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
 	case code == "STALE_VERSION" || code == "STALE_TARGET" || code == "STALE_CURSOR":
 		// The engine's own version or revision no longer matches what the edit
 		// read: the document changed between the read and the edit.

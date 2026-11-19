@@ -3,6 +3,7 @@ package docs
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,15 +39,36 @@ const win = (text, o = {}, def = 4000, max = 16000, cap = fx.window) => {
 let proposed = [];
 let writes = [];
 const docx = () => {
-  const ps = fx.paragraphs;
-  const item = (p, i) => ({ ref: 'r' + (i + 1), revision: 1, story: 'body', paragraph: i + 1, style: p.style ?? '', text: p.text.slice(0, 120), length: p.text.length });
+  // A paragraph keeps its ref and has a revision an edit to it moves on, as the
+  // package's do; an inserted one gets a new ref.
+  const ps = fx.paragraphs.map((p, i) => ({ ...p, ref: 'r' + (i + 1), revision: 1 }));
+  let next = ps.length + 1;
+  const item = (p, i) => ({ ref: p.ref, revision: p.revision, story: 'body', paragraph: i + 1, style: p.style ?? '', text: p.text.slice(0, 120), length: p.text.length });
+  const get = (ref) => ps.find((p) => p.ref === ref) ?? fail('UNKNOWN_REF');
   return {
     overview: () => ({ version: 7, stories: [{ story: 'body' }], nextOffset: null }),
     list: (o = {}) => { const off = o.offset ?? 0, lim = o.limit ?? 30; return { items: ps.slice(off, off + lim).map((p, k) => item(p, off + k)), nextOffset: off + lim < ps.length ? off + lim : null, total: ps.length }; },
-    read: (ref, o) => { const i = Number(ref.slice(1)) - 1; return { ref, revision: 1, story: 'body', style: '', ...win(ps[i].text, o, 4000, 16000, fx.runLen ? 100 * fx.runLen : fx.window) }; },
-    propose: (i) => { proposed.push(i.edits[0]); return { id: 'p1' }; },
-    accept: () => ({ changes: 1 }),
-    export: () => Buffer.from(JSON.stringify({ proposed })),
+    read: (ref, o) => { const p = get(ref); return { ref, revision: p.revision, story: 'body', style: '', ...win(p.text, o, 4000, 16000, fx.runLen ? 100 * fx.runLen : fx.window) }; },
+    propose: (i) => { proposed.push(i.edits[0]); return { id: 'p' + proposed.length }; },
+    accept: (id) => {
+      const e = proposed[Number(id.slice(1)) - 1];
+      if (e.ref) {
+        const p = get(e.ref);
+        if (p.revision !== e.revision) fail('STALE_TARGET');
+        p.text = p.text.slice(0, e.start) + e.newText + p.text.slice(e.start + e.oldText.length);
+        p.revision++;
+      }
+      return { changes: 1 };
+    },
+    edit: (i) => {
+      for (const e of i.edits) {
+        if (e.op !== 'insert_paragraphs') fail('UNSUPPORTED');
+        const at = ps.indexOf(get(e.after));
+        ps.splice(at + 1, 0, ...e.paragraphs.map((x) => ({ text: x.text, style: x.style, ref: 'r' + next++, revision: 1 })));
+      }
+      return { applied: true };
+    },
+    export: () => Buffer.from(JSON.stringify({ proposed, paragraphs: ps.map((p) => p.text) })),
     close: () => {},
   };
 };
@@ -94,12 +116,19 @@ const pptx = () => {
       const e = i.edits[0];
       writes.push(e);
       if (e.op === 'find_replace') {
-        const n = slides.flatMap((s) => (e.slide && s.id !== e.slide ? [] : flat(s))).filter((x) => !e.shape || x.id === e.shape).reduce((a, x) => a + (x.real ?? x.text).split(e.query).length - 1, 0);
+        const hit = slides.flatMap((s) => (e.slide && s.id !== e.slide ? [] : flat(s))).filter((x) => !e.shape || x.id === e.shape);
+        const n = hit.reduce((a, x) => a + (x.real ?? x.text).split(e.query).length - 1, 0);
+        for (const x of hit) if (x.real == null) x.text = x.text.split(e.query).join(e.replacement);
         return { applied: true, version: 'dv1', results: [{ index: 0, op: e.op, changed: n > 0, replacements: n }] };
       }
+      // Slides are moved, deleted and added as the package does, by id.
+      const where = (id) => { const k = slides.findIndex((s) => s.id === id); if (k < 0) fail('UNKNOWN_TARGET'); return k; };
+      if (e.op === 'delete_slide') slides.splice(where(e.slide), 1);
+      if (e.op === 'move_slide') { const [s] = slides.splice(where(e.slide), 1); slides.splice(e.after ? where(e.after) + 1 : e.index - 1, 0, s); }
+      if (e.op === 'add_slide') slides.splice(e.index - 1, 0, { id: 'new' + writes.length, title: '', shapes: [] });
       return { applied: true, version: 'dv1', results: [{ index: 0, op: e.op }] };
     },
-    export: () => Buffer.from(JSON.stringify({ writes, calls })),
+    export: () => Buffer.from(JSON.stringify({ writes, calls, slides: slides.map((s) => ({ id: s.id, shapes: s.shapes.map((x) => x.text) })) })),
     close: () => {},
   };
 };
@@ -466,4 +495,115 @@ func TestEngineSentencesFitTheirCalls(t *testing.T) {
 	if s := engineSentence(OpEdit, "STALE_TARGET").Sentence; !strings.Contains(s, "if it happens again") || strings.Contains(s, "since it was read") {
 		t.Errorf("STALE_TARGET says %q", s)
 	}
+}
+
+// A batch's anchors are the view's, read before any of its edits. Each place is
+// found on the document as it was opened, so an earlier edit that moves what an
+// ordinal or a slide number names doesn't move the edit onto a neighbour, even
+// one with the same text; a place an earlier edit changed or removed is refused,
+// and nothing is saved.
+func TestEngineResolvesABatchBeforeEditing(t *testing.T) {
+	twins := map[string]any{"paragraphs": []map[string]any{{"text": "Alpha"}, {"text": "Same text here"}, {"text": "Same text here"}, {"text": "Omega"}}}
+	at := func(n int, text string, e map[string]any) map[string]any {
+		e["at"], e["para"], e["story"], e["placeText"] = fmt.Sprintf("p%d", n), n, "body", text
+		return e
+	}
+	paragraphs := func(t *testing.T, reply, saved map[string]any) string {
+		t.Helper()
+		if reply["ok"] != true {
+			t.Fatalf("reply %v", reply)
+		}
+		return fmt.Sprint(saved["paragraphs"])
+	}
+
+	t.Run("word: an insert before twin paragraphs", func(t *testing.T) {
+		reply, saved := runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			at(1, "Alpha", map[string]any{"op": "insert_paragraph", "text": "New"}),
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
+		}})
+		if got := paragraphs(t, reply, saved); got != "[Alpha New Same text here Same text there Omega]" {
+			t.Fatalf("paragraphs %s", got)
+		}
+	})
+	t.Run("word: an insert after the target", func(t *testing.T) {
+		reply, saved := runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			at(3, "Same text here", map[string]any{"op": "insert_paragraph", "text": "New"}),
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
+		}})
+		if got := paragraphs(t, reply, saved); got != "[Alpha Same text here Same text there New Omega]" {
+			t.Fatalf("paragraphs %s", got)
+		}
+	})
+	t.Run("word: a target an earlier edit changed", func(t *testing.T) {
+		reply, saved := runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "Same", "replace": "Some"}),
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
+		}})
+		if reply["ok"] != false || reply["code"] != "ANCHOR_MISMATCH" || len(saved) != 0 {
+			t.Fatalf("reply %v saved %v", reply, saved)
+		}
+	})
+
+	deck := func() map[string]any {
+		var slides []map[string]any
+		for i := 1; i <= 4; i++ {
+			// Slides 1 and 2 are twins; 3 and 4 too.
+			text := fmt.Sprintf("Twin %d PROBE", (i+1)/2)
+			slides = append(slides, map[string]any{"id": fmt.Sprintf("slide:%d", i), "title": text, "shapes": []map[string]any{{"id": fmt.Sprintf("sh%d", i), "name": "Body", "text": text}}})
+		}
+		return map[string]any{"slides": slides}
+	}
+	replaceAt := func(slide int) map[string]any {
+		return map[string]any{"op": "replace_text", "at": fmt.Sprintf("s%d.sp2", slide), "slide": slide, "shape": "Body", "find": "PROBE", "replace": "Edited", "placeText": fmt.Sprintf("Twin %d PROBE", (slide+1)/2)}
+	}
+	slides := func(t *testing.T, reply, saved map[string]any) string {
+		t.Helper()
+		if reply["ok"] != true {
+			t.Fatalf("reply %v", reply)
+		}
+		var got []string
+		for _, s := range saved["slides"].([]any) {
+			m := s.(map[string]any)
+			got = append(got, fmt.Sprintf("%s=%v", m["id"], m["shapes"]))
+		}
+		return strings.Join(got, ", ")
+	}
+	t.Run("deck: a move before an anchored replace", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "move_slide", "slide": 1, "to": 2}, replaceAt(1),
+		}})
+		if got := slides(t, reply, saved); got != "slide:2=[Twin 1 PROBE], slide:1=[Twin 1 Edited], slide:3=[Twin 2 PROBE], slide:4=[Twin 2 PROBE]" {
+			t.Fatalf("slides %s", got)
+		}
+	})
+	t.Run("deck: a delete before an anchored replace", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "delete_slide", "slide": 3}, replaceAt(4),
+		}})
+		if got := slides(t, reply, saved); got != "slide:1=[Twin 1 PROBE], slide:2=[Twin 1 PROBE], slide:4=[Twin 2 Edited]" {
+			t.Fatalf("slides %s", got)
+		}
+	})
+	t.Run("deck: slide numbers are the view's", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "delete_slide", "slide": 2}, {"op": "delete_slide", "slide": 3}, {"op": "add_slide", "to": 4},
+		}})
+		if got := slides(t, reply, saved); got != "slide:1=[Twin 1 PROBE], slide:4=[Twin 2 PROBE], new3=[]" {
+			t.Fatalf("slides %s", got)
+		}
+	})
+	t.Run("deck: a target an earlier edit deleted", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "delete_slide", "slide": 2}, replaceAt(2),
+		}})
+		if reply["ok"] != false || reply["code"] != "ANCHOR_MISMATCH" || len(saved) != 0 {
+			t.Fatalf("reply %v saved %v", reply, saved)
+		}
+		reply, saved = runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "delete_slide", "slide": 2}, {"op": "move_slide", "slide": 2, "to": 4},
+		}})
+		if reply["ok"] != false || reply["code"] != "ANCHOR_MISMATCH" || len(saved) != 0 {
+			t.Fatalf("reply %v saved %v", reply, saved)
+		}
+	})
 }

@@ -381,3 +381,100 @@ func TestRealEngineTruncationAndPaging(t *testing.T) {
 		}
 	})
 }
+
+// A batch's anchors are read off the document before any of its edits, and the
+// real engine finds every place before it makes the first edit: an earlier edit
+// that moves what an ordinal or a slide number names doesn't carry a later edit
+// onto a neighbour with the same text, and a place an earlier edit changed or
+// removed is refused with nothing saved. engine_stub_test.go has the same cases.
+func TestRealEngineResolvesABatchBeforeEditing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("installs and runs the document engine")
+	}
+	r := newRig(t)
+	c := realClient(t, r)
+	ctx := context.Background()
+	edit := func(t *testing.T, doc pkg, name string, edits []docs.Edit) (*docs.Result, error) {
+		t.Helper()
+		in := r.write(t, name, doc.zip(t))
+		return c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: in, Hash: fileHash(t, in), Edits: edits})
+	}
+	after := func(t *testing.T, doc pkg, name string, edits []docs.Edit) []string {
+		t.Helper()
+		res, err := edit(t, doc, name, edits)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out, err := c.Do(ctx, docs.Request{Op: docs.OpRead, Input: r.write(t, "out-"+name, mustRead(t, res.Saved))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range out.Paragraphs {
+			got = append(got, p.Text)
+		}
+		for _, s := range out.Slides {
+			got = append(got, s.Title)
+		}
+		return got
+	}
+	refused := func(t *testing.T, doc pkg, name string, edits []docs.Edit) {
+		t.Helper()
+		res, err := edit(t, doc, name, edits)
+		var e *docs.Error
+		if !errors.As(err, &e) || e.Code != "ANCHOR_MISMATCH" {
+			t.Fatalf("%s: %v %+v, want ANCHOR_MISMATCH", name, err, res)
+		}
+	}
+	twins := docxBody(wpara("Alpha") + wpara("Same text here") + wpara("Same text here") + wpara("Omega"))
+	deck := func() pkg {
+		p := pptxParts()
+		return p.set("ppt/slides/slide2.xml", p.get("ppt/slides/slide1.xml")) // two slides, the same text
+	}
+	replaceAt := func(at string) docs.Edit {
+		return docs.Edit{Op: docs.ReplaceText, At: at, Find: "PROBE", Replace: "Edited"}
+	}
+
+	t.Run("word: an insert before twin paragraphs", func(t *testing.T) {
+		got := after(t, twins, "twins.docx", []docs.Edit{
+			{Op: docs.InsertParagraph, At: "p1", Text: "New"},
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+		})
+		if fmt.Sprint(got) != "[Alpha New Same text here Same text there Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+	t.Run("word: an insert after the target", func(t *testing.T) {
+		got := after(t, twins, "after.docx", []docs.Edit{
+			{Op: docs.InsertParagraph, At: "p3", Text: "New"},
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+		})
+		if fmt.Sprint(got) != "[Alpha Same text here Same text there New Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+	t.Run("word: a target an earlier edit changed", func(t *testing.T) {
+		refused(t, twins, "changed.docx", []docs.Edit{
+			{Op: docs.ReplaceText, At: "p3", Find: "Same", Replace: "Some"},
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+		})
+	})
+	t.Run("deck: a move before an anchored replace", func(t *testing.T) {
+		got := after(t, deck(), "move.pptx", []docs.Edit{{Op: docs.MoveSlide, Slide: 1, To: 2}, replaceAt("s1.sp2")})
+		if fmt.Sprint(got) != "[PROBE title Edited title]" {
+			t.Fatalf("slides %q", got)
+		}
+	})
+	t.Run("deck: a delete before an anchored replace", func(t *testing.T) {
+		p := deck()
+		s := strings.Replace(string(p.get("ppt/slides/slide2.xml")), "PROBE title", "PROBE second", 1)
+		got := after(t, p.set("ppt/slides/slide2.xml", []byte(s)), "delete.pptx", []docs.Edit{{Op: docs.DeleteSlide, Slide: 1}, replaceAt("s2.sp2")})
+		if fmt.Sprint(got) != "[Edited second]" {
+			t.Fatalf("slides %q", got)
+		}
+	})
+	t.Run("deck: a target an earlier edit deleted", func(t *testing.T) {
+		refused(t, deck(), "deleted.pptx", []docs.Edit{{Op: docs.DeleteSlide, Slide: 2}, replaceAt("s2.sp2")})
+		refused(t, deck(), "deleted-move.pptx", []docs.Edit{{Op: docs.DeleteSlide, Slide: 1}, {Op: docs.MoveSlide, Slide: 1, To: 2}})
+	})
+}

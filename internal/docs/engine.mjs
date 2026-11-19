@@ -250,12 +250,17 @@ async function betteroffice(req, bytes) {
         }
         break;
       }
-      case 'edit':
+      case 'edit': {
+        // Every place is found before any edit is made: the anchors were read off
+        // the document as it was, and an earlier edit of the batch moves what an
+        // ordinal or a slide number names. Each edit then goes to the place found.
+        const edits = resolveBatch(doc, fmt, req.edits ?? []);
         out.applied = [];
-        for (const e of req.edits ?? []) out.applied.push(await editBO(doc, fmt, e));
+        for (const e of edits) out.applied.push(await editBO(doc, fmt, e));
         await writeFile(`${req.out}/document.${fmt}`, await doc.export());
         out.saved = true;
         break;
+      }
       case 'save':
         await writeFile(`${req.out}/document.${fmt}`, await doc.export());
         out.saved = true;
@@ -401,8 +406,30 @@ function hasStory(doc, story) {
   return false;
 }
 
+// A batch's edits name their places as the view the worker read showed them:
+// p3 is the body's third paragraph, s2 the deck's second slide, before any edit
+// of the batch. Found again after an earlier edit, an ordinal or a slide number
+// can name a neighbour, and a neighbour with the same text passes the check. So
+// resolveBatch finds every place first, on the document as it was opened, and
+// names it by what an edit doesn't move: a paragraph's ref, a slide's or a
+// shape's id. Each edit is then made at that place, which must still be there
+// as it was; one an earlier edit changed or removed is ANCHOR_MISMATCH, and
+// nothing is saved.
+function resolveBatch(doc, fmt, edits) {
+  if (fmt === 'docx') return edits.map((e) => (e.at ? { ...e, target: bodyParagraph(doc, e) } : e));
+  if (fmt !== 'pptx') return edits;
+  let slides = null;
+  return edits.map((e) => {
+    // Slide numbers come from the view, anchored or not ("delete-slide s3").
+    if (!['replace_text', 'add_slide', 'delete_slide', 'move_slide'].includes(e.op)) return e;
+    if (e.op === 'replace_text' && !e.at) return e;
+    slides ??= slidesOf(doc);
+    return resolveSlides(doc, slides, e);
+  });
+}
+
 // bodyParagraph finds the engine's paragraph the worker named, and checks it
-// holds the text the worker read there.
+// holds the text the worker read there. It names it by ref and revision.
 function bodyParagraph(doc, e) {
   const story = e.story || 'body';
   if (!hasStory(doc, story)) fail('ANCHOR_MISMATCH');
@@ -411,6 +438,20 @@ function bodyParagraph(doc, e) {
   if (!p) fail('ANCHOR_MISMATCH');
   const read = docxRead(doc, p.ref);
   if (letters(read.text) !== letters(e.placeText)) fail('ANCHOR_MISMATCH');
+  return { ref: read.ref, revision: read.revision };
+}
+
+// liveParagraph is the paragraph resolveBatch found, as it is now. An earlier
+// edit of the batch that changed it (its revision) leaves it no longer the
+// place the anchor was read from.
+function liveParagraph(doc, e) {
+  let read;
+  try {
+    read = docxRead(doc, e.target.ref);
+  } catch {
+    fail('ANCHOR_MISMATCH');
+  }
+  if (read.revision !== e.target.revision || letters(read.text) !== letters(e.placeText)) fail('ANCHOR_MISMATCH');
   return read;
 }
 
@@ -424,7 +465,7 @@ function onceIn(text, find) {
 
 // anchoredDocx is an edit scoped to one body paragraph.
 async function anchoredDocx(doc, e) {
-  const p = bodyParagraph(doc, e);
+  const p = liveParagraph(doc, e);
   const author = e.author || 'omni';
   if (e.op === 'replace_text') {
     const start = onceIn(p.text, e.find);
@@ -457,12 +498,12 @@ async function anchoredDocx(doc, e) {
   fail('UNSUPPORTED');
 }
 
-// anchoredPptx is a deck edit that names a slide, or a shape on one.
-function anchoredPptx(doc, e) {
-  const slides = slidesOf(doc);
-  const version = doc.outline({ limit: 1 }).version;
+// resolveSlides names a deck edit's slides by id, and an anchored replace's
+// shape, on the deck as it was opened: slideId is the slide the edit is on,
+// afterId the one it goes after (none: first), shapeId the shape it changes.
+function resolveSlides(doc, slides, e) {
   const at = (n) => { if (!(n >= 1 && n <= slides.length)) fail('SLIDE_OUT_OF_RANGE'); return slides[n - 1]; };
-  let edit;
+  const r = { ...e };
   if (e.op === 'replace_text') {
     const slide = at(e.slide);
     const whole = new Map();
@@ -478,28 +519,62 @@ function anchoredPptx(doc, e) {
     if (!shapes.length) fail('NOT_FOUND');
     if (shapes.length > 1) fail('AMBIGUOUS_MATCH');
     onceIn(textOf(shapes[0]), e.find);
-    edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shapes[0].id };
+    r.slideId = slide.id;
+    r.shapeId = shapes[0].id;
+    r.shapeText = textOf(shapes[0]);
   } else if (e.op === 'add_slide') {
     const to = e.to ?? 0;
     if (!(to >= 0 && to <= slides.length)) fail('SLIDE_OUT_OF_RANGE');
-    edit = { op: 'add_slide', index: to + 1 };
-    if (e.layout) edit.layout = e.layout;
-    else if (to > 0 && slides[to - 1].layoutId) edit.layout = slides[to - 1].layoutId;
-  } else if (e.op === 'delete_slide') {
-    edit = { op: 'delete_slide', slide: at(e.slide).id };
-  } else if (e.op === 'move_slide') {
-    const slide = at(e.slide);
-    if (!e.to) edit = { op: 'move_slide', slide: slide.id, index: 1 };
-    else edit = { op: 'move_slide', slide: slide.id, after: at(e.to).id };
+    if (to > 0) r.afterId = slides[to - 1].id;
+    if (!e.layout && to > 0 && slides[to - 1].layoutId) r.layout = slides[to - 1].layoutId;
   } else {
-    fail('UNSUPPORTED');
+    r.slideId = at(e.slide).id;
+    if (e.op === 'move_slide' && e.to) r.afterId = at(e.to).id;
+  }
+  return r;
+}
+
+// slideEdit is a deck edit made at the slides and shape resolveSlides found,
+// where they are now.
+function slideEdit(doc, e) {
+  const slides = slidesOf(doc);
+  const version = doc.outline({ limit: 1 }).version;
+  // A slide an earlier edit of the batch deleted is not the slide the anchor named.
+  const live = (id) => slides.find((s) => s.id === id) ?? fail('ANCHOR_MISMATCH');
+  let edit;
+  if (e.op === 'replace_text') {
+    const slide = live(e.slideId);
+    const shape = slide.shapes.find((x) => x.id === e.shapeId) ?? fail('ANCHOR_MISMATCH');
+    // The shape holds the text it held when the anchor was read, or an earlier
+    // edit changed it. Before any edit, it is the text resolveSlides read.
+    const text = editedDecks.has(doc) ? shapeText(doc, slide, shape) : e.shapeText;
+    if (letters(text) !== letters(e.shapeText)) fail('ANCHOR_MISMATCH');
+    onceIn(text, e.find);
+    edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shape.id };
+  } else if (e.op === 'add_slide') {
+    edit = { op: 'add_slide', index: e.afterId ? slides.indexOf(live(e.afterId)) + 2 : 1 };
+    if (e.layout) edit.layout = e.layout;
+  } else if (e.op === 'delete_slide') {
+    edit = { op: 'delete_slide', slide: live(e.slideId).id };
+  } else {
+    const slide = live(e.slideId);
+    edit = e.afterId ? { op: 'move_slide', slide: slide.id, after: live(e.afterId).id } : { op: 'move_slide', slide: slide.id, index: 1 };
   }
   const r = doc.edit({ version, edits: [edit] });
+  deckEdited(doc);
   const changes = pptxChanges(r, edit);
   // The text was found once, and a replace that changed more than one place
   // isn't the edit that was asked for. Nothing is saved when this fails.
   if (edit.op === 'find_replace' && changes !== 1) fail('AMBIGUOUS_MATCH');
   return { op: e.op, changes };
+}
+
+// deckEdited notes that a deck has changed since its places were resolved: its
+// paragraphs are listed again, and a shape's text read again, for the next edit.
+const editedDecks = new WeakSet();
+function deckEdited(doc) {
+  editedDecks.add(doc);
+  paragraphsOfDeck.delete(doc);
 }
 
 // pptxChanges is what a deck edit changed. A batch says applied: true even when
@@ -515,8 +590,8 @@ function pptxChanges(r, edit) {
 }
 
 async function editBO(doc, fmt, e) {
-  if (fmt === 'docx' && e.at) return anchoredDocx(doc, e);
-  if (fmt === 'pptx' && (e.at || e.op === 'add_slide' || (e.op === 'move_slide' && !e.to))) return anchoredPptx(doc, e);
+  if (fmt === 'docx' && e.target) return anchoredDocx(doc, e);
+  if (fmt === 'pptx' && (e.slideId || e.op === 'add_slide' || e.op === 'move_slide')) return slideEdit(doc, e);
   if (fmt === 'docx') {
     if (e.op === 'replace_text') {
       const hits = doc.grep({ query: e.find, caseSensitive: true, limit: 1 }).matches;
@@ -564,18 +639,12 @@ async function editBO(doc, fmt, e) {
     const r = doc.writeRanges({ version, edits: [edit] });
     return { op: e.op, changes: r.applied ? 1 : 0 };
   }
-  if (fmt === 'pptx') {
-    const version = doc.outline({ limit: 1 }).version;
-    const ids = slidesOf(doc).map((s) => s.id);
-    const slide = (n) => { if (!(n >= 1 && n <= ids.length)) fail('SLIDE_OUT_OF_RANGE'); return ids[n - 1]; };
-    let edit;
-    if (e.op === 'replace_text') edit = { op: 'find_replace', query: e.find, replacement: e.replace, caseSensitive: true };
-    else if (e.op === 'delete_slide') edit = { op: 'delete_slide', slide: slide(e.slide) };
-    else if (e.op === 'move_slide') edit = { op: 'move_slide', slide: slide(e.slide), after: slide(e.to) };
-    if (edit) {
-      const r = doc.edit({ version, edits: [edit] });
-      return { op: e.op, changes: pptxChanges(r, edit) };
-    }
+  if (fmt === 'pptx' && e.op === 'replace_text') {
+    // Not anchored: every place in the deck that holds the text.
+    const edit = { op: 'find_replace', query: e.find, replacement: e.replace, caseSensitive: true };
+    const r = doc.edit({ version: doc.outline({ limit: 1 }).version, edits: [edit] });
+    deckEdited(doc);
+    return { op: e.op, changes: pptxChanges(r, edit) };
   }
   fail('UNSUPPORTED');
 }
