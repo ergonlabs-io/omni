@@ -733,7 +733,16 @@ func orgProviderGate(eff *config.Effective, upstream *url.URL) []proxy.RawMiddle
 	})}
 }
 
-// orgPinnedEnv keeps a wrapped Claude Code on omni's proxy under a provider list.
+// orgChecksRequests says whether the org's policy checks model requests in omni's
+// proxy: a provider, model or host allow-list. Any of them holds only for requests
+// that pass the proxy.
+func orgChecksRequests(eff *config.Effective) bool {
+	p := eff.OrgPolicy().Policy
+	return p.Restricts("providers") || p.Restricts("models") || p.Restricts("hosts")
+}
+
+// orgPinnedEnv keeps a wrapped Claude Code on omni's proxy whenever the org's policy
+// checks requests there (orgChecksRequests).
 // Its own settings files can set env too (CLAUDE_CODE_USE_BEDROCK, ANTHROPIC_BASE_URL),
 // which would send it around the proxy. Settings given with --settings come ahead of
 // the user's, the project's and the local ones, so omni gives its own there: the base
@@ -741,11 +750,11 @@ func orgProviderGate(eff *config.Effective, upstream *url.URL) []proxy.RawMiddle
 // last --settings, so one the person typed would undo this, and the launch refuses.
 // An organization's managed settings still come first: they are its own.
 func orgPinnedEnv(eff *config.Effective, p *profile.Profile, proxyURL string, agentArgs []string) ([]string, error) {
-	if p.Name != "claude" || !eff.OrgPolicy().Policy.Restricts("providers") {
+	if p.Name != "claude" || !orgChecksRequests(eff) {
 		return nil, nil
 	}
 	if slices.ContainsFunc(agentArgs, typedSettings) {
-		return nil, errors.New("the organization's policy allows only some providers, and your --settings would replace the ones that keep Claude Code on omni's proxy: leave it off")
+		return nil, errors.New("the organization's policy checks where model requests go and which models they ask for, and your --settings would replace the ones that keep Claude Code on omni's proxy: leave it off")
 	}
 	env := map[string]string{}
 	for _, name := range directProviderEnv {
@@ -766,12 +775,12 @@ func orgPinnedEnv(eff *config.Effective, p *profile.Profile, proxyURL string, ag
 var directProviderEnv = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
 
 // orgDirectProvider refuses a launch whose agent would call a provider directly while
-// the organization's policy allows only some: those requests never pass omni's
+// the organization's policy checks requests in the proxy (orgChecksRequests): those requests never pass omni's
 // proxy, and the variables that aim them (ANTHROPIC_BEDROCK_BASE_URL and the like)
 // can send them anywhere. environ is omni's own environment; env from config goes on
 // top of it, as it does for the agent.
 func orgDirectProvider(eff *config.Effective, environ []string) error {
-	if !eff.OrgPolicy().Policy.Restricts("providers") {
+	if !orgChecksRequests(eff) {
 		return nil
 	}
 	set := map[string]string{}
@@ -786,7 +795,7 @@ func orgDirectProvider(eff *config.Effective, environ []string) error {
 		case "", "0", "false", "no", "off":
 			continue
 		}
-		return fmt.Errorf("the organization's policy allows only some providers, and %s is set, which sends the agent's requests to its provider without passing omni, where they can't be checked: unset it, or reach that provider through omni", name)
+		return fmt.Errorf("the organization's policy checks where model requests go and which models they ask for, and %s is set, which sends the agent's requests to its provider without passing omni, where they can't be checked: unset it, or reach that provider through omni", name)
 	}
 	return nil
 }

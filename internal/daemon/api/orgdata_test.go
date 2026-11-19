@@ -134,6 +134,15 @@ func TestOrgRedactionOnASharedSession(t *testing.T) {
 	h.tune = redacting
 	h.start()
 	c := &conn{s: h.srv, sharingName: "viewer"}
+	// docs is a link to secrets, so a read of docs/db.yaml is one of secrets/db.yaml.
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(work, "docs")
+	if err := os.Symlink(filepath.Join(work, "secrets"), linked); err != nil {
+		t.Fatal(err)
+	}
 	withheld := func(item event.Item) bool {
 		n, ok := c.sharedItem("", item).Body.(event.Notice)
 		return ok && n.Code == "sharing_entry_withheld"
@@ -161,9 +170,29 @@ func TestOrgRedactionOnASharedSession(t *testing.T) {
 	if strings.Contains(string(raw), "secrets/db.yaml") || !strings.Contains(string(raw), "src/a.go") {
 		t.Fatalf("shared %s", raw)
 	}
-	// A read of another file goes as it is.
-	if withheld(event.Item{ID: "ok", Version: event.Version, Body: event.ToolCall{ToolCallID: "t6", Tool: "read", Title: "Read", RawInput: json.RawMessage(`{"path":"src/a.go"}`)}}) {
-		t.Fatal("an ordinary read was withheld")
+	// What can't be shown to stay outside the paths is withheld whole, path or not.
+	for name, body := range map[string]event.Body{
+		"an MCP script":                  event.ToolCall{ToolCallID: "u1", Tool: "mcp_script", ToolKind: event.ToolKindOther, Title: "Run a script", RawOutput: json.RawMessage(`"password: hunter2"`)},
+		"an MCP tool":                    event.ToolCall{ToolCallID: "u2", Tool: "mcp__fs__read_file", ToolKind: event.ToolKindRead, Title: "read_file", RawInput: json.RawMessage(`{"path":"docs/db.yaml"}`)},
+		"a wrapped agent's Task":         event.ToolCall{ToolCallID: "u3", Tool: "Task", ToolKind: event.ToolKindOther, Title: "Find the password"},
+		"a kind omni can't name":         event.ToolCall{ToolCallID: "u4", Tool: "x", ToolKind: "teleport", Title: "x"},
+		"a search":                       event.ToolCall{ToolCallID: "u5", Tool: "search", ToolKind: event.ToolKindSearch, Title: "Search pw", RawInput: json.RawMessage(`{"pattern":"pw"}`), RawOutput: json.RawMessage(`"docs/db.yaml:3: pw: hunter2"`)},
+		"a read by a relative name only": event.ToolCall{ToolCallID: "u6", Tool: "read", ToolKind: event.ToolKindRead, Title: "Read", RawInput: json.RawMessage(`{"path":"docs/db.yaml"}`)},
+		"an MCP tool that says it reads": event.ToolCall{ToolCallID: "u8", Tool: "mcp__fs__read_file", ToolKind: event.ToolKindRead, Title: "read_file", Locations: []event.Location{{Path: "/work/app/src/a.go"}}},
+		"a read through a link":          event.ToolCall{ToolCallID: "u7", Tool: "read", ToolKind: event.ToolKindRead, Title: "Read", Locations: []event.Location{{Path: filepath.Join(linked, "db.yaml")}}},
+	} {
+		if !withheld(event.Item{ID: "i", Version: event.Version, Body: body}) {
+			t.Errorf("%s: not withheld", name)
+		}
+	}
+	// A read of another file, named by absolute path, goes as it is; so does thinking.
+	for name, body := range map[string]event.Body{
+		"a read":   event.ToolCall{ToolCallID: "t6", Tool: "read", ToolKind: event.ToolKindRead, Title: "Read", RawInput: json.RawMessage(`{"path":"src/a.go"}`), Locations: []event.Location{{Path: "/work/app/src/a.go"}}},
+		"thinking": event.ToolCall{ToolCallID: "t12", Tool: "think", ToolKind: event.ToolKindThink, Title: "Think"},
+	} {
+		if withheld(event.Item{ID: "ok", Version: event.Version, Body: body}) {
+			t.Errorf("%s was withheld", name)
+		}
 	}
 	// The owner's own connection sees everything.
 	owner := &conn{s: h.srv}

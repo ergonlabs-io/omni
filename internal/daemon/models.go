@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -564,23 +566,42 @@ var (
 	lastRetention   = map[string]orgRetention{}
 )
 
+// RetentionFile keeps the last retention ceilings an org's policy was read with, in
+// the org cache, so a restart under a policy that can't be read keeps them.
+const RetentionFile = "retention"
+
+// strictestRetention is the shortest windows omni allows: a day, and captures gone at
+// once. A device that has had a policy and can't say what it allowed keeps to these.
+var strictestRetention = orgRetention{1, 0}
+
 // retentionCeilings reads the org's retention caps from its policy alone, apart from
-// the person's config. An enrolled device with no policy it can trust keeps the last
-// ceilings it read, or, with none, omni's defaults: the sweep goes on, never looser.
+// the person's config, and keeps them, in memory and in the org cache. An enrolled
+// device with no policy it can trust goes by the last ceilings kept. One that has had
+// a policy (its version mark is there) and kept none it can read goes by the
+// strictest windows: a broken or deleted file never makes them longer. Only a device
+// that has never had a policy has no ceiling yet, so enrolling doesn't sweep away
+// what was there before the first policy came. The daemon's own user can still delete
+// both files and restart, as with the version mark: see the org-policy docs.
 func (m Models) retentionCeilings() orgRetention {
 	src := m.orgSource()
 	key := src.Dir + "\x00" + src.Cache
 	st := org.Load(src)
-	switch {
-	case !st.Enrolled:
+	if !st.Enrolled {
 		return orgRetention{-1, -1}
-	case st.Err != nil:
-		lastRetentionMu.Lock()
-		defer lastRetentionMu.Unlock()
+	}
+	lastRetentionMu.Lock()
+	defer lastRetentionMu.Unlock()
+	if st.Err != nil {
 		if r, ok := lastRetention[key]; ok {
 			return r
 		}
-		return orgRetention{config.DefaultRetentionDays, config.DefaultCaptureRetentionDays}
+		if r, ok := readRetention(src.Cache); ok {
+			return r
+		}
+		if hadPolicy(src.Cache) {
+			return strictestRetention
+		}
+		return orgRetention{-1, -1}
 	}
 	r := orgRetention{-1, -1}
 	if c, ok := st.Policy.Caps["sessions.retention_days"]; ok {
@@ -589,10 +610,62 @@ func (m Models) retentionCeilings() orgRetention {
 	if c, ok := st.Policy.Caps["sessions.capture_retention_days"]; ok {
 		r.captures = int(c)
 	}
-	lastRetentionMu.Lock()
 	lastRetention[key] = r
-	lastRetentionMu.Unlock()
+	if src.Cache != "" {
+		if old, ok := readRetention(src.Cache); !ok || old != r {
+			_ = writeRetention(src.Cache, r)
+		}
+	}
 	return r
+}
+
+// hadPolicy says whether this device has had an org policy: the cache holds its
+// version mark, or kept ceilings, readable or not.
+func hadPolicy(cache string) bool {
+	if cache == "" {
+		return false
+	}
+	for _, name := range []string{org.HighestFile, RetentionFile} {
+		if _, err := os.Lstat(filepath.Join(cache, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func readRetention(cache string) (orgRetention, bool) {
+	if cache == "" {
+		return orgRetention{}, false
+	}
+	data, err := os.ReadFile(filepath.Join(cache, RetentionFile))
+	if err != nil {
+		return orgRetention{}, false
+	}
+	var r orgRetention
+	if n, err := fmt.Sscanf(string(data), "%d %d\n", &r.sessions, &r.captures); err != nil || n != 2 ||
+		r.sessions < -1 || r.sessions == 0 || r.sessions > 36500 || r.captures < -1 || r.captures > 36500 {
+		return orgRetention{}, false
+	}
+	return r, true
+}
+
+func writeRetention(cache string, r orgRetention) error {
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(cache, ".retention-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := fmt.Fprintf(tmp, "%d %d\n", r.sessions, r.captures); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(cache, RetentionFile))
 }
 
 // Audit is the [audit] table of omni.conf: where the audit trail goes, if anywhere.

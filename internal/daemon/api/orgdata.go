@@ -104,42 +104,70 @@ func orgRedactor(p *org.Policy, known *tools.Secrets) func(string) (string, []to
 }
 
 // orgWithholds says whether a shared entry could carry a file the org keeps from
-// being shared: any command (what a command reads can't be told from its words:
-// cat link/key, cat sec*/key and grep -r pw . all read one), a tool call whose input,
-// locations or output name one, or a diff of one. Such an entry is withheld whole.
-// Every other entry has the paths in its words taken out.
+// being shared. Under any [redact] path, a tool call goes out only if it can be shown
+// to stay outside them: it is a read, an edit, a delete or a move whose files are
+// named by absolute path, every one of them resolving outside the paths, with nothing
+// in its input, title or output naming one; or it touches no file (thinking, a web
+// fetch). Every other tool call is withheld whole, with its output: a command (what
+// it reads can't be told from its words: cat link/key, cat sec*/key, grep -r pw .), a
+// search (it can find a file through a link under another name), an MCP tool or
+// script, a wrapped agent's own tools (a Task and the like), and any kind omni
+// doesn't know. A diff of one, and an approval that names one, are withheld too.
+// Every other entry has the paths in its words taken out; the model's own words are
+// only ever stripped of paths, never of what it quotes.
 func orgWithholds(p *org.Policy, item event.Item) bool {
 	if !p.Redacts() {
 		return false
 	}
 	switch b := item.Body.(type) {
 	case event.ToolCall:
-		if b.ToolKind == event.ToolKindExecute || b.Process != nil {
-			return true
-		}
-		if rawNamesRedacted(p, b.RawOutput) {
-			return true
-		}
-		for _, l := range b.Locations {
-			if project.OrgRedacted(p, l.Path) {
-				return true
-			}
-		}
-		if b.Seen != nil && project.OrgRedacted(p, b.Seen.Path) {
-			return true
-		}
-		return rawNamesRedacted(p, b.RawInput) || orgTextNames(p, b.Title)
+		return !toolCallStaysOut(p, b)
 	case event.ApprovalRequest:
 		raw, err := json.Marshal(b)
 		return err != nil || rawNamesRedacted(p, raw)
 	case event.Diff:
 		for _, c := range b.Changes {
-			if project.OrgRedacted(p, c.Path) {
+			if !filepath.IsAbs(c.Path) || project.OrgRedacted(p, c.Path) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// toolCallStaysOut says whether a tool call can be shown to touch none of the org's
+// [redact] paths. See orgWithholds.
+func toolCallStaysOut(p *org.Policy, b event.ToolCall) bool {
+	// An MCP tool or script says what it touched in its own words, which nothing checks.
+	if b.Process != nil || b.Tool == "mcp_script" || strings.HasPrefix(b.Tool, "mcp__") {
+		return false
+	}
+	if rawNamesRedacted(p, b.RawInput) || rawNamesRedacted(p, b.RawOutput) || orgTextNames(p, b.Title) {
+		return false
+	}
+	switch b.ToolKind {
+	case event.ToolKindThink, event.ToolKindFetch:
+		return true
+	case event.ToolKindRead, event.ToolKindEdit, event.ToolKindDelete, event.ToolKindMove:
+	default:
+		return false
+	}
+	var paths []string
+	for _, l := range b.Locations {
+		paths = append(paths, l.Path)
+	}
+	if b.Seen != nil {
+		paths = append(paths, b.Seen.Path)
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || project.OrgRedacted(p, path) {
+			return false
+		}
+	}
+	return true
 }
 
 // rawNamesRedacted says whether any string in a JSON value names a path the org

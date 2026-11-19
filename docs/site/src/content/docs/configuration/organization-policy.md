@@ -186,13 +186,13 @@ The list is checked:
   with `X-Omni-Error: org-provider`.
 - `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` and `CLAUDE_CODE_USE_FOUNDRY`
   make Claude Code call a provider itself, around omni's proxy, where nothing can see
-  where its requests go. Under a provider list, a launch with any of them set in the
-  environment or in `env` refuses. Claude Code's own settings files can set them, and
+  where its requests go or which model they ask for. Under a `providers`, `models` or
+  `hosts` list, a launch with any of them set in the environment or in `env` refuses. Claude Code's own settings files can set them, and
   `ANTHROPIC_BASE_URL`, too, so omni gives Claude Code its own `--settings` that turn
   them off and point it at the proxy. Those come ahead of the user's, the project's
   and the local settings. A `--settings` you type would replace omni's, so under a
-  provider list the launch refuses it. Managed settings, which an organization
-  installs, still come first.
+  provider, model or host list the launch refuses it. Managed settings, which an
+  organization installs, still come first.
 
 Every refusal says it is the organization's rule. Codex's own `[model_providers]`
 config can also send its model calls around omni's proxy, which omni can't see from
@@ -222,12 +222,20 @@ What they bind:
   message's words is taken out (`[path withheld by organization policy]`), and the
   sender is told, as for a secret. A topic subscription never covers one.
 - **A shared session,** as a named client or paired device sees it, and its to-do
-  list: **every command a session runs is withheld whole**, with its output, as soon as
-  the policy names any path. What a command reads can't be told from its words
-  (`cat link/key`, `cat sec*/key` and `grep -r pw .` all read one), so none goes.
-  A tool call or approval that names one of these paths in its input or output, or a
-  diff of one, is withheld whole too. Every other entry has the paths taken out of
-  its words. The owner's own clients see everything.
+  list. As soon as the policy names any path, **a tool call goes out only if omni can
+  show it stays outside them**: a read, edit, delete or move whose files it names by
+  absolute path, each resolving (links followed) outside the paths, or a call that
+  touches no file, such as thinking or a web fetch. Every other tool call is withheld
+  whole, with its output: every command (what a command reads can't be told from its
+  words: `cat link/key`, `cat sec*/key` and `grep -r pw .` all read one), searches,
+  MCP tools and `mcp_script`, a wrapped agent's own tools such as Claude Code's Task,
+  and any kind omni doesn't know. A diff of one of the paths, and an approval that
+  names one, are withheld too. Every other entry has the paths taken out of its words.
+  The owner's own clients see everything.
+
+Redaction is of paths and of tool calls and their output. **It doesn't apply to the
+model's own words**: if a session reads a file and its model quotes it in a message,
+the message goes out with only the file's path taken out.
 
 It doesn't keep the files out of a session's own model context: a session can read
 them, and what it reads goes to the model provider, which `providers` chooses. To keep
@@ -257,9 +265,13 @@ window. Each cap is a whole number of days, at most
 
 The org's caps are read from its policy alone, so a mistake in a person's own config
 (a model the policy doesn't allow, a file that won't parse) doesn't turn the sweep off
-or lengthen the windows. While the policy can't be trusted, the sweep keeps going
-under the last caps it read, or, with none, omni's defaults (90 days, and 7 for
-captures).
+or lengthen the windows. omni keeps the last caps it read in `~/.omni/org/retention`.
+While the policy can't be trusted, after a restart too, the sweep keeps going under
+those. A device that has had a policy and can't read what it kept goes by the
+strictest windows omni has: a day, and captures removed at once. Only a device that
+has never had a policy has no cap yet, so enrolling doesn't sweep away what was there
+before the first policy arrives. As with the version mark, the daemon's own user can
+delete both files and restart: keep `expires` short.
 
 The sweep leaves some sessions, whatever their age, and the caps don't change that: a
 session that is still running, or whose writer stopped without ending it (recovery

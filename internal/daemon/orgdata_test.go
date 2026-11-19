@@ -178,10 +178,57 @@ func TestOrgRetentionHoldsWhenThePolicyCantBeRead(t *testing.T) {
 		t.Errorf("after the policy broke: %v, %v, want the last ceilings 20 and 2 days", got, capt)
 	}
 
+	// A device that has never had a policy has no ceiling yet: enrolling doesn't sweep
+	// away what was there before the first policy came.
 	fresh := modelsIn(t, "[sessions]\nretention_days = 0\ncapture_retention_days = 30\n")
 	fresh.org = orgFiles(t, "org = \"acme\"\n")
-	if got, capt := fresh.Retention(), fresh.CaptureRetention(); got != config.DefaultRetentionDays*day || capt != config.DefaultCaptureRetentionDays*day {
-		t.Errorf("never read: %v, %v, want omni's defaults", got, capt)
+	if got, capt := fresh.Retention(), fresh.CaptureRetention(); got != 0 || capt != 30*day {
+		t.Errorf("never had a policy: %v, %v, want omni.conf's", got, capt)
+	}
+}
+
+// forgetRetention is a daemon restart, as far as the ceilings it keeps in memory go.
+func forgetRetention() {
+	lastRetentionMu.Lock()
+	clear(lastRetention)
+	lastRetentionMu.Unlock()
+}
+
+// A restart with a policy that can't be read (here the daemon's user broke the
+// version mark, which makes it so) keeps the ceilings last read, from the org cache;
+// with those broken too it keeps to the strictest windows, never omni's defaults.
+func TestOrgRetentionHoldsAcrossARestart(t *testing.T) {
+	day := 24 * time.Hour
+	m := modelsIn(t, "[sessions]\nretention_days = 0\ncapture_retention_days = 30\n")
+	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[caps]\n\"sessions.retention_days\" = 20\n\"sessions.capture_retention_days\" = 2\n")
+	t.Cleanup(forgetRetention)
+	if got := m.Retention(); got != 20*day {
+		t.Fatalf("Retention = %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(m.org.Cache, org.HighestFile), []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	forgetRetention()
+	if st := org.Load(*m.org); st.Err == nil {
+		t.Fatal("a broken version mark should make the policy unreadable")
+	}
+	if got, capt := m.Retention(), m.CaptureRetention(); got != 20*day || capt != 2*day {
+		t.Errorf("after a restart: %v, %v, want the kept 20 and 2 days", got, capt)
+	}
+
+	for name, kept := range map[string]string{"broken": "x y\n", "looser than allowed": "40000 0\n", "gone": ""} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(m.org.Cache, RetentionFile)
+			if kept == "" {
+				_ = os.Remove(path)
+			} else if err := os.WriteFile(path, []byte(kept), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			forgetRetention()
+			if got, capt := m.Retention(), m.CaptureRetention(); got != day || capt != 0 {
+				t.Errorf("%v, %v, want the strictest: a day, and captures at once", got, capt)
+			}
+		})
 	}
 }
 

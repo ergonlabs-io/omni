@@ -116,7 +116,17 @@ func TestALaunchPinsClaudeCodeToTheProxy(t *testing.T) {
 		t.Fatalf("a typed --settings: %v", err)
 	}
 	if a, _ := orgPinnedEnv(orgEff(t, ""), claude, "http://x", nil); a != nil {
-		t.Fatal("pinned with no provider list")
+		t.Fatal("pinned with no allow-list")
+	}
+	// A model or host list holds only in the proxy too, so either pins Claude Code there.
+	for _, policy := range []string{"[allow]\nmodels = [\"claude-*\"]\n", "[allow]\nhosts = [\"api.anthropic.com\"]\n"} {
+		e := orgEff(t, policy)
+		if a, err := orgPinnedEnv(e, claude, "http://127.0.0.1:4242", nil); err != nil || len(a) != 1 || !strings.Contains(a[0], "http://127.0.0.1:4242") {
+			t.Errorf("%q: %v %v", policy, a, err)
+		}
+		if err := orgDirectProvider(e, []string{"CLAUDE_CODE_USE_BEDROCK=1"}); err == nil {
+			t.Errorf("%q: a launch around the proxy went ahead", policy)
+		}
 	}
 	if a, _ := orgPinnedEnv(eff, profile.Lookup("codex"), "http://x", nil); a != nil {
 		t.Fatal("pinned codex's settings")
