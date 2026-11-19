@@ -38,6 +38,9 @@ func TestMain(m *testing.M) {
 		firstpartytest.ServeFake(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && writerGuardHelper(os.Args[1], os.Args[2:]) {
+		return
+	}
 	os.Exit(m.Run())
 }
 

@@ -421,6 +421,11 @@ func planSession(home string) daemon.WrappedPlan {
 // runLimits asks the agent's profile for the flags that give it folders and keep its
 // tools out of the daemon's run directory and the device key's, under the symlink and
 // the path it names.
+//
+// This deny is what keeps the session's writer socket, under the run directory, out
+// of the agent's reach, and it is the agent's sandbox that enforces it. Where that
+// sandbox is off or has gaps, the writer still takes only what a client with no
+// approval token could do from anything but the daemon (api.Host.ExpectDaemon).
 func runLimits(p *profile.Profile, home string, folders []event.Folder, userEnv map[string]string, agentArgs []string) (profile.Limits, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -490,6 +495,7 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *t
 			return host
 		}
 		reach.offer(host)
+		host.ExpectDaemon(daemon.PathsFor(home).Socket)
 		host.Serve(ln)
 		taint.served.Store(true)
 		return host

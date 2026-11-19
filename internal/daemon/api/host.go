@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
@@ -92,6 +93,12 @@ type Host struct {
 	// pid is the process this says it is, which tests set to one they can end. Zero is
 	// this one.
 	pid int
+	// daemonSocket is the daemon's own socket, set before Serve: whatever process serves
+	// it is the daemon, and a connection from that process may choose its guards.
+	daemonSocket string
+	// fromDaemon says whether the process that opened a connection is the daemon, or
+	// this one. Tests replace it to be someone else.
+	fromDaemon func(pid int) bool
 
 	http *http.Server
 	wg   sync.WaitGroup
@@ -126,11 +133,61 @@ func NewHostFrom(ctx context.Context, id event.SessionID, log sessionlog.Log, le
 		return nil, err
 	}
 	h := &Host{Log: log, id: id, w: w, conns: map[*hostConn]struct{}{}}
+	h.fromDaemon = h.isDaemon
 	h.http = &http.Server{
 		Handler:           websocket.Server{Handshake: checkOrigin, Handler: h.serveConn},
 		ReadHeaderTimeout: headerTimeout,
+		ConnContext:       hostConnContext,
 	}
 	return h, nil
+}
+
+type hostPeerKey struct{}
+
+// hostConnContext notes the process that connected as the connection arrives, the only
+// time macOS answers that truly.
+func hostConnContext(ctx context.Context, nc net.Conn) context.Context {
+	return context.WithValue(ctx, hostPeerKey{}, peer.Of(nc))
+}
+
+// ExpectDaemon names the daemon's own socket, so that the daemon can be told from
+// anything else that reaches the writer socket. Call it before Serve.
+//
+// The writer socket is under the daemon's run directory, and what keeps a wrapped
+// agent from reaching it is the agent's own sandbox, told at launch to deny that
+// directory. That is the agent's to enforce, not omni's, and it can be off or have
+// gaps, as can a command the agent runs outside it. So the socket doesn't take the
+// guard a caller names on its word: only the daemon, which checks a person's approval
+// token before it names a weaker guard, can choose one (see once).
+func (h *Host) ExpectDaemon(socket string) { h.daemonSocket = socket }
+
+// daemonDialTimeout bounds asking the kernel who serves the daemon's socket.
+const daemonDialTimeout = 2 * time.Second
+
+// isDaemon says pid is this process, or the one serving the daemon's socket. The kernel
+// gives both PIDs, the second on a connection this makes to the socket, so a caller
+// can't claim either. Whoever serves that socket is already who every omni command
+// trusts as the daemon: a process that could serve it in the daemon's place could
+// stand in for it everywhere, and gains nothing more here. A PID the kernel won't give,
+// as from another PID namespace, is never the daemon.
+func (h *Host) isDaemon(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if pid == os.Getpid() {
+		return true
+	}
+	if h.daemonSocket == "" {
+		return false
+	}
+	d := net.Dialer{Timeout: daemonDialTimeout}
+	nc, err := d.Dial("unix", h.daemonSocket)
+	if err != nil {
+		return false
+	}
+	defer nc.Close()
+	server := peer.Of(nc)
+	return server > 0 && server == pid
 }
 
 func (h *Host) processID() int {
@@ -270,6 +327,9 @@ func (h *Host) serveConn(ws *websocket.Conn) {
 	h.mu.Unlock()
 	defer h.wg.Done()
 
+	pid, _ := ws.Request().Context().Value(hostPeerKey{}).(int)
+	c.daemon = h.fromDaemon(pid)
+
 	c.run()
 
 	h.mu.Lock()
@@ -290,6 +350,9 @@ type hostConn struct {
 	sendMu sync.Mutex
 	pump   sync.WaitGroup
 	sub    bool
+	// daemon says the daemon opened this connection, so its guards are its own to
+	// choose. Anything else gets the guards a client with no approval token gets.
+	daemon bool
 }
 
 func (c *hostConn) run() {
@@ -337,7 +400,14 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, nil, invalidParams("%v", err)
 		}
-		seq, err := w.once(c.ctx, p.Item, p.Guard)
+		g := p.Guard
+		if !c.daemon {
+			var err error
+			if g, err = guardForStranger(p.Item.Body); err != nil {
+				return nil, nil, err
+			}
+		}
+		seq, err := w.once(c.ctx, p.Item, g)
 		return writerSeq{seq}, nil, err
 	case methodWriterTaint:
 		var t event.Taint
@@ -364,6 +434,24 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		}, nil
 	}
 	return nil, nil, fail(rpcMethodNotFound, CodeMethodNotFound, "no method %q", req.Method)
+}
+
+// guardForStranger is the guard on what a process other than the daemon submits,
+// whatever guard it named. It may answer an approval or change a grant as a client of
+// the daemon with no approval token may, so a yes to a person-only question or in a
+// tainted session is refused, as is more access for a tainted session. The daemon
+// writes everything else, and checks it on its own socket first, so nothing else
+// takes it from here.
+func guardForStranger(b event.Body) (guard, error) {
+	switch b.(type) {
+	case event.ApprovalDecision:
+		return guardCleanDecision, nil
+	case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
+		return guardCleanGrant, nil
+	case nil:
+		return guardNone, invalidParams("an item needs a body")
+	}
+	return guardNone, fail(rpcServerError, CodeNotPermitted, "only the daemon writes %s to a session over its writer socket", b.ItemKind())
 }
 
 func (c *hostConn) forward(sub sessionlog.Subscription) {
