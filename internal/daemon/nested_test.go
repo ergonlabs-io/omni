@@ -102,9 +102,9 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 			Artifacts: attached,
 			Native: &Native{
 				Root: root,
-				Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+				Provider: func(event.SessionMeta) (provider.Provider, Reach, error) {
 					p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-					return p, false, err
+					return p, Reach{}, err
 				},
 				Capacity:  capacity.New(capacity.Options{}),
 				Confine:   confine,

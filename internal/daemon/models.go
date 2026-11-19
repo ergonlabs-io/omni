@@ -223,29 +223,43 @@ func (m Models) APIStyle(model string) (string, bool) {
 	return provider.FamilyOf(model)
 }
 
-// Provider builds the API a session calls, and says if that took
-// native.allow_real_credentials. What it returns as an error is what the person
-// sees in the session's log, so it says what to do.
-func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error) {
+// Reach says where the API Provider built sends a session's turns.
+type Reach struct {
+	// Hosted is a model a real credential reaches: a provider's own API on a key a
+	// person added, a backend native.allow_real_credentials let through, or any other
+	// backend credentialHold holds. Every such run is on a hosted model, whatever let
+	// it start, and enablement.RealModel applies to it. A keyless backend on a
+	// loopback address isn't, as far as omni can tell: what it forwards to is its own
+	// business, which real_model's status says.
+	Hosted bool
+	// Overridden says native.allow_real_credentials is what let the run start, which
+	// the session has to log.
+	Overridden bool
+}
+
+// Provider builds the API a session calls, and says what it reaches. What it
+// returns as an error is what the person sees in the session's log, so it says what
+// to do.
+func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, error) {
 	gatewayMoving.RLock()
 	defer gatewayMoving.RUnlock()
 	eff, err := m.loadIn(meta.ProjectID)
 	if err != nil {
-		return nil, false, err
+		return nil, Reach{}, err
 	}
 	if meta.Model == "" {
-		return nil, false, errors.New("this session has no model: set native.model in omni.conf, or name one when you create it")
+		return nil, Reach{}, errors.New("this session has no model: set native.model in omni.conf, or name one when you create it")
 	}
 	// Whatever chose the model (a person creating the session, a fork, a change of
 	// model, a project's default), it is checked here, as every run gets its API here.
 	if err := m.orgAllows(eff, meta.Model); err != nil {
-		return nil, false, err
+		return nil, Reach{}, err
 	}
 	hold := credentialHold(eff, meta.Model)
 	if hold != nil && orgHoldsCredentials(eff) {
 		// Before the added key: the org's no is to every real credential, one a person
 		// added to omni included.
-		return nil, false, errors.New("the organization's policy doesn't let native sessions use real provider credentials, so nothing was sent")
+		return nil, Reach{}, errors.New("the organization's policy doesn't let native sessions use real provider credentials, so nothing was sent")
 	}
 	if hold != nil && eff.NativeBackend.V == "" {
 		// A provider's own API, on a key a person added to omni. That is the key a
@@ -255,19 +269,22 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, bool, error
 		p, err := m.addedKey(family, meta.ProjectID)
 		switch {
 		case err == nil:
-			return p, false, nil
+			return p, Reach{Hosted: true}, nil
 		case !errors.Is(err, apikeys.ErrNoKey):
-			return nil, false, err
+			return nil, Reach{}, err
 		}
 	}
 	if hold != nil && !eff.NativeRealCredentials.V {
-		return nil, false, hold
+		return nil, Reach{}, hold
 	}
 	p, err := provider.ForModel(eff, meta.Model, m.Helpers)
 	if b, ok := eff.Backends.V[eff.NativeBackend.V]; err == nil && ok && b.Gateway {
 		p = onGateway{Provider: p, models: m, name: b.Name, base: b.BaseURL}
 	}
-	return p, hold != nil, err
+	if err != nil {
+		return p, Reach{}, err
+	}
+	return p, Reach{Hosted: hold != nil, Overridden: hold != nil}, nil
 }
 
 // Sending says where pictures of a document's pages would go from a session on

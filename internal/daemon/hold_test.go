@@ -35,9 +35,9 @@ func storeKey(t *testing.T, m Models, name string) {
 
 func refused(t *testing.T, m Models, model string) {
 	t.Helper()
-	p, overridden, err := m.Provider(event.SessionMeta{Model: model})
-	if err == nil || p != nil || overridden {
-		t.Fatalf("not refused: %v %v %v", p, overridden, err)
+	p, reach, err := m.Provider(event.SessionMeta{Model: model})
+	if err == nil || p != nil || reach.Overridden {
+		t.Fatalf("not refused: %v %v %v", p, reach, err)
 	}
 	// A provider's own API asks for a key added to omni. Anything else is still
 	// held, and says so.
@@ -119,12 +119,17 @@ func TestALoopbackBackendRuns(t *testing.T) {
 				backendAt(url, ""),
 				strings.Replace(backendAt(url, ""), "[native]\n", "[native]\n"+allowReal, 1),
 			} {
-				p, overridden, err := keepingKeys(t, conf).Provider(event.SessionMeta{Model: "claude-test"})
+				p, reach, err := keepingKeys(t, conf).Provider(event.SessionMeta{Model: "claude-test"})
 				if err != nil || p == nil {
 					t.Fatalf("%v %v", p, err)
 				}
-				if overridden {
+				if reach.Overridden {
 					t.Error("nothing was overridden, so nothing should be logged")
+				}
+				// What a keyless loopback backend forwards to is its own business: omni
+				// can't tell, and real_model's status says so.
+				if reach.Hosted {
+					t.Error("a keyless loopback backend is taken as a hosted model")
 				}
 			}
 		})
@@ -150,9 +155,9 @@ func TestTheOverrideSaysItWasUsed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := modelsIn(t, c.conf)
 			t.Setenv(c.env, fakeKey)
-			p, overridden, err := m.Provider(event.SessionMeta{Model: c.model})
-			if err != nil || p == nil || !overridden {
-				t.Fatalf("%v %v %v", p, overridden, err)
+			p, reach, err := m.Provider(event.SessionMeta{Model: c.model})
+			if err != nil || p == nil || !reach.Overridden || !reach.Hosted {
+				t.Fatalf("%v %v %v", p, reach, err)
 			}
 		})
 	}
@@ -199,8 +204,8 @@ func TestAModelNameIsNoWayPast(t *testing.T) {
 func TestABrokenConfigIsNoOverride(t *testing.T) {
 	m := modelsIn(t, "[native]\nallow_real_credentials = \"yes\"\n")
 	t.Setenv(provider.AnthropicKeyEnv, fakeKey)
-	if p, overridden, err := m.Provider(event.SessionMeta{Model: "claude-test"}); err == nil || p != nil || overridden {
-		t.Fatalf("%v %v %v", p, overridden, err)
+	if p, reach, err := m.Provider(event.SessionMeta{Model: "claude-test"}); err == nil || p != nil || reach.Overridden {
+		t.Fatalf("%v %v %v", p, reach, err)
 	}
 }
 

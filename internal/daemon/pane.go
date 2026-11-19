@@ -75,8 +75,10 @@ func (p *Panes) realModel(meta event.SessionMeta) bool {
 	if p.native == nil || p.native.Provider == nil || meta.Kind != event.SessionKind("native") {
 		return false
 	}
-	_, _, overridden, err := p.native.resolve(api.NativeSession{Meta: meta})
-	return err == nil && overridden
+	// The run's own answer, so the pane and the run never disagree: an added key is
+	// a hosted model as much as the override is.
+	_, _, reach, err := p.native.resolve(api.NativeSession{Meta: meta})
+	return err == nil && reach.Hosted
 }
 
 // DevServers implements api.Browsers: what listens on a loopback port, from a

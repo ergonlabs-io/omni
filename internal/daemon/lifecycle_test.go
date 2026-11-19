@@ -89,9 +89,9 @@ func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, st
 		Projects: projects,
 		Native: &Native{
 			Root: root,
-			Provider: func(m event.SessionMeta) (provider.Provider, bool, error) {
+			Provider: func(m event.SessionMeta) (provider.Provider, Reach, error) {
 				p, err := pick(m, url)
-				return p, false, err
+				return p, Reach{}, err
 			},
 			Capacity: capacity.New(capacity.Options{}),
 			Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },

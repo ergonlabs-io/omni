@@ -154,9 +154,9 @@ func TestBuildingAProviderDoesntRunAHelper(t *testing.T) {
 	path, mark := fakeHelper(t, "sleep 300")
 	m := modelsIn(t, helperConf("http://127.0.0.1:1", path, allowReal))
 	helpers(t, &m, keyhelper.Options{})
-	p, overridden, err := m.Provider(event.SessionMeta{Model: "m"})
-	if err != nil || p == nil || !overridden {
-		t.Fatalf("%v %v %v", p, overridden, err)
+	p, reach, err := m.Provider(event.SessionMeta{Model: "m"})
+	if err != nil || p == nil || !reach.Overridden || !reach.Hosted {
+		t.Fatalf("%v %v %v", p, reach, err)
 	}
 	notRan(t, mark)
 }

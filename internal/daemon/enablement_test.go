@@ -89,16 +89,16 @@ func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
 
 	// The run the override lets start is on a real model, and is offered no server,
 	// though omni.conf turns one on and the same server is offered to a local model.
-	_, overridden, err := lifted.Models.Provider(event.SessionMeta{Model: "gpt-test"})
-	if err != nil || !overridden {
-		t.Fatalf("%v %v", overridden, err)
+	_, reach, err := lifted.Models.Provider(event.SessionMeta{Model: "gpt-test"})
+	if err != nil || !reach.Overridden || !reach.Hosted {
+		t.Fatalf("%v %v", reach, err)
 	}
 	launcher := firstparty.New(firstparty.Options{Catalog: browserCatalog(), Enabled: lifted.Models.FirstParty})
 	if got := launcher.Enabled(); !slices.Equal(got, []string{browserServer}) {
 		t.Fatalf("not turned on: %v", got)
 	}
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
-	run := n.config(api.NativeSession{}, familyOnly{}, overridden, nil, nil, nil, "").FirstParty
+	run := n.config(api.NativeSession{}, familyOnly{}, reach, nil, nil, nil, "").FirstParty
 	if got := run.Enabled(); len(got) != 0 {
 		t.Fatalf("offered on a real model: %v", got)
 	}
@@ -106,7 +106,7 @@ func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "native.allow_real_credentials in omni.conf doesn't change this") {
 		t.Fatalf("%v", err)
 	}
-	if got := n.config(api.NativeSession{}, familyOnly{}, false, nil, nil, nil, "").FirstParty.Enabled(); !slices.Equal(got, []string{browserServer}) {
+	if got := n.config(api.NativeSession{}, familyOnly{}, Reach{}, nil, nil, nil, "").FirstParty.Enabled(); !slices.Equal(got, []string{browserServer}) {
 		t.Fatalf("a local model's run: %v", got)
 	}
 }

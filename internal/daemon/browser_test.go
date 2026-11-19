@@ -72,7 +72,7 @@ func TestASessionsBrowserIsForItsProject(t *testing.T) {
 	defer launcher.Close()
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
 	session := api.NativeSession{Meta: event.SessionMeta{ID: "ses_1", ProjectID: "prj_A"}}
-	if _, err := n.config(session, familyOnly{}, false, nil, nil, nil, "").FirstParty.Open(context.Background(), browserServer); err == nil || !strings.Contains(err.Error(), "not launched") {
+	if _, err := n.config(session, familyOnly{}, Reach{}, nil, nil, nil, "").FirstParty.Open(context.Background(), browserServer); err == nil || !strings.Contains(err.Error(), "not launched") {
 		t.Fatalf("launched: %v", err)
 	}
 	if len(got) != 1 || got[0] != (firstparty.Scope{Project: "prj_A", Session: "ses_1"}) {
@@ -266,7 +266,7 @@ func TestAWakeForkAndAWrappedSessionHaveNoBrowser(t *testing.T) {
 	defer launcher.Close()
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
 	plain := event.SessionMeta{ID: "ses_1", ProjectID: "prj_A", Kind: "native"}
-	if got := n.config(api.NativeSession{Meta: plain}, familyOnly{}, false, nil, nil, nil, "").FirstParty.Enabled(); len(got) != 1 {
+	if got := n.config(api.NativeSession{Meta: plain}, familyOnly{}, Reach{}, nil, nil, nil, "").FirstParty.Enabled(); len(got) != 1 {
 		t.Fatalf("a plain session lost it: %v", got)
 	}
 	for name, meta := range map[string]event.SessionMeta{
@@ -275,7 +275,7 @@ func TestAWakeForkAndAWrappedSessionHaveNoBrowser(t *testing.T) {
 		"codex":    {ID: "ses_4", ProjectID: "prj_A", Kind: "wrapped:codex"},
 		"wrapped?": {ID: "ses_5", ProjectID: "prj_A", Kind: "wrapped:other"},
 	} {
-		run := n.config(api.NativeSession{Meta: meta}, familyOnly{}, false, nil, nil, nil, "").FirstParty
+		run := n.config(api.NativeSession{Meta: meta}, familyOnly{}, Reach{}, nil, nil, nil, "").FirstParty
 		if got := run.Enabled(); len(got) != 0 {
 			t.Errorf("%s: offered %v", name, got)
 		}

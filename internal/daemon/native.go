@@ -55,9 +55,10 @@ type Native struct {
 	// DocumentStage is the daemon's one staged copy of the engine, shared by every
 	// session's `omni doc`. Nil gives each session a copy of its own.
 	DocumentStage *docs.Stage
-	// Provider picks the model API for a session. overridden says config lifted the
-	// hold on real credentials to allow it, which the session has to log.
-	Provider func(event.SessionMeta) (p provider.Provider, overridden bool, err error)
+	// Provider picks the model API for a session, and says what it reaches: a hosted
+	// model, and whether config lifted the hold on real credentials to allow it, which
+	// the session has to log.
+	Provider func(event.SessionMeta) (p provider.Provider, reach Reach, err error)
 	// Sending says where pictures of a document's pages would go from a session,
 	// and whether they may. Nil means they never go anywhere.
 	Sending func(event.SessionMeta) docs.Sending
@@ -412,22 +413,23 @@ var _ api.Native = (*Native)(nil)
 
 // resolve picks a session's model and API. It is asked again by every run, so
 // setting a model or adding a key is enough to mend a session that couldn't run.
-func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, bool, error) {
+func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, Reach, error) {
 	s, err := n.followProject(s)
 	if err != nil {
-		return s, nil, false, err
+		return s, nil, Reach{}, err
 	}
 	if s.Meta.Model == "" && n.DefaultModel != nil {
 		s.Meta.Model = n.DefaultModel()
 	}
-	p, overridden, err := n.Provider(s.Meta)
-	return s, p, overridden, err
+	p, reach, err := n.Provider(s.Meta)
+	return s, p, reach, err
 }
 
-// config is what one session runs with. realModel is a run that only
-// native.allow_real_credentials let start: its first-party servers need enablement to
-// allow a real model too, which no setting does.
-func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool, sb Confinement, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
+// config is what one session runs with. reach.Hosted is a run on a hosted model,
+// whatever let it start (a key a person added, or native.allow_real_credentials): its
+// first-party servers need enablement to allow a real model too, which no setting
+// does.
+func (n *Native) config(s api.NativeSession, p provider.Provider, reach Reach, sb Confinement, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
 	account, limit := p.Family(), 0
 	if n.Account != nil {
 		account, limit = n.Account(p.Family())
@@ -443,7 +445,7 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, realModel bool
 		mcpLimits = func() (map[string]config.MCPLimit, error) { return n.MCPLimits(id) }
 	}
 	shipped := withoutBrowser(n.FirstParty.ForSession(s.Meta.ProjectID, s.Meta.ID), s.Meta, false)
-	if realModel {
+	if reach.Hosted {
 		shipped = shipped.OnRealModel()
 	}
 	var secrets *tools.Secrets
@@ -552,7 +554,7 @@ func (n *Native) TaskOutput(id event.SessionID, task event.TaskID, offset int64,
 // it may only need a key adding, so it is created, and its log says what's missing.
 // The sandbox lasts only as long as the instructions take to read.
 func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
-	s, p, overridden, err := n.resolve(s)
+	s, p, reach, err := n.resolve(s)
 	if err != nil {
 		return note(ctx, s, loop.NoticeCannotRun, err)
 	}
@@ -561,7 +563,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, overridden, sb, nil, nil, ""))
+	session, err := loop.New(n.config(s, p, reach, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -571,7 +573,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 // Settle implements api.Native. It's a daemon's own doing, not an answer to anyone,
 // so what stops it goes to the daemon's log, and a run says so when someone asks.
 func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
-	s, p, overridden, err := n.resolve(s)
+	s, p, reach, err := n.resolve(s)
 	if err != nil {
 		return err
 	}
@@ -580,7 +582,7 @@ func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, overridden, sb, nil, nil, ""))
+	session, err := loop.New(n.config(s, p, reach, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -599,7 +601,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 		return refuse(ctx, s, loop.NoticeGatewayGone, err)
 	}
 	started := s.Meta.Model
-	s, p, overridden, err := n.resolve(s)
+	s, p, reach, err := n.resolve(s)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
@@ -621,7 +623,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
-	cfg := n.config(s, p, overridden, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
+	cfg := n.config(s, p, reach, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
 	// The engine is staged on the first call that needs it, and removed here.
 	if svc, ok := cfg.Documents.(*docs.Service); ok {
 		defer svc.Close()
@@ -655,7 +657,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err := session.Prepare(ctx); err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
-	if overridden {
+	if reach.Overridden {
 		// A run that can't say so doesn't happen.
 		if err := appendNotice(ctx, s, "warn", loop.NoticeRealCredentials, overrideText); err != nil {
 			return err

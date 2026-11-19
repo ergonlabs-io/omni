@@ -86,9 +86,9 @@ func startCtlNode(t *testing.T, dev *testDevice, origin, rules string, respond f
 		Artifacts: attached,
 		Native: &Native{
 			Root: root,
-			Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+			Provider: func(event.SessionMeta) (provider.Provider, Reach, error) {
 				p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-				return p, false, err
+				return p, Reach{}, err
 			},
 			Capacity: capacity.New(capacity.Options{}),
 			Confine:  func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },

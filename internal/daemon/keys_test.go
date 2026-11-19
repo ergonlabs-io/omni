@@ -52,9 +52,9 @@ func TestAnAddedKeyRunsOnlyTheProjectsItCovers(t *testing.T) {
 	if _, _, err := m.Keys.Add(apikeys.Anthropic, addedKey, apikeys.Scope{Projects: []event.ProjectID{"prj_on"}}); err != nil {
 		t.Fatal(err)
 	}
-	p, overridden, err := m.Provider(event.SessionMeta{Model: "claude-test", ProjectID: "prj_on"})
-	if err != nil || p == nil || overridden {
-		t.Fatalf("%v %v %v", p, overridden, err)
+	p, reach, err := m.Provider(event.SessionMeta{Model: "claude-test", ProjectID: "prj_on"})
+	if err != nil || p == nil || reach.Overridden || !reach.Hosted {
+		t.Fatalf("%v %v %v", p, reach, err)
 	}
 	for _, other := range []event.ProjectID{"prj_off", ""} {
 		_, _, err := m.Provider(event.SessionMeta{Model: "claude-test", ProjectID: other})

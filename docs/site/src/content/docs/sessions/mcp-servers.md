@@ -389,8 +389,12 @@ What still waits, and why:
   for omni to show that sign-ins are kept under a key your computer holds, listed and
   removed site by site, and for the independent security review of omni's browser.
 - **A hosted model in a native session.** Until the browser review, a native session
-  drives the browser only with a model on your computer, or a scripted one. Claude
-  Code and Codex can use it on your own plan with `--browser`.
+  drives the browser only with a model on your computer, or a scripted one. A
+  provider's API on a key you added with `omni key add` is a hosted model too, as is
+  one `native.allow_real_credentials` lets through. omni takes a backend on your
+  computer that needs no key for a local model, but can't tell where it sends what it
+  gets: a local proxy or gateway may pass it on to a hosted model. Claude Code and
+  Codex can use the browser on your own plan with `--browser`.
 
 Each start is its own launch:
 

@@ -311,13 +311,13 @@ func startStreamDaemon(t *testing.T, main http.Handler) *streamDaemon {
 		Artifacts: attached,
 		Native: &daemon.Native{
 			Root: root,
-			Provider: func(meta event.SessionMeta) (provider.Provider, bool, error) {
+			Provider: func(meta event.SessionMeta) (provider.Provider, daemon.Reach, error) {
 				base := model.URL
 				if meta.Model == PeerModel {
 					base = peer.URL
 				}
 				p, err := provider.NewAnthropic(provider.Options{BaseURL: base})
-				return p, false, err
+				return p, daemon.Reach{}, err
 			},
 			Capacity: capacity.New(capacity.Options{}),
 			Policy: func(context.Context, api.NativeSession) (policy.Engine, error) {

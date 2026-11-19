@@ -41,9 +41,9 @@ func TestExternalSessionRunsAndSaysSo(t *testing.T) {
 	on := func() bool { return true }
 	var logs syncBuffer
 	c, store := serveNativeTuned(t, home, &logs, &Native{
-		Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+		Provider: func(event.SessionMeta) (provider.Provider, Reach, error) {
 			p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-			return p, false, err
+			return p, Reach{}, err
 		},
 		Capacity: capacity.New(capacity.Options{}),
 		Limits:   loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour},

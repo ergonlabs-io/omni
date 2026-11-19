@@ -120,9 +120,9 @@ func nativeDaemonFull(t *testing.T, confine func(api.NativeSession) (Confinement
 	t.Cleanup(upstream.Close)
 
 	client, store := serveNative(t, home, io.Discard, &Native{
-		Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+		Provider: func(event.SessionMeta) (provider.Provider, Reach, error) {
 			p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-			return p, false, err
+			return p, Reach{}, err
 		},
 		Capacity: limiter,
 		Confine:  confine,
@@ -533,7 +533,7 @@ func TestASessionGetsTheDaemonsLauncher(t *testing.T) {
 	launcher := firstparty.New(firstparty.Options{})
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
 	// A view of it, for the session's project: see TestASessionsBrowserIsForItsProject.
-	got := n.config(api.NativeSession{}, familyOnly{}, false, nil, nil, nil, "").FirstParty
+	got := n.config(api.NativeSession{}, familyOnly{}, Reach{}, nil, nil, nil, "").FirstParty
 	if got == nil || !slices.Equal(got.Enabled(), launcher.Enabled()) {
 		t.Fatalf("got %v", got)
 	}

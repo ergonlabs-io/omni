@@ -107,9 +107,9 @@ func newWakeFixtureWith(t *testing.T, rules string, budget api.Budget, edit func
 	if err := os.MkdirAll(f.root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	n := &Native{Provider: func(event.SessionMeta) (provider.Provider, bool, error) {
+	n := &Native{Provider: func(event.SessionMeta) (provider.Provider, Reach, error) {
 		p, err := provider.NewAnthropic(provider.Options{BaseURL: upstream.URL})
-		return p, false, err
+		return p, Reach{}, err
 	}, Capacity: capacity.New(capacity.Options{}), Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil }, Secrets: func() *tools.Secrets { return secrets }, Limits: loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond}, Policy: func(ctx context.Context, s api.NativeSession) (policy.Engine, error) { return engine(ctx, s.Meta, nil) }}
 	f.c, f.store, f.s = serveNativeServer(t, home, io.Discard, n, func(c *api.Config) {
 		c.Policy = engine
