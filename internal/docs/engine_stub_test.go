@@ -49,9 +49,15 @@ const docx = () => {
     overview: () => ({ version: 7, stories: [{ story: 'body' }], nextOffset: null }),
     list: (o = {}) => { const off = o.offset ?? 0, lim = o.limit ?? 30; return { items: ps.slice(off, off + lim).map((p, k) => item(p, off + k)), nextOffset: off + lim < ps.length ? off + lim : null, total: ps.length }; },
     read: (ref, o) => { const p = get(ref); return { ref, revision: p.revision, story: 'body', style: '', ...win(p.text, o, 4000, 16000, fx.runLen ? 100 * fx.runLen : fx.window) }; },
+    // An unanchored replace finds its text by grep, the first place it is.
+    grep: (o) => {
+      const p = ps.find((x) => x.text.includes(o.query));
+      return { matches: p ? [{ match: [p.ref, p.text.indexOf(o.query), o.query].join('|'), ref: p.ref, start: p.text.indexOf(o.query) }] : [] };
+    },
     propose: (i) => { proposed.push(i.edits[0]); return { id: 'p' + proposed.length }; },
     accept: (id) => {
-      const e = proposed[Number(id.slice(1)) - 1];
+      let e = proposed[Number(id.slice(1)) - 1];
+      if (e.match) { const [ref, start, oldText] = e.match.split('|'); e = { ref, revision: get(ref).revision, start: Number(start), oldText, newText: e.newText }; }
       if (e.ref) {
         const p = get(e.ref);
         if (p.revision !== e.revision) fail('STALE_TARGET');
@@ -125,7 +131,7 @@ const pptx = () => {
       const where = (id) => { const k = slides.findIndex((s) => s.id === id); if (k < 0) fail('UNKNOWN_TARGET'); return k; };
       if (e.op === 'delete_slide') slides.splice(where(e.slide), 1);
       if (e.op === 'move_slide') { const [s] = slides.splice(where(e.slide), 1); slides.splice(e.after ? where(e.after) + 1 : e.index - 1, 0, s); }
-      if (e.op === 'add_slide') slides.splice(e.index - 1, 0, { id: 'new' + writes.length, title: '', shapes: [] });
+      if (e.op === 'add_slide') slides.splice(e.index - 1, 0, { id: 'new:' + (e.layout ?? ''), title: '', shapes: [] });
       return { applied: true, version: 'dv1', results: [{ index: 0, op: e.op }] };
     },
     export: () => Buffer.from(JSON.stringify({ writes, calls, slides: slides.map((s) => ({ id: s.id, shapes: s.shapes.map((x) => x.text) })) })),
@@ -489,6 +495,9 @@ func TestEngineRawNotFoundIsNotMissingText(t *testing.T) {
 }
 
 func TestEngineSentencesFitTheirCalls(t *testing.T) {
+	if s := engineSentence(OpEdit, "OVERLAPPING_EDITS").Sentence; !strings.Contains(s, "separate calls") || strings.Contains(s, "differently from the view") {
+		t.Errorf("OVERLAPPING_EDITS says %q", s)
+	}
 	if s := engineSentence(OpRead, "TEXT_TRUNCATED").Sentence; strings.Contains(s, "nothing was changed") {
 		t.Errorf("a read says %q", s)
 	}
@@ -539,7 +548,7 @@ func TestEngineResolvesABatchBeforeEditing(t *testing.T) {
 			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "Same", "replace": "Some"}),
 			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
 		}})
-		if reply["ok"] != false || reply["code"] != "ANCHOR_MISMATCH" || len(saved) != 0 {
+		if reply["ok"] != false || reply["code"] != "OVERLAPPING_EDITS" || len(saved) != 0 {
 			t.Fatalf("reply %v saved %v", reply, saved)
 		}
 	})
@@ -588,21 +597,108 @@ func TestEngineResolvesABatchBeforeEditing(t *testing.T) {
 		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
 			{"op": "delete_slide", "slide": 2}, {"op": "delete_slide", "slide": 3}, {"op": "add_slide", "to": 4},
 		}})
-		if got := slides(t, reply, saved); got != "slide:1=[Twin 1 PROBE], slide:4=[Twin 2 PROBE], new3=[]" {
+		if got := slides(t, reply, saved); got != "slide:1=[Twin 1 PROBE], slide:4=[Twin 2 PROBE], new:L=[]" {
 			t.Fatalf("slides %s", got)
+		}
+	})
+	t.Run("word: a target whose letters an earlier edit kept", func(t *testing.T) {
+		fx := map[string]any{"paragraphs": []map[string]any{{"text": "Same text here, now."}}}
+		reply, saved := runStub(t, fx, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			at(1, "Same text here, now.", map[string]any{"op": "replace_text", "find": ",", "replace": ";"}),
+			at(1, "Same text here, now.", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
+		}})
+		if got := paragraphs(t, reply, saved); got != "[Same text there; now.]" {
+			t.Fatalf("paragraphs %s", got)
+		}
+	})
+	t.Run("word: an insert after a paragraph an earlier edit changed", func(t *testing.T) {
+		reply, saved := runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
+			at(3, "Same text here", map[string]any{"op": "insert_paragraph", "text": "New"}),
+		}})
+		if got := paragraphs(t, reply, saved); got != "[Alpha Same text here Same text there New Omega]" {
+			t.Fatalf("paragraphs %s", got)
+		}
+	})
+	t.Run("word: inserts after one paragraph keep their order", func(t *testing.T) {
+		reply, saved := runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			at(1, "Alpha", map[string]any{"op": "insert_paragraph", "text": "First"}),
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "here", "replace": "there"}),
+			at(1, "Alpha", map[string]any{"op": "insert_paragraph", "text": "Second"}),
+			at(1, "Alpha", map[string]any{"op": "insert_paragraph", "text": "Third"}),
+		}})
+		if got := paragraphs(t, reply, saved); got != "[Alpha First Second Third Same text here Same text there Omega]" {
+			t.Fatalf("paragraphs %s", got)
+		}
+		if ops := fmt.Sprint(reply["applied"]); ops != "[map[changes:1 op:insert_paragraph] map[changes:1 op:replace_text] map[changes:1 op:insert_paragraph] map[changes:1 op:insert_paragraph]]" {
+			t.Fatalf("applied %s, want the batch's order", ops)
+		}
+	})
+	t.Run("word: an unanchored replace before an anchored one", func(t *testing.T) {
+		// It changed the first twin, the place p2 names: refused.
+		reply, saved := runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			{"op": "replace_text", "find": "here", "replace": "everywhere"},
+			at(2, "Same text here", map[string]any{"op": "replace_text", "find": "Same", "replace": "Some"}),
+		}})
+		if reply["ok"] != false || reply["code"] != "OVERLAPPING_EDITS" || len(saved) != 0 {
+			t.Fatalf("reply %v saved %v", reply, saved)
+		}
+		// It changed the first twin; p3 is the second, untouched.
+		reply, saved = runStub(t, twins, map[string]any{"op": "edit", "format": "docx", "edits": []map[string]any{
+			{"op": "replace_text", "find": "here", "replace": "everywhere"},
+			at(3, "Same text here", map[string]any{"op": "replace_text", "find": "Same", "replace": "Some"}),
+		}})
+		if got := paragraphs(t, reply, saved); got != "[Alpha Same text everywhere Some text here Omega]" {
+			t.Fatalf("paragraphs %s", got)
+		}
+	})
+	t.Run("deck: two shapes on one slide", func(t *testing.T) {
+		fx := map[string]any{"slides": []map[string]any{{"id": "slide:1", "title": "T", "shapes": []map[string]any{
+			{"id": "a", "name": "Body", "text": "PROBE one"}, {"id": "b", "name": "Body", "text": "PROBE two"},
+		}}}}
+		one := func(text string) map[string]any {
+			return map[string]any{"op": "replace_text", "at": "s1.sp9", "slide": 1, "shape": "Body", "find": "PROBE", "replace": "Edited", "placeText": text}
+		}
+		reply, saved := runStub(t, fx, map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{one("PROBE two"), one("PROBE one")}})
+		if got := slides(t, reply, saved); got != "slide:1=[Edited one Edited two]" {
+			t.Fatalf("slides %s", got)
+		}
+	})
+	t.Run("deck: an unanchored replace before an anchored one", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "replace_text", "find": "Twin 2", "replace": "Pair 2"}, replaceAt(3),
+		}})
+		if reply["ok"] != false || reply["code"] != "OVERLAPPING_EDITS" || len(saved) != 0 {
+			t.Fatalf("reply %v saved %v", reply, saved)
+		}
+	})
+	t.Run("deck: slides added after one slide keep their order", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "add_slide", "to": 1, "layout": "A"}, {"op": "add_slide", "to": 1, "layout": "B"}, {"op": "add_slide", "to": 0, "layout": "C"},
+		}})
+		if got := slides(t, reply, saved); got != "new:C=[], slide:1=[Twin 1 PROBE], new:A=[], new:B=[], slide:2=[Twin 1 PROBE], slide:3=[Twin 2 PROBE], slide:4=[Twin 2 PROBE]" {
+			t.Fatalf("slides %s", got)
+		}
+	})
+	t.Run("deck: after a slide the call deleted", func(t *testing.T) {
+		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
+			{"op": "delete_slide", "slide": 2}, {"op": "add_slide", "to": 2},
+		}})
+		if reply["ok"] != false || reply["code"] != "OVERLAPPING_EDITS" || len(saved) != 0 {
+			t.Fatalf("reply %v saved %v", reply, saved)
 		}
 	})
 	t.Run("deck: a target an earlier edit deleted", func(t *testing.T) {
 		reply, saved := runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
 			{"op": "delete_slide", "slide": 2}, replaceAt(2),
 		}})
-		if reply["ok"] != false || reply["code"] != "ANCHOR_MISMATCH" || len(saved) != 0 {
+		if reply["ok"] != false || reply["code"] != "OVERLAPPING_EDITS" || len(saved) != 0 {
 			t.Fatalf("reply %v saved %v", reply, saved)
 		}
 		reply, saved = runStub(t, deck(), map[string]any{"op": "edit", "format": "pptx", "edits": []map[string]any{
 			{"op": "delete_slide", "slide": 2}, {"op": "move_slide", "slide": 2, "to": 4},
 		}})
-		if reply["ok"] != false || reply["code"] != "ANCHOR_MISMATCH" || len(saved) != 0 {
+		if reply["ok"] != false || reply["code"] != "OVERLAPPING_EDITS" || len(saved) != 0 {
 			t.Fatalf("reply %v saved %v", reply, saved)
 		}
 	})

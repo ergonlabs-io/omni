@@ -91,7 +91,9 @@ const (
 	// of the view it was made from, and is refused if the file has changed.
 	// Every anchor and slide number is that view's: the engine finds each place
 	// before it makes the first edit, so an earlier edit doesn't renumber a
-	// later one's, and a place an earlier edit changed or removed is refused.
+	// later one's. A place an earlier edit changed (a replace's or comment's
+	// paragraph or shape text) or removed (a slide) is refused, OVERLAPPING_EDITS.
+	// Additions after one place keep their order.
 	OpEdit Op = "edit"
 	// OpRender draws pages or slides as PNG files.
 	OpRender Op = "render"
@@ -376,9 +378,11 @@ func engineSentence(op Op, code string) *Error {
 		e.Kind = Unreadable
 		e.Sentence = "The document engine couldn't read this document."
 	case code == "ANCHOR_MISMATCH":
-		// Also a place an earlier edit of the same call changed or removed: every
-		// anchor names its place as the view showed it, before any of the edits.
-		e.Sentence = "The document engine reads that anchor's place differently from the view, or an earlier edit in the same call changed or removed it, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
+		e.Sentence = "The document engine reads that anchor's place differently from the view, so nothing was changed. Read the document again; if it happens again, that place can't be edited this way."
+	case code == "OVERLAPPING_EDITS":
+		// The view and the engine agree, and the call's own edits collide: an
+		// earlier one changed or removed the place a later one names.
+		e.Sentence = "An earlier edit in this call changed or removed the place a later edit names, so nothing was changed. Make those edits in separate calls, reading the document again between them."
 	case code == "STALE_VERSION" || code == "STALE_TARGET" || code == "STALE_CURSOR":
 		// The engine's own version or revision no longer matches what the edit
 		// read: the document changed between the read and the edit.
@@ -406,7 +410,7 @@ func engineSentence(op Op, code string) *Error {
 		// or edit against part of one.
 		e.Kind = Limit
 		e.Sentence = "The document engine can't hand over all of that text, so omni won't read or change it from a part of it."
-	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_EDITS" || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
+	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
 		e.Sentence = "The change isn't valid for this document, so nothing was changed."
 	default:
 		e.Kind = Failed

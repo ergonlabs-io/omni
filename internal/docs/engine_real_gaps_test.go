@@ -422,9 +422,25 @@ func TestRealEngineResolvesABatchBeforeEditing(t *testing.T) {
 		t.Helper()
 		res, err := edit(t, doc, name, edits)
 		var e *docs.Error
-		if !errors.As(err, &e) || e.Code != "ANCHOR_MISMATCH" {
-			t.Fatalf("%s: %v %+v, want ANCHOR_MISMATCH", name, err, res)
+		if !errors.As(err, &e) || e.Code != "OVERLAPPING_EDITS" || !strings.Contains(e.Sentence, "separate calls") {
+			t.Fatalf("%s: %v %+v, want OVERLAPPING_EDITS", name, err, res)
 		}
+	}
+	texts := func(t *testing.T, doc pkg, name string, edits []docs.Edit) []string {
+		t.Helper()
+		res, err := edit(t, doc, name, edits)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out, err := c.Do(ctx, docs.Request{Op: docs.OpRead, Input: r.write(t, "out-"+name, mustRead(t, res.Saved))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range out.Slides {
+			got = append(got, s.Text...)
+		}
+		return got
 	}
 	twins := docxBody(wpara("Alpha") + wpara("Same text here") + wpara("Same text here") + wpara("Omega"))
 	deck := func() pkg {
@@ -476,5 +492,87 @@ func TestRealEngineResolvesABatchBeforeEditing(t *testing.T) {
 	t.Run("deck: a target an earlier edit deleted", func(t *testing.T) {
 		refused(t, deck(), "deleted.pptx", []docs.Edit{{Op: docs.DeleteSlide, Slide: 2}, replaceAt("s2.sp2")})
 		refused(t, deck(), "deleted-move.pptx", []docs.Edit{{Op: docs.DeleteSlide, Slide: 1}, {Op: docs.MoveSlide, Slide: 1, To: 2}})
+		refused(t, deck(), "deleted-add.pptx", []docs.Edit{{Op: docs.DeleteSlide, Slide: 2}, {Op: docs.AddSlide, To: 2}})
+	})
+
+	// A paragraph the engine moves on (its revision) and leaves with the same
+	// letters is still the place: a comment, or a punctuation change.
+	punct := docxBody(wpara("Alpha") + wpara("Same text here, now.") + wpara("Same text here, now.") + wpara("Omega"))
+	t.Run("word: a comment, then a replace in the paragraph", func(t *testing.T) {
+		got := after(t, punct, "comment.docx", []docs.Edit{
+			{Op: docs.AddComment, At: "p3", Find: "text", Text: "a note"},
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+		})
+		// The comment's place in the paragraph reads as an object, U+FFFC.
+		if fmt.Sprint(got) != "[Alpha Same text here, now. Same text\uFFFC there, now. Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+	t.Run("word: a punctuation change, then a replace in the paragraph", func(t *testing.T) {
+		got := after(t, punct, "punct.docx", []docs.Edit{
+			{Op: docs.ReplaceText, At: "p3", Find: ",", Replace: ";"},
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+		})
+		if fmt.Sprint(got) != "[Alpha Same text here, now. Same text there; now. Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+	t.Run("word: a replace, then an insert after the paragraph", func(t *testing.T) {
+		got := after(t, twins, "replace-insert.docx", []docs.Edit{
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+			{Op: docs.InsertParagraph, At: "p3", Text: "New"},
+		})
+		if fmt.Sprint(got) != "[Alpha Same text here Same text there New Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+	t.Run("word: inserts after one paragraph keep their order", func(t *testing.T) {
+		got := after(t, twins, "inserts.docx", []docs.Edit{
+			{Op: docs.InsertParagraph, At: "p1", Text: "First"},
+			{Op: docs.ReplaceText, At: "p3", Find: "here", Replace: "there"},
+			{Op: docs.InsertParagraph, At: "p1", Text: "Second"},
+			{Op: docs.InsertParagraph, At: "p3", Text: "After"},
+			{Op: docs.InsertParagraph, At: "p1", Text: "Third"},
+		})
+		if fmt.Sprint(got) != "[Alpha First Second Third Same text here Same text there After Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+	t.Run("word: an unanchored replace, then an anchored one in its paragraph", func(t *testing.T) {
+		refused(t, twins, "unanchored.docx", []docs.Edit{
+			{Op: docs.ReplaceText, Find: "here", Replace: "everywhere"},
+			{Op: docs.ReplaceText, At: "p2", Find: "Same", Replace: "Some"},
+		})
+		got := after(t, twins, "unanchored-other.docx", []docs.Edit{
+			{Op: docs.ReplaceText, Find: "here", Replace: "everywhere"},
+			{Op: docs.ReplaceText, At: "p3", Find: "Same", Replace: "Some"},
+		})
+		if fmt.Sprint(got) != "[Alpha Same text everywhere Some text here Omega]" {
+			t.Fatalf("paragraphs %q", got)
+		}
+	})
+
+	// Two shapes on a slide, and a second slide with the same shapes.
+	shapes := func() pkg {
+		p := pptxShapes(box(2, "Body", apara("Twin PROBE one")) + box(3, "Body", apara("Twin PROBE two")))
+		return p.set("ppt/slides/slide2.xml", p.get("ppt/slides/slide1.xml"))
+	}
+	shapeAt := func(at string) docs.Edit {
+		return docs.Edit{Op: docs.ReplaceText, At: at, Find: "PROBE", Replace: "Edited"}
+	}
+	t.Run("deck: two shapes on one slide", func(t *testing.T) {
+		got := texts(t, shapes(), "shapes.pptx", []docs.Edit{shapeAt("s1.sp3"), shapeAt("s1.sp2")})
+		if fmt.Sprint(got) != "[Twin Edited one Twin Edited two Twin PROBE one Twin PROBE two]" {
+			t.Fatalf("slides %q", got)
+		}
+	})
+	t.Run("deck: shapes keep their ids across a move", func(t *testing.T) {
+		got := texts(t, shapes(), "shapes-move.pptx", []docs.Edit{{Op: docs.MoveSlide, Slide: 1, To: 2}, shapeAt("s1.sp3"), shapeAt("s2.sp2")})
+		if fmt.Sprint(got) != "[Twin Edited one Twin PROBE two Twin PROBE one Twin Edited two]" {
+			t.Fatalf("slides %q", got)
+		}
+	})
+	t.Run("deck: an unanchored replace, then an anchored one in its shape", func(t *testing.T) {
+		refused(t, shapes(), "shapes-unanchored.pptx", []docs.Edit{{Op: docs.ReplaceText, Find: "one", Replace: "uno"}, shapeAt("s2.sp2")})
 	})
 }

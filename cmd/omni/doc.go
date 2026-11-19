@@ -84,7 +84,13 @@ EDITS
     {"op":"move-slide","at":"s1","after":"s5"}
 
 Every edit names an anchor from the view, and the find must be there exactly once.
-Edits apply in order, and all or none of them are saved. A workbook is saved with
+Edits apply in order, and all or none of them are saved. Anchors and slide numbers
+all mean the view's places, before any edit of the call: after deleting s2, s3 is
+still the slide the view showed as s3, and a slide the call adds can't be named.
+An edit whose place an earlier edit of the call changed or removed is refused: a
+replace or comment in a paragraph or shape whose text an earlier edit changed, or
+any edit of, or after, a slide the call deleted. Make those in separate calls.
+Inserts or slides added after the same place keep the order given. A workbook is saved with
 every formula calculated. The file is saved over the original only if it still has
 the hash, checked again as it is saved; otherwise read it again.
 

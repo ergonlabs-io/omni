@@ -255,8 +255,8 @@ async function betteroffice(req, bytes) {
         // the document as it was, and an earlier edit of the batch moves what an
         // ordinal or a slide number names. Each edit then goes to the place found.
         const edits = resolveBatch(doc, fmt, req.edits ?? []);
-        out.applied = [];
-        for (const e of edits) out.applied.push(await editBO(doc, fmt, e));
+        out.applied = new Array(edits.length);
+        for (const i of applyOrder(edits)) out.applied[i] = await editBO(doc, fmt, edits[i]);
         await writeFile(`${req.out}/document.${fmt}`, await doc.export());
         out.saved = true;
         break;
@@ -413,8 +413,9 @@ function hasStory(doc, story) {
 // resolveBatch finds every place first, on the document as it was opened, and
 // names it by what an edit doesn't move: a paragraph's ref, a slide's or a
 // shape's id. Each edit is then made at that place, which must still be there
-// as it was; one an earlier edit changed or removed is ANCHOR_MISMATCH, and
-// nothing is saved.
+// as it was. One an earlier edit changed or removed is OVERLAPPING_EDITS (the
+// view and the engine agreed; the batch's own edits collide), and nothing is
+// saved. A place that disagrees with the view is still ANCHOR_MISMATCH.
 function resolveBatch(doc, fmt, edits) {
   if (fmt === 'docx') return edits.map((e) => (e.at ? { ...e, target: bodyParagraph(doc, e) } : e));
   if (fmt !== 'pptx') return edits;
@@ -428,8 +429,35 @@ function resolveBatch(doc, fmt, edits) {
   });
 }
 
+// applyOrder is the order a batch's edits are made in: as given, but for edits
+// that add after the same place (paragraphs after one paragraph, slides after
+// one slide). Each goes straight after that place, so made as given they would
+// end up in reverse; they are made last first, when the first of them comes.
+// Where an addition goes depends on its place's ref or id alone, which no edit
+// moves, so nothing else in the batch sees the difference.
+function applyOrder(edits) {
+  const key = (e) => {
+    if (e.op === 'insert_paragraph' && e.target) return 'p:' + e.target.ref;
+    if (e.op === 'add_slide') return 's:' + (e.afterId ?? '');
+    return null;
+  };
+  const order = [];
+  const seen = new Set();
+  edits.forEach((e, i) => {
+    const k = key(e);
+    if (k == null) { order.push(i); return; }
+    if (seen.has(k)) return;
+    seen.add(k);
+    const same = [];
+    for (let j = i; j < edits.length; j++) if (key(edits[j]) === k) same.push(j);
+    order.push(...same.reverse());
+  });
+  return order;
+}
+
 // bodyParagraph finds the engine's paragraph the worker named, and checks it
-// holds the text the worker read there. It names it by ref and revision.
+// holds the text the worker read there. It names it by ref, which the engine
+// keeps for the paragraph whatever is inserted or changed around it.
 function bodyParagraph(doc, e) {
   const story = e.story || 'body';
   if (!hasStory(doc, story)) fail('ANCHOR_MISMATCH');
@@ -438,20 +466,24 @@ function bodyParagraph(doc, e) {
   if (!p) fail('ANCHOR_MISMATCH');
   const read = docxRead(doc, p.ref);
   if (letters(read.text) !== letters(e.placeText)) fail('ANCHOR_MISMATCH');
-  return { ref: read.ref, revision: read.revision };
+  return { ref: read.ref };
 }
 
-// liveParagraph is the paragraph resolveBatch found, as it is now. An earlier
-// edit of the batch that changed it (its revision) leaves it no longer the
-// place the anchor was read from.
+// liveParagraph is the paragraph resolveBatch found, as it is now. A replace or
+// a comment needs the text the anchor was read from, by its letters as before
+// any edit: an earlier edit that changed them leaves a find that may mean
+// something else. An insert after it needs only the paragraph. Its revision
+// isn't compared: a punctuation change moves it on and leaves the letters.
 function liveParagraph(doc, e) {
   let read;
   try {
     read = docxRead(doc, e.target.ref);
-  } catch {
-    fail('ANCHOR_MISMATCH');
+  } catch (err) {
+    // A paragraph that is no longer there; any other failure is the engine's.
+    if (err?.code === 'UNKNOWN_REF') fail('OVERLAPPING_EDITS');
+    throw err;
   }
-  if (read.revision !== e.target.revision || letters(read.text) !== letters(e.placeText)) fail('ANCHOR_MISMATCH');
+  if (e.op !== 'insert_paragraph' && letters(read.text) !== letters(e.placeText)) fail('OVERLAPPING_EDITS');
   return read;
 }
 
@@ -539,16 +571,16 @@ function resolveSlides(doc, slides, e) {
 function slideEdit(doc, e) {
   const slides = slidesOf(doc);
   const version = doc.outline({ limit: 1 }).version;
-  // A slide an earlier edit of the batch deleted is not the slide the anchor named.
-  const live = (id) => slides.find((s) => s.id === id) ?? fail('ANCHOR_MISMATCH');
+  // A slide an earlier edit of the batch deleted can't be edited, moved or added after.
+  const live = (id) => slides.find((s) => s.id === id) ?? fail('OVERLAPPING_EDITS');
   let edit;
   if (e.op === 'replace_text') {
     const slide = live(e.slideId);
-    const shape = slide.shapes.find((x) => x.id === e.shapeId) ?? fail('ANCHOR_MISMATCH');
+    const shape = slide.shapes.find((x) => x.id === e.shapeId) ?? fail('OVERLAPPING_EDITS');
     // The shape holds the text it held when the anchor was read, or an earlier
     // edit changed it. Before any edit, it is the text resolveSlides read.
     const text = editedDecks.has(doc) ? shapeText(doc, slide, shape) : e.shapeText;
-    if (letters(text) !== letters(e.shapeText)) fail('ANCHOR_MISMATCH');
+    if (letters(text) !== letters(e.shapeText)) fail('OVERLAPPING_EDITS');
     onceIn(text, e.find);
     edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shape.id };
   } else if (e.op === 'add_slide') {
