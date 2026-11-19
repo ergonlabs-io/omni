@@ -11,15 +11,30 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// claudeLimit gives Claude the session's folders with --add-dir, and keeps its file
-// tools from editing the read-only ones and from the denied paths altogether. Rules
-// for Claude's sandbox go along, and count if the user has that on. omni doesn't turn
-// it on: without it, what Bash runs can still reach all of these, apart from the file
-// commands Claude recognizes. Neither covers an MCP server or Claude itself, which is
-// why the bridge's relay and its config file can be under denied paths. The settings
-// are on the command line, so they end with this launch and nothing is written to the
-// user's. The = keeps each flag to its one value: with a space, Claude takes what
-// follows as more of them, and that would eat a prompt the user typed.
+// claudeLimit gives Claude the session's folders with --add-dir, keeps its file tools
+// from editing the read-only ones and from the denied paths altogether, and turns
+// Claude Code's own sandbox on, so that what Bash runs is held to the same: it can't
+// read or write the denied paths (omni's run and identity directories, where the
+// writer socket and the secret the daemon proves itself with are) or write a
+// read-only folder, and its network goes only through Claude Code's proxy.
+//
+//   - failIfUnavailable: Claude Code exits rather than run commands unsandboxed on a
+//     machine where the sandbox can't start.
+//   - allowUnsandboxedCommands is false, so a command that fails in the sandbox isn't
+//     run again outside it, which a person could approve without seeing what it
+//     costs.
+//
+// None of it covers an MCP server or Claude itself, which run outside the sandbox:
+// that is why the bridge's relay, the browser's server and their config files can be
+// under denied paths, and why Claude's own traffic to omni's proxy is unchanged.
+//
+// The settings are on the command line, which comes before the user's and the
+// project's settings files, so neither turns the sandbox off. The person still can:
+// their own --settings replaces omni's, managed settings come first of all, and
+// /sandbox in the session may. The first two are said at launch; omni can't see the
+// third, so a note says what it costs. Nothing is written to the user's settings. The
+// = keeps each flag to its one value: with a space, Claude takes what follows as more
+// of them, and that would eat a prompt the user typed.
 func claudeLimit(r Reach) (Limits, error) {
 	var l Limits
 	var deny, denyRead, denyWrite, allowWrite, kept []string
@@ -44,22 +59,23 @@ func claudeLimit(r Reach) (Limits, error) {
 			l.Args = append(l.Args, "--add-dir="+f.Path)
 		}
 	}
-	// omni doesn't turn Claude Code's sandbox on, so its commands reach the denied
-	// paths: the identity directory among them, and with it the secret the daemon
-	// proves itself with to this session's writer. The writer still takes a yes from
-	// a person-only question only from the daemon's own process, but an agent that
-	// set out to could stand in for that.
-	if len(r.Deny) > 0 {
-		l.Reachable = append(l.Reachable, fmt.Sprintf("Claude Code's commands can reach %s unless you have turned on Claude Code's sandbox, "+
-			"which omni doesn't: they could read the key that lets omni's daemon answer this session's approvals, so a question only a person "+
-			"should answer can't be kept from this agent's commands", listed(r.Deny)))
-	}
-	if len(kept) > 0 {
-		l.Gaps = append(l.Gaps, fmt.Sprintf("Claude Code's own file tools won't change %s, but commands it runs still can, "+
-			"unless you have turned on Claude Code's sandbox", listed(kept)))
-	}
 	if len(deny) == 0 && len(allowWrite) == 0 {
 		return l, nil
+	}
+	// Whatever turns the sandbox off, the launch says, and what it costs.
+	if why := claudeSandboxOff(r.Args); why != "" {
+		if len(r.Deny) > 0 {
+			l.Reachable = append(l.Reachable, fmt.Sprintf("Claude Code's sandbox is off for this session (%s), so its commands can reach %s: "+
+				"they could read the key that lets omni's daemon answer this session's approvals, so a question only a person "+
+				"should answer can't be kept from this agent's commands", why, listed(r.Deny)))
+		}
+		if len(kept) > 0 {
+			l.Gaps = append(l.Gaps, fmt.Sprintf("Claude Code's own file tools won't change %s, but with its sandbox off (%s) commands it runs still can",
+				listed(kept), why))
+		}
+	} else if len(r.Deny) > 0 {
+		l.Notes = append(l.Notes, "omni turned on Claude Code's sandbox: its commands can't reach omni's run or identity directories. "+
+			"Switching it off in the session (/sandbox) lets them, and then a question only a person should answer can't be kept from this agent")
 	}
 	filesystem := map[string]any{}
 	for key, paths := range map[string][]string{"denyRead": denyRead, "denyWrite": denyWrite, "allowWrite": allowWrite} {
@@ -67,7 +83,12 @@ func claudeLimit(r Reach) (Limits, error) {
 			filesystem[key] = paths
 		}
 	}
-	settings := map[string]any{"sandbox": map[string]any{"filesystem": filesystem}}
+	settings := map[string]any{"sandbox": map[string]any{
+		"enabled":                  true,
+		"failIfUnavailable":        true,
+		"allowUnsandboxedCommands": false,
+		"filesystem":               filesystem,
+	}}
 	if len(deny) > 0 {
 		settings["permissions"] = map[string]any{"deny": deny}
 	}
@@ -77,6 +98,40 @@ func claudeLimit(r Reach) (Limits, error) {
 	}
 	l.Args = append([]string{"--settings=" + string(data)}, l.Args...)
 	return l, nil
+}
+
+// claudeManagedSettings is where an organization's managed settings for Claude Code
+// are, which come before everything else, omni's --settings included. A variable for
+// tests.
+var claudeManagedSettings = []string{
+	"/Library/Application Support/ClaudeCode/managed-settings.json",
+	"/etc/claude-code/managed-settings.json",
+}
+
+// claudeSandboxOff says what will keep the sandbox omni turns on from applying, or ""
+// for nothing omni can see: the person's own --settings, which replace omni's, or
+// managed settings that turn it off.
+func claudeSandboxOff(args []string) string {
+	for _, a := range args {
+		if a == "--settings" || strings.HasPrefix(a, "--settings=") {
+			return "your --settings replaces omni's, which turn it on"
+		}
+	}
+	for _, path := range claudeManagedSettings {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var m struct {
+			Sandbox struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"sandbox"`
+		}
+		if json.Unmarshal(data, &m) == nil && m.Sandbox.Enabled != nil && !*m.Sandbox.Enabled {
+			return "managed settings at " + path + " turn it off"
+		}
+	}
+	return ""
 }
 
 // claudeRule is a permission rule's path for everything under an absolute path, which

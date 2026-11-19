@@ -71,7 +71,13 @@ func TestWrappedSessionsStartWithTheProjectsFolders(t *testing.T) {
 			}
 			t.Cleanup(func() { cmd.Process.Kill() })
 			// A session that saw no traffic goes when it ends, so its log is read now.
-			waitUntil(t, "the session's log to say it", func() bool { return logSays(t, home, "read_only_not_kept") })
+			// Codex can't keep a read-only folder from what it runs, and says so; Claude's
+			// sandbox, which omni turns on, can, and the note is that it's on.
+			said := "read_only_not_kept"
+			if agent == "claude" {
+				said = "sandbox_chosen"
+			}
+			waitUntil(t, "the session's log to say it", func() bool { return logSays(t, home, said) })
 			waitUntil(t, "the agent to start", func() bool {
 				_, err := os.Stat(argsFile)
 				return err == nil
@@ -103,8 +109,14 @@ func TestWrappedSessionsStartWithTheProjectsFolders(t *testing.T) {
 						t.Errorf("no %s in %q", rule, settings)
 					}
 				}
-				if len(gaps) != 1 || !strings.Contains(gaps[0], vendor) || !strings.Contains(gaps[0], docs) {
+				// Claude's sandbox, which omni turns on, keeps them from what it runs too.
+				if len(gaps) != 0 {
 					t.Errorf("warnings %q", gaps)
+				}
+				for _, dir := range []string{vendor, docs} {
+					if !strings.Contains(settings, `"denyWrite":[`) || !strings.Contains(settings, dir) {
+						t.Errorf("no %s in the sandbox's denyWrite: %q", dir, settings)
+					}
 				}
 			case "codex":
 				profile, rest := codexProfile(t, args)

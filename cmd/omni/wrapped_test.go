@@ -58,19 +58,15 @@ func socketHome(t *testing.T) string {
 
 // warnings returns the warnings in stderr, which also has config's complaint about
 // the test's own variable.
-// It leaves out the one every Claude launch has, that its commands can reach omni's
-// run and identity directories, which TestLimitRunKeepsTheRunDirectory checks.
 func warnings(stderr string) []string {
 	var out []string
 	for line := range strings.Lines(stderr) {
-		if strings.Contains(line, "warning:") && !strings.Contains(line, claudeReachWarning) {
+		if strings.Contains(line, "warning:") {
 			out = append(out, line)
 		}
 	}
 	return out
 }
-
-const claudeReachWarning = "Claude Code's commands can reach"
 
 // wrappedRun is an `omni claude` under test.
 type wrappedRun struct {

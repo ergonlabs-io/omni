@@ -2,7 +2,7 @@
 title: Claude Code
 summary: How omni launches Claude Code, what it intercepts, and which
   features are available for it.
-last_updated: 2026-08-31
+last_updated: 2026-11-19
 related:
   - ../agents/codex/
   - ../interception/how-it-works/
@@ -34,6 +34,40 @@ omni claude-code       # alias
 
 `omni --help` reports whether the binary was found and where, so "is it
 installed" and "which one will run" are answerable without a second command.
+
+## Sandbox
+
+omni turns on Claude Code's own sandbox for every launch, with
+`--settings` on the command line, so that what Claude's Bash tool runs is
+held to the same limits as its file tools:
+
+- It can't read or write omni's run directory (`~/.omni/run`, where the
+  session's writer socket is) or its identity directory (`~/.omni/identity`,
+  where the device key and the key the daemon answers approvals with are).
+- It can't write a folder the session has read-only.
+- Its network goes only through Claude Code's own proxy, which asks before a
+  new host.
+- `failIfUnavailable` is on: on a machine where the sandbox can't start,
+  Claude Code stops instead of running commands without it.
+- `allowUnsandboxedCommands` is off: a command that fails in the sandbox
+  isn't offered again outside it.
+
+Claude Code itself, and the MCP servers it starts (omni's bridge and browser
+among them), run outside the sandbox. Claude's own requests reach omni's proxy
+as before.
+
+Settings on the command line come before your user and project settings
+files, so neither turns the sandbox off. You still can:
+
+- your own `--settings` replaces omni's, sandbox and all;
+- managed settings that set `sandbox.enabled` to false come before
+  everything;
+- `/sandbox` in the session may switch it.
+
+omni says so at launch for the first two. omni can't see the third, so the
+launch notes what it costs. With the sandbox off, Claude's commands can read
+the key that lets omni's daemon answer this session's approvals. A question
+only a person should answer then can't be kept from the agent.
 
 ## What gets intercepted
 

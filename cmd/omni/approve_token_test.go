@@ -238,14 +238,17 @@ func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
 	if profile, rest := codexProfile(t, limitRun(profileNamed(t, "codex"), home, &plan, map[string]string{"CODEX_HOME": t.TempDir()}, nil)); len(rest) != 0 || !strings.Contains(profile, filepath.Join(home, "run")) {
 		t.Fatalf("codex got %q, then %q", profile, rest)
 	}
-	// Claude's sandbox isn't omni's to turn on, so its commands reach the run and
-	// identity directories, and the session's log says what that costs. Codex's config
-	// said no mode, so omni chose one, and the log says that too.
+	// omni turned Claude's sandbox on, and the session's log says what switching it
+	// off in the session would cost. Codex's config said no mode, so omni chose one,
+	// and the log says that too.
 	if len(plan.Notices) != 2 {
 		t.Fatalf("notices %+v", plan.Notices)
 	}
+	if !strings.Contains(got[0], `"enabled":true`) || !strings.Contains(got[0], filepath.Join(home, "identity")) {
+		t.Errorf("claude's settings %q", got[0])
+	}
 	claude := fmt.Sprint(plan.Notices[0].Body)
-	for _, want := range []string{claudeReachWarning, filepath.Join(home, "run"), filepath.Join(home, "identity"), "only a person"} {
+	for _, want := range []string{"Claude Code's sandbox", "/sandbox", "only a person"} {
 		if !strings.Contains(claude, want) {
 			t.Errorf("no %q in %s", want, claude)
 		}

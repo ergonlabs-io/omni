@@ -16,8 +16,10 @@ type claudeSettings struct {
 		Deny []string `json:"deny"`
 	} `json:"permissions"`
 	Sandbox struct {
-		Enabled    *bool `json:"enabled"`
-		Filesystem struct {
+		Enabled                  *bool `json:"enabled"`
+		FailIfUnavailable        *bool `json:"failIfUnavailable"`
+		AllowUnsandboxedCommands *bool `json:"allowUnsandboxedCommands"`
+		Filesystem               struct {
 			DenyRead, DenyWrite, AllowWrite []string
 		} `json:"filesystem"`
 	} `json:"sandbox"`
@@ -67,13 +69,60 @@ func TestClaudesToolsAreDeniedAPath(t *testing.T) {
 			t.Errorf("%q", list)
 		}
 	}
-	// A person's choice: this adds what's denied, and doesn't turn a sandbox on or off.
-	if got.Sandbox.Enabled != nil {
-		t.Error("the sandbox was switched")
+	// Claude Code's sandbox is on, so the denies bind what Bash runs too; it fails
+	// rather than run unsandboxed, and a command isn't run again outside it.
+	if b := got.Sandbox.Enabled; b == nil || !*b {
+		t.Error("the sandbox isn't on")
 	}
-	// So the launch says what its commands can reach, and what that costs.
-	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "/h/.omni/run") || !strings.Contains(l.Reachable[0], "only a person") {
+	if b := got.Sandbox.FailIfUnavailable; b == nil || !*b {
+		t.Error("it would run unsandboxed where the sandbox can't start")
+	}
+	if b := got.Sandbox.AllowUnsandboxedCommands; b == nil || *b {
+		t.Error("a command can be run again outside the sandbox")
+	}
+	if len(l.Reachable) != 0 {
 		t.Errorf("reachable %q", l.Reachable)
+	}
+	// What omni can't see, switching it off in the session, is said with its cost.
+	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], "/sandbox") || !strings.Contains(l.Notes[0], "only a person") {
+		t.Errorf("notes %q", l.Notes)
+	}
+}
+
+// The person's own --settings replace omni's, and with them the sandbox: that is
+// theirs to do, and the launch says what it costs.
+func TestClaudesSandboxOffIsSaid(t *testing.T) {
+	f := folders(t, event.AccessRO)
+	l, _ := claudeLimits(t, Reach{Folders: f, Deny: []string{"/h/.omni/run", "/h/.omni/identity"}, Args: []string{"--settings={}"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "--settings") || !strings.Contains(l.Reachable[0], "/h/.omni/identity") || !strings.Contains(l.Reachable[0], "only a person") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+	if len(l.Gaps) != 1 || !strings.Contains(l.Gaps[0], f[0].Path) {
+		t.Errorf("gaps %q", l.Gaps)
+	}
+
+	// So do managed settings that turn it off, which come before omni's.
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	if err := os.WriteFile(managed, []byte(`{"sandbox":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	was := claudeManagedSettings
+	claudeManagedSettings = []string{managed}
+	t.Cleanup(func() { claudeManagedSettings = was })
+	l, got := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], managed) {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+	// omni still asks for it: it's the managed settings that win.
+	if b := got.Sandbox.Enabled; b == nil || !*b {
+		t.Error("omni stopped asking for the sandbox")
+	}
+
+	if err := os.WriteFile(managed, []byte(`{"sandbox":{"enabled":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
+		t.Errorf("managed settings that keep it on: %q", l.Reachable)
 	}
 }
 
@@ -102,9 +151,9 @@ func TestClaudeStartsWithTheSessionsFolders(t *testing.T) {
 	if !slices.Equal(got.Sandbox.Filesystem.DenyWrite, []string{"/h/run", f[1].Path, name.Path}) {
 		t.Errorf("denyWrite %q", got.Sandbox.Filesystem.DenyWrite)
 	}
-	// Its file tools keep the folder, and what Bash runs doesn't: that's said, and
-	// only about the folder a person would know.
-	if len(l.Gaps) != 1 || !strings.Contains(l.Gaps[0], f[1].Path) || strings.Contains(l.Gaps[0], name.Path) || !strings.Contains(l.Gaps[0], "commands it runs still can") {
+	// The sandbox keeps the read-only folder from what Bash runs too, so there's no
+	// gap to tell of.
+	if len(l.Gaps) != 0 {
 		t.Errorf("gaps %q", l.Gaps)
 	}
 }
