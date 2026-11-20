@@ -57,15 +57,25 @@ held to the same limits as its file tools:
   `allowNestedUserNamespaces`) are pinned off.
 
 Claude Code itself runs outside the sandbox. So do the MCP servers it starts,
-omni's bridge and browser among them, and the commands its settings name:
-hooks, the status line, and helpers such as `apiKeyHelper`. Claude's own
-requests reach omni's proxy as before.
+omni's bridge and browser among them, the commands its settings name (hooks,
+the status line, helpers such as `apiKeyHelper`), and the hooks of skills and
+agents. Claude's own requests reach omni's proxy as before.
 
-Claude Code's own settings files are kept from the agent, from its commands
-and from its file tools: the user's `settings.json`, and the project's
-`.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`. Those
-files say what runs outside the sandbox, and Claude Code reads them again
-during a session. If you want Claude to change them, edit them yourself.
+Claude Code's own files are kept from the agent's commands:
+
+- the project's whole `.claude` directory;
+- your `~/.claude` directory;
+- the project's `.mcp.json`;
+- your `~/.claude.json`.
+
+Each path is covered with links followed. Its file tools are kept from the same
+places, apart from your `~/.claude` directory, where they're kept only from
+`settings.json`, `settings.local.json`, `skills`, `agents`, `commands`, `hooks`
+and `plugins`.
+
+Those files say what runs outside the sandbox, and Claude Code reads them
+again during a session, skills among them. If you want one changed, edit it
+yourself.
 
 Settings on the command line come before your user and project settings
 files, so neither turns the sandbox off. You still can:
@@ -80,17 +90,29 @@ Lists in Claude Code's settings merge from every file instead of the first
 one winning, so omni can't pin them. A user, project or local settings file
 can therefore open a way round the sandbox:
 
-- commands that run outside it: `sandbox.excludedCommands`, hooks, a status
-  line command, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`,
-  `otelHeadersHelper`, or a project's `.mcp.json` servers once they are on;
+- commands that run outside it:
+  - `sandbox.excludedCommands`;
+  - `hooks`;
+  - `statusLine`, `subagentStatusLine` and `fileSuggestion` commands;
+  - `apiKeyHelper`, `proxyAuthHelper`, `awsAuthRefresh`, `awsCredentialExport`,
+    `gcpAuthRefresh` and `otelHeadersHelper`;
+  - `processWrapper`;
+  - plugins (`enabledPlugins`, `extraKnownMarketplaces`);
+  - any other key whose value is a `command`, or whose name ends in
+    `Helper`, `AuthRefresh` or `Export`;
+- MCP servers: yours and this project's in `~/.claude.json`, and a project's
+  `.mcp.json` servers once they are on;
+- skills and agents, yours and the project's, whose front matter has hooks;
 - a path that reaches into omni's home, through
   `sandbox.filesystem.allowRead` or `allowWrite`,
   `sandbox.network.allowUnixSockets`, or a `Read(...)` or `Edit(...)` allow
   rule. omni reads the path relative to the settings file and to where the
   session runs, and follows links.
 
-omni reads those files as the launch starts, and says what it finds. That
-isn't every way round the sandbox:
+omni reads those files by exact key, as Claude Code does. A file it can't
+read, one that isn't valid JSON or a pipe in a file's place, is reported too.
+It reads them as the launch starts, and says what it finds. That isn't every
+way round the sandbox:
 
 - omni doesn't see what changes in the files later in the session;
 - it can't see `/sandbox` switching the sandbox off;

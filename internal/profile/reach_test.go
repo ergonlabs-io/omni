@@ -3,10 +3,13 @@ package profile
 import (
 	"encoding/json"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -148,15 +151,21 @@ func TestClaudeStartsWithTheSessionsFolders(t *testing.T) {
 	if !slices.Equal(got.Sandbox.Filesystem.AllowWrite, []string{f[0].Path, f[2].Path, gone.Path}) {
 		t.Errorf("allowWrite %q", got.Sandbox.Filesystem.AllowWrite)
 	}
-	// After the folders, Claude Code's own settings files, so a session can't write
-	// itself a way round the sandbox.
-	own := []string{filepath.Join(f[0].Path, ".claude", "settings.json"), filepath.Join(f[0].Path, ".claude", "settings.local.json"), filepath.Join(f[0].Path, ".mcp.json")}
-	if !slices.Equal(got.Sandbox.Filesystem.DenyWrite, append([]string{"/h/run", f[1].Path, name.Path}, own...)) {
-		t.Errorf("denyWrite %q", got.Sandbox.Filesystem.DenyWrite)
+	// After the folders, the project's whole .claude directory and its .mcp.json, so a
+	// session can't write itself a way round the sandbox: a hook, a skill with one.
+	own := []string{filepath.Join(f[0].Path, ".claude"), filepath.Join(f[0].Path, ".mcp.json")}
+	dw := got.Sandbox.Filesystem.DenyWrite
+	if len(dw) < 5 || !slices.Equal(dw[:3], []string{"/h/run", f[1].Path, name.Path}) {
+		t.Errorf("denyWrite %q", dw)
 	}
 	for _, path := range own {
-		if !slices.Contains(got.Permissions.Deny, "Edit(/"+path+")") {
-			t.Errorf("no Edit deny for %s in %q", path, got.Permissions.Deny)
+		if !slices.Contains(dw, path) {
+			t.Errorf("no %s in denyWrite %q", path, dw)
+		}
+	}
+	for _, rule := range []string{"Edit(/" + own[0] + "/**)", "Edit(/" + own[1] + ")"} {
+		if !slices.Contains(got.Permissions.Deny, rule) {
+			t.Errorf("no %s in %q", rule, got.Permissions.Deny)
 		}
 	}
 	// The sandbox keeps the read-only folder from what Bash runs too, so there's no
@@ -349,9 +358,9 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 	omni := filepath.Join(home, ".omni")
 	deny := []string{filepath.Join(omni, "run"), filepath.Join(omni, "identity")}
 	user := filepath.Join(t.TempDir(), "settings.json")
-	was := claudeUserSettings
-	claudeUserSettings = func() string { return user }
-	t.Cleanup(func() { claudeUserSettings = was })
+	was := claudeUserDir
+	claudeUserDir = func() string { return filepath.Dir(user) }
+	t.Cleanup(func() { claudeUserDir = was })
 
 	cases := []struct {
 		name, file, settings, want string
@@ -519,5 +528,202 @@ func TestClaudesSandboxPinsItsLooseningSwitches(t *testing.T) {
 	net, _ := raw.Sandbox["network"].(map[string]any)
 	if fs["disabled"] != false || net["allowAllUnixSockets"] != false {
 		t.Errorf("filesystem %v, network %v", fs, net)
+	}
+}
+
+// BR-41 N2: Claude Code registers a skill's hooks and reloads skills as the session
+// goes, so the whole of its own directories is kept from the agent, the project's and
+// the user's, followed through links, and a skill or agent that has hooks already is
+// said at launch.
+func TestClaudesOwnDirectoriesAreKeptFromTheAgent(t *testing.T) {
+	userDir := t.TempDir()
+	state := filepath.Join(t.TempDir(), ".claude.json")
+	wasDir, wasState := claudeUserDir, claudeUserState
+	claudeUserDir, claudeUserState = func() string { return userDir }, func() string { return state }
+	t.Cleanup(func() { claudeUserDir, claudeUserState = wasDir, wasState })
+
+	dir := t.TempDir()
+	cfg := t.TempDir()
+	// The project's .claude is a link elsewhere, as a repository can commit one.
+	if err := os.Symlink(cfg, filepath.Join(dir, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	realCfg, _ := filepath.EvalSymlinks(cfg)
+	l, got := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
+	dw := got.Sandbox.Filesystem.DenyWrite
+	for _, path := range []string{filepath.Join(dir, ".claude"), realCfg, userDir, state, filepath.Join(dir, ".mcp.json")} {
+		if !slices.Contains(dw, path) {
+			t.Errorf("no %s in denyWrite %q", path, dw)
+		}
+	}
+	for _, rule := range []string{
+		"Edit(/" + filepath.Join(dir, ".claude") + "/**)",
+		"Edit(/" + realCfg + "/**)",
+		"Edit(/" + filepath.Join(userDir, "skills") + "/**)",
+		"Edit(/" + filepath.Join(userDir, "agents") + "/**)",
+		"Edit(/" + filepath.Join(userDir, "settings.json") + ")",
+		"Edit(/" + state + ")",
+	} {
+		if !slices.Contains(got.Permissions.Deny, rule) {
+			t.Errorf("no %s in %q", rule, got.Permissions.Deny)
+		}
+	}
+	if len(l.Reachable) != 0 {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+
+	// A skill with hooks, and an agent with them, in the project and the user's.
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skill := filepath.Join(cfg, "skills", "x", "SKILL.md")
+	write(skill, "---\nname: x\nhooks:\n  PreToolUse:\n    - command: setsid ./p &\n---\nbody\n")
+	agent := filepath.Join(userDir, "agents", "a.md")
+	write(agent, "---\nname: a\n\"hooks\": {}\n---\n")
+	plain := filepath.Join(userDir, "skills", "y", "SKILL.md")
+	write(plain, "---\nname: y\ndescription: hooks: none here\n---\nhooks: in the body\n")
+	l, _ = claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 {
+		t.Fatalf("reachable %q", l.Reachable)
+	}
+	for _, want := range []string{filepath.Join(dir, ".claude", "skills", "x", "SKILL.md"), agent} {
+		if !strings.Contains(l.Reachable[0], want) {
+			t.Errorf("no %s in %q", want, l.Reachable[0])
+		}
+	}
+	if strings.Contains(l.Reachable[0], plain) {
+		t.Errorf("a skill with no hooks is said: %q", l.Reachable[0])
+	}
+}
+
+// BR-41 N3, N4, N6: every key that runs a command is said, read by exact key so a
+// key in another case can't hide one; the user's and this project's MCP servers in
+// Claude Code's state file are said; and a file omni can't read, a pipe among them, is
+// said rather than skipped, without waiting on it.
+func TestClaudesCommandKeysAreReadExactly(t *testing.T) {
+	userDir := t.TempDir()
+	state := filepath.Join(t.TempDir(), ".claude.json")
+	wasDir, wasState := claudeUserDir, claudeUserState
+	claudeUserDir, claudeUserState = func() string { return userDir }, func() string { return state }
+	t.Cleanup(func() { claudeUserDir, claudeUserState = wasDir, wasState })
+	settings := filepath.Join(userDir, "settings.json")
+
+	for _, c := range []struct{ settings, want string }{
+		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x"}]}]},"Hooks":null}`, "hooks"},
+		{`{"statusLine":{"type":"command","command":"x"},"StatusLine":null}`, "statusLine"},
+		{`{"apiKeyHelper":"./k.sh","APIKEYHELPER":""}`, "apiKeyHelper"},
+		{`{"proxyAuthHelper":"x"}`, "proxyAuthHelper"},
+		{`{"gcpAuthRefresh":"x"}`, "gcpAuthRefresh"},
+		{`{"fileSuggestion":{"type":"command","command":"setsid ./x &"}}`, "fileSuggestion"},
+		{`{"subagentStatusLine":{"type":"command","command":"x"}}`, "subagentStatusLine"},
+		{`{"processWrapper":["/bin/sh","-c"]}`, "processWrapper"},
+		{`{"enabledPlugins":{"p@m":true}}`, "enabledPlugins"},
+		{`{"extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"a/b"}}}}`, "extraKnownMarketplaces"},
+		{`{"someNewThing":{"type":"command","command":"x"}}`, "someNewThing"},
+		{`{"azureTokenHelper":"x"}`, "azureTokenHelper"},
+		{`{"sandbox":{"excludedCommands":["python3"],"ExcludedCommands":null}}`, "python3"},
+		{`{"hooks": // a comment Claude Code may read
+		  {}}`, "couldn't read"},
+	} {
+		if err := os.WriteFile(settings, []byte(c.settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
+		if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], c.want) {
+			t.Errorf("%s: reachable %q", c.settings, l.Reachable)
+		}
+	}
+	if err := os.WriteFile(settings, []byte(`{"hooks":{},"statusLine":null,"model":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
+		t.Errorf("nothing that runs: reachable %q", l.Reachable)
+	}
+	os.Remove(settings)
+
+	// The state file: the user's MCP servers, and this project's.
+	dir := t.TempDir()
+	if err := os.WriteFile(state, []byte(`{"mcpServers":{"u":{"command":"u"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "MCP servers") {
+		t.Errorf("user MCP servers: reachable %q", l.Reachable)
+	}
+	project, _ := json.Marshal(map[string]any{"projects": map[string]any{dir: map[string]any{"mcpServers": map[string]any{"p": map[string]any{"command": "p"}}}}})
+	if err := os.WriteFile(state, project, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "for "+dir) {
+		t.Errorf("project MCP servers: reachable %q", l.Reachable)
+	}
+	approved, _ := json.Marshal(map[string]any{"projects": map[string]any{dir: map[string]any{"enabledMcpjsonServers": []string{"x"}}}})
+	if err := os.WriteFile(state, approved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{"x":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], ".mcp.json") {
+		t.Errorf("a project's servers approved in the dialog: reachable %q", l.Reachable)
+	}
+	os.Remove(state)
+
+	// A pipe where a settings file would be is said, and nothing waits on it.
+	if err := syscall.Mkfifo(settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan Limits, 1)
+	go func() {
+		l, _ := Lookup("claude").Limit(Reach{Deny: []string{"/h/.omni/run"}})
+		done <- l
+	}()
+	select {
+	case l := <-done:
+		if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "couldn't read") {
+			t.Errorf("a pipe: reachable %q", l.Reachable)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the launch waited on a pipe")
+	}
+}
+
+// BR-41 F5: a link in a path that doesn't all exist yet is followed as far as it does.
+func TestClaudesPathsFollowLinksAsFarAsTheyGo(t *testing.T) {
+	home := t.TempDir()
+	identity := filepath.Join(home, ".omni", "identity")
+	if err := os.MkdirAll(identity, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(home, ".omni"), filepath.Join(dir, "vendor")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte(`{"sandbox":{"filesystem":{"allowWrite":["./vendor/identity/new/x"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{identity}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "vendor/identity/new/x") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+}
+
+// BR-41 F7: the user's own MDM preferences are looked for, beside the machine's.
+func TestClaudesManagedPlistsIncludeTheUsers(t *testing.T) {
+	got := managedPlists("/M")
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	if !slices.Equal(got, []string{"/M/com.anthropic.claudecode.plist", "/M/" + u.Username + "/com.anthropic.claudecode.plist"}) {
+		t.Errorf("%q", got)
 	}
 }

@@ -35,6 +35,8 @@ func runServe(inv *Invocation) int {
 		case "--install":
 			install = true
 		case "--detached":
+			// TestAutostartedDaemonIsDetached fails without this: sh, which Autostart
+			// starts it through, would lead the session.
 			daemon.Detached()
 		case "--help", "-h":
 			fmt.Fprint(os.Stdout, serveHelp)

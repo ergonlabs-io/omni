@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -179,6 +180,16 @@ func (h *harness) wrapAs(id event.SessionID, tune func(*Host)) *wrapped {
 func aStranger(host *Host) { host.self = -1 }
 
 var testSecret = []byte("0123456789abcdef0123456789abcdef")
+
+// expectingAt is expecting with the daemon's owner lock and socket, and the process
+// that stands for the agent, all set before the host serves, as the launch sets them.
+// It pins nothing: the tests that use it pin as they go.
+func expectingAt(lock, socket string, agent int) func(*Host) {
+	return func(host *Host) {
+		host.self, host.agentRoot = -1, agent
+		host.secret, host.lock, host.daemonSocket = testSecret, lock, socket
+	}
+}
 
 func expecting(secret []byte) func(*Host) {
 	return func(host *Host) {
@@ -406,8 +417,13 @@ func TestTheWriterTakesOnlyTheDaemonsProof(t *testing.T) {
 	if err := wcall(c, methodWriterSubscribe, writerSubscribe{0}, nil); err != nil {
 		t.Fatalf("subscribe, proved: %v", err)
 	}
-	if got := codeOf(submit(c, yesTo("apr_person"), guardDecision)); got != CodeNotPermitted {
+	err := submit(c, yesTo("apr_person"), guardDecision)
+	if got := codeOf(err); got != CodeNotPermitted {
 		t.Fatalf("a yes to a person-only question from a proof not the daemon's: %s", got)
+	}
+	// The refusal says why the floor applied, which a person can act on.
+	if !strings.Contains(err.Error(), "can't tell this connection is the daemon's") {
+		t.Errorf("refused with %q", err)
 	}
 	// Nor does it write anything else but more taint: an allow-list, not a deny-list.
 	others := map[string]event.Body{
@@ -498,14 +514,11 @@ func itemJSON(t *testing.T, item event.Item) string {
 // much as connect for good.
 func TestADaemonInAnotherProcessProvesItself(t *testing.T) {
 	h := newHarness(t)
-	w := h.wrapAs("wrapped", expecting(testSecret))
+	lock := filepath.Join(h.home, "daemon.owner")
+	// The agent is a process of its own, which this daemon wasn't started from.
+	w := h.wrapAs("wrapped", expectingAt(lock, "", helper(t, helperIdleFlag)))
 	personOnlyIn(t, w, true)
 	socket := writerSocketOf(h, w.id)
-
-	lock := filepath.Join(h.home, "daemon.owner")
-	w.host.lock = lock
-	// The agent is a process of its own, which this daemon wasn't started from.
-	w.host.agentRoot = helper(t, helperIdleFlag)
 
 	wrong := run(t, helperDaemonFlag, socket, string(w.id), hex.EncodeToString([]byte("another secret, as long as it is")), string(guardDecision), itemJSON(t, yesTo("apr_person")), lock)
 	if !strings.Contains(wrong, "can't verify") {
@@ -555,12 +568,10 @@ func TestARelayCantPassTheDaemonsProofOn(t *testing.T) {
 // question: it is in the agent's process tree.
 func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 	h := newHarness(t)
-	w := h.wrapAs("wrapped", expecting(testSecret))
-	personOnlyIn(t, w, true)
 	lock := filepath.Join(h.home, "daemon.owner")
-	w.host.lock = lock
 	// The agent is this test process, and the helper its child.
-	w.host.agentRoot = os.Getpid()
+	w := h.wrapAs("wrapped", expectingAt(lock, "", os.Getpid()))
+	personOnlyIn(t, w, true)
 	got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), lock)
 	if got != CodeNotPermitted {
 		t.Fatalf("a yes from the agent's child: %s", got)
@@ -579,12 +590,11 @@ func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 // isn't it, while the lock is another's.
 func TestWritingThePIDIntoTheOwnerFileIsntHoldingIt(t *testing.T) {
 	h := newHarness(t)
-	w := h.wrapAs("wrapped", expecting(testSecret))
-	personOnlyIn(t, w, true)
 	lock := filepath.Join(h.home, "daemon.owner")
-	w.host.lock = lock
 	holder := helper(t, helperIdleFlag, lock)
-	w.host.agentRoot = holder // not an ancestor of the next helper
+	// The holder stands for the agent too: it isn't an ancestor of the next helper.
+	w := h.wrapAs("wrapped", expectingAt(lock, "", holder))
+	personOnlyIn(t, w, true)
 	if got := lockHolder(lock); got != holder {
 		t.Fatalf("the kernel names %d, want %d", got, holder)
 	}
@@ -651,15 +661,12 @@ func TestOnlyAWriteLockOnTheOwnerFileCounts(t *testing.T) {
 // whatever locks it the daemon while something else answers there.
 func TestTheOwnerMustServeTheDaemonsSocket(t *testing.T) {
 	h := newHarness(t)
-	w := h.wrapAs("wrapped", expecting(testSecret))
-	personOnlyIn(t, w, true)
 	lock := filepath.Join(h.home, "daemon.owner")
-	w.host.lock = lock
-	w.host.agentRoot = helper(t, helperIdleFlag)
 	// Something else serves the daemon's socket.
 	other := filepath.Join(h.home, "d.sock")
 	server := helper(t, helperRelayFlag, other, filepath.Join(h.home, "nowhere.sock"))
-	w.host.daemonSocket = other
+	w := h.wrapAs("wrapped", expectingAt(lock, other, helper(t, helperIdleFlag)))
+	personOnlyIn(t, w, true)
 	if got := serverOf(other); got != server {
 		t.Fatalf("the kernel names %d for the socket, want %d", got, server)
 	}
@@ -667,6 +674,55 @@ func TestTheOwnerMustServeTheDaemonsSocket(t *testing.T) {
 	if got != CodeNotPermitted {
 		t.Fatalf("a yes from the owner lock's holder that doesn't serve the daemon's socket: %s", got)
 	}
+}
+
+// BR-41 N1: the launch pins the daemon it saw. Another process, even one that holds the
+// owner lock now (as one can for a moment, with the real file moved aside and put back
+// before the daemon looks), isn't the daemon while the pinned one runs; once that one
+// has gone, the next that holds the lock is, and is pinned in its place.
+func TestTheLaunchPinsItsDaemon(t *testing.T) {
+	h := newHarness(t)
+	lock := filepath.Join(h.home, "daemon.owner")
+	agent := helper(t, helperIdleFlag)
+	// The daemon as the launch starts: it holds the owner lock, and is pinned, as the
+	// host is told before it serves.
+	first, stopFirst := stoppable(t, helperIdleFlag, lock)
+	w := h.wrapAs("wrapped", func(host *Host) {
+		host.self, host.agentRoot = -1, agent
+		host.ExpectDaemon(testSecret, lock, "")
+	})
+	personOnlyIn(t, w, true)
+	if got := pinned(w.host); got != first {
+		t.Fatalf("pinned %d, want %d", got, first)
+	}
+	// Something else moves the owner file aside, locks a new one in its place while the
+	// first runs on, and proves itself.
+	if err := os.Rename(lock, lock+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	stand := lock
+	got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), stand)
+	if got != CodeNotPermitted {
+		t.Fatalf("a yes from a stand-in while the pinned daemon runs: %s", got)
+	}
+	if _, ok := decided(w, "apr_person"); ok {
+		t.Fatal("answered")
+	}
+
+	// Once the pinned daemon has gone, a new one counts.
+	stopFirst()
+	if got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), stand); got != "ok" {
+		t.Fatalf("the daemon after the pinned one went: %s", got)
+	}
+	if got := pinned(w.host); got == first || got == 0 {
+		t.Fatalf("still pinned to %d", got)
+	}
+}
+
+func pinned(h *Host) int {
+	h.pinMu.Lock()
+	defer h.pinMu.Unlock()
+	return h.pinPID
 }
 
 // A writer that answers and can't be verified, here one with another secret, is shown
@@ -717,6 +773,13 @@ func TestAnotherProcessCantAnswerOverTheWriterSocket(t *testing.T) {
 // helper starts this binary as a helper that serves, and returns once it is.
 func helper(t *testing.T, args ...string) int {
 	t.Helper()
+	pid, _ := stoppable(t, args...)
+	return pid
+}
+
+// stoppable is helper with a way to end it, which returns once it has.
+func stoppable(t *testing.T, args ...string) (int, func()) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -729,15 +792,16 @@ func helper(t *testing.T, args ...string) int {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		stdin.Close()
 		_ = cmd.Wait()
 	})
+	t.Cleanup(stop)
 	line, err := bufio.NewReader(stdout).ReadString('\n')
 	if strings.TrimSpace(line) != "ready" {
 		t.Fatalf("helper: %q %v", line, err)
 	}
-	return cmd.Process.Pid
+	return cmd.Process.Pid, stop
 }
 
 // run runs this binary as a helper to the end and returns what it printed.

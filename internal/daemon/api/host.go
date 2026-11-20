@@ -133,6 +133,11 @@ type Host struct {
 	lock string
 	// daemonSocket is the daemon's own socket, whose server must be lock's holder.
 	daemonSocket string
+	// pinPID and pinStart are the daemon this launch has seen: another process isn't
+	// the daemon while that one runs (ExpectDaemon). Under pinMu.
+	pinMu    sync.Mutex
+	pinPID   int
+	pinStart string
 	// self is the PID trusted as this process's own, 0 for os.Getpid(). A test sets
 	// -1 to be a stranger from inside the process.
 	self int
@@ -211,18 +216,30 @@ func hostConnContext(ctx context.Context, nc net.Conn) context.Context {
 // So a proof counts in full only from the process the kernel says holds the fcntl lock
 // on the daemon's owner file, named in lock, and that isn't one in this launch's
 // process tree, which the agent and everything it runs are in. An autostarted daemon
-// is reparented away from whatever started it (daemon.Autostart), so it isn't. A proved connection that isn't
-// that still answers and grants only as a client with no approval token would.
+// is reparented away from whatever started it (daemon.Autostart), so it isn't. A proved
+// connection that isn't that still answers and grants only as a client with no approval
+// token would.
 //
 // None of this holds against a process of the same user outside every sandbox and
 // the agent's process tree: that can read the secret and stand in for the daemon. It
 // is for a sandbox with gaps, and an agent that runs things the obvious way.
 //
 // socket is the daemon's own socket, "" for none to check: the process the kernel names
-// as serving it must be the owner lock's holder too. Replacing either one ends the
-// real daemon (daemon.Run), so standing in for it is as plain as killing it.
+// as serving it must be the owner lock's holder too.
+//
+// The launch also pins the daemon it finds as it starts, before the agent runs, or the
+// first one it sees after: its PID and start time. Another process counts only once
+// that one has gone. Moving the owner file and the socket aside for a moment, and back
+// before the daemon looks (daemon.Run checks them every few seconds), doesn't make
+// something else the daemon while the pinned one runs, so standing in for it takes
+// killing it, which every other launch and client sees.
 func (h *Host) ExpectDaemon(secret []byte, lock, socket string) {
 	h.secret, h.lock, h.daemonSocket = secret, lock, socket
+	if holder := lockHolder(lock); holder > 0 && (socket == "" || serverOf(socket) == holder) {
+		if p, err := peer.Get(holder); err == nil {
+			h.pinPID, h.pinStart = holder, p.Start
+		}
+	}
 }
 
 // isSelf says the kernel named this process as the one that connected. A PID it won't
@@ -292,11 +309,7 @@ func (c *hostConn) prove(p writerProof) error {
 // as a client with no approval token would: everything else it could write, a notice
 // of how a person cleared a cap, a sign-in, a message or a request a later yes could
 // match among them, is the daemon's alone.
-func (c *hostConn) guardFor(b event.Body, g guard) (guard, error) {
-	if c.self {
-		return g, nil
-	}
-	why := c.h.notTheDaemon(c.peer, c.peerStart)
+func (c *hostConn) guardFor(b event.Body, g guard, why string) (guard, error) {
 	if why == "" {
 		return g, nil
 	}
@@ -318,6 +331,15 @@ func kindOf(b event.Body) event.Kind {
 		return "nothing"
 	}
 	return b.ItemKind()
+}
+
+// notDaemon is why this connection isn't the daemon's, "" for none: this process's own
+// connections need no more.
+func (c *hostConn) notDaemon() string {
+	if c.self {
+		return ""
+	}
+	return c.h.notTheDaemon(c.peer, c.peerStart)
 }
 
 // notTheDaemon says why the process pid, which started at start, can't be taken for
@@ -350,6 +372,15 @@ func (h *Host) notTheDaemon(pid int, start string) string {
 	if descendsFrom(pid, root) {
 		return "it was started from inside the session"
 	}
+	// The daemon this launch saw, while it runs, and no other.
+	h.pinMu.Lock()
+	defer h.pinMu.Unlock()
+	if h.pinPID != 0 && h.pinPID != pid {
+		if p, err := peer.Get(h.pinPID); err == nil && p.Start == h.pinStart {
+			return fmt.Sprintf("this launch's daemon is %d, which still runs, not %d", h.pinPID, pid)
+		}
+	}
+	h.pinPID, h.pinStart = pid, start
 	return ""
 }
 
@@ -632,11 +663,13 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, nil, invalidParams("%v", err)
 		}
-		g, err := c.guardFor(p.Item.Body, p.Guard)
+		// Who this is, asked once: it dials the daemon's socket and asks the kernel.
+		why := c.notDaemon()
+		g, err := c.guardFor(p.Item.Body, p.Guard, why)
 		if err != nil {
 			return nil, nil, err
 		}
-		if t, ok := p.Item.Body.(event.Taint); ok && !c.self && c.h.notTheDaemon(c.peer, c.peerStart) != "" {
+		if t, ok := p.Item.Body.(event.Taint); ok && why != "" {
 			t.By = event.TaintPeer
 			p.Item.Body = t
 		}
@@ -645,7 +678,7 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		// (a daemon from before the owner lock, say) where the plain one can't.
 		var e *Error
 		if g != p.Guard && errors.As(err, &e) && e.Data.Code == CodeNotPermitted {
-			if why := c.h.notTheDaemon(c.peer, c.peerStart); why != "" {
+			if why != "" {
 				e.Message += " (This writer can't tell this connection is the daemon's: " + why + ")"
 			}
 		}
@@ -655,7 +688,7 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if err := json.Unmarshal(req.Params, &t); err != nil {
 			return nil, nil, invalidParams("%v", err)
 		}
-		if !c.self && c.h.notTheDaemon(c.peer, c.peerStart) != "" {
+		if c.notDaemon() != "" {
 			t.By = event.TaintPeer // only the daemon says what kind (event.Taint)
 		}
 		return Empty{}, nil, w.SetTaint(c.ctx, t)

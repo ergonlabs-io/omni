@@ -33,7 +33,11 @@ func holdOwner(path string) (*os.File, error) {
 	lk := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: 0, Len: 0}
 	if err := syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lk); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("lock %s: %w", path, err)
+		// The single-instance lock is this process's, so no daemon holds this one: a
+		// lock of any kind on it, a read lock among them, which only needs reading the
+		// run directory, is something else's, and keeps any daemon from starting.
+		return nil, fmt.Errorf("lock %s: %w: another process holds a lock on it, which keeps the daemon from starting; "+
+			"find it with lsof %s and end it", path, err, path)
 	}
 	return f, nil
 }
