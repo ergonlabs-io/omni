@@ -335,6 +335,8 @@ async function xlsx(req, bytes) {
         }
         break;
       case 'edit':
+        // No anchors to resolve first: a workbook edit names a sheet and a range, which
+        // an earlier edit of the batch can't move, so the edits apply in order.
         res.applied = [];
         for (const e of req.edits ?? []) {
           if (e.op === 'recalculate') res.applied.push({ op: e.op, changes: recalculate(h) });

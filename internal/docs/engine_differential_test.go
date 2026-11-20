@@ -188,6 +188,7 @@ func TestWorkbookMatchesTheAgentsEngine(t *testing.T) {
 		{"set 5 cells of 15000 characters", base("xlsx"), "xlsx", docs.Request{Op: docs.OpEdit, Edits: []docs.Edit{set("Sheet1", "A1:E1", [][]any{{strings.Repeat("a", 15000), strings.Repeat("b", 15000), strings.Repeat("c", 15000), strings.Repeat("d", 15000), strings.Repeat("e", 15000)}})}}},
 		{"set 5 cells of 12000 characters", base("xlsx"), "xlsx", docs.Request{Op: docs.OpEdit, Edits: []docs.Edit{set("Sheet1", "A1:E1", [][]any{{strings.Repeat("a", 12000), strings.Repeat("b", 12000), strings.Repeat("c", 12000), strings.Repeat("d", 12000), strings.Repeat("e", 12000)}})}}},
 		{"recalculate 2500 cells", xlsxBook([]string{"Sheet1"}, big), "xlsx", docs.Request{Op: docs.OpRecalculate, Cells: []docs.CellRange{{Sheet: "Sheet1", Range: "A1:A2500"}}}},
+		{"recalculate on a used range out to XFD2000", xlsxBook([]string{"Sheet1"}, map[string]string{"Sheet1!A1": "=1+1", "Sheet1!XFD2000": "x"}), "xlsx", docs.Request{Op: docs.OpEdit, Edits: []docs.Edit{{Op: docs.Recalculate}}}},
 		{"set a bad formula", base("xlsx"), "xlsx", docs.Request{Op: docs.OpEdit, Edits: []docs.Edit{setF("Sheet1", "A1", [][]string{{"=SUM((("}})}}},
 		{"an unsupported op", base("xlsx"), "xlsx", docs.Request{Op: docs.OpEdit, Edits: []docs.Edit{{Op: docs.DeleteSlide, Slide: 1}}}},
 		{"save", base("xlsx"), "xlsx", docs.Request{Op: docs.OpSave}},
@@ -372,5 +373,43 @@ func TestRenderMatchesTheAgentsEngine(t *testing.T) {
 	}
 }
 
-// TestSpikeDocxEditMatchesTheEngine runs Word replace edits through the engine as it
-// is and through the prototype on the raw session, and compares the replies, the
+// A picture that can't be decoded is a fixed sentence in the reply, never the decoder's own
+// words (which can carry bytes or a path). Not a comparison with agents: its deck render
+// passed the decoder's message through.
+func TestRenderSaysAFixedSentenceForAnImageItCannotDecode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("installs and runs the document engine")
+	}
+	r := newRig(t)
+	c := realClient(t, r)
+	p := pptxParts()
+	// Bytes the size reader refuses, so the failure is the reader's own message. (A PNG cut
+	// off after its header isn't used: the canvas decoder crashes the process on one, in
+	// agents' render as well, which is a follow-up.)
+	png := []byte("this is not an image, and the reader says so in its own words")
+	relsName := "ppt/slides/_rels/slide1.xml.rels"
+	rels := p.get(relsName)
+	if rels == nil {
+		rels = []byte(xmlHead + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`)
+	}
+	rels = bytes.Replace(rels, []byte("</Relationships>"), []byte(`<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>`), 1)
+	pic := `<p:pic><p:nvPicPr><p:cNvPr id="98" name="pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+		`<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`
+	p = p.set(relsName, rels).set("ppt/media/image1.png", png)
+	p = p.set("ppt/slides/slide1.xml", bytes.Replace(p.get("ppt/slides/slide1.xml"), []byte("</p:spTree>"), []byte(pic+"</p:spTree>"), 1))
+	if ct := string(p.get("[Content_Types].xml")); !strings.Contains(ct, `Extension="png"`) {
+		p = p.set("[Content_Types].xml", []byte(strings.Replace(ct, "</Types>", `<Default Extension="png" ContentType="image/png"/></Types>`, 1)))
+	}
+	res, err := c.Do(context.Background(), docs.Request{Op: docs.OpRender, Input: r.write(t, "pic.pptx", p.zip(t)), Pages: []int{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(res.Dir)
+	if len(res.Pages) != 1 {
+		t.Fatalf("pages %+v", res.Pages)
+	}
+	want := []string{"Preview uses the presentation engine and bundled substitute fonts.", "Image could not be decoded.", "Shadow effects are omitted in server previews."}
+	if fmt.Sprint(res.Pages[0].Warnings) != fmt.Sprint(want) {
+		t.Fatalf("warnings %q, want %q", res.Pages[0].Warnings, want)
+	}
+}

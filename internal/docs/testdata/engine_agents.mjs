@@ -1,3 +1,7 @@
+// Test reference only: the document engine as it was when every format ran on
+// @betteroffice/agents. It predates the batch-anchor fix, so engine_differential_test.go
+// compares it with production only on workbooks and page renders, never on edits of Word
+// or decks. Remove it when agents is removed.
 // omni's document engine script. The worker runs it with the staged, pinned Node,
 // inside the sandbox and under Node's own permission model. It reads one request
 // as JSON on stdin and prints one JSON line. The document it opens is the copy
