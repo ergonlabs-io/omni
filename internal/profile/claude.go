@@ -62,20 +62,29 @@ func claudeLimit(r Reach) (Limits, error) {
 	if len(deny) == 0 && len(allowWrite) == 0 {
 		return l, nil
 	}
-	// Whatever turns the sandbox off, the launch says, and what it costs.
-	if why := claudeSandboxOff(r.Args); why != "" {
+	// Whatever turns the sandbox off, or opens a way round it to omni's home, the
+	// launch says, and what it costs.
+	why := claudeSandboxOff(r.Args)
+	if why == "" {
+		why = claudeSandboxHoles(r)
+	}
+	if why != "" {
 		if len(r.Deny) > 0 {
-			l.Reachable = append(l.Reachable, fmt.Sprintf("Claude Code's sandbox is off for this session (%s), so its commands can reach %s: "+
+			l.Reachable = append(l.Reachable, fmt.Sprintf("Claude Code's sandbox doesn't hold for this session (%s), so its commands can reach %s: "+
 				"they could read the key that lets omni's daemon answer this session's approvals, so a question only a person "+
 				"should answer can't be kept from this agent's commands", why, listed(r.Deny)))
 		}
 		if len(kept) > 0 {
-			l.Gaps = append(l.Gaps, fmt.Sprintf("Claude Code's own file tools won't change %s, but with its sandbox off (%s) commands it runs still can",
+			l.Gaps = append(l.Gaps, fmt.Sprintf("Claude Code's own file tools won't change %s, but with its sandbox not holding (%s) commands it runs still can",
 				listed(kept), why))
 		}
 	} else if len(r.Deny) > 0 {
-		l.Notes = append(l.Notes, "omni turned on Claude Code's sandbox: its commands can't reach omni's run or identity directories. "+
-			"Switching it off in the session (/sandbox) lets them, and then a question only a person should answer can't be kept from this agent")
+		l.Notes = append(l.Notes, "omni turned on Claude Code's sandbox: its commands can't reach omni's run or identity directories, "+
+			"and their network goes through Claude Code's own proxy, which asks before a new host, not through omni's egress policy. "+
+			"Switching it off in the session (/sandbox) lets them reach omni's directories, and then a question only a person should answer can't be kept from this agent")
+		if path := claudeManagedUnread(); path != "" {
+			l.Notes = append(l.Notes, "Claude Code's managed preferences at "+path+" can turn its sandbox off, and omni can't read them to tell")
+		}
 	}
 	filesystem := map[string]any{}
 	for key, paths := range map[string][]string{"denyRead": denyRead, "denyWrite": denyWrite, "allowWrite": allowWrite} {
@@ -83,11 +92,19 @@ func claudeLimit(r Reach) (Limits, error) {
 			filesystem[key] = paths
 		}
 	}
+	// The booleans that would loosen it are pinned: --settings come before the user's
+	// and the project's files, so those can't turn them on. Lists merge across every
+	// file instead, so they can't be pinned, and claudeSandboxHoles reads them.
+	filesystem["disabled"] = false
 	settings := map[string]any{"sandbox": map[string]any{
-		"enabled":                  true,
-		"failIfUnavailable":        true,
-		"allowUnsandboxedCommands": false,
-		"filesystem":               filesystem,
+		"enabled":                      true,
+		"failIfUnavailable":            true,
+		"allowUnsandboxedCommands":     false,
+		"enableWeakerNestedSandbox":    false,
+		"enableWeakerNetworkIsolation": false,
+		"allowNestedUserNamespaces":    false,
+		"filesystem":                   filesystem,
+		"network":                      map[string]any{"allowAllUnixSockets": false},
 	}}
 	if len(deny) > 0 {
 		settings["permissions"] = map[string]any{"deny": deny}
@@ -101,11 +118,140 @@ func claudeLimit(r Reach) (Limits, error) {
 }
 
 // claudeManagedSettings is where an organization's managed settings for Claude Code
-// are, which come before everything else, omni's --settings included. A variable for
-// tests.
-var claudeManagedSettings = []string{
-	"/Library/Application Support/ClaudeCode/managed-settings.json",
-	"/etc/claude-code/managed-settings.json",
+// are, which come before everything else, omni's --settings included: a file, and a
+// directory of drop-in files beside it. Variables for tests.
+var (
+	claudeManagedSettings = []string{
+		"/Library/Application Support/ClaudeCode/managed-settings.json",
+		"/etc/claude-code/managed-settings.json",
+	}
+	claudeManagedDirs = []string{
+		"/Library/Application Support/ClaudeCode/managed-settings.d",
+		"/etc/claude-code/managed-settings.d",
+	}
+	// claudeManagedPlists are managed preferences pushed by MDM, which omni can't
+	// read; that they exist is all it can say.
+	claudeManagedPlists = []string{"/Library/Managed Preferences/com.anthropic.claudecode.plist"}
+)
+
+// claudeManagedFiles is every managed settings file there is.
+func claudeManagedFiles() []string {
+	files := slices.Clone(claudeManagedSettings)
+	for _, dir := range claudeManagedDirs {
+		matches, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+		slices.Sort(matches)
+		files = append(files, matches...)
+	}
+	return files
+}
+
+func claudeManagedUnread() string {
+	for _, path := range claudeManagedPlists {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+// claudeUserSettings is the user's own settings file for Claude Code. A variable for
+// tests, which mustn't read a real one.
+var claudeUserSettings = func() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, "settings.json")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "settings.json")
+}
+
+// claudeSettingsFile is what of a Claude Code settings file can open a way round the
+// sandbox: lists, which merge from every file, so omni's can't pin them.
+type claudeSettingsFile struct {
+	Permissions struct {
+		Allow []string `json:"allow"`
+	} `json:"permissions"`
+	Sandbox struct {
+		ExcludedCommands []string `json:"excludedCommands"`
+		Filesystem       struct {
+			AllowRead  []string `json:"allowRead"`
+			AllowWrite []string `json:"allowWrite"`
+		} `json:"filesystem"`
+		Network struct {
+			AllowUnixSockets []string `json:"allowUnixSockets"`
+		} `json:"network"`
+	} `json:"sandbox"`
+}
+
+// claudeSandboxHoles says what, in the settings files Claude Code reads besides omni's,
+// opens a way round the sandbox to the denied paths, or "" for nothing: commands it
+// runs unsandboxed, or a path that reaches into one of them. A path is taken as the
+// sandbox would read it, and as relative to the file's directory, and either counts.
+// Anything past a wildcard is left off, so a rule counts if what it could match might.
+func claudeSandboxHoles(r Reach) string {
+	files := append(claudeManagedFiles(), claudeUserSettings())
+	if r.Dir != "" {
+		files = append(files, filepath.Join(r.Dir, ".claude", "settings.json"), filepath.Join(r.Dir, ".claude", "settings.local.json"))
+	}
+	for _, path := range files {
+		if path == "" {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var f claudeSettingsFile
+		if json.Unmarshal(data, &f) != nil {
+			continue
+		}
+		if len(f.Sandbox.ExcludedCommands) > 0 {
+			return fmt.Sprintf("%s runs %s outside it", path, strings.Join(f.Sandbox.ExcludedCommands, ", "))
+		}
+		base := filepath.Dir(path)
+		paths := slices.Concat(f.Sandbox.Filesystem.AllowRead, f.Sandbox.Filesystem.AllowWrite, f.Sandbox.Network.AllowUnixSockets)
+		for _, rule := range f.Permissions.Allow {
+			for _, tool := range []string{"Read(", "Edit("} {
+				if p, ok := strings.CutPrefix(rule, tool); ok {
+					paths = append(paths, strings.TrimSuffix(p, ")"))
+				}
+			}
+		}
+		for _, p := range paths {
+			for _, candidate := range claudePathsOf(p, base) {
+				if slices.ContainsFunc(r.Deny, func(d string) bool { return overlaps(candidate, d) }) {
+					return fmt.Sprintf("%s lets it reach %s", path, p)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// claudePathsOf is what a path in Claude Code's settings could mean: // and ~/ start
+// from the root and the home, and a single / either from the root or from base.
+func claudePathsOf(p, base string) []string {
+	if i := strings.IndexAny(p, "*?["); i >= 0 {
+		p = p[:i]
+	}
+	if p == "" {
+		return []string{"/"}
+	}
+	switch {
+	case strings.HasPrefix(p, "//"):
+		return []string{filepath.Clean(p[1:])}
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		return []string{filepath.Join(home, p[1:])}
+	case strings.HasPrefix(p, "/"):
+		return []string{filepath.Clean(p), filepath.Join(base, p)}
+	}
+	return []string{filepath.Join(base, p)}
 }
 
 // claudeSandboxOff says what will keep the sandbox omni turns on from applying, or ""
@@ -117,7 +263,7 @@ func claudeSandboxOff(args []string) string {
 			return "your --settings replaces omni's, which turn it on"
 		}
 	}
-	for _, path := range claudeManagedSettings {
+	for _, path := range claudeManagedFiles() {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue

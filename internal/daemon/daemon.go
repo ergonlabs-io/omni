@@ -96,7 +96,11 @@ type Paths struct {
 	Socket  string // client socket, 0600
 	Sharing string // credential-only client socket, 0600
 	Lock    string // single-instance lock, holding the owner's pid
-	Log     string // an autostarted daemon's stdout and stderr
+	// Owner is the file the daemon holds an fcntl lock on for as long as it runs, so
+	// that the kernel can say which process it is (api.Host.ExpectDaemon). What the
+	// file holds counts for nothing.
+	Owner string
+	Log   string // an autostarted daemon's stdout and stderr
 
 	Writers string // the launch processes' sockets, one per running session, 0700
 	Servers string // first-party MCP server launches, each in a directory of its own, 0700
@@ -122,6 +126,7 @@ func PathsFor(home string) Paths {
 		Socket:  filepath.Join(dir, "daemon.sock"),
 		Sharing: filepath.Join(dir, "sharing.sock"),
 		Lock:    filepath.Join(dir, "daemon.lock"),
+		Owner:   filepath.Join(dir, "daemon.owner"),
 		Log:     filepath.Join(dir, "daemon.log"),
 
 		Writers: filepath.Join(dir, "writers"),
@@ -184,6 +189,14 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	defer lock.Close()
+	// Taken after the single-instance lock, so only the daemon that has that one holds
+	// this. It is a lock of another kind on a file of its own: an fcntl lock is the one
+	// the kernel names the holder of, and it doesn't mix with the flock above.
+	owner, err := holdOwner(p.Owner)
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	defer owner.Close()
 	// The device key is made on the first start. One a person's group or anyone else
 	// could read is refused rather than used, and stops the daemon until it is fixed.
 	deviceKey, err := identity.DeviceKey(home)

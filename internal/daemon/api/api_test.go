@@ -140,6 +140,7 @@ type harness struct {
 
 	artifacts  *artifacts.Store
 	fileLimits *artifacts.Limits // what a test holds uploads to, instead of the defaults
+	owner      *os.File          // the owner lock this process holds for its daemon (holdOwner)
 }
 
 func (h *harness) limits() artifacts.Limits {

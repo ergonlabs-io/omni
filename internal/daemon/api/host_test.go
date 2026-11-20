@@ -851,10 +851,30 @@ type writerChild struct {
 	mode  string
 }
 
+// holdOwner has this process, where the harness's daemon runs, hold the fcntl lock a
+// daemon holds on its owner file, as the real one does, and returns the file's path.
+func (h *harness) holdOwner() string {
+	h.t.Helper()
+	path := filepath.Join(h.home, "daemon.owner")
+	if h.owner == nil {
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		lk := syscall.Flock_t{Type: syscall.F_WRLCK}
+		if err := syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lk); err != nil {
+			h.t.Fatal(err)
+		}
+		h.owner = f
+		h.t.Cleanup(func() { f.Close() })
+	}
+	return path
+}
+
 func startWriterChild(t *testing.T, h *harness, id event.SessionID, mode string, env ...string) *writerChild {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestWriterChildProcess$")
-	cmd.Env = append(append(os.Environ(), "API_WRITER_CHILD="+string(id), "API_WRITER_HOME="+h.home), env...)
+	cmd.Env = append(append(os.Environ(), "API_WRITER_CHILD="+string(id), "API_WRITER_HOME="+h.home, "API_WRITER_OWNER="+h.holdOwner()), env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -913,7 +933,7 @@ func TestWriterChildProcess(t *testing.T) {
 	if other := os.Getenv("API_WRITER_SECRET"); other != "" {
 		secret = []byte(other)
 	}
-	host.ExpectDaemon(secret, "")
+	host.ExpectDaemon(secret, os.Getenv("API_WRITER_OWNER"))
 	dir := filepath.Join(home, "w")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		panic(err)

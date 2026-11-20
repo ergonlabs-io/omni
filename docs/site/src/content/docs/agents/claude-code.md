@@ -46,11 +46,15 @@ held to the same limits as its file tools:
   where the device key and the key the daemon answers approvals with are).
 - It can't write a folder the session has read-only.
 - Its network goes only through Claude Code's own proxy, which asks before a
-  new host.
+  new host. That is Claude Code's policy, not omni's: omni's egress policy
+  applies to what goes through omni's proxy, and Bash's network doesn't.
 - `failIfUnavailable` is on: on a machine where the sandbox can't start,
   Claude Code stops instead of running commands without it.
 - `allowUnsandboxedCommands` is off: a command that fails in the sandbox
-  isn't offered again outside it.
+  isn't offered again outside it. The switches that would weaken it
+  (`filesystem.disabled`, `network.allowAllUnixSockets`,
+  `enableWeakerNestedSandbox`, `enableWeakerNetworkIsolation`,
+  `allowNestedUserNamespaces`) are pinned off.
 
 Claude Code itself, and the MCP servers it starts (omni's bridge and browser
 among them), run outside the sandbox. Claude's own requests reach omni's proxy
@@ -60,12 +64,24 @@ Settings on the command line come before your user and project settings
 files, so neither turns the sandbox off. You still can:
 
 - your own `--settings` replaces omni's, sandbox and all;
-- managed settings that set `sandbox.enabled` to false come before
+- managed settings (`managed-settings.json` or a file in
+  `managed-settings.d`) that set `sandbox.enabled` to false come before
   everything;
 - `/sandbox` in the session may switch it.
 
-omni says so at launch for the first two. omni can't see the third, so the
-launch notes what it costs. With the sandbox off, Claude's commands can read
+Lists in Claude Code's settings merge from every file instead of the first
+one winning, so omni can't pin them. A user, project or local settings file
+can therefore open a way round the sandbox. It can list
+`sandbox.excludedCommands`, which run outside it. Or it can allow a path that
+reaches into omni's home, through `sandbox.filesystem.allowRead` or
+`allowWrite`, `sandbox.network.allowUnixSockets`, or a `Read(...)` or
+`Edit(...)` allow rule.
+
+omni reads those files at launch, and says so for each of these cases. It
+can't see `/sandbox`, and it can't read managed preferences pushed by MDM
+(`/Library/Managed Preferences/com.anthropic.claudecode.plist`). For
+`/sandbox` the launch notes what switching it off costs, and for the MDM
+preferences it says they exist. With the sandbox off, Claude's commands can read
 the key that lets omni's daemon answer this session's approvals. A question
 only a person should answer then can't be kept from the agent.
 

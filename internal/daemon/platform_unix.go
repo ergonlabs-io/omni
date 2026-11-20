@@ -18,6 +18,21 @@ import (
 // macOS refuses "unlimited" past kern.maxfilesperproc.
 const fileLimitCeiling = 10240
 
+// holdOwner takes an fcntl write lock on all of path, which the kernel reports this
+// process as holding for as long as the file stays open.
+func holdOwner(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, lockPerm)
+	if err != nil {
+		return nil, err
+	}
+	lk := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: 0, Len: 0}
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lk); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return f, nil
+}
+
 // acquireLock takes the single-instance lock and records our pid in it. The
 // caller keeps the returned file open for as long as it runs: closing it, or
 // exiting, is what releases the lock.

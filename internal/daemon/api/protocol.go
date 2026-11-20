@@ -538,9 +538,10 @@ type Session struct {
 	// StuckWriter is set while the process writing this session has stopped
 	// answering. It is what session.killWriter needs.
 	StuckWriter *StuckWriter `json:"stuckWriter,omitempty"`
-	// UnverifiedWriter is set while the process writing this session answers, and it
-	// and this daemon can't show each other they are this home's. It isn't stuck, and
-	// session.killWriter refuses it.
+	// UnverifiedWriter is set while the process writing this session and this daemon
+	// can't show each other they are this home's. It says nothing of whether the
+	// writer is alive, which StuckWriter does: a writer is stuck, and can be killed,
+	// only when the process holding the lease stops answering on the socket.
 	UnverifiedWriter *UnverifiedWriter `json:"unverifiedWriter,omitempty"`
 	// InputRefused is why session.submit refuses this session, in words a client
 	// shows a person. It is absent on a session that can read a message. Whatever has

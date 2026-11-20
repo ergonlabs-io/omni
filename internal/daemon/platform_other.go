@@ -11,6 +11,10 @@ import (
 	"runtime"
 )
 
+func holdOwner(string) (*os.File, error) {
+	return nil, fmt.Errorf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
 // acquireLock is unsupported on this platform, which stops Run before it binds
 // anything. Callers should surface this rather than attempt a daemon.
 func acquireLock(string) (*os.File, error) {

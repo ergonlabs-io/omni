@@ -70,21 +70,14 @@ func writerGuardHelper(flag string, args []string) bool {
 			fmt.Println("error", err)
 			os.Exit(1)
 		}
-		if args[5] != "" {
-			f, err := os.OpenFile(args[5], os.O_RDWR|os.O_CREATE, 0o600)
-			if err == nil {
-				err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-			}
-			if err == nil {
-				err = f.Truncate(0)
-			}
-			if err == nil {
-				_, err = fmt.Fprintf(f, "%d\n", os.Getpid())
-			}
-			if err != nil {
+		if path, ok := strings.CutPrefix(args[5], "write:"); ok {
+			// Only says it's the owner, in the file, as anything that can write there can.
+			if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), 0o600); err != nil {
 				fmt.Println("error", err)
 				os.Exit(1)
 			}
+		} else if args[5] != "" {
+			f := holdOwnerLock(args[5])
 			defer f.Close()
 		}
 		r, err := dialWriter(ctx, event.SessionID(args[1]), args[0], testTimeout, func(event.SessionID) {}, nil, secret)
@@ -96,6 +89,10 @@ func writerGuardHelper(flag string, args []string) bool {
 		_, err = r.once(ctx, helperItem(args[4]), guard(args[3]))
 		fmt.Println(codeOf(err))
 	case helperIdleFlag:
+		if len(args) > 0 {
+			f := holdOwnerLock(args[0])
+			defer f.Close()
+		}
 		fmt.Println("ready")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	case helperRelayFlag:
@@ -126,6 +123,20 @@ func writerGuardHelper(flag string, args []string) bool {
 		return false
 	}
 	return true
+}
+
+// holdOwnerLock holds the fcntl lock on path, as the daemon does on its owner file.
+func holdOwnerLock(path string) *os.File {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err == nil {
+		lk := syscall.Flock_t{Type: syscall.F_WRLCK}
+		err = syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lk)
+	}
+	if err != nil {
+		fmt.Println("error", err)
+		os.Exit(1)
+	}
+	return f
 }
 
 func helperItem(s string) event.Item {
@@ -393,6 +404,22 @@ func TestTheWriterTakesOnlyTheDaemonsProof(t *testing.T) {
 	if got := codeOf(submit(c, yesTo("apr_person"), guardDecision)); got != CodeNotPermitted {
 		t.Fatalf("a yes to a person-only question from a proof not the daemon's: %s", got)
 	}
+	// Nor does it write anything else but more taint: an allow-list, not a deny-list.
+	others := map[string]event.Body{
+		"notice":  event.Notice{Level: "info", Code: "breaker_cleared", Text: "a person cleared the cap"},
+		"message": event.UserMessage{},
+		"sign-in": event.MCPSignIn{},
+		"peer":    event.PeerMessage{Grant: &event.MessageGrant{Source: "x"}},
+		"request": approval("apr_new"),
+	}
+	for name, body := range others {
+		if got := codeOf(submit(c, event.Item{ID: event.ItemID("other_" + name), Version: event.Version, Body: body}, guardNone)); got != CodeNotPermitted {
+			t.Errorf("%s from a proof not the daemon's: %s", name, got)
+		}
+	}
+	if err := submit(c, event.Item{ID: "more_taint", Version: event.Version, Body: event.Taint{Reason: "r", Source: "s"}}, guardNone); err != nil {
+		t.Errorf("more taint: %v", err)
+	}
 	if _, ok := decided(w, "apr_person"); ok {
 		t.Fatal("answered")
 	}
@@ -453,7 +480,7 @@ func TestADaemonInAnotherProcessProvesItself(t *testing.T) {
 	personOnlyIn(t, w, true)
 	socket := writerSocketOf(h, w.id)
 
-	lock := filepath.Join(h.home, "daemon.lock")
+	lock := filepath.Join(h.home, "daemon.owner")
 	w.host.lock = lock
 	// The agent is a process of its own, which this daemon wasn't started from.
 	w.host.agentRoot = helper(t, helperIdleFlag)
@@ -508,7 +535,7 @@ func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 	h := newHarness(t)
 	w := h.wrapAs("wrapped", expecting(testSecret))
 	personOnlyIn(t, w, true)
-	lock := filepath.Join(h.home, "daemon.lock")
+	lock := filepath.Join(h.home, "daemon.owner")
 	w.host.lock = lock
 	// The agent is this test process, and the helper its child.
 	w.host.agentRoot = os.Getpid()
@@ -522,6 +549,63 @@ func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 	}
 	if _, ok := decided(w, "apr_person"); ok {
 		t.Fatal("answered")
+	}
+}
+
+// BR-41: the daemon is whoever the kernel says holds the owner lock. A process that
+// only writes its PID into the file, as anything that can write the run directory can,
+// isn't it, while the lock is another's.
+func TestWritingThePIDIntoTheOwnerFileIsntHoldingIt(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrapAs("wrapped", expecting(testSecret))
+	personOnlyIn(t, w, true)
+	lock := filepath.Join(h.home, "daemon.owner")
+	w.host.lock = lock
+	holder := helper(t, helperIdleFlag, lock)
+	w.host.agentRoot = holder // not an ancestor of the next helper
+	if got := lockHolder(lock); got != holder {
+		t.Fatalf("the kernel names %d, want %d", got, holder)
+	}
+	got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), "write:"+lock)
+	if got != CodeNotPermitted {
+		t.Fatalf("a yes from a process that wrote its PID in the owner file: %s", got)
+	}
+	if _, ok := decided(w, "apr_person"); ok {
+		t.Fatal("answered")
+	}
+}
+
+// BR-41: being unverified says nothing of being alive. When what answers on the socket
+// isn't the process holding the lease, here a relay put in its place, the writer
+// counts as not answering, and in time is shown as stuck.
+func TestAnUnverifiedWritersSocketMustBeTheHoldersToCountAsAlive(t *testing.T) {
+	h := newHarness(t)
+	h.tune = tuneForStuck
+	h.restart()
+	child := startWriterChild(t, h, "other", "stop", "API_WRITER_SECRET=another secret, as long as it is")
+	c := h.client("owner")
+	session := func() Session {
+		return rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "other"}).Session
+	}
+	waitUntilTrue(t, "unverified", func() bool { return session().UnverifiedWriter != nil })
+	socket := writerSocketOf(h, "other")
+	aside := filepath.Join(h.home, "aside.sock")
+	if err := os.Rename(socket, aside); err != nil {
+		t.Fatal(err)
+	}
+	helper(t, helperRelayFlag, socket, aside)
+	waitUntilTrue(t, "stuck", func() bool {
+		s := session()
+		return s.StuckWriter != nil && s.StuckWriter.PID == child.cmd.Process.Pid
+	})
+}
+
+func waitUntilTrue(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(testTimeout); !cond(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting: %s", what)
+		}
 	}
 }
 

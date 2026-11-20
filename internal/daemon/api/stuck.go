@@ -128,8 +128,26 @@ func (h *hub) forget(id event.SessionID) {
 	}
 }
 
+// holderAnswers says the process holding a session's lease serves its socket, as the
+// kernel names it, and answers a ping, which takes no proof.
+func (h *hub) holderAnswers(ctx context.Context, id event.SessionID) bool {
+	holder, err := h.store.Holder(ctx, id)
+	if err != nil || holder.PID <= 0 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.probeTimeout)
+	defer cancel()
+	c, err := connect(ctx, h.socket(id))
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	return c.server == holder.PID && c.Call(ctx, methodWriterPing, struct{}{}, nil) == nil
+}
+
 // unverifiedWhy is why a session's writer answers and couldn't be verified, or "".
-// Such a writer is alive: it is never stuck, and never one to kill.
+// Whether it is alive is apart from that: the lease holder answering on the socket
+// (holderAnswers), which a writer that stops answering fails as any other would.
 func (h *hub) unverifiedWhy(id event.SessionID) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -172,8 +190,10 @@ func (h *hub) probe(ctx context.Context, id event.SessionID) bool {
 		return true
 	}
 	if err != nil {
-		// A writer that answered and couldn't be verified answered all the same.
-		return h.unverifiedWhy(id) != ""
+		// A writer that couldn't be verified is alive only if the process holding the
+		// lease answers on the socket: that it is unverified says nothing either way,
+		// and anything could answer there in its place.
+		return h.unverifiedWhy(id) != "" && h.holderAnswers(ctx, id)
 	}
 	defer h.done(l)
 	r, ok := l.w.(*remote)

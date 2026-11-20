@@ -331,3 +331,108 @@ func TestCodexReadOnlyIsGivenNoWritableFolders(t *testing.T) {
 		t.Errorf("workspace-write: %q", l.Args)
 	}
 }
+
+// The lists in Claude Code's other settings files merge with omni's, so a repo or the
+// user can open a way round the sandbox there, which omni can't pin shut. What does
+// is said at launch, as the sandbox being off is; what reaches nowhere near omni's
+// home isn't.
+func TestClaudesSandboxHolesAreSaid(t *testing.T) {
+	home := t.TempDir()
+	omni := filepath.Join(home, ".omni")
+	deny := []string{filepath.Join(omni, "run"), filepath.Join(omni, "identity")}
+	user := filepath.Join(t.TempDir(), "settings.json")
+	was := claudeUserSettings
+	claudeUserSettings = func() string { return user }
+	t.Cleanup(func() { claudeUserSettings = was })
+
+	cases := []struct {
+		name, file, settings, want string
+	}{
+		{"excluded commands", "project", `{"sandbox":{"excludedCommands":["python3"]}}`, "python3"},
+		{"a write path over omni's home", "local", `{"sandbox":{"filesystem":{"allowWrite":["//` + home + `"]}}}`, home},
+		{"a read path into it", "user", `{"sandbox":{"filesystem":{"allowRead":["` + omni + `/identity/**"]}}}`, "identity"},
+		{"an edit rule", "project", `{"permissions":{"allow":["Edit(//` + omni + `/**)"]}}`, "Edit"},
+		{"a socket", "project", `{"sandbox":{"network":{"allowUnixSockets":["` + omni + `/run/writers/x.sock"]}}}`, "x.sock"},
+		{"nothing near it", "project", `{"sandbox":{"filesystem":{"allowWrite":["/tmp/build"]}},"permissions":{"allow":["Edit(//tmp/**)","Bash(ls)"]}}`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			os.Remove(user)
+			path := map[string]string{
+				"project": filepath.Join(dir, ".claude", "settings.json"),
+				"local":   filepath.Join(dir, ".claude", "settings.local.json"),
+				"user":    user,
+			}[c.file]
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(c.settings), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l, got := claudeLimits(t, Reach{Dir: dir, Deny: deny})
+			if c.want == "" {
+				if len(l.Reachable) != 0 {
+					t.Fatalf("reachable %q", l.Reachable)
+				}
+				return
+			}
+			if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], path) || !strings.Contains(l.Reachable[0], "only a person") {
+				t.Fatalf("reachable %q", l.Reachable)
+			}
+			// omni still asks for the sandbox: the hole is what's said.
+			if b := got.Sandbox.Enabled; b == nil || !*b {
+				t.Error("omni stopped asking for the sandbox")
+			}
+		})
+	}
+}
+
+// A managed drop-in file turning the sandbox off counts as the main one does, and
+// managed preferences omni can't read are named.
+func TestClaudesManagedDropInsAndPreferences(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "10-org.json"), []byte(`{"sandbox":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plist := filepath.Join(t.TempDir(), "com.anthropic.claudecode.plist")
+	wasDirs, wasPlists := claudeManagedDirs, claudeManagedPlists
+	claudeManagedDirs = []string{dir}
+	t.Cleanup(func() { claudeManagedDirs, claudeManagedPlists = wasDirs, wasPlists })
+	l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "10-org.json") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+
+	claudeManagedDirs = nil
+	if err := os.WriteFile(plist, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claudeManagedPlists = []string{plist}
+	l, _ = claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
+	if !slices.ContainsFunc(l.Notes, func(n string) bool { return strings.Contains(n, plist) }) {
+		t.Errorf("notes %q", l.Notes)
+	}
+}
+
+// The booleans that would loosen the sandbox are pinned in omni's settings, which come
+// before the user's and the project's.
+func TestClaudesSandboxPinsItsLooseningSwitches(t *testing.T) {
+	l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
+	var raw struct {
+		Sandbox map[string]any `json:"sandbox"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(l.Args[0], "--settings=")), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"enableWeakerNestedSandbox", "enableWeakerNetworkIsolation", "allowNestedUserNamespaces", "allowUnsandboxedCommands"} {
+		if raw.Sandbox[key] != false {
+			t.Errorf("%s = %v", key, raw.Sandbox[key])
+		}
+	}
+	fs, _ := raw.Sandbox["filesystem"].(map[string]any)
+	net, _ := raw.Sandbox["network"].(map[string]any)
+	if fs["disabled"] != false || net["allowAllUnixSockets"] != false {
+		t.Errorf("filesystem %v, network %v", fs, net)
+	}
+}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ergonlabs-io/omni/internal/peer"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -380,6 +382,41 @@ func TestRemovedSocketEndsTheDaemon(t *testing.T) {
 	}
 }
 
+// BR-41: an autostarted daemon is never the child of what started it. A launch
+// autostarts one, and its writer takes nothing from a process in its own tree as the
+// daemon's, as the agent is in that tree.
+func TestAnAutostartedDaemonIsntTheCallersChild(t *testing.T) {
+	home := testHome(t)
+	dir := t.TempDir()
+	t.Setenv("AUTOSTART_TEST_DIR", dir)
+	exe := filepath.Join(dir, "omni")
+	script := "#!/bin/sh\necho $$ > \"$AUTOSTART_TEST_DIR/pid\"\n" +
+		"i=0; while [ ! -e \"$AUTOSTART_TEST_DIR/stop\" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Autostart(home, exe); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600) })
+	var pid int
+	waitFor(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(dir, "pid"))
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil && pid > 0
+	})
+	p, err := peer.Get(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.PPID == os.Getpid() {
+		t.Fatalf("the daemon %d is this process's child", pid)
+	}
+}
+
 func TestAutostartLeavesAMissingHomeAlone(t *testing.T) {
 	home := filepath.Join(testHome(t), "absent")
 	if err := Autostart(home, "/nonexistent/omni"); err != nil {
@@ -520,7 +557,7 @@ func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.ExpectDaemon(secret, PathsFor(home).Lock)
+	host.ExpectDaemon(secret, PathsFor(home).Owner)
 	ln, err := ListenWriter(home, "w1")
 	if err != nil {
 		t.Fatal(err)

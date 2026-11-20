@@ -377,7 +377,7 @@ func pathChild(mode, root, home string, id event.SessionID) error {
 		if err != nil {
 			return err
 		}
-		host.ExpectDaemon(secret, daemon.PathsFor(home).Lock)
+		host.ExpectDaemon(secret, daemon.PathsFor(home).Owner)
 		host.Serve(ln)
 		fmt.Println(ms(time.Since(t)))
 		io.Copy(io.Discard, os.Stdin) // until the harness is done with it

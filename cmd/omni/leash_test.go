@@ -120,6 +120,14 @@ func leashEnv(t *testing.T) string {
 func runSuite(m *testing.M) int {
 	all := newLeash()
 	os.Setenv(beOmniEnv, all.path)
+	// A launch reads Claude Code's user settings from here, so it never reads the
+	// person's own.
+	if os.Getenv(holderEnv) == "" {
+		if dir, err := os.MkdirTemp("", "claude-config"); err == nil {
+			os.Setenv("CLAUDE_CONFIG_DIR", dir)
+			defer os.RemoveAll(dir)
+		}
+	}
 	code := m.Run()
 	all.release()
 	if os.Getenv(holderEnv) != "" {

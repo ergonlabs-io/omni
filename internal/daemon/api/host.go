@@ -127,7 +127,8 @@ type Host struct {
 	// secret is what only the daemon and this process can read, set before Serve: a
 	// connection that proves it holds it is the daemon's (ExpectDaemon).
 	secret []byte
-	// lock is the daemon's lock file, which holds the PID of the daemon holding it.
+	// lock is the daemon's owner file (daemon.Paths.Owner), which the daemon holds an
+	// fcntl lock on: the kernel names the process holding it.
 	// A proof counts in full only from that process (verified).
 	lock string
 	// self is the PID trusted as this process's own, 0 for os.Getpid(). A test sets
@@ -205,8 +206,10 @@ func hostConnContext(ctx context.Context, nc net.Conn) context.Context {
 //
 // The secret is only a file, and an agent whose sandbox is off reads it as easily as
 // anything (Claude Code's is, unless the person turned it on, and its launch says so).
-// So a proof counts in full only from the process that holds the daemon's lock, named
-// in lock, and that isn't one the agent started. A proved connection that isn't
+// So a proof counts in full only from the process the kernel says holds the fcntl lock
+// on the daemon's owner file, named in lock, and that isn't one in this launch's
+// process tree, which the agent and everything it runs are in. An autostarted daemon
+// is reparented away from whatever started it (daemon.Autostart), so it isn't. A proved connection that isn't
 // that still answers and grants only as a client with no approval token would.
 //
 // None of this holds against a process of the same user outside every sandbox and
@@ -277,32 +280,40 @@ func (c *hostConn) prove(p writerProof) error {
 
 // guardFor is the guard an item goes in with. The daemon's own process names its
 // own, and so does this one's. A proved connection from anything else, which an agent
-// that read the secret could make, answers and grants only as a client with no token,
-// and can't put up or change a request a later yes could match.
+// that read the secret could make, gets only what is on the list below, and that only
+// as a client with no approval token would: everything else it could write, a notice
+// of how a person cleared a cap, a sign-in, a message or a request a later yes could
+// match among them, is the daemon's alone.
 func (c *hostConn) guardFor(b event.Body, g guard) (guard, error) {
 	if c.self {
 		return g, nil
 	}
-	switch b.(type) {
-	case event.ApprovalDecision, event.FolderGrant, event.NetworkGrant, event.GitWriteGrant, event.ApprovalRequest:
-	default:
+	why := c.h.notTheDaemon(c.peer, c.peerStart)
+	if why == "" {
 		return g, nil
 	}
-	if why := c.h.notTheDaemon(c.peer, c.peerStart); why != "" {
-		switch b.(type) {
-		case event.ApprovalDecision:
-			return guardCleanDecision, nil
-		case event.ApprovalRequest:
-			return guardNone, fail(rpcServerError, CodeNotPermitted, "only the daemon puts up a question here, and this connection can't be shown to be the daemon's: %s", why)
-		default:
-			return guardCleanGrant, nil
-		}
+	switch b.(type) {
+	case event.ApprovalDecision:
+		return guardCleanDecision, nil
+	case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
+		return guardCleanGrant, nil
+	case event.Taint:
+		// More taint only takes away.
+		return guardNone, nil
 	}
-	return g, nil
+	return guardNone, fail(rpcServerError, CodeNotPermitted, "only the daemon writes %s here, and this connection can't be shown to be the daemon's: %s", kindOf(b), why)
+}
+
+func kindOf(b event.Body) event.Kind {
+	if b == nil {
+		return "nothing"
+	}
+	return b.ItemKind()
 }
 
 // notTheDaemon says why the process pid, which started at start, can't be taken for
-// the daemon, or "" if it can: it is the one holding the daemon's lock, and not one
+// the daemon, or "" if it can: it is the one the kernel says holds the daemon's owner
+// lock, and not one
 // the agent started.
 func (h *Host) notTheDaemon(pid int, start string) string {
 	if pid <= 0 {
@@ -312,10 +323,10 @@ func (h *Host) notTheDaemon(pid int, start string) string {
 		return "the process that connected has gone"
 	}
 	if h.lock == "" {
-		return "this writer wasn't told where the daemon's lock is"
+		return "this writer wasn't told where the daemon's owner lock is"
 	}
 	if holder := lockHolder(h.lock); holder != pid {
-		return fmt.Sprintf("the daemon's lock is held by %d, not %d", holder, pid)
+		return fmt.Sprintf("the kernel says the daemon's owner lock is held by %d, not %d", holder, pid)
 	}
 	root := h.agentRoot
 	if root == 0 {

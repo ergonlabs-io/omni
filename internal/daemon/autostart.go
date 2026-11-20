@@ -41,7 +41,15 @@ func Autostart(home, exe string) error {
 	}
 	defer logFile.Close()
 
-	cmd := exec.Command(exe, "serve")
+	// The daemon is a grandchild: sh starts it and exits, so it is never the child of
+	// whatever started it. A launch that autostarts it has its agent as a child too,
+	// and the writer it serves takes nothing from a process in its own tree as the
+	// daemon's (api.Host.ExpectDaemon). A binary that can't run would only fail inside
+	// sh, so it is checked here, where the caller hears of it.
+	if fi, err := os.Stat(exe); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
+		return fmt.Errorf("daemon: start: %s isn't a program that can run", exe)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `"$0" serve --detached </dev/null &`, exe)
 	// Nothing of the caller's may leak into a process that outlives it. An
 	// inherited stdout would hang `$(omni config path)` and `omni init | cat`
 	// until the daemon exits, and an inherited working directory would pin
@@ -52,8 +60,8 @@ func Autostart(home, exe string) error {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	detach(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("daemon: start: %w", err)
 	}
-	return cmd.Process.Release()
+	return nil
 }

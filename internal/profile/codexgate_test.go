@@ -16,6 +16,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeagent.Env) != "" {
 		os.Exit(fakeagent.Main())
 	}
+	// Nothing here reads the person's own Claude Code settings, or the machine's.
+	claudeUserSettings = func() string { return "" }
+	claudeManagedSettings, claudeManagedDirs, claudeManagedPlists = nil, nil, nil
 	os.Exit(m.Run())
 }
 
