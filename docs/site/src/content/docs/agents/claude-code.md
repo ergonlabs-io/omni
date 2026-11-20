@@ -56,32 +56,49 @@ held to the same limits as its file tools:
   `enableWeakerNestedSandbox`, `enableWeakerNetworkIsolation`,
   `allowNestedUserNamespaces`) are pinned off.
 
-Claude Code itself, and the MCP servers it starts (omni's bridge and browser
-among them), run outside the sandbox. Claude's own requests reach omni's proxy
-as before.
+Claude Code itself runs outside the sandbox. So do the MCP servers it starts,
+omni's bridge and browser among them, and the commands its settings name:
+hooks, the status line, and helpers such as `apiKeyHelper`. Claude's own
+requests reach omni's proxy as before.
+
+Claude Code's own settings files are kept from the agent, from its commands
+and from its file tools: the user's `settings.json`, and the project's
+`.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json`. Those
+files say what runs outside the sandbox, and Claude Code reads them again
+during a session. If you want Claude to change them, edit them yourself.
 
 Settings on the command line come before your user and project settings
 files, so neither turns the sandbox off. You still can:
 
 - your own `--settings` replaces omni's, sandbox and all;
 - managed settings (`managed-settings.json` or a file in
-  `managed-settings.d`) that set `sandbox.enabled` to false come before
-  everything;
+  `managed-settings.d`) come before everything, and can turn it off or set
+  back any switch omni pins;
 - `/sandbox` in the session may switch it.
 
 Lists in Claude Code's settings merge from every file instead of the first
 one winning, so omni can't pin them. A user, project or local settings file
-can therefore open a way round the sandbox. It can list
-`sandbox.excludedCommands`, which run outside it. Or it can allow a path that
-reaches into omni's home, through `sandbox.filesystem.allowRead` or
-`allowWrite`, `sandbox.network.allowUnixSockets`, or a `Read(...)` or
-`Edit(...)` allow rule.
+can therefore open a way round the sandbox:
 
-omni reads those files at launch, and says so for each of these cases. It
-can't see `/sandbox`, and it can't read managed preferences pushed by MDM
-(`/Library/Managed Preferences/com.anthropic.claudecode.plist`). For
-`/sandbox` the launch notes what switching it off costs, and for the MDM
-preferences it says they exist. With the sandbox off, Claude's commands can read
+- commands that run outside it: `sandbox.excludedCommands`, hooks, a status
+  line command, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`,
+  `otelHeadersHelper`, or a project's `.mcp.json` servers once they are on;
+- a path that reaches into omni's home, through
+  `sandbox.filesystem.allowRead` or `allowWrite`,
+  `sandbox.network.allowUnixSockets`, or a `Read(...)` or `Edit(...)` allow
+  rule. omni reads the path relative to the settings file and to where the
+  session runs, and follows links.
+
+omni reads those files as the launch starts, and says what it finds. That
+isn't every way round the sandbox:
+
+- omni doesn't see what changes in the files later in the session;
+- it can't see `/sandbox` switching the sandbox off;
+- it can't read managed preferences pushed by MDM, the system's or yours
+  (`/Library/Managed Preferences/…/com.anthropic.claudecode.plist`).
+
+The launch says what each of those would cost, and that MDM preferences are
+there when they are. With the sandbox off, Claude's commands can read
 the key that lets omni's daemon answer this session's approvals. A question
 only a person should answer then can't be kept from the agent.
 

@@ -128,8 +128,11 @@ func (h *hub) forget(id event.SessionID) {
 	}
 }
 
-// holderAnswers says the process holding a session's lease serves its socket, as the
-// kernel names it, and answers a ping, which takes no proof.
+// holderAnswers says the process that meta.json names as holding a session's lease
+// serves its socket, as the kernel names the server, and answers a ping, which takes
+// no proof. The holder's PID is the store's word, not the kernel's: this is for telling
+// a stuck writer, which is no security boundary (see above), and session.killWriter
+// checks the holder again before it kills anything.
 func (h *hub) holderAnswers(ctx context.Context, id event.SessionID) bool {
 	holder, err := h.store.Holder(ctx, id)
 	if err != nil || holder.PID <= 0 {

@@ -33,6 +33,15 @@ const secretServerFlag = "--stdio-secret-server"
 const secretName = "FAKE_SERVICE_TOKEN"
 
 func TestMain(m *testing.M) {
+	// Autostart's sh runs this binary as omni would be: "serve --detached".
+	if dir := os.Getenv("AUTOSTART_TEST_DIR"); dir != "" && len(os.Args) > 1 && os.Args[1] == "serve" {
+		fakeServe(dir, os.Args[2:])
+		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == ownerHolderFlag {
+		fmt.Println(ownerHolder(os.Args[2]))
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == secretServerFlag {
 		serveSecretServer()
 		return

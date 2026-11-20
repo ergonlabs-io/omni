@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ergonlabs-io/omni/internal/peer"
+	"golang.org/x/sys/unix"
 	"io"
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -382,20 +385,15 @@ func TestRemovedSocketEndsTheDaemon(t *testing.T) {
 	}
 }
 
-// BR-41: an autostarted daemon is never the child of what started it. A launch
-// autostarts one, and its writer takes nothing from a process in its own tree as the
-// daemon's, as the agent is in that tree.
+// BR-41: an autostarted daemon is never the child of what started it, and has a session
+// of its own. A launch autostarts one, and its writer takes nothing from a process in
+// its own tree as the daemon's, as the agent is in that tree. This binary stands in for
+// omni, and serve --detached runs Detached as omni's does.
 func TestAnAutostartedDaemonIsntTheCallersChild(t *testing.T) {
 	home := testHome(t)
 	dir := t.TempDir()
 	t.Setenv("AUTOSTART_TEST_DIR", dir)
-	exe := filepath.Join(dir, "omni")
-	script := "#!/bin/sh\necho $$ > \"$AUTOSTART_TEST_DIR/pid\"\n" +
-		"i=0; while [ ! -e \"$AUTOSTART_TEST_DIR/stop\" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n"
-	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := Autostart(home, exe); err != nil {
+	if err := Autostart(home, os.Args[0]); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600) })
@@ -414,6 +412,91 @@ func TestAnAutostartedDaemonIsntTheCallersChild(t *testing.T) {
 	}
 	if p.PPID == os.Getpid() {
 		t.Fatalf("the daemon %d is this process's child", pid)
+	}
+	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
+		t.Fatalf("the daemon %d is in session %d (%v), want its own", pid, sid, err)
+	}
+}
+
+// fakeServe is serve as Autostart runs it: Detached for --detached, as omni's serve
+// does, then its PID where the test can read it, until the test says stop.
+func fakeServe(dir string, args []string) {
+	if slices.Contains(args, "--detached") {
+		Detached()
+	}
+	os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	for range 300 {
+		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// ownerHolderFlag makes this binary print which process the kernel says holds the
+// write lock on a file, which only another process can ask.
+const ownerHolderFlag = "-owner-holder"
+
+func ownerHolder(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	lk := syscall.Flock_t{Type: syscall.F_WRLCK}
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_GETLK, &lk); err != nil || lk.Type != syscall.F_WRLCK {
+		return 0
+	}
+	return int(lk.Pid)
+}
+
+// BR-41: a daemon that has run, and served a client, still holds its owner lock. An
+// fcntl lock goes with any close of the file in the process, so this would catch
+// something in the daemon opening it again.
+func TestTheDaemonKeepsItsOwnerLock(t *testing.T) {
+	home := testHome(t)
+	stop := start(t, home)
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := api.Dial(ctx, PathsFor(home).Socket, api.HelloParams{Protocol: api.ProtocolVersion, Client: api.ClientInfo{Name: "t", ID: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	out, err := exec.Command(os.Args[0], ownerHolderFlag, PathsFor(home).Owner).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("the kernel says %s holds the owner lock, want this daemon, %d", got, os.Getpid())
+	}
+}
+
+// BR-41: with another file at its owner path, whatever locks that would be named to a
+// writer as the daemon, so the daemon ends, as it does when its socket goes.
+func TestReplacingTheOwnerFileEndsTheDaemon(t *testing.T) {
+	home := testHome(t)
+	p := PathsFor(home)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
+	waitFor(t, func() bool { return Ready(home) })
+
+	if err := os.Rename(p.Owner, p.Owner+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Owner, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "owner file") {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon kept running with its owner file replaced")
 	}
 }
 
@@ -557,7 +640,7 @@ func TestDaemonFindsAWriterAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.ExpectDaemon(secret, PathsFor(home).Owner)
+	host.ExpectDaemon(secret, PathsFor(home).Owner, PathsFor(home).Socket)
 	ln, err := ListenWriter(home, "w1")
 	if err != nil {
 		t.Fatal(err)

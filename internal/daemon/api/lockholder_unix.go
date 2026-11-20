@@ -17,7 +17,9 @@ func lockHolder(path string) int {
 	}
 	defer f.Close()
 	lk := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: 0, Len: 0}
-	if err := syscall.FcntlFlock(f.Fd(), syscall.F_GETLK, &lk); err != nil || lk.Type == syscall.F_UNLCK {
+	// Only a write lock is the daemon's: a read lock needs no more than reading the
+	// run directory, and would stand for nobody.
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_GETLK, &lk); err != nil || lk.Type != syscall.F_WRLCK {
 		return 0
 	}
 	return int(lk.Pid)

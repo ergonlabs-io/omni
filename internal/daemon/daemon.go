@@ -197,6 +197,10 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	defer owner.Close()
+	ownerFile, err := owner.Stat()
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	// The device key is made on the first start. One a person's group or anyone else
 	// could read is refused rather than used, and stops the daemon until it is fixed.
 	deviceKey, err := identity.DeviceKey(home)
@@ -466,6 +470,13 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 				// Whatever is at that path now isn't ours to unlink.
 				ln.SetUnlinkOnClose(false)
 				return fmt.Errorf("daemon: socket %s was removed", p.Socket)
+			}
+			// Nor can it go on with another file at its owner path: whatever locks
+			// that one is the process the kernel names as the daemon to a wrapped
+			// session's writer, so a file moved aside and replaced would let it
+			// stand in for this one. Exiting makes that as plain as a kill.
+			if cur, err := os.Lstat(p.Owner); err != nil || !os.SameFile(ownerFile, cur) {
+				return fmt.Errorf("daemon: owner file %s was replaced", p.Owner)
 			}
 		}
 	}

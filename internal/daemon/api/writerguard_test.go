@@ -125,11 +125,16 @@ func writerGuardHelper(flag string, args []string) bool {
 	return true
 }
 
-// holdOwnerLock holds the fcntl lock on path, as the daemon does on its owner file.
+// holdOwnerLock holds the fcntl lock on path, as the daemon does on its owner file,
+// or only a read lock, with a "read:" in front.
 func holdOwnerLock(path string) *os.File {
+	kind := int16(syscall.F_WRLCK)
+	if p, ok := strings.CutPrefix(path, "read:"); ok {
+		path, kind = p, syscall.F_RDLCK
+	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err == nil {
-		lk := syscall.Flock_t{Type: syscall.F_WRLCK}
+		lk := syscall.Flock_t{Type: kind}
 		err = syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lk)
 	}
 	if err != nil {
@@ -178,7 +183,7 @@ var testSecret = []byte("0123456789abcdef0123456789abcdef")
 func expecting(secret []byte) func(*Host) {
 	return func(host *Host) {
 		host.self = -1
-		host.ExpectDaemon(secret, "")
+		host.ExpectDaemon(secret, "", "")
 	}
 }
 
@@ -417,8 +422,25 @@ func TestTheWriterTakesOnlyTheDaemonsProof(t *testing.T) {
 			t.Errorf("%s from a proof not the daemon's: %s", name, got)
 		}
 	}
-	if err := submit(c, event.Item{ID: "more_taint", Version: event.Version, Body: event.Taint{Reason: "r", Source: "s"}}, guardNone); err != nil {
+	// It can add taint, which only takes away, but not say what kind: a rule can
+	// match one, and that is the daemon's to say.
+	if err := submit(c, event.Item{ID: "more_taint", Version: event.Version, Body: event.Taint{Reason: "r", Source: "s", By: event.TaintFile}}, guardNone); err != nil {
 		t.Errorf("more taint: %v", err)
+	}
+	if err := wcall(c, methodWriterTaint, event.Taint{Reason: "r2", Source: "s2", By: event.TaintPage}, nil); err != nil {
+		t.Errorf("taint: %v", err)
+	}
+	found := 0
+	for _, e := range logged(t, h, w.id) {
+		if tt, ok := e.Item.Body.(event.Taint); ok && (tt.Reason == "r" || tt.Reason == "r2") {
+			found++
+			if tt.By != event.TaintPeer {
+				t.Errorf("a taint from a proof not the daemon's is %q", tt.By)
+			}
+		}
+	}
+	if found != 2 {
+		t.Errorf("%d of the two taints logged", found)
 	}
 	if _, ok := decided(w, "apr_person"); ok {
 		t.Fatal("answered")
@@ -609,6 +631,44 @@ func waitUntilTrue(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// BR-41: a read lock on the owner file needs only reading the run directory, so it
+// counts for nobody, and a write lock names its holder.
+func TestOnlyAWriteLockOnTheOwnerFileCounts(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "daemon.owner")
+	reader := helper(t, helperIdleFlag, "read:"+lock)
+	if got := lockHolder(lock); got != 0 {
+		t.Fatalf("a read lock held by %d is named %d", reader, got)
+	}
+	other := filepath.Join(t.TempDir(), "daemon.owner")
+	writer := helper(t, helperIdleFlag, other)
+	if got := lockHolder(other); got != writer {
+		t.Fatalf("a write lock held by %d is named %d", writer, got)
+	}
+}
+
+// BR-41: the owner lock's holder must also be the process serving the daemon's socket,
+// so a file swapped in for the owner's, which ends the real daemon, doesn't make
+// whatever locks it the daemon while something else answers there.
+func TestTheOwnerMustServeTheDaemonsSocket(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrapAs("wrapped", expecting(testSecret))
+	personOnlyIn(t, w, true)
+	lock := filepath.Join(h.home, "daemon.owner")
+	w.host.lock = lock
+	w.host.agentRoot = helper(t, helperIdleFlag)
+	// Something else serves the daemon's socket.
+	other := filepath.Join(h.home, "d.sock")
+	server := helper(t, helperRelayFlag, other, filepath.Join(h.home, "nowhere.sock"))
+	w.host.daemonSocket = other
+	if got := serverOf(other); got != server {
+		t.Fatalf("the kernel names %d for the socket, want %d", got, server)
+	}
+	got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, yesTo("apr_person")), lock)
+	if got != CodeNotPermitted {
+		t.Fatalf("a yes from the owner lock's holder that doesn't serve the daemon's socket: %s", got)
+	}
+}
+
 // A writer that answers and can't be verified, here one with another secret, is shown
 // as that with the reason, never as stuck, however many sweeps go by, and can't be
 // killed.
@@ -644,7 +704,7 @@ func TestAnUnverifiedWriterIsntStuck(t *testing.T) {
 // with no guard.
 func TestAnotherProcessCantAnswerOverTheWriterSocket(t *testing.T) {
 	h := newHarness(t)
-	w := h.wrapAs("wrapped", func(host *Host) { host.ExpectDaemon(testSecret, "") })
+	w := h.wrapAs("wrapped", func(host *Host) { host.ExpectDaemon(testSecret, "", "") })
 	personOnlyIn(t, w, true)
 	if got := run(t, helperSubmitFlag, "", writerSocketOf(h, w.id), itemJSON(t, yesTo("apr_person")), string(guardNone)); got != CodeNotPermitted {
 		t.Fatalf("a yes from another process: %s", got)

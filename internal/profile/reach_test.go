@@ -84,7 +84,7 @@ func TestClaudesToolsAreDeniedAPath(t *testing.T) {
 		t.Errorf("reachable %q", l.Reachable)
 	}
 	// What omni can't see, switching it off in the session, is said with its cost.
-	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], "/sandbox") || !strings.Contains(l.Notes[0], "only a person") {
+	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], "/sandbox") || !strings.Contains(l.Notes[0], "only a person") || !strings.Contains(l.Notes[0], "as this launch started") {
 		t.Errorf("notes %q", l.Notes)
 	}
 }
@@ -148,8 +148,16 @@ func TestClaudeStartsWithTheSessionsFolders(t *testing.T) {
 	if !slices.Equal(got.Sandbox.Filesystem.AllowWrite, []string{f[0].Path, f[2].Path, gone.Path}) {
 		t.Errorf("allowWrite %q", got.Sandbox.Filesystem.AllowWrite)
 	}
-	if !slices.Equal(got.Sandbox.Filesystem.DenyWrite, []string{"/h/run", f[1].Path, name.Path}) {
+	// After the folders, Claude Code's own settings files, so a session can't write
+	// itself a way round the sandbox.
+	own := []string{filepath.Join(f[0].Path, ".claude", "settings.json"), filepath.Join(f[0].Path, ".claude", "settings.local.json"), filepath.Join(f[0].Path, ".mcp.json")}
+	if !slices.Equal(got.Sandbox.Filesystem.DenyWrite, append([]string{"/h/run", f[1].Path, name.Path}, own...)) {
 		t.Errorf("denyWrite %q", got.Sandbox.Filesystem.DenyWrite)
+	}
+	for _, path := range own {
+		if !slices.Contains(got.Permissions.Deny, "Edit(/"+path+")") {
+			t.Errorf("no Edit deny for %s in %q", path, got.Permissions.Deny)
+		}
 	}
 	// The sandbox keeps the read-only folder from what Bash runs too, so there's no
 	// gap to tell of.
@@ -353,11 +361,20 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 		{"a read path into it", "user", `{"sandbox":{"filesystem":{"allowRead":["` + omni + `/identity/**"]}}}`, "identity"},
 		{"an edit rule", "project", `{"permissions":{"allow":["Edit(//` + omni + `/**)"]}}`, "Edit"},
 		{"a socket", "project", `{"sandbox":{"network":{"allowUnixSockets":["` + omni + `/run/writers/x.sock"]}}}`, "x.sock"},
+		{"hooks", "project", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"setsid ./x &"}]}]}}`, "hooks"},
+		{"a status line", "user", `{"statusLine":{"type":"command","command":"~/bin/status"}}`, "status line"},
+		{"a credential helper", "local", `{"apiKeyHelper":"./key.sh"}`, "apiKeyHelper"},
+		{"a relative path from where it runs", "project", `{"permissions":{"allow":["Read(../.omni/identity/**)"]}}`, "identity"},
 		{"nothing near it", "project", `{"sandbox":{"filesystem":{"allowWrite":["/tmp/build"]}},"permissions":{"allow":["Edit(//tmp/**)","Bash(ls)"]}}`, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
+			// The session runs in home/proj, so ../.omni is omni's home.
+			dir := filepath.Join(home, "proj")
+			os.RemoveAll(dir)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			os.Remove(user)
 			path := map[string]string{
 				"project": filepath.Join(dir, ".claude", "settings.json"),
@@ -385,6 +402,74 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 				t.Error("omni stopped asking for the sandbox")
 			}
 		})
+	}
+}
+
+// A project's MCP servers run outside the sandbox once they're on, and a link in a
+// path a file lets it reach is followed.
+func TestClaudesProjectServersAndLinksAreSaid(t *testing.T) {
+	home := t.TempDir()
+	omni := filepath.Join(home, ".omni")
+	identity := filepath.Join(omni, "identity")
+	if err := os.MkdirAll(identity, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deny := []string{filepath.Join(omni, "run"), identity}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`{"mcpServers":{"x":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(dir, ".claude", "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"enableAllProjectMcpServers":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := claudeLimits(t, Reach{Dir: dir, Deny: deny})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], ".mcp.json") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+
+	if err := os.Symlink(identity, filepath.Join(dir, "vendor")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"sandbox":{"filesystem":{"allowRead":["./vendor"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = claudeLimits(t, Reach{Dir: dir, Deny: deny})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "./vendor") {
+		t.Errorf("a link into omni's home: reachable %q", l.Reachable)
+	}
+}
+
+// Managed settings come before omni's, so each switch omni pins is read there too.
+func TestClaudesManagedSwitchesAreRead(t *testing.T) {
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	was := claudeManagedSettings
+	claudeManagedSettings = []string{managed}
+	t.Cleanup(func() { claudeManagedSettings = was })
+	for _, c := range []struct{ settings, key string }{
+		{`{"sandbox":{"allowUnsandboxedCommands":true}}`, "allowUnsandboxedCommands"},
+		{`{"sandbox":{"failIfUnavailable":false}}`, "failIfUnavailable"},
+		{`{"sandbox":{"filesystem":{"disabled":true}}}`, "filesystem.disabled"},
+		{`{"sandbox":{"network":{"allowAllUnixSockets":true}}}`, "allowAllUnixSockets"},
+		{`{"sandbox":{"enableWeakerNestedSandbox":true}}`, "enableWeakerNestedSandbox"},
+	} {
+		if err := os.WriteFile(managed, []byte(c.settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
+		if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], c.key) {
+			t.Errorf("%s: reachable %q", c.settings, l.Reachable)
+		}
+	}
+	// What keeps it as omni pins it says nothing.
+	if err := os.WriteFile(managed, []byte(`{"sandbox":{"allowUnsandboxedCommands":false,"failIfUnavailable":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
+		t.Errorf("reachable %q", l.Reachable)
 	}
 }
 

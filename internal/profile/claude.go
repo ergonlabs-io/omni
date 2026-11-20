@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,6 +63,13 @@ func claudeLimit(r Reach) (Limits, error) {
 	if len(deny) == 0 && len(allowWrite) == 0 {
 		return l, nil
 	}
+	// Claude Code's own settings files, which say what runs outside the sandbox, are
+	// kept from its commands and its file tools, so a session can't add a hook for the
+	// next one, or for itself, as Claude Code reads them again as it goes.
+	for _, path := range claudeOwnSettings(r.Dir) {
+		deny = append(deny, "Edit(/"+path+")")
+		denyWrite = append(denyWrite, path)
+	}
 	// Whatever turns the sandbox off, or opens a way round it to omni's home, the
 	// launch says, and what it costs.
 	why := claudeSandboxOff(r.Args)
@@ -81,7 +89,8 @@ func claudeLimit(r Reach) (Limits, error) {
 	} else if len(r.Deny) > 0 {
 		l.Notes = append(l.Notes, "omni turned on Claude Code's sandbox: its commands can't reach omni's run or identity directories, "+
 			"and their network goes through Claude Code's own proxy, which asks before a new host, not through omni's egress policy. "+
-			"Switching it off in the session (/sandbox) lets them reach omni's directories, and then a question only a person should answer can't be kept from this agent")
+			"omni looked for ways round it in Claude Code's settings as this launch started, and found none; it doesn't see what changes later, "+
+			"or /sandbox switching it off in the session. With a way round, a question only a person should answer can't be kept from this agent")
 		if path := claudeManagedUnread(); path != "" {
 			l.Notes = append(l.Notes, "Claude Code's managed preferences at "+path+" can turn its sandbox off, and omni can't read them to tell")
 		}
@@ -117,6 +126,19 @@ func claudeLimit(r Reach) (Limits, error) {
 	return l, nil
 }
 
+// claudeOwnSettings is the settings files of Claude Code's that a session's commands
+// could write: the user's, the project's, its local one, and the project's MCP servers.
+func claudeOwnSettings(dir string) []string {
+	var out []string
+	if user := claudeUserSettings(); user != "" {
+		out = append(out, user)
+	}
+	if dir != "" {
+		out = append(out, filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json"), filepath.Join(dir, ".mcp.json"))
+	}
+	return out
+}
+
 // claudeManagedSettings is where an organization's managed settings for Claude Code
 // are, which come before everything else, omni's --settings included: a file, and a
 // directory of drop-in files beside it. Variables for tests.
@@ -131,8 +153,18 @@ var (
 	}
 	// claudeManagedPlists are managed preferences pushed by MDM, which omni can't
 	// read; that they exist is all it can say.
-	claudeManagedPlists = []string{"/Library/Managed Preferences/com.anthropic.claudecode.plist"}
+	claudeManagedPlists = managedPlists()
 )
+
+// managedPlists is the machine's managed preferences for Claude Code and this user's.
+func managedPlists() []string {
+	const name = "com.anthropic.claudecode.plist"
+	out := []string{filepath.Join("/Library/Managed Preferences", name)}
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		out = append(out, filepath.Join("/Library/Managed Preferences", u.Username, name))
+	}
+	return out
+}
 
 // claudeManagedFiles is every managed settings file there is.
 func claudeManagedFiles() []string {
@@ -173,7 +205,18 @@ type claudeSettingsFile struct {
 	Permissions struct {
 		Allow []string `json:"allow"`
 	} `json:"permissions"`
-	Sandbox struct {
+	// What runs a command of its own, which no sandbox of Claude Code's covers.
+	Hooks      map[string]json.RawMessage `json:"hooks"`
+	StatusLine *struct {
+		Command string `json:"command"`
+	} `json:"statusLine"`
+	APIKeyHelper        string   `json:"apiKeyHelper"`
+	AWSAuthRefresh      string   `json:"awsAuthRefresh"`
+	AWSCredentialExport string   `json:"awsCredentialExport"`
+	OtelHeadersHelper   string   `json:"otelHeadersHelper"`
+	EnableAllProjectMCP bool     `json:"enableAllProjectMcpServers"`
+	EnabledMcpjson      []string `json:"enabledMcpjsonServers"`
+	Sandbox             struct {
 		ExcludedCommands []string `json:"excludedCommands"`
 		Filesystem       struct {
 			AllowRead  []string `json:"allowRead"`
@@ -186,15 +229,32 @@ type claudeSettingsFile struct {
 }
 
 // claudeSandboxHoles says what, in the settings files Claude Code reads besides omni's,
-// opens a way round the sandbox to the denied paths, or "" for nothing: commands it
-// runs unsandboxed, or a path that reaches into one of them. A path is taken as the
-// sandbox would read it, and as relative to the file's directory, and either counts.
-// Anything past a wildcard is left off, so a rule counts if what it could match might.
+// opens a way round the sandbox to the denied paths, or "" for nothing omni found:
+//
+//   - commands it runs outside the sandbox: excludedCommands, hooks, the status line,
+//     the credential helpers, and a project's .mcp.json servers once they're on;
+//   - a path that reaches into one of the denied paths, read as the sandbox would and
+//     as relative to the file's directory and to where the session runs, with links
+//     followed, and any of those counts. Anything past a wildcard is left off, so a
+//     rule counts if what it could match might.
+//
+// It is what the files say as the launch starts. Claude Code reads them again as the
+// session goes, and what is added then isn't seen: omni's denies keep its commands from
+// writing them, but nothing keeps the person or another program from doing so.
 func claudeSandboxHoles(r Reach) string {
 	files := append(claudeManagedFiles(), claudeUserSettings())
 	if r.Dir != "" {
 		files = append(files, filepath.Join(r.Dir, ".claude", "settings.json"), filepath.Join(r.Dir, ".claude", "settings.local.json"))
 	}
+	// The denied paths in both spellings, as a link a rule goes through resolves to one.
+	deny := slices.Clone(r.Deny)
+	for _, d := range r.Deny {
+		if real, err := filepath.EvalSymlinks(d); err == nil && real != d {
+			deny = append(deny, real)
+		}
+	}
+	var holes []string
+	projectMCP := false
 	for _, path := range files {
 		if path == "" {
 			continue
@@ -207,8 +267,29 @@ func claudeSandboxHoles(r Reach) string {
 		if json.Unmarshal(data, &f) != nil {
 			continue
 		}
+		var runs []string
 		if len(f.Sandbox.ExcludedCommands) > 0 {
-			return fmt.Sprintf("%s runs %s outside it", path, strings.Join(f.Sandbox.ExcludedCommands, ", "))
+			runs = append(runs, strings.Join(f.Sandbox.ExcludedCommands, ", "))
+		}
+		if len(f.Hooks) > 0 {
+			runs = append(runs, "hooks")
+		}
+		if f.StatusLine != nil && f.StatusLine.Command != "" {
+			runs = append(runs, "a status line command")
+		}
+		for _, helper := range []struct{ name, cmd string }{
+			{"apiKeyHelper", f.APIKeyHelper}, {"awsAuthRefresh", f.AWSAuthRefresh},
+			{"awsCredentialExport", f.AWSCredentialExport}, {"otelHeadersHelper", f.OtelHeadersHelper},
+		} {
+			if helper.cmd != "" {
+				runs = append(runs, helper.name)
+			}
+		}
+		if len(runs) > 0 {
+			holes = append(holes, fmt.Sprintf("%s runs %s outside it", path, listed(runs)))
+		}
+		if f.EnableAllProjectMCP || len(f.EnabledMcpjson) > 0 {
+			projectMCP = true
 		}
 		base := filepath.Dir(path)
 		paths := slices.Concat(f.Sandbox.Filesystem.AllowRead, f.Sandbox.Filesystem.AllowWrite, f.Sandbox.Network.AllowUnixSockets)
@@ -219,39 +300,58 @@ func claudeSandboxHoles(r Reach) string {
 				}
 			}
 		}
+	reach:
 		for _, p := range paths {
-			for _, candidate := range claudePathsOf(p, base) {
-				if slices.ContainsFunc(r.Deny, func(d string) bool { return overlaps(candidate, d) }) {
-					return fmt.Sprintf("%s lets it reach %s", path, p)
+			for _, candidate := range claudePathsOf(p, base, r.Dir) {
+				if slices.ContainsFunc(deny, func(d string) bool { return overlaps(candidate, d) }) {
+					holes = append(holes, fmt.Sprintf("%s lets it reach %s", path, p))
+					break reach
 				}
 			}
 		}
 	}
-	return ""
+	if projectMCP && r.Dir != "" {
+		if _, err := os.Stat(filepath.Join(r.Dir, ".mcp.json")); err == nil {
+			holes = append(holes, filepath.Join(r.Dir, ".mcp.json")+"'s servers are on, and run outside it")
+		}
+	}
+	return strings.Join(holes, "; ")
 }
 
 // claudePathsOf is what a path in Claude Code's settings could mean: // and ~/ start
-// from the root and the home, and a single / either from the root or from base.
-func claudePathsOf(p, base string) []string {
+// from the root and the home, a single / from the root or from base, and anything else
+// from base or from dir, where the session runs. Each is there with its links followed
+// too, as far as they exist.
+func claudePathsOf(p, base, dir string) []string {
 	if i := strings.IndexAny(p, "*?["); i >= 0 {
 		p = p[:i]
 	}
-	if p == "" {
-		return []string{"/"}
-	}
+	var out []string
 	switch {
+	case p == "":
+		out = []string{"/"}
 	case strings.HasPrefix(p, "//"):
-		return []string{filepath.Clean(p[1:])}
+		out = []string{filepath.Clean(p[1:])}
 	case p == "~" || strings.HasPrefix(p, "~/"):
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return nil
 		}
-		return []string{filepath.Join(home, p[1:])}
+		out = []string{filepath.Join(home, p[1:])}
 	case strings.HasPrefix(p, "/"):
-		return []string{filepath.Clean(p), filepath.Join(base, p)}
+		out = []string{filepath.Clean(p), filepath.Join(base, p)}
+	default:
+		out = []string{filepath.Join(base, p)}
+		if dir != "" {
+			out = append(out, filepath.Join(dir, p))
+		}
 	}
-	return []string{filepath.Join(base, p)}
+	for _, c := range out {
+		if real, err := filepath.EvalSymlinks(c); err == nil && real != c {
+			out = append(out, real)
+		}
+	}
+	return out
 }
 
 // claudeSandboxOff says what will keep the sandbox omni turns on from applying, or ""
@@ -270,11 +370,42 @@ func claudeSandboxOff(args []string) string {
 		}
 		var m struct {
 			Sandbox struct {
-				Enabled *bool `json:"enabled"`
+				Enabled                      *bool `json:"enabled"`
+				FailIfUnavailable            *bool `json:"failIfUnavailable"`
+				AllowUnsandboxedCommands     *bool `json:"allowUnsandboxedCommands"`
+				EnableWeakerNestedSandbox    *bool `json:"enableWeakerNestedSandbox"`
+				EnableWeakerNetworkIsolation *bool `json:"enableWeakerNetworkIsolation"`
+				AllowNestedUserNamespaces    *bool `json:"allowNestedUserNamespaces"`
+				Filesystem                   struct {
+					Disabled *bool `json:"disabled"`
+				} `json:"filesystem"`
+				Network struct {
+					AllowAllUnixSockets *bool `json:"allowAllUnixSockets"`
+				} `json:"network"`
 			} `json:"sandbox"`
 		}
-		if json.Unmarshal(data, &m) == nil && m.Sandbox.Enabled != nil && !*m.Sandbox.Enabled {
-			return "managed settings at " + path + " turn it off"
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		// Managed settings come before omni's, so each switch omni pins counts here.
+		sb := m.Sandbox
+		for _, sw := range []struct {
+			key    string
+			v      *bool
+			weaker bool
+		}{
+			{"enabled", sb.Enabled, false},
+			{"failIfUnavailable", sb.FailIfUnavailable, false},
+			{"allowUnsandboxedCommands", sb.AllowUnsandboxedCommands, true},
+			{"enableWeakerNestedSandbox", sb.EnableWeakerNestedSandbox, true},
+			{"enableWeakerNetworkIsolation", sb.EnableWeakerNetworkIsolation, true},
+			{"allowNestedUserNamespaces", sb.AllowNestedUserNamespaces, true},
+			{"filesystem.disabled", sb.Filesystem.Disabled, true},
+			{"network.allowAllUnixSockets", sb.Network.AllowAllUnixSockets, true},
+		} {
+			if sw.v != nil && *sw.v == sw.weaker {
+				return fmt.Sprintf("managed settings at %s set sandbox.%s to %v", path, sw.key, *sw.v)
+			}
 		}
 	}
 	return ""

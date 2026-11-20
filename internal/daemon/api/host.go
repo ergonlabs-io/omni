@@ -131,6 +131,8 @@ type Host struct {
 	// fcntl lock on: the kernel names the process holding it.
 	// A proof counts in full only from that process (verified).
 	lock string
+	// daemonSocket is the daemon's own socket, whose server must be lock's holder.
+	daemonSocket string
 	// self is the PID trusted as this process's own, 0 for os.Getpid(). A test sets
 	// -1 to be a stranger from inside the process.
 	self int
@@ -215,7 +217,13 @@ func hostConnContext(ctx context.Context, nc net.Conn) context.Context {
 // None of this holds against a process of the same user outside every sandbox and
 // the agent's process tree: that can read the secret and stand in for the daemon. It
 // is for a sandbox with gaps, and an agent that runs things the obvious way.
-func (h *Host) ExpectDaemon(secret []byte, lock string) { h.secret, h.lock = secret, lock }
+//
+// socket is the daemon's own socket, "" for none to check: the process the kernel names
+// as serving it must be the owner lock's holder too. Replacing either one ends the
+// real daemon (daemon.Run), so standing in for it is as plain as killing it.
+func (h *Host) ExpectDaemon(secret []byte, lock, socket string) {
+	h.secret, h.lock, h.daemonSocket = secret, lock, socket
+}
 
 // isSelf says the kernel named this process as the one that connected. A PID it won't
 // give, as from another PID namespace, is nobody.
@@ -298,7 +306,8 @@ func (c *hostConn) guardFor(b event.Body, g guard) (guard, error) {
 	case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
 		return guardCleanGrant, nil
 	case event.Taint:
-		// More taint only takes away.
+		// More taint only takes away. What kind it is is the daemon's to say, as a
+		// rule can match one: dispatch makes it a peer's.
 		return guardNone, nil
 	}
 	return guardNone, fail(rpcServerError, CodeNotPermitted, "only the daemon writes %s here, and this connection can't be shown to be the daemon's: %s", kindOf(b), why)
@@ -326,7 +335,13 @@ func (h *Host) notTheDaemon(pid int, start string) string {
 		return "this writer wasn't told where the daemon's owner lock is"
 	}
 	if holder := lockHolder(h.lock); holder != pid {
-		return fmt.Sprintf("the kernel says the daemon's owner lock is held by %d, not %d", holder, pid)
+		return fmt.Sprintf("the kernel says the daemon's owner lock is held by %d, not %d. "+
+			"A daemon started before this version of omni holds none: restarting it (omni serve) fixes that", holder, pid)
+	}
+	if h.daemonSocket != "" {
+		if server := serverOf(h.daemonSocket); server != pid {
+			return fmt.Sprintf("the kernel says %s is served by %d, not %d", h.daemonSocket, server, pid)
+		}
 	}
 	root := h.agentRoot
 	if root == 0 {
@@ -336,6 +351,16 @@ func (h *Host) notTheDaemon(pid int, start string) string {
 		return "it was started from inside the session"
 	}
 	return ""
+}
+
+// serverOf is the process the kernel says serves the Unix socket at path, 0 for none.
+func serverOf(path string) int {
+	nc, err := net.DialTimeout("unix", path, 2*time.Second)
+	if err != nil {
+		return 0
+	}
+	defer nc.Close()
+	return peer.Of(nc)
 }
 
 // descendsFrom says pid is root or below it, as far as the process table shows.
@@ -611,12 +636,27 @@ func (c *hostConn) dispatch(req request) (any, func(), error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		if t, ok := p.Item.Body.(event.Taint); ok && !c.self && c.h.notTheDaemon(c.peer, c.peerStart) != "" {
+			t.By = event.TaintPeer
+			p.Item.Body = t
+		}
 		seq, err := w.once(c.ctx, p.Item, g)
+		// A refusal the floor made says why it was the floor, which a person can fix
+		// (a daemon from before the owner lock, say) where the plain one can't.
+		var e *Error
+		if g != p.Guard && errors.As(err, &e) && e.Data.Code == CodeNotPermitted {
+			if why := c.h.notTheDaemon(c.peer, c.peerStart); why != "" {
+				e.Message += " (This writer can't tell this connection is the daemon's: " + why + ")"
+			}
+		}
 		return writerSeq{seq}, nil, err
 	case methodWriterTaint:
 		var t event.Taint
 		if err := json.Unmarshal(req.Params, &t); err != nil {
 			return nil, nil, invalidParams("%v", err)
+		}
+		if !c.self && c.h.notTheDaemon(c.peer, c.peerStart) != "" {
+			t.By = event.TaintPeer // only the daemon says what kind (event.Taint)
 		}
 		return Empty{}, nil, w.SetTaint(c.ctx, t)
 	case methodWriterSubscribe:

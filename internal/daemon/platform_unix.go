@@ -20,6 +20,11 @@ const fileLimitCeiling = 10240
 
 // holdOwner takes an fcntl write lock on all of path, which the kernel reports this
 // process as holding for as long as the file stays open.
+//
+// An fcntl lock is the process's, and closing any descriptor of this file in it drops
+// the lock, whatever opened it. So nothing in the daemon may open the owner file again:
+// not a walk of the home, not a diagnostics bundle. TestTheDaemonKeepsItsOwnerLock
+// checks that a daemon that has run still holds it.
 func holdOwner(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, lockPerm)
 	if err != nil {
@@ -156,6 +161,11 @@ func checkOwner(fi os.FileInfo) error {
 	}
 	return nil
 }
+
+// Detached is for a daemon Autostart started, which it starts through sh so that it is
+// nobody's child: a session of its own, so the terminal's hangup and ctrl-C don't
+// reach it.
+func Detached() { _, _ = syscall.Setsid() }
 
 // detach puts cmd in a session of its own, so that closing the terminal or
 // pressing ctrl-C in it never reaches the daemon.

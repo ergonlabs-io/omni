@@ -38,3 +38,6 @@ func checkOwner(os.FileInfo) error { return nil }
 func raiseFileLimit(*log.Logger) {}
 
 func detach(*exec.Cmd) {}
+
+// Detached does nothing here.
+func Detached() {}

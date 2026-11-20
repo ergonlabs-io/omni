@@ -504,7 +504,7 @@ func hostWriter(home string, notices []event.Item, reach *bridgeLaunch, taint *t
 		if secret, err := daemon.WriterSecret(home); err != nil {
 			warnNoDaemon(err)
 		} else {
-			host.ExpectDaemon(secret, daemon.PathsFor(home).Owner)
+			host.ExpectDaemon(secret, daemon.PathsFor(home).Owner, daemon.PathsFor(home).Socket)
 		}
 		host.Serve(ln)
 		taint.served.Store(true)

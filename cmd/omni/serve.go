@@ -35,9 +35,7 @@ func runServe(inv *Invocation) int {
 		case "--install":
 			install = true
 		case "--detached":
-			// From Autostart, which starts this through sh so it's nobody's child: a
-			// session of its own, so the terminal's hangup and ctrl-C don't reach it.
-			_, _ = syscall.Setsid()
+			daemon.Detached()
 		case "--help", "-h":
 			fmt.Fprint(os.Stdout, serveHelp)
 			return exitOK

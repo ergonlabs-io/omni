@@ -563,7 +563,9 @@ func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
 	}
 	noBridge := func(t *testing.T, args ...string) {
 		t.Helper()
-		if ok, got := launched(t, args...); ok && (strings.Contains(got, "mcp") || strings.Contains(got, "bridge")) {
+		// What adds a server: Claude's --mcp-config, Codex's mcp_servers. Not a path
+		// that only has mcp in its name, as the .mcp.json omni keeps Claude from writing.
+		if ok, got := launched(t, args...); ok && (strings.Contains(got, "--mcp-config") || strings.Contains(got, "mcp_servers") || strings.Contains(got, "bridge")) {
 			t.Errorf("%v: the bridge went in: %q", args, got)
 		}
 	}
