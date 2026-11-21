@@ -843,6 +843,9 @@ func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
 		{"# c\n  hooks: {}", false, false},
 		{"name: x\n...\nhooks: {}", false, false},
 		{"name: x\n  - nested: fine", false, true},
+		// BR-41 M1: a tab is separation to Claude Code's parser, so this is a
+		// top-level hooks key.
+		{"name: x\n\thooks: {}", false, false},
 	} {
 		has, sure := frontMatterHas([]byte("---\n"+c.fm+"\n---\nbody\n"), "hooks")
 		if has != c.has || sure != c.sure {
@@ -860,6 +863,13 @@ func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
 	}
 	if has, sure := frontMatterHas([]byte("no front matter\nhooks: {}\n"), "hooks"); has || !sure {
 		t.Errorf("no front matter: has %v sure %v", has, sure)
+	}
+	// BR-41 L2: "---" with anything but whitespace after it opens no front matter for
+	// Claude Code, so none for omni either.
+	for _, open := range []string{"----", "---x", "--- x"} {
+		if has, sure := frontMatterHas([]byte(open+"\nhooks: {}\n---\n"), "hooks"); has || !sure {
+			t.Errorf("%q: has %v sure %v, want no front matter", open, has, sure)
+		}
 	}
 
 	userDir := t.TempDir()

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // What omni reads of Claude Code's own files, to say at launch what would take a
@@ -604,11 +605,15 @@ func frontMatterHas(data []byte, key string) (has, sure bool) {
 	if !s.Scan() || !strings.HasPrefix(s.Text(), "---") {
 		return false, true
 	}
-	// Claude Code takes "---" and any whitespace JavaScript knows as opening front
-	// matter, a no-break space or a form feed among it: past spaces and tabs, omni can't
-	// say it doesn't.
-	if strings.TrimRight(s.Text(), " \t\r") != "---" {
+	// Claude Code takes "---" and then only whitespace, as JavaScript knows it, as
+	// opening front matter: "----" or "---x" opens none. Whitespace past spaces and tabs
+	// (a no-break space, a form feed) still opens it, and omni can't be sure what of it.
+	switch rest := strings.TrimPrefix(s.Text(), "---"); {
+	case strings.Trim(rest, " \t\r") == "":
+	case strings.TrimFunc(rest, jsSpace) == "":
 		return false, false
+	default:
+		return false, true
 	}
 	keyed := false
 	for s.Scan() {
@@ -624,7 +629,12 @@ func frontMatterHas(data []byte, key string) (has, sure bool) {
 		if strings.TrimSpace(line) == "" || line[0] == '#' {
 			continue
 		}
-		if line[0] == ' ' || line[0] == '\t' {
+		// Claude Code's parser takes a tab as separation, not indentation, so a line
+		// that starts with one can be a top-level key wherever it is.
+		if line[0] == '\t' {
+			return false, false
+		}
+		if line[0] == ' ' {
 			// Under a key, it is that key's value. Before any, it is the whole mapping
 			// indented, which YAML reads as top-level keys all the same.
 			if !keyed {
@@ -652,6 +662,11 @@ func frontMatterHas(data []byte, key string) (has, sure bool) {
 		}
 	}
 	return false, false // no end to the front matter: Claude Code may read it otherwise
+}
+
+// jsSpace is whitespace as JavaScript's \s has it: Unicode's, and the byte order mark.
+func jsSpace(r rune) bool {
+	return unicode.IsSpace(r) || r == '\ufeff' || r == '\u2028' || r == '\u2029'
 }
 
 // plainKey is a key made only of what needs no YAML to read.
