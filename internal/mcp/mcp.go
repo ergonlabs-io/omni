@@ -397,10 +397,44 @@ func decode(raw json.RawMessage) (input, error) {
 	return in, nil
 }
 
+// namedServer is the server a call names, read as leniently as can be: field names
+// without case, and whatever else is wrong with the call ignored.
+func namedServer(raw json.RawMessage) string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	for k, v := range m {
+		var name string
+		if strings.EqualFold(k, "server") && json.Unmarshal(v, &name) == nil {
+			return name
+		}
+	}
+	return ""
+}
+
+// LogInput is the mcp tool's call as the log holds it: for a browser's, with the
+// addresses scrubbed (BR-15, BR-43) and a typed text withheld (BR-44). A call that
+// can't be read as JSON is scrubbed as text, which can't leave an address in.
+func (m *Servers) LogInput(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	if !json.Valid(raw) {
+		return event.ScrubJSON(raw)
+	}
+	if !m.browsing(namedServer(raw)) {
+		return raw
+	}
+	return event.ScrubJSON(event.WithholdTypedCall(raw))
+}
+
 func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	in, err := decode(call.Input)
 	info := tools.CallInfo{Kind: event.ToolKindOther, Title: strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " "))}
-	info.Browsing = err == nil && m.browsing(in.Server)
+	// A call that doesn't decode is logged as a browser's all the same if it names a
+	// browser server: a mistyped option is no reason to log a typed text (BR-44).
+	info.Browsing = m.browsing(in.Server) || (err != nil && m.browsing(namedServer(call.Input)))
 	return tools.Report(call, env, info, func() (tools.Result, error) {
 		if err != nil {
 			return failure(err.Error())

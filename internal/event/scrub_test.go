@@ -78,3 +78,59 @@ func TestScrubJSONScrubsAddressKeysWhateverTheScheme(t *testing.T) {
 		}
 	}
 }
+
+// M1: "://" later in a value doesn't make it a web address.
+func TestScrubAddressWithASchemeSeparatorLaterOn(t *testing.T) {
+	for _, in := range []string{
+		"bank.example/reset?token=SECRET&next=https://x.example/",
+		"javascript:fetch('/x?t=SECRET')//https://x",
+		"data:text/html,SECRET<a href=https://x>",
+	} {
+		raw, _ := json.Marshal(map[string]any{"url": in})
+		if got := string(ScrubJSON(raw)); strings.Contains(got, "SECRET") {
+			t.Errorf("%q kept its secret: %s", in, got)
+		}
+	}
+}
+
+// L5: only what could be an address is rewritten, and what has nothing to scrub is
+// returned as it came.
+func TestScrubJSONLeavesWhatIsNotAnAddress(t *testing.T) {
+	raw := json.RawMessage(`{"href":"What is this? #1", "b":1,"a":2}`)
+	if got := ScrubJSON(raw); string(got) != string(raw) {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// M2: field names are read as the mcp tool's decoder reads them, without case, and
+// arguments may come as a JSON string.
+func TestWithholdTypedCallReadsNamesWithoutCase(t *testing.T) {
+	for _, in := range []string{
+		`{"Server":"omni.browser","Tool":"browser_type","Arguments":{"ref":"e1","text":"hunter2"}}`,
+		`{"server":"s","tool":"browser_type","arguments":{"ref":"e1","Text":"hunter2"}}`,
+		`{"server":"s","tool":"browser_type","arguments":"{\"ref\":\"e1\",\"text\":\"hunter2\"}"}`,
+		`{"server":"s","tool":"browser_type","arguments":"hunter2"}`,
+		`{"server":"s","tool":"browser_type","arguments":["hunter2"]}`,
+	} {
+		got := string(WithholdTypedCall(json.RawMessage(in)))
+		if strings.Contains(got, "hunter2") || !json.Valid([]byte(got)) {
+			t.Errorf("%s -> %s", in, got)
+		}
+	}
+	other := `{"server":"s","tool":"browser_read","arguments":{"text":"x"}}`
+	if got := string(WithholdTypedCall(json.RawMessage(other))); got != other {
+		t.Errorf("another tool's call changed: %s", got)
+	}
+}
+
+// L1: a text is withheld once.
+func TestWithholdTypedCallIsIdempotent(t *testing.T) {
+	once := WithholdTypedCall(json.RawMessage(`{"server":"s","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"}}`))
+	if twice := WithholdTypedCall(once); string(twice) != string(once) {
+		t.Fatalf("once %s, twice %s", once, twice)
+	}
+	str := WithholdTypedCall(json.RawMessage(`{"server":"s","tool":"browser_type","arguments":"{\"text\":\"hunter2\"}"}`))
+	if twice := WithholdTypedCall(str); string(twice) != string(str) {
+		t.Fatalf("once %s, twice %s", str, twice)
+	}
+}

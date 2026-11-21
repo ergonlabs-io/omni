@@ -26,6 +26,21 @@ type Tool interface {
 	Run(ctx context.Context, call Call, env Env) (Result, error)
 }
 
+// InputLogger is a tool that says how its calls' input is written on the log. The log
+// is append-only and what it holds goes to clients, so a call is logged this way from
+// the first entry, before it runs; Report does the same to the entries after.
+type InputLogger interface {
+	LogInput(input json.RawMessage) json.RawMessage
+}
+
+// LoggedInput is input as the log may hold it for a call of t.
+func LoggedInput(t Tool, input json.RawMessage) json.RawMessage {
+	if l, ok := t.(InputLogger); ok {
+		return l.LogInput(input)
+	}
+	return input
+}
+
 // Effect is what running a call does to the world.
 type Effect int
 

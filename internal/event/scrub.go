@@ -64,6 +64,11 @@ func ScrubURLs(text string) string {
 // ("bank.example/?token=x") or a scheme that isn't web's (BR-43).
 var addressKeys = map[string]bool{"url": true, "href": true}
 
+// schemeSlashes is a scheme followed by "//" at the start of a string: the only place
+// "://" makes a string a hierarchical address. Anywhere later it is a part of a path
+// or a query, and the string is another kind of address.
+var schemeSlashes = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
+
 // schemeLead is a URI scheme and its colon at the start of a string.
 var schemeLead = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
 
@@ -73,7 +78,7 @@ var schemeLead = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
 // What has no scheme at all, or a host and port with none, loses its query and
 // fragment as an address does.
 func ScrubAddress(a string) string {
-	if strings.Contains(a, "://") {
+	if schemeSlashes.MatchString(a) {
 		return ScrubURL(a)
 	}
 	if lead := schemeLead.FindString(a); lead != "" && !hostPort(a[len(lead):]) {
@@ -104,7 +109,8 @@ func hostPort(rest string) bool {
 // address that JSON escaped is found whole, and ScrubAddress on a string under an
 // address key. It always decodes first: JSON may spell "/" as "\/", which a search
 // of the raw bytes for "://" doesn't find, and the driver reads as the same address
-// (BR-43). What isn't JSON is scrubbed as text and kept as a JSON string.
+// (BR-43). What isn't JSON is scrubbed as text and kept as a JSON string. Input that
+// has nothing to scrub is returned as it came, not written again.
 func ScrubJSON(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
@@ -116,34 +122,60 @@ func ScrubJSON(raw json.RawMessage) json.RawMessage {
 		out, _ := json.Marshal(ScrubURLs(string(raw)))
 		return out
 	}
-	out, err := Marshal(scrubValue(v))
+	v, changed := scrubValue(v)
+	if !changed {
+		return raw
+	}
+	out, err := Marshal(v)
 	if err != nil {
 		return raw
 	}
 	return out
 }
 
-func scrubValue(v any) any {
+// scrubValue is v with its strings scrubbed, and whether any changed.
+func scrubValue(v any) (any, bool) {
 	switch x := v.(type) {
 	case string:
-		return ScrubURLs(x)
+		out := ScrubURLs(x)
+		return out, out != x
 	case []any:
+		changed := false
 		for i := range x {
-			x[i] = scrubValue(x[i])
+			var c bool
+			x[i], c = scrubValue(x[i])
+			changed = changed || c
 		}
-		return x
+		return x, changed
 	case map[string]any:
 		out := make(map[string]any, len(x))
+		changed := false
 		for k, val := range x {
-			if s, ok := val.(string); ok && addressKeys[strings.ToLower(k)] {
-				out[ScrubURLs(k)] = ScrubAddress(ScrubURLs(s))
-				continue
+			nk := ScrubURLs(k)
+			var nv any
+			var c bool
+			if str, ok := val.(string); ok && addressKeys[strings.ToLower(k)] && looksLikeAddress(str) {
+				nv = ScrubAddress(ScrubURLs(str))
+				c = nv != val
+			} else {
+				nv, c = scrubValue(val)
 			}
-			out[ScrubURLs(k)] = scrubValue(val)
+			out[nk] = nv
+			changed = changed || c || nk != k
 		}
-		return out
+		return out, changed
 	}
-	return v
+	return v, false
+}
+
+// looksLikeAddress says a string under an address key may be one: it has no white
+// space, or it has a scheme such as data: that may hold some. A sentence under "href"
+// is left as it is.
+func looksLikeAddress(s string) bool {
+	if lead := schemeLead.FindString(s); lead != "" && !hostPort(s[len(lead):]) {
+		return true
+	}
+	return s != "" && !strings.ContainsAny(s, " \t\r\n")
 }
 
 // TypedTool is the browser tool that types text into a page.
@@ -158,43 +190,105 @@ func WithheldLen(n int) string {
 	return fmt.Sprintf("[typed text withheld: %d characters]", n)
 }
 
-// WithholdTyped takes the text out of a browser_type call's arguments, an object that
-// may hold it under "text". A person who types a password into a page, or a model that
-// does for them, must not find it in a log that clients read (BR-44). Anything that
-// isn't such an object is returned as it was.
-func WithholdTyped(args json.RawMessage) json.RawMessage {
+// withheldPrefix starts every placeholder Withheld makes.
+const withheldPrefix = "[typed text withheld: "
+
+// isWithheld says a string is a placeholder already, so it isn't counted as a text.
+func isWithheld(s string) bool {
+	return strings.HasPrefix(s, withheldPrefix) && strings.HasSuffix(s, " characters]")
+}
+
+// withholdKeys takes the text out of every key of an object that is "text" in any
+// case, as the decoder reads a field: encoding/json matches names without case. ok is
+// false if raw isn't an object.
+func withholdKeys(raw json.RawMessage) (json.RawMessage, bool) {
 	var m map[string]json.RawMessage
-	if json.Unmarshal(args, &m) != nil || m == nil {
-		return args
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return raw, false
 	}
-	raw, ok := m["text"]
-	if !ok {
-		return args
+	changed := false
+	for k, v := range m {
+		if !strings.EqualFold(k, "text") {
+			continue
+		}
+		var text string
+		if json.Unmarshal(v, &text) == nil && isWithheld(text) {
+			continue
+		}
+		if json.Unmarshal(v, &text) != nil {
+			text = string(v) // not a string: still not logged
+		}
+		m[k], _ = Marshal(Withheld(text))
+		changed = true
 	}
-	var text string
-	if json.Unmarshal(raw, &text) != nil {
-		text = string(raw) // not a string: still not logged
+	if !changed {
+		return raw, true
 	}
-	m["text"], _ = Marshal(Withheld(text))
 	out, err := Marshal(m)
 	if err != nil {
-		return args
+		return raw, true
 	}
+	return out, true
+}
+
+// WithholdTypedArguments takes the text out of a browser_type call's arguments (BR-44).
+// A person who types a password into a page, or a model that does for them, must not
+// find it in a log that clients read. Arguments are an object that may hold "text" in
+// any case, or a JSON string that holds one: anything else can't be told apart from a
+// text, so it is withheld whole.
+func WithholdTypedArguments(args json.RawMessage) json.RawMessage {
+	t := bytes.TrimSpace(args)
+	switch {
+	case len(t) == 0 || string(t) == "null":
+		return args
+	case t[0] == '{':
+		out, _ := withholdKeys(args)
+		return out
+	case t[0] == '"':
+		var inner string
+		if json.Unmarshal(t, &inner) == nil {
+			if isWithheld(inner) {
+				return args
+			}
+			if out, ok := withholdKeys(json.RawMessage(inner)); ok {
+				quoted, _ := Marshal(string(out))
+				return quoted
+			}
+		}
+	}
+	out, _ := Marshal(Withheld(string(args)))
 	return out
 }
 
-// WithholdTypedCall is WithholdTyped on the arguments of an mcp call's input
-// ({"server":…,"tool":"browser_type","arguments":{…}}).
+// WithholdTypedCall is WithholdTypedArguments on the arguments of an mcp call's input
+// ({"server":…,"tool":"browser_type","arguments":{…}}), its field names read as the
+// mcp tool reads them, without case. Doing it again changes nothing.
 func WithholdTypedCall(input json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(input, &m) != nil || m == nil {
 		return input
 	}
-	var tool string
-	if json.Unmarshal(m["tool"], &tool) != nil || tool != TypedTool || len(m["arguments"]) == 0 {
+	typed := false
+	for k, v := range m {
+		var tool string
+		if strings.EqualFold(k, "tool") && json.Unmarshal(v, &tool) == nil && tool == TypedTool {
+			typed = true
+		}
+	}
+	if !typed {
 		return input
 	}
-	m["arguments"] = WithholdTyped(m["arguments"])
+	changed := false
+	for k, v := range m {
+		if strings.EqualFold(k, "arguments") {
+			if w := WithholdTypedArguments(v); string(w) != string(v) {
+				m[k], changed = w, true
+			}
+		}
+	}
+	if !changed {
+		return input
+	}
 	out, err := Marshal(m)
 	if err != nil {
 		return input

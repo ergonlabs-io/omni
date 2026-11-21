@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
 // These are BR-14's: what a person is asked about a step, what they read of it
@@ -246,5 +247,43 @@ func TestAConsequenceShowsAnAddressWithoutItsQuery(t *testing.T) {
 	typed := input{Arguments: json.RawMessage(`{"ref":"e1","text":"BR47SECRET"}`)}
 	if shown := shownStep(typeTool, typed); strings.Contains(shown, "BR47SECRET") || !strings.Contains(shown, `"ref":"e1"`) {
 		t.Fatalf("shown typing: %s", shown)
+	}
+}
+
+// M3, M4: a browser call is logged scrubbed whatever is wrong with it, and a script
+// that types is withheld.
+func TestLogInputFailsClosedForABrowser(t *testing.T) {
+	launcher := firstparty.New(firstparty.Options{Catalog: []firstparty.Definition{{Name: "omni.browser", Tier: event.TierPractice}}})
+	m := New(Options{})
+	m.once.Do(func() {})
+	m.all["omni.browser"] = &server{Server: Server{Name: "omni.browser", launcher: launcher}}
+	m.names = []string{"omni.browser"}
+
+	// An unknown field fails the call's decode, and the call is logged scrubbed all the same.
+	bad := `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"},"justfication":"x"}`
+	if got := string(m.LogInput(json.RawMessage(bad))); strings.Contains(got, "hunter2") || !strings.Contains(got, `"ref":"e1"`) {
+		t.Errorf("a call that doesn't decode: %s", got)
+	}
+	nav := `{"Server":"omni.browser","tool":"browser_navigate","arguments":{"url":"bank.example/r?token=BR43SECRET"}}`
+	if got := string(m.LogInput(json.RawMessage(nav))); strings.Contains(got, "BR43SECRET") {
+		t.Errorf("a navigation: %s", got)
+	}
+	if got := string(m.LogInput(json.RawMessage(`not json hunter2 https://a.example/?t=BR43SECRET`))); strings.Contains(got, "BR43SECRET") {
+		t.Errorf("text: %s", got)
+	}
+	// Another server's call is its own.
+	other := `{"server":"docs","tool":"browser_type","arguments":{"text":"x"}}`
+	if got := string(m.LogInput(json.RawMessage(other))); got != other {
+		t.Errorf("another server's call changed: %s", got)
+	}
+
+	script := &mcpScript{m}
+	typing := `{"code":"await _browser.type('e1', 'hunter2'); await _browser.navigate('https://a.example/?t=BR43SECRET')"}`
+	if got := string(script.LogInput(json.RawMessage(typing))); strings.Contains(got, "hunter2") || strings.Contains(got, "BR43SECRET") {
+		t.Errorf("a typing script: %s", got)
+	}
+	reading := `{"code":"await _browser.navigate('https://a.example/?t=BR43SECRET')"}`
+	if got := string(script.LogInput(json.RawMessage(reading))); strings.Contains(got, "BR43SECRET") || !strings.Contains(got, "navigate") {
+		t.Errorf("a reading script: %s", got)
 	}
 }

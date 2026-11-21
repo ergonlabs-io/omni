@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -225,6 +226,35 @@ func (t *mcpScript) Run(ctx context.Context, call tools.Call, env tools.Env) (to
 		}
 		return res, err
 	})
+}
+
+// typesInScript finds a script that types: a text it types is a literal, or built from
+// several, in code that can't be read for it.
+var typesInScript = regexp.MustCompile(`(?i)\btype\s*\(|browser_type`)
+
+// LogInput is the script's input as the log holds it, when a session has a browser:
+// addresses scrubbed, and the code withheld if it types, because a script's literals
+// can't be told from a secret it types (BR-44).
+func (t *mcpScript) LogInput(raw json.RawMessage) json.RawMessage {
+	if !json.Valid(raw) {
+		return event.ScrubJSON(raw)
+	}
+	if !t.m.anyBrowser() {
+		return raw
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) == nil {
+		for k, v := range m {
+			var code string
+			if strings.EqualFold(k, "code") && json.Unmarshal(v, &code) == nil && typesInScript.MatchString(code) {
+				m[k], _ = event.Marshal(fmt.Sprintf("[script withheld, as it types: %d characters]", utf8.RuneCountInString(code)))
+			}
+		}
+		if out, err := event.Marshal(m); err == nil {
+			raw = out
+		}
+	}
+	return event.ScrubJSON(raw)
 }
 
 // anyBrowser reports whether the session has a browser of omni's, so that a script's

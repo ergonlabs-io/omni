@@ -268,7 +268,7 @@ func (s *Session) answerCut(turn event.TurnID, cut []provider.CutCall, limit int
 			ToolKind:      event.ToolKindOther,
 			Title:         c.Name,
 			Status:        event.ToolFailed,
-			RawInput:      c.Arguments,
+			RawInput:      tools.LoggedInput(s.tools[c.Name], c.Arguments),
 			RawOutput:     output,
 			StartedAtMs:   now,
 			CompletedAtMs: &now,
@@ -322,7 +322,7 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 		ToolKind:    event.ToolKindOther,
 		Title:       call.Name,
 		Status:      event.ToolPending,
-		RawInput:    call.Input,
+		RawInput:    tools.LoggedInput(tool, call.Input),
 		StartedAtMs: time.Now().UnixMilli(),
 	}
 	return p
@@ -571,6 +571,12 @@ func authorizeCall(ctx context.Context, call tools.Call, env tools.Env, previewB
 		ToolCallID: call.ID,
 		Subject:    subject,
 		Title:      title,
+	}
+	if call.Name == "mcp" || call.Name == "mcp_script" {
+		// The question is on the log, and a browser call's typed text and address
+		// queries aren't to be there (BR-44, BR-47). Policy was judged on the call
+		// itself, above.
+		req.Subject.Command = string(event.ScrubJSON(event.WithholdTypedCall(call.Input)))
 	}
 	// Only a question gets a preview: an allow runs the command as it is, and a deny
 	// runs nothing, so neither pays for one.

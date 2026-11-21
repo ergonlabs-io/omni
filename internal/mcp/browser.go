@@ -422,7 +422,7 @@ func (m *Servers) logStep(call tools.Call, tool string, action event.Action, out
 func shownStep(tool string, in input) string {
 	args := in.Arguments
 	if tool == typeTool {
-		args = event.WithholdTyped(args)
+		args = event.WithholdTypedArguments(args)
 	}
 	return tool + " " + string(event.ScrubJSON(args))
 }
