@@ -27,18 +27,43 @@ document.getElementById('h').attachShadow({mode: 'closed'}).innerHTML = '<input 
 		case "/mask-open":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Open", `<input type="password" value="hunter2-open" style="position:absolute;left:20px;top:20px;width:240px;height:80px;background:#ffff00">`))
-		case "/mask-throw":
-			// A page whose setAttribute throws for omni's marks, so the mask step fails.
+		case "/mask-throw", "/mask-strip":
+			// A page whose DOM methods throw for omni's marks, and one that takes marks off
+			// as they go on. Neither can matter: omni marks nothing in the page.
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, page("Throw", `<input type="password" value="hunter2-throw" style="position:absolute;left:20px;top:20px;width:240px;height:80px;background:#ffff00"><script>
+			io.WriteString(w, page("Sabotage", `<input type="password" value="hunter2-throw" style="position:absolute;left:20px;top:20px;width:240px;height:80px;background:#ffff00"><script>
 const set = Element.prototype.setAttribute;
-Element.prototype.setAttribute = function (n, v) { if (/^data-omni-/.test(n)) throw new Error('no'); return set.call(this, n, v); };</script>`))
-		case "/mask-strip":
-			// A page that takes omni's marks off as soon as they are put on.
-			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, page("Strip", `<input type="password" value="hunter2-strip" style="position:absolute;left:20px;top:20px;width:240px;height:80px;background:#ffff00"><script>
+Element.prototype.setAttribute = function (n, v) { if (/^data-omni-/.test(n)) throw new Error('no'); return set.call(this, n, v); };
 new MutationObserver((rs) => { for (const r of rs) if (r.type === 'attributes' && /^data-omni-/.test(r.attributeName)) r.target.removeAttribute(r.attributeName); })
   .observe(document.documentElement, {attributes: true, subtree: true});</script>`))
+		case "/mask-glass":
+			// A page that hides Playwright's mask overlay by stylesheet and by removing it.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Glass", `<style>x-pw-glass, x-pw-glass * { display: none !important; visibility: hidden !important; }</style>
+<input type="password" value="hunter2-glass" style="position:absolute;left:20px;top:20px;width:240px;height:80px;background:#ffff00"><script>
+new MutationObserver((rs) => { for (const r of rs) for (const n of r.addedNodes) if (n.nodeName === 'X-PW-GLASS') n.remove(); })
+  .observe(document.documentElement, {childList: true});</script>`))
+		case "/mask-override":
+			// A page that lies to every in-page check: its computed styles say nothing is
+			// shown, its attributes are empty and its field values read as empty.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Override", `<input name="cardnumber" value="4111-override" style="position:absolute;left:20px;top:20px;width:240px;height:80px;background:#ffff00"><script>
+window.getComputedStyle = () => ({ display: 'none', opacity: '0' });
+Element.prototype.getAttribute = () => null;
+Object.defineProperty(HTMLInputElement.prototype, 'value', { get: () => '' });
+Element.prototype.querySelectorAll = () => [];</script>`))
+		case "/mask-frames":
+			// Fields inside a frame of its own origin, and a frame of another site, which
+			// omni can't look inside and hides whole.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Frames", `<iframe srcdoc="<body style='margin:0'><input type=password value=hunter2-frame style='width:280px;height:80px;background:#ffff00'>" style="position:absolute;left:300px;top:150px;width:300px;height:100px;border:0"></iframe>
+<iframe src="`+s.other.URL+`/inner" style="position:absolute;left:20px;top:250px;width:300px;height:100px;border:0"></iframe>`))
+		case "/popup-close":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Closer", `<main><button onclick="window.open('`+s.other.URL+`/inner'); window.close()">Accept</button></main>`))
+		case "/popup-auto":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Auto", `<main><p>Auto.</p></main><script>setTimeout(() => window.open('`+s.other.URL+`/inner'), 0)</script>`))
 		default:
 			s.serve(w, r)
 			return

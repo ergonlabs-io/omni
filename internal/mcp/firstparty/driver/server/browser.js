@@ -392,6 +392,7 @@ function checkPipe(profile) {
   if (!/ --remote-debugging-pipe( |$)/.test(line)) return 'it isn\'t driven over a pipe';
   if (/ --remote-debugging-(port|address)/.test(line)) return 'it has a debugging port';
   if (/ --no-sandbox( |$)/.test(line)) return 'it has no sandbox';
+  if (/ --disable-popup-blocking( |$)/.test(line)) return 'it lets pages open windows without a click';
   if (fs.existsSync(path.join(profile, 'DevToolsActivePort'))) return 'it wrote a debugging port file';
   // Sign-ins at rest: above the practice level, nothing may key them with a fixed key.
   if (opts.osKeys && (/ --use-mock-keychain( |$)/.test(line) || / --password-store=basic( |$)/.test(line))) return 'it would keep sign-ins under a fixed key';
@@ -445,7 +446,7 @@ async function browser() {
     if (recording()) recAttach(p).catch(() => {});
     // A page nobody here asked for (window.open, a link's target) is not the agent's:
     // whoever makes a tab on purpose sets state.page itself. The agent is told it opened.
-    strangers.add(p);
+    strangers.set(p, null);
     if (state.viewport.width !== VIEWPORT.width || state.viewport.height !== VIEWPORT.height) p.setViewportSize(state.viewport).catch(() => {});
     changed();
   });
@@ -468,7 +469,10 @@ async function browser() {
       changed();
     }
   });
-  for (const p of ctx.pages()) watch(p);
+  for (const p of ctx.pages()) {
+    watch(p);
+    mine.add(p);
+  }
   state.ctx = ctx;
   state.page = ctx.pages()[0] || (await ownPage(ctx));
   if (state.viewport.width !== VIEWPORT.width || state.viewport.height !== VIEWPORT.height) state.page.setViewportSize(state.viewport).catch(() => {});
@@ -1703,8 +1707,15 @@ function popOutRefusal() {
 
 // strangers are pages the context reported that no step of omni's made. ownPage makes
 // one on purpose: it is checked off once newPage returns, which is after the event.
-const strangers = new Set();
+const strangers = new Map();
 const mine = new WeakSet();
+const navs = new WeakMap();
+
+// navCount is how many times a page's main frame has navigated. A step that reads a
+// page compares it before and after, so a page that moved mid-step gives nothing.
+function navCount(p) {
+  return navs.get(p) || 0;
+}
 
 async function ownPage(ctx) {
   const p = await ctx.newPage();
@@ -1713,14 +1724,41 @@ async function ownPage(ctx) {
   return p;
 }
 
-// newTabs takes the tabs that opened by themselves since it was last asked, as a
-// sentence for the agent, or '' when none did.
+// nextTab is the tab the agent goes to when its own closes: one omni made or the
+// person chose, never one a page opened. A page can open a tab and close its own in
+// one handler, and the tab it opened must not become the agent's that way.
+function nextTab() {
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed() && mine.has(p)) : [];
+  return open.length ? open[open.length - 1] : null;
+}
+
+// addressOf says where a tab is, for the agent.
+function addressOf(p) {
+  const u = p.url();
+  return originOf(u) || (!u || u === 'about:blank' ? '' : 'a page that isn\'t http(s)');
+}
+
+// newTabs tells the agent about tabs that opened by themselves: once when one opens,
+// and once more if it was still blank then and has an address now. It is '' when
+// there is nothing to say.
 function newTabs() {
-  const open = [...strangers].filter((p) => !p.isClosed() && p !== state.page && !mine.has(p));
-  strangers.clear();
-  if (!open.length) return '';
-  const where = open.slice(0, 3).map((p) => originOf(p.url()) || (!p.url() || p.url() === 'about:blank' ? 'a blank page' : 'a page that isn\'t http(s)')).join(', ');
-  return `${open.length === 1 ? 'A new tab' : `${open.length} new tabs`} opened by itself (${where}) and was left alone. Steps still act on this page.`;
+  const said = [];
+  for (const [p, was] of strangers) {
+    if (p.isClosed() || mine.has(p)) {
+      strangers.delete(p);
+      continue;
+    }
+    if (p === state.page) continue;
+    const now = addressOf(p);
+    if (was === null) {
+      said.push(now ? `A new tab opened by itself (${now}) and was left alone.` : 'A new tab opened by itself and was left alone.');
+      strangers.set(p, now);
+    } else if (was === '' && now) {
+      said.push(`The tab that opened by itself is now at ${now}.`);
+      strangers.set(p, now);
+    }
+  }
+  return said.length ? `${said.join(' ')} Steps still act on this page.` : '';
 }
 
 function watch(page) {
@@ -1728,6 +1766,7 @@ function watch(page) {
   // Refs belong to a document. A new one starts them again.
   page.on('framenavigated', (f) => {
     if (f !== page.mainFrame()) return;
+    navs.set(page, navCount(page) + 1);
     if (recording()) recNavigated(page).catch(() => {});
     if (state.page === page) state.shown = new Map();
     changed();
@@ -1761,8 +1800,7 @@ function watch(page) {
     }, 450).unref();
     changed();
     if (state.page !== page) return;
-    const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
-    state.page = open.length ? open[open.length - 1] : null;
+    state.page = nextTab();
   });
 }
 
@@ -1807,22 +1845,40 @@ function checkURL(raw) {
   return u.href;
 }
 
-// onWebPage refuses a step on a tab that isn't http(s) or about:blank. checkURL guards
-// the addresses omni opens; a person, Chrome's own UI or a takeover can leave the tab
-// on file:, chrome:, view-source: or devtools:, and read, find, click, type and
-// screenshot act on whatever the tab holds. Going somewhere (navigate) acts on no page
-// content and is how the agent leaves such a tab, so it isn't held to this.
-function onWebPage(tool, p) {
-  if (tool === 'browser_navigate') return;
-  let scheme = '';
+// isWeb is whether a tab is on an http(s) page.
+function isWeb(p) {
   try {
     const u = new URL(p.url());
-    scheme = u.protocol;
-    if (u.href === 'about:blank' || scheme === 'http:' || scheme === 'https:') return;
+    return u.protocol === 'http:' || u.protocol === 'https:';
   } catch {
-    scheme = 'unknown';
+    return false;
   }
-  refuse(`This tab is on a ${scheme.replace(/:$/, '') || 'non-web'} page, which omni won't read or act on. Use browser_navigate to open an http or https page.`);
+}
+
+// onWebPage refuses a step on a tab that isn't a web page. checkURL guards the
+// addresses omni opens; a person, Chrome's own UI or a takeover can leave the tab on
+// file:, chrome:, view-source: or devtools:, and read, find, click, type and
+// screenshot act on whatever the tab holds. Going somewhere (navigate) acts on no page
+// content and is how the agent leaves such a tab, so it isn't held to this. about:blank
+// passes here and is refused by plan, which wants a page with an origin. Only the main
+// frame is looked at: a frame on a blob:, data: or srcdoc address holds what its page
+// wrote, and Chrome keeps file:, chrome: and view-source: out of a web page's frames.
+function onWebPage(tool, p) {
+  if (tool === 'browser_navigate' || isWeb(p) || p.url() === 'about:blank') return;
+  let scheme = 'non-web';
+  try {
+    scheme = new URL(p.url()).protocol.replace(/:$/, '') || scheme;
+  } catch {
+    // A tab with no address that parses is just a non-web page.
+  }
+  refuse(`This tab is on a ${scheme} page, which omni won't read or act on. Use browser_navigate to open an http or https page.`);
+}
+
+// stillWeb is onWebPage after a step has waited: the tab is still a web page, and is
+// the same document it was, or what the step got is dropped.
+function stillWeb(tool, p, turns) {
+  onWebPage(tool, p);
+  if (navCount(p) !== turns) refuse('The page changed while it was being read, so nothing from it was kept. Read it again.');
 }
 
 // --------------------------------------------------------------- the page --
@@ -1920,8 +1976,6 @@ function inPage(el, req) {
     const words = [e.getAttribute('name'), e.id, e.getAttribute('aria-label'), e.getAttribute('placeholder'), auto].join(' ').toLowerCase();
     return /card.?(number|num|no)|cardnumber|cc.?(num|number|exp|csc)|\bcvc|\bcvv|\bcsc\b|security.?code|expir|\biban\b|routing|account.?(number|num|no)|\bssn\b|social.?security|\bpin\b|passcode|password|passwd|one.?time|\botp\b|2fa|verification.?code/.test(words);
   }
-  // cut is whether a walk stopped before it had seen everything.
-  let cut = false;
   function walk(visit) {
     const stack = doc.documentElement ? [[doc.documentElement, 1, false]] : [];
     let seen = 0;
@@ -1935,7 +1989,6 @@ function inPage(el, req) {
       if (e.shadowRoot) kids.push(...e.shadowRoot.children);
       for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], o, hidden]);
     }
-    if (stack.length) cut = true;
   }
 
   switch (op) {
@@ -1965,19 +2018,6 @@ function inPage(el, req) {
       delete win[token];
       return null;
     }
-    case 'mask': {
-      const marked = [];
-      // Text the person typed is masked too, in a field or anywhere it shows again.
-      const has = (t) => !!t && (typed || []).some((s) => t.includes(s));
-      walk((e) => {
-        if (secret(e) || has(e.value === undefined ? '' : String(e.value)) || has(ownText(e).map((n) => n.data).join(''))) {
-          e.setAttribute(token, '');
-          marked.push(e);
-        }
-        return false;
-      });
-      return { marked: marked.length, cut };
-    }
     case 'values': {
       // What each field holds now, by a number the field keeps for this takeover.
       const ids = win[token] || (win[token] = new WeakMap());
@@ -1994,10 +2034,6 @@ function inPage(el, req) {
         return false;
       });
       return out;
-    }
-    case 'unmask': {
-      for (const e of doc.querySelectorAll(`[${token}]`)) e.removeAttribute(token);
-      return null;
     }
     case 'facts': {
       const b = bounds();
@@ -2386,90 +2422,189 @@ function cap(text, limit) {
   return `${cut}\n[cut: ${Buffer.byteLength(cut)} of ${size} bytes shown. Read part of it with ref, or look for something with browser_find.]`;
 }
 
-// SECRET_FIELDS are the fields masked by what they are, not by a mark: Playwright
-// resolves them as the picture is taken, so a page that strips a mark can't unmask them.
-const SECRET_FIELDS = [
-  'input[type="password" i]',
-  'input[autocomplete~="current-password" i]',
-  'input[autocomplete~="new-password" i]',
-  'input[autocomplete~="one-time-code" i]',
-  'input[autocomplete^="cc-" i]',
-  'input[autocomplete*=" cc-" i]',
-].join(', ');
+// ------------------------------------------------------------ screenshots --
+//
+// A screenshot is masked outside the page. Nothing the page can run decides what is
+// hidden or draws the hiding: omni asks the browser itself (DOMSnapshot, which reads
+// the DOM and the layout without the page's scripts, closed shadow roots and fields'
+// values included) which boxes to hide, takes the picture with no overlay at all, and
+// paints those boxes black in the picture's own pixels here. If any part of that fails
+// there is no picture.
 
-// closedHosts marks, through the browser's own DOM, the host of every closed shadow
-// root that holds a field or a typed text, since no page-side walk and no locator can
-// look inside one. It reports how many it marked, per the frame's document.
-async function closedHosts(pg, token, typed) {
-  const cdp = await cdpFor(pg);
-  await cdp.send('DOM.enable');
-  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
-  const hosts = [];
-  const holds = (n) => {
-    if (n.nodeType === 3 && n.nodeValue && typed.some((t) => n.nodeValue.includes(t))) return true;
-    if (['input', 'textarea', 'select'].includes(String(n.localName || n.nodeName || '').toLowerCase())) return true;
-    const kids = [...(n.children || []), ...(n.shadowRoots || [])];
-    if (n.contentDocument) kids.push(n.contentDocument);
-    return kids.some(holds);
-  };
-  const visit = (n, inside) => {
-    const closed = (n.shadowRoots || []).some((r) => r.shadowRootType === 'closed');
-    if (closed && !inside && (n.shadowRoots || []).some(holds)) hosts.push(n.nodeId);
-    for (const r of n.shadowRoots || []) visit(r, inside || closed);
-    for (const c of n.children || []) visit(c, inside);
-    if (n.contentDocument) visit(n.contentDocument, inside);
-  };
-  visit(root, false);
-  for (const nodeId of hosts) await cdp.send('DOM.setAttributeValue', { nodeId, name: token, value: '' });
-  return { cdp, hosts };
+const zlib = require('zlib');
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
 }
 
-// maskedShot takes the picture, or refuses. A frame that can't be marked, a walk that
-// was cut short, a mark the page took off, or a count that changed means a frame might
-// be unmasked, so there is no picture at all.
-async function maskedShot(pg) {
-  const token = `data-omni-${crypto.randomBytes(6).toString('hex')}`;
-  const typed = typedForms();
-  const frames = pg.frames();
-  const fail = (why) => refuse(`No screenshot was taken: ${why} Nothing was shown unmasked. Use browser_read instead.`);
-  let expect = 0;
-  let cdp = null;
-  let hosts = [];
-  try {
-    for (const f of frames) {
-      if (f.isDetached()) continue;
-      let r;
-      try {
-        r = await inFrame(f, 'mask', token, typed);
-      } catch {
-        fail("a part of the page couldn't be checked for fields to black out.");
-      }
-      if (!r || typeof r.marked !== 'number' || r.cut) fail('the page is too large to check every field on it.');
-      expect += r.marked;
-    }
-    try {
-      ({ cdp, hosts } = await closedHosts(pg, token, typed));
-    } catch {
-      fail("the page's hidden (closed) parts couldn't be checked for fields to black out.");
-    }
-    expect += hosts.length;
-    // Counted by locator, as a picture is about to be taken and again after it.
-    const marks = async () => {
-      let n = 0;
-      for (const f of frames) if (!f.isDetached()) n += await f.locator(`[${token}]`).count();
-      return n;
-    };
-    if ((await marks()) !== expect) fail('the page changed its own markup while it was being checked.');
-    const image = await pg.screenshot({
-      type: 'jpeg', quality: 70, animations: 'disabled', caret: 'hide', timeout: 10000,
-      mask: [...frames.map((f) => f.locator(`[${token}]`)), ...frames.map((f) => f.locator(SECRET_FIELDS))], maskColor: '#000000',
-    });
-    if ((await marks()) !== expect) fail('the page changed its own markup while the picture was taken.');
-    return image;
-  } finally {
-    for (const f of frames) await inFrame(f, 'unmask', token).catch(() => {});
-    if (cdp) for (const nodeId of hosts) await cdp.send('DOM.removeAttribute', { nodeId, name: token }).catch(() => {});
+function pngChunk(type, data) {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 'latin1');
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+
+// pngBlack returns png with each box (x, y, w, h in the picture's pixels) painted
+// black, or throws if the picture isn't one it can read exactly: 8-bit RGB or RGBA,
+// not interlaced.
+function pngBlack(png, boxes) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (png.length < 33 || !png.subarray(0, 8).equals(sig)) throw new Error('not a PNG');
+  let at = 8;
+  let head = null;
+  const data = [];
+  while (at + 12 <= png.length) {
+    const len = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    if (at + 12 + len > png.length) throw new Error('cut short');
+    const body = png.subarray(at + 8, at + 8 + len);
+    if (type === 'IHDR') head = body;
+    else if (type === 'IDAT') data.push(body);
+    else if (type === 'IEND') break;
+    at += 12 + len;
   }
+  if (!head || head.length !== 13 || !data.length) throw new Error('no image');
+  const w = head.readUInt32BE(0);
+  const h = head.readUInt32BE(4);
+  const depth = head[8];
+  const ctype = head[9];
+  if (depth !== 8 || (ctype !== 2 && ctype !== 6) || head[10] !== 0 || head[11] !== 0 || head[12] !== 0) throw new Error('an unexpected PNG kind');
+  if (!w || !h || w * h > 64 << 20) throw new Error('an unexpected PNG size');
+  const bpp = ctype === 6 ? 4 : 3;
+  const stride = w * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(data));
+  if (raw.length !== h * (stride + 1)) throw new Error('an unexpected PNG length');
+  const px = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const src = y * (stride + 1) + 1;
+    const dst = y * stride;
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? px[dst + i - bpp] : 0;
+      const b = y ? px[dst - stride + i] : 0;
+      const c = y && i >= bpp ? px[dst - stride + i - bpp] : 0;
+      let add;
+      if (f === 0) add = 0;
+      else if (f === 1) add = a;
+      else if (f === 2) add = b;
+      else if (f === 3) add = (a + b) >> 1;
+      else if (f === 4) {
+        const pa = Math.abs(b - c);
+        const pb = Math.abs(a - c);
+        const pc = Math.abs(a + b - 2 * c);
+        add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      } else throw new Error('an unexpected PNG filter');
+      px[dst + i] = (raw[src + i] + add) & 0xff;
+    }
+  }
+  for (const [bx, by, bw, bh] of boxes) {
+    const x0 = Math.max(0, Math.floor(bx));
+    const y0 = Math.max(0, Math.floor(by));
+    const x1 = Math.min(w, Math.ceil(bx + bw));
+    const y1 = Math.min(h, Math.ceil(by + bh));
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const o = y * stride + x * bpp;
+        px[o] = 0;
+        px[o + 1] = 0;
+        px[o + 2] = 0;
+        if (bpp === 4) px[o + 3] = 255;
+      }
+    }
+  }
+  const out = Buffer.alloc(h * (stride + 1));
+  for (let y = 0; y < h; y++) px.copy(out, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  return Buffer.concat([sig, pngChunk('IHDR', head), pngChunk('IDAT', zlib.deflateSync(out, { level: 6 })), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+function secretField(tag, attr) {
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+  const type = (attr.type || '').toLowerCase();
+  if (type === 'password') return true;
+  const auto = (attr.autocomplete || '').toLowerCase();
+  if (/(^|\s)(cc-|current-password|new-password|one-time-code|transaction-)/.test(auto)) return true;
+  const words = [attr.name, attr.id, attr['aria-label'], attr.placeholder, auto].join(' ').toLowerCase();
+  return /card.?(number|num|no)|cardnumber|cc.?(num|number|exp|csc)|\bcvc|\bcvv|\bcsc\b|security.?code|expir|\biban\b|routing|account.?(number|num|no)|\bssn\b|social.?security|\bpin\b|passcode|password|passwd|one.?time|\botp\b|2fa|verification.?code/.test(words);
+}
+
+// hiddenBoxes asks the browser for every box to hide: in page coordinates, as
+// [x, y, w, h]. Secret fields, fields and text holding what the person typed, and
+// every frame it can't look into (another process's), which is hidden whole.
+async function hiddenBoxes(cdp, typed) {
+  const snap = await cdp.send('DOMSnapshot.captureSnapshot', { computedStyles: [], includeDOMRects: false });
+  const S = snap.strings;
+  const has = (t) => !!t && typed.some((x) => t.includes(x));
+  const boxes = [];
+  for (const doc of snap.documents) {
+    const n = doc.nodes;
+    const values = new Map();
+    if (n.inputValue) n.inputValue.index.forEach((node, i) => values.set(node, S[n.inputValue.value[i]] || ''));
+    const entered = new Set(n.contentDocumentIndex ? n.contentDocumentIndex.index : []);
+    doc.layout.nodeIndex.forEach((node, i) => {
+      const b = doc.layout.bounds[i];
+      if (!b || b.length < 4) return;
+      const name = String(S[n.nodeName[node]] || '').toUpperCase();
+      let hide = false;
+      if (n.nodeType[node] === 3) hide = has(S[n.nodeValue[node]]);
+      else {
+        const attr = {};
+        const flat = n.attributes[node] || [];
+        for (let k = 0; k + 1 < flat.length; k += 2) attr[String(S[flat[k]]).toLowerCase()] = S[flat[k + 1]] || '';
+        hide = secretField(name, attr) || (values.has(node) && has(values.get(node)));
+        if (!hide && (name === 'IFRAME' || name === 'FRAME' || name === 'EMBED' || name === 'OBJECT') && !entered.has(node)) hide = true;
+      }
+      if (hide) boxes.push([b[0], b[1], b[2], b[3]]);
+    });
+  }
+  return boxes;
+}
+
+// maskedShot takes the picture, or refuses. The boxes are read before and after the
+// capture, and both sets are hidden, so what moved or came in during it is covered.
+async function maskedShot(pg) {
+  const turns = navCount(pg);
+  const typed = typedForms();
+  const fail = (why) => refuse(`No screenshot was taken: ${why} Nothing was shown unmasked. Use browser_read instead.`);
+  let before;
+  let after;
+  let shot;
+  let metrics;
+  try {
+    const cdp = await cdpFor(pg);
+    before = await hiddenBoxes(cdp, typed);
+    shot = await pg.screenshot({ type: 'png', animations: 'disabled', caret: 'hide', timeout: 10000, scale: 'css' });
+    metrics = await cdp.send('Page.getLayoutMetrics');
+    after = await hiddenBoxes(cdp, typed);
+  } catch (e) {
+    if (e instanceof Refusal) throw e;
+    fail('the page couldn\'t be checked for fields to black out.');
+  }
+  stillWeb('browser_screenshot', pg, turns);
+  const view = metrics && metrics.cssVisualViewport;
+  if (!view || !(view.clientWidth > 0)) fail('the page\'s size is unknown.');
+  let image;
+  try {
+    const wide = shot.readUInt32BE(16);
+    const k = wide / view.clientWidth;
+    image = pngBlack(shot, [...before, ...after].map(([x, y, w, h]) => [(x - view.pageX) * k - 1, (y - view.pageY) * k - 1, w * k + 2, h * k + 2]));
+  } catch {
+    fail('the picture couldn\'t be blacked out.');
+  }
+  return image;
 }
 
 function header(p) {
@@ -2627,6 +2762,14 @@ async function where(p, before) {
   const now = state.page || p;
   const opened = newTabs();
   if (opened) lines.push(opened);
+  if (p.isClosed() && !state.page) {
+    lines.push('The page closed its own tab, so no page is open now. Use browser_navigate.');
+    return lines.join('\n');
+  }
+  if (!isWeb(now) && now.url() !== 'about:blank') {
+    lines.push('This tab is on a page that isn\'t http(s). Use browser_navigate to open one.');
+    return lines.join('\n');
+  }
   lines.push(`Now at ${now.url()}${before && now.url() === before ? ' (unchanged)' : ''}. Title: ${quote(await now.title().catch(() => ''))}.`);
   return lines.join('\n');
 }
@@ -2646,7 +2789,9 @@ async function act(tool, args, p) {
       return text(`${await where(pg)}${status ? ` Status ${status}.` : ''} Use browser_read to see it.`);
     }
     case 'browser_read': {
+      const turns = navCount(pg);
       const tree = await snapshot(pg);
+      stillWeb(tool, pg, turns);
       let nodes = tree;
       if (args.ref) {
         const n = find(tree, args.ref);
@@ -2657,7 +2802,9 @@ async function act(tool, args, p) {
       return text(`${header(pg)}\n${cap(body, READ_CAP)}`);
     }
     case 'browser_find': {
+      const turns = navCount(pg);
       const tree = await snapshot(pg);
+      stillWeb(tool, pg, turns);
       const want = args.text.toLowerCase();
       const hits = [];
       const visit = (list) => {
@@ -2698,7 +2845,7 @@ async function act(tool, args, p) {
       const image = await maskedShot(pg);
       return {
         content: [
-          { type: 'image', data: image.toString('base64'), mimeType: 'image/jpeg' },
+          { type: 'image', data: image.toString('base64'), mimeType: 'image/png' },
           { type: 'text', text: `${header(pg)}\nThe visible part of the page, ${state.viewport.width}x${state.viewport.height}. Password, card and code fields, and what the person typed, are blacked out.` },
         ],
       };
@@ -3208,6 +3355,7 @@ async function pane(args, lease) {
         const p = tabByID(args.tab);
         if (p !== state.page) {
           adopt(lease);
+          mine.add(p);
           state.page = p;
           state.shown = new Map();
           await p.bringToFront().catch(() => {});
@@ -3220,8 +3368,7 @@ async function pane(args, lease) {
         adopt(lease);
         await p.close().catch(() => {});
         if (state.page === p || !state.page) {
-          const open = state.ctx ? state.ctx.pages().filter((x) => !x.isClosed()) : [];
-          state.page = open.length ? open[open.length - 1] : null;
+          state.page = nextTab();
         }
         changed();
         return json(await tabsNow());

@@ -32,3 +32,32 @@ func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
 		t.Errorf("read: %s", read)
 	}
 }
+
+// BR-45: a page that opens a popup and closes its own tab in one handler doesn't hand
+// the popup to the agent. The agent is told the page closed and has no page.
+func TestAPageThatClosesItselfDoesNotHandOverItsPopup(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/popup-close")})
+	read := l.text("browser_read", map[string]any{})
+	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Accept")})
+	if strings.Contains(out, site.other.URL) && strings.Contains(out, "Now at") {
+		t.Fatalf("the popup became the agent's page: %s", out)
+	}
+	time.Sleep(time.Second)
+	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "from "+site.other.URL) || strings.Contains(out, "Cross frame button") || strings.Contains(out, "MARK-cross-origin-iframe") {
+		t.Fatalf("the agent reads the popup: %s", out)
+	}
+	t.Logf("click: %s", out)
+}
+
+// BR-45 (L3): popup blocking is on, so a page can't open a window without a click.
+func TestAPopupWithoutAClickIsBlocked(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/popup-auto")})
+	time.Sleep(2 * time.Second)
+	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "left alone") {
+		t.Errorf("a tab opened with no click: %s", out)
+	}
+}
