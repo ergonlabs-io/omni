@@ -295,3 +295,63 @@ func WithholdTypedCall(input json.RawMessage) json.RawMessage {
 	}
 	return out
 }
+
+// WithholdTypedDeep is WithholdTypedCall on every object in a JSON value that is such
+// a call, wherever it is: a log entry holds the model's own copy of a response, which
+// has the call in it, and a provider may hold it as a JSON string inside. Anything
+// that has none is returned as it came.
+func WithholdTypedDeep(raw json.RawMessage) json.RawMessage {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return raw
+	}
+	v, changed := withholdIn(v)
+	if !changed {
+		return raw
+	}
+	out, err := Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func withholdIn(v any) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		if t := strings.TrimSpace(x); strings.HasPrefix(t, "{") && strings.Contains(x, TypedTool) {
+			if out := WithholdTypedDeep(json.RawMessage(t)); string(out) != t {
+				return string(out), true
+			}
+		}
+	case []any:
+		changed := false
+		for i := range x {
+			var c bool
+			x[i], c = withholdIn(x[i])
+			changed = changed || c
+		}
+		return x, changed
+	case map[string]any:
+		if raw, err := Marshal(x); err == nil {
+			if out := WithholdTypedCall(raw); string(out) != string(raw) {
+				var m map[string]any
+				d := json.NewDecoder(bytes.NewReader(out))
+				d.UseNumber()
+				if d.Decode(&m) == nil {
+					return m, true
+				}
+			}
+		}
+		changed := false
+		for k, val := range x {
+			var c bool
+			x[k], c = withholdIn(val)
+			changed = changed || c
+		}
+		return x, changed
+	}
+	return v, false
+}

@@ -59,7 +59,9 @@ func withoutCaptures(item event.Item) event.Item {
 		return capturesLeftOut(item)
 	}
 	var out event.Item
-	if err := json.Unmarshal(event.ScrubJSON(raw), &out); err != nil {
+	// A typed text is withheld wherever a browser_type call is in the item: in a
+	// tool call, and in the model's own copy of its response (BR-44).
+	if err := json.Unmarshal(event.ScrubJSON(event.WithholdTypedDeep(raw)), &out); err != nil {
 		return capturesLeftOut(item)
 	}
 	if call, ok := out.Body.(event.ToolCall); ok {
@@ -69,6 +71,13 @@ func withoutCaptures(item event.Item) event.Item {
 			call.Images = nil
 		}
 		out.Body = call
+	}
+	if req, ok := out.Body.(event.ApprovalRequest); ok && req.Subject.Consequence != nil {
+		// The exact values a step uses are a capture, which this client can't read.
+		c := *req.Subject.Consequence
+		c.Detail = nil
+		req.Subject.Consequence = &c
+		out.Body = req
 	}
 	return out
 }
@@ -95,6 +104,12 @@ func (c *call) sessionReadCapture(p ReadCaptureParams) (ReadCaptureResult, error
 				if img.Capture && img.SHA256 == p.SHA256 && img.Session == meta.ID {
 					named = true
 				}
+			}
+		}
+		if req, ok := e.Item.Body.(event.ApprovalRequest); ok && req.Subject.Consequence != nil {
+			// What a step would use, exactly, is kept for the person asked.
+			if d := req.Subject.Consequence.Detail; d != nil && d.SHA256 == p.SHA256 && d.Session == meta.ID {
+				named = true
 			}
 		}
 		if named {

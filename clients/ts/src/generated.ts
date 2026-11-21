@@ -470,6 +470,7 @@ type: string
 export interface Consequence {
 browser: string
 data?: (string | null)
+detail?: (Capture | null)
 personOnly?: (boolean | null)
 sendsTo?: (string | null)
 site: string
@@ -477,6 +478,11 @@ summary: string
 undo: string
 undoText: string
 values?: (ConsequenceValue[] | null)
+}
+export interface Capture {
+session?: (string | null)
+sha256: string
+size: number
 }
 export interface ConsequenceValue {
 label: string
@@ -762,11 +768,6 @@ sessionId: string
 }
 export interface CancelResult {
 cancelled: (string[] | null)
-}
-export interface Capture {
-session?: (string | null)
-sha256: string
-size: number
 }
 export interface Change {
 atMs: number

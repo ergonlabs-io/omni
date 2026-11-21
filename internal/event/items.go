@@ -451,8 +451,14 @@ type Consequence struct {
 	UndoText string `json:"undoText"`
 	// PersonOnly says only a person at a terminal of their own can say yes.
 	PersonOnly bool `json:"personOnly,omitempty"`
-	// Values are the exact values the step uses, cut to fit.
+	// Values are the exact values the step uses, cut to fit. A typed text is left out
+	// of them, as is an address's query and fragment: the log is kept and sent to
+	// clients that hold no capture grant, and a typed text may be a secret (BR-47).
 	Values []ConsequenceValue `json:"values,omitempty"`
+	// Detail is where the exact values are kept, as a capture: a JSON list of
+	// ConsequenceValue with the typed texts and the whole addresses. Only a client
+	// that holds the capture grant is given it, and reads it as it reads any capture.
+	Detail *Capture `json:"detail,omitempty"`
 }
 
 // DocumentPreview is a document edit as it would land, made on a private copy that

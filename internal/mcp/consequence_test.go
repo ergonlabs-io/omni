@@ -14,6 +14,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // These are BR-14's: what a person is asked about a step, what they read of it
@@ -119,7 +120,7 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	if c.Summary != "Pay on "+origin || c.Site != origin || c.SendsTo != other || c.Undo != event.UndoNo || !c.PersonOnly {
 		t.Errorf("consequence: %+v", *c)
 	}
-	if len(c.Values) != 1 || c.Values[0] != (event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.WithheldLen(len("Ada Lovelace"))}) {
+	if len(c.Values) != 1 || c.Values[0] != (event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.Withheld("Ada Lovelace")}) {
 		t.Errorf("values: %+v", c.Values)
 	}
 	// BR-47: no typed text is in an approval, which every client the log goes to gets.
@@ -236,7 +237,14 @@ func TestAConsequenceShowsAnAddressWithoutItsQuery(t *testing.T) {
 	m := &Servers{}
 	in := input{Arguments: json.RawMessage(`{"url":"https://a.example/reset?token=BR47SECRET"}`)}
 	plan := stepPlan{Target: "https://a.example/reset?token=BR47SECRET#BR47SECRET"}
-	c := m.consequence(&connection{}, navigateTool, in, plan, event.Action{Class: event.ClassNavigate})
+	store := &tools.CaptureStore{Root: t.TempDir(), Session: "ses_a"}
+	c := m.consequence(&connection{}, navigateTool, in, plan, event.Action{Class: event.ClassNavigate}, tools.Env{Captures: store})
+	if c.Detail == nil {
+		t.Fatal("the exact values weren't kept")
+	}
+	if data, ok := tools.LoadCapture(store.Root, "ses_a", *c.Detail); !ok || !strings.Contains(string(data), "BR47SECRET") {
+		t.Errorf("the capture: %s, %v", data, ok)
+	}
 	got, _ := json.Marshal(c)
 	if strings.Contains(string(got), "BR47SECRET") || !strings.Contains(string(got), "https://a.example/reset?…") {
 		t.Fatalf("consequence: %s", got)

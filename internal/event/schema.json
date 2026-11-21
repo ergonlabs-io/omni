@@ -597,6 +597,16 @@
             }
           ]
         },
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "personOnly": {
           "anyOf": [
             {
