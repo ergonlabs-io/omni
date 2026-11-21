@@ -98,6 +98,11 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	if n := l.gate.count(); n != 1 || l.gate.last().Subject.Action == nil || l.gate.last().Subject.Action.Class != event.ClassType {
 		t.Fatalf("typing after a page read wasn't put to a person: %+v", l.log.requests())
 	}
+	// BR-47: the typing question says how much, not what.
+	typing, _ := json.Marshal(l.gate.last())
+	if strings.Contains(string(typing), "Lovelace") || !strings.Contains(string(typing), "12 characters") {
+		t.Errorf("the typing approval: %s", typing)
+	}
 
 	// The button is a payment, whatever it says of itself, and it posts elsewhere.
 	l.gate.answer = event.RejectOnce
@@ -113,8 +118,12 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	if c.Summary != "Pay on "+origin || c.Site != origin || c.SendsTo != other || c.Undo != event.UndoNo || !c.PersonOnly {
 		t.Errorf("consequence: %+v", *c)
 	}
-	if len(c.Values) != 1 || c.Values[0] != (event.ConsequenceValue{Label: event.ValueTypedBefore, Value: "Ada Lovelace"}) {
+	if len(c.Values) != 1 || c.Values[0] != (event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.WithheldLen(len("Ada Lovelace"))}) {
 		t.Errorf("values: %+v", c.Values)
+	}
+	// BR-47: no typed text is in an approval, which every client the log goes to gets.
+	if shown, _ := json.Marshal(asked); strings.Contains(string(shown), "Lovelace") {
+		t.Errorf("typed text is in the approval: %s", shown)
 	}
 	// Nothing the page wrote reaches any of what a person is shown.
 	shown, err := json.Marshal(asked)
@@ -218,5 +227,24 @@ func TestAStopEndsANavigationUnderWay(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the navigation went on after the stop")
+	}
+}
+
+// BR-47: the address a step goes to is shown without its query or fragment.
+func TestAConsequenceShowsAnAddressWithoutItsQuery(t *testing.T) {
+	m := &Servers{}
+	in := input{Arguments: json.RawMessage(`{"url":"https://a.example/reset?token=BR47SECRET"}`)}
+	plan := stepPlan{Target: "https://a.example/reset?token=BR47SECRET#BR47SECRET"}
+	c := m.consequence(&connection{}, navigateTool, in, plan, event.Action{Class: event.ClassNavigate})
+	got, _ := json.Marshal(c)
+	if strings.Contains(string(got), "BR47SECRET") || !strings.Contains(string(got), "https://a.example/reset?…") {
+		t.Fatalf("consequence: %s", got)
+	}
+	if shown := shownStep(navigateTool, in); strings.Contains(shown, "BR47SECRET") {
+		t.Fatalf("shown step: %s", shown)
+	}
+	typed := input{Arguments: json.RawMessage(`{"ref":"e1","text":"BR47SECRET"}`)}
+	if shown := shownStep(typeTool, typed); strings.Contains(shown, "BR47SECRET") || !strings.Contains(shown, `"ref":"e1"`) {
+		t.Fatalf("shown typing: %s", shown)
 	}
 }

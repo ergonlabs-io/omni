@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -74,9 +75,11 @@ type stepPlan struct {
 type browsing struct {
 	seen  map[string]bool             // origins whose content has come back
 	typed map[string]event.ActionFlow // the highest flow typed into a page of each origin
-	// words is the last few texts typed into pages of each origin, newest last, for
-	// a person asked about a submit to see what it may send.
-	words map[string][]string
+	// words is the length of each of the last few texts typed into pages of each
+	// origin, newest last, so a person asked about a submit sees that it may send
+	// something typed before. The texts themselves aren't kept: a submit approval
+	// reaches every client the log does, and a typed text may be a secret (BR-47).
+	words map[string][]int
 }
 
 // maxWords is how many typed texts a connection keeps for each origin.
@@ -330,7 +333,7 @@ func (m *Servers) took(conn *connection, tool string, in input, action event.Act
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if conn.browsing == nil {
-		conn.browsing = &browsing{seen: map[string]bool{}, typed: map[string]event.ActionFlow{}, words: map[string][]string{}}
+		conn.browsing = &browsing{seen: map[string]bool{}, typed: map[string]event.ActionFlow{}, words: map[string][]int{}}
 	}
 	b := conn.browsing
 	b.seen[action.Origin] = true
@@ -341,7 +344,7 @@ func (m *Servers) took(conn *connection, tool string, in input, action event.Act
 		}
 		b.typed[action.Origin] = policy.HighestFlow(before, action.Flow)
 		if text := typedText(in); text != "" {
-			words := append(b.words[action.Origin], text)
+			words := append(b.words[action.Origin], utf8.RuneCountInString(text))
 			b.words[action.Origin] = words[max(0, len(words)-maxWords):]
 		}
 	}
@@ -356,9 +359,11 @@ func typedText(in input) string {
 }
 
 // consequence is what a person asked about a step is shown of its exact values, and
-// of another origin it sends to: the address it goes to, the text it types, and what
-// was typed on the site before, which a submit may send. None of it is a page's
-// words. policy.Prompt words the rest, and keeps only what it can check of this.
+// of another origin it sends to: the address it goes to (without its query or
+// fragment), that it types text and how long, and that text was typed on the site
+// before, which a submit may send. Typed text is never in it, since an approval goes
+// to every client the log does, remote approvers included (BR-47). None of it is a
+// page's words. policy.Prompt words the rest, and keeps only what it can check of this.
 func (m *Servers) consequence(conn *connection, tool string, in input, plan stepPlan, action event.Action) *event.Consequence {
 	c := &event.Consequence{}
 	if tool != navigateTool && plan.Target != "" {
@@ -370,9 +375,9 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 	}
 	switch tool {
 	case navigateTool:
-		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: plan.Target})
+		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: event.ScrubAddress(plan.Target)})
 	case typeTool:
-		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: typedText(in)})
+		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: event.Withheld(typedText(in))})
 	case selectTool:
 		var a struct {
 			Option string `json:"option"`
@@ -382,13 +387,13 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 	}
 	if policy.ClassRank(action.Class) >= policy.ClassRank(event.ClassSubmit) {
 		m.mu.Lock()
-		var before []string
+		var before []int
 		if b := conn.browsing; b != nil {
 			before = slices.Clone(b.words[action.Origin])
 		}
 		m.mu.Unlock()
-		for _, w := range before {
-			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: w})
+		for _, n := range before {
+			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.WithheldLen(n)})
 		}
 	}
 	return c
@@ -415,7 +420,11 @@ func (m *Servers) logStep(call tools.Call, tool string, action event.Action, out
 // Any web address in it is scrubbed (BR-15): the address a step goes to, with what it
 // sends, is among the consequence's values, which a person reads before saying yes.
 func shownStep(tool string, in input) string {
-	return tool + " " + string(event.ScrubJSON(in.Arguments))
+	args := in.Arguments
+	if tool == typeTool {
+		args = event.WithholdTyped(args)
+	}
+	return tool + " " + string(event.ScrubJSON(args))
 }
 
 // takeover hands the browser to a person and waits for it back. The server stops

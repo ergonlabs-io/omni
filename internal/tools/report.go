@@ -20,8 +20,9 @@ type CallInfo struct {
 	Title     string
 	Locations []event.Location
 	// Browsing says the call drives a browser, so any web address in its input is
-	// logged with its query string and fragment taken out (event.ScrubURL). The
-	// model's own copy of what it asked for isn't this one.
+	// logged with its query string and fragment taken out (event.ScrubURL), and the
+	// text of a browser_type call is replaced by its length. The model's own copy of
+	// what it asked for isn't this one.
 	Browsing bool
 }
 
@@ -57,7 +58,9 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 		StartedAtMs: time.Now().UnixMilli(),
 	}
 	if info.Browsing {
-		item.RawInput = event.ScrubJSON(item.RawInput)
+		// Text typed into a page is a person's or a model's own, and may be a secret:
+		// it is withheld here, before the driver has judged the field (BR-44).
+		item.RawInput = event.ScrubJSON(event.WithholdTypedCall(item.RawInput))
 		item.Title = event.ScrubURLs(item.Title)
 	}
 	emit := func() error {
