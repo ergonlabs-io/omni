@@ -91,13 +91,16 @@ func claudeLimit(r Reach) (Limits, error) {
 			"omni looked for ways round it in Claude Code's settings as this launch started, and found none; it doesn't see what changes later, "+
 			"or /sandbox switching it off in the session. With a way round, a question only a person should answer can't be kept from this agent")
 		// Claude Code finds skills in .claude directories below where it runs as the
-		// session reaches them, and registers their hooks. A glob deny would cover them
-		// only where Claude Code's sandbox enforces one, and on Linux it doesn't: it
-		// expands a glob to what exists as it starts, and ignores glob Edit rules. So it
-		// is said, and closing it is the person's call.
-		l.Notes = append(l.Notes, "omni can't keep this agent from making a skill in a .claude directory deeper in a folder it may write "+
+		// session reaches them, and registers their hooks. On macOS its sandbox enforces
+		// the glob deny omni adds for them (claudeNestedDeny), but a tree made elsewhere
+		// and moved in with one rename lands all the same; on Linux it drops glob write
+		// denies altogether. So it is said, and closing it is the person's call.
+		l.Notes = append(l.Notes, "omni can't fully keep this agent from making a skill in a .claude directory deeper in a folder it may write "+
 			"(such as src/.claude/skills/x/SKILL.md), whose hooks Claude Code would run outside its sandbox. "+
-			"To close that, set disableAllHooks to true in your Claude Code settings, which turns off your own hooks too")
+			"On macOS omni denies writes to any such .claude, but a folder made elsewhere and moved in whole still lands; "+
+			"on Linux Claude Code's sandbox drops glob write denies, so nothing stops it. "+
+			"To close that, set disableAllHooks to true in your Claude Code settings, which turns off your own hooks too. "+
+			"omni also denies EnterWorktree, which would load a worktree's own settings and skills without asking: enter one yourself")
 		if path := claudeManagedUnread(); path != "" {
 			l.Notes = append(l.Notes, "Claude Code's managed preferences at "+path+" can turn its sandbox off, and omni can't read them to tell")
 		}
@@ -122,9 +125,12 @@ func claudeLimit(r Reach) (Limits, error) {
 		"filesystem":                   filesystem,
 		"network":                      map[string]any{"allowAllUnixSockets": false},
 	}}
-	if len(deny) > 0 {
-		settings["permissions"] = map[string]any{"deny": deny}
-	}
+	// EnterWorktree loads a worktree's own settings and skills, and enters one under
+	// .claude/worktrees without asking. The agent can make one there and write it a
+	// hook (.claude/worktrees stays writable for the worktrees Claude Code makes), so
+	// entering one in the session is the person's to do, not the agent's.
+	deny = append(deny, "EnterWorktree")
+	settings["permissions"] = map[string]any{"deny": deny}
 	data, err := json.Marshal(settings)
 	if err != nil {
 		return Limits{}, err

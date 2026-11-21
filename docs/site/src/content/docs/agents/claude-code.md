@@ -78,6 +78,12 @@ Claude Code's own files are kept from the agent's commands and file tools:
 
 Each path is covered with links followed.
 
+omni also denies the agent `EnterWorktree`. Entering a worktree loads that
+worktree's own settings and skills, and Claude Code enters one under
+`.claude/worktrees` without asking. That directory stays writable for the
+worktrees Claude Code makes, so the agent could make one there and give it a
+hook. Enter a worktree yourself, or start omni in it.
+
 Those files say what runs outside the sandbox, and Claude Code reads them
 again during a session, skills among them. If you want one changed, edit it
 yourself.
@@ -130,13 +136,18 @@ way round the sandbox:
 - omni doesn't see what changes in the files later in the session;
 - Claude Code also loads skills from `.claude` directories deeper in the
   folder it runs in, as the session reaches them, and runs their hooks
-  outside the sandbox. omni neither denies nor reads those, so the agent can
-  make one in a folder it may write, such as `src/.claude/skills/x/SKILL.md`.
-  A glob deny such as `**/.claude/skills` would need Claude Code's sandbox to
-  enforce it on every platform. On Linux it doesn't: it expands a glob to the
-  paths that exist as it starts, and ignores glob `Edit` rules. To close this
-  yourself, set `"disableAllHooks": true` in your Claude Code settings. That
-  turns off your own hooks too, which is why omni doesn't set it;
+  outside the sandbox. The agent could make one in a folder it may write,
+  such as `src/.claude/skills/x/SKILL.md`.
+  - On macOS, omni denies writes to any `.claude` below each project folder's
+    own (a glob, `<folder>/*/**/.claude`, which Claude Code's sandbox enforces
+    there). But a folder made somewhere else the sandbox lets it write, and
+    moved in whole with one rename, still lands.
+  - On Linux, Claude Code's sandbox drops glob write denies, so nothing stops
+    it.
+
+  To close this yourself, set `"disableAllHooks": true` in your Claude Code
+  settings. That turns off your own hooks too, which is why omni doesn't set
+  it;
 - it can't see `/sandbox` switching the sandbox off;
 - it can't read managed preferences pushed by MDM, the system's or yours
   (`/Library/Managed Preferences/…/com.anthropic.claudecode.plist`).

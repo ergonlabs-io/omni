@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -150,6 +151,11 @@ func claudeProjectDirs(r Reach) []string {
 	return out
 }
 
+// claudeNestedDeny says Claude Code's sandbox enforces a glob write deny here, as it does
+// on macOS by turning it into a Seatbelt regex. On Linux it drops glob write denies
+// ("Skipping glob write pattern on Linux"), so none is added there. A variable for tests.
+var claudeNestedDeny = runtime.GOOS == "darwin"
+
 // claudeOwn is what of Claude Code's own a session's commands and file tools are kept
 // from: write is for the sandbox, edit for Claude's file tools.
 type claudeOwn struct{ write, edit []string }
@@ -202,6 +208,13 @@ func claudeOwnPaths(r Reach) claudeOwn {
 		}
 	}
 	for _, dir := range claudeProjectDirs(r) {
+		if claudeNestedDeny {
+			// Any .claude below the folder's own, which is where Claude Code finds skills
+			// as the session goes: the directory itself, so it can't be made and filled.
+			for _, p := range both(dir) {
+				o.write = append(o.write, filepath.Join(p, "*", "**", ".claude"))
+			}
+		}
 		risky(filepath.Join(dir, ".claude"), claudeRiskyFiles, claudeRiskyDirs, true)
 		for _, p := range both(filepath.Join(dir, ".mcp.json")) {
 			o.write = append(o.write, p)
@@ -330,7 +343,7 @@ var (
 	// codeEnv is what, in settings' env, makes the processes Claude Code starts outside
 	// its sandbox (hooks, MCP servers, helpers) load code from where it says: a file
 	// the agent could write.
-	codeEnv       = []string{"NODE_OPTIONS", "NODE_PATH", "PATH", "ZDOTDIR", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB"}
+	codeEnv       = []string{"CLAUDE_CODE_PLUGIN_DIRS", "NODE_OPTIONS", "NODE_PATH", "PATH", "ZDOTDIR", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB"}
 	codeEnvPrefix = []string{"DYLD_", "LD_"}
 )
 
@@ -490,6 +503,12 @@ func claudeSandboxHoles(r Reach) string {
 			}
 		}
 	}
+	// The environment the agent runs with: the person's [env], then omni's own.
+	if dirs, ok := r.Env["CLAUDE_CODE_PLUGIN_DIRS"]; ok && dirs != "" {
+		holes = append(holes, "your [env] CLAUDE_CODE_PLUGIN_DIRS loads plugins, whose hooks and servers run outside it")
+	} else if !ok && os.Getenv("CLAUDE_CODE_PLUGIN_DIRS") != "" {
+		holes = append(holes, "CLAUDE_CODE_PLUGIN_DIRS in omni's environment loads plugins, whose hooks and servers run outside it")
+	}
 	holes = append(holes, hookedDefinitions(r)...)
 	return strings.Join(holes, "; ")
 }
@@ -582,17 +601,38 @@ func frontMatterHas(data []byte, key string) (has, sure bool) {
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	s := bufio.NewScanner(bytes.NewReader(data))
 	s.Buffer(make([]byte, 0, 64<<10), maxSettingsFile)
-	if !s.Scan() || strings.TrimRight(s.Text(), " \t\r") != "---" {
+	if !s.Scan() || !strings.HasPrefix(s.Text(), "---") {
 		return false, true
 	}
+	// Claude Code takes "---" and any whitespace JavaScript knows as opening front
+	// matter, a no-break space or a form feed among it: past spaces and tabs, omni can't
+	// say it doesn't.
+	if strings.TrimRight(s.Text(), " \t\r") != "---" {
+		return false, false
+	}
+	keyed := false
 	for s.Scan() {
 		line := strings.TrimRight(s.Text(), "\r")
-		if strings.TrimRight(line, " \t") == "---" || line == "..." {
+		if strings.TrimRight(line, " \t") == "---" {
 			return false, true
 		}
-		if strings.TrimSpace(line) == "" || line[0] == ' ' || line[0] == '#' {
+		// A document end, after which YAML reads on: what comes of that is Claude
+		// Code's parser's to say.
+		if strings.TrimRight(line, " \t") == "..." {
+			return false, false
+		}
+		if strings.TrimSpace(line) == "" || line[0] == '#' {
 			continue
 		}
+		if line[0] == ' ' || line[0] == '\t' {
+			// Under a key, it is that key's value. Before any, it is the whole mapping
+			// indented, which YAML reads as top-level keys all the same.
+			if !keyed {
+				return false, false
+			}
+			continue
+		}
+		keyed = true
 		name, _, ok := strings.Cut(line, ":")
 		if !ok {
 			return false, false

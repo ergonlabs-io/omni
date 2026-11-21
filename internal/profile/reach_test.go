@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -836,11 +837,29 @@ func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
 		{"? hooks\n: {}", false, false},
 		{"base: &a {hooks: {}}\n<<: *a", false, false},
 		{"Hooks: {}", false, true},
+		// BR-41 S2: a mapping indented as a whole, even after a comment, is read by
+		// YAML as top-level keys; a document end leaves what follows to the parser.
+		{"  name: x\n  hooks:\n    PreToolUse: []", false, false},
+		{"# c\n  hooks: {}", false, false},
+		{"name: x\n...\nhooks: {}", false, false},
+		{"name: x\n  - nested: fine", false, true},
 	} {
 		has, sure := frontMatterHas([]byte("---\n"+c.fm+"\n---\nbody\n"), "hooks")
 		if has != c.has || sure != c.sure {
 			t.Errorf("%q: has %v sure %v, want %v %v", c.fm, has, sure, c.has, c.sure)
 		}
+	}
+	// An opening line JavaScript reads as "---" and whitespace, past spaces and tabs.
+	for _, open := range []string{"---\u00a0", "---\v", "---\f"} {
+		if has, sure := frontMatterHas([]byte(open+"\nhooks: {}\n---\n"), "hooks"); has || sure {
+			t.Errorf("%q: has %v sure %v, want unsure", open, has, sure)
+		}
+	}
+	if has, sure := frontMatterHas([]byte("--- \t\nhooks: {}\n---\n"), "hooks"); !has || !sure {
+		t.Errorf("spaces and tabs after the opening: has %v sure %v", has, sure)
+	}
+	if has, sure := frontMatterHas([]byte("no front matter\nhooks: {}\n"), "hooks"); has || !sure {
+		t.Errorf("no front matter: has %v sure %v", has, sure)
 	}
 
 	userDir := t.TempDir()
@@ -918,5 +937,69 @@ func TestClaudesEnvAndFlagsAreSaid(t *testing.T) {
 	}
 	if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
 		t.Errorf("a large state file: reachable %q", l.Reachable)
+	}
+}
+
+// BR-41 S1: EnterWorktree would load a worktree's own settings and skills without
+// asking, and the agent can make one under .claude/worktrees, which stays writable, so
+// omni denies it; the launch says so.
+func TestClaudeCantEnterAWorktreeItMade(t *testing.T) {
+	dir := t.TempDir()
+	l, got := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
+	if !slices.Contains(got.Permissions.Deny, "EnterWorktree") {
+		t.Errorf("no EnterWorktree in %q", got.Permissions.Deny)
+	}
+	if !slices.ContainsFunc(l.Notes, func(n string) bool { return strings.Contains(n, "EnterWorktree") }) {
+		t.Errorf("notes %q", l.Notes)
+	}
+}
+
+// BR-41 S3: on macOS Claude Code's sandbox enforces a glob write deny, so omni denies
+// any .claude below each project folder's own: the directory, so it can't be made and
+// filled, or moved into place from inside the folder. On Linux it drops glob write
+// denies, so none is added there.
+func TestClaudesNestedClaudeDirsAreDeniedWhereGlobsHold(t *testing.T) {
+	was := claudeNestedDeny
+	t.Cleanup(func() { claudeNestedDeny = was })
+	dir, other := t.TempDir(), t.TempDir()
+	r := Reach{Dir: dir, Folders: []event.Folder{{Path: other, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}}
+
+	claudeNestedDeny = true
+	_, got := claudeLimits(t, r)
+	for _, d := range []string{dir, other} {
+		if glob := filepath.Join(d, "*", "**", ".claude"); !slices.Contains(got.Sandbox.Filesystem.DenyWrite, glob) {
+			t.Errorf("no %s in denyWrite %q", glob, got.Sandbox.Filesystem.DenyWrite)
+		}
+	}
+	claudeNestedDeny = false
+	_, got = claudeLimits(t, r)
+	if slices.ContainsFunc(got.Sandbox.Filesystem.DenyWrite, func(p string) bool { return strings.Contains(p, "*") }) {
+		t.Errorf("a glob where it would be dropped: %q", got.Sandbox.Filesystem.DenyWrite)
+	}
+	if want := runtime.GOOS == "darwin"; was != want {
+		t.Errorf("claudeNestedDeny is %v on %s", was, runtime.GOOS)
+	}
+}
+
+// BR-41 S4: CLAUDE_CODE_PLUGIN_DIRS loads plugins from where it says, whose hooks run
+// outside the sandbox: in a settings file's env, or in the person's [env].
+func TestClaudesPluginDirsAreSaid(t *testing.T) {
+	userDir := t.TempDir()
+	wasDir := claudeUserDir
+	claudeUserDir = func(map[string]string) string { return userDir }
+	t.Cleanup(func() { claudeUserDir = wasDir })
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte(`{"env":{"CLAUDE_CODE_PLUGIN_DIRS":"./p"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "CLAUDE_CODE_PLUGIN_DIRS") {
+		t.Errorf("in settings: reachable %q", l.Reachable)
+	}
+	l, _ := claudeLimits(t, Reach{Env: map[string]string{"CLAUDE_CODE_PLUGIN_DIRS": "/w/p"}, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "[env] CLAUDE_CODE_PLUGIN_DIRS") {
+		t.Errorf("in [env]: reachable %q", l.Reachable)
 	}
 }
