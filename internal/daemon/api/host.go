@@ -233,6 +233,11 @@ func hostConnContext(ctx context.Context, nc net.Conn) context.Context {
 // before the daemon looks (daemon.Run checks them every few seconds), doesn't make
 // something else the daemon while the pinned one runs, so standing in for it takes
 // killing it, which every other launch and client sees.
+//
+// The pin here skips the process-tree check notTheDaemon makes, which is sound only
+// because the launch calls this before its agent starts (hostWriter, before Serve), so
+// nothing of the agent's can be the lock holder yet. Moving this after the agent starts
+// would let a process the agent started be pinned as the daemon.
 func (h *Host) ExpectDaemon(secret []byte, lock, socket string) {
 	h.secret, h.lock, h.daemonSocket = secret, lock, socket
 	if holder := lockHolder(lock); holder > 0 && (socket == "" || serverOf(socket) == holder) {

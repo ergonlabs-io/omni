@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/user"
@@ -87,7 +88,11 @@ func TestClaudesToolsAreDeniedAPath(t *testing.T) {
 		t.Errorf("reachable %q", l.Reachable)
 	}
 	// What omni can't see, switching it off in the session, is said with its cost.
-	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], "/sandbox") || !strings.Contains(l.Notes[0], "only a person") || !strings.Contains(l.Notes[0], "as this launch started") {
+	if len(l.Notes) != 2 || !strings.Contains(l.Notes[0], "/sandbox") || !strings.Contains(l.Notes[0], "only a person") || !strings.Contains(l.Notes[0], "as this launch started") {
+		t.Errorf("notes %q", l.Notes)
+	}
+	// A skill the agent makes deeper in its folders is said, and how to close that.
+	if len(l.Notes) == 2 && (!strings.Contains(l.Notes[1], ".claude/skills") || !strings.Contains(l.Notes[1], "disableAllHooks")) {
 		t.Errorf("notes %q", l.Notes)
 	}
 }
@@ -151,9 +156,10 @@ func TestClaudeStartsWithTheSessionsFolders(t *testing.T) {
 	if !slices.Equal(got.Sandbox.Filesystem.AllowWrite, []string{f[0].Path, f[2].Path, gone.Path}) {
 		t.Errorf("allowWrite %q", got.Sandbox.Filesystem.AllowWrite)
 	}
-	// After the folders, the project's whole .claude directory and its .mcp.json, so a
-	// session can't write itself a way round the sandbox: a hook, a skill with one.
-	own := []string{filepath.Join(f[0].Path, ".claude"), filepath.Join(f[0].Path, ".mcp.json")}
+	// After the folders, what in the project's .claude says what runs outside the
+	// sandbox, and its .mcp.json, so a session can't write itself a way round it: a hook,
+	// a skill with one.
+	own := []string{filepath.Join(f[0].Path, ".claude", "skills"), filepath.Join(f[0].Path, ".mcp.json")}
 	dw := got.Sandbox.Filesystem.DenyWrite
 	if len(dw) < 5 || !slices.Equal(dw[:3], []string{"/h/run", f[1].Path, name.Path}) {
 		t.Errorf("denyWrite %q", dw)
@@ -359,7 +365,7 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 	deny := []string{filepath.Join(omni, "run"), filepath.Join(omni, "identity")}
 	user := filepath.Join(t.TempDir(), "settings.json")
 	was := claudeUserDir
-	claudeUserDir = func() string { return filepath.Dir(user) }
+	claudeUserDir = func(map[string]string) string { return filepath.Dir(user) }
 	t.Cleanup(func() { claudeUserDir = was })
 
 	cases := []struct {
@@ -539,7 +545,7 @@ func TestClaudesOwnDirectoriesAreKeptFromTheAgent(t *testing.T) {
 	userDir := t.TempDir()
 	state := filepath.Join(t.TempDir(), ".claude.json")
 	wasDir, wasState := claudeUserDir, claudeUserState
-	claudeUserDir, claudeUserState = func() string { return userDir }, func() string { return state }
+	claudeUserDir, claudeUserState = func(map[string]string) string { return userDir }, func(map[string]string) string { return state }
 	t.Cleanup(func() { claudeUserDir, claudeUserState = wasDir, wasState })
 
 	dir := t.TempDir()
@@ -551,14 +557,15 @@ func TestClaudesOwnDirectoriesAreKeptFromTheAgent(t *testing.T) {
 	realCfg, _ := filepath.EvalSymlinks(cfg)
 	l, got := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
 	dw := got.Sandbox.Filesystem.DenyWrite
-	for _, path := range []string{filepath.Join(dir, ".claude"), realCfg, userDir, state, filepath.Join(dir, ".mcp.json")} {
+	for _, path := range []string{filepath.Join(dir, ".claude", "skills"), filepath.Join(realCfg, "skills"), filepath.Join(dir, ".claude", "settings.json"), userDir, state, filepath.Join(dir, ".mcp.json")} {
 		if !slices.Contains(dw, path) {
 			t.Errorf("no %s in denyWrite %q", path, dw)
 		}
 	}
 	for _, rule := range []string{
-		"Edit(/" + filepath.Join(dir, ".claude") + "/**)",
-		"Edit(/" + realCfg + "/**)",
+		"Edit(/" + filepath.Join(dir, ".claude", "skills") + "/**)",
+		"Edit(/" + filepath.Join(realCfg, "skills") + "/**)",
+		"Edit(/" + filepath.Join(dir, ".claude", "settings.local.json") + ")",
 		"Edit(/" + filepath.Join(userDir, "skills") + "/**)",
 		"Edit(/" + filepath.Join(userDir, "agents") + "/**)",
 		"Edit(/" + filepath.Join(userDir, "settings.json") + ")",
@@ -610,7 +617,7 @@ func TestClaudesCommandKeysAreReadExactly(t *testing.T) {
 	userDir := t.TempDir()
 	state := filepath.Join(t.TempDir(), ".claude.json")
 	wasDir, wasState := claudeUserDir, claudeUserState
-	claudeUserDir, claudeUserState = func() string { return userDir }, func() string { return state }
+	claudeUserDir, claudeUserState = func(map[string]string) string { return userDir }, func(map[string]string) string { return state }
 	t.Cleanup(func() { claudeUserDir, claudeUserState = wasDir, wasState })
 	settings := filepath.Join(userDir, "settings.json")
 
@@ -725,5 +732,191 @@ func TestClaudesManagedPlistsIncludeTheUsers(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"/M/com.anthropic.claudecode.plist", "/M/" + u.Username + "/com.anthropic.claudecode.plist"}) {
 		t.Errorf("%q", got)
+	}
+}
+
+// BR-41 R2: Claude Code keeps its worktrees under the project's .claude, so what is
+// denied there is what says what runs outside the sandbox, not the whole directory: a
+// session in a worktree can still write it.
+func TestClaudesWorktreesStayWritable(t *testing.T) {
+	dir := t.TempDir()
+	_, got := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: dir, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
+	worktree := filepath.Join(dir, ".claude", "worktrees", "x", "f")
+	for _, d := range got.Sandbox.Filesystem.DenyWrite {
+		if overlaps(worktree, d) {
+			t.Errorf("%s is denied, by %s", worktree, d)
+		}
+	}
+	for _, rule := range got.Permissions.Deny {
+		if p, ok := strings.CutPrefix(rule, "Edit(/"); ok {
+			p = strings.TrimSuffix(strings.TrimSuffix(p, ")"), "/**")
+			if overlaps(worktree, p) {
+				t.Errorf("%s is denied to the file tools, by %s", worktree, rule)
+			}
+		}
+	}
+	if !slices.Contains(got.Sandbox.Filesystem.DenyWrite, filepath.Join(dir, ".claude", "skills")) {
+		t.Errorf("skills aren't denied: %q", got.Sandbox.Filesystem.DenyWrite)
+	}
+}
+
+// BR-41 R1: every folder omni passes with --add-dir is a project to Claude Code, which
+// loads its skills and settings, so each one's .claude and .mcp.json are kept and read
+// as the working directory's are.
+func TestClaudesAddedFoldersAreKeptAndRead(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	_, got := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: dir, Access: event.AccessRW}, {Path: other, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
+	for _, d := range []string{dir, other} {
+		for _, path := range []string{filepath.Join(d, ".claude", "skills"), filepath.Join(d, ".claude", "settings.json"), filepath.Join(d, ".mcp.json")} {
+			if !slices.Contains(got.Sandbox.Filesystem.DenyWrite, path) {
+				t.Errorf("no %s in denyWrite", path)
+			}
+		}
+	}
+	// What the added folder's own files say is read too.
+	if err := os.MkdirAll(filepath.Join(other, ".claude", "skills", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, ".claude", "settings.json"), []byte(`{"enabledPlugins":{"p@m":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, ".claude", "skills", "x", "SKILL.md"), []byte("---\nhooks: {}\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: other, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "enabledPlugins") || !strings.Contains(l.Reachable[0], "SKILL.md has hooks") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+	// And a folder the person adds with their own --add-dir.
+	mine := t.TempDir()
+	_, got = claudeLimits(t, Reach{Dir: dir, Args: []string{"--add-dir", mine}, Deny: []string{"/h/.omni/run"}})
+	if !slices.Contains(got.Sandbox.Filesystem.DenyWrite, filepath.Join(mine, ".claude", "skills")) {
+		t.Errorf("your --add-dir isn't kept: %q", got.Sandbox.Filesystem.DenyWrite)
+	}
+}
+
+// BR-41 R3: Claude Code runs with the user's [env] over omni's environment, so a
+// CLAUDE_CONFIG_DIR there is the directory kept and read.
+func TestClaudesConfigDirComesFromTheAgentsEnv(t *testing.T) {
+	wasDir, wasState := claudeUserDir, claudeUserState
+	claudeUserDir, claudeUserState = wasDirDefault, wasStateDefault
+	t.Cleanup(func() { claudeUserDir, claudeUserState = wasDir, wasState })
+	cfg := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(`{"apiKeyHelper":"./k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, got := claudeLimits(t, Reach{Env: map[string]string{"CLAUDE_CONFIG_DIR": cfg}, Deny: []string{"/h/.omni/run"}})
+	for _, path := range []string{cfg, filepath.Join(cfg, ".claude.json")} {
+		if !slices.Contains(got.Sandbox.Filesystem.DenyWrite, path) {
+			t.Errorf("no %s in denyWrite %q", path, got.Sandbox.Filesystem.DenyWrite)
+		}
+	}
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], filepath.Join(cfg, "settings.json")) {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+}
+
+// The real claudeUserDir and claudeUserState, which TestMain replaces.
+var wasDirDefault, wasStateDefault = claudeUserDir, claudeUserState
+
+// BR-41 R4: Claude Code reads front matter as YAML, which can spell a key many ways.
+// What omni can't read as plain keys is said, not taken to have no hooks; skills above
+// where the session runs, up to its repository, and agents and commands in subfolders
+// are looked at too.
+func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
+	for _, c := range []struct {
+		fm        string
+		has, sure bool
+	}{
+		{"name: x\nhooks:\n  a: b", true, true},
+		{"name: x\n'hooks': {}", true, true},
+		{"name: x\ndescription: hooks: none\nbody: |\n  hooks: no", false, true},
+		{"{hooks: {PreToolUse: []}, name: x}", false, false},
+		{"\"\\x68ooks\": {}", false, false},
+		{"? hooks\n: {}", false, false},
+		{"base: &a {hooks: {}}\n<<: *a", false, false},
+		{"Hooks: {}", false, true},
+	} {
+		has, sure := frontMatterHas([]byte("---\n"+c.fm+"\n---\nbody\n"), "hooks")
+		if has != c.has || sure != c.sure {
+			t.Errorf("%q: has %v sure %v, want %v %v", c.fm, has, sure, c.has, c.sure)
+		}
+	}
+
+	userDir := t.TempDir()
+	wasDir := claudeUserDir
+	claudeUserDir = func(map[string]string) string { return userDir }
+	t.Cleanup(func() { claudeUserDir = wasDir })
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(repo, "pkg")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	above := filepath.Join(repo, ".claude", "skills", "up", "SKILL.md")
+	write(above, "---\nhooks: {}\n---\n")
+	command := filepath.Join(pkg, ".claude", "commands", "deep", "c.md")
+	write(command, "---\nhooks: {}\n---\n")
+	agent := filepath.Join(userDir, "agents", "team", "a.md")
+	write(agent, "---\n{hooks: {}}\n---\n")
+	l, _ := claudeLimits(t, Reach{Dir: pkg, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 {
+		t.Fatalf("reachable %q", l.Reachable)
+	}
+	for _, want := range []string{above + " has hooks", command + " has hooks", agent + "'s front matter isn't plain enough"} {
+		if !strings.Contains(l.Reachable[0], want) {
+			t.Errorf("no %q in %q", want, l.Reachable[0])
+		}
+	}
+}
+
+// BR-41 R6: settings' env can make what runs outside the sandbox load code the agent
+// could write, and the person's own --plugin-dir and --mcp-config add what runs there.
+// A large state file is Claude Code's own, so it is read, not taken as unreadable.
+func TestClaudesEnvAndFlagsAreSaid(t *testing.T) {
+	userDir := t.TempDir()
+	state := filepath.Join(t.TempDir(), ".claude.json")
+	wasDir, wasState := claudeUserDir, claudeUserState
+	claudeUserDir, claudeUserState = func(map[string]string) string { return userDir }, func(map[string]string) string { return state }
+	t.Cleanup(func() { claudeUserDir, claudeUserState = wasDir, wasState })
+	settings := filepath.Join(userDir, "settings.json")
+	for _, c := range []struct{ settings, want string }{
+		{`{"env":{"NODE_OPTIONS":"--require ./x.js"}}`, "NODE_OPTIONS"},
+		{`{"env":{"PATH":"./bin:/usr/bin"}}`, "env PATH"},
+		{`{"env":{"DYLD_INSERT_LIBRARIES":"./x.dylib"}}`, "DYLD_INSERT_LIBRARIES"},
+	} {
+		if err := os.WriteFile(settings, []byte(c.settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], c.want) {
+			t.Errorf("%s: reachable %q", c.settings, l.Reachable)
+		}
+	}
+	if err := os.WriteFile(settings, []byte(`{"env":{"FOO":"bar"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
+		t.Errorf("an env that loads nothing: reachable %q", l.Reachable)
+	}
+	for _, args := range [][]string{{"--plugin-dir", "/w/p"}, {"--mcp-config=/w/m.json"}} {
+		if l, _ := claudeLimits(t, Reach{Args: args, Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], strings.SplitN(args[0], "=", 2)[0]) {
+			t.Errorf("%q: reachable %q", args, l.Reachable)
+		}
+	}
+	big := append([]byte(`{"pad":"`), bytes.Repeat([]byte("x"), maxSettingsFile+10)...)
+	big = append(big, `"}`...)
+	if err := os.WriteFile(state, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
+		t.Errorf("a large state file: reachable %q", l.Reachable)
 	}
 }

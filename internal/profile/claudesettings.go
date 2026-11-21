@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -68,12 +69,21 @@ func claudeManagedUnread() string {
 	return ""
 }
 
+// claudeConfigDir is the CLAUDE_CONFIG_DIR Claude Code will run with: the user's [env]
+// for the agent first, as the launch puts that over omni's own environment, then omni's.
+func claudeConfigDir(env map[string]string) string {
+	if dir, ok := env["CLAUDE_CONFIG_DIR"]; ok {
+		return dir
+	}
+	return os.Getenv("CLAUDE_CONFIG_DIR")
+}
+
 // claudeUserDir is the user's own directory for Claude Code, and claudeUserState the
-// file it keeps its state in, user and project MCP servers among it. Variables for
-// tests, which mustn't read real ones.
+// file it keeps its state in, user and project MCP servers among it, for the
+// environment the agent runs with. Variables for tests, which mustn't read real ones.
 var (
-	claudeUserDir = func() string {
-		if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+	claudeUserDir = func(env map[string]string) string {
+		if dir := claudeConfigDir(env); dir != "" {
 			return dir
 		}
 		home, err := os.UserHomeDir()
@@ -82,8 +92,8 @@ var (
 		}
 		return filepath.Join(home, ".claude")
 	}
-	claudeUserState = func() string {
-		if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+	claudeUserState = func(env map[string]string) string {
+		if dir := claudeConfigDir(env); dir != "" {
 			return filepath.Join(dir, ".claude.json")
 		}
 		home, err := os.UserHomeDir()
@@ -94,11 +104,50 @@ var (
 	}
 )
 
-func claudeUserSettings() string {
-	if dir := claudeUserDir(); dir != "" {
+func claudeUserSettings(env map[string]string) string {
+	if dir := claudeUserDir(env); dir != "" {
 		return filepath.Join(dir, "settings.json")
 	}
 	return ""
+}
+
+// claudeRisky is what in a .claude directory says what runs outside Claude Code's
+// sandbox, or loads what does: settings, skills (whose hooks Claude Code registers, and
+// which it reloads as the session goes), agents, commands, hooks, plugins and the rest
+// Claude Code itself treats as its sensitive configuration. Files and directories are
+// apart, as a rule for one is spelled differently from a rule for the other.
+var (
+	claudeRiskyFiles = []string{"settings.json", "settings.local.json", "scheduled_tasks.json", "launch.json", "loop.md"}
+	claudeRiskyDirs  = []string{"skills", "agents", "commands", "hooks", "plugins", "rules", "output-styles", "workflows", "routines", "agent-memory", "agent-memory-local"}
+	// The user's directory has a few more of Claude Code's own.
+	claudeUserRiskyFiles = []string{"daemon.json", "CLAUDE.md"}
+	claudeUserRiskyDirs  = []string{"jobs"}
+)
+
+// claudeProjectDirs is every folder Claude Code takes as a project for this session:
+// where it runs, each session folder omni passes it with --add-dir, and each the person
+// passed with their own --add-dir. Claude Code loads each one's skills and settings.
+func claudeProjectDirs(r Reach) []string {
+	var out []string
+	add := func(dir string) {
+		if dir != "" && !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
+	}
+	add(r.Dir)
+	for _, f := range r.Folders {
+		if isDir(f.Path) {
+			add(f.Path)
+		}
+	}
+	for i, a := range r.Args {
+		if v, ok := strings.CutPrefix(a, "--add-dir="); ok {
+			add(v)
+		} else if a == "--add-dir" && i+1 < len(r.Args) {
+			add(r.Args[i+1])
+		}
+	}
+	return out
 }
 
 // claudeOwn is what of Claude Code's own a session's commands and file tools are kept
@@ -107,16 +156,15 @@ type claudeOwn struct{ write, edit []string }
 
 // claudeOwnPaths is Claude Code's own files, which say what runs outside its sandbox:
 //
-//   - the project's whole .claude directory, and the user's: settings, skills (whose
-//     hooks Claude Code registers, and which it reloads as the session goes), agents,
-//     commands and plugins;
-//   - the project's .mcp.json, and the user's state file, which has MCP servers.
+//   - in each project folder (claudeProjectDirs): what claudeRisky names under .claude,
+//     and .mcp.json. Not the whole of .claude: Claude Code keeps its worktrees under
+//     .claude/worktrees, and a session in one has to write there;
+//   - the user's directory, whole for commands, which have no business there, and for
+//     the file tools what claudeRisky names, so Claude Code can still keep its plans
+//     and notes there; and the user's state file, which has MCP servers.
 //
 // Each is there with its links followed too, as a sandbox checks the path it resolves.
-// The user's directory is kept whole from commands, which have no business there, and
-// from the file tools only where a way round the sandbox could be written, so Claude
-// Code can still keep its plans and notes there.
-func claudeOwnPaths(dir string) claudeOwn {
+func claudeOwnPaths(r Reach) claudeOwn {
 	var o claudeOwn
 	both := func(path string) []string {
 		out := []string{path}
@@ -125,28 +173,36 @@ func claudeOwnPaths(dir string) claudeOwn {
 		}
 		return out
 	}
-	if user := claudeUserDir(); user != "" {
-		for _, p := range both(user) {
-			o.write = append(o.write, p)
-			for _, sub := range []string{"skills", "agents", "commands", "hooks", "plugins"} {
-				o.edit = append(o.edit, "Edit"+claudeRule(filepath.Join(p, sub)))
+	risky := func(dir string, files, dirs []string, write bool) {
+		for _, f := range files {
+			for _, p := range both(filepath.Join(dir, f)) {
+				if write {
+					o.write = append(o.write, p)
+				}
+				o.edit = append(o.edit, "Edit(/"+p+")")
 			}
-			for _, f := range []string{"settings.json", "settings.local.json"} {
-				o.edit = append(o.edit, "Edit(/"+filepath.Join(p, f)+")")
+		}
+		for _, d := range dirs {
+			for _, p := range both(filepath.Join(dir, d)) {
+				if write {
+					o.write = append(o.write, p)
+				}
+				o.edit = append(o.edit, "Edit"+claudeRule(p))
 			}
 		}
 	}
-	if state := claudeUserState(); state != "" {
+	if user := claudeUserDir(r.Env); user != "" {
+		o.write = append(o.write, both(user)...)
+		risky(user, slices.Concat(claudeRiskyFiles, claudeUserRiskyFiles), slices.Concat(claudeRiskyDirs, claudeUserRiskyDirs), false)
+	}
+	if state := claudeUserState(r.Env); state != "" {
 		for _, p := range both(state) {
 			o.write = append(o.write, p)
 			o.edit = append(o.edit, "Edit(/"+p+")")
 		}
 	}
-	if dir != "" {
-		for _, p := range both(filepath.Join(dir, ".claude")) {
-			o.write = append(o.write, p)
-			o.edit = append(o.edit, "Edit"+claudeRule(p))
-		}
+	for _, dir := range claudeProjectDirs(r) {
+		risky(filepath.Join(dir, ".claude"), claudeRiskyFiles, claudeRiskyDirs, true)
 		for _, p := range both(filepath.Join(dir, ".mcp.json")) {
 			o.write = append(o.write, p)
 			o.edit = append(o.edit, "Edit(/"+p+")")
@@ -155,13 +211,17 @@ func claudeOwnPaths(dir string) claudeOwn {
 	return o
 }
 
-// maxSettingsFile bounds what is read of one of Claude Code's files.
-const maxSettingsFile = 4 << 20
+// maxSettingsFile bounds what is read of one of Claude Code's files, and maxStateFile
+// of its state file, which is its own and grows with use.
+const (
+	maxSettingsFile = 4 << 20
+	maxStateFile    = 256 << 20
+)
 
-// readOwnFile reads one of Claude Code's files, if it is there: only a regular file, and
-// never waiting, so a pipe a repository shipped in a settings file's place can't hang a
-// launch. A file that isn't there is nil and no error.
-func readOwnFile(path string) ([]byte, error) {
+// readOwnFile reads one of Claude Code's files, if it is there: only a regular file, up
+// to max bytes, and never waiting, so a pipe a repository shipped in a settings file's
+// place can't hang a launch. A file that isn't there is nil and no error.
+func readOwnFile(path string, max int64) ([]byte, error) {
 	fi, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -181,12 +241,12 @@ func readOwnFile(path string) ([]byte, error) {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxSettingsFile+1))
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxSettingsFile {
-		return nil, fmt.Errorf("over %d bytes", maxSettingsFile)
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("over %d bytes", max)
 	}
 	if data == nil {
 		data = []byte{}
@@ -199,8 +259,8 @@ type jsonObject map[string]json.RawMessage
 
 // readJSONObject reads a file of Claude Code's: nil and false if it isn't there, and an
 // error if it is and isn't a JSON object omni can read.
-func readJSONObject(path string) (jsonObject, bool, error) {
-	data, err := readOwnFile(path)
+func readJSONObject(path string, max int64) (jsonObject, bool, error) {
+	data, err := readOwnFile(path, max)
 	if err != nil {
 		return nil, true, err
 	}
@@ -267,6 +327,11 @@ var (
 	commandStrings = []string{"apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper", "proxyAuthHelper", "gcpAuthRefresh"}
 	commandObjects = []string{"statusLine", "subagentStatusLine", "fileSuggestion"}
 	commandOthers  = []string{"hooks", "processWrapper", "enabledPlugins", "extraKnownMarketplaces"}
+	// codeEnv is what, in settings' env, makes the processes Claude Code starts outside
+	// its sandbox (hooks, MCP servers, helpers) load code from where it says: a file
+	// the agent could write.
+	codeEnv       = []string{"NODE_OPTIONS", "NODE_PATH", "PATH", "ZDOTDIR", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB"}
+	codeEnvPrefix = []string{"DYLD_", "LD_"}
 )
 
 // runsOutside names what in a settings file runs commands outside the sandbox. Past the
@@ -290,7 +355,7 @@ func runsOutside(o jsonObject) []string {
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		if known[k] {
+		if known[k] || k == "env" {
 			continue
 		}
 		helper := (strings.HasSuffix(k, "Helper") || strings.HasSuffix(k, "AuthRefresh") || strings.HasSuffix(k, "Export")) && o.str(k) != ""
@@ -298,16 +363,29 @@ func runsOutside(o jsonObject) []string {
 			runs = append(runs, k)
 		}
 	}
+	env := o.obj("env")
+	names := make([]string, 0, len(env))
+	for k := range env {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		if slices.Contains(codeEnv, k) || slices.ContainsFunc(codeEnvPrefix, func(p string) bool { return strings.HasPrefix(k, p) }) {
+			runs = append(runs, "env "+k+", which says where what runs outside it loads code from")
+		}
+	}
 	return runs
 }
 
 // claudeSandboxHoles says what opens a way round the sandbox to the denied paths, or ""
-// for nothing omni found. It reads the settings files Claude Code reads besides omni's,
-// its state file, and the skills and agents it loads:
+// for nothing omni found. It reads the settings files Claude Code reads besides omni's
+// (each project folder's among them), its state file, the skills, agents and commands
+// it loads, and the person's own flags:
 //
 //   - commands it runs outside the sandbox (runsOutside), MCP servers (the user's, ones
-//     for this project in the state file, and a project's .mcp.json once on), and
-//     skills and agents with hooks;
+//     for a project folder in the state file, and a project's .mcp.json once on),
+//     plugins from --plugin-dir, servers from --mcp-config, and skills, agents and
+//     commands with hooks;
 //   - a path that reaches into one of the denied paths, read as the sandbox would and
 //     as relative to the file's directory and to where the session runs, with links
 //     followed as far as the path exists. Anything past a wildcard is left off, so a
@@ -315,12 +393,15 @@ func runsOutside(o jsonObject) []string {
 //   - a file that is there and can't be read.
 //
 // It is what the files say as the launch starts. Claude Code reads them again as the
-// session goes, and what is added then isn't seen: omni's denies keep its commands and
-// file tools from writing them, but nothing keeps the person or another program from it.
+// session goes, and finds skills in .claude directories below where it runs as the
+// session reaches them: what is added then isn't seen. omni's denies keep the agent from
+// writing the ones named in claudeOwnPaths, but not a .claude directory it makes deeper
+// in a folder it may write, and nothing keeps the person or another program from any.
 func claudeSandboxHoles(r Reach) string {
-	files := append(claudeManagedFiles(), claudeUserSettings())
-	if r.Dir != "" {
-		files = append(files, filepath.Join(r.Dir, ".claude", "settings.json"), filepath.Join(r.Dir, ".claude", "settings.local.json"))
+	dirs := claudeProjectDirs(r)
+	files := append(claudeManagedFiles(), claudeUserSettings(r.Env))
+	for _, d := range dirs {
+		files = append(files, filepath.Join(d, ".claude", "settings.json"), filepath.Join(d, ".claude", "settings.local.json"))
 	}
 	// The denied paths in both spellings, as a link a rule goes through resolves to one.
 	deny := slices.Clone(r.Deny)
@@ -330,12 +411,22 @@ func claudeSandboxHoles(r Reach) string {
 		}
 	}
 	var holes []string
+	for i, a := range r.Args {
+		for _, flag := range []struct{ name, what string }{
+			{"--plugin-dir", "loads plugins, whose hooks and servers run outside it"},
+			{"--mcp-config", "adds MCP servers, which run outside it"},
+		} {
+			if a == flag.name && i+1 < len(r.Args) || strings.HasPrefix(a, flag.name+"=") {
+				holes = append(holes, "your "+flag.name+" "+flag.what)
+			}
+		}
+	}
 	projectMCP := false
 	for _, path := range files {
 		if path == "" {
 			continue
 		}
-		o, there, err := readJSONObject(path)
+		o, there, err := readJSONObject(path, maxSettingsFile)
 		if err != nil {
 			holes = append(holes, fmt.Sprintf("omni couldn't read %s (%v), so it can't say what that runs", path, err))
 			continue
@@ -369,26 +460,22 @@ func claudeSandboxHoles(r Reach) string {
 			}
 		}
 	}
-	// The state file: the user's MCP servers, this project's, and the approvals of a
-	// project's .mcp.json that the dialog keeps there.
-	if state := claudeUserState(); state != "" {
-		o, _, err := readJSONObject(state)
+	// The state file: the user's MCP servers, each project folder's, and the approvals
+	// of a project's .mcp.json that the dialog keeps there.
+	if state := claudeUserState(r.Env); state != "" {
+		o, _, err := readJSONObject(state, maxStateFile)
 		if err != nil {
 			holes = append(holes, fmt.Sprintf("omni couldn't read %s (%v), so it can't say which MCP servers run", state, err))
 		}
 		if o.set("mcpServers") {
 			holes = append(holes, state+"'s MCP servers run outside it")
 		}
-		if r.Dir != "" {
-			projects := o.obj("projects")
-			dirs := []string{r.Dir}
-			if real := resolvePrefix(r.Dir); real != r.Dir {
-				dirs = append(dirs, real)
-			}
-			for _, d := range dirs {
-				p := projects.obj(d)
+		projects := o.obj("projects")
+		for _, d := range withAncestors(dirs) {
+			for _, spelling := range bothSpellings(d) {
+				p := projects.obj(spelling)
 				if p.set("mcpServers") {
-					holes = append(holes, fmt.Sprintf("%s's MCP servers for %s run outside it", state, d))
+					holes = append(holes, fmt.Sprintf("%s's MCP servers for %s run outside it", state, spelling))
 				}
 				if p.set("enableAllProjectMcpServers") || len(p.strs("enabledMcpjsonServers")) > 0 {
 					projectMCP = true
@@ -396,64 +483,148 @@ func claudeSandboxHoles(r Reach) string {
 			}
 		}
 	}
-	if projectMCP && r.Dir != "" {
-		if _, err := os.Stat(filepath.Join(r.Dir, ".mcp.json")); err == nil {
-			holes = append(holes, filepath.Join(r.Dir, ".mcp.json")+"'s servers are on, and run outside it")
+	if projectMCP {
+		for _, d := range withAncestors(dirs) {
+			if mcp := filepath.Join(d, ".mcp.json"); fileExists(mcp) {
+				holes = append(holes, mcp+"'s servers are on, and run outside it")
+			}
 		}
 	}
-	holes = append(holes, hookedDefinitions(r.Dir)...)
+	holes = append(holes, hookedDefinitions(r)...)
 	return strings.Join(holes, "; ")
 }
 
-// hookedDefinitions says which skills and agents, the project's and the user's, carry
-// hooks in their front matter, which Claude Code registers and runs outside its sandbox.
-func hookedDefinitions(dir string) []string {
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func bothSpellings(dir string) []string {
+	if real := resolvePrefix(dir); real != dir {
+		return []string{dir, real}
+	}
+	return []string{dir}
+}
+
+// withAncestors is dirs and the folders above each, up to the repository it is in (the
+// first with .git) or the home directory, as Claude Code looks up the tree for skills.
+func withAncestors(dirs []string) []string {
+	home, _ := os.UserHomeDir()
+	var out []string
+	for _, d := range dirs {
+		for cur := filepath.Clean(d); ; {
+			if !slices.Contains(out, cur) {
+				out = append(out, cur)
+			}
+			parent := filepath.Dir(cur)
+			if fileExists(filepath.Join(cur, ".git")) || cur == home || parent == cur {
+				break
+			}
+			cur = parent
+		}
+	}
+	return out
+}
+
+// maxDefinitions bounds how many skills, agents and commands are read in one .claude.
+const maxDefinitions = 2000
+
+// hookedDefinitions says which skills, agents and commands, the user's and each project
+// folder's and the ones above it, carry hooks in their front matter, which Claude Code
+// registers and runs outside its sandbox. Agents and commands are looked for in
+// subfolders too.
+func hookedDefinitions(r Reach) []string {
 	var roots []string
-	if user := claudeUserDir(); user != "" {
+	if user := claudeUserDir(r.Env); user != "" {
 		roots = append(roots, user)
 	}
-	if dir != "" {
-		roots = append(roots, filepath.Join(dir, ".claude"))
+	for _, d := range withAncestors(claudeProjectDirs(r)) {
+		roots = append(roots, filepath.Join(d, ".claude"))
 	}
 	var out []string
 	for _, root := range roots {
-		skills, _ := filepath.Glob(filepath.Join(root, "skills", "*", "SKILL.md"))
-		agents, _ := filepath.Glob(filepath.Join(root, "agents", "*.md"))
-		for _, path := range slices.Concat(skills, agents) {
-			data, err := readOwnFile(path)
+		paths, _ := filepath.Glob(filepath.Join(root, "skills", "*", "SKILL.md"))
+		for _, sub := range []string{"agents", "commands"} {
+			_ = filepath.WalkDir(filepath.Join(root, sub), func(path string, d fs.DirEntry, err error) error {
+				if err != nil || len(paths) >= maxDefinitions {
+					return filepath.SkipDir
+				}
+				if !d.IsDir() && strings.HasSuffix(path, ".md") {
+					paths = append(paths, path)
+				}
+				return nil
+			})
+		}
+		for _, path := range paths {
+			data, err := readOwnFile(path, maxSettingsFile)
 			if err != nil {
 				out = append(out, fmt.Sprintf("omni couldn't read %s (%v), so it can't say whether it has hooks", path, err))
 				continue
 			}
-			if frontMatterHas(data, "hooks") {
+			switch has, sure := frontMatterHas(data, "hooks"); {
+			case has:
 				out = append(out, path+" has hooks, which run outside it")
+			case !sure:
+				out = append(out, path+"'s front matter isn't plain enough for omni to tell whether it has hooks")
 			}
 		}
 	}
 	return out
 }
 
-// frontMatterHas says a markdown file's front matter has key at its top level.
-func frontMatterHas(data []byte, key string) bool {
+// frontMatterHas says whether a markdown file's front matter has key at its top level,
+// and whether omni could be sure. Claude Code reads front matter as YAML, which can
+// spell a key many ways: a flow mapping, a quoted key with escapes, an explicit "? key",
+// a "<<" merge. omni reads only what it can be sure of, top-level lines that are a bare
+// or plainly quoted key and a colon, and anything else at the top level is a front
+// matter it can't be sure of, so it isn't taken to have no hooks.
+func frontMatterHas(data []byte, key string) (has, sure bool) {
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	s := bufio.NewScanner(bytes.NewReader(data))
 	s.Buffer(make([]byte, 0, 64<<10), maxSettingsFile)
-	if !s.Scan() || strings.TrimSpace(s.Text()) != "---" {
-		return false
+	if !s.Scan() || strings.TrimRight(s.Text(), " \t\r") != "---" {
+		return false, true
 	}
 	for s.Scan() {
-		line := s.Text()
-		if strings.TrimSpace(line) == "---" {
-			return false
+		line := strings.TrimRight(s.Text(), "\r")
+		if strings.TrimRight(line, " \t") == "---" || line == "..." {
+			return false, true
 		}
-		if line == "" || line[0] == ' ' || line[0] == '\t' {
+		if strings.TrimSpace(line) == "" || line[0] == ' ' || line[0] == '#' {
 			continue
 		}
-		if name, _, ok := strings.Cut(line, ":"); ok && strings.Trim(strings.TrimSpace(name), `"'`) == key {
-			return true
+		name, _, ok := strings.Cut(line, ":")
+		if !ok {
+			return false, false
+		}
+		name = strings.TrimSpace(name)
+		if q := name[0]; q == '"' || q == '\'' {
+			if len(name) < 2 || name[len(name)-1] != q || strings.ContainsAny(name[1:len(name)-1], `\'"`) {
+				return false, false
+			}
+			name = name[1 : len(name)-1]
+		}
+		if !plainKey(name) {
+			return false, false
+		}
+		if name == key {
+			return true, true
 		}
 	}
-	return false
+	return false, false // no end to the front matter: Claude Code may read it otherwise
+}
+
+// plainKey is a key made only of what needs no YAML to read.
+func plainKey(k string) bool {
+	if k == "" {
+		return false
+	}
+	for _, c := range k {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // resolvePrefix is path with links followed as far as it exists: the longest part of
@@ -515,7 +686,7 @@ func claudeSandboxOff(args []string) string {
 		}
 	}
 	for _, path := range claudeManagedFiles() {
-		o, there, err := readJSONObject(path)
+		o, there, err := readJSONObject(path, maxSettingsFile)
 		if err != nil {
 			return fmt.Sprintf("omni couldn't read managed settings at %s (%v), which come before its own", path, err)
 		}

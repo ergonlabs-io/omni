@@ -239,9 +239,10 @@ func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
 		t.Fatalf("codex got %q, then %q", profile, rest)
 	}
 	// omni turned Claude's sandbox on, and the session's log says what switching it
-	// off in the session would cost. Codex's config said no mode, so omni chose one,
-	// and the log says that too.
-	if len(plan.Notices) != 2 {
+	// off in the session would cost, and what it can't keep (a skill deeper in the
+	// folders). Codex's config said no mode, so omni chose one, and the log says that
+	// too.
+	if len(plan.Notices) != 3 {
 		t.Fatalf("notices %+v", plan.Notices)
 	}
 	if !strings.Contains(got[0], `"enabled":true`) || !strings.Contains(got[0], filepath.Join(home, "identity")) {
@@ -253,7 +254,10 @@ func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
 			t.Errorf("no %q in %s", want, claude)
 		}
 	}
-	if !strings.Contains(fmt.Sprint(plan.Notices[1].Body), "workspace-write") {
+	if !strings.Contains(fmt.Sprint(plan.Notices[1].Body), "disableAllHooks") {
+		t.Errorf("notices %+v", plan.Notices)
+	}
+	if !strings.Contains(fmt.Sprint(plan.Notices[2].Body), "workspace-write") {
 		t.Fatalf("notices %+v", plan.Notices)
 	}
 	if got := limitRun(profileNamed(t, "claude"), "", &plan, nil, nil); len(got) != 0 {

@@ -61,17 +61,22 @@ omni's bridge and browser among them, the commands its settings name (hooks,
 the status line, helpers such as `apiKeyHelper`), and the hooks of skills and
 agents. Claude's own requests reach omni's proxy as before.
 
-Claude Code's own files are kept from the agent's commands:
+Claude Code's own files are kept from the agent's commands and file tools:
 
-- the project's whole `.claude` directory;
-- your `~/.claude` directory;
-- the project's `.mcp.json`;
+- in the folder the session runs in, and in each folder omni or you add with
+  `--add-dir`: what in `.claude` says what runs outside the sandbox
+  (`settings.json`, `settings.local.json`, `skills`, `agents`, `commands`,
+  `hooks`, `plugins`, `rules`, `output-styles`, `workflows`, `routines`,
+  `agent-memory`, `scheduled_tasks.json`, `launch.json`, `loop.md`), and
+  `.mcp.json`. The rest of `.claude` stays writable, as Claude Code keeps its
+  worktrees in `.claude/worktrees`;
+- your Claude Code directory (`~/.claude`, or `CLAUDE_CONFIG_DIR`, from your
+  `[env]` too): all of it from commands, and from the file tools the same
+  names plus `daemon.json`, `CLAUDE.md` and `jobs`, so Claude Code can still
+  keep its plans and notes there;
 - your `~/.claude.json`.
 
-Each path is covered with links followed. Its file tools are kept from the same
-places, apart from your `~/.claude` directory, where they're kept only from
-`settings.json`, `settings.local.json`, `skills`, `agents`, `commands`, `hooks`
-and `plugins`.
+Each path is covered with links followed.
 
 Those files say what runs outside the sandbox, and Claude Code reads them
 again during a session, skills among them. If you want one changed, edit it
@@ -102,7 +107,15 @@ can therefore open a way round the sandbox:
     `Helper`, `AuthRefresh` or `Export`;
 - MCP servers: yours and this project's in `~/.claude.json`, and a project's
   `.mcp.json` servers once they are on;
-- skills and agents, yours and the project's, whose front matter has hooks;
+- skills, agents and commands whose front matter has hooks: yours, and each
+  project folder's and those above it up to its repository, agents and
+  commands in subfolders too. omni reads only plain `key:` lines in front
+  matter, and says when a file's front matter is written some other way (a
+  flow mapping, a quoted or explicit key, a merge), as it can't tell;
+- in any settings file's `env`, a variable that makes what runs outside the
+  sandbox load code from elsewhere (`NODE_OPTIONS`, `PATH`, `ZDOTDIR`,
+  `BASH_ENV`, `PYTHONPATH`, `DYLD_*`, `LD_*` and the like);
+- your own `--plugin-dir` or `--mcp-config`;
 - a path that reaches into omni's home, through
   `sandbox.filesystem.allowRead` or `allowWrite`,
   `sandbox.network.allowUnixSockets`, or a `Read(...)` or `Edit(...)` allow
@@ -115,6 +128,15 @@ It reads them as the launch starts, and says what it finds. That isn't every
 way round the sandbox:
 
 - omni doesn't see what changes in the files later in the session;
+- Claude Code also loads skills from `.claude` directories deeper in the
+  folder it runs in, as the session reaches them, and runs their hooks
+  outside the sandbox. omni neither denies nor reads those, so the agent can
+  make one in a folder it may write, such as `src/.claude/skills/x/SKILL.md`.
+  A glob deny such as `**/.claude/skills` would need Claude Code's sandbox to
+  enforce it on every platform. On Linux it doesn't: it expands a glob to the
+  paths that exist as it starts, and ignores glob `Edit` rules. To close this
+  yourself, set `"disableAllHooks": true` in your Claude Code settings. That
+  turns off your own hooks too, which is why omni doesn't set it;
 - it can't see `/sandbox` switching the sandbox off;
 - it can't read managed preferences pushed by MDM, the system's or yours
   (`/Library/Managed Preferences/…/com.anthropic.claudecode.plist`).

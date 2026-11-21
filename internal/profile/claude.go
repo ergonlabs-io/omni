@@ -66,7 +66,7 @@ func claudeLimit(r Reach) (Limits, error) {
 	// skills, agents, commands, plugins, MCP servers), are kept from its commands and
 	// its file tools, so a session can't give itself, or the next one, a hook. Claude
 	// Code reads them again as it goes, skills among them.
-	own := claudeOwnPaths(r.Dir)
+	own := claudeOwnPaths(r)
 	deny = append(deny, own.edit...)
 	denyWrite = append(denyWrite, own.write...)
 	// Whatever turns the sandbox off, or opens a way round it to omni's home, the
@@ -90,6 +90,14 @@ func claudeLimit(r Reach) (Limits, error) {
 			"and their network goes through Claude Code's own proxy, which asks before a new host, not through omni's egress policy. "+
 			"omni looked for ways round it in Claude Code's settings as this launch started, and found none; it doesn't see what changes later, "+
 			"or /sandbox switching it off in the session. With a way round, a question only a person should answer can't be kept from this agent")
+		// Claude Code finds skills in .claude directories below where it runs as the
+		// session reaches them, and registers their hooks. A glob deny would cover them
+		// only where Claude Code's sandbox enforces one, and on Linux it doesn't: it
+		// expands a glob to what exists as it starts, and ignores glob Edit rules. So it
+		// is said, and closing it is the person's call.
+		l.Notes = append(l.Notes, "omni can't keep this agent from making a skill in a .claude directory deeper in a folder it may write "+
+			"(such as src/.claude/skills/x/SKILL.md), whose hooks Claude Code would run outside its sandbox. "+
+			"To close that, set disableAllHooks to true in your Claude Code settings, which turns off your own hooks too")
 		if path := claudeManagedUnread(); path != "" {
 			l.Notes = append(l.Notes, "Claude Code's managed preferences at "+path+" can turn its sandbox off, and omni can't read them to tell")
 		}
