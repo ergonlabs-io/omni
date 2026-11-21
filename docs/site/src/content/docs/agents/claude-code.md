@@ -67,7 +67,7 @@ Claude Code's own files are kept from the agent's commands and file tools:
   `--add-dir`: what in `.claude` says what runs outside the sandbox
   (`settings.json`, `settings.local.json`, `skills`, `agents`, `commands`,
   `hooks`, `plugins`, `rules`, `output-styles`, `workflows`, `routines`,
-  `agent-memory`, `scheduled_tasks.json`, `launch.json`, `loop.md`), and
+  `scheduled_tasks.json`, `launch.json`, `loop.md`), and
   `.mcp.json`. The rest of `.claude` stays writable, as Claude Code keeps its
   worktrees in `.claude/worktrees`;
 - your Claude Code directory (`~/.claude`, or `CLAUDE_CONFIG_DIR`, from your
@@ -86,7 +86,19 @@ hook. Enter a worktree yourself, or start omni in it.
 
 Those files say what runs outside the sandbox, and Claude Code reads them
 again during a session, skills among them. If you want one changed, edit it
-yourself.
+yourself. That has a few costs you will meet:
+
+- Claude Code's preview flow asks the agent to create `.claude/launch.json`.
+  It names commands that run outside the sandbox, so that is refused. Create
+  it yourself.
+- Asking the agent to update your own `CLAUDE.md` in `~/.claude` is refused
+  too. Every session in every project loads it. Edit it yourself. A project's
+  own `CLAUDE.md` and subagents' `agent-memory` and `agent-memory-local` are
+  notes, not commands, and stay writable.
+- On Linux, Claude Code's sandbox may create an empty `.claude` folder in a
+  folder that has none, to keep what is denied from being made there. While it
+  is there it may be read-only, `.claude/worktrees` included.
+  Create `.claude` first if you want worktrees there.
 
 Settings on the command line come before your user and project settings
 files, so neither turns the sandbox off. You still can:

@@ -118,9 +118,15 @@ func claudeUserSettings(env map[string]string) string {
 // which it reloads as the session goes), agents, commands, hooks, plugins and the rest
 // Claude Code itself treats as its sensitive configuration. Files and directories are
 // apart, as a rule for one is spelled differently from a rule for the other.
+//
+// agent-memory and agent-memory-local are not here (BR-52): they are notes a subagent
+// reads into its prompt, nothing that runs, and Claude Code's subagents write them with
+// the file tools. launch.json (commands the preview flow runs outside the sandbox) and
+// the user's CLAUDE.md (instructions every session in every project loads) stay, and
+// are a known cost: the person makes or edits those themselves.
 var (
 	claudeRiskyFiles = []string{"settings.json", "settings.local.json", "scheduled_tasks.json", "launch.json", "loop.md"}
-	claudeRiskyDirs  = []string{"skills", "agents", "commands", "hooks", "plugins", "rules", "output-styles", "workflows", "routines", "agent-memory", "agent-memory-local"}
+	claudeRiskyDirs  = []string{"skills", "agents", "commands", "hooks", "plugins", "rules", "output-styles", "workflows", "routines"}
 	// The user's directory has a few more of Claude Code's own.
 	claudeUserRiskyFiles = []string{"daemon.json", "CLAUDE.md"}
 	claudeUserRiskyDirs  = []string{"jobs"}
