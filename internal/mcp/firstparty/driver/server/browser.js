@@ -2549,8 +2549,22 @@ async function hiddenBoxes(cdp, typed) {
   const S = snap.strings;
   const has = (t) => !!t && typed.some((x) => t.includes(x));
   const boxes = [];
-  for (const doc of snap.documents) {
+  // A frame's boxes are in its own document; its place on the page is its iframe's.
+  const offset = new Map([[0, [0, 0]]]);
+  snap.documents.forEach((doc, d) => {
     const n = doc.nodes;
+    const at = offset.get(d) || [0, 0];
+    const kids = n.contentDocumentIndex;
+    if (!kids) return;
+    const lay = new Map(doc.layout.nodeIndex.map((node, i) => [node, doc.layout.bounds[i]]));
+    kids.index.forEach((node, i) => {
+      const b = lay.get(node);
+      if (b) offset.set(kids.value[i], [at[0] + b[0], at[1] + b[1]]);
+    });
+  });
+  snap.documents.forEach((doc, d) => {
+    const n = doc.nodes;
+    const [ox, oy] = offset.get(d) || [0, 0];
     const values = new Map();
     if (n.inputValue) n.inputValue.index.forEach((node, i) => values.set(node, S[n.inputValue.value[i]] || ''));
     const entered = new Set(n.contentDocumentIndex ? n.contentDocumentIndex.index : []);
@@ -2567,9 +2581,9 @@ async function hiddenBoxes(cdp, typed) {
         hide = secretField(name, attr) || (values.has(node) && has(values.get(node)));
         if (!hide && (name === 'IFRAME' || name === 'FRAME' || name === 'EMBED' || name === 'OBJECT') && !entered.has(node)) hide = true;
       }
-      if (hide) boxes.push([b[0], b[1], b[2], b[3]]);
+      if (hide) boxes.push([b[0] + ox, b[1] + oy, b[2], b[3]]);
     });
-  }
+  });
   return boxes;
 }
 
