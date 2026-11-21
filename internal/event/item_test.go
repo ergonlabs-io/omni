@@ -59,6 +59,7 @@ func allBodies() []Body {
 					Browser: "in the signed-out browser", Data: "It uses words from your own request.",
 					Undo: UndoNo, UndoText: "This can't be undone.", PersonOnly: true,
 					Values: []ConsequenceValue{{Label: ValueTyped, Value: "48.20"}},
+					Detail: &Capture{SHA256: "ab", Size: 9, Session: "ses_1"},
 				},
 				Document: &DocumentPreview{Path: "plan.docx", Source: "old.docx", New: true, Before: "sha256:a", After: "sha256:b",
 					Patch: "@@ changed paragraph @@\n- p2 old\n+ p2 new\n", Changes: 2, Omitted: 1, Cut: true},
