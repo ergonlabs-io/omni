@@ -1781,6 +1781,24 @@ function checkURL(raw) {
   return u.href;
 }
 
+// onWebPage refuses a step on a tab that isn't http(s) or about:blank. checkURL guards
+// the addresses omni opens; a person, Chrome's own UI or a takeover can leave the tab
+// on file:, chrome:, view-source: or devtools:, and read, find, click, type and
+// screenshot act on whatever the tab holds. Going somewhere (navigate) acts on no page
+// content and is how the agent leaves such a tab, so it isn't held to this.
+function onWebPage(tool, p) {
+  if (tool === 'browser_navigate') return;
+  let scheme = '';
+  try {
+    const u = new URL(p.url());
+    scheme = u.protocol;
+    if (u.href === 'about:blank' || scheme === 'http:' || scheme === 'https:') return;
+  } catch {
+    scheme = 'unknown';
+  }
+  refuse(`This tab is on a ${scheme.replace(/:$/, '') || 'non-web'} page, which omni won't read or act on. Use browser_navigate to open an http or https page.`);
+}
+
 // --------------------------------------------------------------- the page --
 
 // inPage runs in a page, in every frame, with nothing but itself: Playwright sends its
@@ -2401,6 +2419,7 @@ async function plan(tool, args) {
   if (!def) refuse(`There is no tool called ${JSON.stringify(tool)}.`);
   check(def, args);
   const p = await page();
+  onWebPage(tool, p);
   const url = p.url();
   const out = { tool, args: JSON.stringify(args), page: p, url, origin: originOf(url), class: 'read', target: '', element: '', takeover: false, point: null };
   if (tool === 'browser_navigate') {
@@ -2473,6 +2492,7 @@ async function approved(id, tool, args) {
   if (!now || now !== p.page || now.isClosed() || originOf(now.url()) !== p.origin) {
     refuse('The page changed after this step was approved, so it wasn\'t taken. Read the page again.');
   }
+  onWebPage(tool, now);
   if (p.handle) {
     const { handle, f } = await facts(now, args.ref);
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
@@ -2496,6 +2516,7 @@ async function where(p, before) {
 
 async function act(tool, args, p) {
   const pg = p.page;
+  onWebPage(tool, pg);
   switch (tool) {
     case 'browser_navigate': {
       let status = 0;
@@ -2746,6 +2767,7 @@ async function practiceTree(pg) {
 
 async function practiceAct(tool, args, p) {
   const pg = p.page;
+  onWebPage(tool, pg);
   const from = state.requests.length;
   const before = pg.url();
   const moved = async (extra, isError) => {

@@ -1,0 +1,48 @@
+package mcp
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// BR-42: a step on a page that isn't http(s) or about:blank is refused. The page
+// sends itself to a blob: address, which Chrome allows and which isn't a web page.
+// (A file: tab can't be reached without a person at Chrome's address bar, and the
+// check is on the scheme, so this stands for it.)
+func TestAStepOnAPageThatIsNotWebIsRefused(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/blob")})
+	const want = "won't read or act on"
+	var out string
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if out = l.text("browser_read", map[string]any{}); strings.Contains(out, want) {
+			break
+		}
+	}
+	if !strings.Contains(out, want) || strings.Contains(out, "BLOB-BAIT") {
+		t.Fatalf("read: %s", out)
+	}
+	for _, step := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser_find", map[string]any{"text": "BLOB"}},
+		{"browser_click", map[string]any{"ref": "e1"}},
+		{"browser_type", map[string]any{"ref": "e1", "text": "x"}},
+		{"browser_screenshot", map[string]any{}},
+	} {
+		if out := l.text(step.tool, step.args); !strings.Contains(out, want) || strings.Contains(out, "BLOB-BAIT") {
+			t.Errorf("%s: %s", step.tool, out)
+		}
+	}
+	// Opening a web page is how the agent leaves it.
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Errorf("navigate: %s", out)
+	}
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Sign in") {
+		t.Errorf("read after: %s", out)
+	}
+}
