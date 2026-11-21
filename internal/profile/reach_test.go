@@ -381,7 +381,7 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 		{"a status line", "user", `{"statusLine":{"type":"command","command":"~/bin/status"}}`, "status line"},
 		{"a credential helper", "local", `{"apiKeyHelper":"./key.sh"}`, "apiKeyHelper"},
 		{"a relative path from where it runs", "project", `{"permissions":{"allow":["Read(../.omni/identity/**)"]}}`, "identity"},
-		{"nothing near it", "project", `{"sandbox":{"filesystem":{"allowWrite":["/tmp/build"]}},"permissions":{"allow":["Edit(//tmp/**)","Bash(ls)"]}}`, ""},
+		{"nothing near it", "project", `{"sandbox":{"filesystem":{"allowWrite":["/opt/build"]}},"permissions":{"allow":["Edit(//opt/**)","Bash(ls)"]}}`, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
