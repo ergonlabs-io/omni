@@ -92,14 +92,14 @@ yourself. That has a few costs you will meet:
   It names commands that run outside the sandbox, so that is refused. Create
   it yourself.
 - Asking the agent to update your own `CLAUDE.md` in `~/.claude`, or the
-  `agent-memory` there, is refused too. Every session in every project loads
-  them. Edit them yourself. A project's own `CLAUDE.md` and its subagents'
+  `agent-memory` or `agent-memory-local` there, is refused too. Every session
+  in every project loads `CLAUDE.md`, and every subagent of that type loads its
+  agent memory. Edit them yourself. A project's own `CLAUDE.md` and its subagents'
   `agent-memory` and `agent-memory-local` are notes, not commands, and stay
   writable.
 - On Linux, a command can't create `.claude`, or `.claude/worktrees`, in a
   folder that has no `.claude`: Claude Code's sandbox keeps what is denied
-  from being made there. Create `.claude` first, and `.claude/worktrees` if you
-  want worktrees. Claude Code may also leave an empty `.claude` behind.
+  from being made there. Create `.claude` first.
 
 Settings on the command line come before your user and project settings
 files, so neither turns the sandbox off. You still can:

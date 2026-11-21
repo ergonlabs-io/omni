@@ -145,10 +145,12 @@ func TestClaudesLinuxSandboxShapeKeepsSkillsAndWorktrees(t *testing.T) {
 					t.Errorf("%s exists on the host", p)
 				}
 			}
-			if made != nil {
-				if out, err := run(`cd "$1" && mkdir -p .claude/worktrees/w/f .claude/agent-memory/a`); err != nil {
-					t.Errorf("worktrees and agent memory aren't writable: %v\n%s", err, out)
-				}
+			out, err := run(`cd "$1" && mkdir -p .claude/worktrees/w/f .claude/agent-memory/a`)
+			if made != nil && err != nil {
+				t.Errorf("worktrees and agent memory aren't writable: %v\n%s", err, out)
+			}
+			if made == nil && err == nil {
+				t.Errorf("a command made worktrees in a folder with no .claude: %s", out)
 			}
 		})
 	}
