@@ -337,6 +337,7 @@ Trial?: Trial
 TrialStep?: TrialStep
 UnfollowedParams?: UnfollowedParams
 UnsubscribeParams?: UnsubscribeParams
+UnverifiedWriter?: UnverifiedWriter
 UnwatchParams?: UnwatchParams
 UpdateMemoryParams?: UpdateMemoryParams
 UpdateProjectParams?: UpdateProjectParams
@@ -1174,6 +1175,7 @@ state: string
 stuckWriter?: (StuckWriter | null)
 tainted: boolean
 title: Title
+unverifiedWriter?: (UnverifiedWriter | null)
 watchers?: (Watcher[] | null)
 }
 export interface LastTurn {
@@ -1192,6 +1194,9 @@ pid: number
 export interface Title {
 source: string
 text: string
+}
+export interface UnverifiedWriter {
+reason: string
 }
 export interface Watcher {
 kind: string
