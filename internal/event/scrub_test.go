@@ -45,3 +45,36 @@ func TestScrubJSONFindsEscapedAddresses(t *testing.T) {
 		t.Fatalf("got %s", bad)
 	}
 }
+
+// BR-43: JSON may spell "/" as "\/", so there may be no literal "://" in the bytes.
+func TestScrubJSONDecodesBeforeLooking(t *testing.T) {
+	raw := json.RawMessage(`{"url":"https:\/\/a.example\/reset?token=SECRET#frag-SECRET","note":"see https:\/\/b.example\/?k=SECRET"}`)
+	got := string(ScrubJSON(raw))
+	if strings.Contains(got, "SECRET") || !strings.Contains(got, "https://a.example/reset?…#…") {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// BR-43: what is under an address key is an address in any spelling.
+func TestScrubJSONScrubsAddressKeysWhateverTheScheme(t *testing.T) {
+	for in, want := range map[string]string{
+		"bank.example/?token=SECRET":          "bank.example/?…",
+		"bank.example/p#SECRET":               "bank.example/p#…",
+		"localhost:3000/x?token=SECRET":       "localhost:3000/x?…",
+		"javascript:fetch('/x?t=SECRET')":     "javascript:…",
+		"data:text/html,SECRET":               "data:…",
+		"mailto:a@b.example?body=SECRET":      "mailto:…",
+		"file:///home/u/SECRET?x=1":           "file:///home/u/SECRET?…",
+		"/relative/path":                      "/relative/path",
+		"ftp://u:SECRET@h.example/f?k=SECRET": "ftp://h.example/f?…",
+	} {
+		raw, _ := json.Marshal(map[string]any{"arguments": map[string]any{"url": in}})
+		got := string(ScrubJSON(raw))
+		if strings.Contains(got, "SECRET") && !strings.Contains(want, "SECRET") {
+			t.Errorf("%q kept a secret: %s", in, got)
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("%q: got %s, want it to hold %q", in, got, want)
+		}
+	}
+}
