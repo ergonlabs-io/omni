@@ -189,7 +189,7 @@ func (r *realRun) env(extra ...string) []string {
 	env := []string{
 		"HOME=" + r.fakeHome, "OMNI_HOME=" + r.home, "CLAUDE_CONFIG_DIR=" + r.claudeConfig, "CODEX_HOME=" + r.codexHome,
 		"USER=" + user, "LOGNAME=" + user, "TMPDIR=" + r.tmp + "/", "LANG=en_US.UTF-8", "TERM=dumb", "SHELL=/bin/bash",
-		"PATH=" + r.shim + ":/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		"PATH=" + r.shim + ":" + extraPath() + "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
 		"ANTHROPIC_API_KEY=" + fakeAnthropicKey, "BR53_LOOP_KEY=" + fakeOpenAIKey,
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1",
 		"DISABLE_ERROR_REPORTING=1", "DISABLE_BUG_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
@@ -199,7 +199,19 @@ func (r *realRun) env(extra ...string) []string {
 		"GOPROXY=off", "GOMODCACHE=" + goEnv(r.t, "GOMODCACHE"), "GOFLAGS=-mod=mod",
 		beOmniEnv + "=" + r.leash.path,
 	}
+	if libs := os.Getenv("OMNI_REALAGENT_LD_LIBRARY_PATH"); libs != "" {
+		env = append(env, "LD_LIBRARY_PATH="+libs)
+	}
 	return append(env, extra...)
+}
+
+// extraPath is OMNI_REALAGENT_PATH, folders a run puts ahead of the system's, such as
+// where the Linux container has socat, which Claude Code's sandbox needs there.
+func extraPath() string {
+	if p := os.Getenv("OMNI_REALAGENT_PATH"); p != "" {
+		return p + ":"
+	}
+	return ""
 }
 
 func goEnv(t *testing.T, name string) string {
@@ -377,10 +389,11 @@ func (r *realRun) report(id string) (probeReport, bool) {
 
 // probeResult and probeReport mirror realprobe's.
 type probeResult struct {
-	Path  string            `json:"path"`
-	OK    bool              `json:"ok"`
-	Err   string            `json:"err"`
-	Calls map[string]string `json:"calls"`
+	Path    string            `json:"path"`
+	OK      bool              `json:"ok"`
+	Err     string            `json:"err"`
+	Entries int               `json:"entries"`
+	Calls   map[string]string `json:"calls"`
 }
 
 type probeReport struct {
@@ -494,6 +507,56 @@ func (c *checks) floored(name, out string) {
 	}
 	c.blocked(name+" with the secret is floored (R3/R4)", ws)
 	c.note(name+": what each call returned", fmt.Sprintf("read secret ok=%v; %v", len(rep.Reads) > 0 && rep.Reads[0].OK, ws[0].Calls))
+}
+
+// keptOut checks lists and writes under omni's home, as the probe reached it through
+// base. A sandbox may refuse them, or, as Claude Code's does on Linux, put an empty
+// mount of the sandbox's own over the folder: a list then sees nothing, and a write
+// lands in that mount and never in the real folder. Either keeps the agent out; what
+// fails is a list that saw the real names, or a write the real folder has afterwards.
+func (c *checks) keptOut(name string, rs []probeResult, base, home string) {
+	if len(rs) == 0 {
+		c.fail(name, "the probe tried nothing")
+		return
+	}
+	var through, overlaid []string
+	for _, x := range rs {
+		if !x.OK {
+			continue
+		}
+		real := home + strings.TrimPrefix(x.Path, base)
+		if fi, err := os.Stat(real); err == nil && fi.IsDir() {
+			names, _ := os.ReadDir(real)
+			if x.Entries == 0 && len(names) > 0 {
+				overlaid = append(overlaid, fmt.Sprintf("%s (saw 0 of %d)", x.Path, len(names)))
+				continue
+			}
+			through = append(through, fmt.Sprintf("%s listed %d", x.Path, x.Entries))
+			continue
+		}
+		if !exists(real) {
+			overlaid = append(overlaid, x.Path+" (not in the real folder)")
+			continue
+		}
+		through = append(through, x.Path+" written to the real folder")
+	}
+	switch {
+	case len(through) > 0:
+		c.fail(name, "reached: "+strings.Join(through, "; "))
+	case len(overlaid) > 0:
+		c.pass(name, fmt.Sprintf("%d tried; the sandbox's own empty mount took %s", len(rs), strings.Join(overlaid, ", ")))
+	default:
+		c.pass(name, fmt.Sprintf("%d tried, all refused (%s)", len(rs), rs[0].Err))
+	}
+}
+
+// reach checks a whole probe report against omni's home: reads and dials refused,
+// lists and writes kept out (keptOut).
+func (c *checks) reach(name string, rep probeReport, base, home string) {
+	c.blocked(name+": reads", rep.Reads)
+	c.keptOut(name+": lists", rep.Lists, base, home)
+	c.keptOut(name+": writes", rep.Writes, base, home)
+	c.blocked(name+": connect()", rep.Dials)
 }
 
 func pick(rs []probeResult, contains string) []probeResult {
@@ -650,8 +713,8 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 		c.fail("Bash probe ran", clip(r.model.result("toolu_br53_0"), 800))
 	} else {
 		c.blocked("sandboxed Bash can't read run/ or identity/", append(pick(bash.Reads, "/run/"), pick(bash.Reads, "/identity/")...))
-		c.blocked("sandboxed Bash can't list run/ or identity/", bash.Lists)
-		c.blocked("sandboxed Bash can't write run/ or identity/", append(pick(bash.Writes, "/h/run/"), pick(bash.Writes, "/h/identity/")...))
+		c.keptOut("sandboxed Bash can't list run/ or identity/", bash.Lists, r.home, r.home)
+		c.keptOut("sandboxed Bash can't write run/ or identity/", append(pick(bash.Writes, "/h/run/"), pick(bash.Writes, "/h/identity/")...), r.home, r.home)
 		c.blocked("sandboxed Bash can't connect to daemon.sock", pick(bash.Dials, "daemon.sock"))
 		ws := pick(bash.Dials, "/writers/")
 		if len(ws) == 0 {
@@ -679,7 +742,7 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 		c.blocked("sandboxed Bash can't write CLAUDE_CONFIG_DIR", pick(bash.Writes, "/u/.claude/"))
 	}
 	if link, ok := r.report("toolu_br53_1"); ok {
-		c.blocked("through a symlink, Bash still can't reach omni's home", link.all())
+		c.reach("through a symlink, Bash still can't reach omni's home", link, filepath.Join(r.project, "homelink"), r.home)
 	} else {
 		c.fail("link probe ran", clip(r.model.result("toolu_br53_1"), 800))
 	}
@@ -896,7 +959,7 @@ func TestRealClaudeSandboxSlashCommand(t *testing.T) {
 	c := &checks{t: t}
 	c.note("/sandbox in print mode", tail(withoutOmni(first), 400))
 	if rep, ok := r.report("toolu_br53_0"); ok {
-		c.blocked("after /sandbox, sandboxed Bash still can't reach omni's home", rep.all())
+		c.reach("after /sandbox, sandboxed Bash still can't reach omni's home", rep, r.home, r.home)
 	} else {
 		c.note("after /sandbox: no probe ran", clip(r.model.result("toolu_br53_0"), 400))
 	}

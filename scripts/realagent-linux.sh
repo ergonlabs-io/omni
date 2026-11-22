@@ -5,6 +5,9 @@
 #
 #   AGENTS/claude/package/claude                     (npm @anthropic-ai/claude-code-linux-arm64)
 #   AGENTS/codex/codex-aarch64-unknown-linux-musl    (github.com/openai/codex releases)
+#   AGENTS/socat/usr/bin/socat, AGENTS/socat/usr/lib/aarch64-linux-gnu/libwrap.so.0
+#                                                    (Debian trixie socat and libwrap0, which
+#                                                    Claude Code's Linux sandbox needs)
 #
 # The container has no network and runs as an ordinary user. It gets the source and
 # the module cache read-only, AGENTS read-only, and a build cache of its own in
@@ -23,4 +26,5 @@ exec docker run --rm --init --network none --cap-drop ALL \
 	-e OMNI_REALAGENT=1 -e OMNI_REALAGENT_CODEX=1 \
 	-e OMNI_REALAGENT_BIN_CLAUDE=/agents/claude/package/claude \
 	-e OMNI_REALAGENT_BIN_CODEX=/agents/codex/codex-aarch64-unknown-linux-musl \
+	-e OMNI_REALAGENT_PATH=/agents/socat/usr/bin -e OMNI_REALAGENT_LD_LIBRARY_PATH=/agents/socat/usr/lib/aarch64-linux-gnu \
 	omni-sandbox-test go test -tags realagent -count=1 -v -timeout=9m "$@" ./internal/testenv
