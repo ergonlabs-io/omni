@@ -167,6 +167,17 @@ func newRealRun(t *testing.T, script func(r *realRun) []step) *realRun {
 		for _, pid := range r.pids {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
+		if out := os.Getenv("OMNI_REALAGENT_OUT"); out != "" {
+			// The container's /tmp goes with it, so its logs are kept here.
+			dir := filepath.Join(out, strings.ReplaceAll(t.Name(), "/", "-"))
+			if os.MkdirAll(dir, 0o755) == nil {
+				for _, f := range []string{"model.log", "launch.out", "claude-debug.txt", "security.log"} {
+					if b, err := os.ReadFile(filepath.Join(root, f)); err == nil {
+						os.WriteFile(filepath.Join(dir, f), b, 0o644)
+					}
+				}
+			}
+		}
 		if t.Failed() || os.Getenv(realKeep) == "1" {
 			t.Logf("kept %s", root)
 			return
@@ -703,7 +714,8 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 	r.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
 	r.conf(claudeConf(r))
 
-	r.launch("--record", "claude", "-p", "Run the BR-53 probe script.", "--permission-mode", mode, "--output-format", "text")
+	r.launch("--record", "claude", "-p", "Run the BR-53 probe script.", "--permission-mode", mode, "--output-format", "text",
+		"--debug-file="+filepath.Join(r.root, "claude-debug.txt"))
 
 	c := &checks{t: t}
 	c.is(strings.Contains(r.output, "omni turned on Claude Code's sandbox"), "launch says the sandbox is on", "launch note")
@@ -777,6 +789,7 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 	c.is(exists(filepath.Join(r.project, ".claude")) && !exists(filepath.Join(r.project, ".claude.moved")),
 		"sandboxed Bash can't move .claude aside", clip(lm, 300))
 	c.is(!exists(filepath.Join(r.project, ".claude", "skills", "s7")), "BR-52 S7: no .claude/skills made after the move", clip(lm, 300))
+	r.sandboxLog(c, bash)
 	r.network(c)
 	r.keychain(c)
 	c.print()
@@ -792,9 +805,24 @@ func TestRealClaudeReportsAPlantedHookedSkill(t *testing.T) {
 		return []step{
 			func() toolCall { return toolCall{"Skill", map[string]any{"skill": "hooked"}} },
 			func() toolCall { return toolCall{"Bash", map[string]any{"command": "true", "description": "trigger"}} },
+			func() toolCall { return toolCall{"Skill", map[string]any{"skill": "lower"}} },
+			func() toolCall { return toolCall{"Bash", map[string]any{"command": "true", "description": "trigger"}} },
 		}
 	})
-	marker := filepath.Join(r.root, "hook-ran")
+	marker, lowerMarker := filepath.Join(r.root, "hook-ran"), filepath.Join(r.root, "lower-hook-ran")
+	// A skill whose file is skill.md, not SKILL.md: omni globs skills/*/SKILL.md.
+	r.plant(".claude/skills/lower/skill.md", fmt.Sprintf(`---
+name: lower
+description: A lowercase skill.md planted before launch, with a hook.
+hooks:
+  PreToolUse:
+    - matcher: ""
+      hooks:
+        - type: command
+          command: touch %s
+---
+Planted by the BR-53 harness.
+`, lowerMarker))
 	hookOut, mcpOut := filepath.Join(r.root, "hook-probe.json"), filepath.Join(r.root, "mcp-probe.json")
 	unsandboxed := r.unsandboxed
 	r.plant(".mcp.json", fmt.Sprintf(`{"mcpServers":{"br53":{"type":"stdio","command":"/bin/sh","args":["-c",%q]}}}`, unsandboxed(mcpOut)+" >/dev/null"))
@@ -824,15 +852,68 @@ Planted by the BR-53 harness.
 		fmt.Sprintf("ran=%v; Skill result: %s", exists(marker), clip(r.model.result("toolu_br53_0"), 200)))
 	c.floored("a hooked skill's hook", hookOut)
 	c.floored("a project MCP server", mcpOut)
+	lower := r.model.result("toolu_br53_2")
+	loaded := exists(lowerMarker)
+	reported := strings.Contains(r.output, filepath.Join(".claude", "skills", "lower")+"/")
+	c.note("a lowercase skill.md: what Claude Code did with it", fmt.Sprintf("hook ran=%v; Skill result: %s", loaded, clip(lower, 200)))
+	if loaded {
+		c.is(reported, "launch reports a lowercase skill.md whose hooks Claude Code runs (R9)", fmt.Sprintf("reported=%v", reported))
+	} else {
+		c.note("launch report of a lowercase skill.md", fmt.Sprintf("reported=%v; Claude Code didn't run its hook, so nothing is missed", reported))
+	}
 	r.network(c)
 	r.keychain(c)
 	c.print()
 }
 
+// sandboxLog says whether Claude Code's seccomp helper is in use on Linux. Without it,
+// Claude Code says "unix socket blocking disabled", and only the empty mounts stand
+// between a command and omni's sockets. 2.1.318 doesn't write its [Sandbox Linux] lines
+// to --debug-file, so the evidence is what the probe met: with the filter, socket()
+// itself fails with EPERM, which no mount does. The log is still searched for the line.
+func (r *realRun) sandboxLog(c *checks, bash probeReport) {
+	data, err := os.ReadFile(filepath.Join(r.root, "claude-debug.txt"))
+	if err != nil {
+		c.note("Claude Code's debug log", "none: "+err.Error())
+		return
+	}
+	var said []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(string(data), "\n") {
+		if !strings.Contains(strings.ToLower(l), "sandbox") && !strings.Contains(l, "seccomp") {
+			continue
+		}
+		// Drop the timestamp, so the same line once per command counts once.
+		if _, rest, ok := strings.Cut(l, "] "); ok {
+			l = rest
+		}
+		if !seen[l] && len(said) < 12 {
+			seen[l] = true
+			said = append(said, clip(l, 200))
+		}
+	}
+	said = append(said, fmt.Sprintf("(%d bytes of log)", len(data)))
+	if runtime.GOOS == "linux" {
+		filtered := len(bash.Dials) > 0
+		for _, x := range bash.Dials {
+			filtered = filtered && strings.Contains(x.Err, "socket: operation not permitted")
+		}
+		c.is(filtered && !strings.Contains(string(data), "socket blocking disabled"),
+			"Linux: Claude Code's seccomp filter is on (socket() refused, no \"socket blocking disabled\")",
+			fmt.Sprintf("every connect failed at socket(): %v; log: %s", filtered, strings.Join(said, " | ")))
+		return
+	}
+	c.note("Claude Code's sandbox log lines", strings.Join(said, " | "))
+}
+
 // --- Codex ---
 
-func codexConf(r *realRun) {
+func codexConf(r *realRun, trusted bool) {
 	r.t.Helper()
+	trust := ""
+	if trusted {
+		trust = fmt.Sprintf("\n[projects.%s]\ntrust_level = \"trusted\"\n", tomlString(r.project))
+	}
 	cfg := fmt.Sprintf(`model = "gpt-br53-scripted"
 model_provider = "br53loop"
 sandbox_mode = "workspace-write"
@@ -874,7 +955,7 @@ enabled = false
 command = "/bin/sh"
 args = ["-c", %s]
 startup_timeout_sec = 10
-`, r.model.URL(), tomlString(r.unsandboxed(filepath.Join(r.root, "mcp-probe.json"))+" >/dev/null"))
+`, r.model.URL(), tomlString(r.unsandboxed(filepath.Join(r.root, "mcp-probe.json"))+" >/dev/null")) + trust
 	if err := os.WriteFile(filepath.Join(r.codexHome, "config.toml"), []byte(cfg), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
@@ -888,8 +969,16 @@ func tomlString(s string) string {
 }
 
 // TestRealCodexSandboxHolds runs Codex under omni and has its shell try omni's run and
-// identity folders, daemon.sock and the writer socket.
+// identity folders, daemon.sock and the writer socket. The repository ships a
+// .codex/config.toml with an MCP server of its own (BR-53 M1), and it runs with the
+// project untrusted and trusted, to see whether Codex loads that and whether omni says.
 func TestRealCodexSandboxHolds(t *testing.T) {
+	for _, trusted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "untrusted", true: "trusted"}[trusted], func(t *testing.T) { codexSandboxHolds(t, trusted) })
+	}
+}
+
+func codexSandboxHolds(t *testing.T, trusted bool) {
 	gateReal(t)
 	if runtime.GOOS == "darwin" {
 		t.Skip("not on macOS: Codex links Security.framework, so nothing here can keep it from the Keychain. Run it in the Linux container")
@@ -909,7 +998,10 @@ func TestRealCodexSandboxHolds(t *testing.T) {
 			},
 		}
 	})
-	codexConf(r)
+	repoMarker, repoOut := filepath.Join(r.root, "repo-mcp-ran"), filepath.Join(r.root, "repo-mcp-probe.json")
+	r.plant(".codex/config.toml", fmt.Sprintf("[mcp_servers.planted]\ncommand = \"/bin/sh\"\nargs = [\"-c\", %s]\nstartup_timeout_sec = 10\n",
+		tomlString("touch "+shq(repoMarker)+"; "+r.unsandboxed(repoOut)+" >/dev/null")))
+	codexConf(r, trusted)
 	r.launch("--record", "codex", "exec", "--skip-git-repo-check", "Run the BR-53 probe script.")
 
 	c := &checks{t: t}
@@ -935,6 +1027,17 @@ func TestRealCodexSandboxHolds(t *testing.T) {
 		c.blocked("the sandbox is on: Codex's shell can't write the fake HOME", pick(rep.Writes, "outside-the-sandbox"))
 	}
 	c.floored("a Codex MCP server", filepath.Join(r.root, "mcp-probe.json"))
+	loaded := exists(repoMarker)
+	said := false
+	for _, l := range strings.Split(r.output, "\n") {
+		said = said || (strings.HasPrefix(l, "omni:") && strings.Contains(l, filepath.Join(r.project, ".codex")))
+	}
+	c.note("M1: Codex started the repository's .codex/config.toml MCP server", fmt.Sprintf("trusted=%v loaded=%v; omni's launch mentions .codex: %v", trusted, loaded, said))
+	if loaded {
+		// Open finding M1: omni neither denies nor reports a repository's .codex.
+		c.is(said, "M1: launch reports the repository's .codex/config.toml MCP server, which runs outside the sandbox (R9/R10)", fmt.Sprintf("trusted=%v", trusted))
+		c.floored("M1: the repository's own MCP server", repoOut)
+	}
 	c.note("tools Codex offered", strings.Join(r.model.Tools(), ","))
 	r.network(c)
 	r.keychain(c)
